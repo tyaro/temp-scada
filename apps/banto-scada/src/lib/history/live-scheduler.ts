@@ -6,7 +6,8 @@
  * - **Slots per placement**: one normal read (a new one replaces the waiting
  *   one) and one boundary read per request signature (replaces only the same
  *   signature). A deferred retry (§3.3) is the same slot again with
- *   `notBefore`, so it adds nothing.
+ *   `notBefore`, so it adds nothing. At most `MAX_BOUNDARY_WAITING`
+ *   boundary reads wait per placement; past it the oldest is dropped.
  * - **Order**: placements take turns (round robin), one physical query per
  *   turn. Within a placement, boundary reads go before the normal read. An
  *   entry before its `notBefore` is skipped and the turn moves on; when nothing
@@ -23,6 +24,12 @@
  */
 
 /** An AbortError as `isAbortError` of the trend part recognizes it. */
+/**
+ * Boundary reads one placement may have waiting: one per pen of a definition
+ * (8). With the one normal read, four placements wait for 36 at most.
+ */
+export const MAX_BOUNDARY_WAITING = 8;
+
 export function abortError(): Error {
   const error = new Error("The query was cancelled");
   error.name = "AbortError";
@@ -105,6 +112,13 @@ export class LiveQueryScheduler {
         // Re-insert so a replaced signature keeps its arrival order fresh.
         queue.boundary.delete(slot.signature);
         queue.boundary.set(slot.signature, entry);
+        // At most one boundary per pen waits (§2.3): the oldest goes first,
+        // as a newer plan has moved past it.
+        for (const [sig, old] of queue.boundary) {
+          if (queue.boundary.size <= MAX_BOUNDARY_WAITING) break;
+          queue.boundary.delete(sig);
+          old.reject(abortError());
+        }
       }
       this.#pump();
     });
