@@ -297,11 +297,17 @@ export class LiveTrendController {
     });
     // A placement newly shown is the explicit retry of a failed start.
     if (changed.length) this.#failedKey = null;
+    const fresh: LiveTrendShow[] = [];
     for (const p of changed) {
-      if (this.#visible.has(p.key)) this.#drop(p.key);
+      const old = this.#visible.get(p.key);
       this.#visible.set(p.key, p);
+      // A width change keeps the demand admission (an active trend must not
+      // fall behind a waiting one); only its history sizing is redone.
+      if (old?.definitionId === p.definitionId && this.#resize(p)) continue;
+      if (old) this.#drop(p.key);
+      fresh.push(p);
     }
-    this.#showAll(changed);
+    this.#showAll(fresh);
     void this.#sync();
   }
 
@@ -404,6 +410,37 @@ export class LiveTrendController {
     }
     if (demands.length) this.#demand.show(demands);
     this.#enterWaiting();
+  }
+
+  /** Re-size a registered placement in place; false when it is not one. */
+  #resize(show: LiveTrendShow): boolean {
+    const old = this.#placements.get(show.key);
+    if (!old) return false;
+    const { definition } = old.plan;
+    const bins = historyBins(
+      show.widthPx,
+      definition.maxPointsPerSeries,
+      definition.pens.length,
+    );
+    old.loader?.dispose();
+    this.#scheduler.cancel(show.key);
+    this.#placements.set(show.key, {
+      ...old,
+      show,
+      bins,
+      binMs: Math.max(1, Math.ceil(definition.windowMs / bins)),
+      loader: null,
+      started: false,
+      normalBusy: false,
+      history: null,
+      historyRequest: null,
+      historyPens: [],
+      watermarks: new Map(),
+      boundary: {},
+      historyError: undefined,
+    });
+    this.#enterWaiting();
+    return true;
   }
 
   /** Publish waiting placements and give newly active ones their loader. */

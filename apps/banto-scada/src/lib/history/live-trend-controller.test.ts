@@ -375,6 +375,47 @@ describe("subscription and live", () => {
     expect(bins.some((b) => b.max === 99 || b.max === 77)).toBe(false);
   });
 
+  it("keeps an active placement active when its width changes while another waits", async () => {
+    const h = harness();
+    h.controller.setContext(project, context());
+    const place = (key: string, widthPx = 300) => ({
+      key,
+      definitionId: "trend:3",
+      widthPx,
+    });
+    h.controller.show(["a", "b", "c", "d", "e"].map((k) => place(k)));
+    await flush();
+    const status = () =>
+      ["a", "b", "c", "d", "e"].map((k) => h.controller.view(k)?.status);
+    expect(status()).toEqual([
+      "running",
+      "running",
+      "running",
+      "running",
+      "waiting",
+    ]);
+    for (let i = 0; i < 6; i++) {
+      for (const c of h.normal()) c.resolve(result(c.query));
+      await flush();
+    }
+    h.controller.show([place("a", 200)]);
+    for (let i = 0; i < 6; i++) {
+      for (const c of h.normal()) c.resolve(result(c.query));
+      await flush();
+    }
+    expect(status()).toEqual([
+      "running",
+      "running",
+      "running",
+      "running",
+      "waiting",
+    ]);
+    // History is re-read at the new width.
+    expect(h.normal().some((c) => c.query.maxPointsPerSeries === 200)).toBe(
+      true,
+    );
+  });
+
   it("breaks listed series, and every series on a session reset", async () => {
     const h = harness();
     h.controller.setContext(project, context());
