@@ -159,15 +159,19 @@ export async function startLive(
   }
 }
 
-/** Stops a subscription; a failure is ignored (the host drops it anyway). */
+/** Stops a subscription. True only when the host accepted the stop; false
+ * when the IPC failed, which is no proof the delivery ended (§2.4: keep
+ * counting the series until a stop is confirmed or a later start replaced
+ * the subscription). */
 export async function stopLive(
   invoke: NativeInvoke,
   subscriptionId: string,
-): Promise<void> {
+): Promise<boolean> {
   try {
     await invoke("history_live_stop", { subscriptionId });
+    return true;
   } catch {
-    /* nothing to undo */
+    return false;
   }
 }
 

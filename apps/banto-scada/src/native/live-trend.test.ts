@@ -101,12 +101,14 @@ describe("start / stop", () => {
     });
   });
 
-  it("stops by subscription id and ignores errors", async () => {
-    const invoke = vi.fn().mockRejectedValue("gone");
-    await expect(stopLive(invoke, "s1")).resolves.toBeUndefined();
-    expect(invoke).toHaveBeenCalledWith("history_live_stop", {
+  it("stops by subscription id and tells a confirmed stop from a failed one", async () => {
+    const ok = vi.fn().mockResolvedValue(null);
+    await expect(stopLive(ok, "s1")).resolves.toBe(true);
+    expect(ok).toHaveBeenCalledWith("history_live_stop", {
       subscriptionId: "s1",
     });
+    const failed = vi.fn().mockRejectedValue("gone");
+    await expect(stopLive(failed, "s1")).resolves.toBe(false);
   });
 });
 
