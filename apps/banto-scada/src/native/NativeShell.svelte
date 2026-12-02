@@ -2,9 +2,12 @@
   import { onDestroy, onMount, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { listen } from "@tauri-apps/api/event";
+  import { createLiveTrendState } from "../lib/history/live-trend-state.svelte";
+  import { editorLiveStart, type NativeListen } from "./live-trend";
   import App from "../App.svelte";
   import type { HistoryService } from "../lib/history/workspace-model";
-  import { createNativeHistory } from "./history";
+  import { createNativeHistory, nativeHistorySource } from "./history";
   import { createNativeRecordingManagement } from "./recording-management";
   import type { RecordingManagementService } from "../lib/recording-management/service";
   import { createNativeRecordingOperations } from "./recording/operations";
@@ -46,6 +49,19 @@
     (service) => (historyService = service),
   );
   onDestroy(() => nativeHistory.dispose());
+  // The always-on trend of the operator view (#359 L5b): App sets its context
+  // only while the view is open; the start sends the Project it shows.
+  const liveTrend = createLiveTrendState({
+    invoke,
+    listen: listen as NativeListen,
+    source: nativeHistorySource(invoke),
+    start: editorLiveStart,
+    refreshContext: () => {
+      if (currentProject) nativeHistory.refresh(currentProject);
+    },
+    hidden: () => document.hidden,
+  });
+  onDestroy(() => liveTrend.controller.dispose());
   // The recording management service follows the Project and the session:
   // inspection needs a session, the first setup an administrator (design §5).
   let recordingManagementService = $state.raw<RecordingManagementService>();
@@ -255,6 +271,7 @@
     currentProject = project;
   }}
   {projectFileService}
+  {liveTrend}
   headerExtension={hubControls}
   connectionStatus={hubBadge}
 />

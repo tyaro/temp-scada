@@ -22,6 +22,9 @@ export interface LiveTrendHost {
   hide(key: string): void;
 }
 
+/** The controller and its host, made by the shell (Runtime / desktop Editor). */
+export type LiveTrendState = ReturnType<typeof createLiveTrendState>;
+
 export function createLiveTrendState(
   deps: Omit<LiveTrendControllerDeps, "onChange">,
 ) {
