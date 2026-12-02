@@ -1,14 +1,12 @@
 <script lang="ts">
   import { isRearrangingBlur } from "./dock-focus";
   import type { Snippet } from "svelte";
-  import FloatingPanelHeader from "./FloatingPanelHeader.svelte";
   import { lineArrowLabels, lineArrows } from "../line-arrow";
   import { parsePolygonVertexText, reframePolygon } from "../polygon-frame";
   import SelectionTextStyle from "./SelectionTextStyle.svelte";
   import SelectionSize from "./SelectionSize.svelte";
   import SelectionOpacity from "./SelectionOpacity.svelte";
   import SelectionPaintAlpha from "./SelectionPaintAlpha.svelte";
-  import type { FloatingInspector } from "./controllers/floating-inspector.svelte";
   import SymbolEquipmentCheck from "./SymbolEquipmentCheck.svelte";
   import StateColor from "./StateColor.svelte";
   import { frameScreenIds } from "../operator-frame";
@@ -60,10 +58,8 @@
   let {
     element = $bindable<HTMLElement>(),
     visible,
-    layout,
     generation,
     commitNumber,
-    onclose,
     project,
     selectedIds,
     selected,
@@ -94,7 +90,6 @@
     element?: HTMLElement;
     catalogSelection?: CatalogSelection;
     visible: boolean;
-    layout?: FloatingInspector;
     generation: number;
     commitNumber: (
       target: NumericTarget,
@@ -102,7 +97,6 @@
       value: number,
       input: HTMLInputElement,
     ) => string | null;
-    onclose: () => void;
     project: Project;
     onmanagetrend?: (id: string) => void;
     onopentrend?: (objectId: string) => void;
@@ -460,20 +454,13 @@
 
 <aside
   class="inspector"
-  onpointerdown={() => layout?.raise()}
-  onfocusin={() => layout?.raise()}
-  class:floating={layout?.floating}
-  data-panel-placement={layout?.floating ? "floating" : "docked"}
-  style={layout?.style}
   id="designer-inspector-panel"
   aria-label="プロパティパネル"
   bind:this={element}
   hidden={!visible}
   tabindex="-1"
 >
-  <!-- #331 D2: dock の pane のタイトルバーが見出しと ✕（プロパティを隠す）を持つ。
-       自前の見出しは浮動の controller を渡したとき（D4 で消す）だけ出す。 -->
-  {#if layout}<FloatingPanelHeader {layout} {onclose} />{/if}
+  <!-- #331 D2: dock の pane のタイトルバーが見出しと ✕（プロパティを隠す）を持つ。 -->
   {#if selected}<div class="inspector-subject">
       <strong title={placementLabel(selected, project.symbols)}
         >{placementLabel(selected, project.symbols)}</strong
@@ -1957,19 +1944,6 @@
       </section>
     {/if}
   </div>
-  {#if layout?.floating && layout.rect}
-    <button
-      type="button"
-      class="floating-size"
-      aria-label="プロパティパネルのサイズを変更"
-      aria-describedby="inspector-placement-help"
-      title="ドラッグでサイズ変更。Enterでキーボード操作"
-      style:left={`${layout.rect.x + layout.rect.width - 22}px`}
-      style:top={`${layout.rect.y + layout.rect.height - 22}px`}
-      onpointerdown={(event) => layout?.pointerStart("resize", event)}
-      onkeydown={(event) => layout?.keyboardStart("resize", event)}>↘</button
-    >
-  {/if}
 </aside>
 
 <TagPicker
@@ -2038,26 +2012,6 @@
   }
   .inspector[hidden] {
     display: none;
-  }
-  .inspector.floating {
-    z-index: calc(var(--banto-z-header, 100) + 1);
-    border: 1px solid var(--banto-border);
-    border-radius: 6px;
-    box-shadow: 0 10px 32px #0003;
-  }
-  .floating-size {
-    position: fixed;
-    width: 22px;
-    height: 22px;
-    margin: 0;
-    padding: 0;
-    z-index: 2;
-    background: var(--banto-surface);
-    color: var(--banto-text);
-    border: 1px solid var(--banto-border);
-    border-radius: 3px;
-    touch-action: none;
-    cursor: nwse-resize;
   }
   .screen-settings > h2 {
     font-size: 13px;

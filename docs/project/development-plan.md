@@ -263,6 +263,16 @@ D3 を 2 つに分けた。D3a は配置の自動保存と幅の扱い、D3b は
 
 残り: D4。
 
+### D4a の結果（2026-12-03・日本時間）
+
+D4 を 2 つに分けた。D4a は D2 から入口を閉じていた自前の浮動の撤去、D4b は dock の浮動・ピンの解禁と浮動の e2e の書き直し。
+
+- 撤去: `floating-panel-layout.ts`・`inspector-layout.ts`（と単体試験）、`controllers/floating-panel.svelte.ts`・`floating-inspector.svelte.ts`・`floating-sidebar.svelte.ts`、`FloatingPanelHeader.svelte`。Inspector の `layout`・`onclose` の口と浮動の CSS、表示メニューの浮動の項目の型、App の `measureWorkspace`（浮動の上端を測るだけだった）・`menuBlocked` の浮動の操作中の判定も外した。
+- 設定キー `scada.designer.inspector-placement`・`scada.designer.sidebar-placement` は読まない（リリース前なので移行しない）。
+- 見た目と操作は変わらない（入口は D2 から出していない）。
+
+残り: D4b。
+
 ## #359 トレンド共通部品の実証（2026-11-21・日本時間）
 
 banto-industrial の `@banto-industrial/trend`（`trend-v0.1.0`、Issue [#359](https://github.com/tyaro/temp-scada/issues/359)）を依存に足し、開発用のページ `apps/banto-scada/probes/trend.html` で `TrendChart` を描いた。データは模擬の source が H1 の minmax の応答を作り（表示範囲は H1 の 1 回の問い合わせの上限 1 時間に収め、区間の数は整数にする。1 時間を超えて見せるときの問い合わせの分割は別に決める）、`parseHistoryContract` で契約どおりか確かめてから `lib/history/trend-adapter.ts` で部品の区間へ写し、部品の `createRangeLoader` で読み直す。製品画面（`TrendView.svelte`・HistoryWorkspace）は変えていない。試験は `trend-adapter.test.ts`（H1 の共通 fixture を含む 24 件）と `e2e/trend-probe.spec.ts`（Playwright の Chromium で 5 件合格。初期の 1 時間からの縮小と、端数の出る拡大の繰り返しを含む）。
