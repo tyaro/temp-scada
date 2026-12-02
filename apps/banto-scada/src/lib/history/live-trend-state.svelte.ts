@@ -22,6 +22,9 @@ export interface LiveTrendHost {
   hide(key: string): void;
 }
 
+/** The controller and its host, made by the shell (Runtime / desktop Editor). */
+export type LiveTrendState = ReturnType<typeof createLiveTrendState>;
+
 export function createLiveTrendState(
   deps: Omit<LiveTrendControllerDeps, "onChange">,
 ) {
@@ -63,6 +66,8 @@ export function createLiveTrendState(
   return {
     controller,
     host,
+    /** Ask the host for the context again (the shell's `refreshContext`). */
+    refreshContext: () => deps.refreshContext(),
     get views() {
       return views;
     },

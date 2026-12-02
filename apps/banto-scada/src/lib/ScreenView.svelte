@@ -40,7 +40,7 @@
     live?: LiveTrendHost;
     /** この埋め込みの配置の path（`live` と組で渡す）。子は `/子の ID` を足す。 */
     livePath?: string;
-    /** 埋め込みの中のトレンドの履歴を開く（運転表示・表示確認だけ。#359 L5a）。
+    /** 埋め込みの中のトレンドの履歴を開く（運転表示の主画面・枠だけ。表示確認とその小窓の埋め込みは表示専用のまま。#359 L5a）。
      * 外側は表示専用（`pointer-events="none"`）のまま、トレンドの押し所だけが受ける。 */
     onopentrend?: (objectId: string) => void;
   } = $props();

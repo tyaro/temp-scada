@@ -21,7 +21,11 @@
   import HistoryWorkspace from "./lib/history/HistoryWorkspace.svelte";
   import TrendDefinitionsDialog from "./lib/designer/TrendDefinitionsDialog.svelte";
   import RecordingPlanDialog from "./lib/designer/RecordingPlanDialog.svelte";
-  import type { HistoryService } from "./lib/history/workspace-model";
+  import {
+    historyContext,
+    type HistoryService,
+  } from "./lib/history/workspace-model";
+  import type { LiveTrendState } from "./lib/history/live-trend-state.svelte";
   let {
     readSource,
     catalogSource,
@@ -35,6 +39,7 @@
     projectFileService,
     alarmFeed: alarmFeedProp,
     startup,
+    liveTrend,
   }: {
     readSource?: ReadSource;
     catalogSource?: CatalogSource;
@@ -58,6 +63,8 @@
     /** 起動時に開く Project と表示（Pages のデモの入口）。起動時に一度だけ読む。
      * 無ければ最小サンプルを表示プレビューで開く。 */
     startup?: { project: Project; view?: "edit" | "preview" | "operator" };
+    /** トレンドの常時表示（#359 L5b）。デスクトップだけが渡し、運転表示の間だけ動かす。 */
+    liveTrend?: LiveTrendState;
   } = $props();
   import type {
     AlarmFeed,
@@ -1997,6 +2004,57 @@
   // 履歴の窓は運転表示の出入りで描き直すので、読取の枠（直列化）を持つ controller は App が持つ。
   const historyController = createHistoryController();
   onDestroy(() => historyController.dispose());
+  // The always-on trend (historian-live-trend §3.5, #359 L5b) runs only while
+  // the operator view is open, over the context of the Project it shows.
+  // Closing the view or a new Project object (an edit, a replacement) retires
+  // every demand, subscription and read of the old one.
+  //
+  // Each opening asks the host for the context once more (§1.3: the recorder
+  // may have started or stopped while the view was closed, and no batch or
+  // `contextChanged` would tell), and the demand resumes only on the service
+  // published after that request, never on the one cached before it.
+  const operatorOpen = $derived(runtimeWindows.operatorStart !== null);
+  let liveServiceBeforeOpen = $state.raw<HistoryService | undefined>();
+  let liveContextFresh = $state(false);
+  $effect(() => {
+    const live = liveTrend;
+    const open = operatorOpen;
+    untrack(() => {
+      liveContextFresh = false;
+      if (!live || !open) return;
+      liveServiceBeforeOpen = historyService;
+      live.refreshContext();
+    });
+  });
+  $effect(() => {
+    if (
+      operatorOpen &&
+      !liveContextFresh &&
+      historyService &&
+      historyService !== liveServiceBeforeOpen
+    )
+      liveContextFresh = true;
+  });
+  $effect(() => {
+    const live = liveTrend;
+    if (!live) return;
+    const current = operatorOpen ? project : undefined;
+    const selection =
+      current && liveContextFresh
+        ? historyContext(historyService, current)
+        : undefined;
+    live.controller.setContext(
+      current,
+      selection?.phase === "ready" ? selection.context : undefined,
+    );
+  });
+  $effect(() => {
+    const live = liveTrend;
+    if (!live) return;
+    return historyController.subscribe((state) =>
+      live.controller.workspaceBusy(state.phase === "loading"),
+    );
+  });
   $effect(() => {
     recordingTrend.closeStaleHistory();
   });
@@ -4185,6 +4243,7 @@
     onopenalarms={openAlarmList}
     onsilencebuzzer={alarmFeed?.silenceBuzzer ? silenceBuzzer : undefined}
     overlay={overlays}
+    live={liveTrend?.host}
   />
 {/if}
 <div
