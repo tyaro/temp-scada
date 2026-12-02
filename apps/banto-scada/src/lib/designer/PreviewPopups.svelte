@@ -239,14 +239,14 @@
         : undefined}
     <PreviewWindow
       onopentrend={entry.kind === "screen"
-        ? (objectId, screenId) => {
+        ? (objectId) => {
             const token = trendTokens.get(popupKey(entry));
             if (
               active &&
               token &&
               windows.some((w) => popupKey(w) === popupKey(entry))
             )
-              onopentrend?.(screenId ?? entry.targetId, objectId, token);
+              onopentrend?.(entry.targetId, objectId, token);
           }
         : undefined}
       bind:this={controllers[popupKey(entry)]}

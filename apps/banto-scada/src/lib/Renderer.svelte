@@ -85,6 +85,7 @@
     buzzerAvailable = false,
     live,
     liveRegion = "main",
+    embeddedTrendLinks = false,
     screens = [],
     equipmentContext,
     images,
@@ -104,8 +105,10 @@
     screen: Screen | SymbolDefinition;
     symbols?: SymbolDefinition[];
     trends?: readonly TrendDefinition[];
-    /** 履歴を開く。埋め込みの画面の中の配置は、埋め込み元の画面 ID を添えて呼ぶ。 */
+    /** 履歴を開く。埋め込みの画面の中の配置（`embeddedTrendLinks` のときだけ）は、埋め込み元の画面 ID を添えて呼ぶ。 */
     onopentrend?: (objectId: string, screenId?: string) => void;
+    /** 埋め込みの画面の中のトレンドからも履歴を開く（運転表示だけ、#359 L5a）。表示確認の埋め込みは従来どおり押せない。 */
+    embeddedTrendLinks?: boolean;
     /** 表示プレビューで、機器を関連付けた Symbol を押したときに呼ぶ。編集中は呼ばない。 */
     /** `placement` は押した配置（段階3の運転操作の要求に使う）。 */
     onopenequipment?: (
@@ -871,13 +874,14 @@
     return `translate(${object.x + (editable && !connectionPreviews && drag?.ids.includes(object.id) ? drag.dx : 0)} ${object.y + (editable && !connectionPreviews && drag?.ids.includes(object.id) ? drag.dy : 0)})`;
   }
   // A trend's "open history" button makes the screen a group, also when the
-  // trend sits only inside an embedded screen (#359 L5a).
+  // trend sits only inside an embedded screen whose trends open (#359 L5a).
   const opensTrend = $derived.by(() => {
     const visible = screen.objects.filter((object) => object.visible !== false);
     return visible.some(
       (object) =>
         object.shape.type === "trend" ||
-        (object.shape.type === "screenView" &&
+        (embeddedTrendLinks &&
+          object.shape.type === "screenView" &&
           !!screens
             .find(
               (row) =>
@@ -1005,7 +1009,7 @@
               {readings}
               {equipmentContext}
               {trends}
-              onopentrend={!editable && onopentrend
+              onopentrend={!editable && embeddedTrendLinks && onopentrend
                 ? (childId) => onopentrend(childId, source.id)
                 : undefined}
               live={!editable && "background" in screen ? live : undefined}

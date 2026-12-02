@@ -177,6 +177,7 @@
         buzzerAvailable={!!onsilencebuzzer}
         {live}
         liveRegion={role}
+        embeddedTrendLinks
         onnavigate={navigate}
         onopenequipment={openEquipment}
         onopentrend={onopentrend

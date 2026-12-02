@@ -28,8 +28,7 @@
     screens: Screen[];
     symbols: SymbolDefinition[];
     trends?: readonly TrendDefinition[];
-    /** 履歴を開く。埋め込みの画面の中の配置は、埋め込み元の画面 ID を添えて呼ぶ。 */
-    onopentrend?: (objectId: string, screenId?: string) => void;
+    onopentrend?: (objectId: string) => void;
     equipmentContext?: EquipmentContext;
     images?: ReadonlyMap<
       string,
@@ -83,9 +82,6 @@
               {readings}
               {equipmentContext}
               {trends}
-              onopentrend={onopentrend
-                ? (childId) => onopentrend(childId, source.id)
-                : undefined}
               {live}
               livePath={live
                 ? livePlacementPath("popup", screen.id, object.id)
