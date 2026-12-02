@@ -131,13 +131,20 @@ export type NativeListen = <T>(
   handler: (event: { payload: T }) => void,
 ) => Promise<() => void>;
 
-/** Starts (replacing any earlier one) a subscription; the id, or `null` when
- * the host refuses or answers something else. */
+/** Why a start failed: the host's error code (`staleContext`: read the context
+ * again; `noContext`, `invalidRequest`, why the recording DB is unavailable,
+ * ...), or `failed` for anything that is not a code (a rejected IPC, a
+ * malformed reply). */
+export type LiveStartResult =
+  | { readonly subscriptionId: string; error?: never }
+  | { readonly error: string; subscriptionId?: never };
+
+/** Starts (replacing any earlier one) a subscription. */
 export async function startLive(
   invoke: NativeInvoke,
   request: LiveTrendRequest,
   options: { project?: Project; start?: LiveStartRequest } = {},
-): Promise<string | null> {
+): Promise<LiveStartResult> {
   const [command, args] = (options.start ?? editorLiveStart)(
     options.project,
     request,
@@ -145,10 +152,10 @@ export async function startLive(
   try {
     const reply = await invoke<unknown>(command, args);
     return isRecord(reply) && isText(reply.subscriptionId)
-      ? reply.subscriptionId
-      : null;
-  } catch {
-    return null;
+      ? { subscriptionId: reply.subscriptionId }
+      : { error: "failed" };
+  } catch (error) {
+    return { error: isText(error) ? error : "failed" };
   }
 }
 

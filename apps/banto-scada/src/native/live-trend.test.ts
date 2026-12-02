@@ -70,7 +70,9 @@ describe("start / stop", () => {
   it("editor sends the project JSON and the request", async () => {
     const invoke = vi.fn().mockResolvedValue({ subscriptionId: "s1" });
     const project = { manifest: { projectId: "p" } } as never;
-    expect(await startLive(invoke, request, { project })).toBe("s1");
+    expect(await startLive(invoke, request, { project })).toEqual({
+      subscriptionId: "s1",
+    });
     expect(invoke).toHaveBeenCalledWith("history_live_start", {
       projectJson: JSON.stringify(project),
       request,
@@ -79,17 +81,24 @@ describe("start / stop", () => {
 
   it("runtime sends the request only", async () => {
     const invoke = vi.fn().mockResolvedValue({ subscriptionId: "s2" });
-    expect(await startLive(invoke, request, { start: runtimeLiveStart })).toBe(
-      "s2",
-    );
+    expect(
+      await startLive(invoke, request, { start: runtimeLiveStart }),
+    ).toEqual({ subscriptionId: "s2" });
     expect(invoke).toHaveBeenCalledWith("runtime_history_live_start", {
       request,
     });
   });
 
-  it("returns null on failure or a malformed reply", async () => {
-    expect(await startLive(vi.fn().mockRejectedValue("x"), request)).toBeNull();
-    expect(await startLive(vi.fn().mockResolvedValue({}), request)).toBeNull();
+  it("passes the host's error code through, and failed otherwise", async () => {
+    expect(
+      await startLive(vi.fn().mockRejectedValue("staleContext"), request),
+    ).toEqual({ error: "staleContext" });
+    expect(
+      await startLive(vi.fn().mockRejectedValue(new Error("x")), request),
+    ).toEqual({ error: "failed" });
+    expect(await startLive(vi.fn().mockResolvedValue({}), request)).toEqual({
+      error: "failed",
+    });
   });
 
   it("stops by subscription id and ignores errors", async () => {
