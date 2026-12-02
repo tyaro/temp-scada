@@ -62,14 +62,16 @@
 
   /** Notes in the order of the header line (each one short). */
   const notes = $derived.by(() => {
-    const out: { kind: string; text: string }[] = [];
+    const out: { key: string; kind: string; text: string }[] = [];
     if (view.liveError)
       out.push({
+        key: "liveError",
         kind: "liveError",
         text: `ライブを開始できません（${view.liveError}）。履歴だけ描きます`,
       });
     if (view.historyError)
       out.push({
+        key: "historyError",
         kind: "historyError",
         text: `履歴を取得できません（${view.historyError}）`,
       });
@@ -79,27 +81,38 @@
       seen.add(pen.seriesId);
       if (pen.liveReason === "recorderStopped")
         out.push({
+          // One note per series: the key carries the series.
+          key: `recorderStopped:${pen.seriesId}`,
           kind: "recorderStopped",
           text: `${pen.label}: 記録が止まっています（履歴のみ）`,
         });
       else if (pen.liveReason === "liveLimited")
         out.push({
+          // One note per series: the key carries the series.
+          key: `liveLimited:${pen.seriesId}`,
           kind: "liveLimited",
           text: `${pen.label}: 同時に流せる系列の上限を超えています（履歴のみ）`,
         });
       if (pen.longPeriod)
         out.push({
+          // One note per series: the key carries the series.
+          key: `longPeriod:${pen.seriesId}`,
           kind: "longPeriod",
           text: `${pen.label}: 記録周期が窓より長い`,
         });
     }
     if (view.mode === "raw")
       out.push({
+        key: "raw",
         kind: "raw",
         text: "raw の定義も区間の最小・最大で描きます",
       });
     if (!view.data)
-      out.push({ kind: "loading", text: "履歴とライブを待っています" });
+      out.push({
+        key: "loading",
+        kind: "loading",
+        text: "履歴とライブを待っています",
+      });
     return out;
   });
 </script>
@@ -114,7 +127,7 @@
 >
   <div class="head" title={notes.map((note) => note.text).join("\n")}>
     <strong>{name}</strong>
-    {#each notes as note (note.kind)}<span data-live-note={note.kind}
+    {#each notes as note (note.key)}<span data-live-note={note.kind}
         >{note.text}</span
       >{/each}
   </div>

@@ -685,6 +685,31 @@ test("history-only and unresolvable placements say why", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("two stopped series each get their own note", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const stoppedFlow: ContextSeries = {
+    seriesId: "s:4",
+    label: "流量",
+    liveUnavailable: "recorderStopped",
+  };
+  await open(
+    page,
+    project(
+      [{ id: "trend:1", name: "圧力と流量", seriesIds: ["s:1", "s:3", "s:4"] }],
+      [{ definitionId: "trend:1", x: 20, y: 20 }],
+    ),
+    [temp, stopped, stoppedFlow],
+  );
+  const chart = chartOf(placementAt(page, 0));
+  await expect(chart).toHaveAttribute("data-live-trend-status", "running");
+  await expect(chart.locator('[data-live-note="recorderStopped"]')).toHaveText([
+    "圧力: 記録が止まっています（履歴のみ）",
+    "流量: 記録が止まっています（履歴のみ）",
+  ]);
+  expect(errors).toEqual([]);
+});
+
 test("the fifth placement waits with its reason and the first four run", async ({
   page,
 }) => {
