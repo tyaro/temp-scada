@@ -303,27 +303,7 @@
   } from "./lib/designer/panel-height";
   import PanelResizeHandle from "./lib/designer/PanelResizeHandle.svelte";
   import { DEFAULT_PANEL_LAYOUT } from "./lib/designer/panel-layout";
-  import { createFloatingPanelWorkspace } from "./lib/designer/controllers/floating-panel.svelte";
-  import { createFloatingSidebar } from "./lib/designer/controllers/floating-sidebar.svelte";
-  const floatingPanels = createFloatingPanelWorkspace();
-  import { createFloatingInspector } from "./lib/designer/controllers/floating-inspector.svelte";
   let windowWidth = $state(window.innerWidth);
-  let windowHeight = $state(window.innerHeight);
-  let workspaceTop = $state(108);
-  function measureWorkspace(node: HTMLElement) {
-    const measure = () => {
-      const top = node.getBoundingClientRect().top;
-      if (top !== workspaceTop) {
-        floatingInspector.cancel();
-        floatingSidebar.cancel();
-        workspaceTop = top;
-      }
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    measure();
-    return { destroy: () => observer.disconnect() };
-  }
   /**
    * 「パネルの幅を標準に戻す」: 配置は変えずに、左右の区画の幅だけを既定の px へ戻す
    * （#331 D3）。狭い表示の間は dock が控えている広い配置を置き換えるので、広い表示へ
@@ -528,83 +508,10 @@
     return true;
   }
   let bottomResizer = $state<{ cancel: () => void }>();
-  const floatingInspector = createFloatingInspector(
-    {
-      get viewport() {
-        return {
-          width: windowWidth,
-          height: windowHeight,
-          top: workspaceTop,
-        };
-      },
-      get element() {
-        return inspectorPanel;
-      },
-      get visible() {
-        return inspectorShown;
-      },
-      get blocked() {
-        return busy || !!drafts.pending || !!replacement || mode !== "edit";
-      },
-      beforePlacementChange() {
-        bottomResizer?.cancel();
-        canvasWorkspace?.preparePanelResize();
-      },
-      cancelWorkspaceInteraction() {
-        bottomResizer?.cancel();
-        stopPlacement();
-        canvasWorkspace?.cancelInteractions();
-        layerTreeBindings.endLayerDrag();
-      },
-      report(message) {
-        report("success", message, { toast: true });
-      },
-    },
-    floatingPanels,
-  );
-  const floatingSidebar = createFloatingSidebar(
-    {
-      get viewport() {
-        return {
-          width: windowWidth,
-          height: windowHeight,
-          top: workspaceTop,
-        };
-      },
-      get element() {
-        return sidebarPanel;
-      },
-      get floatingEnabled() {
-        return mode === "edit";
-      },
-      get visible() {
-        return mode === "edit" && showSidebar;
-      },
-      get blocked() {
-        return busy || !!drafts.pending || !!replacement || mode !== "edit";
-      },
-      beforePlacementChange() {
-        bottomResizer?.cancel();
-        canvasWorkspace?.preparePanelResize();
-      },
-      cancelWorkspaceInteraction() {
-        bottomResizer?.cancel();
-        stopPlacement();
-        canvasWorkspace?.cancelInteractions();
-        layerTreeBindings.endLayerDrag();
-      },
-      report(message) {
-        report("success", message, { toast: true });
-      },
-    },
-    floatingPanels,
-  );
   function restorePanelLayout() {
     if (mode !== "edit" || busy || drafts.pending || replacement) return;
     bottomResizer?.cancel();
     canvasWorkspace?.preparePanelResize();
-    floatingInspector.standard();
-    floatingSidebar.standard();
     referenceHeight = DEFAULT_PANEL_LAYOUT.referenceHeight;
     // 置き換えは進行中の divider などの操作を先に取り消す（dock の `replaceLayout`、banto#796）。
     // 保存は既定（null）へ戻す（下の resetDesignerLayoutPreferences）。
@@ -2652,7 +2559,6 @@
     busy ||
       !!drafts.pending ||
       !!replacement ||
-      floatingPanels.gesturing ||
       recordingTrend.historyOpen ||
       runtimeWindows.alarmListOpen ||
       runtimeWindows.alarmSettingsOpen ||
@@ -2997,7 +2903,6 @@
 
 <svelte:window
   bind:innerWidth={windowWidth}
-  bind:innerHeight={windowHeight}
   oncopy={nativeClipboard}
   oncut={nativeClipboard}
   onpaste={nativeClipboard}
@@ -3510,7 +3415,6 @@
             generation={workspaceGeneration}
             {commitNumber}
             visible={inspectorShown}
-            onclose={() => setInspectorVisibility(false, true)}
             {project}
             {selectedIds}
             {selected}
@@ -3544,7 +3448,6 @@
     {/snippet}
     <section
       class="designer-center"
-      use:measureWorkspace
       aria-label="画面プレビュー"
       bind:this={editorRegion}
     >

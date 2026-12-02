@@ -300,22 +300,18 @@ Symbolと機器の候補確認は`symbol-equipment-check.ts`が実使用slotを�
 
 ## Designer の枠（#331 D2、2026-11-21）
 
-- Appの`<main>`の内側は`@banto/dock-svelte`の`ThreePaneDock`。左（id `left`）= Project、中央 = 画面プレビュー（`<section class="designer-center">`。キャンバス・作業画面・参照パネル・StatusRow を含み、`use:measureWorkspace` と `measuredStackHeight` もこの中）、右（id `right`）= Inspector。レイヤー・部品は追加パネル（id `layers`・`parts`）。どの pane も`persistent`（組み替えでも中身を作り直さない）。
+- Appの`<main>`の内側は`@banto/dock-svelte`の`ThreePaneDock`。左（id `left`）= Project、中央 = 画面プレビュー（`<section class="designer-center">`。キャンバス・作業画面・参照パネル・StatusRow を含み、`measuredStackHeight` もこの中）、右（id `right`）= Inspector。レイヤー・部品は追加パネル（id `layers`・`parts`）。どの pane も`persistent`（組み替えでも中身を作り直さない）。
 - `designer/dock-layout.ts`: pane の id と題、既定の幅`DESIGNER_PANE_WIDTHS`（左 260px・右 288px）、既定の配置`designerDockLayout`（左3つを Project が表のタブにまとめる）、保存した配置が使えるかの`usableDesignerLayout`（使えなければ dock 自身の既定ではなくこの既定）、表に出ている左のパネル`frontLeftPanes`、「パネルの幅を標準に戻す」の`withDesignerPaneWidths`、狭い表示の境目`DESIGNER_NARROW_BREAKPOINT`（1099px、今までの 1100px 未満の切り替えと同じ）。単体は`dock-layout.test.ts`。
 - `designer/controllers/designer-dock.svelte.ts`: 表示・非表示の 1 つの状態。アプリの状態（左3つの表示・`showInspector`・モード・全画面プレビュー）から各 pane を出すかを決めて dock の`setVisible`へ渡し、dock の側の変化（✕・狭い表示の切り替え）を編集中ならアプリの状態へ写す。`showSidebar`・`activePanel`（表のタブ）・`setSidebar`・`showLeftPane`（狭い表示では引き出しも開く）・`setLeftPane`／`isLeftPaneShown`（D3b、「表示」メニューの左3つの個別の項目。App の`setLeftPaneVisibility`が出したパネルか常設メニューへフォーカスを移す）・`restore`（「標準レイアウトに戻す」・「パネルの幅を標準に戻す」。表のタブを保ち、置き換えが入ったかを返す）。`setAuxPanelVisibility`・`setInspectorVisibility`・メニュー・ショートカットはここを通る。
-- 浮動は D2〜D4 のあいだ止める（2026-11-21 ユーザー決定）: dock は全 pane で`undock: false`（と`autoHide: false`）。自前の浮動（`floating-*`・`FloatingPanelHeader`）のコードは残すが、入口（メニューの浮かせる項目・Inspector の自前の見出し）は出さない。消すのは D4。分割の幅は dock の divider が持ち、左右は`sideWidthUnit="px"`で窓の幅が変わっても px を保つ。左右の`PanelResizeHandle`は外した（下の参照パネルの高さのハンドルは残る）。
+- 浮動は D2〜D4 のあいだ止める（2026-11-21 ユーザー決定）: dock は全 pane で`undock: false`（と`autoHide: false`）。自前の浮動（`floating-*`・`FloatingPanelHeader`・`inspector-layout.ts`・設定キー`scada.designer.inspector-placement`／`sidebar-placement`）は D4a（2026-12-03）で撤去した。dock の浮動の解禁は D4b。分割の幅は dock の divider が持ち、左右は`sideWidthUnit="px"`で窓の幅が変わっても px を保つ。左右の`PanelResizeHandle`は外した（下の参照パネルの高さのハンドルは残る）。
 - 配置の自動保存（D3a、2026-12-02）: `onLayoutCommit`の値（`layoutSnapshot()`）を設定キー`scada.designer.dock-layout`（`lib/banto/setup.ts`の`saveDesignerDockLayout`、起動時に先読み）へ保存し、次の起動の`initialLayout`にする。保存するのは編集モードの利用者の組み替えだけ（プレビュー・全画面プレビュー・アプリの表示の依頼の途中は保存しない。dock は隠した pane の場所を覚えないため）。編集へ入るたび（起動はプレビューから）に保存値を`designerDock.restore(…, { keepFront: false })`で入れ直し、同じ依頼の中で各 pane の表示をアプリの状態へ合わせる。「パネルの幅を標準に戻す」は`restoreLayout`で幅だけを置き換えて自分で保存し、「標準レイアウトに戻す」は保存値を`null`（既定）に戻す。狭い表示・プレビューの間に選んだときは、広い表示の編集へ戻ってから当てる（`pendingWidthReset`）。置き換えは進行中の divider の操作を dock が先に取り消す（banto#796）。旧キー`panel-widths`は読まない（`panel-widths.ts`は撤去）。
 - `designer/dock-focus.ts`の`isRearrangingBlur`: blur で確定する欄（`ShapeLabel`の文字サイズ、Inspector の数値の欄）は、dock の組み替え中の blur（`moveBefore`の無い WebView2・狭い表示へ移るとき）では確定しない。Tab などで離れたときは今までどおり 1 回確定する。
-- e2e は`e2e/dock-frame.spec.ts`（左のタブ・隠す・表示・プレビュー・狭い表示・blur の保護）、`panel-visibility`・`layout-reset`・`panel-widths`（divider・幅の標準化・自動保存と復元・壊れた保存値・窓の幅の変化）。浮動の spec（`inspector-floating`・`sidebar-floating`）は D4 まで`test.skip`。
+- e2e は`e2e/dock-frame.spec.ts`（左のタブ・隠す・表示・プレビュー・狭い表示・blur の保護）、`panel-visibility`・`layout-reset`・`panel-widths`（divider・幅の標準化・自動保存と復元・壊れた保存値・窓の幅の変化）。浮動の spec は D4b で dock の浮動に合わせて書き直す。
 
-## プロパティの浮動配置（D4 で撤去する。D2〜D4 は入口を閉じている）
+## UI の好みの保存
 
-- `designer/floating-panel-layout.ts`: Project外のversion付き配置、表示用clamp、固定起点の移動／サイズ計算。`inspector-layout.ts`は既存slotのadapter。`inspector-layout.test.ts`で不正設定・境界を確認する。
-- `designer/controllers/floating-panel.svelte.ts`: 同じDOMの配置、pointer／keyboard transaction、取消・上位層優先・明示保存。workspaceは操作所有者を一つにし、二枚の前面順位を管理する。`floating-inspector.svelte.ts`と`floating-sidebar.svelte.ts`は各保存slot・文言・幾何のadapter。`FloatingPanelHeader.svelte`が左右の見出しを共用する。
-- `designer/FloatingPanelHeader.svelte`／`InspectorPanel.svelte`: 非モーダルな操作ハンドルと配置メニュー。フォーム本体を移設・再生成しない。
 - `banto/setup.ts`: Banto UI設定の専用slot。書込成功時のみ保存済みsnapshotを更新する。各設定は`banto/ui-preference.ts`（上流`createSavedSetting`の包み。送信は1件ずつ・まとめ、通知の文言はSCADA）で持つ。単体は`ui-preference.test.ts`。
-- Appの`measureWorkspace`（D2 から中央の`<section>`に付く）: ResizeObserverで上部境界を追跡。`CanvasWorkspace.cancelInteractions`は配置変更と作図gestureを排他にする。既存の手動倍率・中心保持は共用する。
-- 浮動の e2e（`e2e/inspector-floating.spec.ts`・`e2e/sidebar-floating.spec.ts`）は #331 D2〜D4 の浮動の停止中に skip のままだったので、2026-11-22 に削除した（D4 で書き直す。元の内容は git の履歴にある）。
+- 自前の浮動配置（`floating-panel-layout.ts`・`floating-*.svelte.ts`・`FloatingPanelHeader.svelte`・`inspector-layout.ts` と配置の設定キー）は #331 D4a（2026-12-03）で撤去した。浮動は dock（`@banto/dock-svelte`）が持つ。
 
 ## キャンバス周りの配置（UX精査 P1-3／§5.5 段階 (a)）
 

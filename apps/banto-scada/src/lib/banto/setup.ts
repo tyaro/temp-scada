@@ -1,11 +1,3 @@
-import {
-  parseFloatingPanelPlacement,
-  type FloatingPanelPlacement,
-} from "../designer/floating-panel-layout";
-import {
-  parseInspectorPlacement,
-  type InspectorPlacement,
-} from "../designer/inspector-layout";
 import { DEFAULT_FAVORITES, parseFavorites } from "../designer/favorites";
 import { DEFAULT_PANEL_LAYOUT } from "../designer/panel-layout";
 import { parseReferenceHeight } from "../designer/panel-height";
@@ -17,7 +9,7 @@ import {
   type CredentialRevision,
 } from "@banto/admin-core";
 import { createToastStore } from "@banto/ui";
-import { createUiPreference, type UiPreference } from "./ui-preference";
+import { createUiPreference } from "./ui-preference";
 import {
   applyTheme,
   applyPreset,
@@ -84,78 +76,6 @@ export function getPaletteView(): PaletteView {
 }
 export async function setPaletteView(view: PaletteView): Promise<void> {
   await paletteView.update(view);
-}
-/**
- * 浮動配置の保存枠。`saved` は保存に成功した配置だけで、保存の失敗では前の枠が残る。
- * 保存は明示操作のときだけ。`null`は既定（何も保存していない）で、書き込まない。
- */
-function placementSlot<T extends FloatingPanelPlacement>(
-  key: string,
-  parse: (raw: string) => T | null,
-  label: string,
-  standard: string,
-) {
-  return preference<T | null>(key, {
-    parse: (raw) => parse(raw) ?? undefined,
-    serialize: (value) => JSON.stringify(value),
-    fallback: () => null,
-    saveFailed: `${label}の配置を保存できません。現在の配置と以前の保存配置を保持します。`,
-    loadFailed: `${label}の保存配置を読み込めません。${standard}を使います。`,
-  });
-}
-function copyPlacement<T extends FloatingPanelPlacement>(
-  value: T | null | undefined,
-): T | null {
-  return value ? { ...value, rect: { ...value.rect } } : null;
-}
-function savePlacement<T extends FloatingPanelPlacement>(
-  slot: UiPreference<T | null>,
-  candidate: T | null,
-  label: string,
-): Promise<boolean> {
-  if (!candidate) {
-    warn(`${label}の配置を保存できません。配置の設定を確認してください。`);
-    return Promise.resolve(false);
-  }
-  return slot.update(candidate);
-}
-const inspectorPlacement = placementSlot(
-  "scada.designer.inspector-placement",
-  parseInspectorPlacement,
-  "プロパティ",
-  "右側の標準配置",
-);
-export function getSavedInspectorPlacement(): InspectorPlacement | null {
-  return copyPlacement(inspectorPlacement.saved);
-}
-/** Explicit save only; a failed write leaves the previous slot available. */
-export function saveInspectorPlacement(
-  value: InspectorPlacement,
-): Promise<boolean> {
-  return savePlacement(
-    inspectorPlacement,
-    parseInspectorPlacement(JSON.stringify(value)),
-    "プロパティ",
-  );
-}
-const sidebarPlacement = placementSlot(
-  "scada.designer.sidebar-placement",
-  (raw) => parseFloatingPanelPlacement(raw, "sidebar"),
-  "作業パネル",
-  "左側の標準配置",
-);
-export function getSavedSidebarPlacement(): FloatingPanelPlacement | null {
-  return copyPlacement(sidebarPlacement.saved);
-}
-/** Explicit save only; a failed write leaves the previous slot available. */
-export function saveSidebarPlacement(
-  value: FloatingPanelPlacement,
-): Promise<boolean> {
-  return savePlacement(
-    sidebarPlacement,
-    parseFloatingPanelPlacement(JSON.stringify(value), "sidebar"),
-    "作業パネル",
-  );
 }
 // 高さ・お気に入りは、壊れた値を既定値へ丸める従来の解釈をそのまま使う。
 /**
@@ -308,8 +228,6 @@ export async function initializeBanto(
   for (const item of [
     menubar,
     paletteView,
-    inspectorPlacement,
-    sidebarPlacement,
     designerDockLayout,
     referenceHeight,
     favorites,
