@@ -9,6 +9,7 @@ import {
   historyResultToTrendSeries,
   historyTrendPens,
   isBoolSeries,
+  livePenId,
   nearestColorSlots,
 } from "./trend-adapter";
 
@@ -269,6 +270,28 @@ describe("historyTrendPens", () => {
         71,
       ]);
     }
+  });
+
+  it("keys pens by (seriesId, segmentId) on request, even for one segment", () => {
+    const pens = historyTrendPens(
+      result([identity("c", "C"), identity("f", "F")]),
+      { keyBySegment: true },
+    );
+    expect(pens.map((pen) => pen.id)).toEqual([
+      livePenId("t", "c"),
+      livePenId("t", "f"),
+    ]);
+    const one = result([identity("c", "C")]);
+    one.series[0].bins.forEach((b) => (b.segmentId = "c"));
+    expect(historyTrendPens(one, { keyBySegment: true })[0].id).toBe(
+      livePenId("t", "c"),
+    );
+  });
+
+  it("livePenId does not collide when IDs contain separators", () => {
+    expect(livePenId("a~1", "b")).not.toBe(livePenId("a", "1~b"));
+    expect(livePenId("a", "b,c")).not.toBe(livePenId("a,b", "c"));
+    expect(livePenId("a", "b")).toBe(livePenId("a", "b"));
   });
 
   it("keeps the full length of the last bin before a segment change", () => {
