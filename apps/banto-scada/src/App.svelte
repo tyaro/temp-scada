@@ -479,9 +479,12 @@
     designerDock.view = designerThreePane;
   });
   let inspectorPaneWidth = $state(0);
-  /** 浮動は D2〜D4 のあいだ止める（2026-11-21 ユーザー決定）。中央の能力は dock が固定する。 */
+  /**
+   * #331 D4b: 左右・レイヤー・部品は浮かせる・ピンを外して自動で隠すことができる（D2〜D4a は
+   * 止めていた）。別ウィンドウ（`onPopOut`）は渡さないので出ない。中央の能力は dock が固定する。
+   */
   function designerPaneCapabilities(): DockCapabilities {
-    return { undock: false, autoHide: false };
+    return { undock: true, autoHide: true };
   }
   /** dock の操作（divider のドラッグなど）の途中。 */
   let designerGesture = false;
@@ -2745,7 +2748,6 @@
       add,
     },
     view: {
-      // 浮動の入口は D4 まで出さない（#331 D2、2026-11-21 ユーザー決定）。
       get mode() {
         return mode;
       },
@@ -3333,7 +3335,7 @@
   class:fullscreen-preview={mode === "preview" && previewFullscreenActive}
 >
   <!-- #331 D2: 左 = Project（レイヤー・部品は追加パネル）、中央 = 画面プレビュー、右 = Inspector。
-       どの pane も据え置き（persistent）。浮動は D4 まで止める（undock: false）。 -->
+       どの pane も据え置き（persistent）。浮動・ピンは dock が持つ（D4b）。別ウィンドウは出さない。 -->
   <ThreePaneDock
     bind:this={designerThreePane}
     bind:narrow={designerNarrow}

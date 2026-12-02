@@ -270,8 +270,8 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
 
   /**
    * dock の側で変わった（利用者の操作・狭い表示の切り替え・断られた依頼）。
-   * `banded` は前に見たとき端の帯にあったか、`restored` は広い表示へ戻る切り替えで
-   * 控えの配置から木へ戻ったか。隠し直す左のパネルを返す。
+   * `banded` は前に見たとき狭い表示の端の帯にあったか、`restored` は広い表示へ戻る
+   * 切り替えで控えの配置から戻ったか（木・ピンの帯）。隠し直す左のパネルを返す。
    */
   function adopt(
     key: PaneKey,
@@ -312,7 +312,7 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
     untrack(() => noteFlyout(open));
   });
 
-  /** 前に見たとき端の帯にあった pane と、dock が狭い表示だったか。 */
+  /** 前に見たとき狭い表示の端の帯にあった pane と、dock が狭い表示だったか。 */
   const wasBanded = new Set<PaneKey>();
   let wasNarrowShown = false;
 
@@ -337,14 +337,18 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
       const rehide: [DesignerLeftPane, boolean][] = [];
       for (const [key, visible, banded] of seen) {
         const before = wasBanded.has(key);
-        if (banded) wasBanded.add(key);
+        // 狭い表示の帯だけを数える。広い表示でピンを外して帯に入れた pane（D4b）は、
+        // 狭い表示への切り替えで dock が隠しても利用者の非表示ではない。
+        if (banded && narrowShown) wasBanded.add(key);
         else wasBanded.delete(key);
         if (inflight.has(key)) continue;
         const last = pushed.get(key);
         if (last === visible) continue;
         pushed.set(key, visible);
         if (last === undefined) continue;
-        const fix = adopt(key, visible, before, visible && leaving && !banded);
+        // 広い表示へ戻って控えの配置から出てきた（ピンの帯に戻ったものも含む）。
+        const restored = visible && leaving && !(banded && narrowShown);
+        const fix = adopt(key, visible, before, restored);
         if (fix) rehide.push(fix);
       }
       wasNarrowShown = narrowShown;
