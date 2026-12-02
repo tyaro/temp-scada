@@ -943,7 +943,9 @@ export class LiveTrendController {
 
   /** §3.3 hole filling: re-read the whole window when a hole is before liveFrom. */
   #planRefill(key: string, p: Placement): void {
-    if (p.normalBusy || !p.historyRequest) return;
+    // A failed read is not retried (§2.3): no refill until shown again or the
+    // context changes (both make a new placement).
+    if (p.normalBusy || !p.historyRequest || p.historyError) return;
     const request = p.historyRequest;
     const pens = [];
     for (const seriesId of this.#liveSeries(key, p)) {

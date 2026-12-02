@@ -439,6 +439,18 @@ describe("history", () => {
     expect(h.normal()).toHaveLength(3);
   });
 
+  it("stops refilling after a refill fails", async () => {
+    const h = await running();
+    h.batch("sub-1", 5, T0 + 100);
+    h.normal()[0].resolve(result(h.normal()[0].query));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.normal()).toHaveLength(2);
+    h.normal()[1].reject(Error("database is locked"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.normal()).toHaveLength(2);
+    expect(h.controller.view("a")?.historyError).toBeDefined();
+  });
+
   it("retries a boundary read until confirmed, and withdraws it when it leaves the plan", async () => {
     const h = await running();
     const liveFrom = T0 - 4999;
