@@ -33,6 +33,11 @@ export function livePenId(seriesId: string, segmentId: string): string {
 export interface HistoryTrendPenOptions {
   /** true なら ID を `livePenId(系列ID, segmentId)` にする（segment が 1 つでも）。既定は従来の ID。 */
   keyBySegment?: boolean;
+  /**
+   * false なら bool の区間を `boolSteps` で割らない（`tMs` を整数のまま返す）。常時トレンドは
+   * `hybridData`・`boundaryPlan` に素の区間を渡し、段線は出力にだけ当てる（設計 §3.4）。既定は true。
+   */
+  boolSteps?: boolean;
 }
 
 /** 履歴のペン 1 本。segment が 1 つなら系列そのもの、複数なら segment ごと。 */
@@ -58,6 +63,7 @@ export function historyTrendPens(
   options: HistoryTrendPenOptions = {},
 ): HistoryTrendPen[] {
   const bySegment = options.keyBySegment === true;
+  const steps = options.boolSteps !== false;
   const raw = result.query.mode === "raw";
   const pens: HistoryTrendPen[] = [];
   for (const series of result.series) {
@@ -74,7 +80,9 @@ export function historyTrendPens(
         unit: segments[0]?.unit ?? null,
         bool,
         part: null,
-        series: raw ? fromRaw(series) : fromBins(series, undefined, bool),
+        series: raw
+          ? fromRaw(series)
+          : fromBins(series, undefined, bool && steps),
       });
       continue;
     }
@@ -89,7 +97,9 @@ export function historyTrendPens(
         unit: segment.unit,
         bool,
         part: { index: index + 1, count: segments.length },
-        series: raw ? fromRaw(series, keep) : fromBins(series, keep, bool),
+        series: raw
+          ? fromRaw(series, keep)
+          : fromBins(series, keep, bool && steps),
       });
     });
   }
