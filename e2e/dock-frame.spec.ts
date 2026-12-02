@@ -228,64 +228,70 @@ test("leaving an invalid Inspector draft in the narrow display opens its drawer 
 // Inspector の数値の欄にフォーカスを置いたまま、Inspector のタイトルバーをドラッグして
 // 左の外周へドッキングし直す（タイトルバーの pointerdown はフォーカスを動かさない）。
 // 組み替えの blur では確定せず、後で Tab で離れたときに 1 回だけ確定する。
-// ShapeLabel の欄は e2e/dock-probe.spec.ts で同じことを確かめる。
+// 欄は Inspector の数値（X）と、図形の文字（ShapeLabel）の文字サイズ（#331 D1 の dock-probe で
+// 見ていた欄。dock-probe は消したのでここで確かめる）。
 for (const withMoveBefore of [false, true])
-  test(`a rearrangement blur does not commit the Inspector number, a later Tab commits once (moveBefore ${withMoveBefore ? "present" : "absent"})`, async ({
-    page,
-  }) => {
-    if (!withMoveBefore)
-      await page.addInitScript(() => {
-        delete (Element.prototype as { moveBefore?: unknown }).moveBefore;
+  for (const [label, draft] of [
+    ["X", "77"],
+    ["図形の文字サイズ", "19"],
+  ] as const)
+    test(`a rearrangement blur does not commit ${label}, a later Tab commits once (moveBefore ${withMoveBefore ? "present" : "absent"})`, async ({
+      page,
+    }) => {
+      if (!withMoveBefore)
+        await page.addInitScript(() => {
+          delete (Element.prototype as { moveBefore?: unknown }).moveBefore;
+        });
+      await start(page);
+      await openProject(page, {
+        name: "shape-label.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify(sample)),
       });
-    await start(page);
-    await openProject(page, {
-      name: "shape-label.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(sample)),
-    });
-    const object = sample.screens[0].objects.find(
-      (item) => item.name === "矩形の文字",
-    )!;
-    await mainCanvas(page)
-      .locator(`[data-object-id="${object.id}"]`)
-      .first()
-      .click();
-    const undo = button(page, "元に戻す");
-    await expect(undo).toBeDisabled();
-    const field = page.getByLabel("X", { exact: true });
-    const before = await field.inputValue();
-    await field.fill("77");
-    await expect(field).toBeFocused();
+      const object = sample.screens[0].objects.find(
+        (item) => item.name === "矩形の文字",
+      )!;
+      await mainCanvas(page)
+        .locator(`[data-object-id="${object.id}"]`)
+        .first()
+        .click();
+      const undo = button(page, "元に戻す");
+      await expect(undo).toBeDisabled();
+      const field = page.getByLabel(label, { exact: true });
+      const before = await field.inputValue();
+      await field.click();
+      await field.fill(draft);
+      await expect(field).toBeFocused();
 
-    const title = page.getByRole("toolbar", {
-      name: "プロパティ",
-      exact: true,
-    });
-    const box = (await title.boundingBox())!;
-    await page.mouse.move(box.x + 40, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + 10, box.y + 60, { steps: 6 });
-    const edge = page.locator('[data-dock-edge="left"]');
-    await expect(edge).toBeAttached();
-    const target = (await edge.boundingBox())!;
-    await page.mouse.move(
-      target.x + target.width / 2,
-      target.y + target.height / 2,
-      { steps: 10 },
-    );
-    await page.mouse.up();
-    // Inspector は左の外周へ移った（同じ欄のまま、確定されず、フォーカスも戻る）。
-    await expect
-      .poll(async () => (await inspector(page).boundingBox())!.x)
-      .toBeLessThan(box.x - 200);
-    await expect(field).toHaveValue("77");
-    await expect(field).toBeFocused();
-    await expect(undo).toBeDisabled();
+      const title = page.getByRole("toolbar", {
+        name: "プロパティ",
+        exact: true,
+      });
+      const box = (await title.boundingBox())!;
+      await page.mouse.move(box.x + 40, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 10, box.y + 60, { steps: 6 });
+      const edge = page.locator('[data-dock-edge="left"]');
+      await expect(edge).toBeAttached();
+      const target = (await edge.boundingBox())!;
+      await page.mouse.move(
+        target.x + target.width / 2,
+        target.y + target.height / 2,
+        { steps: 10 },
+      );
+      await page.mouse.up();
+      // Inspector は左の外周へ移った（同じ欄のまま、確定されず、フォーカスも戻る）。
+      await expect
+        .poll(async () => (await inspector(page).boundingBox())!.x)
+        .toBeLessThan(box.x - 200);
+      await expect(field).toHaveValue(draft);
+      await expect(field).toBeFocused();
+      await expect(undo).toBeDisabled();
 
-    // Tab で離れたときは今までどおり 1 回確定する。
-    await page.keyboard.press("Tab");
-    await expect(undo).toBeEnabled();
-    await undo.click();
-    await expect(undo).toBeDisabled();
-    await expect(field).toHaveValue(before);
-  });
+      // Tab で離れたときは今までどおり 1 回確定する。
+      await page.keyboard.press("Tab");
+      await expect(undo).toBeEnabled();
+      await undo.click();
+      await expect(undo).toBeDisabled();
+      await expect(field).toHaveValue(before);
+    });
