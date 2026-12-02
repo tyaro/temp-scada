@@ -240,6 +240,19 @@ Designer の `<main>` の内側を `ThreePaneDock` に替えた（入口は [cod
 - D3: 配置の自動保存（`layoutSnapshot()` を新しい設定キー 1 つへ）、「標準に戻す」・「表示」メニュー（`viewMenuItems`）、`panel-widths.ts` と旧キー `panel-widths` の撤去。D2 の「標準レイアウトに戻す」は `restoreLayout` で既定の配置へ置き換えるだけで、`resetLayout`（`ThreePaneDock` の既定はレイヤー・部品を外周に置く）は使っていない。
 - D4: 浮動・再ドッキングの解禁（`undock`・`autoHide` を戻す）、自前の `floating-panel*`・`FloatingPanelHeader`・`inspector-layout.ts`・placement の設定キーの撤去、飛ばした浮動の spec の置き換え。
 
+### D3a の結果（2026-12-02・日本時間）
+
+D3 を 2 つに分けた。D3a は配置の自動保存と幅の扱い、D3b は「表示」メニュー（`viewMenuItems`）。
+
+- 自動保存: dock の `onLayoutCommit`（banto#791）が知らせる `layoutSnapshot()` を、新しい設定キー `scada.designer.dock-layout` へ保存する（アプリの他の UI の好みと同じ `createSavedSetting` の枠。起動時に先読みして `initialLayout` に使う）。上流の `createDockLayoutStore` は使っていない: その既定は dock 自身の既定（`threePaneDockLayout`、左3つのタブの組が無い）へ戻すので、Designer の既定（`designerDockLayout`）と合わない。保存値が使えない（dock の照らし合わせで `default`）ときは、`usableDesignerLayout` で見分けて Designer の既定で始める。
+- 保存するのは編集モードの利用者の組み替えだけ。プレビュー・全画面プレビューでアプリが pane を隠した確定と、アプリ自身の表示・非表示の依頼の途中の確定は保存しない（dock は隠した pane の場所を覚えないので、保存すると編集の配置が失われる）。編集へ入るたび（起動もプレビューから始まる）に、保存した編集の配置を `restoreLayout` で入れ直し（表のタブも保存値に従う）、各 pane の表示はアプリの状態へ合わせる（#417 レビュー）。
+- 幅: 左右は上流の `sideWidthUnit="px"`（banto#892）で px を保つ。窓の幅に合わせて比率を直す `keepDesignerPaneWidths` と、補助パネルを戻したときの換算は撤去した。`panel-widths.ts` と旧キー `panel-widths` も撤去した（読まない。リリース前なので移行しない）。左の既定の幅は 240px → 260px（Banto v9.1.1 で表のタブが ⋯・✕ に幅を取られて「レ…」まで縮んだ件。260px では 3 つのどれが表でも題名が省略されない。`dock-d2-leftovers-2026-11-26.md` §1）。設計（`frontend-ux-design.md`・`designer-ui-revision.md`）の 240px も直した。
+- 「パネルの幅を標準に戻す」は、今の配置の幅だけを既定の px にした配置を `restoreLayout` で入れる（復元は `onLayoutCommit` に知らされないので、入ったらアプリが保存する）。「標準レイアウトに戻す」は保存値を `null`（既定）へ戻す。狭い表示の間に選んだときは、比率を測る幅が無いので、左右の px は広い表示へ戻ってから当てる。
+- D2 の「標準レイアウトに戻す」の divider 取消の応急処置（`arrange` を一瞬 false）は撤去した。`restoreLayout`（`replaceLayout`）が、聞く前に進行中の操作を取り消す（banto#796）。
+- e2e: `panel-widths` を、自動保存と再読込での復元・壊れた保存値と旧キーで既定に戻る・窓の幅を変えても左右の px を保つ、に書き直した。`layout-reset` は旧キーの代わりに新しいキーを見る。
+
+残り: D3b（「表示」メニューに pane ごとの表示の項目。`viewMenuItems` を使うか、`designer-dock` の依頼の順序を保つ形で足すか）、D4。
+
 ## #359 トレンド共通部品の実証（2026-11-21・日本時間）
 
 banto-industrial の `@banto-industrial/trend`（`trend-v0.1.0`、Issue [#359](https://github.com/tyaro/temp-scada/issues/359)）を依存に足し、開発用のページ `apps/banto-scada/probes/trend.html` で `TrendChart` を描いた。データは模擬の source が H1 の minmax の応答を作り（表示範囲は H1 の 1 回の問い合わせの上限 1 時間に収め、区間の数は整数にする。1 時間を超えて見せるときの問い合わせの分割は別に決める）、`parseHistoryContract` で契約どおりか確かめてから `lib/history/trend-adapter.ts` で部品の区間へ写し、部品の `createRangeLoader` で読み直す。製品画面（`TrendView.svelte`・HistoryWorkspace）は変えていない。試験は `trend-adapter.test.ts`（H1 の共通 fixture を含む 24 件）と `e2e/trend-probe.spec.ts`（Playwright の Chromium で 5 件合格。初期の 1 時間からの縮小と、端数の出る拡大の繰り返しを含む）。

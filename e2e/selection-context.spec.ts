@@ -386,7 +386,7 @@ for (const theme of ["light", "dark"])
     await page.setViewportSize({ width: 1280, height: 720 });
     await edit(page);
     await chooseTheme(page, theme);
-    await at(page, 763, 563);
+    await at(page, 700, 563);
     const popup = menu(page, "キャンバス");
     await expect(popup).toBeInViewport({ ratio: 1 });
     await page.keyboard.press("End");

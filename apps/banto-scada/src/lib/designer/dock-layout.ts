@@ -1,5 +1,6 @@
 import {
   THREE_PANE_IDS,
+  reconcileThreePaneLayout,
   threePaneDockLayout,
   type DockLayout,
   type DockNode,
@@ -33,6 +34,14 @@ export const DESIGNER_PANE_TITLES = {
 /** 今までの 1100px 未満の切り替えと同じ幅で、dock の狭い表示にする。 */
 export const DESIGNER_NARROW_BREAKPOINT = 1099;
 const LEFT_TABS_ID = "designer:left-tabs";
+/**
+ * 左右の区画の既定の幅（px）。左は 3 つのタブ（どれが表でも ⋯・✕ を含めて）の題名が
+ * 省略されずに収まる幅（#331 D3。240px では表のタブが「レ…」まで縮んだ）。
+ */
+export const DESIGNER_PANE_WIDTHS = {
+  leftWidth: 260,
+  rightWidth: 288,
+} as const;
 
 export interface DesignerDockLayoutOptions {
   hostWidth: number;
@@ -43,7 +52,7 @@ export interface DesignerDockLayoutOptions {
 /**
  * 最初の配置: 左の区画に Project・レイヤー・部品のタブ（Project が表）、中央、右に
  * Inspector。幅は `threePaneDockLayout` と同じく px を host の幅の比率へ直す。
- * 配置の保存は D3 なので、毎回この配置から始める。
+ * 保存した配置（D3）が無いとき・「標準レイアウトに戻す」でこの配置を使う。
  */
 export function designerDockLayout(
   options: DesignerDockLayoutOptions,
@@ -87,6 +96,36 @@ export function designerDockLayout(
       ),
     },
   };
+}
+
+/**
+ * 保存した配置（D3）を最初の配置に使えるか。dock は使えない値を自分の既定（左3つの
+ * タブの組の無い配置）へ戻すので、その前にここで見分けて Designer の既定を使う。
+ * 使えるなら保存値をそのまま返し（照らし合わせは dock がもう一度行う）、使えなければ `null`。
+ */
+export function usableDesignerLayout(saved: string | null): string | null {
+  if (saved === null) return null;
+  const { status } = reconcileThreePaneLayout(saved, {
+    hostWidth: 0,
+    panels: {
+      left: { title: DESIGNER_PANE_TITLES.project },
+      center: { title: DESIGNER_PANE_TITLES.center },
+      right: { title: DESIGNER_PANE_TITLES.inspector },
+      extra: [
+        {
+          id: DESIGNER_PANE_IDS.layers,
+          title: DESIGNER_PANE_TITLES.layers,
+          initial: { edge: "left" },
+        },
+        {
+          id: DESIGNER_PANE_IDS.parts,
+          title: DESIGNER_PANE_TITLES.parts,
+          initial: { edge: "left" },
+        },
+      ],
+    },
+  });
+  return status === "default" ? null : saved;
 }
 
 /**
@@ -160,42 +199,4 @@ export function withDesignerPaneWidths(
     ...layout,
     docked: { ...root, sizes: sizes.map((size) => size / total) },
   };
-}
-
-/**
- * 窓の幅が変わっても左右の区画の px を保つ（今までの固定幅と同じ見え方。dock の分割は
- * 比率なので、そのままでは窓に合わせて左右も縮む）。根の横の分割の中央以外の区画を
- * `fromWidth` での px のまま `toWidth` の比率へ直し、中央は残り（最低 320px。足りなければ
- * 左右を同じ割合で縮める）。根が横の分割でない・中央が無いときはそのまま返す。
- */
-export function keepDesignerPaneWidths(
-  layout: DockLayout,
-  fromWidth: number,
-  toWidth: number,
-): DockLayout {
-  const root = layout.docked;
-  if (
-    fromWidth <= 0 ||
-    toWidth <= 0 ||
-    fromWidth === toWidth ||
-    root?.type !== "split" ||
-    root.direction !== "row"
-  )
-    return layout;
-  const center = root.children.findIndex((child) =>
-    containsPane(child, THREE_PANE_IDS.center),
-  );
-  if (center < 0) return layout;
-  const px = root.sizes.map((size) => size * fromWidth);
-  const sides = px.reduce(
-    (sum, value, index) => (index === center ? sum : sum + value),
-    0,
-  );
-  const room = Math.max(0, toWidth - 320);
-  const scale = sides > room && sides > 0 ? room / sides : 1;
-  const sizes = px.map((value, index) =>
-    index === center ? 0 : (value * scale) / toWidth,
-  );
-  sizes[center] = Math.max(0, 1 - sizes.reduce((sum, size) => sum + size, 0));
-  return { ...layout, docked: { ...root, sizes } };
 }

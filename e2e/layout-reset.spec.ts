@@ -21,10 +21,6 @@ async function start(page: Page, bindings = false) {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
   await page.evaluate((prefix) => {
-    localStorage.setItem(
-      prefix + "panel-widths",
-      JSON.stringify({ left: 360, right: 400 }),
-    );
     localStorage.setItem(prefix + "reference-height", "320");
     for (const key of ["menubar", "minimap", "rulers"])
       localStorage.setItem(prefix + key, "false");
@@ -64,10 +60,10 @@ async function expectDefaults(page: Page) {
   // 分割の幅は dock の divider が持つ（#331 D2）。既定の幅の px に戻ったかを測る。
   await expect
     .poll(async () => (await sidebar(page).boundingBox())?.width ?? 0)
-    .toBeGreaterThan(240 - 16);
+    .toBeGreaterThan(260 - 16);
   await expect
     .poll(async () => (await sidebar(page).boundingBox())?.width ?? 0)
-    .toBeLessThan(240 + 16);
+    .toBeLessThan(260 + 16);
   await expect
     .poll(async () => (await inspector(page).boundingBox())?.width ?? 0)
     .toBeGreaterThan(288 - 16);
@@ -248,6 +244,10 @@ test("failed preference writes leave the restored layout usable and report one w
   page,
 }) => {
   await start(page);
+  const savedLayout = await page.evaluate(
+    (prefix) => localStorage.getItem(prefix + "dock-layout"),
+    storage,
+  );
   await page.evaluate(() => {
     Storage.prototype.setItem = function () {
       throw new DOMException("blocked", "QuotaExceededError");
@@ -263,10 +263,10 @@ test("failed preference writes leave the restored layout usable and report one w
   ).toHaveCount(1);
   expect(
     await page.evaluate(
-      (prefix) => localStorage.getItem(prefix + "panel-widths"),
+      (prefix) => localStorage.getItem(prefix + "dock-layout"),
       storage,
     ),
-  ).toBe('{"left":360,"right":400}');
+  ).toBe(savedLayout);
   await selectPanel(page, "部品");
   await button(page, "Rectangle を追加").click();
   await expect(button(page, "元に戻す")).toBeEnabled();

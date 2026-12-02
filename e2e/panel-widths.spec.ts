@@ -1,7 +1,7 @@
-// #331 D2: 左右の幅は dock の divider が持つ。保存した幅（panel-widths）は最初の
-// 配置にだけ使い、divider で変えた幅は保存しない（配置の自動保存と panel-widths の
-// 撤去は D3）。ここでは divider の操作が入力・Project・履歴・表示の中心を変えないこと、
-// 「パネルの幅を標準に戻す」、保存した幅を最初の配置に使うことを確かめる。
+// #331 D2・D3: 左右の幅は dock の divider が持ち、左右は px で保つ（sideWidthUnit="px"）。
+// 配置は確定のたびに自動で保存し（scada.designer.dock-layout）、次に開いたときに使う。
+// 旧キー panel-widths は読まない。ここでは divider の操作が入力・Project・履歴・表示の
+// 中心を変えないこと、「パネルの幅を標準に戻す」、自動保存と復元、窓の幅の変化を確かめる。
 import { chooseMenuItem, fileCommand, selectPanel } from "./helpers/designer";
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
@@ -15,7 +15,7 @@ const divider = (page: Page, side: "left" | "right") =>
 const sidebar = (page: Page) =>
   page.locator("[data-designer-left-pane]:visible").first();
 const inspector = (page: Page) => page.locator("#designer-inspector-panel");
-const storageKey = "banto.ui.scada.designer.panel-widths";
+const storageKey = "banto.ui.scada.designer.dock-layout";
 async function width(page: Page, side: "left" | "right") {
   return (
     (await (side === "left" ? sidebar(page) : inspector(page)).boundingBox())
@@ -134,8 +134,8 @@ test("the display menu restores standard widths without changing inputs or the a
   await drag(page, "right", -100);
   await selectPanel(page, "部品");
   await chooseMenuItem(page, "表示", "パネルの幅を標準に戻す");
-  await expect.poll(() => width(page, "left")).toBeLessThan(240 + 16);
-  near(await width(page, "left"), 240);
+  await expect.poll(() => width(page, "left")).toBeLessThan(260 + 16);
+  near(await width(page, "left"), 260);
   near(await width(page, "right"), 288);
   await expect(
     page.getByRole("tab", { name: "部品", exact: true }),
@@ -152,36 +152,147 @@ test("standard widths chosen in the narrow display apply when going wide", async
   await start(page);
   await drag(page, "left", 120);
   await drag(page, "right", -100);
-  await expect.poll(() => width(page, "left")).toBeGreaterThan(240 + 80);
+  await expect.poll(() => width(page, "left")).toBeGreaterThan(260 + 80);
   await page.setViewportSize({ width: 900, height: 800 });
   await expect(page.locator('[data-dock-band-tab="left"]')).toBeVisible();
   await chooseMenuItem(page, "表示", "パネルの幅を標準に戻す");
   // 狭い表示の間は dock が広い配置を控えている。広い表示へ戻すと標準の幅で出る。
   await page.setViewportSize({ width: 1600, height: 1000 });
   await expect(sidebar(page)).toBeVisible();
-  await expect.poll(() => width(page, "left")).toBeLessThan(240 + 16);
-  near(await width(page, "left"), 240);
+  await expect.poll(() => width(page, "left")).toBeLessThan(260 + 16);
+  near(await width(page, "left"), 260);
   near(await width(page, "right"), 288);
 });
 
-test("saved widths set the first arrangement and invalid ones fall back", async ({
+test("a width reset chosen in the narrow display waits for the wide editor and keeps the saved panes", async ({
   page,
 }) => {
-  await page.addInitScript(
-    (key) => localStorage.setItem(key, '{"left":360,"right":400}'),
-    storageKey,
-  );
   await start(page);
-  near(await width(page, "left"), 360);
-  near(await width(page, "right"), 400);
-  await page.addInitScript(
-    (key) => localStorage.setItem(key, '{"left":100000,"right":-10}'),
-    storageKey,
-  );
+  await drag(page, "left", 120);
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(page.locator('[data-dock-band-tab="left"]')).toBeVisible();
+  await chooseMenuItem(page, "表示", "パネルの幅を標準に戻す");
+  const saved = () =>
+    page.evaluate((key) => localStorage.getItem(key) ?? "", storageKey);
+  const before = await saved();
+  await button(page, "表示プレビュー").click();
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  // プレビューの間は当てない（アプリが隠した pane の配置を保存しない）。
+  await expect(sidebar(page)).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(await saved()).toBe(before);
+  await button(page, "編集").click();
+  await expect(sidebar(page)).toBeVisible();
+  await expect.poll(() => width(page, "left")).toBeLessThan(260 + 16);
+  near(await width(page, "left"), 260);
+  await expect.poll(saved).toContain('"parts"');
+  expect(await saved()).toContain('"layers"');
+});
+
+test("divider changes and the front tab are saved and come back after a reload", async ({
+  page,
+}) => {
+  await start(page);
+  await drag(page, "left", 100);
+  await drag(page, "right", -80);
+  await selectPanel(page, "部品");
+  const left = await width(page, "left"),
+    right = await width(page, "right");
+  await expect
+    .poll(() => page.evaluate((key) => localStorage.getItem(key), storageKey))
+    .toContain('"activeIndex":2');
   await page.reload();
   await button(page, "編集").click();
-  near(await width(page, "left"), 240);
+  near(await width(page, "left"), left, 4);
+  near(await width(page, "right"), right, 4);
+  await expect(
+    page.getByRole("tab", { name: "部品", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+});
+
+test("a saved docking arrangement survives the startup preview and later preview round trips", async ({
+  page,
+}) => {
+  await start(page);
+  await selectPanel(page, "部品");
+  const saved = () =>
+    page.evaluate((key) => localStorage.getItem(key) ?? "", storageKey);
+  await expect.poll(saved).toContain('"activeIndex":2');
+  // 部品をプロパティとのタブの組へ移した配置を保存値にする（画面の操作の代わり）。
+  await page.evaluate((key) => {
+    type Node = {
+      type: string;
+      id: string;
+      children?: Node[];
+      activeIndex?: number;
+    };
+    const value = JSON.parse(localStorage.getItem(key)!);
+    const root = value.layout.docked as Node;
+    const left = root.children![0];
+    const parts = left.children!.find((child) => child.id === "parts")!;
+    left.children = left.children!.filter((child) => child.id !== "parts");
+    left.activeIndex = 0;
+    const index = root.children!.findIndex((child) => child.id === "right");
+    root.children![index] = {
+      type: "tabs",
+      id: "test:right-tabs",
+      activeIndex: 0,
+      children: [root.children![index], parts],
+    };
+    localStorage.setItem(key, JSON.stringify(value));
+  }, storageKey);
+  await page.reload();
+  await button(page, "編集").click();
+  const partsTabs = page
+    .getByRole("tab", { name: "部品", exact: true })
+    .locator("xpath=..");
+  await expect(
+    partsTabs.getByRole("tab", { name: "プロパティ", exact: true }),
+  ).toBeVisible();
+  await button(page, "表示プレビュー").click();
+  await button(page, "編集").click();
+  await expect(
+    partsTabs.getByRole("tab", { name: "プロパティ", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("tab", { name: "レイヤー", exact: true })
+      .locator("xpath=..")
+      .getByRole("tab", { name: "プロジェクト", exact: true }),
+  ).toBeVisible();
+});
+
+test("a broken saved layout and the old width key fall back to the standard arrangement", async ({
+  page,
+}) => {
+  await page.addInitScript((key) => {
+    localStorage.setItem(key, '{"schema":1,"layout":{"version":99}}');
+    localStorage.setItem(
+      "banto.ui.scada.designer.panel-widths",
+      '{"left":360,"right":400}',
+    );
+  }, storageKey);
+  await start(page);
+  near(await width(page, "left"), 260);
   near(await width(page, "right"), 288);
+  await expect(
+    page.getByRole("tab", { name: "プロジェクト", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+});
+
+test("the side panes keep their px when the window width changes", async ({
+  page,
+}) => {
+  await start(page);
+  await drag(page, "left", 80);
+  const left = await width(page, "left"),
+    right = await width(page, "right");
+  await page.setViewportSize({ width: 1300, height: 1000 });
+  await expect.poll(() => width(page, "left")).toBeCloseTo(left, 0);
+  near(await width(page, "right"), right, 2);
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  await expect.poll(() => width(page, "left")).toBeCloseTo(left, 0);
+  near(await width(page, "right"), right, 2);
 });
 
 test("switching to the narrow display during a drag leaves no error and the wide widths come back", async ({

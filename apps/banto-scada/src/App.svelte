@@ -118,10 +118,10 @@
   } from "./lib/designer/toast-policy";
   import {
     getThemeMode,
-    getPanelWidths,
     getReferenceHeight,
     setReferenceHeight,
-    setPanelWidths,
+    getSavedDesignerDockLayout,
+    saveDesignerDockLayout,
     setThemeMode,
     getRulersVisible,
     setRulersVisible,
@@ -250,8 +250,9 @@
     DESIGNER_NARROW_BREAKPOINT,
     DESIGNER_PANE_IDS,
     DESIGNER_PANE_TITLES,
+    DESIGNER_PANE_WIDTHS,
     designerDockLayout,
-    keepDesignerPaneWidths,
+    usableDesignerLayout,
     withDesignerPaneWidths,
   } from "./lib/designer/dock-layout";
   import { createDesignerDock } from "./lib/designer/controllers/designer-dock.svelte";
@@ -301,11 +302,6 @@
   } from "./lib/designer/panel-height";
   import PanelResizeHandle from "./lib/designer/PanelResizeHandle.svelte";
   import { DEFAULT_PANEL_LAYOUT } from "./lib/designer/panel-layout";
-  import {
-    DEFAULT_PANEL_WIDTHS,
-    panelWidthMaximum,
-    type PanelWidths,
-  } from "./lib/designer/panel-widths";
   import { createFloatingPanelWorkspace } from "./lib/designer/controllers/floating-panel.svelte";
   import { createFloatingSidebar } from "./lib/designer/controllers/floating-sidebar.svelte";
   const floatingPanels = createFloatingPanelWorkspace();
@@ -327,31 +323,35 @@
     measure();
     return { destroy: () => observer.disconnect() };
   }
-  let panelWidths = $state(getPanelWidths());
-  const leftWidth = $derived(
-    Math.min(panelWidths.left, panelWidthMaximum("left", windowWidth)),
-  );
-  const rightWidth = $derived(
-    Math.min(panelWidths.right, panelWidthMaximum("right", windowWidth)),
-  );
-  let initialPanelWidths: PanelWidths | null = null;
-  function beginPanelResize() {
-    initialPanelWidths ??= { ...panelWidths };
+  /**
+   * 「パネルの幅を標準に戻す」: 配置は変えずに、左右の区画の幅だけを既定の px へ戻す
+   * （#331 D3）。狭い表示の間は dock が控えている広い配置を置き換えるので、広い表示へ
+   * 戻ったときに標準の幅で出る。置き換えは復元なので dock は保存を知らせない。ここで保存する。
+   */
+  async function resetPanelWidths() {
+    const view = designerThreePane;
+    if (!view) return;
+    // 狭い表示の間は比率を測る幅が無いので、広い表示へ戻ったときに当てる。プレビューの間は
+    // アプリが pane を隠しているので、その配置を保存しないよう編集へ戻ってから当てる。
+    if (designerNarrow || mode !== "edit" || previewFullscreenActive) {
+      pendingWidthReset = true;
+      return;
+    }
     canvasWorkspace?.preparePanelResize(true);
-  }
-  function finishPanelResize(commit: boolean) {
-    if (!commit && initialPanelWidths) panelWidths = initialPanelWidths;
-    initialPanelWidths = null;
+    const applied = await designerDock.restore(
+      withDesignerPaneWidths(view.layoutSnapshot().layout, {
+        hostWidth: windowWidth,
+        ...DESIGNER_PANE_WIDTHS,
+      }),
+    );
     canvasWorkspace?.finishPanelResize();
-    if (commit) void setPanelWidths(panelWidths);
-  }
-  function resetPanelWidths() {
-    beginPanelResize();
-    panelWidths = { ...DEFAULT_PANEL_WIDTHS };
-    // 狭い表示の間は dock が広い配置を控えているので、広い表示へ戻ったときに当てる。
-    if (designerNarrow) pendingWidthReset = true;
-    else applyStandardPaneWidths(windowWidth);
-    finishPanelResize(true);
+    if (
+      applied &&
+      designerThreePane === view &&
+      mode === "edit" &&
+      !previewFullscreenActive
+    )
+      void saveDesignerDockLayout(view.layoutSnapshot());
   }
   let measuredStackHeight = $state(0);
   let canvasStackHeight = $state(0);
@@ -405,14 +405,27 @@
   import InspectorPanel from "./lib/designer/InspectorPanel.svelte";
   let showInspector = $state(DEFAULT_PANEL_LAYOUT.panels.inspector);
   let showReferences = $state(DEFAULT_PANEL_LAYOUT.panels.references);
-  // #331 D2: Designer の枠は ThreePaneDock。分割の幅は dock の divider が持ち、
-  // 保存した幅（panel-widths）は最初の配置にだけ使う（外すのは D3）。配置は保存しない。
+  // #331 D2・D3: Designer の枠は ThreePaneDock。分割の幅は dock の divider が持ち、
+  // 左右は px で保つ（`sideWidthUnit="px"`）。配置は確定のたびに自動で保存し
+  // （`onLayoutCommit`）、次に開いたときの最初の配置にする。
   const designerDockState = createDockState();
   const designerInitialLayout = designerDockLayout({
     hostWidth: untrack(() => windowWidth),
-    leftWidth: untrack(() => leftWidth),
-    rightWidth: untrack(() => rightWidth),
+    ...DESIGNER_PANE_WIDTHS,
   });
+  const designerSavedLayout = usableDesignerLayout(
+    getSavedDesignerDockLayout(),
+  );
+  /**
+   * 利用者の組み替えだけを保存する。プレビュー・全画面プレビューでアプリが隠した pane と、
+   * アプリ自身の表示・非表示の依頼の途中の確定は保存しない（隠した pane は場所を
+   * 覚えないので、保存すると編集の配置が失われる）。
+   */
+  function designerLayoutCommitted(saved: unknown) {
+    if (mode !== "edit" || previewFullscreenActive || designerDock.requesting)
+      return;
+    void saveDesignerDockLayout(saved);
+  }
   const designerDock = createDesignerDock(designerDockState, {
     get mode() {
       return mode;
@@ -448,36 +461,38 @@
   const showSidebar = $derived(designerDock.showSidebar);
   const activePanel = $derived(designerDock.activePanel);
   let designerNarrow = $state(false);
-  /** 狭い表示の間に「パネルの幅を標準に戻す」を選んだ（広い表示へ戻ったら当てる）。 */
-  let pendingWidthReset = false;
-  function applyStandardPaneWidths(hostWidth: number) {
-    designerDockState.layout = withDesignerPaneWidths(
-      designerDockState.layout,
-      {
-        hostWidth,
-        leftWidth: DEFAULT_PANEL_WIDTHS.left,
-        rightWidth: DEFAULT_PANEL_WIDTHS.right,
-      },
-    );
-  }
   let designerThreePane = $state.raw<ReturnType<typeof ThreePaneDock>>();
-  // 窓の幅が変わっても左右の pane の px を保つ（狭い表示の間は数えない）。
-  let designerHostWidth = untrack(() => windowWidth);
+  /**
+   * 編集へ入るたびに、保存した編集の配置を入れ直す。プレビュー・全画面プレビューは
+   * レイヤー・部品・プロパティを隠し、dock は隠した pane の場所を覚えないので、
+   * そのままでは既定の位置へ戻る（起動もプレビューから始まる）。各 pane の表示は
+   * アプリの状態に合わせる。
+   */
+  let designerWasEditing = false;
   $effect(() => {
-    const width = windowWidth;
-    if (designerNarrow) return;
+    const editing =
+      mode === "edit" && !previewFullscreenActive && !!designerThreePane;
+    const entering = editing && !designerWasEditing;
+    designerWasEditing = editing;
+    if (!entering) return;
+    const saved = usableDesignerLayout(getSavedDesignerDockLayout());
+    if (saved === null) return;
     untrack(() => {
-      if (pendingWidthReset) {
-        pendingWidthReset = false;
-        applyStandardPaneWidths(width);
-      } else if (width !== designerHostWidth && !designerGesture)
-        designerDockState.layout = keepDesignerPaneWidths(
-          designerDockState.layout,
-          designerHostWidth,
-          width,
-        );
-      designerHostWidth = width;
+      void designerDock.restore(saved, { keepFront: false });
     });
+  });
+  /** 狭い表示・プレビューの間に「パネルの幅を標準に戻す」を選んだ（広い表示の編集へ戻ったら当てる）。 */
+  let pendingWidthReset = false;
+  $effect(() => {
+    if (
+      designerNarrow ||
+      mode !== "edit" ||
+      previewFullscreenActive ||
+      !pendingWidthReset
+    )
+      return;
+    pendingWidthReset = false;
+    void untrack(() => resetPanelWidths());
   });
   $effect(() => {
     designerDock.view = designerThreePane;
@@ -489,15 +504,6 @@
   }
   /** dock の操作（divider のドラッグなど）の途中。 */
   let designerGesture = false;
-  /** false の間は利用者が組み替えられない。進行中の操作を取り消すのに一瞬だけ使う。 */
-  let designerArrange = $state(true);
-  async function cancelDesignerGesture() {
-    if (!designerGesture) return;
-    designerArrange = false;
-    await tick();
-    designerArrange = true;
-    await tick();
-  }
   function designerGestureStart(kind: DockGestureKind) {
     designerGesture = true;
     if (kind === "divider") canvasWorkspace?.preparePanelResize(true);
@@ -598,26 +604,22 @@
     canvasWorkspace?.preparePanelResize();
     floatingInspector.standard();
     floatingSidebar.standard();
-    panelWidths = { ...DEFAULT_PANEL_LAYOUT.widths };
     referenceHeight = DEFAULT_PANEL_LAYOUT.referenceHeight;
-    void cancelDesignerGesture()
-      .then(() =>
-        designerDock.restore(
-          designerDockLayout({
-            hostWidth: windowWidth,
-            leftWidth: DEFAULT_PANEL_LAYOUT.widths.left,
-            rightWidth: DEFAULT_PANEL_LAYOUT.widths.right,
-          }),
-        ),
+    // 置き換えは進行中の divider などの操作を先に取り消す（dock の `replaceLayout`、banto#796）。
+    // 保存は既定（null）へ戻す（下の resetDesignerLayoutPreferences）。
+    void designerDock
+      .restore(
+        designerDockLayout({ hostWidth: windowWidth, ...DESIGNER_PANE_WIDTHS }),
       )
       .then(() => designerDock.setSidebar(DEFAULT_PANEL_LAYOUT.panels.sidebar));
+    // 狭い表示では今の幅で比率を測れないので、左右の px は広い表示へ戻ったときに当てる。
+    if (designerNarrow) pendingWidthReset = true;
     showInspector = DEFAULT_PANEL_LAYOUT.panels.inspector;
     showReferences = DEFAULT_PANEL_LAYOUT.panels.references;
     showMenubar = DEFAULT_PANEL_LAYOUT.menubar;
     showMinimap = DEFAULT_PANEL_LAYOUT.minimap;
     showRulers = DEFAULT_PANEL_LAYOUT.rulers;
     previousPanels = null;
-    previousPaneHostWidth = null;
     void resetDesignerLayoutPreferences();
     report("success", "パネルの表示とサイズを標準に戻しました。", {
       toast: true,
@@ -634,11 +636,6 @@
     references: boolean;
   };
   let previousPanels = $state<AuxVisibility | null>(null);
-  /**
-   * 「補助パネルをすべて隠す」ときの Designer の幅（広い表示のときだけ）。dock は隠す前の
-   * 分割の比率へ戻すので、隠している間に窓の幅が変わったら左右を隠す前の px へ換算し直す。
-   */
-  let previousPaneHostWidth: number | null = null;
   let sidebarPanel = $state<HTMLElement>();
   /** 表に出ている左のパネル（Project を優先）。 */
   function frontSidebarPane(): HTMLElement | undefined {
@@ -663,7 +660,6 @@
   ) {
     canvasWorkspace?.preparePanelResize();
     previousPanels = null;
-    previousPaneHostWidth = null;
     const changes: Promise<unknown>[] = [];
     if (patch.sidebar !== undefined)
       changes.push(designerDock.setSidebar(patch.sidebar));
@@ -732,16 +728,8 @@
     }
     const current = panelVisibility();
     const restore = previousPanels;
-    const hiddenAt = previousPaneHostWidth;
-    if (restore)
-      void setAuxPanelVisibility(restore).then(() => {
-        if (hiddenAt !== null && !designerNarrow && !designerGesture)
-          designerDockState.layout = keepDesignerPaneWidths(
-            designerDockState.layout,
-            hiddenAt,
-            designerHostWidth,
-          );
-      });
+    // 隠している間に窓の幅が変わっても、dock は左右を隠す前の px で戻す（sideWidthUnit）。
+    if (restore) setAuxPanelVisibility(restore);
     else if (Object.values(current).some(Boolean)) {
       setAuxPanelVisibility({
         sidebar: false,
@@ -749,7 +737,6 @@
         references: false,
       });
       previousPanels = current;
-      previousPaneHostWidth = designerNarrow ? null : designerHostWidth;
     } else
       setAuxPanelVisibility({
         sidebar: true,
@@ -3406,10 +3393,12 @@
     bind:this={designerThreePane}
     bind:narrow={designerNarrow}
     dock={designerDockState}
-    initialLayout={designerInitialLayout}
+    initialLayout={designerSavedLayout ?? designerInitialLayout}
     defaultPlaces={designerInitialLayout}
-    {leftWidth}
-    {rightWidth}
+    leftWidth={DESIGNER_PANE_WIDTHS.leftWidth}
+    rightWidth={DESIGNER_PANE_WIDTHS.rightWidth}
+    sideWidthUnit="px"
+    onLayoutCommit={designerLayoutCommitted}
     narrowBreakpoint={DESIGNER_NARROW_BREAKPOINT}
     panels={[
       {
@@ -3426,7 +3415,6 @@
       },
     ]}
     persistent={() => true}
-    arrange={designerArrange}
     capabilities={designerPaneCapabilities}
     canStartGesture={designerGestureStart}
     onGestureEnd={designerGestureEnd}
@@ -4149,7 +4137,7 @@
     メニューバーは左右キー、項目は上下キー、Enter / Space で実行、Esc
     で閉じます。メニューバー・左パネル・プロパティ・タグ参照一覧は、上部の「メニュー」→「表示」から隠す／復元できます。
     「補助パネルをすべて隠す」からは直前の表示に戻せます。個別の表示切替を行うと、一時的な一括非表示を終了します。
-    「標準レイアウトに戻す」は左右幅・タグ参照高さと各パネル・メニューバー・ミニマップ・ルーラーの表示を戻します。タブ・ツリーの開閉・検索・未適用入力・選択・テーマ・お気に入りは保持し、Projectや履歴を変更しません。
+    「標準レイアウトに戻す」はパネルの配置と幅・タグ参照高さと各パネル・メニューバー・ミニマップ・ルーラーの表示を戻します。タブ・ツリーの開閉・検索・未適用入力・選択・テーマ・お気に入りは保持し、Projectや履歴を変更しません。
   </p>
   <p>
     表示プレビューは見た目の確認用です。Hub・設備との接続、認証、正式 Runtime
