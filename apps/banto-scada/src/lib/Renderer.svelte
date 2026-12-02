@@ -870,17 +870,33 @@
   function position(object: ScreenObject) {
     return `translate(${object.x + (editable && !connectionPreviews && drag?.ids.includes(object.id) ? drag.dx : 0)} ${object.y + (editable && !connectionPreviews && drag?.ids.includes(object.id) ? drag.dy : 0)})`;
   }
+  // A trend's "open history" button makes the screen a group, also when the
+  // trend sits only inside an embedded screen (#359 L5a).
+  const opensTrend = $derived.by(() => {
+    const visible = screen.objects.filter((object) => object.visible !== false);
+    return visible.some(
+      (object) =>
+        object.shape.type === "trend" ||
+        (object.shape.type === "screenView" &&
+          !!screens
+            .find(
+              (row) =>
+                object.shape.type === "screenView" &&
+                row.id === object.shape.screenId,
+            )
+            ?.objects.some(
+              (child) =>
+                child.visible !== false && child.shape.type === "trend",
+            )),
+    );
+  });
 </script>
 
 <svelte:window onkeydown={cancelKey} />
 <svg
   bind:this={svgElement}
   style:--canvas-accent={colors.selection}
-  role={(onopentrend &&
-    !editable &&
-    screen.objects.some(
-      (object) => object.visible !== false && object.shape.type === "trend",
-    )) ||
+  role={(onopentrend && !editable && opensTrend) ||
   screen.objects.some(
     (object) =>
       object.visible !== false &&
