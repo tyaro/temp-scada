@@ -9,6 +9,11 @@ import { canFlip } from "../../flip";
 import { BUILTIN_PARTS } from "../../builtin-symbols";
 import type { WorkTabKind } from "./work-tabs.svelte";
 import type { CommandSpec } from "@banto/ui";
+import {
+  DESIGNER_LEFT_PANES,
+  DESIGNER_PANE_TITLES,
+  type DesignerLeftPane,
+} from "../dock-layout";
 const FLIP_LABELS = ["左右反転", "上下反転"];
 
 /** キー・メニュー・toolbar が共有する操作の id（Banto #435 の `CommandSpec.id`）。 */
@@ -125,6 +130,10 @@ export interface DesignerActionsHost {
     readonly selectionViewReason: string | null;
     readonly showRulers: boolean;
     readonly showSidebar: boolean;
+    /** 左のパネルの 1 つを出しているか（#331 D3b）。 */
+    leftPaneShown(pane: DesignerLeftPane): boolean;
+    /** 左のパネルの 1 つを出す・隠す（#331 D3b）。出すときは表のタブにしてフォーカスする。 */
+    setLeftPaneVisibility(pane: DesignerLeftPane, visible: boolean): void;
     readonly showReferences: boolean;
     readonly showInspector: boolean;
     readonly showMinimap: boolean;
@@ -983,6 +992,16 @@ export function createDesignerActions(host: DesignerActionsHost) {
                 "sidebar",
               ),
           },
+          // #331 D3b: 左の 3 つを 1 つずつ出す・隠す（dock の ✕ で隠したものもここから戻せる）。
+          ...DESIGNER_LEFT_PANES.map((pane) => {
+            const title = DESIGNER_PANE_TITLES[pane];
+            const shown = host.view.leftPaneShown(pane);
+            return {
+              label: shown ? `${title}を隠す` : `${title}を表示`,
+              disabled: host.view.mode !== "edit",
+              run: () => host.view.setLeftPaneVisibility(pane, !shown),
+            };
+          }),
           {
             label: host.view.showReferences
               ? "タグ参照一覧を隠す"

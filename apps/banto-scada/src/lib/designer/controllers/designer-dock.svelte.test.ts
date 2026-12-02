@@ -221,4 +221,62 @@ describe("createDesignerDock", () => {
     await release();
     expect(state.front).toBe(DESIGNER_PANE_IDS.project);
   });
+
+  // #331 D3b: 「表示」メニューの左の 3 つの個別の項目。
+  it("hides one left pane and keeps the others and the sidebar shown", async () => {
+    const { controller, visible, calls, release } = setup();
+    void controller.setLeftPane("layers", false);
+    await release();
+    expect(calls).toEqual(["layers:false"]);
+    expect(visible[DESIGNER_PANE_IDS.layers]).toBe(false);
+    expect(visible[DESIGNER_PANE_IDS.project]).toBe(true);
+    expect(visible[DESIGNER_PANE_IDS.parts]).toBe(true);
+    expect(controller.isLeftPaneShown("layers")).toBe(false);
+    expect(controller.showSidebar).toBe(true);
+  });
+
+  it("counts the sidebar hidden once every left pane is hidden one by one", async () => {
+    const { controller, release } = setup();
+    for (const pane of ["project", "layers", "parts"] as const)
+      void controller.setLeftPane(pane, false);
+    await release();
+    expect(controller.showSidebar).toBe(false);
+    // 「左パネルを表示」はすべてを戻す。
+    void controller.setSidebar(true);
+    await release();
+    expect(controller.isLeftPaneShown("layers")).toBe(true);
+    expect(controller.showSidebar).toBe(true);
+  });
+
+  it("shows a hidden left pane as the front tab (wide)", async () => {
+    const { controller, state, visible, release } = setup();
+    void controller.setLeftPane("parts", false);
+    await release();
+    void controller.setLeftPane("parts", true);
+    await release();
+    expect(visible[DESIGNER_PANE_IDS.parts]).toBe(true);
+    expect(state.front).toBe(DESIGNER_PANE_IDS.parts);
+  });
+
+  it("opens the drawer of a left pane already in the edge band (narrow)", async () => {
+    const { controller, state, release } = setup(true);
+    expect(state.flyout).toBe(null);
+    void controller.setLeftPane("layers", true);
+    await release();
+    expect(state.flyout).toBe(DESIGNER_PANE_IDS.layers);
+  });
+
+  it("lets a later single hide win over an old reveal-all", async () => {
+    const { controller, visible, release, releaseOne } = setup();
+    void controller.setSidebar(false);
+    await release();
+    void controller.setSidebar(true);
+    void controller.setLeftPane("parts", false);
+    await releaseOne();
+    await release();
+    expect(visible[DESIGNER_PANE_IDS.project]).toBe(true);
+    expect(visible[DESIGNER_PANE_IDS.layers]).toBe(true);
+    expect(visible[DESIGNER_PANE_IDS.parts]).toBe(false);
+    expect(controller.isLeftPaneShown("parts")).toBe(false);
+  });
 });

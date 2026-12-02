@@ -254,6 +254,7 @@
     designerDockLayout,
     usableDesignerLayout,
     withDesignerPaneWidths,
+    type DesignerLeftPane,
   } from "./lib/designer/dock-layout";
   import { createDesignerDock } from "./lib/designer/controllers/designer-dock.svelte";
   // Screen settings live in the unselected Inspector (UX §5.5(b)); a reveal
@@ -686,6 +687,29 @@
               ?.focus();
         });
     return Promise.all(changes);
+  }
+  /**
+   * 左のパネルの 1 つを出す・隠す（#331 D3b、「表示」メニュー）。出したパネルへ、
+   * 隠したときは常設メニューへフォーカスを移す。一時的な一括非表示は終える。
+   */
+  function setLeftPaneVisibility(pane: DesignerLeftPane, visible: boolean) {
+    canvasWorkspace?.preparePanelResize();
+    previousPanels = null;
+    void designerDock
+      .setLeftPane(pane, visible)
+      .then(tick)
+      .then(() => {
+        const panel = designerDock.isLeftPaneShown(pane)
+          ? document.querySelector<HTMLElement>(
+              `[data-designer-left-pane="${pane}"]`,
+            )
+          : null;
+        if (panel?.checkVisibility()) panel.focus({ preventScroll: true });
+        else
+          document
+            .querySelector<HTMLButtonElement>("[data-permanent-menu]")
+            ?.focus();
+      });
   }
   function setInspectorVisibility(visible: boolean, focus = false) {
     if (visible && focus) {
@@ -2865,6 +2889,9 @@
         helpOpen = value;
       },
       panelVisibility,
+      leftPaneShown: (pane: DesignerLeftPane) =>
+        designerDock.isLeftPaneShown(pane),
+      setLeftPaneVisibility,
       setAuxPanelVisibility,
       setInspectorVisibility,
       toggleAuxPanels,

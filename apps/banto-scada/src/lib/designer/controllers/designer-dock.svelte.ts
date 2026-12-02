@@ -390,6 +390,22 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
     });
   });
 
+  function showLeftPane(pane: DesignerLeftPane): Promise<unknown> {
+    left[pane] = true;
+    pushed.set(pane, true);
+    const id = claim([pane]);
+    intend(id, pane);
+    return request([pane], async () => {
+      // 見えていても表のタブにするので、いつも依頼する。
+      const target = view;
+      if (!target || owner.get(pane) !== id) return;
+      await send(target, pane, true);
+      // 待つ間に別の引き出しを明示に開いていれば、それを奪わない。
+      if (view === target && host.narrow && flyoutIntent.id === id)
+        openBandFlyout(target, pane);
+    });
+  }
+
   const front = $derived(frontLeftPanes(dock.layout));
   // まとめて隠す・戻す途中の並びは数えない（隠すたびに残りのタブが表に出る）。
   $effect(() => {
@@ -426,17 +442,24 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
       for (const pane of DESIGNER_LEFT_PANES) left[pane] = visible;
       return pushLeft(DESIGNER_LEFT_PANES.map((pane) => [pane, desired(pane)]));
     },
-    /** 左のパネルの 1 つを出して表のタブにする（部品パレットへの移動など）。 */
-    showLeftPane(pane: DesignerLeftPane): Promise<unknown> {
-      left[pane] = true;
-      pushed.set(pane, true);
-      const id = claim([pane]);
-      intend(id, pane);
-      return request([pane], async () => {
-        // 見えていても表のタブにするので、いつも依頼する。
-        const target = view;
-        if (target && owner.get(pane) === id) await send(target, pane, true);
-      });
+    /** 左のパネルの 1 つを出しているか（「表示」メニューの個別の項目）。 */
+    isLeftPaneShown(pane: DesignerLeftPane): boolean {
+      return left[pane];
+    },
+    /**
+     * 左のパネルの 1 つを出して表のタブにする（部品パレットへの移動・「表示」メニュー）。
+     * 狭い表示では端の帯にあるだけでは中身が見えないので、その引き出しを開く。
+     */
+    showLeftPane,
+    /**
+     * 左のパネルの 1 つを出す・隠す（#331 D3b、「表示」メニュー）。出すときは
+     * `showLeftPane` と同じく表のタブ（狭い表示では引き出し）にする。隠すのは
+     * その pane だけで、ほかの左のパネルの表示と表のタブの意図は変えない。
+     */
+    setLeftPane(pane: DesignerLeftPane, visible: boolean): Promise<unknown> {
+      if (visible) return showLeftPane(pane);
+      left[pane] = false;
+      return pushLeft([[pane, desired(pane)]]);
     },
     /**
      * 配置を置き換える（「標準レイアウトに戻す」・「パネルの幅を標準に戻す」）。置き換えると
