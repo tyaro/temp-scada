@@ -439,18 +439,27 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
       });
     },
     /**
-     * 配置を置き換える（「標準レイアウトに戻す」）。置き換えると左の表のタブも既定に
-     * 戻るので、前に表だった左のパネルを表に戻す（文脈を変えない）。
+     * 配置を置き換える（「標準レイアウトに戻す」・「パネルの幅を標準に戻す」）。置き換えると
+     * 左の表のタブも既定に戻るので、前に表だった左のパネルを表に戻す（文脈を変えない）。
+     * 置き換えが入ったら `true`（断られた・`stale` は `false`）。
      */
-    async restore(layout: unknown): Promise<void> {
+    async restore(layout: unknown): Promise<boolean> {
       const target = view;
-      if (!target) return;
+      if (!target) return false;
       const before = lastFront.length
         ? [...lastFront]
         : frontLeftPanes(dock.layout);
       const id = claim(PANE_KEYS);
       intend(id);
-      await request([...PANE_KEYS], () => target.restoreLayout(layout));
+      let applied = false;
+      await request([...PANE_KEYS], async () => {
+        const result = await target.restoreLayout(layout);
+        applied =
+          typeof result === "object" &&
+          result !== null &&
+          (result as { outcome?: unknown }).outcome === "applied";
+        return result;
+      });
       await settleFront(target, id, async () => {
         for (const pane of before)
           if (view === target && shown(target, pane))
@@ -458,6 +467,7 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
               target.setVisible(DESIGNER_PANE_IDS[pane], true),
             );
       });
+      return applied;
     },
     /** 引き出しの変化を伝える（上の effect が呼ぶ。effect の動かない単体試験からも呼ぶ）。 */
     noteFlyout,

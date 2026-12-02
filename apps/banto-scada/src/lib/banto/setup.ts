@@ -9,7 +9,6 @@ import {
 import { DEFAULT_FAVORITES, parseFavorites } from "../designer/favorites";
 import { DEFAULT_PANEL_LAYOUT } from "../designer/panel-layout";
 import { parseReferenceHeight } from "../designer/panel-height";
-import { parsePanelWidths, type PanelWidths } from "../designer/panel-widths";
 import {
   createInMemoryDataProvider,
   createLocalUiSettings,
@@ -158,19 +157,42 @@ export function saveSidebarPlacement(
     "作業パネル",
   );
 }
-// 幅・高さ・お気に入りは、壊れた値を既定値へ丸める従来の解釈をそのまま使う。
-const panelWidths = preference<PanelWidths>("scada.designer.panel-widths", {
-  parse: parsePanelWidths,
-  serialize: (value) => JSON.stringify(value),
-  fallback: () => ({ ...DEFAULT_PANEL_LAYOUT.widths }),
-  saveFailed: "パネルの幅を保存できません。このタブだけに適用します。",
-  loadFailed: "パネルの幅を読み込めません。標準幅を使います。",
-});
-export function getPanelWidths(): PanelWidths {
-  return { ...panelWidths.current };
+// 高さ・お気に入りは、壊れた値を既定値へ丸める従来の解釈をそのまま使う。
+/**
+ * Designer の枠の配置（#331 D3）。`ThreePaneDock` の `layoutSnapshot()` の JSON を
+ * そのまま持ち、中身の検証と今のパネルとの照らし合わせは dock（`reconcileThreePaneLayout`）
+ * に任せる。`null` は既定の配置（何も保存していない）。旧キー `panel-widths` は読まない。
+ */
+export function parseDesignerDockLayout(
+  raw: string,
+): string | null | undefined {
+  try {
+    const data: unknown = JSON.parse(raw);
+    if (data === null) return null;
+    return typeof data === "object" && !Array.isArray(data) ? raw : undefined;
+  } catch {
+    return undefined;
+  }
 }
-export async function setPanelWidths(value: PanelWidths): Promise<void> {
-  await panelWidths.update(parsePanelWidths(JSON.stringify(value)));
+const designerDockLayout = preference<string | null>(
+  "scada.designer.dock-layout",
+  {
+    parse: parseDesignerDockLayout,
+    serialize: (value) => value ?? "null",
+    fallback: () => null,
+    saveFailed: "パネルの配置を保存できません。このタブだけに適用します。",
+    loadFailed: "パネルの配置を読み込めません。標準の配置を使います。",
+  },
+);
+/** 最初の配置に使う保存値（JSON）。無ければ `null`。 */
+export function getSavedDesignerDockLayout(): string | null {
+  return designerDockLayout.current;
+}
+/** 確定した配置を保存する（`onLayoutCommit` と、アプリが置き換えた後）。 */
+export async function saveDesignerDockLayout(saved: unknown): Promise<void> {
+  const json = JSON.stringify(saved);
+  if (json === designerDockLayout.current) return;
+  await designerDockLayout.update(json);
 }
 const referenceHeight = preference<number>("scada.designer.reference-height", {
   parse: parseReferenceHeight,
@@ -228,7 +250,13 @@ const menubar = visibility(
 );
 /** 5項目を既定へ戻して保存する。失敗が何項目でも通知は1回。 */
 export async function resetDesignerLayoutPreferences(): Promise<boolean> {
-  const layout = [panelWidths, referenceHeight, menubar, minimap, rulers];
+  const layout = [
+    designerDockLayout,
+    referenceHeight,
+    menubar,
+    minimap,
+    rulers,
+  ];
   for (const item of layout) item.resetToDefault();
   const results = await Promise.all(layout.map((item) => item.save()));
   const saved = results.every(Boolean);
@@ -282,7 +310,7 @@ export async function initializeBanto(
     paletteView,
     inspectorPlacement,
     sidebarPlacement,
-    panelWidths,
+    designerDockLayout,
     referenceHeight,
     favorites,
     minimap,

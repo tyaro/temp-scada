@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   designerDockLayout,
   frontLeftPanes,
-  keepDesignerPaneWidths,
+  usableDesignerLayout,
   withDesignerPaneWidths,
 } from "./dock-layout";
 
@@ -67,24 +67,17 @@ describe("designerDockLayout", () => {
     expect(frontLeftPanes(next)).toEqual(["parts"]);
   });
 
-  it("窓の幅が変わっても左右の px を保ち、中央が 320px を切るなら左右を縮める", () => {
+  it("保存した配置は使えるときだけ最初の配置にする", () => {
     const layout = designerDockLayout({
-      hostWidth: 1920,
-      leftWidth: 240,
+      hostWidth: 1600,
+      leftWidth: 260,
       rightWidth: 288,
     });
-    const sizes = (width: number) => {
-      const root = keepDesignerPaneWidths(layout, 1920, width).docked;
-      if (root?.type !== "split") throw new Error("split expected");
-      return root.sizes.map((size) => size * width);
-    };
-    const [left, center, right] = sizes(1280);
-    expect(left).toBeCloseTo(240);
-    expect(right).toBeCloseTo(288);
-    expect(center).toBeCloseTo(1280 - 240 - 288);
-    const narrow = sizes(700);
-    expect(narrow[1]).toBeCloseTo(320);
-    expect(narrow[0] / narrow[2]).toBeCloseTo(240 / 288);
-    expect(keepDesignerPaneWidths(layout, 1920, 1920)).toBe(layout);
+    const saved = JSON.stringify({ schema: 1, layout });
+    expect(usableDesignerLayout(saved)).toBe(saved);
+    expect(usableDesignerLayout(null)).toBeNull();
+    expect(
+      usableDesignerLayout('{"schema":1,"layout":{"version":99}}'),
+    ).toBeNull();
   });
 });
