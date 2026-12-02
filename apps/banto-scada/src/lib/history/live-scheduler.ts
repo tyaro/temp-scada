@@ -87,12 +87,24 @@ export class LiveQueryScheduler {
     if (this.#disposed || options.signal?.aborted)
       return Promise.reject(abortError());
     return new Promise<T>((resolve, reject) => {
+      const signal = options.signal;
+      const onAbort = () => this.#withdraw(entry);
+      // Every way an entry retires settles its promise once (replaced,
+      // cancelled, withdrawn, disposed or finished): drop the listener there,
+      // so a signal reused across reads does not keep old entries alive.
+      const detach = () => signal?.removeEventListener("abort", onAbort);
       const entry: Entry = {
         placement,
         run,
         notBefore: options.notBefore ?? -Infinity,
-        resolve: resolve as (value: unknown) => void,
-        reject,
+        resolve: (value) => {
+          detach();
+          resolve(value as T);
+        },
+        reject: (error) => {
+          detach();
+          reject(error);
+        },
         controller: new AbortController(),
       };
       let queue = this.#queues.get(placement);
@@ -109,9 +121,7 @@ export class LiveQueryScheduler {
         queue.boundary.delete(slot.signature);
         queue.boundary.set(slot.signature, entry);
       }
-      options.signal?.addEventListener("abort", () => this.#withdraw(entry), {
-        once: true,
-      });
+      signal?.addEventListener("abort", onAbort, { once: true });
       this.#pump();
     });
   }
