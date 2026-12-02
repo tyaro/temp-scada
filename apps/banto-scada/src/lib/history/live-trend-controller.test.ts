@@ -375,6 +375,39 @@ describe("subscription and live", () => {
     expect(bins.some((b) => b.max === 99 || b.max === 77)).toBe(false);
   });
 
+  it("keeps the history and reads when a resize keeps the same bins", async () => {
+    const h = await running();
+    h.controller.show([{ key: "a", definitionId: "trend:1", widthPx: 1000 }]);
+    await flush();
+    const reads = h.normal().length;
+    const first = h.normal()[reads - 1];
+    first.resolve(result(first.query));
+    await vi.advanceTimersByTimeAsync(1000);
+    const before = series(h.controller.view("a"));
+    expect(before).toBeDefined();
+    // 1000 px and 1200 px both reach maxPointsPerSeries (600).
+    h.controller.show([{ key: "a", definitionId: "trend:1", widthPx: 1200 }]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.normal()).toHaveLength(reads);
+    expect(first.signal.aborted).toBe(false);
+    expect(series(h.controller.view("a"))).toBeDefined();
+    expect(h.starts()).toHaveLength(1);
+  });
+
+  it("does not retry a staleContext start on a width change alone", async () => {
+    const h = await running({
+      startReply: () => Promise.reject("staleContext"),
+    });
+    h.controller.setContext(project, undefined);
+    await flush();
+    h.controller.setContext(project, context());
+    await flush();
+    h.controller.show([{ key: "a", definitionId: "trend:1", widthPx: 200 }]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(h.starts()).toHaveLength(1);
+    expect(h.refreshContext).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps an active placement active when its width changes while another waits", async () => {
     const h = harness();
     h.controller.setContext(project, context());

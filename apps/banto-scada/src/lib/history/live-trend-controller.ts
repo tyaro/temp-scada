@@ -170,7 +170,7 @@ interface LiveEntry {
 }
 
 interface Placement {
-  readonly show: LiveTrendShow;
+  show: LiveTrendShow;
   readonly plan: Extract<LivePlan, { definition: unknown }>;
   readonly bins: number;
   readonly binMs: number;
@@ -295,8 +295,14 @@ export class LiveTrendController {
         !old || old.definitionId !== p.definitionId || old.widthPx !== p.widthPx
       );
     });
-    // A placement newly shown is the explicit retry of a failed start.
-    if (changed.length) this.#failedKey = null;
+    // A placement newly shown (or showing another definition) is the explicit
+    // retry of a failed start; a width change alone is not.
+    if (
+      changed.some(
+        (p) => this.#visible.get(p.key)?.definitionId !== p.definitionId,
+      )
+    )
+      this.#failedKey = null;
     const fresh: LiveTrendShow[] = [];
     for (const p of changed) {
       const old = this.#visible.get(p.key);
@@ -422,6 +428,11 @@ export class LiveTrendController {
       definition.maxPointsPerSeries,
       definition.pens.length,
     );
+    // The same effective bins: keep the history, reads and loader as they are.
+    if (bins === old.bins) {
+      old.show = show;
+      return true;
+    }
     old.loader?.dispose();
     this.#scheduler.cancel(show.key);
     this.#placements.set(show.key, {
