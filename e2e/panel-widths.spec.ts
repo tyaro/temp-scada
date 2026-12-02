@@ -164,6 +164,31 @@ test("standard widths chosen in the narrow display apply when going wide", async
   near(await width(page, "right"), 288);
 });
 
+test("a width reset chosen in the narrow display waits for the wide editor and keeps the saved panes", async ({
+  page,
+}) => {
+  await start(page);
+  await drag(page, "left", 120);
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(page.locator('[data-dock-band-tab="left"]')).toBeVisible();
+  await chooseMenuItem(page, "表示", "パネルの幅を標準に戻す");
+  const saved = () =>
+    page.evaluate((key) => localStorage.getItem(key) ?? "", storageKey);
+  const before = await saved();
+  await button(page, "表示プレビュー").click();
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  // プレビューの間は当てない（アプリが隠した pane の配置を保存しない）。
+  await expect(sidebar(page)).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(await saved()).toBe(before);
+  await button(page, "編集").click();
+  await expect(sidebar(page)).toBeVisible();
+  await expect.poll(() => width(page, "left")).toBeLessThan(260 + 16);
+  near(await width(page, "left"), 260);
+  await expect.poll(saved).toContain('"parts"');
+  expect(await saved()).toContain('"layers"');
+});
+
 test("divider changes are saved automatically and come back after a reload", async ({
   page,
 }) => {

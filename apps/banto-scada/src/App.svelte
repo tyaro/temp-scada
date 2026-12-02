@@ -331,8 +331,9 @@
   async function resetPanelWidths() {
     const view = designerThreePane;
     if (!view) return;
-    // 狭い表示の間は比率を測る幅が無いので、広い表示へ戻ったときに当てる。
-    if (designerNarrow) {
+    // 狭い表示の間は比率を測る幅が無いので、広い表示へ戻ったときに当てる。プレビューの間は
+    // アプリが pane を隠しているので、その配置を保存しないよう編集へ戻ってから当てる。
+    if (designerNarrow || mode !== "edit" || previewFullscreenActive) {
       pendingWidthReset = true;
       return;
     }
@@ -344,7 +345,12 @@
       }),
     );
     canvasWorkspace?.finishPanelResize();
-    if (applied && designerThreePane === view)
+    if (
+      applied &&
+      designerThreePane === view &&
+      mode === "edit" &&
+      !previewFullscreenActive
+    )
       void saveDesignerDockLayout(view.layoutSnapshot());
   }
   let measuredStackHeight = $state(0);
@@ -456,10 +462,16 @@
   const activePanel = $derived(designerDock.activePanel);
   let designerNarrow = $state(false);
   let designerThreePane = $state.raw<ReturnType<typeof ThreePaneDock>>();
-  /** 狭い表示の間に「パネルの幅を標準に戻す」を選んだ（広い表示へ戻ったら当てる）。 */
+  /** 狭い表示・プレビューの間に「パネルの幅を標準に戻す」を選んだ（広い表示の編集へ戻ったら当てる）。 */
   let pendingWidthReset = false;
   $effect(() => {
-    if (designerNarrow || !pendingWidthReset) return;
+    if (
+      designerNarrow ||
+      mode !== "edit" ||
+      previewFullscreenActive ||
+      !pendingWidthReset
+    )
+      return;
     pendingWidthReset = false;
     void untrack(() => resetPanelWidths());
   });
