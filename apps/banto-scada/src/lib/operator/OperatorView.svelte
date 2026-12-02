@@ -180,7 +180,7 @@
         onnavigate={navigate}
         onopenequipment={openEquipment}
         onopentrend={onopentrend
-          ? (objectId) => onopentrend(screen.id, objectId)
+          ? (objectId, screenId) => onopentrend(screenId ?? screen.id, objectId)
           : undefined}
       />
     {/key}

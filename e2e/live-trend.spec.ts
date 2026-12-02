@@ -932,6 +932,14 @@ test("a trend inside an embedded screen runs under the embed's path", async ({
   expect(Object.keys(await byKey(page))).toEqual([key]);
   expect(await hostValue<any[]>(page, "starts")).toHaveLength(1);
   expect((await openQueries(page)).length).toBe(1);
+
+  // The embed stays display-only, but its trend opens the history (§2.2).
+  await page
+    .getByRole("button", { name: "工程温度の履歴を開く", exact: true })
+    .click();
+  await expect(
+    page.getByRole("dialog", { name: "履歴トレンド", exact: true }),
+  ).toBeVisible();
 });
 
 test("with five demands the main screen and the frame run first; leaving the screen lets the waiting embed in", async ({

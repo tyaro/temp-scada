@@ -90,7 +90,7 @@
     screen: Screen | SymbolDefinition;
     symbols: SymbolDefinition[];
     trends?: readonly TrendDefinition[];
-    onopentrend?: (objectId: string) => void;
+    onopentrend?: (objectId: string, screenId?: string) => void;
     onopenequipment?: (
       equipmentId: string,
       origin: SVGElement,
