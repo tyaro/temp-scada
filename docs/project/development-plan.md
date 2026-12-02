@@ -34,7 +34,7 @@ C4 native registry adapter（PR #105〜#118、2026-11-06〜07）は、一workflo
 
 従来の[S7 SOAK中のSCADA読取開発計画](soak-independent-runtime-plan.md)では、固定SDKとモックHubを用いて上流・S7環境を変更せずに開発した。現在の依存はC0で上流の現行契約との差分を確認し、必要な更新は互換性と回帰を検証した版へ固定する。正式運用・上流の共有部品切出しは後続とする。
 
-責務はHub＝現在値／書込み、SCADAサーバ＝警報評価／ACK／常時Action、Historian＝時系列記録／保持／検索／History APIと整理した。Historianは初期の同一プロセス同梱を許す論理境界とし、ChronoGazerの保存・検索・Trend資産は要件に適合する部分を共有する。2026-11-01のユーザー追加指示により、不足機能は新設を許容し、後でChronoGazerへ還元する方針とする。採用契約と未決・SOAK後の還元作業はP5の2文書へ記録した。
+責務はHub＝現在値／書込み、SCADAサーバ＝警報評価／ACK／常時Action（警報は2026-11-24の上流決定 banto-industrial#725 で別の警報サーバーへ移り、SCADAは表示と確認。下記の上流との差分を参照）、Historian＝時系列記録／保持／検索／History APIと整理した。Historianは初期の同一プロセス同梱を許す論理境界とし、ChronoGazerの保存・検索・Trend資産は要件に適合する部分を共有する。2026-11-01のユーザー追加指示により、不足機能は新設を許容し、後でChronoGazerへ還元する方針とする。採用契約と未決・SOAK後の還元作業はP5の2文書へ記録した。
 
 [SCADA単体開発計画](upstream-independent-plan.md)のI0〜I4・I6は完了し、全体CIの成功を確認済み。I5は現行版を再計測し、I5fの画像Map候補は見送り、I5gで履歴資産集計を限定改善し、全体CI成功を確認した。大図面の読込・操作遅延は残課題であり、性能改善全体の完了とはしない。
 
@@ -97,7 +97,9 @@ c2bは同じHostが正常join後のwriterを保持し、元RecordingRunと管理
 
 S0／S1のDesign Domain・正式Project layout・型／参照整合性・revision／contentHashを固め、S2の編集を接続する。S3は共有SDKによる実Hub接続・Quality・再接続、S4は正式directory／ZIPとimport previewを整える。Equipment／Symbol・Tag Browser・基本Actionとmode分離を段階追加する。
 
-**S9b（scada-server core＋host 1）はCore v1のserver基盤**。v1.1のAlarm・常時Event／Action・History／Trend・recorder・Windowsサービス化をその上に追加する。Design DomainはCore v1、Design APIのREST／OpenAPI公開は後続。現行のローカル読取プレビューを正式Runtimeの完成とはしない。
+**S9b（scada-server core＋host 1）はCore v1のserver基盤**。v1.1のAlarm・常時Event／Action・History／Trend・recorder・Windowsサービス化をその上に追加する。v1.1のAlarmは、#725の決定で「警報サーバーへのつなぎ」（表示・ACKの要求・端末のブザー・定義を配る操作）になる。
+
+上流スナップショットとの差分（2026-12-02 記録）: 上流 scada-design §11.6・§21 S10 は Alarm Engine の host を SCADA server core としているが、2026-11-24 のオーナー決定（#725）で運転の警報は別の警報サーバーが持つ。2026-12-02 に承認された細部（発生元の値・定義の持ち主・ACK の認可・端末の音・記録計の印）は[影響の洗い出し](../reviews/alarm-server-decision-impact-2026-11-25.md)§4a。スナップショットは編集しない。Design DomainはCore v1、Design APIのREST／OpenAPI公開は後続。現行のローカル読取プレビューを正式Runtimeの完成とはしない。
 
 ### Core v1の残り（2026-11-19、上流草案との比較）
 

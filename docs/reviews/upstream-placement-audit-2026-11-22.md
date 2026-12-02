@@ -1,6 +1,6 @@
 # 上流に置く方がよい実装の精査（2026-11-22）
 
-状態: **調査の記録**。2026-11-22（日本時間）、`work` = `ebe95d80` で、実装済みのコードを上流（Banto v7.10.0、banto-industrial `6a08efbb`・`trend-v0.1.0`）と、ローカルの clone の main（Banto は 2026-11-22 に v7.11.0 を公開済み、banto-industrial は `20a8b464`）に照らした。§1〜§8 は調査の時点の記録で、そのときは起票・置換をしていない。起票の結果は §9 と [起票の記録](upstream-issue-drafts-2026-11-22.md)。Issue の open／closed は `gh` が不安定なため、多くは git log とソースで判断した。
+状態: **調査の記録**。2026-11-22（日本時間）、`work` = `ebe95d80` で、実装済みのコードを上流（Banto v7.10.0、banto-industrial `6a08efbb`・`trend-v0.1.0`）と、ローカルの clone の main（Banto は 2026-11-22 に v7.11.0 を公開済み、banto-industrial は `20a8b464`）に照らした。§1〜§8 は調査の時点の記録で、そのときは起票・置換をしていない。#725 は 2026-11-24 にオーナー決定が載り、2026-12-02 に残りの確認が承認された（`scada-alarm` は上流の `banto-alarm` へ移す方針、時期は #1209 と一緒。[影響の洗い出し](alarm-server-decision-impact-2026-11-25.md)§4a）。起票の結果は §9 と [起票の記録](upstream-issue-drafts-2026-11-22.md)。Issue の open／closed は `gh` が不安定なため、多くは git log とソースで判断した。
 
 分類:
 

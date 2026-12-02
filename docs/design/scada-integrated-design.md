@@ -171,14 +171,14 @@
 
 ### 表示オブジェクトと処理基盤
 
-リストを画面へ配置する設定と、アラーム判定・記録・履歴取得の設定を分離する。24/365 の recorder はHistorian、Alarmと常時 Event / Action はSCADA serverが所有し、UI の開閉へ寿命を結び付けない。初期は上流 §13.2 のSCADA server coreと同じプロセスへ同梱できる論理境界とする。Hub へ新しい履歴・警報エンジンを追加する設計にはしない。
+リストを画面へ配置する設定と、アラーム判定・記録・履歴取得の設定を分離する。24/365 の recorder はHistorian、常時 Event / Action はSCADA serverが所有し、UI の開閉へ寿命を結び付けない。運転の Alarm（判定・確認の状態・抑止・知らせ）は、2026-11-24 の上流決定（banto-industrial#725）で別の警報サーバーが所有し、SCADA は表示と確認（ACK の要求）を受け持つ。記録計（ChronoGazer）は確認の要らない上下限の印だけを持ち、SCADA はそれをトレンドの線・印としてだけ出し、警報の一覧には出さず、ACK の対象にもしない（一覧の発生元の絞り込みの既定が `alarmServer` だけであることとは別の決まり）。決まった細部は[影響の洗い出し](../reviews/alarm-server-decision-impact-2026-11-25.md)§4a。現行の製品 host の警報 Engine は警報サーバーができるまでの暫定である（[段階3の警報設計](runtime/alarm-stage3-design.md)§2）。初期は上流 §13.2 のSCADA server coreと同じプロセスへ同梱できる論理境界とする。Hub へ新しい履歴・警報エンジンを追加する設計にはしない。
 
 ### アラーム
 
 - リスト側: 対象設備、重要度、発生中／履歴、ACK 状態、列、ソート、詳細表示。
 - 定義側: source、しきい値、重要度、メッセージ、deadband、on / off delay、latch、enabled。故障から復帰した状態と未確認を別に扱う。
-- ACK / Shelve は Alarm Engine の操作として扱い、PLC のリセット bit と自動で同義にしない。必要なら明示 Action を設計する。
-- **しきい値警報 HH/H/L/LL は SCADA 側の設定・判定。** スナップショット §11.2 の 2026-10-08 決定を優先し、同文書 §9.5 に残る古い「Alarm 条件も Hub computed tag」への一律集約は継承しない。一般の表示式・重い共通計算の方針とは区別する。
+- ACK / Shelve は警報サーバー（暫定は製品 host の Engine）の操作として扱い、PLC のリセット bit と自動で同義にしない。必要なら明示 Action を設計する。
+- **しきい値警報 HH/H/L/LL は、設定（編集の正本）は SCADA の Project、運転時の判定は警報サーバー。** 現行の製品 host の暫定 Engine が判定するのは警報サーバーができるまでで、v1.1 で SCADA 側に判定を新設しない（#725、2026-11-24）。Hub は判定しない。スナップショット §11.2 の 2026-10-08 決定（Hub はしきい値を持たない）を優先し、同文書 §9.5 に残る古い「Alarm 条件も Hub computed tag」への一律集約は継承しない。一般の表示式・重い共通計算の方針とは区別する。
 
 ### イベント一覧
 
@@ -458,4 +458,4 @@ Project0.34.0でSymbol定義内のPNG／JPEGを保存・表示し、原本同梱
 
 ## 2026-11-01の責務詳細化
 
-ユーザーとの確認により、時系列の継続記録・保持・検索・History APIはHistorianの責務として論理分離する。初期はSCADAサーバと同一プロセスへ同梱してよく、画面はAPIから読む。§6のSCADA server側のHistory APIはこの境界へ詳細化し、Hubへ追加しない。警報評価・ACK・常時Actionと警報／操作イベントの責務はSCADAサーバに残す。ChronoGazerの保存・検索・トレンド資産は適合する部分を共通利用し、不足は新設して後日の還元対象とする。[P5のHistorian／Trend契約](runtime/historian-trend-contract.md)と[共通利用調査](../reviews/chronogazer-historian-reuse.md)で責務と後続の実装条件を整理する。Historianや正式Hostの実装完了を意味しない。
+ユーザーとの確認により、時系列の継続記録・保持・検索・History APIはHistorianの責務として論理分離する。初期はSCADAサーバと同一プロセスへ同梱してよく、画面はAPIから読む。§6のSCADA server側のHistory APIはこの境界へ詳細化し、Hubへ追加しない。常時Actionと操作イベントの責務はSCADAサーバに残す。警報評価・ACK・警報イベントの正本は #725 の決定（2026-11-24）で別の警報サーバーへ移り、長く残す警報の履歴は ChronoGazer の出来事の Parquet になる（§6）。ChronoGazerの保存・検索・トレンド資産は適合する部分を共通利用し、不足は新設して後日の還元対象とする。[P5のHistorian／Trend契約](runtime/historian-trend-contract.md)と[共通利用調査](../reviews/chronogazer-historian-reuse.md)で責務と後続の実装条件を整理する。Historianや正式Hostの実装完了を意味しない。
