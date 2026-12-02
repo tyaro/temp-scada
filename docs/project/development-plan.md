@@ -177,7 +177,7 @@ Banto v7.9.0 の `@banto/dock-svelte`（`ThreePaneDock`、パネルの中身を�
 - D2: `<main>` の内側を `ThreePaneDock` に替え、左3タブを別パネルにする。キャンバスの寸法の測定を中央の中へ移し、パネルのセレクタに頼る e2e を直す。`main.ts` の `mount(App, …)` の形は変えない。
 - D3: 配置の自動保存、「標準に戻す」・「表示」メニュー。`panel-widths.ts` を外す。
 - D4: 浮動・再ドッキングを解禁し、自前の `floating-panel*`・`FloatingPanelHeader`・`inspector-layout.ts` と placement の設定キーを消す。作図ジェスチャとの排他、部品パレットからの DnD、倍率の中心の受入。✕で隠す（フォームを保つ）のと、明示的な `closePanel`（フォームを捨てる）は別の挙動なので、後者を使うなら確認と取消を受入に含める（#329 のオーナー注記）。
-- D5（任意）: 参照パネルを下の追加パネルへ。設計は[タグ参照パネルを dock の下の追加パネルにする](../design/editor/reference-panel-dock-design.md)（2026-12-03）。
+- D5（任意）: 参照パネルを下の追加パネルへ。設計は[タグ参照パネルを dock の左のタブにする](../design/editor/reference-panel-dock-design.md)（2026-12-03。ユーザーの判断で下ではなく左のタブにした）。
 
 Runtime 窓は対象外（並べ替えるパネルが無い）。警報・トレンドを常設パネルにする v1.1 の段階で、`arrange={false}` と管理者が整えた配置として再検討する。
 
