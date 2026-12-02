@@ -16,6 +16,7 @@
   import ImagePainting from "./ImagePainting.svelte";
   import Primitive from "./Primitive.svelte";
   import TrendPainting from "./TrendPainting.svelte";
+  import type { LiveTrendHost } from "./history/live-trend-state.svelte";
   import NavButtonPainting from "./NavButtonPainting.svelte";
   import AlarmBadgePainting from "./AlarmBadgePainting.svelte";
   import AlarmBannerPainting from "./AlarmBannerPainting.svelte";
@@ -41,6 +42,8 @@
     navHistory,
     buzzerAvailable = false,
     background,
+    live,
+    livePath,
   }: {
     object: ScreenObject;
     symbols?: SymbolDefinition[];
@@ -67,6 +70,10 @@
     buzzerAvailable?: boolean;
     /** この配置を描く画面の背景色（数値の警報の色の組を選ぶ）。 */
     background?: string;
+    /** トレンドの常時表示（#359 L4c）。Runtime の主画面の配置だけに渡す。 */
+    live?: LiveTrendHost;
+    /** 常時表示の配置の展開済みの path（`live` と組で渡す）。 */
+    livePath?: string;
   } = $props();
 </script>
 
@@ -171,6 +178,8 @@
   </svg>
 {:else if "width" in object && object.shape.type === "trend"}
   <TrendPainting
+    {live}
+    path={livePath}
     onopen={onopentrend ? () => onopentrend?.(object.id) : undefined}
     width={object.width}
     height={object.height}

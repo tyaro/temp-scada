@@ -7,12 +7,9 @@
   } from "@banto-industrial/trend";
   import type { HistoryPresentation } from "./presentation";
   import { historyTime } from "./trend-model";
-  import {
-    historyTrendPens,
-    nearestColorSlots,
-    type Rgb,
-  } from "./trend-adapter";
+  import { historyTrendPens, nearestColorSlots } from "./trend-adapter";
   import RawTrendView from "./RawTrendView.svelte";
+  import { chartPalette, watchChartPalette } from "./chart-palette.svelte";
   import type { TrendPen } from "../trend-definitions";
 
   // #359: minmax の描画は共通部品 TrendChart。全系列を 1 枚に重ね、範囲は取得した query に固定する。
@@ -63,31 +60,8 @@
     seriesId;
 
   // 部品は色の枠しか受けないので、テーマの枠の計算後の色から近い枠を選ぶ（banto-industrial#1272 までのつなぎ）。
-  let palette = $state<(Rgb | null)[]>([]);
-  function readPalette() {
-    const probe = document.createElement("span");
-    probe.style.display = "none";
-    document.body.append(probe);
-    palette = Array.from({ length: 8 }, (_, index) => {
-      probe.style.color = `var(--banto-chart-${index + 1})`;
-      const match = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(
-        getComputedStyle(probe).color,
-      );
-      return match
-        ? [Number(match[1]), Number(match[2]), Number(match[3])]
-        : null;
-    });
-    probe.remove();
-  }
-  onMount(() => {
-    readPalette();
-    const observer = new MutationObserver(readPalette);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme", "class", "style"],
-    });
-    return () => observer.disconnect();
-  });
+  onMount(watchChartPalette);
+  const palette = $derived(chartPalette());
 
   const trendPens = $derived(result ? historyTrendPens(result) : []);
   const chartPens = $derived.by((): ChartPen[] => {

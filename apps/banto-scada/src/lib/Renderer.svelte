@@ -62,6 +62,7 @@
   import ScreenView from "./ScreenView.svelte";
   import ScreenBackground from "./ScreenBackground.svelte";
   import ObjectPainting from "./ObjectPainting.svelte";
+  import type { LiveTrendHost } from "./history/live-trend-state.svelte";
   import LineJunctionDots from "./LineJunctionDots.svelte";
   import { screenJunctions } from "./line-junction";
   import { screenHopPaths } from "./line-hop";
@@ -81,6 +82,7 @@
     currentScreenId,
     navHistory,
     buzzerAvailable = false,
+    live,
     screens = [],
     equipmentContext,
     images,
@@ -116,6 +118,8 @@
     navHistory?: NavHistoryState;
     /** ブザー停止を送れる（警報の host がある）。無ければブザー停止のボタンは押せない。 */
     buzzerAvailable?: boolean;
+    /** トレンドの常時表示（#359 L4c）。Runtime の主画面だけに渡す（画面の配置だけが受ける）。 */
+    live?: LiveTrendHost;
     screens?: Screen[];
     equipmentContext?: EquipmentContext;
     images?: ReadonlyMap<
@@ -984,6 +988,10 @@
         {:else}
           <ObjectPainting
             onopentrend={!editable ? onopentrend : undefined}
+            live={!editable && "background" in screen ? live : undefined}
+            livePath={"background" in screen
+              ? `${screen.id}/${object.id}`
+              : undefined}
             object={visual}
             currentScreenId={currentScreenId ??
               ("background" in screen ? screen.id : undefined)}
