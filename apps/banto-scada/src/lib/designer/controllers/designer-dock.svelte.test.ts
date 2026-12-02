@@ -100,6 +100,23 @@ function setup(narrow = false, workScreen = { shown: false }) {
 }
 
 describe("createDesignerDock", () => {
+  it("does not change the tag references' own choice when the left panels are hidden or shown on a work screen", async () => {
+    const workScreen = { shown: true };
+    const { controller, release } = setup(false, workScreen);
+    // 隠していたタグ参照は、作業画面で左パネルを表示しても出す希望にならない。
+    void controller.setSidebar(false);
+    await release();
+    void controller.setSidebar(true);
+    await release();
+    expect(controller.isLeftPaneShown("references")).toBe(false);
+    expect(controller.showSidebar).toBe(true);
+    // 出していたタグ参照は、作業画面で左パネルを隠しても出す希望のまま。
+    await controller.showLeftPane("references");
+    void controller.setSidebar(false);
+    await release();
+    expect(controller.isLeftPaneShown("references")).toBe(true);
+    expect(controller.showSidebar).toBe(false);
+  });
   it("keeps the tag references hidden while a work screen is shown and shows them after it", async () => {
     const workScreen = { shown: true };
     const { controller, visible, calls, release } = setup(false, workScreen);

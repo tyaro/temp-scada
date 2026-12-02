@@ -117,6 +117,7 @@ export function designerDockLayout(
  */
 export function usableDesignerLayout(saved: string | null): string | null {
   if (saved === null) return null;
+  saved = withReferencesPane(saved);
   const { status } = reconcileThreePaneLayout(saved, {
     hostWidth: 0,
     panels: {
@@ -143,6 +144,71 @@ export function usableDesignerLayout(saved: string | null): string | null {
     },
   });
   return status === "default" ? null : saved;
+}
+
+/**
+ * D5 より前の保存値（タグ参照の pane が無い）に、タグ参照を左のパネルの組のタブとして足す。
+ * dock の照らし合わせは保存値に無い追加パネルを閉じた浮動として補うので、そのままでは
+ * 初めて開いたときに浮いて出る（#422 レビュー）。配置と幅はそのまま。左のパネルのタブの組
+ * （無ければ単独の Project）が docked に無いとき・形が読めないときは値をそのまま返す。
+ */
+export function withReferencesPane(saved: string): string {
+  type Node = DockNode;
+  let value: {
+    panels?: unknown;
+    layout?: { docked?: Node | null; floating?: { id: string }[] };
+  };
+  try {
+    value = JSON.parse(saved);
+  } catch {
+    return saved;
+  }
+  const id = DESIGNER_PANE_IDS.references;
+  const layout = value?.layout;
+  if (!Array.isArray(value?.panels) || !layout?.docked) return saved;
+  if (value.panels.includes(id)) return saved;
+  const leftIds = new Set<string>(
+    DESIGNER_LEFT_PANES.filter((pane) => pane !== "references").map(
+      (pane) => DESIGNER_PANE_IDS[pane],
+    ),
+  );
+  const node: DockPanelNode = {
+    type: "panel",
+    id,
+    title: DESIGNER_PANE_TITLES.references,
+  };
+  let added = false;
+  const visit = (current: Node): Node => {
+    if (added) return current;
+    if (current.type === "tabs") {
+      if (!current.children.some((child) => leftIds.has(child.id)))
+        return current;
+      added = true;
+      return { ...current, children: [...current.children, node] };
+    }
+    if (current.type === "panel") {
+      if (current.id !== DESIGNER_PANE_IDS.project) return current;
+      added = true;
+      return {
+        type: "tabs",
+        id: LEFT_TABS_ID,
+        activeIndex: 0,
+        children: [current, node],
+      };
+    }
+    return { ...current, children: current.children.map(visit) };
+  };
+  const docked = visit(layout.docked);
+  if (!added) return saved;
+  return JSON.stringify({
+    ...value,
+    panels: [...value.panels, id],
+    layout: {
+      ...layout,
+      docked,
+      floating: (layout.floating ?? []).filter((window) => window.id !== id),
+    },
+  });
 }
 
 /**

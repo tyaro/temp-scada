@@ -421,8 +421,9 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
       const target = view;
       if (!target || owner.get(pane) !== id) return;
       await send(target, pane, true);
-      // 待つ間に別の引き出しを明示に開いていれば、それを奪わない。
-      if (view === target && host.narrow && flyoutIntent.id === id)
+      // 待つ間に別の引き出しを明示に開いていれば、それを奪わない。端の帯にあるなら
+      // （狭い表示、または広い表示でピンを外した pane）引き出しを開く。
+      if (view === target && flyoutIntent.id === id)
         openBandFlyout(target, pane);
     });
   }
@@ -455,7 +456,11 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
     },
     /** 左のパネルが 1 つでも出ている（編集モードの「左パネル」）。 */
     get showSidebar() {
-      return DESIGNER_LEFT_PANES.some((pane) => left[pane]);
+      // 作業画面の表示中に隠しているタグ参照は数えない（「左パネルを隠す／表示」の判定）。
+      return DESIGNER_LEFT_PANES.some(
+        (pane) =>
+          left[pane] && !(pane === "references" && host.workScreenShown),
+      );
     },
     /** 表に出ている左のパネル（文脈の鍵の失効に使う）。 */
     get activePanel() {
@@ -467,7 +472,9 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
         project: visible,
         layers: visible,
         parts: visible,
-        references: visible,
+        // 作業画面の表示中はタグ参照を隠しているので、その表示の希望は変えない
+        // （#423 レビュー。戻ったときに隠していたものが開く・開いていたものが消えるのを防ぐ）。
+        references: host.workScreenShown ? left.references : visible,
       });
     },
     /** 左の 4 つの表示（「補助パネルをすべて隠す」の前の控え）。 */
@@ -479,6 +486,17 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
     /** 左のパネルの 1 つを出しているか（「表示」メニューの個別の項目）。 */
     isLeftPaneShown(pane: DesignerLeftPane): boolean {
       return left[pane];
+    },
+    /**
+     * 左のパネルの 1 つの中身が今見えているか（タブの組なら表のタブ、端の帯なら引き出しが
+     * 開いている）。状態行の「タグ参照」ボタンが、見えていれば隠し、裏にあれば表に出すのに使う。
+     */
+    isLeftPaneFront(pane: DesignerLeftPane): boolean {
+      const target = view;
+      if (!target || !desired(pane) || !shown(target, pane)) return false;
+      const id = DESIGNER_PANE_IDS[pane];
+      if (dock.isAutoHidden(id)) return dock.flyoutPanel === id;
+      return front.includes(pane);
     },
     /**
      * 左のパネルの 1 つを出して表のタブにする（部品パレットへの移動・「表示」メニュー）。

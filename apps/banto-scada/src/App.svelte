@@ -401,8 +401,6 @@
     },
   });
   const showSidebar = $derived(designerDock.showSidebar);
-  // タグ参照は左のパネルの 1 つ（#331 D5）。作業画面の表示中は dock から隠すが、この値は保つ。
-  const showReferences = $derived(designerDock.isLeftPaneShown("references"));
   const activePanel = $derived(designerDock.activePanel);
   let designerNarrow = $state(false);
   let designerThreePane = $state.raw<ReturnType<typeof ThreePaneDock>>();
@@ -1275,9 +1273,11 @@
     },
   });
 
-  // 状態行のタグ参照ボタン: 左のタグ参照のパネルを出す（表のタブにする）・隠す（#331 D5）。
+  // 状態行のタグ参照ボタン: 中身が見えていれば隠し、隠れている・ほかのタブの裏・端の帯に
+  // しまってあるときは表に出す（#331 D5、#423 レビュー）。
+  const referencesFront = $derived(designerDock.isLeftPaneFront("references"));
   function toggleReferences() {
-    setLeftPaneVisibility("references", !showReferences);
+    setLeftPaneVisibility("references", !referencesFront);
   }
 
   // 左ペインの「タグ参照一覧を開く」。W10: 作業画面の表示中は画面タブを選んでからタグ参照を出す。
@@ -3670,7 +3670,7 @@
             !workScreenShown}
           referenceCount={references.length}
           {referenceUsageCount}
-          referencesExpanded={showReferences}
+          referencesExpanded={referencesFront}
           ontogglereferences={toggleReferences}
         />
       </div>
