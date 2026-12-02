@@ -69,8 +69,8 @@
     /** Runtime の host の運転操作（段階3 §8）。Editor の運転表示では模擬の host（O3c-2）。 */
     operations?: OperationHost;
     /**
-     * トレンドの常時表示（#359 L4c）。主画面の配置だけに渡す（枠・画面の小窓・埋め込みの画面は
-     * L5 まで静的カードのまま）。Runtime だけが渡す。
+     * トレンドの常時表示（#359 L4c・L5）。主画面・枠（ヘッダー／フッター）・画面の小窓と、
+     * それらの埋め込みの画面の中の配置が受ける。
      */
     live?: LiveTrendHost;
   } = $props();
@@ -161,7 +161,7 @@
 
 <svelte:window onkeydown={escape} />
 
-{#snippet region(screen: Screen, box: Box, role: string)}
+{#snippet region(screen: Screen, box: Box, role: "header" | "main" | "footer")}
   <div class="region" data-operator-region={role} style={place(box)}>
     {#key screen.id}
       <Renderer
@@ -175,11 +175,13 @@
         currentScreenId={currentId}
         {navHistory}
         buzzerAvailable={!!onsilencebuzzer}
-        live={role === "main" ? live : undefined}
+        {live}
+        liveRegion={role}
+        embeddedTrendLinks
         onnavigate={navigate}
         onopenequipment={openEquipment}
         onopentrend={onopentrend
-          ? (objectId) => onopentrend(screen.id, objectId)
+          ? (objectId, screenId) => onopentrend(screenId ?? screen.id, objectId)
           : undefined}
       />
     {/key}
@@ -249,6 +251,7 @@
       {project}
       {images}
       {readings}
+      {live}
       {equipmentContext}
       {onmessage}
       {onopentrend}

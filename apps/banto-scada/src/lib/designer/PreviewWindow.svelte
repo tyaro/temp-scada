@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { LiveTrendHost } from "../history/live-trend-state.svelte";
   import { equipmentUsages, type EquipmentUsage } from "../equipment";
   import EquipmentReadDetails from "./EquipmentReadDetails.svelte";
   import EquipmentOperationRows from "./EquipmentOperationRows.svelte";
@@ -22,6 +23,7 @@
     rank,
     images,
     readings,
+    live,
     equipmentContext,
     onopenusage,
     onopentrend,
@@ -42,6 +44,8 @@
       { url: string; width: number; height: number }
     >;
     readings?: TagReadings;
+    /** トレンドの常時表示（#359 L5）。運転表示の画面の小窓だけに渡す。 */
+    live?: LiveTrendHost;
     equipmentContext?: EquipmentContext;
     onopenusage?: (usage: EquipmentUsage) => void;
     /** Runtime の host の運転操作。あれば機器の小窓に操作の行を出す（段階3 §8）。 */
@@ -266,6 +270,7 @@
         symbols={project.symbols}
         {images}
         {readings}
+        {live}
         trends={project.trends}
       />
     </div>

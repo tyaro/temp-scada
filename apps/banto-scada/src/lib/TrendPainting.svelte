@@ -16,7 +16,7 @@
     height: number;
     definition?: TrendDefinition;
     onopen?: () => void;
-    /** The always-on trend (#359 L4c): only where it runs (Runtime's main screen). */
+    /** The always-on trend (#359 L4c・L5): only in the operator view. */
     live?: LiveTrendHost;
     /** The placement's expanded path (screen and object), with `live`. */
     path?: string;

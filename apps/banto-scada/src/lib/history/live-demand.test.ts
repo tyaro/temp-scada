@@ -5,7 +5,11 @@ import type { TrendDefinition } from "../trend-definitions";
 import {
   LIVE_SERIES_GRACE_MS,
   LiveDemand,
+  liveEmbeddedPath,
+  livePathOfKey,
+  livePathRank,
   livePlacementKey,
+  livePlacementPath,
 } from "./live-demand";
 import { livePlan, liveSeriesIds } from "./live-plan";
 import type { HistoryContext } from "./workspace-model";
@@ -48,6 +52,39 @@ describe("placements", () => {
       livePlacementKey("main/1", "trend:2"),
     );
     expect(livePlacementKey("a", "b/c")).not.toBe(livePlacementKey("a/b", "c"));
+  });
+});
+
+describe("placement paths (L5)", () => {
+  it("keeps the main screen's bare path and prefixes the other regions", () => {
+    expect(livePlacementPath("main", "s", "o")).toBe("s/o");
+    expect(livePlacementPath("header", "s", "o")).toBe("header:s/o");
+    expect(livePlacementPath("popup", "s", "o")).toBe("popup:s/o");
+    expect(liveEmbeddedPath("footer:s/v", "c")).toBe("footer:s/v/c");
+    // The same screen as main and header, and the same child in two embeds.
+    const paths = [
+      livePlacementPath("main", "s", "o"),
+      livePlacementPath("header", "s", "o"),
+      liveEmbeddedPath(livePlacementPath("main", "s", "v1"), "c"),
+      liveEmbeddedPath(livePlacementPath("main", "s", "v2"), "c"),
+    ];
+    expect(new Set(paths).size).toBe(4);
+  });
+
+  it("ranks main → frame → embedded → Popup → embedded in a Popup", () => {
+    const ranked = [
+      liveEmbeddedPath(livePlacementPath("popup", "p", "v"), "c"),
+      livePlacementPath("popup", "p", "o"),
+      liveEmbeddedPath(livePlacementPath("header", "h", "v"), "c"),
+      livePlacementPath("footer", "f", "o"),
+      livePlacementPath("header", "h", "o"),
+      livePlacementPath("main", "s", "o"),
+    ].map(livePathRank);
+    expect(ranked).toEqual([4, 3, 2, 1, 1, 0]);
+  });
+
+  it("reads the path back from a placement key", () => {
+    expect(livePathOfKey(livePlacementKey("popup:s/o", "t"))).toBe("popup:s/o");
   });
 });
 

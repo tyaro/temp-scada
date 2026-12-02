@@ -63,6 +63,7 @@
   import ScreenBackground from "./ScreenBackground.svelte";
   import ObjectPainting from "./ObjectPainting.svelte";
   import type { LiveTrendHost } from "./history/live-trend-state.svelte";
+  import { livePlacementPath, type LiveRegion } from "./history/live-demand";
   import LineJunctionDots from "./LineJunctionDots.svelte";
   import { screenJunctions } from "./line-junction";
   import { screenHopPaths } from "./line-hop";
@@ -83,6 +84,8 @@
     navHistory,
     buzzerAvailable = false,
     live,
+    liveRegion = "main",
+    embeddedTrendLinks = false,
     screens = [],
     equipmentContext,
     images,
@@ -102,7 +105,10 @@
     screen: Screen | SymbolDefinition;
     symbols?: SymbolDefinition[];
     trends?: readonly TrendDefinition[];
-    onopentrend?: (objectId: string) => void;
+    /** 履歴を開く。埋め込みの画面の中の配置（`embeddedTrendLinks` のときだけ）は、埋め込み元の画面 ID を添えて呼ぶ。 */
+    onopentrend?: (objectId: string, screenId?: string) => void;
+    /** 埋め込みの画面の中のトレンドからも履歴を開く（運転表示だけ、#359 L5a）。表示確認の埋め込みは従来どおり押せない。 */
+    embeddedTrendLinks?: boolean;
     /** 表示プレビューで、機器を関連付けた Symbol を押したときに呼ぶ。編集中は呼ばない。 */
     /** `placement` は押した配置（段階3の運転操作の要求に使う）。 */
     onopenequipment?: (
@@ -118,8 +124,10 @@
     navHistory?: NavHistoryState;
     /** ブザー停止を送れる（警報の host がある）。無ければブザー停止のボタンは押せない。 */
     buzzerAvailable?: boolean;
-    /** トレンドの常時表示（#359 L4c）。Runtime の主画面だけに渡す（画面の配置だけが受ける）。 */
+    /** トレンドの常時表示（#359 L4c・L5）。運転表示の主画面・枠に渡す（画面の配置と埋め込みの中の配置が受ける）。 */
     live?: LiveTrendHost;
+    /** 常時表示の配置の path の領域（主画面・ヘッダー・フッター）。 */
+    liveRegion?: LiveRegion;
     screens?: Screen[];
     equipmentContext?: EquipmentContext;
     images?: ReadonlyMap<
@@ -865,17 +873,34 @@
   function position(object: ScreenObject) {
     return `translate(${object.x + (editable && !connectionPreviews && drag?.ids.includes(object.id) ? drag.dx : 0)} ${object.y + (editable && !connectionPreviews && drag?.ids.includes(object.id) ? drag.dy : 0)})`;
   }
+  // A trend's "open history" button makes the screen a group, also when the
+  // trend sits only inside an embedded screen whose trends open (#359 L5a).
+  const opensTrend = $derived.by(() => {
+    const visible = screen.objects.filter((object) => object.visible !== false);
+    return visible.some(
+      (object) =>
+        object.shape.type === "trend" ||
+        (embeddedTrendLinks &&
+          object.shape.type === "screenView" &&
+          !!screens
+            .find(
+              (row) =>
+                object.shape.type === "screenView" &&
+                row.id === object.shape.screenId,
+            )
+            ?.objects.some(
+              (child) =>
+                child.visible !== false && child.shape.type === "trend",
+            )),
+    );
+  });
 </script>
 
 <svelte:window onkeydown={cancelKey} />
 <svg
   bind:this={svgElement}
   style:--canvas-accent={colors.selection}
-  role={(onopentrend &&
-    !editable &&
-    screen.objects.some(
-      (object) => object.visible !== false && object.shape.type === "trend",
-    )) ||
+  role={(onopentrend && !editable && opensTrend) ||
   screen.objects.some(
     (object) =>
       object.visible !== false &&
@@ -984,13 +1009,20 @@
               {readings}
               {equipmentContext}
               {trends}
+              onopentrend={!editable && embeddedTrendLinks && onopentrend
+                ? (childId) => onopentrend(childId, source.id)
+                : undefined}
+              live={!editable && "background" in screen ? live : undefined}
+              livePath={"background" in screen
+                ? livePlacementPath(liveRegion, screen.id, object.id)
+                : undefined}
             />{/if}
         {:else}
           <ObjectPainting
             onopentrend={!editable ? onopentrend : undefined}
             live={!editable && "background" in screen ? live : undefined}
             livePath={"background" in screen
-              ? `${screen.id}/${object.id}`
+              ? livePlacementPath(liveRegion, screen.id, object.id)
               : undefined}
             object={visual}
             currentScreenId={currentScreenId ??
