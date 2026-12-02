@@ -254,3 +254,80 @@ for (const theme of ["light", "dark"])
     await expect(sidebar(page)).toBeVisible();
     await expect(inspector(page)).toBeVisible();
   });
+
+// #331 D3b: 「表示」メニューで左の 3 つを 1 つずつ出す・隠す。
+test("view menu toggles each left pane on its own and restores one hidden by the dock close", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await edit(page);
+  const layers = page.locator("#designer-layers-panel");
+  const project = page.locator("#designer-project-panel");
+  const layersTab = page.getByRole("tab", { name: "レイヤー", exact: true });
+  await menu(page, "レイヤーを隠す");
+  await expect(layersTab).toHaveCount(0);
+  await expect(project).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: "部品", exact: true }),
+  ).toBeVisible();
+  // 個別に隠しても「左パネル」は表示中のまま。
+  await menu(page, "レイヤーを表示");
+  await expect(layers).toBeVisible();
+  await expect(layersTab).toHaveAttribute("aria-selected", "true");
+  await expect(layers).toBeFocused();
+
+  // dock の ✕ で隠した部品も「表示」メニューから戻せる。
+  await page.getByRole("tab", { name: "部品", exact: true }).click();
+  await page.getByRole("button", { name: "部品を隠す", exact: true }).click();
+  await expect(
+    page.getByRole("tab", { name: "部品", exact: true }),
+  ).toHaveCount(0);
+  await menu(page, "部品を表示");
+  await expect(page.locator("#designer-parts-panel")).toBeVisible();
+
+  // 3 つとも隠すと「左パネル」も非表示になり、「左パネルを表示」で全部戻る。
+  for (const name of ["プロジェクト", "レイヤー", "部品"])
+    await menu(page, `${name}を隠す`);
+  await expect(sidebar(page)).toBeHidden();
+  await menu(page, "左パネルを表示");
+  for (const name of ["プロジェクト", "レイヤー", "部品"])
+    await expect(page.getByRole("tab", { name, exact: true })).toBeVisible();
+});
+
+test("view menu slides out a left pane from the edge band in the narrow layout", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  await edit(page);
+  const parts = page.locator("#designer-parts-panel");
+  await expect(page.locator('[data-dock-band-tab="parts"]')).toBeVisible();
+  await expect(parts).toBeHidden();
+  // 帯にあるだけ（表示中）なので項目は「隠す」。帯から出すには一度隠して表示する。
+  await menu(page, "部品を隠す");
+  await expect(page.locator('[data-dock-band-tab="parts"]')).toHaveCount(0);
+  await menu(page, "部品を表示");
+  await expect(parts).toBeVisible();
+  await expect(parts).toBeFocused();
+});
+
+// #418 レビュー: 「元の表示に戻す」は個別に隠したパネルを隠したままにする。
+test("restoring after hide-all keeps a left pane hidden on its own hidden", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await edit(page);
+  await menu(page, "レイヤーを隠す");
+  await menu(page, "補助パネルをすべて隠す");
+  await expect(sidebar(page)).toBeHidden();
+  await menu(page, "補助パネルを元の表示に戻す");
+  await expect(
+    page.getByRole("tab", { name: "プロジェクト", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: "部品", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: "レイヤー", exact: true }),
+  ).toHaveCount(0);
+  await expect(inspector(page)).toBeVisible();
+});

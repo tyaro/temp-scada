@@ -253,6 +253,16 @@ D3 を 2 つに分けた。D3a は配置の自動保存と幅の扱い、D3b は
 
 残り: D3b（「表示」メニューに pane ごとの表示の項目。`viewMenuItems` を使うか、`designer-dock` の依頼の順序を保つ形で足すか）、D4。
 
+### D3b の結果（2026-12-03・日本時間）
+
+- 「表示」メニューの「左パネルを隠す／表示」の後に、左の 3 つ（プロジェクト・レイヤー・部品）を 1 つずつ出す・隠す項目を足した（編集モードだけ。プロパティは既存の「プロパティを隠す／表示」）。dock の ✕ で隠した pane もここから戻せる。
+- 上流の `viewMenuItems` は使っていない: 項目の選択が dock の `choose` を直接呼び、「標準に戻す」が dock 自身の既定（`resetLayout`）へ戻すので、`designer-dock` の依頼の順序（pane ごとに新しい依頼が勝つ・表のタブの意図）と Designer の既定の配置（`restoreLayout`）を通らない。代わりに `designer-dock` に `setLeftPane`（出すときは `showLeftPane`、隠すときはその pane だけを `pushLeft`）と `isLeftPaneShown` を足した。古い一括の表示を待つ間に出した個別の非表示が勝つ（`designer-dock.svelte.test.ts`）。
+- 出すとそのパネルが表のタブになり、フォーカスが移る。隠すとフォーカスは常設メニューへ。個別の切り替えは「補助パネルをすべて隠す」の一時的な一括非表示を終える（ほかの個別の切り替えと同じ）。「補助パネルをすべて隠す」は左の 3 つの個別の表示も控え、「補助パネルを元の表示に戻す」は個別に隠していたものを隠したままにする（#418 レビュー。「左パネルを表示」は 3 つとも戻す）。3 つとも隠すと「左パネル」も非表示になり、「左パネルを表示」で 3 つとも戻る。
+- `showLeftPane` は狭い表示では引き出しも開くようにした（端の帯にあるだけでは中身が見えない。部品パレットへの移動も同じ）。後から別の引き出しを明示に開いていれば奪わない。狭い表示で帯にある pane は「表示中」なので、項目は「…を隠す」になる（帯のタブで引き出す）。
+- e2e: `panel-visibility.spec.ts` に、個別の切り替え・✕ で隠した pane の復帰・3 つとも隠したときの「左パネル」と、狭い表示で隠した pane を出すと引き出しが開くことを足した。
+
+残り: D4。
+
 ## #359 トレンド共通部品の実証（2026-11-21・日本時間）
 
 banto-industrial の `@banto-industrial/trend`（`trend-v0.1.0`、Issue [#359](https://github.com/tyaro/temp-scada/issues/359)）を依存に足し、開発用のページ `apps/banto-scada/probes/trend.html` で `TrendChart` を描いた。データは模擬の source が H1 の minmax の応答を作り（表示範囲は H1 の 1 回の問い合わせの上限 1 時間に収め、区間の数は整数にする。1 時間を超えて見せるときの問い合わせの分割は別に決める）、`parseHistoryContract` で契約どおりか確かめてから `lib/history/trend-adapter.ts` で部品の区間へ写し、部品の `createRangeLoader` で読み直す。製品画面（`TrendView.svelte`・HistoryWorkspace）は変えていない。試験は `trend-adapter.test.ts`（H1 の共通 fixture を含む 24 件）と `e2e/trend-probe.spec.ts`（Playwright の Chromium で 5 件合格。初期の 1 時間からの縮小と、端数の出る拡大の繰り返しを含む）。
