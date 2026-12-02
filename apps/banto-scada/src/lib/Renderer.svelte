@@ -104,7 +104,8 @@
     screen: Screen | SymbolDefinition;
     symbols?: SymbolDefinition[];
     trends?: readonly TrendDefinition[];
-    onopentrend?: (objectId: string) => void;
+    /** 履歴を開く。埋め込みの画面の中の配置は、埋め込み元の画面 ID を添えて呼ぶ。 */
+    onopentrend?: (objectId: string, screenId?: string) => void;
     /** 表示プレビューで、機器を関連付けた Symbol を押したときに呼ぶ。編集中は呼ばない。 */
     /** `placement` は押した配置（段階3の運転操作の要求に使う）。 */
     onopenequipment?: (
@@ -988,6 +989,9 @@
               {readings}
               {equipmentContext}
               {trends}
+              onopentrend={!editable && onopentrend
+                ? (childId) => onopentrend(childId, source.id)
+                : undefined}
               live={!editable && "background" in screen ? live : undefined}
               livePath={"background" in screen
                 ? livePlacementPath(liveRegion, screen.id, object.id)

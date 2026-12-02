@@ -33,7 +33,7 @@
     onframe,
     onclose,
   }: {
-    onopentrend?: (objectId: string) => void;
+    onopentrend?: (objectId: string, screenId?: string) => void;
     entry: PreviewPopup;
     screen?: Screen;
     project: Project;

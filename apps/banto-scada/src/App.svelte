@@ -3601,8 +3601,11 @@
         <div class="canvas-area" class:covered={workScreenShown}>
           {#key workspaceGeneration}
             <CanvasWorkspace
-              onopentrend={(objectId) =>
-                recordingTrend.openTrendHistory(screen.id, objectId)}
+              onopentrend={(objectId, screenId) =>
+                recordingTrend.openTrendHistory(
+                  screenId ?? screen.id,
+                  objectId,
+                )}
               onopenequipment={mode === "preview" && !menuBlocked
                 ? (id, origin, placement) =>
                     previewPopups?.showEquipment(id, origin, placement)
