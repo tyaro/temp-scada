@@ -309,3 +309,25 @@ test("view menu slides out a left pane from the edge band in the narrow layout",
   await expect(parts).toBeVisible();
   await expect(parts).toBeFocused();
 });
+
+// #418 レビュー: 「元の表示に戻す」は個別に隠したパネルを隠したままにする。
+test("restoring after hide-all keeps a left pane hidden on its own hidden", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await edit(page);
+  await menu(page, "レイヤーを隠す");
+  await menu(page, "補助パネルをすべて隠す");
+  await expect(sidebar(page)).toBeHidden();
+  await menu(page, "補助パネルを元の表示に戻す");
+  await expect(
+    page.getByRole("tab", { name: "プロジェクト", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: "部品", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: "レイヤー", exact: true }),
+  ).toHaveCount(0);
+  await expect(inspector(page)).toBeVisible();
+});

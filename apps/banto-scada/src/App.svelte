@@ -636,7 +636,14 @@
     inspector: boolean;
     references: boolean;
   };
-  let previousPanels = $state<AuxVisibility | null>(null);
+  /**
+   * 「補助パネルをすべて隠す」の前の表示。左は 3 つを個別に控え、「元の表示に戻す」で
+   * 個別に隠していたものは隠したままにする（#418 レビュー）。
+   */
+  type PreviousPanels = AuxVisibility & {
+    leftPanes: Record<DesignerLeftPane, boolean>;
+  };
+  let previousPanels = $state<PreviousPanels | null>(null);
   let sidebarPanel = $state<HTMLElement>();
   /** 表に出ている左のパネル（Project を優先）。 */
   function frontSidebarPane(): HTMLElement | undefined {
@@ -656,13 +663,17 @@
     };
   }
   function setAuxPanelVisibility(
-    patch: Partial<AuxVisibility>,
+    patch: Partial<AuxVisibility> & {
+      leftPanes?: Record<DesignerLeftPane, boolean>;
+    },
     focus?: keyof AuxVisibility,
   ) {
     canvasWorkspace?.preparePanelResize();
     previousPanels = null;
     const changes: Promise<unknown>[] = [];
-    if (patch.sidebar !== undefined)
+    if (patch.leftPanes)
+      changes.push(designerDock.setLeftPanes(patch.leftPanes));
+    else if (patch.sidebar !== undefined)
       changes.push(designerDock.setSidebar(patch.sidebar));
     if (patch.inspector !== undefined) {
       showInspector = patch.inspector;
@@ -755,12 +766,14 @@
     // 隠している間に窓の幅が変わっても、dock は左右を隠す前の px で戻す（sideWidthUnit）。
     if (restore) setAuxPanelVisibility(restore);
     else if (Object.values(current).some(Boolean)) {
+      // 左の 3 つの個別の表示は隠す前に控える。
+      const leftPanes = designerDock.leftPanes();
       setAuxPanelVisibility({
         sidebar: false,
         inspector: false,
         references: false,
       });
-      previousPanels = current;
+      previousPanels = { ...current, leftPanes };
     } else
       setAuxPanelVisibility({
         sidebar: true,

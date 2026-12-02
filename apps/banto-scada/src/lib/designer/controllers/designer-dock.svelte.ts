@@ -390,6 +390,13 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
     });
   });
 
+  function setLeftPanes(
+    wants: Record<DesignerLeftPane, boolean>,
+  ): Promise<unknown> {
+    for (const pane of DESIGNER_LEFT_PANES) left[pane] = wants[pane];
+    return pushLeft(DESIGNER_LEFT_PANES.map((pane) => [pane, desired(pane)]));
+  }
+
   function showLeftPane(pane: DesignerLeftPane): Promise<unknown> {
     left[pane] = true;
     pushed.set(pane, true);
@@ -439,9 +446,18 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
     },
     /** 左のパネルをまとめて出す・隠す。出すときは隠れていたものをすべて戻す。 */
     setSidebar(visible: boolean): Promise<unknown> {
-      for (const pane of DESIGNER_LEFT_PANES) left[pane] = visible;
-      return pushLeft(DESIGNER_LEFT_PANES.map((pane) => [pane, desired(pane)]));
+      return setLeftPanes({
+        project: visible,
+        layers: visible,
+        parts: visible,
+      });
     },
+    /** 左の 3 つの表示（「補助パネルをすべて隠す」の前の控え）。 */
+    leftPanes(): Record<DesignerLeftPane, boolean> {
+      return { ...left };
+    },
+    /** 左の 3 つの表示をまとめて置き換える（控えた個別の表示へ戻す）。 */
+    setLeftPanes,
     /** 左のパネルの 1 つを出しているか（「表示」メニューの個別の項目）。 */
     isLeftPaneShown(pane: DesignerLeftPane): boolean {
       return left[pane];

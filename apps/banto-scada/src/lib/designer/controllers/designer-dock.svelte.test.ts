@@ -279,4 +279,19 @@ describe("createDesignerDock", () => {
     expect(visible[DESIGNER_PANE_IDS.parts]).toBe(false);
     expect(controller.isLeftPaneShown("parts")).toBe(false);
   });
+
+  it("puts back the individual left panes kept before hide-all (#418 review)", async () => {
+    const { controller, visible, release } = setup();
+    void controller.setLeftPane("layers", false);
+    await release();
+    const kept = controller.leftPanes();
+    void controller.setSidebar(false);
+    await release();
+    void controller.setLeftPanes(kept);
+    await release();
+    expect(visible[DESIGNER_PANE_IDS.project]).toBe(true);
+    expect(visible[DESIGNER_PANE_IDS.layers]).toBe(false);
+    expect(visible[DESIGNER_PANE_IDS.parts]).toBe(true);
+    expect(controller.isLeftPaneShown("layers")).toBe(false);
+  });
 });
