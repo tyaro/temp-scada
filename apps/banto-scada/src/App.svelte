@@ -462,6 +462,25 @@
   const activePanel = $derived(designerDock.activePanel);
   let designerNarrow = $state(false);
   let designerThreePane = $state.raw<ReturnType<typeof ThreePaneDock>>();
+  /**
+   * 編集へ入るたびに、保存した編集の配置を入れ直す。プレビュー・全画面プレビューは
+   * レイヤー・部品・プロパティを隠し、dock は隠した pane の場所を覚えないので、
+   * そのままでは既定の位置へ戻る（起動もプレビューから始まる）。各 pane の表示は
+   * アプリの状態に合わせる。
+   */
+  let designerWasEditing = false;
+  $effect(() => {
+    const editing =
+      mode === "edit" && !previewFullscreenActive && !!designerThreePane;
+    const entering = editing && !designerWasEditing;
+    designerWasEditing = editing;
+    if (!entering) return;
+    const saved = usableDesignerLayout(getSavedDesignerDockLayout());
+    if (saved === null) return;
+    untrack(() => {
+      void designerDock.restore(saved, { keepFront: false });
+    });
+  });
   /** 狭い表示・プレビューの間に「パネルの幅を標準に戻す」を選んだ（広い表示の編集へ戻ったら当てる）。 */
   let pendingWidthReset = false;
   $effect(() => {

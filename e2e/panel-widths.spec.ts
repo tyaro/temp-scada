@@ -189,7 +189,7 @@ test("a width reset chosen in the narrow display waits for the wide editor and k
   expect(await saved()).toContain('"layers"');
 });
 
-test("divider changes are saved automatically and come back after a reload", async ({
+test("divider changes and the front tab are saved and come back after a reload", async ({
   page,
 }) => {
   await start(page);
@@ -205,7 +205,61 @@ test("divider changes are saved automatically and come back after a reload", asy
   await button(page, "編集").click();
   near(await width(page, "left"), left, 4);
   near(await width(page, "right"), right, 4);
-  // 表のタブは起動時のプレビュー → 編集の切り替えで今までどおりに選び直す（保存値に従わない）。
+  await expect(
+    page.getByRole("tab", { name: "部品", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+});
+
+test("a saved docking arrangement survives the startup preview and later preview round trips", async ({
+  page,
+}) => {
+  await start(page);
+  await selectPanel(page, "部品");
+  const saved = () =>
+    page.evaluate((key) => localStorage.getItem(key) ?? "", storageKey);
+  await expect.poll(saved).toContain('"activeIndex":2');
+  // 部品をプロパティとのタブの組へ移した配置を保存値にする（画面の操作の代わり）。
+  await page.evaluate((key) => {
+    type Node = {
+      type: string;
+      id: string;
+      children?: Node[];
+      activeIndex?: number;
+    };
+    const value = JSON.parse(localStorage.getItem(key)!);
+    const root = value.layout.docked as Node;
+    const left = root.children![0];
+    const parts = left.children!.find((child) => child.id === "parts")!;
+    left.children = left.children!.filter((child) => child.id !== "parts");
+    left.activeIndex = 0;
+    const index = root.children!.findIndex((child) => child.id === "right");
+    root.children![index] = {
+      type: "tabs",
+      id: "test:right-tabs",
+      activeIndex: 0,
+      children: [root.children![index], parts],
+    };
+    localStorage.setItem(key, JSON.stringify(value));
+  }, storageKey);
+  await page.reload();
+  await button(page, "編集").click();
+  const partsTabs = page
+    .getByRole("tab", { name: "部品", exact: true })
+    .locator("xpath=..");
+  await expect(
+    partsTabs.getByRole("tab", { name: "プロパティ", exact: true }),
+  ).toBeVisible();
+  await button(page, "表示プレビュー").click();
+  await button(page, "編集").click();
+  await expect(
+    partsTabs.getByRole("tab", { name: "プロパティ", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("tab", { name: "レイヤー", exact: true })
+      .locator("xpath=..")
+      .getByRole("tab", { name: "プロジェクト", exact: true }),
+  ).toBeVisible();
 });
 
 test("a broken saved layout and the old width key fall back to the standard arrangement", async ({
