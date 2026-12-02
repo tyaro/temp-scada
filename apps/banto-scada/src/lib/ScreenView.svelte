@@ -10,6 +10,8 @@
   import LineJunctionDots from "./LineJunctionDots.svelte";
   import { screenJunctions } from "./line-junction";
   import { screenHopPaths } from "./line-hop";
+  import type { LiveTrendHost } from "./history/live-trend-state.svelte";
+  import { liveEmbeddedPath } from "./history/live-demand";
   let {
     source,
     width,
@@ -19,6 +21,8 @@
     equipmentContext,
     images,
     readings,
+    live,
+    livePath,
   }: {
     source: Screen;
     width: number;
@@ -31,6 +35,10 @@
       { url: string; width: number; height: number }
     >;
     readings?: TagReadings;
+    /** トレンドの常時表示（#359 L5）。埋め込みの中の配置も需要を出す。 */
+    live?: LiveTrendHost;
+    /** この埋め込みの配置の path（`live` と組で渡す）。子は `/子の ID` を足す。 */
+    livePath?: string;
   } = $props();
   const clipId = $props.id();
   const junctions = $derived(screenJunctions(source.objects, readings));
@@ -71,6 +79,10 @@
           {readings}
           {equipmentContext}
           {trends}
+          live={livePath !== undefined ? live : undefined}
+          livePath={livePath !== undefined
+            ? liveEmbeddedPath(livePath, child.id)
+            : undefined}
         />
       </g>
       <LineJunctionDots junctions={junctions.get(child.id)} />

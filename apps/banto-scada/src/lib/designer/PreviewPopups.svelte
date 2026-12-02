@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { LiveTrendHost } from "../history/live-trend-state.svelte";
   import { onDestroy, tick, untrack } from "svelte";
   import { Modal, restoreFocus } from "@banto/ui";
   import type { EquipmentUsage } from "../equipment";
@@ -29,6 +30,7 @@
     equipmentContext,
     images,
     readings,
+    live,
     onmessage,
     onopenusage,
     onopentrend,
@@ -46,6 +48,8 @@
       { url: string; width: number; height: number }
     >;
     readings?: TagReadings;
+    /** トレンドの常時表示（#359 L5）。運転表示の Popup の画面の配置が受ける。 */
+    live?: LiveTrendHost;
     onmessage: (message: string) => void;
     onopenusage?: (usage: EquipmentUsage) => void;
   } = $props();
@@ -257,6 +261,7 @@
       rank={windows.findIndex((w) => popupKey(w) === popupKey(entry))}
       {images}
       {readings}
+      live={entry.kind === "screen" ? live : undefined}
       onfront={() => front(entry.targetId, entry.kind)}
       onframe={(value) => frame(entry.targetId, entry.kind, value)}
       onclose={() => close(entry.targetId, entry.kind)}

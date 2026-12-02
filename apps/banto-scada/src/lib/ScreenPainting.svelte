@@ -11,6 +11,8 @@
   import { screenJunctions } from "./line-junction";
   import { screenHopPaths } from "./line-hop";
   import ScreenView from "./ScreenView.svelte";
+  import type { LiveTrendHost } from "./history/live-trend-state.svelte";
+  import { livePlacementPath } from "./history/live-demand";
   let {
     screen,
     screens,
@@ -20,6 +22,7 @@
     equipmentContext,
     images,
     readings,
+    live,
   }: {
     screen: Screen;
     screens: Screen[];
@@ -32,6 +35,8 @@
       { url: string; width: number; height: number }
     >;
     readings?: TagReadings;
+    /** トレンドの常時表示（#359 L5）。運転表示の Popup の画面だけに渡す。 */
+    live?: LiveTrendHost;
   } = $props();
   const clipId = $props.id();
   const junctions = $derived(screenJunctions(screen.objects, readings));
@@ -77,6 +82,10 @@
               {readings}
               {equipmentContext}
               {trends}
+              {live}
+              livePath={live
+                ? livePlacementPath("popup", screen.id, object.id)
+                : undefined}
             />{/if}
         {:else}<ObjectPainting
             {onopentrend}
@@ -89,6 +98,10 @@
             {readings}
             {equipmentContext}
             {trends}
+            {live}
+            livePath={live
+              ? livePlacementPath("popup", screen.id, object.id)
+              : undefined}
           />{/if}
       </g>
       <LineJunctionDots junctions={junctions.get(object.id)} />

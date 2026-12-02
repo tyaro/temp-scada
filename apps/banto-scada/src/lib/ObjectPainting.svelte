@@ -70,7 +70,7 @@
     buzzerAvailable?: boolean;
     /** この配置を描く画面の背景色（数値の警報の色の組を選ぶ）。 */
     background?: string;
-    /** トレンドの常時表示（#359 L4c）。Runtime の主画面の配置だけに渡す。 */
+    /** トレンドの常時表示（#359 L4c・L5）。運転表示の画面の配置だけに渡す。 */
     live?: LiveTrendHost;
     /** 常時表示の配置の展開済みの path（`live` と組で渡す）。 */
     livePath?: string;

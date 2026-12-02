@@ -9,11 +9,12 @@ import {
   type LiveTrendShow,
   type LiveTrendView,
 } from "./live-trend-controller";
+import { livePathOfKey, livePathRank } from "./live-demand";
 
 /**
  * What a trend placement sees of the controller (#359 L4c): the views by
  * placement key (reactive), and its own mount / unmount. Passed down only to
- * the placements that run live (Runtime's main screen).
+ * the placements that run live (the operator view's screens, L5).
  */
 export interface LiveTrendHost {
   readonly views: Readonly<Record<string, LiveTrendView>>;
@@ -34,12 +35,30 @@ export function createLiveTrendState(
       views = next;
     },
   });
+  // Placements that mount together (a screen switch, a Popup) are shown in one
+  // batch ordered main → frame → embedded → Popup (§2.1), not in the order
+  // their components happen to mount (the header region mounts first).
+  let pending: LiveTrendShow[] = [];
+  const flush = () => {
+    const batch = pending
+      .map((p, i) => ({ p, i, rank: livePathRank(livePathOfKey(p.key)) }))
+      .sort((a, b) => a.rank - b.rank || a.i - b.i)
+      .map(({ p }) => p);
+    pending = [];
+    controller.show(batch);
+  };
   const host: LiveTrendHost = {
     get views() {
       return views;
     },
-    show: (placement) => controller.show([placement]),
-    hide: (key) => controller.hide(key),
+    show(placement) {
+      if (pending.length === 0) queueMicrotask(flush);
+      pending = [...pending.filter((p) => p.key !== placement.key), placement];
+    },
+    hide(key) {
+      pending = pending.filter((p) => p.key !== key);
+      controller.hide(key);
+    },
   };
   return {
     controller,

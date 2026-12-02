@@ -33,6 +33,44 @@ export const LIVE_SERIES_GRACE_MS = 30_000;
 export function livePlacementKey(path: string, definitionId: string): string {
   return JSON.stringify([path, definitionId]);
 }
+export function livePathOfKey(key: string): string {
+  return (JSON.parse(key) as [string, string])[0];
+}
+
+/**
+ * Where a placement is drawn (§2.1, L5): the operator view's main screen, its
+ * header / footer frame, or an open Popup. The main screen keeps the bare
+ * path (L4's keys).
+ */
+export type LiveRegion = "main" | "header" | "footer" | "popup";
+
+/**
+ * The expanded path of a placement: `[region:]screenId/objectId`, and
+ * `/childId` for a placement inside an embedded screen (`screenView`). The
+ * same screen in two regions (or the same child in two embeds) gets two keys.
+ */
+export function livePlacementPath(
+  region: LiveRegion,
+  screenId: string,
+  objectId: string,
+): string {
+  return `${region === "main" ? "" : `${region}:`}${screenId}/${objectId}`;
+}
+export function liveEmbeddedPath(parent: string, childId: string): string {
+  return `${parent}/${childId}`;
+}
+
+/**
+ * The order of placements that appear together (§2.1: main → frame →
+ * embedded, then Popups), so the first `MAX_LIVE_PLACEMENTS` go to the main
+ * screen whatever order the components mount in.
+ */
+export function livePathRank(path: string): number {
+  const embedded = path.split("/").length > 2;
+  if (path.startsWith("popup:")) return embedded ? 4 : 3;
+  if (embedded) return 2;
+  return path.startsWith("header:") || path.startsWith("footer:") ? 1 : 0;
+}
 
 export interface LivePlacementDemand {
   readonly key: string;

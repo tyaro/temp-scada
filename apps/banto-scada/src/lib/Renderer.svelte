@@ -63,6 +63,7 @@
   import ScreenBackground from "./ScreenBackground.svelte";
   import ObjectPainting from "./ObjectPainting.svelte";
   import type { LiveTrendHost } from "./history/live-trend-state.svelte";
+  import { livePlacementPath, type LiveRegion } from "./history/live-demand";
   import LineJunctionDots from "./LineJunctionDots.svelte";
   import { screenJunctions } from "./line-junction";
   import { screenHopPaths } from "./line-hop";
@@ -83,6 +84,7 @@
     navHistory,
     buzzerAvailable = false,
     live,
+    liveRegion = "main",
     screens = [],
     equipmentContext,
     images,
@@ -118,8 +120,10 @@
     navHistory?: NavHistoryState;
     /** ブザー停止を送れる（警報の host がある）。無ければブザー停止のボタンは押せない。 */
     buzzerAvailable?: boolean;
-    /** トレンドの常時表示（#359 L4c）。Runtime の主画面だけに渡す（画面の配置だけが受ける）。 */
+    /** トレンドの常時表示（#359 L4c・L5）。運転表示の主画面・枠に渡す（画面の配置と埋め込みの中の配置が受ける）。 */
     live?: LiveTrendHost;
+    /** 常時表示の配置の path の領域（主画面・ヘッダー・フッター）。 */
+    liveRegion?: LiveRegion;
     screens?: Screen[];
     equipmentContext?: EquipmentContext;
     images?: ReadonlyMap<
@@ -984,13 +988,17 @@
               {readings}
               {equipmentContext}
               {trends}
+              live={!editable && "background" in screen ? live : undefined}
+              livePath={"background" in screen
+                ? livePlacementPath(liveRegion, screen.id, object.id)
+                : undefined}
             />{/if}
         {:else}
           <ObjectPainting
             onopentrend={!editable ? onopentrend : undefined}
             live={!editable && "background" in screen ? live : undefined}
             livePath={"background" in screen
-              ? `${screen.id}/${object.id}`
+              ? livePlacementPath(liveRegion, screen.id, object.id)
               : undefined}
             object={visual}
             currentScreenId={currentScreenId ??

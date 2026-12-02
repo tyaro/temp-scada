@@ -795,3 +795,253 @@ test("contextChanged of the current subscription reads the context again and sub
     "running",
   );
 });
+
+// ---- L5: frames, embedded screens, the frame/main priority ----
+
+const sid = (n: number) =>
+  `0199f000-0000-7000-8000-${String(2000 + n).padStart(12, "0")}`;
+const oid = (n: number) =>
+  `0199f000-0000-7000-8000-${String(5000 + n).padStart(12, "0")}`;
+
+type Obj = Record<string, unknown>;
+const trendObj = (n: number, trendId: string, x = 10, y = 10): Obj => ({
+  id: oid(n),
+  order: n,
+  rotation: 0,
+  x,
+  y,
+  width: 260,
+  height: 130,
+  shape: { type: "trend", trendId },
+});
+const embedObj = (n: number, screenId: string, x = 10, y = 10): Obj => ({
+  id: oid(n),
+  order: n,
+  rotation: 0,
+  x,
+  y,
+  width: 300,
+  height: 150,
+  shape: { type: "screenView", screenId, fit: "contain" },
+});
+const navObj = (n: number, screenId: string, label: string): Obj => ({
+  id: oid(n),
+  order: n,
+  rotation: 0,
+  x: 700,
+  y: 400,
+  width: 120,
+  height: 40,
+  shape: {
+    type: "navButton",
+    target: { kind: "screen", screenId },
+    label,
+    fontSize: 16,
+    fill: "#334155",
+    textColor: "#f8fafc",
+  },
+});
+
+/** Screens with their objects (the first is the start screen). */
+function framed(
+  definitions: Definition[],
+  screens: { n: number; objects: Obj[]; w?: number; h?: number }[],
+  frame: { header?: number; footer?: number } = {},
+) {
+  const out = project(definitions, []);
+  out.screens = screens.map((s) => ({
+    ...structuredClone({ ...out.screens[0], objects: [] }),
+    id: sid(s.n),
+    name: `画面${s.n}`,
+    width: s.w ?? 960,
+    height: s.h ?? 540,
+    objects: s.objects,
+  }));
+  const operatorFrame: Record<string, string> = {
+    startScreenId: sid(screens[0].n),
+  };
+  if (frame.header) operatorFrame.headerScreenId = sid(frame.header);
+  if (frame.footer) operatorFrame.footerScreenId = sid(frame.footer);
+  out.operatorFrame = operatorFrame;
+  return out;
+}
+const keyOf = (path: string, definitionId = "trend:1") =>
+  JSON.stringify([path, definitionId]);
+
+/** Every drawn trend placement: its key and whether it runs or waits. */
+const placements = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("svg[data-live-trend-key]")].map((svg) => ({
+      key: svg.getAttribute("data-live-trend-key")!,
+      running:
+        svg
+          .querySelector("[data-live-trend-status]")
+          ?.getAttribute("data-live-trend-status") === "running",
+      waiting: !!svg.querySelector('[data-live-trend-reason="waiting"]'),
+    })),
+  );
+const byKey = async (page: Page) =>
+  Object.fromEntries((await placements(page)).map((p) => [p.key, p]));
+
+test("trends in the header and footer frames run under header: / footer: keys", async ({
+  page,
+}) => {
+  await open(
+    page,
+    framed(
+      one,
+      [
+        { n: 1, objects: [trendObj(1, "trend:1")] },
+        { n: 2, objects: [trendObj(2, "trend:1")], h: 150 },
+        { n: 3, objects: [trendObj(3, "trend:1")], h: 150 },
+      ],
+      { header: 2, footer: 3 },
+    ),
+    [temp],
+  );
+  const keys = [
+    keyOf(`${sid(1)}/${oid(1)}`),
+    keyOf(`header:${sid(2)}/${oid(2)}`),
+    keyOf(`footer:${sid(3)}/${oid(3)}`),
+  ];
+  await expect
+    .poll(async () => {
+      const all = await byKey(page);
+      return keys.map((k) => all[k]?.running);
+    })
+    .toEqual([true, true, true]);
+  expect(Object.keys(await byKey(page)).sort()).toEqual([...keys].sort());
+  // One shared series: one subscription (the reads are shared too).
+  expect(await hostValue<any[]>(page, "starts")).toHaveLength(1);
+  expect((await openQueries(page)).length).toBeGreaterThan(0);
+});
+
+test("a trend inside an embedded screen runs under the embed's path", async ({
+  page,
+}) => {
+  await open(
+    page,
+    framed(one, [
+      { n: 1, objects: [embedObj(1, sid(2))] },
+      { n: 2, objects: [trendObj(2, "trend:1", 10, 10)] },
+    ]),
+    [temp],
+  );
+  const key = keyOf(`${sid(1)}/${oid(1)}/${oid(2)}`);
+  await expect.poll(async () => (await byKey(page))[key]?.running).toBe(true);
+  expect(Object.keys(await byKey(page))).toEqual([key]);
+  expect(await hostValue<any[]>(page, "starts")).toHaveLength(1);
+  expect((await openQueries(page)).length).toBe(1);
+});
+
+test("with five demands the main screen and the frame run first; leaving the screen lets the waiting embed in", async ({
+  page,
+}) => {
+  // Four definitions of two series each: eight series in all (the limit).
+  const seriesRow = (n: number): ContextSeries => ({
+    seriesId: `s:${10 + n}`,
+    label: `温度${n}`,
+    live: {
+      segmentId: `seg:${10 + n}`,
+      valueType: "number",
+      unit: "℃",
+      periodMs: 1000,
+    },
+  });
+  const rows = [0, 1, 2, 3, 4, 5, 6, 7].map(seriesRow);
+  const defs: Definition[] = [0, 1, 2, 3].map((i) => ({
+    id: `trend:${i + 1}`,
+    name: `温度${i + 1}`,
+    seriesIds: [rows[2 * i].seriesId, rows[2 * i + 1].seriesId],
+  }));
+  // The header holds an own trend and an embed with one more; the main
+  // screen (3 trends) mounts after it, yet takes three of the four slots.
+  await open(
+    page,
+    framed(
+      defs,
+      [
+        {
+          n: 1,
+          objects: [
+            trendObj(1, "trend:1", 10, 10),
+            trendObj(2, "trend:2", 300, 10),
+            trendObj(3, "trend:3", 590, 10),
+            navObj(4, sid(5), "次へ"),
+          ],
+        },
+        {
+          n: 2,
+          h: 150,
+          objects: [
+            trendObj(5, "trend:4", 10, 10),
+            embedObj(6, sid(3), 300, 0),
+          ],
+        },
+        { n: 3, w: 300, h: 150, objects: [trendObj(7, "trend:1", 0, 0)] },
+        { n: 5, objects: [] },
+      ],
+      { header: 2 },
+    ),
+    rows,
+  );
+  const main = (n: number, d: number) =>
+    keyOf(`${sid(1)}/${oid(n)}`, `trend:${d}`);
+  const mains = [main(1, 1), main(2, 2), main(3, 3)];
+  const headerOwn = keyOf(`header:${sid(2)}/${oid(5)}`, "trend:4");
+  const headerEmbed = keyOf(`header:${sid(2)}/${oid(6)}/${oid(7)}`, "trend:1");
+  await expect
+    .poll(async () => {
+      const all = await byKey(page);
+      return [...mains, headerOwn, headerEmbed].map(
+        (k) =>
+          all[k] && (all[k].running ? "run" : all[k].waiting ? "wait" : "?"),
+      );
+    })
+    .toEqual(["run", "run", "run", "run", "wait"]);
+  // The limits hold: at most 4 window reads and 8 series subscribed.
+  const reads = (await openQueries(page)).filter(
+    (q) => q.maxPointsPerSeries > 1,
+  );
+  expect(reads.length).toBeLessThanOrEqual(4);
+  const starts = await hostValue<any[]>(page, "starts");
+  const subscribed = new Set(starts.flatMap((s) => s.seriesIds));
+  expect(subscribed.size).toBeLessThanOrEqual(8);
+
+  // Away from the main screen its three placements go; the waiting one runs.
+  await page.getByRole("button", { name: "次へ" }).click();
+  await expect
+    .poll(async () => {
+      const all = await byKey(page);
+      return [Object.keys(all).length, all[headerEmbed]?.running];
+    })
+    .toEqual([2, true]);
+  expect(
+    (await openQueries(page)).filter((q) => q.maxPointsPerSeries > 1).length,
+  ).toBeLessThanOrEqual(4);
+});
+
+test("while the window is hidden the drawing is not rebuilt", async ({
+  page,
+}) => {
+  const placement = await running(page);
+  await settle(page);
+  await advance(page, 3000);
+  const before = await lines(placement);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      get: () => true,
+    });
+  });
+  await advance(page, 5000);
+  expect(await lines(placement)).toEqual(before);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      get: () => false,
+    });
+  });
+  await advance(page, 5000);
+  expect(await lines(placement)).not.toEqual(before);
+});
