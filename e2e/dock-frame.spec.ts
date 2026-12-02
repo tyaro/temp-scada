@@ -4,7 +4,7 @@ import { chooseMenuItem, mainCanvas, selectPanel } from "./helpers/designer";
 import { openProject } from "./helpers/project-files";
 
 // #331 D2: Designer の枠（ThreePaneDock）。左 = Project・レイヤー・部品の dock のタブ、
-// 中央 = 画面プレビュー、右 = Inspector。浮動は D4 まで止める。blur で確定する欄は、
+// 中央 = 画面プレビュー、右 = Inspector。浮動・ピンは dock-floating.spec.ts。blur で確定する欄は、
 // dock の組み替えによる blur では確定しない（moveBefore の無い WebView2 向け）。
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
@@ -18,7 +18,7 @@ async function start(page: Page) {
   await button(page, "編集").click();
 }
 
-test("the left panes are dock tabs that switch, hide and come back; floating is paused", async ({
+test("the left panes are dock tabs that switch, hide and come back; no separate window", async ({
   page,
 }) => {
   await start(page);
@@ -53,7 +53,7 @@ test("the left panes are dock tabs that switch, hide and come back; floating is 
   await chooseMenuItem(page, "表示", "プロパティを表示");
   await expect(inspector(page)).toBeVisible();
 
-  // 浮動の入口は出さない（自前の浮動も dock の浮動・別ウィンドウも）。
+  // 別ウィンドウは出さない。表示メニューに自前の浮動の項目は無い（D4a で撤去。浮動は dock のパネルの操作）。
   await expect(
     page.getByRole("button", { name: /別ウィンドウで開く$/ }),
   ).toHaveCount(0);

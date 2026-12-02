@@ -1,6 +1,8 @@
 # プロパティパネルの浮動化・初回設計
 
-状態: **プロパティ単体の右固定／浮動を実装・関連検証済み**。AstraのUXレビューを反映した初回範囲。任意ドッキングや全パネルの浮動化完了を示すものではない。[UI改訂](designer-ui-revision.md)・[統合設計](../scada-integrated-design.md)を具体化する。
+状態: **旧方式の記録**。ここに書いた自前の浮動は #331 D4a（2026-12-03）で撤去し、浮動は dock（`@banto/dock-svelte`、D4b）のパネルの操作から行う（[開発計画](../../project/development-plan.md) の #331 D4a・D4b）。以下は当時の設計と実装の記録。
+
+当時の状態: **プロパティ単体の右固定／浮動を実装・関連検証済み**。AstraのUXレビューを反映した初回範囲。任意ドッキングや全パネルの浮動化完了を示すものではない。[UI改訂](designer-ui-revision.md)・[統合設計](../scada-integrated-design.md)を具体化する。
 
 ## 最初の範囲
 
@@ -50,7 +52,7 @@ Project、Undo、保存状態と完全に分離する。Banto UI設定に`layout
 
 ![ダークテーマの浮動プロパティ](../../assets/frontend-ux/inspector-floating-dark.png)
 
-`scripts/capture-inspector-floating.mjs`は選択配置のフォームを表示し、図面文字の実画素を確認したPNGを保存する。合成イメージではない。
+当時の撮影スクリプト `scripts/capture-inspector-floating.mjs` は旧方式のメニューと `data-panel-placement` を使っていたため、D4b で削除した（git の履歴にある）。
 
 単体6件を含むTS全1027件、型チェック（エラー／警告なし）、本番ビルドが成功した。新規11件と既存の左右幅・下部高さ・表示切替・数値入力を合わせたブラウザ46件を2並列で確認した。全ブラウザのローカル再実行ではない。DOM identity、複数draft、不正数値、通常blur、IME、pointer／keyboardの確定・取消、capture喪失・window blur・画面縮小、保存失敗と旧slot復帰、破損値・reload・手動倍率と中心・上位Menuを含む。既存のJS bundleサイズ警告は継続する。
 

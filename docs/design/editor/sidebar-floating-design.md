@@ -1,6 +1,8 @@
 # 左作業パネルの浮動配置
 
-状態: **Astraレビューを反映して実装・関連検証済み**。プロジェクト／レイヤー／部品の3タブを含む左作業パネル全体を対象とする。左右固定を標準に保ち、タブ個別分離・任意端へのドッキング・別OS窓は後続。[プロパティの初回設計](inspector-floating-design.md)と同じ入力保持契約を使う。
+状態: **旧方式の記録**。ここに書いた自前の浮動は #331 D4a（2026-12-03）で撤去し、浮動は dock（`@banto/dock-svelte`、D4b）のパネルの操作から行う（[開発計画](../../project/development-plan.md) の #331 D4a・D4b）。以下は当時の設計と実装の記録。
+
+当時の状態: **Astraレビューを反映して実装・関連検証済み**。プロジェクト／レイヤー／部品の3タブを含む左作業パネル全体を対象とする。左右固定を標準に保ち、タブ個別分離・任意端へのドッキング・別OS窓は後続。[プロパティの初回設計](inspector-floating-design.md)と同じ入力保持契約を使う。
 
 ## 配置と操作
 
@@ -35,7 +37,7 @@ Banto UI設定のslotは`scada.designer.sidebar-placement`、形式は`layoutVer
 
 TS全1064件、型チェック（エラー／警告なし）と本番buildが成功。ブラウザは新規8件と既存Inspector12件が成功。両テーマ・同じDOM・左右のdraft・検索・Tab／前面化、保存／失敗／再読込、狭幅／プレビュー退避、部品DnD／Undo、操作排他、resize通知より早いpointerupの取消を確認した。位置補正の試験は、画面縮小による表示用clampとドラッグ確定の誤りを区別する。
 
-`node scripts/capture-sidebar-floating.mjs docs/assets/frontend-ux`で実画面を撮影する。実際の文字画素を検査した同一PNGを記録する。
+当時は `node scripts/capture-sidebar-floating.mjs docs/assets/frontend-ux` で実画面を撮影した（旧方式のメニューを使うため D4b で削除。git の履歴にある）。実際の文字画素を検査した同一PNGを記録する。
 
 ![左作業パネルとプロパティ・ライト](../../assets/frontend-ux/sidebar-floating-light.png)
 
