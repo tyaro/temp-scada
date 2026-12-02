@@ -22,9 +22,22 @@ export function historyResultToTrendSeries(
   return out;
 }
 
+/**
+ * 常時トレンドのペン ID（設計 §3.4）。履歴側と常時側で同じ (系列ID, segmentId) を
+ * 同じペンにするための鍵。JSON 配列にして、区切り文字が ID に含まれても衝突しない。
+ */
+export function livePenId(seriesId: string, segmentId: string): string {
+  return JSON.stringify([seriesId, segmentId]);
+}
+
+export interface HistoryTrendPenOptions {
+  /** true なら ID を `livePenId(系列ID, segmentId)` にする（segment が 1 つでも）。既定は従来の ID。 */
+  keyBySegment?: boolean;
+}
+
 /** 履歴のペン 1 本。segment が 1 つなら系列そのもの、複数なら segment ごと。 */
 export interface HistoryTrendPen {
-  /** 分けなければ系列ID。分けたときは `系列ID~番号`。 */
+  /** 分けなければ系列ID。分けたときは `系列ID~番号`。`keyBySegment` では `livePenId`。 */
   id: string;
   seriesId: string;
   unit: string | null;
@@ -40,7 +53,11 @@ export interface HistoryTrendPen {
  * segment をまたいでつながらない。区間の時刻と長さは変えない（欠測の区間を挟んで正常な区間を
  * 打ち切らない）。bool の minmax は段の形にする（`boolSteps`）。
  */
-export function historyTrendPens(result: HistoryResult): HistoryTrendPen[] {
+export function historyTrendPens(
+  result: HistoryResult,
+  options: HistoryTrendPenOptions = {},
+): HistoryTrendPen[] {
+  const bySegment = options.keyBySegment === true;
   const raw = result.query.mode === "raw";
   const pens: HistoryTrendPen[] = [];
   for (const series of result.series) {
@@ -49,7 +66,10 @@ export function historyTrendPens(result: HistoryResult): HistoryTrendPen[] {
     if (segments.length <= 1) {
       const bool = segments[0]?.valueType === "bool";
       pens.push({
-        id: series.seriesId,
+        id:
+          bySegment && segments[0]
+            ? livePenId(series.seriesId, segments[0].segmentId)
+            : series.seriesId,
         seriesId: series.seriesId,
         unit: segments[0]?.unit ?? null,
         bool,
@@ -62,7 +82,9 @@ export function historyTrendPens(result: HistoryResult): HistoryTrendPen[] {
       const keep = new Set([segment.segmentId]);
       const bool = segment.valueType === "bool";
       pens.push({
-        id: `${series.seriesId}~${index + 1}`,
+        id: bySegment
+          ? livePenId(series.seriesId, segment.segmentId)
+          : `${series.seriesId}~${index + 1}`,
         seriesId: series.seriesId,
         unit: segment.unit,
         bool,
