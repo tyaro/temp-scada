@@ -38,12 +38,15 @@ const project = {
     definition("trend:3", ["s:1"]),
   ],
 } as unknown as Project;
-function context(contextId = "ctx:1"): HistoryContext {
+function context(
+  contextId = "ctx:1",
+  historianNamespace = "archive:main",
+): HistoryContext {
   return {
     version: 3,
     kind: "historyContext",
     contextId,
-    historianNamespace: "archive:main",
+    historianNamespace,
     projectId: "p",
     projectRevision: 1,
     series: [
@@ -336,6 +339,116 @@ describe("subscription and live", () => {
     expect(h.normal()).toHaveLength(1);
   });
 
+  it("does not retry staleContext when the refresh publishes undefined first", async () => {
+    const h = await running({
+      startReply: () => Promise.reject("staleContext"),
+    });
+    expect(h.refreshContext).toHaveBeenCalledTimes(1);
+    h.controller.setContext(project, undefined);
+    await flush();
+    h.controller.setContext(project, context());
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(h.starts()).toHaveLength(1);
+    expect(h.refreshContext).toHaveBeenCalledTimes(1);
+  });
+
+  it("restarts when only the historian namespace changes and drops the old subscription", async () => {
+    const h = await running();
+    h.batch("sub-1", 5, T0 + 100);
+    const old = h.normal()[0];
+    const other = {
+      trends: project.trends!.map((t) => ({
+        ...t,
+        historianNamespace: "archive:other",
+      })),
+    } as unknown as Project;
+    h.controller.setContext(other, context("ctx:1", "archive:other"));
+    await flush();
+    expect(old.signal.aborted).toBe(true);
+    expect(h.starts()).toHaveLength(2);
+    expect(h.controller.subscriptionId).toBe("sub-2");
+    // Late reply of the old read and events of the old subscription.
+    old.resolve(result(old.query, { value: 99 }));
+    h.batch("sub-1", 6, T0 + 200, { value: 77 });
+    await vi.advanceTimersByTimeAsync(1000);
+    const bins = series(h.controller.view("a"))?.bins ?? [];
+    expect(bins.some((b) => b.max === 99 || b.max === 77)).toBe(false);
+  });
+
+  it("keeps the history and reads when a resize keeps the same bins", async () => {
+    const h = await running();
+    h.controller.show([{ key: "a", definitionId: "trend:1", widthPx: 1000 }]);
+    await flush();
+    const reads = h.normal().length;
+    const first = h.normal()[reads - 1];
+    first.resolve(result(first.query));
+    await vi.advanceTimersByTimeAsync(1000);
+    const before = series(h.controller.view("a"));
+    expect(before).toBeDefined();
+    // 1000 px and 1200 px both reach maxPointsPerSeries (600).
+    h.controller.show([{ key: "a", definitionId: "trend:1", widthPx: 1200 }]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.normal()).toHaveLength(reads);
+    expect(first.signal.aborted).toBe(false);
+    expect(series(h.controller.view("a"))).toBeDefined();
+    expect(h.starts()).toHaveLength(1);
+  });
+
+  it("does not retry a staleContext start on a width change alone", async () => {
+    const h = await running({
+      startReply: () => Promise.reject("staleContext"),
+    });
+    h.controller.setContext(project, undefined);
+    await flush();
+    h.controller.setContext(project, context());
+    await flush();
+    h.controller.show([{ key: "a", definitionId: "trend:1", widthPx: 200 }]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(h.starts()).toHaveLength(1);
+    expect(h.refreshContext).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an active placement active when its width changes while another waits", async () => {
+    const h = harness();
+    h.controller.setContext(project, context());
+    const place = (key: string, widthPx = 300) => ({
+      key,
+      definitionId: "trend:3",
+      widthPx,
+    });
+    h.controller.show(["a", "b", "c", "d", "e"].map((k) => place(k)));
+    await flush();
+    const status = () =>
+      ["a", "b", "c", "d", "e"].map((k) => h.controller.view(k)?.status);
+    expect(status()).toEqual([
+      "running",
+      "running",
+      "running",
+      "running",
+      "waiting",
+    ]);
+    for (let i = 0; i < 6; i++) {
+      for (const c of h.normal()) c.resolve(result(c.query));
+      await flush();
+    }
+    h.controller.show([place("a", 200)]);
+    for (let i = 0; i < 6; i++) {
+      for (const c of h.normal()) c.resolve(result(c.query));
+      await flush();
+    }
+    expect(status()).toEqual([
+      "running",
+      "running",
+      "running",
+      "running",
+      "waiting",
+    ]);
+    // History is re-read at the new width.
+    expect(h.normal().some((c) => c.query.maxPointsPerSeries === 200)).toBe(
+      true,
+    );
+  });
+
   it("breaks listed series, and every series on a session reset", async () => {
     const h = harness();
     h.controller.setContext(project, context());
@@ -437,6 +550,18 @@ describe("history", () => {
     expect(h.normal()).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(5000);
     expect(h.normal()).toHaveLength(3);
+  });
+
+  it("stops refilling after a refill fails", async () => {
+    const h = await running();
+    h.batch("sub-1", 5, T0 + 100);
+    h.normal()[0].resolve(result(h.normal()[0].query));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.normal()).toHaveLength(2);
+    h.normal()[1].reject(Error("database is locked"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.normal()).toHaveLength(2);
+    expect(h.controller.view("a")?.historyError).toBeDefined();
   });
 
   it("retries a boundary read until confirmed, and withdraws it when it leaves the plan", async () => {

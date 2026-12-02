@@ -170,7 +170,7 @@ interface LiveEntry {
 }
 
 interface Placement {
-  readonly show: LiveTrendShow;
+  show: LiveTrendShow;
   readonly plan: Extract<LivePlan, { definition: unknown }>;
   readonly bins: number;
   readonly binMs: number;
@@ -271,11 +271,15 @@ export class LiveTrendController {
     const changed =
       project !== this.#project ||
       context?.contextId !== this.#context?.contextId ||
+      context?.historianNamespace !== this.#context?.historianNamespace ||
       (context === undefined) !== (this.#context === undefined);
+    // A failed start is remembered across the `undefined` the refresh
+    // publishes in between: it is keyed by context + series, so only a
+    // really different context or series set (or a new Project) retries.
+    if (project !== this.#project) this.#failedKey = null;
     this.#project = project;
     this.#context = context;
     if (changed) {
-      if (context?.contextId !== undefined) this.#failedKey = null;
       this.#retireAll();
       this.#showAll([...this.#visible.values()]);
     }
@@ -291,11 +295,25 @@ export class LiveTrendController {
         !old || old.definitionId !== p.definitionId || old.widthPx !== p.widthPx
       );
     });
+    // A placement newly shown (or showing another definition) is the explicit
+    // retry of a failed start; a width change alone is not.
+    if (
+      changed.some(
+        (p) => this.#visible.get(p.key)?.definitionId !== p.definitionId,
+      )
+    )
+      this.#failedKey = null;
+    const fresh: LiveTrendShow[] = [];
     for (const p of changed) {
-      if (this.#visible.has(p.key)) this.#drop(p.key);
+      const old = this.#visible.get(p.key);
       this.#visible.set(p.key, p);
+      // A width change keeps the demand admission (an active trend must not
+      // fall behind a waiting one); only its history sizing is redone.
+      if (old?.definitionId === p.definitionId && this.#resize(p)) continue;
+      if (old) this.#drop(p.key);
+      fresh.push(p);
     }
-    this.#showAll(changed);
+    this.#showAll(fresh);
     void this.#sync();
   }
 
@@ -400,6 +418,42 @@ export class LiveTrendController {
     this.#enterWaiting();
   }
 
+  /** Re-size a registered placement in place; false when it is not one. */
+  #resize(show: LiveTrendShow): boolean {
+    const old = this.#placements.get(show.key);
+    if (!old) return false;
+    const { definition } = old.plan;
+    const bins = historyBins(
+      show.widthPx,
+      definition.maxPointsPerSeries,
+      definition.pens.length,
+    );
+    // The same effective bins: keep the history, reads and loader as they are.
+    if (bins === old.bins) {
+      old.show = show;
+      return true;
+    }
+    old.loader?.dispose();
+    this.#scheduler.cancel(show.key);
+    this.#placements.set(show.key, {
+      ...old,
+      show,
+      bins,
+      binMs: Math.max(1, Math.ceil(definition.windowMs / bins)),
+      loader: null,
+      started: false,
+      normalBusy: false,
+      history: null,
+      historyRequest: null,
+      historyPens: [],
+      watermarks: new Map(),
+      boundary: {},
+      historyError: undefined,
+    });
+    this.#enterWaiting();
+    return true;
+  }
+
   /** Publish waiting placements and give newly active ones their loader. */
   #enterWaiting(): void {
     for (const [key, p] of this.#placements) {
@@ -445,7 +499,11 @@ export class LiveTrendController {
   // ---------------------------------------------------------- subscription
 
   #subscriptionKey(context: HistoryContext, seriesIds: string[]): string {
-    return JSON.stringify([context.contextId, [...seriesIds].sort()]);
+    return JSON.stringify([
+      context.historianNamespace,
+      context.contextId,
+      [...seriesIds].sort(),
+    ]);
   }
 
   #releasing(): string[] {
@@ -943,7 +1001,9 @@ export class LiveTrendController {
 
   /** §3.3 hole filling: re-read the whole window when a hole is before liveFrom. */
   #planRefill(key: string, p: Placement): void {
-    if (p.normalBusy || !p.historyRequest) return;
+    // A failed read is not retried (§2.3): no refill until shown again or the
+    // context changes (both make a new placement).
+    if (p.normalBusy || !p.historyRequest || p.historyError) return;
     const request = p.historyRequest;
     const pens = [];
     for (const seriesId of this.#liveSeries(key, p)) {
