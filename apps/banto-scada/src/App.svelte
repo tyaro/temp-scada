@@ -2008,14 +2008,41 @@
   // the operator view is open, over the context of the Project it shows.
   // Closing the view or a new Project object (an edit, a replacement) retires
   // every demand, subscription and read of the old one.
+  //
+  // Each opening asks the host for the context once more (§1.3: the recorder
+  // may have started or stopped while the view was closed, and no batch or
+  // `contextChanged` would tell), and the demand resumes only on the service
+  // published after that request, never on the one cached before it.
+  const operatorOpen = $derived(runtimeWindows.operatorStart !== null);
+  let liveServiceBeforeOpen = $state.raw<HistoryService | undefined>();
+  let liveContextFresh = $state(false);
+  $effect(() => {
+    const live = liveTrend;
+    const open = operatorOpen;
+    untrack(() => {
+      liveContextFresh = false;
+      if (!live || !open) return;
+      liveServiceBeforeOpen = historyService;
+      live.refreshContext();
+    });
+  });
+  $effect(() => {
+    if (
+      operatorOpen &&
+      !liveContextFresh &&
+      historyService &&
+      historyService !== liveServiceBeforeOpen
+    )
+      liveContextFresh = true;
+  });
   $effect(() => {
     const live = liveTrend;
     if (!live) return;
-    const open = runtimeWindows.operatorStart !== null;
-    const current = open ? project : undefined;
-    const selection = current
-      ? historyContext(historyService, current)
-      : undefined;
+    const current = operatorOpen ? project : undefined;
+    const selection =
+      current && liveContextFresh
+        ? historyContext(historyService, current)
+        : undefined;
     live.controller.setContext(
       current,
       selection?.phase === "ready" ? selection.context : undefined,

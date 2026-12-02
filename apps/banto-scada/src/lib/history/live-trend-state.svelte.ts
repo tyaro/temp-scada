@@ -66,6 +66,8 @@ export function createLiveTrendState(
   return {
     controller,
     host,
+    /** Ask the host for the context again (the shell's `refreshContext`). */
+    refreshContext: () => deps.refreshContext(),
     get views() {
       return views;
     },

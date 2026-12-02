@@ -52,6 +52,11 @@ async function mockHost(page: Page) {
         calls: [] as string[],
         contexts: [] as any[],
         contextId: "ctx:1",
+        /** The recorder runs (`live`) or is stopped (`recorderStopped`). */
+        recording: true,
+        setRecording(value: boolean) {
+          host.recording = value;
+        },
         starts: [] as { projectJson: string; request: any }[],
         stops: [] as string[],
         subscriptionId: null as string | null,
@@ -168,16 +173,24 @@ async function mockHost(page: Page) {
                 const sent = JSON.parse(args!.projectJson);
                 host.contexts.push(sent);
                 // The recorded series are the plan's, not the screens': fixed here.
-                const series = Array.from({ length: 12 }, (_, i) => ({
-                  seriesId: `s:${i + 1}`,
-                  label: `系列${i + 1}`,
-                  live: {
-                    segmentId: `seg:s:${i + 1}`,
-                    valueType: "number",
-                    unit: "℃",
-                    periodMs: 1000,
-                  },
-                }));
+                const series = Array.from({ length: 12 }, (_, i) =>
+                  host.recording
+                    ? {
+                        seriesId: `s:${i + 1}`,
+                        label: `系列${i + 1}`,
+                        live: {
+                          segmentId: `seg:s:${i + 1}`,
+                          valueType: "number",
+                          unit: "℃",
+                          periodMs: 1000,
+                        },
+                      }
+                    : {
+                        seriesId: `s:${i + 1}`,
+                        label: `系列${i + 1}`,
+                        liveUnavailable: "recorderStopped",
+                      },
+                );
                 return {
                   version: 3,
                   kind: "historyContext",
@@ -345,6 +358,42 @@ test("closing the operator view stops, cancels and shows no old result when reop
   await hostCall(page, "replyAll", 5, before.length);
   await expect(runningCharts(page)).toHaveCount(1);
   await expect(drawn(page).first()).toBeAttached();
+});
+
+test("each opening asks for the context again, so a recorder started while closed is subscribed", async ({
+  page,
+}) => {
+  await boot(page, project(1));
+  await expect
+    .poll(async () => (await hostValue<any[]>(page, "contexts")).length)
+    .toBeGreaterThan(0);
+  // The cached context says recording; the recorder stops before the view opens.
+  await hostCall(page, "setRecording", false);
+  const before = (await hostValue<any[]>(page, "contexts")).length;
+  await openOperator(page);
+  await expect
+    .poll(async () => (await hostValue<any[]>(page, "contexts")).length)
+    .toBe(before + 1);
+  await expect(keyed(page).first()).toBeVisible();
+  await page.waitForTimeout(1200);
+  // The fresh context has no live mapping: history only, no subscription.
+  expect(await starts(page)).toHaveLength(0);
+  await closeOperator(page);
+
+  // Same Project and revision; the recorder starts while the view is closed.
+  await hostCall(page, "setRecording", true);
+  await openOperator(page);
+  await expect
+    .poll(async () => (await hostValue<any[]>(page, "contexts")).length)
+    .toBe(before + 2);
+  await expect.poll(async () => (await starts(page)).length).toBe(1);
+  const [start] = await starts(page);
+  expect([...start.request.seriesIds].sort()).toEqual(["s:1", "s:2"]);
+  expect(
+    (await hostValue<any[]>(page, "contexts")).every(
+      (c) => c.manifest.projectRevision === 1,
+    ),
+  ).toBe(true);
 });
 
 test("a changed context retires the old subscription and its reads", async ({
