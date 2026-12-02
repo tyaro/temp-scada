@@ -205,6 +205,67 @@ describe("live query scheduler", () => {
   });
 });
 
+describe("caller signals", () => {
+  /** A signal that counts its abort listeners. */
+  function countingSignal() {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    let listeners = 0;
+    const add = signal.addEventListener.bind(signal);
+    const remove = signal.removeEventListener.bind(signal);
+    signal.addEventListener = ((...args: Parameters<typeof add>) => {
+      listeners++;
+      add(...args);
+    }) as typeof signal.addEventListener;
+    signal.removeEventListener = ((...args: Parameters<typeof remove>) => {
+      listeners--;
+      remove(...args);
+    }) as typeof signal.removeEventListener;
+    return { controller, signal, listeners: () => listeners };
+  }
+
+  it("detaches from a reused signal on every way an entry retires", async () => {
+    const s = new LiveQueryScheduler();
+    const c = countingSignal();
+    const swallow = (p: Promise<unknown>) => p.catch(() => {});
+    // Finished.
+    for (let i = 0; i < 5; i++)
+      await s.submit("A", normal, async () => i, { signal: c.signal });
+    expect(c.listeners()).toBe(0);
+    // Replaced while waiting, cancelled, and disposed.
+    let release!: () => void;
+    const busy = s.submit(
+      "B",
+      normal,
+      () => new Promise<void>((r) => (release = r)),
+      { signal: c.signal },
+    );
+    swallow(s.submit("A", normal, async () => 1, { signal: c.signal }));
+    swallow(s.submit("A", normal, async () => 2, { signal: c.signal }));
+    swallow(s.submit("C", boundary("x"), async () => 3, { signal: c.signal }));
+    expect(c.listeners()).toBe(3);
+    s.cancel("C");
+    expect(c.listeners()).toBe(2);
+    s.dispose();
+    await swallow(busy);
+    expect(c.listeners()).toBe(0);
+    release();
+  });
+
+  it("withdraws a waiting entry when its signal aborts", async () => {
+    const s = new LiveQueryScheduler();
+    let release!: () => void;
+    void s.submit("B", normal, () => new Promise<void>((r) => (release = r)));
+    const c = countingSignal();
+    const a = s.submit("A", normal, async () => "a", { signal: c.signal });
+    expect(s.waiting).toBe(1);
+    c.controller.abort();
+    await expect(a).rejects.toMatchObject({ name: "AbortError" });
+    expect(s.waiting).toBe(0);
+    release();
+  });
+});
+
 describe("refetch limiter", () => {
   it("allows one per 10 s and six per minute, kept across re-registration", () => {
     const l = new RefetchLimiter();

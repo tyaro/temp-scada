@@ -20,6 +20,8 @@
  *   AbortError), but **the running query keeps the one slot until its promise
  *   settles** — an abort is a request, and a source that ignores it must not
  *   let queries pile up at the host (§2.4).
+ * - A caller's `signal` withdraws one entry the same way (the boundary
+ *   loader's logical request left the plan).
  * - Failed reads are not retried here (§2.3); the caller decides.
  */
 
@@ -87,16 +89,29 @@ export class LiveQueryScheduler {
     placement: string,
     slot: LiveQuerySlot,
     run: (signal: AbortSignal) => Promise<T>,
-    options: { notBefore?: number } = {},
+    options: { notBefore?: number; signal?: AbortSignal } = {},
   ): Promise<T> {
-    if (this.#disposed) return Promise.reject(abortError());
+    if (this.#disposed || options.signal?.aborted)
+      return Promise.reject(abortError());
     return new Promise<T>((resolve, reject) => {
+      const signal = options.signal;
+      const onAbort = () => this.#withdraw(entry);
+      // Every way an entry retires settles its promise once (replaced,
+      // cancelled, withdrawn, disposed or finished): drop the listener there,
+      // so a signal reused across reads does not keep old entries alive.
+      const detach = () => signal?.removeEventListener("abort", onAbort);
       const entry: Entry = {
         placement,
         run,
         notBefore: options.notBefore ?? -Infinity,
-        resolve: resolve as (value: unknown) => void,
-        reject,
+        resolve: (value) => {
+          detach();
+          resolve(value as T);
+        },
+        reject: (error) => {
+          detach();
+          reject(error);
+        },
         controller: new AbortController(),
       };
       let queue = this.#queues.get(placement);
@@ -120,6 +135,7 @@ export class LiveQueryScheduler {
           old.reject(abortError());
         }
       }
+      signal?.addEventListener("abort", onAbort, { once: true });
       this.#pump();
     });
   }
@@ -137,6 +153,19 @@ export class LiveQueryScheduler {
       active.controller.abort();
       active.reject(abortError());
     }
+    this.#pump();
+  }
+
+  /** The caller's signal aborted: like `cancel`, for one entry. */
+  #withdraw(entry: Entry): void {
+    const queue = this.#queues.get(entry.placement);
+    if (queue?.normal === entry) queue.normal = null;
+    else if (queue)
+      for (const [sig, e] of queue.boundary)
+        if (e === entry) queue.boundary.delete(sig);
+    if (this.#active === entry && !entry.controller.signal.aborted)
+      entry.controller.abort();
+    entry.reject(abortError());
     this.#pump();
   }
 
