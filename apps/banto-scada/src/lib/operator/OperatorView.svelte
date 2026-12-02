@@ -21,6 +21,7 @@
     startHistory,
   } from "./operator-history";
   import { operatorLayout, type Box } from "./operator-layout";
+  import type { LiveTrendHost } from "../history/live-trend-state.svelte";
 
   /**
    * 運転表示。枠（ヘッダー・フッター）と主画面を窓に収めて描き、画面切替ボタンで自前の履歴を動かす。
@@ -42,6 +43,7 @@
     onsilencebuzzer,
     overlay,
     operations,
+    live,
   }: {
     project: Project;
     startScreenId: string;
@@ -66,6 +68,11 @@
     overlay?: Snippet;
     /** Runtime の host の運転操作（段階3 §8）。Editor の運転表示では模擬の host（O3c-2）。 */
     operations?: OperationHost;
+    /**
+     * トレンドの常時表示（#359 L4c）。主画面の配置だけに渡す（枠・画面の小窓・埋め込みの画面は
+     * L5 まで静的カードのまま）。Runtime だけが渡す。
+     */
+    live?: LiveTrendHost;
   } = $props();
 
   // 開始画面は開いたときに一度だけ決める（以後は履歴が持つ）。
@@ -168,6 +175,7 @@
         currentScreenId={currentId}
         {navHistory}
         buzzerAvailable={!!onsilencebuzzer}
+        live={role === "main" ? live : undefined}
         onnavigate={navigate}
         onopenequipment={openEquipment}
         onopentrend={onopentrend

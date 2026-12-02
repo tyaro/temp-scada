@@ -11,7 +11,13 @@
   import type { ReadSource } from "../../lib/designer/controllers/read-presentation.svelte";
   import { applyWindowTitle } from "../../lib/window-title";
   import { runtimeAlarmFeed } from "../project-file";
-  import { createNativeHistory, runtimeHistoryContext } from "../history";
+  import {
+    createNativeHistory,
+    nativeHistorySource,
+    runtimeHistoryContext,
+  } from "../history";
+  import { runtimeLiveStart, type NativeListen } from "../live-trend";
+  import { createLiveTrendState } from "../../lib/history/live-trend-state.svelte";
   import { createAlarmFeedController } from "../../lib/alarm-list/alarm-feed-controller.svelte";
   import AlarmListWindow from "../../lib/alarm-list/AlarmListWindow.svelte";
   import AlarmSettingsWindow from "../../lib/alarm-list/AlarmSettingsWindow.svelte";
@@ -22,6 +28,7 @@
   import { createHistoryController } from "../../lib/history/presentation";
   import {
     trendObjectDefinitionId,
+    historyContext,
     type HistoryPreset,
     type HistoryService,
   } from "../../lib/history/workspace-model";
@@ -218,6 +225,33 @@
     runtimeHistoryContext,
   );
   const historyController = createHistoryController();
+  // The always-on trend (historian-live-trend §3.5, #359 L4c): one controller
+  // for this window over the same context; the main screen's trend
+  // placements show and hide themselves. The workspace's own search goes
+  // first (§2.3).
+  const liveTrend = createLiveTrendState({
+    invoke,
+    listen: listen as NativeListen,
+    source: nativeHistorySource(invoke),
+    start: runtimeLiveStart,
+    refreshContext: () => {
+      if (project) nativeHistory.refresh(project);
+    },
+    hidden: () => document.hidden,
+  });
+  $effect(() => {
+    const current = project;
+    const selection = current
+      ? historyContext(historyService, current)
+      : undefined;
+    liveTrend.controller.setContext(
+      current,
+      selection?.phase === "ready" ? selection.context : undefined,
+    );
+  });
+  const stopWorkspaceBusy = historyController.subscribe((state) =>
+    liveTrend.controller.workspaceBusy(state.phase === "loading"),
+  );
   let historyOpen = $state(false);
   let historyPreset = $state.raw<
     (HistoryPreset & { popupToken?: object }) | undefined
@@ -402,6 +436,8 @@
     nativeRecording.dispose();
     unlisten?.();
     nativeHistory.dispose();
+    stopWorkspaceBusy();
+    liveTrend.controller.dispose();
     historyController.dispose();
     if (loaded?.status === "opened") loaded.store.dispose();
   });
@@ -555,6 +591,7 @@
         onsilencebuzzer={alarms.canSilence ? alarms.silenceBuzzer : undefined}
         {overlays}
         {operations}
+        live={liveTrend.host}
       />
     </div>
   {/if}

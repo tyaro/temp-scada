@@ -9,6 +9,7 @@
   import type { AssetStore } from "../../lib/image-assets";
   import type { Project } from "../../lib/project";
   import type { OperationHost } from "../../lib/operation-faceplate";
+  import type { LiveTrendHost } from "../../lib/history/live-trend-state.svelte";
 
   /**
    * The operator view of the startup Project, filling the Runtime window
@@ -27,6 +28,7 @@
     onsilencebuzzer,
     overlays,
     operations,
+    live,
   }: {
     project: Project;
     store: AssetStore;
@@ -41,6 +43,8 @@
     overlays?: Snippet;
     /** 機器の小窓の操作の行（段階3の運転操作 §8）。 */
     operations?: OperationHost;
+    /** トレンドの常時表示（#359 L4c、主画面の配置だけ）。 */
+    live?: LiveTrendHost;
   } = $props();
 
   const readPresentation = createReadPresentationController(
@@ -81,6 +85,7 @@
     {onsilencebuzzer}
     overlay={overlays}
     {operations}
+    {live}
   />
 {:else}
   <p class="runtime-empty" role="status">
