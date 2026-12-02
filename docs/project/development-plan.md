@@ -283,7 +283,20 @@ D4 を 2 つに分けた。D4a は D2 から入口を閉じていた自前の浮
 
 - 旧方式の撮影スクリプト `scripts/capture-inspector-floating.mjs`・`capture-sidebar-floating.mjs` は削除し、`inspector-floating-design.md`・`sidebar-floating-design.md` は旧方式の記録と明記した（#419 レビューの引き継ぎ）。
 
-残り: D5（参照パネルの下パネル化）。`dock-probe` は D4 の後に消す予定（STATUS）。
+残り: D5（参照パネルの下パネル化）。
+
+### dock-probe の撤去（2026-12-03・日本時間）
+
+D1 の開発用ページ（`apps/banto-scada/probes/dock.html`・`src/probes/dock/`）と `e2e/dock-probe.spec.ts` を消した。確かめていたことは製品画面の e2e が受け持つ。
+
+| dock-probe の確認                                      | 製品画面での確認                                                                                                           |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| 組み替えても同じフォームと未適用の入力が残る           | `dock-floating.spec.ts`（Inspector を浮かせて隠す／表示しても画面名の未適用の入力が残る）                                  |
+| タイトルバーのドラッグで浮かせても入力が残る           | `dock-frame.spec.ts`（タイトルバーのドラッグで左の外周へ移しても数値の欄が残る）                                           |
+| IME の変換中の組み替えで変換中の文字が消えない         | `dock-floating.spec.ts` に移した。変換中は dock がタイトルバーのドラッグを始めず、確定後のドラッグで入力とフォーカスが残る |
+| 組み替えの blur で submit しない（#763、`moveBefore`） | `dock-frame.spec.ts`（`moveBefore` の有無の両方。組み替えの blur では確定せず、Tab で 1 回確定）                           |
+
+dock-probe は dock の API（`float`）で変換中に浮かせると保留される上流の挙動も見ていた。製品画面には API を呼ぶ入口が無いので、この保留は上流の試験に任せる。
 
 ## #359 トレンド共通部品の実証（2026-11-21・日本時間）
 

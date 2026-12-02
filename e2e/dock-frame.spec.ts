@@ -228,7 +228,6 @@ test("leaving an invalid Inspector draft in the narrow display opens its drawer 
 // Inspector の数値の欄にフォーカスを置いたまま、Inspector のタイトルバーをドラッグして
 // 左の外周へドッキングし直す（タイトルバーの pointerdown はフォーカスを動かさない）。
 // 組み替えの blur では確定せず、後で Tab で離れたときに 1 回だけ確定する。
-// ShapeLabel の欄は e2e/dock-probe.spec.ts で同じことを確かめる。
 for (const withMoveBefore of [false, true])
   test(`a rearrangement blur does not commit the Inspector number, a later Tab commits once (moveBefore ${withMoveBefore ? "present" : "absent"})`, async ({
     page,

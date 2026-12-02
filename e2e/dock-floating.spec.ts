@@ -115,3 +115,62 @@ test("unpinned left panes stay in their band when the window narrows and widens"
   await page.locator('[data-dock-band-tab="layers"]').click();
   await expect(page.locator("#designer-layers-panel")).toBeVisible();
 });
+
+// IME の変換中に組み替えて変換中の文字を失わないこと（#331 D1 の開発用ページ dock-probe から移した確認。dock-probe は消した）。
+// 変換中は dock がタイトルバーのドラッグを始めないので配置は変わらない。確定した後は
+// ドラッグで左の外周へ移せて、確定前の入力（未適用）とフォーカスはそのまま残る。
+test("an IME composition holds off the title-bar drag and keeps the composing text, the drag works after it ends", async ({
+  page,
+}) => {
+  await start(page);
+  const undo = button(page, "元に戻す");
+  await expect(undo).toBeDisabled();
+  const name = page.getByLabel("画面名", { exact: true });
+  await name.fill("ポンプ");
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", {
+    text: "てんけん",
+    selectionStart: 4,
+    selectionEnd: 4,
+  });
+  await expect(name).toHaveValue("ポンプてんけん");
+
+  const title = page.getByRole("toolbar", { name: "プロパティ", exact: true });
+  const edge = page.locator('[data-dock-edge="left"]');
+  const drag = async (toEdge: boolean) => {
+    const box = (await title.boundingBox())!;
+    await page.mouse.move(box.x + 40, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 10, box.y + 60, { steps: 6 });
+    if (toEdge) {
+      await expect(edge).toBeAttached();
+      const target = (await edge.boundingBox())!;
+      await page.mouse.move(
+        target.x + target.width / 2,
+        target.y + target.height / 2,
+        { steps: 10 },
+      );
+    } else {
+      await expect(edge).toHaveCount(0);
+      await page.mouse.move(10, 500, { steps: 10 });
+    }
+    await page.mouse.up();
+    return box.x;
+  };
+
+  const before = await drag(false);
+  await expect(floatingWindow(page, "right")).toHaveCount(0);
+  expect((await inspector(page).boundingBox())!.x).toBe(before);
+  await expect(name).toHaveValue("ポンプてんけん");
+  await expect(name).toBeFocused();
+
+  await cdp.send("Input.insertText", { text: "点検" });
+  await expect(name).toHaveValue("ポンプ点検");
+  await drag(true);
+  await expect
+    .poll(async () => (await inspector(page).boundingBox())!.x)
+    .toBeLessThan(before - 200);
+  await expect(name).toHaveValue("ポンプ点検");
+  await expect(name).toBeFocused();
+  await expect(undo).toBeDisabled();
+});
