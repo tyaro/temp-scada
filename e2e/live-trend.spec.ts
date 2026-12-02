@@ -933,7 +933,11 @@ test("a trend inside an embedded screen runs under the embed's path", async ({
   expect(await hostValue<any[]>(page, "starts")).toHaveLength(1);
   expect((await openQueries(page)).length).toBe(1);
 
-  // The embed stays display-only, but its trend opens the history (§2.2).
+  // The embed stays display-only, but its trend opens the history (§2.2);
+  // a screen whose only trend is embedded is a group, not an image.
+  await expect(
+    page.locator(`[data-operator-region="main"] svg[aria-label]`).first(),
+  ).toHaveAttribute("role", "group");
   await page
     .getByRole("button", { name: "工程温度の履歴を開く", exact: true })
     .click();
@@ -1015,6 +1019,21 @@ test("with five demands the main screen and the frame run first; leaving the scr
   const starts = await hostValue<any[]>(page, "starts");
   const subscribed = new Set(starts.flatMap((s) => s.seriesIds));
   expect(subscribed.size).toBeLessThanOrEqual(8);
+
+  // The waiting embed still opens its own saved trend, from the keyboard
+  // (the embed's source screen and the child's ID, §2.2).
+  const waitingButton = page
+    .locator(`svg[data-live-trend-key='${headerEmbed}']`)
+    .getByRole("button", { name: "温度1の履歴を開く", exact: true });
+  await waitingButton.focus();
+  await page.keyboard.press("Enter");
+  const history = page.getByRole("dialog", {
+    name: "履歴トレンド",
+    exact: true,
+  });
+  await expect(history).toBeVisible();
+  await expect(history).toContainText("温度1");
+  await page.keyboard.press("Escape");
 
   // Away from the main screen its three placements go; the waiting one runs.
   await page.getByRole("button", { name: "次へ" }).click();
