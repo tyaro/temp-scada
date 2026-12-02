@@ -271,11 +271,15 @@ export class LiveTrendController {
     const changed =
       project !== this.#project ||
       context?.contextId !== this.#context?.contextId ||
+      context?.historianNamespace !== this.#context?.historianNamespace ||
       (context === undefined) !== (this.#context === undefined);
+    // A failed start is remembered across the `undefined` the refresh
+    // publishes in between: it is keyed by context + series, so only a
+    // really different context or series set (or a new Project) retries.
+    if (project !== this.#project) this.#failedKey = null;
     this.#project = project;
     this.#context = context;
     if (changed) {
-      if (context?.contextId !== undefined) this.#failedKey = null;
       this.#retireAll();
       this.#showAll([...this.#visible.values()]);
     }
@@ -291,6 +295,8 @@ export class LiveTrendController {
         !old || old.definitionId !== p.definitionId || old.widthPx !== p.widthPx
       );
     });
+    // A placement newly shown is the explicit retry of a failed start.
+    if (changed.length) this.#failedKey = null;
     for (const p of changed) {
       if (this.#visible.has(p.key)) this.#drop(p.key);
       this.#visible.set(p.key, p);
@@ -445,7 +451,11 @@ export class LiveTrendController {
   // ---------------------------------------------------------- subscription
 
   #subscriptionKey(context: HistoryContext, seriesIds: string[]): string {
-    return JSON.stringify([context.contextId, [...seriesIds].sort()]);
+    return JSON.stringify([
+      context.historianNamespace,
+      context.contextId,
+      [...seriesIds].sort(),
+    ]);
   }
 
   #releasing(): string[] {

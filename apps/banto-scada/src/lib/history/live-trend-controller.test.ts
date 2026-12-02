@@ -38,12 +38,15 @@ const project = {
     definition("trend:3", ["s:1"]),
   ],
 } as unknown as Project;
-function context(contextId = "ctx:1"): HistoryContext {
+function context(
+  contextId = "ctx:1",
+  historianNamespace = "archive:main",
+): HistoryContext {
   return {
     version: 3,
     kind: "historyContext",
     contextId,
-    historianNamespace: "archive:main",
+    historianNamespace,
     projectId: "p",
     projectRevision: 1,
     series: [
@@ -334,6 +337,42 @@ describe("subscription and live", () => {
     expect(h.controller.view("a")!.liveError).toBe("staleContext");
     // History is still read.
     expect(h.normal()).toHaveLength(1);
+  });
+
+  it("does not retry staleContext when the refresh publishes undefined first", async () => {
+    const h = await running({
+      startReply: () => Promise.reject("staleContext"),
+    });
+    expect(h.refreshContext).toHaveBeenCalledTimes(1);
+    h.controller.setContext(project, undefined);
+    await flush();
+    h.controller.setContext(project, context());
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(h.starts()).toHaveLength(1);
+    expect(h.refreshContext).toHaveBeenCalledTimes(1);
+  });
+
+  it("restarts when only the historian namespace changes and drops the old subscription", async () => {
+    const h = await running();
+    h.batch("sub-1", 5, T0 + 100);
+    const old = h.normal()[0];
+    const other = {
+      trends: project.trends!.map((t) => ({
+        ...t,
+        historianNamespace: "archive:other",
+      })),
+    } as unknown as Project;
+    h.controller.setContext(other, context("ctx:1", "archive:other"));
+    await flush();
+    expect(old.signal.aborted).toBe(true);
+    expect(h.starts()).toHaveLength(2);
+    expect(h.controller.subscriptionId).toBe("sub-2");
+    // Late reply of the old read and events of the old subscription.
+    old.resolve(result(old.query, { value: 99 }));
+    h.batch("sub-1", 6, T0 + 200, { value: 77 });
+    await vi.advanceTimersByTimeAsync(1000);
+    const bins = series(h.controller.view("a"))?.bins ?? [];
+    expect(bins.some((b) => b.max === 99 || b.max === 77)).toBe(false);
   });
 
   it("breaks listed series, and every series on a session reset", async () => {
