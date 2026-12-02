@@ -100,7 +100,11 @@ export function liveTrackAppend(
   // The part's result is always a suffix of [...old, new].
   const all = [...cur.sequences, sample.sequence];
   let samples = pen.samples;
-  let sequences = all.slice(all.length - samples.length);
+  // Copy again only when the part evicted something.
+  let sequences =
+    all.length === samples.length
+      ? all
+      : all.slice(all.length - samples.length);
   const limit =
     Number.isSafeInteger(options.limit) && (options.limit ?? 0) > 0
       ? (options.limit as number)

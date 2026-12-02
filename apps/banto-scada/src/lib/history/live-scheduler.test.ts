@@ -115,6 +115,24 @@ describe("live query scheduler", () => {
     expect(h.names()).toEqual(["busy", "y1"]);
   });
 
+  it("keeps at most 8 boundary reads waiting per placement, dropping the oldest", async () => {
+    const h = harness();
+    h.s.workspaceBusy(true);
+    // The boundary moves on while a workspace search holds the host.
+    for (let i = 1; i <= 10; i++) h.submit("A", boundary(`b${i}`), `b${i}`);
+    h.submit("A", normal, "n");
+    await h.flush();
+    expect(h.outcomes).toEqual(["b1:abort", "b2:abort"]);
+    expect(h.s.waiting).toBe(9);
+    h.s.workspaceBusy(false);
+    for (let i = 0; i < 9; i++) await h.finish();
+    // Only the newest boundaries run, then the normal read.
+    expect(h.names()).toEqual([
+      ...Array.from({ length: 8 }, (_, i) => `b${i + 3}`),
+      "n",
+    ]);
+  });
+
   it("skips an entry before notBefore and wakes at it, letting others go first", async () => {
     const h = harness();
     // A waits for a commit: its retry may start at 10 s only.
