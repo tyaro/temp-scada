@@ -145,7 +145,7 @@ test("the overlaid dock and minimap stay usable and do not block canvas wheel", 
   ).toBeEnabled();
 });
 
-test("the status row button opens and closes the tag reference panel", async ({
+test("the status row button shows and hides the tag reference tab in the left dock", async ({
   page,
 }) => {
   await open(page, 1440, 900);
@@ -156,19 +156,25 @@ test("the status row button opens and closes the tag reference panel", async ({
     name: "Project のタグ参照",
     exact: true,
   });
-  const closed = (await viewport(page).boundingBox())!.height;
+  const tab = page.getByRole("tab", { name: "タグ参照", exact: true });
+  const before = (await viewport(page).boundingBox())!;
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(tab).toHaveCount(0);
   await expect(panel).toBeHidden();
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(tab).toHaveAttribute("aria-selected", "true");
   await expect(panel.locator("tbody tr")).toHaveCount(1);
-  const opened = (await viewport(page).boundingBox())!.height;
-  expect(closed - opened).toBeGreaterThan(150);
+  // 一覧は左のドックに出るので、図面の高さは変わらない。
+  const opened = (await viewport(page).boundingBox())!;
+  expect(Math.abs(opened.height - before.height)).toBeLessThan(2);
   await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(panel).toBeHidden();
+  await expect(tab).toHaveCount(0);
   await expect
     .poll(async () => (await viewport(page).boundingBox())!.height)
-    .toBeCloseTo(closed, 0);
+    .toBeCloseTo(before.height, 0);
 });
 
 test("adds a screen from the tab plus, the tree heading and the screen menu", async ({

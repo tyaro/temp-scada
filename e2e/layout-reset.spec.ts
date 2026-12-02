@@ -21,7 +21,6 @@ async function start(page: Page, bindings = false) {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
   await page.evaluate((prefix) => {
-    localStorage.setItem(prefix + "reference-height", "320");
     for (const key of ["menubar", "minimap", "rulers"])
       localStorage.setItem(prefix + key, "false");
     localStorage.setItem(
@@ -49,21 +48,18 @@ async function center(page: Page) {
 async function expectDefaults(page: Page) {
   await expect(sidebar(page)).toBeVisible();
   await expect(inspector(page)).toBeVisible();
-  // An empty reference list has no rendered content, but its visibility preference is restored.
-  await expect(page.locator("#designer-references-panel")).not.toHaveAttribute(
-    "hidden",
-    "",
-  );
+  // タグ参照は左のタブの 4 枚目で、標準は隠れている（#331 D5）。
+  await expect(page.locator("#designer-references-panel")).toBeHidden();
   await expect(page.getByRole("menubar")).toBeVisible();
   await expect(page.getByTestId("ruler-x")).toBeVisible();
   await expect(button(page, "ミニマップで表示位置を移動")).toBeVisible();
   // 分割の幅は dock の divider が持つ（#331 D2）。既定の幅の px に戻ったかを測る。
   await expect
     .poll(async () => (await sidebar(page).boundingBox())?.width ?? 0)
-    .toBeGreaterThan(260 - 16);
+    .toBeGreaterThan(360 - 16);
   await expect
     .poll(async () => (await sidebar(page).boundingBox())?.width ?? 0)
-    .toBeLessThan(260 + 16);
+    .toBeLessThan(360 + 16);
   await expect
     .poll(async () => (await inspector(page).boundingBox())?.width ?? 0)
     .toBeGreaterThan(288 - 16);
@@ -75,6 +71,8 @@ test("standard layout restores hidden regions without resolving drafts, changing
   page,
 }) => {
   await start(page);
+  // 標準は隠れているタグ参照を先に出しておき、全隠し・標準へ戻すで隠れ直すことを見る。
+  await menu(page, "タグ参照を表示");
   await chooseTheme(page, "light");
   await selectPanel(page, "レイヤー");
   await page
@@ -90,7 +88,6 @@ test("standard layout restores hidden regions without resolving drafts, changing
   await selectPanel(page, "レイヤー");
   await page.getByLabel("レイヤーを検索", { exact: true }).fill("rectangle");
   const state = await page.getByTestId("save-state").innerText();
-  await menu(page, "タグ参照一覧を隠す");
   await menu(page, "補助パネルをすべて隠す");
   await expect(sidebar(page)).toBeHidden();
   await menu(page, "標準レイアウトに戻す");
@@ -136,21 +133,13 @@ test("standard layout restores hidden regions without resolving drafts, changing
   await menu(page, "補助パネルを元の表示に戻す");
   await expectDefaults(page);
 });
-test("restored preferences persist and the expanded reference panel keeps its search and expansion", async ({
+test("restored preferences persist and the reference tab keeps its search and visibility", async ({
   page,
 }) => {
   await start(page, true);
   await page.locator(".references-toggle").click();
   await page.getByLabel("タグ参照を検索", { exact: true }).fill("Tank");
-  await expect(divider(page, "タグ参照パネルの高さ")).toHaveAttribute(
-    "aria-valuenow",
-    "320",
-  );
   await menu(page, "標準レイアウトに戻す");
-  await expect(divider(page, "タグ参照パネルの高さ")).toHaveAttribute(
-    "aria-valuenow",
-    "240",
-  );
   await expect(page.getByLabel("タグ参照を検索", { exact: true })).toHaveValue(
     "Tank",
   );
@@ -169,10 +158,9 @@ test("restored preferences persist and the expanded reference panel keeps its se
   await button(page, "編集").click();
   await expectDefaults(page);
   await page.locator(".references-toggle").click();
-  await expect(divider(page, "タグ参照パネルの高さ")).toHaveAttribute(
-    "aria-valuenow",
-    "240",
-  );
+  await expect(
+    page.getByLabel("タグ参照を検索", { exact: true }),
+  ).toBeVisible();
   expect(
     await page.evaluate(
       (prefix) => localStorage.getItem(prefix + "favorites"),

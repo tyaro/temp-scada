@@ -39,7 +39,8 @@ test("restore returns the previous panel subset, search, tab, selection and unap
   await page.getByLabel(/^(?:色|塗りの色)$/, { exact: true }).fill("#aabbcc");
   await page.getByRole("searchbox", { name: "部品を検索" }).fill("rectangle");
   await page.getByRole("button", { name: "名称一覧", exact: true }).click();
-  await menu(page, "タグ参照一覧を隠す");
+  // 一部だけ隠した状態（レイヤー）を、全隠しのあとに元へ戻せるか見る。
+  await menu(page, "レイヤーを隠す");
   const before = await page
     .locator("main")
     .getAttribute("data-project-revision");
@@ -64,8 +65,9 @@ test("restore returns the previous panel subset, search, tab, selection and unap
   await expect(sidebar(page)).toBeVisible();
   await expect(inspector(page)).toBeVisible();
   await expect(
-    page.getByRole("region", { name: "タグ参照パネル", exact: true }),
+    page.getByRole("tab", { name: "レイヤー", exact: true }),
   ).toHaveCount(0);
+  await expect(page.locator("#designer-references-panel")).toBeHidden();
   await expect(
     page.getByRole("tab", { name: "部品", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
@@ -121,17 +123,15 @@ test("tag reference visibility retains search and disclosure, individual changes
     .getByLabel("タグ参照を検索", { exact: true })
     .fill("存在しない参照");
   await page
-    .getByRole("button", { name: "タグ参照一覧を隠す", exact: true })
+    .getByRole("button", { name: "タグ参照を隠す", exact: true })
     .click();
   await expect(details).toBeHidden();
-  await menu(page, "タグ参照一覧を表示");
+  await menu(page, "タグ参照を表示");
   await expect(details).toBeVisible();
   await expect(page.getByLabel("タグ参照を検索", { exact: true })).toHaveValue(
     "存在しない参照",
   );
-  await expect(
-    page.getByRole("region", { name: "タグ参照パネル", exact: true }),
-  ).toBeFocused();
+  await expect(page.locator("#designer-references-panel")).toBeVisible();
   await menu(page, "補助パネルをすべて隠す");
   await menu(page, "左パネルを表示");
   await page

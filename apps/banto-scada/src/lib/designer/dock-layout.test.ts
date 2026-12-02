@@ -7,7 +7,7 @@ import {
 } from "./dock-layout";
 
 describe("designerDockLayout", () => {
-  it("左3つを Project が表のタブにまとめ、中央と Inspector を横に並べる", () => {
+  it("左の 4 つ（タグ参照を含む）を Project が表のタブにまとめ、中央と Inspector を横に並べる", () => {
     const layout = designerDockLayout({
       hostWidth: 1200,
       leftWidth: 240,
@@ -21,7 +21,12 @@ describe("designerDockLayout", () => {
     expect(tabs).toMatchObject({
       type: "tabs",
       activeIndex: 0,
-      children: [{ id: "left" }, { id: "layers" }, { id: "parts" }],
+      children: [
+        { id: "left" },
+        { id: "layers" },
+        { id: "parts" },
+        { id: "references" },
+      ],
     });
     expect(center).toMatchObject({ type: "panel", id: "center" });
     expect(right).toMatchObject({ type: "panel", id: "right" });

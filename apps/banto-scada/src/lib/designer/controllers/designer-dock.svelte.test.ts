@@ -26,6 +26,7 @@ function delayedDock(narrow = false) {
     DESIGNER_PANE_IDS.project,
     DESIGNER_PANE_IDS.layers,
     DESIGNER_PANE_IDS.parts,
+    DESIGNER_PANE_IDS.references,
   ];
   const state = { front: "", flyout: null as string | null };
   const dock = {
@@ -80,13 +81,16 @@ function delayedDock(narrow = false) {
 
 // vitest は node（サーバー側の Svelte）で動くので、$effect は走らない。ここで確かめるのは
 // アプリの側から出す依頼の順番と打ち切り（dock の側の変化の取り込みは e2e で確かめる）。
-function setup(narrow = false) {
+function setup(narrow = false, workScreen = { shown: false }) {
   const fake = delayedDock(narrow);
   const controller = createDesignerDock(fake.dock, {
     mode: "edit",
     previewFullscreen: false,
     narrow,
     narrowShown: narrow,
+    get workScreenShown() {
+      return workScreen.shown;
+    },
     inspectorWanted: true,
     inspectorAdoptable: true,
     adoptInspector() {},
@@ -96,6 +100,27 @@ function setup(narrow = false) {
 }
 
 describe("createDesignerDock", () => {
+  it("keeps the tag references hidden while a work screen is shown and shows them after it", async () => {
+    const workScreen = { shown: true };
+    const { controller, visible, calls, release } = setup(false, workScreen);
+    // 既定ではタグ参照は隠す（D5）。
+    expect(controller.isLeftPaneShown("references")).toBe(false);
+    // 作業画面の表示中に出しても、希望だけ覚えて dock へは出さない。
+    await controller.showLeftPane("references");
+    expect(controller.isLeftPaneShown("references")).toBe(true);
+    expect(calls).toEqual([]);
+    // 一括で左を出しても、作業画面の表示中はタグ参照を隠したまま。
+    void controller.setSidebar(true);
+    await release();
+    expect(calls).toContain("references:false");
+    expect(visible[DESIGNER_PANE_IDS.references]).toBe(false);
+    // 作業画面を閉じた後に出すと出る。
+    workScreen.shown = false;
+    void controller.showLeftPane("references");
+    await release();
+    expect(visible[DESIGNER_PANE_IDS.references]).toBe(true);
+  });
+
   it("lets a later show win over a hide-all still waiting for approval", async () => {
     const { controller, visible, calls, release } = setup();
     // 「左パネルを隠す」: Project の非表示が承認待ちの間に「左パネルを表示」。

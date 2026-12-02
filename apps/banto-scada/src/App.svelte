@@ -118,8 +118,6 @@
   } from "./lib/designer/toast-policy";
   import {
     getThemeMode,
-    getReferenceHeight,
-    setReferenceHeight,
     getSavedDesignerDockLayout,
     saveDesignerDockLayout,
     setThemeMode,
@@ -251,6 +249,7 @@
     DESIGNER_PANE_IDS,
     DESIGNER_PANE_TITLES,
     DESIGNER_PANE_WIDTHS,
+    DEFAULT_LEFT_PANES,
     designerDockLayout,
     usableDesignerLayout,
     withDesignerPaneWidths,
@@ -284,9 +283,7 @@
     }
     editView.showCanvas();
     if (isEditorForm(form, "binding-replacement")) {
-      setAuxPanelVisibility({ references: true });
-      referencesExpanded = true;
-      return tick();
+      return designerDock.showLeftPane("references").then(() => tick());
     }
     expandTreeAncestors(form);
     if (form.closest("#designer-inspector-panel .screen-settings"))
@@ -296,12 +293,6 @@
     return revealInspector();
   }
   import EditToolbar from "./lib/designer/EditToolbar.svelte";
-  import {
-    DEFAULT_REFERENCE_HEIGHT,
-    MIN_REFERENCE_HEIGHT,
-    referenceHeightMaximum,
-  } from "./lib/designer/panel-height";
-  import PanelResizeHandle from "./lib/designer/PanelResizeHandle.svelte";
   import { DEFAULT_PANEL_LAYOUT } from "./lib/designer/panel-layout";
   let windowWidth = $state(window.innerWidth);
   /**
@@ -334,38 +325,6 @@
     )
       void saveDesignerDockLayout(view.layoutSnapshot());
   }
-  let measuredStackHeight = $state(0);
-  let canvasStackHeight = $state(0);
-  // W5: 高さ0（隠れている間）では下部の帯の高さ上限を再計算しない。
-  $effect(() => {
-    if (measuredStackHeight > 0) canvasStackHeight = measuredStackHeight;
-  });
-  let referenceHeight = $state(getReferenceHeight());
-  let referencesExpanded = $state(false);
-  const canSizeReferences = $derived(
-    windowWidth >= 1100 && canvasStackHeight >= 500,
-  );
-  const referenceMaximum = $derived(referenceHeightMaximum(canvasStackHeight));
-  const displayedReferenceHeight = $derived(
-    Math.min(referenceHeight, referenceMaximum),
-  );
-  let initialReferenceHeight: number | null = null;
-  function beginReferenceResize() {
-    initialReferenceHeight ??= referenceHeight;
-    canvasWorkspace?.preparePanelResize(true);
-  }
-  function finishReferenceResize(commit: boolean) {
-    if (!commit && initialReferenceHeight !== null)
-      referenceHeight = initialReferenceHeight;
-    initialReferenceHeight = null;
-    canvasWorkspace?.finishPanelResize();
-    if (commit) void setReferenceHeight(referenceHeight);
-  }
-  function resetReferenceHeight() {
-    beginReferenceResize();
-    referenceHeight = DEFAULT_REFERENCE_HEIGHT;
-    finishReferenceResize(true);
-  }
   import type {
     NumericProperty,
     NumericTarget,
@@ -385,7 +344,6 @@
   import ScreenViewDialog from "./lib/designer/ScreenViewDialog.svelte";
   import InspectorPanel from "./lib/designer/InspectorPanel.svelte";
   let showInspector = $state(DEFAULT_PANEL_LAYOUT.panels.inspector);
-  let showReferences = $state(DEFAULT_PANEL_LAYOUT.panels.references);
   // #331 D2・D3: Designer の枠は ThreePaneDock。分割の幅は dock の divider が持ち、
   // 左右は px で保つ（`sideWidthUnit="px"`）。配置は確定のたびに自動で保存し
   // （`onLayoutCommit`）、次に開いたときの最初の配置にする。
@@ -420,6 +378,9 @@
     get narrowShown() {
       return designerNarrow;
     },
+    get workScreenShown() {
+      return workScreenShown;
+    },
     get inspectorWanted() {
       return inspectorShown;
     },
@@ -440,6 +401,8 @@
     },
   });
   const showSidebar = $derived(designerDock.showSidebar);
+  // タグ参照は左のパネルの 1 つ（#331 D5）。作業画面の表示中は dock から隠すが、この値は保つ。
+  const showReferences = $derived(designerDock.isLeftPaneShown("references"));
   const activePanel = $derived(designerDock.activePanel);
   let designerNarrow = $state(false);
   let designerThreePane = $state.raw<ReturnType<typeof ThreePaneDock>>();
@@ -510,23 +473,19 @@
       canvasWorkspace?.preparePanelResize();
     return true;
   }
-  let bottomResizer = $state<{ cancel: () => void }>();
   function restorePanelLayout() {
     if (mode !== "edit" || busy || drafts.pending || replacement) return;
-    bottomResizer?.cancel();
     canvasWorkspace?.preparePanelResize();
-    referenceHeight = DEFAULT_PANEL_LAYOUT.referenceHeight;
     // 置き換えは進行中の divider などの操作を先に取り消す（dock の `replaceLayout`、banto#796）。
     // 保存は既定（null）へ戻す（下の resetDesignerLayoutPreferences）。
     void designerDock
       .restore(
         designerDockLayout({ hostWidth: windowWidth, ...DESIGNER_PANE_WIDTHS }),
       )
-      .then(() => designerDock.setSidebar(DEFAULT_PANEL_LAYOUT.panels.sidebar));
+      .then(() => designerDock.setLeftPanes({ ...DEFAULT_LEFT_PANES }));
     // 狭い表示では今の幅で比率を測れないので、左右の px は広い表示へ戻ったときに当てる。
     if (designerNarrow) pendingWidthReset = true;
     showInspector = DEFAULT_PANEL_LAYOUT.panels.inspector;
-    showReferences = DEFAULT_PANEL_LAYOUT.panels.references;
     showMenubar = DEFAULT_PANEL_LAYOUT.menubar;
     showMinimap = DEFAULT_PANEL_LAYOUT.minimap;
     showRulers = DEFAULT_PANEL_LAYOUT.rulers;
@@ -544,10 +503,9 @@
   type AuxVisibility = {
     sidebar: boolean;
     inspector: boolean;
-    references: boolean;
   };
   /**
-   * 「補助パネルをすべて隠す」の前の表示。左は 3 つを個別に控え、「元の表示に戻す」で
+   * 「補助パネルをすべて隠す」の前の表示。左は 4 つ（タグ参照を含む）を個別に控え、「元の表示に戻す」で
    * 個別に隠していたものは隠したままにする（#418 レビュー）。
    */
   type PreviousPanels = AuxVisibility & {
@@ -564,12 +522,10 @@
       panes.find((pane) => pane === sidebarPanel) ?? panes[0] ?? sidebarPanel
     );
   }
-  let referencesPanel = $state<HTMLDivElement>();
   function panelVisibility(): AuxVisibility {
     return {
       sidebar: showSidebar,
       inspector: showInspector,
-      references: showReferences,
     };
   }
   function setAuxPanelVisibility(
@@ -589,18 +545,13 @@
       showInspector = patch.inspector;
       changes.push(designerDock.syncInspector());
     }
-    if (patch.references !== undefined) showReferences = patch.references;
     if (focus)
       void Promise.all(changes)
         .then(tick)
         .then(() => {
           const visible = panelVisibility()[focus];
           const panel =
-            focus === "sidebar"
-              ? frontSidebarPane()
-              : focus === "inspector"
-                ? inspectorPanel
-                : referencesPanel;
+            focus === "sidebar" ? frontSidebarPane() : inspectorPanel;
           if (visible) panel?.focus({ preventScroll: true });
           else
             document
@@ -676,20 +627,11 @@
     // 隠している間に窓の幅が変わっても、dock は左右を隠す前の px で戻す（sideWidthUnit）。
     if (restore) setAuxPanelVisibility(restore);
     else if (Object.values(current).some(Boolean)) {
-      // 左の 3 つの個別の表示は隠す前に控える。
+      // 左の 4 つの個別の表示は隠す前に控える。
       const leftPanes = designerDock.leftPanes();
-      setAuxPanelVisibility({
-        sidebar: false,
-        inspector: false,
-        references: false,
-      });
+      setAuxPanelVisibility({ sidebar: false, inspector: false });
       previousPanels = { ...current, leftPanes };
-    } else
-      setAuxPanelVisibility({
-        sidebar: true,
-        inspector: true,
-        references: true,
-      });
+    } else setAuxPanelVisibility({ sidebar: true, inspector: true });
     void tick().then(() =>
       document
         .querySelector<HTMLButtonElement>("[data-permanent-menu]")
@@ -1333,27 +1275,15 @@
     },
   });
 
-  // 状態行のタグ参照ボタン: パネルの高さの基準を測り直してから開閉する。
+  // 状態行のタグ参照ボタン: 左のタグ参照のパネルを出す（表のタブにする）・隠す（#331 D5）。
   function toggleReferences() {
-    canvasWorkspace?.preparePanelResize();
-    referencesExpanded = !referencesExpanded;
+    setLeftPaneVisibility("references", !showReferences);
   }
 
-  // タグ参照パネルの「閉じる」。
-  function closeReferences() {
-    transition(() =>
-      setAuxPanelVisibility({ references: false }, "references"),
-    );
-  }
-
-  // 左ペインの「タグ参照一覧を開く」。W10: 作業画面の表示中は画面タブを選んでから下部の帯を開く。
+  // 左ペインの「タグ参照一覧を開く」。W10: 作業画面の表示中は画面タブを選んでからタグ参照を出す。
   function openReferences() {
     transition(() => {
-      const open = () => {
-        canvasWorkspace?.preparePanelResize();
-        referencesExpanded = true;
-        setAuxPanelVisibility({ references: true }, "references");
-      };
+      const open = () => setLeftPaneVisibility("references", true);
       if (workScreenShown) editView.afterCanvasReturn(open);
       else open();
     });
@@ -1471,7 +1401,6 @@
     recordingTrend.resetRecordingPlan();
     projectFiles.adopted(next, source);
     history = emptyHistory();
-    referencesExpanded = false;
     layerTreeBindings.resetPresentation();
     workspaceGeneration++;
     screenId = project.screens[0].id;
@@ -2763,9 +2692,6 @@
       get showSidebar() {
         return showSidebar;
       },
-      get showReferences() {
-        return showReferences;
-      },
       get showInspector() {
         return showInspector;
       },
@@ -2823,7 +2749,6 @@
       resetFavorites,
       resetPanelWidths,
       restorePanelLayout,
-      resetReferenceHeight,
       toggleMenubar,
       changeMode,
       chooseTheme,
@@ -3360,6 +3285,12 @@
         content: partsPane,
         initial: { edge: "left" },
       },
+      {
+        id: DESIGNER_PANE_IDS.references,
+        title: DESIGNER_PANE_TITLES.references,
+        content: referencesPane,
+        initial: { edge: "left" },
+      },
     ]}
     persistent={() => true}
     capabilities={designerPaneCapabilities}
@@ -3470,7 +3401,7 @@
           />
         {/key}
       {/if}
-      <div class="canvas-stack" bind:clientHeight={measuredStackHeight}>
+      <div class="canvas-stack">
         {#each workTabs.tabs as kind (kind)}
           <!-- W3: 開いている作業画面は非選択中も破棄せず hidden で保持する。 -->
           <div
@@ -3684,7 +3615,7 @@
               />
             {/key}
           {/if}
-          {#if mode === "edit" && (showSidebar || showInspector || showReferences)}
+          {#if mode === "edit" && (showSidebar || showInspector)}
             <div class="canvas-navigation" class:has-map={showMinimap}>
               <FavoritesDock
                 images={assetImages}
@@ -3735,65 +3666,40 @@
           symbols={project.symbols}
           equipmentContext={readContext.equipmentContext}
           showReferencesToggle={mode === "edit" &&
-            showReferences &&
             references.length > 0 &&
             !workScreenShown}
           referenceCount={references.length}
           {referenceUsageCount}
-          {referencesExpanded}
+          referencesExpanded={showReferences}
           ontogglereferences={toggleReferences}
         />
-        {#if mode === "edit"}
-          <div
-            hidden={!showReferences || workScreenShown}
-            id="designer-references-panel"
-            class="references-panel"
-            style:height={canSizeReferences &&
-            referencesExpanded &&
-            references.length
-              ? `${displayedReferenceHeight}px`
-              : undefined}
-            bind:this={referencesPanel}
-            tabindex="-1"
-            role="region"
-            aria-label="タグ参照パネル"
-          >
-            {#if showReferences && references.length && referencesExpanded && canSizeReferences}
-              <PanelResizeHandle
-                bind:this={bottomResizer}
-                side="bottom"
-                value={displayedReferenceHeight}
-                min={MIN_REFERENCE_HEIGHT}
-                max={referenceMaximum}
-                standard={DEFAULT_REFERENCE_HEIGHT}
-                onstart={beginReferenceResize}
-                onchange={(height) => (referenceHeight = height)}
-                onend={finishReferenceResize}
-                canCommit={() =>
-                  window.innerWidth >= 1100 &&
-                  (referencesPanel?.parentElement?.clientHeight ?? 0) >= 500}
-              />
-            {/if}
-            {#key workspaceGeneration}
-              <BindingReferences
-                {project}
-                scope={`${workspaceGeneration}:${mode}:${screenId}:${editingSymbolId ?? ""}`}
-                editable={mode === "edit"}
-                {drafts}
-                onedit={edit}
-                expanded={referencesExpanded}
-                sized={canSizeReferences && referencesExpanded}
-                {references}
-                onopen={openBinding}
-                onclose={closeReferences}
-              />
-            {/key}
-          </div>
-        {/if}
       </div>
     </section>
   </ThreePaneDock>
 </main>
+{#snippet referencesPane()}
+  <!-- #331 D5: タグ参照は左のタブの 1 つ。高さは左の区画のものを使う。 -->
+  <div
+    class="sidebar-pane"
+    id="designer-references-panel"
+    data-designer-left-pane="references"
+    tabindex="-1"
+  >
+    {#if mode === "edit"}
+      {#key workspaceGeneration}
+        <BindingReferences
+          {project}
+          scope={`${workspaceGeneration}:${mode}:${screenId}:${editingSymbolId ?? ""}`}
+          editable={mode === "edit"}
+          {drafts}
+          onedit={edit}
+          {references}
+          onopen={openBinding}
+        />
+      {/key}
+    {/if}
+  </div>
+{/snippet}
 {#snippet layersPane()}
   <div
     class="sidebar-pane"
@@ -4570,9 +4476,6 @@
   }
   .tab-strip > :global(nav[aria-label="作業タブ"]) {
     border-bottom: 1px solid var(--banto-border);
-  }
-  .references-panel {
-    position: relative;
   }
   /* dock が高さを決めるので、どの幅でも画面の高さに収める（#331 D2）。 */
   :global(#app) {

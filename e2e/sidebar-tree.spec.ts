@@ -124,7 +124,7 @@ test("project tag reference branch opens the existing usages panel and preserves
   ).toBeEnabled();
   await button(page, "タグ参照一覧を開く").click();
   await expect(
-    page.getByRole("region", { name: "タグ参照パネル", exact: true }),
+    page.getByRole("region", { name: "Project のタグ参照", exact: true }),
   ).toBeVisible();
   await selectPanel(page, "レイヤー");
   await page

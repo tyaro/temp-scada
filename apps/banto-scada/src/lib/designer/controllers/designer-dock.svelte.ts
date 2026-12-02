@@ -1,6 +1,7 @@
 import { untrack } from "svelte";
 import type { DockPanelChangeOutcome, DockState } from "@banto/dock-svelte";
 import {
+  DEFAULT_LEFT_PANES,
   DESIGNER_LEFT_PANES,
   DESIGNER_PANE_IDS,
   frontLeftPanes,
@@ -27,6 +28,8 @@ export interface DesignerDockHost {
   readonly narrow: boolean;
   /** dock が今、狭い表示を出している（`ThreePaneDock` の `narrow`）。 */
   readonly narrowShown: boolean;
+  /** 作業画面のタブを表に出している（タグ参照を一時的に隠す。W9）。 */
+  readonly workScreenShown: boolean;
   /** Inspector を画面に出したい（`showInspector` かつキャンバスの表示中）。 */
   readonly inspectorWanted: boolean;
   /** 利用者の Inspector の表示・非表示を `showInspector` へ写してよい（編集中のキャンバス）。 */
@@ -40,7 +43,7 @@ const PANE_KEYS: readonly PaneKey[] = [...DESIGNER_LEFT_PANES, "inspector"];
 /**
  * Designer の枠の表示・非表示（#331 D2）。
  *
- * - アプリの状態（左3つの表示・`showInspector`・モード・全画面プレビュー）から各 pane を
+ * - アプリの状態（左の 4 つの表示・`showInspector`・モード・全画面プレビュー・作業画面）から各 pane を
  *   出すかを決め（`desired`）、dock の `setVisible` へ渡す（`push`）。
  * - 利用者が dock の側で隠した・出した（✕、狭い表示への切り替えで帯へ移らなかった pane）
  *   ときは、編集中ならアプリの状態へ写し、そうでなければアプリの状態へ戻す（`adopt`）。
@@ -64,9 +67,7 @@ const PANE_KEYS: readonly PaneKey[] = [...DESIGNER_LEFT_PANES, "inspector"];
 export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
   let view = $state.raw<DesignerDockView>();
   const left = $state<Record<DesignerLeftPane, boolean>>({
-    project: true,
-    layers: true,
-    parts: true,
+    ...DEFAULT_LEFT_PANES,
   });
   const pushed = new Map<PaneKey, boolean>();
   const inflight = new Map<PaneKey, number>();
@@ -115,6 +116,8 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
       return host.mode === "edit" && host.inspectorWanted;
     if (host.mode !== "edit")
       return key === "project" && !host.previewFullscreen;
+    // 作業画面の表示中はタグ参照を隠す（利用者の表示の状態は `left` に保つ）。
+    if (key === "references" && host.workScreenShown) return false;
     return left[key];
   }
 
@@ -205,7 +208,7 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
       return;
     }
     const pane = frontIntent.pane;
-    if (!pane || !left[pane] || !shown(target, pane)) return;
+    if (!pane || !desired(pane) || !shown(target, pane)) return;
     if (!openBandFlyout(target, pane))
       await target.setVisible(DESIGNER_PANE_IDS[pane], true);
   }
@@ -260,8 +263,8 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
           return;
         }
         const front =
-          before.find((pane) => left[pane]) ??
-          (left.project ? "project" : undefined);
+          before.find((pane) => desired(pane)) ??
+          (desired("project") ? "project" : undefined);
         if (front && shown(target, front))
           await target.setVisible(DESIGNER_PANE_IDS[front], true);
       });
@@ -280,12 +283,17 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
     restored: boolean,
   ): [DesignerLeftPane, boolean] | undefined {
     if (host.mode === "edit" && key !== "inspector") {
+      // 作業画面の表示中にアプリが隠しているタグ参照は、dock の側の変化を写さず希望へ戻す。
+      if (key === "references" && host.workScreenShown) {
+        void push(key, desired(key));
+        return;
+      }
       // 狭い表示への切り替えは木にあったレイヤー・部品を隠す。利用者の選択としては
       // 数えない（帯へ戻すのは下の狭い表示の effect）。帯の pane の ✕ は利用者の非表示。
       if (!visible && host.narrow && !banded) return;
       // 広い表示へ戻ると dock は控えた配置に戻す。狭い表示のあいだに ✕ で隠した pane は
       // 隠し直す（アプリの希望が勝つ）。
-      if (visible && restored) return left[key] ? undefined : [key, false];
+      if (visible && restored) return desired(key) ? undefined : [key, false];
       left[key] = visible;
       return;
     }
@@ -379,7 +387,7 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
     if (!target || !host.narrow || host.mode !== "edit") return;
     untrack(() => {
       const panes = DESIGNER_LEFT_PANES.filter(
-        (pane) => left[pane] && !inflight.has(pane) && !shown(target, pane),
+        (pane) => desired(pane) && !inflight.has(pane) && !shown(target, pane),
       );
       if (!panes.length) return;
       for (const pane of panes) pushed.set(pane, true);
@@ -403,6 +411,8 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
 
   function showLeftPane(pane: DesignerLeftPane): Promise<unknown> {
     left[pane] = true;
+    // 今は出せない（作業画面の表示中のタグ参照）。希望だけ覚え、出せるようになったら出る。
+    if (!desired(pane)) return Promise.resolve();
     pushed.set(pane, true);
     const id = claim([pane]);
     intend(id, pane);
@@ -419,11 +429,14 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
 
   const front = $derived(frontLeftPanes(dock.layout));
   // まとめて隠す・戻す途中の並びは数えない（隠すたびに残りのタブが表に出る）。
+  // 作業画面でタグ参照を一時的に隠している間も数えない（戻ったとき、表だったタグ参照を
+  // 表に戻す）。
   $effect(() => {
     void settled;
     if (
       front.length &&
       host.mode === "edit" &&
+      !(host.workScreenShown && left.references) &&
       !DESIGNER_LEFT_PANES.some((pane) => inflight.has(pane))
     )
       lastFront = front;
@@ -454,13 +467,14 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
         project: visible,
         layers: visible,
         parts: visible,
+        references: visible,
       });
     },
-    /** 左の 3 つの表示（「補助パネルをすべて隠す」の前の控え）。 */
+    /** 左の 4 つの表示（「補助パネルをすべて隠す」の前の控え）。 */
     leftPanes(): Record<DesignerLeftPane, boolean> {
       return { ...left };
     },
-    /** 左の 3 つの表示をまとめて置き換える（控えた個別の表示へ戻す）。 */
+    /** 左の 4 つの表示をまとめて置き換える（控えた個別の表示へ戻す）。 */
     setLeftPanes,
     /** 左のパネルの 1 つを出しているか（「表示」メニューの個別の項目）。 */
     isLeftPaneShown(pane: DesignerLeftPane): boolean {

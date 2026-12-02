@@ -4,6 +4,7 @@ const PANES = {
   プロジェクト: { id: "left", content: "#designer-project-panel" },
   レイヤー: { id: "layers", content: "#designer-layers-panel" },
   部品: { id: "parts", content: "#designer-parts-panel" },
+  タグ参照: { id: "references", content: "#designer-references-panel" },
 } as const;
 
 /**
@@ -12,7 +13,7 @@ const PANES = {
  */
 export async function selectPanel(
   page: Page,
-  name: "プロジェクト" | "レイヤー" | "部品",
+  name: "プロジェクト" | "レイヤー" | "部品" | "タグ参照",
 ) {
   const { id, content } = PANES[name];
   const tab = page.getByRole("tab", { name, exact: true });

@@ -17,9 +17,6 @@
     onedit,
     references,
     onopen,
-    onclose,
-    expanded = false,
-    sized = false,
   }: {
     project: Project;
     scope: string;
@@ -32,9 +29,6 @@
     ) => boolean;
     references: BindingReference[];
     onopen: (usage: BindingUsage) => void;
-    onclose: () => void;
-    expanded?: boolean;
-    sized?: boolean;
   } = $props();
   let replacing = $state<string | null>(null);
   function beginReplacement(from: string) {
@@ -47,11 +41,10 @@
   const filtered = $derived(searchReferences(references, search));
 </script>
 
-<!-- 開閉はステータス行の「タグ参照 n」ボタンが受け持つ。閉じているときは隠すだけにして、検索語と置換の途中を保つ。 -->
+<!-- #331 D5: 左のタブの 1 つ。表示・非表示は dock が受け持ち、隠しても中身（検索語と置換の途中）は保つ。 -->
 {#if references.length}
-  <div class="references" class:sized hidden={!expanded}>
+  <div class="references">
     <section aria-label="Project のタグ参照">
-      <button class="close" onclick={onclose}>タグ参照一覧を隠す</button>
       <p>
         Project 内の割り当てから算出した一覧です。Hub
         のタグ一覧ではありません。使用箇所から編集できます。
@@ -127,6 +120,8 @@
       {:else}<p>一致するタグ参照がありません。</p>{/if}
     </section>
   </div>
+{:else}
+  <p class="empty">この Project にはタグ参照がありません。</p>
 {/if}
 
 <style>
@@ -134,26 +129,8 @@
     display: block;
     margin-top: 6px;
   }
-  .close {
-    float: right;
-  }
-  .references {
-    margin-top: 0;
-    border: 1px solid var(--banto-border);
-    border-radius: 6px;
-    background: var(--banto-surface);
-  }
-  .references.sized {
-    margin-top: 0;
-    height: 100%;
-    overflow: auto;
-  }
-  .sized .scroll {
-    max-height: none;
-    overflow: visible;
-  }
   section {
-    padding: 8px 12px 12px;
+    padding: 2px 0 8px;
     min-width: 0;
   }
   p {
@@ -203,9 +180,9 @@
     outline: none;
     box-shadow: var(--banto-focus-ring);
   }
+  /* 縦は左の区画がスクロールする。狭い幅では表だけを横にスクロールする。 */
   .scroll {
-    max-height: 240px;
-    overflow: auto;
+    overflow-x: auto;
   }
   table {
     width: 100%;
@@ -235,6 +212,43 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+  /* #331 D5: 左のタブの幅では 3 列が窮屈なので、1 つのタグを「外部名・接続状態」の行と
+     使用箇所の行に組み直す（列の見出しは読み上げ用に残す）。 */
+  .references {
+    container-type: inline-size;
+  }
+  @container (max-width: 480px) {
+    table,
+    tbody {
+      display: block;
+    }
+    thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    tbody tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      border-top: 1px solid var(--banto-border);
+    }
+    tbody th,
+    tbody td {
+      width: auto;
+      border-top: none;
+    }
+    tbody td:last-child {
+      grid-column: 2;
+      grid-row: 1;
+    }
+    tbody td:has(.usages) {
+      grid-column: 1 / -1;
+      padding-top: 0;
+    }
   }
   @media (max-width: 500px) {
     th,

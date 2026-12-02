@@ -9,25 +9,35 @@ import {
 
 /**
  * Designer の枠（#331 D2）。`ThreePaneDock` の左 = Project、中央 = 画面プレビュー、
- * 右 = Inspector に、追加パネルのレイヤー・部品を足す。左3つは既定で左の区画に
- * dock のタブとしてまとめ、最初は Project が表。
+ * 右 = Inspector に、追加パネルのレイヤー・部品・タグ参照（D5）を足す。左の 4 つは既定で
+ * 左の区画に dock のタブとしてまとめ、最初は Project が表。
  */
 export const DESIGNER_PANE_IDS = {
   project: THREE_PANE_IDS.left,
   layers: "layers",
   parts: "parts",
+  references: "references",
   inspector: THREE_PANE_IDS.right,
 } as const;
-export type DesignerLeftPane = "project" | "layers" | "parts";
+export type DesignerLeftPane = "project" | "layers" | "parts" | "references";
 export const DESIGNER_LEFT_PANES: readonly DesignerLeftPane[] = [
   "project",
   "layers",
   "parts",
+  "references",
 ];
+/** 左のパネルの既定の表示。タグ参照は既定では隠す（D5。今までの「閉」と同じ）。 */
+export const DEFAULT_LEFT_PANES: Readonly<Record<DesignerLeftPane, boolean>> = {
+  project: true,
+  layers: true,
+  parts: true,
+  references: false,
+};
 export const DESIGNER_PANE_TITLES = {
   project: "プロジェクト",
   layers: "レイヤー",
   parts: "部品",
+  references: "タグ参照",
   center: "キャンバス",
   inspector: "プロパティ",
 } as const;
@@ -35,11 +45,12 @@ export const DESIGNER_PANE_TITLES = {
 export const DESIGNER_NARROW_BREAKPOINT = 1099;
 const LEFT_TABS_ID = "designer:left-tabs";
 /**
- * 左右の区画の既定の幅（px）。左は 3 つのタブ（どれが表でも ⋯・✕ を含めて）の題名が
- * 省略されずに収まる幅（#331 D3。240px では表のタブが「レ…」まで縮んだ）。
+ * 左右の区画の既定の幅（px）。左は 4 つのタブ（タグ参照を含む。どれが表でも ⋯・✕ を
+ * 含めて）の題名が省略されずに収まる幅（#331 D3・D5。Chromium で 350px がちょうどなので、
+ * 字形の違いに余裕を持たせる。260px ではタグ参照を出すと 4 つとも省略された）。
  */
 export const DESIGNER_PANE_WIDTHS = {
-  leftWidth: 260,
+  leftWidth: 360,
   rightWidth: 288,
 } as const;
 
@@ -50,7 +61,7 @@ export interface DesignerDockLayoutOptions {
 }
 
 /**
- * 最初の配置: 左の区画に Project・レイヤー・部品のタブ（Project が表）、中央、右に
+ * 最初の配置: 左の区画に Project・レイヤー・部品・タグ参照のタブ（Project が表）、中央、右に
  * Inspector。幅は `threePaneDockLayout` と同じく px を host の幅の比率へ直す。
  * 保存した配置（D3）が無いとき・「標準レイアウトに戻す」でこの配置を使う。
  */
@@ -80,6 +91,7 @@ export function designerDockLayout(
       pane(DESIGNER_PANE_IDS.project, DESIGNER_PANE_TITLES.project),
       pane(DESIGNER_PANE_IDS.layers, DESIGNER_PANE_TITLES.layers),
       pane(DESIGNER_PANE_IDS.parts, DESIGNER_PANE_TITLES.parts),
+      pane(DESIGNER_PANE_IDS.references, DESIGNER_PANE_TITLES.references),
     ],
   };
   const root = base.docked;
@@ -120,6 +132,11 @@ export function usableDesignerLayout(saved: string | null): string | null {
         {
           id: DESIGNER_PANE_IDS.parts,
           title: DESIGNER_PANE_TITLES.parts,
+          initial: { edge: "left" },
+        },
+        {
+          id: DESIGNER_PANE_IDS.references,
+          title: DESIGNER_PANE_TITLES.references,
           initial: { edge: "left" },
         },
       ],

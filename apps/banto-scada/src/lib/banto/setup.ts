@@ -1,6 +1,5 @@
 import { DEFAULT_FAVORITES, parseFavorites } from "../designer/favorites";
 import { DEFAULT_PANEL_LAYOUT } from "../designer/panel-layout";
-import { parseReferenceHeight } from "../designer/panel-height";
 import {
   createInMemoryDataProvider,
   createLocalUiSettings,
@@ -114,20 +113,6 @@ export async function saveDesignerDockLayout(saved: unknown): Promise<void> {
   if (json === designerDockLayout.current) return;
   await designerDockLayout.update(json);
 }
-const referenceHeight = preference<number>("scada.designer.reference-height", {
-  parse: parseReferenceHeight,
-  serialize: String,
-  fallback: () => DEFAULT_PANEL_LAYOUT.referenceHeight,
-  saveFailed:
-    "タグ参照パネルの高さを保存できません。このタブだけに適用します。",
-  loadFailed: "タグ参照パネルの高さを読み込めません。標準の高さを使います。",
-});
-export function getReferenceHeight(): number {
-  return referenceHeight.current;
-}
-export async function setReferenceHeight(value: number): Promise<void> {
-  await referenceHeight.update(parseReferenceHeight(String(value)));
-}
 const favorites = preference<string[]>("scada.designer.favorites", {
   parse: parseFavorites,
   serialize: (value) => JSON.stringify(value),
@@ -168,15 +153,9 @@ const menubar = visibility(
   DEFAULT_PANEL_LAYOUT.menubar,
   "メニューバー",
 );
-/** 5項目を既定へ戻して保存する。失敗が何項目でも通知は1回。 */
+/** 4項目を既定へ戻して保存する。失敗が何項目でも通知は1回。 */
 export async function resetDesignerLayoutPreferences(): Promise<boolean> {
-  const layout = [
-    designerDockLayout,
-    referenceHeight,
-    menubar,
-    minimap,
-    rulers,
-  ];
+  const layout = [designerDockLayout, menubar, minimap, rulers];
   for (const item of layout) item.resetToDefault();
   const results = await Promise.all(layout.map((item) => item.save()));
   const saved = results.every(Boolean);
@@ -229,7 +208,6 @@ export async function initializeBanto(
     menubar,
     paletteView,
     designerDockLayout,
-    referenceHeight,
     favorites,
     minimap,
     rulers,
