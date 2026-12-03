@@ -308,6 +308,25 @@ describe("createDesignerDock", () => {
     expect(state.flyout).toBe(DESIGNER_PANE_IDS.project);
   });
 
+  it("keeps the drawer closed when a band tab was opened then closed while the Inspector waits (narrow)", async () => {
+    const { controller, dock, state, visible, release } = setup(true);
+    controller.noteFlyout(state.flyout);
+    visible[DESIGNER_PANE_IDS.inspector] = false;
+    const revealed = controller.revealInspector();
+    // 利用者が端の帯の Project のタブを押して開き、同じタブをもう一度押して閉じる。
+    dock.openFlyout(DESIGNER_PANE_IDS.project);
+    controller.noteFlyout(state.flyout);
+    dock.closeFlyout();
+    controller.noteFlyout(state.flyout);
+    // Inspector の表示が適用されると、上流（モック）は Inspector の引き出しを開く。最後の
+    // 操作は「閉じる」なので、その古い依頼が開いた引き出しを閉じる（#424 再レビュー P2）。
+    await release();
+    await revealed;
+    controller.noteFlyout(state.flyout);
+    expect(visible[DESIGNER_PANE_IDS.inspector]).toBe(true);
+    expect(state.flyout).toBeNull();
+  });
+
   it("keeps a band tab pressed while the Inspector and the band wait, past upstream auto-opens (narrow)", async () => {
     const { controller, dock, state, visible, calls, releaseOne } = setup(true);
     controller.noteFlyout(state.flyout);
