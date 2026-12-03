@@ -1,4 +1,4 @@
-//! Read-only, local Windows commissioning probe. Never pass an API key on argv.
+//! Read-only, local Windows bring-up probe. Never pass an API key on argv.
 use scada_host::{local_bootstrap, DEFAULT_HUB_ENDPOINT};
 
 const TAGS: [&str; 4] = [

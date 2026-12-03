@@ -171,7 +171,7 @@ impl Serialize for RuntimeHubFailure {
 
 /// `runtime_hub_connect`: connects with the saved endpoint and the saved key
 /// and never issues a key (`Bootstrapper::status`, not `connect`, which may
-/// re-issue through the commissioning grant). The saved record and the
+/// re-issue through the local-admin grant). The saved record and the
 /// keyring are left as they are. An unconfigured Hub or a key Runtime cannot
 /// renew (`notConfigured`, `authFailed`, `forbidden`, `needsPairing`) is
 /// `reconnectInEditor`; an unreachable Hub or a tripped key is answered as
