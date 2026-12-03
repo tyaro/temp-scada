@@ -92,6 +92,11 @@
         />
       </g>
       <LineJunctionDots junctions={junctions.get(child.id)} />
+    {/each}
+    <!-- 取得不能の「!」の印（#343）は、後に描く線や分岐の点に隠れないよう最後に描く。 -->
+    {#each [...source.objects]
+      .filter((o) => o.visible !== false)
+      .sort((a, b) => a.order - b.order) as child (child.id)}
       <BoolColorBadge
         object={child}
         {readings}

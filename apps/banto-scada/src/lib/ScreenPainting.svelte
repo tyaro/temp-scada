@@ -106,6 +106,11 @@
           />{/if}
       </g>
       <LineJunctionDots junctions={junctions.get(object.id)} />
+    {/each}
+    <!-- 取得不能の「!」の印（#343）は、後に描く線や分岐の点に隠れないよう最後に描く。 -->
+    {#each [...screen.objects]
+      .filter((o) => o.visible !== false)
+      .sort((a, b) => a.order - b.order) as object (object.id)}
       <BoolColorBadge {object} {readings} transform={objectTransform(object)} />
     {/each}
   </g>

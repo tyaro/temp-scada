@@ -1144,14 +1144,22 @@
       {/if}
     </g>
     <LineJunctionDots junctions={junctions.get(object.id)} />
-    {#if "background" in screen}<BoolColorBadge
+  {/each}
+  <!-- 取得不能の「!」の印（#343）は、後に描く線や分岐の点に隠れないよう、全部の配置の後に描く。 -->
+  {#if "background" in screen}
+    {#each [...screen.objects]
+      .filter((object) => object.visible !== false)
+      .sort((a, b) => a.order - b.order) as object (object.id)}
+      {@const visual = previewObject(object)}
+      <BoolColorBadge
         object={visual}
         {readings}
         transform={[position(visual), rotationTransform(visual)]
           .filter(Boolean)
           .join(" ")}
-      />{/if}
-  {/each}
+      />
+    {/each}
+  {/if}
   {#if editable && selectedIds.length === 1}
     {@const object = screen.objects.find((o) => o.id === selectedIds[0])}
     {#if object && !object.locked && object.visible !== false && "width" in object && !drag}

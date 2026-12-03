@@ -259,6 +259,20 @@ for (const theme of ["light", "dark"] as const) {
     await expect(pipe).toHaveAttribute("stroke-linecap", "butt");
     await expect(arrow).not.toHaveAttribute("stroke-dasharray", /.*/);
     await expect(arrow.first()).toHaveAttribute("fill", "#d97706");
+    // 配管の中点（575, 200）は枝の分岐の点と重なる。印は分岐の点より後（上）に描く。
+    const pipeBadge = mainCanvas(page).locator(
+      `[data-bool-color-badge-for="${PIPE}"] [data-bool-color-unknown-badge]`,
+    );
+    await expect(pipeBadge).toHaveCount(1);
+    expect(
+      await dot.evaluate(
+        (node, badge) =>
+          (node.compareDocumentPosition(badge as Node) &
+            Node.DOCUMENT_POSITION_FOLLOWING) !==
+          0,
+        await pipeBadge.elementHandle(),
+      ),
+    ).toBe(true);
     // 取得不能の理由は当たり判定側の <title> に出る。
     await expect(rectGroup.locator("> title")).toContainText("取得不能");
     // 枝の線の色は変わらない。
