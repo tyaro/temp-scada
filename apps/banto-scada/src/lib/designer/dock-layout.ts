@@ -198,24 +198,23 @@ export function withReferencesPane(saved: string): string {
     }
     return { ...current, children: current.children.map(visit) };
   };
-  // 形の壊れた保存値（`children` の無い組など）は組み直さずに返し、上流の検証で
-  // Designer の既定へ戻す（#423 レビュー。ここで例外にすると起動が止まる）。
-  let docked: Node;
+  // 形の壊れた保存値（`children` の無い組、配列でない `floating` など）は組み直さずに返し、
+  // 上流の検証で Designer の既定へ戻す（#423 レビュー。ここで例外にすると起動が止まる）。
   try {
-    docked = visit(layout.docked);
+    const docked = visit(layout.docked);
+    if (!added) return saved;
+    return JSON.stringify({
+      ...value,
+      panels: [...value.panels, id],
+      layout: {
+        ...layout,
+        docked,
+        floating: (layout.floating ?? []).filter((window) => window.id !== id),
+      },
+    });
   } catch {
     return saved;
   }
-  if (!added) return saved;
-  return JSON.stringify({
-    ...value,
-    panels: [...value.panels, id],
-    layout: {
-      ...layout,
-      docked,
-      floating: (layout.floating ?? []).filter((window) => window.id !== id),
-    },
-  });
 }
 
 /**

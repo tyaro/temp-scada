@@ -166,4 +166,18 @@ describe("withReferencesPane", () => {
     expect(withReferencesPane(nested)).toBe(nested);
     expect(usableDesignerLayout(nested)).toBeNull();
   });
+
+  it("配列でない floating や null の項目の旧保存値も、例外にせず Designer の既定へ戻す", () => {
+    const project = { type: "panel", id: "left", title: "プロジェクト" };
+    const objectFloating = JSON.stringify({
+      schema: 1,
+      panels: ["left", "layers", "parts", "center", "right"],
+      layout: { version: 4, floating: {}, docked: row(project) },
+    });
+    expect(withReferencesPane(objectFloating)).toBe(objectFloating);
+    expect(usableDesignerLayout(objectFloating)).toBeNull();
+    const nullFloating = legacy(row(project), [null]);
+    expect(withReferencesPane(nullFloating)).toBe(nullFloating);
+    expect(usableDesignerLayout(nullFloating)).toBeNull();
+  });
 });

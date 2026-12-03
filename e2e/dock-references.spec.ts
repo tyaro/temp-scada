@@ -133,6 +133,77 @@ test("a work screen and the preview keep the tag references where the user moved
   await expect(search(page)).toHaveValue("Tank");
 });
 
+// #423 レビュー: 作業画面の間はアプリがプロパティを隠し、戻るときに保存した配置を入れ直すので、
+// 組み替えの口（パネルの操作・divider）を止める。作業画面で選んだ「パネルの幅を標準に戻す」は
+// キャンバスへ戻ってから当て、利用者が移した組も保つ。
+test("a work screen locks the dock arrangement and applies a width reset after returning to the canvas", async ({
+  page,
+}) => {
+  await start(page);
+  await toggle(page).click();
+  await button(page, "タグ参照のパネルの操作").click();
+  await page
+    .getByRole("menuitem", { name: "プロパティとタブにまとめる", exact: true })
+    .click();
+  const leftPane = page.locator("[data-designer-left-pane]:visible").first();
+  const leftWidth = async () => (await leftPane.boundingBox())?.width ?? 0;
+  const divider = page
+    .getByRole("separator", { name: "パネルのサイズ変更", exact: true })
+    .first();
+  const bounds = (await divider.boundingBox())!;
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width / 2 + 120, bounds.y + 40, {
+    steps: 12,
+  });
+  await page.mouse.up();
+  await expect.poll(leftWidth).toBeGreaterThan(440);
+
+  await chooseMenuItem(page, "表示", "プロジェクト設定");
+  await expect(
+    page.getByRole("region", { name: "プロジェクト設定", exact: true }),
+  ).toBeVisible();
+  await expect(pane(page)).toBeVisible();
+  // 組み替えの口は出さない（✕で隠すことはできる）。
+  await expect(button(page, "タグ参照のパネルの操作")).toHaveCount(0);
+  await expect(button(page, "タグ参照を隠す")).toBeVisible();
+  // divider を動かしても幅は変わらない。
+  const before = await leftWidth();
+  const locked = (await divider.boundingBox())!;
+  await page.mouse.move(locked.x + locked.width / 2, locked.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(locked.x + locked.width / 2 + 80, locked.y + 40, {
+    steps: 12,
+  });
+  await page.mouse.up();
+  expect(Math.abs((await leftWidth()) - before)).toBeLessThan(4);
+
+  await chooseMenuItem(page, "表示", "パネルの幅を標準に戻す");
+  await page
+    .getByRole("navigation", { name: "画面タブ", exact: true })
+    .getByRole("button")
+    .first()
+    .click();
+  await expect.poll(leftWidth).toBeLessThan(376);
+  expect(await leftWidth()).toBeGreaterThan(344);
+  await leftTab(page, "タグ参照").click();
+  await expect(pane(page)).toBeVisible();
+  await expect(leftTab(page, "プロパティ")).toBeVisible();
+  const grouped = await page.evaluate(() =>
+    [...document.querySelectorAll('[role="tablist"]')].some((list) => {
+      const names = [...list.querySelectorAll('[role="tab"]')].map(
+        (tab) => tab.textContent?.trim() ?? "",
+      );
+      return (
+        names.some((name) => name.startsWith("プロパティ")) &&
+        names.some((name) => name.startsWith("タグ参照"))
+      );
+    }),
+  );
+  expect(grouped).toBe(true);
+  await expect(button(page, "タグ参照のパネルの操作")).toBeVisible();
+});
+
 test("the narrow layout puts the shown tag references on the edge band", async ({
   page,
 }) => {

@@ -304,8 +304,19 @@
     const view = designerThreePane;
     if (!view) return;
     // 狭い表示の間は比率を測る幅が無いので、広い表示へ戻ったときに当てる。プレビューの間は
-    // アプリが pane を隠しているので、その配置を保存しないよう編集へ戻ってから当てる。
-    if (designerNarrow || mode !== "edit" || previewFullscreenActive) {
+    // アプリが pane を隠しているので、その配置を保存しないよう編集へ戻ってから当てる。作業画面の
+    // 間もプロパティを隠しているので、キャンバスへ戻って保存した配置を入れ直してから当てる（#423 レビュー）。
+    if (
+      designerNarrow ||
+      mode !== "edit" ||
+      previewFullscreenActive ||
+      workScreenShown
+    ) {
+      pendingWidthReset = true;
+      return;
+    }
+    await designerEntryRestore;
+    if (designerThreePane !== view || workScreenShown) {
       pendingWidthReset = true;
       return;
     }
@@ -321,7 +332,8 @@
       applied &&
       designerThreePane === view &&
       mode === "edit" &&
-      !previewFullscreenActive
+      !previewFullscreenActive &&
+      !workScreenShown
     )
       void saveDesignerDockLayout(view.layoutSnapshot());
   }
@@ -415,6 +427,8 @@
    */
   let designerWasEditing = false;
   let designerWasOnWorkScreen = false;
+  /** 編集へ入るときの配置の入れ直し（幅のリセットはこれが済んでから当てる）。 */
+  let designerEntryRestore: Promise<unknown> = Promise.resolve();
   $effect(() => {
     // 作業画面の間もプロパティを隠すので、キャンバスへ戻るときも入れ直す（利用者がプロパティと
     // まとめた組などを保つ。#423 レビュー）。
@@ -436,19 +450,20 @@
     const saved = usableDesignerLayout(getSavedDesignerDockLayout());
     if (saved === null) return;
     untrack(() => {
-      void designerDock.restore(
+      designerEntryRestore = designerDock.restore(
         saved,
         fromWorkScreen ? { align: true } : { keepFront: false },
       );
     });
   });
-  /** 狭い表示・プレビューの間に「パネルの幅を標準に戻す」を選んだ（広い表示の編集へ戻ったら当てる）。 */
+  /** 狭い表示・プレビュー・作業画面の間に「パネルの幅を標準に戻す」を選んだ（広い表示のキャンバスの編集へ戻ったら当てる）。 */
   let pendingWidthReset = false;
   $effect(() => {
     if (
       designerNarrow ||
       mode !== "edit" ||
       previewFullscreenActive ||
+      workScreenShown ||
       !pendingWidthReset
     )
       return;
@@ -464,11 +479,25 @@
    * 止めていた）。別ウィンドウ（`onPopOut`）は渡さないので出ない。中央の能力は dock が固定する。
    */
   function designerPaneCapabilities(): DockCapabilities {
+    // 作業画面の間はアプリがプロパティを隠しており、その間の配置は保存せずキャンバスへ戻るときに
+    // 保存した配置を入れ直すので、組み替え（移動・浮かせる・ピン・畳む）の口を出さない。
+    // ✕で隠すことと表示メニューは使える（#423 レビュー）。
+    if (workScreenShown)
+      return {
+        move: false,
+        undock: false,
+        dropCenter: false,
+        dropSplit: false,
+        autoHide: false,
+        collapse: false,
+      };
     return { undock: true, autoHide: true };
   }
   /** dock の操作（divider のドラッグなど）の途中。 */
   let designerGesture = false;
   function designerGestureStart(kind: DockGestureKind) {
+    // 作業画面の間は幅（divider）と浮動の window も動かさない（上の能力と同じ理由）。
+    if (workScreenShown) return false;
     designerGesture = true;
     if (kind === "divider") canvasWorkspace?.preparePanelResize(true);
     else if (kind === "drag" || kind === "drag-candidate") {
