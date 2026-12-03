@@ -1,19 +1,28 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import sample from "../examples/read-presentation.project.json" with { type: "json" };
 import fixtures from "../examples/read-display-cases.json" with { type: "json" };
+import alarmSample from "../examples/process.project.json" with { type: "json" };
 import { chooseTheme, mainCanvas } from "./helpers/designer";
 import { openProject } from "./helpers/project-files";
 
 // 状態の点滅（#310）。仕様: docs/design/graphics/bool-text-colors.md の「点滅」。
 
-/** Same test-only read source as screen-state-color.spec.ts. */
-async function fixtureEntry(page: Page) {
+/**
+ * Same test-only read source as screen-state-color.spec.ts. With `alarms`, the
+ * mock alarm feed of alarm-badge.spec.ts is mounted too (`window.__bantoAlarmMock`).
+ */
+async function fixtureEntry(page: Page, alarms = false) {
   await page.route("**/src/main.ts*", async (route) => {
     const response = await route.fetch();
     const original = await response.text();
     const mount =
       /if \("__TAURI_INTERNALS__" in window\) \{[\s\S]*?\} else \{\s*mount\(App,\s*\{\s*target:\s*document\.getElementById\("app"\)\s*\}\);\s*\}/;
     expect(original).toMatch(mount);
+    const alarmFeed = alarms
+      ? `const { createMockAlarmFeed } = await import("/src/lib/mock-alarm-feed.ts");
+      const { feed, control } = createMockAlarmFeed();
+      window.__bantoAlarmMock = control;`
+      : "";
     const injected = `
       import { createSubscriber } from "/node_modules/.vite/deps/svelte_reactivity.js";
       const trackSource = createSubscriber(() => () => {});
@@ -22,7 +31,8 @@ async function fixtureEntry(page: Page) {
         h.delivery = begin();
         return () => {};
       }};
-      mount(App, {target: document.getElementById("app"), props: {get readSource() {trackSource(); return source;}}});
+      ${alarmFeed}
+      mount(App, {target: document.getElementById("app"), props: {${alarms ? "alarmFeed: feed, " : ""}get readSource() {trackSource(); return source;}}});
     `;
     await route.fulfill({ response, body: original.replace(mount, injected) });
   });
@@ -209,6 +219,17 @@ for (const theme of ["light", "dark"] as const) {
       await expect.poll(() => style(node, "outline-style")).toBe("dashed");
     }
     await expect.poll(() => style(text, "fill")).toBe(RED);
+    // 編集画面のミニマップも本体と同じく止める（編集操作の可否とは別の指定）。
+    const map = page.locator(".minimap");
+    const mapText = map.locator(
+      `[data-object-id="${source.id}"] [data-text-content]`,
+    );
+    const mapRect = map.locator(`[data-object-id="${RECT}"] rect`).first();
+    for (const node of [mapText, mapRect]) {
+      await expect(node).toHaveAttribute("data-state-blink", "fill");
+      await expect.poll(() => style(node, "animation-name")).toBe("none");
+    }
+    await expect.poll(() => style(mapText, "fill")).toBe(RED);
 
     // 表示プレビューでは点滅し、すべてが同じ拍（開始時刻 0）に揃う。
     await page
@@ -277,3 +298,140 @@ for (const theme of ["light", "dark"] as const) {
     await expect.poll(() => style(text, "fill")).toBe(RED);
   });
 }
+
+// 先に警報の小札が点滅し、遅れて状態が点滅し始めても、同じフレームで両方が点灯側／消灯側になる
+// （端末で 1 拍。alarm-badge.md・bool-text-colors.md）。
+const ALARM = alarmSample.alarms.definitions[0];
+const BADGE = "0199f600-0000-7000-8000-000000000d04";
+test("a badge that started blinking earlier and a later state blink share one beat", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await fixtureEntry(page, true);
+  await page.goto("/");
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  const value = project();
+  value.alarms = { definitions: [ALARM], blinkUnacked: true };
+  value.screens[0].objects.push({
+    id: BADGE,
+    order: 63,
+    x: 450,
+    y: 300,
+    width: 48,
+    height: 24,
+    rotation: 0,
+    shape: {
+      type: "alarmBadge",
+      alarmId: ALARM.id,
+      limit: "hh",
+      text: "HH",
+      style: { fontSize: 12, fontWeight: "bold" },
+    },
+  });
+  await openProject(page, {
+    name: "state-blink-badge.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(value)),
+  });
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  const projectId = value.manifest.projectId;
+  const hh = `${ALARM.id}:hh`;
+  await page.evaluate(
+    (snapshot) => (window as any).__bantoAlarmMock.setSnapshot(snapshot),
+    {
+      monitored: { projectId },
+      applied: {
+        projectId,
+        projectRevision: 1,
+        appliedAtMs: 1,
+        displays: {
+          [hh]: {
+            name: ALARM.name,
+            message: "温度 異常高",
+            severity: "high",
+            limitLabel: "HH",
+          },
+        },
+      },
+      engine: {
+        session: { id: "session-1", generation: 1 },
+        seq: 1,
+        unavailable: null,
+        conditions: {
+          [hh]: {
+            active: true,
+            occurrence: "occ-1",
+            recurrence: 0,
+            acked: false,
+            timer: null,
+            unavailable: null,
+            reportedUnavailable: null,
+            orderKey: null,
+            occurredAtMs: null,
+            observation: null,
+          },
+        },
+      },
+      status: "running",
+      pendingConditionChanges: false,
+      pendingDisplayChanges: false,
+      pendingUnknown: false,
+      historyWriteFailure: null,
+      rereadFailure: null,
+    },
+  );
+  const badge = mainCanvas(page).getByRole("img", { name: /^警報の小札 / });
+  await expect.poll(() => style(badge, "animation-name")).toContain("blink");
+  const started = () =>
+    page.evaluate(() =>
+      document
+        .getAnimations()
+        .filter(
+          (animation) =>
+            animation instanceof CSSAnimation &&
+            animation.animationName.includes("blink"),
+        )
+        .map((animation) => ({
+          name: (animation as CSSAnimation).animationName,
+          start: animation.startTime,
+        })),
+    );
+  const badgeStarted = await page.evaluate(() => document.timeline.currentTime);
+
+  // 小札の点滅の途中（半拍ずらした時刻）で、状態の点滅を始める。
+  await page.waitForTimeout(1250);
+  await sendBit(page, 1, { quality: "good", boolValue: true });
+  const { text } = painted(page);
+  await expect(text).toHaveAttribute("data-state-blink", "fill");
+  await expect
+    .poll(async () => (await started()).map((item) => item.start))
+    .toEqual([0, 0, 0, 0, 0]);
+  const stateStarted = await page.evaluate(() => document.timeline.currentTime);
+  expect(Number(stateStarted) - Number(badgeStarted)).toBeGreaterThan(1000);
+
+  // 同じフレームで止め、両方の側が一致することを確かめる。半拍進めて反対の側でも確かめる。
+  const pauseAll = (shift: number) =>
+    page.evaluate((shift) => {
+      for (const animation of document.getAnimations())
+        if (
+          animation instanceof CSSAnimation &&
+          animation.animationName.includes("blink")
+        ) {
+          animation.pause();
+          animation.currentTime = Number(animation.currentTime) + shift;
+        }
+    }, shift);
+  const sides = async () => ({
+    badge: (await style(badge, "opacity")) === "1" ? "lit" : "off",
+    state: (await style(text, "fill")) === RED ? "lit" : "off",
+  });
+  await pauseAll(0);
+  const first = await sides();
+  expect(first.state).toBe(first.badge);
+  await pauseAll(500);
+  const second = await sides();
+  expect(second.state).toBe(second.badge);
+  expect(second.state).not.toBe(first.state);
+});

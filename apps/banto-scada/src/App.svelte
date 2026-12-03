@@ -3689,6 +3689,7 @@
                     screens={project.screens}
                     images={assetImages}
                     view={canvasView}
+                    blinkStill={mode === "edit"}
                     oncenter={(point) => canvasWorkspace?.centerOn(point)}
                     onfit={() => canvasWorkspace?.zoom(null)}
                     trends={project.trends}

@@ -91,6 +91,7 @@
     images,
     readings,
     editable = false,
+    blinkStill = false,
     selectedIds = [],
     showGrid = false,
     snapEnabled = false,
@@ -136,6 +137,11 @@
     >;
     readings?: TagReadings;
     editable?: boolean;
+    /**
+     * 状態の点滅（#310）を止めて枠の印で示す。編集画面の描画（本体・ミニマップ）で渡す。
+     * 編集操作の可否（`editable`）とは別の指定。
+     */
+    blinkStill?: boolean;
     selectedIds?: string[];
     showGrid?: boolean;
     snapEnabled?: boolean;
@@ -899,7 +905,7 @@
 <svelte:window onkeydown={cancelKey} />
 <svg
   bind:this={svgElement}
-  data-blink-still={editable ? "" : undefined}
+  data-blink-still={blinkStill ? "" : undefined}
   style:--canvas-accent={colors.selection}
   role={(onopentrend && !editable && opensTrend) ||
   screen.objects.some(
