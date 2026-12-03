@@ -114,20 +114,23 @@ export function boolColorSwatches(
 /**
  * タグの色を持つ図形の文字色の既定（#343 B3）。塗りうるすべての色（`boolColorSwatches`）に
  * 対するコントラスト比の最小が大きい方を、明るい色・暗い色から選ぶ。同じなら暗い色。
+ * 描画と同じく、塗りの α（`alpha`）は塗りだけに、配置の不透明度（`opacity`）は塗りと
+ * 文字の両方に掛けて背景へ重ねた色で比べる。
  */
 export function boolColorLabelColor(
   boolColor: BoolColor,
   alpha: number,
   background: string,
+  opacity = 1,
 ): string {
   const back = rgb(background);
+  const over = (hex: string, a: number) =>
+    relativeLuminance(rgb(hex).map((c, i) => c * a + back[i] * (1 - a)) as Rgb);
   const seen = boolColorSwatches(boolColor, alpha).map(({ color, alpha: a }) =>
-    relativeLuminance(
-      rgb(color).map((c, i) => c * a + back[i] * (1 - a)) as Rgb,
-    ),
+    over(color, a * opacity),
   );
   const worst = (text: string) => {
-    const l = relativeLuminance(rgb(text));
+    const l = over(text, opacity);
     return Math.min(...seen.map((s) => ratio(s, l)));
   };
   return worst(SHAPE_LABEL_LIGHT) - worst(SHAPE_LABEL_DARK) > 1e-9
@@ -155,8 +158,9 @@ export function defaultShapeLabel(
       boolColor && paint?.fill.paint.type === "solid"
         ? boolColorLabelColor(
             boolColor,
-            paint.fill.paint.alpha * (object.opacity ?? 1),
+            paint.fill.paint.alpha,
             background,
+            object.opacity ?? 1,
           )
         : paint
           ? defaultShapeLabelColor(paint, object.opacity, background)

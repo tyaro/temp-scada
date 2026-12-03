@@ -133,6 +133,15 @@ for (const theme of ["light", "dark"] as const)
     await expect(
       panel.locator(`[data-tag-reference="${FROM}"] .usages button`),
     ).toHaveCount(2);
+    // 外部名に含まれない図形の文字で探せ、2 つの配置を種類と順序で見分けられる。
+    await panel.getByLabel("タグ参照を検索").fill("加熱");
+    await expect(panel.locator("tbody tr")).toHaveCount(1);
+    await expect(
+      panel.getByRole("button", { name: / の 矩形 60「加熱」 を編集$/ }),
+    ).toBeVisible();
+    await expect(
+      panel.getByRole("button", { name: / の 線 61 を編集$/ }),
+    ).toBeVisible();
     await page
       .getByRole("button", { name: `${FROM} を一括置換`, exact: true })
       .click();

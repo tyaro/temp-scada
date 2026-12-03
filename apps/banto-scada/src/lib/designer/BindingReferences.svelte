@@ -6,6 +6,8 @@
   import { StatusBadge } from "@banto/ui";
   import {
     searchReferences,
+    usageAccessibleLabel,
+    usageLabel,
     type BindingReference,
     type BindingUsage,
   } from "../binding-references";
@@ -100,11 +102,12 @@
                     ><div class="usages">
                       {#each reference.usages as usage (usage.objectId)}
                         <button
-                          aria-label={`${usage.screenName} の ${usage.name ? `${usage.name}（Text ${usage.order}）` : `Text ${usage.order}`} を編集`}
+                          aria-label={`${usage.screenName} の ${usageAccessibleLabel(usage)} を編集`}
                           title={usage.name}
                           onclick={() => onopen(usage)}
-                          >{usage.screenName} / {usage.name ??
-                            `Text ${usage.order}`}{usage.visible === false
+                          >{usage.screenName} / {usageLabel(
+                            usage,
+                          )}{usage.visible === false
                             ? "（非表示）"
                             : ""}</button
                         >

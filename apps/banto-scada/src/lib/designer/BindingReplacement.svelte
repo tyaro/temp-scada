@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import type { Project } from "../project";
   import type { EditCommand } from "../editor";
+  import { usageLabel } from "../binding-references";
   import {
     previewBindingReplacement,
     type BindingReplacementPreview,
@@ -162,7 +163,7 @@
       <ul>
         {#each preview.usages as usage (usage.objectId)}
           <li>
-            {usage.screenName} / {usage.name ?? `Text ${usage.order}`} · {usage.objectId}{usage.visible ===
+            {usage.screenName} / {usageLabel(usage)} · {usage.objectId}{usage.visible ===
             false
               ? "（非表示）"
               : ""}
@@ -174,7 +175,7 @@
         <ul>
           {#each preview.existingDestinationUsages as usage (usage.objectId)}<li
             >
-              {usage.screenName} / {usage.name ?? `Text ${usage.order}`} · {usage.objectId}
+              {usage.screenName} / {usageLabel(usage)} · {usage.objectId}
             </li>{/each}
         </ul>
       {/if}

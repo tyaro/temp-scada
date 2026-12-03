@@ -51,14 +51,16 @@
   const shown = $derived(editing ?? boolColorOrDefault(object));
   const alpha = $derived(
     isAreaShape(object.shape) && object.shape.paint.fill.paint.type === "solid"
-      ? object.shape.paint.fill.paint.alpha * (object.opacity ?? 1)
+      ? object.shape.paint.fill.paint.alpha
       : 1,
   );
+  /** 配置全体の不透明度。描画と同じく塗りと文字の両方に掛ける。 */
+  const opacity = $derived(object.opacity ?? 1);
   const label = $derived(
     isAreaShape(object.shape) ? object.shape.label : undefined,
   );
   const labelColor = $derived(
-    label?.color ?? boolColorLabelColor(shown, alpha, background),
+    label?.color ?? boolColorLabelColor(shown, alpha, background, opacity),
   );
   function preview() {
     const form = formElement;
@@ -125,12 +127,14 @@
               class="swatch"
               style:background-color={background}
               data-swatch={swatch.key}
-              ><span
-                class="fill"
-                style:background-color={swatch.color}
-                style:opacity={swatch.alpha}
-              ></span><span class="text" style:color={labelColor}
-                >{label?.text || "文字"}</span
+              ><span class="placement" style:opacity
+                ><span
+                  class="fill"
+                  style:background-color={swatch.color}
+                  style:opacity={swatch.alpha}
+                ></span><span class="text" style:color={labelColor}
+                  >{label?.text || "文字"}</span
+                ></span
               ></span
             >{swatch.label}
           </li>
@@ -218,6 +222,12 @@
     border: 1px solid var(--banto-border);
     border-radius: 3px;
     overflow: hidden;
+  }
+  .swatch .placement {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
   }
   .swatch .fill {
     position: absolute;

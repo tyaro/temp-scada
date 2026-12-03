@@ -246,6 +246,17 @@ describe("タグの色を持つ図形の文字の既定の色", () => {
     ).toBe("#0f172a");
   });
 
+  it("配置の不透明度は塗りと文字の両方に掛けて比べる（描画と同じ順）", () => {
+    const gray = {
+      true: { color: "#777777" },
+      false: { color: "#777777" },
+      unknownColor: "#787878",
+    };
+    // 塗りだけを薄くして比べると暗い文字だが、文字も同じだけ薄くなる実際の見え方では白の方が読める。
+    expect(boolColorLabelColor(gray, 0.5, "#ffffff")).toBe("#0f172a");
+    expect(boolColorLabelColor(gray, 1, "#ffffff", 0.5)).toBe("#ffffff");
+  });
+
   it("label が無い図形の既定の label はタグの色に合わせる", () => {
     const { project } = fixture();
     const object = structuredClone(project.screens[0].objects[0]);
