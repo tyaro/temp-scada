@@ -291,6 +291,69 @@ describe("createDesignerDock", () => {
     expect(state.flyout).toBe(DESIGNER_PANE_IDS.parts);
   });
 
+  it("keeps a band tab pressed while the Inspector waits (narrow)", async () => {
+    const { controller, dock, state, visible, release } = setup(true);
+    controller.noteFlyout(state.flyout);
+    visible[DESIGNER_PANE_IDS.inspector] = false;
+    const revealed = controller.revealInspector();
+    // 利用者が端の帯にある Project のタブを押す（上流の DockAutoHide は直接 openFlyout を呼ぶ）。
+    dock.openFlyout(DESIGNER_PANE_IDS.project);
+    controller.noteFlyout(state.flyout);
+    await release();
+    await revealed;
+    expect(visible[DESIGNER_PANE_IDS.inspector]).toBe(true);
+    expect(state.flyout).toBe(DESIGNER_PANE_IDS.project);
+  });
+
+  it("keeps a band tab pressed while the Inspector and the band wait, past upstream auto-opens (narrow)", async () => {
+    const { controller, dock, state, visible, calls, releaseOne } = setup(true);
+    controller.noteFlyout(state.flyout);
+    // Project だけが帯にあり、レイヤー・部品・Inspector は帯から外れている。
+    for (const pane of ["layers", "parts", "inspector"] as const)
+      visible[DESIGNER_PANE_IDS[pane]] = false;
+    const revealed = controller.revealInspector();
+    void controller.bandLeftPanes();
+    dock.openFlyout(DESIGNER_PANE_IDS.project);
+    controller.noteFlyout(state.flyout);
+    // 1 つずつ承認を通す。上流（モック）はレイヤー・部品を出すたびにその引き出しを開く。
+    // effect の代わりに、通すたびに引き出しの変化を伝える。
+    const opened: (string | null)[] = [];
+    while (calls.length > opened.length) {
+      await releaseOne();
+      opened.push(state.flyout);
+      controller.noteFlyout(state.flyout);
+    }
+    await revealed;
+    expect(calls).toEqual(["right:true", "layers:true", "parts:true"]);
+    expect(opened).toContain(DESIGNER_PANE_IDS.layers);
+    expect(state.flyout).toBe(DESIGNER_PANE_IDS.project);
+  });
+
+  it("does not take the drawer's own reveal for a band tab press (narrow)", async () => {
+    const { controller, state, visible, release } = setup(true);
+    // effect の代わりに、引き出しが変わったその場で伝える（承認の結果を受け取る前にも
+    // 見ることがある）。
+    let flyout = state.flyout;
+    const opened: (string | null)[] = [];
+    Object.defineProperty(state, "flyout", {
+      get: () => flyout,
+      set(open: string | null) {
+        flyout = open;
+        opened.push(open);
+        controller.noteFlyout(open);
+      },
+    });
+    for (const pane of ["layers", "inspector"] as const)
+      visible[DESIGNER_PANE_IDS[pane]] = false;
+    const revealed = controller.revealInspector();
+    void controller.bandLeftPanes();
+    await release();
+    await revealed;
+    // 上流（モック）がレイヤーを出して開いた引き出しを、利用者の選択にしない。
+    expect(opened).toContain(DESIGNER_PANE_IDS.layers);
+    expect(state.flyout).toBe(DESIGNER_PANE_IDS.inspector);
+  });
+
   it("closes the left drawer after a narrow reveal-all with no later choice", async () => {
     const { controller, state, release } = setup(true);
     void controller.setSidebar(false);
