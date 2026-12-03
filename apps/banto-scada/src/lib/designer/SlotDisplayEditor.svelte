@@ -7,6 +7,8 @@
   import {
     STATE_ROW_LIMIT,
     addStateRow,
+    blinkMode,
+    blinkPatch,
     defaultBoolDisplay,
     exampleStateDisplay,
     labelProblem,
@@ -14,6 +16,7 @@
     nextMatch,
     parseMatch,
     stateRowProblem,
+    type BlinkMode,
   } from "../slot-display-edit";
   /** Edits the display definitions of one bool/state slot of an equipment type. */
   let {
@@ -81,7 +84,23 @@
     aria-hidden="true"
     style:color={value.color}
     style:border-color={value.color}>{value.text || "■"}</span
-  >
+  ><select
+    class="blink"
+    aria-label={`${name}の点滅`}
+    value={blinkMode(value)}
+    onchange={(event) =>
+      set(blinkPatch(event.currentTarget.value as BlinkMode, value))}
+    ><option value="none">点滅しない</option><option value="fade"
+      >点滅（色 ⇄ 薄く）</option
+    ><option value="color">点滅（色 ⇄ 2つめの色）</option></select
+  >{#if value.blink && value.blinkColor !== undefined}<input
+      class="color blink-color"
+      type="color"
+      aria-label={`${name}の点滅の2つめの色`}
+      title="点滅の2つめの色"
+      value={value.blinkColor}
+      oninput={(event) => set({ blinkColor: event.currentTarget.value })}
+    />{/if}
 {/snippet}
 
 <div class="display" role="group" aria-label="状態の定義">
@@ -259,6 +278,8 @@
   .row {
     display: grid;
     grid-template-columns: 52px minmax(0, 1fr) 46px 30px;
+    /* The tools come after the blink line in the markup but fill line 2. */
+    grid-auto-flow: row dense;
     gap: 4px;
     align-items: center;
     padding-bottom: 4px;
@@ -280,6 +301,14 @@
   .row > .tools {
     grid-column: 3 / 5;
     justify-content: end;
+  }
+  /* The third line: how the state blinks, and its second color. */
+  .row > .blink {
+    grid-column: 1 / 4;
+    min-width: 0;
+  }
+  .row > .blink-color {
+    grid-column: 4;
   }
   span.match {
     color: var(--banto-text-muted);

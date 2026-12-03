@@ -1,6 +1,7 @@
 import type { EditCommand } from "../../editor";
 import type { SlotStateLabel } from "../../equipment";
 import type { ScreenObject, TextBoolDisplay } from "../../project";
+import { blinkMode, DEFAULT_BLINK_COLOR } from "../../slot-display-edit";
 
 export const MAX_BOOL_LABEL_LENGTH = 64;
 export const DEFAULT_BOOL_DISPLAY: TextBoolDisplay = {
@@ -67,16 +68,10 @@ export function blinkFieldValues(
   label: SlotStateLabel,
 ): Record<string, string> {
   return {
-    [`${key}Blink`]: !label.blink
-      ? "none"
-      : label.blinkColor === undefined
-        ? "fade"
-        : "color",
+    [`${key}Blink`]: blinkMode(label),
     [`${key}BlinkColor`]: label.blinkColor ?? DEFAULT_BLINK_COLOR,
   };
 }
-/** 2 色の点滅を選んだときに最初に出す 2 つめの色。 */
-export const DEFAULT_BLINK_COLOR = "#fde047";
 
 /**
  * The display from the form; null when "使用しない" is chosen (the display is removed).

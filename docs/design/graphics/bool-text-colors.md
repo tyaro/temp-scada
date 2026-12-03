@@ -72,6 +72,12 @@
 
 編集画面で止める指定は `Renderer` の `blinkStill` で、編集操作の可否（`editable`）とは別に渡す。ミニマップは本体の外の別の `Renderer` で同じ読取を描くため、編集画面では本体と同じく `blinkStill` を渡して止める。
 
+### 編集（第2段）
+
+- 機器種別の編集（`SlotDisplayEditor.svelte`）: state の各行・該当なし、bool の true／false の行の 3 段目に「点滅しない／点滅（色 ⇄ 薄く）／点滅（色 ⇄ 2つめの色）」の選択と、2 色のときだけ 2 つめの色の欄を出す（初期値 `#fde047`）。選択の変換は `slot-display-edit.ts` の `blinkMode`・`blinkPatch`、行の検査（2 つめの色の形式、点滅しない行の 2 つめの色の拒否）は `labelProblem`。
+- 画面直下の Text の「bool の表示」と表のセルの状態表示（共有の `BoolDisplayFields.svelte`）: true／false ごとに「点滅」の選択と「2つめの色」の欄（`trueBlink`・`trueBlinkColor` など）。読取は `forms/bool-display.ts` の `parseBoolDisplay`。欄を持たない呼び元では保存済みの点滅を保ち、表のセルの下書きの JSON も点滅を持つので、無関係な欄の適用で点滅は消えない。
+- e2e: `e2e/state-blink-edit.spec.ts`（両テーマ。機器種別の行・該当なしの点滅の保存、Text の bool の表示の点滅の保存・選び直しでの復元・解除）。
+
 ### 入れないもの
 
 - 1 つの bit から「進行中は点滅、完了は点灯」を作ること（別の bit か多値の状態で受け、状態の行で分ける）。
