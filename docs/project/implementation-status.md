@@ -30,6 +30,8 @@ O2b-1（2026-11-19）: host に実行記録 `operations.db`（端末のデータ
 
 上流の Hub の起票 3 件の取り込み（2026-11-26）: banto-industrial を main `99b0b9c3`（v0.3.0-alpha.4 の後、タグなし）へ上げた。#1293（#1344）で tagclient の `WriteRejected` が送る前の拒否だけになり、502 `write_failed` が `WriteFailed` に分かれたので、`classify_write_error` を `WriteRejected` → `not_sent`、`WriteFailed` → `failed` に直し、誤りの `audit_id` も記録へ残す（設計 §5）。#1294（#1345）の Live 中の ping は tagclient の中で閉じていてコード変更なし。#1295（#1349）の `HubStatus.hub_id` はまだ使わない（警報の接続先の識別、`alarm-stage3-design.md` §5.2 を直すときに使う）。実 Hub（このPCは 0.3.0-alpha.1）での確認は未実施。
 
+上流の Hub のローカル管理モードへの改名の取り込み（2026-12-03）: banto-industrial を main `2fdca231` へ上げた。#1389・#1390 で試運転モードがローカル管理モードへ改名され、bootstrap が叩く経路が `/api/local-admin/status`・`/api/auth/grant/localAdmin` になった。コード変更なし。旧い Hub（改名前）とは初回接続・キーの再発行ができないので、Hub と同時に配る。実 Hub での確認は未実施。配布時の受入（#429 のオーナーのレビュー）は、同じ版の Hub を隔離したテスト環境で次を分けて確かめる: ① キーのない Editor が新しい status／grant の経路で読み取り用キーを発行し、テストタグを読める。② 同じ Windows ユーザーと接続先で再起動し、キーを再発行せずに読める。③ 別のプロファイルの無効なキーから再発行できる。今のネイティブ試験の既存キーの再利用は模擬 Hub へ先に `adopt_manual_key` する構成なので、① の発行経路や Windows の資格情報の保管は確かめていない。Runtime の接続は引き続き発行しない経路。
+
 Hub の書込み契約の確認（2026-11-20、[設計](../design/runtime/operation-stage3-design.md) §11-8）: banto-industrial を `v0.3.0-alpha.3`（`6a08efbb`。#1224 の `capabilities` を含む）へ上げた（lock は banto-industrial の 2 件だけ）。`operation_write`・`operation_view` は読み用キーで `GET /api/v1/status` を取り、`write_contract_v1` が無い・取れないときは `hub_unsupported`。書き用キー（O2c）が無いので、契約のある Hub でも `no_write_key` で送らない。実 Hub（このPCは 0.3.0-alpha.1）での確認は未実施。
 
 O2c-1（2026-11-20、[設計](../design/runtime/operation-stage3-design.md) §7）: 同じ中身の拒否を、その slot の最新の行へ 60 秒の内はまとめ、`repeat_count` で数えるようにした（`OperationLog::refuse`）。小窓の照会はまだ件数を出さない。書込み状態・最小間隔・書き用キー（O2c-2〜4）は未実装。
