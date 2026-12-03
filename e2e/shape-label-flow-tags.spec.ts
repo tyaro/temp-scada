@@ -1,0 +1,128 @@
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import sample from "../examples/shape-label-flow.project.json" with { type: "json" };
+import fixtures from "../examples/read-display-cases.json" with { type: "json" };
+import { chooseTheme, fileCommand, mainCanvas } from "./helpers/designer";
+import { fixtureEntry } from "./helpers/read-harness";
+
+// #343 B4: フロー図のサンプルの工程の箱 10 個と矢印 1 本は bit のタグを持つ。配色元の Text を
+// 置かずに、今の工程の箱だけが塗りを変え、点滅を指定した箱は表示プレビューで点滅する。
+const objects = sample.screens[0].objects;
+type Bound = { binding: { externalName: string } };
+const tagOf = (o: (typeof objects)[number]) =>
+  (o.shape as unknown as Partial<Bound>).binding?.externalName;
+const boxes = objects.filter(
+  (o) => o.shape.type === "rectangle" && tagOf(o) !== undefined,
+);
+const line = objects.find((o) => o.shape.type === "polyline" && tagOf(o))!;
+const current = boxes.find((o) => tagOf(o) === "PLC01.Step.Ignition")!;
+const GREEN = "rgb(22, 163, 74)";
+const PALE_BLUE = "rgb(219, 234, 254)";
+const SLATE = "rgb(71, 85, 105)";
+const AMBER = "rgb(217, 119, 6)";
+
+/** 工程のタグを 1 つだけ真、ほかを偽にした読取を届ける（Project の版は 1 のまま）。 */
+async function sendStep(page: Page, sequence: number, step: string | null) {
+  const update = structuredClone(
+    fixtures.find((fixture) => fixture.name === "good")!.update,
+  ) as any;
+  update.sequence = sequence;
+  update.text.projectId = sample.manifest.projectId;
+  update.slots.projectId = sample.manifest.projectId;
+  update.slots.slots = [];
+  const provenance = update.text.provenance["Demo.Number"];
+  update.text.readings = {};
+  update.text.provenance = {};
+  for (const name of [...boxes.map(tagOf), tagOf(line)] as string[]) {
+    update.text.readings[name] = {
+      state: "resolved",
+      quality: "good",
+      numericValue: null,
+      boolValue: name === step || (step !== null && name === tagOf(line)),
+    };
+    update.text.provenance[name] = provenance;
+  }
+  expect(
+    await page.evaluate(
+      (update) => (window as any).__readHarness.delivery.receive(update),
+      update,
+    ),
+  ).toBe(true);
+}
+
+const fillOf = (page: Page, id: string) =>
+  mainCanvas(page).locator(`[data-object-id="${id}"] rect`).first();
+const style = (locator: Locator, property: string) =>
+  locator.evaluate(
+    (node, property) => getComputedStyle(node).getPropertyValue(property),
+    property,
+  );
+
+test("the flow sample binds ten process boxes and one arrow to bit tags", () => {
+  expect(boxes).toHaveLength(10);
+  expect(new Set(boxes.map(tagOf)).size).toBe(10);
+  expect(
+    objects.filter((o) => o.shape.type === "polyline" && tagOf(o)),
+  ).toHaveLength(1);
+  expect(
+    (current.shape as unknown as { boolColor: { true: { blink?: boolean } } })
+      .boolColor.true.blink,
+  ).toBe(true);
+});
+
+for (const theme of ["light", "dark"] as const)
+  test(`only the current step box of the flow sample changes color by its tag in ${theme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await fixtureEntry(page);
+    await page.goto("/");
+    await chooseTheme(page, theme);
+    await page.getByRole("button", { name: "編集", exact: true }).click();
+    await fileCommand(page, "フロー図のサンプルを開く");
+    const canvas = mainCanvas(page);
+    await expect(canvas.locator("[data-object-id]")).toHaveCount(
+      objects.length,
+    );
+
+    // 読取が届く前は、どの箱も取得不能の色と破線の印。
+    for (const box of boxes)
+      await expect.poll(() => style(fillOf(page, box.id), "fill")).toBe(AMBER);
+    await expect(canvas.locator("[data-bool-color-unknown]")).toHaveCount(
+      boxes.length + 1,
+    );
+
+    // 今の工程（バーナ 点火）だけ真: その箱だけ緑、ほかは元の淡い青。風量の条件の矢印も緑。
+    await sendStep(page, 1, "PLC01.Step.Ignition");
+    for (const box of boxes)
+      await expect
+        .poll(() => style(fillOf(page, box.id), "fill"))
+        .toBe(box.id === current.id ? GREEN : PALE_BLUE);
+    const stroke = canvas
+      .locator(
+        `[data-object-id="${line.id}"] polyline:not([stroke="transparent"])`,
+      )
+      .first();
+    await expect.poll(() => style(stroke, "stroke")).toBe(GREEN);
+    await expect(canvas.locator("[data-bool-color-unknown]")).toHaveCount(0);
+    // 編集画面では点滅を止め、表示プレビューで点滅する。
+    const currentFill = fillOf(page, current.id);
+    await expect(currentFill).toHaveAttribute("data-state-blink", "fill");
+    await expect.poll(() => style(currentFill, "animation-name")).toBe("none");
+    await page
+      .getByRole("button", { name: "表示プレビュー", exact: true })
+      .click();
+    await expect
+      .poll(() => style(currentFill, "animation-name"))
+      .not.toBe("none");
+    await page.screenshot({
+      path: test.info().outputPath(`shape-label-flow-tags-${theme}.png`),
+    });
+
+    // 工程が進むと、緑の箱が次へ移る。条件が外れると矢印は元の色へ戻る。
+    await sendStep(page, 2, "PLC01.Step.HeatUp");
+    const next = boxes.find((o) => tagOf(o) === "PLC01.Step.HeatUp")!;
+    await expect.poll(() => style(fillOf(page, next.id), "fill")).toBe(GREEN);
+    await expect.poll(() => style(currentFill, "fill")).toBe(PALE_BLUE);
+    await sendStep(page, 3, null);
+    await expect.poll(() => style(stroke, "stroke")).toBe(SLATE);
+  });

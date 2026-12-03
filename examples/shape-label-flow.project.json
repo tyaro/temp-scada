@@ -5,7 +5,7 @@
     "projectId": "0199f306-0000-7000-8000-000000000f00",
     "projectRevision": 1,
     "minRuntimeVersion": "0.37.0",
-    "name": "フロー図のサンプル（図形の文字）"
+    "name": "フロー図のサンプル（図形の文字・タグの色）"
   },
   "screens": [
     {
@@ -83,6 +83,18 @@
                 "align": "center"
               },
               "color": "#0f172a"
+            },
+            "binding": {
+              "externalName": "PLC01.Step.Start"
+            },
+            "boolColor": {
+              "true": {
+                "color": "#16a34a"
+              },
+              "false": {
+                "color": "#dbeafe"
+              },
+              "unknownColor": "#d97706"
             }
           }
         },
@@ -173,6 +185,18 @@
                 "align": "center"
               },
               "color": "#0f172a"
+            },
+            "binding": {
+              "externalName": "PLC01.Step.FanStart"
+            },
+            "boolColor": {
+              "true": {
+                "color": "#16a34a"
+              },
+              "false": {
+                "color": "#dbeafe"
+              },
+              "unknownColor": "#d97706"
             }
           }
         },
@@ -263,6 +287,19 @@
                 "align": "center"
               },
               "color": "#0f172a"
+            },
+            "binding": {
+              "externalName": "PLC01.Step.Ignition"
+            },
+            "boolColor": {
+              "true": {
+                "color": "#16a34a",
+                "blink": true
+              },
+              "false": {
+                "color": "#dbeafe"
+              },
+              "unknownColor": "#d97706"
             }
           }
         },
@@ -299,6 +336,18 @@
                 "align": "center"
               },
               "color": "#0f172a"
+            },
+            "binding": {
+              "externalName": "PLC01.Step.HeatUp"
+            },
+            "boolColor": {
+              "true": {
+                "color": "#16a34a"
+              },
+              "false": {
+                "color": "#dbeafe"
+              },
+              "unknownColor": "#d97706"
             }
           }
         },
@@ -389,6 +438,18 @@
                 "align": "center"
               },
               "color": "#0f172a"
+            },
+            "binding": {
+              "externalName": "PLC01.Step.FeedStart"
+            },
+            "boolColor": {
+              "true": {
+                "color": "#16a34a"
+              },
+              "false": {
+                "color": "#dbeafe"
+              },
+              "unknownColor": "#d97706"
             }
           }
         },
@@ -425,6 +486,18 @@
                 "align": "center"
               },
               "color": "#0f172a"
+            },
+            "binding": {
+              "externalName": "PLC01.Step.DischargeStart"
+            },
+            "boolColor": {
+              "true": {
+                "color": "#16a34a"
+              },
+              "false": {
+                "color": "#dbeafe"
+              },
+              "unknownColor": "#d97706"
             }
           }
         },
@@ -515,6 +588,18 @@
                 "align": "center"
               },
               "color": "#0f172a"
+            },
+            "binding": {
+              "externalName": "PLC01.Step.LoadRun"
+            },
+            "boolColor": {
+              "true": {
+                "color": "#16a34a"
+              },
+              "false": {
+                "color": "#dbeafe"
+              },
+              "unknownColor": "#d97706"
             }
           }
         },
@@ -551,6 +636,18 @@
                 "align": "center"
               },
               "color": "#0f172a"
+            },
+            "binding": {
+              "externalName": "PLC01.Step.DataLog"
+            },
+            "boolColor": {
+              "true": {
+                "color": "#16a34a"
+              },
+              "false": {
+                "color": "#dbeafe"
+              },
+              "unknownColor": "#d97706"
             }
           }
         },
@@ -587,6 +684,18 @@
                 "align": "center"
               },
               "color": "#0f172a"
+            },
+            "binding": {
+              "externalName": "PLC01.Step.FaultWatch"
+            },
+            "boolColor": {
+              "true": {
+                "color": "#16a34a"
+              },
+              "false": {
+                "color": "#dbeafe"
+              },
+              "unknownColor": "#d97706"
             }
           }
         },
@@ -623,6 +732,18 @@
                 "align": "center"
               },
               "color": "#0f172a"
+            },
+            "binding": {
+              "externalName": "PLC01.Step.StatusView"
+            },
+            "boolColor": {
+              "true": {
+                "color": "#16a34a"
+              },
+              "false": {
+                "color": "#dbeafe"
+              },
+              "unknownColor": "#d97706"
             }
           }
         },
@@ -828,6 +949,18 @@
                 "targetObjectId": "0199f306-0000-7000-8000-000000000006",
                 "anchor": "right"
               }
+            },
+            "binding": {
+              "externalName": "PLC01.Cond.AirFlowOk"
+            },
+            "boolColor": {
+              "true": {
+                "color": "#16a34a"
+              },
+              "false": {
+                "color": "#475569"
+              },
+              "unknownColor": "#d97706"
             }
           },
           "rotation": 0

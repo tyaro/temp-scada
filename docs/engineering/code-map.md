@@ -233,6 +233,8 @@ Symbol宣言のCRUDは`editor/symbol-handler.ts`、全Text参照の導出は`sym
 
 図形・線のタグの色の編集（#343 B3）は、`designer/ShapeBoolColor.svelte`（Inspectorのobjectフォームの後ろ、画面直下の矩形・楕円・多角形・線だけ）と`designer/forms/bool-color.ts`の`boolColorCommand`（`form-commands.ts`の`"bool-color"`）。コマンドはEditorの`tagColor`パッチ（`editor/single-object-handler.ts`、`binding`と`boolColor`を一緒に付け外し）を作る。`stateColor`との排他は`bool-color.ts`と`forms/state-color.ts`の両方で理由つきで拒否する。「タグを選択」の窓は`InspectorPanel.svelte`の`openShapeTagPicker`が`expected: "bool"`で開く（Text・液位は`"number"`）。点滅の欄は`BoolDisplayFields.svelte`の`texts={false}`。文字の見本と既定の文字色は`shape-label.ts`の`boolColorSwatches`・`boolColorLabelColor`（塗りのαは塗りだけ、配置の不透明度は塗りと文字の両方）。参照の一覧・置換の差分の配置の表示名は`binding-references.ts`の`usageLabel`・`usageAccessibleLabel`（種類と順序、面の図形は文字も。面の図形の文字は検索にも入る）。`forms/bool-color.test.ts`・`e2e/shape-bool-color.spec.ts`（両テーマ）が回帰入口。
 
+フロー図のサンプルのタグの色（#343 B4）は、`examples/shape-label-flow.project.json`の工程の箱10個と矢印1本の`binding`・`boolColor`。回帰は`e2e/shape-label-flow-tags.spec.ts`（試験用の読取の注入は`e2e/helpers/read-harness.ts`の`fixtureEntry`。`shape-bit-color.spec.ts`も使う）。
+
 機器の読取詳細は`equipment-read-details.ts`が全採用slotの導出、`EquipmentReadDetails.svelte`が20件ずつの表示を持つ。`symbol-slots.ts`の`resolveEquipmentSlot`をSymbolと共用する。`preview-popups.ts`の`kind + targetId`を画面／機器小窓が共用し、枠・フォーカス・前後順は既存PreviewWindow／PreviewPopupsが担当する。`equipment-read-details.test.ts`・`preview-popups.test.ts`・`e2e/equipment-read-details.spec.ts`と同一mount試験を変更時の入口にする。[詳細](../design/equipment/equipment-read-details.md)。
 
 Symbolからの読取詳細の起動はInspectorの`onopenequipment`をAppの`openSelectedEquipment`へ渡す。draft解決後の機器再取得とmode遷移・tick後の世代照合はApp、直接起動と既存窓の再前面化はPreviewPopupsの`showEquipment`が担当する。`e2e/equipment-read-entry.spec.ts`で適用／破棄／キャンセル／関連付け解除・ロック中・履歴不変を確認する。
