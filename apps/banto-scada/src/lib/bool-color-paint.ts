@@ -80,3 +80,41 @@ export function resolveBoolColorPaint(
     },
   };
 }
+
+/** 線の取得不能の「!」の印の直径（線種・太さ・長さに依らない）。 */
+export const BOOL_COLOR_BADGE_DIAMETER = 14;
+
+/** 折れ線の経路の長さの中点（配置の中の座標）。長さ 0 なら最初の点。 */
+export function polylineMidpoint(points: readonly { x: number; y: number }[]): {
+  x: number;
+  y: number;
+} {
+  const lengths = points
+    .slice(1)
+    .map((p, i) => Math.hypot(p.x - points[i].x, p.y - points[i].y));
+  let rest = lengths.reduce((sum, length) => sum + length, 0) / 2;
+  for (const [i, length] of lengths.entries()) {
+    if (rest <= length && length > 0) {
+      const t = rest / length;
+      return {
+        x: points[i].x + (points[i + 1].x - points[i].x) * t,
+        y: points[i].y + (points[i + 1].y - points[i].y) * t,
+      };
+    }
+    rest -= length;
+  }
+  return { x: points[0].x, y: points[0].y };
+}
+
+/**
+ * 印を配置の中の点 `at` に正立させる transform。配置は「反転してから回転」で
+ * world へ写すので（`objectToWorld`）、その逆（回転を戻し、反転を戻す）を当てる。
+ */
+export function uprightBadgeTransform(
+  at: { x: number; y: number },
+  object: { rotation: number; flipX?: boolean; flipY?: boolean },
+): string {
+  const sx = object.flipX ? -1 : 1;
+  const sy = object.flipY ? -1 : 1;
+  return `translate(${at.x} ${at.y}) scale(${sx} ${sy}) rotate(${-object.rotation})`;
+}

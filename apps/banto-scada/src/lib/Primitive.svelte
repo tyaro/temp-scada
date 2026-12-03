@@ -10,6 +10,9 @@
   import {
     BOOL_COLOR_MARK_DASH,
     BOOL_COLOR_MARK_WIDTH,
+    BOOL_COLOR_BADGE_DIAMETER,
+    polylineMidpoint,
+    uprightBadgeTransform,
     type BoolColorUnavailable,
   } from "./bool-color-paint";
   import { patternGeometry } from "./pattern-paint";
@@ -533,6 +536,26 @@
       fill={lineColor}
       {@attach stateBlink("fill", lineColor, followerBlink)}
     />{/each}
+  {#if boolColorUnavailable}
+    <!-- 取得不能の「!」の印（#343）。短い線・元から破線の線でも形で見分けられる。 -->
+    <g
+      data-bool-color-unknown-badge
+      transform={uprightBadgeTransform(polylineMidpoint(shape.points), object)}
+      pointer-events="none"
+      ><circle
+        r={BOOL_COLOR_BADGE_DIAMETER / 2}
+        fill={lineColor}
+        stroke={boolColorUnavailable.markColor}
+        stroke-width="1.5"
+      /><text
+        text-anchor="middle"
+        dominant-baseline="central"
+        font-size="11"
+        font-weight="bold"
+        fill={boolColorUnavailable.markColor}>!</text
+      ></g
+    >
+  {/if}
 {:else if shape}
   <polyline
     points={shape.points.map((p) => `${p.x},${p.y}`).join(" ")}
@@ -553,4 +576,24 @@
       fill={lineColor}
       {@attach stateBlink("fill", lineColor, followerBlink)}
     />{/each}
+  {#if boolColorUnavailable}
+    <!-- 取得不能の「!」の印（#343）。短い線・元から破線の線でも形で見分けられる。 -->
+    <g
+      data-bool-color-unknown-badge
+      transform={uprightBadgeTransform(polylineMidpoint(shape.points), object)}
+      pointer-events="none"
+      ><circle
+        r={BOOL_COLOR_BADGE_DIAMETER / 2}
+        fill={lineColor}
+        stroke={boolColorUnavailable.markColor}
+        stroke-width="1.5"
+      /><text
+        text-anchor="middle"
+        dominant-baseline="central"
+        font-size="11"
+        font-weight="bold"
+        fill={boolColorUnavailable.markColor}>!</text
+      ></g
+    >
+  {/if}
 {/if}

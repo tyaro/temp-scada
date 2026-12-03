@@ -278,3 +278,71 @@ for (const theme of ["light", "dark"] as const) {
     await expect(dotAll).toHaveCount(1);
   });
 }
+
+const SHORT_SOLID = "0199f600-0000-7000-8000-000000000e04";
+const SHORT_DASHED = "0199f600-0000-7000-8000-000000000e05";
+
+/** 長さ 5・幅 2 の短い実線と、元から破線の短い線。破線に変えても形が変わらない。 */
+function shortLinesProject() {
+  const value = structuredClone(sample) as any;
+  const line = (id: string, order: number, x: number, extra: object) => ({
+    id,
+    order,
+    x: 0,
+    y: 0,
+    rotation: 0,
+    fill: "#83bfcd",
+    shape: {
+      type: "polyline",
+      points: [
+        { x, y: 400 },
+        { x: x + 5, y: 400 },
+      ],
+      strokeWidth: 2,
+      arrow: "none",
+      ...extra,
+      binding: { externalName: "Demo.Number" },
+      boolColor,
+    },
+  });
+  value.screens[0].objects.push(
+    line(SHORT_SOLID, 63, 450, {}),
+    line(SHORT_DASHED, 64, 500, { lineStyle: "dashed" }),
+  );
+  return value;
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test(`shape bit color: short and dashed lines show the "!" badge only while unavailable in ${theme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await fixtureEntry(page);
+    await page.goto("/");
+    await chooseTheme(page, theme);
+    await page.getByRole("button", { name: "編集", exact: true }).click();
+    await openProject(page, {
+      name: "shape-bit-color-short.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(shortLinesProject())),
+    });
+    const badges = [SHORT_SOLID, SHORT_DASHED].map((id) =>
+      mainCanvas(page).locator(
+        `[data-object-id="${id}"] [data-bool-color-unknown-badge]`,
+      ),
+    );
+    // 色や <title> を見ずに、印の有無だけで見分ける。
+    await sendBit(page, 1, { quality: "good", boolValue: false });
+    for (const badge of badges) await expect(badge).toHaveCount(0);
+    await sendBit(page, 2, { quality: "bad" });
+    for (const badge of badges) {
+      await expect(badge).toHaveCount(1);
+      await expect(badge.locator("text")).toHaveText("!");
+      // 印は線より大きく、線の長さ（5）に収まらない。
+      const box = await badge.boundingBox();
+      expect(box!.width).toBeGreaterThan(5);
+    }
+    await sendBit(page, 3, { quality: "good", boolValue: false });
+    for (const badge of badges) await expect(badge).toHaveCount(0);
+  });
+}

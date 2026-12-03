@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { resolveBoolColorPaint, unknownMarkColor } from "./bool-color-paint";
+import {
+  polylineMidpoint,
+  resolveBoolColorPaint,
+  unknownMarkColor,
+  uprightBadgeTransform,
+} from "./bool-color-paint";
 import { resolveScreenStatePaint } from "./state-color";
 import { worldLines } from "./line-junction";
 import type { ScreenObject } from "./project";
@@ -130,5 +135,34 @@ describe("画面直下の経路", () => {
     const [bad] = worldLines([polyline]);
     expect(bad.color).toBe("#d97706");
     expect(bad.blink).toBeUndefined();
+  });
+});
+
+describe("取得不能の線の「!」の印（#343）", () => {
+  it("経路の長さの中点に置く", () => {
+    expect(
+      polylineMidpoint([
+        { x: 0, y: 0 },
+        { x: 10, y: 0 },
+        { x: 10, y: 30 },
+      ]),
+    ).toEqual({ x: 10, y: 10 });
+    expect(
+      polylineMidpoint([
+        { x: 3, y: 4 },
+        { x: 3, y: 4 },
+      ]),
+    ).toEqual({
+      x: 3,
+      y: 4,
+    });
+  });
+  it("回転・反転を打ち消して正立させる", () => {
+    expect(uprightBadgeTransform({ x: 1, y: 2 }, { rotation: 0 })).toBe(
+      "translate(1 2) scale(1 1) rotate(0)",
+    );
+    expect(
+      uprightBadgeTransform({ x: 1, y: 2 }, { rotation: 30, flipX: true }),
+    ).toBe("translate(1 2) scale(-1 1) rotate(-30)");
   });
 });
