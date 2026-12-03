@@ -8,6 +8,7 @@
   import ScreenBackground from "./ScreenBackground.svelte";
   import ObjectPainting from "./ObjectPainting.svelte";
   import LineJunctionDots from "./LineJunctionDots.svelte";
+  import BoolColorBadge from "./BoolColorBadge.svelte";
   import { screenJunctions } from "./line-junction";
   import { screenHopPaths } from "./line-hop";
   import type { LiveTrendHost } from "./history/live-trend-state.svelte";
@@ -91,6 +92,11 @@
         />
       </g>
       <LineJunctionDots junctions={junctions.get(child.id)} />
+      <BoolColorBadge
+        object={child}
+        {readings}
+        transform={objectTransform(child)}
+      />
     {/each}
   </g>
 </svg>

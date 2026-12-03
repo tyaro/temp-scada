@@ -281,6 +281,7 @@ for (const theme of ["light", "dark"] as const) {
 
 const SHORT_SOLID = "0199f600-0000-7000-8000-000000000e04";
 const SHORT_DASHED = "0199f600-0000-7000-8000-000000000e05";
+const FAINT = "0199f600-0000-7000-8000-000000000e06";
 
 /** 長さ 5・幅 2 の短い実線と、元から破線の短い線。破線に変えても形が変わらない。 */
 function shortLinesProject() {
@@ -308,6 +309,8 @@ function shortLinesProject() {
   value.screens[0].objects.push(
     line(SHORT_SOLID, 63, 450, {}),
     line(SHORT_DASHED, 64, 500, { lineStyle: "dashed" }),
+    // 薄く設定した線。線の不透明度は印に掛からない。
+    { ...line(FAINT, 65, 550, {}), opacity: 0.1 },
   );
   return value;
 }
@@ -326,9 +329,9 @@ for (const theme of ["light", "dark"] as const) {
       mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify(shortLinesProject())),
     });
-    const badges = [SHORT_SOLID, SHORT_DASHED].map((id) =>
+    const badges = [SHORT_SOLID, SHORT_DASHED, FAINT].map((id) =>
       mainCanvas(page).locator(
-        `[data-object-id="${id}"] [data-bool-color-unknown-badge]`,
+        `[data-bool-color-badge-for="${id}"] [data-bool-color-unknown-badge]`,
       ),
     );
     // 色や <title> を見ずに、印の有無だけで見分ける。
@@ -341,7 +344,20 @@ for (const theme of ["light", "dark"] as const) {
       // 印は線より大きく、線の長さ（5）に収まらない。
       const box = await badge.boundingBox();
       expect(box!.width).toBeGreaterThan(5);
+      // 印と祖先に配置の不透明度が掛からない。
+      expect(
+        await badge.evaluate((node) => {
+          let opacity = 1;
+          for (let el: Element | null = node; el; el = el.parentElement)
+            opacity *= Number(getComputedStyle(el).opacity);
+          return opacity;
+        }),
+      ).toBe(1);
     }
+    // 薄い線そのものは不透明度を保つ。
+    await expect(
+      mainCanvas(page).locator(`[data-object-id="${FAINT}"] > g`).first(),
+    ).toHaveAttribute("opacity", "0.1");
     await sendBit(page, 3, { quality: "good", boolValue: false });
     for (const badge of badges) await expect(badge).toHaveCount(0);
   });

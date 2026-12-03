@@ -65,6 +65,7 @@
   import type { LiveTrendHost } from "./history/live-trend-state.svelte";
   import { livePlacementPath, type LiveRegion } from "./history/live-demand";
   import LineJunctionDots from "./LineJunctionDots.svelte";
+  import BoolColorBadge from "./BoolColorBadge.svelte";
   import { screenJunctions } from "./line-junction";
   import { resolveScreenStatePaint } from "./state-color";
   import { screenHopPaths } from "./line-hop";
@@ -1143,6 +1144,13 @@
       {/if}
     </g>
     <LineJunctionDots junctions={junctions.get(object.id)} />
+    {#if "background" in screen}<BoolColorBadge
+        object={visual}
+        {readings}
+        transform={[position(visual), rotationTransform(visual)]
+          .filter(Boolean)
+          .join(" ")}
+      />{/if}
   {/each}
   {#if editable && selectedIds.length === 1}
     {@const object = screen.objects.find((o) => o.id === selectedIds[0])}

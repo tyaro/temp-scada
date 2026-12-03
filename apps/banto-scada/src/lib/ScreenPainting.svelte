@@ -8,6 +8,7 @@
   import ScreenBackground from "./ScreenBackground.svelte";
   import ObjectPainting from "./ObjectPainting.svelte";
   import LineJunctionDots from "./LineJunctionDots.svelte";
+  import BoolColorBadge from "./BoolColorBadge.svelte";
   import { screenJunctions } from "./line-junction";
   import { screenHopPaths } from "./line-hop";
   import ScreenView from "./ScreenView.svelte";
@@ -105,6 +106,7 @@
           />{/if}
       </g>
       <LineJunctionDots junctions={junctions.get(object.id)} />
+      <BoolColorBadge {object} {readings} transform={objectTransform(object)} />
     {/each}
   </g>
 </svg>
