@@ -477,24 +477,24 @@
   // 表示へ切り替わると dock が引き出しを hidden・inert にし、窓も見えないまま開き続けて
   // Designer のキー操作を止める。開いている間は Inspector の引き出しを開いて見えたままにする
   // （#331 D2 §2）。設備の台帳の窓は作業タブの中なので帯とは関係しない。
-  $effect(() => {
-    if (!designerNarrow || mode !== "edit") return;
-    if (!inspectorController?.isTagPickerOpen()) return;
-    untrack(() => void revealInspector());
-  });
   // 幅の切替の組み替えで窓の中のフォーカスが落ちると、dock は中央の pane のタイトルバーへ
   // 移す（Banto の replaceLayout の focusPanel）。窓が開いたまま幅が変わったら、dock の
-  // 修復が済んだ後（引き出しを開いた後の次のフレーム）に窓の中へ戻し、クリックせずに入力を
-  // 続けられるようにする。
+  // 修復が済んだ後（狭くなったときは引き出しを開いた後、広くなったときは tick の後）の次の
+  // フレームで窓の中へ戻し、クリックせずに入力を続けられるようにする。狭い表示で窓を開いた
+  // ときと、開いたまま狭くしたときを一つの effect で扱い、同じ切替で引き出しを開く依頼は
+  // 一度だけにする（#425 再レビュー P3）。新しく開いた窓はフォーカスを自分で持つので戻さない。
   let pickerNarrowSeen: boolean | null = null;
   $effect(() => {
     const narrow = designerNarrow;
     const changed = pickerNarrowSeen !== null && pickerNarrowSeen !== narrow;
     pickerNarrowSeen = narrow;
-    if (!changed || mode !== "edit") return;
+    if (mode !== "edit") return;
     if (!inspectorController?.isTagPickerOpen()) return;
+    if (!narrow && !changed) return;
     untrack(() => {
-      void (narrow ? revealInspector() : tick())
+      const settled = narrow ? revealInspector() : tick();
+      if (!changed) return;
+      void settled
         .then(() => new Promise((done) => requestAnimationFrame(done)))
         .then(() => inspectorController?.restoreTagPickerFocus());
     });
