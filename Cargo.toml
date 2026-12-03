@@ -13,8 +13,8 @@ publish = false
 serde_json = { version = "1", features = ["float_roundtrip"] }
 jsonschema = { version = "0.33", default-features = false }
 
-# banto-industrial main 99b0b9c3 (v0.3.0-alpha.4 + #1344・#1345・#1349; no tag yet).
+# banto-industrial main 2fdca231 (after the #1389・#1390 rename of commissioning mode to local-admin mode; no tag yet).
 # Same rev in crates/scada-host and apps/banto-scada/src-tauri.
-banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "99b0b9c35a069aa7513e2f3e611b281a5b68b2a6" }
+banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "2fdca231d6775fd7c18e5c130edf332d3f82c1eb" }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt", "net", "sync", "time", "io-util"] }
