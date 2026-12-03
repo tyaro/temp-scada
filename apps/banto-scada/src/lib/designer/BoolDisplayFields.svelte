@@ -47,13 +47,17 @@
     /></label
   >
   <label
-    >true の点滅<select {form} name={name("trueBlink")} aria-label="true の点滅"
+    >true の点滅<select
+      class="true-blink"
+      {form}
+      name={name("trueBlink")}
+      aria-label="true の点滅"
       ><option value="none">点滅しない</option><option value="fade"
         >色 ⇄ 薄く</option
       ><option value="color">色 ⇄ 2つめの色</option></select
     ></label
   >
-  <label
+  <label class="blink-color true-blink-color"
     >2つめの色<input
       type="color"
       {form}
@@ -79,6 +83,7 @@
   >
   <label
     >false の点滅<select
+      class="false-blink"
       {form}
       name={name("falseBlink")}
       aria-label="false の点滅"
@@ -87,7 +92,7 @@
       ><option value="color">色 ⇄ 2つめの色</option></select
     ></label
   >
-  <label
+  <label class="blink-color false-blink-color"
     >2つめの色<input
       type="color"
       {form}
@@ -111,6 +116,16 @@
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
     gap: 8px;
     margin-top: 10px;
+  }
+  /* 2つめの色は「色 ⇄ 2つめの色」の行だけ出す（機器種別の編集と同じ。#310）。
+     値は呼び元が欄へ直接入れるので、選択中の option で切り替える。隠しても
+     場所は残し、欄の並びを崩さない。値は欄に残るので 2 色へ戻すと復元する。 */
+  .blink-color {
+    visibility: hidden;
+  }
+  .rows:has(.true-blink option[value="color"]:checked) .true-blink-color,
+  .rows:has(.false-blink option[value="color"]:checked) .false-blink-color {
+    visibility: visible;
   }
   .wide {
     grid-column: 1 / -1;

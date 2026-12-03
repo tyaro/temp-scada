@@ -104,11 +104,26 @@ for (const theme of ["light", "dark"] as const) {
       .selectOption("enabled");
     await form.getByLabel("true の文字", { exact: true }).fill("故障");
     await form.getByLabel("true の色", { exact: true }).fill("#dc2626");
+    const trueSecond = form.getByLabel("true の点滅の2つめの色", {
+      exact: true,
+    });
+    const falseSecond = form.getByLabel("false の点滅の2つめの色", {
+      exact: true,
+    });
+    // 2つめの色は「色 ⇄ 2つめの色」を選んだ行だけ操作できる。
+    await expect(trueSecond).toBeHidden();
+    await expect(falseSecond).toBeHidden();
     await form.getByLabel("true の点滅", { exact: true }).selectOption("color");
-    await form
-      .getByLabel("true の点滅の2つめの色", { exact: true })
-      .fill("#fde047");
+    await expect(trueSecond).toBeVisible();
+    await expect(trueSecond).toHaveValue("#fde047");
+    await trueSecond.fill("#ffffff");
+    // 薄くへ切り替えると隠れ、2 色へ戻すと選んだ色が戻る。
+    await form.getByLabel("true の点滅", { exact: true }).selectOption("fade");
+    await expect(trueSecond).toBeHidden();
+    await form.getByLabel("true の点滅", { exact: true }).selectOption("color");
+    await expect(trueSecond).toHaveValue("#ffffff");
     await form.getByLabel("false の点滅", { exact: true }).selectOption("fade");
+    await expect(falseSecond).toBeHidden();
     await page.screenshot({
       path: test.info().outputPath(`state-blink-edit-text-${theme}.png`),
     });
@@ -123,7 +138,7 @@ for (const theme of ["light", "dark"] as const) {
         text: "故障",
         color: "#dc2626",
         blink: true,
-        blinkColor: "#fde047",
+        blinkColor: "#ffffff",
       },
       false: { text: "停止", color: "#64748b", blink: true },
       unknownColor: "#d97706",
@@ -138,7 +153,10 @@ for (const theme of ["light", "dark"] as const) {
     await expect(form.getByLabel("true の点滅", { exact: true })).toHaveValue(
       "color",
     );
+    await expect(trueSecond).toBeVisible();
+    await expect(trueSecond).toHaveValue("#ffffff");
     await form.getByLabel("true の点滅", { exact: true }).selectOption("none");
+    await expect(trueSecond).toBeHidden();
     await apply.click();
     data = await saved(page);
     expect(data.screens[0].objects[6].shape.boolDisplay.true).toEqual({

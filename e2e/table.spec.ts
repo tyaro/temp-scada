@@ -620,6 +620,90 @@ test("the Inspector keeps each table cell's state draft while switching cells", 
   await expect(trueText).not.toHaveValue(OPEN);
 });
 
+// #310 第2段: セルごとの点滅は hidden の JSON を経由するので、切替・適用・再読込で混ざらない。
+test("the Inspector keeps each table cell's blink apart and clears one", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  const project = tableProject();
+  const cells = project.screens[0].objects.at(-1).shape.cells;
+  cells[1][1] = { text: "", binding: { externalName: "Demo.RunA" } };
+  cells[2][1] = { text: "", binding: { externalName: "Demo.RunA" } };
+  await openProject(page, {
+    name: "table-state-blinks.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(project)),
+  });
+  await selectPanel(page, "レイヤー");
+  await page.locator(`button[data-layer-id="${tableId}"]`).click();
+  const form = page.locator('form[data-editor-form="object"]');
+  const states = form.getByRole("region", { name: "セルの状態表示" });
+  const picker = states.getByLabel("状態表示のセル", { exact: true });
+  const mode = states.getByLabel("bool の表示を使う", { exact: true });
+  const blink = states.getByLabel("true の点滅", { exact: true });
+  const second = states.getByLabel("true の点滅の2つめの色", { exact: true });
+  const apply = form.getByRole("button", { name: "変更を適用" });
+  // セル A（2:2）は 2 色の点滅。2つめの色は 2 色を選んだときだけ出る。
+  await mode.selectOption("enabled");
+  await expect(second).toBeHidden();
+  await blink.selectOption("color");
+  await expect(second).toBeVisible();
+  await expect(second).toHaveValue("#fde047");
+  await second.fill("#ffffff");
+  // セル B（3:2）は薄く点滅。2つめの色は出さない。
+  await picker.selectOption("2:1");
+  await expect(blink).toHaveValue("none");
+  await expect(second).toBeHidden();
+  await mode.selectOption("enabled");
+  await blink.selectOption("fade");
+  await expect(second).toBeHidden();
+  // 切り替えても各セルの値が残る。
+  await picker.selectOption("1:1");
+  await expect(blink).toHaveValue("color");
+  await expect(second).toBeVisible();
+  await expect(second).toHaveValue("#ffffff");
+  await picker.selectOption("2:1");
+  await expect(blink).toHaveValue("fade");
+  await expect(second).toBeHidden();
+  await apply.click();
+  await expect(page.locator(".error")).toHaveCount(0);
+  const saved = await save(page);
+  let shape = saved.screens[0].objects.at(-1).shape;
+  expect(shape.cells[1][1].boolDisplay.true).toMatchObject({
+    blink: true,
+    blinkColor: "#ffffff",
+  });
+  expect(shape.cells[2][1].boolDisplay.true.blink).toBe(true);
+  expect(shape.cells[2][1].boolDisplay.true.blinkColor).toBeUndefined();
+
+  // 再読込しても各セルへ戻り、A だけ解除できる。
+  await openProject(page, {
+    name: "table-state-blinks-saved.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(saved)),
+  });
+  await selectPanel(page, "レイヤー");
+  await page.locator(`button[data-layer-id="${tableId}"]`).click();
+  await expect(picker).toHaveValue("1:1");
+  await expect(blink).toHaveValue("color");
+  await expect(second).toHaveValue("#ffffff");
+  await picker.selectOption("2:1");
+  await expect(blink).toHaveValue("fade");
+  await expect(second).toBeHidden();
+  await picker.selectOption("1:1");
+  await blink.selectOption("none");
+  await expect(second).toBeHidden();
+  await apply.click();
+  await expect(page.locator(".error")).toHaveCount(0);
+  shape = (await save(page)).screens[0].objects.at(-1).shape;
+  expect(shape.cells[1][1].boolDisplay.true.blink).toBeUndefined();
+  expect(shape.cells[1][1].boolDisplay.true.blinkColor).toBeUndefined();
+  expect(shape.cells[2][1].boolDisplay.true.blink).toBe(true);
+  expect(shape.cells[2][1].boolDisplay.true.blinkColor).toBeUndefined();
+});
+
 test("the Inspector sets where a Symbol table cell's state color goes", async ({
   page,
 }) => {
