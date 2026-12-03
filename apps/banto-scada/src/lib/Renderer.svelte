@@ -65,7 +65,9 @@
   import type { LiveTrendHost } from "./history/live-trend-state.svelte";
   import { livePlacementPath, type LiveRegion } from "./history/live-demand";
   import LineJunctionDots from "./LineJunctionDots.svelte";
+  import BoolColorBadge from "./BoolColorBadge.svelte";
   import { screenJunctions } from "./line-junction";
+  import { resolveScreenStatePaint } from "./state-color";
   import { screenHopPaths } from "./line-hop";
   import type { TagReadings } from "./tag-presentation";
   import {
@@ -957,6 +959,16 @@
     {@const visual = previewObject(object)}
     {@const linked = equipmentLink(object)}
     {@const nav = navLink(object)}
+    {@const unavailable =
+      "background" in screen
+        ? resolveScreenStatePaint(object, screen.objects, readings).unavailable
+        : undefined}
+    {@const description =
+      (visual.shape.type === "text" ||
+        (isAreaShape(visual.shape) && visual.shape.label)) &&
+      textDescriptions[object.id]
+        ? textDescriptions[object.id]
+        : undefined}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (tabindex は機器を関連付けた Symbol・画面切替ボタンの button role と同時にだけ付く) -->
     <g
       transform={position(visual)}
@@ -990,8 +1002,11 @@
     >
       {#if linked}<title>{`${linked.code} ${linked.name}`}</title>{/if}
       <!-- Text と、文字（label）付きの面の図形の説明（省略の全文）。文字は pointer-events: none なので当たり判定の側に置く。 -->
-      {#if (visual.shape.type === "text" || (isAreaShape(visual.shape) && visual.shape.label)) && textDescriptions[object.id]}<title
-          >{textDescriptions[object.id]}</title
+      <!-- 図形・線が bit の色を取得不能で出しているときの理由（#343）。文字の省略の全文があれば同じ <title> の次の行に並べる（<title> は先頭の 1 つしか出ない）。 -->
+      {#if description || unavailable}<title
+          >{[description, unavailable && `取得不能: ${unavailable.text}`]
+            .filter(Boolean)
+            .join("\n")}</title
         >{/if}
       <g
         transform={rotationTransform(visual)}
@@ -1130,6 +1145,21 @@
     </g>
     <LineJunctionDots junctions={junctions.get(object.id)} />
   {/each}
+  <!-- 取得不能の「!」の印（#343）は、後に描く線や分岐の点に隠れないよう、全部の配置の後に描く。 -->
+  {#if "background" in screen}
+    {#each [...screen.objects]
+      .filter((object) => object.visible !== false)
+      .sort((a, b) => a.order - b.order) as object (object.id)}
+      {@const visual = previewObject(object)}
+      <BoolColorBadge
+        object={visual}
+        {readings}
+        transform={[position(visual), rotationTransform(visual)]
+          .filter(Boolean)
+          .join(" ")}
+      />
+    {/each}
+  {/if}
   {#if editable && selectedIds.length === 1}
     {@const object = screen.objects.find((o) => o.id === selectedIds[0])}
     {#if object && !object.locked && object.visible !== false && "width" in object && !drag}

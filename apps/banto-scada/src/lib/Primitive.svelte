@@ -7,6 +7,11 @@
   import { slotStateText, type SlotStateEvaluation } from "./slot-state";
   import { presentScreenBool } from "./screen-bool-display";
   import { stateBlink, type StateBlink } from "./state-blink";
+  import {
+    BOOL_COLOR_MARK_DASH,
+    BOOL_COLOR_MARK_WIDTH,
+    type BoolColorUnavailable,
+  } from "./bool-color-paint";
   import { patternGeometry } from "./pattern-paint";
   import { arrowHeads } from "./line-arrow";
   import { linearGradientEndpoints } from "./linear-gradient";
@@ -41,6 +46,7 @@
     equipmentPropertyDisplay,
     stateColor,
     stateColorBlink,
+    boolColorUnavailable,
     onsummary,
     hopPath,
     labelFlip,
@@ -62,6 +68,8 @@
     stateColor?: string;
     /** 状態色の点滅（`resolveStatePaint` の `blink`、#310）。`stateColor` と組で渡す。 */
     stateColorBlink?: StateBlink;
+    /** 図形・線の bit の色が取得不能のときの印（#343）。面は外周の破線、線は線の破線。 */
+    boolColorUnavailable?: BoolColorUnavailable;
     onsummary?: (description: string) => void;
     /** 交差のまたぎを含む Polyline のパス（ローカル座標）。あれば polyline の代わりに描く。 */
     hopPath?: string;
@@ -462,6 +470,35 @@
           />{/if}
       {/if}
     </g>{/if}
+  {#if boolColorUnavailable && isAreaShape(object.shape)}
+    {@const markProps = {
+      "data-bool-color-unknown": "",
+      fill: "none",
+      stroke: boolColorUnavailable.markColor,
+      "stroke-width": BOOL_COLOR_MARK_WIDTH,
+      "stroke-dasharray": BOOL_COLOR_MARK_DASH,
+      "pointer-events": "none",
+    }}
+    {#if object.shape.type === "rectangle"}<rect
+        {...markProps}
+        width={object.width}
+        height={object.height}
+      />
+    {:else if object.shape.type === "ellipse"}<ellipse
+        {...markProps}
+        cx={object.width / 2}
+        cy={object.height / 2}
+        rx={object.width / 2}
+        ry={object.height / 2}
+      />
+    {:else if object.shape.type === "polygon"}<polygon
+        {...markProps}
+        points={polygonPointsAttribute(
+          polygonLocalPoints({ ...object, shape: object.shape }),
+        )}
+        stroke-linejoin="miter"
+      />{/if}
+  {/if}
   {#if labelLayout}<g
       data-shape-label
       transform={labelLayout.transform}
@@ -484,8 +521,11 @@
     {@attach stateBlink("stroke", lineColor, followerBlink)}
     stroke-width={shape.strokeWidth}
     stroke-linejoin="round"
-    stroke-linecap={lineCap(shape.lineStyle)}
-    stroke-dasharray={lineDash(shape.lineStyle, shape.strokeWidth)}
+    stroke-linecap={boolColorUnavailable ? "butt" : lineCap(shape.lineStyle)}
+    data-bool-color-unknown={boolColorUnavailable ? "" : undefined}
+    stroke-dasharray={boolColorUnavailable
+      ? BOOL_COLOR_MARK_DASH
+      : lineDash(shape.lineStyle, shape.strokeWidth)}
     fill="none"
   />
   {#each arrowHeads(shape) as points}<polygon
@@ -500,8 +540,11 @@
     {@attach stateBlink("stroke", lineColor, followerBlink)}
     stroke-width={shape.strokeWidth}
     stroke-linejoin="round"
-    stroke-linecap={lineCap(shape.lineStyle)}
-    stroke-dasharray={lineDash(shape.lineStyle, shape.strokeWidth)}
+    stroke-linecap={boolColorUnavailable ? "butt" : lineCap(shape.lineStyle)}
+    data-bool-color-unknown={boolColorUnavailable ? "" : undefined}
+    stroke-dasharray={boolColorUnavailable
+      ? BOOL_COLOR_MARK_DASH
+      : lineDash(shape.lineStyle, shape.strokeWidth)}
     fill="none"
   />
   <!-- 往復する配管では始点・終点の矢印が同じ座標になるので、座標をキーにしない。 -->

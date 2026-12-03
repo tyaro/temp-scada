@@ -8,6 +8,7 @@
   import ScreenBackground from "./ScreenBackground.svelte";
   import ObjectPainting from "./ObjectPainting.svelte";
   import LineJunctionDots from "./LineJunctionDots.svelte";
+  import BoolColorBadge from "./BoolColorBadge.svelte";
   import { screenJunctions } from "./line-junction";
   import { screenHopPaths } from "./line-hop";
   import type { LiveTrendHost } from "./history/live-trend-state.svelte";
@@ -91,6 +92,16 @@
         />
       </g>
       <LineJunctionDots junctions={junctions.get(child.id)} />
+    {/each}
+    <!-- 取得不能の「!」の印（#343）は、後に描く線や分岐の点に隠れないよう最後に描く。 -->
+    {#each [...source.objects]
+      .filter((o) => o.visible !== false)
+      .sort((a, b) => a.order - b.order) as child (child.id)}
+      <BoolColorBadge
+        object={child}
+        {readings}
+        transform={objectTransform(child)}
+      />
     {/each}
   </g>
 </svg>

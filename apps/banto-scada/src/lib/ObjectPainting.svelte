@@ -248,6 +248,7 @@
     {onsummary}
     stateColor={ownPaint.color}
     stateColorBlink={ownPaint.blink}
+    boolColorUnavailable={ownPaint.unavailable}
   />{/if}
 
 <style>

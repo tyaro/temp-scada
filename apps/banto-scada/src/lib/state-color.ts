@@ -11,6 +11,10 @@ import { isStateSlotType, type EquipmentSlot } from "./equipment";
 import { evaluateSlotState } from "./slot-state";
 import type { StateBlink } from "./state-blink";
 import {
+  resolveBoolColorPaint,
+  type BoolColorUnavailable,
+} from "./bool-color-paint";
+import {
   resolveSymbolSlot,
   symbolEquipmentSlot,
   type EquipmentContext,
@@ -91,6 +95,8 @@ export function validateStateColors(project: Project) {
 export interface StatePaint {
   color: string | undefined;
   blink?: StateBlink;
+  /** 図形・線の bit の色が取得不能のとき（#343）。印と `<title>` の理由。 */
+  unavailable?: BoolColorUnavailable;
 }
 const NO_PAINT: StatePaint = { color: undefined };
 
@@ -195,6 +201,8 @@ export function resolveScreenStatePaint(
   screenObjects: readonly ScreenObject[] | undefined,
   readings?: TagReadings,
 ): StatePaint {
+  const own = resolveBoolColorPaint(object, readings);
+  if (own) return own;
   if (!("stateColor" in object.shape) || !object.shape.stateColor)
     return NO_PAINT;
   const reference = object.shape.stateColor;
