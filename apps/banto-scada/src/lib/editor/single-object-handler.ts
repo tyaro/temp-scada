@@ -147,6 +147,7 @@ export function applySingleObjectCommand(
       alarmBadge,
       alarmBanner,
       stateColor,
+      tagColor,
       label,
       symbolId,
       equipmentId,
@@ -281,6 +282,22 @@ export function applySingleObjectCommand(
         throw new Error("状態色の追従は矩形・楕円・線だけに設定できます");
       if (stateColor === null) delete object.shape.stateColor;
       else object.shape.stateColor = structuredClone(stateColor);
+    }
+    if (tagColor !== undefined) {
+      if (
+        definitionId ||
+        !(isAreaShape(object.shape) || object.shape.type === "polyline")
+      )
+        throw new Error(
+          "タグの色は画面の矩形・楕円・多角形・線だけに設定できます",
+        );
+      if (tagColor === null) {
+        delete object.shape.binding;
+        delete object.shape.boolColor;
+      } else {
+        object.shape.binding = structuredClone(tagColor.binding);
+        object.shape.boolColor = structuredClone(tagColor.boolColor);
+      }
     }
     if (label !== undefined) {
       if (!isAreaShape(object.shape))

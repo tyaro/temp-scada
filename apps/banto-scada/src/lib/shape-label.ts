@@ -1,9 +1,11 @@
 import { canvasColors } from "./canvas-colors";
+import { BLINK_FADED_ALPHA } from "./state-blink";
 import { normalizeTextNewlines } from "./text-content";
 import {
   isAreaShape,
   type Screen,
   type ScreenObject,
+  type BoolColor,
   type ShapeLabel,
   type ShapePaint,
   type SymbolDefinition,
@@ -67,6 +69,72 @@ export function defaultShapeLabelColor(
   return labelColorForLuminance(relativeLuminance(seen));
 }
 
+/**
+ * タグの色（#343）の塗りの一覧。真・偽・取得不能の色と、点滅の消灯側の色
+ * （`blinkColor`、無ければ同じ色を薄くしたもの）。`alpha` は背景へ重ねる割合。
+ */
+export function boolColorSwatches(
+  boolColor: BoolColor,
+  alpha: number,
+): { key: string; label: string; color: string; alpha: number }[] {
+  const rows: { key: string; label: string; color: string; alpha: number }[] =
+    [];
+  for (const [key, name] of [
+    ["true", "真"],
+    ["false", "偽"],
+  ] as const) {
+    const state = boolColor[key];
+    rows.push({ key, label: name, color: state.color, alpha });
+    if (state.blink)
+      rows.push(
+        state.blinkColor === undefined
+          ? {
+              key: `${key}-fade`,
+              label: `${name}（点滅・薄い側）`,
+              color: state.color,
+              alpha: alpha * BLINK_FADED_ALPHA,
+            }
+          : {
+              key: `${key}-blink`,
+              label: `${name}（点滅・2つめの色）`,
+              color: state.blinkColor,
+              alpha,
+            },
+      );
+  }
+  rows.push({
+    key: "unknown",
+    label: "取得不能",
+    color: boolColor.unknownColor,
+    alpha,
+  });
+  return rows;
+}
+
+/**
+ * タグの色を持つ図形の文字色の既定（#343 B3）。塗りうるすべての色（`boolColorSwatches`）に
+ * 対するコントラスト比の最小が大きい方を、明るい色・暗い色から選ぶ。同じなら暗い色。
+ */
+export function boolColorLabelColor(
+  boolColor: BoolColor,
+  alpha: number,
+  background: string,
+): string {
+  const back = rgb(background);
+  const seen = boolColorSwatches(boolColor, alpha).map(({ color, alpha: a }) =>
+    relativeLuminance(
+      rgb(color).map((c, i) => c * a + back[i] * (1 - a)) as Rgb,
+    ),
+  );
+  const worst = (text: string) => {
+    const l = relativeLuminance(rgb(text));
+    return Math.min(...seen.map((s) => ratio(s, l)));
+  };
+  return worst(SHAPE_LABEL_LIGHT) - worst(SHAPE_LABEL_DARK) > 1e-9
+    ? SHAPE_LABEL_LIGHT
+    : SHAPE_LABEL_DARK;
+}
+
 /** 画面なら画面の背景色、Symbol 定義なら定義の編集キャンバスの背景。 */
 export const labelCanvasBackground = (owner: Screen | SymbolDefinition) =>
   "background" in owner ? owner.background : SYMBOL_DEFINITION_BACKGROUND;
@@ -77,11 +145,22 @@ export function defaultShapeLabel(
   background: string,
 ): Omit<ShapeLabel, "text"> {
   const paint = isAreaShape(object.shape) ? object.shape.paint : undefined;
+  const boolColor =
+    isAreaShape(object.shape) && paint?.fill.paint.type === "solid"
+      ? object.shape.boolColor
+      : undefined;
   return {
     style: { ...SHAPE_LABEL_DEFAULT_STYLE },
-    color: paint
-      ? defaultShapeLabelColor(paint, object.opacity, background)
-      : canvasColors(background).newText,
+    color:
+      boolColor && paint?.fill.paint.type === "solid"
+        ? boolColorLabelColor(
+            boolColor,
+            paint.fill.paint.alpha * (object.opacity ?? 1),
+            background,
+          )
+        : paint
+          ? defaultShapeLabelColor(paint, object.opacity, background)
+          : canvasColors(background).newText,
   };
 }
 
