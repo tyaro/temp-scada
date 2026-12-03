@@ -12,6 +12,7 @@ import {
 } from "./slot-state";
 import { slotStateColor } from "./state-color";
 import { presentScreenBool } from "./screen-bool-display";
+import type { StateBlink } from "./state-blink";
 import {
   formatSlotText,
   presentNumeric,
@@ -34,6 +35,8 @@ export interface TableCellSlotView {
   label: string;
   /** 状態の色（`stateColors` のあるセルだけ）。undefined は通常の色。 */
   stateColor?: string;
+  /** 表示している既知の状態の点滅（#310）。取得不能では付かない。 */
+  blink?: StateBlink;
 }
 
 /**
@@ -71,6 +74,9 @@ export function tableCellSlotView(
     stateColor: cell.stateColors
       ? slotStateColor(cell.stateColors.unknownColor, slot, display)
       : undefined,
+    ...(defined?.state === "known" && defined.blink
+      ? { blink: defined.blink }
+      : {}),
   };
 }
 
@@ -86,6 +92,8 @@ export interface TableCellView {
   rectFill?: string;
   /** 状態の色の使い先が塗りのセル（`data-table-cell-state-fill`）。 */
   stateFill: boolean;
+  /** 状態の点滅（#310）。`stateFill` なら塗り、それ以外は文字を点滅させる。 */
+  blink?: StateBlink;
 }
 
 export interface TableCellContext {
@@ -123,6 +131,7 @@ export function tableCellView(
   const stateful = Boolean(screenBool || (slotView && cell.stateColors));
   const stateColor = screenBool ? screenBool.color : slotView?.stateColor;
   const stateFill = stateful && cell.stateTarget === "fill";
+  const blink = screenBool ? screenBool.blink : slotView?.blink;
   const normalText = context.color ?? cell.color ?? context.textColor;
   return {
     text: slotView?.text ?? screenBool?.text ?? presentation?.text ?? cell.text,
@@ -145,6 +154,7 @@ export function tableCellView(
     textFill: stateFill ? normalText : (stateColor ?? normalText),
     rectFill: stateFill ? (stateColor ?? cell.fill) : cell.fill,
     stateFill,
+    ...(blink ? { blink } : {}),
   };
 }
 

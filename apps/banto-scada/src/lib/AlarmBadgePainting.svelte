@@ -9,6 +9,8 @@
     alarmViewOf,
   } from "./alarm-view-state.svelte";
   import { TEXT_FONT } from "./text-layout";
+  // 点滅の位相を端末の時計に揃える（state-blink.ts）。
+  import "./state-blink";
   let {
     shape,
     width,

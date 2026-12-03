@@ -211,6 +211,14 @@ test("a badge follows the mocked alarm feed through every state", async ({
   const animation = () =>
     badge(page).evaluate((node) => getComputedStyle(node).animationName);
   await expect.poll(animation).not.toBe("none");
+  // 状態の点滅（#310）と同じ端末の拍: 開始時刻を文書の時計の原点に揃える。
+  await expect
+    .poll(() =>
+      badge(page).evaluate((node) =>
+        node.getAnimations().map((item) => item.startTime),
+      ),
+    )
+    .toEqual([0]);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect.poll(animation).toBe("none");
   await page.emulateMedia({ reducedMotion: "no-preference" });

@@ -1,0 +1,162 @@
+[
+  {
+    "name": "slot bool true blinks faded",
+    "valid": true,
+    "set": [["/equipmentTypes/0/slots/0/boolDisplay/true/blink", true]]
+  },
+  {
+    "name": "slot bool false blinks with a second color",
+    "valid": true,
+    "set": [
+      ["/equipmentTypes/0/slots/0/boolDisplay/false/blink", true],
+      ["/equipmentTypes/0/slots/0/boolDisplay/false/blinkColor", "#FDE047"]
+    ]
+  },
+  {
+    "name": "state rows and otherwise blink",
+    "valid": true,
+    "set": [
+      [
+        "/equipmentTypes/0/slots/2",
+        {
+          "name": "mode",
+          "type": "state",
+          "direction": "read",
+          "stateDisplay": {
+            "source": "bits",
+            "rows": [
+              {
+                "match": 2,
+                "text": "故障",
+                "color": "#dc2626",
+                "blink": true,
+                "blinkColor": "#fde047"
+              },
+              {
+                "match": 1,
+                "text": "起動中",
+                "color": "#16a34a",
+                "blink": true
+              },
+              { "match": 0, "text": "運転", "color": "#16a34a" }
+            ],
+            "otherwise": {
+              "text": "通信異常",
+              "color": "#f59e0b",
+              "blink": true
+            }
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "name": "screen text bool display blinks",
+    "valid": true,
+    "set": [
+      [
+        "/screens/0/objects/6/shape/boolDisplay",
+        {
+          "true": {
+            "text": "故障",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          },
+          "false": { "text": "正常", "color": "#16a34a" },
+          "unknownColor": "#d97706"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "blink false is not saved",
+    "valid": false,
+    "set": [["/equipmentTypes/0/slots/0/boolDisplay/true/blink", false]]
+  },
+  {
+    "name": "second color without blink refused",
+    "valid": false,
+    "set": [
+      ["/equipmentTypes/0/slots/0/boolDisplay/true/blinkColor", "#fde047"]
+    ]
+  },
+  {
+    "name": "second color must be #rrggbb",
+    "valid": false,
+    "set": [
+      ["/equipmentTypes/0/slots/0/boolDisplay/true/blink", true],
+      ["/equipmentTypes/0/slots/0/boolDisplay/true/blinkColor", "yellow"]
+    ]
+  },
+  {
+    "name": "unknown blink field refused",
+    "valid": false,
+    "set": [["/equipmentTypes/0/slots/0/boolDisplay/true/blinkRate", 2]]
+  },
+  {
+    "name": "state row second color without blink refused",
+    "valid": false,
+    "set": [
+      [
+        "/equipmentTypes/0/slots/2",
+        {
+          "name": "mode",
+          "type": "state",
+          "direction": "read",
+          "stateDisplay": {
+            "source": "value",
+            "rows": [
+              {
+                "match": 2,
+                "text": "故障",
+                "color": "#dc2626",
+                "blinkColor": "#fde047"
+              }
+            ],
+            "otherwise": { "text": "", "color": "#64748b" }
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "name": "state row blink false refused",
+    "valid": false,
+    "set": [
+      [
+        "/equipmentTypes/0/slots/2",
+        {
+          "name": "mode",
+          "type": "state",
+          "direction": "read",
+          "stateDisplay": {
+            "source": "value",
+            "rows": [
+              { "match": 2, "text": "故障", "color": "#dc2626", "blink": false }
+            ],
+            "otherwise": { "text": "", "color": "#64748b" }
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "name": "screen text second color without blink refused",
+    "valid": false,
+    "set": [
+      [
+        "/screens/0/objects/6/shape/boolDisplay",
+        {
+          "true": {
+            "text": "故障",
+            "color": "#dc2626",
+            "blinkColor": "#fde047"
+          },
+          "false": { "text": "正常", "color": "#16a34a" },
+          "unknownColor": "#d97706"
+        }
+      ]
+    ]
+  }
+]

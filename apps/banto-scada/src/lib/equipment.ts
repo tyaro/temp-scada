@@ -10,9 +10,17 @@ export function slotReadType(type: SlotType): SlotReadType {
 export function isStateSlotType(type: SlotType): boolean {
   return type === "bool" || type === "state";
 }
+/**
+ * One state's text and color. `blink` (saved only when true) blinks the state
+ * on the terminal's shared 1 s beat: `color` ⇄ `blinkColor` when given,
+ * otherwise `color` ⇄ a faded `color` (#310, docs/design/graphics/bool-text-colors.md).
+ */
 export interface SlotStateLabel {
   text: string;
   color: string;
+  blink?: true;
+  /** The second color of a two-color blink; only together with `blink`. */
+  blinkColor?: string;
 }
 /** Rows are evaluated top first; `bits` matches when that bit (0-31) is set. */
 export interface SlotStateDisplay {

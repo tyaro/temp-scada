@@ -225,6 +225,37 @@ describe("bool display edit command", () => {
       boolDisplay: display,
     });
   });
+  it("keeps the saved blink when the form without blink fields is applied (#310)", () => {
+    const project = fresh();
+    const text = project.screens[0].objects[6].shape;
+    if (text.type !== "text") throw new Error("text expected");
+    text.boolDisplay = {
+      true: {
+        text: "故障",
+        color: "#dc2626",
+        blink: true,
+        blinkColor: "#fde047",
+      },
+      false: { text: "正常", color: "#16a34a", blink: true },
+      unknownColor: "#d97706",
+    };
+    const result = applyCommand(
+      project,
+      command(project, { ...enabled, trueText: "異常" }),
+      "edit",
+    );
+    expect(shape(result)).toMatchObject({
+      boolDisplay: {
+        true: {
+          text: "異常",
+          color: "#16a34a",
+          blink: true,
+          blinkColor: "#fde047",
+        },
+        false: { text: "停止", color: "#64748b", blink: true },
+      },
+    });
+  });
   it("refuses a stale target, a Text without a tag and bad input", () => {
     const project = fresh();
     expect(() =>

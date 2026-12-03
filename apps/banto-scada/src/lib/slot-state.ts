@@ -6,6 +6,8 @@ import {
   type SlotStatus,
 } from "./slot-presentation";
 
+import { stateBlinkOf, type StateBlink } from "./state-blink";
+
 type UnavailableStatus = Exclude<SlotStatus, "good">;
 
 /**
@@ -20,6 +22,8 @@ export type SlotStateEvaluation = { simulated: boolean } & (
       text: string;
       /** Absent only for a bool slot without `boolDisplay`. */
       color?: string;
+      /** Present while the state blinks (never on an unknown state). */
+      blink?: StateBlink;
       row?: number;
       none?: true;
       reason?: never;
@@ -29,13 +33,14 @@ export type SlotStateEvaluation = { simulated: boolean } & (
       text: string;
       reason: UnavailableStatus;
       color?: never;
+      blink?: never;
       row?: never;
       none?: never;
     }
 );
 
 function known(
-  label: SlotStateLabel | { text: string; color?: never },
+  label: SlotStateLabel | { text: string; color?: never; blink?: never },
   simulated: boolean,
   extra: { row?: number; none?: true } = {},
 ): SlotStateEvaluation {
@@ -43,6 +48,7 @@ function known(
     state: "known",
     text: label.text,
     ...(label.color === undefined ? {} : { color: label.color }),
+    ...(label.blink ? { blink: stateBlinkOf(label) } : {}),
     ...extra,
     simulated,
   };

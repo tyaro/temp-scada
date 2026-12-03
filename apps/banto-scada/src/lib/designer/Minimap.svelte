@@ -15,6 +15,7 @@
     readings,
     images,
     view,
+    blinkStill = false,
     oncenter,
     onfit,
   }: {
@@ -29,6 +30,8 @@
       { url: string; width: number; height: number }
     >;
     view: CanvasView;
+    /** 状態の点滅を止める（編集画面では本体と揃えて渡す。#310）。 */
+    blinkStill?: boolean;
     oncenter: (point: Point) => void;
     onfit: () => void;
   } = $props();
@@ -148,6 +151,7 @@
         {equipmentContext}
         {readings}
         {trends}
+        {blinkStill}
       />
     </div>
     <svg

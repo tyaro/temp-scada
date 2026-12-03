@@ -1,0 +1,43 @@
+/*
+ * 状態の点滅（#310）。仕様: docs/design/graphics/bool-text-colors.md の「点滅」。
+ * 周期・段は警報の小札（AlarmBadgePainting.svelte）と同じ 1 秒・steps(1, end)。
+ * 位相は state-blink.ts の syncBlinkPhase が文書の時計の原点に揃える。
+ */
+[data-state-blink="fill"] {
+  animation: scada-state-blink-fill 1s steps(1, end) infinite;
+}
+[data-state-blink="stroke"] {
+  animation: scada-state-blink-stroke 1s steps(1, end) infinite;
+}
+@keyframes scada-state-blink-fill {
+  50% {
+    fill: var(--scada-blink-off);
+  }
+}
+@keyframes scada-state-blink-stroke {
+  50% {
+    stroke: var(--scada-blink-off);
+  }
+}
+/* 編集モードでは点滅を止め、枠の印だけを出す。 */
+[data-blink-still] [data-state-blink] {
+  animation: none;
+  outline: 1.5px dashed var(--scada-blink-mark, #f59e0b);
+  outline-offset: 2px;
+}
+/* 動きを減らす設定では、点滅を止めて枠の印で示す（警報の小札と揃える）。 */
+@media (prefers-reduced-motion: reduce) {
+  [data-state-blink] {
+    animation: none;
+    outline: 1.5px dashed var(--scada-blink-mark, #f59e0b);
+    outline-offset: 2px;
+  }
+}
+/* 印刷は点灯側で止める（印は出さない）。 */
+@media print {
+  [data-state-blink],
+  [data-blink-still] [data-state-blink] {
+    animation: none;
+    outline: none;
+  }
+}

@@ -186,7 +186,9 @@
               {
                 "match": 2,
                 "text": "故障",
-                "color": "#ef4444"
+                "color": "#ef4444",
+                "blink": true,
+                "blinkColor": "#fde047"
               }
             ],
             "otherwise": {
@@ -217,7 +219,9 @@
               {
                 "match": 2,
                 "text": "故障",
-                "color": "#ef4444"
+                "color": "#ef4444",
+                "blink": true,
+                "blinkColor": "#fde047"
               }
             ],
             "otherwise": {
@@ -5232,7 +5236,9 @@
             "boolDisplay": {
               "true": {
                 "text": "故障",
-                "color": "#ef4444"
+                "color": "#ef4444",
+                "blink": true,
+                "blinkColor": "#fde047"
               },
               "false": {
                 "text": "正常",

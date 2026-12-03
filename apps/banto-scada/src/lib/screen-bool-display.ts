@@ -8,6 +8,7 @@ import {
   type SlotStateEvaluation,
 } from "./slot-state";
 import type { NumericReading } from "./tag-presentation";
+import type { StateBlink } from "./state-blink";
 
 /** A Good reading without a recorded origin is a real one, never simulated. */
 const NO_PROVENANCE: SlotProvenance = {
@@ -61,6 +62,8 @@ export interface ScreenBoolPresentation {
   text: string;
   /** The definition's color for a known bool, `unknownColor` for anything else. */
   color: string;
+  /** The known state's blink (#310); never present for an unknown reading. */
+  blink?: StateBlink;
 }
 
 /**
@@ -86,6 +89,9 @@ export function presentScreenBool(
       : evaluated;
   return {
     evaluation,
+    ...(evaluation.state === "known" && evaluation.blink
+      ? { blink: evaluation.blink }
+      : {}),
     text: slotStateText(evaluation),
     color:
       evaluation.state === "known"
