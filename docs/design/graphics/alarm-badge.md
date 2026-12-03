@@ -56,6 +56,7 @@
 | 不明               | 中間の灰 `#9ca3af` に斜線の模様                                      | `#111827`                                            | `#4b5563`                                         |
 
 - 点滅は Project の `alarms.blinkUnacked: true` のときだけ、未確認の 2 状態（発生中・復帰）を CSS animation で点滅させる。`prefers-reduced-motion: reduce` では止め、枠の表示だけにする。
+- 点滅の位相は状態の点滅（#310、[状態の点滅](bool-text-colors.md#点滅310)）と共有する。`state-blink.ts` の端末で 1 つの拍が、点滅の animation の開始時刻を文書の時計の原点へ揃えるので、小札・未確認の下線・状態の点滅が同じ位相で点滅する。
 
 ## 編集
 

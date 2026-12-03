@@ -6,6 +6,7 @@
   import { slotPresentation, type SlotPresentation } from "./symbol-slots";
   import { slotStateText, type SlotStateEvaluation } from "./slot-state";
   import { presentScreenBool } from "./screen-bool-display";
+  import { stateBlink, type StateBlink } from "./state-blink";
   import { patternGeometry } from "./pattern-paint";
   import { arrowHeads } from "./line-arrow";
   import { linearGradientEndpoints } from "./linear-gradient";
@@ -39,6 +40,7 @@
     tableSlots,
     equipmentPropertyDisplay,
     stateColor,
+    stateColorBlink,
     onsummary,
     hopPath,
     labelFlip,
@@ -58,6 +60,8 @@
      * color, and undefined keeps the normal color.
      */
     stateColor?: string;
+    /** 状態色の点滅（`resolveStatePaint` の `blink`、#310）。`stateColor` と組で渡す。 */
+    stateColorBlink?: StateBlink;
     onsummary?: (description: string) => void;
     /** 交差のまたぎを含む Polyline のパス（ローカル座標）。あれば polyline の代わりに描く。 */
     hopPath?: string;
@@ -168,6 +172,16 @@
     stateColor ?? screenBool?.color ?? color ?? object.fill!,
   );
   const lineColor = $derived(stateColor ?? color ?? object.fill!);
+  /** 状態色に従う図形・線の点滅。追従していないときは点滅しない。 */
+  const followerBlink = $derived(
+    stateColor === undefined ? undefined : stateColorBlink,
+  );
+  /** 状態の文字の点滅。表示している既知の状態が点滅を持つとき。 */
+  const textBlink = $derived(
+    stateColorBlink ??
+      screenBool?.blink ??
+      (definedState?.state === "known" ? definedState.blink : undefined),
+  );
   const shape = $derived("width" in object ? null : object.shape);
   /**
    * 面の図形の文字（#305）。文字の領域は矩形・多角形は枠、楕円は内接矩形。中心は枠の中心。
@@ -269,6 +283,7 @@
       width={object.width}
       height={object.height}
       fill={fillColor}
+      {@attach stateBlink("fill", fillColor, followerBlink)}
       stroke={object.shape.paint.stroke
         ? (color ?? object.shape.paint.stroke.color)
         : "none"}
@@ -287,6 +302,7 @@
       rx={object.width / 2}
       ry={object.height / 2}
       fill={fillColor}
+      {@attach stateBlink("fill", fillColor, followerBlink)}
       stroke={object.shape.paint.stroke
         ? (color ?? object.shape.paint.stroke.color)
         : "none"}
@@ -304,6 +320,7 @@
         polygonLocalPoints({ ...object, shape: object.shape }),
       )}
       fill={fillColor}
+      {@attach stateBlink("fill", fillColor, followerBlink)}
       stroke={object.shape.paint.stroke
         ? (color ?? object.shape.paint.stroke.color)
         : "none"}
@@ -342,6 +359,7 @@
         height={object.height}
         style={object.shape.style}
         color={textColor}
+        blink={textBlink}
         alarm={alarmPaint}
         numeric={bound}
         tagName={slotBinding?.slotName ?? binding?.externalName}
@@ -463,6 +481,7 @@
     data-line-hop={object.id}
     d={hopPath}
     stroke={lineColor}
+    {@attach stateBlink("stroke", lineColor, followerBlink)}
     stroke-width={shape.strokeWidth}
     stroke-linejoin="round"
     stroke-linecap={lineCap(shape.lineStyle)}
@@ -472,11 +491,13 @@
   {#each arrowHeads(shape) as points}<polygon
       {points}
       fill={lineColor}
+      {@attach stateBlink("fill", lineColor, followerBlink)}
     />{/each}
 {:else if shape}
   <polyline
     points={shape.points.map((p) => `${p.x},${p.y}`).join(" ")}
     stroke={lineColor}
+    {@attach stateBlink("stroke", lineColor, followerBlink)}
     stroke-width={shape.strokeWidth}
     stroke-linejoin="round"
     stroke-linecap={lineCap(shape.lineStyle)}
@@ -487,5 +508,6 @@
   {#each arrowHeads(shape) as points}<polygon
       {points}
       fill={lineColor}
+      {@attach stateBlink("fill", lineColor, followerBlink)}
     />{/each}
 {/if}

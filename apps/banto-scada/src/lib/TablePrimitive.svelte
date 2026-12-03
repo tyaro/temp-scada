@@ -4,6 +4,7 @@
   import { TEXT_FONT } from "./text-layout";
   import type { TagReadings } from "./tag-presentation";
   import { tableCellView, type TableSlotResolver } from "./table-cell-slot";
+  import { stateBlink } from "./state-blink";
   let {
     shape,
     width,
@@ -90,6 +91,11 @@
           width={box.width}
           height={box.height}
           fill={view.rectFill}
+          {@attach stateBlink(
+            "fill",
+            view.rectFill,
+            view.stateFill ? view.blink : undefined,
+          )}
         />{/if}
       {#if view.text}<text
           data-table-text
@@ -101,7 +107,12 @@
           font-size={shape.style.fontSize}
           font-weight={shape.style.fontWeight}
           fill={view.textFill}
-          fill-opacity={textAlpha}>{view.text}</text
+          fill-opacity={textAlpha}
+          {@attach stateBlink(
+            "fill",
+            view.textFill,
+            view.stateFill ? undefined : view.blink,
+          )}>{view.text}</text
         >{/if}
     </svg>
   {/each}

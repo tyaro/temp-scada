@@ -1,7 +1,8 @@
 import type { Point, ScreenObject } from "./project";
 import { objectToWorld } from "./rotation";
 import { compositedOpacity } from "./opacity";
-import { resolveScreenStateColor } from "./state-color";
+import { resolveScreenStatePaint } from "./state-color";
+import type { StateBlink } from "./state-blink";
 import type { TagReadings } from "./tag-presentation";
 
 /**
@@ -24,6 +25,8 @@ export interface WorldLine {
   id: string;
   order: number;
   color: string;
+  /** 状態色の追従の点滅（#310）。分岐の点も線と同じ拍で点滅する。 */
+  blink?: StateBlink;
   opacity: number | undefined;
   strokeWidth: number;
   points: Point[];
@@ -41,13 +44,12 @@ export function worldLines(
   for (const object of objects) {
     if (object.visible === false || object.shape.type !== "polyline") continue;
     if (object.shape.points.length < 2) continue;
+    const paint = resolveScreenStatePaint(object, objects, readings);
     lines.push({
       id: object.id,
       order: object.order,
-      color:
-        resolveScreenStateColor(object, objects, readings) ??
-        object.fill ??
-        "#000000",
+      color: paint.color ?? object.fill ?? "#000000",
+      ...(paint.blink ? { blink: paint.blink } : {}),
       opacity: compositedOpacity(object),
       strokeWidth: object.shape.strokeWidth,
       points: object.shape.points.map((p) => objectToWorld(object, p)),
@@ -148,6 +150,7 @@ export interface LineJunction {
   y: number;
   diameter: number;
   color: string;
+  blink?: StateBlink;
   opacity: number | undefined;
   /** この Polyline の直後に描く（関わる線のうち後に描かれる線）。 */
   afterId: string;
@@ -243,6 +246,7 @@ export function lineJunctions(lines: readonly WorldLine[]): LineJunction[] {
         Math.max(...[...involved].map((i) => lines[i].strokeWidth)),
       ),
       color: lines[colorLine].color,
+      ...(lines[colorLine].blink ? { blink: lines[colorLine].blink } : {}),
       opacity: lines[colorLine].opacity,
       afterId: lines[last].id,
     });

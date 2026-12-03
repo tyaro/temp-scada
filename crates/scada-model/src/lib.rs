@@ -995,6 +995,52 @@ mod tests {
         }
     }
     #[test]
+    fn shared_state_blink_contract() {
+        let base: Value = serde_json::from_str(include_str!(
+            "../../../examples/read-presentation.project.json"
+        ))
+        .unwrap();
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../../../examples/state-blink-cases.json")).unwrap();
+        for case in cases {
+            let mut input = base.clone();
+            for change in case["set"].as_array().unwrap() {
+                let pointer = change[0].as_str().unwrap();
+                let (parent, key) = pointer.rsplit_once('/').unwrap();
+                match input.pointer_mut(parent).unwrap() {
+                    Value::Array(items) => {
+                        let index: usize = key.parse().unwrap();
+                        if index == items.len() {
+                            items.push(change[1].clone());
+                        } else {
+                            items[index] = change[1].clone();
+                        }
+                    }
+                    Value::Object(map) => {
+                        map.insert(key.into(), change[1].clone());
+                    }
+                    _ => panic!("{pointer}"),
+                }
+            }
+            let parsed = Project::from_json(&input.to_string());
+            assert_eq!(
+                parsed.is_ok(),
+                case["valid"].as_bool().unwrap(),
+                "{} {:?}",
+                case["name"],
+                parsed.as_ref().err()
+            );
+            if let Ok(project) = parsed {
+                assert_eq!(
+                    Project::from_json(&project.to_json()).unwrap().0,
+                    project.0,
+                    "{}",
+                    case["name"]
+                );
+            }
+        }
+    }
+    #[test]
     fn shared_level_contract() {
         let base: Value = serde_json::from_str(include_str!(
             "../../../examples/read-presentation.project.json"

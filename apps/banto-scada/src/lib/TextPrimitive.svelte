@@ -14,6 +14,7 @@
     alarmUnderlineBox,
     type AlarmTextPaint,
   } from "./alarm-value-paint";
+  import { stateBlink, type StateBlink } from "./state-blink";
   let {
     text,
     width,
@@ -28,6 +29,7 @@
     provenance,
     equipmentProperty,
     alarm,
+    blink,
     onsummary,
   }: {
     text: string;
@@ -47,6 +49,8 @@
      * docs/design/graphics/alarm-value-color.md「見た目」
      */
     alarm?: AlarmTextPaint;
+    /** 状態の点滅（#310）。文字の色を点滅させる。 */
+    blink?: StateBlink;
     onsummary?: (description: string) => void;
   } = $props();
   let viewport = $state<SVGSVGElement>();
@@ -202,6 +206,7 @@
       font-size={style.fontSize}
       font-weight={style.fontWeight}
       {fill}
+      {@attach stateBlink("fill", fill, blink)}
       stroke={alarm?.text?.outline ? ALARM_OUTLINE_COLOR : undefined}
       stroke-width={alarm?.text?.outline ? outline : undefined}
       stroke-linejoin={alarm?.text?.outline ? "round" : undefined}

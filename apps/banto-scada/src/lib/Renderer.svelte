@@ -899,6 +899,7 @@
 <svelte:window onkeydown={cancelKey} />
 <svg
   bind:this={svgElement}
+  data-blink-still={editable ? "" : undefined}
   style:--canvas-accent={colors.selection}
   role={(onopentrend && !editable && opensTrend) ||
   screen.objects.some(

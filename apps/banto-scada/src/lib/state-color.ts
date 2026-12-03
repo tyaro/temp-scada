@@ -9,6 +9,7 @@ import { presentScreenBool } from "./screen-bool-display";
 import type { TagReadings } from "./tag-presentation";
 import { isStateSlotType, type EquipmentSlot } from "./equipment";
 import { evaluateSlotState } from "./slot-state";
+import type { StateBlink } from "./state-blink";
 import {
   resolveSymbolSlot,
   symbolEquipmentSlot,
@@ -83,55 +84,86 @@ export function validateStateColors(project: Project) {
   }
 }
 /**
- * Color of a Text that follows its slot's state colors. A known state with a
+ * A resolved state color and, while the state blinks, its blink (#310).
+ * `color` undefined keeps the normal color; `blink` never accompanies an
+ * unknown (unavailable) state, so the unknown color is always shown steady.
+ */
+export interface StatePaint {
+  color: string | undefined;
+  blink?: StateBlink;
+}
+const NO_PAINT: StatePaint = { color: undefined };
+
+/**
+ * Paint of a Text that follows its slot's state colors. A known state with a
  * defined color gives that color; a known state without one (a bool slot
  * without `boolDisplay`) gives undefined, meaning the normal color. Anything
  * else (no equipment, unassigned, Bad, type mismatch, no definition) gives
  * `unknownColor`; a previous or false color is never substituted.
  */
+export function stateTextPaint(
+  text: ScreenObject,
+  definition: SymbolDefinition,
+  equipmentId?: string,
+  context?: EquipmentContext,
+): StatePaint {
+  if (text.shape.type !== "text" || !text.shape.stateColors) return NO_PAINT;
+  const { unknownColor } = text.shape.stateColors;
+  const slotName = text.shape.slotBinding?.slotName;
+  if (slotName === undefined) return { color: unknownColor };
+  return slotStatePaint(
+    unknownColor,
+    symbolEquipmentSlot(definition, slotName, equipmentId, context),
+    resolveSymbolSlot(definition, slotName, equipmentId, context),
+  );
+}
 export function stateTextColor(
   text: ScreenObject,
   definition: SymbolDefinition,
   equipmentId?: string,
   context?: EquipmentContext,
 ): string | undefined {
-  if (text.shape.type !== "text" || !text.shape.stateColors) return undefined;
-  const { unknownColor } = text.shape.stateColors;
-  const slotName = text.shape.slotBinding?.slotName;
-  if (slotName === undefined) return unknownColor;
-  return slotStateColor(
-    unknownColor,
-    symbolEquipmentSlot(definition, slotName, equipmentId, context),
-    resolveSymbolSlot(definition, slotName, equipmentId, context),
-  );
+  return stateTextPaint(text, definition, equipmentId, context).color;
 }
 /**
- * The state color rule shared by a Text and a table cell: a known state gives
- * its color (undefined = the normal color), anything else `unknownColor`.
+ * The state paint rule shared by a Text and a table cell: a known state gives
+ * its color (undefined = the normal color) and blink, anything else
+ * `unknownColor` without blink.
  */
+export function slotStatePaint(
+  unknownColor: string,
+  slot: EquipmentSlot | undefined,
+  display: SlotPresentation,
+): StatePaint {
+  const evaluation = slot ? evaluateSlotState(slot, display) : undefined;
+  if (evaluation?.state !== "known") return { color: unknownColor };
+  return evaluation.blink
+    ? { color: evaluation.color, blink: evaluation.blink }
+    : { color: evaluation.color };
+}
 export function slotStateColor(
   unknownColor: string,
   slot: EquipmentSlot | undefined,
   display: SlotPresentation,
 ): string | undefined {
-  const evaluation = slot ? evaluateSlotState(slot, display) : undefined;
-  return evaluation?.state === "known" ? evaluation.color : unknownColor;
+  return slotStatePaint(unknownColor, slot, display).color;
 }
 /**
- * Color override for a state-following Text or a follower shape; undefined
- * keeps the object's normal color. A follower resolves exactly as its source
- * Text, and a missing source never falls back to a normal authored color.
+ * Paint override for a state-following Text or a follower shape; an undefined
+ * color keeps the object's normal color. A follower resolves exactly as its
+ * source Text (the same blink on the same beat), and a missing source never
+ * falls back to a normal authored color.
  */
-export function resolveStateColor(
+export function resolveStatePaint(
   object: ScreenObject,
   definition: SymbolDefinition,
   equipmentId?: string,
   context?: EquipmentContext,
-): string | undefined {
+): StatePaint {
   if (object.shape.type === "text")
-    return stateTextColor(object, definition, equipmentId, context);
+    return stateTextPaint(object, definition, equipmentId, context);
   if (!("stateColor" in object.shape) || !object.shape.stateColor)
-    return undefined;
+    return NO_PAINT;
   const reference = object.shape.stateColor;
   const source = definition.objects.find(
     (item) => item.id === reference.textId,
@@ -141,22 +173,30 @@ export function resolveStateColor(
     !source.shape.stateColors ||
     !source.shape.slotBinding
   )
-    return UNRESOLVED_STATE_COLOR;
-  return stateTextColor(source, definition, equipmentId, context);
+    return { color: UNRESOLVED_STATE_COLOR };
+  return stateTextPaint(source, definition, equipmentId, context);
+}
+export function resolveStateColor(
+  object: ScreenObject,
+  definition: SymbolDefinition,
+  equipmentId?: string,
+  context?: EquipmentContext,
+): string | undefined {
+  return resolveStatePaint(object, definition, equipmentId, context).color;
 }
 /**
- * Color of a screen-level follower (A6-3): the source Text's `boolDisplay`
- * rule (a Good bit tag gives its defined color, anything else
+ * Paint of a screen-level follower (A6-3): the source Text's `boolDisplay`
+ * rule (a Good bit tag gives its defined color and blink, anything else
  * `unknownColor`); a missing or invalid source never keeps the authored color.
- * Undefined when the object does not follow.
+ * The color is undefined when the object does not follow.
  */
-export function resolveScreenStateColor(
+export function resolveScreenStatePaint(
   object: ScreenObject,
   screenObjects: readonly ScreenObject[] | undefined,
   readings?: TagReadings,
-): string | undefined {
+): StatePaint {
   if (!("stateColor" in object.shape) || !object.shape.stateColor)
-    return undefined;
+    return NO_PAINT;
   const reference = object.shape.stateColor;
   const source = screenObjects?.find((item) => item.id === reference.textId);
   if (
@@ -165,9 +205,19 @@ export function resolveScreenStateColor(
     !source.shape.boolDisplay ||
     !source.shape.binding
   )
-    return UNRESOLVED_STATE_COLOR;
-  return presentScreenBool(
+    return { color: UNRESOLVED_STATE_COLOR };
+  const presented = presentScreenBool(
     source.shape.boolDisplay,
     readings?.get(source.shape.binding.externalName),
-  ).color;
+  );
+  return presented.blink
+    ? { color: presented.color, blink: presented.blink }
+    : { color: presented.color };
+}
+export function resolveScreenStateColor(
+  object: ScreenObject,
+  screenObjects: readonly ScreenObject[] | undefined,
+  readings?: TagReadings,
+): string | undefined {
+  return resolveScreenStatePaint(object, screenObjects, readings).color;
 }

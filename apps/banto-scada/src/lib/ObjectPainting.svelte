@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { TrendDefinition } from "./trend-definitions";
   import { resolveEquipmentProperty } from "./equipment-property";
-  import { resolveScreenStateColor, resolveStateColor } from "./state-color";
+  import { resolveScreenStatePaint, resolveStatePaint } from "./state-color";
   import {
     resolveSymbolSlot,
     symbolEquipmentSlot,
@@ -75,6 +75,12 @@
     /** 常時表示の配置の展開済みの path（`live` と組で渡す）。 */
     livePath?: string;
   } = $props();
+  /** 画面直下・Symbol 定義の直下の配置の状態色と点滅（#310）。 */
+  const ownPaint = $derived(
+    ownerDefinition
+      ? resolveStatePaint(object, ownerDefinition)
+      : resolveScreenStatePaint(object, screenObjects, readings),
+  );
 </script>
 
 {#if "width" in object && object.shape.type === "symbol"}
@@ -118,6 +124,12 @@
                   object.shape.equipmentId,
                   equipmentContext,
                 )}
+          {@const childPaint = resolveStatePaint(
+            child,
+            definition,
+            object.shape.equipmentId,
+            equipmentContext,
+          )}
           <Primitive
             object={child}
             labelFlip={labelMirror(child, object)}
@@ -129,12 +141,8 @@
                   equipmentContext,
                 )
               : undefined}
-            stateColor={resolveStateColor(
-              child,
-              definition,
-              object.shape.equipmentId,
-              equipmentContext,
-            )}
+            stateColor={childPaint.color}
+            stateColorBlink={childPaint.blink}
             {slotDisplay}
             tableSlots={child.shape.type === "table"
               ? (slotName) => ({
@@ -238,9 +246,8 @@
       : undefined}
     {readings}
     {onsummary}
-    stateColor={ownerDefinition
-      ? resolveStateColor(object, ownerDefinition)
-      : resolveScreenStateColor(object, screenObjects, readings)}
+    stateColor={ownPaint.color}
+    stateColorBlink={ownPaint.blink}
   />{/if}
 
 <style>

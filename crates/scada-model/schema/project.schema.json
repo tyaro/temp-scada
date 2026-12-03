@@ -1973,9 +1973,20 @@
           "$ref": "#/$defs/color",
           "maxLength": 7,
           "type": "string"
+        },
+        "blink": {
+          "const": true
+        },
+        "blinkColor": {
+          "$ref": "#/$defs/color",
+          "maxLength": 7,
+          "type": "string"
         }
       },
       "required": ["text", "color"],
+      "dependentRequired": {
+        "blinkColor": ["blink"]
+      },
       "additionalProperties": false
     },
     "slotBoolDisplay": {
@@ -2031,9 +2042,18 @@
               },
               "color": {
                 "$ref": "#/$defs/slotStateLabel/properties/color"
+              },
+              "blink": {
+                "$ref": "#/$defs/slotStateLabel/properties/blink"
+              },
+              "blinkColor": {
+                "$ref": "#/$defs/slotStateLabel/properties/blinkColor"
               }
             },
             "required": ["match", "text", "color"],
+            "dependentRequired": {
+              "blinkColor": ["blink"]
+            },
             "additionalProperties": false
           }
         },

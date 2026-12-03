@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { LineJunction } from "./line-junction";
+  import { stateBlink } from "./state-blink";
   let { junctions }: { junctions: readonly LineJunction[] | undefined } =
     $props();
 </script>
@@ -12,5 +13,6 @@
     r={junction.diameter / 2}
     fill={junction.color}
     opacity={junction.opacity}
+    {@attach stateBlink("fill", junction.color, junction.blink)}
     pointer-events="none"
   />{/each}

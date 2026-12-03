@@ -27,6 +27,59 @@
 
 文字表示（A3aの状態の文字、取得不能理由、SIM）と由来の詳細は維持する。既存の配置opacityと色αを維持し、動的色によって不透明度を変更しない。メイン・埋込画面・小窓・minimapで同じPrimitiveを利用する。通常Designerは実Host未接続のままで、Good／Quality遷移はテスト入力で検証する。
 
+## 点滅（#310）
+
+2026-12-03 にオーナーが承認した 5 点で、状態の行に点滅を持たせる。現場の仕様書の慣習（故障は 2 色の交互の点滅、進行中の工程は点滅、通信異常は点滅）に合わせ、色だけで状態を分けるより色覚の違いに強くする。
+
+### 保存の形
+
+状態の行（`slotStateLabel`、文字と色の組）に任意の `blink: true` と `blinkColor` を足す。対象は機器種別の slot の `stateDisplay` の各行・`otherwise`、`boolDisplay` の true／false、画面直下の Text の `boolDisplay`（同じ形の表のセルの `boolDisplay` も含む）。
+
+```json
+{
+  "match": 2,
+  "text": "故障",
+  "color": "#dc2626",
+  "blink": true,
+  "blinkColor": "#fde047"
+}
+```
+
+- `blink` は true のときだけ保存する（`false` は schema で拒否）。`blinkColor` は `#RRGGBB` で、`blink` が無い行には持てない（`dependentRequired`）。
+- `blinkColor` 無しは「色 ⇄ 薄い色」、有りは「色 ⇄ `blinkColor`」。薄い色は同じ色の α 0.35（`rgba`）で、透明にはしない（警報の小札の消灯側 `opacity: 0.35` と同じ濃さ）。
+- schemaVersion は据え置く（リリース前で旧形式の互換は持たない）。共通の契約は `examples/state-blink-cases.json`（TS は `state-blink.test.ts`、Rust は `shared_state_blink_contract`）。サンプルは `examples/demo-water.project.json` のポンプ・ブロワーの故障の行と P-102 の故障 Text。
+
+### 評価と描画
+
+- `evaluateSlotState` は既知の状態にだけ行の `blink`（`StateBlink`、2 つめの色）を載せる。取得不能（Bad・Stale・未接続・型不一致など）は点滅せず、取得不能の色を点灯で出す。点滅している状態と取り違えないため。
+- 色の解決は `state-color.ts` の `*Paint`（`StatePaint = { color, blink }`）が担い、従来の `*Color` はその色だけを返す。Text の文字・追従する図形の塗り・Polyline の線と矢印・分岐の点・表のセル（`stateTarget: "fill"` なら塗り、それ以外は文字）が、配色元と同じ `blink` を受け取る。状態の文字は「状態の色に従う」指定が無くても、表示している状態が点滅を持てば点滅する。
+- 描画は `state-blink.ts` の attachment `stateBlink(property, color, blink)` が、色を塗る要素に `data-state-blink="fill|stroke"` と消灯側の色（`--scada-blink-off`）を付け、`state-blink.css` の CSS animation で `fill`／`stroke` を切り替える。
+
+### 拍と位相
+
+- 周期は警報の小札と同じ 1 秒・`steps(1, end)`（前半が点灯、後半が消灯）。点滅の速さを状態ごとに変えることはしない。
+- 拍は端末で 1 つ。`state-blink.ts` が文書に 1 つだけ `animationstart` の監視を置き、名前に `blink` を含む CSS animation が始まるたびに開始時刻を文書の時計の原点（`startTime = 0`）へ揃える。描き始め・状態の変化・編集からプレビューへの切替・動きを減らす設定の解除のどれで始まっても、画面の中の点滅と警報の小札（`alarm-badge-blink`）・未確認の下線（`alarm-value-blink`）が同じ位相になる。
+
+### 止める場面と印
+
+| 場面                                                                | 見え方                                                                                                                  |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| 運転表示・表示プレビュー（小窓・全画面）                            | 点滅する                                                                                                                |
+| 編集モード（`Renderer` の `editable`、ルートの `data-blink-still`） | 点滅を止めて点灯側の色で出し、破線の枠（`outline`、`#f59e0b`）の印を付ける                                              |
+| `prefers-reduced-motion: reduce`                                    | 点滅を止めて点灯側の色で出し、同じ枠の印を付ける（警報の小札も点滅を止める）                                            |
+| 印刷（`@media print`）                                              | 点灯側で止め、印も出さない                                                                                              |
+| 画面写真                                                            | 現時点で画面写真の機能は無い。作るときは点灯側で固定する（CSS animation を含めない SVG の書き出しは自然に点灯側になる） |
+
+### 入れないもの
+
+- 1 つの bit から「進行中は点滅、完了は点灯」を作ること（別の bit か多値の状態で受け、状態の行で分ける）。
+- 状態ごとの速さ、音、画面全体や画面切替ボタンの点滅。
+
+### 検証
+
+- `state-blink.test.ts`: 契約、行ごとの点滅、取得不能で点滅しないこと、画面直下の Text・追従する配管と分岐の点・表のセルの点滅、薄い色。
+- `e2e/state-blink.spec.ts`（両テーマ）: 編集モードで止めて印、表示プレビューで 4 つの点滅の開始時刻が 0 に揃うこと、animation を止めて点灯側（0ms）・消灯側（500ms）の色、取得不能で点滅せず取得不能の色、動きを減らす設定で止めて印、印刷で点灯側。`e2e/alarm-badge.spec.ts` は小札の点滅の開始時刻が 0 になることを確かめる。
+
 ## 操作とUndo
 
 共有定義を編集し、bool／state slotへ割り当てたTextを選択すると、プロパティに「状態の色に従う」が現れる。使用の有無と取得不能の色を設定し、「状態の色に従う指定を適用」で確定する。「使用しない」を適用すると指定を解除し、通常の単色／定義色へ戻る。Undoで復帰できる。
