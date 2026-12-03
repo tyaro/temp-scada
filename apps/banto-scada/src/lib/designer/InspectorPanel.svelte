@@ -204,6 +204,11 @@
   export function isTagPickerOpen() {
     return pickerOpen;
   }
+  let tagPicker = $state<TagPicker>();
+  /** 幅の切替で落ちた「タグを選択」の窓の中のフォーカスを戻す（#331 D2 §2）。 */
+  export function restoreTagPickerFocus() {
+    tagPicker?.restoreFocus();
+  }
   export function focusName() {
     const input = element?.querySelector<HTMLInputElement>(
       'form[data-editor-form="group-name"] input[name="name"], form[data-editor-form="object"] input[name="name"]',
@@ -1947,6 +1952,7 @@
 </aside>
 
 <TagPicker
+  bind:this={tagPicker}
   open={pickerOpen}
   catalog={catalogSelection.catalog}
   selection={catalogSelection}

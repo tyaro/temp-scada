@@ -482,6 +482,23 @@
     if (!inspectorController?.isTagPickerOpen()) return;
     untrack(() => void revealInspector());
   });
+  // 幅の切替の組み替えで窓の中のフォーカスが落ちると、dock は中央の pane のタイトルバーへ
+  // 移す（Banto の replaceLayout の focusPanel）。窓が開いたまま幅が変わったら、dock の
+  // 修復が済んだ後（引き出しを開いた後の次のフレーム）に窓の中へ戻し、クリックせずに入力を
+  // 続けられるようにする。
+  let pickerNarrowSeen: boolean | null = null;
+  $effect(() => {
+    const narrow = designerNarrow;
+    const changed = pickerNarrowSeen !== null && pickerNarrowSeen !== narrow;
+    pickerNarrowSeen = narrow;
+    if (!changed || mode !== "edit") return;
+    if (!inspectorController?.isTagPickerOpen()) return;
+    untrack(() => {
+      void (narrow ? revealInspector() : tick())
+        .then(() => new Promise((done) => requestAnimationFrame(done)))
+        .then(() => inspectorController?.restoreTagPickerFocus());
+    });
+  });
   let inspectorPaneWidth = $state(0);
   /**
    * #331 D4b: 左右・レイヤー・部品は浮かせる・ピンを外して自動で隠すことができる（D2〜D4a は
@@ -1204,6 +1221,7 @@
     focusName: () => void;
     commitFocusedNumber: () => boolean;
     isTagPickerOpen: () => boolean;
+    restoreTagPickerFocus: () => void;
   }>();
   const references = $derived(bindingReferences(project));
   const referenceUsageCount = $derived(
