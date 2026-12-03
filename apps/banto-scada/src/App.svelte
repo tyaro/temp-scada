@@ -473,6 +473,15 @@
   $effect(() => {
     designerDock.view = designerThreePane;
   });
+  // Inspector の「タグを選択」の窓（Banto の Modal）は引き出しの中にそのまま描かれる。狭い
+  // 表示へ切り替わると dock が引き出しを hidden・inert にし、窓も見えないまま開き続けて
+  // Designer のキー操作を止める。開いている間は Inspector の引き出しを開いて見えたままにする
+  // （#331 D2 §2）。設備の台帳の窓は作業タブの中なので帯とは関係しない。
+  $effect(() => {
+    if (!designerNarrow || mode !== "edit") return;
+    if (!inspectorController?.isTagPickerOpen()) return;
+    untrack(() => void revealInspector());
+  });
   let inspectorPaneWidth = $state(0);
   /**
    * #331 D4b: 左右・レイヤー・部品は浮かせる・ピンを外して自動で隠すことができる（D2〜D4a は

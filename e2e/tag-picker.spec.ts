@@ -244,3 +244,31 @@ test("native search undo stays local while row undo cannot affect background val
   await button(page, "キャンセル").click();
   await expect(field(page)).toHaveValue("");
 });
+test("the open picker stays visible when the display narrows and widens", async ({
+  page,
+}) => {
+  await start(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await button(page, "タグを選択").click();
+  await expect(dialog(page)).toBeVisible();
+  // 狭い表示では Inspector が端の帯へ移る。窓を開いている間は引き出しを開いて見せる
+  // （#331 D2 §2。隠れたまま Esc で閉じ、キー操作が止まる状態を作らない）。
+  for (let round = 0; round < 2; round++) {
+    await page.setViewportSize({ width: 900, height: 800 });
+    await expect(page.locator('[data-dock-band-tab="right"]')).toBeVisible();
+    await expect(dialog(page)).toBeVisible();
+    await expect(tag(page, /原水タンク 液位/)).toBeVisible();
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await expect(dialog(page)).toBeVisible();
+  }
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(dialog(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toBeHidden();
+  // 閉じた後に幅を往復させても窓は出てこず、Designer のキー操作（F1 のヘルプ）が戻る。
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(dialog(page)).toHaveCount(0);
+  await page.keyboard.press("F1");
+  await expect(page.getByRole("dialog")).toBeVisible();
+});
