@@ -214,6 +214,83 @@ describe("createDesignerDock", () => {
     expect(state.flyout).toBe(null);
   });
 
+  /**
+   * 左を隠し、Inspector を帯から外した状態で `revealInspector()` を呼ぶ（承認待ちにする）。
+   * docs/reviews/dock-d2-leftovers-2026-11-26.md §3 の再現の前半。
+   */
+  async function revealInspectorPending() {
+    const fake = setup(true);
+    const { controller, visible, calls, release } = fake;
+    void controller.setSidebar(false);
+    await release();
+    visible[DESIGNER_PANE_IDS.inspector] = false;
+    calls.length = 0;
+    const revealed = controller.revealInspector();
+    expect(calls).toEqual(["right:true"]);
+    return { ...fake, revealed };
+  }
+
+  it("keeps the Inspector drawer open when a reveal-all starts while it waits (narrow)", async () => {
+    const { controller, state, visible, calls, release, revealed } =
+      await revealInspectorPending();
+    void controller.setSidebar(true);
+    await release();
+    await revealed;
+    expect(calls).toEqual([
+      "right:true",
+      "left:true",
+      "layers:true",
+      "parts:true",
+      "references:true",
+    ]);
+    expect(visible[DESIGNER_PANE_IDS.parts]).toBe(true);
+    expect(state.flyout).toBe(DESIGNER_PANE_IDS.inspector);
+  });
+
+  it("keeps the Inspector drawer open when the narrow band starts while it waits", async () => {
+    const { controller, state, visible, calls, release } = setup(true);
+    // 狭い表示へ切り替えた直後: dock が左の pane と Inspector を外し、まだ帯に並んでいない。
+    for (const pane of ["project", "layers", "parts", "inspector"] as const)
+      visible[DESIGNER_PANE_IDS[pane]] = false;
+    const revealed = controller.revealInspector();
+    // 狭い表示の effect の代わりに、出しておく左のパネルを帯へ並べる処理を呼ぶ。
+    void controller.bandLeftPanes();
+    await release();
+    await revealed;
+    expect(calls).toEqual([
+      "right:true",
+      "left:true",
+      "layers:true",
+      "parts:true",
+    ]);
+    expect(state.flyout).toBe(DESIGNER_PANE_IDS.inspector);
+  });
+
+  it("does not reopen the Inspector drawer after it opened and the user switched left (narrow)", async () => {
+    const { controller, state, release, revealed } =
+      await revealInspectorPending();
+    await release();
+    await revealed;
+    controller.noteFlyout(state.flyout);
+    expect(state.flyout).toBe(DESIGNER_PANE_IDS.inspector);
+    // 利用者が帯のタブで左の引き出しへ切り替える（上流が直接切り替え、閉じたとは数えない）。
+    state.flyout = DESIGNER_PANE_IDS.project;
+    controller.noteFlyout(state.flyout);
+    void controller.setSidebar(true);
+    await release();
+    expect(state.flyout).toBe(null);
+  });
+
+  it("lets a left tab chosen while the Inspector waits win (narrow)", async () => {
+    const { controller, state, release, revealed } =
+      await revealInspectorPending();
+    void controller.setSidebar(true);
+    void controller.showLeftPane("parts");
+    await release();
+    await revealed;
+    expect(state.flyout).toBe(DESIGNER_PANE_IDS.parts);
+  });
+
   it("closes the left drawer after a narrow reveal-all with no later choice", async () => {
     const { controller, state, release } = setup(true);
     void controller.setSidebar(false);

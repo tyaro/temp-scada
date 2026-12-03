@@ -86,6 +86,12 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
    * （左のパネル・Inspector）、無いのは一括の処理が自分で決める（左の引き出しを閉じる）意図。
    */
   let flyoutIntent: { id: number; pane?: PaneKey; none?: boolean } = { id: 0 };
+  /**
+   * `revealInspector()` が承認を待っている間の Inspector の意図（終わったら外す）。この間は
+   * 自動の処理・一括の処理（pane 無しの `intend`）が引き出しの意図を上書きしない。
+   * 開き終えた後は守らない（利用者が帯のタブで左へ切り替えた後に開き直さない）。
+   */
+  let revealing: typeof flyoutIntent | null = null;
   /** 前に見たとき開いていた引き出し（`noteFlyout`）。 */
   let lastFlyout: string | null = null;
 
@@ -106,6 +112,10 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
   /** 左で表に出すもの・開く引き出しの意図を、番号 `id` の処理のものにする。 */
   function intend(id: number, pane?: DesignerLeftPane) {
     frontIntent = { id, pane };
+    // 承認待ちの Inspector の意図は、自動・一括の処理では奪わない。利用者が左のパネルを
+    // 明示に選んだ（`pane` あり）ときは、その新しい選択を優先する。
+    if (!pane && revealing && flyoutIntent === revealing) return;
+    if (pane) revealing = null;
     flyoutIntent = { id, pane };
   }
 
@@ -372,25 +382,30 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
     });
   });
 
-  // 狭い表示: 出しておく左のパネルを端の帯に並べる（dock の狭い表示は左右だけを帯に置く）。
+  /**
+   * 狭い表示: 出しておく左のパネルを端の帯に並べる（dock の狭い表示は左右だけを帯に置く）。
+   * 並べることが無ければ `undefined`。
+   */
+  function bandLeft(target: DesignerDockView): Promise<unknown> | undefined {
+    const panes = DESIGNER_LEFT_PANES.filter(
+      (pane) => desired(pane) && !inflight.has(pane) && !shown(target, pane),
+    );
+    if (!panes.length) return;
+    for (const pane of panes) pushed.set(pane, true);
+    const id = claim(panes);
+    intend(id);
+    return request(panes, async () => {
+      for (const pane of panes)
+        if (view === target && host.narrow && owner.get(pane) === id)
+          await ask(target, pane, true);
+      await settleFront(target, id, closeLeftFlyout);
+    });
+  }
+
   $effect(() => {
     const target = view;
     if (!target || !host.narrow || host.mode !== "edit") return;
-    untrack(() => {
-      const panes = DESIGNER_LEFT_PANES.filter(
-        (pane) => desired(pane) && !inflight.has(pane) && !shown(target, pane),
-      );
-      if (!panes.length) return;
-      for (const pane of panes) pushed.set(pane, true);
-      const id = claim(panes);
-      intend(id);
-      void request(panes, async () => {
-        for (const pane of panes)
-          if (view === target && host.narrow && owner.get(pane) === id)
-            await ask(target, pane, true);
-        await settleFront(target, id, closeLeftFlyout);
-      });
-    });
+    untrack(() => void bandLeft(target));
   });
 
   function setLeftPanes(
@@ -542,6 +557,15 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
     },
     /** 引き出しの変化を伝える（上の effect が呼ぶ。effect の動かない単体試験からも呼ぶ）。 */
     noteFlyout,
+    /**
+     * 狭い表示で左のパネルを端の帯に並べる（狭い表示の effect が呼ぶ。effect の動かない
+     * 単体試験からも呼ぶ）。
+     */
+    bandLeftPanes(): Promise<unknown> | undefined {
+      const target = view;
+      if (!target || !host.narrow || host.mode !== "edit") return;
+      return bandLeft(target);
+    },
     /** Inspector の表示をアプリの状態に合わせ直す（`showInspector` を変えた直後に待つ）。 */
     syncInspector(): Promise<unknown> {
       return push("inspector", desired("inspector"));
@@ -555,11 +579,17 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
       // 引き出しの最新の意図にする（古い一括の処理が終わった後も開いたままにする）。
       const intent = { id: ++requests, pane: "inspector" as const };
       flyoutIntent = intent;
-      await push("inspector", desired("inspector"));
-      // 待つ間に別の引き出しを明示に開いていれば、それを奪わない。
-      const target = view;
-      if (target && flyoutIntent === intent && desired("inspector"))
-        openBandFlyout(target, "inspector");
+      // 承認を待つ間は、自動・一括の処理が意図を上書きしない（`intend`）。
+      revealing = intent;
+      try {
+        await push("inspector", desired("inspector"));
+        // 待つ間に別の引き出しを明示に開いていれば、それを奪わない。
+        const target = view;
+        if (target && flyoutIntent === intent && desired("inspector"))
+          openBandFlyout(target, "inspector");
+      } finally {
+        if (revealing === intent) revealing = null;
+      }
     },
   };
 }
