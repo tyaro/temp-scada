@@ -177,3 +177,35 @@ for (const theme of ["light", "dark"] as const)
       page.locator(`[data-tag-reference="${TO}"] .usages button`),
     ).toHaveCount(2);
   });
+
+test("the text samples follow the fields after Undo and Redo", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  await page.getByLabel("Project を開く", { exact: true }).setInputFiles({
+    name: "shape-bool-color-preview.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(project())),
+  });
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  await selectPanel(page, "レイヤー");
+  await page.locator(`button[data-layer-id="${RECT}"]`).click();
+  const form = tagColorForm(page);
+  const sample = form.locator('[data-swatch="true"] .fill');
+  const trueColor = form.getByLabel("true の色", { exact: true });
+  await form.getByLabel("タグの色のタグ（外部名）", { exact: true }).fill(FROM);
+  await form
+    .getByLabel("タグの色を使う", { exact: true })
+    .selectOption("enabled");
+  await trueColor.fill("#2563eb");
+  await expect(sample).toHaveCSS("background-color", "rgb(37, 99, 235)");
+  await form
+    .getByRole("button", { name: "タグの色を適用", exact: true })
+    .click();
+  await page.getByRole("button", { name: "元に戻す", exact: true }).click();
+  await expect(trueColor).toHaveValue("#16a34a");
+  await expect(sample).toHaveCSS("background-color", "rgb(22, 163, 74)");
+  await page.getByRole("button", { name: "やり直す", exact: true }).click();
+  await expect(sample).toHaveCSS("background-color", "rgb(37, 99, 235)");
+});

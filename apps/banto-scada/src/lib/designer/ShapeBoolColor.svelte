@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { isAreaShape, type BoolColor, type ScreenObject } from "../project";
   import { supportsStateColor } from "../state-color";
   import { boolColorLabelColor, boolColorSwatches } from "../shape-label";
@@ -40,7 +41,12 @@
   );
   const supported = $derived(supportsStateColor(object));
   const area = $derived(isAreaShape(object.shape));
-  /** 見本に使う、入力中の色（読めない間は保存済み・既定の色）。 */
+  let formElement = $state<HTMLFormElement>();
+  /**
+   * 見本に使う、欄の今の色（読めない間は保存済み・既定の色）。入力のほか、確定値の反映
+   * （元に戻す・やり直す。`drafts.track` の update はイベントを出さない）と Esc の取消
+   * （reset イベント）のあとにも欄から読み直す。
+   */
   let editing = $state.raw<BoolColor | undefined>(undefined);
   const shown = $derived(editing ?? boolColorOrDefault(object));
   const alpha = $derived(
@@ -54,8 +60,9 @@
   const labelColor = $derived(
     label?.color ?? boolColorLabelColor(shown, alpha, background),
   );
-  function preview(event: Event) {
-    const form = event.currentTarget as HTMLFormElement;
+  function preview() {
+    const form = formElement;
+    if (!form) return;
     try {
       const data = new FormData(form);
       // 「使用しない」でも見本は色の欄の値で出す。
@@ -67,6 +74,11 @@
       editing = undefined;
     }
   }
+  $effect(() => {
+    // 確定値が変わったら、`drafts.track` が欄を書き換えた後に読み直す（未適用の欄は保たれる）。
+    boolColorFormValues(object);
+    void tick().then(preview);
+  });
 </script>
 
 <form
@@ -75,8 +87,10 @@
   data-object-id={object.id}
   data-target-key={targetKey}
   aria-label="タグの色"
+  bind:this={formElement}
   oninput={preview}
   onchange={preview}
+  onreset={() => void tick().then(preview)}
   {onsubmit}
 >
   <fieldset disabled={locked}>
