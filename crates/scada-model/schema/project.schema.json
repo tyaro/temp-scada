@@ -287,9 +287,20 @@
                 },
                 "label": {
                   "$ref": "#/$defs/shapeLabel"
+                },
+                "binding": {
+                  "$ref": "#/$defs/tagBinding"
+                },
+                "boolColor": {
+                  "$ref": "#/$defs/boolColor"
                 }
               },
               "required": ["type", "paint"],
+              "dependentRequired": {
+                "binding": ["boolColor"],
+                "boolColor": ["binding"]
+              },
+              "not": { "required": ["stateColor", "boolColor"] },
               "additionalProperties": false
             },
             {
@@ -306,9 +317,20 @@
                 },
                 "label": {
                   "$ref": "#/$defs/shapeLabel"
+                },
+                "binding": {
+                  "$ref": "#/$defs/tagBinding"
+                },
+                "boolColor": {
+                  "$ref": "#/$defs/boolColor"
                 }
               },
               "required": ["type", "paint"],
+              "dependentRequired": {
+                "binding": ["boolColor"],
+                "boolColor": ["binding"]
+              },
+              "not": { "required": ["stateColor", "boolColor"] },
               "additionalProperties": false
             },
             {
@@ -347,9 +369,20 @@
                 },
                 "label": {
                   "$ref": "#/$defs/shapeLabel"
+                },
+                "binding": {
+                  "$ref": "#/$defs/tagBinding"
+                },
+                "boolColor": {
+                  "$ref": "#/$defs/boolColor"
                 }
               },
               "required": ["type", "points", "paint"],
+              "dependentRequired": {
+                "binding": ["boolColor"],
+                "boolColor": ["binding"]
+              },
+              "not": { "required": ["stateColor", "boolColor"] },
               "additionalProperties": false
             },
             {
@@ -783,9 +816,20 @@
             },
             "connections": {
               "$ref": "#/$defs/lineConnections"
+            },
+            "binding": {
+              "$ref": "#/$defs/tagBinding"
+            },
+            "boolColor": {
+              "$ref": "#/$defs/boolColor"
             }
           },
           "required": ["type", "points", "strokeWidth", "arrow"],
+          "dependentRequired": {
+            "binding": ["boolColor"],
+            "boolColor": ["binding"]
+          },
+          "not": { "required": ["stateColor", "boolColor"] },
           "additionalProperties": false
         },
         "name": {
@@ -1987,6 +2031,43 @@
       "dependentRequired": {
         "blinkColor": ["blink"]
       },
+      "additionalProperties": false
+    },
+    "boolColorState": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/color",
+          "maxLength": 7,
+          "type": "string"
+        },
+        "blink": {
+          "const": true
+        },
+        "blinkColor": {
+          "$ref": "#/$defs/color",
+          "maxLength": 7,
+          "type": "string"
+        }
+      },
+      "required": ["color"],
+      "dependentRequired": {
+        "blinkColor": ["blink"]
+      },
+      "additionalProperties": false
+    },
+    "boolColor": {
+      "type": "object",
+      "properties": {
+        "true": { "$ref": "#/$defs/boolColorState" },
+        "false": { "$ref": "#/$defs/boolColorState" },
+        "unknownColor": {
+          "$ref": "#/$defs/color",
+          "maxLength": 7,
+          "type": "string"
+        }
+      },
+      "required": ["true", "false", "unknownColor"],
       "additionalProperties": false
     },
     "slotBoolDisplay": {
