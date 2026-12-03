@@ -675,6 +675,41 @@ describe("table cell states in the Inspector", () => {
     expect(cells[0][1]).toEqual(second);
   });
 
+  it("keeps each cell's saved blink through an unchanged apply (#310)", () => {
+    const value = structuredClone(sample);
+    const table = caseObject("screen table with bool display cells") as any;
+    for (const cell of table.shape.cells[0])
+      if (cell.boolDisplay) {
+        cell.boolDisplay.true = {
+          ...cell.boolDisplay.true,
+          blink: true,
+          blinkColor: "#fde047",
+        };
+        cell.boolDisplay.false = { ...cell.boolDisplay.false, blink: true };
+      }
+    value.screens[0].objects.push(table);
+    const project = parseProject(JSON.stringify(value));
+    const object = project.screens[0].objects.at(-1)!;
+    const { data, form } = formOf(objectFormValues(object, false));
+    data.set("tableFills", "#334155");
+    const cells = cellsAfter(
+      project,
+      objectFormCommand(form, {
+        screenId: project.screens[0].id,
+        definition: false,
+        selected: object,
+      }),
+    );
+    const before = (object.shape as TableShape).cells[0];
+    for (const [column, cell] of before.entries())
+      if (cell.boolDisplay)
+        expect(cells[0][column].boolDisplay).toEqual(cell.boolDisplay);
+    expect(cells[0][0].boolDisplay!.true).toMatchObject({
+      blink: true,
+      blinkColor: "#fde047",
+    });
+  });
+
   it("applies an edited cell state and drops it when the tag is removed", () => {
     const { project, object } = screenTable();
     const { data, form } = formOf(objectFormValues(object, false));

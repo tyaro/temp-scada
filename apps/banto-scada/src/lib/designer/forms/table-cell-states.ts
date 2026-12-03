@@ -1,6 +1,10 @@
 import type { TableShape } from "../../project";
 import type { TableCellState } from "../../table";
-import { DEFAULT_BOOL_DISPLAY, parseBoolDisplay } from "./bool-display";
+import {
+  blinkFieldValues,
+  DEFAULT_BOOL_DISPLAY,
+  parseBoolDisplay,
+} from "./bool-display";
 
 /**
  * Inspector の「セルの状態表示」（Issue #303 第2段）。選べるセル全部の値を
@@ -95,6 +99,12 @@ export function tableCellStateValues(
     values[field("trueColor")] = shown.true.color;
     values[field("falseText")] = shown.false.text;
     values[field("falseColor")] = shown.false.color;
+    // 点滅（#310）も下書きの JSON に持ち、無変更の適用で消さない。
+    for (const key of ["true", "false"] as const)
+      for (const [name, value] of Object.entries(
+        blinkFieldValues(key, shown[key]),
+      ))
+        values[field(name)] = value;
     values[field("unknownColor")] = shown.unknownColor;
   }
   return { [TABLE_CELL_STATES_FIELD]: JSON.stringify(values) };
