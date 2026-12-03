@@ -21,7 +21,8 @@ function delayedDock(narrow = false) {
   const pending: (() => void)[] = [];
   const calls: string[] = [];
   // 左の表のタブ（広い表示）と引き出し（狭い表示）。上流と同じく、出した左のパネルが
-  // 表のタブになり、狭い表示では隠れていたものを出すとその引き出しが開く。
+  // 表のタブになり、狭い表示では隠れていたものを出すと左右を問わずその引き出しが開く
+  // （上流 `revealNarrow` は適用の後に `openFlyout` を呼ぶ）。
   const leftIds: string[] = [
     DESIGNER_PANE_IDS.project,
     DESIGNER_PANE_IDS.layers,
@@ -52,10 +53,9 @@ function delayedDock(narrow = false) {
           if (wanted.get(id) !== want) return resolve("stale");
           const revealed = want && !visible[id];
           visible[id] = want;
-          if (want && leftIds.includes(id)) {
-            if (!narrow) state.front = id;
-            else if (revealed) state.flyout = id;
-          }
+          if (narrow) {
+            if (revealed) state.flyout = id;
+          } else if (want && leftIds.includes(id)) state.front = id;
           resolve("applied");
         }),
       );
@@ -289,6 +289,79 @@ describe("createDesignerDock", () => {
     await release();
     await revealed;
     expect(state.flyout).toBe(DESIGNER_PANE_IDS.parts);
+  });
+
+  it("keeps a band tab pressed while the Inspector waits (narrow)", async () => {
+    const { controller, dock, state, visible, release } = setup(true);
+    controller.noteFlyout(state.flyout);
+    visible[DESIGNER_PANE_IDS.inspector] = false;
+    const revealed = controller.revealInspector();
+    // 利用者が端の帯にある Project のタブを押す（上流の DockAutoHide は直接 openFlyout を呼ぶ）。
+    dock.openFlyout(DESIGNER_PANE_IDS.project);
+    controller.noteFlyout(state.flyout);
+    // Inspector の表示が適用されると、上流（モック）は Inspector の引き出しを開く。一括の
+    // 処理は無いので、依頼の後で Project へ戻す（#424 再レビュー P2）。
+    await release();
+    await revealed;
+    controller.noteFlyout(state.flyout);
+    expect(visible[DESIGNER_PANE_IDS.inspector]).toBe(true);
+    expect(state.flyout).toBe(DESIGNER_PANE_IDS.project);
+  });
+
+  it("keeps a band tab pressed while the Inspector and the band wait, past upstream auto-opens (narrow)", async () => {
+    const { controller, dock, state, visible, calls, releaseOne } = setup(true);
+    controller.noteFlyout(state.flyout);
+    // Project だけが帯にあり、レイヤー・部品・Inspector は帯から外れている。
+    for (const pane of ["layers", "parts", "inspector"] as const)
+      visible[DESIGNER_PANE_IDS[pane]] = false;
+    const revealed = controller.revealInspector();
+    void controller.bandLeftPanes();
+    dock.openFlyout(DESIGNER_PANE_IDS.project);
+    controller.noteFlyout(state.flyout);
+    // 1 つずつ承認を通す。上流（モック）はレイヤー・部品を出すたびにその引き出しを開く
+    // （アプリは適用の後に Project へ戻す）。effect の代わりに、引き出しが変わったその場で
+    // 伝える（戻す前の自動で開いたものも見る）。
+    let flyout = state.flyout;
+    const opened: (string | null)[] = [];
+    Object.defineProperty(state, "flyout", {
+      get: () => flyout,
+      set(open: string | null) {
+        flyout = open;
+        opened.push(open);
+        controller.noteFlyout(open);
+      },
+    });
+    for (let released = 0; calls.length > released; released++)
+      await releaseOne();
+    await revealed;
+    expect(calls).toEqual(["right:true", "layers:true", "parts:true"]);
+    expect(opened).toContain(DESIGNER_PANE_IDS.layers);
+    expect(state.flyout).toBe(DESIGNER_PANE_IDS.project);
+  });
+
+  it("does not take the drawer's own reveal for a band tab press (narrow)", async () => {
+    const { controller, state, visible, release } = setup(true);
+    // effect の代わりに、引き出しが変わったその場で伝える（承認の結果を受け取る前にも
+    // 見ることがある）。
+    let flyout = state.flyout;
+    const opened: (string | null)[] = [];
+    Object.defineProperty(state, "flyout", {
+      get: () => flyout,
+      set(open: string | null) {
+        flyout = open;
+        opened.push(open);
+        controller.noteFlyout(open);
+      },
+    });
+    for (const pane of ["layers", "inspector"] as const)
+      visible[DESIGNER_PANE_IDS[pane]] = false;
+    const revealed = controller.revealInspector();
+    void controller.bandLeftPanes();
+    await release();
+    await revealed;
+    // 上流（モック）がレイヤーを出して開いた引き出しを、利用者の選択にしない。
+    expect(opened).toContain(DESIGNER_PANE_IDS.layers);
+    expect(state.flyout).toBe(DESIGNER_PANE_IDS.inspector);
   });
 
   it("closes the left drawer after a narrow reveal-all with no later choice", async () => {
