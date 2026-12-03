@@ -2100,6 +2100,9 @@ mod tests {
                 case["name"],
                 result.err()
             );
+            if let (Some(error), Err(actual)) = (case["error"].as_str(), &result) {
+                assert_eq!(actual, error, "{}", case["name"]);
+            }
             if let Ok(project) = result {
                 assert_eq!(Project::from_json(&project.to_json()).unwrap(), project);
                 let shape = &project.as_value().pointer(target).unwrap()["shape"];

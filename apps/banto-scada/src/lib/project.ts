@@ -706,6 +706,9 @@ export function parseProject(json: string): Project {
       if (shape.type === "level") validateLevelShape(shape);
       if (shape.type === "table") validateTableShape(shape);
       if (shape.type === "clock") validateClockShape(shape);
+      // Rust の `Project::from_json` と同じ順で、タグの色を先に断る（#343）。
+      if (project.symbols.includes(owner) && "boolColor" in shape)
+        throw new Error("Symbol 定義内の図形にはタグの色を設定できません");
       if (
         project.symbols.includes(owner) &&
         "binding" in shape &&

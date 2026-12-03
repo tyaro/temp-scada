@@ -589,7 +589,8 @@
         "unknownColor": "#d97706"
       }
     },
-    "valid": false
+    "valid": false,
+    "error": "タグの色には有効な単色塗りが必要です"
   },
   {
     "name": "pattern 塗りの楕円",
@@ -629,7 +630,8 @@
         "unknownColor": "#d97706"
       }
     },
-    "valid": false
+    "valid": false,
+    "error": "タグの色には有効な単色塗りが必要です"
   },
   {
     "name": "塗りなしの多角形",
@@ -679,13 +681,30 @@
         "unknownColor": "#d97706"
       }
     },
-    "valid": false
+    "valid": false,
+    "error": "タグの色には有効な単色塗りが必要です"
   },
   {
     "name": "Symbol 定義の中の矩形",
     "sample": "stateColor",
     "target": "/symbols/0/objects/7",
-    "shapePatch": {
+    "shape": {
+      "type": "rectangle",
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#abcdef",
+            "alpha": 0.4
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2,
+          "alpha": 0.7
+        }
+      },
       "binding": {
         "externalName": "conn.group.step_heat"
       },
@@ -700,13 +719,119 @@
         "unknownColor": "#d97706"
       }
     },
-    "valid": false
+    "valid": false,
+    "error": "Symbol 定義内の図形にはタグの色を設定できません"
   },
   {
     "name": "Symbol 定義の中の Polyline",
     "sample": "stateColor",
     "target": "/symbols/0/objects/0",
-    "shapePatch": {
+    "shape": {
+      "type": "polyline",
+      "points": [
+        {
+          "x": 80.0,
+          "y": 45.0
+        },
+        {
+          "x": 78.978,
+          "y": 52.765
+        },
+        {
+          "x": 75.981,
+          "y": 60.0
+        },
+        {
+          "x": 71.213,
+          "y": 66.213
+        },
+        {
+          "x": 65.0,
+          "y": 70.981
+        },
+        {
+          "x": 57.765,
+          "y": 73.978
+        },
+        {
+          "x": 50.0,
+          "y": 75.0
+        },
+        {
+          "x": 42.235,
+          "y": 73.978
+        },
+        {
+          "x": 35.0,
+          "y": 70.981
+        },
+        {
+          "x": 28.787,
+          "y": 66.213
+        },
+        {
+          "x": 24.019,
+          "y": 60.0
+        },
+        {
+          "x": 21.022,
+          "y": 52.765
+        },
+        {
+          "x": 20.0,
+          "y": 45.0
+        },
+        {
+          "x": 21.022,
+          "y": 37.235
+        },
+        {
+          "x": 24.019,
+          "y": 30.0
+        },
+        {
+          "x": 28.787,
+          "y": 23.787
+        },
+        {
+          "x": 35.0,
+          "y": 19.019
+        },
+        {
+          "x": 42.235,
+          "y": 16.022
+        },
+        {
+          "x": 50.0,
+          "y": 15.0
+        },
+        {
+          "x": 57.765,
+          "y": 16.022
+        },
+        {
+          "x": 65.0,
+          "y": 19.019
+        },
+        {
+          "x": 71.213,
+          "y": 23.787
+        },
+        {
+          "x": 75.981,
+          "y": 30.0
+        },
+        {
+          "x": 78.978,
+          "y": 37.235
+        },
+        {
+          "x": 80.0,
+          "y": 45.0
+        }
+      ],
+      "strokeWidth": 4,
+      "arrow": "end",
       "binding": {
         "externalName": "conn.group.step_heat"
       },
@@ -721,7 +846,8 @@
         "unknownColor": "#d97706"
       }
     },
-    "valid": false
+    "valid": false,
+    "error": "Symbol 定義内の図形にはタグの色を設定できません"
   },
   {
     "name": "unknownColor が true の色と同じ",
@@ -742,7 +868,8 @@
         "unknownColor": "#16a34a"
       }
     },
-    "valid": false
+    "valid": false,
+    "error": "取得不能の色は真・偽の色と別の色にしてください"
   },
   {
     "name": "unknownColor が false の色と同じ",
@@ -763,7 +890,8 @@
         "unknownColor": "#334155"
       }
     },
-    "valid": false
+    "valid": false,
+    "error": "取得不能の色は真・偽の色と別の色にしてください"
   },
   {
     "name": "unknownColor が真の色と大文字小文字だけ違う",
@@ -784,7 +912,8 @@
         "unknownColor": "#16A34A"
       }
     },
-    "valid": false
+    "valid": false,
+    "error": "取得不能の色は真・偽の色と別の色にしてください"
   },
   {
     "name": "unknownColor が偽の色と大文字小文字だけ違う（Polyline）",
@@ -805,7 +934,8 @@
         "unknownColor": "#ABCDEF"
       }
     },
-    "valid": false
+    "valid": false,
+    "error": "取得不能の色は真・偽の色と別の色にしてください"
   },
   {
     "name": "Text に boolColor（対象外の型）",

@@ -32,7 +32,10 @@ for (const test of cases as any[]) {
       expect(shapeTagBindings(shape)).toEqual(
         shape.boolColor ? [shape.binding] : [],
       );
-    } else expect(() => parseProject(JSON.stringify(project))).toThrow();
+    } else
+      expect(() => parseProject(JSON.stringify(project))).toThrow(
+        test.error ?? Error,
+      );
   });
 }
 
