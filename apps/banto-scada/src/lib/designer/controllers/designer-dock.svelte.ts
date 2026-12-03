@@ -134,9 +134,16 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
    * その引き出しを開くので、引き出しの意図が別の明示の pane（利用者の選択・承認待ちの
    * Inspector）なら、それを開き直す。一括の処理の中でも、その終わりの `settleFront` と同じ
    * pane を開くだけなので重ならない（`openBandFlyout` は開いていれば何もしない）。意図が
-   * 「どれも開かない」・一括の処理が自分で決めるもの（pane 無し）なら触らない。
+   * 「どれも開かない」（利用者が最後に閉じた）なら、この依頼が開いた引き出し `id` だけを
+   * 閉じる（他の引き出しは巻き込まない）。一括の処理が自分で決めるもの（pane 無し）なら触らない。
    */
   function keepChosenFlyout(target: DesignerDockView, id: string) {
+    if (flyoutIntent.none) {
+      // 閉じたのは自動の処理（`noteFlyout` は pane の無い意図を変えない）。
+      if (view === target && host.narrow && dock.flyoutPanel === id)
+        dock.closeFlyout();
+      return;
+    }
     const pane = flyoutIntent.pane;
     if (!pane || dock.flyoutPanel !== id || DESIGNER_PANE_IDS[pane] === id)
       return;
