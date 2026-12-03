@@ -1141,6 +1141,7 @@
             {screens}
             {images}
             {editable}
+            blinkStill={editable}
             {selectedIds}
             {showGrid}
             {snapEnabled}
