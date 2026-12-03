@@ -34,7 +34,6 @@ export type DesignerCommandId =
 interface PanelVisibility {
   sidebar: boolean;
   inspector: boolean;
-  references: boolean;
 }
 export interface DesignerActionsHost {
   groups?: {
@@ -131,7 +130,6 @@ export interface DesignerActionsHost {
     leftPaneShown(pane: DesignerLeftPane): boolean;
     /** 左のパネルの 1 つを出す・隠す（#331 D3b）。出すときは表のタブにしてフォーカスする。 */
     setLeftPaneVisibility(pane: DesignerLeftPane, visible: boolean): void;
-    readonly showReferences: boolean;
     readonly showInspector: boolean;
     readonly showMinimap: boolean;
     readonly showMenubar: boolean;
@@ -158,7 +156,6 @@ export interface DesignerActionsHost {
     resetFavorites(): void;
     resetPanelWidths(): void;
     restorePanelLayout(): void;
-    resetReferenceHeight(): void;
     toggleMenubar(): void;
     openHistory(): void;
     openRecordingManagement(): void;
@@ -741,11 +738,7 @@ export function createDesignerActions(host: DesignerActionsHost) {
         {
           label: "補助パネルをすべて隠す",
           run: () => {
-            if (
-              host.view.showSidebar ||
-              host.view.showInspector ||
-              host.view.showReferences
-            )
+            if (host.view.showSidebar || host.view.showInspector)
               host.view.toggleAuxPanels();
           },
         },
@@ -989,7 +982,7 @@ export function createDesignerActions(host: DesignerActionsHost) {
                 "sidebar",
               ),
           },
-          // #331 D3b: 左の 3 つを 1 つずつ出す・隠す（dock の ✕ で隠したものもここから戻せる）。
+          // #331 D3b・D5: 左の 4 つ（タグ参照を含む）を 1 つずつ出す・隠す（dock の ✕ で隠したものもここから戻せる）。
           ...DESIGNER_LEFT_PANES.map((pane) => {
             const title = DESIGNER_PANE_TITLES[pane];
             const shown = host.view.leftPaneShown(pane);
@@ -999,17 +992,6 @@ export function createDesignerActions(host: DesignerActionsHost) {
               run: () => host.view.setLeftPaneVisibility(pane, !shown),
             };
           }),
-          {
-            label: host.view.showReferences
-              ? "タグ参照一覧を隠す"
-              : "タグ参照一覧を表示",
-            disabled: host.view.mode !== "edit" || host.view.workScreenShown,
-            run: () =>
-              host.view.setAuxPanelVisibility(
-                { references: !host.view.showReferences },
-                "references",
-              ),
-          },
           {
             // W9: 作業画面の表示中は左ペインだけに作用する。
             label: host.view.workScreenShown
@@ -1052,11 +1034,6 @@ export function createDesignerActions(host: DesignerActionsHost) {
             label: "標準レイアウトに戻す",
             disabled: host.editing.editBlocked,
             run: host.view.restorePanelLayout,
-          },
-          {
-            label: "タグ参照パネルの高さを標準に戻す",
-            disabled: host.view.mode !== "edit" || host.view.workScreenShown,
-            run: host.view.resetReferenceHeight,
           },
           {
             label: host.view.showMenubar

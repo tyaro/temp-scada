@@ -104,7 +104,7 @@ test("pointer cancellation and scrolling cancel the box; pan, preview and placem
   await page.mouse.up();
   await expect(selected(page)).toHaveCount(0);
   await page.getByLabel("表示倍率", { exact: true }).selectOption("2");
-  await range(page, { x: 800, y: 400 }, { x: 850, y: 450 }, { hold: true });
+  await range(page, { x: 700, y: 400 }, { x: 750, y: 450 }, { hold: true });
   await expect(page.getByTestId("selection-range")).toBeVisible();
   await page
     .getByRole("region", { name: "キャンバス操作領域" })

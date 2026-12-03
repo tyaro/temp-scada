@@ -151,13 +151,15 @@ test("作業画面の表示中はキャンバス向けの操作を無効にし�
     ["表示", "選択範囲を表示"],
     ["表示", "プロパティを隠す"],
     // 浮動は dock のパネルの操作から（#331 D4b）。表示メニューに浮動の項目は無い。
-    ["表示", "タグ参照一覧を隠す"],
     ["表示", "ルーラーを隠す"],
   ] as const) {
     await expect(await menuItem(page, group, name)).toBeDisabled();
     await page.keyboard.press("Escape");
   }
   await expect(await menuItem(page, "編集", "元に戻す")).toBeEnabled();
+  await page.keyboard.press("Escape");
+  // タグ参照は左のタブなので、作業画面の表示中も出し入れできる（#331 D5）。
+  await expect(await menuItem(page, "表示", "タグ参照を表示")).toBeEnabled();
   await page.keyboard.press("Escape");
 
   // ショートカットもキャンバスへ向かない。
@@ -390,7 +392,7 @@ test("作業画面の表示中に左の「タグ参照一覧を開く」を押�
   await expect(viewport(page)).toBeVisible();
   await expect(settingsTab(page)).not.toHaveAttribute("aria-current", "page");
   await expect(
-    page.getByRole("region", { name: "タグ参照パネル", exact: true }),
+    page.getByRole("region", { name: "Project のタグ参照", exact: true }),
   ).toBeVisible();
 });
 

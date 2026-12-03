@@ -54,7 +54,10 @@ test("groups references across screens, searches without editing, navigates with
   await expect(panel.locator("tbody tr")).toHaveCount(1);
   await panel.getByLabel("タグ参照を検索").fill("not-present");
   await expect(panel).toContainText("一致するタグ参照がありません");
+  // 別のタブへ切り替えて戻っても、検索語は残る。
   await selectPanel(page, "部品");
+  await selectPanel(page, "タグ参照");
+  await expect(panel.getByLabel("タグ参照を検索")).toHaveValue("not-present");
   await panel
     .getByRole("button", { name: "検索をクリア", exact: true })
     .click();
@@ -136,7 +139,9 @@ test("the reference panel fits a small screen and resets search after importing 
     ),
   ).toBe(true);
   await input.setInputFiles(file);
-  await summary.click();
+  // 表示の状態は読込をまたいで残る。閉じていたときだけ開き直す。
+  if ((await summary.getAttribute("aria-expanded")) !== "true")
+    await summary.click();
   await expect(page.getByLabel("タグ参照を検索")).toHaveValue("");
   await expect(
     page

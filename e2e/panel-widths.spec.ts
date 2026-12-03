@@ -16,6 +16,8 @@ const sidebar = (page: Page) =>
   page.locator("[data-designer-left-pane]:visible").first();
 const inspector = (page: Page) => page.locator("#designer-inspector-panel");
 const storageKey = "banto.ui.scada.designer.dock-layout";
+/** 左の区画の既定の幅（`DESIGNER_PANE_WIDTHS.leftWidth`。#331 D5 で 4 つのタブが収まる幅にした）。 */
+const LEFT = 360;
 async function width(page: Page, side: "left" | "right") {
   return (
     (await (side === "left" ? sidebar(page) : inspector(page)).boundingBox())
@@ -134,8 +136,8 @@ test("the display menu restores standard widths without changing inputs or the a
   await drag(page, "right", -100);
   await selectPanel(page, "部品");
   await chooseMenuItem(page, "表示", "パネルの幅を標準に戻す");
-  await expect.poll(() => width(page, "left")).toBeLessThan(260 + 16);
-  near(await width(page, "left"), 260);
+  await expect.poll(() => width(page, "left")).toBeLessThan(LEFT + 16);
+  near(await width(page, "left"), LEFT);
   near(await width(page, "right"), 288);
   await expect(
     page.getByRole("tab", { name: "部品", exact: true }),
@@ -152,15 +154,15 @@ test("standard widths chosen in the narrow display apply when going wide", async
   await start(page);
   await drag(page, "left", 120);
   await drag(page, "right", -100);
-  await expect.poll(() => width(page, "left")).toBeGreaterThan(260 + 80);
+  await expect.poll(() => width(page, "left")).toBeGreaterThan(LEFT + 80);
   await page.setViewportSize({ width: 900, height: 800 });
   await expect(page.locator('[data-dock-band-tab="left"]')).toBeVisible();
   await chooseMenuItem(page, "表示", "パネルの幅を標準に戻す");
   // 狭い表示の間は dock が広い配置を控えている。広い表示へ戻すと標準の幅で出る。
   await page.setViewportSize({ width: 1600, height: 1000 });
   await expect(sidebar(page)).toBeVisible();
-  await expect.poll(() => width(page, "left")).toBeLessThan(260 + 16);
-  near(await width(page, "left"), 260);
+  await expect.poll(() => width(page, "left")).toBeLessThan(LEFT + 16);
+  near(await width(page, "left"), LEFT);
   near(await width(page, "right"), 288);
 });
 
@@ -183,8 +185,8 @@ test("a width reset chosen in the narrow display waits for the wide editor and k
   expect(await saved()).toBe(before);
   await button(page, "編集").click();
   await expect(sidebar(page)).toBeVisible();
-  await expect.poll(() => width(page, "left")).toBeLessThan(260 + 16);
-  near(await width(page, "left"), 260);
+  await expect.poll(() => width(page, "left")).toBeLessThan(LEFT + 16);
+  near(await width(page, "left"), LEFT);
   await expect.poll(saved).toContain('"parts"');
   expect(await saved()).toContain('"layers"');
 });
@@ -269,11 +271,11 @@ test("a broken saved layout and the old width key fall back to the standard arra
     localStorage.setItem(key, '{"schema":1,"layout":{"version":99}}');
     localStorage.setItem(
       "banto.ui.scada.designer.panel-widths",
-      '{"left":360,"right":400}',
+      '{"left":480,"right":400}',
     );
   }, storageKey);
   await start(page);
-  near(await width(page, "left"), 260);
+  near(await width(page, "left"), LEFT);
   near(await width(page, "right"), 288);
   await expect(
     page.getByRole("tab", { name: "プロジェクト", exact: true }),

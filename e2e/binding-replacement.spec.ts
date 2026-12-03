@@ -47,9 +47,6 @@ for (const theme of ["light", "dark"] as const)
     await expect(diff).toContainText("処理水監視");
     await expect(diff).toContainText("非表示");
     if (process.env.SCADA_SCREENSHOT_DIR) {
-      await page
-        .getByRole("separator", { name: "タグ参照パネルの高さ", exact: true })
-        .press("End");
       await form.screenshot({
         path: `${process.env.SCADA_SCREENSHOT_DIR}/binding-replacement-${theme}.png`,
       });

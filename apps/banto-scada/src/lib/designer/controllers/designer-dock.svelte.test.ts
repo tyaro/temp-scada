@@ -26,6 +26,7 @@ function delayedDock(narrow = false) {
     DESIGNER_PANE_IDS.project,
     DESIGNER_PANE_IDS.layers,
     DESIGNER_PANE_IDS.parts,
+    DESIGNER_PANE_IDS.references,
   ];
   const state = { front: "", flyout: null as string | null };
   const dock = {
@@ -96,6 +97,15 @@ function setup(narrow = false) {
 }
 
 describe("createDesignerDock", () => {
+  it("keeps the tag references hidden by default and shows them on request", async () => {
+    const { controller, visible, release } = setup();
+    expect(controller.isLeftPaneShown("references")).toBe(false);
+    void controller.showLeftPane("references");
+    await release();
+    expect(controller.isLeftPaneShown("references")).toBe(true);
+    expect(visible[DESIGNER_PANE_IDS.references]).toBe(true);
+  });
+
   it("lets a later show win over a hide-all still waiting for approval", async () => {
     const { controller, visible, calls, release } = setup();
     // 「左パネルを隠す」: Project の非表示が承認待ちの間に「左パネルを表示」。
