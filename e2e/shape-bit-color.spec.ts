@@ -255,6 +255,8 @@ for (const theme of ["light", "dark"] as const) {
     await expect(rectMark).toHaveAttribute("stroke", "#0f172a");
     await expect(pipe).toHaveAttribute("data-bool-color-unknown", "");
     await expect(pipe).toHaveAttribute("stroke-dasharray", "6 4");
+    // 丸い端だと太い線で隙間が埋まるので、破線の間は端を切る。
+    await expect(pipe).toHaveAttribute("stroke-linecap", "butt");
     await expect(arrow).not.toHaveAttribute("stroke-dasharray", /.*/);
     await expect(arrow.first()).toHaveAttribute("fill", "#d97706");
     // 取得不能の理由は当たり判定側の <title> に出る。
@@ -272,6 +274,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect.poll(() => style(rect, "fill")).toBe(GRAY);
     await expect(rectMark).toHaveCount(0);
     await expect(pipe).not.toHaveAttribute("data-bool-color-unknown", /.*/);
+    await expect(pipe).toHaveAttribute("stroke-linecap", "round");
     await expect(dotAll).toHaveCount(1);
   });
 }

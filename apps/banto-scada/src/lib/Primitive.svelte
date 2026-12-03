@@ -521,7 +521,7 @@
     {@attach stateBlink("stroke", lineColor, followerBlink)}
     stroke-width={shape.strokeWidth}
     stroke-linejoin="round"
-    stroke-linecap={lineCap(shape.lineStyle)}
+    stroke-linecap={boolColorUnavailable ? "butt" : lineCap(shape.lineStyle)}
     data-bool-color-unknown={boolColorUnavailable ? "" : undefined}
     stroke-dasharray={boolColorUnavailable
       ? BOOL_COLOR_MARK_DASH
@@ -540,7 +540,7 @@
     {@attach stateBlink("stroke", lineColor, followerBlink)}
     stroke-width={shape.strokeWidth}
     stroke-linejoin="round"
-    stroke-linecap={lineCap(shape.lineStyle)}
+    stroke-linecap={boolColorUnavailable ? "butt" : lineCap(shape.lineStyle)}
     data-bool-color-unknown={boolColorUnavailable ? "" : undefined}
     stroke-dasharray={boolColorUnavailable
       ? BOOL_COLOR_MARK_DASH
