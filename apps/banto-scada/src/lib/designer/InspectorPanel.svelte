@@ -35,7 +35,13 @@
   import SymbolColorMode from "./SymbolColorMode.svelte";
   import TagPicker from "./TagPicker.svelte";
   import { sampleSelection, type CatalogSelection } from "../catalog-session";
-  import { numericTag, type CatalogTag, type TagCatalog } from "./tag-catalog";
+  import {
+    compatibleTag,
+    type CatalogTag,
+    type TagCatalog,
+  } from "./tag-catalog";
+  import ShapeBoolColor from "./ShapeBoolColor.svelte";
+  import { supportsBoolColorShape } from "./forms/bool-color";
   import {
     geometryLabel,
     objectFormValues,
@@ -222,6 +228,8 @@
     catalog: TagCatalog;
     revision: string;
     label: string;
+    /** 図形のタグの色（#343 B3）は bit、Text・液位は数値。 */
+    expected: "number" | "bool";
   } | null>(null);
   const pickerKey = $derived(
     `${generation}:${screen.id}:${selected?.id ?? ""}:${!!selected?.locked}:${visible}:${activeDefinition}`,
@@ -235,6 +243,37 @@
     )
       pickerOpen = false;
   });
+  /** 「タグを選択」の窓の対象が今も有効か。図形のタグの色は bit、Text・液位は数値。 */
+  function pickerTarget(expected: "number" | "bool") {
+    if (!selected) return false;
+    return expected === "bool"
+      ? supportsBoolColorShape(selected)
+      : selected.shape.type === "text" || selected.shape.type === "level";
+  }
+  /** 図形のタグの色の欄から開く（#343 B3）。 */
+  function openShapeTagPicker(input: HTMLInputElement) {
+    if (
+      !catalogSelection.available ||
+      !catalogSelection.isCurrent() ||
+      !selected ||
+      selected.locked ||
+      !pickerTarget("bool") ||
+      activeDefinition ||
+      !visible ||
+      drafts.pending
+    )
+      return;
+    tagInput = input;
+    pickerRequest = {
+      key: pickerKey,
+      input,
+      catalog: catalogSelection.catalog,
+      revision: catalogSelection.catalog.revision,
+      label: `${screen.name} ／ ${selected.name ? `${selected.name}（${selected.order}）` : `${selected.shape.type} · ${selected.order}`} ／ タグの色`,
+      expected: "bool",
+    };
+    pickerOpen = true;
+  }
   function openTagPicker() {
     if (
       !catalogSelection.available ||
@@ -242,7 +281,7 @@
       !tagInput ||
       !selected ||
       selected.locked ||
-      (selected.shape.type !== "text" && selected.shape.type !== "level") ||
+      !pickerTarget("number") ||
       activeDefinition ||
       !visible ||
       drafts.pending
@@ -255,13 +294,16 @@
       catalog: catalogSelection.catalog,
       revision: catalogSelection.catalog.revision,
       label: `${screen.name} ／ ${selected.name ? `${selected.name}（${kindLabel} · ${selected.order}）` : `${kindLabel} · ${selected.order}`} ／ 表示タグ`,
+      expected: "number",
     };
     pickerOpen = true;
   }
   function chooseTag(tag: CatalogTag, revision: string) {
     const request = pickerRequest;
     if (
-      (selected?.shape.type !== "text" && selected?.shape.type !== "level") ||
+      !request ||
+      !pickerTarget(request.expected) ||
+      !selected ||
       selected.locked ||
       activeDefinition ||
       !visible ||
@@ -275,12 +317,12 @@
       request.catalog !== catalogSelection.catalog ||
       request.revision !== revision ||
       catalogSelection.catalog.revision !== revision ||
-      !numericTag(tag) ||
+      !compatibleTag(tag, request.expected) ||
       !catalogSelection.catalog.tags.some(
         (candidate) =>
           candidate.id === tag.id &&
           candidate.externalName === tag.externalName &&
-          numericTag(candidate),
+          compatibleTag(candidate, request.expected),
       )
     ) {
       pickerOpen = false;
@@ -1932,6 +1974,20 @@
             onsubmit={properties}
           />
         {/if}
+        <!-- 図形・線のタグの色（#343 B3）。文字と同じく適用バーを押し下げないよう後ろに置く。 -->
+        {#if supportsBoolColorShape(selected) && !activeDefinition}
+          <ShapeBoolColor
+            object={selected}
+            targetKey={`${generation}:${screen.id}:${activeDefinition}`}
+            locked={selectionLocked}
+            background={labelCanvasBackground(screen)}
+            catalogAvailable={catalogSelection.available}
+            catalogNotice={catalogSelection.notice}
+            {drafts}
+            onsubmit={properties}
+            onpicktag={openShapeTagPicker}
+          />
+        {/if}
       {/key}
     {:else}<p>
         図形をクリック、または一覧から選んでください。図形はドラッグして移動できます。
@@ -1957,6 +2013,7 @@
   catalog={catalogSelection.catalog}
   selection={catalogSelection}
   targetLabel={pickerRequest?.label ?? ""}
+  expected={pickerRequest?.expected ?? "number"}
   onclose={() => (pickerOpen = false)}
   onchoose={chooseTag}
 />

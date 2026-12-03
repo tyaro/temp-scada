@@ -16,6 +16,7 @@ import type {
   TextBoolDisplay,
   NumericFormat,
   StateColor,
+  BoolColor,
   BackgroundImage,
   ImageAsset,
   LineStyle,
@@ -92,6 +93,11 @@ export interface ObjectPatch {
   /** Whole content of a nav button; a missing target or current color clears it. */
   navButton?: Omit<NavButtonShape, "type">;
   stateColor?: StateColor | null;
+  /**
+   * 画面直下の矩形・楕円・多角形・線のタグの色（#343 B3）。タグと色は両方あるか両方ないかなので、
+   * 1 つの項目でまとめて付け外しする。null は両方を消す。
+   */
+  tagColor?: { binding: TagBinding; boolColor: BoolColor } | null;
   /** 面の図形の中の文字（#305）。null は削除。文言は改行を正規化して保存契約と同じ検査をする。 */
   label?: ShapeLabel | null;
   symbolId?: string;

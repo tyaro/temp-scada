@@ -52,6 +52,7 @@ import {
   acknowledgeSelectionColor,
 } from "./forms/selection-color";
 import { stateColorCommand } from "./forms/state-color";
+import { boolColorCommand } from "./forms/bool-color";
 import { stateTextColorCommand } from "./forms/state-text-color";
 import { numericFormatCommand } from "./forms/numeric-format";
 import { boolDisplayCommand } from "./forms/bool-display";
@@ -84,6 +85,7 @@ export const COMMAND_FORM_KINDS = [
   "shape-paint",
   "shape-label",
   "state-color",
+  "bool-color",
   "numeric-format",
   "alarm-color",
   "bool-display",
@@ -295,6 +297,8 @@ export const FORM_COMMANDS: Record<CommandFormKind, FormCommandHandler> = {
       ...selectedContext(c),
       owner: c.screen,
     }),
+  "bool-color": (form, data, c) =>
+    boolColorCommand(objectTarget(form, data), selectedContext(c)),
   "numeric-format": (form, data, c) =>
     numericFormatCommand(objectTarget(form, data), selectedContext(c)),
   "alarm-color": (form, data, c) =>

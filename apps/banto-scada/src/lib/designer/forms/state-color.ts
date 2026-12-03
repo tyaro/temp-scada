@@ -31,6 +31,10 @@ export function stateColorCommand(
     throw new Error(
       "有効な単色塗り・線と、同じ共有定義または同じ画面の配色元Textを選択してください。",
     );
+  if (textId && "boolColor" in selected!.shape && selected!.shape.boolColor)
+    throw new Error(
+      "タグの色を持つ図形です。状態表示の色に追従するには、先にタグの色を「使用しない」にして解除してください。",
+    );
   return {
     type: "update",
     screenId: context.screenId,
