@@ -38,6 +38,24 @@
     revision = $state("");
   let body: HTMLDivElement;
   let searchInput: HTMLInputElement;
+  /** 窓の中で最後にフォーカスを持っていた要素（dock の組み替えで落ちたフォーカスを戻す先）。 */
+  let lastFocused: HTMLElement | null = null;
+  /**
+   * 幅の切替などで dock が DOM を組み替えると、窓の中のフォーカスが落ちる（moveBefore の無い
+   * WebView2）か、dock が中央の pane へ移す（#331 D2 §2）。窓が開いている間に呼ばれたら、
+   * 最後にフォーカスを持っていた要素（無ければ検索欄）へ戻す。窓の中にあるときは何もしない。
+   */
+  export function restoreFocus() {
+    if (!open || !body || body.contains(document.activeElement)) return;
+    const target =
+      lastFocused?.isConnected && body.contains(lastFocused)
+        ? lastFocused
+        : searchInput;
+    target?.focus({ preventScroll: true });
+  }
+  $effect(() => {
+    if (!open) lastFocused = null;
+  });
   $effect(() => {
     if (!open) return;
     const protect = (event: InputEvent) => {
@@ -183,7 +201,14 @@
     document.querySelector<HTMLElement>("[data-permanent-menu]")}
 >
   <!-- svelte-ignore a11y_no_static_element_interactions (dialog内のアプリ共通ショートカットとの境界) -->
-  <div class="tag-picker" bind:this={body} onkeydown={shortcuts}>
+  <div
+    class="tag-picker"
+    bind:this={body}
+    onkeydown={shortcuts}
+    onfocusin={(event) => {
+      if (event.target instanceof HTMLElement) lastFocused = event.target;
+    }}
+  >
     <p class="target">
       割付先：{targetLabel} ／ {expected === "bool" ? "bool" : "数値"}
     </p>

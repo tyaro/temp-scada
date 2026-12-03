@@ -244,3 +244,61 @@ test("native search undo stays local while row undo cannot affect background val
   await button(page, "キャンセル").click();
   await expect(field(page)).toHaveValue("");
 });
+test("the open picker stays visible when the display narrows and widens", async ({
+  page,
+}) => {
+  await start(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await button(page, "タグを選択").click();
+  await expect(dialog(page)).toBeVisible();
+  // 狭い表示では Inspector が端の帯へ移る。窓を開いている間は引き出しを開いて見せる
+  // （#331 D2 §2。隠れたまま Esc で閉じ、キー操作が止まる状態を作らない）。
+  for (let round = 0; round < 2; round++) {
+    await page.setViewportSize({ width: 900, height: 800 });
+    await expect(page.locator('[data-dock-band-tab="right"]')).toBeVisible();
+    await expect(dialog(page)).toBeVisible();
+    await expect(tag(page, /原水タンク 液位/)).toBeVisible();
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await expect(dialog(page)).toBeVisible();
+  }
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(dialog(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toBeHidden();
+  // 閉じた後に幅を往復させても窓は出てこず、Designer のキー操作（F1 のヘルプ）が戻る。
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(dialog(page)).toHaveCount(0);
+  await page.keyboard.press("F1");
+  await expect(page.getByRole("dialog")).toBeVisible();
+});
+// 幅の切替で dock は DOM を組み替え、Banto は中央へフォーカスを戻すことがある（v9.1.1 の
+// replaceLayout の focusPanel）。窓の検索欄へ入力している途中に幅が変わっても、クリックせずに
+// 続けて入力できること。moveBefore の無い環境（古い WebView2）も確かめる。
+for (const withMoveBefore of [false, true])
+  test(`typing in the picker search continues across width changes (moveBefore ${withMoveBefore ? "present" : "absent"})`, async ({
+    page,
+  }) => {
+    if (!withMoveBefore)
+      await page.addInitScript(() => {
+        delete (Element.prototype as { moveBefore?: unknown }).moveBefore;
+      });
+    await start(page);
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await button(page, "タグを選択").click();
+    const search = dialog(page).getByLabel("タグ候補を検索", { exact: true });
+    await search.click();
+    await page.keyboard.type("Ta");
+    await page.setViewportSize({ width: 900, height: 800 });
+    await expect(page.locator('[data-dock-band-tab="right"]')).toBeVisible();
+    await expect(dialog(page)).toBeVisible();
+    await expect(search).toBeFocused();
+    await page.keyboard.type("nk");
+    await expect(search).toHaveValue("Tank");
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await expect(page.locator('[data-dock-band-tab="right"]')).toBeHidden();
+    await expect(dialog(page)).toBeVisible();
+    await expect(search).toBeFocused();
+    await page.keyboard.type("01");
+    await expect(search).toHaveValue("Tank01");
+  });
