@@ -86,26 +86,83 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
    * （左のパネル・Inspector）、無いのは一括の処理が自分で決める（左の引き出しを閉じる）意図。
    */
   let flyoutIntent: { id: number; pane?: PaneKey; none?: boolean } = { id: 0 };
+  /**
+   * `revealInspector()` が承認を待っている間の Inspector の意図（終わったら外す）。この間は
+   * 自動の処理・一括の処理（pane 無しの `intend`）が引き出しの意図を上書きしない。
+   * 開き終えた後は守らない（利用者が帯のタブで左へ切り替えた後に開き直さない）。
+   */
+  let revealing: typeof flyoutIntent | null = null;
   /** 前に見たとき開いていた引き出し（`noteFlyout`）。 */
   let lastFlyout: string | null = null;
+  /**
+   * 自動で開く引き出し（利用者の選択と数えない）。`opening` は狭い表示で出す依頼を
+   * 承認待ちの pane（上流の `revealNarrow` が適用の後に自分で開く）、`autoOpened` は
+   * その依頼の後や `openBandFlyout` で開いたが、まだ `noteFlyout` が見ていないもの。
+   */
+  const opening = new Map<string, number>();
+  const autoOpened = new Set<string>();
 
   /**
    * 開いている引き出しの変化を見る。意図した引き出しが閉じた（何も開いていない）のは、
    * 利用者が Esc・外へのフォーカス・帯のタブで閉じたもの。上流はこれを直接閉じるので、
    * ここで「どれも開かない」という最新の意図にする（古い一括の処理が開き直さない）。
    * 上流が別の pane へ切り替えた（`revealNarrow`）のは閉じたとは数えない。
+   * 自動で開いたもの以外で左の引き出しが開いたのは、利用者が端の帯のタブを押したもの
+   * （上流の `DockAutoHide` は直接 `openFlyout` を呼ぶ）。最後の明示の選択として意図にし、
+   * 承認待ちの Inspector より優先する。
    */
   function noteFlyout(open: string | null) {
     const before = lastFlyout;
     lastFlyout = open;
+    const auto = open !== null && (opening.has(open) || autoOpened.has(open));
+    autoOpened.clear();
     const pane = flyoutIntent.pane;
     if (open === null && pane && before === DESIGNER_PANE_IDS[pane])
       flyoutIntent = { id: ++requests, none: true };
+    // 引き出しの意図は狭い表示のもの（広い表示の帯の引き出しは数えない）。
+    if (!host.narrow || open === null || open === before || auto) return;
+    const chosen = DESIGNER_LEFT_PANES.find(
+      (left) => DESIGNER_PANE_IDS[left] === open,
+    );
+    if (!chosen || flyoutIntent.pane === chosen) return;
+    revealing = null;
+    flyoutIntent = { id: ++requests, pane: chosen };
+  }
+
+  /**
+   * 狭い表示で出す依頼（`id`）が適用された直後に呼ぶ。上流の `revealNarrow` は左右を問わず
+   * その引き出しを開くので、引き出しの意図が別の明示の pane（利用者の選択・承認待ちの
+   * Inspector）なら、それを開き直す。一括の処理の中でも、その終わりの `settleFront` と同じ
+   * pane を開くだけなので重ならない（`openBandFlyout` は開いていれば何もしない）。意図が
+   * 「どれも開かない」（利用者が最後に閉じた）なら、この依頼が開いた引き出し `id` だけを
+   * 閉じる（他の引き出しは巻き込まない）。一括の処理が自分で決めるもの（pane 無し）なら触らない。
+   */
+  function keepChosenFlyout(target: DesignerDockView, id: string) {
+    if (flyoutIntent.none) {
+      // 閉じたのは自動の処理（`noteFlyout` は pane の無い意図を変えない）。
+      if (view === target && host.narrow && dock.flyoutPanel === id)
+        dock.closeFlyout();
+      return;
+    }
+    const pane = flyoutIntent.pane;
+    if (!pane || dock.flyoutPanel !== id || DESIGNER_PANE_IDS[pane] === id)
+      return;
+    if (view === target && host.narrow && desired(pane))
+      openBandFlyout(target, pane);
+  }
+
+  /** 自動で開いた引き出し `id` を、`noteFlyout` が見るまで控える。 */
+  function noteAutoOpen(id: string) {
+    if (dock.flyoutPanel === id && lastFlyout !== id) autoOpened.add(id);
   }
 
   /** 左で表に出すもの・開く引き出しの意図を、番号 `id` の処理のものにする。 */
   function intend(id: number, pane?: DesignerLeftPane) {
     frontIntent = { id, pane };
+    // 承認待ちの Inspector の意図は、自動・一括の処理では奪わない。利用者が左のパネルを
+    // 明示に選んだ（`pane` あり）ときは、その新しい選択を優先する。
+    if (!pane && revealing && flyoutIntent === revealing) return;
+    if (pane) revealing = null;
     flyoutIntent = { id, pane };
   }
 
@@ -145,10 +202,21 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
   async function send(target: DesignerDockView, key: PaneKey, want: boolean) {
     const entry = { want };
     asking.set(key, entry);
+    const id = DESIGNER_PANE_IDS[key];
+    // 狭い表示で出す依頼は、上流が適用の後に引き出しを開く（`revealNarrow`）。
+    const reveal = want && host.narrow;
+    if (reveal) opening.set(id, (opening.get(id) ?? 0) + 1);
     try {
-      await target.setVisible(DESIGNER_PANE_IDS[key], want);
+      const outcome = await target.setVisible(id, want);
+      if (reveal && outcome === "applied") keepChosenFlyout(target, id);
     } finally {
       if (asking.get(key) === entry) asking.delete(key);
+      if (reveal) {
+        const count = (opening.get(id) ?? 1) - 1;
+        if (count > 0) opening.set(id, count);
+        else opening.delete(id);
+        noteAutoOpen(id);
+      }
     }
   }
 
@@ -183,7 +251,10 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
   function openBandFlyout(target: DesignerDockView, pane: PaneKey) {
     const id = DESIGNER_PANE_IDS[pane];
     if (!shown(target, pane) || !dock.isAutoHidden(id)) return false;
-    if (dock.flyoutPanel !== id) dock.openFlyout(id);
+    if (dock.flyoutPanel !== id) {
+      dock.openFlyout(id);
+      noteAutoOpen(id);
+    }
     return true;
   }
 
@@ -372,25 +443,30 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
     });
   });
 
-  // 狭い表示: 出しておく左のパネルを端の帯に並べる（dock の狭い表示は左右だけを帯に置く）。
+  /**
+   * 狭い表示: 出しておく左のパネルを端の帯に並べる（dock の狭い表示は左右だけを帯に置く）。
+   * 並べることが無ければ `undefined`。
+   */
+  function bandLeft(target: DesignerDockView): Promise<unknown> | undefined {
+    const panes = DESIGNER_LEFT_PANES.filter(
+      (pane) => desired(pane) && !inflight.has(pane) && !shown(target, pane),
+    );
+    if (!panes.length) return;
+    for (const pane of panes) pushed.set(pane, true);
+    const id = claim(panes);
+    intend(id);
+    return request(panes, async () => {
+      for (const pane of panes)
+        if (view === target && host.narrow && owner.get(pane) === id)
+          await ask(target, pane, true);
+      await settleFront(target, id, closeLeftFlyout);
+    });
+  }
+
   $effect(() => {
     const target = view;
     if (!target || !host.narrow || host.mode !== "edit") return;
-    untrack(() => {
-      const panes = DESIGNER_LEFT_PANES.filter(
-        (pane) => desired(pane) && !inflight.has(pane) && !shown(target, pane),
-      );
-      if (!panes.length) return;
-      for (const pane of panes) pushed.set(pane, true);
-      const id = claim(panes);
-      intend(id);
-      void request(panes, async () => {
-        for (const pane of panes)
-          if (view === target && host.narrow && owner.get(pane) === id)
-            await ask(target, pane, true);
-        await settleFront(target, id, closeLeftFlyout);
-      });
-    });
+    untrack(() => void bandLeft(target));
   });
 
   function setLeftPanes(
@@ -542,6 +618,15 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
     },
     /** 引き出しの変化を伝える（上の effect が呼ぶ。effect の動かない単体試験からも呼ぶ）。 */
     noteFlyout,
+    /**
+     * 狭い表示で左のパネルを端の帯に並べる（狭い表示の effect が呼ぶ。effect の動かない
+     * 単体試験からも呼ぶ）。
+     */
+    bandLeftPanes(): Promise<unknown> | undefined {
+      const target = view;
+      if (!target || !host.narrow || host.mode !== "edit") return;
+      return bandLeft(target);
+    },
     /** Inspector の表示をアプリの状態に合わせ直す（`showInspector` を変えた直後に待つ）。 */
     syncInspector(): Promise<unknown> {
       return push("inspector", desired("inspector"));
@@ -555,11 +640,17 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
       // 引き出しの最新の意図にする（古い一括の処理が終わった後も開いたままにする）。
       const intent = { id: ++requests, pane: "inspector" as const };
       flyoutIntent = intent;
-      await push("inspector", desired("inspector"));
-      // 待つ間に別の引き出しを明示に開いていれば、それを奪わない。
-      const target = view;
-      if (target && flyoutIntent === intent && desired("inspector"))
-        openBandFlyout(target, "inspector");
+      // 承認を待つ間は、自動・一括の処理が意図を上書きしない（`intend`）。
+      revealing = intent;
+      try {
+        await push("inspector", desired("inspector"));
+        // 待つ間に別の引き出しを明示に開いていれば、それを奪わない。
+        const target = view;
+        if (target && flyoutIntent === intent && desired("inspector"))
+          openBandFlyout(target, "inspector");
+      } finally {
+        if (revealing === intent) revealing = null;
+      }
     },
   };
 }
