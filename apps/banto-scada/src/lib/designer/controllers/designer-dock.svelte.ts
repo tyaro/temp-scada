@@ -129,6 +129,21 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
     flyoutIntent = { id: ++requests, pane: chosen };
   }
 
+  /**
+   * 狭い表示で出す依頼（`id`）が適用された直後に呼ぶ。上流の `revealNarrow` は左右を問わず
+   * その引き出しを開くので、引き出しの意図が別の明示の pane（利用者の選択・承認待ちの
+   * Inspector）なら、それを開き直す。一括の処理の中でも、その終わりの `settleFront` と同じ
+   * pane を開くだけなので重ならない（`openBandFlyout` は開いていれば何もしない）。意図が
+   * 「どれも開かない」・一括の処理が自分で決めるもの（pane 無し）なら触らない。
+   */
+  function keepChosenFlyout(target: DesignerDockView, id: string) {
+    const pane = flyoutIntent.pane;
+    if (!pane || dock.flyoutPanel !== id || DESIGNER_PANE_IDS[pane] === id)
+      return;
+    if (view === target && host.narrow && desired(pane))
+      openBandFlyout(target, pane);
+  }
+
   /** 自動で開いた引き出し `id` を、`noteFlyout` が見るまで控える。 */
   function noteAutoOpen(id: string) {
     if (dock.flyoutPanel === id && lastFlyout !== id) autoOpened.add(id);
@@ -185,7 +200,8 @@ export function createDesignerDock(dock: DockState, host: DesignerDockHost) {
     const reveal = want && host.narrow;
     if (reveal) opening.set(id, (opening.get(id) ?? 0) + 1);
     try {
-      await target.setVisible(id, want);
+      const outcome = await target.setVisible(id, want);
+      if (reveal && outcome === "applied") keepChosenFlyout(target, id);
     } finally {
       if (asking.get(key) === entry) asking.delete(key);
       if (reveal) {

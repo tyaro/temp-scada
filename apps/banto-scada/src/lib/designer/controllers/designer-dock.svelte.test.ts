@@ -21,7 +21,8 @@ function delayedDock(narrow = false) {
   const pending: (() => void)[] = [];
   const calls: string[] = [];
   // 左の表のタブ（広い表示）と引き出し（狭い表示）。上流と同じく、出した左のパネルが
-  // 表のタブになり、狭い表示では隠れていたものを出すとその引き出しが開く。
+  // 表のタブになり、狭い表示では隠れていたものを出すと左右を問わずその引き出しが開く
+  // （上流 `revealNarrow` は適用の後に `openFlyout` を呼ぶ）。
   const leftIds: string[] = [
     DESIGNER_PANE_IDS.project,
     DESIGNER_PANE_IDS.layers,
@@ -52,10 +53,9 @@ function delayedDock(narrow = false) {
           if (wanted.get(id) !== want) return resolve("stale");
           const revealed = want && !visible[id];
           visible[id] = want;
-          if (want && leftIds.includes(id)) {
-            if (!narrow) state.front = id;
-            else if (revealed) state.flyout = id;
-          }
+          if (narrow) {
+            if (revealed) state.flyout = id;
+          } else if (want && leftIds.includes(id)) state.front = id;
           resolve("applied");
         }),
       );
@@ -299,8 +299,11 @@ describe("createDesignerDock", () => {
     // 利用者が端の帯にある Project のタブを押す（上流の DockAutoHide は直接 openFlyout を呼ぶ）。
     dock.openFlyout(DESIGNER_PANE_IDS.project);
     controller.noteFlyout(state.flyout);
+    // Inspector の表示が適用されると、上流（モック）は Inspector の引き出しを開く。一括の
+    // 処理は無いので、依頼の後で Project へ戻す（#424 再レビュー P2）。
     await release();
     await revealed;
+    controller.noteFlyout(state.flyout);
     expect(visible[DESIGNER_PANE_IDS.inspector]).toBe(true);
     expect(state.flyout).toBe(DESIGNER_PANE_IDS.project);
   });
@@ -315,14 +318,21 @@ describe("createDesignerDock", () => {
     void controller.bandLeftPanes();
     dock.openFlyout(DESIGNER_PANE_IDS.project);
     controller.noteFlyout(state.flyout);
-    // 1 つずつ承認を通す。上流（モック）はレイヤー・部品を出すたびにその引き出しを開く。
-    // effect の代わりに、通すたびに引き出しの変化を伝える。
+    // 1 つずつ承認を通す。上流（モック）はレイヤー・部品を出すたびにその引き出しを開く
+    // （アプリは適用の後に Project へ戻す）。effect の代わりに、引き出しが変わったその場で
+    // 伝える（戻す前の自動で開いたものも見る）。
+    let flyout = state.flyout;
     const opened: (string | null)[] = [];
-    while (calls.length > opened.length) {
+    Object.defineProperty(state, "flyout", {
+      get: () => flyout,
+      set(open: string | null) {
+        flyout = open;
+        opened.push(open);
+        controller.noteFlyout(open);
+      },
+    });
+    for (let released = 0; calls.length > released; released++)
       await releaseOne();
-      opened.push(state.flyout);
-      controller.noteFlyout(state.flyout);
-    }
     await revealed;
     expect(calls).toEqual(["right:true", "layers:true", "parts:true"]);
     expect(opened).toContain(DESIGNER_PANE_IDS.layers);
