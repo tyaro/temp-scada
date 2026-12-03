@@ -280,6 +280,39 @@ describe("bool display edit command", () => {
     );
     expect(() => parseBoolDisplay(form({}))).toThrow(/使用/);
   });
+  it("reads each row's blink: none, faded, or with a second color (#310)", () => {
+    expect(
+      parseBoolDisplay(
+        form({
+          ...enabled,
+          trueBlink: "color",
+          trueBlinkColor: "#fde047",
+          falseBlink: "fade",
+          falseBlinkColor: "#fde047",
+        }),
+      ),
+    ).toEqual({
+      true: {
+        text: "運転",
+        color: "#16a34a",
+        blink: true,
+        blinkColor: "#fde047",
+      },
+      false: { text: "停止", color: "#64748b", blink: true },
+      unknownColor: "#d97706",
+    });
+    expect(
+      parseBoolDisplay(form({ ...enabled, trueBlink: "none" }))?.true,
+    ).toEqual({ text: "運転", color: "#16a34a" });
+    expect(() =>
+      parseBoolDisplay(
+        form({ ...enabled, trueBlink: "color", trueBlinkColor: "yellow" }),
+      ),
+    ).toThrow(/2つめの色/);
+    expect(() =>
+      parseBoolDisplay(form({ ...enabled, falseBlink: "fast" })),
+    ).toThrow(/点滅/);
+  });
   it("refuses a Text with a numeric format without changing the Project", () => {
     const project = fresh();
     const text = project.screens[0].objects[6].shape;

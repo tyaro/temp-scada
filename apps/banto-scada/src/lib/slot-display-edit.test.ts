@@ -3,11 +3,15 @@ import sample from "../../../../examples/symbol-slots.project.json";
 import type { EquipmentSlot, SlotStateDisplay } from "./equipment";
 import {
   addStateRow,
+  blinkMode,
+  blinkPatch,
+  DEFAULT_BLINK_COLOR,
   emptyStateDisplay,
   exampleStateDisplay,
   moveStateRow,
   nextMatch,
   parseMatch,
+  labelProblem,
   slotDisplayError,
   stateRowProblem,
 } from "./slot-display-edit";
@@ -148,5 +152,33 @@ it("the form refuses a broken row with where it is before applying", () => {
   );
   expect(() => equipmentTypeFormCommand(source, project, 1)).toThrow(
     "runのtrue: 色は#rrggbbで指定してください",
+  );
+});
+
+it("chooses a row's blink and checks its second color (#310)", () => {
+  const row = { text: "故障", color: "#dc2626" };
+  expect(blinkMode(row)).toBe("none");
+  expect(blinkMode({ ...row, blink: true })).toBe("fade");
+  expect(blinkMode({ ...row, blink: true, blinkColor: "#fde047" })).toBe(
+    "color",
+  );
+  expect(blinkPatch("color", row)).toEqual({
+    blink: true,
+    blinkColor: DEFAULT_BLINK_COLOR,
+  });
+  expect(blinkPatch("fade", { blinkColor: "#fde047" })).toEqual({
+    blink: true,
+    blinkColor: undefined,
+  });
+  expect(blinkPatch("none", { blinkColor: "#fde047" })).toEqual({
+    blink: undefined,
+    blinkColor: undefined,
+  });
+  expect(labelProblem({ ...row, blink: true, blinkColor: "#fde047" })).toBe(
+    undefined,
+  );
+  expect(labelProblem({ ...row, blinkColor: "#fde047" })).toMatch(/2つめの色/);
+  expect(labelProblem({ ...row, blink: true, blinkColor: "yellow" })).toMatch(
+    /#rrggbb/,
   );
 });

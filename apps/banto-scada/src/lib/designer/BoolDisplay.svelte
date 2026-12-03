@@ -2,7 +2,7 @@
   import type { TextBoolDisplay } from "../project";
   import type { createDraftGuard } from "./drafts.svelte";
   import BoolDisplayFields from "./BoolDisplayFields.svelte";
-  import { DEFAULT_BOOL_DISPLAY } from "./forms/bool-display";
+  import { blinkFieldValues, DEFAULT_BOOL_DISPLAY } from "./forms/bool-display";
   let {
     display,
     hasFormat,
@@ -51,6 +51,8 @@
       trueColor: shown.true.color,
       falseText: shown.false.text,
       falseColor: shown.false.color,
+      ...blinkFieldValues("true", shown.true),
+      ...blinkFieldValues("false", shown.false),
       unknownColor: shown.unknownColor,
     }}
     data-editor-form="bool-display"

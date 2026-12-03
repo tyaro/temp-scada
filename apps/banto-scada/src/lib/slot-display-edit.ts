@@ -107,6 +107,29 @@ export function moveStateRow(
   return { ...display, rows };
 }
 
+/** How a state row blinks in the editors (#310): not, faded, or with a second color. */
+export type BlinkMode = "none" | "fade" | "color";
+/** The second color offered first when a two-color blink is chosen. */
+export const DEFAULT_BLINK_COLOR = "#fde047";
+
+export function blinkMode(label: SlotStateLabel): BlinkMode {
+  if (!label.blink) return "none";
+  return label.blinkColor === undefined ? "fade" : "color";
+}
+
+/**
+ * The blink fields of a label for a chosen mode. Undefined removes a field
+ * (the saved form keeps `blink` only when true, `blinkColor` only with it).
+ */
+export function blinkPatch(
+  mode: BlinkMode,
+  label: Partial<SlotStateLabel>,
+): Pick<SlotStateLabel, "blink" | "blinkColor"> {
+  if (mode === "none") return { blink: undefined, blinkColor: undefined };
+  if (mode === "fade") return { blink: true, blinkColor: undefined };
+  return { blink: true, blinkColor: label.blinkColor ?? DEFAULT_BLINK_COLOR };
+}
+
 export function labelProblem(label: SlotStateLabel): string | undefined {
   // The schema limit counts code points, not UTF-16 units (e.g. surrogate pairs).
   if (typeof label.text !== "string" || [...label.text].length > 64)
@@ -114,6 +137,13 @@ export function labelProblem(label: SlotStateLabel): string | undefined {
   if (LINE_BREAK.test(label.text)) return "文字に改行は入れられません";
   if (typeof label.color !== "string" || !COLOR.test(label.color))
     return "色は#rrggbbで指定してください";
+  if (label.blink !== undefined && label.blink !== true)
+    return "点滅の指定が不正です";
+  if (label.blinkColor !== undefined) {
+    if (!label.blink) return "点滅しない行に2つめの色は持てません";
+    if (typeof label.blinkColor !== "string" || !COLOR.test(label.blinkColor))
+      return "点滅の2つめの色は#rrggbbで指定してください";
+  }
   return undefined;
 }
 

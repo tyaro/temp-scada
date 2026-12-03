@@ -47,6 +47,21 @@
     /></label
   >
   <label
+    >true の点滅<select {form} name={name("trueBlink")} aria-label="true の点滅"
+      ><option value="none">点滅しない</option><option value="fade"
+        >色 ⇄ 薄く</option
+      ><option value="color">色 ⇄ 2つめの色</option></select
+    ></label
+  >
+  <label
+    >2つめの色<input
+      type="color"
+      {form}
+      name={name("trueBlinkColor")}
+      aria-label="true の点滅の2つめの色"
+    /></label
+  >
+  <label
     >false の文字<input
       {form}
       name={name("falseText")}
@@ -60,6 +75,24 @@
       {form}
       name={name("falseColor")}
       aria-label="false の色"
+    /></label
+  >
+  <label
+    >false の点滅<select
+      {form}
+      name={name("falseBlink")}
+      aria-label="false の点滅"
+      ><option value="none">点滅しない</option><option value="fade"
+        >色 ⇄ 薄く</option
+      ><option value="color">色 ⇄ 2つめの色</option></select
+    ></label
+  >
+  <label
+    >2つめの色<input
+      type="color"
+      {form}
+      name={name("falseBlinkColor")}
+      aria-label="false の点滅の2つめの色"
     /></label
   >
   <label class="wide"
