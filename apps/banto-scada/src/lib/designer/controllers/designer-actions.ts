@@ -988,10 +988,7 @@ export function createDesignerActions(host: DesignerActionsHost) {
             const shown = host.view.leftPaneShown(pane);
             return {
               label: shown ? `${title}を隠す` : `${title}を表示`,
-              // タグ参照は作業画面の表示中は隠しているので切り替えない（今までどおり）。
-              disabled:
-                host.view.mode !== "edit" ||
-                (pane === "references" && host.view.workScreenShown),
+              disabled: host.view.mode !== "edit",
               run: () => host.view.setLeftPaneVisibility(pane, !shown),
             };
           }),

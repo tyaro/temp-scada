@@ -356,12 +356,18 @@
     getSavedDesignerDockLayout(),
   );
   /**
-   * 利用者の組み替えだけを保存する。プレビュー・全画面プレビューでアプリが隠した pane と、
+   * 利用者の組み替えだけを保存する。プレビュー・全画面プレビュー・作業画面でアプリが隠した pane と、
    * アプリ自身の表示・非表示の依頼の途中の確定は保存しない（隠した pane は場所を
    * 覚えないので、保存すると編集の配置が失われる）。
    */
   function designerLayoutCommitted(saved: unknown) {
-    if (mode !== "edit" || previewFullscreenActive || designerDock.requesting)
+    // 作業画面の間もアプリがプロパティを隠しているので保存しない（キャンバスへ戻るときに入れ直す）。
+    if (
+      mode !== "edit" ||
+      previewFullscreenActive ||
+      workScreenShown ||
+      designerDock.requesting
+    )
       return;
     void saveDesignerDockLayout(saved);
   }
@@ -377,9 +383,6 @@
     },
     get narrowShown() {
       return designerNarrow;
-    },
-    get workScreenShown() {
-      return workScreenShown;
     },
     get inspectorWanted() {
       return inspectorShown;
@@ -405,22 +408,38 @@
   let designerNarrow = $state(false);
   let designerThreePane = $state.raw<ReturnType<typeof ThreePaneDock>>();
   /**
-   * 編集へ入るたびに、保存した編集の配置を入れ直す。プレビュー・全画面プレビューは
+   * 編集へ入るたび（作業画面からキャンバスへ戻るときも）に、保存した編集の配置を入れ直す。プレビュー・全画面プレビューは
    * レイヤー・部品・プロパティを隠し、dock は隠した pane の場所を覚えないので、
    * そのままでは既定の位置へ戻る（起動もプレビューから始まる）。各 pane の表示は
    * アプリの状態に合わせる。
    */
   let designerWasEditing = false;
+  let designerWasOnWorkScreen = false;
   $effect(() => {
+    // 作業画面の間もプロパティを隠すので、キャンバスへ戻るときも入れ直す（利用者がプロパティと
+    // まとめた組などを保つ。#423 レビュー）。
     const editing =
-      mode === "edit" && !previewFullscreenActive && !!designerThreePane;
+      mode === "edit" &&
+      !previewFullscreenActive &&
+      !workScreenShown &&
+      !!designerThreePane;
     const entering = editing && !designerWasEditing;
+    // 作業画面から戻るときは、作業画面の間に選んだ左の表のタブを保つ。
+    const fromWorkScreen = designerWasOnWorkScreen;
     designerWasEditing = editing;
+    designerWasOnWorkScreen =
+      mode === "edit" &&
+      !previewFullscreenActive &&
+      workScreenShown &&
+      !!designerThreePane;
     if (!entering) return;
     const saved = usableDesignerLayout(getSavedDesignerDockLayout());
     if (saved === null) return;
     untrack(() => {
-      void designerDock.restore(saved, { keepFront: false });
+      void designerDock.restore(
+        saved,
+        fromWorkScreen ? { align: true } : { keepFront: false },
+      );
     });
   });
   /** 狭い表示・プレビューの間に「パネルの幅を標準に戻す」を選んだ（広い表示の編集へ戻ったら当てる）。 */
@@ -3685,19 +3704,18 @@
     data-designer-left-pane="references"
     tabindex="-1"
   >
-    {#if mode === "edit"}
-      {#key workspaceGeneration}
-        <BindingReferences
-          {project}
-          scope={`${workspaceGeneration}:${mode}:${screenId}:${editingSymbolId ?? ""}`}
-          editable={mode === "edit"}
-          {drafts}
-          onedit={edit}
-          {references}
-          onopen={openBinding}
-        />
-      {/key}
-    {/if}
+    <!-- プレビューの間は dock が隠す。中身は残し、検索語と置換の途中を保つ。 -->
+    {#key workspaceGeneration}
+      <BindingReferences
+        {project}
+        scope={`${workspaceGeneration}:${mode}:${screenId}:${editingSymbolId ?? ""}`}
+        editable={mode === "edit"}
+        {drafts}
+        onedit={edit}
+        {references}
+        onopen={openBinding}
+      />
+    {/key}
   </div>
 {/snippet}
 {#snippet layersPane()}

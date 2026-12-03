@@ -158,8 +158,8 @@ test("作業画面の表示中はキャンバス向けの操作を無効にし�
   }
   await expect(await menuItem(page, "編集", "元に戻す")).toBeEnabled();
   await page.keyboard.press("Escape");
-  // タグ参照は作業画面の表示中は隠しているので、メニューでも切り替えない（#331 D5）。
-  await expect(await menuItem(page, "表示", "タグ参照を表示")).toBeDisabled();
+  // タグ参照は左のタブなので、作業画面の表示中も出し入れできる（#331 D5）。
+  await expect(await menuItem(page, "表示", "タグ参照を表示")).toBeEnabled();
   await page.keyboard.press("Escape");
 
   // ショートカットもキャンバスへ向かない。

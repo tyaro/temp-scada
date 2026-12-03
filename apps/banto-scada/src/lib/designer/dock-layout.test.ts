@@ -157,4 +157,13 @@ describe("withReferencesPane", () => {
     expect(withReferencesPane(current)).toBe(current);
     expect(withReferencesPane("{")).toBe("{");
   });
+
+  it("形の壊れた旧保存値は例外にせず、そのまま返して Designer の既定へ戻す", () => {
+    const broken = legacy({ type: "tabs" });
+    expect(withReferencesPane(broken)).toBe(broken);
+    expect(usableDesignerLayout(broken)).toBeNull();
+    const nested = legacy({ type: "split", direction: "row", sizes: [1] });
+    expect(withReferencesPane(nested)).toBe(nested);
+    expect(usableDesignerLayout(nested)).toBeNull();
+  });
 });

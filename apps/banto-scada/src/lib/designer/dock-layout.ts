@@ -150,7 +150,7 @@ export function usableDesignerLayout(saved: string | null): string | null {
  * D5 より前の保存値（タグ参照の pane が無い）に、タグ参照を左のパネルの組のタブとして足す。
  * dock の照らし合わせは保存値に無い追加パネルを閉じた浮動として補うので、そのままでは
  * 初めて開いたときに浮いて出る（#422 レビュー）。配置と幅はそのまま。左のパネルのタブの組
- * （無ければ単独の Project）が docked に無いとき・形が読めないときは値をそのまま返す。
+ * （無ければ単独の Project）が docked に無いとき・形が読めない・壊れているときは値をそのまま返す。
  */
 export function withReferencesPane(saved: string): string {
   type Node = DockNode;
@@ -198,7 +198,14 @@ export function withReferencesPane(saved: string): string {
     }
     return { ...current, children: current.children.map(visit) };
   };
-  const docked = visit(layout.docked);
+  // 形の壊れた保存値（`children` の無い組など）は組み直さずに返し、上流の検証で
+  // Designer の既定へ戻す（#423 レビュー。ここで例外にすると起動が止まる）。
+  let docked: Node;
+  try {
+    docked = visit(layout.docked);
+  } catch {
+    return saved;
+  }
   if (!added) return saved;
   return JSON.stringify({
     ...value,

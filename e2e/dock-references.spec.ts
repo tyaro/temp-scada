@@ -3,7 +3,7 @@ import { chooseMenuItem } from "./helpers/designer";
 
 // #331 D5: タグ参照は左のタブの組の 4 つ目（docs/design/editor/reference-panel-dock-design.md）。
 // 既定では隠し、状態行のボタン・表示メニュー・Project の入口で出す。隠しても検索の文字と
-// 一括置換の未適用の入力は残る。作業画面・プレビューの間は隠し、戻ると元に出る。
+// 一括置換の未適用の入力は残る。プレビューの間は隠し、戻ると元に出る。作業画面の間も出したまま。
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 const pane = (page: Page) => page.locator("#designer-references-panel");
@@ -79,36 +79,58 @@ test("the tag references open as a left tab, and hiding keeps the search and the
   await page.keyboard.press("Escape");
 });
 
-test("a work screen and the preview hide the tag references for a while and bring them back", async ({
+// 作業画面の表示中もタグ参照は出したまま（dock から隠すと、出し直すときに上流が既定の
+// 位置へ戻すため。#423 レビュー）。利用者が移した組と検索語は、作業画面と
+// プレビューの往復で変わらない（未適用の入力があると作業画面を開く前に確認が出る）。プレビューの間は隠す。
+test("a work screen and the preview keep the tag references where the user moved them", async ({
   page,
 }) => {
   await start(page);
   await toggle(page).click();
   await expect(pane(page)).toBeVisible();
+  // プロパティとタブにまとめる（既定の左から動かす）。
+  await button(page, "タグ参照のパネルの操作").click();
+  await page
+    .getByRole("menuitem", { name: "プロパティとタブにまとめる", exact: true })
+    .click();
+  const inRight = () =>
+    page.evaluate(() => {
+      const tabs = [...document.querySelectorAll('[role="tablist"]')];
+      return tabs.some((list) => {
+        const names = [...list.querySelectorAll('[role="tab"]')].map(
+          (tab) => tab.textContent?.trim() ?? "",
+        );
+        return (
+          names.some((name) => name.startsWith("プロパティ")) &&
+          names.some((name) => name.startsWith("タグ参照"))
+        );
+      });
+    });
+  await expect.poll(inRight).toBe(true);
+  await leftTab(page, "タグ参照").click();
+  await search(page).fill("Tank");
 
   await chooseMenuItem(page, "表示", "プロジェクト設定");
   await expect(
     page.getByRole("region", { name: "プロジェクト設定", exact: true }),
   ).toBeVisible();
-  await expect(pane(page)).toBeHidden();
-  await expect(toggle(page)).toHaveCount(0);
-  // 画面タブへ戻ると元に出る。
   await page
     .getByRole("navigation", { name: "画面タブ", exact: true })
     .getByRole("button")
     .first()
     .click();
+  await leftTab(page, "タグ参照").click();
   await expect(pane(page)).toBeVisible();
-  // 隠す前に表だったので、表のタブに戻る。
-  await expect(leftTab(page, "タグ参照")).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  expect(await inRight()).toBe(true);
+  await expect(search(page)).toHaveValue("Tank");
 
   await button(page, "表示プレビュー").click();
   await expect(pane(page)).toBeHidden();
   await button(page, "編集").click();
+  await leftTab(page, "タグ参照").click();
   await expect(pane(page)).toBeVisible();
+  expect(await inRight()).toBe(true);
+  await expect(search(page)).toHaveValue("Tank");
 });
 
 test("the narrow layout puts the shown tag references on the edge band", async ({
@@ -201,37 +223,4 @@ test("the status row button brings the tag references to the front when another 
   await toggle(page).click();
   await expect(leftTab(page, "タグ参照")).toHaveCount(0);
   await expect(leftTab(page, "レイヤー")).toBeVisible();
-});
-
-// #423 レビュー: 作業画面の表示中に「左パネルを隠す／表示」をしても、タグ参照の表示の希望は
-// 変わらない（隠していたものは隠したまま、出していたものは戻ると出る）。
-test("hiding and showing the left panels on a work screen keeps the tag references' own choice", async ({
-  page,
-}) => {
-  await start(page);
-  const settings = () => chooseMenuItem(page, "表示", "プロジェクト設定");
-  const back = () =>
-    page
-      .getByRole("navigation", { name: "画面タブ", exact: true })
-      .getByRole("button")
-      .first()
-      .click();
-
-  // 隠していたタグ参照は、作業画面で左パネルを隠す→表示しても開かない。
-  await settings();
-  await chooseMenuItem(page, "表示", "左パネルを隠す");
-  await chooseMenuItem(page, "表示", "左パネルを表示");
-  await back();
-  await expect(leftTab(page, "プロジェクト")).toBeVisible();
-  await expect(pane(page)).toBeHidden();
-  await expect(leftTab(page, "タグ参照")).toHaveCount(0);
-
-  // 出していたタグ参照は、作業画面で左パネルを隠しても、戻ってから表示すると出る。
-  await toggle(page).click();
-  await expect(pane(page)).toBeVisible();
-  await settings();
-  await chooseMenuItem(page, "表示", "左パネルを隠す");
-  await chooseMenuItem(page, "表示", "左パネルを表示");
-  await back();
-  await expect(leftTab(page, "タグ参照")).toBeVisible();
 });
