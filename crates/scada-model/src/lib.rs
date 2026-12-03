@@ -488,6 +488,11 @@ impl Project {
                 }
 
                 if symbols.contains(screen["id"].as_str().unwrap())
+                    && shape.get("boolColor").is_some()
+                {
+                    return Err("Symbol 定義内の図形にはタグの色を設定できません".into());
+                }
+                if symbols.contains(screen["id"].as_str().unwrap())
                     && shape.get("binding").is_some()
                 {
                     return Err("Symbol 定義内の直接タグ割り当てには対応していません".into());
@@ -653,6 +658,20 @@ impl Project {
                             || shape["paint"]["fill"]["paint"]["type"] != "solid")
                     {
                         return Err("状態色の追従には有効な単色塗りが必要です".into());
+                    }
+                }
+                if let Some(bool_color) = shape.get("boolColor") {
+                    if shape["type"] != "polyline"
+                        && (shape["paint"]["fill"]["enabled"] != true
+                            || shape["paint"]["fill"]["paint"]["type"] != "solid")
+                    {
+                        return Err("タグの色には有効な単色塗りが必要です".into());
+                    }
+                    let unknown = bool_color["unknownColor"].as_str().unwrap().to_lowercase();
+                    if ["true", "false"].iter().any(|key| {
+                        bool_color[key]["color"].as_str().unwrap().to_lowercase() == unknown
+                    }) {
+                        return Err("取得不能の色は真・偽の色と別の色にしてください".into());
                     }
                 }
                 if shape["type"] == "symbol"
@@ -2046,6 +2065,59 @@ mod tests {
                     );
                 }
                 assert_eq!(Project::from_json(&project.to_json()).unwrap(), project);
+            }
+        }
+    }
+    #[test]
+    fn shape_bit_color_shares_the_browser_contract() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../../examples/shape-bit-color-cases.json"))
+                .unwrap();
+        for case in cases.as_array().unwrap() {
+            let mut value: Value = serde_json::from_str(match case["sample"].as_str().unwrap() {
+                "process" => include_str!("../../../examples/process.project.json"),
+                "stateColor" => include_str!("../../../examples/state-color.project.json"),
+                "demoWater" => include_str!("../../../examples/demo-water.project.json"),
+                other => panic!("unknown sample {other}"),
+            })
+            .unwrap();
+            let target = case["target"].as_str().unwrap();
+            let object = value.pointer_mut(target).unwrap();
+            if let Some(shape) = case.get("shape") {
+                object["shape"] = shape.clone();
+            }
+            if let Some(patch) = case.get("shapePatch").and_then(Value::as_object) {
+                object["shape"]
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(patch.clone());
+            }
+            let result = Project::from_json(&value.to_string());
+            assert_eq!(
+                result.is_ok(),
+                case["valid"].as_bool().unwrap(),
+                "{}: {:?}",
+                case["name"],
+                result.err()
+            );
+            if let Ok(project) = result {
+                assert_eq!(Project::from_json(&project.to_json()).unwrap(), project);
+                let shape = &project.as_value().pointer(target).unwrap()["shape"];
+                let object_id = project.as_value().pointer(target).unwrap()["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_string();
+                let names: Vec<String> = project
+                    .text_bindings()
+                    .into_iter()
+                    .filter(|binding| binding.object_id == object_id)
+                    .map(|binding| binding.external_name)
+                    .collect();
+                let expected: Vec<String> = shape
+                    .get("boolColor")
+                    .map(|_| vec![shape["binding"]["externalName"].as_str().unwrap().into()])
+                    .unwrap_or_default();
+                assert_eq!(names, expected, "{}", case["name"]);
             }
         }
     }

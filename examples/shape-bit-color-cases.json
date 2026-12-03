@@ -1,0 +1,852 @@
+[
+  {
+    "name": "矩形に binding と boolColor（真が点滅）",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "真・偽とも点滅し blinkColor を持つ",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true,
+          "blinkColor": "#14532d"
+        },
+        "false": {
+          "color": "#dc2626",
+          "blink": true
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "点滅なし（色だけ）",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a"
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "楕円",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shape": {
+      "type": "ellipse",
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#334155",
+            "alpha": 1
+          }
+        },
+        "stroke": null
+      },
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "多角形",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shape": {
+      "type": "polygon",
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#334155",
+            "alpha": 1
+          }
+        },
+        "stroke": null
+      },
+      "points": [
+        {
+          "x": 0,
+          "y": 1
+        },
+        {
+          "x": 0.5,
+          "y": 0
+        },
+        {
+          "x": 1,
+          "y": 1
+        }
+      ],
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "Polyline",
+    "sample": "process",
+    "target": "/screens/0/objects/7",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "矢印つきの Polyline",
+    "sample": "process",
+    "target": "/screens/0/objects/7",
+    "shapePatch": {
+      "arrow": "end",
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "大文字の hex の色",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16A34A"
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#D97706"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "取得不能の色が点滅の 2 つめの色と同じ（拒否しない）",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true,
+          "blinkColor": "#d97706"
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "label と boolColor を両方持つ矩形",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      },
+      "label": {
+        "text": "加熱",
+        "style": {
+          "fontSize": 16,
+          "fontWeight": "normal",
+          "align": "center"
+        },
+        "color": "#ffffff"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "binding も boolColor も無い矩形",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {},
+    "valid": true
+  },
+  {
+    "name": "blink が false",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": false
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "blinkColor だけで blink が無い",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blinkColor": "#14532d"
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "blinkColor が色でない",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true,
+          "blinkColor": "green"
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "binding だけで boolColor が無い（矩形）",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "boolColor だけで binding が無い（矩形）",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "binding だけで boolColor が無い（Polyline）",
+    "sample": "process",
+    "target": "/screens/0/objects/7",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "boolColor だけで binding が無い（Polyline）",
+    "sample": "process",
+    "target": "/screens/0/objects/7",
+    "shapePatch": {
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "false が無い",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "unknownColor が無い",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a"
+        },
+        "false": {
+          "color": "#334155"
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "色が #RRGGBB でない",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "orange"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "boolColor に未知の項目",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706",
+        "extra": 1
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "boolColorState に未知の項目",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155",
+          "alpha": 1
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "binding の externalName が空",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": ""
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "stateColor と同時に持つ矩形",
+    "sample": "demoWater",
+    "target": "/screens/2/objects/30",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "stateColor と同時に持つ Polyline",
+    "sample": "demoWater",
+    "target": "/screens/0/objects/27",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "gradient 塗りの矩形",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shape": {
+      "type": "rectangle",
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "linearGradient",
+            "angle": 0,
+            "start": {
+              "color": "#334155",
+              "alpha": 1
+            },
+            "end": {
+              "color": "#94a3b8",
+              "alpha": 1
+            }
+          }
+        },
+        "stroke": null
+      },
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "pattern 塗りの楕円",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shape": {
+      "type": "ellipse",
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "pattern",
+            "kind": "hatch",
+            "spacing": 12,
+            "size": 2,
+            "angle": 45,
+            "foreground": {
+              "color": "#2563eb",
+              "alpha": 0.55
+            },
+            "background": null
+          }
+        },
+        "stroke": null
+      },
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "塗りなしの多角形",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shape": {
+      "type": "polygon",
+      "paint": {
+        "fill": {
+          "enabled": false,
+          "paint": {
+            "type": "solid",
+            "color": "#334155",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#ffffff",
+          "width": 2
+        }
+      },
+      "points": [
+        {
+          "x": 0,
+          "y": 1
+        },
+        {
+          "x": 0.5,
+          "y": 0
+        },
+        {
+          "x": 1,
+          "y": 1
+        }
+      ],
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "Symbol 定義の中の矩形",
+    "sample": "stateColor",
+    "target": "/symbols/0/objects/7",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "Symbol 定義の中の Polyline",
+    "sample": "stateColor",
+    "target": "/symbols/0/objects/0",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "unknownColor が true の色と同じ",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#16a34a"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "unknownColor が false の色と同じ",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#334155"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "unknownColor が真の色と大文字小文字だけ違う",
+    "sample": "process",
+    "target": "/screens/0/objects/2",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#16A34A"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "unknownColor が偽の色と大文字小文字だけ違う（Polyline）",
+    "sample": "process",
+    "target": "/screens/0/objects/7",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#abcdef"
+        },
+        "unknownColor": "#ABCDEF"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "Text に boolColor（対象外の型）",
+    "sample": "process",
+    "target": "/screens/0/objects/0",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "Symbol の配置に boolColor（対象外の型）",
+    "sample": "process",
+    "target": "/screens/0/objects/10",
+    "shapePatch": {
+      "binding": {
+        "externalName": "conn.group.step_heat"
+      },
+      "boolColor": {
+        "true": {
+          "color": "#16a34a",
+          "blink": true
+        },
+        "false": {
+          "color": "#334155"
+        },
+        "unknownColor": "#d97706"
+      }
+    },
+    "valid": false
+  }
+]

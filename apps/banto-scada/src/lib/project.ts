@@ -4,6 +4,7 @@ import { validateConnections, type LineConnections } from "./connections";
 import { imageAssetReferences } from "./asset-references";
 import { normalizeProjectText } from "./text-content";
 import { validateStateColors } from "./state-color";
+import { validateBoolColors } from "./bool-color";
 import { validateSymbolSlots } from "./symbol-slots";
 import { validateLevelShape } from "./level";
 import { validateTableShape } from "./table";
@@ -65,6 +66,21 @@ interface BaseObject {
 }
 export interface StateColor {
   textId: string;
+}
+/** bit のタグを直接見る図形・線の、真・偽の 1 つ分の色（#343）。点滅の規則は #310 の状態の行と同じ。 */
+export interface BoolColorState {
+  color: string;
+  blink?: true;
+  blinkColor?: string;
+}
+/**
+ * 図形・線が bit のタグを直接見て色を替える（#343）。`shape.binding` と一緒に持ち、
+ * `stateColor` とは同時に持てない。`unknownColor` は Good な bool 以外の読みの色。
+ */
+export interface BoolColor {
+  true: BoolColorState;
+  false: BoolColorState;
+  unknownColor: string;
 }
 /**
  * A slot-bound Text follows the state colors of its equipment-type slot
@@ -274,12 +290,16 @@ export interface LayoutObject extends BaseObject {
         paint: ShapePaint;
         stateColor?: StateColor;
         label?: ShapeLabel;
+        binding?: TagBinding;
+        boolColor?: BoolColor;
       }
     | {
         type: "ellipse";
         paint: ShapePaint;
         stateColor?: StateColor;
         label?: ShapeLabel;
+        binding?: TagBinding;
+        boolColor?: BoolColor;
       }
     | PolygonShape
     | {
@@ -320,6 +340,8 @@ export interface PolylineObject extends BaseObject {
     type: "polyline";
     connections?: LineConnections;
     stateColor?: StateColor;
+    binding?: TagBinding;
+    boolColor?: BoolColor;
     points: Point[];
     strokeWidth: number;
     lineStyle?: LineStyle;
@@ -337,6 +359,8 @@ export interface PolygonShape {
   paint: ShapePaint;
   stateColor?: StateColor;
   label?: ShapeLabel;
+  binding?: TagBinding;
+  boolColor?: BoolColor;
 }
 export type ScreenObject = LayoutObject | PolylineObject;
 /** 図形（shape）の共用体。 */
@@ -684,7 +708,7 @@ export function parseProject(json: string): Project {
       if (shape.type === "clock") validateClockShape(shape);
       if (
         project.symbols.includes(owner) &&
-        (shape.type === "text" || shape.type === "level") &&
+        "binding" in shape &&
         shape.binding
       )
         throw new Error("Symbol 定義内の直接タグ割り当てには対応していません");
@@ -722,6 +746,7 @@ export function parseProject(json: string): Project {
   validateEquipment(project, ids);
   validateSymbolSlots(project);
   validateStateColors(project);
+  validateBoolColors(project);
   projectScreenReferences(project);
   validateConnections(project);
   return project;

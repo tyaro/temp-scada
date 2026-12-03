@@ -9,12 +9,20 @@ function readingShape(shape: ScreenObject["shape"]): ReadingShape | undefined {
 }
 
 /**
- * The tags a screen shape reads directly: none or one for a Text or level,
+ * The tags a screen shape reads directly: none or one for a Text, level or
+ * (#343) a rectangle, ellipse, polygon or polyline with `boolColor`,
  * and every bound cell of a table (row by row).
  */
 export function shapeTagBindings(shape: ScreenObject["shape"]): TagBinding[] {
   if (shape.type === "table") return tableCellBindings(shape);
-  const binding = readingShape(shape)?.binding;
+  const binding =
+    readingShape(shape)?.binding ??
+    (shape.type === "rectangle" ||
+    shape.type === "ellipse" ||
+    shape.type === "polygon" ||
+    shape.type === "polyline"
+      ? shape.binding
+      : undefined);
   return binding ? [binding] : [];
 }
 
