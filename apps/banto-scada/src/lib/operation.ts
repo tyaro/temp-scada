@@ -22,7 +22,12 @@ export interface OperationRow {
   slotType: SlotType;
   label: string;
   buttons: OperationButton[];
-  input: { min: number; max: number } | null;
+  /** `step` は増減（F1b-2）の刻みと桁（`scale.decimals`）。刻みが無ければ省く。 */
+  input: {
+    min: number;
+    max: number;
+    step?: { size: number; decimals: number };
+  } | null;
 }
 
 /** 機器の操作の行を、機器種別の slot の順に返す。機器・種別が無ければ空。 */
@@ -47,7 +52,20 @@ export function operationRows(
               value: button.value,
             })),
             input: slot.write.input
-              ? { min: slot.write.input.min, max: slot.write.input.max }
+              ? {
+                  min: slot.write.input.min,
+                  max: slot.write.input.max,
+                  // step を持つ slot は scale.decimals を必ず持つ（設定時の検査）。
+                  ...(slot.write.input.step !== undefined &&
+                  slot.scale?.decimals !== undefined
+                    ? {
+                        step: {
+                          size: slot.write.input.step,
+                          decimals: slot.scale.decimals,
+                        },
+                      }
+                    : {}),
+                }
               : null,
           },
         ]
@@ -149,6 +167,79 @@ export function parseOperationInput(
     value,
     fractional: /[1-9]/.test(fraction) || !Number.isInteger(value),
   };
+}
+
+/** モードの行: ボタンを持つ bool・state slot（選択中の見た目を出す行）。 */
+export function isModeRow(row: OperationRow): boolean {
+  return (
+    row.buttons.length > 0 &&
+    (row.slotType === "bool" || row.slotType === "state")
+  );
+}
+
+/**
+ * モードの強調（F1b-2）: モードの行で、今の値が Good で、値が一致するボタンの番号。
+ * Good でない・一致しないときは null（どれも強調しない）。
+ */
+export function selectedButtonIndex(
+  row: OperationRow,
+  display: SlotPresentation,
+): number | null {
+  if (!isModeRow(row) || display.state !== "good") return null;
+  return (
+    row.buttons.find((button) => button.value === display.value.value)?.index ??
+    null
+  );
+}
+
+export type OperationStepResult =
+  | { ok: true; text: string }
+  | {
+      ok: false;
+      reason: "invalid_value" | "out_of_range" | "invalid_request" | "no_value";
+    };
+
+/**
+ * 増減（docs/design/runtime/instrument-faceplate.md「増減の桁の契約」）。
+ * 入力欄が空でなければ `parseOperationInput` で読み（誤りはその理由を返す）、
+ * 空なら今の Good の値を `decimals` 桁へ四捨五入（0 から遠い方へ）した
+ * ものを起点にする（無ければ `no_value`）。10^−decimals を 1 とする整数で
+ * 起点 ± 刻みを下限〜上限に収め、`decimals` 桁の固定の表記で返す。
+ * 共通ケース: examples/operation-input-cases.json の `steps`。
+ */
+export function stepOperationInput(
+  text: string,
+  current: number | null,
+  direction: 1 | -1,
+  input: { min: number; max: number; step: { size: number; decimals: number } },
+): OperationStepResult {
+  const { decimals, size } = input.step;
+  const scale = 10 ** decimals;
+  let origin: number;
+  if (text === "") {
+    if (current === null || !Number.isFinite(current))
+      return { ok: false, reason: "no_value" };
+    origin = Math.sign(current) * Math.round(Math.abs(current) * scale);
+  } else {
+    const parsed = parseOperationInput(text, "number", decimals, input);
+    if (!parsed.ok) return parsed;
+    origin = Math.round(parsed.value * scale);
+  }
+  const min = Math.round(input.min * scale);
+  const max = Math.round(input.max * scale);
+  const units = Math.min(
+    max,
+    Math.max(min, origin + direction * Math.round(size * scale)),
+  );
+  return { ok: true, text: fixedText(units, decimals) };
+}
+
+/** 整数 `units`（10^−decimals を 1）を固定の小数表記へ。負の 0 は `0`。 */
+function fixedText(units: number, decimals: number): string {
+  const digits = String(Math.abs(units)).padStart(decimals + 1, "0");
+  const integer = decimals ? digits.slice(0, -decimals) : digits;
+  const fraction = decimals ? `.${digits.slice(-decimals)}` : "";
+  return `${units < 0 ? "-" : ""}${integer}${fraction}`;
 }
 
 /** ボタンか入力か。どちらか 1 つだけを送る。 */

@@ -520,7 +520,7 @@ fn inputs_match_the_shared_cases() {
         "../../../../examples/operation-input-cases.json"
     ))
     .unwrap();
-    for case in cases.as_array().unwrap() {
+    for case in cases["inputs"].as_array().unwrap() {
         let name = &case["name"];
         let mut doc = project().as_value().clone();
         let slot_name = match case["slotType"].as_str().unwrap() {
@@ -607,6 +607,68 @@ fn inputs_match_the_shared_cases() {
                 assert_eq!(
                     resolved.fractional,
                     expected["fractional"].as_bool().unwrap(),
+                    "{name}"
+                );
+            }
+        }
+    }
+}
+
+/// The webview's up/down buttons (F1b-2, `stepOperationInput`) make the input
+/// text; the host never steps, but every text a step makes must pass its
+/// input check on a slot with that `scale.decimals` and `write.input.step`,
+/// and a typed origin the step refuses is refused by the host for the same
+/// reason (docs/design/runtime/instrument-faceplate.md, step digits contract).
+#[test]
+fn stepped_inputs_pass_the_host_input_check() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../examples/operation-input-cases.json"
+    ))
+    .unwrap();
+    for case in cases["steps"].as_array().unwrap() {
+        let name = &case["name"];
+        let expected = &case["expect"];
+        let text = match (expected["text"].as_str(), expected["reason"].as_str()) {
+            (Some(made), _) => made,
+            // No origin: the webview sends nothing.
+            (None, Some("no_value")) => continue,
+            (None, Some(_)) => case["text"].as_str().unwrap(),
+            _ => panic!("{name}: expect"),
+        };
+        let mut doc = project().as_value().clone();
+        let pump_type = doc["equipment"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == PUMP)
+            .unwrap()["typeId"]
+            .clone();
+        let slot = doc["equipmentTypes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|kind| kind["id"] == pump_type)
+            .unwrap()["slots"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|slot| slot["name"] == "speedSp")
+            .unwrap();
+        let range = &case["input"];
+        slot["scale"] =
+            json!({"min": range["min"], "max": range["max"], "decimals": case["decimals"]});
+        slot["write"]["input"] = range.clone();
+        let project = scada_model::Project::from_json(&doc.to_string())
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let value = text.parse::<f64>().map_or(json!(0), |value| json!(value));
+        let result = resolve_with(&project, &input(text, value.clone())).0;
+        match expected["reason"].as_str() {
+            Some(code) => assert_eq!(result.err(), Some(code), "{name}"),
+            None => {
+                let resolved = result.unwrap_or_else(|code| panic!("{name}: {code}"));
+                assert_eq!(
+                    resolved.value,
+                    WriteValue::Number(value.as_f64().unwrap()),
                     "{name}"
                 );
             }
