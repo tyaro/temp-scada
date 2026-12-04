@@ -47,12 +47,27 @@ for (const theme of ["light", "dark"] as const)
     await expect(polygon()).toHaveAttribute("points", "0,0 100,50 0,100");
     await expect(labelText()).toHaveText("NOT");
 
-    // SET／RESET は S と R の 2 行、タイマは T。どちらも矩形。
+    // SET／RESET は S と R（間に空行 2 つ）、タイマは T。どちらも矩形。
     await category.getByRole("button", { name: "SET／RESET を追加" }).click();
-    await expect(
-      selected.locator("[data-object-rotation] rect").first(),
-    ).toBeVisible();
-    await expect(labelText()).toHaveText(["S", "R"]);
+    const frame = selected.locator("[data-object-rotation] rect").first();
+    await expect(frame).toBeVisible();
+    await expect
+      .poll(async () =>
+        (await labelText().allTextContents()).filter((t) => t.trim() !== ""),
+      )
+      .toEqual(["S", "R"]);
+    // S と R の中心が、左辺の入力の接続点 25%・75% の高さに揃う（#313）。
+    const box = (await frame.boundingBox())!;
+    for (const [letter, ratio] of [
+      ["S", 0.25],
+      ["R", 0.75],
+    ] as const) {
+      const glyph = (await labelText()
+        .filter({ hasText: new RegExp(`^${letter}$`) })
+        .boundingBox())!;
+      const center = (glyph.y + glyph.height / 2 - box.y) / box.height;
+      expect(Math.abs(center - ratio), letter).toBeLessThan(0.06);
+    }
     await category.getByRole("button", { name: "タイマを追加" }).click();
     await expect(labelText()).toHaveText("T");
 

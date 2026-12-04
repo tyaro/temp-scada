@@ -130,10 +130,14 @@ export const POLYGON_PRESETS = {
   }
 >;
 
-/** 初期形が持つ最初の `label`（文言と寄せ）。色と大きさは挿入のときに決める。 */
+/**
+ * 初期形が持つ最初の `label`（文言と寄せ、必要なら文字の大きさ）。色は挿入のときに決める。
+ * `fontSize` が無ければ図形の文字の既定（16）。
+ */
 export interface InitialLabel {
   text: string;
   align: NonNullable<TextStyle["align"]>;
+  fontSize?: number;
 }
 
 /**
@@ -144,7 +148,10 @@ export const LABELED_RECTANGLE_PRESETS = {
   logicSetReset: {
     label: "SET／RESET",
     size: { width: 80, height: 100 },
-    initialLabel: { text: "S\nR", align: "left" },
+    // 行の間隔は文字の大きさの 1.2 倍。14 で 4 行（S・空行 2・R）にすると、高さ 100 の枠で
+    // S と R の中心が 24.8・75.2 になり、左辺の入力の接続点 0.25・0.75 に揃う（#313）。
+    // 左揃えは枠線から 2px しか離れないので中央に寄せる。
+    initialLabel: { text: "S\n\n\nR", align: "center", fontSize: 14 },
   },
   logicTimer: {
     label: "タイマ",
