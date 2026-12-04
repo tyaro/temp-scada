@@ -353,3 +353,97 @@ it("reuses the current embedded screen and its live connections instead of reviv
   ).toBe(true);
   expect(positions(pasted)[0]).toEqual({ x: 260, y: 240 });
 });
+it("keeps the edge position (at) through set, move, save, duplicate, array copy, clipboard and screen copy (#313 P1)", () => {
+  const project = fresh();
+  const connected = edit(project, {
+    type: "set-line-connection",
+    objectId: pipe,
+    endpoint: "end",
+    connection: { targetObjectId: pump2, anchor: "left", at: 0.25 },
+  });
+  const atOf = (p: ReturnType<typeof fresh>, index = 2) => {
+    const line = p.screens[0].objects[index];
+    if (line.shape.type !== "polyline") throw Error();
+    return line.shape.connections?.end;
+  };
+  expect(atOf(connected)).toEqual({
+    targetObjectId: pump2,
+    anchor: "left",
+    at: 0.25,
+  });
+  // ポンプ2 (360,300,80x40) の左辺の 25% = (360, 310)。
+  expect(positions(connected).at(-1)).toEqual({ x: 360, y: 310 });
+  const moved = edit(connected, {
+    type: "update",
+    objectId: pump2,
+    patch: { y: 400, height: 80 },
+  });
+  expect(positions(moved).at(-1)).toEqual({ x: 360, y: 420 });
+  expect(atOf(moved)?.at).toBe(0.25);
+  const reread = parseProject(serializeProject(moved));
+  expect(reread).toEqual(moved);
+  const arrayCopy = edit(moved, {
+    type: "duplicate-array",
+    objectIds: [pump1, pump2, pipe],
+    columns: 2,
+    rows: 1,
+    stepX: 150,
+    stepY: 0,
+  });
+  expect(atOf(arrayCopy, 5)?.at).toBe(0.25);
+  const text = copyObjects(moved, screenId, [pump1, pump2, pipe], "origin");
+  const target = fresh();
+  target.manifest.projectId = newId();
+  const pasted = edit(target, {
+    type: "paste",
+    text,
+    origin: "different",
+    center: { x: 500, y: 200 },
+  });
+  expect(atOf(pasted, 5)?.at).toBe(0.25);
+  const screenCopy = applyCommand(
+    moved,
+    { type: "duplicate-screen", screenId },
+    "edit",
+  ).screens[1].objects[2];
+  if (screenCopy.shape.type !== "polyline") throw Error();
+  expect(screenCopy.shape.connections?.end?.at).toBe(0.25);
+  expect(connectionUsages(moved.screens[0], pump2)).toEqual([
+    {
+      objectId: pipe,
+      name: "ポンプ間配管",
+      end: "end",
+      anchor: "left",
+      at: 0.25,
+    },
+  ]);
+});
+it("drops an explicit center position and rejects at on center or out of range (#313 P1)", () => {
+  const project = fresh();
+  const centered = edit(project, {
+    type: "set-line-connection",
+    objectId: pipe,
+    endpoint: "end",
+    connection: { targetObjectId: pump2, anchor: "left", at: 0.5 },
+  });
+  const line = centered.screens[0].objects[2];
+  if (line.shape.type !== "polyline") throw Error();
+  expect(line.shape.connections?.end).toEqual({
+    targetObjectId: pump2,
+    anchor: "left",
+  });
+  for (const connection of [
+    { targetObjectId: pump2, anchor: "center", at: 0.25 },
+    { targetObjectId: pump2, anchor: "left", at: 0 },
+    { targetObjectId: pump2, anchor: "left", at: 1 },
+    { targetObjectId: pump2, anchor: "left", at: Number.NaN },
+  ])
+    expect(() =>
+      edit(project, {
+        type: "set-line-connection",
+        objectId: pipe,
+        endpoint: "end",
+        connection,
+      }),
+    ).toThrow(/辺の上の接続位置/);
+});

@@ -2438,10 +2438,28 @@
         },
         "anchor": {
           "enum": ["top", "right", "bottom", "left", "center"]
+        },
+        "at": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 1,
+          "not": {
+            "const": 0.5
+          }
         }
       },
       "required": ["targetObjectId", "anchor"],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "required": ["at"]
+      },
+      "then": {
+        "properties": {
+          "anchor": {
+            "enum": ["top", "right", "bottom", "left"]
+          }
+        }
+      }
     },
     "lineConnections": {
       "type": "object",

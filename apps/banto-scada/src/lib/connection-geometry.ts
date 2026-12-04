@@ -52,19 +52,39 @@ export function isConnectionTarget(
   );
 }
 
+/** 辺の anchor（`center` 以外）。 */
+export type ConnectionEdge = Exclude<ConnectionAnchor, "center">;
+export function isConnectionEdge(
+  anchor: ConnectionAnchor,
+): anchor is ConnectionEdge {
+  return (
+    anchor === "top" ||
+    anchor === "right" ||
+    anchor === "bottom" ||
+    anchor === "left"
+  );
+}
+/** 辺の上の位置（`at`）の既定。保存しない（Issue #313 P1）。 */
+export const CONNECTION_DEFAULT_AT = 0.5;
+/** 辺の上の位置として有効か（0 より大きく 1 より小さい有限の数）。 */
+export function validConnectionAt(at: unknown): at is number {
+  return typeof at === "number" && Number.isFinite(at) && at > 0 && at < 1;
+}
+
 /**
- * 多角形の辺の anchor（割合の空間）。枠の中央を通る中心線（`top`・`bottom` は `u = 0.5`、
- * `left`・`right` は `v = 0.5`）と外周の交点のうち、その辺に最も近い点。閉区間を厳密に比べ、
- * 許容誤差は使わない。辺が中心線に重なるときは両端を交点に数える。Rust の
+ * 多角形の辺の anchor（割合の空間）。辺に沿う線（`top`・`bottom` は `u = at`、
+ * `left`・`right` は `v = at`、`at` の既定は 0.5）と外周の交点のうち、その辺に最も近い点。
+ * 閉区間を厳密に比べ、許容誤差は使わない。辺が線に重なるときは両端を交点に数える。Rust の
  * `polygon_anchor_ratio` と同じ順序・同じ式。前提を満たさない頂点は例外を投げる。
  */
 export function polygonAnchorRatio(
   points: readonly Point[],
-  anchor: Exclude<ConnectionAnchor, "center">,
+  anchor: ConnectionEdge,
+  at: number = CONNECTION_DEFAULT_AT,
 ): Point {
   validatePolygonPoints(points);
   const vertical = anchor === "top" || anchor === "bottom";
-  // 縦の中心線では a = u・b = v、横の中心線では入れ替える。
+  // 縦の線では a = u・b = v、横の線では入れ替える。
   const along = (p: Point) => (vertical ? p.x : p.y);
   const across = (p: Point) => (vertical ? p.y : p.x);
   const hits: number[] = [];
@@ -73,26 +93,55 @@ export function polygonAnchorRatio(
       b = points[(i + 1) % points.length];
     const aa = along(a),
       ba = along(b);
-    if (!(Math.min(aa, ba) <= 0.5 && 0.5 <= Math.max(aa, ba))) continue;
+    if (!(Math.min(aa, ba) <= at && at <= Math.max(aa, ba))) continue;
     if (aa === ba) hits.push(across(a), across(b));
     else {
-      const t = (0.5 - aa) / (ba - aa);
+      const t = (at - aa) / (ba - aa);
       hits.push(across(a) + t * (across(b) - across(a)));
     }
   }
-  if (!hits.length) throw new Error("多角形の中心線が外周と交わりません");
+  if (!hits.length) throw new Error("多角形の接続位置の線が外周と交わりません");
   const pick = anchor === "top" || anchor === "left" ? Math.min : Math.max;
   const value = pick(...hits);
-  return vertical ? { x: 0.5, y: value } : { x: value, y: 0.5 };
+  return vertical ? { x: at, y: value } : { x: value, y: at };
 }
 
 /**
- * 接続先の anchor の world 座標。Symbol・矩形・楕円は枠の辺の中央・中心、多角形の辺は
- * `polygonAnchorRatio`。Symbol の絵柄・contain の余白・枠線の幅・文字からは求めない。
+ * 接続先の anchor の割合の空間の点（Issue #313 P1）。矩形・Symbol は辺の上の割合の点、
+ * 楕円は外周と辺に沿う線（`u = at`・`v = at`）の交点、多角形は `polygonAnchorRatio`。
+ * Rust の `anchor_ratio` と同じ順序・同じ式。
+ */
+export function connectionAnchorRatio(
+  object: LayoutObject & { shape: { type: ConnectionTargetType } },
+  anchor: ConnectionAnchor,
+  at: number = CONNECTION_DEFAULT_AT,
+): Point {
+  if (anchor === "center") return { x: 0.5, y: 0.5 };
+  if (!isConnectionEdge(anchor)) throw new Error("接続位置が不正です");
+  if (!validConnectionAt(at))
+    throw new Error("辺の上の接続位置は0より大きく1より小さい数にしてください");
+  if (object.shape.type === "polygon")
+    return polygonAnchorRatio(object.shape.points, anchor, at);
+  const vertical = anchor === "top" || anchor === "bottom";
+  const low = anchor === "top" || anchor === "left";
+  let edge: number;
+  if (object.shape.type === "ellipse") {
+    // 中心 (0.5, 0.5)・半径 0.5 の円と線の交点。at = 0.5 なら 0・1 に一致する。
+    const d = at - 0.5;
+    const half = Math.sqrt(0.25 - d * d);
+    edge = low ? 0.5 - half : 0.5 + half;
+  } else edge = low ? 0 : 1;
+  return vertical ? { x: at, y: edge } : { x: edge, y: at };
+}
+
+/**
+ * 接続先の anchor の world 座標。割合の点（`connectionAnchorRatio`）に枠の幅・高さを掛ける。
+ * Symbol の絵柄・contain の余白・枠線の幅・文字からは求めない。
  */
 export function connectionAnchorPoint(
   object: LayoutObject,
   anchor: ConnectionAnchor,
+  at: number = CONNECTION_DEFAULT_AT,
 ): Point {
   if (!isConnectionTarget(object))
     throw new Error(
@@ -105,38 +154,11 @@ export function connectionAnchorPoint(
     object.height <= 0
   )
     throw new Error("接続先の幅・高さ・角度が不正です");
-  const { width, height } = object;
-  let local: Point;
-  if (
-    object.shape.type === "polygon" &&
-    (anchor === "top" ||
-      anchor === "right" ||
-      anchor === "bottom" ||
-      anchor === "left")
-  ) {
-    const ratio = polygonAnchorRatio(object.shape.points, anchor);
-    local = { x: ratio.x * width, y: ratio.y * height };
-  } else
-    switch (anchor) {
-      case "top":
-        local = { x: width / 2, y: 0 };
-        break;
-      case "right":
-        local = { x: width, y: height / 2 };
-        break;
-      case "bottom":
-        local = { x: width / 2, y: height };
-        break;
-      case "left":
-        local = { x: 0, y: height / 2 };
-        break;
-      case "center":
-        local = { x: width / 2, y: height / 2 };
-        break;
-      default:
-        throw new Error("接続位置が不正です");
-    }
-  const result = objectToWorld(object, local);
+  const ratio = connectionAnchorRatio(object, anchor, at);
+  const result = objectToWorld(object, {
+    x: ratio.x * object.width,
+    y: ratio.y * object.height,
+  });
   finitePoint(result);
   return result;
 }

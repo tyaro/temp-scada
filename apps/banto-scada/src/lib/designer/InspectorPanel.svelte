@@ -17,7 +17,11 @@
   import { placementLabel } from "../placement-label";
   import ImageFitSettings from "./ImageFitSettings.svelte";
   import ConnectionSettings from "./ConnectionSettings.svelte";
-  import { connectionUsages, isConnectionTarget } from "../connections";
+  import {
+    connectionAnchorLabel,
+    connectionUsages,
+    isConnectionTarget,
+  } from "../connections";
   import ImageCrop from "./ImageCrop.svelte";
   import ShapePaint from "./ShapePaint.svelte";
   import ShapeLabel from "./ShapeLabel.svelte";
@@ -770,13 +774,9 @@
                       placementLabel(
                         screen.objects.find((o) => o.id === usage.objectId)!,
                         project.symbols,
-                      )} · {usage.end === "start" ? "始点" : "終点"}（{{
-                      top: "上",
-                      right: "右",
-                      bottom: "下",
-                      left: "左",
-                      center: "中心",
-                    }[usage.anchor]}）
+                      )} · {usage.end === "start"
+                      ? "始点"
+                      : "終点"}（{connectionAnchorLabel(usage)}）
                   </li>
                 {/each}
               </ul>

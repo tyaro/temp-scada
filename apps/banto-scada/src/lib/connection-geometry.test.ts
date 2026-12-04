@@ -436,3 +436,57 @@ it("throws for polygons that break the outline preconditions and for non-area ta
     ),
   ).toThrow(/矩形・楕円・多角形/);
 });
+it("places the edge position (at) on rectangles, Symbols, ellipses and polygons (#313 P1)", () => {
+  const frame = { id: "t", order: 0, x: 100, y: 200, width: 80, height: 40 };
+  const rect = { ...frame, rotation: 0, shape: { type: "rectangle" } } as any;
+  expect(connectionAnchorPoint(rect, "left", 0.25)).toEqual({ x: 100, y: 210 });
+  expect(connectionAnchorPoint(rect, "right", 0.75)).toEqual({
+    x: 180,
+    y: 230,
+  });
+  expect(connectionAnchorPoint(rect, "top", 0.125)).toEqual({ x: 110, y: 200 });
+  expect(connectionAnchorPoint(symbol(), "bottom", 0.875)).toEqual({
+    x: 170,
+    y: 240,
+  });
+  // 既定（0.5）は今の辺の中央と同じ。
+  for (const anchor of CONNECTION_ANCHORS)
+    expect(connectionAnchorPoint(rect, anchor, 0.5)).toEqual(
+      connectionAnchorPoint(rect, anchor),
+    );
+  const ellipse = { ...rect, shape: { type: "ellipse" } };
+  const left = connectionAnchorPoint(ellipse, "left", 0.25);
+  const u = 0.5 - Math.sqrt(0.25 - 0.0625);
+  expect(left).toEqual({ x: 100 + u * 80, y: 210 });
+  // 楕円の外周の上にある。
+  expect(((left.x - 140) / 40) ** 2 + ((left.y - 220) / 20) ** 2).toBeCloseTo(
+    1,
+    12,
+  );
+  expect(connectionAnchorPoint(ellipse, "left", 0.5)).toEqual({
+    x: 100,
+    y: 220,
+  });
+  const diamond = [
+    { x: 0.5, y: 0 },
+    { x: 1, y: 0.5 },
+    { x: 0.5, y: 1 },
+    { x: 0, y: 0.5 },
+  ];
+  expect(polygonAnchorRatio(diamond, "left", 0.25)).toEqual({
+    x: 0.25,
+    y: 0.25,
+  });
+  expect(polygonAnchorRatio(diamond, "right", 0.25)).toEqual({
+    x: 0.75,
+    y: 0.25,
+  });
+  expect(polygonAnchorRatio(diamond, "bottom", 0.75)).toEqual({
+    x: 0.75,
+    y: 0.75,
+  });
+  for (const at of [0, 1, -0.1, Number.NaN])
+    expect(() => connectionAnchorPoint(rect, "left", at)).toThrow(
+      /辺の上の接続位置/,
+    );
+});

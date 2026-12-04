@@ -15,6 +15,17 @@ import {
 
 /** 吸着の距離（画面の CSS px）。表示の倍率で world の距離へ換算して使う。 */
 export const CONNECTION_SNAP_PX = 12;
+/**
+ * 辺の上の吸着の候補（割合の格子、Issue #313 P1）。1/8 刻みの 7 点で、中央（0.5）は `at` を
+ * 持たない今の接続点。
+ */
+export const CONNECTION_SNAP_ATS = [
+  0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875,
+] as const;
+/** 吸着の候補が辺の中央（または中心）か。中央だけ今の見た目で強調する。 */
+export function centeredSnap(snap: ConnectionSnap): boolean {
+  return snap.connection.at === undefined;
+}
 
 export interface ConnectionSnap {
   endpoint: ConnectionEnd;
@@ -40,9 +51,10 @@ export function snappableEndpoint(
 }
 
 /**
- * `pointer`（world、グリッドの丸めの前）から `radius`（world）以内で最も近い anchor。
+ * `pointer`（world、グリッドの丸めの前）から `radius`（world）以内で最も近い anchor
+ * （辺は `CONNECTION_SNAP_ATS` の各位置）。
  * 候補は同じ画面の表示中の接続先（ロック中も可）。同じ距離なら前面（order の大きい配置）、
- * 次に `CONNECTION_ANCHORS` の順。`candidate` は保存済みの線（確定の `set-line-connection`
+ * 次に `CONNECTION_ANCHORS` の順、次に `at` の小さい順。`candidate` は保存済みの線（確定の `set-line-connection`
  * と同じ入力。途中の頂点はグリッドで反対の端に重なることがある）で、接続した結果が解決
  * できない候補（両端が同じ点になるなど）は除く。`candidate` が null（線を描き始める前の
  * 始点、#306 E4）なら解決の検査を省き、最も近い候補を返す。
@@ -96,32 +108,38 @@ export function connectionSnapCandidates(
       !isConnectionTarget(target)
     )
       continue;
-    for (const anchor of CONNECTION_ANCHORS) {
-      let point: Point;
-      try {
-        point = connectionAnchorPoint(target, anchor);
-      } catch {
-        continue;
+    for (const anchor of CONNECTION_ANCHORS)
+      for (const at of anchor === "center" ? [0.5] : CONNECTION_SNAP_ATS) {
+        let point: Point;
+        try {
+          point = connectionAnchorPoint(target, anchor, at);
+        } catch {
+          continue;
+        }
+        const distance = Math.hypot(point.x - pointer.x, point.y - pointer.y);
+        if (distance <= radius)
+          hits.push({
+            snap: {
+              endpoint,
+              connection: {
+                targetObjectId: target.id,
+                anchor,
+                ...(at === 0.5 ? {} : { at }),
+              },
+              point,
+            },
+            distance,
+            order: target.order,
+          });
       }
-      const distance = Math.hypot(point.x - pointer.x, point.y - pointer.y);
-      if (distance <= radius)
-        hits.push({
-          snap: {
-            endpoint,
-            connection: { targetObjectId: target.id, anchor },
-            point,
-          },
-          distance,
-          order: target.order,
-        });
-    }
   }
   hits.sort(
     (a, b) =>
       a.distance - b.distance ||
       b.order - a.order ||
       anchorRank(a.snap.connection.anchor) -
-        anchorRank(b.snap.connection.anchor),
+        anchorRank(b.snap.connection.anchor) ||
+      (a.snap.connection.at ?? 0.5) - (b.snap.connection.at ?? 0.5),
   );
   return hits.map((hit) => hit.snap);
 }

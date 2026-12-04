@@ -29,7 +29,7 @@
   import { objectsInRange, selectionBox } from "../range-selection";
   import { snapCoordinate } from "../snap";
   import { PALETTE_MIME } from "./palette-drag";
-  import { CONNECTION_SNAP_PX } from "../connection-snap";
+  import { CONNECTION_SNAP_PX, centeredSnap } from "../connection-snap";
   import {
     clickDraft,
     draftPointer,
@@ -1187,9 +1187,10 @@
                   data-snap-end="start"
                   data-snap-target-id={lineDraft.start.targetObjectId}
                   data-snap-anchor={lineDraft.start.anchor}
+                  data-snap-at={lineDraft.start.at}
                   cx={lineDraft.points[0].x}
                   cy={lineDraft.points[0].y}
-                  r={10 / scale}
+                  r={(lineDraft.start.at === undefined ? 10 : 6) / scale}
                   stroke-width={2 / scale}
                 />
               {/if}
@@ -1199,9 +1200,10 @@
                   data-snap-end={lineDraft ? "end" : "start"}
                   data-snap-target-id={drawHover.snap.connection.targetObjectId}
                   data-snap-anchor={drawHover.snap.connection.anchor}
+                  data-snap-at={drawHover.snap.connection.at}
                   cx={drawHover.snap.point.x}
                   cy={drawHover.snap.point.y}
-                  r={10 / scale}
+                  r={(centeredSnap(drawHover.snap) ? 10 : 6) / scale}
                   stroke-width={2 / scale}
                 />
               {/if}

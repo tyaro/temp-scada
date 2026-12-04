@@ -214,7 +214,7 @@ for (const theme of ["light", "dark"])
     await chooseTheme(p, theme);
     const before = await vertices(p);
     expect(before.at(-1)).toEqual({ x: 300, y: 320 });
-    await dragEnd(p, { x: 355, y: 323 });
+    await dragEnd(p, { x: 355, y: 321 });
     const ring = mainCanvas(p).locator(".connection-snap");
     await expect(ring).toHaveAttribute("data-snap-target-id", pump2);
     await expect(ring).toHaveAttribute("data-snap-anchor", "left");
@@ -288,24 +288,26 @@ test("grid rounding that lands a dragged end on the other end still snaps to a v
   await p.mouse.move(from.x, from.y);
   await p.mouse.down();
   await p.mouse.move(to.x, to.y, { steps: 5 });
+  // #313 P1 からは辺の上の最も近い位置（left の 62.5% = (360,325)）へ吸着する。
   const ring = mainCanvas(p).locator(".connection-snap");
   await expect(ring).toHaveAttribute("data-snap-target-id", pump2);
   await expect(ring).toHaveAttribute("data-snap-anchor", "left");
+  await expect(ring).toHaveAttribute("data-snap-at", "0.625");
   await expect
     .poll(() => vertices(p))
     .toEqual([
       { x: 360, y: 330 },
-      { x: 360, y: 320 },
+      { x: 360, y: 325 },
     ]);
   await p.mouse.up();
   await expect
     .poll(() => vertices(p))
     .toEqual([
       { x: 360, y: 330 },
-      { x: 360, y: 320 },
+      { x: 360, y: 325 },
     ]);
   expect((await saved(p)).screens[0].objects[2].shape.connections).toEqual({
-    end: { targetObjectId: pump2, anchor: "left" },
+    end: { targetObjectId: pump2, anchor: "left", at: 0.625 },
   });
 });
 // Issue #306 E4: 連続配置で配管を選び、クリックで頂点を足して描く。始点・終点は anchor へ吸着する。
@@ -342,20 +344,20 @@ for (const theme of ["light", "dark"])
     await expect(objects).toHaveCount(2);
     const draft = p.getByTestId("line-draft");
     // 1 点目: ポンプ1 の right (180,220) の近く。始点の輪が残る。
-    await clickAt(p, 184, 223);
+    await clickAt(p, 184, 221);
     const startRing = draft.locator('.connection-snap[data-snap-end="start"]');
     await expect(startRing).toHaveAttribute("data-snap-target-id", pump1);
     await expect(startRing).toHaveAttribute("data-snap-anchor", "right");
     await clickAt(p, 270, 220);
     await clickAt(p, 270, 320);
     // 終点の候補: ポンプ2 の left (360,320) の近くで輪が出る。
-    const near = await point(p, 355, 317);
+    const near = await point(p, 355, 319);
     await p.mouse.move(near.x, near.y);
     const endRing = draft.locator('.connection-snap[data-snap-end="end"]');
     await expect(endRing).toHaveAttribute("data-snap-target-id", pump2);
     await expect(endRing).toHaveAttribute("data-snap-anchor", "left");
     await expect(objects).toHaveCount(2);
-    await clickAt(p, 355, 317);
+    await clickAt(p, 355, 319);
     await expect(objects).toHaveCount(3);
     await expect(draft).toHaveCount(0);
     const line = (await saved(p)).screens[0].objects[2];
