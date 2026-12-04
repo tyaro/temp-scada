@@ -1,467 +1,966 @@
-[
-  {
-    "name": "integer",
-    "text": "60",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+{
+  "inputs": [
+    {
+      "name": "integer",
+      "text": "60",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "value": 60,
+        "fractional": false
+      }
     },
-    "expect": {
-      "value": 60,
-      "fractional": false
-    }
-  },
-  {
-    "name": "negative fraction",
-    "text": "-1.5",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": -10,
-      "max": 10
+    {
+      "name": "negative fraction",
+      "text": "-1.5",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": -10,
+        "max": 10
+      },
+      "expect": {
+        "value": -1.5,
+        "fractional": true
+      }
     },
-    "expect": {
-      "value": -1.5,
-      "fractional": true
-    }
-  },
-  {
-    "name": "leading zeros and trailing zero",
-    "text": "007.10",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "leading zeros and trailing zero",
+      "text": "007.10",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "value": 7.1,
+        "fractional": true
+      }
     },
-    "expect": {
-      "value": 7.1,
-      "fractional": true
-    }
-  },
-  {
-    "name": "zero fraction is not fractional",
-    "text": "12.00",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "zero fraction is not fractional",
+      "text": "12.00",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "value": 12,
+        "fractional": false
+      }
     },
-    "expect": {
-      "value": 12,
-      "fractional": false
-    }
-  },
-  {
-    "name": "fraction lost to f64 rounding is still fractional",
-    "text": "1.00000000000000001",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "fraction lost to f64 rounding is still fractional",
+      "text": "1.00000000000000001",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "value": 1,
+        "fractional": true
+      }
     },
-    "expect": {
-      "value": 1,
-      "fractional": true
-    }
-  },
-  {
-    "name": "within decimals",
-    "text": "1.25",
-    "slotType": "number",
-    "decimals": 2,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "within decimals",
+      "text": "1.25",
+      "slotType": "number",
+      "decimals": 2,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "value": 1.25,
+        "fractional": true
+      }
     },
-    "expect": {
-      "value": 1.25,
-      "fractional": true
-    }
-  },
-  {
-    "name": "more digits than decimals is not rounded",
-    "text": "1.250",
-    "slotType": "number",
-    "decimals": 2,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "more digits than decimals is not rounded",
+      "text": "1.250",
+      "slotType": "number",
+      "decimals": 2,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "zero decimals takes integers",
-    "text": "1",
-    "slotType": "number",
-    "decimals": 0,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "zero decimals takes integers",
+      "text": "1",
+      "slotType": "number",
+      "decimals": 0,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "value": 1,
+        "fractional": false
+      }
     },
-    "expect": {
-      "value": 1,
-      "fractional": false
-    }
-  },
-  {
-    "name": "zero decimals refuses a point",
-    "text": "1.0",
-    "slotType": "number",
-    "decimals": 0,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "zero decimals refuses a point",
+      "text": "1.0",
+      "slotType": "number",
+      "decimals": 0,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "empty",
-    "text": "",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "empty",
+      "text": "",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "minus only",
-    "text": "-",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "minus only",
+      "text": "-",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "trailing point",
-    "text": "1.",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "trailing point",
+      "text": "1.",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "leading point",
-    "text": ".5",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "leading point",
+      "text": ".5",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "full-width digit",
-    "text": "１",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "full-width digit",
+      "text": "１",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "thousand separator",
-    "text": "1,000",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 2000
+    {
+      "name": "thousand separator",
+      "text": "1,000",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 2000
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "exponent",
-    "text": "1e3",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 2000
+    {
+      "name": "exponent",
+      "text": "1e3",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 2000
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "upper exponent",
-    "text": "1E3",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 2000
+    {
+      "name": "upper exponent",
+      "text": "1E3",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 2000
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "NaN",
-    "text": "NaN",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "NaN",
+      "text": "NaN",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "Infinity",
-    "text": "Infinity",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "Infinity",
+      "text": "Infinity",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "negative Infinity",
-    "text": "-Infinity",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "negative Infinity",
+      "text": "-Infinity",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "leading space",
-    "text": " 1",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "leading space",
+      "text": " 1",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "trailing space",
-    "text": "1 ",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "trailing space",
+      "text": "1 ",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "plus sign",
-    "text": "+1",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "plus sign",
+      "text": "+1",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "double minus",
-    "text": "--1",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": -10,
-      "max": 60
+    {
+      "name": "double minus",
+      "text": "--1",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": -10,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "hexadecimal",
-    "text": "0x10",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "hexadecimal",
+      "text": "0x10",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "two points",
-    "text": "1.2.3",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "two points",
+      "text": "1.2.3",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
     },
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "below the range",
-    "text": "-0.5",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "below the range",
+      "text": "-0.5",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "out_of_range"
+      }
     },
-    "expect": {
-      "reason": "out_of_range"
-    }
-  },
-  {
-    "name": "above the range",
-    "text": "60.5",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "above the range",
+      "text": "60.5",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "out_of_range"
+      }
     },
-    "expect": {
-      "reason": "out_of_range"
-    }
-  },
-  {
-    "name": "range bounds are inclusive",
-    "text": "-10",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": -10,
-      "max": 0
+    {
+      "name": "range bounds are inclusive",
+      "text": "-10",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": -10,
+        "max": 0
+      },
+      "expect": {
+        "value": -10,
+        "fractional": false
+      }
     },
-    "expect": {
-      "value": -10,
-      "fractional": false
-    }
-  },
-  {
-    "name": "a 128-digit number is out of the range",
-    "text": "99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "a 128-digit number is out of the range",
+      "text": "99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "out_of_range"
+      }
     },
-    "expect": {
-      "reason": "out_of_range"
-    }
-  },
-  {
-    "name": "128 characters are taken",
-    "text": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "128 characters are taken",
+      "text": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "value": 7,
+        "fractional": false
+      }
     },
-    "expect": {
-      "value": 7,
-      "fractional": false
-    }
-  },
-  {
-    "name": "over 128 characters is a malformed request",
-    "text": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007",
-    "slotType": "number",
-    "decimals": null,
-    "input": {
-      "min": 0,
-      "max": 60
+    {
+      "name": "over 128 characters is a malformed request",
+      "text": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007",
+      "slotType": "number",
+      "decimals": null,
+      "input": {
+        "min": 0,
+        "max": 60
+      },
+      "expect": {
+        "reason": "invalid_request"
+      }
     },
-    "expect": {
-      "reason": "invalid_request"
+    {
+      "name": "over 128 characters even when malformed",
+      "text": "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ",
+      "slotType": "bool",
+      "decimals": null,
+      "input": null,
+      "expect": {
+        "reason": "invalid_request"
+      }
+    },
+    {
+      "name": "number slot without input",
+      "text": "1",
+      "slotType": "number",
+      "decimals": null,
+      "input": null,
+      "expect": {
+        "reason": "invalid_value"
+      }
+    },
+    {
+      "name": "bool slot takes no input",
+      "text": "1",
+      "slotType": "bool",
+      "decimals": null,
+      "input": null,
+      "expect": {
+        "reason": "invalid_value"
+      }
+    },
+    {
+      "name": "state slot takes no input",
+      "text": "1",
+      "slotType": "state",
+      "decimals": null,
+      "input": null,
+      "expect": {
+        "reason": "invalid_value"
+      }
     }
-  },
-  {
-    "name": "over 128 characters even when malformed",
-    "text": "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ",
-    "slotType": "bool",
-    "decimals": null,
-    "input": null,
-    "expect": {
-      "reason": "invalid_request"
+  ],
+  "steps": [
+    {
+      "name": "up from the typed value",
+      "text": "12.3",
+      "current": null,
+      "direction": "up",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 100,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "12.8"
+      }
+    },
+    {
+      "name": "down from the typed value",
+      "text": "12.3",
+      "current": null,
+      "direction": "down",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 100,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "11.8"
+      }
+    },
+    {
+      "name": "typed value with fewer digits is written with decimals digits",
+      "text": "12",
+      "current": null,
+      "direction": "up",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 100,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "12.5"
+      }
+    },
+    {
+      "name": "empty input starts from the Good value rounded to decimals",
+      "text": "",
+      "current": 12.34,
+      "direction": "up",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 100,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "12.8"
+      }
+    },
+    {
+      "name": "empty input rounds half away from zero",
+      "text": "",
+      "current": 12.25,
+      "direction": "up",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 100,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "12.8"
+      }
+    },
+    {
+      "name": "empty input rounds a negative half away from zero",
+      "text": "",
+      "current": -2.25,
+      "direction": "up",
+      "decimals": 1,
+      "input": {
+        "min": -10,
+        "max": 10,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "-1.8"
+      }
+    },
+    {
+      "name": "empty input with a Good value outside the range stops at the end",
+      "text": "",
+      "current": 150,
+      "direction": "up",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 100,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "100.0"
+      }
+    },
+    {
+      "name": "up stops at max",
+      "text": "99.8",
+      "current": null,
+      "direction": "up",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 100,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "100.0"
+      }
+    },
+    {
+      "name": "down stops at min",
+      "text": "0.3",
+      "current": null,
+      "direction": "down",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 100,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "0.0"
+      }
+    },
+    {
+      "name": "at max stays at max",
+      "text": "100",
+      "current": null,
+      "direction": "up",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 100,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "100.0"
+      }
+    },
+    {
+      "name": "decimals 0",
+      "text": "12",
+      "current": null,
+      "direction": "up",
+      "decimals": 0,
+      "input": {
+        "min": 0,
+        "max": 60,
+        "step": 5
+      },
+      "expect": {
+        "text": "17"
+      }
+    },
+    {
+      "name": "decimals 0 from the Good value",
+      "text": "",
+      "current": 12.5,
+      "direction": "down",
+      "decimals": 0,
+      "input": {
+        "min": 0,
+        "max": 60,
+        "step": 5
+      },
+      "expect": {
+        "text": "8"
+      }
+    },
+    {
+      "name": "decimals 2",
+      "text": "1.25",
+      "current": null,
+      "direction": "up",
+      "decimals": 2,
+      "input": {
+        "min": 0,
+        "max": 10,
+        "step": 0.05
+      },
+      "expect": {
+        "text": "1.30"
+      }
+    },
+    {
+      "name": "decimals 2 is exact where floats are not (0.1 + 0.2)",
+      "text": "0.1",
+      "current": null,
+      "direction": "up",
+      "decimals": 2,
+      "input": {
+        "min": 0,
+        "max": 1,
+        "step": 0.2
+      },
+      "expect": {
+        "text": "0.30"
+      }
+    },
+    {
+      "name": "negative crosses zero",
+      "text": "0.2",
+      "current": null,
+      "direction": "down",
+      "decimals": 1,
+      "input": {
+        "min": -10,
+        "max": 10,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "-0.3"
+      }
+    },
+    {
+      "name": "negative up to zero is not negative zero",
+      "text": "-0.5",
+      "current": null,
+      "direction": "up",
+      "decimals": 1,
+      "input": {
+        "min": -10,
+        "max": 10,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "0.0"
+      }
+    },
+    {
+      "name": "typed negative zero",
+      "text": "-0.0",
+      "current": null,
+      "direction": "up",
+      "decimals": 1,
+      "input": {
+        "min": -10,
+        "max": 0,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "0.0"
+      }
+    },
+    {
+      "name": "Good value rounding to negative zero",
+      "text": "",
+      "current": -0.04,
+      "direction": "down",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 10,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "0.0"
+      }
+    },
+    {
+      "name": "negative stops at min",
+      "text": "-9.8",
+      "current": null,
+      "direction": "down",
+      "decimals": 1,
+      "input": {
+        "min": -10,
+        "max": 10,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "-10.0"
+      }
+    },
+    {
+      "name": "invalid, unreadable input",
+      "text": "abc",
+      "current": null,
+      "direction": "up",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 100,
+        "step": 0.5
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
+    },
+    {
+      "name": "invalid, input with more digits than decimals",
+      "text": "12.34",
+      "current": null,
+      "direction": "up",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 100,
+        "step": 0.5
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
+    },
+    {
+      "name": "invalid, input outside the range",
+      "text": "200",
+      "current": null,
+      "direction": "down",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 100,
+        "step": 0.5
+      },
+      "expect": {
+        "reason": "out_of_range"
+      }
+    },
+    {
+      "name": "invalid, full-width digits",
+      "text": "１２",
+      "current": null,
+      "direction": "up",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 100,
+        "step": 0.5
+      },
+      "expect": {
+        "reason": "invalid_value"
+      }
+    },
+    {
+      "name": "invalid, empty input without a Good value",
+      "text": "",
+      "current": null,
+      "direction": "up",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 100,
+        "step": 0.5
+      },
+      "expect": {
+        "reason": "no_value"
+      }
+    },
+    {
+      "name": "bound near 2^53 units stays exact",
+      "text": "4503599627.000011",
+      "direction": "up",
+      "current": null,
+      "decimals": 6,
+      "input": {
+        "min": 0,
+        "max": 4503599627.000011,
+        "step": 1e-6
+      },
+      "expect": {
+        "text": "4503599627.000011"
+      }
+    },
+    {
+      "name": "step down near 2^53 units stays exact",
+      "text": "4503599627.000011",
+      "direction": "down",
+      "current": null,
+      "decimals": 6,
+      "input": {
+        "min": 0,
+        "max": 4503599627.000011,
+        "step": 1e-6
+      },
+      "expect": {
+        "text": "4503599627.000010"
+      }
+    },
+    {
+      "name": "good value on a halfway digit rounds away from zero",
+      "text": "",
+      "current": 1.005,
+      "direction": "up",
+      "decimals": 2,
+      "input": {
+        "min": 0,
+        "max": 10,
+        "step": 0.01
+      },
+      "expect": {
+        "text": "1.02"
+      }
+    },
+    {
+      "name": "negative good value on a halfway digit rounds away from zero",
+      "text": "",
+      "current": -1.005,
+      "direction": "up",
+      "decimals": 2,
+      "input": {
+        "min": -10,
+        "max": 10,
+        "step": 0.01
+      },
+      "expect": {
+        "text": "-1.00"
+      }
+    },
+    {
+      "name": "negative good value halfway then down",
+      "text": "",
+      "current": -1.005,
+      "direction": "down",
+      "decimals": 2,
+      "input": {
+        "min": -10,
+        "max": 10,
+        "step": 0.01
+      },
+      "expect": {
+        "text": "-1.02"
+      }
+    },
+    {
+      "name": "good value above the range beyond 2^53 units stays exact",
+      "text": "",
+      "current": 900719925474099.5,
+      "direction": "down",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 900719925474099.2,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "900719925474099.0"
+      }
+    },
+    {
+      "name": "typed value near 2^53 units keeps its digits (up)",
+      "text": "9007199253.000001",
+      "direction": "up",
+      "current": null,
+      "decimals": 6,
+      "input": {
+        "min": 0,
+        "max": 9007199254,
+        "step": 1e-6
+      },
+      "expect": {
+        "text": "9007199253.000002"
+      }
+    },
+    {
+      "name": "typed value near 2^53 units keeps its digits (down)",
+      "text": "9007199253.000001",
+      "direction": "down",
+      "current": null,
+      "decimals": 6,
+      "input": {
+        "min": 0,
+        "max": 9007199254,
+        "step": 1e-6
+      },
+      "expect": {
+        "text": "9007199253.000000"
+      }
+    },
+    {
+      "name": "stepping again from a stepped text near 2^53 units",
+      "text": "9007199253.000002",
+      "direction": "up",
+      "current": null,
+      "decimals": 6,
+      "input": {
+        "min": 0,
+        "max": 9007199254,
+        "step": 1e-6
+      },
+      "expect": {
+        "text": "9007199253.000003"
+      }
     }
-  },
-  {
-    "name": "number slot without input",
-    "text": "1",
-    "slotType": "number",
-    "decimals": null,
-    "input": null,
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "bool slot takes no input",
-    "text": "1",
-    "slotType": "bool",
-    "decimals": null,
-    "input": null,
-    "expect": {
-      "reason": "invalid_value"
-    }
-  },
-  {
-    "name": "state slot takes no input",
-    "text": "1",
-    "slotType": "state",
-    "decimals": null,
-    "input": null,
-    "expect": {
-      "reason": "invalid_value"
-    }
-  }
-]
+  ]
+}

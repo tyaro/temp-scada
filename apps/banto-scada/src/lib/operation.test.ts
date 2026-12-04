@@ -12,6 +12,8 @@ import {
   outcomeText,
   parseOperationInput,
   reasonText,
+  selectedButtonIndex,
+  stepOperationInput,
   SENDING_TEXT,
   UNRECORDED_TEXT,
   type OperationView,
@@ -145,7 +147,7 @@ type InputCase = {
   input: { min: number; max: number } | null;
   expect: { value: number; fractional: boolean } | { reason: string };
 };
-it.each(inputCases as InputCase[])(
+it.each(inputCases.inputs as InputCase[])(
   "operation input shared contract: $name",
   ({ text, slotType, decimals, input, expect: expected }) => {
     expect(parseOperationInput(text, slotType, decimals, input)).toEqual(
@@ -155,6 +157,85 @@ it.each(inputCases as InputCase[])(
     );
   },
 );
+
+type StepCase = {
+  name: string;
+  text: string;
+  current: number | null;
+  direction: "up" | "down";
+  decimals: number;
+  input: { min: number; max: number; step: number };
+  expect: { text: string } | { reason: string };
+};
+it.each(inputCases.steps as StepCase[])(
+  "operation step shared contract: $name",
+  ({ text, current, direction, decimals, input, expect: expected }) => {
+    const result = stepOperationInput(
+      text,
+      current,
+      direction === "up" ? 1 : -1,
+      {
+        min: input.min,
+        max: input.max,
+        step: { size: input.step, decimals },
+      },
+    );
+    expect(result).toEqual(
+      "reason" in expected
+        ? { ok: false, reason: expected.reason }
+        : { ok: true, text: expected.text },
+    );
+    // 増減で作った値は、今の入力の検査を通る。
+    if (result.ok)
+      expect(
+        parseOperationInput(result.text, "number", decimals, input).ok,
+      ).toBe(true);
+  },
+);
+
+it("carries the step and scale decimals of a stepped input", () => {
+  const doc = project();
+  const pump = doc.equipment!.find((item) => item.id === PUMP)!;
+  const kind = doc.equipmentTypes!.find((item) => item.id === pump.typeId)!;
+  const slot = kind.slots.find((item) => item.name === "speedSp")!;
+  slot.scale = { min: 0, max: 60, decimals: 1 };
+  slot.write!.input = { min: 0, max: 60, step: 0.5 };
+  expect(
+    operationRows(doc, PUMP).find((row) => row.slotName === "speedSp")?.input,
+  ).toEqual({ min: 0, max: 60, step: { size: 0.5, decimals: 1 } });
+});
+
+it("marks the button whose value is the Good current value", () => {
+  const [command, speed] = operationRows(project(), PUMP);
+  const good = (value: boolean | number) =>
+    ({
+      state: "good",
+      label: "",
+      text: String(value),
+      value:
+        typeof value === "boolean"
+          ? { type: "bool", value }
+          : { type: "number", value },
+    }) as unknown as SlotPresentation;
+  expect(selectedButtonIndex(command, good(true))).toBe(0);
+  expect(selectedButtonIndex(command, good(false))).toBe(1);
+  // 数の slot のボタン（停止の -1）はモードではない。
+  expect(selectedButtonIndex(speed, good(-1))).toBeNull();
+  const mode = {
+    slotName: "mode",
+    slotType: "state" as const,
+    label: "モード",
+    buttons: [
+      { index: 0, label: "手動", value: 0 },
+      { index: 1, label: "自動", value: 1 },
+    ],
+    input: null,
+  };
+  expect(selectedButtonIndex(mode, good(1))).toBe(1);
+  expect(selectedButtonIndex(mode, good(2))).toBeNull();
+  expect(selectedButtonIndex(command, slotPresentation("stale"))).toBeNull();
+  expect(selectedButtonIndex(command, slotPresentation("bad"))).toBeNull();
+});
 
 it("builds the host request with exactly one of a button and an input", () => {
   const target = {

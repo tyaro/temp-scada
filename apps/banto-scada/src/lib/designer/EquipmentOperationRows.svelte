@@ -2,14 +2,18 @@
   import { tick } from "svelte";
   import { Modal } from "@banto/ui";
   import type { Project } from "../project";
+  import type { SlotPresentation } from "../slot-presentation";
   import { resolveEquipmentSlot, type EquipmentContext } from "../symbol-slots";
   import {
     buildOperationRequest,
     confirmationContent,
     inputDecimals,
     operationRows,
+    isModeRow,
     parseOperationInput,
     reasonText,
+    selectedButtonIndex,
+    stepOperationInput,
     type ConfirmationContent,
     type OperationChoice,
     type OperationRow,
@@ -109,6 +113,31 @@
       equipmentContext,
     );
 
+  const goodNumber = (display: SlotPresentation) =>
+    display.state === "good" && display.value.type === "number"
+      ? display.value.value
+      : null;
+
+  /** ▲▼（F1b-2）: 入力欄を刻みだけ変える。書くのは今までどおり「設定」から。 */
+  function stepInput(row: OperationRow, direction: 1 | -1) {
+    const input = row.input;
+    if (notice.disabled || !input?.step) return;
+    const result = stepOperationInput(
+      inputs[row.slotName] ?? "",
+      goodNumber(current(row)),
+      direction,
+      { min: input.min, max: input.max, step: input.step },
+    );
+    if (!result.ok) {
+      // 起点が無い（入力欄が空で Good でない）ときは押せないので文は出さない。
+      if (result.reason !== "no_value")
+        inputErrors[row.slotName] = reasonText(result.reason);
+      return;
+    }
+    inputErrors[row.slotName] = undefined;
+    inputs[row.slotName] = result.text;
+  }
+
   async function ask(row: OperationRow, choice: OperationChoice) {
     if (notice.disabled || !equipment) return;
     let expectedValue: boolean | number;
@@ -206,6 +235,7 @@
     <ul>
       {#each rows as row (row.slotName)}
         {@const display = current(row)}
+        {@const selected = selectedButtonIndex(row, display)}
         {@const status = rowStatus(
           latestOf(row.slotName),
           answers[row.slotName] ?? null,
@@ -221,8 +251,15 @@
           </div>
           <div class="controls">
             {#each row.buttons as button (button.index)}
+              <!-- モードの強調（F1b-2）。選択中も押せる（同じ値の書き直し）。 -->
               <button
                 type="button"
+                class:selected={selected === button.index}
+                aria-pressed={isModeRow(row)
+                  ? selected === button.index
+                    ? "true"
+                    : "false"
+                  : undefined}
                 disabled={!!notice.disabled}
                 onclick={() => ask(row, { buttonIndex: button.index })}
                 >{button.label}</button
@@ -243,7 +280,28 @@
                   disabled={!!notice.disabled}
                   bind:value={inputs[row.slotName]}
                   aria-invalid={inputErrors[row.slotName] ? "true" : undefined}
-                /><button type="submit" disabled={!!notice.disabled}
+                />{#if row.input.step}
+                  {@const noOrigin =
+                    !(inputs[row.slotName] ?? "") &&
+                    goodNumber(display) === null}
+                  <button
+                    type="button"
+                    class="step"
+                    data-operation-step="up"
+                    aria-label={`${row.label}を増やす`}
+                    title={`${row.input.step.size} 増やす`}
+                    disabled={!!notice.disabled || noOrigin}
+                    onclick={() => stepInput(row, 1)}>▲</button
+                  ><button
+                    type="button"
+                    class="step"
+                    data-operation-step="down"
+                    aria-label={`${row.label}を減らす`}
+                    title={`${row.input.step.size} 減らす`}
+                    disabled={!!notice.disabled || noOrigin}
+                    onclick={() => stepInput(row, -1)}>▼</button
+                  >
+                {/if}<button type="submit" disabled={!!notice.disabled}
                   >設定</button
                 >
               </form>
@@ -369,6 +427,16 @@
   }
   input {
     width: 8em;
+  }
+  /* モードの強調（F1b-2）: 選択中のボタンを塗る。 */
+  .selected {
+    background: var(--banto-primary-solid);
+    border-color: var(--banto-primary-solid);
+    color: var(--banto-on-solid);
+    font-weight: bold;
+  }
+  .step {
+    min-width: 2em;
   }
   .confirm {
     display: grid;
