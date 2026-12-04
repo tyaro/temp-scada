@@ -148,3 +148,50 @@ for (const theme of ["light", "dark"] as const)
     await expect(bar("mv").locator("[data-level-marker]")).toHaveCount(1);
     await expect(bar("sv").locator("[data-level-fill]")).toHaveCount(1);
   });
+
+// オーナーのレビュー（P3）: 狭い小窓で 4 本が横にはみ出さず、折り返して 4 本目まで見える。
+test("four scale bars wrap inside a narrow faceplate", async ({ page }) => {
+  await page.setViewportSize({ width: 300, height: 900 });
+  await fixtureEntry(page);
+  await page.goto("/");
+  const project = pidProject();
+  project.equipmentTypes[0].slots.push({
+    name: "out",
+    type: "number",
+    direction: "read",
+    scale: { min: 0, max: 100, unit: "%" },
+  });
+  project.equipment[0].bindings.push({
+    slotName: "out",
+    externalName: "Demo.OUT",
+  });
+  await openProject(page, {
+    name: "pid4.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(project)),
+  });
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "機器の読取詳細", exact: true })
+    .click();
+  const picker = page.getByRole("dialog", {
+    name: "機器の読取詳細を開く",
+    exact: true,
+  });
+  await picker.locator(`input[value="${pump.id}"]`).check();
+  await picker.getByRole("button", { name: "小窓を表示", exact: true }).click();
+  const popup = page.locator(
+    `[data-preview-popup="${pump.id}"][data-popup-kind="equipment"]`,
+  );
+  const bars = popup.locator("[data-faceplate-bar]");
+  await expect(bars).toHaveCount(4);
+  const box = (await popup.boundingBox())!;
+  const group = popup.locator('[role="group"][aria-label="機器の計器の棒"]');
+  const scroll = await group.evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(scroll).toBeLessThanOrEqual(0);
+  const last = (await bars.nth(3).boundingBox())!;
+  expect(last.x + last.width).toBeLessThanOrEqual(box.x + box.width);
+  await expect(bars.nth(3).locator(".heading")).toBeInViewport();
+});

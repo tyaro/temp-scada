@@ -84,7 +84,9 @@
 <style>
   .bars {
     display: flex;
-    gap: 12px;
+    /* 狭い小窓（幅 320px 未満）では 4 本が横に収まらないので折り返す。 */
+    flex-wrap: wrap;
+    gap: 8px 12px;
     margin: 0 0 8px;
     padding: 8px 0;
     border-top: 1px solid var(--banto-border);
