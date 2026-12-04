@@ -44,7 +44,8 @@ it("始点・終点を anchor へ吸着させ、途中はグリッドの点を�
   const project = fresh();
   const objects = screenOf(project).objects;
   let draft: LineDraft = emptyDraft("pipe");
-  let step = clickDraft(draft, objects, at(184, 223));
+  // 辺の上の隣の位置（1/8 刻み、#313 P1）より中央に近い所を押す。
+  let step = clickDraft(draft, objects, at(184, 221));
   expect(step.finished).toBeNull();
   expect(step.draft.points).toEqual([{ x: 180, y: 220 }]);
   expect(step.draft.start).toEqual({
@@ -58,7 +59,7 @@ it("始点・終点を anchor へ吸着させ、途中はグリッドの点を�
     { x: 270, y: 220 },
     { x: 270, y: 320 },
   ]);
-  step = clickDraft(draft, objects, at(355, 317));
+  step = clickDraft(draft, objects, at(355, 319));
   expect(step.draft).toEqual(emptyDraft("pipe"));
   expect(step.finished).toEqual({
     kind: "pipe",
@@ -94,9 +95,18 @@ it("終点の候補は始点の接続を含めて検査し、解決できない 
   const project = fresh();
   const objects = screenOf(project).objects;
   // 2 点の線で始点と同じ anchor へ終点を寄せても吸着しない（両端が同じ点になる）。
+  // 同じ辺の隣の位置 (180,225) は半径の外にする（#313 P1）。
   const draft = clickDraft(emptyDraft("line"), objects, at(180, 220)).draft;
   expect(draft.start?.anchor).toBe("right");
-  expect(draftPointer(draft, objects, at(182, 221)).snap).toBeNull();
+  expect(
+    draftPointer(draft, objects, at(182, 221, { radius: 4 })).snap,
+  ).toBeNull();
+  // 半径を広げると、同じ辺の隣の位置へ吸着する。
+  expect(draftPointer(draft, objects, at(182, 221)).snap?.connection).toEqual({
+    targetObjectId: pump(project, 0).id,
+    anchor: "right",
+    at: 0.625,
+  });
 });
 
 it("直前の頂点の再クリック（ダブルクリック）で確定し、2 点未満では確定しない", () => {
@@ -317,9 +327,10 @@ it("終点は anchor の実座標で検査する。丸めで始点に重なる�
       end: { targetObjectId: b.id, anchor: "left" },
     },
   });
-  // 始点と同じ anchor だけが半径にあるときは吸着しない。
+  // 始点と同じ anchor だけが半径にあるときは吸着しない（同じ辺の隣の位置 (96,101) は
+  // 半径の外、#313 P1）。
   expect(
-    draftPointer(draft, screenOf(project).objects, at32(96, 97, { radius: 5 }))
+    draftPointer(draft, screenOf(project).objects, at32(96, 97, { radius: 3 }))
       .snap,
   ).toBeNull();
 });

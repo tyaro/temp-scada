@@ -6,6 +6,7 @@
     type ConnectionAnchor,
     isConnectionTarget,
     connectionTargetLabel,
+    connectionAnchorLabel,
   } from "../connections";
   import type { createDraftGuard } from "./drafts.svelte";
   let {
@@ -52,7 +53,7 @@
 <section aria-label="配管の接続設定">
   <h3>配管の接続</h3>
   <p>
-    Symbol配置・矩形・楕円・多角形の上・右・下・左・中心へ接続します（多角形の上下左右は、枠の中央を通る線と外周の交点）。移動・回転・サイズ変更に端点が追従し、中間点はその場に残ります。
+    Symbol配置・矩形・楕円・多角形の上・右・下・左・中心へ接続します（多角形の上下左右は、枠の中央を通る線と外周の交点）。辺の上の位置は、線の端を辺へドラッグして選びます（ここで同じ接続先・辺を適用し直しても位置は保ちます）。移動・回転・サイズ変更に端点が追従し、中間点はその場に残ります。
   </p>
   {#if disabledReason}<p>{disabledReason}</p>{/if}
   {#if !targets.length}<p>
@@ -85,7 +86,7 @@
         <legend>{label}</legend>
         <p class="current">
           {current && target
-            ? `接続中：${targetLabel(target)}／${labels[current.anchor]}`
+            ? `接続中：${targetLabel(target)}／${connectionAnchorLabel(current)}`
             : "接続なし"}
         </p>
         <label class="banto-field banto-field--stacked"

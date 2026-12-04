@@ -9,6 +9,7 @@
   import {
     CONNECTION_SNAP_PX,
     findConnectionSnap,
+    centeredSnap,
     snappableEndpoint,
     withConnection,
     type ConnectionSnap,
@@ -1221,12 +1222,13 @@
       {/if}
     {/if}
     {#if object && vertexSnap && vertexDrag?.id === object.id}
-      <!-- #306 E3: 離すとつながる anchor。色は選択色、太さは表示の倍率によらない。 -->
+      <!-- #306 E3: 離すとつながる anchor。色は選択色、太さは表示の倍率によらない。
+           辺の中央（at 無し）だけ今の大きさで強調し、ほかの位置は小さい輪（#313 P1）。 -->
       <circle
         class="connection-snap"
         cx={vertexSnap.point.x}
         cy={vertexSnap.point.y}
-        r={10 / viewScale}
+        r={(centeredSnap(vertexSnap) ? 10 : 6) / viewScale}
         fill="none"
         stroke="var(--canvas-accent)"
         stroke-width="2"
@@ -1234,6 +1236,7 @@
         pointer-events="none"
         data-snap-target-id={vertexSnap.connection.targetObjectId}
         data-snap-anchor={vertexSnap.connection.anchor}
+        data-snap-at={vertexSnap.connection.at}
       />
     {/if}
     {#if object && !object.locked && object.visible !== false && "width" in object && object.shape.type === "polygon"}

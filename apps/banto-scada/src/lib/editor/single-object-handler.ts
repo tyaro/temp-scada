@@ -1,4 +1,8 @@
-import { connectedVertex, remapConnections } from "../connections";
+import {
+  connectedVertex,
+  normalizeEndpointConnection,
+  remapConnections,
+} from "../connections";
 import { normalizeTextNewlines } from "../text-content";
 import { reorderUnit } from "./group-handler";
 import {
@@ -49,7 +53,10 @@ export function applySingleObjectCommand(
       throw new Error("接続先の指定が不正です");
     const connections = { ...object.shape.connections };
     if (command.connection === null) delete connections[command.endpoint];
-    else connections[command.endpoint] = structuredClone(command.connection);
+    else
+      connections[command.endpoint] = normalizeEndpointConnection(
+        structuredClone(command.connection),
+      );
     if (connections.start || connections.end)
       object.shape.connections = connections;
     else delete object.shape.connections;

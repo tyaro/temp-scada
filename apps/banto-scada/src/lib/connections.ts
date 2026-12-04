@@ -6,6 +6,8 @@ import type {
   SymbolDefinition,
 } from "./project";
 import {
+  CONNECTION_DEFAULT_AT,
+  validConnectionAt,
   connectionAnchorPoint,
   isConnectionTarget,
   followPolylineEndpoints,
@@ -51,6 +53,37 @@ export type ConnectionEnd = "start" | "end";
 export interface EndpointConnection {
   targetObjectId: string;
   anchor: import("./connection-geometry").ConnectionAnchor;
+  /** 辺の上の位置（0 < at < 1、辺の anchor だけ）。無い＝0.5。0.5 は保存しない（#313 P1）。 */
+  at?: number;
+}
+const anchorLabels: Record<
+  import("./connection-geometry").ConnectionAnchor,
+  string
+> = { top: "上", right: "右", bottom: "下", left: "左", center: "中心" };
+/** 接続先の辺と位置の表示（例「左 · 25%」）。中央（`at` 無し）は辺だけ。 */
+export function connectionAnchorLabel(
+  connection: Pick<EndpointConnection, "anchor" | "at">,
+): string {
+  const edge = anchorLabels[connection.anchor];
+  return connection.at === undefined
+    ? edge
+    : `${edge} · ${Math.round(connection.at * 1000) / 10}%`;
+}
+/**
+ * 保存の前の正規化。`at` が 0.5 なら消す（同じ形に 2 つの書き方を作らない）。`at` は辺の
+ * anchor だけに、0 より大きく 1 より小さい数で持てる。
+ */
+export function normalizeEndpointConnection(
+  connection: EndpointConnection,
+): EndpointConnection {
+  if (connection.at === undefined) return connection;
+  if (connection.anchor === "center" || !validConnectionAt(connection.at))
+    throw new Error(
+      "辺の上の接続位置は上・右・下・左の接続で、0より大きく1より小さい数にしてください",
+    );
+  if (connection.at !== CONNECTION_DEFAULT_AT) return connection;
+  const { at: _at, ...rest } = connection;
+  return rest;
 }
 export interface LineConnections {
   start?: EndpointConnection;
@@ -83,7 +116,11 @@ function targets(
       throw new Error(
         `接続先（Symbol配置・矩形・楕円・多角形）が見つかりません（配管: ${object.name ?? object.id}）。先に接続を解除するか、参照中の線も一緒に削除してください。`,
       );
-    result[end] = connectionAnchorPoint(target, connection.anchor);
+    result[end] = connectionAnchorPoint(
+      target,
+      connection.anchor,
+      connection.at,
+    );
   }
   return result;
 }
@@ -198,6 +235,7 @@ export function connectionUsages(
                   name: object.name,
                   end,
                   anchor: object.shape.connections[end]!.anchor,
+                  at: object.shape.connections[end]!.at,
                 },
               ]
             : [],

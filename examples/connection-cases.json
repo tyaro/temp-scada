@@ -1862,5 +1862,285 @@
         }
       }
     ]
+  },
+  {
+    "name": "at-both-ends",
+    "valid": true,
+    "patches": [
+      {
+        "path": "/screens/0/objects/2/shape/connections/start/at",
+        "value": 0.25
+      },
+      {
+        "path": "/screens/0/objects/2/shape/points/0",
+        "value": {
+          "x": 180,
+          "y": 210
+        }
+      },
+      {
+        "path": "/screens/0/objects/2/shape/connections/end/at",
+        "value": 0.75
+      },
+      {
+        "path": "/screens/0/objects/2/shape/points/3",
+        "value": {
+          "x": 360,
+          "y": 330
+        }
+      }
+    ]
+  },
+  {
+    "name": "at-stale-endpoint",
+    "valid": false,
+    "patches": [
+      {
+        "path": "/screens/0/objects/2/shape/connections/start/at",
+        "value": 0.25
+      }
+    ]
+  },
+  {
+    "name": "at-explicit-center-is-not-saved",
+    "valid": false,
+    "patches": [
+      {
+        "path": "/screens/0/objects/2/shape/connections/start/at",
+        "value": 0.5
+      }
+    ]
+  },
+  {
+    "name": "at-zero",
+    "valid": false,
+    "patches": [
+      {
+        "path": "/screens/0/objects/2/shape/connections/start/at",
+        "value": 0
+      },
+      {
+        "path": "/screens/0/objects/2/shape/points/0",
+        "value": {
+          "x": 180,
+          "y": 200
+        }
+      }
+    ]
+  },
+  {
+    "name": "at-one",
+    "valid": false,
+    "patches": [
+      {
+        "path": "/screens/0/objects/2/shape/connections/start/at",
+        "value": 1
+      },
+      {
+        "path": "/screens/0/objects/2/shape/points/0",
+        "value": {
+          "x": 180,
+          "y": 240
+        }
+      }
+    ]
+  },
+  {
+    "name": "at-not-a-number",
+    "valid": false,
+    "patches": [
+      {
+        "path": "/screens/0/objects/2/shape/connections/start/at",
+        "value": "0.25"
+      }
+    ]
+  },
+  {
+    "name": "at-on-center-anchor",
+    "valid": false,
+    "patches": [
+      {
+        "path": "/screens/0/objects/2/shape/connections/start/anchor",
+        "value": "center"
+      },
+      {
+        "path": "/screens/0/objects/2/shape/connections/start/at",
+        "value": 0.25
+      },
+      {
+        "path": "/screens/0/objects/2/shape/points/0",
+        "value": {
+          "x": 140,
+          "y": 220
+        }
+      }
+    ]
+  },
+  {
+    "name": "at-rectangle-rotated-90",
+    "valid": true,
+    "patches": [
+      {
+        "path": "/screens/0/objects/0",
+        "value": {
+          "id": "0199fd00-0000-7000-8000-000000000001",
+          "order": 0,
+          "name": "箱1",
+          "x": 100,
+          "y": 200,
+          "width": 80,
+          "height": 40,
+          "rotation": 90,
+          "shape": {
+            "type": "rectangle",
+            "paint": {
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "type": "solid",
+                  "color": "#83bfcd",
+                  "alpha": 1
+                }
+              },
+              "stroke": {
+                "color": "#112233",
+                "width": 2
+              }
+            }
+          }
+        }
+      },
+      {
+        "path": "/screens/0/objects/2/shape/connections/start/at",
+        "value": 0.25
+      },
+      {
+        "path": "/screens/0/objects/2/shape/points/0",
+        "value": {
+          "x": 150,
+          "y": 260
+        }
+      }
+    ]
+  },
+  {
+    "name": "at-ellipse-top",
+    "valid": true,
+    "patches": [
+      {
+        "path": "/screens/0/objects/0",
+        "value": {
+          "id": "0199fd00-0000-7000-8000-000000000001",
+          "order": 0,
+          "name": "箱1",
+          "x": 100,
+          "y": 200,
+          "width": 80,
+          "height": 40,
+          "rotation": 0,
+          "shape": {
+            "type": "ellipse",
+            "paint": {
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "type": "solid",
+                  "color": "#83bfcd",
+                  "alpha": 1
+                }
+              },
+              "stroke": {
+                "color": "#112233",
+                "width": 2
+              }
+            }
+          }
+        }
+      },
+      {
+        "path": "/screens/0/objects/2/shape/connections/start/anchor",
+        "value": "top"
+      },
+      {
+        "path": "/screens/0/objects/2/shape/connections/start/at",
+        "value": 0.25
+      },
+      {
+        "path": "/screens/0/objects/2/shape/points/0",
+        "value": {
+          "x": 120,
+          "y": 202.67949192431124
+        }
+      }
+    ]
+  },
+  {
+    "name": "at-polygon-diamond-left",
+    "valid": true,
+    "patches": [
+      {
+        "path": "/screens/0/objects/0",
+        "value": {
+          "id": "0199fd00-0000-7000-8000-000000000001",
+          "order": 0,
+          "name": "箱1",
+          "x": 100,
+          "y": 200,
+          "width": 80,
+          "height": 40,
+          "rotation": 0,
+          "shape": {
+            "type": "polygon",
+            "points": [
+              {
+                "x": 0.5,
+                "y": 0
+              },
+              {
+                "x": 1,
+                "y": 0.5
+              },
+              {
+                "x": 0.5,
+                "y": 1
+              },
+              {
+                "x": 0,
+                "y": 0.5
+              }
+            ],
+            "paint": {
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "type": "solid",
+                  "color": "#83bfcd",
+                  "alpha": 1
+                }
+              },
+              "stroke": {
+                "color": "#112233",
+                "width": 2
+              }
+            }
+          }
+        }
+      },
+      {
+        "path": "/screens/0/objects/2/shape/connections/start/anchor",
+        "value": "left"
+      },
+      {
+        "path": "/screens/0/objects/2/shape/connections/start/at",
+        "value": 0.25
+      },
+      {
+        "path": "/screens/0/objects/2/shape/points/0",
+        "value": {
+          "x": 120,
+          "y": 210
+        }
+      }
+    ]
   }
 ]

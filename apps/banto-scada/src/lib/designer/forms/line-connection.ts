@@ -49,11 +49,18 @@ export function lineConnectionCommand(
   const anchor = input.data.get("connectionAnchor");
   if (!CONNECTION_ANCHORS.includes(anchor as ConnectionAnchor))
     throw new Error("接続位置を選んでください");
+  // 同じ接続先・同じ辺を適用し直すときは、吸着で選んだ辺の上の位置（at）を保つ（#313 P1）。
+  const current = context.selected.shape.connections?.[input.endpoint];
+  const keepAt =
+    current?.at !== undefined &&
+    current.targetObjectId === targetId &&
+    current.anchor === anchor;
   return {
     ...base,
     connection: {
       targetObjectId: targetId,
       anchor: anchor as ConnectionAnchor,
+      ...(keepAt ? { at: current.at } : {}),
     },
   };
 }

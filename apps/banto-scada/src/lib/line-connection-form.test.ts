@@ -125,3 +125,29 @@ it("rejects an IME draft during prevalidation before any form can commit", () =>
     lineConnectionCommand({ ...input, composing: true }, context),
   ).toThrow("文字変換");
 });
+it("keeps the snapped edge position only when the same target and edge are applied again (#313 P1)", () => {
+  const { input, context } = fixture();
+  const selected = structuredClone(context.selected) as any;
+  const target = context.objects[1].id;
+  selected.shape.connections.start = {
+    targetObjectId: target,
+    anchor: "top",
+    at: 0.25,
+  };
+  const same = lineConnectionCommand(input, { ...context, selected });
+  expect(same).toMatchObject({
+    connection: { targetObjectId: target, anchor: "top", at: 0.25 },
+  });
+  const otherEdge = lineConnectionCommand(
+    {
+      ...input,
+      data: {
+        get: (key: string) => (key === "connectionTarget" ? target : "left"),
+      },
+    },
+    { ...context, selected },
+  );
+  expect(
+    otherEdge.type === "set-line-connection" && otherEdge.connection,
+  ).toEqual({ targetObjectId: target, anchor: "left" });
+});
