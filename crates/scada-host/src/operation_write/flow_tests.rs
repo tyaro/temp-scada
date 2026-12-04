@@ -15,7 +15,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
 use super::tests::{
-    button, input, project, COMMAND_TAG, DIGEST, MODE_TAG, PROJECT_ID, PUMP, SPEED_TAG,
+    button, gated_project, input, project, COMMAND_TAG, DIGEST, GATED_TAG, MODE_TAG, PROJECT_ID,
+    PUMP, SPEED_TAG,
 };
 use super::*;
 use crate::auth_phase::{AuthHost, Checkpoint};
@@ -91,6 +92,10 @@ struct HubState {
     writes: Mutex<Vec<(String, Value)>>,
     catalog_hold: Hold,
     write_hold: Hold,
+    /// `GET /api/v1/values` (#311 F4a): `(external name, v, q)` and the
+    /// status it answers with.
+    values: Mutex<Vec<(&'static str, Option<f64>, &'static str)>>,
+    values_status: AtomicU16,
 }
 
 struct Hub {
@@ -122,6 +127,8 @@ impl Hub {
             writes: Mutex::new(Vec::new()),
             catalog_hold: Hold::default(),
             write_hold: Hold::default(),
+            values: Mutex::new(vec![(MODE_TAG, Some(2.0), "good")]),
+            values_status: AtomicU16::new(200),
         });
         let shared = state.clone();
         let task = tokio::spawn(async move {
@@ -220,6 +227,18 @@ async fn serve(mut stream: TcpStream, state: Arc<HubState>) {
             "collection_mode": "configured", "tags": rows});
         let status = state.catalog_status.load(Ordering::SeqCst);
         respond(&mut stream, status, &catalog.to_string()).await;
+    } else if head.starts_with("GET /api/v1/values?") {
+        let rows: Vec<Value> = state
+            .values
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(tag, v, q)| json!({"tag": tag, "v": v, "q": q, "t": 1, "value_source": "real"}))
+            .collect();
+        let body = json!({"revision": state.revision.load(Ordering::SeqCst), "t": 1,
+            "run_id": 1, "collection_mode": "configured", "values": rows});
+        let status = state.values_status.load(Ordering::SeqCst);
+        respond(&mut stream, status, &body.to_string()).await;
     } else if head.starts_with("GET /api/v1/status ") {
         let (status, body) = *state.status.lock().unwrap();
         respond(&mut stream, status, body).await;
@@ -281,7 +300,7 @@ struct Fixture {
     log: Arc<OperationLog>,
     env: Arc<TestEnv>,
     project: scada_model::Project,
-    read: RestClient,
+    read: Arc<RestClient>,
     write: Arc<RestClient>,
     /// `Some(Duration::ZERO)` unless a test checks the interval; `None` is
     /// the product's (the log's terminal setting).
@@ -301,7 +320,7 @@ impl Fixture {
             .await
             .unwrap();
         let hub = Hub::new().await;
-        let read = hub.client(READ_KEY, LONG);
+        let read = Arc::new(hub.client(READ_KEY, LONG));
         let write = Arc::new(hub.client(WRITE_KEY, timeout));
         let log = Arc::new(OperationLog::new(db));
         log.key_registered(0, &test_key(&hub.url)).await.unwrap();
@@ -334,7 +353,7 @@ impl Fixture {
             }),
             hub: HubAccess {
                 endpoint: Some(self.hub.url.clone()),
-                read: Some(&self.read),
+                read: Some(self.read.clone()),
                 subscribed_revision: Some(REVISION),
                 write: Some(WriteKey {
                     endpoint: self.hub.url.clone(),
@@ -1493,7 +1512,7 @@ async fn a_key_of_another_hub_is_never_used() {
         project: context.project,
         hub: HubAccess {
             endpoint: None,
-            read: Some(&fx.read),
+            read: Some(fx.read.clone()),
             subscribed_revision: Some(REVISION),
             write: context.hub.write.clone(),
             min_interval: Some(Duration::ZERO),
@@ -1571,4 +1590,154 @@ async fn a_key_changed_between_the_send_slot_and_the_send_is_not_sent() {
         assert!(!fx.log.is_sending());
         assert_eq!(fx.log.write_status().state, WriteState::Ready);
     }
+}
+
+// `write.when` (instrument-faceplate §2, #311 F4a).
+
+impl Fixture {
+    async fn gated() -> Self {
+        let mut fx = Self::new().await;
+        fx.project = gated_project();
+        fx.hub
+            .state
+            .rows
+            .lock()
+            .unwrap()
+            .push((GATED_TAG, "f32", true, true));
+        fx
+    }
+
+    fn mode(&self, v: Option<f64>, q: &'static str) {
+        *self.hub.state.values.lock().unwrap() = vec![(MODE_TAG, v, q)];
+    }
+}
+
+fn gated(text: &str, expected: Value) -> OperationWriteRequest {
+    OperationWriteRequest {
+        slot_name: "gated".into(),
+        ..input(text, expected)
+    }
+}
+
+#[tokio::test]
+async fn a_write_whose_condition_is_not_met_is_refused_and_never_sent() {
+    let fx = Fixture::gated().await;
+    let request = gated("10", json!(10));
+    // Outside the values, not Good, without a value, unreadable.
+    for (v, q) in [
+        (Some(1.0), "good"),
+        (Some(2.0), "bad"),
+        (Some(2.0), "stale"),
+        (None, "good"),
+        (Some(2.5), "good"),
+    ] {
+        fx.mode(v, q);
+        assert_refused(&fx, &request, reason::CONDITION_NOT_MET).await;
+    }
+    // The Hub has no row for the tag, or does not answer.
+    *fx.hub.state.values.lock().unwrap() = Vec::new();
+    assert_refused(&fx, &request, reason::CONDITION_NOT_MET).await;
+    fx.mode(Some(2.0), "good");
+    fx.hub.state.values_status.store(503, Ordering::SeqCst);
+    assert_refused(&fx, &request, reason::CONDITION_NOT_MET).await;
+    fx.hub.state.values_status.store(200, Ordering::SeqCst);
+    // The condition slot is not adopted.
+    assert_refused(
+        &fx,
+        &button("gatedSpare", 0, json!(true)),
+        reason::CONDITION_NOT_MET,
+    )
+    .await;
+    // Met: sent once.
+    for mode in [2.0, 3.0] {
+        fx.mode(Some(mode), "good");
+        let result = fx.run(&request).await;
+        assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
+    }
+    let writes = fx.hub.writes();
+    assert_eq!(writes.len(), 2);
+    assert_eq!(writes[0].0, format!("/api/v1/values/{GATED_TAG}"));
+}
+
+#[tokio::test]
+async fn the_condition_is_checked_after_the_permission_and_before_the_value() {
+    let fx = Fixture::gated().await;
+    fx.mode(Some(1.0), "good");
+    // A value out of range is refused by the condition first.
+    assert_refused(&fx, &gated("999", json!(999)), reason::CONDITION_NOT_MET).await;
+    // The permission comes first.
+    fx.env.runtime.store(false, Ordering::SeqCst);
+    assert_refused(&fx, &gated("10", json!(10)), reason::NOT_RUNTIME).await;
+    fx.env.runtime.store(true, Ordering::SeqCst);
+    // Without the read client the condition cannot be read.
+    let mut context = fx.context();
+    context.hub.read = None;
+    let result = operation_write(&context, &gated("10", json!(10))).await;
+    assert_eq!(result.reason.as_deref(), Some(reason::CONDITION_NOT_MET));
+    assert!(fx.hub.writes().is_empty());
+    // A slot without `when` is not read against it.
+    let result = fx.run(&button("command", 0, json!(true))).await;
+    assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
+    assert_eq!(fx.hub.writes().len(), 1);
+}
+
+#[tokio::test]
+async fn a_condition_changed_before_the_send_starts_stops_it() {
+    let fx = Fixture::gated().await;
+    fx.mode(Some(2.0), "good");
+    let request = gated("10", json!(10));
+    // Met at step 3, changed while the catalog is fetched (after the view
+    // and the confirmation showed it met).
+    let result = run_with_change_before_sending(&fx, &request, async {
+        fx.mode(Some(1.0), "good");
+    })
+    .await;
+    assert_eq!(result.outcome, Outcome::Refused, "{result:?}");
+    assert_eq!(result.reason.as_deref(), Some(reason::CONDITION_NOT_MET));
+    assert!(fx.hub.writes().is_empty(), "sent");
+    // The `pending` row of step 6 is finished as the refusal.
+    let finish = fx.finished("gated").await;
+    assert_eq!(finish.outcome, Outcome::Refused);
+    assert_eq!(finish.reason.as_deref(), Some(reason::CONDITION_NOT_MET));
+    assert_eq!(
+        fx.latest("gated").await.unwrap().0.id,
+        result.record_id.unwrap()
+    );
+}
+
+#[tokio::test]
+async fn the_view_marks_the_rows_whose_condition_is_not_met() {
+    let fx = Fixture::gated().await;
+    let blocked = |view: &OperationView, name: &str| {
+        view.slots
+            .iter()
+            .find(|slot| slot.slot == name)
+            .unwrap()
+            .blocked
+    };
+    fx.mode(Some(2.0), "good");
+    let view = fx.view().await;
+    assert_eq!(view.blocked, None);
+    assert_eq!(blocked(&view, "gated"), None);
+    assert_eq!(blocked(&view, "command"), None);
+    assert_eq!(
+        blocked(&view, "gatedSpare"),
+        Some(reason::CONDITION_NOT_MET),
+        "unadopted"
+    );
+    let json = serde_json::to_value(&view).unwrap();
+    assert_eq!(json["slots"][0]["blocked"], Value::Null);
+    fx.mode(Some(1.0), "good");
+    let view = fx.view().await;
+    assert_eq!(blocked(&view, "gated"), Some(reason::CONDITION_NOT_MET));
+    assert_eq!(blocked(&view, "command"), None);
+    fx.hub.state.values_status.store(503, Ordering::SeqCst);
+    fx.mode(Some(2.0), "good");
+    let view = fx.view().await;
+    assert_eq!(blocked(&view, "gated"), Some(reason::CONDITION_NOT_MET));
+    // A view blocked as a whole does not ask the Hub, and marks no row.
+    fx.env.runtime.store(false, Ordering::SeqCst);
+    let view = fx.view().await;
+    assert_eq!(view.blocked, Some(reason::NOT_RUNTIME));
+    assert_eq!(blocked(&view, "gated"), None);
 }

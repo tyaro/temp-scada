@@ -9,9 +9,11 @@ import {
   WRITE_UNKNOWN_TEXT,
   LOADING_TEXT,
   NO_PLACEMENT_TEXT,
+  rowConditionText,
   rowStatus,
   type ViewState,
 } from "./operation-faceplate";
+import { slotPresentation, type SlotPresentation } from "./slot-presentation";
 import {
   SENDING_TEXT,
   UNRECORDED_TEXT,
@@ -265,5 +267,37 @@ describe("host", () => {
     );
     for (const error of [undefined, new Error("ipc"), "something"])
       expect(writeErrorText(error)).toBe(WRITE_UNKNOWN_TEXT);
+  });
+});
+
+describe("rowConditionText", () => {
+  const when = {
+    slotName: "mode",
+    slotType: "state" as const,
+    values: [2, 3],
+    text: "モードが自動・カスケードのときだけ書けます",
+  };
+  const good = (value: number) =>
+    ({
+      state: "good",
+      label: "Good",
+      text: String(value),
+      value: { type: "number", value },
+    }) as unknown as SlotPresentation;
+  it("stops a row whose condition the faceplate or the host finds not met", () => {
+    expect(rowConditionText({ when }, good(2), null)).toBeNull();
+    expect(rowConditionText({ when }, good(1), null)).toBe(when.text);
+    expect(rowConditionText({ when }, slotPresentation("bad"), null)).toBe(
+      when.text,
+    );
+    expect(rowConditionText({ when }, null, null)).toBe(when.text);
+    // The host read it again and found it not met.
+    expect(rowConditionText({ when }, good(2), "condition_not_met")).toBe(
+      when.text,
+    );
+    expect(rowConditionText({ when: null }, null, null)).toBeNull();
+    expect(rowConditionText({ when: null }, null, "condition_not_met")).toBe(
+      "書ける条件を満たしていません",
+    );
   });
 });

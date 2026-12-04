@@ -10,6 +10,8 @@
     parseWriteNumber,
     slotWriteProblem,
     writeLabelProblem,
+    writeWhenCandidates,
+    writeWhenProblem,
   } from "../slot-write-edit";
   /**
    * Edits the operation (`write`) of one equipment-type slot (O1b). Writing
@@ -17,15 +19,52 @@
    */
   let {
     slot,
+    slots,
     onchange,
     onkeydown,
   }: {
     slot: EquipmentSlot;
+    /** The type's slots being edited, for the condition of `write.when`. */
+    slots: readonly EquipmentSlot[];
     onchange: (patch: Partial<EquipmentSlot>) => void;
     onkeydown: (event: KeyboardEvent) => void;
   } = $props();
   const write = $derived(slot.write);
   const problem = $derived(write && slotWriteProblem(slot.type, write));
+  const whenProblem = $derived(writeWhenProblem(slot, slots));
+  // Names are edited freely and checked for repeats only on save, so keep one
+  // option per name (the `{#each}` key must not repeat while a name does).
+  const conditions = $derived(
+    writeWhenCandidates(slot, slots).filter(
+      (other, index, list) =>
+        other.name &&
+        list.findIndex((item) => item.name === other.name) === index,
+    ),
+  );
+  const whenTarget = $derived(
+    write?.when
+      ? conditions.find((other) => other.name === write.when!.slot)
+      : undefined,
+  );
+  /** A condition on `name` that holds for the first state or for true. */
+  function startWhen(name: string): SlotWrite["when"] {
+    const target = conditions.find((other) => other.name === name);
+    if (!target) return undefined;
+    return {
+      slot: name,
+      values:
+        target.type === "bool"
+          ? [true]
+          : [target.stateDisplay?.rows[0]?.match ?? 0],
+    };
+  }
+  /** State values typed as "2, 3": half-width integers; anything else is NaN. */
+  function stateValues(text: string): number[] {
+    return text
+      .split(/[,、\s]+/)
+      .filter(Boolean)
+      .map((part) => (/^\d+$/.test(part) ? Number(part) : NaN));
+  }
   /**
    * What is typed in a number field while it has focus, so a partial entry
    * such as "-" or "1." is not replaced by the parsed value.
@@ -237,6 +276,82 @@
       {/if}
     {/if}
     {#if problem}<small class="problem" role="alert">{problem}</small>{/if}
+    <div class="when">
+      <label class="banto-field banto-field--stacked"
+        ><span class="banto-field-label">書ける条件</span><select
+          class="banto-field-control"
+          aria-label="書ける条件の項目"
+          title="この項目の値が条件に合うときだけ Runtime で書ける（PLC のインターロックの代わりではありません）"
+          value={write.when?.slot ?? ""}
+          onchange={(event) => {
+            const { when: _, ...rest } = write;
+            const next = startWhen(event.currentTarget.value);
+            set(next ? { ...rest, when: next } : rest);
+          }}
+          ><option value="">（いつでも書ける）</option
+          >{#each conditions as other (other.name)}<option value={other.name}
+              >{other.label
+                ? `${other.label}（${other.name}）`
+                : other.name}</option
+            >{/each}{#if write.when && !whenTarget}<option
+              value={write.when.slot}>{write.when.slot}（見つからない）</option
+            >{/if}</select
+        ></label
+      >
+      {#if write.when && whenTarget?.type === "bool"}
+        {@const when = write.when}
+        <label class="banto-field banto-field--stacked"
+          ><span class="banto-field-label">条件の値</span><select
+            class="banto-field-control"
+            aria-label="書ける条件の値"
+            value={String(when.values[0])}
+            onchange={(event) =>
+              set({
+                ...write,
+                when: {
+                  ...when,
+                  values: [event.currentTarget.value === "true"],
+                },
+              })}
+            ><option value="true">true</option><option value="false"
+              >false</option
+            ></select
+          ></label
+        >
+      {:else if write.when && whenTarget?.type === "state"}
+        {@const when = write.when}
+        {@const rows =
+          whenTarget.stateDisplay?.source === "value"
+            ? whenTarget.stateDisplay.rows
+            : []}
+        <label class="banto-field banto-field--stacked"
+          ><span class="banto-field-label">条件の値（, で区切る）</span><input
+            class="banto-field-control"
+            aria-label="書ける条件の値"
+            inputmode="numeric"
+            title={rows.length
+              ? rows.map((row) => `${row.match}=${row.text}`).join(" ")
+              : "状態の値（整数）"}
+            value={typing?.field === "when"
+              ? typing.text
+              : when.values.map(String).join(", ")}
+            aria-invalid={whenProblem ? "true" : undefined}
+            oninput={(event) => {
+              const text = event.currentTarget.value;
+              typing = { field: "when", text };
+              set({ ...write, when: { ...when, values: stateValues(text) } });
+            }}
+            onblur={() => (typing = undefined)}
+            {onkeydown}
+          /></label
+        >
+        {#if rows.length}<small class="hint" data-write-when-states
+            >{rows.map((row) => `${row.match}=${row.text}`).join(" · ")}</small
+          >{/if}
+      {/if}
+    </div>
+    {#if whenProblem}<small class="problem" role="alert">{whenProblem}</small
+      >{/if}
   {/if}
 </div>
 
@@ -280,6 +395,16 @@
   .actions {
     display: flex;
     gap: 6px;
+  }
+  .when {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    align-items: end;
+  }
+  .hint {
+    grid-column: 1 / -1;
+    color: var(--banto-text-muted);
   }
   .problem {
     color: var(--banto-danger);

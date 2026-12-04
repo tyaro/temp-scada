@@ -112,6 +112,23 @@ for (const theme of ["light", "dark"] as const)
     await expect(mode.getByRole("alert")).toHaveText(
       "ボタン2: 値は0〜2147483647の整数です",
     );
+    // #311 F4a: speedSp is written only while mode reads 2 or 3. The
+    // candidates are the other state and bool slots of the type.
+    const when = speed.getByLabel("書ける条件の項目", { exact: true });
+    await expect(when.locator("option")).toHaveText([
+      "（いつでも書ける）",
+      "command",
+      "mode",
+    ]);
+    await when.selectOption("mode");
+    const whenValues = speed.getByLabel("書ける条件の値", { exact: true });
+    await expect(whenValues).toHaveValue("0");
+    await whenValues.fill("2, 2");
+    await expect(speed.getByRole("alert")).toHaveText(
+      "同じ状態の値が重なっています",
+    );
+    await whenValues.fill("2, 3");
+    await expect(speed.getByRole("alert")).toHaveCount(0);
     // Saving is refused with where the problem is; the input is kept.
     await editor
       .getByRole("button", { name: "機器種別を作成", exact: true })
@@ -152,6 +169,7 @@ for (const theme of ["light", "dark"] as const)
           label: "回転数 設定",
           input: { min: -1.5, max: 60 },
           buttons: [{ label: "最小", value: -100 }],
+          when: { slot: "mode", values: [2, 3] },
         },
       },
       {

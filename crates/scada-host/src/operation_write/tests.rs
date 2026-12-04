@@ -69,6 +69,50 @@ pub(super) fn project() -> scada_model::Project {
     scada_model::Project::from_json(&doc.to_string()).unwrap()
 }
 
+pub(super) const GATED_TAG: &str = "WWT.P101.Gated";
+
+/// [`project`] with two gated slots on the pump type (#311 F4a): `gated`
+/// (number input 0–100, bound to [`GATED_TAG`]) written only while `mode`
+/// reads 2 or 3, and `gatedSpare` (bound to [`GATED_TAG`] too) only while
+/// the unadopted `spare` reads true.
+pub(super) fn gated_project() -> scada_model::Project {
+    let mut doc = project().as_value().clone();
+    let pump_type = doc["equipment"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == PUMP)
+        .unwrap()["typeId"]
+        .clone();
+    let kind = doc["equipmentTypes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|kind| kind["id"] == pump_type)
+        .unwrap();
+    let slots = kind["slots"].as_array_mut().unwrap();
+    slots.push(
+        json!({"name": "gated", "type": "number", "direction": "read",
+        "write": {"label": "条件つき", "input": {"min": 0, "max": 100},
+            "when": {"slot": "mode", "values": [2, 3]}}}),
+    );
+    slots.push(
+        json!({"name": "gatedSpare", "type": "bool", "direction": "read",
+        "write": {"label": "予備の条件つき", "buttons": [{"label": "入", "value": true}],
+            "when": {"slot": "spare", "values": [true]}}}),
+    );
+    let pump = doc["equipment"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|item| item["id"] == PUMP)
+        .unwrap();
+    let bindings = pump["bindings"].as_array_mut().unwrap();
+    bindings.push(json!({"slotName": "gated", "externalName": GATED_TAG}));
+    bindings.push(json!({"slotName": "gatedSpare", "externalName": GATED_TAG}));
+    scada_model::Project::from_json(&doc.to_string()).unwrap()
+}
+
 pub(super) fn button(slot: &str, index: u64, expected: Value) -> OperationWriteRequest {
     OperationWriteRequest {
         project_id: PROJECT_ID.into(),
@@ -687,4 +731,148 @@ fn scale_decimals_is_the_input_limit_of_the_slot() {
         None
     );
     assert_eq!(resolve::scale_decimals(&json!({"name": "sv"})), None);
+}
+
+fn value_entry(tag: &str, v: Option<f64>, q: &str, source: &str) -> banto_tagclient::ValueEntry {
+    serde_json::from_value(json!({"tag": tag, "v": v, "q": q, "t": 0, "value_source": source}))
+        .unwrap()
+}
+
+#[test]
+fn write_when_resolves_to_the_condition_slot_tag_and_values() {
+    let project = gated_project();
+    let applied = AppliedProject {
+        id: PROJECT_ID,
+        digest: DIGEST,
+        project: &project,
+    };
+    let mut known = Known::default();
+    let gated = input("10", json!(10));
+    let target = resolve_target(
+        &applied,
+        &OperationWriteRequest {
+            slot_name: "gated".into(),
+            ..gated.clone()
+        },
+        &mut known,
+    )
+    .unwrap();
+    assert_eq!(
+        target.condition,
+        Some(Condition {
+            tag: Some(MODE_TAG.into()),
+            values: ConditionValues::State(vec![2.0, 3.0]),
+        })
+    );
+    // The unadopted `spare`: no tag, so never met.
+    let spare = resolve_target(&applied, &button("gatedSpare", 0, json!(true)), &mut known)
+        .unwrap()
+        .condition
+        .unwrap();
+    assert_eq!(spare.tag, None);
+    assert_eq!(spare.values, ConditionValues::Bool(true));
+    // A slot without `when` has none.
+    let command = resolve_target(&applied, &button("command", 0, json!(true)), &mut known);
+    assert_eq!(command.unwrap().condition, None);
+}
+
+#[test]
+fn a_condition_holds_only_for_a_good_value_in_the_list() {
+    let state = Condition {
+        tag: Some(MODE_TAG.into()),
+        values: ConditionValues::State(vec![2.0, 3.0]),
+    };
+    let on = Condition {
+        tag: Some(COMMAND_TAG.into()),
+        values: ConditionValues::Bool(true),
+    };
+    let off = Condition {
+        values: ConditionValues::Bool(false),
+        ..on.clone()
+    };
+    for (condition, entry, holds) in [
+        (
+            &state,
+            Some(value_entry(MODE_TAG, Some(2.0), "good", "real")),
+            true,
+        ),
+        (
+            &state,
+            Some(value_entry(MODE_TAG, Some(3.0), "good", "push")),
+            true,
+        ),
+        (
+            &state,
+            Some(value_entry(MODE_TAG, Some(1.0), "good", "real")),
+            false,
+        ),
+        (
+            &state,
+            Some(value_entry(MODE_TAG, Some(2.5), "good", "real")),
+            false,
+        ),
+        (
+            &state,
+            Some(value_entry(MODE_TAG, Some(2.0), "bad", "real")),
+            false,
+        ),
+        (
+            &state,
+            Some(value_entry(MODE_TAG, Some(2.0), "stale", "real")),
+            false,
+        ),
+        (
+            &state,
+            Some(value_entry(MODE_TAG, Some(2.0), "odd", "real")),
+            false,
+        ),
+        (
+            &state,
+            Some(value_entry(MODE_TAG, None, "good", "real")),
+            false,
+        ),
+        (
+            &state,
+            Some(value_entry(MODE_TAG, Some(2.0), "good", "mystery")),
+            false,
+        ),
+        (&state, None, false),
+        (
+            &on,
+            Some(value_entry(COMMAND_TAG, Some(1.0), "good", "real")),
+            true,
+        ),
+        (
+            &on,
+            Some(value_entry(COMMAND_TAG, Some(0.0), "good", "real")),
+            false,
+        ),
+        (
+            &off,
+            Some(value_entry(COMMAND_TAG, Some(0.0), "good", "real")),
+            true,
+        ),
+        (
+            &off,
+            Some(value_entry(COMMAND_TAG, Some(2.0), "good", "real")),
+            false,
+        ),
+        (
+            &on,
+            Some(value_entry(COMMAND_TAG, Some(2.0), "good", "real")),
+            false,
+        ),
+    ] {
+        assert_eq!(
+            condition_holds(condition, entry.as_ref()),
+            holds,
+            "{condition:?} {entry:?}"
+        );
+    }
+    let unreadable = Condition {
+        tag: Some(MODE_TAG.into()),
+        values: ConditionValues::Unreadable,
+    };
+    let entry = value_entry(MODE_TAG, Some(2.0), "good", "real");
+    assert!(!condition_holds(&unreadable, Some(&entry)));
 }

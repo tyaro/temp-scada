@@ -315,3 +315,64 @@ describe("simulatedReadContext", () => {
     expect(unrelated.readings.has("Demo.Number")).toBe(false);
   });
 });
+
+describe("write.when in the simulation (#311 F4a)", () => {
+  /** `current` is written only while `running` reads true. */
+  function gated(): Project {
+    const copy = structuredClone(project) as any;
+    for (const type of copy.equipmentTypes)
+      for (const slot of type.slots)
+        if (slot.name === "current")
+          slot.write.when = { slot: "running", values: [true] };
+    return parseProject(JSON.stringify(copy));
+  }
+  const write = (target: Project, simulation: Simulation) =>
+    simulateWrite(
+      target,
+      simulation,
+      request("current", { input: "10" }, 10),
+      1,
+    );
+  const blockedOf = (target: Project, simulation: Simulation) =>
+    simulatedView(target, simulation, equipmentId, false).slots.find(
+      (slot) => slot.slot === "current",
+    )?.blocked;
+
+  it("refuses until the condition slot's simulated value meets it", () => {
+    const target = gated();
+    // No simulated value: not met, before the value is checked.
+    expect(write(target, emptySimulation()).result.reason).toBe(
+      "condition_not_met",
+    );
+    expect(
+      simulateWrite(
+        target,
+        emptySimulation(),
+        request("current", { input: "999" }, 999),
+        1,
+      ).result.reason,
+    ).toBe("condition_not_met");
+    expect(blockedOf(target, emptySimulation())).toBe("condition_not_met");
+    const stopped = simulateWrite(
+      target,
+      emptySimulation(),
+      request("running", { buttonIndex: 1 }, false),
+      1,
+    ).simulation;
+    expect(write(target, stopped).result.reason).toBe("condition_not_met");
+    const running = simulateWrite(
+      target,
+      stopped,
+      request("running", { buttonIndex: 0 }, true),
+      2,
+    ).simulation;
+    expect(blockedOf(target, running)).toBeNull();
+    expect(write(target, running).result).toMatchObject({ outcome: "ok" });
+    // A slot without `when` is not blocked.
+    expect(
+      simulatedView(target, emptySimulation(), equipmentId, false).slots.find(
+        (slot) => slot.slot === "running",
+      )?.blocked,
+    ).toBeNull();
+  });
+});

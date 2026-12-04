@@ -5,6 +5,7 @@ use scada_model::Project;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::condition::{condition_of, Condition};
 use super::reason;
 
 /// Upper bound of every id of a request, in characters (§4 "要求").
@@ -116,14 +117,42 @@ pub struct Known {
     pub value: Option<WriteValue>,
 }
 
+/// The part of step 3 before the value (§4-3): the Project, the equipment,
+/// the pressed placement, the slot and its `write`, and the slot's
+/// `write.when`. What the write checks next (the condition, then the value)
+/// starts from it.
+#[derive(Clone, Debug)]
+pub struct Target<'p> {
+    doc: &'p Value,
+    equipment: &'p Value,
+    placement: &'p Value,
+    slot: &'p Value,
+    write: &'p Value,
+    slot_type: SlotType,
+    /// The slot's `write.when`, checked after step 2 and before the value
+    /// (instrument-faceplate §2).
+    pub condition: Option<Condition>,
+}
+
 /// Step 3: resolve the request against the applied Project (§4-3, §3).
 /// Returns the §4 refusal code of the first check that fails; `known`
-/// keeps what was resolved up to it.
+/// keeps what was resolved up to it. The write checks `write.when` between
+/// [`resolve_target`] and [`resolve_value`]; this pure whole leaves it out.
 pub fn resolve(
     applied: &AppliedProject<'_>,
     request: &OperationWriteRequest,
     known: &mut Known,
 ) -> Result<Resolved, &'static str> {
+    let target = resolve_target(applied, request, known)?;
+    resolve_value(&target, request, known)
+}
+
+/// The first part of step 3: everything up to the slot's `write`.
+pub fn resolve_target<'p>(
+    applied: &AppliedProject<'p>,
+    request: &OperationWriteRequest,
+    known: &mut Known,
+) -> Result<Target<'p>, &'static str> {
     if request.project_id != applied.id || request.project_digest != applied.digest {
         return Err(reason::PROJECT_CHANGED);
     }
@@ -140,11 +169,11 @@ pub fn resolve(
         })
         .filter(|object| object["shape"]["equipmentId"] == request.equipment_id.as_str())
         .ok_or(reason::INVALID_REQUEST)?;
-    let slot = items(&doc["equipmentTypes"])
+    let kind = items(&doc["equipmentTypes"])
         .find(|kind| kind["id"] == equipment["typeId"])
-        .and_then(|kind| {
-            items(&kind["slots"]).find(|slot| slot["name"] == request.slot_name.as_str())
-        })
+        .ok_or(reason::UNKNOWN_SLOT)?;
+    let slot = items(&kind["slots"])
+        .find(|slot| slot["name"] == request.slot_name.as_str())
         .ok_or(reason::UNKNOWN_SLOT)?;
     let slot_type = match slot["type"].as_str() {
         Some("bool") => SlotType::Bool,
@@ -156,6 +185,33 @@ pub fn resolve(
         .get("write")
         .filter(|write| write.is_object())
         .ok_or(reason::NO_WRITE_DEF)?;
+    Ok(Target {
+        doc,
+        equipment,
+        placement,
+        slot,
+        write,
+        slot_type,
+        condition: condition_of(kind, equipment, slot),
+    })
+}
+
+/// The rest of step 3: the button or the typed value, the slot's tag and
+/// the value the confirmation showed.
+pub fn resolve_value(
+    target: &Target<'_>,
+    request: &OperationWriteRequest,
+    known: &mut Known,
+) -> Result<Resolved, &'static str> {
+    let Target {
+        doc,
+        equipment,
+        placement,
+        slot,
+        write,
+        slot_type,
+        ..
+    } = *target;
     let mut fractional = false;
     let value = match (request.button_index, request.input.as_deref()) {
         (Some(index), _) => {

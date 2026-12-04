@@ -14,6 +14,7 @@ import {
   reasonText,
   selectedButtonIndex,
   stepOperationInput,
+  writeConditionMet,
   SENDING_TEXT,
   UNRECORDED_TEXT,
   type OperationView,
@@ -71,6 +72,7 @@ it("lists the write slots of the equipment type in slot order", () => {
         { index: 1, label: "停止", value: false },
       ],
       input: null,
+      when: null,
     },
     {
       slotName: "speedSp",
@@ -78,6 +80,7 @@ it("lists the write slots of the equipment type in slot order", () => {
       label: "回転数 設定",
       buttons: [{ index: 0, label: "停止", value: -1 }],
       input: { min: 0, max: 60 },
+      when: null,
     },
   ]);
   expect(operationRows(project(), "missing")).toEqual([]);
@@ -230,6 +233,7 @@ it("marks the button whose value is the Good current value", () => {
       { index: 1, label: "自動", value: 1 },
     ],
     input: null,
+    when: null,
   };
   expect(selectedButtonIndex(mode, good(1))).toBe(1);
   expect(selectedButtonIndex(mode, good(2))).toBeNull();
@@ -398,4 +402,64 @@ it("types the host's operation_view answer as it is on the wire", () => {
   } satisfies OperationView;
   expect(typeof found.slots[0].latest?.auditId).toBe("number");
   expect(noProject.projectId).toBeNull();
+});
+
+it("reads write.when as the row's condition with the condition slot's words", () => {
+  const doc = project();
+  const pump = doc.equipment!.find((item) => item.id === PUMP)!;
+  const kind = doc.equipmentTypes!.find((item) => item.id === pump.typeId)!;
+  kind.slots.push(
+    {
+      name: "mode",
+      type: "state",
+      direction: "read",
+      label: "モード",
+      stateDisplay: {
+        source: "value",
+        rows: [
+          { match: 1, text: "手動", color: "#d97706" },
+          { match: 2, text: "自動", color: "#16a34a" },
+          { match: 3, text: "カスケード", color: "#2563eb" },
+        ],
+        otherwise: { text: "不明", color: "#64748b" },
+      },
+    },
+    { name: "ready", type: "bool", direction: "read" },
+  );
+  const speed = kind.slots.find((slot) => slot.name === "speedSp")!;
+  speed.write!.when = { slot: "mode", values: [2, 3] };
+  const command = kind.slots.find((slot) => slot.name === "command")!;
+  command.write!.when = { slot: "ready", values: [true] };
+  const rows = operationRows(doc, PUMP);
+  const speedWhen = rows.find((row) => row.slotName === "speedSp")!.when!;
+  expect(speedWhen).toEqual({
+    slotName: "mode",
+    slotType: "state",
+    values: [2, 3],
+    text: "モードが自動・カスケードのときだけ書けます",
+  });
+  const commandWhen = rows.find((row) => row.slotName === "command")!.when!;
+  expect(commandWhen.text).toBe("readyがONのときだけ書けます");
+  const good = (value: boolean | number) =>
+    ({
+      state: "good",
+      label: "Good",
+      text: String(value),
+      value:
+        typeof value === "boolean"
+          ? { type: "bool", value }
+          : { type: "number", value },
+    }) as unknown as SlotPresentation;
+  expect(writeConditionMet(speedWhen, good(2))).toBe(true);
+  expect(writeConditionMet(speedWhen, good(3))).toBe(true);
+  expect(writeConditionMet(speedWhen, good(1))).toBe(false);
+  expect(writeConditionMet(speedWhen, good(true))).toBe(false);
+  expect(writeConditionMet(speedWhen, slotPresentation("stale"))).toBe(false);
+  expect(writeConditionMet(speedWhen, slotPresentation("unadopted"))).toBe(
+    false,
+  );
+  expect(writeConditionMet(commandWhen, good(true))).toBe(true);
+  expect(writeConditionMet(commandWhen, good(false))).toBe(false);
+  expect(writeConditionMet(commandWhen, good(1))).toBe(false);
+  expect(reasonText("condition_not_met")).toBe("書ける条件を満たしていません");
 });

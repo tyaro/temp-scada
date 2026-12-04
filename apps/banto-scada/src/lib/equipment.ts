@@ -87,7 +87,23 @@ export interface SlotWrite {
   label: string;
   buttons?: { label: string; value: boolean | number }[];
   input?: { min: number; max: number; step?: number };
+  /** When the slot may be written (instrument-faceplate §2, #311 F4a). */
+  when?: SlotWriteWhen;
 }
+/**
+ * The slot may be written only while another slot of the same type reads Good
+ * with one of `values`: a state slot with 1-16 distinct integers
+ * (0-2147483647), or a bool slot with exactly `[true]` or `[false]`.
+ */
+export interface SlotWriteWhen {
+  slot: string;
+  values: (number | boolean)[];
+}
+export const MAX_WRITE_WHEN_VALUES = 16;
+export const WRITE_WHEN_SLOT_ERROR =
+  "書ける条件の slot は、同じ種別の別の状態か bool の slot にしてください";
+export const WRITE_WHEN_VALUES_ERROR =
+  "書ける条件の値が条件の slot の型と合いません（状態は重ならない整数、bool は true か false の 1 つ）";
 export interface EquipmentType {
   id: string;
   name: string;
@@ -197,6 +213,32 @@ export function validateSlotFaceplates(slots: readonly EquipmentSlot[]) {
     throw new Error("警報とモードの灯は合わせて 16 個までです");
 }
 
+/**
+ * The `write.when` pairs the schema cannot see (instrument-faceplate §2); the
+ * Rust `validate_slot_write_conditions` matches it. A slot that names itself
+ * is refused: its own value cannot gate its own write.
+ */
+export function validateSlotWriteConditions(slots: readonly EquipmentSlot[]) {
+  for (const slot of slots) {
+    const when = slot.write?.when;
+    if (!when) continue;
+    const target = slots.find((other) => other.name === when.slot);
+    if (
+      !target ||
+      when.slot === slot.name ||
+      (target.type !== "state" && target.type !== "bool")
+    )
+      throw new Error(WRITE_WHEN_SLOT_ERROR);
+    const fits =
+      target.type === "state"
+        ? when.values.every(
+            (value) => typeof value === "number" && Number.isInteger(value),
+          ) && new Set(when.values).size === when.values.length
+        : when.values.length === 1 && typeof when.values[0] === "boolean";
+    if (!fits) throw new Error(WRITE_WHEN_VALUES_ERROR);
+  }
+}
+
 /** Schema validates structure; this checks identity and references without adding defaults. */
 export function validateEquipment(project: Project, ids: Set<string>) {
   const types = new Map<string, EquipmentType>();
@@ -215,6 +257,7 @@ export function validateEquipment(project: Project, ids: Set<string>) {
       validateSlotScale(slot);
     }
     validateSlotFaceplates(type.slots);
+    validateSlotWriteConditions(type.slots);
   }
   const equipmentIds = new Set(project.equipment?.map((item) => item.id));
   for (const owner of [...project.screens, ...project.symbols])

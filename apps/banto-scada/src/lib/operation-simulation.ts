@@ -8,7 +8,12 @@
  * 模擬値は Editor の編集 session に持ち、Project には入れない。実 Hub を
  * 購読しているときは書かず（操作の行を押せなくする）、重ねもしない。
  */
-import { slotReadType, type SlotReadType } from "./equipment";
+import {
+  slotReadType,
+  type EquipmentInstance,
+  type EquipmentType,
+  type SlotReadType,
+} from "./equipment";
 import {
   inputDecimals,
   parseOperationInput,
@@ -79,6 +84,39 @@ const current = (simulation: Simulation, project: Project) =>
     ? simulation
     : emptySimulation();
 
+/**
+ * 書ける条件（`write.when`、#311 F4a）を模擬値で確かめる（host
+ * `condition_holds` と同じ規則）。条件の slot が未採用・模擬値が無い・型が
+ * 合わない・値が含まれないときは満たさない。
+ */
+function conditionMet(
+  type: EquipmentType | undefined,
+  equipment: EquipmentInstance,
+  slotName: string,
+  values: Simulation["values"],
+): boolean {
+  const slot = type?.slots.find((item) => item.name === slotName);
+  const when = slot?.write?.when;
+  if (!when) return true;
+  const target = type?.slots.find(
+    (item) => item.name === when.slot && item.name !== slotName,
+  );
+  const tag = equipment.bindings.find(
+    (binding) => binding.slotName === when.slot,
+  )?.externalName;
+  const entry = tag ? values.get(tag) : undefined;
+  if (!target || !entry) return false;
+  if (target.type === "bool")
+    return (
+      entry.value.type === "bool" && when.values.includes(entry.value.value)
+    );
+  if (target.type === "state")
+    return (
+      entry.value.type === "number" && when.values.includes(entry.value.value)
+    );
+  return false;
+}
+
 /** 照会（`operation_view` の代わり）。実 Hub の購読中は押せなくする。 */
 export function simulatedView(
   project: Project,
@@ -101,6 +139,12 @@ export function simulatedView(
       .map((slot) => ({
         slot: slot.name,
         latest: state.latest.get(latestKey(equipmentId, slot.name)) ?? null,
+        blocked:
+          !readsHub &&
+          equipment &&
+          !conditionMet(type, equipment, slot.name, state.values)
+            ? "condition_not_met"
+            : null,
       })),
   };
 }
@@ -122,6 +166,7 @@ type Resolved = { tag: string; value: SlotValue };
 function resolveWrite(
   project: Project,
   request: OperationWriteRequest,
+  values: Simulation["values"],
 ): Resolved | { reason: string; tag?: string } {
   if (
     request.projectId !== project.manifest.projectId ||
@@ -140,11 +185,15 @@ function resolveWrite(
     placement.shape.equipmentId !== request.equipmentId
   )
     return { reason: "invalid_request" };
-  const slot = project.equipmentTypes
-    ?.find((item) => item.id === equipment.typeId)
-    ?.slots.find((item) => item.name === request.slotName);
+  const type = project.equipmentTypes?.find(
+    (item) => item.id === equipment.typeId,
+  );
+  const slot = type?.slots.find((item) => item.name === request.slotName);
   if (!slot) return { reason: "unknown_slot" };
   if (!slot.write) return { reason: "no_write_def" };
+  // host と同じく、権限の後・値の検査の前に書ける条件を確かめる。
+  if (!conditionMet(type, equipment, request.slotName, values))
+    return { reason: "condition_not_met" };
   const readType: SlotReadType = slotReadType(slot.type);
   let value: SlotValue;
   if (request.buttonIndex !== undefined) {
@@ -192,10 +241,10 @@ export function simulateWrite(
   request: OperationWriteRequest,
   nowMs: number,
 ): { simulation: Simulation; result: WriteResult } {
-  const resolved = resolveWrite(project, request);
+  const state = current(simulation, project);
+  const resolved = resolveWrite(project, request, state.values);
   if ("reason" in resolved)
     return { simulation, result: refused(resolved.reason, resolved.tag) };
-  const state = current(simulation, project);
   const sequence = state.sequence + 1;
   const id = `simulated-${sequence}`;
   const latest: OperationLatest = {

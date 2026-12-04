@@ -28,6 +28,7 @@ pub(crate) fn validate<'a>(project: &'a Value, ids: &mut HashSet<&'a str>) -> Re
             validate_slot_scale(slot)?;
         }
         validate_slot_faceplates(kind["slots"].as_array().unwrap())?;
+        validate_slot_write_conditions(kind["slots"].as_array().unwrap())?;
     }
     let equipment_ids: HashSet<_> = project["equipment"]
         .as_array()
@@ -226,6 +227,49 @@ fn validate_slot_faceplates(slots: &[Value]) -> Result<(), String> {
     }
     if lamps > MAX_FACEPLATE_LAMPS {
         return Err("警報とモードの灯は合わせて 16 個までです".into());
+    }
+    Ok(())
+}
+
+/// `write.when` (instrument-faceplate §2): the condition names another slot
+/// of the same type, a state slot with distinct integers or a bool slot with
+/// exactly one boolean. The schema bounds each value; this checks the pair
+/// by the condition slot's type. The TS `validateSlotWriteConditions`
+/// matches it.
+fn validate_slot_write_conditions(slots: &[Value]) -> Result<(), String> {
+    for slot in slots {
+        let when = &slot["write"]["when"];
+        if !when.is_object() {
+            continue;
+        }
+        let name = when["slot"].as_str().unwrap_or_default();
+        let target = slots.iter().find(|other| other["name"] == name);
+        let Some(target) = target.filter(|_| name != slot["name"]) else {
+            return Err(
+                "書ける条件の slot は、同じ種別の別の状態か bool の slot にしてください".into(),
+            );
+        };
+        let values = when["values"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let fits = match target["type"].as_str() {
+            Some("state") => {
+                let numbers: Vec<f64> = values.iter().filter_map(Value::as_f64).collect();
+                numbers.len() == values.len()
+                    && numbers.iter().all(|n| n.fract() == 0.0)
+                    && numbers
+                        .iter()
+                        .enumerate()
+                        .all(|(i, n)| !numbers[..i].contains(n))
+            }
+            Some("bool") => values.len() == 1 && values[0].is_boolean(),
+            _ => {
+                return Err(
+                    "書ける条件の slot は、同じ種別の別の状態か bool の slot にしてください".into(),
+                )
+            }
+        };
+        if !fits {
+            return Err("書ける条件の値が条件の slot の型と合いません（状態は重ならない整数、bool は true か false の 1 つ）".into());
+        }
     }
     Ok(())
 }

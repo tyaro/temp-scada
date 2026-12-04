@@ -1,6 +1,9 @@
 import {
+  MAX_WRITE_WHEN_VALUES,
   validateSlotFaceplates,
   validateSlotScale,
+  WRITE_WHEN_SLOT_ERROR,
+  WRITE_WHEN_VALUES_ERROR,
   type EquipmentSlot,
   type SlotFaceplate,
   type SlotType,
@@ -247,6 +250,71 @@ export function slotsFaceplateError(
     validateSlotFaceplates(slots);
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
+  }
+  return undefined;
+}
+
+/**
+ * The slots a `write.when` of `slot` may name: the other state and bool
+ * slots of the same type (`validateSlotWriteConditions`).
+ */
+export function writeWhenCandidates(
+  slot: Pick<EquipmentSlot, "name">,
+  slots: readonly EquipmentSlot[],
+): EquipmentSlot[] {
+  return slots.filter(
+    (other) =>
+      other.name !== slot.name &&
+      (other.type === "state" || other.type === "bool"),
+  );
+}
+
+/**
+ * The first problem of a slot's `write.when` against the slots of its type,
+ * without the slot name. The same rules as the schema and
+ * `validateSlotWriteConditions` (Rust `validate_slot_write_conditions`).
+ */
+export function writeWhenProblem(
+  slot: EquipmentSlot,
+  slots: readonly EquipmentSlot[],
+): string | undefined {
+  const when = slot.write?.when;
+  if (!when) return undefined;
+  const target = writeWhenCandidates(slot, slots).find(
+    (other) => other.name === when.slot,
+  );
+  if (!target) return WRITE_WHEN_SLOT_ERROR;
+  const values: unknown[] = Array.isArray(when.values) ? when.values : [];
+  if (!values.length) return "条件の値を1つ以上選んでください";
+  if (values.length > MAX_WRITE_WHEN_VALUES)
+    return `条件の値は${MAX_WRITE_WHEN_VALUES}個以下にしてください`;
+  if (target.type === "state") {
+    if (
+      !values.every(
+        (value) =>
+          typeof value === "number" &&
+          Number.isInteger(value) &&
+          value >= 0 &&
+          value <= STATE_MAX,
+      )
+    )
+      return `状態の値は0〜${STATE_MAX}の整数です`;
+    if (new Set(values).size !== values.length)
+      return "同じ状態の値が重なっています";
+    return undefined;
+  }
+  return values.length === 1 && typeof values[0] === "boolean"
+    ? undefined
+    : WRITE_WHEN_VALUES_ERROR;
+}
+
+/** The first `write.when` problem of a type's slots, prefixed with the slot. */
+export function slotsWriteWhenError(
+  slots: readonly EquipmentSlot[],
+): string | undefined {
+  for (const slot of slots) {
+    const problem = writeWhenProblem(slot, slots);
+    if (problem) return `${slot.name}の書ける条件: ${problem}`;
   }
   return undefined;
 }

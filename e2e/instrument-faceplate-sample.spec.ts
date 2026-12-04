@@ -105,6 +105,42 @@ for (const theme of ["light", "dark"] as const)
     await page.screenshot({
       path: test.info().outputPath(`instrument-pid-${theme}.png`),
     });
+
+    // #311 F4a: 書ける条件。自動の TIC-01 は SV を書け、MV は押せず理由が出る。
+    const sv = popup.locator("[data-operation-slot='sv']");
+    const mv = popup.locator("[data-operation-slot='mv']");
+    const svSet = sv.getByRole("button", { name: "設定", exact: true });
+    const mvSet = mv.getByRole("button", { name: "設定", exact: true });
+    await expect(svSet).toBeEnabled();
+    await expect(sv.locator("[data-operation-condition]")).toHaveCount(0);
+    await expect(mvSet).toBeDisabled();
+    await expect(mv.getByRole("textbox")).toBeDisabled();
+    await expect(mv.getByRole("button", { name: "MVを増やす" })).toBeDisabled();
+    await expect(mv.locator("[data-operation-condition]")).toHaveText(
+      "モードが手動のときだけ書けます",
+    );
+    // 手動にすると（模擬の書込み）、MV が押せ SV が押せなくなる。
+    await modeButton("手動").click();
+    const dialog = page.getByRole("dialog", { name: "操作の確認" });
+    await dialog.getByRole("button", { name: "実行" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(modeButton("手動")).toHaveAttribute("aria-pressed", "true");
+    await expect(mvSet).toBeEnabled();
+    await expect(mv.locator("[data-operation-condition]")).toHaveCount(0);
+    await expect(svSet).toBeDisabled();
+    await expect(sv.locator("[data-operation-condition]")).toHaveText(
+      "モードが自動・カスケードのときだけ書けます",
+    );
+    await mv.getByRole("textbox").fill("40");
+    await mvSet.click();
+    await dialog.getByRole("button", { name: "実行" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(mv.locator("[data-operation-result]")).toContainText(
+      "書込みました",
+    );
+    await page.screenshot({
+      path: test.info().outputPath(`instrument-pid-when-${theme}.png`),
+    });
     await popup.locator("[data-popup-move]").press("Escape");
     await expect(popup).toHaveCount(0);
 

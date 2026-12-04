@@ -7,6 +7,7 @@ import {
   slotScaleError,
   slotWriteError,
   slotsFaceplateError,
+  slotsWriteWhenError,
 } from "../../slot-write-edit";
 import { tagSuffixProblem } from "../../equipment-binding-table";
 export function equipmentTypeFormCommand(
@@ -74,7 +75,12 @@ export function equipmentTypeFormCommand(
             typeof button.label !== "string",
         ) ||
         (extra.write.input !== undefined &&
-          (!extra.write.input || typeof extra.write.input !== "object")))
+          (!extra.write.input || typeof extra.write.input !== "object")) ||
+        (extra.write.when !== undefined &&
+          (!extra.write.when ||
+            typeof extra.write.when !== "object" ||
+            typeof extra.write.when.slot !== "string" ||
+            !Array.isArray(extra.write.when.values))))
     )
       throw new Error("操作の入力が不正です");
     if (
@@ -142,7 +148,7 @@ export function equipmentTypeFormCommand(
       slotFaceplateError(slot);
     if (problem) throw new Error(problem);
   }
-  const across = slotsFaceplateError(slots);
+  const across = slotsFaceplateError(slots) ?? slotsWriteWhenError(slots);
   if (across) throw new Error(across);
   const name = String(data.get("name") ?? "");
   return typeId

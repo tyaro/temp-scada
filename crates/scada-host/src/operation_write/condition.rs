@@ -1,0 +1,148 @@
+//! `write.when` of the operation write (instrument-faceplate §2, #311 F4a):
+//! a slot may be written only while another slot of the same equipment type
+//! reads Good with one of the listed values. The host reads that slot's tag
+//! again from the Hub (`GET /api/v1/values` with the read key) right after
+//! step 2 and again just before step 8's lock, so a condition that changed
+//! after the faceplate showed it is never written past. Anything that is not
+//! a Good value in the list — the slot unadopted, the Hub not answering, a
+//! value it cannot read — is `condition_not_met` (fail closed).
+use std::time::Duration;
+
+use banto_tagclient::{RestClient, ValueEntry, ValueQuality, ValueSource};
+use serde_json::Value;
+
+/// A slot's `write.when`, resolved against the applied Project.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Condition {
+    /// The condition slot's external name; `None` when the equipment does not
+    /// adopt (bind) it.
+    pub tag: Option<String>,
+    pub values: ConditionValues,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConditionValues {
+    /// A state slot: its integer word must be one of these.
+    State(Vec<f64>),
+    /// A bool slot: its value must be this.
+    Bool(bool),
+    /// A `when` this host cannot read (never in a checked Project).
+    Unreadable,
+}
+
+/// The `write.when` of `slot` on `equipment`, or `None` when it has none.
+pub fn condition_of(kind: &Value, equipment: &Value, slot: &Value) -> Option<Condition> {
+    let when = slot["write"].get("when").filter(|when| when.is_object())?;
+    let name = when["slot"].as_str().unwrap_or_default();
+    let target = kind["slots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|other| other["name"] == name && name != slot["name"]);
+    let values = when["values"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let values = match target.and_then(|target| target["type"].as_str()) {
+        Some("state") if !values.is_empty() => values
+            .iter()
+            .map(|value| value.as_f64().filter(|n| n.fract() == 0.0))
+            .collect::<Option<Vec<_>>>()
+            .map_or(ConditionValues::Unreadable, ConditionValues::State),
+        Some("bool") => match values {
+            [Value::Bool(value)] => ConditionValues::Bool(*value),
+            _ => ConditionValues::Unreadable,
+        },
+        _ => ConditionValues::Unreadable,
+    };
+    let tag = target.and_then(|_| {
+        equipment["bindings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|binding| binding["slotName"] == name)
+            .and_then(|binding| binding["externalName"].as_str())
+            .map(str::to_owned)
+    });
+    Some(Condition { tag, values })
+}
+
+/// Whether the value read for the condition's tag meets it. Read as the
+/// Runtime's subscription reads a slot (scada-runtime `projection`): Good,
+/// finite, a bool slot's word 0 or 1, and a source it knows.
+pub fn condition_holds(condition: &Condition, entry: Option<&ValueEntry>) -> bool {
+    let Some(entry) = entry else {
+        return false;
+    };
+    if entry.q != ValueQuality::Good
+        || matches!(&entry.value_source, ValueSource::Unknown(raw) if raw != "push")
+    {
+        return false;
+    }
+    let Some(value) = entry.v.filter(|value| value.is_finite()) else {
+        return false;
+    };
+    match &condition.values {
+        ConditionValues::State(values) => values.contains(&value),
+        ConditionValues::Bool(expected) => match value {
+            0.0 => !*expected,
+            1.0 => *expected,
+            _ => false,
+        },
+        ConditionValues::Unreadable => false,
+    }
+}
+
+/// Read the condition's tag from the Hub within `timeout` and check it.
+/// No client, no tag, no answer or no row for the tag is not met.
+pub async fn condition_met(
+    client: Option<&RestClient>,
+    timeout: Duration,
+    condition: &Condition,
+) -> bool {
+    let (Some(client), Some(tag)) = (client, condition.tag.as_deref()) else {
+        return false;
+    };
+    if condition.values == ConditionValues::Unreadable {
+        return false;
+    }
+    match tokio::time::timeout(timeout, client.fetch_values(&[tag])).await {
+        Ok(Ok(snapshot)) => condition_holds(
+            condition,
+            snapshot.values.iter().find(|entry| entry.tag == tag),
+        ),
+        _ => false,
+    }
+}
+
+/// [`condition_met`] for several conditions with one read of the Hub (the
+/// faceplate's view). The answer is in the order of `conditions`.
+pub async fn conditions_met(
+    client: Option<&RestClient>,
+    timeout: Duration,
+    conditions: &[&Condition],
+) -> Vec<bool> {
+    let mut tags: Vec<&str> = conditions
+        .iter()
+        .filter(|condition| condition.values != ConditionValues::Unreadable)
+        .filter_map(|condition| condition.tag.as_deref())
+        .collect();
+    tags.sort_unstable();
+    tags.dedup();
+    let snapshot = match client {
+        Some(client) if !tags.is_empty() => {
+            match tokio::time::timeout(timeout, client.fetch_values(&tags)).await {
+                Ok(Ok(snapshot)) => Some(snapshot),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    conditions
+        .iter()
+        .map(|condition| {
+            let entry = snapshot.as_ref().and_then(|snapshot| {
+                let tag = condition.tag.as_deref()?;
+                snapshot.values.iter().find(|entry| entry.tag == tag)
+            });
+            condition_holds(condition, entry)
+        })
+        .collect()
+}

@@ -32,6 +32,7 @@ use crate::operation_db::{
 use crate::operation_key::WriteKey;
 
 mod catalog;
+mod condition;
 mod history;
 mod resolve;
 mod view;
@@ -42,13 +43,15 @@ mod flow_tests;
 mod tests;
 
 pub use catalog::{check_catalog, hub_value, MAX_SAFE_INTEGER};
+pub use condition::{condition_holds, condition_met, condition_of, Condition, ConditionValues};
 pub use history::{
     operation_history, HistoryOutcome, HistoryRow, OperationHistory, OperationHistoryRequest,
     HISTORY_PAGE,
 };
 pub use resolve::{
-    check_shape, parse_input, resolve, slot_decimals, AppliedProject, Known, OperationWriteRequest,
-    Resolved, SlotType, WriteValue, MAX_ID_CHARS, MAX_INPUT_CHARS,
+    check_shape, parse_input, resolve, resolve_target, resolve_value, slot_decimals,
+    AppliedProject, Known, OperationWriteRequest, Resolved, SlotType, Target, WriteValue,
+    MAX_ID_CHARS, MAX_INPUT_CHARS,
 };
 pub use view::{
     operation_view, LatestRow, LatestState, OperationView, OperationViewRequest, SlotView,
@@ -90,6 +93,9 @@ pub mod reason {
     pub const INVALID_OPERATOR: &str = "invalid_operator";
     pub const AUTH_CHANGED: &str = "auth_changed";
     pub const PHASE_CHANGED: &str = "phase_changed";
+    /// The slot's `write.when` is not met: its condition slot is not
+    /// adopted, not Good, unreadable or outside the values (#311 F4a).
+    pub const CONDITION_NOT_MET: &str = "condition_not_met";
 }
 
 /// The default bound of a write and of its catalog fetch (§4 "排他と時間",
@@ -122,13 +128,14 @@ pub trait OperationEnv: Send + Sync + 'static {
 }
 
 /// The Hub as this write sees it (§4-4, §4-5, §4.1).
-pub struct HubAccess<'a> {
+pub struct HubAccess {
     /// The Hub's identity for the record (`hub_endpoint`).
     pub endpoint: Option<String>,
     /// The read-key client the catalog (§4.1) and the Hub's status
     /// (§11-8) are fetched with; `None` is `catalog_unavailable` for the
-    /// write and `hub_unsupported` for the view.
-    pub read: Option<&'a RestClient>,
+    /// write and `hub_unsupported` for the view. The write's `write.when`
+    /// is read with it too, again just before step 8 (owned for that task).
+    pub read: Option<Arc<RestClient>>,
     /// The catalog revision the terminal's subscription resolved against.
     pub subscribed_revision: Option<u64>,
     /// The registered write key; `None` is `no_write_key`, one registered
@@ -152,7 +159,7 @@ pub struct OperationWrite<'a> {
     pub auth: Option<Arc<AuthHost>>,
     pub log: Arc<OperationLog>,
     pub project: Option<AppliedProject<'a>>,
-    pub hub: HubAccess<'a>,
+    pub hub: HubAccess,
 }
 
 /// The answer to the screen (§5): the outcome, its reason, what the Project
@@ -219,11 +226,31 @@ pub async fn operation_write(
         Ok(admitted) => admitted,
         Err(code) => return refuse(context, &record, code).await,
     };
-    // 3. The applied Project.
+    // 3. The applied Project, with the slot's `write.when` read from the
+    // Hub after the permission and before the value (#311 F4a).
     let mut known = Known::default();
+    let mut condition = None;
     let resolved = match context.project.as_ref() {
         None => Err(reason::PROJECT_CHANGED),
-        Some(applied) => resolve(applied, request, &mut known),
+        Some(applied) => match resolve_target(applied, request, &mut known) {
+            Err(code) => Err(code),
+            Ok(target) => {
+                condition = target.condition.clone();
+                match &condition {
+                    Some(when)
+                        if !condition_met(
+                            context.hub.read.as_deref(),
+                            context.hub.timeout,
+                            when,
+                        )
+                        .await =>
+                    {
+                        Err(reason::CONDITION_NOT_MET)
+                    }
+                    _ => resolve_value(&target, request, &mut known),
+                }
+            }
+        },
     };
     record.equipment_code = known.equipment_code.clone();
     record.tag = known.tag.clone();
@@ -273,6 +300,9 @@ pub async fn operation_write(
         tag: resolved.tag.clone(),
         value,
         client,
+        condition,
+        read: context.hub.read.clone(),
+        timeout: context.hub.timeout,
         env: context.env.clone(),
         auth: context.auth.clone(),
         log: context.log.clone(),
@@ -394,7 +424,7 @@ enum Interval {
 /// (§7: the write state, then the minimum interval). Shared by the write
 /// and the view.
 async fn write_client(
-    hub: &HubAccess<'_>,
+    hub: &HubAccess,
     log: &OperationLog,
     interval: Interval,
 ) -> Result<(Arc<RestClient>, String), &'static str> {
@@ -416,7 +446,7 @@ async fn write_client(
 
 /// The minimum interval at this check: the fixed one, or the terminal
 /// setting as the log has it now.
-fn min_interval(hub: &HubAccess<'_>, log: &OperationLog) -> Duration {
+fn min_interval(hub: &HubAccess, log: &OperationLog) -> Duration {
     hub.min_interval.unwrap_or_else(|| log.min_interval())
 }
 
@@ -435,8 +465,8 @@ fn gate_reason(gate: Gate) -> &'static str {
 /// not trusted from an earlier answer. A Hub that cannot be asked (no read
 /// client, an error, no answer within the bound) is not confirmed: never
 /// write to a Hub whose contract is unknown.
-async fn write_contract_confirmed(hub: &HubAccess<'_>) -> bool {
-    let Some(client) = hub.read else {
+async fn write_contract_confirmed(hub: &HubAccess) -> bool {
+    let Some(client) = hub.read.as_deref() else {
         return false;
     };
     matches!(
@@ -447,10 +477,10 @@ async fn write_contract_confirmed(hub: &HubAccess<'_>) -> bool {
 
 /// Step 4: fetch the catalog within the write's bound and check the tag.
 async fn fetch_and_check(
-    hub: &HubAccess<'_>,
+    hub: &HubAccess,
     resolved: &Resolved,
 ) -> Result<RequestedValue, &'static str> {
-    let client = hub.read.ok_or(reason::CATALOG_UNAVAILABLE)?;
+    let client = hub.read.as_deref().ok_or(reason::CATALOG_UNAVAILABLE)?;
     let catalog = match tokio::time::timeout(hub.timeout, client.fetch_catalog()).await {
         Ok(Ok(catalog)) => catalog,
         _ => return Err(reason::CATALOG_UNAVAILABLE),
@@ -514,6 +544,10 @@ struct Sending {
     tag: String,
     value: RequestedValue,
     client: Arc<RestClient>,
+    /// The slot's `write.when`, read again before step 8's lock.
+    condition: Option<Condition>,
+    read: Option<Arc<RestClient>>,
+    timeout: Duration,
     env: Arc<dyn OperationEnv>,
     auth: Option<Arc<AuthHost>>,
     log: Arc<OperationLog>,
@@ -528,7 +562,17 @@ impl Sending {
                 .finish(refused(reason::INVALID_OPERATOR, &*self.env))
                 .await;
         }
-        // 8. Re-check and start the send under the transition lock; release
+        // 8. The condition read again just before the lock (a Hub read is
+        // never made under it), so one that changed while the catalog and
+        // the record were awaited is not written past (#311 F4a).
+        if let Some(when) = &self.condition {
+            if !condition_met(self.read.as_deref(), self.timeout, when).await {
+                return self
+                    .finish(refused(reason::CONDITION_NOT_MET, &*self.env))
+                    .await;
+            }
+        }
+        // Re-check and start the send under the transition lock; release
         // it once the send has started, never waiting for the Hub.
         let started = match self.auth.as_deref() {
             None => Err(reason::AUTH_CHANGED),

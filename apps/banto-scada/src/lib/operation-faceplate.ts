@@ -9,12 +9,14 @@ import {
   reasonText,
   SENDING_TEXT,
   UNRECORDED_TEXT,
+  writeConditionMet,
   type OperationLatest,
   type OperationRow,
   type OperationView,
   type OperationWriteRequest,
   type WriteResult,
 } from "./operation";
+import type { SlotPresentation } from "./slot-presentation";
 
 /** Runtime の host（command `operation_view`・`operation_write`）と、起動時の Project。 */
 export interface OperationHost {
@@ -238,4 +240,22 @@ export function rowStatus(
 /** 結果の時刻（端末の時刻帯の 24 時間表記）。 */
 export function operationTimeText(ms: number): string {
   return new Date(ms).toLocaleString("ja-JP", { hour12: false });
+}
+
+/**
+ * 行の書ける条件（`write.when`、#311 F4a）で押せないときの理由の文。null は
+ * 押せる。小窓が読む条件の slot の値（`condition`）で決め、host の照会が
+ * その行を押せない（`blocked`）としたときも押せなくする（どちらかが満たさ
+ * なければ書けない側に倒す）。送るときは host が条件を読み直して決める。
+ */
+export function rowConditionText(
+  row: Pick<OperationRow, "when">,
+  condition: SlotPresentation | null,
+  blocked: string | null | undefined,
+): string | null {
+  if (row.when)
+    return !condition || !writeConditionMet(row.when, condition) || blocked
+      ? row.when.text
+      : null;
+  return blocked ? reasonText(blocked) : null;
 }

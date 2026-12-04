@@ -4,7 +4,7 @@
  * （crates/scada-host/src/operation_write）が決める。ここはその規則を写し、
  * 送る前に同じ結果を画面に出すためだけに使う。
  */
-import type { SlotType } from "./equipment";
+import type { EquipmentSlot, SlotType } from "./equipment";
 import type { Project } from "./project";
 import type { SlotPresentation } from "./slot-presentation";
 
@@ -28,6 +28,81 @@ export interface OperationRow {
     max: number;
     step?: { size: number; decimals: number };
   } | null;
+  /** 書ける条件（`write.when`、#311 F4a）。無ければ null。 */
+  when: OperationWhen | null;
+}
+
+/**
+ * 行の書ける条件。条件の slot の値が Good で `values` に含まれるときだけ書ける。
+ * `text` は満たさないときに出す理由（例:「モードが自動・カスケードのときだけ書けます」）。
+ */
+export interface OperationWhen {
+  slotName: string;
+  slotType: SlotType;
+  values: (number | boolean)[];
+  text: string;
+}
+
+/** 条件の slot の表示名（項目の表示名、操作の見出し、slot 名の順）。 */
+function slotTitle(slot: EquipmentSlot): string {
+  return slot.label ?? slot.write?.label ?? slot.name;
+}
+
+/** 条件の値の文。state は `stateDisplay`（値で照合）の文字、bool は真偽の表示の文字。 */
+function conditionValueText(slot: EquipmentSlot, value: number | boolean) {
+  if (typeof value === "boolean")
+    return (
+      slot.boolDisplay?.[value ? "true" : "false"].text ??
+      (value ? "ON" : "OFF")
+    );
+  const row =
+    slot.stateDisplay?.source === "value"
+      ? slot.stateDisplay.rows.find((item) => item.match === value)
+      : undefined;
+  return row?.text ?? String(value);
+}
+
+/** slot の `write.when` を行の条件にする。条件の slot が無ければ書けない条件として残す。 */
+function operationWhen(
+  slot: EquipmentSlot,
+  slots: readonly EquipmentSlot[],
+): OperationWhen | null {
+  const when = slot.write?.when;
+  if (!when) return null;
+  const target = slots.find(
+    (other) => other.name === when.slot && other.name !== slot.name,
+  );
+  if (!target)
+    return {
+      slotName: when.slot,
+      slotType: "state",
+      values: [],
+      text: `書ける条件の項目（${when.slot}）が見つかりません`,
+    };
+  const texts = when.values.map((value) => conditionValueText(target, value));
+  return {
+    slotName: target.name,
+    slotType: target.type,
+    values: [...when.values],
+    text: `${slotTitle(target)}が${texts.join("・")}のときだけ書けます`,
+  };
+}
+
+/**
+ * 書ける条件を満たすか（host `condition_holds` と同じ規則）。条件の slot の
+ * 値が Good で、型が合い、`values` に含まれるときだけ true。
+ */
+export function writeConditionMet(
+  when: OperationWhen,
+  display: SlotPresentation,
+): boolean {
+  if (display.state !== "good") return false;
+  const value = display.value;
+  if (when.slotType === "bool")
+    return value.type === "bool" && when.values.includes(value.value);
+  if (when.slotType === "state")
+    return value.type === "number" && when.values.includes(value.value);
+  return false;
 }
 
 /** 機器の操作の行を、機器種別の slot の順に返す。機器・種別が無ければ空。 */
@@ -39,7 +114,8 @@ export function operationRows(
   const type = equipment
     ? project.equipmentTypes?.find((item) => item.id === equipment.typeId)
     : undefined;
-  return (type?.slots ?? []).flatMap((slot) =>
+  const slots = type?.slots ?? [];
+  return slots.flatMap((slot) =>
     slot.write
       ? [
           {
@@ -67,6 +143,7 @@ export function operationRows(
                     : {}),
                 }
               : null,
+            when: operationWhen(slot, slots),
           },
         ]
       : [],
@@ -409,6 +486,7 @@ const reasonTexts: Record<string, string> = {
   invalid_operator: "利用者名を送れません",
   auth_changed: "利用者または権限が変わりました",
   phase_changed: "運用の段階が変わりました",
+  condition_not_met: "書ける条件を満たしていません",
   // §7（O2c）
   hub_mismatch: "書き用キーが別の接続先のものです",
   write_stopped: "この端末の書込みは停止中です",
@@ -472,7 +550,12 @@ export interface OperationView {
   /** 操作の行を押せなくする理由のコード。null は押せる。 */
   blocked: string | null;
   phase: string;
-  slots: { slot: string; latest: OperationLatest | null }[];
+  slots: {
+    slot: string;
+    latest: OperationLatest | null;
+    /** 行だけを押せなくする理由のコード（`condition_not_met`）。null は押せる。 */
+    blocked?: string | null;
+  }[];
 }
 
 /** host の `WriteResult`（command `operation_write` の答え、§5）。 */
