@@ -5,7 +5,10 @@ import { parseProject, type PolylineObject, type Project } from "./project";
 import { applyCommand } from "./editor";
 import { objectToWorld } from "./rotation";
 import { connectionAnchorPoint } from "./connection-geometry";
+import { connectionAnchorLabel } from "./connections";
 import {
+  CONNECTION_SNAP_ATS,
+  centeredSnap,
   findConnectionSnap,
   snappableEndpoint,
   withConnection,
@@ -32,7 +35,7 @@ it("半径の中の最も近い anchor へ吸着し、外では吸着しない",
     objects,
     lineOf(project),
     "end",
-    { x: left.x - 5, y: left.y + 3 },
+    { x: left.x - 5, y: left.y + 1 },
     12,
   );
   expect(near).toEqual({
@@ -100,9 +103,22 @@ it("両端が同じ点になる候補は除く", () => {
   };
   const parsed = parseProject(JSON.stringify(project));
   const objects = screenOf(parsed).objects;
-  // 終点を始点と同じ anchor へ寄せても吸着しない。
+  // 終点を始点と同じ anchor へ寄せても、その anchor には吸着しない（#313 P1 からは
+  // 同じ辺の隣の位置が残る）。
+  const snap = findConnectionSnap(
+    objects,
+    lineOf(parsed),
+    "end",
+    { x: 182, y: 220 },
+    12,
+  );
+  expect(snap?.connection).toEqual({
+    targetObjectId: project.screens[0].objects[0].id,
+    anchor: "right",
+    at: 0.375,
+  });
   expect(
-    findConnectionSnap(objects, lineOf(parsed), "end", { x: 182, y: 220 }, 12),
+    findConnectionSnap(objects, lineOf(parsed), "end", { x: 182, y: 220 }, 4),
   ).toBeNull();
 });
 
@@ -178,7 +194,7 @@ it("判定は保存済みの線で行う。丸めで両端が重なった途中�
   const pointer = { x: 361, y: 326 };
   expect(
     findConnectionSnap(objects, committed, "end", pointer, 12)?.connection,
-  ).toEqual({ targetObjectId: pump2(parsed).id, anchor: "left" });
+  ).toEqual({ targetObjectId: pump2(parsed).id, anchor: "left", at: 0.625 });
   const collapsed = {
     ...committed,
     shape: {
@@ -190,4 +206,43 @@ it("判定は保存済みの線で行う。丸めで両端が重なった途中�
     },
   };
   expect(findConnectionSnap(objects, collapsed, "end", pointer, 12)).toBeNull();
+});
+
+it("高さ 100 の図形の左辺は 1/8 刻みの位置へ吸着し分け、中央だけ at を持たない (#313 P1)", () => {
+  const project = fresh();
+  const objects = [...screenOf(project).objects] as any[];
+  // AND の初期形と同じ高さ 100 の矩形を空いた所へ置く。
+  const gate = {
+    ...structuredClone(objects[0]),
+    id: "0199fd00-0000-7000-8000-0000000000bb",
+    order: 9,
+    x: 600,
+    y: 100,
+    width: 80,
+    height: 100,
+    shape: { type: "rectangle" },
+  };
+  const all = [...objects, gate];
+  const picked = CONNECTION_SNAP_ATS.map((at) => {
+    // 候補の真上から 5 ずらして（隣の候補とは 12.5 離れる）寄せる。
+    const snap = findConnectionSnap(
+      all,
+      lineOf(project),
+      "end",
+      { x: 597, y: 100 + at * 100 + 5 },
+      12,
+    )!;
+    expect(snap.point).toEqual({ x: 600, y: 100 + at * 100 });
+    expect(centeredSnap(snap)).toBe(at === 0.5);
+    return connectionAnchorLabel(snap.connection);
+  });
+  expect(picked).toEqual([
+    "左 · 12.5%",
+    "左 · 25%",
+    "左 · 37.5%",
+    "左",
+    "左 · 62.5%",
+    "左 · 75%",
+    "左 · 87.5%",
+  ]);
 });
