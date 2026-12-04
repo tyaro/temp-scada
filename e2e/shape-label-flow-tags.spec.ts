@@ -20,8 +20,16 @@ const PALE_BLUE = "rgb(219, 234, 254)";
 const SLATE = "rgb(71, 85, 105)";
 const AMBER = "rgb(217, 119, 6)";
 
-/** 工程のタグを 1 つだけ真、ほかを偽にした読取を届ける（Project の版は 1 のまま）。 */
-async function sendStep(page: Page, sequence: number, step: string | null) {
+/**
+ * 工程のタグを 1 つだけ真、ほかを偽にし、条件のタグ（矢印）を `condition` にした読取を
+ * 届ける（Project の版は 1 のまま）。
+ */
+async function sendStep(
+  page: Page,
+  sequence: number,
+  step: string | null,
+  condition: boolean,
+) {
   const update = structuredClone(
     fixtures.find((fixture) => fixture.name === "good")!.update,
   ) as any;
@@ -37,7 +45,7 @@ async function sendStep(page: Page, sequence: number, step: string | null) {
       state: "resolved",
       quality: "good",
       numericValue: null,
-      boolValue: name === step || (step !== null && name === tagOf(line)),
+      boolValue: name === tagOf(line) ? condition : name === step,
     };
     update.text.provenance[name] = provenance;
   }
@@ -92,7 +100,7 @@ for (const theme of ["light", "dark"] as const)
     );
 
     // 今の工程（バーナ 点火）だけ真: その箱だけ緑、ほかは元の淡い青。風量の条件の矢印も緑。
-    await sendStep(page, 1, "PLC01.Step.Ignition");
+    await sendStep(page, 1, "PLC01.Step.Ignition", true);
     for (const box of boxes)
       await expect
         .poll(() => style(fillOf(page, box.id), "fill"))
@@ -118,11 +126,20 @@ for (const theme of ["light", "dark"] as const)
       path: test.info().outputPath(`shape-label-flow-tags-${theme}.png`),
     });
 
-    // 工程が進むと、緑の箱が次へ移る。条件が外れると矢印は元の色へ戻る。
-    await sendStep(page, 2, "PLC01.Step.HeatUp");
+    // 工程が進むと、緑の箱が次へ移る。
+    await sendStep(page, 2, "PLC01.Step.HeatUp", true);
     const next = boxes.find((o) => tagOf(o) === "PLC01.Step.HeatUp")!;
     await expect.poll(() => style(fillOf(page, next.id), "fill")).toBe(GREEN);
     await expect.poll(() => style(currentFill, "fill")).toBe(PALE_BLUE);
-    await sendStep(page, 3, null);
+    // 条件だけが外れると、工程の箱はそのままで矢印だけ元の色へ戻る（工程と条件は別のタグ）。
+    await sendStep(page, 3, "PLC01.Step.HeatUp", false);
     await expect.poll(() => style(stroke, "stroke")).toBe(SLATE);
+    await expect.poll(() => style(fillOf(page, next.id), "fill")).toBe(GREEN);
+    // 工程がすべて偽なら、箱はすべて元の色。条件は真に戻せば矢印だけ緑になる。
+    await sendStep(page, 4, null, true);
+    await expect.poll(() => style(stroke, "stroke")).toBe(GREEN);
+    for (const box of boxes)
+      await expect
+        .poll(() => style(fillOf(page, box.id), "fill"))
+        .toBe(PALE_BLUE);
   });
