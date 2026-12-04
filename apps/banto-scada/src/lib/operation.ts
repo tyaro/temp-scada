@@ -224,7 +224,10 @@ export function stepOperationInput(
   } else {
     const parsed = parseOperationInput(text, "number", decimals, input);
     if (!parsed.ok) return parsed;
-    origin = decimalUnits(parsed.value, decimals);
+    // 打った数字から直接（Number を通すと 2^53 の近くで隣の値へ丸まる）。
+    const [, integer, fraction = ""] = DECIMAL.exec(text)!;
+    const units = BigInt(integer + fraction.padEnd(decimals, "0"));
+    origin = text.startsWith("-") ? -units : units;
   }
   const min = decimalUnits(input.min, decimals);
   const max = decimalUnits(input.max, decimals);

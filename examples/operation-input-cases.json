@@ -916,6 +916,51 @@
       "expect": {
         "text": "900719925474099.0"
       }
+    },
+    {
+      "name": "typed value near 2^53 units keeps its digits (up)",
+      "text": "9007199253.000001",
+      "direction": "up",
+      "current": null,
+      "decimals": 6,
+      "input": {
+        "min": 0,
+        "max": 9007199254,
+        "step": 1e-6
+      },
+      "expect": {
+        "text": "9007199253.000002"
+      }
+    },
+    {
+      "name": "typed value near 2^53 units keeps its digits (down)",
+      "text": "9007199253.000001",
+      "direction": "down",
+      "current": null,
+      "decimals": 6,
+      "input": {
+        "min": 0,
+        "max": 9007199254,
+        "step": 1e-6
+      },
+      "expect": {
+        "text": "9007199253.000000"
+      }
+    },
+    {
+      "name": "stepping again from a stepped text near 2^53 units",
+      "text": "9007199253.000002",
+      "direction": "up",
+      "current": null,
+      "decimals": 6,
+      "input": {
+        "min": 0,
+        "max": 9007199254,
+        "step": 1e-6
+      },
+      "expect": {
+        "text": "9007199253.000003"
+      }
     }
   ]
 }
