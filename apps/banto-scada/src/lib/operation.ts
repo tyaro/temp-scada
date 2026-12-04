@@ -70,6 +70,15 @@ export function inputDecimals(
     .find((screen) => screen.id === screenId)
     ?.objects.find((object) => object.id === objectId);
   if (placement?.shape.type !== "symbol") return null;
+  // `scale.decimals` を持つ slot は、それが入力の桁の上限（host `scale_decimals`）。
+  const equipmentId = placement.shape.equipmentId;
+  const equipment = equipmentId
+    ? project.equipment?.find((item) => item.id === equipmentId)
+    : undefined;
+  const scaleDecimals = project.equipmentTypes
+    ?.find((type) => type.id === equipment?.typeId)
+    ?.slots.find((slot) => slot.name === slotName)?.scale?.decimals;
+  if (scaleDecimals !== undefined) return scaleDecimals;
   const symbolId = placement.shape.symbolId;
   const symbol = project.symbols.find((item) => item.id === symbolId);
   return symbol ? collectDecimals(symbol.objects, slotName, null) : null;

@@ -2,7 +2,7 @@ import type { Project } from "../../project";
 import type { EquipmentCommand } from "../../editor/commands";
 import type { EquipmentSlot } from "../../equipment";
 import { slotDisplayError } from "../../slot-display-edit";
-import { slotWriteError } from "../../slot-write-edit";
+import { slotScaleError, slotWriteError } from "../../slot-write-edit";
 import { tagSuffixProblem } from "../../equipment-binding-table";
 export function equipmentTypeFormCommand(
   input: {
@@ -72,6 +72,25 @@ export function equipmentTypeFormCommand(
           (!extra.write.input || typeof extra.write.input !== "object")))
     )
       throw new Error("操作の入力が不正です");
+    if (
+      extra.scale !== undefined &&
+      (!extra.scale ||
+        typeof extra.scale !== "object" ||
+        typeof extra.scale.min !== "number" ||
+        typeof extra.scale.max !== "number" ||
+        (extra.scale.unit !== undefined &&
+          typeof extra.scale.unit !== "string"))
+    )
+      throw new Error("表示の範囲の入力が不正です");
+    // An empty unit and an unset digit count are not saved.
+    const scale = extra.scale && {
+      min: extra.scale.min,
+      max: extra.scale.max,
+      ...(extra.scale.unit ? { unit: extra.scale.unit } : {}),
+      ...(extra.scale.decimals !== undefined && extra.scale.decimals !== null
+        ? { decimals: extra.scale.decimals }
+        : {}),
+    };
     return {
       name: row.name,
       type: row.type,
@@ -82,6 +101,7 @@ export function equipmentTypeFormCommand(
       ...(extra.boolDisplay ? { boolDisplay: extra.boolDisplay } : {}),
       ...(extra.stateDisplay ? { stateDisplay: extra.stateDisplay } : {}),
       ...(extra.write ? { write: extra.write } : {}),
+      ...(scale ? { scale } : {}),
     };
   });
   const seen = new Set<string>();
@@ -98,7 +118,8 @@ export function equipmentTypeFormCommand(
     const problem =
       tagSuffixProblem(slot.tagSuffix ?? "") ??
       slotDisplayError(slot) ??
-      slotWriteError(slot);
+      slotWriteError(slot) ??
+      slotScaleError(slot);
     if (problem) throw new Error(problem);
   }
   const name = String(data.get("name") ?? "");

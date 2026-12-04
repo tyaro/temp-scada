@@ -1347,5 +1347,998 @@
         ]
       }
     ]
+  },
+  {
+    "name": "scale: PID example with scale, step and mode buttons",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            }
+          },
+          {
+            "name": "sv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0,
+                "max": 200,
+                "step": 1
+              }
+            }
+          },
+          {
+            "name": "mv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 100,
+              "unit": "%",
+              "decimals": 1
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0,
+                "max": 100,
+                "step": 5
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                },
+                {
+                  "label": "カスケード",
+                  "value": 3
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: min and max only",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": -1,
+              "max": 1
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: empty unit and decimals 0 and 6 are valid",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "",
+              "decimals": 0
+            }
+          },
+          {
+            "name": "b",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 6
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: unit of 8 characters",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "12345678"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: input range differs from the scale",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 1
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 5,
+                "max": 95,
+                "step": 0.5
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: input min max with scale decimals digits",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 2
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0.25,
+                "max": 99.75,
+                "step": 0.25
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: exponent notation with enough digits",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 6
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0,
+                "max": 1,
+                "step": 1e-6
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: step equal to the input range",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 0
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0,
+                "max": 10,
+                "step": 10
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: fractional step equal to the input range (0.3 - 0.1 in floats is below 0.2)",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 1
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0.1,
+                "max": 0.3,
+                "step": 0.2
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: input without step needs no scale",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0,
+                "max": 10
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: input without step but with decimals",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 1
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0,
+                "max": 10
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, scale on a bool slot",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "b",
+            "type": "bool",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, scale on a state slot",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "m",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "scale": {
+              "min": 0,
+              "max": 200
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, scale min equal to max",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 5,
+              "max": 5
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, scale min above max",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 10,
+              "max": 5
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, scale decimals 7",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 7
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, scale decimals negative",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": -1
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, scale decimals not an integer",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 1.5
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, scale unit of 9 characters",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "123456789"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, scale unknown property",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "foo": 1
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, scale without max",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, scale beyond 2^53 with decimals",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 10000000000.0,
+              "decimals": 6
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, step without scale",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0,
+                "max": 10,
+                "step": 1
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, step with scale but no decimals",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0,
+                "max": 10,
+                "step": 1
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, step zero",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 1
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0,
+                "max": 10,
+                "step": 0
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, step negative",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 1
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0,
+                "max": 10,
+                "step": -1
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, step above the input range",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 1
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0,
+                "max": 10,
+                "step": 10.5
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, fractional step above the input range",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 1
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0.1,
+                "max": 0.3,
+                "step": 0.3
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, step 0.25 with decimals 1",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 1
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0,
+                "max": 10,
+                "step": 0.25
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, input min with too many digits",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 1
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0.25,
+                "max": 10
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, input max with too many digits",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 1
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0,
+                "max": 10.05
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, input min in exponent notation with too many digits",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 1
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 1e-7,
+                "max": 10
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, input max beyond 2^53 with decimals",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "decimals": 6
+            },
+            "write": {
+              "label": "設定",
+              "input": {
+                "min": 0,
+                "max": 10000000000.0
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "scale: invalid, step on a bool slot input",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000201",
+        "name": "計器",
+        "slots": [
+          {
+            "name": "b",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "x",
+              "input": {
+                "min": 0,
+                "max": 1,
+                "step": 1
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
   }
 ]

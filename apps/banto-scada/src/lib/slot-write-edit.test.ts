@@ -7,6 +7,8 @@ import {
   defaultSlotWrite,
   nextButtonValue,
   parseWriteNumber,
+  slotScaleError,
+  slotScaleProblem,
   slotWriteError,
   slotWriteProblem,
 } from "./slot-write-edit";
@@ -29,7 +31,11 @@ describe("slot write editing", () => {
       }
       expect(parses, name).toBe(valid);
       const problems = config.equipmentTypes[0].slots
-        .map((slot) => slotWriteError(slot as EquipmentSlot))
+        .map(
+          (slot) =>
+            slotWriteError(slot as EquipmentSlot) ??
+            slotScaleError(slot as EquipmentSlot),
+        )
         .filter(Boolean);
       // Unknown properties are left to the schema; everything else is shown.
       if (!/unknown|missing label/.test(name))
@@ -101,5 +107,48 @@ describe("slot write editing", () => {
         write: { label: "x", buttons: [{ label: "x", value: Number.NaN }] },
       }),
     ).toMatch(/整数で入れて/);
+  });
+
+  it("reports the scale and step problems of a slot", () => {
+    const slot = (patch: Partial<EquipmentSlot>): EquipmentSlot => ({
+      name: "sv",
+      type: "number",
+      direction: "read",
+      ...patch,
+    });
+    const scale = { min: 0, max: 200, decimals: 1 };
+    const write = (step: number): SlotWrite => ({
+      label: "SV",
+      input: { min: 0, max: 200, step },
+    });
+    expect(slotScaleProblem(slot({}))).toBeUndefined();
+    expect(
+      slotScaleProblem(slot({ scale, write: write(0.5) })),
+    ).toBeUndefined();
+    expect(slotScaleProblem(slot({ scale: { min: 5, max: 5 } }))).toMatch(
+      "下限が上限以上",
+    );
+    expect(
+      slotScaleProblem(slot({ scale: { ...scale, decimals: 7 } })),
+    ).toMatch("小数桁");
+    expect(
+      slotScaleProblem(slot({ scale: { ...scale, unit: "123456789" } })),
+    ).toMatch("単位");
+    expect(
+      slotScaleProblem(slot({ scale: { min: Number.NaN, max: 1 } })),
+    ).toMatch("半角の数");
+    expect(slotScaleProblem(slot({ write: write(1) }))).toMatch("小数桁がある");
+    expect(slotScaleProblem(slot({ scale, write: write(0.25) }))).toMatch(
+      "刻みが小数桁を超えています",
+    );
+    expect(slotScaleProblem(slot({ scale, write: write(300) }))).toMatch(
+      "範囲より大きい",
+    );
+    expect(slotScaleProblem(slot({ scale, write: write(Number.NaN) }))).toMatch(
+      "正の半角の数",
+    );
+    expect(slotScaleError(slot({ scale: { min: 1, max: 0 } }))).toMatch(
+      /^sv の|^svの表示の範囲: /,
+    );
   });
 });

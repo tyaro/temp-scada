@@ -170,7 +170,8 @@ pub fn resolve(
                 .get("input")
                 .filter(|input| slot_type == SlotType::Number && input.is_object())
                 .ok_or(reason::INVALID_VALUE)?;
-            let decimals = slot_decimals(doc, placement, &request.slot_name);
+            let decimals =
+                scale_decimals(slot).or_else(|| slot_decimals(doc, placement, &request.slot_name));
             let value = parse_input(text, decimals)?;
             fractional = has_fraction(text);
             let (Some(min), Some(max)) = (input["min"].as_f64(), input["max"].as_f64()) else {
@@ -223,6 +224,16 @@ fn button_value(slot_type: SlotType, value: &Value) -> Option<WriteValue> {
             .filter(|n| n.fract() == 0.0 && (0.0..=f64::from(i32::MAX)).contains(n))
             .map(WriteValue::Number),
     }
+}
+
+/// `scale.decimals` of the equipment-type slot: when present it is the input
+/// decimal limit and the placement's display formats are not consulted
+/// (docs/design/runtime/instrument-faceplate.md). The TS `inputDecimals` matches it.
+pub fn scale_decimals(slot: &Value) -> Option<u32> {
+    slot["scale"]["decimals"]
+        .as_f64()
+        .filter(|d| d.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(d))
+        .map(|d| d as u32)
 }
 
 /// The decimals of the slot's numeric format (§3, numeric format 1-B). A

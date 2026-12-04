@@ -3,6 +3,7 @@ import sample from "../../../../examples/minimal.project.json";
 import equipmentSample from "../../../../examples/equipment.project.json";
 import cases from "../../../../examples/equipment-cases.json";
 import operationCases from "../../../../examples/operation-cases.json";
+import { fractionDigits } from "./equipment";
 import { parseProject, serializeProject } from "./project";
 import { applyCommand, type EditCommand } from "./editor";
 import { emptyHistory, recordEdit, travelHistory } from "./history";
@@ -151,4 +152,18 @@ it("allows unadopted type changes and explicit removal before deleting a type", 
   );
   expect(project.equipment).toEqual([]);
   expect(project.equipmentTypes).toEqual([]);
+});
+
+it("counts fraction digits of the shortest decimal form, expanding exponents", () => {
+  for (const [value, digits] of [
+    [1, 0],
+    [1.5, 1],
+    [0.25, 2],
+    [1e-7, 7],
+    [1.5e3, 0],
+    [1.25e-3, 5],
+    [1e21, 0],
+    [-0.5, 1],
+  ] as const)
+    expect(fractionDigits(value), String(value)).toBe(digits);
 });

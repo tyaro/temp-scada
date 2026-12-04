@@ -47,6 +47,20 @@ export interface EquipmentSlot extends SymbolReadSlot {
   stateDisplay?: SlotStateDisplay;
   /** Present only on slots an operator may write; the slot is still read. */
   write?: SlotWrite;
+  /** number slot only: the range and unit of the faceplate's bar (#311). */
+  scale?: SlotScale;
+}
+/**
+ * Display range of a number slot. `decimals` also limits the input digits and
+ * is required for `write.input.step`. Independent of `write.input`.
+ */
+export interface SlotScale {
+  min: number;
+  max: number;
+  /** 0-8 characters; saved only when not empty. */
+  unit?: string;
+  /** Integer 0-6. */
+  decimals?: number;
 }
 /**
  * Operation of one slot. A button value is a boolean on a bool slot, a finite
@@ -56,7 +70,7 @@ export interface EquipmentSlot extends SymbolReadSlot {
 export interface SlotWrite {
   label: string;
   buttons?: { label: string; value: boolean | number }[];
-  input?: { min: number; max: number };
+  input?: { min: number; max: number; step?: number };
 }
 export interface EquipmentType {
   id: string;
@@ -82,6 +96,63 @@ function validateSlotWrite(write: SlotWrite | undefined) {
   if (new Set(values).size !== values.length)
     throw new Error("操作のボタンの値が重複しています");
 }
+/** 2^53: scaled values stay under it so the integer arithmetic is exact. */
+const MAX_SAFE = 9007199254740992;
+
+/**
+ * Fraction digits of the shortest round-trip decimal form (`String(n)`),
+ * expanding an exponent: `1e-7` has 7, `1.5e3` has 0. Rust's `{}` for f64
+ * gives the same digits.
+ */
+export function fractionDigits(value: number): number {
+  const [mantissa, exponent] = String(value).split("e");
+  const own = mantissa.split(".")[1]?.length ?? 0;
+  return Math.max(0, own - Number(exponent ?? 0));
+}
+
+const exceedsSafe = (value: number, decimals: number) =>
+  Math.abs(value * 10 ** decimals) > MAX_SAFE;
+
+/** Checks `scale` and `write.input.step`; the Rust `validate_slot_scale` matches it. */
+export function validateSlotScale(slot: EquipmentSlot) {
+  const decimals = slot.scale?.decimals;
+  if (slot.scale) {
+    const { min, max } = slot.scale;
+    if (!(min < max)) throw new Error("表示の範囲の下限が上限以上です");
+    if (
+      decimals !== undefined &&
+      (exceedsSafe(min, decimals) || exceedsSafe(max, decimals))
+    )
+      throw new Error("表示の範囲が小数桁に対して大きすぎます");
+  }
+  const input = slot.write?.input;
+  const step = input?.step;
+  if (step !== undefined && decimals === undefined)
+    throw new Error(
+      "増減の刻みは表示の範囲の小数桁がある slot だけに付けられます",
+    );
+  if (!input || decimals === undefined) return;
+  if (step !== undefined && !(step > 0))
+    throw new Error("増減の刻みは正の数にしてください");
+  for (const [name, value] of [
+    ["下限", input.min],
+    ["上限", input.max],
+    ["刻み", step],
+  ] as const) {
+    if (value === undefined) continue;
+    if (fractionDigits(value) > decimals)
+      throw new Error(`操作の入力の${name}が小数桁を超えています`);
+    if (exceedsSafe(value, decimals))
+      throw new Error(`操作の入力の${name}が小数桁に対して大きすぎます`);
+  }
+  // Compare in units of 10^-decimals: 0.3 - 0.1 in floats is below 0.2.
+  if (step !== undefined) {
+    const units = (value: number) => Math.round(value * 10 ** decimals);
+    if (units(step) > units(input.max) - units(input.min))
+      throw new Error("増減の刻みが操作の入力の範囲より大きいです");
+  }
+}
+
 /** Schema validates structure; this checks identity and references without adding defaults. */
 export function validateEquipment(project: Project, ids: Set<string>) {
   const types = new Map<string, EquipmentType>();
@@ -97,6 +168,7 @@ export function validateEquipment(project: Project, ids: Set<string>) {
       if (matches.size !== (slot.stateDisplay?.rows.length ?? 0))
         throw new Error("状態の行の値（ビット）が重複しています");
       validateSlotWrite(slot.write);
+      validateSlotScale(slot);
     }
   }
   const equipmentIds = new Set(project.equipment?.map((item) => item.id));

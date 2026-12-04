@@ -5,6 +5,7 @@
   import type { EquipmentSlot, SlotType } from "../equipment";
   import type { createDraftGuard } from "./drafts.svelte";
   import SlotDisplayEditor from "./SlotDisplayEditor.svelte";
+  import SlotScaleEditor from "./SlotScaleEditor.svelte";
   import SlotWriteEditor from "./SlotWriteEditor.svelte";
   import { emptyStateDisplay } from "../slot-display-edit";
   import { tagSuffixProblem } from "../equipment-binding-table";
@@ -87,6 +88,7 @@
         stateDisplay,
         allowUnassigned,
         write: _,
+        scale,
         ...rest
       } = row;
       return {
@@ -94,6 +96,7 @@
         type,
         // Only bool and state slots are evaluated, so only they keep "none".
         ...(type !== "number" && allowUnassigned ? { allowUnassigned } : {}),
+        ...(type === "number" && scale ? { scale } : {}),
         ...(type === "bool" && boolDisplay ? { boolDisplay } : {}),
         ...(type === "state"
           ? { stateDisplay: stateDisplay ?? emptyStateDisplay() }
@@ -244,6 +247,13 @@
             >
             {#if row.type !== "number"}
               <SlotDisplayEditor
+                slot={row}
+                onchange={(patch) => update(row.key, patch)}
+                onkeydown={inputKey}
+              />
+            {/if}
+            {#if row.type === "number"}
+              <SlotScaleEditor
                 slot={row}
                 onchange={(patch) => update(row.key, patch)}
                 onkeydown={inputKey}

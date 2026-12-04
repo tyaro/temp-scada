@@ -205,6 +205,34 @@
               /></label
             >
           {/each}
+          <label class="banto-field banto-field--stacked"
+            ><span class="banto-field-label">増減の刻み</span><input
+              class="banto-field-control"
+              aria-label="増減の刻み"
+              inputmode="decimal"
+              placeholder="（なし）"
+              title="▲▼で増減する幅（表示の範囲の小数桁が要ります）"
+              value={shown("step", input.step)}
+              aria-invalid={input.step !== undefined &&
+              !(isFinite(input.step) && input.step > 0)
+                ? "true"
+                : undefined}
+              oninput={(event) => {
+                const text = event.currentTarget.value;
+                typing = { field: "step", text };
+                const { step: _, ...rest } = input;
+                set({
+                  ...write,
+                  input:
+                    text === ""
+                      ? rest
+                      : { ...rest, step: parseWriteNumber(text) },
+                });
+              }}
+              onblur={() => (typing = undefined)}
+              {onkeydown}
+            /></label
+          >
         </div>
       {/if}
     {/if}
@@ -246,7 +274,7 @@
   }
   .range {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr 1fr 1fr;
     gap: 6px;
   }
   .actions {
