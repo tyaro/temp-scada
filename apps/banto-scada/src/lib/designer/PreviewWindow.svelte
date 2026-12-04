@@ -3,6 +3,9 @@
   import { equipmentUsages, type EquipmentUsage } from "../equipment";
   import EquipmentReadDetails from "./EquipmentReadDetails.svelte";
   import EquipmentOperationRows from "./EquipmentOperationRows.svelte";
+  import EquipmentFaceplatePanel from "./EquipmentFaceplatePanel.svelte";
+  import { equipmentFaceplatePanel } from "../faceplate-panel";
+  import { operationRows } from "../operation";
   import type {
     OperationHost,
     OperationPlacement,
@@ -63,6 +66,16 @@
   const title = $derived(
     screen?.name ??
       (equipment ? `${equipment.code} · ${equipment.name}` : "機器なし"),
+  );
+  /** 操作の host が無いときの読むだけの盤面（#311 F4b）。 */
+  const readOnlyPanel = $derived(
+    entry.kind === "equipment" && !operations
+      ? equipmentFaceplatePanel(
+          entry.targetId,
+          equipmentContext ?? project,
+          operationRows(project, entry.targetId),
+        )
+      : undefined,
   );
   let panel = $state<HTMLElement>();
   let drag = $state<{
@@ -237,12 +250,7 @@
       role="region"
       aria-label="機器の読取一覧をスクロール"
     >
-      <EquipmentReadDetails
-        equipmentId={entry.targetId}
-        equipmentContext={equipmentContext ?? project}
-        usages={equipmentUsages(project, entry.targetId)}
-        {onopenusage}
-      />
+      <!-- 盤面（#311 F4b）を上に、今の読取の全 slot の一覧をその下に残す（F5 で移すまで）。 -->
       {#if operations}
         <EquipmentOperationRows
           equipmentId={entry.targetId}
@@ -251,7 +259,15 @@
           host={operations}
           {placement}
         />
+      {:else if readOnlyPanel}
+        <EquipmentFaceplatePanel panel={readOnlyPanel} />
       {/if}
+      <EquipmentReadDetails
+        equipmentId={entry.targetId}
+        equipmentContext={equipmentContext ?? project}
+        usages={equipmentUsages(project, entry.targetId)}
+        {onopenusage}
+      />
     </div>
   {:else if screen}
     <SlotReadStatus

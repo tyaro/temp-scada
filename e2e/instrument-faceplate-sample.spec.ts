@@ -88,10 +88,15 @@ for (const theme of ["light", "dark"] as const)
     );
     await expect(popup).toBeVisible();
     await expect(popup).toContainText(`${pid.code} · ${pid.name}`);
-    await expect(popup.locator("[data-faceplate-bar]")).toHaveCount(3);
+    // 盤面（#311 F4b）: pv の縦の棒に sv の印、mv は横の棒。
+    await expect(popup.locator("[data-faceplate-bar]")).toHaveCount(1);
     await expect(
       popup.locator('[data-faceplate-bar="pv"] [data-faceplate-value]'),
     ).toHaveText("SIM · 72.4 ℃");
+    await expect(
+      popup.locator('[data-faceplate-bar="pv"] [data-faceplate-marker="sv"]'),
+    ).toHaveAttribute("data-marker-state", "good");
+    await expect(popup.locator('[data-faceplate-hbar="mv"]')).toHaveCount(1);
     const mode = popup.locator("[data-operation-slot='mode']");
     await expect(mode.getByRole("button")).toHaveText([
       "手動",
@@ -107,6 +112,12 @@ for (const theme of ["light", "dark"] as const)
     });
 
     // #311 F4a: 書ける条件。自動の TIC-01 は SV を書け、MV は押せず理由が出る。
+    // SV・MV の入力と ▲▼ は数値の行を押すと開く。
+    for (const name of ["sv", "mv"])
+      await popup
+        .locator(`[data-faceplate-number="${name}"]`)
+        .getByRole("button", { expanded: false })
+        .click();
     const sv = popup.locator("[data-operation-slot='sv']");
     const mv = popup.locator("[data-operation-slot='mv']");
     const svSet = sv.getByRole("button", { name: "設定", exact: true });

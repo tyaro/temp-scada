@@ -2,8 +2,6 @@
   import type { EquipmentUsage } from "../equipment";
   import type { EquipmentContext } from "../symbol-slots";
   import { equipmentReadDetails } from "../equipment-read-details";
-  import { faceplateBars } from "../faceplate-bars";
-  import EquipmentScaleBars from "./EquipmentScaleBars.svelte";
   let {
     equipmentId,
     equipmentContext,
@@ -16,10 +14,6 @@
     onopenusage?: (usage: EquipmentUsage) => void;
   } = $props();
   const details = $derived(equipmentReadDetails(equipmentId, equipmentContext));
-  // The bars repeat their rows below, which keep the tag and origin (#311 F1b-1).
-  const bars = $derived(
-    details ? faceplateBars(details.type.slots, details.rows) : [],
-  );
   let page = $state(0);
   let usagePage = $state(0);
   const PAGE_SIZE = 20;
@@ -40,6 +34,7 @@
 
 <section aria-label="機器の読取詳細" class="equipment-read-details">
   {#if details}
+    <h4 class="list-heading">読取の一覧</h4>
     <p class="identity">
       <strong>{details.equipment.code} · {details.equipment.name}</strong><br
       />{details.type.name}
@@ -48,7 +43,6 @@
       採用slot {details.rows.length}件 · 取得不能 {details.unavailable}件 · SIM {details.simulated}件
     </p>
     <p class="note">読取専用 · この小窓の対象機器は選択変更に追従しません。</p>
-    <EquipmentScaleBars {bars} />
     {#if !details.rows.length}<p>採用した読取slotはありません。</p>{/if}
     <ul>
       {#each details.rows.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE) as row (row.name)}
@@ -126,14 +120,15 @@
 
 <style>
   section {
-    padding: 12px;
+    padding: 8px 12px 12px;
+    border-top: 2px solid var(--banto-border);
     font-size: 12px;
   }
   p {
     margin: 0 0 8px;
   }
-  .identity {
-    font-size: 14px;
+  .list-heading {
+    margin: 0 0 6px;
   }
   .note,
   small,

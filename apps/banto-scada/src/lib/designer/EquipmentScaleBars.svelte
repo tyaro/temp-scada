@@ -1,32 +1,66 @@
 <script lang="ts">
   import type { FaceplateBar } from "../faceplate-bars";
   import { levelFillRect } from "../level";
-  let { bars }: { bars: readonly FaceplateBar[] } = $props();
-  const WIDTH = 28,
-    HEIGHT = 120;
+  let {
+    bars,
+    direction = "up",
+  }: {
+    bars: readonly FaceplateBar[];
+    /** "up": the vertical bars (step 4). "right": the horizontal bars (step 6). */
+    direction?: "up" | "right";
+  } = $props();
+  const vertical = $derived(direction === "up");
+  const WIDTH = $derived(vertical ? 28 : 200),
+    HEIGHT = $derived(vertical ? 120 : 16);
+  /** Room beside the bar for the marker slots (#311 F4b). */
+  const MARK = 12;
   // Same marks as a level shape (Primitive.svelte): gray dashed when missing,
   // amber with an arrow at the clipped end when out of range.
   const UNAVAILABLE = "#9ca3af",
     OUT_OF_RANGE = "#f59e0b";
+  /** Where a marker points on the bar: 0 bottom/left .. 1 top/right. */
+  function markerAt(level: FaceplateBar["level"]) {
+    return level.state === "good"
+      ? level.fraction
+      : level.state === "high"
+        ? 1
+        : 0;
+  }
+  /** A triangle pointing at the bar from the marker room. */
+  function markerPoints(f: number) {
+    if (vertical) {
+      const y = HEIGHT * (1 - f);
+      return `${WIDTH + 1},${y} ${WIDTH + MARK - 1},${y - 5} ${WIDTH + MARK - 1},${y + 5}`;
+    }
+    const x = WIDTH * f;
+    return `${x},${HEIGHT + 1} ${x - 5},${HEIGHT + MARK - 1} ${x + 5},${HEIGHT + MARK - 1}`;
+  }
 </script>
 
 {#if bars.length}
-  <div class="bars" role="group" aria-label="機器の計器の棒">
+  <div
+    class="bars"
+    class:horizontal={!vertical}
+    role="group"
+    aria-label={vertical ? "機器の計器の棒" : "機器の横の棒"}
+  >
     {#each bars as bar (bar.name)}
       {@const level = bar.level}
       {@const marker =
         level.state === "unavailable" ? UNAVAILABLE : OUT_OF_RANGE}
+      {@const room = bar.markers.length ? MARK : 0}
       <div
         class="bar"
-        data-faceplate-bar={bar.name}
+        data-faceplate-bar={vertical ? bar.name : undefined}
+        data-faceplate-hbar={vertical ? undefined : bar.name}
         data-level-state={level.state}
         data-level-simulated={level.simulated ? "" : undefined}
       >
         <div class="heading">{bar.heading}</div>
         <svg
-          width={WIDTH}
-          height={HEIGHT}
-          viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+          width={WIDTH + (vertical ? room : 0)}
+          height={HEIGHT + (vertical ? 0 : room)}
+          viewBox={`0 0 ${WIDTH + (vertical ? room : 0)} ${HEIGHT + (vertical ? 0 : room)}`}
           role="img"
           aria-label={`${bar.heading} · ${level.description}`}
           ><title>{bar.heading} · {level.description}</title>
@@ -35,7 +69,7 @@
             <rect
               class="fill"
               data-level-fill
-              {...levelFillRect(WIDTH, HEIGHT, "up", level.fraction)}
+              {...levelFillRect(WIDTH, HEIGHT, direction, level.fraction)}
               fill-opacity={level.simulated ? 0.55 : 1}
             />
             {#if level.simulated}<rect
@@ -61,14 +95,43 @@
                 : undefined}
             />
             {#if level.state !== "unavailable"}
-              {@const size = WIDTH * 0.5}
+              {@const size = Math.min(WIDTH, HEIGHT) * 0.5}
               <polygon
                 fill={marker}
-                points={level.state === "high"
-                  ? `${WIDTH / 2},0 ${WIDTH / 2 - size / 2},${size} ${WIDTH / 2 + size / 2},${size}`
-                  : `${WIDTH / 2},${HEIGHT} ${WIDTH / 2 - size / 2},${HEIGHT - size} ${WIDTH / 2 + size / 2},${HEIGHT - size}`}
+                points={vertical
+                  ? level.state === "high"
+                    ? `${WIDTH / 2},0 ${WIDTH / 2 - size / 2},${size} ${WIDTH / 2 + size / 2},${size}`
+                    : `${WIDTH / 2},${HEIGHT} ${WIDTH / 2 - size / 2},${HEIGHT - size} ${WIDTH / 2 + size / 2},${HEIGHT - size}`
+                  : level.state === "high"
+                    ? `${WIDTH},${HEIGHT / 2} ${WIDTH - size},${HEIGHT / 2 - size / 2} ${WIDTH - size},${HEIGHT / 2 + size / 2}`
+                    : `0,${HEIGHT / 2} ${size},${HEIGHT / 2 - size / 2} ${size},${HEIGHT / 2 + size / 2}`}
               />{/if}
           {/if}
+          {#each bar.markers as mark (mark.name)}
+            <!-- 印（marker、#311 F4b）: Good は目盛の位置、範囲外は端、取得不能は破線の枠。 -->
+            <g
+              data-faceplate-marker={mark.name}
+              data-marker-state={mark.level.state}
+              ><title>{mark.heading} · {mark.level.description}</title>
+              {#if mark.level.state === "unavailable"}
+                <rect
+                  class="marker-unavailable"
+                  x={vertical ? WIDTH + 2.5 : 0.5}
+                  y={vertical ? 0.5 : HEIGHT + 2.5}
+                  width={vertical ? MARK - 4 : WIDTH - 1}
+                  height={vertical ? HEIGHT - 1 : MARK - 4}
+                  stroke-dasharray="4 3"
+                />
+              {:else}
+                <polygon
+                  class="marker"
+                  class:out={mark.level.state !== "good"}
+                  class:simulated={mark.level.simulated}
+                  points={markerPoints(markerAt(mark.level))}
+                />
+              {/if}
+            </g>
+          {/each}
         </svg>
         <div class="value" data-faceplate-value>
           {bar.value}{#if bar.unit && level.state !== "unavailable"}{" "}<span
@@ -90,6 +153,14 @@
     margin: 0 0 8px;
     padding: 8px 0;
     border-top: 1px solid var(--banto-border);
+  }
+  .bars.horizontal {
+    flex-direction: column;
+    flex-wrap: nowrap;
+  }
+  .horizontal .bar {
+    justify-items: start;
+    max-width: none;
   }
   .bar {
     display: grid;
@@ -122,5 +193,19 @@
   .sim {
     fill: none;
     stroke: var(--banto-primary-solid);
+  }
+  .marker {
+    fill: var(--banto-text);
+  }
+  .marker.out {
+    fill: var(--banto-caution);
+  }
+  .marker.simulated {
+    fill-opacity: 0.55;
+  }
+  .marker-unavailable {
+    fill: none;
+    stroke: var(--banto-text-muted);
+    stroke-width: 1.5;
   }
 </style>

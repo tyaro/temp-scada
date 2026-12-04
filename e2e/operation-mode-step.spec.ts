@@ -76,8 +76,11 @@ for (const theme of ["light", "dark"])
     await expect(stop).toHaveAttribute("aria-pressed", "true");
     await expect(run).toHaveAttribute("aria-pressed", "false");
 
-    // ▲▼ は入力欄を刻み（0.5、小数 1 桁）だけ変え、端で止める。
-    const current = rows.locator("[data-operation-slot='current']");
+    // ▲▼ は入力欄を刻み（0.5、小数 1 桁）だけ変え、端で止める。盤面の数値の行
+    // （#311 F4b）を押すと、その行の下に入力と ▲▼ が開く。
+    const currentRow = rows.locator('[data-faceplate-number="current"]');
+    await currentRow.getByRole("button", { expanded: false }).click();
+    const current = currentRow.locator("[data-operation-slot='current']");
     const box = current.getByRole("textbox");
     const up = current.getByRole("button", { name: "電流 設定を増やす" });
     const down = current.getByRole("button", { name: "電流 設定を減らす" });
@@ -116,7 +119,7 @@ for (const theme of ["light", "dark"])
       dialog.locator("[data-operation-confirm-value]"),
     ).toContainText("12.8");
     await dialog.getByRole("button", { name: "実行" }).click();
-    await expect(current.locator(".value")).toContainText("12.8");
+    await expect(currentRow.locator(".value")).toContainText("12.8");
 
     // 入力欄が空なら今の Good の値（12.8）から。
     await box.fill("");
