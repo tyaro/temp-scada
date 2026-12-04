@@ -8,7 +8,7 @@ import rawCases from "../examples/history-query-cases.json" with { type: "json" 
  * with the wire shapes of `runtime.rs` / `main.rs` / `app_mode.rs`.
  */
 interface RuntimeHostOptions {
-  project?: "opened" | "unreadable" | "invalidBody";
+  project?: "opened" | "unreadable" | "invalidBody" | "noScreen";
   hub?: "connected" | "reconnectInEditor";
   alarm?: "notApplied" | "otherProject" | "differs" | "same";
   /** `failOnce`: the first `runtime_read_start` fails, later ones succeed. */
@@ -541,7 +541,24 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
     {
       options: { ...options, projectId: sample.manifest.projectId },
       projectJson: JSON.stringify(
-        options.operation ? operationProject() : sample,
+        options.project === "noScreen"
+          ? {
+              ...sample,
+              screens: [
+                {
+                  ...sample.screens[0],
+                  objects: sample.screens[0].objects.filter(
+                    (o) =>
+                      o.shape.type !== "navButton" &&
+                      o.shape.type !== "screenView",
+                  ),
+                },
+              ],
+              operatorFrame: { headerScreenId: sample.screens[0].id },
+            }
+          : options.operation
+            ? operationProject()
+            : sample,
       ),
       historyResult: rawCases[0].expected as any,
     },
@@ -1114,6 +1131,86 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     await expect(rows.getByRole("button", { name: "運転" })).toBeDisabled();
     await expect(rows.getByRole("button", { name: "設定" })).toBeDisabled();
     await expect(page.getByText("表示確認（書込みなし）")).toHaveCount(0);
+  });
+
+  test("the top bar's 機器一覧 opens the equipment picker and the faceplate is read-only (F2b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.goto("/runtime.html");
+    const entry = page.locator("[data-runtime-equipment-list-entry]");
+    await expect(entry).toHaveText("機器一覧");
+    const picker = page.getByRole("dialog", {
+      name: "機器の読取詳細を開く",
+      exact: true,
+    });
+    // Esc closes the picker and the focus returns to the entry.
+    await entry.click();
+    await expect(picker).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
+    await expect(entry).toBeFocused();
+
+    await entry.click();
+    await picker
+      .locator(`input[value="0199f700-0000-7000-8000-000000000002"]`)
+      .check();
+    await picker
+      .getByRole("button", { name: "小窓を表示", exact: true })
+      .click();
+    const rows = page.getByRole("region", { name: "機器の操作" });
+    await expect(rows.locator("[data-operation-disabled]")).toHaveText(
+      "配置から開いたときだけ操作できます",
+    );
+    await expect(
+      rows.getByRole("button", { name: "運転", exact: true }),
+    ).toBeDisabled();
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toEqual([]);
+  });
+
+  test("the same equipment opened from the list is read-only again after a placement opened it (F2b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.goto("/runtime.html");
+    await page.locator(pump).first().click();
+    const rows = page.getByRole("region", { name: "機器の操作" });
+    await expect(
+      rows.getByRole("button", { name: "運転", exact: true }),
+    ).toBeEnabled();
+    await expect(rows.locator("[data-operation-disabled]")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    await page.locator("[data-runtime-equipment-list-entry]").click();
+    const picker = page.getByRole("dialog", {
+      name: "機器の読取詳細を開く",
+      exact: true,
+    });
+    await picker
+      .locator(`input[value="0199f700-0000-7000-8000-000000000002"]`)
+      .check();
+    await picker
+      .getByRole("button", { name: "小窓を表示", exact: true })
+      .click();
+    await expect(rows.locator("[data-operation-disabled]")).toHaveText(
+      "配置から開いたときだけ操作できます",
+    );
+    await expect(
+      rows.getByRole("button", { name: "運転", exact: true }),
+    ).toBeDisabled();
+  });
+
+  test("the top bar's 機器一覧 is disabled with a reason when no screen can be shown (F2b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { project: "noScreen" });
+    await page.goto("/runtime.html");
+    await expect(page.locator(".runtime-empty")).toBeVisible();
+    const entry = page.locator("[data-runtime-equipment-list-entry]");
+    await expect(entry).toBeDisabled();
+    await expect(entry).toHaveAttribute("title", /画面がない/);
   });
 
   test("a button asks with 取消 focused and 実行 sends operation_write", async ({
