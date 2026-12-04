@@ -132,11 +132,8 @@ export function validateSlotScale(slot: EquipmentSlot) {
       "増減の刻みは表示の範囲の小数桁がある slot だけに付けられます",
     );
   if (!input || decimals === undefined) return;
-  if (step !== undefined) {
-    if (!(step > 0)) throw new Error("増減の刻みは正の数にしてください");
-    if (step > input.max - input.min)
-      throw new Error("増減の刻みが操作の入力の範囲より大きいです");
-  }
+  if (step !== undefined && !(step > 0))
+    throw new Error("増減の刻みは正の数にしてください");
   for (const [name, value] of [
     ["下限", input.min],
     ["上限", input.max],
@@ -147,6 +144,12 @@ export function validateSlotScale(slot: EquipmentSlot) {
       throw new Error(`操作の入力の${name}が小数桁を超えています`);
     if (exceedsSafe(value, decimals))
       throw new Error(`操作の入力の${name}が小数桁に対して大きすぎます`);
+  }
+  // Compare in units of 10^-decimals: 0.3 - 0.1 in floats is below 0.2.
+  if (step !== undefined) {
+    const units = (value: number) => Math.round(value * 10 ** decimals);
+    if (units(step) > units(input.max) - units(input.min))
+      throw new Error("増減の刻みが操作の入力の範囲より大きいです");
   }
 }
 

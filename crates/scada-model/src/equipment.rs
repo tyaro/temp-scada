@@ -134,12 +134,16 @@ fn exceeds_safe(x: f64, decimals: i32) -> bool {
 /// Checks `scale` and `write.input.step` (and their digits against
 /// `scale.decimals`); the TS `validateSlotScale` matches it.
 fn validate_slot_scale(slot: &Value) -> Result<(), String> {
-    let decimals = slot["scale"]["decimals"].as_i64().map(|d| d as i32);
+    // `1.0` is an integer to the schema, so read it as a number, not `as_i64`.
+    let decimals = slot["scale"]["decimals"]
+        .as_f64()
+        .filter(|d| d.fract() == 0.0 && (0.0..=6.0).contains(d))
+        .map(|d| d as i32);
     if let Some(scale) = slot.get("scale").filter(|scale| scale.is_object()) {
         let (Some(min), Some(max)) = (scale["min"].as_f64(), scale["max"].as_f64()) else {
             return Err("表示の範囲が数ではありません".into());
         };
-        if !(min < max) {
+        if min >= max {
             return Err("表示の範囲の下限が上限以上です".into());
         }
         if decimals.is_some_and(|d| exceeds_safe(min, d) || exceeds_safe(max, d)) {
@@ -157,14 +161,8 @@ fn validate_slot_scale(slot: &Value) -> Result<(), String> {
     if !input.is_object() {
         return Ok(());
     }
-    if let (Some(step), Some(min), Some(max)) = (step, input["min"].as_f64(), input["max"].as_f64())
-    {
-        if step <= 0.0 {
-            return Err("増減の刻みは正の数にしてください".into());
-        }
-        if step > max - min {
-            return Err("増減の刻みが操作の入力の範囲より大きいです".into());
-        }
+    if step.is_some_and(|step| step <= 0.0) {
+        return Err("増減の刻みは正の数にしてください".into());
     }
     for (name, value) in [
         ("下限", input["min"].as_f64()),
@@ -177,6 +175,14 @@ fn validate_slot_scale(slot: &Value) -> Result<(), String> {
         }
         if exceeds_safe(value, decimals) {
             return Err(format!("操作の入力の{name}が小数桁に対して大きすぎます"));
+        }
+    }
+    // Compare in units of 10^-decimals: 0.3 - 0.1 in floats is below 0.2.
+    if let (Some(step), Some(min), Some(max)) = (step, input["min"].as_f64(), input["max"].as_f64())
+    {
+        let units = |x: f64| (x * 10f64.powi(decimals)).round() as i64;
+        if units(step) > units(max) - units(min) {
+            return Err("増減の刻みが操作の入力の範囲より大きいです".into());
         }
     }
     Ok(())
@@ -240,6 +246,23 @@ impl crate::Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn decimals_written_as_1_0_count_as_an_integer() {
+        // The schema's `integer` accepts `1.0`; serde_json keeps it a float.
+        let slot = |input: &str| -> Value {
+            serde_json::from_str(&format!(
+                r#"{{"name":"sv","type":"number","direction":"read",
+                    "scale":{{"min":0,"max":10,"decimals":1.0}},
+                    "write":{{"label":"SV","input":{input}}}}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            validate_slot_scale(&slot(r#"{"min":0,"max":10,"step":0.5}"#)),
+            Ok(())
+        );
+        assert!(validate_slot_scale(&slot(r#"{"min":0.25,"max":10}"#)).is_err());
+    }
     #[test]
     fn fraction_digits_expand_the_exponent() {
         for (value, digits) in [
