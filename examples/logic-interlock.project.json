@@ -1186,11 +1186,11 @@
               }
             },
             "label": {
-              "text": "S\nR",
+              "text": "S\n\n\nR",
               "style": {
                 "fontSize": 14,
                 "fontWeight": "normal",
-                "align": "left"
+                "align": "center"
               },
               "color": "#0f172a"
             },

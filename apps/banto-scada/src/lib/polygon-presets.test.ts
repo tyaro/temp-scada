@@ -150,11 +150,18 @@ describe("多角形の初期形", () => {
         parseProject(JSON.stringify(project)).screens[0].objects.at(-1)!.shape,
       ).toEqual(added.shape);
     });
-  it("SET／RESET は S と R の 2 行（左揃え）、タイマは T", () => {
-    expect(LABELED_RECTANGLE_PRESETS.logicSetReset.initialLabel).toEqual({
-      text: "S\nR",
-      align: "left",
+  it("SET／RESET は S と R を入力の高さ（25%・75%）に揃えて中央、タイマは T", () => {
+    const sr = LABELED_RECTANGLE_PRESETS.logicSetReset;
+    expect(sr.initialLabel).toEqual({
+      text: "S\n\n\nR",
+      align: "center",
+      fontSize: 14,
     });
+    // 行の間隔は fontSize × 1.2（multiline-text-layout.ts）。4 行を縦の中央に置くと、
+    // S と R の中心は高さの中央から ±1.5 行。
+    const offset = (1.5 * sr.initialLabel.fontSize * 1.2) / sr.size.height;
+    expect(Math.abs(0.5 - offset - 0.25)).toBeLessThan(0.01);
+    expect(Math.abs(0.5 + offset - 0.75)).toBeLessThan(0.01);
     expect(LABELED_RECTANGLE_PRESETS.logicTimer.initialLabel.text).toBe("T");
   });
   it("初期形を Symbol 定義の中にも置ける", () => {

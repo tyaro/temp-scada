@@ -208,7 +208,13 @@ export function applyObjectCreation(
     const initial = presetInitialLabel(command.kind);
     const label = initial && {
       text: initial.text,
-      style: { ...SHAPE_LABEL_DEFAULT_STYLE, align: initial.align },
+      style: {
+        ...SHAPE_LABEL_DEFAULT_STYLE,
+        align: initial.align,
+        ...(initial.fontSize === undefined
+          ? {}
+          : { fontSize: initial.fontSize }),
+      },
       color: defaultShapeLabelColor(
         paint,
         undefined,
