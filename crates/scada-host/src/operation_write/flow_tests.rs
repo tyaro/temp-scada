@@ -1804,31 +1804,33 @@ async fn the_view_marks_the_rows_whose_condition_is_not_met() {
 }
 
 #[tokio::test]
-async fn a_simulated_condition_never_opens_a_write_to_a_real_tag() {
+async fn a_simulated_condition_never_opens_a_write() {
     let fx = Fixture::gated().await;
     let request = gated("10", json!(10));
     fx.mode(Some(2.0), "good");
-    // The condition's value is simulated; the written tag is real.
-    for source in ["simulation", "derived_simulation"] {
-        *fx.hub.state.values_source.lock().unwrap() = source;
-        assert_refused(&fx, &request, reason::CONDITION_NOT_MET).await;
-        let view = fx.view().await;
-        let gated_row = view.slots.iter().find(|slot| slot.slot == "gated").unwrap();
-        assert_eq!(
-            gated_row.blocked,
-            Some(reason::CONDITION_NOT_MET),
-            "{source}"
-        );
+    // The condition's value is simulated: refused, whether the written tag
+    // is real or simulated by the Hub (it may switch after the check).
+    for simulated_target in [false, true] {
+        if simulated_target {
+            fx.hub.state.simulated_tags.lock().unwrap().push(GATED_TAG);
+        }
+        for source in ["simulation", "derived_simulation"] {
+            *fx.hub.state.values_source.lock().unwrap() = source;
+            assert_refused(&fx, &request, reason::CONDITION_NOT_MET).await;
+            let view = fx.view().await;
+            let gated_row = view.slots.iter().find(|slot| slot.slot == "gated").unwrap();
+            assert_eq!(
+                gated_row.blocked,
+                Some(reason::CONDITION_NOT_MET),
+                "{source} {simulated_target}"
+            );
+        }
     }
     assert!(fx.hub.writes().is_empty(), "sent");
-    // A write to a tag the Hub simulates may use a simulated condition.
-    fx.hub.state.simulated_tags.lock().unwrap().push(GATED_TAG);
-    let result = fx.run(&request).await;
-    assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
-    // A real condition opens a write to a real tag as before.
+    // A real condition opens the write as before.
     fx.hub.state.simulated_tags.lock().unwrap().clear();
     *fx.hub.state.values_source.lock().unwrap() = "real";
     let result = fx.run(&request).await;
     assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
-    assert_eq!(fx.hub.writes().len(), 2);
+    assert_eq!(fx.hub.writes().len(), 1);
 }

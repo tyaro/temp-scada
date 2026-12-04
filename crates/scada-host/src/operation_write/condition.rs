@@ -6,11 +6,12 @@
 //! after the faceplate showed it is never written past. Anything that is not
 //! a Good value in the list — the slot unadopted, the Hub not answering, a
 //! value it cannot read — is `condition_not_met` (fail closed). A value of
-//! a simulated source (`simulation`, `derived_simulation`) does not meet
-//! the condition of a write to a real tag: the condition stands for the
-//! plant's state, which a simulated value is not (owner review of #453).
-//! The Editor's simulated writes (TS `operation-simulation.ts`) never reach
-//! here and keep using their simulated values.
+//! a simulated source (`simulation`, `derived_simulation`) never meets it:
+//! the condition stands for the plant's state, which a simulated value is
+//! not, and the Hub may switch the written tag between simulated and real
+//! after any check here, so no exception is made for a simulated target
+//! (owner review of #453). The Editor's simulated writes (TS
+//! `operation-simulation.ts`) never reach here and keep their values.
 use std::time::Duration;
 
 use banto_tagclient::{
@@ -26,9 +27,6 @@ pub struct Condition {
     /// adopt (bind) it.
     pub tag: Option<String>,
     pub values: ConditionValues,
-    /// The written slot's own external name, to tell a write to a real tag
-    /// from one to a simulated tag; `None` when it is not adopted.
-    pub target: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,46 +61,26 @@ pub fn condition_of(kind: &Value, equipment: &Value, slot: &Value) -> Option<Con
         },
         _ => ConditionValues::Unreadable,
     };
-    let bound = |slot_name: &Value| {
+    let tag = target.and_then(|_| {
         equipment["bindings"]
             .as_array()
             .into_iter()
             .flatten()
-            .find(|binding| &binding["slotName"] == slot_name)
+            .find(|binding| binding["slotName"] == name)
             .and_then(|binding| binding["externalName"].as_str())
             .map(str::to_owned)
-    };
-    let tag = target.and_then(|_| bound(&Value::from(name)));
-    Some(Condition {
-        tag,
-        values,
-        target: bound(&slot["name"]),
-    })
+    });
+    Some(Condition { tag, values })
 }
 
-/// Whether the condition's value may stand for the plant's state of this
-/// write: a value of a simulated source meets only the condition of a write
-/// to a tag the catalog marks as simulated (`effective_simulation`). A
-/// target the catalog does not list is taken as real (fail closed).
-pub fn source_allowed(
-    condition: &Condition,
-    catalog: &CatalogSnapshot,
-    entry: Option<&ValueEntry>,
-) -> bool {
-    let simulated_value = entry.is_some_and(|entry| {
+/// Whether the condition's value may stand for the plant's state: a value
+/// of a simulated source never does, whatever tag is written.
+pub fn source_allowed(entry: Option<&ValueEntry>) -> bool {
+    !entry.is_some_and(|entry| {
         matches!(
             entry.value_source,
             ValueSource::Simulation | ValueSource::DerivedSimulation
         )
-    });
-    if !simulated_value {
-        return true;
-    }
-    condition.target.as_deref().is_some_and(|target| {
-        catalog
-            .tags
-            .iter()
-            .any(|row| row.external_name == target && row.effective_simulation)
     })
 }
 
@@ -189,7 +167,7 @@ pub async fn condition_met(
             let entry = snapshot.values.iter().find(|entry| entry.tag == tag);
             snapshot_matches(&catalog, &snapshot)
                 && condition_tag_readable(condition, &catalog)
-                && source_allowed(condition, &catalog, entry)
+                && source_allowed(entry)
                 && condition_holds(condition, entry)
         }
         _ => false,
@@ -233,7 +211,7 @@ pub async fn conditions_met(
                 .as_deref()
                 .and_then(|tag| snapshot.values.iter().find(|entry| entry.tag == tag));
             condition_tag_readable(condition, catalog)
-                && source_allowed(condition, catalog, entry)
+                && source_allowed(entry)
                 && condition_holds(condition, entry)
         })
         .collect()
