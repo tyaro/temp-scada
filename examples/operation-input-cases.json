@@ -901,6 +901,21 @@
       "expect": {
         "text": "-1.02"
       }
+    },
+    {
+      "name": "good value above the range beyond 2^53 units stays exact",
+      "text": "",
+      "current": 900719925474099.5,
+      "direction": "down",
+      "decimals": 1,
+      "input": {
+        "min": 0,
+        "max": 900719925474099.2,
+        "step": 0.5
+      },
+      "expect": {
+        "text": "900719925474099.0"
+      }
     }
   ]
 }

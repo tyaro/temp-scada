@@ -214,7 +214,9 @@ export function stepOperationInput(
   input: { min: number; max: number; step: { size: number; decimals: number } },
 ): OperationStepResult {
   const { decimals, size } = input.step;
-  let origin: number;
+  // 整数の単位は bigint で持つ。上下限・刻みは設定時の検査で 2^53 未満だが、
+  // 入力欄が空のときの起点（Good の値）は範囲の外で 2^53 を超えうる。
+  let origin: bigint;
   if (text === "") {
     if (current === null || !Number.isFinite(current))
       return { ok: false, reason: "no_value" };
@@ -226,10 +228,8 @@ export function stepOperationInput(
   }
   const min = decimalUnits(input.min, decimals);
   const max = decimalUnits(input.max, decimals);
-  const units = Math.min(
-    max,
-    Math.max(min, origin + direction * decimalUnits(size, decimals)),
-  );
+  const stepped = origin + BigInt(direction) * decimalUnits(size, decimals);
+  const units = stepped < min ? min : stepped > max ? max : stepped;
   return { ok: true, text: fixedText(units, decimals) };
 }
 
@@ -240,11 +240,11 @@ export function stepOperationInput(
  * 桁が `decimals` を超える数（空の入力欄の起点の Good の値）は、同じ表記の
  * `decimals` 桁目の次の数字で四捨五入する（0 から遠い方へ。1.005 は 1.01）。
  */
-function decimalUnits(n: number, decimals: number): number {
+function decimalUnits(n: number, decimals: number): bigint {
   const [integer, fraction = ""] = plainDecimal(Math.abs(n)).split(".");
   const units =
-    Number(integer + fraction.slice(0, decimals).padEnd(decimals, "0")) +
-    (fraction.length > decimals && fraction[decimals] >= "5" ? 1 : 0);
+    BigInt(integer + fraction.slice(0, decimals).padEnd(decimals, "0")) +
+    (fraction.length > decimals && fraction[decimals] >= "5" ? 1n : 0n);
   return n < 0 ? -units : units;
 }
 
@@ -261,11 +261,14 @@ function plainDecimal(n: number): string {
 }
 
 /** 整数 `units`（10^−decimals を 1）を固定の小数表記へ。負の 0 は `0`。 */
-function fixedText(units: number, decimals: number): string {
-  const digits = String(Math.abs(units)).padStart(decimals + 1, "0");
+function fixedText(units: bigint, decimals: number): string {
+  const digits = String(units < 0n ? -units : units).padStart(
+    decimals + 1,
+    "0",
+  );
   const integer = decimals ? digits.slice(0, -decimals) : digits;
   const fraction = decimals ? `.${digits.slice(-decimals)}` : "";
-  return `${units < 0 ? "-" : ""}${integer}${fraction}`;
+  return `${units < 0n ? "-" : ""}${integer}${fraction}`;
 }
 
 /** ボタンか入力か。どちらか 1 つだけを送る。 */
