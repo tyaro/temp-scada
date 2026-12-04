@@ -111,6 +111,7 @@ export interface DesignerActionsHost {
     openPaintSample(): void;
     openPolygonSample(): void;
     openFlowSample(): void;
+    openInterlockSample(): void;
     openScreenViewDialog(): void;
     openTrendDefinitions(): void;
     openRecordingPlan(): void;
@@ -938,6 +939,11 @@ export function createDesignerActions(host: DesignerActionsHost) {
             label: "フロー図のサンプルを開く",
             disabled: host.view.menuBlocked,
             run: host.files.openFlowSample,
+          },
+          {
+            label: "インターロック図のサンプルを開く",
+            disabled: host.view.menuBlocked,
+            run: host.files.openInterlockSample,
           },
         ],
       },
