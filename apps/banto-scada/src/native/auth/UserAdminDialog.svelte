@@ -3,6 +3,7 @@
   import { Modal } from "@banto/ui";
   import {
     describeError,
+    EQUIPMENT_OPERATE,
     roleLabel,
     ROLES,
     type Role,
@@ -20,6 +21,8 @@
     user: UserSummary;
     displayName: string;
     role: Role;
+    /** Whether `equipment.operate` is checked (O5). */
+    operate: boolean;
     resetPassword: string;
     confirmDelete: boolean;
   }
@@ -48,6 +51,7 @@
         user,
         displayName: user.displayName,
         role: user.role,
+        operate: user.permissions.includes(EQUIPMENT_OPERATE),
         resetPassword: "",
         confirmDelete: false,
       }));
@@ -103,6 +107,27 @@
     }, `利用者「${username}」を作成しました。`);
   }
 
+  const operates = (row: Row) =>
+    row.user.permissions.includes(EQUIPMENT_OPERATE);
+
+  const changed = (row: Row) =>
+    row.displayName !== row.user.displayName ||
+    row.role !== row.user.role ||
+    row.operate !== operates(row);
+
+  /**
+   * The permissions to send: the stored ones (keys SCADA no longer
+   * registers included, so they are kept) with `equipment.operate` set as
+   * checked. `undefined` when it is unchanged, so the update leaves them.
+   */
+  function permissionsOf(row: Row): string[] | undefined {
+    if (row.operate === operates(row)) return undefined;
+    const others = row.user.permissions.filter(
+      (key) => key !== EQUIPMENT_OPERATE,
+    );
+    return row.operate ? [...others, EQUIPMENT_OPERATE].sort() : others;
+  }
+
   function save(row: Row) {
     void change(
       () =>
@@ -110,6 +135,7 @@
           row.user.id,
           row.displayName.trim() || row.user.username,
           row.role,
+          permissionsOf(row),
         ),
       `利用者「${row.user.username}」を更新しました。`,
     );
@@ -146,6 +172,7 @@
             <th scope="col">ユーザー名</th>
             <th scope="col">表示名</th>
             <th scope="col">権限</th>
+            <th scope="col">運転操作</th>
             <th scope="col">パスワード再設定</th>
             <th scope="col">操作</th>
           </tr>
@@ -178,6 +205,15 @@
                   {/each}
                 </select>
               </td>
+              <td class="operate">
+                <input
+                  type="checkbox"
+                  aria-label={`${row.user.username} の運転操作`}
+                  aria-describedby="user-admin-operate"
+                  bind:checked={row.operate}
+                  disabled={busy}
+                />
+              </td>
               <td class="reset">
                 <input
                   class="banto-field-control"
@@ -196,9 +232,7 @@
               <td class="actions">
                 <button
                   type="button"
-                  disabled={busy ||
-                    (row.displayName === row.user.displayName &&
-                      row.role === row.user.role)}
+                  disabled={busy || !changed(row)}
                   onclick={() => save(row)}>保存</button
                 >
                 <button
@@ -264,6 +298,10 @@
         ユーザー名「admin」は予約されているため使えません（大文字・小文字を問いません）。
       </p>
     </form>
+    <p class="note" id="user-admin-operate">
+      運転操作:
+      運用中に、運転画面から機器へ書込みできます。管理者を含め、利用者ごとに付けます（権限の種類では付きません）。外すと次の書込みから拒否されます。開発・初期設定ではログインなしで書込みできます。
+    </p>
     <p class="note">
       記録の変更は管理者だけが行えます。記録の変更作業が終わっていない管理者は、降格・削除できません。
     </p>
@@ -302,6 +340,9 @@
   td select:focus-visible {
     outline: none;
     box-shadow: var(--banto-focus-ring);
+  }
+  .operate {
+    text-align: center;
   }
   .reset,
   .actions {

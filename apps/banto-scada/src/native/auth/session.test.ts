@@ -3,6 +3,7 @@ import {
   AuthCommandError,
   createNativeAuthClient,
   describeError,
+  EQUIPMENT_OPERATE,
   type Role,
 } from "./client";
 import {
@@ -19,6 +20,7 @@ interface Account {
   password: string;
   displayName: string;
   role: Role;
+  permissions?: string[];
 }
 
 /**
@@ -44,6 +46,7 @@ function fakeHost() {
     displayName: a.displayName,
     role: a.role,
     createdAt: "2026-11-09 00:00:00",
+    permissions: a.permissions ?? [],
   });
   async function invoke(cmd: string, args?: Record<string, unknown>) {
     host.calls.push({ cmd, args });
@@ -164,6 +167,8 @@ function fakeHost() {
           throw { kind: "busy" };
         account.displayName = a.displayName as string;
         account.role = a.role as Role;
+        if (a.permissions !== undefined)
+          account.permissions = a.permissions as string[];
         return summary(account);
       }
       case "users_reset_password": {
@@ -455,14 +460,26 @@ describe("user management commands", () => {
         displayName: "運転員",
         role: "viewer",
         createdAt: "2026-11-09 00:00:00",
+        permissions: [],
       },
     ]);
     await client.usersUpdate(1, "運転員A", "editor");
+    // Without `permissions` the stored ones stay (O5).
     expect(host.calls.at(-1)?.args).toEqual({
       id: 1,
       displayName: "運転員A",
       role: "editor",
     });
+    await client.usersUpdate(1, "運転員A", "editor", [EQUIPMENT_OPERATE]);
+    expect(host.calls.at(-1)?.args).toEqual({
+      id: 1,
+      displayName: "運転員A",
+      role: "editor",
+      permissions: ["equipment.operate"],
+    });
+    expect((await client.usersList())[0]?.permissions).toEqual([
+      "equipment.operate",
+    ]);
     await client.usersResetPassword(1, "pw-2");
     expect(host.calls.at(-1)?.args).toEqual({ id: 1, newPassword: "pw-2" });
     await client.usersDelete(1);

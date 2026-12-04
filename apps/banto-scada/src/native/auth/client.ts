@@ -42,12 +42,21 @@ export interface AuthPhase {
   hasAdmin: boolean;
 }
 
+/**
+ * The per-user permission of equipment operation (operation design §6,
+ * O5): writing tags from the Runtime in the operational phase. Granted to
+ * accounts one by one; no role, Admin included, holds it implicitly.
+ */
+export const EQUIPMENT_OPERATE = "equipment.operate";
+
 export interface UserSummary {
   id: number;
   username: string;
   displayName: string;
   role: Role;
   createdAt: string;
+  /** The stored permission keys (O5), sorted; unregistered ones included. */
+  permissions: string[];
 }
 
 export interface AuthSettings {
@@ -207,6 +216,11 @@ function parseUser(value: unknown): UserSummary {
       displayName: value.displayName,
       role: value.role,
       createdAt: typeof value.createdAt === "string" ? value.createdAt : "",
+      permissions: Array.isArray(value.permissions)
+        ? value.permissions.filter(
+            (key): key is string => typeof key === "string",
+          )
+        : [],
     };
   throw new AuthCommandError("invalid_reply", "利用者の応答が不正です。");
 }
@@ -237,7 +251,16 @@ export interface NativeAuthClient {
     displayName: string,
     role: Role,
   ): Promise<void>;
-  usersUpdate(id: number, displayName: string, role: Role): Promise<void>;
+  /**
+   * `permissions` replaces the stored set when given (O5); left out, the
+   * stored permissions stay.
+   */
+  usersUpdate(
+    id: number,
+    displayName: string,
+    role: Role,
+    permissions?: readonly string[],
+  ): Promise<void>;
   usersResetPassword(id: number, newPassword: string): Promise<void>;
   usersDelete(id: number): Promise<void>;
   authConfigGet(): Promise<AuthSettings>;
@@ -277,8 +300,13 @@ export function createNativeAuthClient(invoke: Invoke): NativeAuthClient {
     async usersCreate(username, password, displayName, role) {
       await call("users_create", { username, password, displayName, role });
     },
-    async usersUpdate(id, displayName, role) {
-      await call("users_update", { id, displayName, role });
+    async usersUpdate(id, displayName, role, permissions) {
+      await call(
+        "users_update",
+        permissions === undefined
+          ? { id, displayName, role }
+          : { id, displayName, role, permissions: [...permissions] },
+      );
     },
     async usersResetPassword(id, newPassword) {
       await call("users_reset_password", { id, newPassword });

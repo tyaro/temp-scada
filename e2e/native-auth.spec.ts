@@ -17,6 +17,7 @@ async function mockAuthHost(
       password: string;
       displayName: string;
       role: Role;
+      permissions?: string[];
     }
     let nextId = 0;
     const host = {
@@ -37,6 +38,7 @@ async function mockAuthHost(
       displayName: a.displayName,
       role: a.role,
       createdAt: "2026-11-09 00:00:00",
+      permissions: a.permissions ?? [],
     });
     const settings = () => ({
       disabled: host.disabled,
@@ -159,6 +161,8 @@ async function mockAuthHost(
               const account = host.accounts.find((a) => a.id === args.id)!;
               account.displayName = args.displayName;
               account.role = args.role;
+              if (args.permissions !== undefined)
+                account.permissions = args.permissions;
               return summary(account);
             }
             case "users_reset_password": {
@@ -266,6 +270,25 @@ test("the first start makes the administrator in user management, then moves to 
     .getByRole("button", { name: "保存" })
     .click();
   await expect(dialog).toContainText("利用者「op」を更新しました。");
+  // O5: the role change alone sent no `permissions`, so they were kept.
+  expect((await authHost(page)).accounts[1].permissions).toBeUndefined();
+  const operate = dialog.getByLabel("op の運転操作");
+  await expect(operate).not.toBeChecked();
+  await expect(operate).toHaveAccessibleDescription(/利用者ごとに付けます/);
+  const opSave = dialog
+    .getByRole("row", { name: /op/ })
+    .getByRole("button", { name: "保存" });
+  await expect(opSave).toBeDisabled();
+  await operate.check();
+  await expect(opSave).toBeEnabled();
+  await opSave.click();
+  await expect(dialog).toContainText("利用者「op」を更新しました。");
+  expect((await authHost(page)).accounts[1].permissions).toEqual([
+    "equipment.operate",
+  ]);
+  // Re-read from the host: still checked, and the Admin holds none.
+  await expect(dialog.getByLabel("op の運転操作")).toBeChecked();
+  await expect(dialog.getByLabel("chief の運転操作")).not.toBeChecked();
   await dialog.getByLabel("op の新しいパスワード").fill("op-pass-2");
   await dialog.getByRole("button", { name: "再設定" }).nth(1).click();
   await expect(dialog).toContainText("パスワードを再設定しました");
