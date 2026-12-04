@@ -96,6 +96,9 @@ struct HubState {
     /// status it answers with.
     values: Mutex<Vec<(&'static str, Option<f64>, &'static str)>>,
     values_status: AtomicU16,
+    /// Added to the revision `GET /api/v1/values` answers with, to answer
+    /// against another catalog than `GET /api/v1/tags`.
+    values_revision_skew: AtomicU64,
 }
 
 struct Hub {
@@ -129,6 +132,7 @@ impl Hub {
             write_hold: Hold::default(),
             values: Mutex::new(vec![(MODE_TAG, Some(2.0), "good")]),
             values_status: AtomicU16::new(200),
+            values_revision_skew: AtomicU64::new(0),
         });
         let shared = state.clone();
         let task = tokio::spawn(async move {
@@ -235,7 +239,9 @@ async fn serve(mut stream: TcpStream, state: Arc<HubState>) {
             .iter()
             .map(|(tag, v, q)| json!({"tag": tag, "v": v, "q": q, "t": 1, "value_source": "real"}))
             .collect();
-        let body = json!({"revision": state.revision.load(Ordering::SeqCst), "t": 1,
+        let revision = state.revision.load(Ordering::SeqCst)
+            + state.values_revision_skew.load(Ordering::SeqCst);
+        let body = json!({"revision": revision, "t": 1,
             "run_id": 1, "collection_mode": "configured", "values": rows});
         let status = state.values_status.load(Ordering::SeqCst);
         respond(&mut stream, status, &body.to_string()).await;
@@ -1660,6 +1666,11 @@ async fn a_write_whose_condition_is_not_met_is_refused_and_never_sent() {
     fx.hub.state.catalog_status.store(503, Ordering::SeqCst);
     assert_refused(&fx, &request, reason::CONDITION_NOT_MET).await;
     fx.hub.state.catalog_status.store(200, Ordering::SeqCst);
+    // The values were read against another catalog revision than the one
+    // the tag was checked in (the Hub reloaded between the two reads).
+    fx.hub.state.values_revision_skew.store(1, Ordering::SeqCst);
+    assert_refused(&fx, &request, reason::CONDITION_NOT_MET).await;
+    fx.hub.state.values_revision_skew.store(0, Ordering::SeqCst);
     // The condition slot is not adopted.
     assert_refused(
         &fx,

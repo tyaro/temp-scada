@@ -8,7 +8,10 @@
 //! value it cannot read — is `condition_not_met` (fail closed).
 use std::time::Duration;
 
-use banto_tagclient::{CatalogSnapshot, RestClient, ValueEntry, ValueQuality, ValueSource};
+use banto_tagclient::{
+    CatalogSnapshot, CollectionMode, RestClient, ValueEntry, ValueQuality, ValueSource,
+    ValuesSnapshot,
+};
 use serde_json::Value;
 
 /// A slot's `write.when`, resolved against the applied Project.
@@ -115,6 +118,17 @@ pub fn condition_tag_readable(condition: &Condition, catalog: &CatalogSnapshot) 
     }
 }
 
+/// Whether the values were read against this catalog, as the Runtime's
+/// subscription requires (scada-runtime `SnapshotIndex::new`): the same
+/// revision, run and a known, equal collection mode. A Hub that reloaded or
+/// restarted collection between the two reads is not trusted.
+pub fn snapshot_matches(catalog: &CatalogSnapshot, snapshot: &ValuesSnapshot) -> bool {
+    !matches!(catalog.collection_mode, CollectionMode::Unknown(_))
+        && snapshot.revision == catalog.revision
+        && snapshot.run_id == catalog.run_id
+        && snapshot.collection_mode == catalog.collection_mode
+}
+
 /// Read the condition's tag from the Hub within `timeout` and check it.
 /// No client, no tag, no answer, a catalog row it cannot be read through or
 /// no row for the tag is not met.
@@ -133,7 +147,8 @@ pub async fn condition_met(
     let read = async { tokio::join!(client.fetch_catalog(), client.fetch_values(&tags)) };
     match tokio::time::timeout(timeout, read).await {
         Ok((Ok(catalog), Ok(snapshot))) => {
-            condition_tag_readable(condition, &catalog)
+            snapshot_matches(&catalog, &snapshot)
+                && condition_tag_readable(condition, &catalog)
                 && condition_holds(
                     condition,
                     snapshot.values.iter().find(|entry| entry.tag == tag),
@@ -161,7 +176,9 @@ pub async fn conditions_met(
         Some(client) if !tags.is_empty() => {
             let read = async { tokio::join!(client.fetch_catalog(), client.fetch_values(&tags)) };
             match tokio::time::timeout(timeout, read).await {
-                Ok((Ok(catalog), Ok(snapshot))) => Some((catalog, snapshot)),
+                Ok((Ok(catalog), Ok(snapshot))) if snapshot_matches(&catalog, &snapshot) => {
+                    Some((catalog, snapshot))
+                }
                 _ => None,
             }
         }

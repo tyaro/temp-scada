@@ -44,8 +44,8 @@ mod tests;
 
 pub use catalog::{check_catalog, hub_value, MAX_SAFE_INTEGER};
 pub use condition::{
-    condition_holds, condition_met, condition_of, condition_tag_readable, Condition,
-    ConditionValues,
+    condition_holds, condition_met, condition_of, condition_tag_readable, snapshot_matches,
+    Condition, ConditionValues,
 };
 pub use history::{
     operation_history, HistoryOutcome, HistoryRow, OperationHistory, OperationHistoryRequest,
