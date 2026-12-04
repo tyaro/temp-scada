@@ -289,6 +289,14 @@ test("the first start makes the administrator in user management, then moves to 
   // Re-read from the host: still checked, and the Admin holds none.
   await expect(dialog.getByLabel("op の運転操作")).toBeChecked();
   await expect(dialog.getByLabel("chief の運転操作")).not.toBeChecked();
+  // Revoking the last permission sends an empty array (not an omitted
+  // field, which would keep it), and the re-read shows it unchecked.
+  await dialog.getByLabel("op の運転操作").uncheck();
+  await opSave.click();
+  await expect(dialog).toContainText("利用者「op」を更新しました。");
+  expect((await authHost(page)).accounts[1].permissions).toEqual([]);
+  await expect(dialog.getByLabel("op の運転操作")).not.toBeChecked();
+  await expect(opSave).toBeDisabled();
   await dialog.getByLabel("op の新しいパスワード").fill("op-pass-2");
   await dialog.getByRole("button", { name: "再設定" }).nth(1).click();
   await expect(dialog).toContainText("パスワードを再設定しました");
