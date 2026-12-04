@@ -161,7 +161,7 @@
         {
           "id": "0199fe00-0000-7000-8000-000000000004",
           "order": 3,
-          "name": "条件 運転許可",
+          "name": "条件 試験起動（デモ）",
           "x": 30,
           "y": 197,
           "width": 170,
@@ -184,7 +184,7 @@
               }
             },
             "label": {
-              "text": "運転許可",
+              "text": "試験起動（デモ）",
               "style": {
                 "fontSize": 14,
                 "fontWeight": "normal",
@@ -193,7 +193,7 @@
               "color": "#0f172a"
             },
             "binding": {
-              "externalName": "PLC01.Intlk.RunPermit"
+              "externalName": "PLC01.Intlk.DemoTestStart"
             },
             "boolColor": {
               "true": {
@@ -1448,7 +1448,7 @@
         {
           "id": "0199fe00-0000-7000-8000-000000000016",
           "order": 21,
-          "name": "線 条件 運転許可 → OR 起動要求",
+          "name": "線 条件 試験起動（デモ） → OR 起動要求",
           "x": 0,
           "y": 0,
           "fill": "#475569",
@@ -1478,7 +1478,7 @@
               }
             },
             "binding": {
-              "externalName": "PLC01.Intlk.RunPermit"
+              "externalName": "PLC01.Intlk.DemoTestStart"
             },
             "boolColor": {
               "true": {
@@ -2113,6 +2113,26 @@
             }
           },
           "rotation": 0
+        },
+        {
+          "id": "0199fe00-0000-7000-8000-0000000000f0",
+          "order": 35,
+          "name": "注記 表示例",
+          "x": 30,
+          "y": 644,
+          "width": 1000,
+          "height": 28,
+          "rotation": 0,
+          "fill": "#374151",
+          "shape": {
+            "type": "text",
+            "text": "表示例（デモ）です。実機の制御設計の例ではありません。SCADA は論理を計算せず、成立の bit は PLC から読みます。",
+            "style": {
+              "fontSize": 14,
+              "fontWeight": "normal",
+              "align": "left"
+            }
+          }
         }
       ],
       "background": "#ffffff",

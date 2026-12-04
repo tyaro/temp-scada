@@ -13,7 +13,11 @@ import { objectToWorld } from "./rotation";
 
 // #313 P3: 論理記号でつないだインターロック図のサンプル。
 const project = parseProject(JSON.stringify(sample));
-const objects = project.screens[0].objects;
+// 画面の下の注記（表示例であることを示す Text）はタグを持たない。
+const note = project.screens[0].objects.find((o) => o.shape.type === "text");
+const objects = project.screens[0].objects.filter(
+  (o) => o.shape.type !== "text",
+);
 const byId = new Map(objects.map((o) => [o.id, o]));
 const lines = objects.filter(
   (o): o is PolylineObject => o.shape.type === "polyline",
@@ -34,6 +38,10 @@ describe("インターロック図のサンプル（#313 P3）", () => {
     expect(named("タイマ ")).toHaveLength(1);
     expect(named("出力 ")).toHaveLength(1);
     expect(lines).toHaveLength(17);
+    expect(project.screens[0].objects).toHaveLength(objects.length + 1);
+    expect(note?.shape.type === "text" ? note.shape.text : undefined).toContain(
+      "実機の制御設計の例ではありません",
+    );
   });
 
   it("条件・記号・出力・線がすべて bit のタグと真偽の色を持つ", () => {

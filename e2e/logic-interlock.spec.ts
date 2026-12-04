@@ -17,6 +17,8 @@ import {
 
 // Issue #313 P3: 論理記号でつないだインターロック図のサンプル。
 const objects = sample.screens[0].objects as any[];
+// 画面の下の注記（Text）はタグを持たないので、取得不能の印は付かない。
+const tagged = objects.filter((o) => o.shape.type !== "text");
 const byName = (name: string) => objects.find((o) => o.name === name)!;
 const tagOf = (o: any) => o.shape.binding?.externalName as string | undefined;
 const button = (p: Page, name: string) =>
@@ -166,6 +168,16 @@ for (const theme of ["light", "dark"] as const)
   }) => {
     await start(p, data);
     await chooseTheme(p, theme);
+    // 等倍（100%）を明示し、SVG の実際の倍率も 1 であることを確かめる。
+    await p.getByLabel("表示倍率", { exact: true }).selectOption("1");
+    await expect
+      .poll(() =>
+        mainCanvas(p).evaluate((svg) => {
+          const m = (svg as SVGSVGElement).getScreenCTM()!;
+          return Math.round(Math.hypot(m.a, m.b) * 1000) / 1000;
+        }),
+      )
+      .toBe(1);
     const ring = mainCanvas(p).locator(".connection-snap");
     for (const [index, id] of lineIds.entries()) {
       const at = ats[index];
@@ -279,7 +291,7 @@ for (const theme of ["light", "dark"] as const)
     await expect.poll(() => style(gate, "fill")).toBe(AMBER);
     await expect.poll(() => style(stroke, "stroke")).toBe(AMBER);
     await expect(canvas.locator("[data-bool-color-unknown]")).toHaveCount(
-      objects.length,
+      tagged.length,
     );
 
     // Good true: 条件の箱と、同じタグを持つ線が緑。条件が偽の記号は元の色。
