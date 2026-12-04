@@ -24,12 +24,12 @@ use serde::{Serialize, Serializer};
 use serde_json::json;
 
 use banto_admin_services::settings::AuthSettings;
-use banto_admin_services::users::{UserIdentity, UserSummary};
+use banto_admin_services::users::UserIdentity;
 
 use crate::auth::{BantoError, DesktopSession, LoginOutcome, Role, Verified};
 use crate::auth_phase::{AuthHost, AuthPhase, StartupError, TransitionError, Transitioned};
 use crate::recording_gate::{AuthChangeError, RecordingGate};
-use crate::user_admin;
+use crate::user_admin::{self, UserEntry};
 
 const INVALID_CREDENTIALS_MESSAGE: &str = "ユーザー名またはパスワードが違います";
 const SUPERSEDED_LOGIN_MESSAGE: &str =
@@ -477,7 +477,7 @@ impl DesktopAuth {
     }
 
     /// `users_list` (Admin).
-    pub async fn users_list(&self) -> Result<Vec<UserSummary>, CommandError> {
+    pub async fn users_list(&self) -> Result<Vec<UserEntry>, CommandError> {
         let _lock = self.auth().gate().await;
         Ok(user_admin::list_users(self.auth().auth()).await?)
     }
@@ -497,21 +497,31 @@ impl DesktopAuth {
         Ok(created.into())
     }
 
-    /// `users_update` (Admin): display name and role. Demoting an Admin
-    /// whose workflow is unsettled is `busy` (design §4).
+    /// `users_update` (Admin): display name and role, and the permissions
+    /// when `permissions` is `Some` (O5). Demoting an Admin whose workflow
+    /// is unsettled is `busy` (design §4).
     pub async fn users_update(
         &self,
         id: i64,
         display_name: &str,
         role: Role,
-    ) -> Result<UserSummary, CommandError> {
+        permissions: Option<&[String]>,
+    ) -> Result<UserEntry, CommandError> {
         match self.gate() {
-            Some(gate) => Ok(gate.update_user(id, display_name, role).await?),
+            Some(gate) => Ok(gate
+                .update_user(id, display_name, role, permissions)
+                .await?),
             None => {
                 let _lock = self.auth().gate().await;
-                let updated =
-                    user_admin::update_user(self.auth().auth(), id, display_name, role, |_| false)
-                        .await?;
+                let updated = user_admin::update_user(
+                    self.auth().auth(),
+                    id,
+                    display_name,
+                    role,
+                    permissions,
+                    |_| false,
+                )
+                .await?;
                 self.settle().await;
                 Ok(updated)
             }

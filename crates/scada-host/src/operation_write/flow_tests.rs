@@ -376,6 +376,20 @@ impl Fixture {
             .unwrap();
     }
 
+    /// Replace `username`'s permissions (O5).
+    async fn grant(&self, username: &str, keys: &[&str]) {
+        let users = self.auth.auth().users();
+        let id = users.get_by_username(username).await.unwrap().unwrap().id;
+        let keys: Vec<_> = keys
+            .iter()
+            .map(|key| banto_admin_services::permissions::PermissionKey::parse(key).unwrap())
+            .collect();
+        users
+            .set_permissions(id, &keys, None, "test")
+            .await
+            .unwrap();
+    }
+
     async fn transition(&self) {
         if !self.auth.auth().users().has_admin().await.unwrap() {
             self.create_admin().await;
@@ -757,8 +771,7 @@ async fn mode_auth_and_phase_are_checked_first() {
     context.auth = None;
     let result = operation_write(&context, &command).await;
     assert_eq!(result.reason.as_deref(), Some(reason::AUTH_UNAVAILABLE));
-    // Operation: nobody may write until `equipment.operate` exists, not even
-    // the administrator (no fallback to Admin).
+    // Operation: only `equipment.operate` admits (O5), not the Admin role.
     fx.transition().await;
     assert_refused(&fx, &command, reason::NOT_AUTHORIZED).await;
     let (row, _) = fx.latest("command").await.unwrap();
@@ -770,6 +783,57 @@ async fn mode_auth_and_phase_are_checked_first() {
         fx.latest("command").await.unwrap().0.request.user,
         NOT_LOGGED_IN
     );
+}
+
+#[tokio::test]
+async fn in_operation_only_an_account_holding_equipment_operate_writes() {
+    let fx = Fixture::new().await;
+    let command = button("command", 0, json!(true));
+    fx.transition().await;
+    // The Admin without the permission is refused (above); granted, it writes.
+    fx.grant("chief", &[EQUIPMENT_OPERATE]).await;
+    let result = fx.run(&command).await;
+    assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
+    let (row, _) = fx.latest("command").await.unwrap();
+    assert_eq!(row.request.user, "chief");
+    assert_eq!(row.request.phase, "operational");
+    assert_eq!(fx.hub.writes().len(), 1);
+    // Revoked: refused on the next request, the session itself unchanged.
+    fx.grant("chief", &[]).await;
+    let result = fx.run(&command).await;
+    assert_eq!(result.reason.as_deref(), Some(reason::NOT_AUTHORIZED));
+    assert_eq!(fx.hub.writes().len(), 1, "sent after the revocation");
+    // A Viewer holding it writes too: the permission, not the role, decides.
+    fx.auth
+        .auth()
+        .users()
+        .create_user("op", "correct-horse-2", "運転員", Role::Viewer)
+        .await
+        .unwrap();
+    fx.grant("op", &[EQUIPMENT_OPERATE]).await;
+    fx.auth.auth().logout().await;
+    assert!(matches!(
+        fx.auth.auth().login("op", "correct-horse-2").await.unwrap(),
+        crate::auth::LoginOutcome::LoggedIn(_)
+    ));
+    let result = fx.run(&command).await;
+    assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
+    assert_eq!(fx.latest("command").await.unwrap().0.request.user, "op");
+    assert_eq!(fx.hub.writes().len(), 2);
+}
+
+#[tokio::test]
+async fn a_permission_revoked_before_the_send_starts_stops_it() {
+    let fx = Fixture::new().await;
+    fx.transition().await;
+    fx.grant("chief", &[EQUIPMENT_OPERATE]).await;
+    let result = run_with_change_before_sending(
+        &fx,
+        &button("command", 0, json!(true)),
+        fx.grant("chief", &[]),
+    )
+    .await;
+    assert_stopped_before_sending(&fx, &result, reason::AUTH_CHANGED).await;
 }
 
 /// Run `request` while the catalog fetch is held; `change` runs between
@@ -1294,6 +1358,11 @@ async fn the_view_is_blocked_by_the_rules_of_the_write() {
         "operational",
     )
     .await;
+    // O5: holding `equipment.operate` unblocks it.
+    fx.grant("chief", &[EQUIPMENT_OPERATE]).await;
+    let view = view_with(&fx.view_context()).await;
+    assert_eq!(view.blocked, None);
+    assert_eq!(view.phase, "operational");
 }
 
 #[tokio::test]

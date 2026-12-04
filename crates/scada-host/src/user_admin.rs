@@ -12,22 +12,48 @@
 //! `holds` answers whether the registry holds unsettled work of a principal
 //! (`RecordingRegistryRoot::quiescence().holds`). A host without a registry
 //! passes `|_| false`: there is nothing to strand.
+use banto_admin_services::permissions::PermissionKey;
 use banto_admin_services::settings::AuthSettings;
 use banto_admin_services::users::{UserIdentity, UserKind, UserSummary};
 use scada_runtime::recording_registry::RecordingPrincipal;
+use serde::Serialize;
 use serde_json::json;
 
 use crate::auth::{DesktopSession, HostAuth, Role};
 use crate::recording_gate::AuthChangeError;
 
+/// One account of `users_list` / `users_update`: Banto's summary and the
+/// permissions stored for it (O5), sorted. Keys the catalog no longer
+/// registers are listed too, so the screen can show and revoke them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UserEntry {
+    #[serde(flatten)]
+    pub user: UserSummary,
+    pub permissions: Vec<String>,
+}
+
+fn keys(permissions: &[PermissionKey]) -> Vec<String> {
+    permissions
+        .iter()
+        .map(|key| key.as_str().to_owned())
+        .collect()
+}
+
 /// `users_list` (Admin): the accounts. Banto v8.0.0 also lists its
 /// built-in `admin` row (`kind = 'builtin'`, read-only); the SCADA screen
 /// does not handle that row yet, so the list stays the accounts it was.
-pub(crate) async fn list_users(auth: &HostAuth) -> Result<Vec<UserSummary>, AuthChangeError> {
+pub(crate) async fn list_users(auth: &HostAuth) -> Result<Vec<UserEntry>, AuthChangeError> {
     auth.require_role(Role::Admin, "users").await?;
     let mut users = auth.users().list_users().await?;
     users.retain(|user| user.kind == UserKind::Account);
-    Ok(users)
+    let mut held = auth.users().permissions_by_user().await?;
+    Ok(users
+        .into_iter()
+        .map(|user| UserEntry {
+            permissions: held.remove(&user.id).as_deref().map_or_else(Vec::new, keys),
+            user,
+        })
+        .collect())
 }
 
 /// `users_create` (Admin). A new account ends no session.
@@ -54,17 +80,21 @@ pub(crate) async fn create_user(
     Ok(created)
 }
 
-/// `users_update` (Admin): an account's display name and role. Demoting an
-/// Admin is `Busy` while the registry holds unsettled work of that user's
-/// principal (§4).
+/// `users_update` (Admin): an account's display name and role, and its
+/// permissions when `permissions` is `Some` (O5: the whole set, replacing
+/// the stored one; `None` leaves them). Demoting an Admin is `Busy` while
+/// the registry holds unsettled work of that user's principal (§4). A
+/// permission change alone ends no session: the next check reads it again.
 pub(crate) async fn update_user(
     auth: &HostAuth,
     id: i64,
     display_name: &str,
     role: Role,
+    permissions: Option<&[String]>,
     holds: impl Fn(&RecordingPrincipal) -> bool,
-) -> Result<UserSummary, AuthChangeError> {
+) -> Result<UserEntry, AuthChangeError> {
     let actor = auth.require_role(Role::Admin, "users").await?;
+    let permissions = permissions.map(PermissionKey::parse_all).transpose()?;
     let users = auth.users();
     let target = users
         .list_users()
@@ -75,16 +105,35 @@ pub(crate) async fn update_user(
     if demotes && holds(&RecordingPrincipal::banto_user(id)) {
         return Err(AuthChangeError::Busy);
     }
-    let updated = users.update_user(id, display_name, role).await?;
+    let update = users
+        .update_user_with_permissions(
+            id,
+            display_name,
+            role,
+            permissions.as_deref(),
+            None,
+            &actor.session.identity().username,
+        )
+        .await?;
+    let mut detail = json!({"role": role.as_str()});
+    if !update.permission_diff.is_empty() {
+        detail["permissions"] = json!({
+            "added": keys(&update.permission_diff.added),
+            "removed": keys(&update.permission_diff.removed),
+        });
+    }
     auth.record_ok(
         actor.session.identity(),
         "update",
         "users",
         Some(&id.to_string()),
-        Some(json!({"role": role.as_str()})),
+        Some(detail),
     )
     .await;
-    Ok(updated)
+    Ok(UserEntry {
+        user: update.updated,
+        permissions: keys(&update.permissions),
+    })
 }
 
 /// `users_reset_password` (Admin): another account's (or the caller's own)

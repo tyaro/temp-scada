@@ -312,7 +312,7 @@ async fn an_admin_with_an_unsettled_workflow_is_neither_demoted_nor_deleted() {
 
     assert!(matches!(
         f.gate
-            .update_user(operator_id, "運転員", Role::Viewer)
+            .update_user(operator_id, "運転員", Role::Viewer, None)
             .await,
         Err(AuthChangeError::Busy)
     ));
@@ -321,7 +321,7 @@ async fn an_admin_with_an_unsettled_workflow_is_neither_demoted_nor_deleted() {
         Err(AuthChangeError::Busy)
     ));
     // Neither changed the account.
-    let operator_row = |users: Vec<UserSummary>| {
+    let operator_row = |users: Vec<banto_admin_services::users::UserSummary>| {
         users
             .into_iter()
             .find(|user| user.id == operator_id)
@@ -334,11 +334,11 @@ async fn an_admin_with_an_unsettled_workflow_is_neither_demoted_nor_deleted() {
     // A display-name edit keeps the role and is allowed; so is a change of
     // another user, whom the workflow does not belong to.
     f.gate
-        .update_user(operator_id, "運転員A", Role::Admin)
+        .update_user(operator_id, "運転員A", Role::Admin, None)
         .await
         .unwrap();
     f.gate
-        .update_user(viewer_id, "閲覧者", Role::Editor)
+        .update_user(viewer_id, "閲覧者", Role::Editor, None)
         .await
         .unwrap();
     f.gate.delete_user(viewer_id).await.unwrap();
@@ -350,7 +350,7 @@ async fn an_admin_with_an_unsettled_workflow_is_neither_demoted_nor_deleted() {
     f.gate.logout().await;
     login(&f.auth, "chief").await;
     f.gate
-        .update_user(operator_id, "運転員", Role::Viewer)
+        .update_user(operator_id, "運転員", Role::Viewer, None)
         .await
         .unwrap();
     assert_eq!(
@@ -365,7 +365,7 @@ async fn demoting_yourself_revokes_your_sessions_within_the_command() {
     let reference = subscription_ref(&f.gate.attach(attach(&f.scope, "attach-1")).await.unwrap());
     let (_, read) = f.gate.held(LeaseRole::Reconciliation).unwrap();
     f.gate
-        .update_user(operator.session.identity().id, "運転員", Role::Viewer)
+        .update_user(operator.session.identity().id, "運転員", Role::Viewer, None)
         .await
         .unwrap();
     // The role change bumped the epoch: the session and its registry
@@ -478,7 +478,7 @@ async fn only_an_admin_changes_users_and_settings() {
     ));
     login(&f.auth, "viewer").await;
     assert!(matches!(
-        f.gate.update_user(1, "x", Role::Viewer).await,
+        f.gate.update_user(1, "x", Role::Viewer, None).await,
         Err(AuthChangeError::Forbidden)
     ));
     assert!(matches!(
@@ -529,7 +529,7 @@ async fn auth_changes_are_audited_by_the_acting_admin() {
     f.gate.logout().await;
     login(&f.auth, "chief").await;
     f.gate
-        .update_user(id, "運転員", Role::Editor)
+        .update_user(id, "運転員", Role::Editor, None)
         .await
         .unwrap();
     f.gate.delete_user(id).await.unwrap();

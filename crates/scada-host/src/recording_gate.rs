@@ -38,7 +38,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use banto_admin_services::settings::AuthSettings;
-use banto_admin_services::users::UserSummary;
 use banto_core::BantoError;
 use scada_model::recording_admission::{
     RecordingAdmissionInspectionReply, RecordingAdmissionInspectionRequest,
@@ -64,7 +63,7 @@ use serde_json::{json, Value};
 
 use crate::auth::{CurrentSession, LoginOutcome, Resolved, Role, UserIdentity, Verified};
 use crate::auth_phase::{AuthHost, AuthPhase, PhaseGuard, TransitionError, Transitioned};
-use crate::user_admin;
+use crate::user_admin::{self, UserEntry};
 
 /// Why the slot is empty before any recording run has started on this host,
 /// or after one was handed off (design §4).
@@ -1298,7 +1297,8 @@ impl RecordingGate {
         result
     }
 
-    /// `users_update` (Admin): change an account's display name and role.
+    /// `users_update` (Admin): change an account's display name and role,
+    /// and its permissions when `permissions` is `Some` (O5).
     /// Demoting an Admin is refused as `Busy` while the registry holds
     /// unsettled work of that user's principal (design §4); once applied,
     /// the sessions it ends are revoked before returning.
@@ -1307,12 +1307,14 @@ impl RecordingGate {
         id: i64,
         display_name: &str,
         role: Role,
-    ) -> Result<UserSummary, AuthChangeError> {
+        permissions: Option<&[String]>,
+    ) -> Result<UserEntry, AuthChangeError> {
         let _phase = self.auth.gate().await;
-        let updated = user_admin::update_user(self.auth.auth(), id, display_name, role, |p| {
-            self.lock().holds(p)
-        })
-        .await?;
+        let updated =
+            user_admin::update_user(self.auth.auth(), id, display_name, role, permissions, |p| {
+                self.lock().holds(p)
+            })
+            .await?;
         self.refresh_after_change().await;
         Ok(updated)
     }

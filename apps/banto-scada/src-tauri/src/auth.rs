@@ -20,7 +20,7 @@ use scada_host::desktop_auth::{
 };
 use scada_host::desktop_recording::DesktopRecording;
 use scada_host::recording_gate::RecordingGate;
-use scada_host::{AuthSettings, UserSummary};
+use scada_host::{AuthSettings, UserEntry};
 use tauri::State;
 
 /// The auth of this host, or why it did not start. A failed start is not
@@ -135,7 +135,7 @@ pub async fn auth_transition_to_operational(
 }
 
 #[tauri::command]
-pub async fn users_list(state: State<'_, AuthState>) -> Result<Vec<UserSummary>, CommandError> {
+pub async fn users_list(state: State<'_, AuthState>) -> Result<Vec<UserEntry>, CommandError> {
     state.get()?.users_list().await
 }
 
@@ -159,8 +159,12 @@ pub async fn users_update(
     id: i64,
     display_name: String,
     role: Role,
-) -> Result<UserSummary, CommandError> {
-    state.get()?.users_update(id, &display_name, role).await
+    permissions: Option<Vec<String>>,
+) -> Result<UserEntry, CommandError> {
+    state
+        .get()?
+        .users_update(id, &display_name, role, permissions.as_deref())
+        .await
 }
 
 #[tauri::command]
