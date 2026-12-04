@@ -36,7 +36,10 @@
     onopentrend,
     onretiretrend,
     operations,
+    pickerNote = "プレビュー専用の読取表示です。位置やサイズは保存せず、画面切替・編集復帰・Project読込で閉じます。",
   }: {
+    /** 検索の窓の説明文。既定は Editor の表示プレビュー向け（Runtime は運転表示が渡す）。 */
+    pickerNote?: string;
     /** Runtime の host の運転操作（段階3 §8）。Editor では模擬の host（O3c-2）。 */
     operations?: OperationHost;
     onopentrend?: (screenId: string, objectId: string, token: object) => void;
@@ -276,9 +279,7 @@
   onclose={() => (picker = false)}
   focusFallback={() => opener as HTMLElement | null}
 >
-  <p>
-    プレビュー専用の読取表示です。位置やサイズは保存せず、画面切替・編集復帰・Project読込で閉じます。
-  </p>
+  <p data-picker-note>{pickerNote}</p>
   <label class="banto-field banto-field--stacked"
     ><span class="banto-field-label"
       >{pickerKind === "screen" ? "画面を検索" : "機器を検索"}</span

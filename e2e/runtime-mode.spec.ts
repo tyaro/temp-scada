@@ -1147,6 +1147,10 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     // Esc closes the picker and the focus returns to the entry.
     await entry.click();
     await expect(picker).toBeVisible();
+    // The note speaks for the Runtime, not the Editor's preview.
+    await expect(picker.locator("[data-picker-note]")).toHaveText(
+      "一覧から開いた小窓は読むだけです。操作は画面の機器を押して開いた小窓で行います。位置やサイズは保存しません。",
+    );
     await page.keyboard.press("Escape");
     await expect(picker).toHaveCount(0);
     await expect(entry).toBeFocused();
