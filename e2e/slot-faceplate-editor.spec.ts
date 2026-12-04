@@ -69,6 +69,13 @@ for (const theme of ["light", "dark"] as const)
     await expect(sv.getByLabel("印を描く棒", { exact: true })).toHaveValue(
       "pv",
     );
+    // Two bars named alike while typing give one option, not a broken list.
+    await alarm.getByLabel("slot名", { exact: true }).fill("pv");
+    await alarm.getByLabel("表示の範囲を定義する", { exact: false }).check();
+    await expect(
+      sv.getByLabel("印を描く棒", { exact: true }).locator("option"),
+    ).toHaveText(["（選ぶ）", "PV"]);
+    await alarm.getByLabel("表示の範囲を定義する", { exact: false }).uncheck();
 
     await alarm.getByLabel("slot名", { exact: true }).fill("pvHigh");
     await alarm.getByLabel("slot型", { exact: true }).selectOption("bool");

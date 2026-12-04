@@ -27,14 +27,21 @@
   } = $props();
   const problem = $derived(slotFaceplateProblem(slot));
   const shows = $derived(FACEPLATE_SHOWS[slot.type]);
+  // Names are edited freely and checked for repeats only on save, so keep one
+  // option per name: the `{#each}` key must not repeat while a name does.
   const bars = $derived(
-    slots.filter(
-      (other) =>
-        other !== slot &&
-        other.type === "number" &&
-        !!other.scale &&
-        other.name,
-    ),
+    slots
+      .filter(
+        (other) =>
+          other !== slot &&
+          other.type === "number" &&
+          !!other.scale &&
+          other.name,
+      )
+      .filter(
+        (other, index, list) =>
+          list.findIndex((item) => item.name === other.name) === index,
+      ),
   );
   const name = $derived(slot.name || "slot");
   function show(value: string) {
