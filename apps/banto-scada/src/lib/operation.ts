@@ -254,7 +254,8 @@ const reasonTexts: Record<string, string> = {
   not_runtime: "運転の画面（Runtime）ではありません",
   auth_unavailable: "認証の状態を読めません",
   phase_unavailable: "運用の段階を確かめられません",
-  not_authorized: "操作の権限がありません",
+  not_authorized:
+    "運転操作の権限がありません（権限を付けた利用者でのログインが要ります）",
   project_changed: "画面の定義が変わりました。小窓を開き直してください",
   unknown_equipment: "機器が見つかりません",
   unknown_slot: "項目が見つかりません",
