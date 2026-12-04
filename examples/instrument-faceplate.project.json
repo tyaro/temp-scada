@@ -1,0 +1,545 @@
+{
+  "manifest": {
+    "product": "banto-scada",
+    "schemaVersion": "0.37.0",
+    "projectId": "0199f900-0000-7000-8000-000000000001",
+    "projectRevision": 1,
+    "minRuntimeVersion": "0.37.0",
+    "name": "計器のフェースプレートのサンプル"
+  },
+  "screens": [
+    {
+      "id": "0199f900-0000-7000-8000-000000000002",
+      "name": "計器",
+      "width": 960,
+      "height": 540,
+      "objects": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000401",
+          "order": 0,
+          "x": 40,
+          "y": 24,
+          "width": 880,
+          "height": 36,
+          "rotation": 0,
+          "fill": "#0f172a",
+          "shape": {
+            "type": "text",
+            "text": "計器のフェースプレート / 計器の値",
+            "style": {
+              "fontSize": 26,
+              "fontWeight": "bold",
+              "align": "left"
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000402",
+          "order": 1,
+          "x": 40,
+          "y": 66,
+          "width": 880,
+          "height": 22,
+          "rotation": 0,
+          "fill": "#0f172a",
+          "shape": {
+            "type": "text",
+            "text": "表示例（デモ）です。タグは汎用名で、実設備にはつながっていません。",
+            "style": {
+              "fontSize": 14,
+              "fontWeight": "normal",
+              "align": "left"
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000406",
+          "order": 2,
+          "x": 40,
+          "y": 90,
+          "width": 880,
+          "height": 22,
+          "rotation": 0,
+          "fill": "#0f172a",
+          "shape": {
+            "type": "text",
+            "text": "表示プレビューで計器の値を押すと、その計器の小窓が開きます。",
+            "style": {
+              "fontSize": 14,
+              "fontWeight": "normal",
+              "align": "left"
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000403",
+          "order": 3,
+          "x": 40,
+          "y": 130,
+          "width": 360,
+          "height": 24,
+          "rotation": 0,
+          "fill": "#0f172a",
+          "shape": {
+            "type": "text",
+            "text": "PID 調節計",
+            "style": {
+              "fontSize": 18,
+              "fontWeight": "bold",
+              "align": "left"
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000404",
+          "order": 4,
+          "x": 420,
+          "y": 130,
+          "width": 360,
+          "height": 24,
+          "rotation": 0,
+          "fill": "#0f172a",
+          "shape": {
+            "type": "text",
+            "text": "入力指示",
+            "style": {
+              "fontSize": 18,
+              "fontWeight": "bold",
+              "align": "left"
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000405",
+          "order": 5,
+          "x": 40,
+          "y": 300,
+          "width": 360,
+          "height": 24,
+          "rotation": 0,
+          "fill": "#0f172a",
+          "shape": {
+            "type": "text",
+            "text": "アナログ出力",
+            "style": {
+              "fontSize": 18,
+              "fontWeight": "bold",
+              "align": "left"
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000501",
+          "name": "計器の値 TIC-01",
+          "order": 6,
+          "x": 40,
+          "y": 164,
+          "width": 160,
+          "height": 72,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "0199f900-0000-7000-8000-000000000301",
+            "colorMode": "definition",
+            "equipmentId": "0199f900-0000-7000-8000-000000000201"
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000502",
+          "name": "計器の値 TIC-02",
+          "order": 7,
+          "x": 220,
+          "y": 164,
+          "width": 160,
+          "height": 72,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "0199f900-0000-7000-8000-000000000301",
+            "colorMode": "definition",
+            "equipmentId": "0199f900-0000-7000-8000-000000000202"
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000503",
+          "name": "計器の値 LI-01",
+          "order": 8,
+          "x": 420,
+          "y": 164,
+          "width": 160,
+          "height": 72,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "0199f900-0000-7000-8000-000000000301",
+            "colorMode": "definition",
+            "equipmentId": "0199f900-0000-7000-8000-000000000203"
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000504",
+          "name": "計器の値 LI-02",
+          "order": 9,
+          "x": 600,
+          "y": 164,
+          "width": 160,
+          "height": 72,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "0199f900-0000-7000-8000-000000000301",
+            "colorMode": "definition",
+            "equipmentId": "0199f900-0000-7000-8000-000000000204"
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000505",
+          "name": "計器の値 AO-01",
+          "order": 10,
+          "x": 40,
+          "y": 336,
+          "width": 160,
+          "height": 72,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "0199f900-0000-7000-8000-000000000301",
+            "colorMode": "definition",
+            "equipmentId": "0199f900-0000-7000-8000-000000000205"
+          }
+        }
+      ],
+      "background": "#f8fafc",
+      "folders": [],
+      "groups": []
+    }
+  ],
+  "symbols": [
+    {
+      "id": "0199f900-0000-7000-8000-000000000301",
+      "name": "計器の値",
+      "width": 160,
+      "height": 72,
+      "objects": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000302",
+          "order": 0,
+          "x": 0,
+          "y": 0,
+          "width": 160,
+          "height": 72,
+          "rotation": 0,
+          "shape": {
+            "type": "rectangle",
+            "paint": {
+              "stroke": {
+                "color": "#475569",
+                "width": 2
+              },
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "type": "solid",
+                  "color": "#ffffff",
+                  "alpha": 1
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000303",
+          "order": 1,
+          "x": 8,
+          "y": 6,
+          "width": 144,
+          "height": 22,
+          "rotation": 0,
+          "fill": "#0f172a",
+          "shape": {
+            "type": "text",
+            "text": "TAG",
+            "style": {
+              "fontSize": 15,
+              "fontWeight": "bold",
+              "align": "left"
+            },
+            "equipmentProperty": {
+              "field": "code"
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000304",
+          "order": 2,
+          "x": 8,
+          "y": 32,
+          "width": 144,
+          "height": 32,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "text",
+            "text": "---",
+            "style": {
+              "fontSize": 24,
+              "fontWeight": "bold",
+              "align": "right"
+            },
+            "slotBinding": {
+              "slotName": "pv"
+            },
+            "format": {
+              "decimals": 1
+            }
+          }
+        }
+      ],
+      "folders": [],
+      "readSlots": [
+        {
+          "name": "pv",
+          "type": "number",
+          "direction": "read"
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "equipmentTypes": [
+    {
+      "id": "0199f900-0000-7000-8000-000000000101",
+      "name": "PID 調節計",
+      "slots": [
+        {
+          "name": "pv",
+          "type": "number",
+          "direction": "read",
+          "scale": {
+            "min": 0,
+            "max": 200,
+            "unit": "℃",
+            "decimals": 1
+          }
+        },
+        {
+          "name": "sv",
+          "type": "number",
+          "direction": "read",
+          "scale": {
+            "min": 0,
+            "max": 200,
+            "unit": "℃",
+            "decimals": 1
+          },
+          "write": {
+            "label": "SV",
+            "input": {
+              "min": 0,
+              "max": 200,
+              "step": 1
+            }
+          }
+        },
+        {
+          "name": "mv",
+          "type": "number",
+          "direction": "read",
+          "scale": {
+            "min": 0,
+            "max": 100,
+            "unit": "%",
+            "decimals": 1
+          },
+          "write": {
+            "label": "MV",
+            "input": {
+              "min": 0,
+              "max": 100,
+              "step": 5
+            }
+          }
+        },
+        {
+          "name": "mode",
+          "type": "state",
+          "direction": "read",
+          "stateDisplay": {
+            "source": "value",
+            "rows": [
+              {
+                "match": 1,
+                "text": "手動",
+                "color": "#d97706"
+              },
+              {
+                "match": 2,
+                "text": "自動",
+                "color": "#16a34a"
+              },
+              {
+                "match": 3,
+                "text": "カスケード",
+                "color": "#2563eb"
+              }
+            ],
+            "otherwise": {
+              "text": "不明",
+              "color": "#64748b"
+            }
+          },
+          "write": {
+            "label": "モード",
+            "buttons": [
+              {
+                "label": "手動",
+                "value": 1
+              },
+              {
+                "label": "自動",
+                "value": 2
+              },
+              {
+                "label": "カスケード",
+                "value": 3
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "0199f900-0000-7000-8000-000000000102",
+      "name": "入力指示",
+      "slots": [
+        {
+          "name": "pv",
+          "type": "number",
+          "direction": "read",
+          "scale": {
+            "min": 0,
+            "max": 100,
+            "unit": "%",
+            "decimals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "0199f900-0000-7000-8000-000000000103",
+      "name": "アナログ出力",
+      "slots": [
+        {
+          "name": "pv",
+          "type": "number",
+          "direction": "read",
+          "scale": {
+            "min": 0,
+            "max": 100,
+            "unit": "%",
+            "decimals": 1
+          },
+          "write": {
+            "label": "出力",
+            "input": {
+              "min": 0,
+              "max": 100,
+              "step": 1
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "equipment": [
+    {
+      "id": "0199f900-0000-7000-8000-000000000201",
+      "typeId": "0199f900-0000-7000-8000-000000000101",
+      "code": "TIC-01",
+      "name": "温度調節 1",
+      "bindings": [
+        {
+          "slotName": "pv",
+          "externalName": "Sample.Loop1.PV"
+        },
+        {
+          "slotName": "sv",
+          "externalName": "Sample.Loop1.SV"
+        },
+        {
+          "slotName": "mv",
+          "externalName": "Sample.Loop1.MV"
+        },
+        {
+          "slotName": "mode",
+          "externalName": "Sample.Loop1.MODE"
+        }
+      ]
+    },
+    {
+      "id": "0199f900-0000-7000-8000-000000000202",
+      "typeId": "0199f900-0000-7000-8000-000000000101",
+      "code": "TIC-02",
+      "name": "温度調節 2",
+      "bindings": [
+        {
+          "slotName": "pv",
+          "externalName": "Sample.Loop2.PV"
+        },
+        {
+          "slotName": "sv",
+          "externalName": "Sample.Loop2.SV"
+        },
+        {
+          "slotName": "mv",
+          "externalName": "Sample.Loop2.MV"
+        },
+        {
+          "slotName": "mode",
+          "externalName": "Sample.Loop2.MODE"
+        }
+      ]
+    },
+    {
+      "id": "0199f900-0000-7000-8000-000000000203",
+      "typeId": "0199f900-0000-7000-8000-000000000102",
+      "code": "LI-01",
+      "name": "液位指示 1",
+      "bindings": [
+        {
+          "slotName": "pv",
+          "externalName": "Sample.Ind1.PV"
+        }
+      ]
+    },
+    {
+      "id": "0199f900-0000-7000-8000-000000000204",
+      "typeId": "0199f900-0000-7000-8000-000000000102",
+      "code": "LI-02",
+      "name": "液位指示 2",
+      "bindings": [
+        {
+          "slotName": "pv",
+          "externalName": "Sample.Ind2.PV"
+        }
+      ]
+    },
+    {
+      "id": "0199f900-0000-7000-8000-000000000205",
+      "typeId": "0199f900-0000-7000-8000-000000000103",
+      "code": "AO-01",
+      "name": "弁開度出力",
+      "bindings": [
+        {
+          "slotName": "pv",
+          "externalName": "Sample.Out1.PV"
+        }
+      ]
+    }
+  ]
+}

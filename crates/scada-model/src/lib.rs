@@ -1999,6 +1999,13 @@ mod tests {
         assert!(project.is_ok(), "{project:?}");
     }
     #[test]
+    fn instrument_faceplate_sample_is_valid() {
+        let project = Project::from_json(include_str!(
+            "../../../examples/instrument-faceplate.project.json"
+        ));
+        assert!(project.is_ok(), "{project:?}");
+    }
+    #[test]
     fn polygon_shares_the_browser_contract() {
         let cases: Value =
             serde_json::from_str(include_str!("../../../examples/polygon-cases.json")).unwrap();

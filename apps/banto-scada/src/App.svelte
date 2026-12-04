@@ -221,6 +221,7 @@
   import polygonSymbolSample from "../../../examples/polygon-symbols.project.json";
   import shapeLabelFlowSample from "../../../examples/shape-label-flow.project.json";
   import logicInterlockSample from "../../../examples/logic-interlock.project.json";
+  import instrumentFaceplateSample from "../../../examples/instrument-faceplate.project.json";
   import symbolColorSample from "../../../examples/symbol-color.project.json";
   import CanvasWorkspace, {
     type CanvasView,
@@ -350,6 +351,7 @@
     emptySimulation,
     simulatedReadContext,
   } from "./lib/operation-simulation";
+  import { simulationForAdoption } from "./lib/sample-simulation";
   import AlarmListWindow from "./lib/alarm-list/AlarmListWindow.svelte";
   import AlarmSettingsWindow from "./lib/alarm-list/AlarmSettingsWindow.svelte";
   import ArrayCopyDialog from "./lib/designer/ArrayCopyDialog.svelte";
@@ -1470,6 +1472,9 @@
     assetStore = store;
     previousStore.dispose();
     project = next;
+    // #311 F2a: 模擬値は採用した Project ごとに作り直す。初期値を持つサンプル
+    // （計器のサンプル）だけ SIM の初期値を入れ、ほかは空にする。
+    simulation = simulationForAdoption(next, source, Date.now());
     recordingTrend.closeHistory();
     runtimeWindows.closeAlarmList();
     recordingManagementOpen = null;
@@ -2746,6 +2751,11 @@
       openInterlockSample: () =>
         projectFiles.requestReplacement(
           parseProject(JSON.stringify(logicInterlockSample)),
+          "sample",
+        ),
+      openInstrumentSample: () =>
+        projectFiles.requestReplacement(
+          parseProject(JSON.stringify(instrumentFaceplateSample)),
           "sample",
         ),
       openScreenViewDialog,
