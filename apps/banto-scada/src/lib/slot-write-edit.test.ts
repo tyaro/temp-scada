@@ -11,6 +11,7 @@ import {
   slotScaleError,
   slotScaleProblem,
   slotsFaceplateError,
+  slotsWriteWhenError,
   slotWriteError,
   slotWriteProblem,
 } from "./slot-write-edit";
@@ -41,6 +42,7 @@ describe("slot write editing", () => {
             slotFaceplateError(slot),
         ),
         slotsFaceplateError(slots),
+        slotsWriteWhenError(slots),
       ].filter(Boolean);
       // Unknown properties are left to the schema; everything else is shown.
       if (!/unknown|missing label/.test(name))

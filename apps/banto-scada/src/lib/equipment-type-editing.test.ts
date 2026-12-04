@@ -204,3 +204,62 @@ it("keeps a slot's operation when the type is saved; the form refuses a bad one"
     ),
   ).toThrow("pressureの操作: 入力の下限が上限より大きいです");
 });
+
+it("keeps write.when through the form, the edit and the copy; refuses a broken one (#311 F4a)", () => {
+  const mode = {
+    name: "mode",
+    type: "state",
+    direction: "read",
+    stateDisplay: {
+      source: "value",
+      rows: [{ match: 2, text: "自動", color: "#16a34a" }],
+      otherwise: { text: "不明", color: "#64748b" },
+    },
+  };
+  const write = {
+    label: "SV",
+    input: { min: 0, max: 60 },
+    when: { slot: "mode", values: [2, 3] },
+  };
+  const saved = [{ ...slots[0], write }, mode];
+  const command = equipmentTypeFormCommand(
+    input("", JSON.stringify(saved)),
+    project,
+    3,
+  );
+  expect(command).toMatchObject({ slots: saved });
+  const next = applyCommand(project, command, "edit");
+  expect(next.equipmentTypes!.at(-1)!.slots).toEqual(saved);
+  expect(parseProject(serializeProject(next))).toEqual(next);
+  const refused = (changed: unknown[]) => () =>
+    equipmentTypeFormCommand(input("", JSON.stringify(changed)), project, 3);
+  // The condition slot renamed, removed or retyped to number.
+  expect(
+    refused([
+      { ...slots[0], write },
+      { ...mode, name: "mode2" },
+    ]),
+  ).toThrow("pressureの書ける条件: 書ける条件の slot は");
+  expect(refused([{ ...slots[0], write }])).toThrow("pressureの書ける条件");
+  expect(
+    refused([
+      { ...slots[0], write },
+      { name: "mode", type: "number", direction: "read" },
+    ]),
+  ).toThrow("pressureの書ける条件");
+  // Retyped to bool: the state values no longer fit.
+  expect(
+    refused([
+      { ...slots[0], write },
+      { name: "mode", type: "bool", direction: "read" },
+    ]),
+  ).toThrow("pressureの書ける条件: 書ける条件の値が");
+  expect(
+    refused([
+      {
+        ...slots[0],
+        write: { ...write, when: { slot: "pressure", values: [1] } },
+      },
+    ]),
+  ).toThrow("pressureの書ける条件");
+});

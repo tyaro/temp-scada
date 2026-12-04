@@ -41,6 +41,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         operationBlocked: undefined as undefined | null | string,
         /** Milliseconds `operation_view` takes to answer. */
         viewDelayMs: 0,
+        /** A row's own `blocked` in `operation_view` (`condition_not_met`, #311 F4a). */
+        slotBlocked: {} as Record<string, string | null>,
         /** `operation_write` rejects without an answer (a lost IPC answer). */
         writeLost: false,
         /** The write key and the write state (`operation_key_status`, O2c-4a). */
@@ -211,6 +213,7 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                   slots: ["running", "current"].map((slot) => ({
                     slot,
                     latest: slot === "running" ? host.latest : null,
+                    blocked: host.slotBlocked[slot] ?? null,
                   })),
                 };
               }
@@ -1131,6 +1134,41 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     await expect(rows.getByRole("button", { name: "運転" })).toBeDisabled();
     await expect(rows.getByRole("button", { name: "設定" })).toBeDisabled();
     await expect(page.getByText("表示確認（書込みなし）")).toHaveCount(0);
+  });
+
+  test("a row the host finds outside its write.when is disabled with the reason (#311 F4a)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.goto("/runtime.html");
+    await page.evaluate(() => {
+      (window as any).__runtimeHost.slotBlocked.current = "condition_not_met";
+    });
+    await page.locator(pump).first().click();
+    const rows = page.getByRole("region", { name: "機器の操作" });
+    const current = rows.locator("[data-operation-slot='current']");
+    await expect(current.locator("[data-operation-condition]")).toHaveText(
+      "書ける条件を満たしていません",
+    );
+    await expect(
+      current.getByRole("button", { name: "設定", exact: true }),
+    ).toBeDisabled();
+    await expect(current.getByRole("textbox")).toBeDisabled();
+    // Only that row: the others stay writable.
+    await expect(
+      rows.getByRole("button", { name: "運転", exact: true }),
+    ).toBeEnabled();
+    // The condition met again: the next view enables it.
+    await page.evaluate(() => {
+      (window as any).__runtimeHost.slotBlocked.current = null;
+    });
+    await expect(
+      current.getByRole("button", { name: "設定", exact: true }),
+    ).toBeEnabled();
+    await expect(current.locator("[data-operation-condition]")).toHaveCount(0);
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toEqual([]);
   });
 
   test("the top bar's 機器一覧 opens the equipment picker and the faceplate is read-only (F2b)", async ({

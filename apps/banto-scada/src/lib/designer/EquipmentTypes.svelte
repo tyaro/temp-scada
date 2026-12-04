@@ -269,6 +269,7 @@
             />
             <SlotWriteEditor
               slot={row}
+              slots={rows}
               onchange={(patch) => update(row.key, patch)}
               onkeydown={inputKey}
             />

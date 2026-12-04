@@ -9,11 +9,16 @@
 //! ([`admission`], [`write_client`]), plus the record and the send slot. A
 //! request can still be refused for its own reasons (steps 1, 3, 4), and
 //! for `too_soon`, which depends on when it comes (§7).
+//!
+//! Each row also says whether its `write.when` is met now (#311 F4a), read
+//! from the Hub as the write reads it, so the faceplate can show which rows
+//! the condition stops.
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::condition::{condition_of, conditions_met, Condition};
 use super::{admission, reason, write_client, AppliedProject, HubAccess, Interval, OperationEnv};
 use super::{MAX_ID_CHARS, PHASE_UNKNOWN};
 use crate::auth_phase::AuthHost;
@@ -34,7 +39,7 @@ pub struct ViewContext<'a> {
     pub auth: Option<Arc<AuthHost>>,
     pub log: Option<Arc<OperationLog>>,
     pub project: Option<AppliedProject<'a>>,
-    pub hub: HubAccess<'a>,
+    pub hub: HubAccess,
 }
 
 /// The answer of `operation_view`.
@@ -59,6 +64,10 @@ pub struct SlotView {
     /// The slot's last request (§8); `None` when there is none or the record
     /// could not be read.
     pub latest: Option<LatestRow>,
+    /// `condition_not_met` when the slot's `write.when` is not met now;
+    /// `None` when it is, when the slot has none, and while the whole view
+    /// is `blocked` (the Hub is then not asked).
+    pub blocked: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -147,9 +156,27 @@ pub async fn operation_view(
                 .or(log.is_sending().then_some(reason::BUSY)),
         },
     };
+    let conditions: Vec<&Condition> = slots.iter().filter_map(|(_, when)| when.as_ref()).collect();
+    let mut met = if blocked.is_none() && !conditions.is_empty() {
+        conditions_met(
+            context.hub.read.as_deref(),
+            context.hub.timeout,
+            &conditions,
+        )
+        .await
+    } else {
+        Vec::new()
+    }
+    .into_iter();
     let mut views = Vec::with_capacity(slots.len());
     let mut unreadable = false;
-    for slot in slots {
+    for (slot, when) in slots {
+        let slot_blocked = match when {
+            Some(_) if blocked.is_none() => {
+                (!met.next().unwrap_or(false)).then_some(reason::CONDITION_NOT_MET)
+            }
+            _ => None,
+        };
         let latest = match (&context.log, &context.project) {
             (Some(log), Some(applied)) if !unreadable => {
                 match log.latest(applied.id, &request.equipment_id, &slot).await {
@@ -163,7 +190,11 @@ pub async fn operation_view(
             }
             _ => None,
         };
-        views.push(SlotView { slot, latest });
+        views.push(SlotView {
+            slot,
+            latest,
+            blocked: slot_blocked,
+        });
     }
     // A record read only in part is not shown: `latest: null` must mean
     // "no request" or "the record cannot be read" (with `record_failed`),
@@ -183,11 +214,12 @@ pub async fn operation_view(
     })
 }
 
-/// The names of the equipment type's slots with `write` (§3), in order.
+/// The names of the equipment type's slots with `write` (§3), in order,
+/// with their `write.when`.
 fn write_slots(
     applied: &AppliedProject<'_>,
     equipment_id: &str,
-) -> Result<Vec<String>, &'static str> {
+) -> Result<Vec<(String, Option<Condition>)>, &'static str> {
     let doc = applied.project.as_value();
     let equipment = items(&doc["equipment"])
         .find(|item| item["id"] == equipment_id)
@@ -195,9 +227,12 @@ fn write_slots(
     Ok(items(&doc["equipmentTypes"])
         .find(|kind| kind["id"] == equipment["typeId"])
         .into_iter()
-        .flat_map(|kind| items(&kind["slots"]))
-        .filter(|slot| slot.get("write").is_some_and(Value::is_object))
-        .filter_map(|slot| slot["name"].as_str().map(str::to_owned))
+        .flat_map(|kind| items(&kind["slots"]).map(move |slot| (kind, slot)))
+        .filter(|(_, slot)| slot.get("write").is_some_and(Value::is_object))
+        .filter_map(|(kind, slot)| {
+            let name = slot["name"].as_str()?.to_owned();
+            Some((name, condition_of(kind, equipment, slot)))
+        })
         .collect())
 }
 

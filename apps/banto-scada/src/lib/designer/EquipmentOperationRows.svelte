@@ -24,6 +24,7 @@
     OPERATION_VIEW_REFRESH_MS,
     writeErrorText,
     operationTimeText,
+    rowConditionText,
     rowStatus,
     type OperationHost,
     type OperationPlacement,
@@ -105,13 +106,25 @@
       ? (viewState.view.slots.find((item) => item.slot === slot)?.latest ??
         null)
       : null;
-  const current = (row: OperationRow) =>
+  const current = (row: Pick<OperationRow, "slotName" | "slotType">) =>
     resolveEquipmentSlot(
       equipmentId,
       row.slotName,
       row.slotType,
       equipmentContext,
     );
+  /** 書ける条件（#311 F4a）で押せない理由の文。null は押せる。 */
+  const conditionText = (row: OperationRow) =>
+    rowConditionText(
+      row,
+      row.when ? current(row.when) : null,
+      viewState.status === "ready"
+        ? viewState.view.slots.find((item) => item.slot === row.slotName)
+            ?.blocked
+        : null,
+    );
+  const rowDisabled = (row: OperationRow) =>
+    !!notice.disabled || conditionText(row) !== null;
 
   const goodNumber = (display: SlotPresentation) =>
     display.state === "good" && display.value.type === "number"
@@ -121,7 +134,7 @@
   /** ▲▼（F1b-2）: 入力欄を刻みだけ変える。書くのは今までどおり「設定」から。 */
   function stepInput(row: OperationRow, direction: 1 | -1) {
     const input = row.input;
-    if (notice.disabled || !input?.step) return;
+    if (rowDisabled(row) || !input?.step) return;
     const result = stepOperationInput(
       inputs[row.slotName] ?? "",
       goodNumber(current(row)),
@@ -139,7 +152,7 @@
   }
 
   async function ask(row: OperationRow, choice: OperationChoice) {
-    if (notice.disabled || !equipment) return;
+    if (rowDisabled(row) || !equipment) return;
     let expectedValue: boolean | number;
     if ("buttonIndex" in choice) {
       const button = row.buttons[choice.buttonIndex];
@@ -236,6 +249,8 @@
       {#each rows as row (row.slotName)}
         {@const display = current(row)}
         {@const selected = selectedButtonIndex(row, display)}
+        {@const condition = conditionText(row)}
+        {@const disabled = !!notice.disabled || condition !== null}
         {@const status = rowStatus(
           latestOf(row.slotName),
           answers[row.slotName] ?? null,
@@ -260,7 +275,7 @@
                     ? "true"
                     : "false"
                   : undefined}
-                disabled={!!notice.disabled}
+                {disabled}
                 onclick={() => ask(row, { buttonIndex: button.index })}
                 >{button.label}</button
               >
@@ -277,7 +292,7 @@
                   inputmode="decimal"
                   aria-label={`${row.label}（${row.input.min}〜${row.input.max}）`}
                   placeholder={`${row.input.min}〜${row.input.max}`}
-                  disabled={!!notice.disabled}
+                  {disabled}
                   bind:value={inputs[row.slotName]}
                   aria-invalid={inputErrors[row.slotName] ? "true" : undefined}
                 />{#if row.input.step}
@@ -290,7 +305,7 @@
                     data-operation-step="up"
                     aria-label={`${row.label}を増やす`}
                     title={`${row.input.step.size} 増やす`}
-                    disabled={!!notice.disabled || noOrigin}
+                    disabled={disabled || noOrigin}
                     onclick={() => stepInput(row, 1)}>▲</button
                   ><button
                     type="button"
@@ -298,15 +313,16 @@
                     data-operation-step="down"
                     aria-label={`${row.label}を減らす`}
                     title={`${row.input.step.size} 減らす`}
-                    disabled={!!notice.disabled || noOrigin}
+                    disabled={disabled || noOrigin}
                     onclick={() => stepInput(row, -1)}>▼</button
                   >
-                {/if}<button type="submit" disabled={!!notice.disabled}
-                  >設定</button
-                >
+                {/if}<button type="submit" {disabled}>設定</button>
               </form>
             {/if}
           </div>
+          {#if condition !== null}<p class="condition" data-operation-condition>
+              {condition}
+            </p>{/if}
           {#if inputErrors[row.slotName]}<p class="error" role="alert">
               {inputErrors[row.slotName]}
             </p>{/if}
@@ -394,6 +410,7 @@
     color: var(--banto-text);
   }
   .disabled,
+  .condition,
   .value {
     color: var(--banto-text-muted);
   }

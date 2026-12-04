@@ -220,7 +220,7 @@ fn the_view_lists_the_write_slots_and_is_blocked_by_the_hub_contract() {
     assert_eq!(view["phase"], "initializing");
     assert_eq!(
         view["slots"],
-        json!([{"slot": "command", "latest": null}]),
+        json!([{"slot": "command", "latest": null, "blocked": null}]),
         "{view}"
     );
 

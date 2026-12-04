@@ -3532,5 +3532,2067 @@
       }
     ],
     "equipment": []
+  },
+  {
+    "name": "write.when: a number slot written only in some modes",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "mode",
+                "values": [1, 2]
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: 16 distinct mode values",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "mode",
+                "values": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: a bool condition with [true]",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "run",
+                "values": [true]
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: a state slot gated by a bool [false]",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ],
+              "when": {
+                "slot": "run",
+                "values": [false]
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: a condition slot that has write itself",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "command",
+                "values": [true]
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: the slot itself is refused",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ],
+              "when": {
+                "slot": "mode",
+                "values": [1]
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: an undeclared slot is refused",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "missing",
+                "values": [1]
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: a number slot as the condition is refused",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ],
+              "when": {
+                "slot": "speedSp",
+                "values": [1]
+              }
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: a boolean for a state slot is refused",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "mode",
+                "values": [true]
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: repeated state values are refused",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "mode",
+                "values": [1, 1]
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: 1 and 1.0 repeat",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "mode",
+                "values": [1, 1.0]
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: a number for a bool slot is refused",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "run",
+                "values": [1]
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: both booleans are refused",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "run",
+                "values": [true, false]
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: no values are refused",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "mode",
+                "values": []
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: 17 values are refused",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "mode",
+                "values": [
+                  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
+                ]
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: a negative value is refused",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "mode",
+                "values": [-1]
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: a fraction is refused",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "mode",
+                "values": [1.5]
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: a value over 2147483647 is refused",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "mode",
+                "values": [2147483648]
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: an unknown field is refused",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "mode",
+                "values": [1],
+                "not": true
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "write.when: values are required",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000101",
+        "name": "ポンプ",
+        "slots": [
+          {
+            "name": "run",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "command",
+            "type": "bool",
+            "direction": "read",
+            "write": {
+              "label": "運転指令",
+              "buttons": [
+                {
+                  "label": "運転",
+                  "value": true
+                },
+                {
+                  "label": "停止",
+                  "value": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "speedSp",
+            "type": "number",
+            "direction": "read",
+            "write": {
+              "label": "回転数 設定",
+              "input": {
+                "min": 0,
+                "max": 60
+              },
+              "when": {
+                "slot": "mode"
+              }
+            }
+          },
+          {
+            "name": "mode",
+            "type": "state",
+            "direction": "read",
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            },
+            "write": {
+              "label": "運転モード",
+              "buttons": [
+                {
+                  "label": "手動",
+                  "value": 1
+                },
+                {
+                  "label": "自動",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000102",
+        "typeId": "0199f700-0000-7000-8000-000000000101",
+        "code": "P-101",
+        "name": "送水ポンプ1",
+        "bindings": [
+          {
+            "slotName": "run",
+            "externalName": null
+          },
+          {
+            "slotName": "command",
+            "externalName": null
+          },
+          {
+            "slotName": "speedSp",
+            "externalName": null
+          },
+          {
+            "slotName": "mode",
+            "externalName": null
+          }
+        ]
+      }
+    ]
   }
 ]

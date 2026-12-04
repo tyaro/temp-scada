@@ -265,7 +265,7 @@ pub async fn operation_write(
         project: startup.applied(),
         hub: HubAccess {
             endpoint,
-            read: read.as_ref(),
+            read: read.map(Arc::new),
             subscribed_revision: host.read_revision.get(),
             // The terminal setting, read at the check (O2c-4b).
             min_interval: None,
@@ -304,7 +304,7 @@ pub async fn operation_view(
         project: startup.applied(),
         hub: HubAccess {
             endpoint: read_endpoint(&host),
-            read: read.as_ref(),
+            read: read.map(Arc::new),
             subscribed_revision: None,
             // The terminal setting, read at the check (O2c-4b).
             min_interval: None,

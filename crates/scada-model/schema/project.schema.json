@@ -2239,6 +2239,29 @@
           },
           "required": ["min", "max"],
           "additionalProperties": false
+        },
+        "when": {
+          "type": "object",
+          "properties": {
+            "slot": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+              "not": { "pattern": "[^A-Za-z0-9_]" }
+            },
+            "values": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": {
+                "anyOf": [
+                  { "type": "boolean" },
+                  { "type": "integer", "minimum": 0, "maximum": 2147483647 }
+                ]
+              }
+            }
+          },
+          "required": ["slot", "values"],
+          "additionalProperties": false
         }
       },
       "required": ["label"],
