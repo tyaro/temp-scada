@@ -826,6 +826,36 @@
       "expect": {
         "reason": "no_value"
       }
+    },
+    {
+      "name": "bound near 2^53 units stays exact",
+      "text": "4503599627.000011",
+      "direction": "up",
+      "current": null,
+      "decimals": 6,
+      "input": {
+        "min": 0,
+        "max": 4503599627.000011,
+        "step": 1e-6
+      },
+      "expect": {
+        "text": "4503599627.000011"
+      }
+    },
+    {
+      "name": "step down near 2^53 units stays exact",
+      "text": "4503599627.000011",
+      "direction": "down",
+      "current": null,
+      "decimals": 6,
+      "input": {
+        "min": 0,
+        "max": 4503599627.000011,
+        "step": 1e-6
+      },
+      "expect": {
+        "text": "4503599627.000010"
+      }
     }
   ]
 }

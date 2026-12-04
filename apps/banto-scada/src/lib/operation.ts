@@ -223,15 +223,40 @@ export function stepOperationInput(
   } else {
     const parsed = parseOperationInput(text, "number", decimals, input);
     if (!parsed.ok) return parsed;
-    origin = Math.round(parsed.value * scale);
+    origin = decimalUnits(parsed.value, decimals);
   }
-  const min = Math.round(input.min * scale);
-  const max = Math.round(input.max * scale);
+  const min = decimalUnits(input.min, decimals);
+  const max = decimalUnits(input.max, decimals);
   const units = Math.min(
     max,
-    Math.max(min, origin + direction * Math.round(size * scale)),
+    Math.max(min, origin + direction * decimalUnits(size, decimals)),
   );
   return { ok: true, text: fixedText(units, decimals) };
+}
+
+/**
+ * 小数部が `decimals` 桁以下の数を、10^−decimals を 1 とする整数へ。
+ * `n × 10^decimals` の浮動の掛け算は 2^53 の近くで隣の整数へ丸まる
+ * （例: 4503599627.000011 × 10^6）ので、最短の 10 進表記の数字を並べ直す。
+ * 桁が `decimals` を超える数（設定時の検査で来ない）は掛け算で丸める。
+ */
+function decimalUnits(n: number, decimals: number): number {
+  const [integer, fraction = ""] = plainDecimal(Math.abs(n)).split(".");
+  if (fraction.length > decimals) return Math.round(n * 10 ** decimals);
+  const units = Number(integer + fraction.padEnd(decimals, "0"));
+  return n < 0 ? -units : units;
+}
+
+/** 正の有限の数の最短の 10 進表記を、指数表記を展開して返す。 */
+function plainDecimal(n: number): string {
+  const text = String(n);
+  const match = /^(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(text);
+  if (!match) return text;
+  const digits = match[1] + (match[2] ?? "");
+  const point = 1 + Number(match[3]);
+  if (point <= 0) return `0.${"0".repeat(-point)}${digits}`;
+  if (point >= digits.length) return digits + "0".repeat(point - digits.length);
+  return `${digits.slice(0, point)}.${digits.slice(point)}`;
 }
 
 /** 整数 `units`（10^−decimals を 1）を固定の小数表記へ。負の 0 は `0`。 */
