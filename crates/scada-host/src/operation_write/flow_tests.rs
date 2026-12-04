@@ -67,13 +67,21 @@ enum Reply {
 #[derive(Default)]
 struct Hold {
     on: AtomicBool,
+    /// Requests let through before the hold takes one (the condition's
+    /// own catalog read of #311 F4a comes before step 4's).
+    skip: AtomicU64,
     arrived: Notify,
     release: Notify,
 }
 
 impl Hold {
     async fn pass(&self) {
-        if self.on.load(Ordering::SeqCst) {
+        if self.on.load(Ordering::SeqCst)
+            && self
+                .skip
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_err()
+        {
             self.arrived.notify_one();
             self.release.notified().await;
         }
@@ -868,11 +876,24 @@ async fn run_with_change_before_sending<F: std::future::Future<Output = ()>>(
     request: &OperationWriteRequest,
     change: F,
 ) -> WriteResult {
+    run_with_change_at_catalog_fetch(fx, request, 0, change).await
+}
+
+/// [`run_with_change_before_sending`] holding the catalog fetch after
+/// `skip` others; later fetches (step 8's condition read) are not held.
+async fn run_with_change_at_catalog_fetch<F: std::future::Future<Output = ()>>(
+    fx: &Fixture,
+    request: &OperationWriteRequest,
+    skip: u64,
+    change: F,
+) -> WriteResult {
     let hold = &fx.hub.state.catalog_hold;
+    hold.skip.store(skip, Ordering::SeqCst);
     hold.on.store(true, Ordering::SeqCst);
     let (result, ()) = tokio::join!(fx.run(request), async {
         hold.arrived.notified().await;
         change.await;
+        hold.on.store(false, Ordering::SeqCst);
         hold.release.notify_one();
     });
     hold.on.store(false, Ordering::SeqCst);
@@ -1716,9 +1737,10 @@ async fn a_condition_changed_before_the_send_starts_stops_it() {
     let fx = Fixture::gated().await;
     fx.mode(Some(2.0), "good");
     let request = gated("10", json!(10));
-    // Met at step 3, changed while the catalog is fetched (after the view
-    // and the confirmation showed it met).
-    let result = run_with_change_before_sending(&fx, &request, async {
+    // Met at step 3, changed while step 4 fetches the catalog (after the
+    // view and the confirmation showed it met). Step 3's own catalog read
+    // for the condition is let through first.
+    let result = run_with_change_at_catalog_fetch(&fx, &request, 1, async {
         fx.mode(Some(1.0), "good");
     })
     .await;
