@@ -262,6 +262,7 @@
       {onopentrend}
       {onretiretrend}
       {operations}
+      pickerNote="一覧から開いた小窓は読むだけです。操作は画面の機器を押して開いた小窓で行います。位置やサイズは保存しません。"
     />
   </div>
   {@render overlay?.()}
