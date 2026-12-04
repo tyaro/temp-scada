@@ -6,6 +6,7 @@
   import type { createDraftGuard } from "./drafts.svelte";
   import SlotDisplayEditor from "./SlotDisplayEditor.svelte";
   import SlotScaleEditor from "./SlotScaleEditor.svelte";
+  import SlotFaceplateEditor from "./SlotFaceplateEditor.svelte";
   import SlotWriteEditor from "./SlotWriteEditor.svelte";
   import { emptyStateDisplay } from "../slot-display-edit";
   import { tagSuffixProblem } from "../equipment-binding-table";
@@ -89,6 +90,7 @@
         allowUnassigned,
         write: _,
         scale,
+        faceplate: __,
         ...rest
       } = row;
       return {
@@ -259,6 +261,12 @@
                 onkeydown={inputKey}
               />
             {/if}
+            <SlotFaceplateEditor
+              slot={row}
+              slots={rows}
+              onchange={(patch) => update(row.key, patch)}
+              onkeydown={inputKey}
+            />
             <SlotWriteEditor
               slot={row}
               onchange={(patch) => update(row.key, patch)}

@@ -49,7 +49,23 @@ export interface EquipmentSlot extends SymbolReadSlot {
   write?: SlotWrite;
   /** number slot only: the range and unit of the faceplate's bar (#311). */
   scale?: SlotScale;
+  /** Display name (1-16 chars) used for the slot name on the faceplate (#311 F3). */
+  label?: string;
+  /** One line (1-64 chars) under the tuning window's item table. */
+  description?: string;
+  /** Where the faceplate shows the slot besides its rows (instrument-faceplate §2). */
+  faceplate?: SlotFaceplate;
 }
+/**
+ * `badge`・`text`: state slot. `alarm`・`lamp`: bool slot with a 1-6 char
+ * `text`. `marker`・`hbar`: number slot with `scale`; a marker draws on the
+ * bar of the slot `on`.
+ */
+export type SlotFaceplate =
+  | { show: "badge" | "text" | "hbar" }
+  | { show: "alarm" | "lamp"; text: string }
+  | { show: "marker"; on: string };
+export const MAX_FACEPLATE_LAMPS = 16;
 /**
  * Display range of a number slot. `decimals` also limits the input digits and
  * is required for `write.input.step`. Independent of `write.input`.
@@ -153,6 +169,34 @@ export function validateSlotScale(slot: EquipmentSlot) {
   }
 }
 
+/** Cross-slot rules the schema cannot see; the Rust `validate_slot_faceplates` matches it. */
+export function validateSlotFaceplates(slots: readonly EquipmentSlot[]) {
+  let badges = 0,
+    texts = 0,
+    lamps = 0;
+  for (const slot of slots) {
+    const faceplate = slot.faceplate;
+    if (faceplate?.show === "badge") badges++;
+    else if (faceplate?.show === "text") texts++;
+    else if (faceplate?.show === "alarm" || faceplate?.show === "lamp") lamps++;
+    else if (faceplate?.show === "marker") {
+      const target = slots.find((other) => other.name === faceplate.on);
+      if (
+        faceplate.on === slot.name ||
+        target?.type !== "number" ||
+        !target.scale
+      )
+        throw new Error(
+          "印を描く棒は、同じ種別の表示の範囲を持つ別の数値の slot にしてください",
+        );
+    }
+  }
+  if (badges > 1) throw new Error("状態の札は機器種別に 1 つまでです");
+  if (texts > 1) throw new Error("制御の形式の文字は機器種別に 1 つまでです");
+  if (lamps > MAX_FACEPLATE_LAMPS)
+    throw new Error("警報とモードの灯は合わせて 16 個までです");
+}
+
 /** Schema validates structure; this checks identity and references without adding defaults. */
 export function validateEquipment(project: Project, ids: Set<string>) {
   const types = new Map<string, EquipmentType>();
@@ -170,6 +214,7 @@ export function validateEquipment(project: Project, ids: Set<string>) {
       validateSlotWrite(slot.write);
       validateSlotScale(slot);
     }
+    validateSlotFaceplates(type.slots);
   }
   const equipmentIds = new Set(project.equipment?.map((item) => item.id));
   for (const owner of [...project.screens, ...project.symbols])

@@ -2192,6 +2192,34 @@
       "required": ["label", "value"],
       "additionalProperties": false
     },
+    "slotFaceplate": {
+      "type": "object",
+      "properties": {
+        "show": {
+          "enum": ["badge", "alarm", "lamp", "marker", "hbar", "text"]
+        },
+        "text": { "$ref": "#/$defs/slotWriteLabel", "maxLength": 6 },
+        "on": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+          "not": { "pattern": "[^A-Za-z0-9_]" }
+        }
+      },
+      "required": ["show"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "properties": { "show": { "enum": ["alarm", "lamp"] } } },
+          "then": { "required": ["text"] },
+          "else": { "not": { "required": ["text"] } }
+        },
+        {
+          "if": { "properties": { "show": { "const": "marker" } } },
+          "then": { "required": ["on"] },
+          "else": { "not": { "required": ["on"] } }
+        }
+      ]
+    },
     "slotWrite": {
       "type": "object",
       "properties": {
@@ -2261,7 +2289,10 @@
           },
           "required": ["min", "max"],
           "additionalProperties": false
-        }
+        },
+        "label": { "$ref": "#/$defs/slotWriteLabel", "maxLength": 16 },
+        "description": { "$ref": "#/$defs/slotWriteLabel", "maxLength": 64 },
+        "faceplate": { "$ref": "#/$defs/slotFaceplate" }
       },
       "required": ["name", "type", "direction"],
       "additionalProperties": false,
@@ -2269,6 +2300,42 @@
         {
           "if": { "properties": { "type": { "const": "number" } } },
           "else": { "not": { "required": ["scale"] } }
+        },
+        {
+          "if": {
+            "required": ["faceplate"],
+            "properties": {
+              "faceplate": {
+                "properties": { "show": { "enum": ["badge", "text"] } }
+              }
+            }
+          },
+          "then": { "properties": { "type": { "const": "state" } } }
+        },
+        {
+          "if": {
+            "required": ["faceplate"],
+            "properties": {
+              "faceplate": {
+                "properties": { "show": { "enum": ["alarm", "lamp"] } }
+              }
+            }
+          },
+          "then": { "properties": { "type": { "const": "bool" } } }
+        },
+        {
+          "if": {
+            "required": ["faceplate"],
+            "properties": {
+              "faceplate": {
+                "properties": { "show": { "enum": ["marker", "hbar"] } }
+              }
+            }
+          },
+          "then": {
+            "properties": { "type": { "const": "number" } },
+            "required": ["scale"]
+          }
         },
         {
           "if": { "properties": { "type": { "const": "bool" } } },

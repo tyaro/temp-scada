@@ -2340,5 +2340,1197 @@
       }
     ],
     "equipment": []
+  },
+  {
+    "name": "faceplate: design example: label, description, badge, alarm, lamp, marker, hbar, text",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "label": "PV",
+            "description": "測定値",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            }
+          },
+          {
+            "name": "sv",
+            "type": "number",
+            "direction": "read",
+            "label": "SV",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            },
+            "faceplate": {
+              "show": "marker",
+              "on": "pv"
+            }
+          },
+          {
+            "name": "mv",
+            "type": "number",
+            "direction": "read",
+            "label": "MV",
+            "scale": {
+              "min": 0,
+              "max": 100,
+              "unit": "%"
+            },
+            "faceplate": {
+              "show": "hbar"
+            }
+          },
+          {
+            "name": "pvHigh",
+            "type": "bool",
+            "direction": "read",
+            "label": "PV上限",
+            "faceplate": {
+              "show": "alarm",
+              "text": "PVA"
+            }
+          },
+          {
+            "name": "cascade",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "SPA"
+            }
+          },
+          {
+            "name": "status",
+            "type": "state",
+            "direction": "read",
+            "faceplate": {
+              "show": "badge"
+            },
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            }
+          },
+          {
+            "name": "form",
+            "type": "state",
+            "direction": "read",
+            "faceplate": {
+              "show": "text"
+            },
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: label of 16 characters",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "label": "ああああああああああああああああ"
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: description of 64 characters",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "description": "説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説"
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: lamp text of 6 characters",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "a",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "ABCDEF"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: 16 lamps",
+    "valid": true,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "l0",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l1",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l2",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l3",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l4",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l5",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l6",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l7",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l8",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l9",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l10",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l11",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l12",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l13",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l14",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l15",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, label of 17 characters",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "label": "あああああああああああああああああ"
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, blank label",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "label": " "
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, empty label",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "label": ""
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, description of 65 characters",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "description": "説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説説"
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, description with a line break",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "description": "a\nb"
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, unknown show",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "faceplate": {
+              "show": "bar"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, unknown faceplate property",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "s",
+            "type": "state",
+            "direction": "read",
+            "faceplate": {
+              "show": "badge",
+              "color": "red"
+            },
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, badge on a bool slot",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "s",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "badge"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, text on a number slot",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "s",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            },
+            "faceplate": {
+              "show": "text"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, alarm on a state slot",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "s",
+            "type": "state",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "A"
+            },
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, lamp on a number slot",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "s",
+            "type": "number",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "A"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, alarm without text",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "s",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, lamp text of 7 characters",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "s",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "ABCDEFG"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, text on a badge",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "s",
+            "type": "state",
+            "direction": "read",
+            "faceplate": {
+              "show": "badge",
+              "text": "A"
+            },
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, hbar without scale",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "mv",
+            "type": "number",
+            "direction": "read",
+            "faceplate": {
+              "show": "hbar"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, hbar on a bool slot",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "mv",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "hbar"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, marker without on",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "label": "PV",
+            "description": "測定値",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            }
+          },
+          {
+            "name": "sv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            },
+            "faceplate": {
+              "show": "marker"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, marker without scale",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "label": "PV",
+            "description": "測定値",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            }
+          },
+          {
+            "name": "sv",
+            "type": "number",
+            "direction": "read",
+            "faceplate": {
+              "show": "marker",
+              "on": "pv"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, on without marker",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "label": "PV",
+            "description": "測定値",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            }
+          },
+          {
+            "name": "mv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            },
+            "faceplate": {
+              "show": "hbar",
+              "on": "pv"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, marker on a missing slot",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "label": "PV",
+            "description": "測定値",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            }
+          },
+          {
+            "name": "sv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            },
+            "faceplate": {
+              "show": "marker",
+              "on": "xx"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, marker on itself",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "sv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            },
+            "faceplate": {
+              "show": "marker",
+              "on": "sv"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, marker on a number slot without scale",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read"
+          },
+          {
+            "name": "sv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            },
+            "faceplate": {
+              "show": "marker",
+              "on": "pv"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, marker on a bool slot",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "bool",
+            "direction": "read"
+          },
+          {
+            "name": "sv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            },
+            "faceplate": {
+              "show": "marker",
+              "on": "pv"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, two badges",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "a",
+            "type": "state",
+            "direction": "read",
+            "faceplate": {
+              "show": "badge"
+            },
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            }
+          },
+          {
+            "name": "b",
+            "type": "state",
+            "direction": "read",
+            "faceplate": {
+              "show": "badge"
+            },
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, two texts",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "a",
+            "type": "state",
+            "direction": "read",
+            "faceplate": {
+              "show": "text"
+            },
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            }
+          },
+          {
+            "name": "b",
+            "type": "state",
+            "direction": "read",
+            "faceplate": {
+              "show": "text"
+            },
+            "stateDisplay": {
+              "source": "value",
+              "rows": [],
+              "otherwise": {
+                "text": "不明",
+                "color": "#808080"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, 17 lamps",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "l0",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l1",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l2",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l3",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l4",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l5",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l6",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l7",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l8",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l9",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l10",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l11",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l12",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l13",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l14",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l15",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "alarm",
+              "text": "L"
+            }
+          },
+          {
+            "name": "l16",
+            "type": "bool",
+            "direction": "read",
+            "faceplate": {
+              "show": "lamp",
+              "text": "L"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
   }
 ]

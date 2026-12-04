@@ -1,6 +1,8 @@
 import {
+  validateSlotFaceplates,
   validateSlotScale,
   type EquipmentSlot,
+  type SlotFaceplate,
   type SlotType,
   type SlotWrite,
 } from "./equipment";
@@ -64,12 +66,13 @@ export function nextButtonValue(
 export function writeLabelProblem(
   text: string,
   max: number,
+  noun = "見出し",
 ): string | undefined {
-  if (!text) return "見出しを入れてください";
+  if (!text) return `${noun}を入れてください`;
   // The schema limit counts code points, not UTF-16 units.
-  if ([...text].length > max) return `見出しは${max}文字以内にしてください`;
-  if (EDGE_SPACE.test(text)) return "見出しの前後に空白は入れられません";
-  if (CONTROL.test(text)) return "見出しに改行や制御文字は入れられません";
+  if ([...text].length > max) return `${noun}は${max}文字以内にしてください`;
+  if (EDGE_SPACE.test(text)) return `${noun}の前後に空白は入れられません`;
+  if (CONTROL.test(text)) return `${noun}に改行や制御文字は入れられません`;
   return undefined;
 }
 
@@ -170,4 +173,80 @@ export function slotScaleProblem(slot: EquipmentSlot): string | undefined {
 export function slotScaleError(slot: EquipmentSlot): string | undefined {
   const problem = slotScaleProblem(slot);
   return problem ? `${slot.name}の表示の範囲: ${problem}` : undefined;
+}
+
+export const SLOT_LABEL_MAX = 16;
+export const SLOT_DESCRIPTION_MAX = 64;
+export const FACEPLATE_TEXT_MAX = 6;
+/** What each slot type may show on the faceplate (instrument-faceplate §2). */
+export const FACEPLATE_SHOWS: Record<SlotType, SlotFaceplate["show"][]> = {
+  bool: ["alarm", "lamp"],
+  number: ["marker", "hbar"],
+  state: ["badge", "text"],
+};
+export const FACEPLATE_SHOW_LABELS: Record<SlotFaceplate["show"], string> = {
+  badge: "状態の札",
+  text: "制御の形式の文字",
+  alarm: "警報の灯",
+  lamp: "モードの灯",
+  marker: "棒の印",
+  hbar: "横の棒",
+};
+
+/**
+ * The first problem of a slot's `label`, `description` and `faceplate`,
+ * without the slot name (#311 F3). Rules across slots are
+ * `slotsFaceplateError`'s.
+ */
+export function slotFaceplateProblem(slot: EquipmentSlot): string | undefined {
+  if (slot.label !== undefined) {
+    const problem = writeLabelProblem(slot.label, SLOT_LABEL_MAX, "表示名");
+    if (problem) return problem;
+  }
+  if (slot.description !== undefined) {
+    const problem = writeLabelProblem(
+      slot.description,
+      SLOT_DESCRIPTION_MAX,
+      "説明",
+    );
+    if (problem) return problem;
+  }
+  const faceplate = slot.faceplate as
+    (Partial<Record<"text" | "on", unknown>> & { show: string }) | undefined;
+  if (faceplate === undefined) return undefined;
+  if (!FACEPLATE_SHOWS[slot.type].some((show) => show === faceplate.show))
+    return `${slot.type} の slot では選べない表示です`;
+  if (faceplate.show === "alarm" || faceplate.show === "lamp")
+    return writeLabelProblem(
+      typeof faceplate.text === "string" ? faceplate.text : "",
+      FACEPLATE_TEXT_MAX,
+      "灯の文字",
+    );
+  if (faceplate.text !== undefined) return "文字を持てるのは灯だけです";
+  if (faceplate.show === "marker" || faceplate.show === "hbar") {
+    if (!slot.scale) return "棒の印と横の棒には表示の範囲が要ります";
+    if (faceplate.show === "marker" && !faceplate.on)
+      return "印を描く棒の slot を選んでください";
+  }
+  if (faceplate.show !== "marker" && faceplate.on !== undefined)
+    return "棒の指定は棒の印だけです";
+  return undefined;
+}
+
+/** The first problem of a slot's faceplate fields, prefixed with where it is. */
+export function slotFaceplateError(slot: EquipmentSlot): string | undefined {
+  const problem = slotFaceplateProblem(slot);
+  return problem ? `${slot.name}の小窓の表示: ${problem}` : undefined;
+}
+
+/** Rules across the slots of one type (`validateSlotFaceplates`). */
+export function slotsFaceplateError(
+  slots: readonly EquipmentSlot[],
+): string | undefined {
+  try {
+    validateSlotFaceplates(slots);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  return undefined;
 }

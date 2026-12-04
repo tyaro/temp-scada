@@ -27,6 +27,7 @@ pub(crate) fn validate<'a>(project: &'a Value, ids: &mut HashSet<&'a str>) -> Re
             validate_slot_write(&slot["write"])?;
             validate_slot_scale(slot)?;
         }
+        validate_slot_faceplates(kind["slots"].as_array().unwrap())?;
     }
     let equipment_ids: HashSet<_> = project["equipment"]
         .as_array()
@@ -184,6 +185,47 @@ fn validate_slot_scale(slot: &Value) -> Result<(), String> {
         if units(step) > units(max) - units(min) {
             return Err("増減の刻みが操作の入力の範囲より大きいです".into());
         }
+    }
+    Ok(())
+}
+
+/// Alarm and mode lamps together, per equipment type (instrument-faceplate §2).
+const MAX_FACEPLATE_LAMPS: usize = 16;
+
+/// Checks what the schema cannot see across slots: a marker names another
+/// number slot with `scale` of the same type, at most one `badge` and one
+/// `text`, and at most 16 lamps. The TS `validateSlotFaceplates` matches it.
+fn validate_slot_faceplates(slots: &[Value]) -> Result<(), String> {
+    let (mut badges, mut texts, mut lamps) = (0, 0, 0);
+    for slot in slots {
+        let faceplate = &slot["faceplate"];
+        match faceplate["show"].as_str() {
+            Some("badge") => badges += 1,
+            Some("text") => texts += 1,
+            Some("alarm" | "lamp") => lamps += 1,
+            Some("marker") => {
+                let on = faceplate["on"].as_str().unwrap_or_default();
+                let target = slots.iter().find(|other| other["name"] == on);
+                if on == slot["name"]
+                    || !target.is_some_and(|t| t["type"] == "number" && t["scale"].is_object())
+                {
+                    return Err(
+                        "印を描く棒は、同じ種別の表示の範囲を持つ別の数値の slot にしてください"
+                            .into(),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    if badges > 1 {
+        return Err("状態の札は機器種別に 1 つまでです".into());
+    }
+    if texts > 1 {
+        return Err("制御の形式の文字は機器種別に 1 つまでです".into());
+    }
+    if lamps > MAX_FACEPLATE_LAMPS {
+        return Err("警報とモードの灯は合わせて 16 個までです".into());
     }
     Ok(())
 }

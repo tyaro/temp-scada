@@ -2,7 +2,12 @@ import type { Project } from "../../project";
 import type { EquipmentCommand } from "../../editor/commands";
 import type { EquipmentSlot } from "../../equipment";
 import { slotDisplayError } from "../../slot-display-edit";
-import { slotScaleError, slotWriteError } from "../../slot-write-edit";
+import {
+  slotFaceplateError,
+  slotScaleError,
+  slotWriteError,
+  slotsFaceplateError,
+} from "../../slot-write-edit";
 import { tagSuffixProblem } from "../../equipment-binding-table";
 export function equipmentTypeFormCommand(
   input: {
@@ -82,6 +87,16 @@ export function equipmentTypeFormCommand(
           typeof extra.scale.unit !== "string"))
     )
       throw new Error("表示の範囲の入力が不正です");
+    if (
+      (extra.label !== undefined && typeof extra.label !== "string") ||
+      (extra.description !== undefined &&
+        typeof extra.description !== "string") ||
+      (extra.faceplate !== undefined &&
+        (!extra.faceplate ||
+          typeof extra.faceplate !== "object" ||
+          typeof extra.faceplate.show !== "string"))
+    )
+      throw new Error("小窓の表示の入力が不正です");
     // An empty unit and an unset digit count are not saved.
     const scale = extra.scale && {
       min: extra.scale.min,
@@ -102,6 +117,10 @@ export function equipmentTypeFormCommand(
       ...(extra.stateDisplay ? { stateDisplay: extra.stateDisplay } : {}),
       ...(extra.write ? { write: extra.write } : {}),
       ...(scale ? { scale } : {}),
+      // An empty display name or description is not saved.
+      ...(extra.label ? { label: extra.label } : {}),
+      ...(extra.description ? { description: extra.description } : {}),
+      ...(extra.faceplate ? { faceplate: extra.faceplate } : {}),
     };
   });
   const seen = new Set<string>();
@@ -119,9 +138,12 @@ export function equipmentTypeFormCommand(
       tagSuffixProblem(slot.tagSuffix ?? "") ??
       slotDisplayError(slot) ??
       slotWriteError(slot) ??
-      slotScaleError(slot);
+      slotScaleError(slot) ??
+      slotFaceplateError(slot);
     if (problem) throw new Error(problem);
   }
+  const across = slotsFaceplateError(slots);
+  if (across) throw new Error(across);
   const name = String(data.get("name") ?? "");
   return typeId
     ? { type: "update-equipment-type", typeId, name, slots }
