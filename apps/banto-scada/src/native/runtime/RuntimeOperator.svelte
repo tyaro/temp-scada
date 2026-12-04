@@ -48,6 +48,10 @@
   } = $props();
 
   let view = $state<{ showEquipmentPicker: (origin: HTMLElement) => void }>();
+  /** 運転表示に出す画面があるか（Runtime 上端の「機器一覧」の有効判定に使う）。 */
+  export function hasScreen(): boolean {
+    return !!start;
+  }
   /** 機器一覧（Runtime 上端）から機器の検索を開く。 */
   export function showEquipmentPicker(origin: HTMLElement) {
     view?.showEquipmentPicker(origin);

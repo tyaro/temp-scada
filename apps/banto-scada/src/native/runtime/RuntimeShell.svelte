@@ -258,7 +258,10 @@
   >();
   let historyOpener: Element | null = null;
   let historyEntry = $state<HTMLButtonElement>();
-  let operator = $state<{ showEquipmentPicker: (o: HTMLElement) => void }>();
+  let operator = $state<{
+    showEquipmentPicker: (o: HTMLElement) => void;
+    hasScreen: () => boolean;
+  }>();
   /** A plan applied after startup gives a context only when asked again. */
   function askContextAgain() {
     if (project && !historyService) nativeHistory.refresh(project);
@@ -575,7 +578,10 @@
       <button
         type="button"
         onclick={(event) => operator?.showEquipmentPicker(event.currentTarget)}
-        title="機器を検索して小窓を開く（読むだけ）"
+        disabled={!operator?.hasScreen()}
+        title={operator?.hasScreen()
+          ? "機器を検索して小窓を開く（読むだけ）"
+          : "表示できる画面がないので機器一覧は使えません"}
         data-runtime-equipment-list-entry>機器一覧</button
       >
       {#if message}
