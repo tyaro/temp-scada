@@ -86,12 +86,27 @@ describe("favorite UI preferences", () => {
           "basic:diamond",
           "basic:arrowTag",
           "basic:manualBox",
+          "basic:logicAnd",
+          "basic:logicOr",
+          "basic:logicNot",
+          "basic:logicSetReset",
+          "basic:logicTimer",
         ],
         projectA,
         [],
         false,
       ).map((item) => item.label),
-    ).toEqual(["台形", "ひし形", "行き先の札", "手入力の箱"]);
+    ).toEqual([
+      "台形",
+      "ひし形",
+      "行き先の札",
+      "手入力の箱",
+      "AND",
+      "OR",
+      "NOT",
+      "SET／RESET",
+      "タイマ",
+    ]);
     expect(
       parseFavorites(JSON.stringify(["basic:arrowTag", "basic:hexagon"])),
     ).toEqual(["basic:arrowTag"]);

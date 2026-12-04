@@ -3,7 +3,11 @@
   import { Modal } from "@banto/ui";
   import ContextActions from "./ContextActions.svelte";
   import type { AddKind } from "../editor";
-  import { isPolygonPreset, polygonPresetIcon } from "../polygon-presets";
+  import {
+    isLogicSymbolKind as isLogicKind,
+    isPolygonPreset,
+    polygonPresetIcon,
+  } from "../polygon-presets";
   import type { SymbolDefinition } from "../project";
   import {
     BUILTIN_PARTS,
@@ -88,15 +92,17 @@
     event.dataTransfer.effectAllowed = "copy";
     event.dataTransfer.setData(PALETTE_MIME, token);
   }
-  type Category = "basic" | "symbols" | "objects";
+  type Category = "basic" | "logic" | "symbols" | "objects";
   let expanded = $state<Record<Category, boolean>>({
     basic: true,
+    logic: true,
     symbols: true,
     objects: true,
   });
   const searching = $derived(search.trim().length > 0);
   const categories = [
     { id: "basic", label: "基本図形" },
+    { id: "logic", label: "論理・フロー" },
     { id: "symbols", label: "シンボル" },
     { id: "objects", label: "オブジェクト（監視部品）" },
   ] as const;
@@ -154,6 +160,42 @@
       keywords: "多角形 手入力 箱 フロー図 工程 polygon manual",
       description:
         "上辺が右上がりの四角形の多角形を描画します。フロー図の手入力の工程に使えます。文字は Inspector の「文字」で入れられます。",
+    },
+    {
+      kind: "logicAnd",
+      label: "AND を追加",
+      keywords: "論理 論理図 AND 論理積 ゲート インターロック logic gate",
+      description:
+        "論理図の AND 記号（左が直線、右が半円の多角形）を描画します。入力・出力の線は辺の上の接続点へつなぎます。頂点・文字・色はプロパティで変えられます。",
+    },
+    {
+      kind: "logicOr",
+      label: "OR を追加",
+      keywords: "論理 論理図 OR 論理和 ゲート インターロック logic gate",
+      description:
+        "論理図の OR 記号（左が凹み、右が尖る多角形）を描画します。入力・出力の線は辺の上の接続点へつなぎます。頂点・文字・色はプロパティで変えられます。",
+    },
+    {
+      kind: "logicNot",
+      label: "NOT を追加",
+      keywords: "論理 論理図 NOT 否定 反転 インバータ ゲート logic gate",
+      description:
+        "論理図の NOT 記号（右向きの三角形の多角形）を描画します。文字 NOT を初期値として持ちます。頂点・文字・色はプロパティで変えられます。",
+    },
+    {
+      kind: "logicSetReset",
+      label: "SET／RESET を追加",
+      keywords:
+        "論理 論理図 SET RESET SR セット リセット 自己保持 フリップフロップ logic",
+      description:
+        "論理図の SET／RESET 記号（文字 S・R つきの矩形）を描画します。入力の線は、左辺の上下（25%・75% など）へドラッグして別々につなげます。文字は Inspector の「文字」で変えられます。",
+    },
+    {
+      kind: "logicTimer",
+      label: "タイマを追加",
+      keywords: "論理 論理図 タイマ TON TOF 遅延 timer logic",
+      description:
+        "論理図のタイマ記号（文字 T つきの矩形）を描画します。設定値と現在値は、中や脇に数値の Text を置いてタグを結びます。",
     },
     {
       kind: "text",
@@ -254,9 +296,13 @@
   const definitionResults = $derived(
     allowSymbols ? definitions.filter((d) => matches(d.name)) : [],
   );
+  const logicResults = $derived(
+    basicResults.filter((part) => isLogicKind(part.kind)),
+  );
   const primitiveResults = $derived(
     basicResults.filter(
       (part) =>
+        !isLogicKind(part.kind) &&
         part.kind !== "text" &&
         part.kind !== "table" &&
         part.kind !== "clock" &&
@@ -279,9 +325,11 @@
   function categoryCount(category: Category): number {
     return category === "basic"
       ? primitiveResults.length
-      : category === "symbols"
-        ? builtinResults.length + definitionResults.length
-        : objectResults.length;
+      : category === "logic"
+        ? logicResults.length
+        : category === "symbols"
+          ? builtinResults.length + definitionResults.length
+          : objectResults.length;
   }
   const count = $derived(
     basicResults.length + builtinResults.length + definitionResults.length,
@@ -340,13 +388,23 @@
               label: "すべての分類を展開",
               disabled: searching,
               run: () =>
-                (expanded = { basic: true, symbols: true, objects: true }),
+                (expanded = {
+                  basic: true,
+                  logic: true,
+                  symbols: true,
+                  objects: true,
+                }),
             },
             {
               label: "すべての分類を折りたたむ",
               disabled: searching,
               run: () =>
-                (expanded = { basic: false, symbols: false, objects: false }),
+                (expanded = {
+                  basic: false,
+                  logic: false,
+                  symbols: false,
+                  objects: false,
+                }),
             },
           ]}
         >
@@ -529,7 +587,7 @@
             {/if}
           {:else}
             <div class="cards">
-              {#each category.id === "basic" ? primitiveResults : objectResults as part}
+              {#each category.id === "basic" ? primitiveResults : category.id === "logic" ? logicResults : objectResults as part}
                 <ContextActions
                   label={part.label.replace(/を追加$/, "").trim()}
                   contextKey={menuKey}
@@ -590,6 +648,20 @@
                           rx="22"
                           ry="14"
                         />
+                      {:else if part.kind === "logicSetReset" || part.kind === "logicTimer"}<rect
+                          x="14"
+                          y="6"
+                          width="32"
+                          height="28"
+                        /><text
+                          x="30"
+                          y="25"
+                          text-anchor="middle"
+                          stroke="none"
+                          fill="currentColor"
+                          font-size="16"
+                          >{part.kind === "logicTimer" ? "T" : "SR"}</text
+                        >
                       {:else if isPolygonPreset(part.kind)}<polygon
                           points={polygonPresetIcon(part.kind, {
                             x: 8,
