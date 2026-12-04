@@ -107,6 +107,10 @@ struct HubState {
     /// Added to the revision `GET /api/v1/values` answers with, to answer
     /// against another catalog than `GET /api/v1/tags`.
     values_revision_skew: AtomicU64,
+    /// The `value_source` `GET /api/v1/values` answers with.
+    values_source: Mutex<&'static str>,
+    /// The tags the catalog marks `effective_simulation`.
+    simulated_tags: Mutex<Vec<&'static str>>,
 }
 
 struct Hub {
@@ -141,6 +145,8 @@ impl Hub {
             values: Mutex::new(vec![(MODE_TAG, Some(2.0), "good")]),
             values_status: AtomicU16::new(200),
             values_revision_skew: AtomicU64::new(0),
+            values_source: Mutex::new("real"),
+            simulated_tags: Mutex::new(Vec::new()),
         });
         let shared = state.clone();
         let task = tokio::spawn(async move {
@@ -218,6 +224,7 @@ async fn serve(mut stream: TcpStream, state: Arc<HubState>) {
     };
     if head.starts_with("GET /api/v1/tags ") {
         state.catalog_hold.pass().await;
+        let simulated = state.simulated_tags.lock().unwrap().clone();
         let rows: Vec<Value> = state
             .rows
             .lock()
@@ -225,13 +232,14 @@ async fn serve(mut stream: TcpStream, state: Arc<HubState>) {
             .iter()
             .enumerate()
             .map(|(i, (name, data_type, enabled, writable))| {
+                let simulation = simulated.contains(name);
                 json!({
                 "external_name": name, "tag_key": name, "ids": [1, 2, i + 1],
                 "connection": "WWT", "group": "G", "name": name, "address": "D100",
                 "data_type": data_type, "unit": null, "decimals": 1, "period_ms": 100,
                 "enabled": enabled, "writable": writable, "tag_kind": "plc",
                 "expression": null, "retain": false, "simulation": false,
-                "configured_simulation": false, "effective_simulation": false,
+                "configured_simulation": simulation, "effective_simulation": simulation,
                 "value_source": "real"})
             })
             .collect();
@@ -240,12 +248,13 @@ async fn serve(mut stream: TcpStream, state: Arc<HubState>) {
         let status = state.catalog_status.load(Ordering::SeqCst);
         respond(&mut stream, status, &catalog.to_string()).await;
     } else if head.starts_with("GET /api/v1/values?") {
+        let source = *state.values_source.lock().unwrap();
         let rows: Vec<Value> = state
             .values
             .lock()
             .unwrap()
             .iter()
-            .map(|(tag, v, q)| json!({"tag": tag, "v": v, "q": q, "t": 1, "value_source": "real"}))
+            .map(|(tag, v, q)| json!({"tag": tag, "v": v, "q": q, "t": 1, "value_source": source}))
             .collect();
         let revision = state.revision.load(Ordering::SeqCst)
             + state.values_revision_skew.load(Ordering::SeqCst);
@@ -1792,4 +1801,34 @@ async fn the_view_marks_the_rows_whose_condition_is_not_met() {
     let view = fx.view().await;
     assert_eq!(view.blocked, Some(reason::NOT_RUNTIME));
     assert_eq!(blocked(&view, "gated"), None);
+}
+
+#[tokio::test]
+async fn a_simulated_condition_never_opens_a_write_to_a_real_tag() {
+    let fx = Fixture::gated().await;
+    let request = gated("10", json!(10));
+    fx.mode(Some(2.0), "good");
+    // The condition's value is simulated; the written tag is real.
+    for source in ["simulation", "derived_simulation"] {
+        *fx.hub.state.values_source.lock().unwrap() = source;
+        assert_refused(&fx, &request, reason::CONDITION_NOT_MET).await;
+        let view = fx.view().await;
+        let gated_row = view.slots.iter().find(|slot| slot.slot == "gated").unwrap();
+        assert_eq!(
+            gated_row.blocked,
+            Some(reason::CONDITION_NOT_MET),
+            "{source}"
+        );
+    }
+    assert!(fx.hub.writes().is_empty(), "sent");
+    // A write to a tag the Hub simulates may use a simulated condition.
+    fx.hub.state.simulated_tags.lock().unwrap().push(GATED_TAG);
+    let result = fx.run(&request).await;
+    assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
+    // A real condition opens a write to a real tag as before.
+    fx.hub.state.simulated_tags.lock().unwrap().clear();
+    *fx.hub.state.values_source.lock().unwrap() = "real";
+    let result = fx.run(&request).await;
+    assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
+    assert_eq!(fx.hub.writes().len(), 2);
 }

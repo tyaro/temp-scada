@@ -762,6 +762,7 @@ fn write_when_resolves_to_the_condition_slot_tag_and_values() {
         Some(Condition {
             tag: Some(MODE_TAG.into()),
             values: ConditionValues::State(vec![2.0, 3.0]),
+            target: Some(GATED_TAG.into()),
         })
     );
     // The unadopted `spare`: no tag, so never met.
@@ -781,10 +782,12 @@ fn a_condition_holds_only_for_a_good_value_in_the_list() {
     let state = Condition {
         tag: Some(MODE_TAG.into()),
         values: ConditionValues::State(vec![2.0, 3.0]),
+        target: None,
     };
     let on = Condition {
         tag: Some(COMMAND_TAG.into()),
         values: ConditionValues::Bool(true),
+        target: None,
     };
     let off = Condition {
         values: ConditionValues::Bool(false),
@@ -872,6 +875,7 @@ fn a_condition_holds_only_for_a_good_value_in_the_list() {
     let unreadable = Condition {
         tag: Some(MODE_TAG.into()),
         values: ConditionValues::Unreadable,
+        target: None,
     };
     let entry = value_entry(MODE_TAG, Some(2.0), "good", "real");
     assert!(!condition_holds(&unreadable, Some(&entry)));
