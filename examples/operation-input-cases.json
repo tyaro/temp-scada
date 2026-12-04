@@ -856,6 +856,51 @@
       "expect": {
         "text": "4503599627.000010"
       }
+    },
+    {
+      "name": "good value on a halfway digit rounds away from zero",
+      "text": "",
+      "current": 1.005,
+      "direction": "up",
+      "decimals": 2,
+      "input": {
+        "min": 0,
+        "max": 10,
+        "step": 0.01
+      },
+      "expect": {
+        "text": "1.02"
+      }
+    },
+    {
+      "name": "negative good value on a halfway digit rounds away from zero",
+      "text": "",
+      "current": -1.005,
+      "direction": "up",
+      "decimals": 2,
+      "input": {
+        "min": -10,
+        "max": 10,
+        "step": 0.01
+      },
+      "expect": {
+        "text": "-1.00"
+      }
+    },
+    {
+      "name": "negative good value halfway then down",
+      "text": "",
+      "current": -1.005,
+      "direction": "down",
+      "decimals": 2,
+      "input": {
+        "min": -10,
+        "max": 10,
+        "step": 0.01
+      },
+      "expect": {
+        "text": "-1.02"
+      }
     }
   ]
 }

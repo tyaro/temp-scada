@@ -214,12 +214,11 @@ export function stepOperationInput(
   input: { min: number; max: number; step: { size: number; decimals: number } },
 ): OperationStepResult {
   const { decimals, size } = input.step;
-  const scale = 10 ** decimals;
   let origin: number;
   if (text === "") {
     if (current === null || !Number.isFinite(current))
       return { ok: false, reason: "no_value" };
-    origin = Math.sign(current) * Math.round(Math.abs(current) * scale);
+    origin = decimalUnits(current, decimals);
   } else {
     const parsed = parseOperationInput(text, "number", decimals, input);
     if (!parsed.ok) return parsed;
@@ -238,12 +237,14 @@ export function stepOperationInput(
  * 小数部が `decimals` 桁以下の数を、10^−decimals を 1 とする整数へ。
  * `n × 10^decimals` の浮動の掛け算は 2^53 の近くで隣の整数へ丸まる
  * （例: 4503599627.000011 × 10^6）ので、最短の 10 進表記の数字を並べ直す。
- * 桁が `decimals` を超える数（設定時の検査で来ない）は掛け算で丸める。
+ * 桁が `decimals` を超える数（空の入力欄の起点の Good の値）は、同じ表記の
+ * `decimals` 桁目の次の数字で四捨五入する（0 から遠い方へ。1.005 は 1.01）。
  */
 function decimalUnits(n: number, decimals: number): number {
   const [integer, fraction = ""] = plainDecimal(Math.abs(n)).split(".");
-  if (fraction.length > decimals) return Math.round(n * 10 ** decimals);
-  const units = Number(integer + fraction.padEnd(decimals, "0"));
+  const units =
+    Number(integer + fraction.slice(0, decimals).padEnd(decimals, "0")) +
+    (fraction.length > decimals && fraction[decimals] >= "5" ? 1 : 0);
   return n < 0 ? -units : units;
 }
 
