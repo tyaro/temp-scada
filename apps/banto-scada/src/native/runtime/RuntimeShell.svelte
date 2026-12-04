@@ -258,6 +258,7 @@
   >();
   let historyOpener: Element | null = null;
   let historyEntry = $state<HTMLButtonElement>();
+  let operator = $state<{ showEquipmentPicker: (o: HTMLElement) => void }>();
   /** A plan applied after startup gives a context only when asked again. */
   function askContextAgain() {
     if (project && !historyService) nativeHistory.refresh(project);
@@ -571,6 +572,12 @@
         onclick={openHistory}
         data-runtime-history-entry>履歴トレンド</button
       >
+      <button
+        type="button"
+        onclick={(event) => operator?.showEquipmentPicker(event.currentTarget)}
+        title="機器を検索して小窓を開く（読むだけ）"
+        data-runtime-equipment-list-entry>機器一覧</button
+      >
       {#if message}
         <span class="runtime-message" role="alert">{message}</span>
       {/if}
@@ -580,6 +587,7 @@
     </header>
     <div class="runtime-stage">
       <RuntimeOperator
+        bind:this={operator}
         project={loaded.project}
         store={loaded.store}
         {readSource}

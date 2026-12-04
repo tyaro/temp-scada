@@ -47,6 +47,12 @@
     live?: LiveTrendHost;
   } = $props();
 
+  let view = $state<{ showEquipmentPicker: (origin: HTMLElement) => void }>();
+  /** 機器一覧（Runtime 上端）から機器の検索を開く。 */
+  export function showEquipmentPicker(origin: HTMLElement) {
+    view?.showEquipmentPicker(origin);
+  }
+
   const readPresentation = createReadPresentationController(
     () => project,
     () => readSource,
@@ -72,6 +78,7 @@
 
 {#if start}
   <OperatorView
+    bind:this={view}
     {project}
     startScreenId={start}
     {images}
