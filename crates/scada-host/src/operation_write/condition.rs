@@ -8,7 +8,7 @@
 //! value it cannot read — is `condition_not_met` (fail closed).
 use std::time::Duration;
 
-use banto_tagclient::{RestClient, ValueEntry, ValueQuality, ValueSource};
+use banto_tagclient::{CatalogSnapshot, RestClient, ValueEntry, ValueQuality, ValueSource};
 use serde_json::Value;
 
 /// A slot's `write.when`, resolved against the applied Project.
@@ -90,8 +90,34 @@ pub fn condition_holds(condition: &Condition, entry: Option<&ValueEntry>) -> boo
     }
 }
 
+/// Whether the Hub's catalog lets the condition's tag be read as its slot,
+/// as the Runtime's subscription does (scada-runtime `projection`): the tag
+/// is in the catalog, enabled, and of a type the slot reads (`bit` for a
+/// bool slot, a numeric type for a state slot). Otherwise the slot is
+/// unreadable and the condition is not met, whatever value the Hub gives.
+pub fn condition_tag_readable(condition: &Condition, catalog: &CatalogSnapshot) -> bool {
+    let Some(tag) = condition.tag.as_deref() else {
+        return false;
+    };
+    let Some(row) = catalog.tags.iter().find(|row| row.external_name == tag) else {
+        return false;
+    };
+    if !row.enabled {
+        return false;
+    }
+    match condition.values {
+        ConditionValues::Bool(_) => row.data_type == "bit",
+        ConditionValues::State(_) => matches!(
+            row.data_type.as_str(),
+            "i16" | "u16" | "i32" | "u32" | "f32" | "i64" | "u64" | "f64"
+        ),
+        ConditionValues::Unreadable => false,
+    }
+}
+
 /// Read the condition's tag from the Hub within `timeout` and check it.
-/// No client, no tag, no answer or no row for the tag is not met.
+/// No client, no tag, no answer, a catalog row it cannot be read through or
+/// no row for the tag is not met.
 pub async fn condition_met(
     client: Option<&RestClient>,
     timeout: Duration,
@@ -103,11 +129,16 @@ pub async fn condition_met(
     if condition.values == ConditionValues::Unreadable {
         return false;
     }
-    match tokio::time::timeout(timeout, client.fetch_values(&[tag])).await {
-        Ok(Ok(snapshot)) => condition_holds(
-            condition,
-            snapshot.values.iter().find(|entry| entry.tag == tag),
-        ),
+    let tags = [tag];
+    let read = async { tokio::join!(client.fetch_catalog(), client.fetch_values(&tags)) };
+    match tokio::time::timeout(timeout, read).await {
+        Ok((Ok(catalog), Ok(snapshot))) => {
+            condition_tag_readable(condition, &catalog)
+                && condition_holds(
+                    condition,
+                    snapshot.values.iter().find(|entry| entry.tag == tag),
+                )
+        }
         _ => false,
     }
 }
@@ -126,10 +157,11 @@ pub async fn conditions_met(
         .collect();
     tags.sort_unstable();
     tags.dedup();
-    let snapshot = match client {
+    let read = match client {
         Some(client) if !tags.is_empty() => {
-            match tokio::time::timeout(timeout, client.fetch_values(&tags)).await {
-                Ok(Ok(snapshot)) => Some(snapshot),
+            let read = async { tokio::join!(client.fetch_catalog(), client.fetch_values(&tags)) };
+            match tokio::time::timeout(timeout, read).await {
+                Ok((Ok(catalog), Ok(snapshot))) => Some((catalog, snapshot)),
                 _ => None,
             }
         }
@@ -138,11 +170,14 @@ pub async fn conditions_met(
     conditions
         .iter()
         .map(|condition| {
-            let entry = snapshot.as_ref().and_then(|snapshot| {
-                let tag = condition.tag.as_deref()?;
-                snapshot.values.iter().find(|entry| entry.tag == tag)
-            });
-            condition_holds(condition, entry)
+            let Some((catalog, snapshot)) = read.as_ref() else {
+                return false;
+            };
+            let entry = condition
+                .tag
+                .as_deref()
+                .and_then(|tag| snapshot.values.iter().find(|entry| entry.tag == tag));
+            condition_tag_readable(condition, catalog) && condition_holds(condition, entry)
         })
         .collect()
 }

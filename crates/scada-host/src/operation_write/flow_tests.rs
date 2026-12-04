@@ -1612,6 +1612,13 @@ impl Fixture {
     }
 }
 
+fn set_mode_row(fx: &Fixture, data_type: &'static str, enabled: bool) {
+    let mut rows = fx.hub.state.rows.lock().unwrap();
+    let row = rows.iter_mut().find(|row| row.0 == MODE_TAG).unwrap();
+    row.1 = data_type;
+    row.2 = enabled;
+}
+
 fn gated(text: &str, expected: Value) -> OperationWriteRequest {
     OperationWriteRequest {
         slot_name: "gated".into(),
@@ -1641,6 +1648,18 @@ async fn a_write_whose_condition_is_not_met_is_refused_and_never_sent() {
     fx.hub.state.values_status.store(503, Ordering::SeqCst);
     assert_refused(&fx, &request, reason::CONDITION_NOT_MET).await;
     fx.hub.state.values_status.store(200, Ordering::SeqCst);
+    // A Good value of a tag the condition slot cannot be read through (as
+    // the Runtime's subscription rejects it): disabled, or not a numeric
+    // type for a state slot.
+    for (data_type, enabled) in [("u16", false), ("bit", true), ("string", true)] {
+        set_mode_row(&fx, data_type, enabled);
+        assert_refused(&fx, &request, reason::CONDITION_NOT_MET).await;
+    }
+    set_mode_row(&fx, "u16", true);
+    // The catalog cannot be read.
+    fx.hub.state.catalog_status.store(503, Ordering::SeqCst);
+    assert_refused(&fx, &request, reason::CONDITION_NOT_MET).await;
+    fx.hub.state.catalog_status.store(200, Ordering::SeqCst);
     // The condition slot is not adopted.
     assert_refused(
         &fx,

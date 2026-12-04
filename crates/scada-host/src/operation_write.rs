@@ -43,7 +43,10 @@ mod flow_tests;
 mod tests;
 
 pub use catalog::{check_catalog, hub_value, MAX_SAFE_INTEGER};
-pub use condition::{condition_holds, condition_met, condition_of, Condition, ConditionValues};
+pub use condition::{
+    condition_holds, condition_met, condition_of, condition_tag_readable, Condition,
+    ConditionValues,
+};
 pub use history::{
     operation_history, HistoryOutcome, HistoryRow, OperationHistory, OperationHistoryRequest,
     HISTORY_PAGE,
