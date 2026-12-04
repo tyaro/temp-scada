@@ -221,6 +221,7 @@
   import polygonSymbolSample from "../../../examples/polygon-symbols.project.json";
   import shapeLabelFlowSample from "../../../examples/shape-label-flow.project.json";
   import logicInterlockSample from "../../../examples/logic-interlock.project.json";
+  import instrumentFaceplateSample from "../../../examples/instrument-faceplate.project.json";
   import symbolColorSample from "../../../examples/symbol-color.project.json";
   import CanvasWorkspace, {
     type CanvasView,
@@ -2746,6 +2747,11 @@
       openInterlockSample: () =>
         projectFiles.requestReplacement(
           parseProject(JSON.stringify(logicInterlockSample)),
+          "sample",
+        ),
+      openInstrumentSample: () =>
+        projectFiles.requestReplacement(
+          parseProject(JSON.stringify(instrumentFaceplateSample)),
           "sample",
         ),
       openScreenViewDialog,
