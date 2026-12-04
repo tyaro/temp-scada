@@ -13,6 +13,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use banto_admin_services::audit::{AuditActor, AuditEntry, AuditLogService};
+use banto_admin_services::permissions::{PermissionCatalog, PermissionKey};
 use banto_admin_services::settings::{AuthSettings, SettingsService};
 pub use banto_admin_services::users::UserIdentity;
 use banto_admin_services::users::{bound_username_for_audit, ReservedUsernames, UsersService};
@@ -28,6 +29,26 @@ pub const AUTH_DB_FILE: &str = "scada-auth.sqlite3";
 /// whether a session is synthetic is the [`DesktopSession`] variant.
 const LOCAL_SESSION_ID: i64 = 0;
 const LOCAL_USERNAME: &str = "local";
+
+/// The per-user permission of equipment operation (operation design §6,
+/// O5; tyaro/banto#697): writing tags from the Runtime in the operational
+/// phase. Granted to accounts one by one; no role, Admin included, holds
+/// it implicitly. `alarm.ack` is not registered: the ACK permission moves
+/// to the alarm server (access policy, banto-industrial#725), and the
+/// interim Engine keeps its Admin rule.
+pub const EQUIPMENT_OPERATE: &str = "equipment.operate";
+
+/// The permissions SCADA registers (Banto's catalog, user-permissions-plan
+/// §3-3). The label keys are the Runtime UI's own messages.
+pub fn permission_catalog() -> PermissionCatalog {
+    PermissionCatalog::empty()
+        .register(
+            EQUIPMENT_OPERATE,
+            "permissions.equipmentOperate.label",
+            "permissions.equipmentOperate.description",
+        )
+        .expect("SCADA's permission catalog is well formed")
+}
 
 /// The webview session (design §3).
 #[derive(Debug, Clone, PartialEq)]
@@ -168,7 +189,8 @@ impl HostAuth {
             // Banto's wiring: `admin` (ignoring case) is reserved by the
             // service itself; SCADA registers no grant, so no other name.
             users: UsersService::new(db.clone())
-                .with_reserved_usernames(ReservedUsernames::default()),
+                .with_reserved_usernames(ReservedUsernames::default())
+                .with_permission_catalog(permission_catalog()),
             settings: SettingsService::new(db.clone()),
             audit: AuditLogService::new(db),
             slot: Mutex::new(AuthSlot::default()),
@@ -268,6 +290,25 @@ impl HostAuth {
     ) -> Result<Option<CurrentSession>, BantoError> {
         self.settings.set_auth_config(config).await?;
         self.current().await
+    }
+
+    /// Whether `session` holds `permission` (O5). Read from the auth DB on
+    /// every call, so a revoked permission stops working on the next check
+    /// without ending the session. Only an account holds one: the synthetic
+    /// auth-disabled session holds none (SCADA does not use Banto's
+    /// `auth.disabled_permissions`), whatever its role.
+    pub async fn holds(
+        &self,
+        session: &DesktopSession,
+        permission: &str,
+    ) -> Result<bool, BantoError> {
+        let DesktopSession::Account(identity) = session else {
+            return Ok(false);
+        };
+        let Some(key) = PermissionKey::parse(permission) else {
+            return Ok(false);
+        };
+        Ok(self.users.session_permissions(identity.id).await?.has(&key))
     }
 
     /// Require a session with at least `min`. No session is `Unauthorized`;
@@ -656,7 +697,7 @@ impl HostAuth {
 /// `AuditLogService`'s `recordResource` / `recordId` filters read; 0012 adds
 /// the `users.version` column `UsersService` selects since Banto v7.4.0;
 /// 0013 adds the `user_permissions` table the user update reads since Banto
-/// v7.7.0 (SCADA registers no permission catalog yet). 0014 adds Banto
+/// v7.7.0 (SCADA registers `equipment.operate`, O5). 0014 adds Banto
 /// v8.0.0's `ui_settings` table and the built-in `admin` row; 0015 writes the
 /// auth mode of a new DB (no login, role Admin). v8.0.0 rewrote 0003 / 0005 in
 /// place, so an auth DB created before it fails the checksum here

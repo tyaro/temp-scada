@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use super::*;
+use crate::auth::EQUIPMENT_OPERATE;
 
 /// A fresh app data dir under the OS temp dir, removed on drop.
 struct TempDir(PathBuf);
@@ -277,7 +278,7 @@ fn every_command_future_is_send(desktop: &DesktopAuth) {
     send(desktop.transition_to_operational("", ""));
     send(desktop.users_list());
     send(desktop.users_create("", "", "", Role::Viewer));
-    send(desktop.users_update(0, "", Role::Viewer));
+    send(desktop.users_update(0, "", Role::Viewer, None));
     send(desktop.users_reset_password(0, ""));
     send(desktop.users_delete(0));
     send(desktop.auth_config_get());
@@ -347,13 +348,53 @@ async fn an_admin_manages_users_in_banto_wire_shapes() {
     assert!(row.get("passwordHash").is_none() && row.get("authEpoch").is_none());
 
     let updated = desktop
-        .users_update(created.id, "編集者", Role::Editor)
+        .users_update(created.id, "編集者", Role::Editor, None)
         .await
         .unwrap();
     assert_eq!(
-        (updated.display_name.as_str(), updated.role),
+        (updated.user.display_name.as_str(), updated.user.role),
         ("編集者", Role::Editor)
     );
+    assert!(updated.permissions.is_empty());
+    // O5: `equipment.operate` is granted and listed; `None` leaves it.
+    let granted = desktop
+        .users_update(
+            created.id,
+            "編集者",
+            Role::Editor,
+            Some(&[EQUIPMENT_OPERATE.to_owned()]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(granted.permissions, [EQUIPMENT_OPERATE]);
+    let kept = desktop
+        .users_update(created.id, "編集者", Role::Editor, None)
+        .await
+        .unwrap();
+    assert_eq!(kept.permissions, [EQUIPMENT_OPERATE]);
+    let listed = wire(&desktop.users_list().await.unwrap());
+    let row = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == created.id)
+        .unwrap();
+    assert_eq!(row["permissions"], json!([EQUIPMENT_OPERATE]));
+    assert_eq!(row["displayName"], "編集者");
+    // An unregistered or malformed key is Banto's validation error, and
+    // nothing is written.
+    for key in ["alarm.ack", "Not A Key"] {
+        let error = desktop
+            .users_update(created.id, "編集者", Role::Editor, Some(&[key.to_owned()]))
+            .await
+            .unwrap_err();
+        assert_eq!(wire(&error)["kind"], "validation", "{key}");
+    }
+    let revoked = desktop
+        .users_update(created.id, "編集者", Role::Editor, Some(&[]))
+        .await
+        .unwrap();
+    assert!(revoked.permissions.is_empty());
     // Banto's guards come back as Banto's errors.
     let admin_id = wire(&desktop.users_list().await.unwrap())[0]["id"]
         .as_i64()

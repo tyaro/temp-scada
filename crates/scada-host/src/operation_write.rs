@@ -24,7 +24,7 @@ use banto_tagclient::{RequestedValue, RestClient, WriteOptions};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::auth::CurrentSession;
+use crate::auth::{CurrentSession, EQUIPMENT_OPERATE};
 use crate::auth_phase::{AuthHost, AuthPhase};
 use crate::operation_db::{
     BeginError, Finish, Gate, OperationDbError, OperationLog, Outcome, RequestRecord, INTERRUPTED,
@@ -357,14 +357,21 @@ async fn admission(env: &dyn OperationEnv, auth: Option<&AuthHost>) -> Admission
         AuthPhase::Bootstrapping | AuthPhase::Transitioning => {
             refused(Some(phase), None, reason::PHASE_UNAVAILABLE)
         }
-        // §6: only users with `equipment.operate`, which needs
-        // tyaro/banto#697. Until then nobody (no fallback to Admin).
-        // TODO(O5): admit `equipment.operate`.
+        // §6 (O5): only an account holding `equipment.operate`; no role,
+        // Admin included, stands in for it. Not logged in is refused too.
         AuthPhase::Operational => {
             let user = session
                 .as_ref()
                 .map(|current| current.session.identity().username.clone());
-            refused(Some(phase), user, reason::NOT_AUTHORIZED)
+            match operates(auth, session.as_ref()).await {
+                Ok(true) => Admission {
+                    phase: Some(phase),
+                    user,
+                    result: Ok(Admitted { phase, session }),
+                },
+                Ok(false) => refused(Some(phase), user, reason::NOT_AUTHORIZED),
+                Err(()) => refused(Some(phase), user, reason::AUTH_UNAVAILABLE),
+            }
         }
         // Development / initial setup: no login (§6).
         AuthPhase::Initializing => Admission {
@@ -628,7 +635,29 @@ async fn recheck(
         return Err(reason::NOT_RUNTIME);
     }
     match auth.auth().current().await {
-        Ok(session) if session == admitted.session => Ok(()),
-        _ => Err(reason::AUTH_CHANGED),
+        Ok(session) if session == admitted.session => {}
+        _ => return Err(reason::AUTH_CHANGED),
     }
+    // O5: a permission revoked since step 2 ends the session's right to
+    // write without changing the session, so it is read again here.
+    if phase == AuthPhase::Operational {
+        match operates(auth, admitted.session.as_ref()).await {
+            Ok(true) => {}
+            _ => return Err(reason::AUTH_CHANGED),
+        }
+    }
+    Ok(())
+}
+
+/// Whether `session` may write in the operational phase (§6, O5): an
+/// account holding `equipment.operate`. `Err` when the auth DB did not
+/// answer.
+async fn operates(auth: &AuthHost, session: Option<&CurrentSession>) -> Result<bool, ()> {
+    let Some(current) = session else {
+        return Ok(false);
+    };
+    auth.auth()
+        .holds(&current.session, EQUIPMENT_OPERATE)
+        .await
+        .map_err(|_| ())
 }
