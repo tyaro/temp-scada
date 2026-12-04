@@ -15,7 +15,17 @@ import type {
 import { newId, centerObject } from "./model-helpers";
 import { newAlarmBadgeShape } from "../alarm-badge";
 import { newAlarmBannerShape } from "../alarm-banner";
-import { isPolygonPreset, polygonPresetPoints } from "../polygon-presets";
+import {
+  isLabeledRectanglePreset,
+  isPolygonPreset,
+  polygonPresetPoints,
+  presetInitialLabel,
+  presetSize,
+} from "../polygon-presets";
+import {
+  SHAPE_LABEL_DEFAULT_STYLE,
+  defaultShapeLabelColor,
+} from "../shape-label";
 
 export function applyScreenViewPlacement(
   screen: Screen | SymbolDefinition,
@@ -186,10 +196,29 @@ export function applyObjectCreation(
       },
     });
   } else {
+    const size = presetSize(command.kind);
+    const paint = {
+      fill: {
+        enabled: true,
+        paint: { type: "solid" as const, color: base.fill, alpha: 1 },
+      },
+      stroke: null,
+    };
+    // 論理図の記号の初期の文字（NOT・S／R・T）。色は塗りに対する既定と同じ規則で決める。
+    const initial = presetInitialLabel(command.kind);
+    const label = initial && {
+      text: initial.text,
+      style: { ...SHAPE_LABEL_DEFAULT_STYLE, align: initial.align },
+      color: defaultShapeLabelColor(
+        paint,
+        undefined,
+        definitionId ? "#0b1220" : targetScreen!.background,
+      ),
+    };
     screen.objects.push({
       ...base,
-      width: 160,
-      height: command.kind === "text" ? 40 : 100,
+      width: size.width,
+      height: command.kind === "text" ? 40 : size.height,
       shape:
         command.kind === "text"
           ? {
@@ -201,17 +230,16 @@ export function applyObjectCreation(
               ...(isPolygonPreset(command.kind)
                 ? {
                     type: "polygon" as const,
-                    // 初期形（三角形・台形・ひし形・行き先の札）。頂点は枠に対する割合。
+                    // 初期形（三角形・台形・ひし形・行き先の札・論理図の記号）。頂点は枠に対する割合。
                     points: polygonPresetPoints(command.kind),
                   }
-                : { type: command.kind }),
-              paint: {
-                fill: {
-                  enabled: true,
-                  paint: { type: "solid", color: base.fill, alpha: 1 },
-                },
-                stroke: null,
-              },
+                : {
+                    type: isLabeledRectanglePreset(command.kind)
+                      ? ("rectangle" as const)
+                      : command.kind,
+                  }),
+              paint,
+              ...(label ? { label } : {}),
             },
     });
   }

@@ -9,6 +9,8 @@ import {
 } from "./project";
 import {
   POLYGON_PRESETS,
+  LABELED_RECTANGLE_PRESETS,
+  LOGIC_SYMBOL_KINDS,
   isPolygonPreset,
   polygonPresetIcon,
   polygonPresetPoints,
@@ -25,6 +27,9 @@ describe("多角形の初期形", () => {
       "diamond",
       "arrowTag",
       "manualBox",
+      "logicAnd",
+      "logicOr",
+      "logicNot",
     ]);
     for (const kind of kinds)
       expect(() =>
@@ -68,7 +73,7 @@ describe("多角形の初期形", () => {
         "edit",
       ).screens[0].objects.at(-1)!;
       expect(added).toMatchObject({
-        width: 160,
+        width: kind.startsWith("logic") ? 100 : 160,
         height: 100,
         shape: { type: "polygon", points: polygonPresetPoints(kind) },
       });
@@ -84,6 +89,74 @@ describe("多角形の初期形", () => {
       );
       expect(saved.screens[0].objects.at(-1)!.shape).toEqual(added.shape);
     });
+  it("論理図の記号は高さ 100、頂点は上限内で外接矩形が枠に合う", () => {
+    for (const kind of ["logicAnd", "logicOr", "logicNot"] as const) {
+      const points = polygonPresetPoints(kind);
+      expect(points.length).toBeLessThanOrEqual(64);
+      const xs = points.map((p) => p.x);
+      const ys = points.map((p) => p.y);
+      expect([Math.min(...xs), Math.max(...xs)]).toEqual([0, 1]);
+      expect([Math.min(...ys), Math.max(...ys)]).toEqual([0, 1]);
+    }
+    expect(polygonPresetPoints("logicAnd")).toHaveLength(19);
+    expect(polygonPresetPoints("logicOr")).toHaveLength(36);
+    // AND の右端（半円の頂点）は縦の中央、OR の尖りは右端の中央。
+    expect(polygonPresetPoints("logicAnd")).toContainEqual({ x: 1, y: 0.5 });
+    expect(polygonPresetPoints("logicOr")).toContainEqual({ x: 1, y: 0.5 });
+    // OR の左は内へ凹む（中央の頂点が x > 0）。
+    expect(
+      polygonPresetPoints("logicOr").find((p) => p.y === 0.5 && p.x < 0.5)!.x,
+    ).toBeGreaterThan(0.2);
+    expect(LOGIC_SYMBOL_KINDS).toHaveLength(5);
+  });
+  it("NOT は文字 NOT（中央）、AND・OR は文字なし", () => {
+    const label = (kind: "logicAnd" | "logicOr" | "logicNot") =>
+      (
+        applyCommand(
+          original,
+          { type: "add", screenId, kind },
+          "edit",
+        ).screens[0].objects.at(-1)!.shape as { label?: unknown }
+      ).label;
+    expect(label("logicAnd")).toBeUndefined();
+    expect(label("logicOr")).toBeUndefined();
+    expect(label("logicNot")).toMatchObject({
+      text: "NOT",
+      style: { align: "center" },
+    });
+  });
+  for (const kind of Object.keys(LABELED_RECTANGLE_PRESETS) as Array<
+    keyof typeof LABELED_RECTANGLE_PRESETS
+  >)
+    it(`${kind} は文字つきの矩形で、保存しても変わらない`, () => {
+      const project = applyCommand(
+        original,
+        { type: "add", screenId, kind },
+        "edit",
+      );
+      const added = project.screens[0].objects.at(-1)!;
+      const preset = LABELED_RECTANGLE_PRESETS[kind];
+      expect(added).toMatchObject({
+        ...preset.size,
+        shape: {
+          type: "rectangle",
+          label: {
+            text: preset.initialLabel.text,
+            style: { align: preset.initialLabel.align },
+          },
+        },
+      });
+      expect(
+        parseProject(JSON.stringify(project)).screens[0].objects.at(-1)!.shape,
+      ).toEqual(added.shape);
+    });
+  it("SET／RESET は S と R の 2 行（左揃え）、タイマは T", () => {
+    expect(LABELED_RECTANGLE_PRESETS.logicSetReset.initialLabel).toEqual({
+      text: "S\nR",
+      align: "left",
+    });
+    expect(LABELED_RECTANGLE_PRESETS.logicTimer.initialLabel.text).toBe("T");
+  });
   it("初期形を Symbol 定義の中にも置ける", () => {
     const withDefinition = applyCommand(
       original,

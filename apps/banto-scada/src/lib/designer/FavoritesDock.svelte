@@ -108,6 +108,20 @@
                   rx="14"
                   ry="10"
                 />
+              {:else if item.part.type === "basic" && (item.part.kind === "logicSetReset" || item.part.kind === "logicTimer")}<rect
+                  x="9"
+                  y="4"
+                  width="22"
+                  height="24"
+                /><text
+                  x="20"
+                  y="22"
+                  text-anchor="middle"
+                  stroke="none"
+                  fill="currentColor"
+                  font-size="13"
+                  >{item.part.kind === "logicTimer" ? "T" : "SR"}</text
+                >
               {:else if item.part.type === "basic" && isPolygonPreset(item.part.kind)}<polygon
                   points={polygonPresetIcon(item.part.kind, {
                     x: 6,

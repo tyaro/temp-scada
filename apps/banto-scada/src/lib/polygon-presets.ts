@@ -1,4 +1,47 @@
-import type { Point } from "./project";
+import type { Point, TextStyle } from "./project";
+
+const round = (v: number) => Math.round(v * 10000) / 10000;
+
+/** AND の外周。左が直線、右が半円（円弧 16 分割）。19 点。 */
+function andPoints(): Point[] {
+  const arc = Array.from({ length: 16 }, (_, k) => {
+    const t = ((k + 1) * Math.PI) / 16;
+    return {
+      x: round(0.5 + 0.5 * Math.sin(t)),
+      y: round(0.5 - 0.5 * Math.cos(t)),
+    };
+  });
+  return [{ x: 0, y: 0 }, { x: 0.5, y: 0 }, ...arc, { x: 0, y: 1 }];
+}
+
+/**
+ * OR の外周。上下の 2 本の円弧が右の尖りで合い（各 12 分割）、左は内へ凹む円弧（12 分割）。
+ * 36 点。円弧は 2 次ベジエを折れ線にしたもの。
+ */
+function orPoints(): Point[] {
+  const top = (t: number): Point => ({
+    x: round(1.1 * t * (1 - t) + t * t),
+    y: round(0.5 * t * t),
+  });
+  const left = (t: number): Point => ({
+    x: round(t * (1 - t)),
+    y: round(1 - t),
+  });
+  const steps = Array.from({ length: 12 }, (_, k) => (k + 1) / 12);
+  return [
+    { x: 0, y: 0 },
+    ...steps.map(top),
+    ...steps
+      .slice(0, 11)
+      .reverse()
+      .map((t) => {
+        const q = top(t);
+        return { x: q.x, y: round(1 - q.y) };
+      }),
+    { x: 0, y: 1 },
+    ...steps.slice(0, 11).map(left),
+  ];
+}
 
 /**
  * 多角形を挿入するときの初期形。頂点は枠に対する割合で、外接矩形は 0〜1 にぴったり合う。
@@ -54,7 +97,113 @@ export const POLYGON_PRESETS = {
       { x: 0, y: 1 },
     ],
   },
-} as const satisfies Record<string, { label: string; points: Point[] }>;
+  /** 論理図の AND（#313 P2）。文字なし。 */
+  logicAnd: {
+    label: "AND",
+    points: andPoints(),
+    size: { width: 100, height: 100 },
+  },
+  /** 論理図の OR。文字なし。 */
+  logicOr: {
+    label: "OR",
+    points: orPoints(),
+    size: { width: 100, height: 100 },
+  },
+  /** 論理図の NOT。三角だけでは反転と読めないので初期の文字を `NOT` にする。 */
+  logicNot: {
+    label: "NOT",
+    points: [
+      { x: 0, y: 0 },
+      { x: 1, y: 0.5 },
+      { x: 0, y: 1 },
+    ],
+    size: { width: 100, height: 100 },
+    initialLabel: { text: "NOT", align: "center" },
+  },
+} as const satisfies Record<
+  string,
+  {
+    label: string;
+    points: Point[];
+    size?: { width: number; height: number };
+    initialLabel?: InitialLabel;
+  }
+>;
+
+/** 初期形が持つ最初の `label`（文言と寄せ）。色と大きさは挿入のときに決める。 */
+export interface InitialLabel {
+  text: string;
+  align: NonNullable<TextStyle["align"]>;
+}
+
+/**
+ * 文字つき矩形の初期形（論理図の SET／RESET・タイマ、#313 P2）。図形は矩形のまま、
+ * 初期の `label` と大きさだけを持つ。保存形式は矩形と同じ。
+ */
+export const LABELED_RECTANGLE_PRESETS = {
+  logicSetReset: {
+    label: "SET／RESET",
+    size: { width: 80, height: 100 },
+    initialLabel: { text: "S\nR", align: "left" },
+  },
+  logicTimer: {
+    label: "タイマ",
+    size: { width: 80, height: 60 },
+    initialLabel: { text: "T", align: "center" },
+  },
+} as const satisfies Record<
+  string,
+  {
+    label: string;
+    size: { width: number; height: number };
+    initialLabel: InitialLabel;
+  }
+>;
+
+export type LabeledRectanglePresetKind = keyof typeof LABELED_RECTANGLE_PRESETS;
+
+export function isLabeledRectanglePreset(
+  kind: string,
+): kind is LabeledRectanglePresetKind {
+  return Object.hasOwn(LABELED_RECTANGLE_PRESETS, kind);
+}
+
+/** 論理図の記号（パレットの分類「論理・フロー」の 5 つ）。 */
+export const LOGIC_SYMBOL_KINDS = [
+  "logicAnd",
+  "logicOr",
+  "logicNot",
+  "logicSetReset",
+  "logicTimer",
+] as const;
+export type LogicSymbolKind = (typeof LOGIC_SYMBOL_KINDS)[number];
+export function isLogicSymbolKind(kind: string): kind is LogicSymbolKind {
+  return (LOGIC_SYMBOL_KINDS as readonly string[]).includes(kind);
+}
+
+interface PresetMeta {
+  label: string;
+  size?: { width: number; height: number };
+  initialLabel?: InitialLabel;
+}
+
+function presetMeta(kind: string): PresetMeta | undefined {
+  return isPolygonPreset(kind)
+    ? POLYGON_PRESETS[kind]
+    : isLabeledRectanglePreset(kind)
+      ? LABELED_RECTANGLE_PRESETS[kind]
+      : undefined;
+}
+
+/** 初期形の挿入時の大きさ。無ければ矩形の挿入と同じ 160 × 100。 */
+export function presetSize(kind: string): { width: number; height: number } {
+  return presetMeta(kind)?.size ?? { width: 160, height: 100 };
+}
+
+/** 初期形が最初から持つ `label`（なければ undefined）。 */
+export function presetInitialLabel(kind: string): InitialLabel | undefined {
+  return presetMeta(kind)?.initialLabel;
+}
 
 export type PolygonPresetKind = keyof typeof POLYGON_PRESETS;
 
