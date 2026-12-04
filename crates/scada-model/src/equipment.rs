@@ -25,6 +25,7 @@ pub(crate) fn validate<'a>(project: &'a Value, ids: &mut HashSet<&'a str>) -> Re
                 }
             }
             validate_slot_write(&slot["write"])?;
+            validate_slot_scale(slot)?;
         }
     }
     let equipment_ids: HashSet<_> = project["equipment"]
@@ -115,6 +116,72 @@ fn validate_slot_write(write: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// 2^53: the largest integer an f64 holds exactly. Scaled values stay under it
+/// so the faceplate's integer arithmetic (docs/design/runtime/instrument-faceplate.md) is exact.
+const MAX_SAFE: f64 = 9_007_199_254_740_992.0;
+
+/// Fraction digits of the shortest round-trip decimal form. Rust's `{}` for
+/// f64 is that form without an exponent, which matches the TS expansion of
+/// `String(n)` (`1e-7` has 7, `1.5e3` has 0).
+fn fraction_digits(x: f64) -> usize {
+    format!("{x}").split_once('.').map_or(0, |(_, f)| f.len())
+}
+
+fn exceeds_safe(x: f64, decimals: i32) -> bool {
+    (x * 10f64.powi(decimals)).abs() > MAX_SAFE
+}
+
+/// Checks `scale` and `write.input.step` (and their digits against
+/// `scale.decimals`); the TS `validateSlotScale` matches it.
+fn validate_slot_scale(slot: &Value) -> Result<(), String> {
+    let decimals = slot["scale"]["decimals"].as_i64().map(|d| d as i32);
+    if let Some(scale) = slot.get("scale").filter(|scale| scale.is_object()) {
+        let (Some(min), Some(max)) = (scale["min"].as_f64(), scale["max"].as_f64()) else {
+            return Err("表示の範囲が数ではありません".into());
+        };
+        if !(min < max) {
+            return Err("表示の範囲の下限が上限以上です".into());
+        }
+        if decimals.is_some_and(|d| exceeds_safe(min, d) || exceeds_safe(max, d)) {
+            return Err("表示の範囲が小数桁に対して大きすぎます".into());
+        }
+    }
+    let input = &slot["write"]["input"];
+    let step = input["step"].as_f64();
+    if step.is_some() && decimals.is_none() {
+        return Err("増減の刻みは表示の範囲の小数桁がある slot だけに付けられます".into());
+    }
+    let Some(decimals) = decimals else {
+        return Ok(());
+    };
+    if !input.is_object() {
+        return Ok(());
+    }
+    if let (Some(step), Some(min), Some(max)) = (step, input["min"].as_f64(), input["max"].as_f64())
+    {
+        if step <= 0.0 {
+            return Err("増減の刻みは正の数にしてください".into());
+        }
+        if step > max - min {
+            return Err("増減の刻みが操作の入力の範囲より大きいです".into());
+        }
+    }
+    for (name, value) in [
+        ("下限", input["min"].as_f64()),
+        ("上限", input["max"].as_f64()),
+        ("刻み", step),
+    ] {
+        let Some(value) = value else { continue };
+        if fraction_digits(value) > decimals as usize {
+            return Err(format!("操作の入力の{name}が小数桁を超えています"));
+        }
+        if exceeds_safe(value, decimals) {
+            return Err(format!("操作の入力の{name}が小数桁に対して大きすぎます"));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Wire read type. A `state` slot reads its integer word as `Number`.
 pub enum EquipmentReadType {
@@ -173,6 +240,21 @@ impl crate::Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fraction_digits_expand_the_exponent() {
+        for (value, digits) in [
+            (1.0, 0),
+            (1.5, 1),
+            (0.25, 2),
+            (1e-7, 7),
+            (1.5e3, 0),
+            (1.25e-3, 5),
+            (1e21, 0),
+            (-0.5, 1),
+        ] {
+            assert_eq!(fraction_digits(value), digits, "{value}");
+        }
+    }
     #[test]
     fn shared_contract_and_roundtrip() {
         for cases in [

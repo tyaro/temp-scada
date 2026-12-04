@@ -121,6 +121,22 @@ it("limits the input decimals by the largest format of the Symbol texts showing 
   expect(inputDecimals(doc, "missing", PLACEMENT, "speedSp")).toBeNull();
 });
 
+it("takes the input decimals from the slot's scale before the Symbol formats", () => {
+  const doc = project();
+  const equipment = doc.equipment!.find((item) => item.id === PUMP)!;
+  const slot = doc
+    .equipmentTypes!.find((type) => type.id === equipment.typeId)!
+    .slots.find((item) => item.name === "speedSp")!;
+  expect(inputDecimals(doc, SCREEN, PLACEMENT, "speedSp")).toBeNull();
+  slot.scale = { min: 0, max: 60, decimals: 1 };
+  expect(inputDecimals(doc, SCREEN, PLACEMENT, "speedSp")).toBe(1);
+  slot.scale = { min: 0, max: 60, decimals: 0 };
+  expect(inputDecimals(doc, SCREEN, PLACEMENT, "speedSp")).toBe(0);
+  // A scale without decimals leaves the Symbol formats in charge.
+  slot.scale = { min: 0, max: 60 };
+  expect(inputDecimals(doc, SCREEN, PLACEMENT, "speedSp")).toBeNull();
+});
+
 type InputCase = {
   name: string;
   text: string;

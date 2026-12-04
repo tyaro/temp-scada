@@ -613,3 +613,16 @@ fn inputs_match_the_shared_cases() {
         }
     }
 }
+
+#[test]
+fn scale_decimals_is_the_input_limit_of_the_slot() {
+    let slot = |decimals: Value| json!({"name": "sv", "scale": {"min": 0, "max": 1, "decimals": decimals}});
+    assert_eq!(resolve::scale_decimals(&slot(json!(1))), Some(1));
+    assert_eq!(resolve::scale_decimals(&slot(json!(0))), Some(0));
+    assert_eq!(resolve::scale_decimals(&slot(json!(2.0))), Some(2));
+    assert_eq!(
+        resolve::scale_decimals(&json!({"scale": {"min": 0, "max": 1}})),
+        None
+    );
+    assert_eq!(resolve::scale_decimals(&json!({"name": "sv"})), None);
+}

@@ -1,4 +1,9 @@
-import type { EquipmentSlot, SlotType, SlotWrite } from "./equipment";
+import {
+  validateSlotScale,
+  type EquipmentSlot,
+  type SlotType,
+  type SlotWrite,
+} from "./equipment";
 
 /** Editing helpers for the operation (`write`) of an equipment-type slot (O1b). */
 
@@ -27,6 +32,14 @@ export function defaultSlotWrite(type: SlotType): SlotWrite {
     };
   if (type === "number") return { label: "設定", input: { min: 0, max: 100 } };
   return { label: "選択", buttons: [{ label: "0", value: 0 }] };
+}
+
+export const SCALE_UNIT_MAX = 8;
+export const SCALE_DECIMALS_MAX = 6;
+
+/** A start for the display range of a number slot (#311). */
+export function defaultSlotScale(): NonNullable<EquipmentSlot["scale"]> {
+  return { min: 0, max: 100 };
 }
 
 /** A typed number: the decimal it spells, or NaN while it is not one yet. */
@@ -113,4 +126,48 @@ export function slotWriteError(slot: EquipmentSlot): string | undefined {
   if (!slot.write) return undefined;
   const problem = slotWriteProblem(slot.type, slot.write);
   return problem ? `${slot.name}の操作: ${problem}` : undefined;
+}
+
+/**
+ * The first problem of a slot's `scale` and `write.input.step`, without the
+ * slot name. The same rules as `validateEquipment` (Rust `validate_slot_scale`).
+ */
+export function slotScaleProblem(slot: EquipmentSlot): string | undefined {
+  const { scale } = slot;
+  if (scale !== undefined) {
+    if (slot.type !== "number") return "表示の範囲は number の slot だけです";
+    if (!scale || typeof scale !== "object") return "表示の範囲が不正です";
+    if (!Number.isFinite(scale.min) || !Number.isFinite(scale.max))
+      return "表示の範囲の下限と上限は半角の数で入れてください";
+    if (scale.unit !== undefined && [...scale.unit].length > SCALE_UNIT_MAX)
+      return `単位は${SCALE_UNIT_MAX}文字以内にしてください`;
+    if (
+      scale.decimals !== undefined &&
+      (!Number.isInteger(scale.decimals) ||
+        scale.decimals < 0 ||
+        scale.decimals > SCALE_DECIMALS_MAX)
+    )
+      return `小数桁は0〜${SCALE_DECIMALS_MAX}の整数です`;
+  }
+  const input = slot.write?.input;
+  if (
+    input?.step !== undefined &&
+    !(Number.isFinite(input.step) && input.step > 0)
+  )
+    return "増減の刻みは正の半角の数で入れてください";
+  // The input range itself is reported by `slotWriteProblem` first.
+  if (input && !(Number.isFinite(input.min) && Number.isFinite(input.max)))
+    return undefined;
+  try {
+    validateSlotScale(slot);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  return undefined;
+}
+
+/** The first problem of a slot's scale, prefixed with where it is. */
+export function slotScaleError(slot: EquipmentSlot): string | undefined {
+  const problem = slotScaleProblem(slot);
+  return problem ? `${slot.name}の表示の範囲: ${problem}` : undefined;
 }
