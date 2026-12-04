@@ -7,8 +7,10 @@ import {
   defaultSlotWrite,
   nextButtonValue,
   parseWriteNumber,
+  slotFaceplateError,
   slotScaleError,
   slotScaleProblem,
+  slotsFaceplateError,
   slotWriteError,
   slotWriteProblem,
 } from "./slot-write-edit";
@@ -30,13 +32,16 @@ describe("slot write editing", () => {
         parses = false;
       }
       expect(parses, name).toBe(valid);
-      const problems = config.equipmentTypes[0].slots
-        .map(
+      const slots = config.equipmentTypes[0].slots as EquipmentSlot[];
+      const problems = [
+        ...slots.map(
           (slot) =>
-            slotWriteError(slot as EquipmentSlot) ??
-            slotScaleError(slot as EquipmentSlot),
-        )
-        .filter(Boolean);
+            slotWriteError(slot) ??
+            slotScaleError(slot) ??
+            slotFaceplateError(slot),
+        ),
+        slotsFaceplateError(slots),
+      ].filter(Boolean);
       // Unknown properties are left to the schema; everything else is shown.
       if (!/unknown|missing label/.test(name))
         expect(problems.length === 0, `${name}: ${problems}`).toBe(valid);

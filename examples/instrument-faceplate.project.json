@@ -325,7 +325,9 @@
             "max": 200,
             "unit": "℃",
             "decimals": 1
-          }
+          },
+          "label": "PV",
+          "description": "測定値"
         },
         {
           "name": "sv",
@@ -344,6 +346,12 @@
               "max": 200,
               "step": 1
             }
+          },
+          "label": "SV",
+          "description": "設定値",
+          "faceplate": {
+            "show": "marker",
+            "on": "pv"
           }
         },
         {
@@ -363,6 +371,11 @@
               "max": 100,
               "step": 5
             }
+          },
+          "label": "MV",
+          "description": "操作出力",
+          "faceplate": {
+            "show": "hbar"
           }
         },
         {
@@ -409,7 +422,9 @@
                 "value": 3
               }
             ]
-          }
+          },
+          "label": "モード",
+          "description": "運転モード（手動・自動・カスケード）"
         }
       ]
     },
@@ -426,7 +441,9 @@
             "max": 100,
             "unit": "%",
             "decimals": 1
-          }
+          },
+          "label": "PV",
+          "description": "測定値"
         }
       ]
     },
@@ -451,7 +468,9 @@
               "max": 100,
               "step": 1
             }
-          }
+          },
+          "label": "出力",
+          "description": "出力の指示値"
         }
       ]
     }
