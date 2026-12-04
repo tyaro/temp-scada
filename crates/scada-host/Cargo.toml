@@ -18,11 +18,11 @@ zip = { version = "=4.6.1", default-features = false, features = ["deflate-flate
 scada-runtime = { path = "../scada-runtime" }
 uuid = { version = "1", features = ["v4", "v7"] }
 getrandom = "0.3"
-# Banto v11.0.0 (tag commit). The admin services own users / settings / audit;
+# Banto v11.1.0 (tag commit). The admin services own users / settings / audit;
 # the host only re-validates the desktop session and maps roles.
-banto-admin-services = { git = "https://github.com/tyaro/banto.git", rev = "4cc3c8bc0e37db633a59804586f94364d87c3934" }
-banto-core = { git = "https://github.com/tyaro/banto.git", rev = "4cc3c8bc0e37db633a59804586f94364d87c3934" }
-banto-storage = { git = "https://github.com/tyaro/banto.git", rev = "4cc3c8bc0e37db633a59804586f94364d87c3934", features = ["sqlite"] }
+banto-admin-services = { git = "https://github.com/tyaro/banto.git", rev = "8943a02035d4d92d98607eb0367e60cbd56f660f" }
+banto-core = { git = "https://github.com/tyaro/banto.git", rev = "8943a02035d4d92d98607eb0367e60cbd56f660f" }
+banto-storage = { git = "https://github.com/tyaro/banto.git", rev = "8943a02035d4d92d98607eb0367e60cbd56f660f", features = ["sqlite"] }
 tokio.workspace = true
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
 
