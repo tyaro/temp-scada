@@ -81,6 +81,7 @@
   let stageWidth = $state(0),
     stageHeight = $state(0);
   let popups = $state<{
+    showPicker: (origin: HTMLElement, kind?: "screen" | "equipment") => void;
     showEquipment: (
       id: string,
       origin: HTMLElement | SVGElement,
@@ -117,6 +118,10 @@
     else if (target.kind === "forward") history = goForward(history);
     else if (find(target.screenId))
       history = pushScreen(history, target.screenId);
+  }
+  /** 機器の検索を開く（Runtime 上端の「機器一覧」。配置なしなので読むだけ）。 */
+  export function showEquipmentPicker(origin: HTMLElement) {
+    popups?.showPicker(origin, "equipment");
   }
   function openEquipment(
     id: string,
