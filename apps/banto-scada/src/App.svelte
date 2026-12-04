@@ -351,6 +351,7 @@
     emptySimulation,
     simulatedReadContext,
   } from "./lib/operation-simulation";
+  import { simulationForAdoption } from "./lib/sample-simulation";
   import AlarmListWindow from "./lib/alarm-list/AlarmListWindow.svelte";
   import AlarmSettingsWindow from "./lib/alarm-list/AlarmSettingsWindow.svelte";
   import ArrayCopyDialog from "./lib/designer/ArrayCopyDialog.svelte";
@@ -1471,6 +1472,9 @@
     assetStore = store;
     previousStore.dispose();
     project = next;
+    // #311 F2a: 模擬値は採用した Project ごとに作り直す。初期値を持つサンプル
+    // （計器のサンプル）だけ SIM の初期値を入れ、ほかは空にする。
+    simulation = simulationForAdoption(next, source, Date.now());
     recordingTrend.closeHistory();
     runtimeWindows.closeAlarmList();
     recordingManagementOpen = null;

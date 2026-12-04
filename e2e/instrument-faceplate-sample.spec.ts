@@ -5,7 +5,8 @@ import { chooseTheme, fileCommand, mainCanvas } from "./helpers/designer";
 import { fixtureEntry } from "./helpers/read-harness";
 
 // #311 F2a: 計器のサンプル。画面の「計器の値」（Symbol）を表示プレビューで押すと、
-// その計器の小窓が開き、scale の棒と（PID なら）モードのボタンが出る。
+// その計器の小窓が開き、scale の棒と（PID なら）モードのボタンが出る。Hub に
+// 未接続の Editor では、開いたときの模擬の初期値（SIM）で最初から確かめられる。
 const placements = sample.screens[0].objects.filter(
   (o) => o.shape.type === "symbol",
 ) as any[];
@@ -50,11 +51,12 @@ async function send(page: Page, values: Record<string, number>) {
 }
 
 for (const theme of ["light", "dark"] as const)
-  test(`the instrument sample opens each instrument's faceplate from its value in ${theme}`, async ({
+  test(`the instrument sample shows its SIM values from the menu alone in ${theme}`, async ({
     page,
   }) => {
+    // テスト用の注入なし: 利用者がメニューから開く経路と同じ。Hub に未接続の
+    // Editor は、サンプルを開いたときだけ模擬の初期値（SIM）を表示に重ねる。
     await page.setViewportSize({ width: 1920, height: 1080 });
-    await fixtureEntry(page);
     await page.goto("/");
     await chooseTheme(page, theme);
     await button(page, "編集").click();
@@ -65,24 +67,15 @@ for (const theme of ["light", "dark"] as const)
     );
     await button(page, "表示プレビュー").click();
 
-    expect(
-      await send(page, {
-        "Sample.Loop1.PV": 123.45,
-        "Sample.Loop1.SV": 120,
-        "Sample.Loop1.MV": 40,
-        "Sample.Loop1.MODE": 2,
-        "Sample.Ind1.PV": 62.5,
-      }),
-    ).toBe(true);
-    // 計器の値は機器番号と pv の数値を出す。
+    // 計器の値は機器番号と pv の模擬値を出す。
     const tic = canvas.locator(
       `g[data-object-id="${placementOf("TIC-01").id}"]`,
     );
     await expect(tic).toContainText("TIC-01");
-    await expect(tic).toContainText("123.5");
+    await expect(tic).toContainText("72.4");
     await expect(
       canvas.locator(`g[data-object-id="${placementOf("LI-01").id}"]`),
-    ).toContainText("62.5");
+    ).toContainText("63.8");
     await page.screenshot({
       path: test.info().outputPath(`instrument-sample-${theme}.png`),
     });
@@ -98,7 +91,7 @@ for (const theme of ["light", "dark"] as const)
     await expect(popup.locator("[data-faceplate-bar]")).toHaveCount(3);
     await expect(
       popup.locator('[data-faceplate-bar="pv"] [data-faceplate-value]'),
-    ).toHaveText("123.5 ℃");
+    ).toHaveText("SIM · 72.4 ℃");
     const mode = popup.locator("[data-operation-slot='mode']");
     await expect(mode.getByRole("button")).toHaveText([
       "手動",
@@ -127,3 +120,62 @@ for (const theme of ["light", "dark"] as const)
     await expect(second.locator("[data-faceplate-bar]")).toHaveCount(1);
     await expect(second.locator("[data-operation-slot]")).toHaveCount(0);
   });
+
+test("the instrument sample's SIM values do not stay after another Project opens", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "編集").click();
+  await fileCommand(page, "計器のサンプルを開く");
+  const canvas = mainCanvas(page);
+  await button(page, "表示プレビュー").click();
+  await expect(canvas).toContainText("SIM");
+  await button(page, "編集").click();
+  await fileCommand(page, "インターロック図のサンプルを開く");
+  await expect(canvas.locator("[data-object-id]")).not.toHaveCount(
+    sample.screens[0].objects.length,
+  );
+  await button(page, "表示プレビュー").click();
+  await expect(canvas).not.toContainText("SIM");
+  // 同じサンプルを開き直すと、模擬値は初期値から始まる。
+  await button(page, "編集").click();
+  await fileCommand(page, "計器のサンプルを開く");
+  await button(page, "表示プレビュー").click();
+  await expect(
+    canvas.locator(`g[data-object-id="${placementOf("TIC-01").id}"]`),
+  ).toContainText("72.4");
+});
+
+test("the instrument sample's SIM values are not laid over a Hub read", async ({
+  page,
+}) => {
+  // Hub の読取があるときは模擬の初期値を重ねず、届いた値を出す。
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await fixtureEntry(page);
+  await page.goto("/");
+  await button(page, "編集").click();
+  await fileCommand(page, "計器のサンプルを開く");
+  const canvas = mainCanvas(page);
+  await button(page, "表示プレビュー").click();
+  const tic = canvas.locator(`g[data-object-id="${placementOf("TIC-01").id}"]`);
+  await expect(tic).toContainText("TIC-01");
+  expect(
+    await send(page, {
+      "Sample.Loop1.PV": 123.45,
+      "Sample.Loop1.SV": 120,
+      "Sample.Loop1.MV": 40,
+      "Sample.Loop1.MODE": 3,
+    }),
+  ).toBe(true);
+  await expect(tic).toContainText("123.5");
+  await expect(canvas).not.toContainText("SIM");
+  await tic.click();
+  const popup = page.locator(
+    `[data-preview-popup="${equipmentByCode("TIC-01").id}"][data-popup-kind="equipment"]`,
+  );
+  await expect(
+    popup
+      .locator("[data-operation-slot='mode']")
+      .getByRole("button", { name: "カスケード", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+});

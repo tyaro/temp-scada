@@ -49,6 +49,29 @@ export function emptySimulation(): Simulation {
   return { projectId: null, values: new Map(), latest: new Map(), sequence: 0 };
 }
 
+/**
+ * サンプルを開いたときの模擬の初期値（#311 F2a）。Project には入れず、
+ * 編集 session の模擬値として持つ。タグ（外部名）ごとの値を、書いた時刻
+ * `atMs` の模擬値にする。書込みの記録（`latest`）は作らない。
+ */
+export function seededSimulation(
+  projectId: string,
+  values: Readonly<Record<string, SlotValue>>,
+  atMs: number,
+): Simulation {
+  return {
+    projectId,
+    values: new Map(
+      Object.entries(values).map(([tag, value]) => [
+        tag,
+        { value: { ...value }, atMs },
+      ]),
+    ),
+    latest: new Map(),
+    sequence: 0,
+  };
+}
+
 const latestKey = (equipmentId: string, slotName: string) =>
   `${equipmentId}\u0000${slotName}`;
 const current = (simulation: Simulation, project: Project) =>
