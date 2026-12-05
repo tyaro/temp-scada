@@ -133,6 +133,7 @@ function harness(
   options: {
     startReply?: (args: Record<string, unknown>) => unknown;
     hidden?: () => boolean;
+    onContext?: (context: HistoryContext | undefined) => void;
   } = {},
 ) {
   const log: [string, Record<string, unknown> | undefined][] = [];
@@ -177,6 +178,7 @@ function harness(
     start: editorLiveStart,
     refreshContext,
     hidden: options.hidden,
+    onContext: options.onContext,
     onChange: (key, view) => views.set(key, view),
   });
   const emit = (payload: Record<string, unknown>) =>
@@ -699,6 +701,43 @@ describe("placements and demand", () => {
       reason: "保存トレンド定義が見つかりません",
       data: null,
     });
+  });
+
+  it("runs a definition made on the spot and restarts only when it changes (#311 F6b)", async () => {
+    const h = harness();
+    h.controller.setContext(project, context());
+    const tuning = definition("tuning.eq", ["s:1"]);
+    h.controller.show([
+      { key: "t", definitionId: tuning.id, definition: tuning, widthPx: 300 },
+    ]);
+    await flush();
+    expect(h.starts()).toEqual([["s:1"]]);
+    expect(h.normal()).toHaveLength(1);
+    expect(h.normal()[0].query.seriesIds).toEqual(["s:1"]);
+    expect(h.controller.view("t")!.status).toBe("running");
+    // 同じ object・同じ幅なら読み直さない。
+    h.controller.show([
+      { key: "t", definitionId: tuning.id, definition: tuning, widthPx: 300 },
+    ]);
+    await flush();
+    expect(h.normal()).toHaveLength(1);
+    // 中身が変われば（同じ ID でも）その定義で読み直す。
+    const wider = definition("tuning.eq", ["s:1", "s:2"]);
+    h.controller.show([
+      { key: "t", definitionId: wider.id, definition: wider, widthPx: 300 },
+    ]);
+    await flush();
+    expect(h.normal().at(-1)!.query.seriesIds).toEqual(["s:1", "s:2"]);
+    // Project に無い ID でも、その場の定義なら issue にならない。
+    expect(project.trends?.some((row) => row.id === "tuning.eq")).toBe(false);
+  });
+
+  it("tells the context it runs on (#311 F6b)", () => {
+    const seen: (string | undefined)[] = [];
+    const h = harness({ onContext: (c) => seen.push(c?.contextId) });
+    h.controller.setContext(project, context());
+    h.controller.setContext(project, undefined);
+    expect(seen).toEqual(["ctx:1", undefined]);
   });
 
   it("does not rebuild the view while hidden, but keeps the samples", async () => {

@@ -3,6 +3,7 @@
   import EquipmentOperationRows from "./EquipmentOperationRows.svelte";
   import EquipmentFaceplatePanel from "./EquipmentFaceplatePanel.svelte";
   import TuningTrend from "./TuningTrend.svelte";
+  import type { LiveTrendHost } from "../history/live-trend-state.svelte";
   import { tuningTrendPens } from "../tuning-trend";
   import { equipmentFaceplatePanel } from "../faceplate-panel";
   import { operationRows } from "../operation";
@@ -30,6 +31,7 @@
     equipmentContext,
     operations,
     placement = null,
+    live,
     onclose,
   }: {
     equipmentId: string;
@@ -39,6 +41,8 @@
     operations?: OperationHost;
     /** 開いた小窓の配置。一覧から開いた小窓の「詳細」は無し（読むだけ）。 */
     placement?: OperationPlacement | null;
+    /** 運転表示の常時表示の口。あればトレンドの記録のペンが過去を描く（F6b）。 */
+    live?: LiveTrendHost;
     onclose: () => void;
   } = $props();
   const uid = $props.id();
@@ -281,7 +285,7 @@
   </section>
   {#if trendPens.length}
     {#key trendKey}
-      <TuningTrend {equipmentId} {equipmentContext} pens={trendPens} />
+      <TuningTrend {equipmentId} {equipmentContext} pens={trendPens} {live} />
     {/key}
   {/if}
   <section class="panel" aria-label="盤面">

@@ -332,6 +332,7 @@
       equipmentContext={equipmentContext ?? project}
       {operations}
       {placement}
+      {live}
       {onclose}
     />
   {:else if screen}

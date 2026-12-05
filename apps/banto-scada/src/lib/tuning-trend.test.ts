@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { EquipmentSlot } from "./equipment";
+import type { LiveTrendView } from "./history/live-trend-controller";
+import type { HistoryContext } from "./history/workspace-model";
+import { parseTrendDefinitions } from "./trend-definitions";
 import type { SlotPresentation } from "./slot-presentation";
 import type { EquipmentContext } from "./symbol-slots";
 import {
   TUNING_SAMPLE_LIMIT,
   TuningCollector,
-  tuningChartPens,
+  tuningChartModel,
+  tuningRecordedPens,
+  tuningTrendDefinition,
   tuningTrendPens,
   tuningTrendValues,
 } from "./tuning-trend";
@@ -76,19 +81,34 @@ describe("tuningTrendPens", () => {
         min: 0,
         max: 200,
         colorSlot: 1,
+        externalName: "tag.pv",
       },
-      { name: "mv", label: "mv", unit: "%", min: 0, max: 100, colorSlot: 2 },
+      {
+        name: "mv",
+        label: "mv",
+        unit: "%",
+        min: 0,
+        max: 100,
+        colorSlot: 2,
+        externalName: "tag.mv",
+      },
     ]);
     expect(tuningTrendPens("missing", context())).toEqual([]);
   });
 
   it("部品のペンは 2 本目を右の軸にし、各ペンの scale を縦軸の既定にする", () => {
-    const pens = tuningChartPens(tuningTrendPens("e", context()));
+    const { pens, data } = tuningChartModel(
+      tuningTrendPens("e", context()),
+      new Map(),
+      null,
+      undefined,
+    );
     expect(pens.map((pen) => [pen.id, pen.axis, pen.yMin, pen.yMax])).toEqual([
       ["pv", undefined, 0, 200],
       ["mv", "right", 0, 100],
     ]);
     expect(pens[0].label).toBe("PV（この窓で収集）");
+    expect(data).toBeNull();
   });
 
   it("Good でない値は null", () => {
@@ -195,5 +215,152 @@ describe("TuningCollector", () => {
     collector.clear();
     expect(collector.state).toBe("idle");
     expect(collector.startedMs).toBeUndefined();
+  });
+});
+
+// 記録のペン（instrument-faceplate §5、#311 F6b）。
+const historyContext = (
+  series: { seriesId: string; label: string }[],
+): HistoryContext => ({
+  version: 3,
+  kind: "historyContext",
+  contextId: "ctx",
+  historianNamespace: "ns",
+  projectId: "p",
+  projectRevision: 1,
+  series: series.map((row) => ({
+    ...row,
+    liveUnavailable: "recorderStopped" as const,
+  })),
+});
+
+describe("記録のペン", () => {
+  const pens = tuningTrendPens("e", context());
+
+  it("外部名が 1 つの系列にだけ当たる slot を記録のペンにする", () => {
+    expect(tuningRecordedPens(pens, undefined).size).toBe(0);
+    expect([
+      ...tuningRecordedPens(
+        pens,
+        historyContext([
+          { seriesId: "s.pv", label: "tag.pv" },
+          { seriesId: "s.mv1", label: "tag.mv" },
+          { seriesId: "s.mv2", label: "tag.mv" },
+        ]),
+      ),
+    ]).toEqual([["pv", "s.pv"]]);
+  });
+
+  it("記録のペンをその場の定義にし、保存の形の検査を通る", () => {
+    const ctx = historyContext([
+      { seriesId: "s.pv", label: "tag.pv" },
+      { seriesId: "s.mv", label: "tag.mv" },
+    ]);
+    const recorded = tuningRecordedPens(pens, ctx);
+    const definition = tuningTrendDefinition(
+      "0199f900-0000-7000-8000-000000000101",
+      pens,
+      recorded,
+      ctx,
+    )!;
+    expect(definition).toMatchObject({
+      id: "tuning.0199f900-0000-7000-8000-000000000101",
+      historianNamespace: "ns",
+      windowMs: 3_600_000,
+      mode: "minmax",
+      maxPointsPerSeries: 2000,
+    });
+    expect(definition.pens.map((pen) => pen.seriesId)).toEqual([
+      "s.pv",
+      "s.mv",
+    ]);
+    expect(
+      parseTrendDefinitions({
+        version: 1,
+        kind: "trendDefinitions",
+        definitions: [definition],
+      }).definitions[0],
+    ).toEqual(definition);
+    expect(tuningTrendDefinition("e", pens, new Map(), ctx)).toBeUndefined();
+  });
+
+  it("記録のペンは常時表示の segment ごとのペンで描き、窓で貯めた点と範囲を合わせる", () => {
+    const view = {
+      status: "running",
+      windowMs: 3_600_000,
+      mode: "minmax",
+      pens: [
+        { id: "a", seriesId: "s.pv" },
+        { id: "b", seriesId: "s.pv" },
+      ],
+      data: {
+        range: { startMs: 0, endMs: 5000 },
+        series: { a: { bins: [], binMs: 1000 }, b: { bins: [], binMs: 1000 } },
+      },
+    } as unknown as LiveTrendView;
+    const collector = new TuningCollector();
+    collector.start(4000);
+    collector.sample(4000, new Map([["mv", 1]]));
+    const model = tuningChartModel(
+      pens,
+      new Map([["pv", "s.pv"]]),
+      collector.data(),
+      view,
+    );
+    expect(model.pens.map((pen) => [pen.id, pen.label, pen.axis])).toEqual([
+      ["a", "PV（記録 1/2）", undefined],
+      ["b", "PV（記録 2/2）", undefined],
+      ["mv", "mv（この窓で収集）", "right"],
+    ]);
+    expect(model.data!.range).toEqual({ startMs: 0, endMs: 5000 });
+    expect(Object.keys(model.data!.series).sort()).toEqual(["a", "b", "mv"]);
+  });
+});
+
+describe("同じタグを割り付けた slot（#462 レビュー）", () => {
+  const shared = tuningTrendPens("e", context()).map((pen) => ({
+    ...pen,
+    externalName: "tag.shared",
+  }));
+  const ctx = historyContext([{ seriesId: "s.shared", label: "tag.shared" }]);
+
+  it("両方を記録のペンにし、定義には系列を 1 本だけ載せて保存の形の検査を通る", () => {
+    const recorded = tuningRecordedPens(shared, ctx);
+    expect([...recorded]).toEqual([
+      ["pv", "s.shared"],
+      ["mv", "s.shared"],
+    ]);
+    const definition = tuningTrendDefinition("e", shared, recorded, ctx)!;
+    expect(definition.pens.map((pen) => pen.seriesId)).toEqual(["s.shared"]);
+    expect(() =>
+      parseTrendDefinitions({
+        version: 1,
+        kind: "trendDefinitions",
+        definitions: [definition],
+      }),
+    ).not.toThrow();
+  });
+
+  it("2 つめの slot は別名の id で同じ系列を描く", () => {
+    const view = {
+      status: "running",
+      windowMs: 3_600_000,
+      mode: "minmax",
+      pens: [{ id: "a", seriesId: "s.shared" }],
+      data: {
+        range: { startMs: 0, endMs: 1000 },
+        series: { a: { bins: [], binMs: 1000 } },
+      },
+    } as unknown as LiveTrendView;
+    const model = tuningChartModel(
+      shared,
+      tuningRecordedPens(shared, ctx),
+      null,
+      view,
+    );
+    const ids = model.pens.map((pen) => pen.id);
+    expect(new Set(ids).size).toBe(2);
+    expect(ids[0]).toBe("a");
+    expect(model.data!.series[ids[1]]).toBe(model.data!.series.a);
   });
 });
