@@ -288,35 +288,55 @@ const chartPen = (
   ...(right ? { axis: "right" as const } : {}),
 });
 
+/** 図の左右の目盛の持ち主（slot の表示名）と、目盛の無いペンがあるか。 */
+export type TuningAxisOwners = {
+  left: string | null;
+  right: string | null;
+  unscaled: boolean;
+};
+
 /**
  * 部品へ渡すペンとデータ。記録のペンは常時表示の出力（segment ごとのペン）を、
- * それ以外は窓で貯めた点を使う。縦軸は 1 本目の slot が左、2 本目が右で、各ペンの
- * `scale` を既定にする。範囲は両方を合わせた範囲（取っていない時刻は描かない）。
+ * それ以外は窓で貯めた点を使う。縦軸は、図に実際に渡す slot の 1 本目が左、
+ * 2 本目が右で、各ペンの `scale` を既定にする（記録が未到着で描かない slot は
+ * 数えない）。範囲は両方を合わせた範囲（取っていない時刻は描かない）。
  */
 export function tuningChartModel(
   pens: readonly TuningTrendPen[],
   recorded: ReadonlyMap<string, string>,
   collected: TrendData | null,
   live: LiveTrendView | undefined,
-): { pens: TrendPen[]; data: TrendData | null } {
+): { pens: TrendPen[]; data: TrendData | null; owners: TuningAxisOwners } {
+  // slot ごとに図へ渡す部品を先に決める（記録のペンは届いた segment だけ）。
+  const drawn = pens
+    .map((pen) => {
+      const seriesId = recorded.get(pen.name);
+      return {
+        pen,
+        parts:
+          seriesId === undefined
+            ? null
+            : (live?.pens ?? []).filter((item) => item.seriesId === seriesId),
+      };
+    })
+    .filter((slot) => slot.parts === null || slot.parts.length > 0);
   const chart: TrendPen[] = [];
   /** 同じ系列を 2 つめ以降の slot で描くときの別名（部品のペンの id は一意）。 */
   const aliases: Record<string, TrendData["series"][string]> = {};
   const used = new Set<string>();
-  pens.forEach((pen, index) => {
+  drawn.forEach(({ pen, parts }, index) => {
     const right = index === 1;
     // 3 本以上のとき、左右の目盛の持ち主と目盛の無いペンを名前に出す（右は
     // 部品が「（右軸）」を足す）。目盛の無いペンは各自の範囲で描かれる。
     const axisNote =
-      pens.length < 3
+      drawn.length < 3
         ? ""
         : index === 0
           ? "・左の目盛"
           : right
             ? ""
             : "・目盛なし";
-    const seriesId = recorded.get(pen.name);
-    if (seriesId === undefined) {
+    if (parts === null) {
       chart.push(
         chartPen(
           pen,
@@ -327,9 +347,6 @@ export function tuningChartModel(
       );
       return;
     }
-    const parts = (live?.pens ?? []).filter(
-      (item) => item.seriesId === seriesId,
-    );
     parts.forEach((part, at) => {
       let id = part.id;
       if (used.has(id)) {
@@ -349,6 +366,11 @@ export function tuningChartModel(
       );
     });
   });
+  const owners: TuningAxisOwners = {
+    left: drawn[0]?.pen.label ?? null,
+    right: drawn[1]?.pen.label ?? null,
+    unscaled: drawn.length >= 3,
+  };
   const ranges = [collected?.range, live?.data?.range].filter(
     (range) => range !== undefined,
   );
@@ -365,7 +387,7 @@ export function tuningChartModel(
         },
       }
     : null;
-  return { pens: chart, data };
+  return { pens: chart, data, owners };
 }
 
 /** 縦軸スケールの手で入れた最小・最大（§5。窓の間だけで保存しない）。 */

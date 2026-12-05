@@ -111,7 +111,6 @@
   /** 選んだペン（既定は全部）。外したペンは描かないが貯めるのは続ける。 */
   let hidden = $state<ReadonlySet<string>>(new Set());
   const visiblePens = $derived(pens.filter((pen) => !hidden.has(pen.name)));
-  const visibleCount = $derived(visiblePens.length);
   /** 手で変えた縦軸（窓の間だけ）。 */
   let axes = $state.raw<ReadonlyMap<string, TuningAxisRange>>(new Map());
   const model = $derived(
@@ -424,10 +423,10 @@
         {/if}
       </section>
     {/if}
-    {#if visibleCount >= 3}
+    {#if model.owners.unscaled}
       <p class="note" data-tuning-axis-owners>
-        左の目盛は {visiblePens[0].label}、右の目盛は {visiblePens[1]
-          .label}。目盛なしのペンはそれぞれの範囲で描くので、図を指して凡例に出る実値で読んでください。
+        左の目盛は {model.owners.left}、右の目盛は {model.owners
+          .right}。目盛なしのペンはそれぞれの範囲で描くので、図を指して凡例に出る実値で読んでください。
       </p>
     {/if}
     {#each notes as note (note)}

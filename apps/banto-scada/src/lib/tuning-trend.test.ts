@@ -413,4 +413,40 @@ describe("3 本以上のペンの目盛の持ち主（#463 レビュー）", () 
       ),
     ).toEqual(["PV（この窓で収集）", "mv（この窓で収集）"]);
   });
+
+  it("記録が未到着で描かない slot は目盛の持ち主にも本数にも数えない", () => {
+    const three = [
+      ...tuningTrendPens("e", context()),
+      {
+        ...tuningTrendPens("e", context())[1],
+        name: "sv",
+        label: "SV",
+      },
+    ];
+    const recorded = new Map([["pv", "s.pv"]]);
+    const waiting = tuningChartModel(three, recorded, null, undefined);
+    expect(waiting.pens.map((pen) => [pen.label, pen.axis])).toEqual([
+      ["mv（この窓で収集）", undefined],
+      ["SV（この窓で収集）", "right"],
+    ]);
+    expect(waiting.owners).toEqual({
+      left: "mv",
+      right: "SV",
+      unscaled: false,
+    });
+    const view = {
+      pens: [{ id: "a", seriesId: "s.pv" }],
+      data: {
+        range: { startMs: 0, endMs: 1000 },
+        series: { a: { bins: [], binMs: 1000 } },
+      },
+    } as unknown as LiveTrendView;
+    const arrived = tuningChartModel(three, recorded, null, view);
+    expect(arrived.pens.map((pen) => [pen.label, pen.axis])).toEqual([
+      ["PV（記録・左の目盛）", undefined],
+      ["mv（この窓で収集）", "right"],
+      ["SV（この窓で収集・目盛なし）", undefined],
+    ]);
+    expect(arrived.owners).toEqual({ left: "PV", right: "mv", unscaled: true });
+  });
 });

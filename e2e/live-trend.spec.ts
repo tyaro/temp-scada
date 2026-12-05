@@ -1126,13 +1126,17 @@ test("the tuning window draws a recorded slot from the history and live (#311 F6
   );
   expect(query.seriesIds).toEqual(["s:pv"]);
   expect(query.toMs - query.fromMs).toBe(3_600_000);
+  const legend = window.getByRole("list", { name: "ペンの凡例" });
+  const owners = trend.locator("[data-tuning-axis-owners]");
   await liveHost(page, "replyAll", { value: 70 });
   feed = [{ seriesId: "s:pv", segmentId: "seg:pv", value: 71 }];
   await advance(page, 2000);
   feed = [];
-  const legend = window.getByRole("list", { name: "ペンの凡例" });
   await expect(legend).toContainText("PV（記録・左の目盛）");
-  await expect(legend).toContainText("SV（この窓で収集）");
+  await expect(legend).toContainText(/SV（この窓で収集） ?（右軸）/);
+  await expect(legend).toContainText("MV（この窓で収集・目盛なし）");
+  // #463 レビュー: 案内は図に渡したペンの並び（記録が届かない間の並びは単体試験）。
+  await expect(owners).toContainText("左の目盛は PV、右の目盛は SV");
   // 閉じると記録のペンの表示をやめる（購読は猶予の後に外れる）。
   await window.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(window).toHaveCount(0);
