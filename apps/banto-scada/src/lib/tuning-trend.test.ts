@@ -277,3 +277,51 @@ describe("記録のペン", () => {
     expect(Object.keys(model.data!.series).sort()).toEqual(["a", "b", "mv"]);
   });
 });
+
+describe("同じタグを割り付けた slot（#462 レビュー）", () => {
+  const shared = tuningTrendPens("e", context()).map((pen) => ({
+    ...pen,
+    externalName: "tag.shared",
+  }));
+  const ctx = historyContext([{ seriesId: "s.shared", label: "tag.shared" }]);
+
+  it("両方を記録のペンにし、定義には系列を 1 本だけ載せて保存の形の検査を通る", () => {
+    const recorded = tuningRecordedPens(shared, ctx);
+    expect([...recorded]).toEqual([
+      ["pv", "s.shared"],
+      ["mv", "s.shared"],
+    ]);
+    const definition = tuningTrendDefinition("e", shared, recorded, ctx)!;
+    expect(definition.pens.map((pen) => pen.seriesId)).toEqual(["s.shared"]);
+    expect(() =>
+      parseTrendDefinitions({
+        version: 1,
+        kind: "trendDefinitions",
+        definitions: [definition],
+      }),
+    ).not.toThrow();
+  });
+
+  it("2 つめの slot は別名の id で同じ系列を描く", () => {
+    const view = {
+      status: "running",
+      windowMs: 3_600_000,
+      mode: "minmax",
+      pens: [{ id: "a", seriesId: "s.shared" }],
+      data: {
+        range: { startMs: 0, endMs: 1000 },
+        series: { a: { bins: [], binMs: 1000 } },
+      },
+    } as unknown as LiveTrendView;
+    const model = tuningChartModel(
+      shared,
+      tuningRecordedPens(shared, ctx),
+      null,
+      view,
+    );
+    const ids = model.pens.map((pen) => pen.id);
+    expect(new Set(ids).size).toBe(2);
+    expect(ids[0]).toBe("a");
+    expect(model.data!.series[ids[1]]).toBe(model.data!.series.a);
+  });
+});

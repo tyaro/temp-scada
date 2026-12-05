@@ -73,7 +73,8 @@ const MAX_DEFINITION_PENS = 8;
 /**
  * 記録しているペン（slot の名前 → 系列 ID）。context の系列の `label` は外部名
  * なので、外部名が 1 つの系列にだけ当たる slot を記録のペンにする（§5 の案 A）。
- * 保存トレンド定義と同じく 8 本まで（超えた分は「この窓で収集」）。
+ * 保存トレンド定義と同じく系列は 8 本まで（超えた分は「この窓で収集」）。同じタグを
+ * 割り付けた slot は同じ系列を指す（定義では 1 本にまとめる）。
  */
 export function tuningRecordedPens(
   pens: readonly TuningTrendPen[],
@@ -82,12 +83,15 @@ export function tuningRecordedPens(
   const recorded = new Map<string, string>();
   if (!context) return recorded;
   for (const pen of pens) {
-    if (recorded.size >= MAX_DEFINITION_PENS) break;
     if (pen.externalName === null) continue;
     const series = context.series.filter(
       (row) => row.label === pen.externalName,
     );
-    if (series.length === 1) recorded.set(pen.name, series[0].seriesId);
+    if (series.length !== 1) continue;
+    const seriesId = series[0].seriesId;
+    const known = new Set(recorded.values());
+    if (!known.has(seriesId) && known.size >= MAX_DEFINITION_PENS) continue;
+    recorded.set(pen.name, seriesId);
   }
   return recorded;
 }
@@ -102,7 +106,14 @@ export function tuningTrendDefinition(
   recorded: ReadonlyMap<string, string>,
   context: HistoryContext,
 ): TrendDefinition | undefined {
-  const list = pens.filter((pen) => recorded.has(pen.name));
+  // 保存の形は同じ系列のペンを 2 本持てないので、系列ごとに最初の slot で 1 本。
+  const seen = new Set<string>();
+  const list = pens.filter((pen) => {
+    const seriesId = recorded.get(pen.name);
+    if (seriesId === undefined || seen.has(seriesId)) return false;
+    seen.add(seriesId);
+    return true;
+  });
   if (!list.length) return undefined;
   return {
     id: `tuning.${equipmentId}`.slice(0, 64),
@@ -268,6 +279,9 @@ export function tuningChartModel(
   live: LiveTrendView | undefined,
 ): { pens: TrendPen[]; data: TrendData | null } {
   const chart: TrendPen[] = [];
+  /** 同じ系列を 2 つめ以降の slot で描くときの別名（部品のペンの id は一意）。 */
+  const aliases: Record<string, TrendData["series"][string]> = {};
+  const used = new Set<string>();
   pens.forEach((pen, index) => {
     const right = index === 1;
     const seriesId = recorded.get(pen.name);
@@ -280,18 +294,24 @@ export function tuningChartModel(
     const parts = (live?.pens ?? []).filter(
       (item) => item.seriesId === seriesId,
     );
-    parts.forEach((part, at) =>
+    parts.forEach((part, at) => {
+      let id = part.id;
+      if (used.has(id)) {
+        id = JSON.stringify([part.id, pen.name]);
+        aliases[id] = live?.data?.series[part.id];
+      }
+      used.add(id);
       chart.push(
         chartPen(
           pen,
-          part.id,
+          id,
           parts.length > 1
             ? `${pen.label}（記録 ${at + 1}/${parts.length}）`
             : `${pen.label}（記録）`,
           right,
         ),
-      ),
-    );
+      );
+    });
   });
   const ranges = [collected?.range, live?.data?.range].filter(
     (range) => range !== undefined,
@@ -305,6 +325,7 @@ export function tuningChartModel(
         series: {
           ...(collected?.series ?? {}),
           ...(live?.data?.series ?? {}),
+          ...aliases,
         },
       }
     : null;
