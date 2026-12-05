@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import EquipmentOperationRows from "./EquipmentOperationRows.svelte";
   import EquipmentFaceplatePanel from "./EquipmentFaceplatePanel.svelte";
   import { equipmentFaceplatePanel } from "../faceplate-panel";
@@ -9,12 +10,17 @@
   } from "../operation-faceplate";
   import type { EquipmentContext } from "../symbol-slots";
   import type { Project } from "../project";
-  import { equipmentTuningTable, type TuningTab } from "../tuning-table";
+  import {
+    equipmentTuningTable,
+    type TuningRow,
+    type TuningTab,
+  } from "../tuning-table";
 
   /**
    * チューニングの窓の中身（instrument-faceplate §3、#311 F5a）。左に項目の表
    * （基本・全体のタブと選んだ行の説明）、右に小窓と同じ盤面と「閉じる」。
-   * 中央のトレンドの列は F6、セルからの書込みは F5b で足す。
+   * 中央のトレンドの列は F6 で足す。書ける数値の行は、データの欄から右の盤面と
+   * 同じ経路（入力の検査・確認の小窓・実行記録）で書ける（F5b）。
    */
   let {
     equipmentId,
@@ -58,6 +64,71 @@
   function showTab(next: TuningTab) {
     chosenTab = next;
     chosenRow = undefined;
+    editing = undefined;
+  }
+
+  /** 右の盤面の操作の部品。セルからの書込みはこの部品の検査と確認を使う（F5b）。 */
+  let operationPanel = $state<ReturnType<typeof EquipmentOperationRows>>();
+  let tableEl = $state<HTMLTableElement>();
+  /** 入力欄にしているデータの欄（行の名前）と、打っている値・検査の誤り。 */
+  let editing = $state<string>();
+  let draft = $state("");
+  let draftError = $state<string>();
+  /**
+   * データの欄を入力欄にできるか（§3）。Good の値を持つ、右の盤面の操作の行が
+   * 今押せる数値の行だけ。読むだけの窓（配置なし・操作の host なし）は書けない。
+   */
+  const editable = (row: TuningRow) =>
+    !!operations &&
+    !!placement &&
+    row.state === "good" &&
+    !!operationPanel?.canEditInput(row.name);
+  // 配置が替わったら（同じ窓を別の配置や一覧から開き直したとき）、セルの下書きを
+  // 持ち越さない。右の盤面の入力と同じ規則で、同じ配置からの前面化では保つ。
+  const placementKey = $derived(
+    placement ? `${placement.screenId}\u0000${placement.objectId}` : "",
+  );
+  $effect(() => {
+    placementKey;
+    untrack(() => {
+      editing = undefined;
+      draft = "";
+      draftError = undefined;
+    });
+  });
+  function startEdit(row: TuningRow) {
+    chosenRow = row.name;
+    if (editing === row.name || !editable(row)) return;
+    editing = row.name;
+    draft = row.value;
+    draftError = undefined;
+  }
+  function stopEdit() {
+    editing = undefined;
+    draftError = undefined;
+    tableEl?.focus();
+  }
+  function submitEdit(row: TuningRow) {
+    if (!operationPanel) return;
+    const error = operationPanel.submitInput(row.name, draft, tableEl ?? null);
+    if (error) {
+      draftError = error;
+      return;
+    }
+    // 確認の小窓へ進んだ。開く前に焦点を表へ移し、閉じたら表へ戻るようにする。
+    stopEdit();
+  }
+  function editKey(event: KeyboardEvent) {
+    // 表の行の移動や窓の Esc へ渡さない。
+    event.stopPropagation();
+    if (event.key === "Escape" && !event.isComposing) {
+      event.preventDefault();
+      stopEdit();
+    }
+  }
+  function focusInput(node: HTMLInputElement) {
+    node.focus();
+    node.select();
   }
   function tabKey(event: KeyboardEvent) {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -68,6 +139,16 @@
     document.getElementById(`${uid}-tab-${next}`)?.focus();
   }
   function rowKey(event: KeyboardEvent) {
+    if (event.target !== event.currentTarget) return;
+    if (
+      (event.key === "Enter" || event.key === "F2") &&
+      selected &&
+      !event.isComposing
+    ) {
+      event.preventDefault();
+      startEdit(selected);
+      return;
+    }
     const step = (
       { ArrowUp: -1, ArrowDown: 1 } as Record<string, number | undefined>
     )[event.key];
@@ -93,7 +174,7 @@
         aria-activedescendant={selected
           ? `${uid}-row-${selected.no}`
           : undefined}
-        aria-readonly="true"
+        bind:this={tableEl}
         onkeydown={rowKey}
       >
         <thead>
@@ -106,19 +187,56 @@
         </thead>
         <tbody>
           {#each rows as row (row.name)}
+            {@const canEdit = editable(row)}
             <tr
               id={`${uid}-row-${row.no}`}
               data-tuning-row={row.name}
               aria-selected={row === selected}
-              onclick={() => (chosenRow = row.name)}
+              onclick={() => {
+                if (editing !== row.name) editing = undefined;
+                chosenRow = row.name;
+              }}
             >
               <td class="no">{row.no}</td>
               <td>{row.label}</td>
               <td
                 class="value"
                 class:unavailable={row.state !== "good"}
-                data-tuning-value>{row.value}</td
+                class:editable={canEdit}
+                aria-readonly={canEdit ? "false" : "true"}
+                title={canEdit ? "押すか Enter で値を入れる" : undefined}
+                data-tuning-value
+                data-tuning-editable={canEdit ? "" : undefined}
+                onclick={() => startEdit(row)}
               >
+                {#if editing === row.name && canEdit}
+                  <form
+                    class="cell-edit"
+                    onsubmit={(event) => {
+                      event.preventDefault();
+                      submitEdit(row);
+                    }}
+                  >
+                    <input
+                      type="text"
+                      inputmode="decimal"
+                      aria-label={`${row.label}の値`}
+                      aria-invalid={draftError ? "true" : undefined}
+                      bind:value={draft}
+                      oninput={() => (draftError = undefined)}
+                      onkeydown={editKey}
+                      use:focusInput
+                    /><button type="submit">設定</button>
+                  </form>
+                  {#if draftError}<p
+                      class="cell-error"
+                      role="alert"
+                      data-tuning-error
+                    >
+                      {draftError}
+                    </p>{/if}
+                {:else}{row.value}{/if}
+              </td>
               <td>{row.unit ?? ""}</td>
             </tr>
           {/each}
@@ -166,6 +284,7 @@
     >
       {#if operations}
         <EquipmentOperationRows
+          bind:this={operationPanel}
           {equipmentId}
           {project}
           {equipmentContext}
@@ -245,6 +364,29 @@
   }
   .unavailable {
     color: var(--banto-text-muted);
+  }
+  /* 書けるデータの欄は入力欄に似せた枠で示す（書けない欄は今の表示のまま）。 */
+  .value.editable {
+    cursor: text;
+    box-shadow: inset 0 0 0 1px var(--banto-border);
+    background: var(--banto-surface);
+  }
+  .cell-edit {
+    display: flex;
+    gap: 4px;
+    justify-content: flex-end;
+  }
+  .cell-edit input {
+    width: 7em;
+    min-width: 0;
+    text-align: right;
+    font: inherit;
+  }
+  .cell-error {
+    margin: 2px 0 0;
+    color: var(--banto-danger, var(--banto-text));
+    white-space: normal;
+    text-align: left;
   }
   .empty {
     margin: 0.75rem;
