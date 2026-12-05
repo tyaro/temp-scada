@@ -116,7 +116,11 @@ for (const theme of ["light", "dark"] as const)
     // 値が来る前（Good でない）はどれも点けず、破線と「!」。
     await expect(shape).toHaveAttribute("data-switch-state", "unavailable");
     await expect(shape.locator("[data-switch-unavailable]")).toHaveCount(1);
-    await expect(buttons.locator('[data-switch-lit="true"]')).toHaveCount(0);
+    await expect(
+      shape.locator('g[data-switch-button][data-switch-lit="true"]'),
+    ).toHaveCount(0);
+    await expect(buttons.nth(0)).toHaveAttribute("data-switch-lit", "false");
+    await expect(buttons.nth(1)).toHaveAttribute("data-switch-lit", "false");
 
     // 模擬の書込みで running が Good の true になると「運転」が点く。
     await placement.click();
