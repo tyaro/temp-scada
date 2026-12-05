@@ -1246,15 +1246,15 @@
                       ></select
                     ></label
                   >
-                  <label class="full-width press-check"
-                    ><input
-                      type="checkbox"
+                  <label class="banto-field full-width"
+                    ><span class="banto-field-label">押したとき</span><select
+                      class="banto-field-control"
                       name="pressWrite"
-                      value="write"
-                      aria-label="押すとその場で書く"
-                      checked={selected.shape.press === "write"}
-                    /><span
-                      >押すとその場で書く（読取slotを表示元にしたときだけ）</span
+                      aria-label="押したとき"
+                      ><option value="">機器の小窓を開く</option><option
+                        value="write"
+                        >その場で書く（読取slotを表示元にしたときだけ）</option
+                      ></select
                     ></label
                   >
                   <p class="full-width tag-note">
@@ -2059,14 +2059,6 @@
   .table-grid-input {
     font-family: ui-monospace, monospace;
     tab-size: 8;
-  }
-  .press-check {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-  }
-  .press-check input {
-    width: auto;
   }
   .tag-note {
     font-size: 11px;

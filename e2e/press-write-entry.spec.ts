@@ -35,18 +35,31 @@ for (const theme of ["light", "dark"] as const)
     const object = sample.symbols[0].objects[5];
     await page.locator(`button[data-layer-id="${object.id}"]`).click();
     const form = page.locator('form[data-editor-form="object"]');
-    const press = form.getByLabel("押すとその場で書く", { exact: true });
-    await expect(press).not.toBeChecked();
-    await press.check();
+    const press = form.getByRole("combobox", {
+      name: "押したとき",
+      exact: true,
+    });
+    await expect(press).toHaveValue("");
+    // 触っていない Text は選んだだけで未適用にならない（下書きの基準値に入っている）。
+    const pending = page
+      .getByRole("complementary", { name: "プロパティパネル", exact: true })
+      .getByText("未適用の変更があります", { exact: true });
+    await expect(pending).toHaveCount(0);
+    await press.selectOption("write");
+    await expect(pending).toBeVisible();
+    // 保存済みの値へ戻すと未適用は消える。
+    await press.selectOption("");
+    await expect(pending).toHaveCount(0);
+    await press.selectOption("write");
     await apply(page);
-    await expect(press).toBeChecked();
+    await expect(press).toHaveValue("write");
     expect((await savedProject(page)).symbols[0].objects[5].shape.press).toBe(
       "write",
     );
     await page.getByRole("button", { name: "元に戻す", exact: true }).click();
-    await expect(press).not.toBeChecked();
+    await expect(press).toHaveValue("");
     await page.getByRole("button", { name: "やり直す", exact: true }).click();
-    await expect(press).toBeChecked();
+    await expect(press).toHaveValue("write");
     // 表示元を slot 以外へ変えて適用すると press も外れる。
     await form
       .getByRole("combobox", { name: "表示元", exact: true })
