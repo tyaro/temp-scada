@@ -40,13 +40,16 @@ for (const theme of ["light", "dark"] as const)
       exact: true,
     });
     await expect(press).toHaveValue("");
-    // 触っていない Text は未適用にならない（下書きの基準値に入っている）。
-    const other = sample.symbols[0].objects[4];
-    await page.locator(`button[data-layer-id="${other.id}"]`).click();
-    await expect(
-      page.getByRole("dialog", { name: "未適用の入力があります" }),
-    ).toHaveCount(0);
-    await page.locator(`button[data-layer-id="${object.id}"]`).click();
+    // 触っていない Text は選んだだけで未適用にならない（下書きの基準値に入っている）。
+    const pending = page
+      .getByRole("complementary", { name: "プロパティパネル", exact: true })
+      .getByText("未適用の変更があります", { exact: true });
+    await expect(pending).toHaveCount(0);
+    await press.selectOption("write");
+    await expect(pending).toBeVisible();
+    // 保存済みの値へ戻すと未適用は消える。
+    await press.selectOption("");
+    await expect(pending).toHaveCount(0);
     await press.selectOption("write");
     await apply(page);
     await expect(press).toHaveValue("write");
