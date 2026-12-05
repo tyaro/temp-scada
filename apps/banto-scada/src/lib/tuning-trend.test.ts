@@ -13,6 +13,8 @@ import {
   tuningTrendDefinition,
   tuningTrendPens,
   tuningTrendValues,
+  tuningAxisRange,
+  withTuningAxes,
 } from "./tuning-trend";
 
 // チューニングの窓のトレンド（instrument-faceplate §5、#311 F6a）。
@@ -362,5 +364,26 @@ describe("同じタグを割り付けた slot（#462 レビュー）", () => {
     expect(new Set(ids).size).toBe(2);
     expect(ids[0]).toBe("a");
     expect(model.data!.series[ids[1]]).toBe(model.data!.series.a);
+  });
+});
+
+describe("縦軸スケール（#311 F6c）", () => {
+  it("有限の数で最小が最大より小さいときだけ範囲にする", () => {
+    expect(tuningAxisRange(" 10 ", "90.5")).toEqual({ min: 10, max: 90.5 });
+    expect(tuningAxisRange("", "1")).toBe("最小と最大に数を入れてください");
+    expect(tuningAxisRange("a", "1")).toBe("最小と最大に数を入れてください");
+    expect(tuningAxisRange("5", "5")).toBe("最小は最大より小さくしてください");
+  });
+
+  it("手で変えたペンだけ縦軸を替え、部品のペンの縦軸になる", () => {
+    const pens = withTuningAxes(
+      tuningTrendPens("e", context()),
+      new Map([["pv", { min: 50, max: 100 }]]),
+    );
+    const model = tuningChartModel(pens, new Map(), null, undefined);
+    expect(model.pens.map((pen) => [pen.id, pen.yMin, pen.yMax])).toEqual([
+      ["pv", 50, 100],
+      ["mv", 0, 100],
+    ]);
   });
 });

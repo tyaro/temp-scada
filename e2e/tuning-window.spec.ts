@@ -383,3 +383,77 @@ test("tuning windows share the four-window limit and front an open one", async (
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-preview-popup]")).toHaveCount(4);
 });
+
+// #311 F6c: 縦軸スケール（窓の間だけ）と、いま収集している窓の一覧。
+test("the tuning trend changes the vertical axis and lists collecting windows", async ({
+  page,
+}) => {
+  await start(page, "light");
+  const first = await openFromPlacement(page, tic.id);
+  const second = await openFromPlacement(page, tic2.id);
+  await pressDetail(first);
+  await pressDetail(second);
+  const one = tuningWindow(page, tic.id);
+  const two = tuningWindow(page, tic2.id);
+  const legend = (window: Locator) =>
+    window.getByRole("list", { name: "ペンの凡例" });
+
+  const startIn = (window: Locator) =>
+    window.locator("[data-tuning-trend-start]").click();
+  // 後から開いた窓（TIC-02）が前にあるうちに収集を始め、TIC-01 の窓を前へ出す。
+  await startIn(two);
+  await pressDetail(first);
+
+  // 縦軸: 最小が最大以上なら誤りで変えない。正しければ凡例の範囲が変わる。
+  await one.locator("[data-tuning-axes-toggle]").click();
+  const axes = one.getByRole("form", { name: "縦軸スケール" });
+  await axes.getByLabel("PVの最小").fill("120");
+  await axes.getByLabel("PVの最大").fill("100");
+  await axes.getByRole("button", { name: "適用", exact: true }).click();
+  await expect(axes.getByRole("alert")).toContainText("最小は最大より小さく");
+  await axes.getByLabel("PVの最小").fill("50");
+  await axes.getByRole("button", { name: "適用", exact: true }).click();
+  await expect(axes).toHaveCount(0);
+  await expect(legend(one)).toContainText("50.0〜100.0");
+  await expect(one.locator("[data-tuning-axes-toggle]")).toContainText(
+    "変更あり",
+  );
+  // 既定に戻す。
+  await one.locator("[data-tuning-axes-toggle]").click();
+  await axes.getByRole("button", { name: "既定に戻す", exact: true }).click();
+  await expect(legend(one)).toContainText("0.0〜200.0");
+
+  // 収集中一覧: 2 つの窓で開始すると両方載り、一覧から止められる。
+  await startIn(one);
+  await one.locator("[data-tuning-collections-toggle]").click();
+  const list = one.getByRole("region", { name: "収集中一覧" });
+  await expect(list.locator("[data-tuning-collection]")).toHaveCount(2);
+  await expect(one.locator("[data-tuning-collections-toggle]")).toContainText(
+    "（2）",
+  );
+  const row = list.locator(`[data-tuning-collection="${tic2.id}"]`);
+  await expect(row).toContainText("TIC-02");
+  // 前面へ: もう一方の窓が前に出る。
+  await row.getByRole("button", { name: "前面へ", exact: true }).click();
+  await expect(two).toHaveCSS("z-index", "4");
+  // 停止: その窓の収集が止まり、一覧から外れる。
+  await row
+    .getByRole("button", { name: "停止", exact: true })
+    .dispatchEvent("click");
+  await expect(two.locator("[data-tuning-trend-state]")).toHaveAttribute(
+    "data-tuning-trend-state",
+    "stopped",
+  );
+  await expect(list.locator("[data-tuning-collection]")).toHaveCount(1);
+  // 窓を閉じると外れる。
+  await one
+    .getByRole("button", { name: "閉じる", exact: true })
+    .dispatchEvent("click");
+  await expect(one).toHaveCount(0);
+  await two.locator("[data-tuning-collections-toggle]").click();
+  await expect(
+    two
+      .getByRole("region", { name: "収集中一覧" })
+      .locator("[data-tuning-collection]"),
+  ).toHaveCount(0);
+});

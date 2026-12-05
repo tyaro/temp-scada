@@ -352,3 +352,35 @@ export function tuningChartModel(
     : null;
   return { pens: chart, data };
 }
+
+/** 縦軸スケールの手で入れた最小・最大（§5。窓の間だけで保存しない）。 */
+export type TuningAxisRange = { min: number; max: number };
+
+/**
+ * 縦軸スケールの入力を読む。両方とも有限の数で、最小が最大より小さいときだけ
+ * 範囲を返し、それ以外は誤りの文を返す。
+ */
+export function tuningAxisRange(
+  minText: string,
+  maxText: string,
+): TuningAxisRange | string {
+  const read = (text: string) =>
+    text.trim() === "" ? Number.NaN : Number(text.trim());
+  const min = read(minText);
+  const max = read(maxText);
+  if (!Number.isFinite(min) || !Number.isFinite(max))
+    return "最小と最大に数を入れてください";
+  if (min >= max) return "最小は最大より小さくしてください";
+  return { min, max };
+}
+
+/** 手で変えた縦軸をペンに当てる（無いペンは `scale` のまま）。 */
+export function withTuningAxes(
+  pens: readonly TuningTrendPen[],
+  axes: ReadonlyMap<string, TuningAxisRange>,
+): TuningTrendPen[] {
+  return pens.map((pen) => {
+    const axis = axes.get(pen.name);
+    return axis ? { ...pen, min: axis.min, max: axis.max } : pen;
+  });
+}
