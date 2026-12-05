@@ -25,7 +25,7 @@
 - 機器の小窓は §1 の盤面（`EquipmentFaceplatePanel` と `EquipmentOperationRows`、F4b）だけを出す。以前の読取の一覧（`EquipmentReadDetails`）は 2026-12-05 オーナーの決定で小窓から外した。図面の使用先は機器台帳から開く。
 - 液位（`level`、[設計](../graphics/level.md)）は数値を比例の棒で描き、欠測・範囲外を実在の値に見せない規則（`levelFromSlot`）を持つ。
 - 機器に結び付けた Symbol を押すと、その機器の小窓が開く（Symbol の中の数値の Text を押しても同じ）。画面直下の Text は機器を持たないので開かない。
-- 表示プレビュー上段の「機器一覧」から機器を選んで小窓を開く（唯一のボタン。[機器の読取詳細](../equipment/equipment-read-details.md)）。Runtime には無い。配置なしで開いた小窓の操作の行は押せない（O3c-1「配置から開いたときだけ操作できます」）。
+- 一覧から機器を選んで小窓を開く入口は、Editor では表示プレビュー上段の「機器一覧」、Runtime では運転表示上段の「機器一覧」（どちらもボタンはこれだけ。[機器の読取詳細](../equipment/equipment-read-details.md)）。どちらの一覧からでも、配置なしで開いた小窓の操作の行は押せない（O3c-1「配置から開いたときだけ操作できます」）。
 - トレンドは `@banto-industrial/trend`（`trend-v0.2.0`）。画面に置いたトレンドは、host が適用している記録の対応から系列を引いて常時描く（[常時表示](historian-live-trend.md)の案 A）。履歴の窓（HistoryWorkspace）は期間を選んで描く。縦の目盛は値から自動で決め、手で設定する欄と CSV の書出しは無い。
 
 ## 決めること（推奨）
