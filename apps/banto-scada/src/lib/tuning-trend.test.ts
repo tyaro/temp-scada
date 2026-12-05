@@ -387,3 +387,30 @@ describe("縦軸スケール（#311 F6c）", () => {
     ]);
   });
 });
+
+describe("3 本以上のペンの目盛の持ち主（#463 レビュー）", () => {
+  it("1 本目に左の目盛、3 本目以降に目盛なしを名前に出し、2 本なら出さない", () => {
+    const three = [
+      ...tuningTrendPens("e", context()),
+      {
+        ...tuningTrendPens("e", context())[1],
+        name: "sv",
+        label: "SV",
+      },
+    ];
+    expect(
+      tuningChartModel(three, new Map(), null, undefined).pens.map(
+        (pen) => pen.label,
+      ),
+    ).toEqual([
+      "PV（この窓で収集・左の目盛）",
+      "mv（この窓で収集）",
+      "SV（この窓で収集・目盛なし）",
+    ]);
+    expect(
+      tuningChartModel(three.slice(0, 2), new Map(), null, undefined).pens.map(
+        (pen) => pen.label,
+      ),
+    ).toEqual(["PV（この窓で収集）", "mv（この窓で収集）"]);
+  });
+});

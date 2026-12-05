@@ -318,7 +318,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(state).toContainText(/[2-9] 点|\d{2,} 点/, { timeout: 5000 });
     await expect(
       window.getByRole("list", { name: "ペンの凡例" }),
-    ).toContainText("PV（この窓で収集）");
+    ).toContainText("PV（この窓で収集・左の目盛）");
     // 外したペンは描かない。
     await trend.locator('[data-tuning-pen="mv"] input').uncheck();
     await expect(
@@ -456,4 +456,71 @@ test("the tuning trend changes the vertical axis and lists collecting windows", 
       .getByRole("region", { name: "収集中一覧" })
       .locator("[data-tuning-collection]"),
   ).toHaveCount(0);
+});
+
+// #311 F6c レビュー: ペンが 3 本以上のとき、左右の目盛の持ち主と目盛の無いペンを
+// 出す。目盛の無いペンはそれぞれの範囲で描かれ、カーソルは実値を返す。
+test("with three pens the axis owners are named and the cursor reads real values", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await start(page, "light");
+  expect(
+    await send(page, 2, {
+      "TIC-01.pv": 25,
+      "TIC-01.sv": 250,
+      "TIC-01.mv": 750,
+      "TIC-01.mode": 2,
+    }),
+  ).toBe(true);
+  const popup = await openFromPlacement(page, tic.id);
+  await popup.getByRole("button", { name: "詳細", exact: true }).click();
+  const window = tuningWindow(page, tic.id);
+  const trend = window.getByRole("region", { name: "トレンド" });
+  // PV 0–100・SV 0–500・MV 0–1,000 にする。
+  await trend.locator("[data-tuning-axes-toggle]").click();
+  const axes = trend.getByRole("form", { name: "縦軸スケール" });
+  for (const [label, max] of [
+    ["PV", "100"],
+    ["SV", "500"],
+    ["MV", "1000"],
+  ] as const) {
+    await axes.getByLabel(`${label}の最小`).fill("0");
+    await axes.getByLabel(`${label}の最大`).fill(max);
+  }
+  await axes.getByRole("button", { name: "適用", exact: true }).click();
+  const owners = trend.locator("[data-tuning-axis-owners]");
+  await expect(owners).toContainText("左の目盛は PV、右の目盛は SV");
+  const legend = window.getByRole("list", { name: "ペンの凡例" });
+  await expect(legend).toContainText("PV（この窓で収集・左の目盛）");
+  await expect(legend).toContainText("MV（この窓で収集・目盛なし）");
+
+  const t = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(t + 2000);
+  await trend.locator("[data-tuning-trend-start]").click();
+  await page.clock.runFor(3000);
+  await expect(trend.locator("[data-tuning-trend-state]")).toContainText(
+    "4 点",
+  );
+  const mvValue = () =>
+    legend
+      .locator("li", { hasText: "MV（" })
+      .locator(".bi-trend__value")
+      .first();
+  /** 描画域の右端（最後の点）を指す。 */
+  async function pointLatest() {
+    const grid = (await window
+      .locator("line.bi-trend__grid")
+      .first()
+      .boundingBox())!;
+    await page.mouse.move(grid.x + grid.width - 2, grid.y);
+  }
+  await pointLatest();
+  await expect(mvValue()).toContainText("750");
+  // PV を隠すと左が SV・右が MV になり、MV のカーソルは同じ実値のまま。
+  await trend.locator('[data-tuning-pen="pv"] input').uncheck();
+  await expect(owners).toHaveCount(0);
+  await expect(legend).toContainText("MV（この窓で収集）");
+  await pointLatest();
+  await expect(mvValue()).toContainText("750");
 });

@@ -1131,9 +1131,70 @@ test("the tuning window draws a recorded slot from the history and live (#311 F6
   await advance(page, 2000);
   feed = [];
   const legend = window.getByRole("list", { name: "ペンの凡例" });
-  await expect(legend).toContainText("PV（記録）");
+  await expect(legend).toContainText("PV（記録・左の目盛）");
   await expect(legend).toContainText("SV（この窓で収集）");
   // 閉じると記録のペンの表示をやめる（購読は猶予の後に外れる）。
   await window.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(window).toHaveCount(0);
+});
+
+// #311 F6c レビュー: 「開始」の後に記録の context が届き、全部の slot が記録の
+// ペンになったら、点の増えない「この窓で収集」を止めて収集中一覧から外す。
+test("the tuning trend stops collecting when every slot turns out recorded (#311 F6c)", async ({
+  page,
+}) => {
+  const tic = "0199f900-0000-7000-8000-000000000201";
+  const series = (["PV", "SV", "MV"] as const).map((name): ContextSeries => ({
+    seriesId: `s:${name}`,
+    label: `Sample.Loop1.${name}`,
+    live: {
+      segmentId: `seg:${name}`,
+      valueType: "number",
+      unit: null,
+      periodMs: 1000,
+    },
+  }));
+  await mockHost(page, instrument, series, instrument.manifest.projectId);
+  await page.clock.install({ time: T0 });
+  await page.goto("/runtime.html");
+  await expect(page.getByTestId("operator-frame")).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.clock.pauseAt(NOW);
+  await expect
+    .poll(() => hostValue<number>(page, "contextCalls"))
+    .toBeGreaterThan(0);
+  // context はまだ返さない（全部「この窓で収集」）。
+  await page
+    .getByTestId("operator-frame")
+    .locator('g[data-object-id="0199f900-0000-7000-8000-000000000501"]')
+    .first()
+    .click();
+  await page
+    .locator(`[data-preview-popup="${tic}"][data-popup-kind="equipment"]`)
+    .getByRole("button", { name: "詳細", exact: true })
+    .click();
+  const window = page.locator(
+    `[data-preview-popup="${tic}"][data-popup-kind="tuning"]`,
+  );
+  const trend = window.getByRole("region", { name: "トレンド" });
+  await expect(
+    trend.locator("[data-tuning-pen] [data-tuning-pen-source]"),
+  ).toHaveText(["この窓で収集", "この窓で収集", "この窓で収集"]);
+  await trend.locator("[data-tuning-trend-start]").click();
+  await expect(trend.locator("[data-tuning-trend-state]")).toHaveAttribute(
+    "data-tuning-trend-state",
+    "collecting",
+  );
+  const toggle = trend.locator("[data-tuning-collections-toggle]");
+  await expect(toggle).toContainText("（1）");
+
+  // context が届くと全部記録のペンになり、収集は止まって一覧から外れる。
+  await liveHost(page, "releaseContext");
+  await advance(page, 1000);
+  await expect(
+    trend.locator("[data-tuning-pen] [data-tuning-pen-source]"),
+  ).toHaveText(["記録", "記録", "記録"]);
+  await expect(toggle).toContainText("（0）");
+  await expect(trend.locator("[data-tuning-trend-start]")).toHaveCount(0);
 });

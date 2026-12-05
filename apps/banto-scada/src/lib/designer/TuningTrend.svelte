@@ -110,14 +110,13 @@
 
   /** 選んだペン（既定は全部）。外したペンは描かないが貯めるのは続ける。 */
   let hidden = $state<ReadonlySet<string>>(new Set());
+  const visiblePens = $derived(pens.filter((pen) => !hidden.has(pen.name)));
+  const visibleCount = $derived(visiblePens.length);
   /** 手で変えた縦軸（窓の間だけ）。 */
   let axes = $state.raw<ReadonlyMap<string, TuningAxisRange>>(new Map());
   const model = $derived(
     tuningChartModel(
-      withTuningAxes(
-        pens.filter((pen) => !hidden.has(pen.name)),
-        axes,
-      ),
+      withTuningAxes(visiblePens, axes),
       recorded,
       collected,
       view,
@@ -173,6 +172,13 @@
   }
   function tick() {
     nowMs = Date.now();
+    // 窓で集める slot が無くなった（記録の対応が後から届き、全部記録のペンに
+    // なった）ら、点の増えない収集を続けず止める（一覧からも外れる）。
+    if (!collectedPens.length && collector.state === "collecting") {
+      collector.stop();
+      refresh();
+      return;
+    }
     if (
       collector.sample(
         nowMs,
@@ -417,6 +423,12 @@
           <p class="note">いま収集している窓はありません。</p>
         {/if}
       </section>
+    {/if}
+    {#if visibleCount >= 3}
+      <p class="note" data-tuning-axis-owners>
+        左の目盛は {visiblePens[0].label}、右の目盛は {visiblePens[1]
+          .label}。目盛なしのペンはそれぞれの範囲で描くので、図を指して凡例に出る実値で読んでください。
+      </p>
     {/if}
     {#each notes as note (note)}
       <p class="note" data-tuning-trend-note>{note}</p>

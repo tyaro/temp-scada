@@ -305,10 +305,25 @@ export function tuningChartModel(
   const used = new Set<string>();
   pens.forEach((pen, index) => {
     const right = index === 1;
+    // 3 本以上のとき、左右の目盛の持ち主と目盛の無いペンを名前に出す（右は
+    // 部品が「（右軸）」を足す）。目盛の無いペンは各自の範囲で描かれる。
+    const axisNote =
+      pens.length < 3
+        ? ""
+        : index === 0
+          ? "・左の目盛"
+          : right
+            ? ""
+            : "・目盛なし";
     const seriesId = recorded.get(pen.name);
     if (seriesId === undefined) {
       chart.push(
-        chartPen(pen, pen.name, `${pen.label}（この窓で収集）`, right),
+        chartPen(
+          pen,
+          pen.name,
+          `${pen.label}（この窓で収集${axisNote}）`,
+          right,
+        ),
       );
       return;
     }
@@ -327,8 +342,8 @@ export function tuningChartModel(
           pen,
           id,
           parts.length > 1
-            ? `${pen.label}（記録 ${at + 1}/${parts.length}）`
-            : `${pen.label}（記録）`,
+            ? `${pen.label}（記録 ${at + 1}/${parts.length}${axisNote}）`
+            : `${pen.label}（記録${axisNote}）`,
           right,
         ),
       );
