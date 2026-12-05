@@ -5,13 +5,11 @@
 //! step 2 and again just before step 8's lock, so a condition that changed
 //! after the faceplate showed it is never written past. Anything that is not
 //! a Good value in the list — the slot unadopted, the Hub not answering, a
-//! value it cannot read — is `condition_not_met` (fail closed). A value of
-//! a simulated source (`simulation`, `derived_simulation`) never meets it:
-//! the condition stands for the plant's state, which a simulated value is
-//! not, and the Hub may switch the written tag between simulated and real
-//! after any check here, so no exception is made for a simulated target
-//! (owner review of #453). The Editor's simulated writes (TS
-//! `operation-simulation.ts`) never reach here and keep their values.
+//! value it cannot read — is `condition_not_met` (fail closed). The value's
+//! source is not looked at: a value the Hub simulates meets the condition
+//! like a real one (2026-12-05 owner decision — whether a value is simulated
+//! is the Hub's concern, and keeping development and production apart is
+//! people's, so SCADA makes no exception for it).
 use std::time::Duration;
 
 use banto_tagclient::{
@@ -71,17 +69,6 @@ pub fn condition_of(kind: &Value, equipment: &Value, slot: &Value) -> Option<Con
             .map(str::to_owned)
     });
     Some(Condition { tag, values })
-}
-
-/// Whether the condition's value may stand for the plant's state: a value
-/// of a simulated source never does, whatever tag is written.
-pub fn source_allowed(entry: Option<&ValueEntry>) -> bool {
-    !entry.is_some_and(|entry| {
-        matches!(
-            entry.value_source,
-            ValueSource::Simulation | ValueSource::DerivedSimulation
-        )
-    })
 }
 
 /// Whether the value read for the condition's tag meets it. Read as the
@@ -167,7 +154,6 @@ pub async fn condition_met(
             let entry = snapshot.values.iter().find(|entry| entry.tag == tag);
             snapshot_matches(&catalog, &snapshot)
                 && condition_tag_readable(condition, &catalog)
-                && source_allowed(entry)
                 && condition_holds(condition, entry)
         }
         _ => false,
@@ -210,9 +196,7 @@ pub async fn conditions_met(
                 .tag
                 .as_deref()
                 .and_then(|tag| snapshot.values.iter().find(|entry| entry.tag == tag));
-            condition_tag_readable(condition, catalog)
-                && source_allowed(entry)
-                && condition_holds(condition, entry)
+            condition_tag_readable(condition, catalog) && condition_holds(condition, entry)
         })
         .collect()
 }
