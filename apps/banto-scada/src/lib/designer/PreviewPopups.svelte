@@ -276,7 +276,9 @@
       rank={windows.findIndex((w) => popupKey(w) === popupKey(entry))}
       {images}
       {readings}
-      live={entry.kind === "screen" ? live : undefined}
+      live={entry.kind === "screen" || entry.kind === "tuning"
+        ? live
+        : undefined}
       onfront={() => front(entry.targetId, entry.kind)}
       onframe={(value) => frame(entry.targetId, entry.kind, value)}
       onclose={() => close(entry.targetId, entry.kind)}

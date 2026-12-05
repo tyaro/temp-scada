@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import base from "../examples/trend.project.json" with { type: "json" };
+import instrument from "../examples/instrument-faceplate.project.json" with { type: "json" };
 
 /**
  * The always-on trend of the Runtime window (historian-live-trend §3.5, §4 L4,
@@ -89,6 +90,7 @@ async function mockHost(
   page: Page,
   projectJson: unknown,
   series: ContextSeries[],
+  projectId = base.manifest.projectId,
 ) {
   await page.addInitScript(
     ({ projectText, projectId, namespace, series }) => {
@@ -344,7 +346,7 @@ async function mockHost(
     },
     {
       projectText: JSON.stringify(projectJson),
-      projectId: base.manifest.projectId,
+      projectId,
       namespace: NAMESPACE,
       series,
     },
@@ -355,8 +357,13 @@ const T0 = Date.UTC(2026, 11, 2, 0, 0, 0);
 /** The fake time once paused (well after the page settled). */
 const NOW = T0 + 120_000;
 
-async function open(page: Page, projectJson: unknown, series: ContextSeries[]) {
-  await mockHost(page, projectJson, series);
+async function open(
+  page: Page,
+  projectJson: unknown,
+  series: ContextSeries[],
+  projectId?: string,
+) {
+  await mockHost(page, projectJson, series, projectId);
   await page.clock.install({ time: T0 });
   await page.goto("/runtime.html");
   await expect(page.getByTestId("operator-frame")).toBeVisible({
@@ -1071,4 +1078,62 @@ test("while the window is hidden the drawing is not rebuilt", async ({
   });
   await advance(page, 5000);
   expect(await lines(placement)).not.toEqual(before);
+});
+
+// #311 F6b（instrument-faceplate §5）: チューニングの窓のトレンドは、記録の対応に
+// 外部名がある slot を常時表示と同じ口で過去 1 時間から描き、それ以外は「この窓で
+// 収集」のまま。
+test("the tuning window draws a recorded slot from the history and live (#311 F6b)", async ({
+  page,
+}) => {
+  const tic = "0199f900-0000-7000-8000-000000000201";
+  const pv: ContextSeries = {
+    seriesId: "s:pv",
+    label: "Sample.Loop1.PV",
+    live: {
+      segmentId: "seg:pv",
+      valueType: "number",
+      unit: "℃",
+      periodMs: 1000,
+    },
+  };
+  await open(page, instrument, [pv], instrument.manifest.projectId);
+  await page
+    .getByTestId("operator-frame")
+    .locator('g[data-object-id="0199f900-0000-7000-8000-000000000501"]')
+    .first()
+    .click();
+  const popup = page.locator(
+    `[data-preview-popup="${tic}"][data-popup-kind="equipment"]`,
+  );
+  await popup.getByRole("button", { name: "詳細", exact: true }).click();
+  const window = page.locator(
+    `[data-preview-popup="${tic}"][data-popup-kind="tuning"]`,
+  );
+  const trend = window.getByRole("region", { name: "トレンド" });
+  await expect(trend).toBeVisible();
+  // PV は記録、SV・MV はこの窓で収集。
+  await expect(
+    trend.locator("[data-tuning-pen] [data-tuning-pen-source]"),
+  ).toHaveText(["記録", "この窓で収集", "この窓で収集"]);
+  // 記録のペンだけを購読し、過去 1 時間を読む。
+  await advance(page, 0);
+  await expect
+    .poll(() => hostValue<any[]>(page, "starts"))
+    .toContainEqual(expect.objectContaining({ seriesIds: ["s:pv"] }));
+  const [query] = (await openQueries(page)).filter((q) =>
+    q.seriesIds.includes("s:pv"),
+  );
+  expect(query.seriesIds).toEqual(["s:pv"]);
+  expect(query.toMs - query.fromMs).toBe(3_600_000);
+  await liveHost(page, "replyAll", { value: 70 });
+  feed = [{ seriesId: "s:pv", segmentId: "seg:pv", value: 71 }];
+  await advance(page, 2000);
+  feed = [];
+  const legend = window.getByRole("list", { name: "ペンの凡例" });
+  await expect(legend).toContainText("PV（記録）");
+  await expect(legend).toContainText("SV（この窓で収集）");
+  // 閉じると記録のペンの表示をやめる（購読は猶予の後に外れる）。
+  await window.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(window).toHaveCount(0);
 });

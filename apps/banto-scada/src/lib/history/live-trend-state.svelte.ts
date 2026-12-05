@@ -10,6 +10,7 @@ import {
   type LiveTrendView,
 } from "./live-trend-controller";
 import { livePathOfKey, livePathRank } from "./live-demand";
+import type { HistoryContext } from "./workspace-model";
 
 /**
  * What a trend placement sees of the controller (#359 L4c): the views by
@@ -18,6 +19,11 @@ import { livePathOfKey, livePathRank } from "./live-demand";
  */
 export interface LiveTrendHost {
   readonly views: Readonly<Record<string, LiveTrendView>>;
+  /**
+   * The context the controller runs on (reactive). The tuning window finds its
+   * recorded slots here by external name (instrument-faceplate §5, #311 F6b).
+   */
+  readonly context: HistoryContext | undefined;
   show(placement: LiveTrendShow): void;
   hide(key: string): void;
 }
@@ -29,8 +35,12 @@ export function createLiveTrendState(
   deps: Omit<LiveTrendControllerDeps, "onChange">,
 ) {
   let views = $state.raw<Readonly<Record<string, LiveTrendView>>>({});
+  let context = $state.raw<HistoryContext | undefined>();
   const controller = new LiveTrendController({
     ...deps,
+    onContext(next) {
+      context = next;
+    },
     onChange(key, view) {
       const next = { ...views };
       if (view) next[key] = view;
@@ -53,6 +63,9 @@ export function createLiveTrendState(
   const host: LiveTrendHost = {
     get views() {
       return views;
+    },
+    get context() {
+      return context;
     },
     show(placement) {
       if (pending.length === 0) queueMicrotask(flush);

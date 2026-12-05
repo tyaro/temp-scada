@@ -1,4 +1,7 @@
 import type { TrendData, TrendPen } from "@banto-industrial/trend";
+import type { LiveTrendView } from "./history/live-trend-controller";
+import type { HistoryContext } from "./history/workspace-model";
+import type { TrendDefinition } from "./trend-definitions";
 import type { EquipmentSlot, SlotScale } from "./equipment";
 import { equipmentReadDetails } from "./equipment-read-details";
 import { slotHeading } from "./faceplate-bars";
@@ -7,7 +10,8 @@ import type { EquipmentContext } from "./symbol-slots";
 /**
  * チューニングの窓のトレンド（instrument-faceplate §5、#311 F6a）。
  * ペンは `scale` を持つ採用した number slot。記録していない値は「開始」から
- * 窓の間だけ端末で貯める（この窓で収集）。記録のペン（履歴から過去を描く）は F6b。
+ * 窓の間だけ端末で貯める（この窓で収集）。記録している slot（記録の対応に外部名が
+ * ある slot）は、常時表示と同じ口で開いたときから過去を描いて右へ伸ばす（F6b）。
  */
 
 /** 収集の周期（ミリ秒）。1 秒ごとに今の読取の値を 1 点取る。 */
@@ -25,6 +29,8 @@ export type TuningTrendPen = {
   max: number;
   /** 宣言の順のテーマのグラフの色の枠（1 から）。 */
   colorSlot: number;
+  /** 割り付けたタグの外部名。記録の系列を引く鍵（未割付は null）。 */
+  externalName: string | null;
 };
 
 type ScaledSlot = EquipmentSlot & { scale: SlotScale };
@@ -39,7 +45,9 @@ export function tuningTrendPens(
 ): TuningTrendPen[] {
   const details = equipmentReadDetails(equipmentId, context);
   if (!details) return [];
-  const adopted = new Set(details.rows.map((row) => row.name));
+  const adopted = new Map(
+    details.rows.map((row) => [row.name, row.externalName]),
+  );
   return details.type.slots
     .filter(scaled)
     .filter((slot) => adopted.has(slot.name))
@@ -53,7 +61,63 @@ export function tuningTrendPens(
       min: slot.scale.min,
       max: slot.scale.max,
       colorSlot: (index % 16) + 1,
+      externalName: adopted.get(slot.name) ?? null,
     }));
+}
+
+/** 過去を描く幅（1 時間、§5 の既定）。 */
+export const TUNING_HISTORY_MS = 60 * 60 * 1000;
+/** 保存トレンド定義の上限と同じ、1 つの定義に載せるペンの数。 */
+const MAX_DEFINITION_PENS = 8;
+
+/**
+ * 記録しているペン（slot の名前 → 系列 ID）。context の系列の `label` は外部名
+ * なので、外部名が 1 つの系列にだけ当たる slot を記録のペンにする（§5 の案 A）。
+ * 保存トレンド定義と同じく 8 本まで（超えた分は「この窓で収集」）。
+ */
+export function tuningRecordedPens(
+  pens: readonly TuningTrendPen[],
+  context: HistoryContext | undefined,
+): Map<string, string> {
+  const recorded = new Map<string, string>();
+  if (!context) return recorded;
+  for (const pen of pens) {
+    if (recorded.size >= MAX_DEFINITION_PENS) break;
+    if (pen.externalName === null) continue;
+    const series = context.series.filter(
+      (row) => row.label === pen.externalName,
+    );
+    if (series.length === 1) recorded.set(pen.name, series[0].seriesId);
+  }
+  return recorded;
+}
+
+/**
+ * 記録のペンをその場の定義にする（Project には入れない）。ID は機器ごと。
+ * 色は保存の形のために置くだけで、描くときはテーマの枠（`colorSlot`）を使う。
+ */
+export function tuningTrendDefinition(
+  equipmentId: string,
+  pens: readonly TuningTrendPen[],
+  recorded: ReadonlyMap<string, string>,
+  context: HistoryContext,
+): TrendDefinition | undefined {
+  const list = pens.filter((pen) => recorded.has(pen.name));
+  if (!list.length) return undefined;
+  return {
+    id: `tuning.${equipmentId}`.slice(0, 64),
+    name: "チューニングの窓",
+    historianNamespace: context.historianNamespace,
+    pens: list.map((pen, index) => ({
+      id: `pen.${index + 1}`,
+      seriesId: recorded.get(pen.name)!,
+      label: pen.label,
+      color: "#000000",
+    })),
+    windowMs: TUNING_HISTORY_MS,
+    mode: "minmax",
+    maxPointsPerSeries: Math.min(2000, Math.floor(8000 / list.length)),
+  };
 }
 
 /** ペンの今の値。Good の number だけ値を持ち、それ以外は null（線を切る）。 */
@@ -176,16 +240,73 @@ export class TuningCollector {
   }
 }
 
-/** 部品へ渡すペン。縦軸は 1 本目が左、2 本目が右で、各ペンの `scale` を既定にする。 */
-export function tuningChartPens(pens: readonly TuningTrendPen[]): TrendPen[] {
-  return pens.map((pen, index) => ({
-    id: pen.name,
-    label: `${pen.label}（この窓で収集）`,
-    colorSlot: pen.colorSlot,
-    ...(pen.unit !== undefined ? { unit: pen.unit } : {}),
-    ...(pen.decimals !== undefined ? { decimals: pen.decimals } : {}),
-    yMin: pen.min,
-    yMax: pen.max,
-    ...(index === 1 ? { axis: "right" as const } : {}),
-  }));
+const chartPen = (
+  pen: TuningTrendPen,
+  id: string,
+  label: string,
+  right: boolean,
+): TrendPen => ({
+  id,
+  label,
+  colorSlot: pen.colorSlot,
+  ...(pen.unit !== undefined ? { unit: pen.unit } : {}),
+  ...(pen.decimals !== undefined ? { decimals: pen.decimals } : {}),
+  yMin: pen.min,
+  yMax: pen.max,
+  ...(right ? { axis: "right" as const } : {}),
+});
+
+/**
+ * 部品へ渡すペンとデータ。記録のペンは常時表示の出力（segment ごとのペン）を、
+ * それ以外は窓で貯めた点を使う。縦軸は 1 本目の slot が左、2 本目が右で、各ペンの
+ * `scale` を既定にする。範囲は両方を合わせた範囲（取っていない時刻は描かない）。
+ */
+export function tuningChartModel(
+  pens: readonly TuningTrendPen[],
+  recorded: ReadonlyMap<string, string>,
+  collected: TrendData | null,
+  live: LiveTrendView | undefined,
+): { pens: TrendPen[]; data: TrendData | null } {
+  const chart: TrendPen[] = [];
+  pens.forEach((pen, index) => {
+    const right = index === 1;
+    const seriesId = recorded.get(pen.name);
+    if (seriesId === undefined) {
+      chart.push(
+        chartPen(pen, pen.name, `${pen.label}（この窓で収集）`, right),
+      );
+      return;
+    }
+    const parts = (live?.pens ?? []).filter(
+      (item) => item.seriesId === seriesId,
+    );
+    parts.forEach((part, at) =>
+      chart.push(
+        chartPen(
+          pen,
+          part.id,
+          parts.length > 1
+            ? `${pen.label}（記録 ${at + 1}/${parts.length}）`
+            : `${pen.label}（記録）`,
+          right,
+        ),
+      ),
+    );
+  });
+  const ranges = [collected?.range, live?.data?.range].filter(
+    (range) => range !== undefined,
+  );
+  const data: TrendData | null = ranges.length
+    ? {
+        range: {
+          startMs: Math.min(...ranges.map((range) => range.startMs)),
+          endMs: Math.max(...ranges.map((range) => range.endMs)),
+        },
+        series: {
+          ...(collected?.series ?? {}),
+          ...(live?.data?.series ?? {}),
+        },
+      }
+    : null;
+  return { pens: chart, data };
 }

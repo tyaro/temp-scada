@@ -44,6 +44,7 @@ import {
   type HistoryResult,
 } from "../history-contract";
 import type { Project } from "../project";
+import type { TrendDefinition } from "../trend-definitions";
 import {
   startLive,
   stopLive,
@@ -97,6 +98,8 @@ export interface LiveTrendControllerDeps {
   start: LiveStartRequest;
   /** Ask the host for the context again (`createNativeHistory().refresh`). */
   refreshContext: () => void;
+  /** The context given to `setContext` (the tuning window reads it, #311 F6b). */
+  onContext?: (context: HistoryContext | undefined) => void;
   /** A placement's view changed; `undefined` when it went. */
   onChange?: (key: string, view: LiveTrendView | undefined) => void;
   /** `document.hidden`; defaults to never hidden. */
@@ -110,6 +113,12 @@ export interface LiveTrendControllerDeps {
 export interface LiveTrendShow {
   readonly key: string;
   readonly definitionId: string;
+  /**
+   * A definition made on the spot instead of the Project's saved one (the
+   * tuning window's recorded pens, instrument-faceplate §5, #311 F6b). Its `id`
+   * is `definitionId`; pass the same object while it does not change.
+   */
+  readonly definition?: TrendDefinition;
   /** Width of the drawing area in px (bins of the history read, §2.2). */
   readonly widthPx: number;
 }
@@ -191,6 +200,10 @@ function seriesOfPen(penId: string): string {
 }
 function segmentOfPen(penId: string): string {
   return (JSON.parse(penId) as [string, string])[1];
+}
+
+function sameDefinition(a: LiveTrendShow, b: LiveTrendShow): boolean {
+  return a.definitionId === b.definitionId && a.definition === b.definition;
 }
 
 export class LiveTrendController {
@@ -279,6 +292,7 @@ export class LiveTrendController {
     if (project !== this.#project) this.#failedKey = null;
     this.#project = project;
     this.#context = context;
+    this.#deps.onContext?.(context);
     if (changed) {
       this.#retireAll();
       this.#showAll([...this.#visible.values()]);
@@ -291,16 +305,15 @@ export class LiveTrendController {
     if (this.#disposed) return;
     const changed = placements.filter((p) => {
       const old = this.#visible.get(p.key);
-      return (
-        !old || old.definitionId !== p.definitionId || old.widthPx !== p.widthPx
-      );
+      return !old || !sameDefinition(old, p) || old.widthPx !== p.widthPx;
     });
     // A placement newly shown (or showing another definition) is the explicit
     // retry of a failed start; a width change alone is not.
     if (
-      changed.some(
-        (p) => this.#visible.get(p.key)?.definitionId !== p.definitionId,
-      )
+      changed.some((p) => {
+        const old = this.#visible.get(p.key);
+        return !old || !sameDefinition(old, p);
+      })
     )
       this.#failedKey = null;
     const fresh: LiveTrendShow[] = [];
@@ -309,7 +322,7 @@ export class LiveTrendController {
       this.#visible.set(p.key, p);
       // A width change keeps the demand admission (an active trend must not
       // fall behind a waiting one); only its history sizing is redone.
-      if (old?.definitionId === p.definitionId && this.#resize(p)) continue;
+      if (old && sameDefinition(old, p) && this.#resize(p)) continue;
       if (old) this.#drop(p.key);
       fresh.push(p);
     }
@@ -376,7 +389,11 @@ export class LiveTrendController {
         });
         continue;
       }
-      const plan = livePlan(project, context, show.definitionId);
+      const plan = livePlan(
+        show.definition ? { trends: [show.definition] } : project,
+        context,
+        show.definitionId,
+      );
       if (!plan.definition) {
         this.#publish(show.key, {
           status: "issue",
