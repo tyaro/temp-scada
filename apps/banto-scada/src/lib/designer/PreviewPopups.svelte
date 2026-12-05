@@ -200,6 +200,19 @@
     placements[popupKey({ targetId: id, kind: "equipment" })] = placement;
     openTarget(id, "equipment", 0);
   }
+  /**
+   * 機器の小窓の「詳細」からチューニングの窓を開く（instrument-faceplate §3、
+   * #311 F5a）。小窓の配置を引き継ぎ、一覧から開いた小窓なら配置なし（読むだけ）。
+   * 同じ機器の窓が開いていれば前面へ出す。
+   */
+  function showTuning(id: string, origin: HTMLElement) {
+    if (!active || !project.equipment?.some((item) => item.id === id)) return;
+    for (const controller of Object.values(controllers)) controller?.cancel();
+    opener = origin;
+    placements[popupKey({ targetId: id, kind: "tuning" })] =
+      placements[popupKey({ targetId: id, kind: "equipment" })];
+    openTarget(id, "tuning", 0);
+  }
   function front(id: string, kind: PopupKind) {
     if (active) windows = frontPopup(windows, id, kind);
   }
@@ -257,6 +270,9 @@
       {equipmentContext}
       {operations}
       placement={placements[popupKey(entry)] ?? null}
+      ondetail={entry.kind === "equipment"
+        ? (origin) => showTuning(entry.targetId, origin)
+        : undefined}
       rank={windows.findIndex((w) => popupKey(w) === popupKey(entry))}
       {images}
       {readings}

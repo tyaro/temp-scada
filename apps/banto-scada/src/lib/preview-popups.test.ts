@@ -118,3 +118,32 @@ it("shares the window limit, order and frames across screen and equipment target
     closed.some((w) => w.kind === "equipment" && w.targetId === "same"),
   ).toBe(false);
 });
+it("opens a tuning window as a large popup sharing the limit and fronting (#311 F5a)", () => {
+  let windows = openPopup([], "pump", 0, area, "equipment");
+  windows = openPopup(windows, "pump", 0, area, "tuning");
+  const tuning = windows[1];
+  expect(tuning.cost).toBe(0);
+  // 既定は 960×560 ほど、表示域の 9 割まで。
+  expect(tuning.frame).toMatchObject({ width: 900, height: 560 });
+  const wide = openPopup(
+    [],
+    "pump",
+    0,
+    { width: 1600, height: 1000 },
+    "tuning",
+  );
+  expect(wide[0].frame).toMatchObject({ width: 960, height: 560 });
+  const small = openPopup([], "pump", 0, { width: 600, height: 400 }, "tuning");
+  expect(small[0].frame).toMatchObject({ width: 540, height: 360 });
+  windows = openPopup(windows, "other", 0, area, "tuning");
+  windows = openPopup(windows, "screen", 10, area);
+  expect(() => openPopup(windows, "third", 0, area, "tuning")).toThrow("4件");
+  const fronted = openPopup(windows, "pump", 0, area, "tuning");
+  expect(fronted.at(-1)).toBe(tuning);
+  expect(fronted).toHaveLength(4);
+  expect(closePopup(fronted, "pump", "tuning").map((w) => w.kind)).toEqual([
+    "equipment",
+    "tuning",
+    "screen",
+  ]);
+});
