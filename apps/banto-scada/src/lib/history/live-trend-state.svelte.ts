@@ -37,6 +37,8 @@ export interface LiveTrendHost {
     query: HistoryQuery,
     signal: AbortSignal,
   ): Promise<HistoryResult>;
+  /** `read` の持ち主（窓）が閉じた: その鍵の待ち行列を外す（読み中・待ちも止める）。 */
+  retireRead(placement: string): void;
 }
 
 /** The controller and its host, made by the shell (Runtime / desktop Editor). */
@@ -88,6 +90,9 @@ export function createLiveTrendState(
     },
     read(placement, query, signal) {
       return controller.read(placement, query, signal);
+    },
+    retireRead(placement) {
+      controller.retireRead(placement);
     },
   };
   return {
