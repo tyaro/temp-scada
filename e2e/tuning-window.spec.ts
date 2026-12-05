@@ -335,6 +335,23 @@ for (const theme of ["light", "dark"] as const) {
     await trend.getByRole("button", { name: "クリア", exact: true }).click();
     await expect(state).toHaveAttribute("data-tuning-trend-state", "idle");
     await expect(state).toContainText("0 点");
+
+    // 窓を列の最小幅より狭くしても、右の盤面へ横のスクロールで届く。
+    await page.setViewportSize({ width: 820, height: 1000 });
+    const grid = window.locator(".tuning");
+    await expect
+      .poll(() =>
+        grid.evaluate((el) => ({
+          overflowX: getComputedStyle(el).overflowX,
+          scrolls: el.scrollWidth > el.clientWidth,
+        })),
+      )
+      .toEqual({ overflowX: "auto", scrolls: true });
+    const close = window.getByRole("button", { name: "閉じる", exact: true });
+    await close.scrollIntoViewIfNeeded();
+    await expect(close).toBeInViewport();
+    await close.click();
+    await expect(window).toHaveCount(0);
   });
 }
 
