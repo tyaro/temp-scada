@@ -63,6 +63,13 @@
   import ScreenView from "./ScreenView.svelte";
   import ScreenBackground from "./ScreenBackground.svelte";
   import ObjectPainting from "./ObjectPainting.svelte";
+  import PressWriteTargets from "./PressWriteTargets.svelte";
+  import {
+    pressMarkKey,
+    pressWriteTargets,
+    type PressWriteRequest,
+    type PressWriteTarget,
+  } from "./press-write";
   import type { LiveTrendHost } from "./history/live-trend-state.svelte";
   import { livePlacementPath, type LiveRegion } from "./history/live-demand";
   import LineJunctionDots from "./LineJunctionDots.svelte";
@@ -82,6 +89,8 @@
     trends = [],
     onopentrend,
     onopenequipment,
+    onpresswrite,
+    pressMarks,
     onnavigate,
     currentScreenId,
     navHistory,
@@ -120,6 +129,13 @@
       origin: SVGElement,
       placement: { screenId: string; objectId: string },
     ) => void;
+    /**
+     * 機器を関連付けた Symbol の中の `press: "write"` の要素を押したとき（#312 W1b）。
+     * 配置の機器の slot が書ける形の要素だけ。無ければ要素も機器の小窓になる。
+     */
+    onpresswrite?: (request: PressWriteRequest, origin: SVGElement) => void;
+    /** 画面の要素から書いた最後の結果が `ok` 以外のときの理由（鍵は `pressMarkKey`）。 */
+    pressMarks?: Readonly<Record<string, string>>;
     /** 表示確認で、画面切替ボタンを押したときに行き先で呼ぶ。編集中は呼ばない。戻る・進むは `navHistory` で動けるときだけ。 */
     onnavigate?: (target: NavTarget) => void;
     /** 画面切替ボタンの強調に使う表示中の画面。省略時は描く画面自身（運転表示のヘッダー・フッターは主画面を渡す）。 */
@@ -237,6 +253,23 @@
   function navigate(target: NavTarget, event: Event) {
     event.stopPropagation();
     onnavigate?.(target);
+  }
+  /** 機器を関連付けた Symbol の配置の、押すとその場で書く要素（#312 W1b）。 */
+  function pressTargets(
+    object: ScreenObject,
+    equipmentId: string,
+  ): { definition: SymbolDefinition; targets: PressWriteTarget[] } | null {
+    if (editable || !onpresswrite || object.shape.type !== "symbol")
+      return null;
+    const symbolId = object.shape.symbolId;
+    const definition = symbols.find((item) => item.id === symbolId);
+    if (!definition) return null;
+    const targets = pressWriteTargets(
+      definition,
+      equipmentId,
+      equipmentContext,
+    );
+    return targets.length ? { definition, targets } : null;
   }
   function openEquipment(id: string, objectId: string, event: Event) {
     event.stopPropagation();
@@ -1086,6 +1119,7 @@
           />
         {:else if linked}
           {@const hit = getLocalBounds(visual)}
+          {@const press = pressTargets(visual, linked.id)}
           <rect
             class="equipment-hit"
             width={hit.width}
@@ -1095,6 +1129,34 @@
             fill="transparent"
             pointer-events="all"
           />
+          {#if press && "width" in visual}
+            <PressWriteTargets
+              object={visual}
+              definition={press.definition}
+              targets={press.targets}
+              label={linked.code}
+              marks={(target) =>
+                pressMarks?.[
+                  pressMarkKey(
+                    { screenId: screen.id, objectId: object.id },
+                    target.key,
+                  )
+                ]}
+              onpress={(target, origin) =>
+                onpresswrite?.(
+                  {
+                    equipmentId: linked.id,
+                    slotName: target.slotName,
+                    placement: { screenId: screen.id, objectId: object.id },
+                    mark: pressMarkKey(
+                      { screenId: screen.id, objectId: object.id },
+                      target.key,
+                    ),
+                  },
+                  origin,
+                )}
+            />
+          {/if}
         {/if}
       </g>
       {#if editable}

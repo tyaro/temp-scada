@@ -25,6 +25,8 @@ interface RuntimeHostOptions {
    * Project gets the `write` definitions of `operationProject`.
    */
   operation?: "hubUnsupported" | "ready";
+  /** The pump Symbol's `current` and `running` Texts get `press: "write"` (#312 W1b). */
+  pressWrite?: boolean;
 }
 
 async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
@@ -47,6 +49,9 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         writeLost: false,
         /** Milliseconds `operation_write` takes to answer (a held answer). */
         writeDelayMs: 0,
+        /** The outcome `operation_write` answers (`ok` unless set). */
+        writeOutcome: "ok" as string,
+        writeReason: null as null | string,
         /** The write key and the write state (`operation_key_status`, O2c-4a). */
         keyStatus: {
           keyEndpoint: null as null | string,
@@ -320,8 +325,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                 host.latest = {
                   id: `record-${host.writes.length}`,
                   state: "finished",
-                  outcome: "ok",
-                  reason: null,
+                  outcome: host.writeOutcome,
+                  reason: host.writeReason,
                   requestedAtMs: Date.UTC(2026, 10, 19, 1, 2, 3),
                   finishedAtMs: Date.UTC(2026, 10, 19, 1, 2, 4),
                   tag: "Plant.Run",
@@ -329,8 +334,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                   auditId: 42,
                 };
                 return {
-                  outcome: "ok",
-                  reason: null,
+                  outcome: host.writeOutcome,
+                  reason: host.writeReason,
                   tag: "Plant.Run",
                   value: true,
                   auditId: 42,
@@ -566,7 +571,7 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
               operatorFrame: { headerScreenId: sample.screens[0].id },
             }
           : options.operation
-            ? operationProject()
+            ? operationProject(options.pressWrite)
             : sample,
       ),
       historyResult: rawCases[0].expected as any,
@@ -575,8 +580,12 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
 }
 
 /** The sample with `write` on the motor type's slots (operation stage 3 §3). */
-function operationProject() {
+function operationProject(pressWrite = false) {
   const project = structuredClone(sample) as any;
+  if (pressWrite)
+    for (const symbol of project.symbols)
+      for (const child of symbol.objects)
+        if (child.shape.slotBinding) child.shape.press = "write";
   for (const type of project.equipmentTypes)
     for (const slot of type.slots)
       if (slot.name === "running")
@@ -606,6 +615,36 @@ function operationProject() {
       textColor: "#f8fafc",
     },
   });
+  if (pressWrite) {
+    // 画面を替えた後の遅い応答の試験（#312 W1b）のための行き来のボタン。
+    const nav = (id: string, target: unknown, label: string) => ({
+      id,
+      order: 991,
+      x: 860,
+      y: 800,
+      width: 140,
+      height: 40,
+      rotation: 0,
+      shape: {
+        type: "navButton",
+        target,
+        label,
+        fontSize: 16,
+        fill: "#334155",
+        textColor: "#f8fafc",
+      },
+    });
+    project.screens[0].objects.push(
+      nav(
+        "0199f6ab-0000-7000-8000-0000000008a2",
+        { kind: "screen", screenId: project.screens[1].id },
+        "次の画面へ",
+      ),
+    );
+    project.screens[1].objects.push(
+      nav("0199f6ab-0000-7000-8000-0000000008a3", { kind: "back" }, "戻る"),
+    );
+  }
   return project;
 }
 
@@ -1663,6 +1702,248 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
       .first()
       .getAttribute("data-object-id");
     expect(writes[0].objectId).toBe(objectId);
+  });
+
+  test("a press write Text sends one operation_write with the confirmed input (#312 W1b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", pressWrite: true });
+    await page.goto("/runtime.html");
+    const id = "0199f700-0000-7000-8000-000000000002";
+    const placement = page.locator(pump).first();
+    const target = placement.locator('[data-press-write="current"]');
+    await target.click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    const input = popup.getByRole("textbox");
+    await expect(input).toBeFocused();
+    await expect(popup.locator("[data-operation-simulated]")).toHaveCount(0);
+    await input.fill("40");
+    // 確認へ進めた Enter の押しっぱなしでは送らない。
+    await page.keyboard.down("Enter");
+    await expect(popup.locator("[data-press-write-confirm]")).toContainText(
+      "→ 40",
+    );
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toEqual([]);
+    await page.keyboard.press("Enter");
+    await expect(popup.locator("[data-press-write-result]")).toContainText(
+      "書込みました",
+    );
+    const writes = await page.evaluate(
+      () => (window as any).__runtimeHost.writes,
+    );
+    expect(writes).toEqual([
+      {
+        projectId: sample.manifest.projectId,
+        projectDigest: "00",
+        screenId: expect.any(String),
+        objectId: await placement.getAttribute("data-object-id"),
+        equipmentId: id,
+        slotName: "current",
+        expectedValue: 40,
+        input: "40",
+      },
+    ]);
+    await expect(popup).toHaveCount(0);
+  });
+
+  test("a press write Text focuses its input once a slow first view answers (#312 W1b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", pressWrite: true });
+    await page.addInitScript(() => {
+      const wait = setInterval(() => {
+        const host = (window as any).__runtimeHost;
+        if (host) {
+          host.viewDelayMs = 1_500;
+          clearInterval(wait);
+        }
+      });
+    });
+    await page.goto("/runtime.html");
+    const id = "0199f700-0000-7000-8000-000000000002";
+    await page
+      .locator(pump)
+      .first()
+      .locator('[data-press-write="current"]')
+      .click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    const input = popup.getByRole("textbox");
+    await expect(input).toBeEnabled({ timeout: 10_000 });
+    await expect(input).toBeFocused();
+    // 全選択されているので、そのまま打つと置き換わる。
+    await page.keyboard.type("41");
+    await expect(input).toHaveValue("41");
+  });
+
+  test("a press write result marks the element that sent it, not one pressed later (#312 W1b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", pressWrite: true });
+    await page.goto("/runtime.html");
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.writeDelayMs = 1_500;
+      host.writeOutcome = "failed";
+      host.writeReason = "WriteFailed";
+    });
+    const id = "0199f700-0000-7000-8000-000000000002";
+    const placement = page.locator(pump).first();
+    await placement.locator('[data-press-write="running"]').click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    await popup.getByRole("button", { name: "運転", exact: true }).click();
+    await popup.getByRole("button", { name: "実行" }).click();
+    // 送信中に同じ機器の別の要素を押して小窓の中身を替える（小窓が要素に重なるので直接押す）。
+    await placement
+      .locator('[data-press-write="current"]')
+      .dispatchEvent("click");
+    await expect(popup.getByRole("textbox")).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as any).__runtimeHost.writes.length),
+      )
+      .toBe(1);
+    // 前の要求の結果（不成立）の印は、送った要素（running）にだけ付く。
+    await expect(
+      placement.locator('[data-press-write="running"][data-press-write-mark]'),
+    ).toHaveCount(1, { timeout: 10_000 });
+    await expect(
+      placement.locator('[data-press-write="current"][data-press-write-mark]'),
+    ).toHaveCount(0);
+  });
+
+  test("a press write popup stays open when the value is edited during the success display (#312 W1b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", pressWrite: true });
+    await page.goto("/runtime.html");
+    const id = "0199f700-0000-7000-8000-000000000002";
+    await page
+      .locator(pump)
+      .first()
+      .locator('[data-press-write="current"]')
+      .click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    const input = popup.getByRole("textbox");
+    await input.fill("40");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(popup.locator("[data-press-write-result]")).toContainText(
+      "書込みました",
+    );
+    // 成功の表示の間（1 秒）に入力を変えると、閉じる予定をやめる。
+    await input.fill("41");
+    await page.waitForTimeout(1_500);
+    await expect(popup).toBeVisible();
+    await expect(input).toHaveValue("41");
+  });
+
+  test("a press write result that returns after the screen changed leaves no mark (#312 W1b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", pressWrite: true });
+    await page.goto("/runtime.html");
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.writeDelayMs = 1_500;
+      host.writeOutcome = "failed";
+      host.writeReason = "WriteFailed";
+    });
+    const id = "0199f700-0000-7000-8000-000000000002";
+    const placement = page.locator(pump).first();
+    await placement.locator('[data-press-write="running"]').click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    await popup.getByRole("button", { name: "運転", exact: true }).click();
+    await popup.getByRole("button", { name: "実行" }).click();
+    // 送信を始めたら「閉じる」になり、閉じても取り消さないと出る。
+    await expect(
+      popup.getByRole("button", { name: "閉じる", exact: true }),
+    ).toBeVisible();
+    await expect(popup.getByText(/取り消されません/)).toBeVisible();
+    // 応答の前に画面を替えて戻る（戻った後に前の書込みの応答が返る）。
+    await page
+      .locator('[data-object-id="0199f6ab-0000-7000-8000-0000000008a2"]')
+      .dispatchEvent("click");
+    const back = page.locator(
+      '[data-object-id="0199f6ab-0000-7000-8000-0000000008a3"]',
+    );
+    await expect(back).toHaveCount(1);
+    await back.dispatchEvent("click");
+    await expect(back).toHaveCount(0);
+    await expect(
+      placement.locator('[data-press-write="running"]'),
+    ).toBeVisible();
+    await page.waitForTimeout(2_500);
+    await expect(placement.locator("[data-press-write-mark]")).toHaveCount(0);
+  });
+
+  test("a press write bool Text chooses a button and asks with 取消 focused (#312 W1b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", pressWrite: true });
+    await page.goto("/runtime.html");
+    const id = "0199f700-0000-7000-8000-000000000002";
+    await page
+      .locator(pump)
+      .first()
+      .locator('[data-press-write="running"]')
+      .click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    await expect(popup.getByRole("textbox")).toHaveCount(0);
+    await popup.getByRole("button", { name: "運転", exact: true }).click();
+    await expect(popup.locator("[data-press-write-confirm]")).toContainText(
+      "→ 運転（true）",
+    );
+    await expect(popup.getByRole("button", { name: "取消" })).toBeFocused();
+    await popup.getByRole("button", { name: "実行" }).click();
+    await expect(popup.locator("[data-press-write-result]")).toContainText(
+      "書込みました",
+    );
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toMatchObject([
+      { slotName: "running", buttonIndex: 0, expectedValue: true },
+    ]);
+  });
+
+  test("a press write Text the host blocks opens with the reason and sends nothing (#312 W1b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, {
+      operation: "hubUnsupported",
+      pressWrite: true,
+    });
+    await page.goto("/runtime.html");
+    const id = "0199f700-0000-7000-8000-000000000002";
+    await page
+      .locator(pump)
+      .first()
+      .locator('[data-press-write="current"]')
+      .click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    await expect(popup.locator("[data-press-write-blocked]")).not.toBeEmpty();
+    await expect(popup.getByRole("textbox")).toBeDisabled();
+    await expect(popup.getByRole("button", { name: "実行" })).toBeDisabled();
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toEqual([]);
   });
 
   test("an open faceplate reads the host again and is released when busy ends", async ({

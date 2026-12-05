@@ -6,11 +6,10 @@
   import { resolveEquipmentSlot, type EquipmentContext } from "../symbol-slots";
   import {
     buildOperationRequest,
+    checkOperationInput,
     confirmationContent,
-    inputDecimals,
     operationRows,
     isModeRow,
-    parseOperationInput,
     reasonText,
     selectedButtonIndex,
     stepOperationInput,
@@ -254,20 +253,7 @@
       if (!button) return;
       expectedValue = button.value;
     } else {
-      const decimals = placement
-        ? inputDecimals(
-            project,
-            placement.screenId,
-            placement.objectId,
-            row.slotName,
-          )
-        : null;
-      const parsed = parseOperationInput(
-        choice.input,
-        row.slotType,
-        decimals,
-        row.input,
-      );
+      const parsed = checkOperationInput(project, placement, row, choice.input);
       if (!parsed.ok) {
         inputErrors[row.slotName] = reasonText(parsed.reason);
         return;
