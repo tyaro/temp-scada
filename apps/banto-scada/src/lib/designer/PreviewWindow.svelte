@@ -368,18 +368,19 @@
     >
       <div class="fit" bind:this={fitEl}>
         {#if operations && writeRequest && placement}
-          {#key `${writeRequest.slotName}|${writeRequest.mark}`}
+          <!-- 結果は押した要求に結び付ける（送信中に別の要素で押し直されても、前の結果を新しい要素の印にしない）。 -->
+          {#each [writeRequest] as request (`${request.slotName}|${request.mark}`)}
             <PressWriteEntry
               equipmentId={entry.targetId}
-              slotName={writeRequest.slotName}
+              slotName={request.slotName}
               {project}
               equipmentContext={equipmentContext ?? project}
               host={operations}
               {placement}
               {onclose}
-              onresult={(text) => onpressresult?.(writeRequest, text)}
+              onresult={(text) => onpressresult?.(request, text)}
             />
-          {/key}
+          {/each}
         {/if}
       </div>
     </div>

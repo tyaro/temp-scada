@@ -101,6 +101,7 @@
   let executeEl = $state<HTMLButtonElement>();
   let cancelEl = $state<HTMLButtonElement>();
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
+  let rootEl = $state<HTMLElement>();
   let alive = true;
   onDestroy(() => {
     alive = false;
@@ -114,13 +115,41 @@
     reading++;
     try {
       const view = await host.view(equipmentId);
-      if (ticket === issued) viewState = { status: "ready", view };
+      if (ticket === issued) {
+        const first = viewState.status === "loading";
+        viewState = { status: "ready", view };
+        if (first) void focusInitialWhenReady();
+      }
     } catch (error) {
       if (ticket === issued)
         viewState = { status: "error", message: ipcErrorText(error) };
     } finally {
       reading--;
     }
+  }
+  /**
+   * 初めの照会が返って入力欄・ボタンが押せるようになったら、そこへ焦点を移す。
+   * 開いた直後は照会中で押せないので、小窓の管理は見出しへ焦点を置いている。
+   * 焦点がまだ見出し（か小窓の外の body）にあるときだけ移し、利用者が
+   * 動かした焦点は奪わない。押せないままなら見出しに残す。
+   */
+  async function focusInitialWhenReady() {
+    await tick();
+    if (!alive || !rootEl) return;
+    const popup = rootEl.closest<HTMLElement>("[data-preview-popup]");
+    const active = document.activeElement;
+    const onHeading =
+      active === document.body ||
+      (active instanceof HTMLElement &&
+        !!popup?.contains(active) &&
+        active.hasAttribute("data-popup-move"));
+    if (!onHeading) return;
+    const initial = rootEl.querySelector<HTMLElement>(
+      "[data-press-write-initial]",
+    );
+    if (!initial) return;
+    initial.focus({ preventScroll: true });
+    if (initial instanceof HTMLInputElement) initial.select();
   }
   // 照会は開いたときと、開いている間は機器の小窓と同じ間隔だけ（§5.4）。
   $effect(() => {
@@ -272,7 +301,7 @@
   }
 </script>
 
-<div class="press-write" data-press-write-entry={slotName}>
+<div class="press-write" data-press-write-entry={slotName} bind:this={rootEl}>
   <div class="head">
     <strong data-press-write-heading>{heading}</strong>
     {#if display}<span class="current" data-press-write-current

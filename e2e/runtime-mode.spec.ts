@@ -49,6 +49,9 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         writeLost: false,
         /** Milliseconds `operation_write` takes to answer (a held answer). */
         writeDelayMs: 0,
+        /** The outcome `operation_write` answers (`ok` unless set). */
+        writeOutcome: "ok" as string,
+        writeReason: null as null | string,
         /** The write key and the write state (`operation_key_status`, O2c-4a). */
         keyStatus: {
           keyEndpoint: null as null | string,
@@ -322,8 +325,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                 host.latest = {
                   id: `record-${host.writes.length}`,
                   state: "finished",
-                  outcome: "ok",
-                  reason: null,
+                  outcome: host.writeOutcome,
+                  reason: host.writeReason,
                   requestedAtMs: Date.UTC(2026, 10, 19, 1, 2, 3),
                   finishedAtMs: Date.UTC(2026, 10, 19, 1, 2, 4),
                   tag: "Plant.Run",
@@ -331,8 +334,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                   auditId: 42,
                 };
                 return {
-                  outcome: "ok",
-                  reason: null,
+                  outcome: host.writeOutcome,
+                  reason: host.writeReason,
                   tag: "Plant.Run",
                   value: true,
                   auditId: 42,
@@ -1717,6 +1720,75 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
       },
     ]);
     await expect(popup).toHaveCount(0);
+  });
+
+  test("a press write Text focuses its input once a slow first view answers (#312 W1b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", pressWrite: true });
+    await page.addInitScript(() => {
+      const wait = setInterval(() => {
+        const host = (window as any).__runtimeHost;
+        if (host) {
+          host.viewDelayMs = 1_500;
+          clearInterval(wait);
+        }
+      });
+    });
+    await page.goto("/runtime.html");
+    const id = "0199f700-0000-7000-8000-000000000002";
+    await page
+      .locator(pump)
+      .first()
+      .locator('[data-press-write="current"]')
+      .click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    const input = popup.getByRole("textbox");
+    await expect(input).toBeEnabled({ timeout: 10_000 });
+    await expect(input).toBeFocused();
+    // 全選択されているので、そのまま打つと置き換わる。
+    await page.keyboard.type("41");
+    await expect(input).toHaveValue("41");
+  });
+
+  test("a press write result marks the element that sent it, not one pressed later (#312 W1b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", pressWrite: true });
+    await page.goto("/runtime.html");
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.writeDelayMs = 1_500;
+      host.writeOutcome = "failed";
+      host.writeReason = "WriteFailed";
+    });
+    const id = "0199f700-0000-7000-8000-000000000002";
+    const placement = page.locator(pump).first();
+    await placement.locator('[data-press-write="running"]').click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    await popup.getByRole("button", { name: "運転", exact: true }).click();
+    await popup.getByRole("button", { name: "実行" }).click();
+    // 送信中に同じ機器の別の要素を押して小窓の中身を替える（小窓が要素に重なるので直接押す）。
+    await placement
+      .locator('[data-press-write="current"]')
+      .dispatchEvent("click");
+    await expect(popup.getByRole("textbox")).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as any).__runtimeHost.writes.length),
+      )
+      .toBe(1);
+    // 前の要求の結果（不成立）の印は、送った要素（running）にだけ付く。
+    await expect(
+      placement.locator('[data-press-write="running"][data-press-write-mark]'),
+    ).toHaveCount(1, { timeout: 10_000 });
+    await expect(
+      placement.locator('[data-press-write="current"][data-press-write-mark]'),
+    ).toHaveCount(0);
   });
 
   test("a press write bool Text chooses a button and asks with 取消 focused (#312 W1b)", async ({
