@@ -33,6 +33,7 @@
     tuningCsvFileName,
     tuningCsvHasPoints,
     tuningCsvPointOfSample,
+    tuningCsvReadSplitting,
     type TuningCsvPoint,
   } from "../tuning-trend-csv";
   import { parseHistoryContract } from "../history-contract";
@@ -318,24 +319,30 @@
         if (!host) throw Error("no host");
         const rows: TuningCsvPoint[] = [];
         for (const chunk of tuningCsvChunks(at, periods.get(seriesId))) {
-          const query = parseHistoryContract({
-            version: 1,
-            kind: "query",
-            requestId: `tuning-csv-${uid}-${++csvRequests}`,
-            seriesIds: [seriesId],
-            fromMs: chunk.fromMs,
-            toMs: chunk.toMs,
-            mode: "raw",
-            maxPointsPerSeries: TUNING_CSV_MAX_POINTS,
+          // 周期は今の記録のもの（無ければ 1 秒）なので、昔の区間がより細かく
+          // 記録されていて上限を超えたら、区間を分けて読み直す。
+          const read = await tuningCsvReadSplitting(chunk, async (part) => {
+            const query = parseHistoryContract({
+              version: 1,
+              kind: "query",
+              requestId: `tuning-csv-${uid}-${++csvRequests}`,
+              seriesIds: [seriesId],
+              fromMs: part.fromMs,
+              toMs: part.toMs,
+              mode: "raw",
+              maxPointsPerSeries: TUNING_CSV_MAX_POINTS,
+            });
+            if (query.kind !== "query") throw Error("query");
+            const result = await host.read(query, controller.signal);
+            const row = result.series.find(
+              (item) => item.seriesId === seriesId,
+            );
+            if (result.status !== "ready" || !row || row.status !== "ready")
+              throw Error("not ready");
+            // 区間（segment）が変わっても 1 本の列にまとめる。
+            return row.raw.map(tuningCsvPointOfSample);
           });
-          if (query.kind !== "query") throw Error("query");
-          const result = await host.read(query, controller.signal);
-          const row = result.series.find((item) => item.seriesId === seriesId);
-          if (result.status !== "ready" || !row || row.status !== "ready")
-            throw Error("not ready");
-          // 区間（segment）が変わっても 1 本の列にまとめる。
-          for (const sample of row.raw)
-            rows.push(tuningCsvPointOfSample(sample));
+          rows.push(...read);
         }
         points.set(pen.name, rows);
       }

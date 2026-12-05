@@ -1,8 +1,10 @@
+import { HistorySourceError } from "./history/presentation";
 import { describe, expect, it } from "vitest";
 import type { TuningTrendPen } from "./tuning-trend";
 import {
   tuningCsv,
   tuningCsvChunks,
+  tuningCsvReadSplitting,
   tuningCsvFileName,
   tuningCsvTime,
   type TuningCsvPoint,
@@ -125,5 +127,28 @@ describe("names", () => {
     expect(tuningCsvFileName("eq/1", at(1, 2, 3))).toBe(
       "tuning-eq_1-20261206-010203.csv",
     );
+  });
+});
+
+describe("上限を超えた区間の読み直し（#464 レビュー）", () => {
+  it("tooManyPoints なら半分に分けて読み直し、時刻の順につなぐ", async () => {
+    const calls: [number, number][] = [];
+    const points = await tuningCsvReadSplitting(
+      { fromMs: 0, toMs: 4000 },
+      async ({ fromMs, toMs }) => {
+        calls.push([fromMs, toMs]);
+        if (toMs - fromMs > 1000) throw new HistorySourceError("tooManyPoints");
+        return [{ tMs: fromMs, value: fromMs, quality: "good" }];
+      },
+    );
+    expect(points.map((p) => p.tMs)).toEqual([0, 1000, 2000, 3000]);
+    expect(calls[0]).toEqual([0, 4000]);
+  });
+  it("ほかの失敗はそのまま投げる", async () => {
+    await expect(
+      tuningCsvReadSplitting({ fromMs: 0, toMs: 4000 }, async () => {
+        throw new HistorySourceError("failed");
+      }),
+    ).rejects.toThrow();
   });
 });

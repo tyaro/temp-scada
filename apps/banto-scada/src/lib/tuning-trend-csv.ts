@@ -1,6 +1,7 @@
 import type { HistorySample } from "./history-contract";
 import { serializeHubCsv } from "./hub-tag-csv";
 import type { TuningTrendPen } from "./tuning-trend";
+import { HistorySourceError } from "./history/presentation";
 
 /** CSV に出す 1 点（時刻・値・品質）。品質の無い点（窓で集めた値）は null。 */
 export type TuningCsvPoint = {
@@ -129,4 +130,39 @@ export function tuningCsvHasPoints(
       (p) => p.tMs >= range.startMs && p.tMs <= range.endMs,
     ),
   );
+}
+
+/**
+ * 1 区間を読む。履歴が上限を超える（`tooManyPoints`。止まった系列や昔の区間は
+ * 今の周期より細かく記録されていることがある）ときは、区間を半分に分けて読み直す。
+ * 1 ms まで分けても超えるなら諦める。点は時刻の昇順で返す。
+ */
+export async function tuningCsvReadSplitting(
+  chunk: { fromMs: number; toMs: number },
+  read: (chunk: {
+    fromMs: number;
+    toMs: number;
+  }) => Promise<readonly TuningCsvPoint[]>,
+): Promise<TuningCsvPoint[]> {
+  try {
+    return [...(await read(chunk))];
+  } catch (error) {
+    const width = chunk.toMs - chunk.fromMs;
+    if (
+      !(error instanceof HistorySourceError) ||
+      error.code !== "tooManyPoints" ||
+      width < 2
+    )
+      throw error;
+    const middle = chunk.fromMs + Math.floor(width / 2);
+    const head = await tuningCsvReadSplitting(
+      { fromMs: chunk.fromMs, toMs: middle },
+      read,
+    );
+    const tail = await tuningCsvReadSplitting(
+      { fromMs: middle, toMs: chunk.toMs },
+      read,
+    );
+    return [...head, ...tail];
+  }
 }
