@@ -204,7 +204,7 @@ for (const theme of ["light", "dark"] as const)
     await expect(mv.locator("[data-operation-condition]")).toHaveText(
       "モードがMANのときだけ書けます",
     );
-    // 手動にすると（模擬の書込み）、MV が押せ SV が押せなくなる。
+    // 手動にすると（模擬の書込み）、MV も押せる。SV は手動でも書ける（先に SV を置いてからモードを変える使い方）。
     await chooser.click();
     await modeButton("MAN").click();
     const dialog = page.getByRole("dialog", { name: "操作の確認" });
@@ -223,10 +223,8 @@ for (const theme of ["light", "dark"] as const)
     await chooser.click();
     await expect(mvSet).toBeEnabled();
     await expect(mv.locator("[data-operation-condition]")).toHaveCount(0);
-    await expect(svSet).toBeDisabled();
-    await expect(sv.locator("[data-operation-condition]")).toHaveText(
-      "モードがAUTO・CASのときだけ書けます",
-    );
+    await expect(svSet).toBeEnabled();
+    await expect(sv.locator("[data-operation-condition]")).toHaveCount(0);
     await mv.getByRole("textbox").fill("40");
     await mvSet.click();
     await dialog.getByRole("button", { name: "実行" }).click();
@@ -242,6 +240,25 @@ for (const theme of ["light", "dark"] as const)
     await expect(mv.getByRole("textbox")).toHaveCount(0);
     await expect(mv.locator("[data-operation-result]")).toContainText(
       "書込みました",
+    );
+    // カスケードでは SV は演算が決めるので、SV も MV も押せず理由が出る。
+    await chooser.click();
+    await modeButton("CAS").click();
+    await dialog.getByRole("button", { name: "実行" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(chooser).toContainText("CAS");
+    await expect(svSet).toBeDisabled();
+    await expect(sv.locator("[data-operation-condition]")).toHaveText(
+      "モードがMAN・AUTOのときだけ書けます",
+    );
+    // MV の行は上で閉じたので開き直す。
+    await popup
+      .locator('[data-faceplate-number="mv"]')
+      .getByRole("button", { expanded: false })
+      .click();
+    await expect(mvSet).toBeDisabled();
+    await expect(mv.locator("[data-operation-condition]")).toHaveText(
+      "モードがMANのときだけ書けます",
     );
     await page.screenshot({
       path: test.info().outputPath(`instrument-pid-when-${theme}.png`),
