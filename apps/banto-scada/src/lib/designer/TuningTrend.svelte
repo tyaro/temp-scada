@@ -296,6 +296,9 @@
   async function exportCsv() {
     if (csvBusy) return;
     const shown = [...visiblePens];
+    // 読む間に context が変わっても（再取得で一時的に空になる）、押したときの
+    // 記録の対応で読む。
+    const mapping = new Map(recorded);
     const at = {
       startMs: Math.floor(range.startMs),
       endMs: Math.ceil(range.endMs),
@@ -314,7 +317,7 @@
     csvError = undefined;
     try {
       for (const pen of shown) {
-        const seriesId = recorded.get(pen.name);
+        const seriesId = mapping.get(pen.name);
         if (seriesId === undefined) continue;
         if (!host) throw Error("no host");
         const rows: TuningCsvPoint[] = [];
