@@ -113,6 +113,50 @@ pub(super) fn gated_project() -> scada_model::Project {
     scada_model::Project::from_json(&doc.to_string()).unwrap()
 }
 
+pub(super) const TABLE: &str = "0199d301-0000-7000-8000-000000000f31";
+
+/// [`project`] with a screen table on [`SCREEN`] (#312 W3b): row 0 is a
+/// plain cell and a cell showing the pump's `speedSp` (one decimal, `press:
+/// "write"`); row 1 shows the other pump's `speedSp`.
+pub(super) fn table_project() -> scada_model::Project {
+    let mut doc = project().as_value().clone();
+    let screen = doc["screens"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|screen| screen["id"] == SCREEN)
+        .unwrap();
+    screen["objects"].as_array_mut().unwrap().push(json!({
+        "id": TABLE, "order": 900, "x": 10, "y": 10, "width": 240, "height": 60,
+        "rotation": 0, "fill": "#0f172a",
+        "shape": {"type": "table", "columns": [1, 1], "rows": [1, 1],
+            "cells": [
+                [{"text": "P-101"},
+                 {"text": "", "equipmentSlot": {"equipmentId": PUMP, "slotName": "speedSp"},
+                  "format": {"decimals": 1}, "press": "write"}],
+                [{"text": "P-102"},
+                 {"text": "", "equipmentSlot": {"equipmentId": OTHER_PUMP, "slotName": "speedSp"},
+                  "press": "write"}]
+            ],
+            "style": {"fontSize": 14, "fontWeight": "normal", "align": "center"}}
+    }));
+    scada_model::Project::from_json(&doc.to_string()).unwrap()
+}
+
+/// A typed `speedSp` from the table's cell (`row`, `column`).
+pub(super) fn cell_input(
+    text: &str,
+    expected: Value,
+    row: u64,
+    column: u64,
+) -> OperationWriteRequest {
+    OperationWriteRequest {
+        object_id: TABLE.into(),
+        cell: Some(CellRef { row, column }),
+        ..input(text, expected)
+    }
+}
+
 pub(super) fn button(slot: &str, index: u64, expected: Value) -> OperationWriteRequest {
     OperationWriteRequest {
         project_id: PROJECT_ID.into(),
@@ -124,6 +168,7 @@ pub(super) fn button(slot: &str, index: u64, expected: Value) -> OperationWriteR
         button_index: Some(index),
         input: None,
         expected_value: expected,
+        cell: None,
     }
 }
 
@@ -875,4 +920,71 @@ fn a_condition_holds_only_for_a_good_value_in_the_list() {
     };
     let entry = value_entry(MODE_TAG, Some(2.0), "good", "real");
     assert!(!condition_holds(&unreadable, Some(&entry)));
+}
+
+// The pressed cell of a screen table (screen-write-entry §5.3, #312 W3b).
+
+#[test]
+fn the_request_takes_an_optional_cell() {
+    let request: OperationWriteRequest = serde_json::from_value(json!({
+        "projectId": "p", "projectDigest": "d", "screenId": "s", "objectId": "o",
+        "equipmentId": "e", "slotName": "speedSp", "input": "1", "expectedValue": 1,
+        "cell": {"row": 2, "column": 1}
+    }))
+    .unwrap();
+    assert_eq!(request.cell, Some(CellRef { row: 2, column: 1 }));
+    assert!(serde_json::from_value::<OperationWriteRequest>(json!({
+        "projectId": "p", "projectDigest": "d", "screenId": "s", "objectId": "o",
+        "equipmentId": "e", "slotName": "speedSp", "input": "1", "expectedValue": 1,
+        "cell": {"row": 0, "column": 1, "childId": "x"}
+    }))
+    .is_err());
+}
+
+#[test]
+fn a_table_cell_resolves_when_its_equipment_slot_is_the_requested_one() {
+    let project = table_project();
+    let (result, _) = resolve_with(&project, &cell_input("12.5", json!(12.5), 0, 1));
+    let resolved = result.unwrap();
+    assert_eq!(resolved.tag, SPEED_TAG);
+    assert_eq!(resolved.value, WriteValue::Number(12.5));
+    // The cell's format.decimals limits the input (no scale on the slot).
+    let (result, _) = resolve_with(&project, &cell_input("12.55", json!(12.55), 0, 1));
+    assert_eq!(result.unwrap_err(), reason::INVALID_VALUE);
+}
+
+#[test]
+fn a_cell_that_does_not_show_the_requested_slot_is_an_invalid_request() {
+    let project = table_project();
+    let cases = [
+        // The cell shows the pump's speedSp, the request another slot.
+        OperationWriteRequest {
+            slot_name: "command".into(),
+            button_index: Some(0),
+            input: None,
+            expected_value: json!(true),
+            ..cell_input("1", json!(1), 0, 1)
+        },
+        // The cell shows the other pump.
+        cell_input("1", json!(1), 1, 1),
+        // A cell without equipmentSlot, and cells outside the table.
+        cell_input("1", json!(1), 0, 0),
+        cell_input("1", json!(1), 2, 1),
+        cell_input("1", json!(1), 0, 2),
+        cell_input("1", json!(1), u64::MAX, 1),
+        // A cell on a placement that is not a table.
+        OperationWriteRequest {
+            object_id: PLACEMENT.into(),
+            ..cell_input("1", json!(1), 0, 1)
+        },
+        // The table without a cell.
+        OperationWriteRequest {
+            cell: None,
+            ..cell_input("1", json!(1), 0, 1)
+        },
+    ];
+    for request in cases {
+        let (result, _) = resolve_with(&project, &request);
+        assert_eq!(result.unwrap_err(), reason::INVALID_REQUEST, "{request:?}");
+    }
 }
