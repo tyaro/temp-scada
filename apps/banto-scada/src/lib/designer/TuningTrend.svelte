@@ -46,8 +46,8 @@
    * それ以外は「開始」から窓の間だけ 1 秒ごとに貯めて描く（F6a、窓を閉じたら捨てる）。
    * `live` が無い（編集の表示プレビュー・ブラウザ）か記録の対応が無ければ全部「この窓で収集」。
    * 「縦軸」で各ペンの最小・最大を手で変え、「収集中一覧」でいま収集している窓を
-   * 前面化・停止できる（F6c）。罫線間隔は部品に口が無いので上流を待つ。CSV・
-   * 履歴の窓へは F6d。
+   * 前面化・停止できる（F6c）。「罫線間隔」で時刻の罫線を自動・1 分・5 分・10 分から
+   * 選ぶ（部品の `timeStepMs`、trend-v0.3.0）。「CSV 出力」で描いている範囲を書き出す（F6d1）。
    */
   let {
     equipmentId,
@@ -230,6 +230,23 @@
   }
 
   /** 「縦軸」の欄: ペンごとの最小・最大の下書きと誤り。 */
+  /** 時刻の罫線の間隔（null は自動、窓の間だけ）。 */
+  const TIME_STEPS: readonly { label: string; ms: number | null }[] = [
+    { label: "自動", ms: null },
+    { label: "1 分", ms: 60_000 },
+    { label: "5 分", ms: 300_000 },
+    { label: "10 分", ms: 600_000 },
+  ];
+  let timeStepMs = $state<number | null>(null);
+  /** 選んだ間隔では罫線が細かすぎて部品が自動に戻したとき。 */
+  let timeStepDense = $state(false);
+  function timeGrid(grid: {
+    requestedStepMs: number | null;
+    fallback: string | null;
+  }) {
+    timeStepDense =
+      grid.requestedStepMs !== null && grid.fallback === "too-dense";
+  }
   let axisOpen = $state(false);
   let axisDraft = $state<Record<string, { min: string; max: string }>>({});
   let axisError = $state<string>();
@@ -437,6 +454,22 @@
           >最新へ</button
         >
       {/if}
+      <label class="step">
+        罫線間隔
+        <select
+          data-tuning-time-step
+          value={String(timeStepMs)}
+          onchange={(event) => {
+            const value = event.currentTarget.value;
+            timeStepMs = value === "null" ? null : Number(value);
+            if (timeStepMs === null) timeStepDense = false;
+          }}
+        >
+          {#each TIME_STEPS as step (step.label)}
+            <option value={String(step.ms)}>{step.label}</option>
+          {/each}
+        </select>
+      </label>
       <button
         type="button"
         aria-expanded={axisOpen}
@@ -553,6 +586,11 @@
           .right}。目盛なしのペンはそれぞれの範囲で描くので、図を指して凡例に出る実値で読んでください。
       </p>
     {/if}
+    {#if timeStepDense}
+      <p class="note" data-tuning-time-step-dense>
+        表示の範囲が長く、選んだ罫線間隔では細かすぎるので、自動の間隔で描いています。
+      </p>
+    {/if}
     {#each notes as note (note)}
       <p class="note" data-tuning-trend-note>{note}</p>
     {/each}
@@ -569,6 +607,8 @@
       {emptyMessage}
       legendLabel="ペンの凡例"
       onRangeChange={changeRange}
+      {timeStepMs}
+      onTimeGrid={timeGrid}
     />
   </div>
 </section>
@@ -613,6 +653,11 @@
     gap: 4px;
   }
   .source,
+  .step {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
   .note {
     color: var(--banto-text-muted);
     font-size: 0.8rem;
