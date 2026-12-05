@@ -574,3 +574,53 @@ test("the tuning trend exports the collected pens as CSV", async ({ page }) => {
   );
   await expect(trend.getByRole("alert")).toHaveCount(0);
 });
+
+// #311 F6c 罫線間隔（trend-v0.3.0 の `timeStepMs`）。
+test("the tuning trend fixes the time gridline interval", async ({ page }) => {
+  await page.clock.install();
+  await start(page, "light");
+  expect(
+    await send(page, 2, {
+      "TIC-01.pv": 25,
+      "TIC-01.sv": 250,
+      "TIC-01.mv": 750,
+      "TIC-01.mode": 2,
+    }),
+  ).toBe(true);
+  const popup = await openFromPlacement(page, tic.id);
+  await popup.getByRole("button", { name: "詳細", exact: true }).click();
+  const window = tuningWindow(page, tic.id);
+  const trend = window.getByRole("region", { name: "トレンド" });
+  const t = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(t + 2000);
+  await trend.locator("[data-tuning-trend-start]").click();
+  await page.clock.runFor(3000);
+  // 縦の罫線（時刻）の x の位置。
+  const xs = () =>
+    window
+      .locator("line.bi-trend__grid")
+      .evaluateAll((lines) =>
+        lines
+          .filter((line) => line.getAttribute("x1") === line.getAttribute("x2"))
+          .map((line) => Number(line.getAttribute("x1"))),
+      );
+  const auto = await xs();
+  const select = trend.locator("[data-tuning-time-step]");
+  await expect(select).toHaveValue("null");
+  await select.selectOption({ label: "1 分" });
+  // 既定の 2 分の範囲なら 1 分の罫線は 2〜3 本で、隣との間は図の幅の半分。
+  await expect.poll(async () => (await xs()).length).toBeLessThanOrEqual(3);
+  const minute = await xs();
+  expect(minute.length).toBeGreaterThanOrEqual(2);
+  const width = await window
+    .locator("line.bi-trend__grid")
+    .first()
+    .evaluate((line) => Number(line.getAttribute("x2")));
+  expect(Math.abs(minute[1] - minute[0] - width / 2)).toBeLessThan(2);
+  await expect(trend.locator("[data-tuning-time-step-dense]")).toHaveCount(0);
+  // 5 分なら 2 分の範囲に罫線は 1 本まで。
+  await select.selectOption({ label: "5 分" });
+  await expect.poll(async () => (await xs()).length).toBeLessThanOrEqual(1);
+  await select.selectOption({ label: "自動" });
+  await expect.poll(async () => (await xs()).length).toBe(auto.length);
+});

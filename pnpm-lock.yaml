@@ -21,8 +21,8 @@ importers:
   apps/banto-scada:
     dependencies:
       '@banto-industrial/trend':
-        specifier: github:tyaro/banto-industrial#trend-v0.2.0&path:packages/trend
-        version: https://codeload.github.com/tyaro/banto-industrial/tar.gz/46cb59100f6827f72b7601642d45370487fce2ed#path:packages/trend(svelte@5.57.2)
+        specifier: github:tyaro/banto-industrial#trend-v0.3.0&path:packages/trend
+        version: https://codeload.github.com/tyaro/banto-industrial/tar.gz/994e35c1b5a1a4051f7e6cbdde2e2dd6d1996dad#path:packages/trend(svelte@5.57.2)
       '@banto/admin-core':
         specifier: github:tyaro/banto#v11.1.0&path:packages/admin-core
         version: https://codeload.github.com/tyaro/banto/tar.gz/8943a02035d4d92d98607eb0367e60cbd56f660f#path:packages/admin-core
@@ -69,9 +69,9 @@ importers:
 
 packages:
 
-  '@banto-industrial/trend@https://codeload.github.com/tyaro/banto-industrial/tar.gz/46cb59100f6827f72b7601642d45370487fce2ed#path:packages/trend':
-    resolution: {path: packages/trend, tarball: https://codeload.github.com/tyaro/banto-industrial/tar.gz/46cb59100f6827f72b7601642d45370487fce2ed}
-    version: 0.2.0
+  '@banto-industrial/trend@https://codeload.github.com/tyaro/banto-industrial/tar.gz/994e35c1b5a1a4051f7e6cbdde2e2dd6d1996dad#path:packages/trend':
+    resolution: {path: packages/trend, tarball: https://codeload.github.com/tyaro/banto-industrial/tar.gz/994e35c1b5a1a4051f7e6cbdde2e2dd6d1996dad}
+    version: 0.3.0
     peerDependencies:
       svelte: ^5.57.2
 
@@ -79,9 +79,9 @@ packages:
     resolution: {path: packages/admin-core, tarball: https://codeload.github.com/tyaro/banto/tar.gz/8943a02035d4d92d98607eb0367e60cbd56f660f}
     version: 11.1.0
 
-  '@banto/charts@https://codeload.github.com/tyaro/banto/tar.gz/c017882a654754dfed87bf558a319c96ba136716#path:packages/charts':
-    resolution: {path: packages/charts, tarball: https://codeload.github.com/tyaro/banto/tar.gz/c017882a654754dfed87bf558a319c96ba136716}
-    version: 7.9.0
+  '@banto/charts@https://codeload.github.com/tyaro/banto/tar.gz/8943a02035d4d92d98607eb0367e60cbd56f660f#path:packages/charts':
+    resolution: {path: packages/charts, tarball: https://codeload.github.com/tyaro/banto/tar.gz/8943a02035d4d92d98607eb0367e60cbd56f660f}
+    version: 11.1.0
 
   '@banto/dock-svelte@https://codeload.github.com/tyaro/banto/tar.gz/8943a02035d4d92d98607eb0367e60cbd56f660f#path:packages/dock-svelte':
     resolution: {path: packages/dock-svelte, tarball: https://codeload.github.com/tyaro/banto/tar.gz/8943a02035d4d92d98607eb0367e60cbd56f660f}
@@ -645,14 +645,14 @@ packages:
 
 snapshots:
 
-  '@banto-industrial/trend@https://codeload.github.com/tyaro/banto-industrial/tar.gz/46cb59100f6827f72b7601642d45370487fce2ed#path:packages/trend(svelte@5.57.2)':
+  '@banto-industrial/trend@https://codeload.github.com/tyaro/banto-industrial/tar.gz/994e35c1b5a1a4051f7e6cbdde2e2dd6d1996dad#path:packages/trend(svelte@5.57.2)':
     dependencies:
-      '@banto/charts': https://codeload.github.com/tyaro/banto/tar.gz/c017882a654754dfed87bf558a319c96ba136716#path:packages/charts
+      '@banto/charts': https://codeload.github.com/tyaro/banto/tar.gz/8943a02035d4d92d98607eb0367e60cbd56f660f#path:packages/charts
       svelte: 5.57.2
 
   '@banto/admin-core@https://codeload.github.com/tyaro/banto/tar.gz/8943a02035d4d92d98607eb0367e60cbd56f660f#path:packages/admin-core': {}
 
-  '@banto/charts@https://codeload.github.com/tyaro/banto/tar.gz/c017882a654754dfed87bf558a319c96ba136716#path:packages/charts': {}
+  '@banto/charts@https://codeload.github.com/tyaro/banto/tar.gz/8943a02035d4d92d98607eb0367e60cbd56f660f#path:packages/charts': {}
 
   '@banto/dock-svelte@https://codeload.github.com/tyaro/banto/tar.gz/8943a02035d4d92d98607eb0367e60cbd56f660f#path:packages/dock-svelte': {}
 
