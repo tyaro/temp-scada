@@ -104,7 +104,7 @@ W3b の実装で決めたこと（2026-12-06、押下と host の `cell` の照�
 
 - 押せるセルは `equipmentSlot` と `press: "write"` を持ち、機器の種別の同じ slot が書ける形（W1b と同じ `pressWriteKind`）のものだけ。そうでないセルは枠を出さず、押しても何もしない（表は機器の小窓の入口ではない）。操作の host の無い窓（読むだけ）でも、表のセルからは機器の小窓を開かない。
 - 小窓・Enter の 2 段・結果の印・Editor の模擬は W1b と同じ。小窓は機器ごとに 1 枚で、機器・見出しはセルの機器の種別の slot。印の鍵は表の配置と `cell:行:列`。
-- 要求の `cell` は `{ row, column }`（0 起点、他の欄は拒む）。host は `cell` があると、配置が表で、そのセルがあり、その `equipmentSlot` の機器・slot が要求と一致することを確かめ、合わなければ `invalid_request`（step 3 の拒否なので実行記録に残る）。`cell` を持つ要求は Symbol の配置では通らず、`cell` の無い要求は表の配置では通らない。
+- 要求の `cell` は `{ row, column }`（0 起点、他の欄は拒む）。host は `cell` があると、配置が表で、そのセルがあり、`press: "write"` を持ち、その `equipmentSlot` の機器・slot が要求と一致することを確かめ、合わなければ `invalid_request`（step 3 の拒否なので実行記録に残る）。表のセルは機器の小窓の入口ではないので、Symbol の要素（§5.3）と違い `press` を host の境界にする: 同じ slot の表示だけのセルからは書けない（#472 レビュー。#471 で機器・slot を替えたら指定を外す意味を保つ）。Editor の模擬も同じ。`cell` を持つ要求は Symbol の配置では通らず、`cell` の無い要求は表の配置では通らない。
 - 入力の小数桁は、種別の slot の `scale.decimals`、無ければ押したセルの `format.decimals`（Symbol の配置で定義の Text の書式を見るのと同じ考え。host・TS・模擬で同じ）。
 - 設定値の表のサンプルは計器のサンプルの画面に足した（TIC-01 の SV・MV・モード、TIC-02 の SV、AO-01 の出力）。
 

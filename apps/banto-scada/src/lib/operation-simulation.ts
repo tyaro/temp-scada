@@ -180,14 +180,16 @@ function resolveWrite(
   const placement = project.screens
     .find((screen) => screen.id === request.screenId)
     ?.objects.find((object) => object.id === request.objectId);
-  // 画面直下の表のセル（#312 W3b）は、そのセルの `equipmentSlot` が要求の
-  // 機器・slot と一致するか（host `placement_matches`）。
+  // 画面直下の表のセル（#312 W3b）は、そのセルが `press: "write"` を持ち、
+  // `equipmentSlot` が要求の機器・slot と一致するか（host `placement_matches`）。
   if (request.cell) {
-    const ref =
+    const cell =
       placement?.shape.type === "table"
         ? placement.shape.cells[request.cell.row]?.[request.cell.column]
-            ?.equipmentSlot
         : undefined;
+    // 書込みの入口（`press: "write"`）のセルだけ。同じ slot の表示だけの
+    // セルは通さない（#472 レビュー）。
+    const ref = cell?.press === "write" ? cell.equipmentSlot : undefined;
     if (
       ref?.equipmentId !== request.equipmentId ||
       ref.slotName !== request.slotName

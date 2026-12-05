@@ -285,15 +285,19 @@ fn items(value: &Value) -> impl Iterator<Item = &Value> {
 
 /// Whether the pressed placement shows the request's equipment (§4-3).
 /// Without `cell` it is a Symbol placement linked to the equipment; with
-/// `cell` it is a screen table whose cell's `equipmentSlot` is the
-/// request's equipment and slot (screen-write-entry §5.3).
+/// `cell` it is a screen table whose cell has `press: "write"` and an
+/// `equipmentSlot` of the request's equipment and slot (screen-write-entry
+/// §5.3).
 fn placement_matches(object: &Value, request: &OperationWriteRequest) -> bool {
     let Some(cell) = request.cell else {
         return object["shape"]["equipmentId"] == request.equipment_id.as_str();
     };
     table_cell(object, cell).is_some_and(|found| {
         let target = &found["equipmentSlot"];
-        target["equipmentId"] == request.equipment_id.as_str()
+        // Only a write entry (`press: "write"`), as on the screen: a
+        // display-only cell of the same slot is not one (#472 review).
+        found["press"] == "write"
+            && target["equipmentId"] == request.equipment_id.as_str()
             && target["slotName"] == request.slot_name.as_str()
     })
 }

@@ -1836,6 +1836,11 @@ async fn a_table_cell_write_is_sent_and_a_mismatched_cell_is_recorded_as_invalid
     let wrong = cell_input("10", json!(10), 1, 1);
     let result = assert_refused(&fx, &wrong, reason::INVALID_REQUEST).await;
     assert!(result.record_id.is_some());
+    // A display-only cell of the same slot is not a write entry (#472 review).
+    let display_only = cell_input("10", json!(10), 2, 1);
+    let result = assert_refused(&fx, &display_only, reason::INVALID_REQUEST).await;
+    assert!(result.record_id.is_some());
+    assert!(fx.hub.writes().is_empty());
     let result = fx.run(&cell_input("10", json!(10), 0, 1)).await;
     assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
     assert_eq!(result.tag.as_deref(), Some(SPEED_TAG));

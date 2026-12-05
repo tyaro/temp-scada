@@ -117,7 +117,8 @@ pub(super) const TABLE: &str = "0199d301-0000-7000-8000-000000000f31";
 
 /// [`project`] with a screen table on [`SCREEN`] (#312 W3b): row 0 is a
 /// plain cell and a cell showing the pump's `speedSp` (one decimal, `press:
-/// "write"`); row 1 shows the other pump's `speedSp`.
+/// "write"`); row 1 shows the other pump's `speedSp`; row 2 shows the
+/// pump's `speedSp` for display only (no `press`).
 pub(super) fn table_project() -> scada_model::Project {
     let mut doc = project().as_value().clone();
     let screen = doc["screens"]
@@ -129,14 +130,16 @@ pub(super) fn table_project() -> scada_model::Project {
     screen["objects"].as_array_mut().unwrap().push(json!({
         "id": TABLE, "order": 900, "x": 10, "y": 10, "width": 240, "height": 60,
         "rotation": 0, "fill": "#0f172a",
-        "shape": {"type": "table", "columns": [1, 1], "rows": [1, 1],
+        "shape": {"type": "table", "columns": [1, 1], "rows": [1, 1, 1],
             "cells": [
                 [{"text": "P-101"},
                  {"text": "", "equipmentSlot": {"equipmentId": PUMP, "slotName": "speedSp"},
                   "format": {"decimals": 1}, "press": "write"}],
                 [{"text": "P-102"},
                  {"text": "", "equipmentSlot": {"equipmentId": OTHER_PUMP, "slotName": "speedSp"},
-                  "press": "write"}]
+                  "press": "write"}],
+                [{"text": "P-101 (display)"},
+                 {"text": "", "equipmentSlot": {"equipmentId": PUMP, "slotName": "speedSp"}}]
             ],
             "style": {"fontSize": 14, "fontWeight": "normal", "align": "center"}}
     }));
@@ -969,7 +972,7 @@ fn a_cell_that_does_not_show_the_requested_slot_is_an_invalid_request() {
         cell_input("1", json!(1), 1, 1),
         // A cell without equipmentSlot, and cells outside the table.
         cell_input("1", json!(1), 0, 0),
-        cell_input("1", json!(1), 2, 1),
+        cell_input("1", json!(1), 3, 1),
         cell_input("1", json!(1), 0, 2),
         cell_input("1", json!(1), u64::MAX, 1),
         // A cell on a placement that is not a table.
@@ -977,6 +980,9 @@ fn a_cell_that_does_not_show_the_requested_slot_is_an_invalid_request() {
             object_id: PLACEMENT.into(),
             ..cell_input("1", json!(1), 0, 1)
         },
+        // A display-only cell (no `press: "write"`) showing the same slot
+        // (#472 review: the cell must be a write entry, as on the screen).
+        cell_input("1", json!(1), 2, 1),
         // The table without a cell.
         OperationWriteRequest {
             cell: None,

@@ -510,5 +510,33 @@ describe("screen table cells (#312 W3b)", () => {
         outcome: "refused",
         reason: "invalid_request",
       });
+    // 同じ slot の表示だけのセル（`press` が無い）は通さない（#472 レビュー）。
+    const displayOnly = structuredClone(project);
+    const shape = displayOnly.screens
+      .find((item) => item.id === screen.id)!
+      .objects.find((item) => item.id === table.id)!.shape;
+    if (shape.type !== "table") throw new Error("not a table");
+    delete shape.cells[5][2].press;
+    const before = emptySimulation();
+    const refused = simulateWrite(
+      displayOnly,
+      before,
+      {
+        projectId: project.manifest.projectId,
+        projectDigest: SIMULATED_DIGEST,
+        screenId: screen.id,
+        objectId: table.id,
+        equipmentId: byCode("AO-01").id,
+        slotName: "pv",
+        input: "12.5",
+        expectedValue: 12.5,
+        cell: { row: 5, column: 2 },
+      },
+      1000,
+    );
+    expect(refused.result).toMatchObject({
+      outcome: "refused",
+      reason: "invalid_request",
+    });
   });
 });
