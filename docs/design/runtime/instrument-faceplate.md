@@ -157,7 +157,7 @@ Rust と TS の共通の契約ケース（`examples/operation-input-cases.json` 
   "faceplate": { "show": "marker", "on": "pv" },
   "scale": { "min": 0, "max": 200, "unit": "℃", "decimals": 1 },
   "write": { "label": "SV", "input": { "min": 0, "max": 200, "step": 1 },
-             "when": { "slot": "mode", "values": [2, 3] } } },
+             "when": { "slot": "mode", "values": [1, 2] } } },
 { "name": "pvHigh", "type": "bool", "direction": "read", "label": "PV上限",
   "faceplate": { "show": "alarm", "text": "PVA" } },
 { "name": "status", "type": "state", "direction": "read",
@@ -166,7 +166,7 @@ Rust と TS の共通の契約ケース（`examples/operation-input-cases.json` 
 
 - `label`（任意、1〜16 文字）: 項目の表示名。小窓・項目の表・ペンの凡例・棒の見出しで slot 名の代わりに使う（今は `write.label` か slot 名）。`description`（任意、1〜64 文字）: 項目の表の下に出す説明。
 - `faceplate`（任意）: `show` は `badge`（state）・`alarm`／`lamp`（bool、`text` 1〜6 文字が必須）・`marker`（number、`on` は同じ種別の `scale` を持つ number slot、`scale` は必須）・`hbar`（number、`scale` 必須）・`text`（state）。型が合わない組は検査で拒む。`badge` と `text` は種別に 1 つまで。`alarm`・`lamp` は合わせて 16 まで。
-- `write.when`（任意）: 書ける条件。`slot` は同じ種別の state slot（`values` は整数 1〜16 個）か bool slot（`values` は `[true]` か `[false]`）。条件の slot の値が Good で `values` に含まれるときだけ書ける。小窓は書けない行の入力・▲▼・ボタンを押せなくし、理由（例: 「モードが自動・カスケードのときだけ書けます」、`stateDisplay` の文字で作る）を出す。**host も送る直前に条件の slot を読み直して検査し**、合わなければ送らずに拒否の区分（`conditionNotMet`、理由のコードは host の命名に合わせて `condition_not_met`）で記録する（段階3 の検査の順の「権限」の後・「値の検査」の前に足す。host は読み用キーで条件の slot のタグを Hub から読み直し、手順 8 の遷移のロックを取る直前にももう一度読む）。Editor の模擬の書込みも同じ検査を通す。条件の slot が未採用・取得不能（Good でない）・解釈できないときは書けない（送らない）側に倒す。条件の slot に自分自身・number slot・種別に無い slot を指す組は検査で拒む（2026-12-05、F4a）。条件の slot の改名・削除・型の変更には追従せず、保存時の検査で拒む。
+- `write.when`（任意）: 書ける条件。`slot` は同じ種別の state slot（`values` は整数 1〜16 個）か bool slot（`values` は `[true]` か `[false]`）。条件の slot の値が Good で `values` に含まれるときだけ書ける。小窓は書けない行の入力・▲▼・ボタンを押せなくし、理由（例: 「モードが手動・自動のときだけ書けます」、`stateDisplay` の文字で作る）を出す。**host も送る直前に条件の slot を読み直して検査し**、合わなければ送らずに拒否の区分（`conditionNotMet`、理由のコードは host の命名に合わせて `condition_not_met`）で記録する（段階3 の検査の順の「権限」の後・「値の検査」の前に足す。host は読み用キーで条件の slot のタグを Hub から読み直し、手順 8 の遷移のロックを取る直前にももう一度読む）。Editor の模擬の書込みも同じ検査を通す。条件の slot が未採用・取得不能（Good でない）・解釈できないときは書けない（送らない）側に倒す。条件の slot に自分自身・number slot・種別に無い slot を指す組は検査で拒む（2026-12-05、F4a）。条件の slot の改名・削除・型の変更には追従せず、保存時の検査で拒む。
 - **`write.when` は保存の形と host の検査を同じ版で入れる**（2026-12-05 オーナーのレビュー）。条件を保存できるのに操作の経路が条件を見ない版を作らない。F3 の保存の形には `write.when` を入れず、F4 で schema・Rust・TS・host の検査・画面・編集画面の欄をまとめて入れる。`write.when` を持つ Project は、これを知らない版の検査（未知の欄を拒む schema）で読込が拒まれるので、古い Runtime が条件を無視して送ることはない（`at` と同じく、Editor と Runtime を同時に更新する）。
 - 条件は設備の状態を表すので、Runtime の書込み（host の検査と照会）では、出どころが模擬（`simulation`・`derived_simulation`）の条件の値を満たしたとみなさない。書く先のタグが Hub で模擬でも例外にしない（照合の後に Hub の構成が切り替わり、Hub が受ける時点で実タグになり得るため。上流の書込みに期待の世代を付ける機能も無い）。Editor の模擬の書込みは今までどおり模擬値で判定する（2026-12-05 オーナーのレビュー）。
 - `write.when` は表示と送信の前の確認であり、PLC 側のインターロックを代替しない。

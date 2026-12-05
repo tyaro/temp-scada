@@ -38,8 +38,8 @@ describe("計器のサンプル（#311 F2a）", () => {
       "AUTO",
       "CAS",
     ]);
-    // #311 F4a: SV は自動・カスケード、MV は手動のときだけ書ける。
-    expect(slot("sv").write?.when).toEqual({ slot: "mode", values: [2, 3] });
+    // #311 F4a: SV は手動・自動（カスケードは演算が決める）、MV は手動のときだけ書ける。
+    expect(slot("sv").write?.when).toEqual({ slot: "mode", values: [1, 2] });
     expect(slot("mv").write?.when).toEqual({ slot: "mode", values: [1] });
     // 計器の値が読む pv は、どの種別にも scale つきの number で宣言する。
     for (const type of equipmentTypes)

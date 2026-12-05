@@ -348,7 +348,7 @@
             },
             "when": {
               "slot": "mode",
-              "values": [2, 3]
+              "values": [1, 2]
             }
           },
           "label": "SV",
