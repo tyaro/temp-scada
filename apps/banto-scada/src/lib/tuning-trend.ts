@@ -242,6 +242,11 @@ export class TuningCollector {
     return true;
   }
 
+  /** ペンの貯めた点（読み取り専用の写し）。 */
+  samples(name: string): readonly { tMs: number; value: number | null }[] {
+    return [...(this.#samples.get(name) ?? [])];
+  }
+
   /** 描く範囲と系列。点が無ければ null。 */
   data(): TrendData | null {
     let startMs = Infinity;
