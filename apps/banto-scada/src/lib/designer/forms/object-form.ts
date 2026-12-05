@@ -157,6 +157,35 @@ export function objectFormCommand(
       style: { fontSize, fontWeight, align },
     };
   }
+  if (selected.shape.type === "switch") {
+    const slotName = String(data.get("switchSlot") ?? ""),
+      direction = String(data.get("switchDirection") ?? ""),
+      fontWeight = String(data.get("switchFontWeight") ?? "");
+    if (
+      !context.readSlots?.some(
+        (slot) => slot.name === slotName && isStateSlotType(slot.type),
+      )
+    )
+      throw new Error(
+        "切替スイッチのslotはboolかstateの読取slotから選んでください。",
+      );
+    if (direction !== "row" && direction !== "column")
+      throw new Error("切替スイッチの並びを選択してください。");
+    if (fontWeight !== "normal" && fontWeight !== "bold")
+      throw new Error("切替スイッチの文字の太さを選択してください。");
+    const fontSize = parseNumericProperty(
+      String(data.get("switchFontSize") ?? ""),
+    );
+    if (!(fontSize > 0 && fontSize <= 512))
+      throw new Error(
+        "切替スイッチの文字サイズは0より大きく512以下にしてください。",
+      );
+    patch.switchShape = {
+      slotBinding: { slotName },
+      direction,
+      style: { fontSize, fontWeight },
+    };
+  }
   if (selected.shape.type === "table") {
     const texts = parseTableText(String(data.get("tableText") ?? ""));
     const rows = texts.length,

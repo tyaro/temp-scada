@@ -266,6 +266,18 @@ export interface ClockShape {
   style: Pick<TextStyle, "fontSize" | "fontWeight" | "align">;
 }
 /**
+ * 切替スイッチ（#312 W2a）。Symbol 定義の中だけに置け、`slotBinding` の bool・state
+ * の slot を指す。並べるボタンと見出しは配置の機器の種別の同じ名前の slot の
+ * `write.buttons` から取り、色はテーマに従う（Project に色を持たない）。
+ * 仕様: docs/design/runtime/screen-write-entry.md §4.2
+ */
+export interface SwitchShape {
+  type: "switch";
+  slotBinding: { slotName: string };
+  direction: "row" | "column";
+  style: Pick<TextStyle, "fontSize" | "fontWeight">;
+}
+/**
  * 警報の小札。画面の直下にだけ置ける（Symbol 定義には置かない）。色は状態ごとに部品で固定し、
  * Project には持たない。しきい値の定義なら `limit` が必須、bit の定義なら無し。
  * 仕様: docs/design/graphics/alarm-badge.md
@@ -339,6 +351,7 @@ export interface LayoutObject extends BaseObject {
     | LevelShape
     | TableShape
     | ClockShape
+    | SwitchShape
     | NavButtonShape
     | AlarmBadgeShape
     | AlarmBannerShape;

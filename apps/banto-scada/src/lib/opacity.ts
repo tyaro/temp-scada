@@ -8,6 +8,7 @@ export function compositedOpacity(object: ScreenObject): number | undefined {
     shape.type === "navButton" ||
     shape.type === "alarmBadge" ||
     shape.type === "alarmBanner" ||
+    shape.type === "switch" ||
     isAreaShape(shape) ||
     shape.type === "level" ||
     shape.type === "table" ||

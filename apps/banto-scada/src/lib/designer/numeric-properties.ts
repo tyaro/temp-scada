@@ -94,6 +94,12 @@ export function objectFormValues(
     values.clockFontWeight = object.shape.style.fontWeight;
     values.clockAlign = object.shape.style.align;
   }
+  if (object.shape.type === "switch") {
+    values.switchSlot = object.shape.slotBinding.slotName;
+    values.switchDirection = object.shape.direction;
+    values.switchFontSize = String(object.shape.style.fontSize);
+    values.switchFontWeight = object.shape.style.fontWeight;
+  }
   if (object.shape.type === "table") {
     const shape = object.shape;
     values.tableText = formatTableText(shape);

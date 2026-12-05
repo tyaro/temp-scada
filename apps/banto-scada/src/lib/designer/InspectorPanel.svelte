@@ -1014,7 +1014,7 @@
                   {/each}
                 </div>
               {/if}
-              {#if selected.shape.type !== "image" && selected.shape.type !== "screenView" && selected.shape.type !== "navButton" && selected.shape.type !== "alarmBadge" && selected.shape.type !== "alarmBanner" && selected.shape.type !== "trend" && !isAreaShape(selected.shape)}
+              {#if selected.shape.type !== "image" && selected.shape.type !== "screenView" && selected.shape.type !== "navButton" && selected.shape.type !== "alarmBadge" && selected.shape.type !== "alarmBanner" && selected.shape.type !== "switch" && selected.shape.type !== "trend" && !isAreaShape(selected.shape)}
                 <label
                   >{selected.shape.type === "symbol" &&
                   selected.shape.colorMode === "definition"
@@ -1433,6 +1433,53 @@
                 >
                 <p class="full-width tag-note">
                   端末の現在時刻を1秒ごとに更新します（編集中もプレビューも同じ表示です）。
+                </p>
+              {/if}
+              {#if selected.shape.type === "switch"}
+                <label class="full-width banto-field banto-field--stacked"
+                  ><span class="banto-field-label">slot</span><select
+                    class="banto-field-control"
+                    name="switchSlot"
+                    aria-label="切替スイッチのslot"
+                    >{#each (("readSlots" in screen ? screen.readSlots : []) ?? []).filter((slot) => slot.type === "bool" || slot.type === "state") as slot}<option
+                        value={slot.name}>{slot.name} · {slot.type}</option
+                      >{/each}</select
+                  ></label
+                >
+                <label class="full-width banto-field banto-field--stacked"
+                  ><span class="banto-field-label">並び</span><select
+                    class="banto-field-control"
+                    name="switchDirection"
+                    aria-label="切替スイッチの並び"
+                    ><option value="row">横に並べる</option><option
+                      value="column">縦に並べる</option
+                    ></select
+                  ></label
+                >
+                <label class="banto-field banto-field--stacked"
+                  ><span class="banto-field-label">文字サイズ</span><input
+                    class="banto-field-control"
+                    name="switchFontSize"
+                    aria-label="切替スイッチの文字サイズ"
+                    type="text"
+                    inputmode="decimal"
+                  /></label
+                >
+                <label class="banto-field banto-field--stacked"
+                  ><span class="banto-field-label">文字の太さ</span><select
+                    class="banto-field-control"
+                    name="switchFontWeight"
+                    aria-label="切替スイッチの文字の太さ"
+                    ><option value="normal">標準</option><option value="bold"
+                      >太字</option
+                    ></select
+                  ></label
+                >
+                <p class="full-width tag-note">
+                  bool か state
+                  の読取slotだけを選べます。ボタンの見出しと値は、配置に関連付けた機器の種別の同じ名前の
+                  slot
+                  の操作のボタンから取り、今の値のボタンを点けます。色はテーマに従います。
                 </p>
               {/if}
               {#if selected.shape.type === "table"}

@@ -174,6 +174,19 @@
                   cy="16"
                   r="10"
                 /><path d="M20 10v6l4 3" />
+              {:else if item.part.type === "basic" && item.part.kind === "switch"}<rect
+                  x="5"
+                  y="10"
+                  width="30"
+                  height="12"
+                  rx="2"
+                /><rect
+                  x="7"
+                  y="12"
+                  width="13"
+                  height="8"
+                  fill="currentColor"
+                />
               {:else if item.part.type === "basic" && item.part.kind === "table"}<path
                   d="M6 6h28v20H6zM6 13h28M6 20h28M15 6v20M25 6v20"
                 />

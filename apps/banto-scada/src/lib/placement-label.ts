@@ -23,12 +23,14 @@ export function placementLabel(
               ? "表"
               : object.shape.type === "clock"
                 ? "時計"
-                : object.shape.type === "navButton"
-                  ? "画面切替"
-                  : object.shape.type === "alarmBadge"
-                    ? "警報の小札"
-                    : object.shape.type === "alarmBanner"
-                      ? "警報の帯"
-                      : object.shape.type;
+                : object.shape.type === "switch"
+                  ? "切替スイッチ"
+                  : object.shape.type === "navButton"
+                    ? "画面切替"
+                    : object.shape.type === "alarmBadge"
+                      ? "警報の小札"
+                      : object.shape.type === "alarmBanner"
+                        ? "警報の帯"
+                        : object.shape.type;
   return `${kind} · ${object.order}`;
 }

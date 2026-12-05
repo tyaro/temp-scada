@@ -65,6 +65,14 @@ Symbol 定義の中に置く `switch` 図形。`write.buttons` を持つ slot �
 - 色はテーマの変数（点灯・消灯・押せない）。Project に色を持たない。
 - 画面直下には置かない（機器の文脈が要るので Symbol 定義の中だけ）。
 
+W2a の実装で決めたこと（2026-12-06。押下は W2b）:
+
+- 保存時の検査（schema・Rust・TS、共通ケース `examples/switch-cases.json`）: `switch` は Symbol 定義の中だけ、`slotBinding`・`direction`（`row`/`column`）・`style`（`fontSize`・`fontWeight`）が要る。指す slot は Symbol 定義の読取 slot の宣言に要り、**型は bool か state に限る**（number は拒む。状態の色・F1 のモードの強調と同じく、値とボタンを一致で照合できる型だけ。液位が number に限るのと同じ扱い）。`write.buttons` の有無は保存時に確かめない。schemaVersion は据え置き。配置の `fill` は他の文字の図形と同じく要るが、描画には使わない（Inspector に色の欄を出さない）。
+- 描画: 配置の機器の種別の同じ名前の slot（型が宣言と合うもの）の `write.buttons` を、図形の矩形を `direction` に等分して並べる。点灯は `--banto-primary-solid` の塗りと `--banto-on-solid` の太字、消灯は `--banto-surface` の塗りと `--banto-border` の線。Good でなければ線を `--banto-text-muted` の破線にし、右上に `--banto-danger` の丸の「!」（ツールチップに理由）。Good で一致するボタンが無ければどれも点けない（「!」は出さない）。
+- 仮の表示: 機器が無い（Symbol 定義の編集中・機器を関連付けていない配置）・種別の slot が無いか型が合わない・`write.buttons` が無いときは、図形の枠に `--banto-border` の破線と見出しだけを `--banto-text-muted` で出す。見出しは `write.label`、無ければ slot の表示名、無ければ slot 名（定義の編集中は slot 名）。
+- 反転・回転: Text と同じ。反転は持てず（schema が拒む）、反転した Symbol の中では文字を読める向きに戻す。回転は持てる。単体のコピー・切り取りは slot 表示の Text と同じく断り、定義内の複製か Symbol 全体のコピーを使う。
+- 編集: 部品パレット・お気に入り・挿入の menu は Symbol 定義の編集中だけ出す（押せる）。置くと最初の bool・state の読取 slot を指し、無ければ置けない理由を出す。Inspector は slot（bool・state の宣言だけ）・並び・文字サイズ・太さ。
+
 ### 4.3 画面直下の設定値の表（機器の slot のセル）
 
 百数十の値の表を、行ごとに Symbol を置かずに作れるよう、画面直下の表のセルが機器の slot を指せるようにする。
@@ -145,7 +153,7 @@ Symbol 定義の中に置く `switch` 図形。`write.buttons` を持つ slot �
 | 段  | 内容                                                                                                                                                   | Project |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
 | W1  | §4.1 の `press: "write"`（schema・Rust・TS・共通ケース・Symbol 定義の編集の欄）と §5.1・§5.2 の入力の小窓・ボタンの選択、Editor の模擬、両テーマの e2e | 変わる  |
-| W2  | §4.2 の切替スイッチ（図形・編集・描画・押下）                                                                                                          | 変わる  |
+| W2  | §4.2 の切替スイッチ（W2a: 図形・編集・描画、W2b: 押下）                                                                                                | 変わる  |
 | W3  | §4.3 の画面直下の表のセルの `equipmentSlot` と host の `cell` の照合、設定値の表のサンプル                                                             | 変わる  |
 | W4  | §6 の選んで一括（表の `select`・`actions`、host の `operation_write_batch`、試験はモックの Hub で行ごとの区分と止まり方）                              | 変わる  |
 

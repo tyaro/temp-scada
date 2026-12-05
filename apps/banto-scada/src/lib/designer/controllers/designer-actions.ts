@@ -715,6 +715,7 @@ export function createDesignerActions(host: DesignerActionsHost) {
                 { kind: "level", label: "液位を挿入" },
                 { kind: "table", label: "表を挿入" },
                 { kind: "clock", label: "時計を挿入" },
+                { kind: "switch", label: "切替スイッチを挿入" },
                 { kind: "navButton", label: "画面切替ボタンを挿入" },
                 { kind: "alarmBadge", label: "警報の小札を挿入" },
                 { kind: "alarmBanner", label: "最新の警報の帯を挿入" },
@@ -723,6 +724,7 @@ export function createDesignerActions(host: DesignerActionsHost) {
               label: part.label,
               disabled:
                 host.editing.editBlocked ||
+                (part.kind === "switch" && !host.selection.definition) ||
                 ((part.kind === "navButton" ||
                   part.kind === "alarmBadge" ||
                   part.kind === "alarmBanner") &&
@@ -1108,6 +1110,7 @@ export function createDesignerActions(host: DesignerActionsHost) {
               { kind: "level", label: "液位を追加" },
               { kind: "table", label: "表を追加" },
               { kind: "clock", label: "時計を追加" },
+              { kind: "switch", label: "切替スイッチを追加" },
               { kind: "navButton", label: "画面切替ボタンを追加" },
               { kind: "alarmBadge", label: "警報の小札を追加" },
               { kind: "alarmBanner", label: "最新の警報の帯を追加" },
@@ -1116,6 +1119,7 @@ export function createDesignerActions(host: DesignerActionsHost) {
             label: part.label,
             disabled:
               host.editing.editBlocked ||
+              (part.kind === "switch" && !host.selection.definition) ||
               ((part.kind === "navButton" ||
                 part.kind === "alarmBadge" ||
                 part.kind === "alarmBanner") &&

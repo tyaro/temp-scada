@@ -1,0 +1,422 @@
+[
+  {
+    "name": "switch in a symbol definition on a bool slot",
+    "target": "/symbols/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000001",
+      "order": 951,
+      "x": 10,
+      "y": 10,
+      "width": 120,
+      "height": 32,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "switch",
+        "slotBinding": {
+          "slotName": "running"
+        },
+        "direction": "row",
+        "style": {
+          "fontSize": 12,
+          "fontWeight": "normal"
+        }
+      }
+    }
+  },
+  {
+    "name": "column switch with bold text",
+    "target": "/symbols/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000002",
+      "order": 952,
+      "x": 10,
+      "y": 10,
+      "width": 60,
+      "height": 80,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "switch",
+        "slotBinding": {
+          "slotName": "running"
+        },
+        "direction": "column",
+        "style": {
+          "fontSize": 16,
+          "fontWeight": "bold"
+        }
+      }
+    }
+  },
+  {
+    "name": "rotated switch",
+    "target": "/symbols/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000003",
+      "order": 953,
+      "x": 10,
+      "y": 10,
+      "width": 120,
+      "height": 32,
+      "rotation": 90,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "switch",
+        "slotBinding": {
+          "slotName": "running"
+        },
+        "direction": "row",
+        "style": {
+          "fontSize": 12,
+          "fontWeight": "normal"
+        }
+      }
+    }
+  },
+  {
+    "name": "switch directly on a screen",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000004",
+      "order": 954,
+      "x": 10,
+      "y": 10,
+      "width": 120,
+      "height": 32,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "switch",
+        "slotBinding": {
+          "slotName": "running"
+        },
+        "direction": "row",
+        "style": {
+          "fontSize": 12,
+          "fontWeight": "normal"
+        }
+      }
+    }
+  },
+  {
+    "name": "switch without slotBinding",
+    "target": "/symbols/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000005",
+      "order": 955,
+      "x": 10,
+      "y": 10,
+      "width": 120,
+      "height": 32,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "switch",
+        "direction": "row",
+        "style": {
+          "fontSize": 12,
+          "fontWeight": "normal"
+        }
+      }
+    }
+  },
+  {
+    "name": "switch on an undeclared slot",
+    "target": "/symbols/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000006",
+      "order": 956,
+      "x": 10,
+      "y": 10,
+      "width": 120,
+      "height": 32,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "switch",
+        "slotBinding": {
+          "slotName": "missing"
+        },
+        "direction": "row",
+        "style": {
+          "fontSize": 12,
+          "fontWeight": "normal"
+        }
+      }
+    }
+  },
+  {
+    "name": "switch on a number slot",
+    "target": "/symbols/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000007",
+      "order": 957,
+      "x": 10,
+      "y": 10,
+      "width": 120,
+      "height": 32,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "switch",
+        "slotBinding": {
+          "slotName": "current"
+        },
+        "direction": "row",
+        "style": {
+          "fontSize": 12,
+          "fontWeight": "normal"
+        }
+      }
+    }
+  },
+  {
+    "name": "unknown direction",
+    "target": "/symbols/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000008",
+      "order": 958,
+      "x": 10,
+      "y": 10,
+      "width": 120,
+      "height": 32,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "switch",
+        "slotBinding": {
+          "slotName": "running"
+        },
+        "direction": "grid",
+        "style": {
+          "fontSize": 12,
+          "fontWeight": "normal"
+        }
+      }
+    }
+  },
+  {
+    "name": "missing direction",
+    "target": "/symbols/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000009",
+      "order": 959,
+      "x": 10,
+      "y": 10,
+      "width": 120,
+      "height": 32,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "switch",
+        "slotBinding": {
+          "slotName": "running"
+        },
+        "style": {
+          "fontSize": 12,
+          "fontWeight": "normal"
+        }
+      }
+    }
+  },
+  {
+    "name": "style with align",
+    "target": "/symbols/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000010",
+      "order": 960,
+      "x": 10,
+      "y": 10,
+      "width": 120,
+      "height": 32,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "switch",
+        "slotBinding": {
+          "slotName": "running"
+        },
+        "direction": "row",
+        "style": {
+          "fontSize": 12,
+          "fontWeight": "normal",
+          "align": "left"
+        }
+      }
+    }
+  },
+  {
+    "name": "font size zero",
+    "target": "/symbols/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000011",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 120,
+      "height": 32,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "switch",
+        "slotBinding": {
+          "slotName": "running"
+        },
+        "direction": "row",
+        "style": {
+          "fontSize": 0,
+          "fontWeight": "normal"
+        }
+      }
+    }
+  },
+  {
+    "name": "switch with a tag binding",
+    "target": "/symbols/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000012",
+      "order": 962,
+      "x": 10,
+      "y": 10,
+      "width": 120,
+      "height": 32,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "switch",
+        "slotBinding": {
+          "slotName": "running"
+        },
+        "direction": "row",
+        "style": {
+          "fontSize": 12,
+          "fontWeight": "normal"
+        },
+        "binding": {
+          "externalName": "Line1.Pump.Running"
+        }
+      }
+    }
+  },
+  {
+    "name": "switch with press write",
+    "target": "/symbols/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000013",
+      "order": 963,
+      "x": 10,
+      "y": 10,
+      "width": 120,
+      "height": 32,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "switch",
+        "slotBinding": {
+          "slotName": "running"
+        },
+        "direction": "row",
+        "style": {
+          "fontSize": 12,
+          "fontWeight": "normal"
+        },
+        "press": "write"
+      }
+    }
+  },
+  {
+    "name": "switch with button colors",
+    "target": "/symbols/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000014",
+      "order": 964,
+      "x": 10,
+      "y": 10,
+      "width": 120,
+      "height": 32,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "switch",
+        "slotBinding": {
+          "slotName": "running"
+        },
+        "direction": "row",
+        "style": {
+          "fontSize": 12,
+          "fontWeight": "normal"
+        },
+        "colors": {
+          "on": "#22c55e"
+        }
+      }
+    }
+  },
+  {
+    "name": "switch flipped",
+    "target": "/symbols/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000015",
+      "order": 965,
+      "x": 10,
+      "y": 10,
+      "width": 120,
+      "height": 32,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "switch",
+        "slotBinding": {
+          "slotName": "running"
+        },
+        "direction": "row",
+        "style": {
+          "fontSize": 12,
+          "fontWeight": "normal"
+        }
+      },
+      "flipX": true
+    }
+  },
+  {
+    "name": "switch without fill",
+    "target": "/symbols/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000016",
+      "order": 966,
+      "x": 10,
+      "y": 10,
+      "width": 120,
+      "height": 32,
+      "rotation": 0,
+      "shape": {
+        "type": "switch",
+        "slotBinding": {
+          "slotName": "running"
+        },
+        "direction": "row",
+        "style": {
+          "fontSize": 12,
+          "fontWeight": "normal"
+        }
+      }
+    }
+  }
+]

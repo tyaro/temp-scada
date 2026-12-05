@@ -13,6 +13,7 @@ import type {
   ScreenViewPlacementCommand,
 } from "./commands";
 import { newId, centerObject } from "./model-helpers";
+import { isStateSlotType } from "../equipment";
 import { newAlarmBadgeShape } from "../alarm-badge";
 import { newAlarmBannerShape } from "../alarm-banner";
 import {
@@ -63,7 +64,8 @@ export function applyObjectCreation(
       command.type === "add" &&
       (command.kind === "text" ||
         command.kind === "table" ||
-        command.kind === "clock")
+        command.kind === "clock" ||
+        command.kind === "switch")
         ? "newText"
         : "newShape"
     ],
@@ -114,6 +116,29 @@ export function applyObjectCreation(
         type: "clock",
         format: "dateTime",
         style: { fontSize: 18, fontWeight: "normal", align: "left" },
+      },
+    });
+  } else if (command.kind === "switch") {
+    // #312 W2a: Symbol 定義の中だけ。最初の bool・state の読取 slot を指して置く。
+    const definition = next.symbols.find((s) => s.id === definitionId);
+    if (!definition)
+      throw new Error("切替スイッチは共有定義の中だけに置けます");
+    const slot = definition.readSlots?.find((slot) =>
+      isStateSlotType(slot.type),
+    );
+    if (!slot)
+      throw new Error(
+        "切替スイッチを置く前に、boolかstateの読取slotを宣言してください",
+      );
+    screen.objects.push({
+      ...base,
+      width: 160,
+      height: 32,
+      shape: {
+        type: "switch",
+        slotBinding: { slotName: slot.name },
+        direction: "row",
+        style: { fontSize: 12, fontWeight: "normal" },
       },
     });
   } else if (command.kind === "table") {
