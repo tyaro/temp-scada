@@ -1,0 +1,172 @@
+/**
+ * 画面の上から設定値を書く（#312 W1b、docs/design/runtime/screen-write-entry.md
+ * §4.1・§5）。Symbol 定義の中の `press: "write"` の Text・表のセルを、配置の
+ * 機器で押せるかの判定と、入力の小窓の Enter の 2 段の遷移。入力の検査・
+ * 要求の組み立て・結果の文は operation.ts・operation-faceplate.ts の関数を使う。
+ */
+import type { EquipmentSlot } from "./equipment";
+import type { SymbolDefinition } from "./project";
+import { symbolEquipmentSlot, type EquipmentContext } from "./symbol-slots";
+import { tableCellBoxes } from "./table";
+import type { ConfirmationContent, OperationChoice } from "./operation";
+import type { OperationPlacement } from "./operation-faceplate";
+import type { SlotPresentation } from "./slot-presentation";
+
+/** 押したときに開くもの。`input` は数値の入力、`buttons` は bool・state のボタンの選択。 */
+export type PressWriteKind = "input" | "buttons";
+
+/**
+ * 配置の機器の slot が、その場で書ける形か（§4.1 最後の項目）。数値は
+ * `write.input`、bool・state は `write.buttons` を持つときだけ。持たなければ
+ * null（`press: "write"` が無いのと同じに、押すと機器の小窓）。
+ */
+export function pressWriteKind(
+  slot: EquipmentSlot | undefined,
+): PressWriteKind | null {
+  if (!slot?.write) return null;
+  if (slot.type === "number") return slot.write.input ? "input" : null;
+  return slot.write.buttons?.length ? "buttons" : null;
+}
+
+/** 配置の中の押せる要素 1 つ。`box` は子の要素のローカル座標。 */
+export interface PressWriteTarget {
+  /** 子の要素の id（表のセルは `id:行:列`）。結果の印の鍵に使う。 */
+  key: string;
+  childId: string;
+  slotName: string;
+  /** 見出し（`write.label`、無ければ slot の `label`、slot 名）。 */
+  label: string;
+  kind: PressWriteKind;
+  cell?: { row: number; column: number };
+  box: { x: number; y: number; width: number; height: number };
+}
+
+/**
+ * Symbol の配置で押すとその場で書ける要素（表示される Text と表のセル）。
+ * 機器の種別の同じ名前の slot が書ける形でなければ入れない。
+ */
+export function pressWriteTargets(
+  definition: SymbolDefinition,
+  equipmentId: string,
+  context: EquipmentContext | undefined,
+): PressWriteTarget[] {
+  const writable = (slotName: string) => {
+    const slot = symbolEquipmentSlot(
+      definition,
+      slotName,
+      equipmentId,
+      context,
+    );
+    const kind = pressWriteKind(slot);
+    return kind && slot
+      ? { slotName, kind, label: slot.write?.label || slot.label || slotName }
+      : null;
+  };
+  return definition.objects
+    .filter((child) => child.visible !== false && "width" in child)
+    .sort((a, b) => a.order - b.order)
+    .flatMap((child): PressWriteTarget[] => {
+      if (!("width" in child)) return [];
+      const shape = child.shape;
+      if (shape.type === "text") {
+        const slotName = shape.slotBinding?.slotName;
+        const found =
+          shape.press === "write" && slotName ? writable(slotName) : null;
+        return found
+          ? [
+              {
+                key: child.id,
+                childId: child.id,
+                ...found,
+                box: { x: 0, y: 0, width: child.width, height: child.height },
+              },
+            ]
+          : [];
+      }
+      if (shape.type !== "table") return [];
+      return tableCellBoxes(shape, child.width, child.height).flatMap((box) => {
+        const slotName = box.cell.slotBinding?.slotName;
+        const found =
+          box.cell.press === "write" && slotName ? writable(slotName) : null;
+        return found
+          ? [
+              {
+                key: `${child.id}:${box.row}:${box.column}`,
+                childId: child.id,
+                ...found,
+                cell: { row: box.row, column: box.column },
+                box: {
+                  x: box.x,
+                  y: box.y,
+                  width: box.width,
+                  height: box.height,
+                },
+              },
+            ]
+          : [];
+      });
+    });
+}
+
+/** 画面の要素を押して書く要求。`mark` は要素の横の結果の印の鍵。 */
+export interface PressWriteRequest {
+  equipmentId: string;
+  slotName: string;
+  placement: OperationPlacement;
+  mark: string;
+}
+
+/** 結果の印の鍵（押した画面・配置・要素）。 */
+export function pressMarkKey(
+  placement: OperationPlacement,
+  targetKey: string,
+): string {
+  return `${placement.screenId}\u0000${placement.objectId}\u0000${targetKey}`;
+}
+
+/**
+ * 入力の小窓の段（§5.1）。`confirm` は小窓の下段に「現在値 → 書く値」を
+ * 出している段で、`shownAt` はその表示を出した時刻（`performance.now()` と
+ * 同じ時計。キーの `event.timeStamp` と比べる）。
+ */
+export type PressStage =
+  | { stage: "input" }
+  | {
+      stage: "confirm";
+      choice: OperationChoice;
+      expectedValue: boolean | number;
+      content: ConfirmationContent;
+      shownAt: number;
+    }
+  | { stage: "sending" }
+  | { stage: "done" };
+
+/**
+ * Enter の押し下げ（keydown）で何をするか。押しっぱなしの繰り返し
+ * （`repeat`）は何もしない。入力の段では確認へ進め、確認の段では確認の
+ * 表示の後に押し下げた Enter だけで送る（確認の表示の前から押していた
+ * Enter・確認へ進めた Enter では送らない）。
+ */
+export function pressEnterAction(
+  stage: PressStage,
+  key: { repeat: boolean; timeStamp: number },
+): "confirm" | "send" | "ignore" {
+  if (key.repeat) return "ignore";
+  if (stage.stage === "input" || stage.stage === "done") return "confirm";
+  if (stage.stage === "confirm" && key.timeStamp > stage.shownAt) return "send";
+  return "ignore";
+}
+
+/**
+ * 入力欄の初めの文字（現在値で埋める）。Good の数値だけを、入力の小数桁
+ * （`decimals`、無ければそのままの表記）で出す。それ以外は空。
+ */
+export function pressInputText(
+  display: SlotPresentation,
+  decimals: number | null,
+): string {
+  if (display.state !== "good" || display.value.type !== "number") return "";
+  const value = display.value.value;
+  if (!Number.isFinite(value)) return "";
+  return decimals === null ? String(value) : value.toFixed(decimals);
+}

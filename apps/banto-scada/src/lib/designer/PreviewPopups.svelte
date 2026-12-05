@@ -7,6 +7,7 @@
   import { projectScreenReferences } from "../screen-references";
   import {
     openPopup,
+    anchorPopup,
     frontPopup,
     positionPopup,
     constrainPopups,
@@ -17,7 +18,9 @@
     type PopupKind,
     type PreviewPopups as Windows,
     type PopupFrame,
+    type PopupAnchor,
   } from "../preview-popups";
+  import type { PressWriteRequest } from "../press-write";
   import PreviewWindow from "./PreviewWindow.svelte";
   import type { EquipmentContext } from "../symbol-slots";
   import type {
@@ -34,10 +37,13 @@
     onopentrend,
     onretiretrend,
     operations,
+    onpressresult,
     pickerNote = "プレビュー専用の読取表示です。位置やサイズは保存せず、画面切替・編集復帰・Project読込で閉じます。",
   }: {
     /** 検索の窓の説明文。既定は Editor の表示プレビュー向け（Runtime は運転表示が渡す）。 */
     pickerNote?: string;
+    /** 画面の要素から書いた結果（#312 W1b）。`ok` は null、それ以外は印の文。 */
+    onpressresult?: (mark: string, text: string | null) => void;
     /** Runtime の host の運転操作（段階3 §8）。Editor では模擬の host（O3c-2）。 */
     operations?: OperationHost;
     onopentrend?: (screenId: string, objectId: string, token: object) => void;
@@ -69,6 +75,10 @@
   const trendTokens = new Map<string, object>();
   // 機器の小窓を最後に開いた配置（操作の要求に使う）。一覧から開いたら無し。
   const placements = $state<Record<string, OperationPlacement | undefined>>({});
+  // 入力の小窓（#312 W1b）を開いた要素。機器ごとに 1 枚で、押し直すと替わる。
+  const writeRequests = $state<Record<string, PressWriteRequest | undefined>>(
+    {},
+  );
   const controllers = $state<
     Record<string, { cancel: () => void } | undefined>
   >({});
@@ -159,19 +169,31 @@
     void tick().then(() => {
       if (active)
         requestAnimationFrame(() => {
-          if (active)
-            root
-              ?.querySelector<HTMLElement>(
-                `[data-preview-popup="${id}"][data-popup-kind="${kind}"] [data-popup-move]`,
-              )
-              ?.focus({ preventScroll: true });
+          if (!active) return;
+          const panel = root?.querySelector<HTMLElement>(
+            `[data-preview-popup="${id}"][data-popup-kind="${kind}"]`,
+          );
+          // 入力の小窓は入力欄（全選択）か最初のボタンへ。押せなければ見出しへ。
+          const initial =
+            kind === "write"
+              ? panel?.querySelector<HTMLElement>("[data-press-write-initial]")
+              : null;
+          (
+            initial ?? panel?.querySelector<HTMLElement>("[data-popup-move]")
+          )?.focus({ preventScroll: true });
+          if (initial instanceof HTMLInputElement) initial.select();
         });
     });
   }
-  function openTarget(id: string, kind: PopupKind, cost: number) {
+  function openTarget(
+    id: string,
+    kind: PopupKind,
+    cost: number,
+    anchor?: PopupAnchor,
+  ) {
     const key = popupKey({ targetId: id, kind });
     try {
-      windows = openPopup(windows, id, cost, area, kind);
+      windows = openPopup(windows, id, cost, area, kind, anchor);
       if (!trendTokens.has(key)) trendTokens.set(key, {});
       if (opener && !origins.has(key)) origins.set(key, opener);
       picker = false;
@@ -199,6 +221,41 @@
     opener = origin;
     placements[popupKey({ targetId: id, kind: "equipment" })] = placement;
     openTarget(id, "equipment", 0);
+  }
+  /**
+   * 画面の `press: "write"` の要素を押したとき（screen-write-entry §5、#312 W1b）。
+   * 押した位置の近くに入力の小窓を開く。操作の host が無ければ機器の小窓。
+   */
+  export function showPressWrite(
+    request: PressWriteRequest,
+    origin: FocusOrigin,
+  ) {
+    const id = request.equipmentId;
+    if (!active || !project.equipment?.some((item) => item.id === id)) return;
+    if (!operations) {
+      showEquipment(id, origin, request.placement);
+      return;
+    }
+    for (const controller of Object.values(controllers)) controller?.cancel();
+    const key = popupKey({ targetId: id, kind: "write" });
+    const box = origin.getBoundingClientRect(),
+      base = root?.getBoundingClientRect();
+    const anchor = base
+      ? {
+          x: box.left - base.left,
+          y: box.top - base.top,
+          width: box.width,
+          height: box.height,
+        }
+      : undefined;
+    const reopened = windows.some((w) => popupKey(w) === key);
+    opener = origin;
+    origins.delete(key);
+    writeRequests[key] = request;
+    placements[key] = request.placement;
+    openTarget(id, "write", 0, anchor);
+    if (reopened && anchor && windows.some((w) => popupKey(w) === key))
+      windows = anchorPopup(windows, id, anchor, area);
   }
   /**
    * 機器の小窓の「詳細」からチューニングの窓を開く（instrument-faceplate §3、
@@ -232,6 +289,7 @@
     trendTokens.delete(key);
     windows = closePopup(windows, id, kind);
     delete placements[key];
+    delete writeRequests[key];
     origins.delete(popupKey({ targetId: id, kind }));
     if (restore)
       void tick().then(() => {
@@ -270,6 +328,10 @@
       {equipmentContext}
       {operations}
       placement={placements[popupKey(entry)] ?? null}
+      writeRequest={entry.kind === "write"
+        ? writeRequests[popupKey(entry)]
+        : undefined}
+      onpressresult={(request, text) => onpressresult?.(request.mark, text)}
       ondetail={entry.kind === "equipment"
         ? (origin) => showTuning(entry.targetId, origin)
         : undefined}

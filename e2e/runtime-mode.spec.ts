@@ -25,6 +25,8 @@ interface RuntimeHostOptions {
    * Project gets the `write` definitions of `operationProject`.
    */
   operation?: "hubUnsupported" | "ready";
+  /** The pump Symbol's `current` and `running` Texts get `press: "write"` (#312 W1b). */
+  pressWrite?: boolean;
 }
 
 async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
@@ -566,7 +568,7 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
               operatorFrame: { headerScreenId: sample.screens[0].id },
             }
           : options.operation
-            ? operationProject()
+            ? operationProject(options.pressWrite)
             : sample,
       ),
       historyResult: rawCases[0].expected as any,
@@ -575,8 +577,12 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
 }
 
 /** The sample with `write` on the motor type's slots (operation stage 3 §3). */
-function operationProject() {
+function operationProject(pressWrite = false) {
   const project = structuredClone(sample) as any;
+  if (pressWrite)
+    for (const symbol of project.symbols)
+      for (const child of symbol.objects)
+        if (child.shape.slotBinding) child.shape.press = "write";
   for (const type of project.equipmentTypes)
     for (const slot of type.slots)
       if (slot.name === "running")
@@ -1663,6 +1669,110 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
       .first()
       .getAttribute("data-object-id");
     expect(writes[0].objectId).toBe(objectId);
+  });
+
+  test("a press write Text sends one operation_write with the confirmed input (#312 W1b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", pressWrite: true });
+    await page.goto("/runtime.html");
+    const id = "0199f700-0000-7000-8000-000000000002";
+    const placement = page.locator(pump).first();
+    const target = placement.locator('[data-press-write="current"]');
+    await target.click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    const input = popup.getByRole("textbox");
+    await expect(input).toBeFocused();
+    await expect(popup.locator("[data-operation-simulated]")).toHaveCount(0);
+    await input.fill("40");
+    // 確認へ進めた Enter の押しっぱなしでは送らない。
+    await page.keyboard.down("Enter");
+    await expect(popup.locator("[data-press-write-confirm]")).toContainText(
+      "→ 40",
+    );
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toEqual([]);
+    await page.keyboard.press("Enter");
+    await expect(popup.locator("[data-press-write-result]")).toContainText(
+      "書込みました",
+    );
+    const writes = await page.evaluate(
+      () => (window as any).__runtimeHost.writes,
+    );
+    expect(writes).toEqual([
+      {
+        projectId: sample.manifest.projectId,
+        projectDigest: "00",
+        screenId: expect.any(String),
+        objectId: await placement.getAttribute("data-object-id"),
+        equipmentId: id,
+        slotName: "current",
+        expectedValue: 40,
+        input: "40",
+      },
+    ]);
+    await expect(popup).toHaveCount(0);
+  });
+
+  test("a press write bool Text chooses a button and asks with 取消 focused (#312 W1b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", pressWrite: true });
+    await page.goto("/runtime.html");
+    const id = "0199f700-0000-7000-8000-000000000002";
+    await page
+      .locator(pump)
+      .first()
+      .locator('[data-press-write="running"]')
+      .click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    await expect(popup.getByRole("textbox")).toHaveCount(0);
+    await popup.getByRole("button", { name: "運転", exact: true }).click();
+    await expect(popup.locator("[data-press-write-confirm]")).toContainText(
+      "→ 運転（true）",
+    );
+    await expect(popup.getByRole("button", { name: "取消" })).toBeFocused();
+    await popup.getByRole("button", { name: "実行" }).click();
+    await expect(popup.locator("[data-press-write-result]")).toContainText(
+      "書込みました",
+    );
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toMatchObject([
+      { slotName: "running", buttonIndex: 0, expectedValue: true },
+    ]);
+  });
+
+  test("a press write Text the host blocks opens with the reason and sends nothing (#312 W1b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, {
+      operation: "hubUnsupported",
+      pressWrite: true,
+    });
+    await page.goto("/runtime.html");
+    const id = "0199f700-0000-7000-8000-000000000002";
+    await page
+      .locator(pump)
+      .first()
+      .locator('[data-press-write="current"]')
+      .click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    await expect(popup.locator("[data-press-write-blocked]")).not.toBeEmpty();
+    await expect(popup.getByRole("textbox")).toBeDisabled();
+    await expect(popup.getByRole("button", { name: "実行" })).toBeDisabled();
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toEqual([]);
   });
 
   test("an open faceplate reads the host again and is released when busy ends", async ({

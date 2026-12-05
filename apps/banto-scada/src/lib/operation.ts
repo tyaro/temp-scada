@@ -246,6 +246,28 @@ export function parseOperationInput(
   };
 }
 
+/**
+ * 操作の行の入力の検査（小窓の行・チューニングの表のセル・画面の上の入力の
+ * 小窓が同じものを使う）。小数桁は押した配置の表示で決める（配置なしは制限
+ * しない）。誤りは理由のコード。
+ */
+export function checkOperationInput(
+  project: Project,
+  placement: { screenId: string; objectId: string } | null,
+  row: Pick<OperationRow, "slotName" | "slotType" | "input">,
+  text: string,
+): OperationInputResult {
+  const decimals = placement
+    ? inputDecimals(
+        project,
+        placement.screenId,
+        placement.objectId,
+        row.slotName,
+      )
+    : null;
+  return parseOperationInput(text, row.slotType, decimals, row.input);
+}
+
 /** モードの行: ボタンを持つ bool・state slot（選択中の見た目を出す行）。 */
 export function isModeRow(row: OperationRow): boolean {
   return (

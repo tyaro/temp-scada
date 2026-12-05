@@ -3,6 +3,8 @@
   import EquipmentOperationRows from "./EquipmentOperationRows.svelte";
   import EquipmentFaceplatePanel from "./EquipmentFaceplatePanel.svelte";
   import TuningWindow from "./TuningWindow.svelte";
+  import PressWriteEntry from "./PressWriteEntry.svelte";
+  import type { PressWriteRequest } from "../press-write";
   import { equipmentFaceplatePanel } from "../faceplate-panel";
   import { operationRows } from "../operation";
   import type {
@@ -12,7 +14,7 @@
   import SlotReadStatus from "./SlotReadStatus.svelte";
   import type { EquipmentContext } from "../symbol-slots";
   import { onDestroy, untrack } from "svelte";
-  import { equipmentPopupMaxHeight } from "../preview-popups";
+  import { anchoredPosition, equipmentPopupMaxHeight } from "../preview-popups";
   import { hasVisibleLayerAbove } from "@banto/ui";
   import type { Project, Screen } from "../project";
   import type { TagReadings } from "../tag-presentation";
@@ -32,6 +34,8 @@
     operations,
     placement = null,
     ondetail,
+    writeRequest,
+    onpressresult,
     onfront,
     onframe,
     onclose,
@@ -55,6 +59,10 @@
     placement?: OperationPlacement | null;
     /** 機器の小窓の段 9「詳細」でチューニングの窓を開く（#311 F5a）。 */
     ondetail?: (origin: HTMLElement) => void;
+    /** 入力の小窓（`write`）の押した要素（#312 W1b）。 */
+    writeRequest?: PressWriteRequest;
+    /** 入力の小窓から送った結果（`ok` は null）。 */
+    onpressresult?: (request: PressWriteRequest, text: string | null) => void;
     onfront: () => void;
     onframe: (frame: PopupFrame) => void;
     onclose: () => void;
@@ -114,9 +122,18 @@
    * 中身が変われば追従し、利用者が寸法を変えたら以後は合わせない。
    */
   let fitted = true;
+  /** 利用者が小窓を動かした（入力の小窓を押した要素の近くへ置き直さない）。 */
+  let moved = false;
+  $effect(() => {
+    void entry.anchor;
+    moved = false;
+  });
   let headerEl = $state<HTMLElement>();
   let fitEl = $state<HTMLElement>();
-  const isEquipment = $derived(entry.kind === "equipment");
+  // 入力の小窓（#312 W1b）も中身の高さに合わせる。
+  const isEquipment = $derived(
+    entry.kind === "equipment" || entry.kind === "write",
+  );
   $effect(() => {
     if (!isEquipment || !fitEl || !headerEl) return;
     const header = headerEl,
@@ -134,8 +151,20 @@
         const target = Math.min(maxHeight, height);
         if (target === applied) return;
         applied = target;
+        // 入力の小窓は、動かされるまで押した要素の近く（下か上）に置き直す。
+        const anchor = moved ? undefined : entry.anchor;
         if (Math.abs(entry.frame.height - target) >= 1)
-          onframe({ ...entry.frame, height: target });
+          onframe({
+            ...entry.frame,
+            height: target,
+            ...(anchor
+              ? anchoredPosition(
+                  anchor,
+                  { width: entry.frame.width, height: target },
+                  area,
+                )
+              : {}),
+          });
       });
     // 寸法の反映は次のフレームへ回す（観測の中で寸法を変えるとループの警告になる）。
     let frameId = 0;
@@ -154,6 +183,7 @@
   function down(event: PointerEvent, kind: "move" | "resize") {
     if (event.button !== 0 || drag) return;
     if (kind === "resize") fitted = false;
+    else moved = true;
     event.preventDefault();
     event.stopPropagation();
     onfront();
@@ -205,6 +235,7 @@
     event.stopPropagation();
     onfront();
     if (kind === "resize") fitted = false;
+    else moved = true;
     const step = event.shiftKey ? 32 : 8,
       f = entry.frame;
     onframe(
@@ -250,9 +281,11 @@
   aria-label={`${
     entry.kind === "equipment"
       ? "機器の小窓"
-      : entry.kind === "tuning"
-        ? "チューニングの窓"
-        : "画面の小窓"
+      : entry.kind === "write"
+        ? "書込みの小窓"
+        : entry.kind === "tuning"
+          ? "チューニングの窓"
+          : "画面の小窓"
   }：${title}`}
   data-preview-popup={entry.targetId}
   data-popup-kind={entry.kind}
@@ -282,7 +315,7 @@
       onkeydown={(e) => keys(e, "move")}
       >{title}{#if entry.kind === "screen"}<small>読取表示の確認</small
         >{:else if entry.kind === "tuning"}<small>チューニング</small
-        >{/if}</button
+        >{:else if entry.kind === "write"}<small>書込み</small>{/if}</button
     >
     <button
       class="close"
@@ -322,6 +355,31 @@
               onclick={(e) => ondetail(e.currentTarget)}>詳細</button
             >
           </div>
+        {/if}
+      </div>
+    </div>
+  {:else if entry.kind === "write"}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scroll region for the entry.) -->
+    <div
+      class="equipment-content"
+      tabindex="-1"
+      role="region"
+      aria-label="書込みの小窓の中身"
+    >
+      <div class="fit" bind:this={fitEl}>
+        {#if operations && writeRequest && placement}
+          {#key `${writeRequest.slotName}|${writeRequest.mark}`}
+            <PressWriteEntry
+              equipmentId={entry.targetId}
+              slotName={writeRequest.slotName}
+              {project}
+              equipmentContext={equipmentContext ?? project}
+              host={operations}
+              {placement}
+              {onclose}
+              onresult={(text) => onpressresult?.(writeRequest, text)}
+            />
+          {/key}
         {/if}
       </div>
     </div>

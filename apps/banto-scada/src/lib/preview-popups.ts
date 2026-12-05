@@ -22,9 +22,40 @@ export interface PreviewPopup {
   readonly kind: PopupKind;
   readonly cost: number;
   readonly frame: PopupFrame;
+  /** 入力の小窓を開いた要素（中身の高さが変わったら位置を決め直す）。 */
+  readonly anchor?: PopupAnchor;
 }
-/** `tuning`: 機器のチューニングの窓（instrument-faceplate §3・§4、#311 F5a）。 */
-export type PopupKind = "screen" | "equipment" | "tuning";
+/**
+ * `tuning`: 機器のチューニングの窓（instrument-faceplate §3・§4、#311 F5a）。
+ * `write`: 画面の要素を押して開く入力の小窓（screen-write-entry §5.1、#312 W1b）。
+ */
+export type PopupKind = "screen" | "equipment" | "tuning" | "write";
+/** 入力の小窓の既定の高さ（開いた後に中身へ縮める）。 */
+export const WRITE_POPUP_HEIGHT = 360;
+/** 押した要素の矩形（小窓の表示領域の座標）。 */
+export interface PopupAnchor {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+/**
+ * 押した要素の近くの位置。下に収まれば要素の下、収まらず上に収まれば上、
+ * どちらも無理なら下に置いて領域へ収める（`popupFrame`）。
+ */
+export function anchoredPosition(
+  anchor: PopupAnchor,
+  size: PopupArea,
+  area: PopupArea,
+): { x: number; y: number } {
+  const gap = 6;
+  const below = anchor.y + anchor.height + gap;
+  const above = anchor.y - gap - size.height;
+  return {
+    x: anchor.x,
+    y: below + size.height <= area.height || above < 0 ? below : above,
+  };
+}
 export const popupKey = (entry: Pick<PreviewPopup, "kind" | "targetId">) =>
   `${entry.kind}:${entry.targetId}`;
 /** Bottom to top. Identity is kind + target within the current Project generation. */
@@ -71,6 +102,7 @@ export function openPopup(
   cost: number,
   area: PopupArea,
   kind: PopupKind = "screen",
+  anchor?: PopupAnchor,
 ): PreviewPopups {
   if (windows.some((w) => w.targetId === targetId && w.kind === kind))
     return frontPopup(windows, targetId, kind);
@@ -86,29 +118,75 @@ export function openPopup(
     );
   if (area.width <= 0 || area.height <= 0)
     throw new Error("小窓を表示する領域がありません。");
+  const size = writeSize(area);
+  const at =
+    kind === "write" && anchor
+      ? anchoredPosition(anchor, size, area)
+      : { x: 24 + windows.length * 24, y: 24 + windows.length * 24 };
   const frame = popupFrame(
     {
-      x: 24 + windows.length * 24,
-      y: 24 + windows.length * 24,
+      ...at,
       // 機器の小窓は細長い 1 列の盤面（instrument-faceplate §1、#311 F4b）。
       // チューニングの窓は大きく、表示域の 9 割まで（§4）。
       width:
-        kind === "equipment"
+        kind === "equipment" || kind === "write"
           ? EQUIPMENT_POPUP_WIDTH
           : kind === "tuning"
             ? Math.min(TUNING_POPUP_SIZE.width, area.width * 0.9)
             : Math.min(720, area.width * 0.8),
       // 機器の小窓は開いた後に PreviewWindow が中身の高さへ縮める。
       height:
-        kind === "equipment"
-          ? equipmentPopupMaxHeight(area)
-          : kind === "tuning"
-            ? Math.min(TUNING_POPUP_SIZE.height, area.height * 0.9)
-            : Math.min(480, area.height * 0.8),
+        kind === "write"
+          ? size.height
+          : kind === "equipment"
+            ? equipmentPopupMaxHeight(area)
+            : kind === "tuning"
+              ? Math.min(TUNING_POPUP_SIZE.height, area.height * 0.9)
+              : Math.min(480, area.height * 0.8),
     },
     area,
   );
-  return [...windows, { targetId, kind, cost, frame }];
+  return [
+    ...windows,
+    {
+      targetId,
+      kind,
+      cost,
+      frame,
+      ...(kind === "write" && anchor ? { anchor } : {}),
+    },
+  ];
+}
+/** 入力の小窓の既定の寸法。 */
+function writeSize(area: PopupArea): PopupArea {
+  return {
+    width: EQUIPMENT_POPUP_WIDTH,
+    height: Math.min(WRITE_POPUP_HEIGHT, area.height * 0.9),
+  };
+}
+/**
+ * 開いている入力の小窓を、別の要素から押し直したときにその近くへ移す
+ * （寸法はそのまま）。
+ */
+export function anchorPopup(
+  windows: PreviewPopups,
+  targetId: string,
+  anchor: PopupAnchor,
+  area: PopupArea,
+): PreviewPopups {
+  const entry = windows.find(
+    (w) => w.targetId === targetId && w.kind === "write",
+  );
+  if (!entry) throw new Error("小窓が見つかりません。");
+  return positionPopup(
+    windows,
+    targetId,
+    { ...entry.frame, ...anchoredPosition(anchor, entry.frame, area) },
+    area,
+    "write",
+  ).map((w) =>
+    w.targetId === targetId && w.kind === "write" ? { ...w, anchor } : w,
+  );
 }
 export function positionPopup(
   windows: PreviewPopups,

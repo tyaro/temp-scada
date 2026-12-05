@@ -18,6 +18,7 @@
   import type { TrendDefinition } from "../trend-definitions";
   import type { TagReadings } from "../tag-presentation";
   import type { EquipmentContext } from "../symbol-slots";
+  import type { PressWriteRequest } from "../press-write";
   import { tick, untrack, flushSync } from "svelte";
   import { selectionTarget, selectionView } from "../selection-view";
   import { wheelPixels, wheelZoom } from "../wheel-navigation";
@@ -56,6 +57,8 @@
     trends = [],
     onopentrend,
     onopenequipment,
+    onpresswrite,
+    pressMarks,
     onnavigate,
     buzzerAvailable = false,
     screens = [],
@@ -96,6 +99,10 @@
       origin: SVGElement,
       placement: { screenId: string; objectId: string },
     ) => void;
+    /** 表示プレビューで `press: "write"` の要素を押したとき（#312 W1b）。編集中は渡さない。 */
+    onpresswrite?: (request: PressWriteRequest, origin: SVGElement) => void;
+    /** 画面の要素から書いた最後の結果の印（#312 W1b）。 */
+    pressMarks?: Readonly<Record<string, string>>;
     /** 表示プレビューで画面切替ボタンを押したとき。編集中は渡さない。 */
     onnavigate?: (target: NavTarget) => void;
     /** ブザー停止を送れる（警報の host がある）。 */
@@ -1133,6 +1140,8 @@
           <Renderer
             {onopentrend}
             {onopenequipment}
+            {onpresswrite}
+            {pressMarks}
             {onnavigate}
             {buzzerAvailable}
             bind:this={renderer}

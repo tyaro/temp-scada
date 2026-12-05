@@ -7,6 +7,7 @@
   import type { NavTarget, Project, Screen } from "../project";
   import type { TagReadings } from "../tag-presentation";
   import type { EquipmentContext } from "../symbol-slots";
+  import type { PressWriteRequest } from "../press-write";
   import type {
     OperationHost,
     OperationPlacement,
@@ -87,11 +88,25 @@
       origin: HTMLElement | SVGElement,
       placement?: OperationPlacement,
     ) => void;
+    showPressWrite: (
+      request: PressWriteRequest,
+      origin: HTMLElement | SVGElement,
+    ) => void;
   }>();
+  // 画面の要素から書いた結果の印（#312 W1b）。主画面を替えたら消す。
+  let pressMarks = $state<Record<string, string>>({});
+  function setPressMark(mark: string, text: string | null) {
+    const { [mark]: _old, ...rest } = pressMarks;
+    pressMarks = text === null ? rest : { ...rest, [mark]: text };
+  }
 
   const find = (id: string | undefined) =>
     id ? project.screens.find((s) => s.id === id) : undefined;
   const currentId = $derived(currentScreen(history));
+  $effect(() => {
+    void currentId;
+    untrack(() => (pressMarks = {}));
+  });
   const main = $derived(find(currentId));
   const header = $derived(find(project.operatorFrame?.headerScreenId));
   const footer = $derived(find(project.operatorFrame?.footerScreenId));
@@ -185,6 +200,9 @@
         embeddedTrendLinks
         onnavigate={navigate}
         onopenequipment={openEquipment}
+        onpresswrite={(request, origin) =>
+          popups?.showPressWrite(request, origin)}
+        {pressMarks}
         onopentrend={onopentrend
           ? (objectId, screenId) => onopentrend(screenId ?? screen.id, objectId)
           : undefined}
@@ -262,6 +280,7 @@
       {onopentrend}
       {onretiretrend}
       {operations}
+      onpressresult={setPressMark}
       pickerNote="一覧から開いた小窓は読むだけです。操作は画面の機器を押して開いた小窓で行います。位置やサイズは保存しません。"
     />
   </div>

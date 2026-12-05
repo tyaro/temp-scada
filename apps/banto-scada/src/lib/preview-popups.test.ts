@@ -6,6 +6,8 @@ import {
   positionPopup,
   constrainPopups,
   closePopup,
+  anchorPopup,
+  anchoredPosition,
   type PreviewPopups,
 } from "./preview-popups";
 const area = { width: 1000, height: 700 };
@@ -146,4 +148,29 @@ it("opens a tuning window as a large popup sharing the limit and fronting (#311 
     "tuning",
     "screen",
   ]);
+});
+// #312 W1b: 画面の要素を押して開く入力の小窓は、押した要素の近くに開く。
+it("opens the write popup below the pressed element, above it near the bottom", () => {
+  const size = { width: 320, height: 200 };
+  expect(
+    anchoredPosition({ x: 100, y: 50, width: 80, height: 20 }, size, area),
+  ).toEqual({ x: 100, y: 76 });
+  expect(
+    anchoredPosition({ x: 100, y: 600, width: 80, height: 20 }, size, area),
+  ).toEqual({ x: 100, y: 394 });
+  const windows = openPopup([], "eq", 0, area, "write", {
+    x: 900,
+    y: 600,
+    width: 80,
+    height: 20,
+  });
+  // 下に収まらなければ上。右にはみ出す位置は領域へ収める。
+  expect(windows[0].frame).toEqual({ x: 680, y: 234, width: 320, height: 360 });
+  const moved = anchorPopup(
+    windows,
+    "eq",
+    { x: 10, y: 10, width: 50, height: 20 },
+    area,
+  );
+  expect(moved[0].frame).toEqual({ x: 10, y: 36, width: 320, height: 360 });
 });

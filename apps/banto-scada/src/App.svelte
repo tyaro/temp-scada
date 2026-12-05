@@ -352,6 +352,7 @@
     simulatedReadContext,
   } from "./lib/operation-simulation";
   import { simulationForAdoption } from "./lib/sample-simulation";
+  import type { PressWriteRequest } from "./lib/press-write";
   import AlarmListWindow from "./lib/alarm-list/AlarmListWindow.svelte";
   import AlarmSettingsWindow from "./lib/alarm-list/AlarmSettingsWindow.svelte";
   import ArrayCopyDialog from "./lib/designer/ArrayCopyDialog.svelte";
@@ -1216,6 +1217,10 @@
       origin: HTMLElement | SVGElement,
       placement?: { screenId: string; objectId: string },
     ) => void;
+    showPressWrite: (
+      request: PressWriteRequest,
+      origin: HTMLElement | SVGElement,
+    ) => void;
   }>();
   let equipmentDetailsButton = $state<HTMLButtonElement>();
   let equipmentLibrary = $state<EquipmentLibrary>();
@@ -1416,6 +1421,16 @@
       project.screens.find((s) => s.id === screenId) ??
       project.screens[0],
   );
+  // 画面の要素から書いた結果の印（#312 W1b）。画面・Project・モードを替えたら消す。
+  let pressMarks = $state<Record<string, string>>({});
+  $effect(() => {
+    void `${workspaceGeneration}:${screen.id}:${mode}`;
+    untrack(() => (pressMarks = {}));
+  });
+  function setPressMark(mark: string, text: string | null) {
+    const { [mark]: _old, ...rest } = pressMarks;
+    pressMarks = text === null ? rest : { ...rest, [mark]: text };
+  }
   const activeGroup = $derived(findSelectedGroup(screen, selectedIds));
   const containsGroups = $derived(
     selectedIds.some((id) => groupFor(screen, id)),
@@ -3601,6 +3616,11 @@
                 ? (id, origin, placement) =>
                     previewPopups?.showEquipment(id, origin, placement)
                 : undefined}
+              onpresswrite={mode === "preview" && !menuBlocked
+                ? (request, origin) =>
+                    previewPopups?.showPressWrite(request, origin)
+                : undefined}
+              {pressMarks}
               onnavigate={mode === "preview" && !menuBlocked
                 ? (target) => {
                     if (target.kind === "screen") openScreen(target.screenId);
@@ -3683,6 +3703,7 @@
                 images={assetImages}
                 onmessage={(message) => report("error", message)}
                 operations={simulatedOperations}
+                onpressresult={setPressMark}
               />
             {/key}
           {/if}
