@@ -194,9 +194,23 @@ export function pressWriteReopen(
 }
 
 /**
+ * 印ごとの結果の世代（最後に実行した要求）の次の値（#470 レビュー）。
+ * 実行で送信を始めたとき（`busy` が true）だけ、その要求に進める。押しただけ・
+ * 取消・Esc・送信の終わりでは変えない（未送信の要求で先の結果を捨てない）。
+ */
+export function pressLatestOnSending(
+  latest: PressWriteRequest | undefined,
+  request: PressWriteRequest,
+  busy: boolean,
+): PressWriteRequest | undefined {
+  return busy ? request : latest;
+}
+
+/**
  * 送った結果を印に反映するか（#470 レビュー）。切替スイッチのボタンは印の鍵を
- * 共有するので、その印へ最後に押した要求（`latest`）の結果だけを採る（閉じた
- * 小窓・古い押下の遅い応答で後の結果を消さない）。Text は従来どおり採る。
+ * 共有するので、その印へ最後に実行した要求（`latest`、`pressLatestOnSending`）の
+ * 結果だけを採る（閉じた小窓・古い押下の遅い応答で後の結果を消さない）。Text は
+ * 従来どおり採る。
  */
 export function pressResultCurrent(
   latest: PressWriteRequest | undefined,

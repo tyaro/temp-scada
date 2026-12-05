@@ -21,6 +21,7 @@
     type PopupAnchor,
   } from "../preview-popups";
   import {
+    pressLatestOnSending,
     pressResultCurrent,
     pressWriteReopen,
     type PressWriteRequest,
@@ -83,7 +84,8 @@
   const writeRequests = $state<Record<string, PressWriteRequest | undefined>>(
     {},
   );
-  // 送信中の入力の小窓の要求（小窓ごと）と、印ごとに最後に押した要求（#470 レビュー）。
+  // 送信中の入力の小窓の要求（小窓ごと）と、印ごとに最後に実行した要求（#470 レビュー）。
+  // 世代は実行で送信を始めたときだけ進める（押しただけ・取消・Esc では変えない）。
   const sendingWrites = new Map<string, PressWriteRequest>();
   const latestPress = new Map<string, PressWriteRequest>();
   function pressSending(
@@ -91,6 +93,12 @@
     request: PressWriteRequest,
     busy: boolean,
   ) {
+    const latest = pressLatestOnSending(
+      latestPress.get(request.mark),
+      request,
+      busy,
+    );
+    if (latest) latestPress.set(request.mark, latest);
     if (busy) sendingWrites.set(key, request);
     else if (sendingWrites.get(key) === request) sendingWrites.delete(key);
   }
@@ -280,8 +288,6 @@
     opener = origin;
     origins.delete(key);
     writeRequests[key] = request;
-    // 状態の proxy で持つ（小窓から返る要求と同じもので照合する）。
-    latestPress.set(request.mark, writeRequests[key]!);
     placements[key] = request.placement;
     openTarget(id, "write", 0, anchor);
     if (reopened && anchor && windows.some((w) => popupKey(w) === key))

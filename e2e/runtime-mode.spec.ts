@@ -2054,6 +2054,49 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     expect(await writes()).toBe(2);
   });
 
+  test("cancelling a later button of the same switch keeps the slow failure of the earlier send (#470 review)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", switchShape: true });
+    await page.goto("/runtime.html");
+    // 先の送信（運転）は遅れて失敗が返る（結果は受けた時点の設定で返る）。
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.writeDelayMs = 2_500;
+      host.writeOutcome = "failed";
+      host.writeReason = "WriteFailed";
+    });
+    const id = "0199f700-0000-7000-8000-000000000002";
+    const placement = page.locator(pump).first();
+    const button = (index: number) =>
+      placement.locator(
+        `[data-press-write="running"][data-press-write-button="${index}"]`,
+      );
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    const writes = () =>
+      page.evaluate(() => (window as any).__runtimeHost.writes.length);
+    await button(0).click();
+    await popup.getByRole("button", { name: "実行" }).click();
+    await expect(popup.locator(".sending")).toBeVisible();
+    // 送信中に小窓を閉じ、同じスイッチの「停止」を確認の段で取消す（送らない）。
+    await popup
+      .getByRole("button", { name: "小窓を閉じる", exact: false })
+      .click();
+    await expect(popup).toHaveCount(0);
+    await button(1).click();
+    await expect(popup.locator("[data-press-write-confirm]")).toBeVisible();
+    await popup.getByRole("button", { name: "取消", exact: true }).click();
+    await expect(popup).toHaveCount(0);
+    expect(await writes()).toBe(1);
+    // 先の失敗が返ると「!」が出る（未送信の取消は結果の世代を変えない）。
+    await expect(placement.locator("[data-press-write-mark]")).toHaveCount(1, {
+      timeout: 6_000,
+    });
+    expect(await writes()).toBe(1);
+  });
+
   test("a switch the host blocks opens with the reason and sends nothing (#312 W2b)", async ({
     page,
   }) => {

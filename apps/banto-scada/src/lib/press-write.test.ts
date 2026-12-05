@@ -8,6 +8,7 @@ import {
   pressEnterAction,
   pressInputText,
   pressMarkKey,
+  pressLatestOnSending,
   pressResultCurrent,
   pressWriteReopen,
   pressWriteKind,
@@ -363,5 +364,18 @@ describe("pressing a switch again while sending (#470 review)", () => {
     expect(pressResultCurrent(second, second)).toBe(true);
     // Text は押し直しに関わらず採る（W1b）。
     expect(pressResultCurrent(press("t"), press("t"))).toBe(true);
+  });
+  it("advances the result generation only when a press starts sending", () => {
+    const first = press("m", 0),
+      second = press("m", 1);
+    // 先の実行で世代が進む。
+    const sent = pressLatestOnSending(undefined, first, true);
+    expect(sent).toBe(first);
+    // 後のボタンを押して取消（送信を始めない）しても世代は変わらず、先の結果を採る。
+    expect(pressResultCurrent(sent, first)).toBe(true);
+    expect(pressResultCurrent(sent, second)).toBe(false);
+    // 送信の終わりでも変えない。後のボタンを実行すれば進む。
+    expect(pressLatestOnSending(sent, first, false)).toBe(first);
+    expect(pressLatestOnSending(sent, second, true)).toBe(second);
   });
 });
