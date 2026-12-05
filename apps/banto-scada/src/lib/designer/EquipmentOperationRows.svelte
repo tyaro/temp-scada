@@ -162,6 +162,21 @@
     // （追うと書込みのたびに入力の誤りまで消える。照会し直しは下の間隔と書込みの後）。
     void untrack(() => refresh());
   });
+  // 配置が替わったら（同じ窓を別の配置や一覧から開き直したとき、#311 F5a の
+  // レビュー）、前の配置で打った入力・誤り・確認・開いた選択を持ち越さない。
+  // 同じ配置からの前面化では値が同じなので消さない。
+  const placementKey = $derived(
+    placement ? `${placement.screenId}\u0000${placement.objectId}` : "",
+  );
+  $effect(() => {
+    placementKey;
+    untrack(() => {
+      inputs = {};
+      inputErrors = {};
+      pending = null;
+      choosing = {};
+    });
+  });
   // 開いている間は照会し直す。ログイン・フェーズの遷移・ほかの書込みの終了
   // （busy）・送信中の行の確定は、この小窓の操作なしに変わるため（§8）。
   $effect(() => {
