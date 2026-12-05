@@ -340,6 +340,26 @@ export class LiveTrendController {
     void this.#sync();
   }
 
+  /**
+   * One read outside the always-on placements (the tuning window's CSV export,
+   * instrument-faceplate §5 F6d1). It waits in the same scheduler as the
+   * placements under its own `placement` key (one normal slot: a new read
+   * replaces a waiting one), so the HistoryWorkspace search still goes first
+   * and the host holds at most one of these queries. `signal` withdraws it.
+   */
+  read(
+    placement: string,
+    query: HistoryQuery,
+    signal: AbortSignal,
+  ): Promise<HistoryResult> {
+    return this.#scheduler.submit(
+      placement,
+      { kind: "normal" },
+      (inner) => this.#run(query, inner),
+      { signal },
+    );
+  }
+
   /** The HistoryWorkspace's own search waits or runs (§2.3). */
   workspaceBusy(busy: boolean): void {
     this.#scheduler.workspaceBusy(busy);

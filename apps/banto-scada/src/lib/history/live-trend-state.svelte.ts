@@ -9,13 +9,7 @@ import {
   type LiveTrendShow,
   type LiveTrendView,
 } from "./live-trend-controller";
-import { ownHistoryJson } from "./owned-json";
-import { sameHistoryQuery } from "./presentation";
-import {
-  parseHistoryContract,
-  type HistoryQuery,
-  type HistoryResult,
-} from "../history-contract";
+import type { HistoryQuery, HistoryResult } from "../history-contract";
 import { livePathOfKey, livePathRank } from "./live-demand";
 import type { HistoryContext } from "./workspace-model";
 
@@ -34,13 +28,16 @@ export interface LiveTrendHost {
   show(placement: LiveTrendShow): void;
   hide(key: string): void;
   /**
-   * 履歴を 1 回読む（チューニングの窓の CSV 出力、F6d）。常時表示の読取とは別に、
-   * 返事を契約で検証して返す。問い合わせと合わない返事・読めない履歴は投げる。
+   * 履歴を 1 回読む（チューニングの窓の CSV 出力、F6d1）。常時表示と同じ待ち行列に
+   * `placement` の鍵で並ぶので、履歴の窓の検索が先に走り、ホストへは同時に 1 本まで。
+   * 返事は契約で検証し、問い合わせと合わない返事・読めない履歴は投げる。
    */
-  read(query: HistoryQuery, signal: AbortSignal): Promise<HistoryResult>;
+  read(
+    placement: string,
+    query: HistoryQuery,
+    signal: AbortSignal,
+  ): Promise<HistoryResult>;
 }
-
-const MAX_READ_BYTES = 8 * 1024 * 1024;
 
 /** The controller and its host, made by the shell (Runtime / desktop Editor). */
 export type LiveTrendState = ReturnType<typeof createLiveTrendState>;
@@ -89,15 +86,8 @@ export function createLiveTrendState(
       pending = pending.filter((p) => p.key !== key);
       controller.hide(key);
     },
-    async read(query, signal) {
-      const reply = await deps.source.query(query, { signal });
-      const parsed = parseHistoryContract(
-        ownHistoryJson(reply, MAX_READ_BYTES),
-      );
-      if (parsed.kind !== "result" || !sameHistoryQuery(query, parsed.query))
-        throw Error("History response does not match the query");
-      if (parsed.status === "unavailable") throw Error("History unavailable");
-      return parsed;
+    read(placement, query, signal) {
+      return controller.read(placement, query, signal);
     },
   };
   return {
