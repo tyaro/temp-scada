@@ -85,7 +85,6 @@
     edit,
     openDefinition,
     onselectsource,
-    onopenequipment,
     onopenequipmentsettings,
     onmanagetrend,
     onopentrend,
@@ -124,7 +123,6 @@
     edit: (command: EditCommand) => boolean;
     openDefinition: (id: string) => void;
     onselectsource: (id: string) => void;
-    onopenequipment: (objectId: string) => void;
     onopenequipmentsettings: (objectId: string) => void;
     openScreen: (id: string) => void;
     onreplaceimage: (id: string) => void;
@@ -559,18 +557,6 @@
         onclick={() => selected && onopenequipmentsettings(selected.id)}
         >関連機器の台帳設定を開く</button
       >
-      <button
-        type="button"
-        disabled={!selected.shape.equipmentId}
-        title={selected.shape.equipmentId
-          ? "表示プレビューへ切り替えて関連機器の読取詳細を開く"
-          : "先に機器を関連付けてください"}
-        onclick={() => selected && onopenequipment(selected.id)}
-        >関連機器の読取詳細を開く</button
-      >
-      {#if !selected.shape.equipmentId}<p>
-          機器を関連付けると読取詳細を開けます。
-        </p>{/if}
     {/if}
     {#if selectedIds.length > 1}
       {#if group}

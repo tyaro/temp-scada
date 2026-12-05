@@ -117,11 +117,9 @@ test("reopening the same equipment from the list drops the placement and its ope
   const run = rows.getByRole("button", { name: "運転", exact: true });
   await expect(run).toBeEnabled();
   // The list brings the open faceplate to the front without a placement.
-  await page
-    .getByRole("button", { name: "機器の読取詳細", exact: true })
-    .click();
+  await page.getByRole("button", { name: "機器一覧", exact: true }).click();
   const picker = page.getByRole("dialog", {
-    name: "機器の読取詳細を開く",
+    name: "機器一覧",
     exact: true,
   });
   await picker.locator(`input[value="${pump.id}"]`).check();

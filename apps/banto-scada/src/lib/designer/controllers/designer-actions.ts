@@ -81,7 +81,7 @@ export interface DesignerActionsHost {
     toggleObjectVisibility(id: string): void;
     toggleObjectLock(id: string): void;
     openDefinition(id: string): void;
-    openEquipment(id: string, destination: "read" | "settings"): void;
+    openEquipmentSettings(id: string): void;
   };
   folders: {
     readonly count: number;
@@ -754,30 +754,26 @@ export function createDesignerActions(host: DesignerActionsHost) {
       properties,
       ...(!host.selection.definition &&
       host.selection.selected?.shape.type === "symbol"
-        ? (
-            [
-              { label: "関連機器の台帳設定を開く", destination: "settings" },
-              { label: "関連機器の読取詳細を開く", destination: "read" },
-            ] as const
-          ).map((item) => ({
-            label: item.label,
-            disabled:
-              host.editing.editBlocked ||
-              !(
-                host.selection.selected?.shape.type === "symbol" &&
-                host.selection.selected.shape.equipmentId
-              ),
-            run: () => {
-              if (
-                !host.selection.definition &&
-                host.selection.selected?.shape.type === "symbol"
-              )
-                host.selection.openEquipment(
-                  host.selection.selected.id,
-                  item.destination,
-                );
+        ? [
+            {
+              label: "関連機器の台帳設定を開く",
+              disabled:
+                host.editing.editBlocked ||
+                !(
+                  host.selection.selected?.shape.type === "symbol" &&
+                  host.selection.selected.shape.equipmentId
+                ),
+              run: () => {
+                if (
+                  !host.selection.definition &&
+                  host.selection.selected?.shape.type === "symbol"
+                )
+                  host.selection.openEquipmentSettings(
+                    host.selection.selected.id,
+                  );
+              },
             },
-          }))
+          ]
         : []),
       {
         label: "配置の所属を変更",

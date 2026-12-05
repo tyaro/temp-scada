@@ -2307,10 +2307,7 @@
       } else selectedIds = [];
     });
   }
-  function openSelectedEquipment(
-    objectId: string,
-    destination: "read" | "settings" = "read",
-  ) {
+  function openSelectedEquipmentSettings(objectId: string) {
     if (menuBlocked || mode !== "edit" || activeDefinition) return;
     const generation = workspaceGeneration,
       ownerId = screen.id;
@@ -2330,46 +2327,31 @@
         report("error", "機器の関連付けを確認してください。");
         return;
       }
-      if (destination === "settings") {
-        // W12: 作業タブ「機器」を開き、部品のマウントを待ってから対象を選ぶ。
-        // ゲートは通過済みなので selectNow を使う（W2 の例外）。
-        workTabs.selectNow("equipment");
-        void tick()
-          .then(() =>
-            workspaceGeneration === generation &&
-            workTabs.selected === "equipment"
-              ? (equipmentLibrary?.showEquipment(id) ?? null)
-              : null,
-          )
-          .then((form) => {
-            if (
-              workspaceGeneration !== generation ||
-              mode !== "edit" ||
-              activeDefinition ||
-              workTabs.selected !== "equipment" ||
-              !form?.isConnected ||
-              form.dataset.equipmentId !== id
-            )
-              return;
-            form.scrollIntoView({ block: "nearest" });
-            const input = form.elements.namedItem("code");
-            if (input instanceof HTMLInputElement)
-              input.focus({ preventScroll: true });
-          });
-        return;
-      }
-      editView.rememberEditView();
-      mode = "preview";
-      selectedIds = [];
-      void tick().then(() => {
-        if (
+      // W12: 作業タブ「機器」を開き、部品のマウントを待ってから対象を選ぶ。
+      // ゲートは通過済みなので selectNow を使う（W2 の例外）。
+      workTabs.selectNow("equipment");
+      void tick()
+        .then(() =>
           workspaceGeneration === generation &&
-          screen.id === ownerId &&
-          mode === "preview" &&
-          equipmentDetailsButton?.isConnected
+          workTabs.selected === "equipment"
+            ? (equipmentLibrary?.showEquipment(id) ?? null)
+            : null,
         )
-          previewPopups?.showEquipment(id, equipmentDetailsButton);
-      });
+        .then((form) => {
+          if (
+            workspaceGeneration !== generation ||
+            mode !== "edit" ||
+            activeDefinition ||
+            workTabs.selected !== "equipment" ||
+            !form?.isConnected ||
+            form.dataset.equipmentId !== id
+          )
+            return;
+          form.scrollIntoView({ block: "nearest" });
+          const input = form.elements.namedItem("code");
+          if (input instanceof HTMLInputElement)
+            input.focus({ preventScroll: true });
+        });
     });
   }
   let selectionMenu = $state<{
@@ -2692,7 +2674,7 @@
       toggleObjectVisibility,
       toggleObjectLock,
       openDefinition: editView.openDefinition,
-      openEquipment: openSelectedEquipment,
+      openEquipmentSettings: openSelectedEquipmentSettings,
     },
     folders: {
       get count() {
@@ -3256,10 +3238,11 @@
         <button
           bind:this={equipmentDetailsButton}
           disabled={menuBlocked || !project.equipment?.length}
-          title="一覧から機器を選んで開きます。図面上の機器を押しても開けます。"
+          aria-label="機器一覧"
+          title="機器一覧から機器を選んで小窓を開きます。図面上の機器を押しても開けます。"
           onclick={(event) =>
             previewPopups?.showPicker(event.currentTarget, "equipment")}
-          >機器の読取詳細</button
+          >機器一覧</button
         >
         <button
           bind:this={runtimeWindows.operatorEntryButton}
@@ -3454,9 +3437,7 @@
             {edit}
             openDefinition={editView.openDefinition}
             onselectsource={(id) => selectObjects(id)}
-            onopenequipment={openSelectedEquipment}
-            onopenequipmentsettings={(id) =>
-              openSelectedEquipment(id, "settings")}
+            onopenequipmentsettings={openSelectedEquipmentSettings}
             onmanagetrend={recordingTrend.openTrendDefinitions}
             onopentrend={(objectId) =>
               recordingTrend.openTrendHistory(screen.id, objectId)}

@@ -58,15 +58,9 @@ for (const source of ["canvas", "layer-keyboard"] as const)
     await returnToCanvas(page);
     await selectPanel(page, "レイヤー");
     await open();
-    await action(page, "関連機器の読取詳細を開く").click();
-    await expect(
-      page.locator(
-        `[data-popup-kind="equipment"][data-preview-popup="${project.equipment[0].id}"]`,
-      ),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "編集", exact: true }),
-    ).toHaveAttribute("aria-pressed", "false");
+    // 小窓の入口は表示プレビューの「機器一覧」だけ（右クリックには出さない）。
+    await expect(action(page, "関連機器の台帳設定を開く")).toBeEnabled();
+    await expect(action(page, "関連機器の読取詳細を開く")).toHaveCount(0);
   });
 test("unbound Symbol disables equipment actions and multiple selection has no single-equipment actions", async ({
   page,
@@ -79,7 +73,6 @@ test("unbound Symbol disables equipment actions and multiple selection has no si
   const row = page.locator(`button[data-layer-id="${unbound.id}"]`);
   await row.click({ button: "right" });
   await expect(action(page, "関連機器の台帳設定を開く")).toBeDisabled();
-  await expect(action(page, "関連機器の読取詳細を開く")).toBeDisabled();
   await page.keyboard.press("Escape");
   await page
     .locator(`button[data-layer-id="${project.screens[0].objects[0].id}"]`)

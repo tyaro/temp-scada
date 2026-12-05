@@ -90,7 +90,7 @@ test("small screens stack editor controls without horizontal overflow", async ({
     page.getByRole("button", { name: "画面を小窓で表示確認", exact: true }),
   ).toBeInViewport();
   await expect(
-    page.getByRole("button", { name: "機器の読取詳細", exact: true }),
+    page.getByRole("button", { name: "機器一覧", exact: true }),
   ).toBeInViewport();
   expect(
     await page.evaluate(
