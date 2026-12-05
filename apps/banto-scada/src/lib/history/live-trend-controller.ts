@@ -360,6 +360,20 @@ export class LiveTrendController {
     );
   }
 
+  /**
+   * The owner of `read`'s `placement` is gone (the tuning window closed): drop
+   * its queue, waiting and running reads included. An emptied queue otherwise
+   * stays in the scheduler's turn order until `cancel`.
+   */
+  retireRead(placement: string): void {
+    this.#scheduler.cancel(placement);
+  }
+
+  /** Read-only diagnostics: placements with a queue in the scheduler. */
+  get queuedPlacements(): number {
+    return this.#scheduler.placements;
+  }
+
   /** The HistoryWorkspace's own search waits or runs (§2.3). */
   workspaceBusy(busy: boolean): void {
     this.#scheduler.workspaceBusy(busy);

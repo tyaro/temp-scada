@@ -273,7 +273,12 @@
   let csvError = $state<string>();
   let csvAbort: AbortController | undefined;
   let csvRequests = 0;
-  onDestroy(() => csvAbort?.abort());
+  /** CSV の読みの待ち行列の鍵（窓ごと）。窓を閉じたら外す（空の行列を残さない）。 */
+  const csvKey = `tuning-csv:${uid}`;
+  onDestroy(() => {
+    csvAbort?.abort();
+    live?.retireRead(csvKey);
+  });
   const collectedPoints = (): Map<string, TuningCsvPoint[]> =>
     new Map(
       collectedPens.map((pen) => [
@@ -336,11 +341,7 @@
               maxPointsPerSeries: TUNING_CSV_MAX_POINTS,
             });
             if (query.kind !== "query") throw Error("query");
-            const result = await host.read(
-              `tuning-csv:${uid}`,
-              query,
-              controller.signal,
-            );
+            const result = await host.read(csvKey, query, controller.signal);
             const row = result.series.find(
               (item) => item.seriesId === seriesId,
             );

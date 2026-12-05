@@ -82,6 +82,15 @@ function harness() {
 }
 
 describe("live query scheduler", () => {
+  it("keeps an emptied queue until cancel, which drops it (#464 review)", async () => {
+    const h = harness();
+    h.submit("csv:a", normal, "a");
+    await h.finish();
+    expect(h.outcomes).toEqual(["a:ok"]);
+    expect(h.s.placements).toBe(1);
+    h.s.cancel("csv:a");
+    expect(h.s.placements).toBe(0);
+  });
   it("holds one query at a time and takes placements in turns", async () => {
     const h = harness();
     h.submit("Z", normal, "z");
