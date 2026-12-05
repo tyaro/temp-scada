@@ -138,6 +138,70 @@ describe("pressWriteTargets", () => {
   });
 });
 
+describe("pressWriteTargets for a switch (#312 W2b)", () => {
+  /** 定義に TIC の mode（state、write.buttons は MAN・AUTO・CAS）の切替スイッチを置く。 */
+  function withSwitch(direction: "row" | "column" = "row") {
+    const symbol = structuredClone(definition);
+    symbol.readSlots = [
+      ...(symbol.readSlots ?? []),
+      { name: "mode", type: "state", direction: "read" },
+    ];
+    symbol.objects = [
+      {
+        id: "0199f6ab-0000-7000-8000-0000000000aa",
+        order: 50,
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 30,
+        rotation: 0,
+        fill: "#e5e7eb",
+        shape: {
+          type: "switch",
+          slotBinding: { slotName: "mode" },
+          direction,
+          style: { fontSize: 12, fontWeight: "normal" },
+        },
+      } as any,
+    ];
+    return symbol;
+  }
+  it("targets each button by its switchPlan box, sharing one mark key", () => {
+    const targets = pressWriteTargets(
+      withSwitch(),
+      byCode("TIC-01").id,
+      project,
+    );
+    expect(targets.map((target) => target.button)).toEqual([
+      { index: 0, label: "MAN" },
+      { index: 1, label: "AUTO" },
+      { index: 2, label: "CAS" },
+    ]);
+    expect(targets[1]).toMatchObject({
+      key: "0199f6ab-0000-7000-8000-0000000000aa#1",
+      markKey: "0199f6ab-0000-7000-8000-0000000000aa",
+      slotName: "mode",
+      kind: "switch",
+      box: { x: 40, y: 0, width: 40, height: 30 },
+    });
+    const column = pressWriteTargets(
+      withSwitch("column"),
+      byCode("TIC-01").id,
+      project,
+    );
+    expect(column[2].box).toEqual({ x: 0, y: 20, width: 120, height: 10 });
+  });
+  it("leaves the placeholder switch out (the press opens the faceplate)", () => {
+    // AO-01 の種別に mode は無い。隠した切替スイッチも入れない。
+    expect(
+      pressWriteTargets(withSwitch(), byCode("AO-01").id, project),
+    ).toEqual([]);
+    const hidden = withSwitch();
+    hidden.objects[0].visible = false;
+    expect(pressWriteTargets(hidden, byCode("TIC-01").id, project)).toEqual([]);
+  });
+});
+
 describe("Renderer", () => {
   const markup = (props: { editable: boolean; press: boolean }) =>
     render(Renderer, {

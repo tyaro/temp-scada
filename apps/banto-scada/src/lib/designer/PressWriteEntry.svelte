@@ -35,10 +35,13 @@
    * 画面の要素を押して開く入力の小窓（screen-write-entry §5.1・§5.2、#312 W1b）。
    * 入力の検査・書ける条件・権限・確認の中身・要求・結果の文は機器の小窓の
    * 操作の行と同じ関数を使い、送るのは確認に出した値だけ。
+   * 切替スイッチのボタン（`buttonIndex`、#312 W2b）は選択を出さず、照会が
+   * 返って押せればそのボタンの確認の段から始める（押せなければ理由だけ）。
    */
   let {
     equipmentId,
     slotName,
+    buttonIndex,
     project,
     equipmentContext,
     host,
@@ -48,6 +51,8 @@
   }: {
     equipmentId: string;
     slotName: string;
+    /** 切替スイッチで押したボタン（§5.2）。無ければボタンの選択を出す。 */
+    buttonIndex?: number;
     project: Project;
     equipmentContext: EquipmentContext;
     host: OperationHost;
@@ -135,21 +140,24 @@
    */
   async function focusInitialWhenReady() {
     await tick();
-    if (!alive || !rootEl) return;
-    const popup = rootEl.closest<HTMLElement>("[data-preview-popup]");
-    const active = document.activeElement;
-    const onHeading =
-      active === document.body ||
-      (active instanceof HTMLElement &&
-        !!popup?.contains(active) &&
-        active.hasAttribute("data-popup-move"));
-    if (!onHeading) return;
+    if (!alive || !rootEl || !focusOnHeading()) return;
     const initial = rootEl.querySelector<HTMLElement>(
       "[data-press-write-initial]",
     );
     if (!initial) return;
     initial.focus({ preventScroll: true });
     if (initial instanceof HTMLInputElement) initial.select();
+  }
+  /** 焦点がまだ見出し（か小窓の外の body）にあるか。利用者が動かした焦点は奪わない。 */
+  function focusOnHeading(): boolean {
+    const popup = rootEl?.closest<HTMLElement>("[data-preview-popup]");
+    const active = document.activeElement;
+    return (
+      active === document.body ||
+      (active instanceof HTMLElement &&
+        !!popup?.contains(active) &&
+        active.hasAttribute("data-popup-move"))
+    );
   }
   // 照会は開いたときと、開いている間は機器の小窓と同じ間隔だけ（§5.4）。
   $effect(() => {
@@ -211,8 +219,24 @@
     closeTimer = undefined;
   }
 
-  /** 確認の段へ進める（入力は検査を通ったときだけ）。 */
-  async function ask(choice: OperationChoice) {
+  /**
+   * 切替スイッチのボタン（W2b）: 初めの照会が返って押せるようになったら、
+   * 1 度だけそのボタンの確認の段へ進める。押せないままなら理由だけを出す。
+   */
+  let asked = false;
+  $effect(() => {
+    if (buttonIndex === undefined || asked) return;
+    if (viewState.status !== "ready" || blocked !== null || !display) return;
+    asked = true;
+    const index = buttonIndex;
+    untrack(() => void ask({ buttonIndex: index }, false));
+  });
+
+  /**
+   * 確認の段へ進める（入力は検査を通ったときだけ）。`byUser` が偽（切替
+   * スイッチの自動の確認）なら、焦点は見出しにあるときだけ移す。
+   */
+  async function ask(choice: OperationChoice, byUser = true) {
     keepOpen();
     if (!row || !equipment || !display || disabled) return;
     let expectedValue: boolean | number;
@@ -237,6 +261,7 @@
       shownAt: performance.now(),
     };
     await tick();
+    if (!byUser && (!alive || !focusOnHeading())) return;
     // 数値は「実行」、ボタンの選択は「取消」が既定（段階3 §8）。
     ("input" in choice ? executeEl : cancelEl)?.focus();
   }
@@ -360,6 +385,14 @@
     <p class="range" data-press-write-range>
       {row.input.min}〜{row.input.max}{#if unit}&nbsp;{unit}{/if}
     </p>
+  {:else if row && buttonIndex !== undefined}
+    {@const button = row.buttons[buttonIndex]}
+    {#if button && stage.stage !== "confirm"}<p
+        class="choice"
+        data-press-write-choice
+      >
+        {button.label} を書く
+      </p>{/if}
   {:else if row}
     <div class="choices" role="group" aria-label={heading}>
       {#each row.buttons as button (button.index)}
@@ -404,7 +437,14 @@
   {/if}
   <div class="actions">
     <!-- 送信を始めたら「閉じる」（閉じても送った書込みは取り消さない）。 -->
-    <button type="button" bind:this={cancelEl} onclick={onclose}
+    <button
+      type="button"
+      bind:this={cancelEl}
+      data-press-write-initial={buttonIndex !== undefined &&
+      stage.stage === "confirm"
+        ? ""
+        : undefined}
+      onclick={onclose}
       >{stage.stage === "sending" || stage.stage === "done"
         ? "閉じる"
         : "取消"}</button
@@ -440,6 +480,7 @@
     gap: 4px 10px;
   }
   .current,
+  .choice,
   .range,
   .blocked,
   .simulated-note,

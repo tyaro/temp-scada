@@ -254,7 +254,7 @@
     event.stopPropagation();
     onnavigate?.(target);
   }
-  /** 機器を関連付けた Symbol の配置の、押すとその場で書く要素（#312 W1b）。 */
+  /** 機器を関連付けた Symbol の配置の、押すとその場で書く要素（#312 W1b・切替スイッチは W2b）。 */
   function pressTargets(
     object: ScreenObject,
     equipmentId: string,
@@ -1139,7 +1139,7 @@
                 pressMarks?.[
                   pressMarkKey(
                     { screenId: screen.id, objectId: object.id },
-                    target.key,
+                    target.markKey ?? target.key,
                   )
                 ]}
               onpress={(target, origin) =>
@@ -1150,8 +1150,9 @@
                     placement: { screenId: screen.id, objectId: object.id },
                     mark: pressMarkKey(
                       { screenId: screen.id, objectId: object.id },
-                      target.key,
+                      target.markKey ?? target.key,
                     ),
+                    buttonIndex: target.button?.index,
                   },
                   origin,
                 )}

@@ -8,12 +8,16 @@ import type { EquipmentSlot } from "./equipment";
 import type { SymbolDefinition } from "./project";
 import { symbolEquipmentSlot, type EquipmentContext } from "./symbol-slots";
 import { tableCellBoxes } from "./table";
+import { switchPlan } from "./switch-shape";
 import type { ConfirmationContent, OperationChoice } from "./operation";
 import type { OperationPlacement } from "./operation-faceplate";
 import type { SlotPresentation } from "./slot-presentation";
 
-/** 押したときに開くもの。`input` は数値の入力、`buttons` は bool・state のボタンの選択。 */
-export type PressWriteKind = "input" | "buttons";
+/**
+ * 押したときに開くもの。`input` は数値の入力、`buttons` は bool・state のボタンの選択、
+ * `switch` は切替スイッチのボタン（選択を挟まずに確認、§5.2）。
+ */
+export type PressWriteKind = "input" | "buttons" | "switch";
 
 /**
  * 配置の機器の slot が、その場で書ける形か（§4.1 最後の項目）。数値は
@@ -22,7 +26,7 @@ export type PressWriteKind = "input" | "buttons";
  */
 export function pressWriteKind(
   slot: EquipmentSlot | undefined,
-): PressWriteKind | null {
+): Exclude<PressWriteKind, "switch"> | null {
   if (!slot?.write) return null;
   if (slot.type === "number") return slot.write.input ? "input" : null;
   return slot.write.buttons?.length ? "buttons" : null;
@@ -38,12 +42,22 @@ export interface PressWriteTarget {
   label: string;
   kind: PressWriteKind;
   cell?: { row: number; column: number };
+  /** 切替スイッチのボタンの番号（`write.buttons` の並び）と見出し。 */
+  button?: { index: number; label: string };
+  /**
+   * 結果の印の鍵（切替スイッチはボタンで共通の子の id）。無ければ `key`。
+   * 切替スイッチの印は最初のボタンの左上に 1 つだけ描く（右上は W2a の
+   * 品質の「!」）。
+   */
+  markKey?: string;
   box: { x: number; y: number; width: number; height: number };
 }
 
 /**
- * Symbol の配置で押すとその場で書ける要素（表示される Text と表のセル）。
- * 機器の種別の同じ名前の slot が書ける形でなければ入れない。
+ * Symbol の配置で押すとその場で書ける要素（表示される Text と表のセル、
+ * 切替スイッチのボタン）。機器の種別の同じ名前の slot が書ける形でなければ
+ * 入れない。切替スイッチは `switchPlan` の矩形でボタンごとに 1 つ
+ * （`write.buttons` が無い仮の表示は入れず、押すと機器の小窓）。
  */
 export function pressWriteTargets(
   definition: SymbolDefinition,
@@ -68,6 +82,33 @@ export function pressWriteTargets(
     .flatMap((child): PressWriteTarget[] => {
       if (!("width" in child)) return [];
       const shape = child.shape;
+      if (shape.type === "switch") {
+        const slotName = shape.slotBinding.slotName;
+        const slot = symbolEquipmentSlot(
+          definition,
+          slotName,
+          equipmentId,
+          context,
+        );
+        const plan = switchPlan(
+          shape,
+          child.width,
+          child.height,
+          slot,
+          undefined,
+        );
+        if (plan.kind !== "buttons") return [];
+        return plan.cells.map((cell, index) => ({
+          key: `${child.id}#${index}`,
+          childId: child.id,
+          slotName,
+          label: plan.heading,
+          kind: "switch" as const,
+          button: { index, label: cell.label },
+          markKey: child.id,
+          box: { x: cell.x, y: cell.y, width: cell.width, height: cell.height },
+        }));
+      }
       if (shape.type === "text") {
         const slotName = shape.slotBinding?.slotName;
         const found =
@@ -114,6 +155,11 @@ export interface PressWriteRequest {
   slotName: string;
   placement: OperationPlacement;
   mark: string;
+  /**
+   * 切替スイッチで押したボタンの番号（§5.2）。小窓は選択を挟まずにこの
+   * ボタンの確認を出す。要求（`operation_write`）には押した子の要素を入れない。
+   */
+  buttonIndex?: number;
   /**
    * 押したときの印の世代（画面・Project・モードを替えるたびに進む）。結果が
    * 返ったときに世代が違えば印に反映しない（遅い応答で古い印を出さない）。

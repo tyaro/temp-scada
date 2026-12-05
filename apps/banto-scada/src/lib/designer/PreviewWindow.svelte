@@ -368,11 +368,13 @@
     >
       <div class="fit" bind:this={fitEl}>
         {#if operations && writeRequest && placement}
-          <!-- 結果は押した要求に結び付ける（送信中に別の要素で押し直されても、前の結果を新しい要素の印にしない）。 -->
-          {#each [writeRequest] as request (`${request.slotName}|${request.mark}|${request.epoch ?? ""}`)}
+          <!-- 結果は押した要求に結び付ける（送信中に別の要素で押し直されても、前の結果を新しい要素の印にしない）。
+               切替スイッチ（W2b）は押すたびに作り直して、押したボタンの確認から始める。 -->
+          {#each [writeRequest] as request (request.buttonIndex === undefined ? `${request.slotName}|${request.mark}|${request.epoch ?? ""}` : request)}
             <PressWriteEntry
               equipmentId={entry.targetId}
               slotName={request.slotName}
+              buttonIndex={request.buttonIndex}
               {project}
               equipmentContext={equipmentContext ?? project}
               host={operations}

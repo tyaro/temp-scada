@@ -27,6 +27,8 @@ interface RuntimeHostOptions {
   operation?: "hubUnsupported" | "ready";
   /** The pump Symbol's `current` and `running` Texts get `press: "write"` (#312 W1b). */
   pressWrite?: boolean;
+  /** The pump Symbol gets a `running` switch (#312 W2b). */
+  switchShape?: boolean;
 }
 
 async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
@@ -571,7 +573,7 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
               operatorFrame: { headerScreenId: sample.screens[0].id },
             }
           : options.operation
-            ? operationProject(options.pressWrite)
+            ? operationProject(options.pressWrite, options.switchShape)
             : sample,
       ),
       historyResult: rawCases[0].expected as any,
@@ -580,8 +582,25 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
 }
 
 /** The sample with `write` on the motor type's slots (operation stage 3 §3). */
-function operationProject(pressWrite = false) {
+function operationProject(pressWrite = false, switchShape = false) {
   const project = structuredClone(sample) as any;
+  if (switchShape)
+    project.symbols[0].objects.push({
+      id: "0199f6ab-0000-7000-8000-0000000008b1",
+      order: 20,
+      x: 10,
+      y: 60,
+      width: 140,
+      height: 32,
+      rotation: 0,
+      fill: "#e5e7eb",
+      shape: {
+        type: "switch",
+        slotBinding: { slotName: "running" },
+        direction: "row",
+        style: { fontSize: 12, fontWeight: "normal" },
+      },
+    });
   if (pressWrite)
     for (const symbol of project.symbols)
       for (const child of symbol.objects)
@@ -1919,6 +1938,93 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     ).toMatchObject([
       { slotName: "running", buttonIndex: 0, expectedValue: true },
     ]);
+  });
+
+  test("a switch button asks its own value with 取消 focused and sends it (#312 W2b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", switchShape: true });
+    await page.goto("/runtime.html");
+    const id = "0199f700-0000-7000-8000-000000000002";
+    await page
+      .locator(pump)
+      .first()
+      .locator('[data-press-write="running"][data-press-write-button="1"]')
+      .click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    // 選択を挟まずに押したボタンの確認。
+    await expect(popup.getByRole("group")).toHaveCount(0);
+    await expect(popup.locator("[data-press-write-confirm]")).toContainText(
+      "→ 停止（false）",
+    );
+    await expect(popup.getByRole("button", { name: "取消" })).toBeFocused();
+    await popup.getByRole("button", { name: "実行" }).click();
+    await expect(popup.locator("[data-press-write-result]")).toContainText(
+      "書込みました",
+    );
+    const writes = await page.evaluate(
+      () => (window as any).__runtimeHost.writes,
+    );
+    expect(writes).toMatchObject([
+      { slotName: "running", buttonIndex: 1, expectedValue: false },
+    ]);
+    // 押した子の要素は要求に入れない（objectId は Symbol の配置）。
+    expect(Object.keys(writes[0])).not.toContain("cell");
+
+    // 失敗の結果は切替スイッチに 1 つだけ「!」を出す（最初のボタンの左上）。
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.writeOutcome = "failed";
+      host.writeReason = "WriteFailed";
+    });
+    const placement = page.locator(pump).first();
+    await expect(popup).toHaveCount(0);
+    await placement
+      .locator('[data-press-write="running"][data-press-write-button="0"]')
+      .click();
+    await popup.getByRole("button", { name: "実行" }).click();
+    await expect(popup.locator("[data-press-write-result]")).toBeVisible();
+    await expect(
+      placement.locator(
+        '[data-press-write-result-mark="0199f6ab-0000-7000-8000-0000000008b1"]',
+      ),
+    ).toHaveCount(1);
+    await expect(
+      placement.locator(
+        '[data-press-write="running"][data-press-write-button="0"][data-press-write-mark]',
+      ),
+    ).toHaveCount(1);
+    await expect(placement.locator("[data-press-write-mark]")).toHaveCount(1);
+  });
+
+  test("a switch the host blocks opens with the reason and sends nothing (#312 W2b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, {
+      operation: "hubUnsupported",
+      switchShape: true,
+    });
+    await page.goto("/runtime.html");
+    const id = "0199f700-0000-7000-8000-000000000002";
+    await page
+      .locator(pump)
+      .first()
+      .locator('[data-press-write="running"][data-press-write-button="0"]')
+      .click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    await expect(popup.locator("[data-press-write-blocked]")).not.toBeEmpty();
+    await expect(popup.locator("[data-press-write-confirm]")).toHaveCount(0);
+    await expect(popup.locator("[data-press-write-choice]")).toContainText(
+      "運転 を書く",
+    );
+    await expect(popup.getByRole("button", { name: "実行" })).toBeDisabled();
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toEqual([]);
   });
 
   test("a press write Text the host blocks opens with the reason and sends nothing (#312 W1b)", async ({
