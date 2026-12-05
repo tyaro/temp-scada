@@ -78,8 +78,31 @@
     content: ConfirmationContent;
   } | null>(null);
   let cancelButton = $state<HTMLButtonElement>();
-  /** 確認を閉じたとき、開いた元が消えていたら焦点を返す先（モードの選択、#311 F4b）。 */
+  /**
+   * 確認を閉じたとき、開いた元が消えていたら焦点を返す先（モードの選択、#311 F4b）。
+   * 確認ごとに決め直し、前の確認の戻り先を持ち越さない。
+   */
   let confirmReturn: HTMLElement | null = null;
+  /** 送信中も焦点を受けられる、小窓の中の固定の戻り先（操作の欄そのもの）。 */
+  let rowsEl = $state<HTMLElement>();
+  function confirmFallback() {
+    return confirmReturn && !(confirmReturn as HTMLButtonElement).disabled
+      ? confirmReturn
+      : (rowsEl ?? null);
+  }
+  /**
+   * 「実行」で閉じると開いた元のボタンも送信中で押せなくなり、Banto の焦点の
+   * 戻しが届かない。戻しの後で焦点が落ちていたら操作の欄へ置く。
+   */
+  function keepFocusInside() {
+    void tick().then(() =>
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (!active || active === document.body)
+          confirmFallback()?.focus({ preventScroll: true });
+      }),
+    );
+  }
   const uid = $props.id();
   /** 開いているモードの選択（段 7 の `chooser`）。slot ごと。 */
   let choosing = $state<Record<string, boolean>>({});
@@ -204,7 +227,12 @@
     inputs[row.slotName] = result.text;
   }
 
-  async function ask(row: OperationRow, choice: OperationChoice) {
+  async function ask(
+    row: OperationRow,
+    choice: OperationChoice,
+    returnTo: HTMLElement | null = null,
+  ) {
+    confirmReturn = returnTo;
     if (rowDisabled(row) || !equipment) return;
     let expectedValue: boolean | number;
     if ("buttonIndex" in choice) {
@@ -249,6 +277,7 @@
     if (!target || !placement || sending) return;
     pending = null;
     sending = true;
+    keepFocusInside();
     const slot = target.row.slotName;
     try {
       const result = await host.write(
@@ -371,14 +400,14 @@
                 {disabled}
                 onclick={(event) => {
                   // 選択肢は閉じて消えるので、確認を閉じたら今のモードのボタンへ戻す。
-                  confirmReturn = chooser
+                  const returnTo = chooser
                     ? ((event.currentTarget as HTMLElement)
                         .closest("[data-operation-slot]")
                         ?.querySelector<HTMLElement>("[data-mode-chooser]") ??
                       null)
                     : null;
                   choosing[row.slotName] = false;
-                  void ask(row, { buttonIndex: button.index });
+                  void ask(row, { buttonIndex: button.index }, returnTo);
                 }}>{button.label}</button
               >
             {/each}
@@ -485,6 +514,8 @@
 {#if panel}
   {#if rows.length}
     <section
+      bind:this={rowsEl}
+      tabindex="-1"
       class="operation-rows"
       aria-label="機器の操作"
       data-operation-blocked={notice.disabled ? "true" : undefined}
@@ -500,7 +531,7 @@
   open={!!pending}
   title="操作の確認"
   onclose={() => (pending = null)}
-  focusFallback={() => confirmReturn}
+  focusFallback={confirmFallback}
 >
   {#if pending}
     {#if host.simulated}<p class="simulated-note" data-operation-simulated>

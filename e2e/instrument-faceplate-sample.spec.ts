@@ -210,6 +210,12 @@ for (const theme of ["light", "dark"] as const)
     const dialog = page.getByRole("dialog", { name: "操作の確認" });
     await dialog.getByRole("button", { name: "実行" }).click();
     await expect(dialog).toHaveCount(0);
+    // 実行で閉じても焦点は小窓の中に残る（送信中は操作の欄、body へ落とさない）。
+    await expect
+      .poll(() =>
+        popup.evaluate((element) => element.contains(document.activeElement)),
+      )
+      .toBe(true);
     // 選ぶと選択は閉じ、ボタンの文字が今のモードになる。
     await expect(chooser).toContainText("MAN");
     await chooser.click();
