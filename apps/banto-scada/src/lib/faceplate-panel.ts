@@ -73,6 +73,8 @@ export type FaceplateNumber = {
   value: string;
   unit?: string;
   state: SlotPresentation["state"];
+  /** A Good value of a simulated source (its `value` reads 「SIM · …」). */
+  simulated: boolean;
   /** The slot has an operation row: pressing the row opens its input. */
   operable: boolean;
 };
@@ -83,6 +85,7 @@ export type FaceplateMode = {
   label: string;
   text: string;
   state: "good" | "unavailable";
+  simulated: boolean;
 };
 
 type Row = { name: string; display: SlotPresentation };
@@ -130,6 +133,7 @@ export function faceplatePanel(
                 ? { unit: slot.scale.unit }
                 : {}),
               state: row.display.state,
+              simulated: good && isSimulatedSlot(row.display.provenance),
               operable: operable.has(slot.name),
             },
           ];
@@ -160,6 +164,7 @@ export function faceplatePanel(
             label: row.label,
             text: "未採用",
             state: "unavailable" as const,
+            simulated: false,
           };
     }),
     lamps: lamps("lamp"),

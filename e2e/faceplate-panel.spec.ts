@@ -80,8 +80,11 @@ function instrumentProject() {
   return project;
 }
 
-type Reading = number | boolean | "bad";
-/** Delivers TIC-01's slots; a slot not in `values` reads Good 0. */
+type Reading = number | boolean | "bad" | { simulated: number | boolean };
+/**
+ * Delivers TIC-01's slots; a slot not in `values` reads Good 0. A
+ * `{ simulated }` value reads Good from the Hub's simulation.
+ */
 async function send(
   page: Page,
   sequence: number,
@@ -113,9 +116,14 @@ async function send(
       const kind = slot.type === "bool" ? "bool" : "number";
       const own =
         equipment.id === tic.id ? values[binding.slotName] : undefined;
-      const value = own ?? (kind === "bool" ? false : 0);
+      const simulated = typeof own === "object" && own !== null;
+      const value = simulated
+        ? own.simulated
+        : (own ?? (kind === "bool" ? false : 0));
+      const row = structuredClone(template);
+      if (simulated) row.provenance.valueSource = "simulation";
       return {
-        ...structuredClone(template),
+        ...row,
         key: { equipmentId: equipment.id, slotName: binding.slotName },
         expectedType: kind,
         externalName: binding.externalName,
@@ -363,6 +371,77 @@ function operationProject() {
   });
   return project;
 }
+
+for (const theme of ["light", "dark"] as const)
+  test(`a simulated value is marked SIM on the faceplate in ${theme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await fixtureEntry(page);
+    await page.goto("/");
+    await chooseTheme(page, theme);
+    await openProject(page, {
+      name: "instrument.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(instrumentProject())),
+    });
+    await page
+      .getByRole("button", { name: "表示プレビュー", exact: true })
+      .click();
+    // The alarm lamp, the badge, the control form and PV read Good from the
+    // Hub's simulation; the other lamps are real.
+    expect(
+      await send(page, 1, {
+        status: { simulated: 0 },
+        pv: { simulated: 72.4 },
+        sv: 80,
+        mv: 35,
+        mode: 2,
+        pvHigh: { simulated: true },
+        pvLow: true,
+        auto: true,
+        form: { simulated: 1 },
+      }),
+    ).toBe(true);
+    await mainCanvas(page)
+      .locator(`g[data-object-id="${ticPlacement.id}"]`)
+      .click();
+    const popup = page.locator(
+      `[data-preview-popup="${tic.id}"][data-popup-kind="equipment"]`,
+    );
+    const panel = popup.getByRole("region", { name: "機器の盤面" });
+    // Lit as before, with 「SIM」 beside it (and in the tooltip).
+    const simulatedLamp = lamp(panel, "pvHigh");
+    await expect(simulatedLamp).toHaveAttribute("data-lamp-state", "on");
+    await expect(simulatedLamp.locator("[data-faceplate-sim]")).toBeVisible();
+    await expect(simulatedLamp.locator("[data-faceplate-sim]")).toHaveText(
+      "SIM模擬",
+    );
+    await expect(simulatedLamp).toHaveAttribute("title", /模擬$/);
+    // A real lamp lit the same way has no mark.
+    await expect(lamp(panel, "pvLow")).toHaveAttribute("data-lamp-state", "on");
+    await expect(
+      lamp(panel, "pvLow").locator("[data-faceplate-sim]"),
+    ).toHaveCount(0);
+    await expect(
+      lamp(panel, "auto").locator("[data-faceplate-sim]"),
+    ).toHaveCount(0);
+    // The badge, the control form and the numbers carry 「SIM」 in their text.
+    await expect(
+      panel.locator('[data-faceplate-badge="status"]'),
+    ).toContainText("SIM");
+    await expect(
+      panel.locator('[data-faceplate-control="form"]'),
+    ).toContainText("SIM");
+    const numbers = panel.locator("[data-faceplate-number]");
+    await expect(numbers.nth(0).locator(".value")).toContainText("SIM");
+    await expect(numbers.nth(1).locator(".value")).not.toContainText("SIM");
+    await popup
+      .screenshot({
+        path: `C:/Users/TKent/AppData/Local/Temp/claude/s/990906596663/scratchpad/faceplate-sim-${theme}.png`,
+      })
+      .catch(() => undefined);
+  });
 
 for (const theme of ["light", "dark"] as const)
   test(`a kind without scale is an operation faceplate in ${theme}`, async ({

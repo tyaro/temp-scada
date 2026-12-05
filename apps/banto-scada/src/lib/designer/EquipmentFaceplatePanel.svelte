@@ -14,8 +14,12 @@
     notices,
   }: {
     panel: FaceplatePanel;
-    /** 1 つの slot の操作（ボタン・入力・▲▼・条件・結果）。`head` は見出しと今の値を出すか。 */
-    controls?: Snippet<[string, boolean]>;
+    /**
+     * 1 つの slot の操作。`full` は見出し・操作・結果、`open` は開いた段 5 の
+     * 行の操作と結果、`status` は閉じた段 5 の行の送信中・結果・応答を失った
+     * 注意だけ（閉じても消さない）。
+     */
+    controls?: Snippet<[string, "full" | "open" | "status"]>;
     /** 操作の注意（模擬・ログイン・押せない理由）。段 2 の下に出す。 */
     notices?: Snippet;
   } = $props();
@@ -28,6 +32,19 @@
   const isOpen = (name: string) => !!opened[name];
 </script>
 
+<!--
+  Hub の模擬の値の印。灯は文字に値を持たないので、実の値と取り違えないよう
+  点灯のまま横に出す（札・制御の形式・数値は値の文字に「SIM ·」が付く）。
+-->
+{#snippet sim(simulated: boolean)}{#if simulated}<span
+      class="sim"
+      data-faceplate-sim
+      title="模擬の値（Hub の模擬）"
+      ><span aria-hidden="true">SIM</span><span class="visually-hidden"
+        >模擬</span
+      ></span
+    >{/if}{/snippet}
+
 {#snippet lamp(item: FaceplateLamp, kind: "alarm" | "mode")}
   <span
     class="lamp {kind}"
@@ -36,10 +53,11 @@
     data-faceplate-lamp={item.name}
     data-lamp-state={item.state}
     data-lamp-simulated={item.simulated ? "" : undefined}
-    title={item.title}
-    >{item.text}{#if item.state === "unavailable"}<span
-        class="missing"
-        aria-hidden="true">!</span
+    title={item.simulated ? `${item.title} · 模擬` : item.title}
+    >{item.text}{@render sim(
+      item.simulated,
+    )}{#if item.state === "unavailable"}<span class="missing" aria-hidden="true"
+        >!</span
       >{/if}<span class="visually-hidden"
       >{item.state === "on"
         ? "点灯"
@@ -68,7 +86,10 @@
         class:unavailable={panel.badge.state === "unavailable"}
         data-faceplate-badge={panel.badge.name}
         data-badge-state={panel.badge.state}
-        title={panel.badge.title}
+        data-badge-simulated={panel.badge.simulated ? "" : undefined}
+        title={panel.badge.simulated
+          ? `${panel.badge.title} · 模擬`
+          : panel.badge.title}
         >{panel.badge.text}{#if panel.badge.state === "unavailable"}<span
             class="missing"
             aria-hidden="true">!</span
@@ -121,9 +142,13 @@
                 >{isOpen(row.name) ? "▴" : "▾"}</span
               >
             </button>
-            {#if isOpen(row.name) && controls}
-              <div class="row-controls">
-                {@render controls(row.name, false)}
+            {#if controls}
+              <!-- 閉じても送信中・結果・応答を失った注意は残す。 -->
+              <div class="row-controls" class:open={isOpen(row.name)}>
+                {@render controls(
+                  row.name,
+                  isOpen(row.name) ? "open" : "status",
+                )}
               </div>
             {/if}
           {:else}
@@ -148,7 +173,7 @@
     <div class="step modes" data-faceplate-step="7">
       {#each panel.modes as mode (mode.name)}
         {#if controls}
-          {@render controls(mode.name, true)}
+          {@render controls(mode.name, "full")}
         {:else}
           <div
             class="mode"
@@ -178,7 +203,10 @@
           class:unavailable={panel.control.state === "unavailable"}
           data-faceplate-control={panel.control.name}
           data-control-state={panel.control.state}
-          title={panel.control.title}
+          data-control-simulated={panel.control.simulated ? "" : undefined}
+          title={panel.control.simulated
+            ? `${panel.control.title} · 模擬`
+            : panel.control.title}
           >{panel.control.text}{#if panel.control.state === "unavailable"}<span
               class="missing"
               aria-hidden="true">!</span
@@ -336,7 +364,21 @@
     color: var(--banto-text-muted);
   }
   .row-controls {
-    padding: 0 4px 4px;
+    padding: 0 4px;
+  }
+  .row-controls.open {
+    padding-bottom: 4px;
+  }
+  .sim {
+    display: inline-block;
+    margin: 0 4px 0 2px;
+    padding: 0 3px;
+    border: 1px dashed currentColor;
+    border-radius: 3px;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1.3;
+    vertical-align: middle;
   }
   .mode {
     display: flex;

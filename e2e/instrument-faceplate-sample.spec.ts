@@ -149,6 +149,15 @@ for (const theme of ["light", "dark"] as const)
     await expect(mv.locator("[data-operation-result]")).toContainText(
       "書込みました",
     );
+    // 行を閉じても、結果（送信中・応答を失った注意も同じ欄）は行の下に残る。
+    const mvToggle = popup
+      .locator('[data-faceplate-number="mv"]')
+      .getByRole("button", { expanded: true });
+    await mvToggle.click();
+    await expect(mv.getByRole("textbox")).toHaveCount(0);
+    await expect(mv.locator("[data-operation-result]")).toContainText(
+      "書込みました",
+    );
     await page.screenshot({
       path: test.info().outputPath(`instrument-pid-when-${theme}.png`),
     });

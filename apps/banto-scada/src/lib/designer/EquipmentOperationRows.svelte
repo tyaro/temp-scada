@@ -237,8 +237,16 @@
   }
 </script>
 
-{#snippet controlsOf(slot: string, head: boolean)}
+<!--
+  part: "full" は見出し・操作・結果（段 7・その他の操作）、"open" は開いた段 5
+  の行（見出しは行のボタン）、"status" は閉じた段 5 の行で、送信中・結果・
+  応答を失った注意だけを残す（閉じても操作者に届くように。#454 オーナーの
+  レビュー）。
+-->
+{#snippet controlsOf(slot: string, part: "full" | "open" | "status")}
   {@const row = rows.find((item) => item.slotName === slot)}
+  {@const head = part === "full"}
+  {@const showInputs = part !== "status"}
   {#if row}
     {@const display = current(row)}
     {@const selected = selectedButtonIndex(row, display)}
@@ -249,93 +257,98 @@
       answers[row.slotName] ?? null,
       row,
     )}
-    <div class="operation" data-operation-slot={row.slotName}>
-      {#if head}
-        <div class="head">
-          <strong>{row.label}</strong>
-          <span class="value"
-            >現在値 {display.text}{#if display.state !== "good"}
-              · {display.label}{/if}</span
-          >
-        </div>
-      {/if}
-      <div class="controls">
-        {#each row.buttons as button (button.index)}
-          <!-- モードの強調（F1b-2）。選択中も押せる（同じ値の書き直し）。 -->
-          <button
-            type="button"
-            class:selected={selected === button.index}
-            aria-pressed={isModeRow(row)
-              ? selected === button.index
-                ? "true"
-                : "false"
-              : undefined}
-            {disabled}
-            onclick={() => ask(row, { buttonIndex: button.index })}
-            >{button.label}</button
-          >
-        {/each}
-        {#if row.input}
-          <form
-            onsubmit={(event) => {
-              event.preventDefault();
-              void ask(row, { input: inputs[row.slotName] ?? "" });
-            }}
-          >
-            <input
-              type="text"
-              inputmode="decimal"
-              aria-label={`${row.label}（${row.input.min}〜${row.input.max}）`}
-              placeholder={`${row.input.min}〜${row.input.max}`}
-              {disabled}
-              bind:value={inputs[row.slotName]}
-              aria-invalid={inputErrors[row.slotName] ? "true" : undefined}
-            />{#if row.input.step}
-              {@const noOrigin =
-                !(inputs[row.slotName] ?? "") && goodNumber(display) === null}
+    {#if showInputs || status?.notice || status?.texts.length}<div
+        class="operation"
+        data-operation-slot={row.slotName}
+        data-operation-part={part}
+      >
+        {#if head}
+          <div class="head">
+            <strong>{row.label}</strong>
+            <span class="value"
+              >現在値 {display.text}{#if display.state !== "good"}
+                · {display.label}{/if}</span
+            >
+          </div>
+        {/if}
+        {#if showInputs}<div class="controls">
+            {#each row.buttons as button (button.index)}
+              <!-- モードの強調（F1b-2）。選択中も押せる（同じ値の書き直し）。 -->
               <button
                 type="button"
-                class="step"
-                data-operation-step="up"
-                aria-label={`${row.label}を増やす`}
-                title={`${row.input.step.size} 増やす`}
-                disabled={disabled || noOrigin}
-                onclick={() => stepInput(row, 1)}>▲</button
-              ><button
-                type="button"
-                class="step"
-                data-operation-step="down"
-                aria-label={`${row.label}を減らす`}
-                title={`${row.input.step.size} 減らす`}
-                disabled={disabled || noOrigin}
-                onclick={() => stepInput(row, -1)}>▼</button
+                class:selected={selected === button.index}
+                aria-pressed={isModeRow(row)
+                  ? selected === button.index
+                    ? "true"
+                    : "false"
+                  : undefined}
+                {disabled}
+                onclick={() => ask(row, { buttonIndex: button.index })}
+                >{button.label}</button
               >
-            {/if}<button type="submit" {disabled}>設定</button>
-          </form>
+            {/each}
+            {#if row.input}
+              <form
+                onsubmit={(event) => {
+                  event.preventDefault();
+                  void ask(row, { input: inputs[row.slotName] ?? "" });
+                }}
+              >
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  aria-label={`${row.label}（${row.input.min}〜${row.input.max}）`}
+                  placeholder={`${row.input.min}〜${row.input.max}`}
+                  {disabled}
+                  bind:value={inputs[row.slotName]}
+                  aria-invalid={inputErrors[row.slotName] ? "true" : undefined}
+                />{#if row.input.step}
+                  {@const noOrigin =
+                    !(inputs[row.slotName] ?? "") &&
+                    goodNumber(display) === null}
+                  <button
+                    type="button"
+                    class="step"
+                    data-operation-step="up"
+                    aria-label={`${row.label}を増やす`}
+                    title={`${row.input.step.size} 増やす`}
+                    disabled={disabled || noOrigin}
+                    onclick={() => stepInput(row, 1)}>▲</button
+                  ><button
+                    type="button"
+                    class="step"
+                    data-operation-step="down"
+                    aria-label={`${row.label}を減らす`}
+                    title={`${row.input.step.size} 減らす`}
+                    disabled={disabled || noOrigin}
+                    onclick={() => stepInput(row, -1)}>▼</button
+                  >
+                {/if}<button type="submit" {disabled}>設定</button>
+              </form>
+            {/if}
+          </div>
+          {#if condition !== null}<p class="condition" data-operation-condition>
+              {condition}
+            </p>{/if}
+          {#if inputErrors[row.slotName]}<p class="error" role="alert">
+              {inputErrors[row.slotName]}
+            </p>{/if}{/if}
+        {#if status?.notice}
+          <!-- 応答を失った操作の注意。記録の最後の行とは分け、その行が変わっても消さない。 -->
+          <p class="error" role="alert" data-operation-notice>
+            {status.notice.text}{#if status.notice.value !== null}
+              · 要求値 {status.notice.value}{/if}
+          </p>
         {/if}
-      </div>
-      {#if condition !== null}<p class="condition" data-operation-condition>
-          {condition}
-        </p>{/if}
-      {#if inputErrors[row.slotName]}<p class="error" role="alert">
-          {inputErrors[row.slotName]}
-        </p>{/if}
-      {#if status?.notice}
-        <!-- 応答を失った操作の注意。記録の最後の行とは分け、その行が変わっても消さない。 -->
-        <p class="error" role="alert" data-operation-notice>
-          {status.notice.text}{#if status.notice.value !== null}
-            · 要求値 {status.notice.value}{/if}
-        </p>
-      {/if}
-      {#if status?.texts.length}
-        <p class="result" data-operation-result>
-          {status.texts.join(" · ")}{#if status.value !== null}
-            · 要求値 {status.value}{/if}{#if status.atMs !== null}
-            · {operationTimeText(status.atMs)}{/if}{#if status.reason}
-            · {status.reason}{/if}
-        </p>
-      {/if}
-    </div>
+        {#if status?.texts.length}
+          <p class="result" data-operation-result>
+            {status.texts.join(" · ")}{#if status.value !== null}
+              · 要求値 {status.value}{/if}{#if status.atMs !== null}
+              · {operationTimeText(status.atMs)}{/if}{#if status.reason}
+              · {status.reason}{/if}
+          </p>
+        {/if}
+      </div>{/if}
   {/if}
 {/snippet}
 
@@ -369,7 +382,10 @@
     <!-- 盤面に出ない書ける slot（scale の無い数値など）も操作できるように残す。 -->
     <div class="others" role="group" aria-label="その他の操作">
       <h4>その他の操作</h4>
-      {#each panel.others as slot (slot)}{@render controlsOf(slot, true)}{/each}
+      {#each panel.others as slot (slot)}{@render controlsOf(
+          slot,
+          "full",
+        )}{/each}
     </div>
   {/if}
 {/snippet}
