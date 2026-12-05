@@ -2,6 +2,8 @@
   import { untrack } from "svelte";
   import EquipmentOperationRows from "./EquipmentOperationRows.svelte";
   import EquipmentFaceplatePanel from "./EquipmentFaceplatePanel.svelte";
+  import TuningTrend from "./TuningTrend.svelte";
+  import { tuningTrendPens } from "../tuning-trend";
   import { equipmentFaceplatePanel } from "../faceplate-panel";
   import { operationRows } from "../operation";
   import type {
@@ -19,7 +21,7 @@
   /**
    * チューニングの窓の中身（instrument-faceplate §3、#311 F5a）。左に項目の表
    * （基本・全体のタブと選んだ行の説明）、右に小窓と同じ盤面と「閉じる」。
-   * 中央のトレンドの列は F6 で足す。書ける数値の行は、データの欄から右の盤面と
+   * 中央はトレンドの列（F6a。`scale` を持つ slot が無い機器は出さない）。書ける数値の行は、データの欄から右の盤面と
    * 同じ経路（入力の検査・確認の小窓・実行記録）で書ける（F5b）。
    */
   let {
@@ -41,6 +43,9 @@
   } = $props();
   const uid = $props.id();
   const table = $derived(equipmentTuningTable(equipmentId, equipmentContext));
+  const trendPens = $derived(tuningTrendPens(equipmentId, equipmentContext));
+  // ペンの組が変わらない間は同じ配列を渡し、トレンドの列を作り直さない。
+  const trendKey = $derived(trendPens.map((pen) => pen.name).join("\u0000"));
   const readOnlyPanel = $derived(
     operations
       ? undefined
@@ -164,7 +169,7 @@
   }
 </script>
 
-<div class="tuning">
+<div class="tuning" class:with-trend={trendPens.length > 0}>
   <section class="items" aria-label="項目の表">
     <div class="table-scroll">
       <table
@@ -274,6 +279,11 @@
       {/if}
     </p>
   </section>
+  {#if trendPens.length}
+    {#key trendKey}
+      <TuningTrend {equipmentId} {equipmentContext} pens={trendPens} />
+    {/key}
+  {/if}
   <section class="panel" aria-label="盤面">
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scroll region for the faceplate.) -->
     <div
@@ -308,6 +318,13 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
     gap: 0;
+    /* 窓を列の最小幅より狭くしても、右の盤面と操作へ横のスクロールで届く。 */
+    overflow-x: auto;
+  }
+  .tuning.with-trend {
+    grid-template-columns:
+      minmax(220px, 0.8fr) minmax(320px, 1.6fr)
+      minmax(240px, 300px);
   }
   section {
     min-height: 0;

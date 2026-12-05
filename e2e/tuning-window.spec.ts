@@ -8,7 +8,8 @@ import { fixtureEntry } from "./helpers/read-harness";
 // #311 F5a（docs/design/runtime/instrument-faceplate.md「3. チューニングの窓の並び」）:
 // 機器の小窓の段 9「詳細」でチューニングの窓を開く。左に項目の表（基本・全体の
 // タブと選んだ行の説明）、右に小窓と同じ盤面と「閉じる」。小窓と合わせて 4 枚まで。
-// 中央のトレンドの列（F6）とセルからの書込み（F5b）はまだ無い。
+// 中央のトレンドの列（F6a）は「この窓で収集」の開始・停止・クリアを確かめる。
+// セルからの書込み（F5b）は runtime-mode.spec.ts。
 
 const tic = instrument.equipment.find((item) => item.code === "TIC-01")!;
 const tic2 = instrument.equipment.find((item) => item.code === "TIC-02")!;
@@ -171,16 +172,16 @@ for (const theme of ["light", "dark"] as const) {
       "aria-label",
       "チューニングの窓：TIC-01 · 温度調節 1",
     );
-    // 既定の寸法（960×560 ほど）。
+    // 既定の寸法（1240×600 ほど）。
     const box = (await window.boundingBox())!;
     const area = (await page
       .getByRole("group", { name: "小窓表示領域" })
       .boundingBox())!;
     expect(Math.round(box.width)).toBe(
-      Math.round(Math.min(960, area.width * 0.9)),
+      Math.round(Math.min(1240, area.width * 0.9)),
     );
     expect(Math.round(box.height)).toBe(
-      Math.round(Math.min(560, area.height * 0.9)),
+      Math.round(Math.min(600, area.height * 0.9)),
     );
 
     // 基本: scale を持つ slot と write.input を持つ slot。宣言の順。
@@ -279,6 +280,78 @@ for (const theme of ["light", "dark"] as const) {
     await window.getByRole("tab", { name: "基本", exact: true }).click();
     await expect(window.locator("[data-tuning-row]")).toHaveCount(0);
     await expect(window).toContainText("基本の項目がありません");
+    // scale を持つ slot が無いのでトレンドの列は出ない（§3）。
+    await expect(window.getByRole("region", { name: "トレンド" })).toHaveCount(
+      0,
+    );
+  });
+
+  test(`the tuning trend collects from 開始 and stops and clears in ${theme}`, async ({
+    page,
+  }) => {
+    await start(page, theme);
+    const popup = await openFromPlacement(page, tic.id);
+    await popup.getByRole("button", { name: "詳細", exact: true }).click();
+    const window = tuningWindow(page, tic.id);
+    const trend = window.getByRole("region", { name: "トレンド" });
+    await expect(trend).toBeVisible();
+    // ペンは scale を持つ slot（PV・SV・MV）。既定は全部選ぶ。
+    const pens = trend.locator("[data-tuning-pen]");
+    await expect(pens).toHaveCount(3);
+    expect(
+      await pens.evaluateAll((items) =>
+        items.map((item) => item.getAttribute("data-tuning-pen")),
+      ),
+    ).toEqual(["pv", "sv", "mv"]);
+    for (const box of await trend.getByRole("checkbox").all())
+      await expect(box).toBeChecked();
+    const state = trend.locator("[data-tuning-trend-state]");
+    await expect(state).toHaveAttribute("data-tuning-trend-state", "idle");
+    await expect(trend).toContainText("「開始」で");
+
+    // 開始: 1 秒ごとに今の読取の値を貯める。
+    await trend.getByRole("button", { name: "開始", exact: true }).click();
+    await expect(state).toHaveAttribute(
+      "data-tuning-trend-state",
+      "collecting",
+    );
+    await expect(state).toContainText(/[2-9] 点|\d{2,} 点/, { timeout: 5000 });
+    await expect(
+      window.getByRole("list", { name: "ペンの凡例" }),
+    ).toContainText("PV（この窓で収集）");
+    // 外したペンは描かない。
+    await trend.locator('[data-tuning-pen="mv"] input').uncheck();
+    await expect(
+      window.getByRole("list", { name: "ペンの凡例" }),
+    ).not.toContainText("MV（この窓で収集）");
+
+    // 停止: 貯めるのを止め、点は残す。
+    await trend.getByRole("button", { name: "停止", exact: true }).click();
+    await expect(state).toHaveAttribute("data-tuning-trend-state", "stopped");
+    const stopped = await state.textContent();
+    await page.waitForTimeout(1500);
+    await expect(state).toHaveText(stopped!);
+    // クリア: 点を消し、開始の前へ戻る。
+    await trend.getByRole("button", { name: "クリア", exact: true }).click();
+    await expect(state).toHaveAttribute("data-tuning-trend-state", "idle");
+    await expect(state).toContainText("0 点");
+
+    // 窓を列の最小幅より狭くしても、右の盤面へ横のスクロールで届く。
+    await page.setViewportSize({ width: 820, height: 1000 });
+    const grid = window.locator(".tuning");
+    await expect
+      .poll(() =>
+        grid.evaluate((el) => ({
+          overflowX: getComputedStyle(el).overflowX,
+          scrolls: el.scrollWidth > el.clientWidth,
+        })),
+      )
+      .toEqual({ overflowX: "auto", scrolls: true });
+    const close = window.getByRole("button", { name: "閉じる", exact: true });
+    await close.scrollIntoViewIfNeeded();
+    await expect(close).toBeInViewport();
+    await close.click();
+    await expect(window).toHaveCount(0);
   });
 }
 

@@ -8,7 +8,7 @@ export function equipmentPopupMaxHeight(area: { height: number }) {
   return Math.min(720, area.height * 0.9);
 }
 /** チューニングの窓の既定の寸法（表示域の 9 割まで）。 */
-export const TUNING_POPUP_SIZE = { width: 960, height: 560 } as const;
+export const TUNING_POPUP_SIZE = { width: 1240, height: 600 } as const;
 export interface PopupArea {
   readonly width: number;
   readonly height: number;
