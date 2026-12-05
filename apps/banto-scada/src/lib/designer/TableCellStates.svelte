@@ -114,6 +114,13 @@
     if ((draft[control.name] ?? "") === value && control.name in draft) return;
     const next = { ...draft, [control.name]: value };
     if (control.name === field("equipmentId")) equipmentChanged(next, value);
+    // 書く先（機器・slot の組）が替わったら押下の指定を外し、付け直してもらう
+    // （表示先を替えただけで別の機器・slot が書込みの対象にならないように、#471 レビュー）。
+    if (
+      control.name === field("equipmentId") ||
+      control.name === field("slotName")
+    )
+      next[field("press")] = "";
     // 機器の slot の欄は空なら項目を消す（触らないセルと同じ下書きに戻す）。
     for (const name of Object.keys(next))
       if (isOptional(name) && next[name] === "") delete next[name];
@@ -124,7 +131,7 @@
   }
 
   /**
-   * 機器を選び直したら、その種別に無い slot と、機器を外したら押下の指定を消す。
+   * 機器を選び直したら、その種別に無い slot を替え、機器を外したら slot を消す。
    * 機器を選んだら同じセルのタグを下書きから消す（同時に持てない、#312 W3a）。
    */
   function equipmentChanged(next: Record<string, string>, id: string) {
@@ -139,7 +146,6 @@
       next[field("slotName")] = slots[0]?.name ?? "";
     if (!id) {
       next[field("slotName")] = "";
-      next[field("press")] = "";
       return;
     }
     const area = store?.form?.elements.namedItem("tableTags");

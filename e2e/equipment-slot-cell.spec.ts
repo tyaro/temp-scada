@@ -73,6 +73,24 @@ for (const theme of ["light", "dark"] as const)
       press: "write",
     });
 
+    // slot を替えると押下の指定を外す（表示先を替えただけで書く先を移さない、#471 レビュー）。
+    const press = states.getByRole("checkbox", {
+      name: "押すとその場で書く（セル）",
+    });
+    await slot.selectOption("sv");
+    await expect(press).not.toBeChecked();
+    await slot.selectOption("pv");
+    await page
+      .locator('form[data-editor-form="object"]')
+      .getByRole("button", { name: "変更を適用" })
+      .click();
+    await expect(press).not.toBeChecked();
+    const resaved = (await savedProject(page)).screens[0].objects.at(-1);
+    expect(resaved.shape.cells[0][1]).toEqual({
+      text: resaved.shape.cells[0][1].text,
+      equipmentSlot: { equipmentId: tic.id, slotName: "pv" },
+    });
+
     await page
       .getByRole("button", { name: "表示プレビュー", exact: true })
       .click();
