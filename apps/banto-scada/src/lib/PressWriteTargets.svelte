@@ -8,6 +8,8 @@
    * §5.4、#312 W1b）。ObjectPainting と同じ viewBox・子の変換で重ね、配置全体の
    * 当たり（機器の小窓）より前に置く。枠は F5b のセルと同じテーマの色だけで
    * 描き、Project の色は持たない。最後の結果が `ok` 以外なら「!」と理由を出す。
+   * 切替スイッチ（W2b）はボタンごとに枠を持ち、印は最初のボタンの左上に
+   * 1 つだけ（右上は W2a の品質の「!」）。
    */
   let {
     object,
@@ -27,6 +29,16 @@
     onpress: (target: PressWriteTarget, origin: SVGElement) => void;
   } = $props();
 
+  /** 要素の名前（切替スイッチはどのボタンかを足す）。 */
+  function name(target: PressWriteTarget): string {
+    return target.button
+      ? `${label} ${target.label} ${target.button.label}`
+      : `${label} ${target.label}`;
+  }
+  /** 印を描くか（切替スイッチは最初のボタンだけ）。 */
+  function marked(target: PressWriteTarget): boolean {
+    return !target.button || target.button.index === 0;
+  }
   function press(target: PressWriteTarget, event: Event) {
     event.stopPropagation();
     onpress(target, event.currentTarget as SVGElement);
@@ -60,13 +72,14 @@
           pointer-events="all"
           role="button"
           tabindex="0"
-          aria-label={`${label} ${target.label} を書く`}
+          aria-label={`${name(target)} を書く`}
           data-press-write={target.slotName}
+          data-press-write-button={target.button?.index}
           data-press-write-key={target.key}
           data-press-write-cell={target.cell
             ? `${target.cell.row}:${target.cell.column}`
             : undefined}
-          data-press-write-mark={mark ? "" : undefined}
+          data-press-write-mark={mark && marked(target) ? "" : undefined}
           onclick={(event) => press(target, event)}
           onkeydown={(event) => {
             if (event.key === "Enter" || event.key === " ") {
@@ -75,19 +88,16 @@
               else event.stopPropagation();
             }
           }}
-          ><title
-            >{mark
-              ? `${label} ${target.label}\n${mark}`
-              : `${label} ${target.label}`}</title
+          ><title>{mark ? `${name(target)}\n${mark}` : name(target)}</title
           ></rect
         >
-        {#if mark}
+        {#if mark && marked(target)}
           {@const r = Math.min(7, target.box.height / 3)}
           <g
             class="press-mark"
-            transform={`translate(${target.box.x + target.box.width - r} ${target.box.y + r})`}
+            transform={`translate(${target.button ? target.box.x + r : target.box.x + target.box.width - r} ${target.box.y + r})`}
             pointer-events="none"
-            data-press-write-result-mark={target.key}
+            data-press-write-result-mark={target.markKey ?? target.key}
             ><circle {r} /><text
               text-anchor="middle"
               dominant-baseline="central"
