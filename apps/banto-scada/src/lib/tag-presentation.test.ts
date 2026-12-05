@@ -61,7 +61,7 @@ it("renders the reading DTO fixtures also checked by the Rust SDK adapter", () =
       fixture.name,
     ).toBe(fixture.display);
 });
-it("shows a Good bit reading as true or false and keeps the SIM prefix", () => {
+it("shows a Good bit reading as true or false and without a SIM prefix", () => {
   for (const boolValue of [true, false])
     expect(
       presentNumeric(
@@ -82,7 +82,7 @@ it("shows a Good bit reading as true or false and keeps the SIM prefix", () => {
       sourceTimestampMs: 1,
     },
   } as NumericReading);
-  expect(simulated.text).toBe("SIM · false");
+  expect(simulated.text).toBe("false");
   for (const quality of ["stale", "bad"] as const)
     expect(
       presentNumeric({ state: "resolved", quality, numericValue: null }).text,

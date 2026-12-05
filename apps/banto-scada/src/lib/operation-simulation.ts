@@ -397,7 +397,7 @@ export function simulatedReadContext(
     return {
       state: "good",
       label: "Good",
-      text: `SIM · ${String(entry.value.value)}`,
+      text: String(entry.value.value),
       value: { ...entry.value },
       provenance: provenance(entry.atMs),
     };

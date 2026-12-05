@@ -30,6 +30,8 @@ O2b-1（2026-11-19）: host に実行記録 `operations.db`（端末のデータ
 
 計器の小窓 F1b-2（#311、2026-12-04、[仕様](../design/runtime/instrument-faceplate.md)「モードの強調」「増減」）: 操作の行で、ボタンを持つ bool・state slot の今の Good の値と一致するボタンを選択中（塗り・`aria-pressed`）にし、`write.input.step` を持つ入力に ▲▼ を足した。増減は `scale.decimals` 桁の整数で計算して範囲の端で止め、入力欄を変えるだけ（書くのは今までどおり「設定」→ 確認 →「実行」）。増減で作った値が host の入力の検査を通ることを共通ケース（`examples/operation-input-cases.json` の `steps`）で確かめる。
 
+SIM の表示（2026-12-05 オーナー決定）: SCADA は模擬（Hub の値の出どころ `simulation`・`derived_simulation`）を特別扱いしない。画面の「SIM」の札・「SIM · 」の前置き・状態一覧の「SIM n件」・液位の薄塗り／破線枠を外し、値は通常の値として出す（模擬かどうかは Hub の責任）。Editor の模擬の操作（`operation-simulation.ts`）、履歴・トレンドの「SIM除外」（記録側の概念）、書込みの判定（host の `operation_write/condition.rs`）は変えていない。
+
 計器の小窓 F2a（#311、2026-12-04、[仕様](../design/runtime/instrument-faceplate.md)「計器の値の Symbol」）: サンプル `examples/instrument-faceplate.project.json`（ファイルメニューの「計器のサンプルを開く」）を足した。機器種別 PID 調節計（`pv`・`sv`・`mv` の `scale`、`sv`・`mv` の `write.input.step`、`mode` の `write.buttons`）・入力指示・アナログ出力に、機器 PID 2・入力指示 2・アナログ出力 1（タグは `Sample.…` の汎用名）。「計器の値」の Symbol（`pv` の数値の Text と `equipmentProperty: code` の Text）を計器ごとに置いて機器を選んだ。保存形式・Renderer は変えず、内蔵の Symbol には入れていない。Rust `instrument_faceplate_sample_is_valid`・TS `instrument-faceplate-sample.test.ts`・e2e `instrument-faceplate-sample.spec.ts`（両テーマ。メニューから開いただけで、計器の値を押すと小窓に棒 3 本とモードの選択中）。Hub に未接続の Editor では、サンプルを開いたときだけ模擬の初期値（SIM、`lib/sample-simulation.ts`）を入れる。Project には入れず、別の Project の採用で消える。
 
 計器の小窓 F2b（#311、2026-12-04、[仕様](../design/runtime/instrument-faceplate.md)「Runtime の機器一覧」）: Runtime の上端に「機器一覧」を足した。押すと表示プレビューと同じ機器の検索（`PreviewPopups.showPicker(origin, "equipment")`）が開き、選ぶと小窓が開く。一覧から開いた小窓は配置なしで、操作の行は押せず「配置から開いたときだけ操作できます」と出る（host の判定は変えない）。一覧からの操作は別に設計する。

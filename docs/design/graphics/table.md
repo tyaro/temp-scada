@@ -39,7 +39,7 @@
 - 文字は1行で、セルの縦の中央に置く。左揃え・右揃えはセルの端から 4px 内側。セルからはみ出す文字はセルの範囲で切り取る（省略記号は付けない）。
 - 色の不透明度（`colorAlpha`）は文字にだけ効き、塗り・罫線には効かない。配置全体の不透明度（`opacity`）は全体に効く。
 - 単色の Symbol 配置（`colorMode: "monochrome"`）の中では、文字と罫線を配置の色にし、セルの塗りと地は定義の色のまま残す（塗りまで単色にすると文字が読めなくなるため）。
-- タグを結合したセルは、`text` の代わりに `presentNumeric(読取, format)` の文字を出す。品質（未接続・未解決・値が不正・更新停止・不良・模擬の `SIM ·`）は Text の数値表示と同じで、値がないときは保存した `text` に戻らず `-- · 理由` を出す（単位は付けない）。`text` は保存に残るが表示しない（Inspector で結合を外すと戻る）。セルの塗り・文字色・罫線の規則は固定の文字のセルと同じ。
+- タグを結合したセルは、`text` の代わりに `presentNumeric(読取, format)` の文字を出す。品質（未接続・未解決・値が不正・更新停止・不良。模擬の `SIM ·` は付けない）は Text の数値表示と同じで、値がないときは保存した `text` に戻らず `-- · 理由` を出す（単位は付けない）。`text` は保存に残るが表示しない（Inspector で結合を外すと戻る）。セルの塗り・文字色・罫線の規則は固定の文字のセルと同じ。
 - 結合したセルは `data-table-cell-tag`（外部名）と `data-table-cell-state`（`presentNumeric` の state）を持ち、`<title>` に「外部名 · 状態の名前」を出す。
 - slot に結合したセル（Symbol 定義の中の表）は、slot に結合した Text と同じ規則で出す（`table-cell-slot.ts` の純関数 `tableCellSlotView`）。読取は `resolveSymbolSlot`。機器種別の slot に状態の定義（state、または `boolDisplay` のある bool）があり、状態が既知（または Good でも状態にできない）なら `slotStateText` の状態の文字、それ以外は `formatSlotText(読取, format)`。`ObjectPainting` が Symbol 配置ごとに slot 名から読取と機器種別の slot を返す関数を作り、`Primitive` を経て `TablePrimitive` に渡す。
 - 文字色は、`stateColors` のあるセルなら Text の状態の色と同じ規則（`state-color.ts` の `slotStateColor`: 既知で色あり→その色、既知で色なし→通常の色、不明→`unknownColor`）。状態の色は単色の Symbol 配置の色より優先する（`状態の色 ?? 配置の単色 ?? セルの color ?? 配置の fill`）。`stateColors` のないセルは従来どおり。

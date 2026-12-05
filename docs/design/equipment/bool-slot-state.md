@@ -19,7 +19,7 @@
 
 表示文字の`true`や`SIM`を解析しない。boolへ数値・文字列を変換せず、falseを欠測にしない。内部の誤ったGood値もunknownへ倒すが、公開wireの不正入力検証を置き換えるものではない。trueを運転・正常、falseを停止・故障と決めつけない。意味付けは後続の作成設定が所有する。
 
-SIMは真偽と独立した由来である。simulation／derived_simulation、またはall_simulation modeなら、true・false・unknownのいずれにも`SIM ·`を付ける。Bad／Staleでも維持する。切断・世代失効・不正payloadによる表示は、既存sessionの処理によって旧値と旧由来が消える。
+SIMは真偽と独立した由来である。simulation／derived_simulation、またはall_simulation modeなら、`SIM ·`は表示文字に付けない（2026-12-05 オーナー決定。`simulated`は内部の由来として保持するだけ）。Bad／Staleでも維持する。切断・世代失効・不正payloadによる表示は、既存sessionの処理によって旧値と旧由来が消える。
 
 有効なDTOが返すinvalidの`reason`も保持する。現在のTextは、読み上げ・tooltip・`data-tag-reason`へ理由コードを表示し、復帰時に消す。たとえばdisabledなら本文は`-- · 値が不正`、詳細には`disabled`を付ける。文字列をHTMLとして挿入しない。表示理由の日本語説明一覧は後続。
 

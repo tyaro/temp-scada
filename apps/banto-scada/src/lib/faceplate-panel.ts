@@ -4,7 +4,6 @@ import type { EquipmentContext } from "./symbol-slots";
 import {
   faceplateBars,
   faceplateHBars,
-  plainText,
   scaledValueText,
   slotHeading,
   type FaceplateBar,
@@ -220,7 +219,9 @@ function text(slot: EquipmentSlot, display: SlotPresentation): FaceplateText {
   return {
     name: slot.name,
     text: good
-      ? plainText(evaluation ? slotStateText(evaluation) : display.text)
+      ? evaluation
+        ? slotStateText(evaluation)
+        : display.text
       : display.label,
     state: good ? "good" : "unavailable",
     title: `${slotHeading(slot)} · ${readingText(display)}`,

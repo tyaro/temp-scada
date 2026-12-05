@@ -5,7 +5,6 @@ import type { EquipmentContext } from "./symbol-slots";
 import { slotReadType } from "./equipment";
 import {
   slotPresentation,
-  isSimulatedSlot,
   type SlotPresentation,
   type SlotValue,
 } from "./slot-presentation";
@@ -272,13 +271,12 @@ export function equipmentReadContext(
           reading.state === "invalid" ? reading.reason : undefined,
         );
       const provenance = row.provenance!;
-      const simulated = isSimulatedSlot(provenance);
       if (reading.quality === "good") {
         const text = String(reading.value.value);
         return {
           state: "good",
           label: "Good",
-          text: simulated ? `SIM · ${text}` : text,
+          text,
           value: { ...reading.value },
           provenance: { ...provenance },
         };
@@ -286,7 +284,7 @@ export function equipmentReadContext(
       const unavailable = slotPresentation(reading.quality);
       const presentation: SlotPresentation = {
         ...unavailable,
-        text: simulated ? `SIM · ${unavailable.text}` : unavailable.text,
+        text: unavailable.text,
         provenance: { ...provenance },
       };
       return presentation;

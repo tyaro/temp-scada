@@ -55,7 +55,7 @@ describe("計器のサンプルの模擬の初期値（#311 F2a）", () => {
     expect(serializeProject(project)).not.toContain("72.4");
   });
 
-  it("初期値は SIM つきの Good で、別の Project には重ならない", () => {
+  it("初期値は模擬値の Good で、別の Project には重ならない", () => {
     const simulation = simulationForAdoption(project, "sample", 5);
     const context = simulatedReadContext(
       readPresentationContext(project),
@@ -67,7 +67,7 @@ describe("計器のサンプルの模擬の初期値（#311 F2a）", () => {
       resolveEquipmentSlot(pid.id, "pv", "number", context.equipmentContext),
     ).toMatchObject({
       state: "good",
-      text: "SIM · 72.4",
+      text: "72.4",
       provenance: { valueSource: "simulation", sourceTimestampMs: 5 },
     });
     expect(context.readings.get("Sample.Loop1.MODE")).toMatchObject({

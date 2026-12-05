@@ -136,11 +136,11 @@ test("slot-bound Text shows the equipment-type state definition", async ({
       p102Mode: read(p102.id, value.id),
     };
     unmount(app);
-    // A Good but fractional SIM word cannot be a state: invalid, not raw text.
+    // A Good but fractional word cannot be a state: invalid, not raw text.
     values["P102.Mode"] = {
       state: "good",
       label: "Good",
-      text: "SIM · 1.5",
+      text: "1.5",
       value: { type: "number", value: 1.5 },
       provenance: { ...provenance, valueSource: "simulation" },
     };
@@ -167,8 +167,8 @@ test("slot-bound Text shows the equipment-type state definition", async ({
   expect(texts.p102Mode.length).toBeGreaterThan(0);
   expect(texts.p101Mode.length).toBeGreaterThan(0);
   expect(texts.invalid.text.length).toBeGreaterThan(0);
-  expect(
-    texts.invalid.text.every((text) => text === "SIM · -- · 値が不正"),
-  ).toBe(true);
+  expect(texts.invalid.text.every((text) => text === "-- · 値が不正")).toBe(
+    true,
+  );
   expect(texts.invalid.state).toContain("invalid");
 });

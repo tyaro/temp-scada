@@ -96,10 +96,10 @@ for (const theme of ["light", "dark"] as const)
     // The stale fixture comes from simulation; the unit is never shown.
     for (const number of await numbers.all())
       await expect(number.locator("[data-text-content]")).toHaveText(
-        "SIM · -- · 更新停止",
+        "-- · 更新停止",
       );
     await expect(slots.locator("[data-text-content]")).toHaveText(
-      "SIM · -- · 更新停止",
+      "-- · 更新停止",
     );
   });
 

@@ -19,7 +19,7 @@ const good = (value: SlotValue): SlotPresentation => ({
   state: "good",
   label: "Good",
   // Deliberately misleading: semantics must never depend on formatted text.
-  text: "SIM · true",
+  text: "true",
   value,
   provenance: { ...provenance },
 });
@@ -74,7 +74,7 @@ it.each([
   "internal",
   "db",
 ] as const)(
-  "uses provenance for SIM independently of bool/Quality: %s",
+  "flags SIM from provenance without marking the text, independently of bool/Quality: %s",
   (valueSource) => {
     for (const collectionMode of ["configured", "all_simulation"] as const) {
       const origin = { ...provenance, valueSource, collectionMode };
@@ -89,7 +89,7 @@ it.each([
           provenance: origin,
         });
         expect(result.simulated).toBe(simulated);
-        expect(result.text).toBe(`${simulated ? "SIM · " : ""}${value}`);
+        expect(result.text).toBe(`${value}`);
       }
       for (const state of ["bad", "stale"] as const) {
         const result = boolSlotState({
@@ -98,7 +98,7 @@ it.each([
         });
         expect(result.state).toBe("unknown");
         expect(result.simulated).toBe(simulated);
-        expect(result.text.startsWith("SIM · ")).toBe(simulated);
+        expect(result.text.startsWith("SIM")).toBe(false);
         expect(result.provenance).toEqual(origin);
         expect(result.provenance).not.toBe(origin);
       }

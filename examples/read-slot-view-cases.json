@@ -419,7 +419,7 @@
         }
       ]
     },
-    "display": "SIM · 12.5"
+    "display": "12.5"
   },
   {
     "name": "all simulation bool",
@@ -465,7 +465,7 @@
         }
       ]
     },
-    "display": "SIM · false"
+    "display": "false"
   },
   {
     "name": "derived simulation Stale retains origin",
@@ -508,7 +508,7 @@
         }
       ]
     },
-    "display": "SIM · -- · 更新停止"
+    "display": "-- · 更新停止"
   },
   {
     "name": "computed source",
@@ -765,6 +765,6 @@
         }
       ]
     },
-    "display": "SIM · 12.5"
+    "display": "12.5"
   }
 ]

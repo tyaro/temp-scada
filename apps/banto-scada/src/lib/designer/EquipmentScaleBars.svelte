@@ -1,9 +1,5 @@
 <script lang="ts">
-  import {
-    FACEPLATE_TICKS,
-    plainText,
-    type FaceplateBar,
-  } from "../faceplate-bars";
+  import { FACEPLATE_TICKS, type FaceplateBar } from "../faceplate-bars";
   import { levelFillRect } from "../level";
   let {
     bars,
@@ -98,8 +94,8 @@
           height={svgHeight}
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
           role="img"
-          aria-label={`${bar.heading} · ${plainText(level.description)}`}
-          ><title>{bar.heading} · {plainText(level.description)}</title>
+          aria-label={`${bar.heading} · ${level.description}`}
+          ><title>{bar.heading} · {level.description}</title>
           <g
             transform={vertical
               ? `translate(${TICK},${PAD})`
@@ -152,9 +148,7 @@
               <g
                 data-faceplate-marker={mark.name}
                 data-marker-state={mark.level.state}
-                ><title
-                  >{mark.heading} · {plainText(mark.level.description)}</title
-                >
+                ><title>{mark.heading} · {mark.level.description}</title>
                 {#if mark.level.state === "unavailable"}
                   <rect
                     class="marker-unavailable"

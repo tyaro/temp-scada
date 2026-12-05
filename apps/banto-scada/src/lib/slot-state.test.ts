@@ -26,7 +26,7 @@ const good = (
   state: "good",
   label: "Good",
   // Deliberately misleading: evaluation must never depend on formatted text.
-  text: "SIM · 1",
+  text: "1",
   value,
   provenance: { ...source },
 });
@@ -264,14 +264,14 @@ describe("definedSlotState / slotStateText", () => {
       definedSlotState(labelled, good({ type: "bool", value: true })),
     ).toMatchObject({ state: "known", text: "運転", color: "#16a34a" });
   });
-  it("prefixes SIM and keeps an empty label as SIM only", () => {
+  it("does not show SIM and keeps an empty label empty", () => {
     const base = { state: "known" as const, color: "#000000" };
     expect(slotStateText({ ...base, text: "運転", simulated: false })).toBe(
       "運転",
     );
     expect(slotStateText({ ...base, text: "運転", simulated: true })).toBe(
-      "SIM · 運転",
+      "運転",
     );
-    expect(slotStateText({ ...base, text: "", simulated: true })).toBe("SIM");
+    expect(slotStateText({ ...base, text: "", simulated: true })).toBe("");
   });
 });

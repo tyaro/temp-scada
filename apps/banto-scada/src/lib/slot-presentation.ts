@@ -99,7 +99,7 @@ export function boolSlotState(display: SlotPresentation): BoolSlotState {
       state,
       quality: display.state,
       simulated,
-      text: simulated ? `SIM · ${state}` : state,
+      text: state,
       ...origin,
     };
   }
@@ -115,7 +115,7 @@ export function boolSlotState(display: SlotPresentation): BoolSlotState {
     reason,
     quality: display.state,
     simulated,
-    text: simulated ? `SIM · ${text}` : text,
+    text,
     ...(display.reason === undefined ? {} : { detail: display.reason }),
     ...origin,
   };

@@ -129,8 +129,10 @@ for (const theme of ["light", "dark"] as const) {
         for (const node of await root.all())
           await expect(node).toHaveAttribute("data-tag-state", state);
       if (name === "simulation") {
-        for (const node of await numbers.all())
-          await expect(node).toContainText("SIM · 12.5");
+        for (const node of await numbers.all()) {
+          await expect(node).toContainText("12.5");
+          await expect(node).not.toContainText("SIM");
+        }
         await page.screenshot({
           path: info.outputPath(`read-display-${theme}.png`),
         });

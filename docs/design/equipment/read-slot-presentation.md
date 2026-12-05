@@ -49,7 +49,7 @@ sourceは`real/simulation/computed/derived_simulation/internal/db`、modeは`con
 
 Goodのboolは`true/false`、numberは数値を表示する。操作・正常／異常の意味付けや動的色には変換しない。Bad／Stale・未解決・不正・切断では値の代わりに状態を表示する。
 
-simulation／derived_simulation由来、またはall_simulation modeの表示は`SIM ·`を付ける。Bad／Staleでも由来を保持する。source・mode・catalog revision・run ID・source timestampはTextのtooltip／アクセシブル名とdata属性にも残す。切断・reset・不正入力でprovenance属性も消す。将来の式評価用データとは分離し、値を落とす表示DTOを式の唯一の入力にはしない。
+simulation／derived_simulation由来、またはall_simulation modeの表示にも`SIM ·`は付けない（模擬は Hub の責任で、SCADA は特別扱いしない。2026-12-05）。Bad／Staleでも由来を保持する。source・mode・catalog revision・run ID・source timestampはTextのtooltip／アクセシブル名とdata属性にも残す。切断・reset・不正入力でprovenance属性も消す。将来の式評価用データとは分離し、値を落とす表示DTOを式の唯一の入力にはしない。
 
 ## 検証
 

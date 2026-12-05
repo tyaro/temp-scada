@@ -410,9 +410,7 @@
     {@const height = object.height}
     {@const up = object.shape.direction === "up"}
     {@const marker = level.state === "unavailable" ? "#9ca3af" : "#f59e0b"}
-    <g
-      data-level-state={level.state}
-      data-level-simulated={level.simulated ? "" : undefined}
+    <g data-level-state={level.state}
       ><title
         >液位 · {object.shape.slotBinding?.slotName ??
           object.shape.binding?.externalName ??
@@ -433,17 +431,8 @@
             level.fraction,
           )}
           fill={color ?? object.fill}
-          fill-opacity={(level.simulated ? 0.55 : 1) * (object.colorAlpha ?? 1)}
+          fill-opacity={object.colorAlpha ?? 1}
         />
-        {#if level.simulated}<rect
-            x="0.5"
-            y="0.5"
-            width={Math.max(0, width - 1)}
-            height={Math.max(0, height - 1)}
-            fill="none"
-            stroke={color ?? object.fill}
-            stroke-dasharray="4 3"
-          />{/if}
       {:else}
         <rect
           data-level-marker

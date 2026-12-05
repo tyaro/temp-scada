@@ -126,7 +126,7 @@ export function evaluateSlotState(
 /**
  * The state evaluation a slot-bound Text shows, only when the equipment-type
  * slot defines one (`state`, or `bool` with `boolDisplay`). An unknown result
- * keeps the reading's own text (reason and SIM), so only known states replace
+ * keeps the reading's own text (reason), so only known states replace
  * the raw value text.
  */
 export function definedSlotState(
@@ -137,8 +137,7 @@ export function definedSlotState(
   return evaluateSlotState(slot, reading);
 }
 
-/** Display text of an evaluation with the SIM prefix; an empty label (color only) stays empty. */
+/** Display text of an evaluation (SIM is not shown; that is the Hub's concern). An empty label (color only) stays empty. */
 export function slotStateText(evaluation: SlotStateEvaluation): string {
-  if (!evaluation.simulated) return evaluation.text;
-  return evaluation.text === "" ? "SIM" : `SIM · ${evaluation.text}`;
+  return evaluation.text;
 }

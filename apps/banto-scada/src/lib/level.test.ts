@@ -60,7 +60,6 @@ describe("level display", () => {
     ).toEqual({
       state: "good",
       fraction: 0.25,
-      simulated: false,
       description: "50（0〜200）",
     });
     expect(
@@ -80,7 +79,6 @@ describe("level display", () => {
       }),
     ).toEqual({
       state: "high",
-      simulated: false,
       description: "201 · 範囲外（0〜200）",
     });
     expect(
@@ -102,12 +100,11 @@ describe("level display", () => {
       expect(levelFromReading(shape, reading)).toEqual({
         state: "unavailable",
         label,
-        simulated: false,
         description: `-- · ${label}`,
       });
     }
   });
-  it("marks a simulated value", () => {
+  it("keeps the simulated flag without marking the text", () => {
     expect(
       levelFromReading(shape, {
         state: "resolved",
@@ -117,8 +114,7 @@ describe("level display", () => {
       }),
     ).toMatchObject({
       state: "good",
-      simulated: true,
-      description: "SIM · 100（0〜200）",
+      description: "100（0〜200）",
     });
   });
   it("reads a number slot and refuses other slot values", () => {

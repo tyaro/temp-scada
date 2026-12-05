@@ -1,5 +1,5 @@
 import type { SlotProvenance } from "./read-slot-session";
-import { isSimulatedSlot, type SlotPresentation } from "./slot-presentation";
+import { type SlotPresentation } from "./slot-presentation";
 import type { NumericFormat } from "./project";
 /** Host が SDK の解決状態・Quality を変換して渡す表示用データ。Hub wire DTO ではない。 */
 export type NumericReading = (
@@ -55,7 +55,6 @@ export function presentNumeric(
     reading?.state === "resolved" && state !== "invalid"
       ? reading.provenance
       : undefined;
-  const simulated = origin && isSimulatedSlot(origin);
   const text =
     state === "good" && reading?.state === "resolved"
       ? reading.boolValue !== undefined
@@ -65,12 +64,12 @@ export function presentNumeric(
   return {
     state,
     label,
-    text: simulated ? `SIM · ${text}` : text,
+    text,
     ...(origin ? { provenance: { ...origin } } : {}),
   };
 }
 /**
- * A Good number slot shown with the Text's format, keeping the SIM prefix.
+ * A Good number slot shown with the Text's format.
  * Other slots and unavailable readings keep their own text.
  */
 export function formatSlotText(
@@ -85,5 +84,5 @@ export function formatSlotText(
   )
     return display.text;
   const text = formatNumber(display.value.value, format);
-  return isSimulatedSlot(display.provenance) ? `SIM · ${text}` : text;
+  return text;
 }

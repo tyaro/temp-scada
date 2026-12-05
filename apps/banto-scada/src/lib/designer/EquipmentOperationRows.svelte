@@ -36,7 +36,6 @@
     type FaceplateControlPart,
     type FaceplatePanel,
   } from "../faceplate-panel";
-  import { plainText } from "../faceplate-bars";
   import EquipmentFaceplatePanel from "./EquipmentFaceplatePanel.svelte";
 
   /**
@@ -376,7 +375,7 @@
           <div class="head">
             <strong>{row.label}</strong>
             <span class="value"
-              >現在値 {plainText(display.text)}{#if display.state !== "good"}
+              >現在値 {display.text}{#if display.state !== "good"}
                 · {display.label}{/if}</span
             >
           </div>
