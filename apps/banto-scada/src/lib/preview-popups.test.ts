@@ -123,8 +123,8 @@ it("opens a tuning window as a large popup sharing the limit and fronting (#311 
   windows = openPopup(windows, "pump", 0, area, "tuning");
   const tuning = windows[1];
   expect(tuning.cost).toBe(0);
-  // 既定は 960×560 ほど、表示域の 9 割まで。
-  expect(tuning.frame).toMatchObject({ width: 900, height: 560 });
+  // 既定は 1240×600 ほど、表示域の 9 割まで。
+  expect(tuning.frame).toMatchObject({ width: 900, height: 600 });
   const wide = openPopup(
     [],
     "pump",
@@ -132,7 +132,7 @@ it("opens a tuning window as a large popup sharing the limit and fronting (#311 
     { width: 1600, height: 1000 },
     "tuning",
   );
-  expect(wide[0].frame).toMatchObject({ width: 960, height: 560 });
+  expect(wide[0].frame).toMatchObject({ width: 1240, height: 600 });
   const small = openPopup([], "pump", 0, { width: 600, height: 400 }, "tuning");
   expect(small[0].frame).toMatchObject({ width: 540, height: 360 });
   windows = openPopup(windows, "other", 0, area, "tuning");
