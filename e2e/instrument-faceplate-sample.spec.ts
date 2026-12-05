@@ -159,6 +159,14 @@ for (const theme of ["light", "dark"] as const)
     await cancelDialog.getByRole("button", { name: "取消" }).click();
     await expect(cancelDialog).toHaveCount(0);
     await expect(chooser).toContainText("AUTO");
+    // 選択肢は消えているので、焦点は今のモードのボタンへ戻る（Esc で閉じても同じ）。
+    await expect(chooser).toBeFocused();
+    await page.keyboard.press("Enter");
+    await choices.getByRole("button", { name: "CAS", exact: true }).click();
+    await expect(cancelDialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(cancelDialog).toHaveCount(0);
+    await expect(chooser).toBeFocused();
     await chooser.click();
     await expect(
       mode.locator("[data-mode-choices]").getByRole("button"),

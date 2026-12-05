@@ -78,6 +78,8 @@
     content: ConfirmationContent;
   } | null>(null);
   let cancelButton = $state<HTMLButtonElement>();
+  /** 確認を閉じたとき、開いた元が消えていたら焦点を返す先（モードの選択、#311 F4b）。 */
+  let confirmReturn: HTMLElement | null = null;
   const uid = $props.id();
   /** 開いているモードの選択（段 7 の `chooser`）。slot ごと。 */
   let choosing = $state<Record<string, boolean>>({});
@@ -367,7 +369,14 @@
                     : "false"
                   : undefined}
                 {disabled}
-                onclick={() => {
+                onclick={(event) => {
+                  // 選択肢は閉じて消えるので、確認を閉じたら今のモードのボタンへ戻す。
+                  confirmReturn = chooser
+                    ? ((event.currentTarget as HTMLElement)
+                        .closest("[data-operation-slot]")
+                        ?.querySelector<HTMLElement>("[data-mode-chooser]") ??
+                      null)
+                    : null;
                   choosing[row.slotName] = false;
                   void ask(row, { buttonIndex: button.index });
                 }}>{button.label}</button
@@ -491,7 +500,7 @@
   open={!!pending}
   title="操作の確認"
   onclose={() => (pending = null)}
-  focusFallback={() => null}
+  focusFallback={() => confirmReturn}
 >
   {#if pending}
     {#if host.simulated}<p class="simulated-note" data-operation-simulated>
