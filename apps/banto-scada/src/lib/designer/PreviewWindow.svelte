@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { LiveTrendHost } from "../history/live-trend-state.svelte";
-  import { equipmentUsages, type EquipmentUsage } from "../equipment";
-  import EquipmentReadDetails from "./EquipmentReadDetails.svelte";
   import EquipmentOperationRows from "./EquipmentOperationRows.svelte";
+  import EquipmentFaceplatePanel from "./EquipmentFaceplatePanel.svelte";
+  import { equipmentFaceplatePanel } from "../faceplate-panel";
+  import { operationRows } from "../operation";
   import type {
     OperationHost,
     OperationPlacement,
@@ -10,6 +11,7 @@
   import SlotReadStatus from "./SlotReadStatus.svelte";
   import type { EquipmentContext } from "../symbol-slots";
   import { onDestroy, untrack } from "svelte";
+  import { equipmentPopupMaxHeight } from "../preview-popups";
   import { hasVisibleLayerAbove } from "@banto/ui";
   import type { Project, Screen } from "../project";
   import type { TagReadings } from "../tag-presentation";
@@ -25,7 +27,6 @@
     readings,
     live,
     equipmentContext,
-    onopenusage,
     onopentrend,
     operations,
     placement = null,
@@ -47,7 +48,6 @@
     /** トレンドの常時表示（#359 L5）。運転表示の画面の小窓だけに渡す。 */
     live?: LiveTrendHost;
     equipmentContext?: EquipmentContext;
-    onopenusage?: (usage: EquipmentUsage) => void;
     /** Runtime の host の運転操作。あれば機器の小窓に操作の行を出す（段階3 §8）。 */
     operations?: OperationHost;
     placement?: OperationPlacement | null;
@@ -63,6 +63,16 @@
   const title = $derived(
     screen?.name ??
       (equipment ? `${equipment.code} · ${equipment.name}` : "機器なし"),
+  );
+  /** 操作の host が無いときの読むだけの盤面（#311 F4b）。 */
+  const readOnlyPanel = $derived(
+    entry.kind === "equipment" && !operations
+      ? equipmentFaceplatePanel(
+          entry.targetId,
+          equipmentContext ?? project,
+          operationRows(project, entry.targetId),
+        )
+      : undefined,
   );
   let panel = $state<HTMLElement>();
   let drag = $state<{
@@ -95,8 +105,51 @@
     area.height;
     untrack(() => finish(true));
   });
+  /**
+   * 機器の小窓の高さは盤面の中身に合わせる（空いた下を出さない）。行を開くなど
+   * 中身が変われば追従し、利用者が寸法を変えたら以後は合わせない。
+   */
+  let fitted = true;
+  let headerEl = $state<HTMLElement>();
+  let fitEl = $state<HTMLElement>();
+  const isEquipment = $derived(entry.kind === "equipment");
+  $effect(() => {
+    if (!isEquipment || !fitEl || !headerEl) return;
+    const header = headerEl,
+      content = fitEl;
+    // 上限は表示域の高さで決まるので、表示域の高さが変われば合わせ直す。
+    const maxHeight = equipmentPopupMaxHeight({ height: area.height });
+    // 同じ目標を書き直さない（枠で抑えられて届かない高さを繰り返し求めない）。
+    let applied = -1;
+    const fit = () =>
+      untrack(() => {
+        if (!fitted) return;
+        const height = Math.ceil(
+          header.offsetHeight + content.offsetHeight + 2 /* border */,
+        );
+        const target = Math.min(maxHeight, height);
+        if (target === applied) return;
+        applied = target;
+        if (Math.abs(entry.frame.height - target) >= 1)
+          onframe({ ...entry.frame, height: target });
+      });
+    // 寸法の反映は次のフレームへ回す（観測の中で寸法を変えるとループの警告になる）。
+    let frameId = 0;
+    const schedule = () => {
+      cancelAnimationFrame(frameId);
+      frameId = requestAnimationFrame(fit);
+    };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(content);
+    fit();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frameId);
+    };
+  });
   function down(event: PointerEvent, kind: "move" | "resize") {
     if (event.button !== 0 || drag) return;
+    if (kind === "resize") fitted = false;
     event.preventDefault();
     event.stopPropagation();
     onfront();
@@ -147,6 +200,7 @@
     event.preventDefault();
     event.stopPropagation();
     onfront();
+    if (kind === "resize") fitted = false;
     const step = event.shiftKey ? 32 : 8,
       f = entry.frame;
     onframe(
@@ -201,7 +255,7 @@
   onpointerdowncapture={onfront}
   onfocusin={onfront}
 >
-  <header>
+  <header bind:this={headerEl}>
     <button
       class="move"
       data-popup-move
@@ -216,11 +270,8 @@
       onpointercancel={() => finish(true)}
       onlostpointercapture={() => finish(true)}
       onkeydown={(e) => keys(e, "move")}
-      >{title}<small
-        >{entry.kind === "equipment"
-          ? "機器の読取詳細"
-          : "読取表示の確認"}</small
-      ></button
+      >{title}{#if entry.kind !== "equipment"}<small>読取表示の確認</small
+        >{/if}</button
     >
     <button
       class="close"
@@ -230,28 +281,27 @@
     >
   </header>
   {#if entry.kind === "equipment"}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scroll region for a read-only equipment list.) -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scroll region for the faceplate.) -->
     <div
       class="equipment-content"
       tabindex="0"
       role="region"
-      aria-label="機器の読取一覧をスクロール"
+      aria-label="機器の小窓をスクロール"
     >
-      <EquipmentReadDetails
-        equipmentId={entry.targetId}
-        equipmentContext={equipmentContext ?? project}
-        usages={equipmentUsages(project, entry.targetId)}
-        {onopenusage}
-      />
-      {#if operations}
-        <EquipmentOperationRows
-          equipmentId={entry.targetId}
-          {project}
-          equipmentContext={equipmentContext ?? project}
-          host={operations}
-          {placement}
-        />
-      {/if}
+      <!-- 盤面（#311 F4b）だけを出す。盤面に出ない slot は F5 の「詳細」で見る。 -->
+      <div class="fit" bind:this={fitEl}>
+        {#if operations}
+          <EquipmentOperationRows
+            equipmentId={entry.targetId}
+            {project}
+            equipmentContext={equipmentContext ?? project}
+            host={operations}
+            {placement}
+          />
+        {:else if readOnlyPanel}
+          <EquipmentFaceplatePanel panel={readOnlyPanel} />
+        {/if}
+      </div>
     </div>
   {:else if screen}
     <SlotReadStatus
@@ -356,6 +406,9 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
+  }
+  /* 中身の高さを測る枠（右下の寸法の取っ手の分の余白を含む）。 */
+  .fit {
     padding-bottom: 18px;
   }
   .content {

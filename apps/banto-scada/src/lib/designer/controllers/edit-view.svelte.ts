@@ -1,6 +1,5 @@
 import { tick } from "svelte";
 import { symbolUsage, type EditCommand } from "../../editor";
-import type { EquipmentUsage } from "../../equipment";
 import { expandGroupSelection } from "../../geometric-groups";
 import type { EditHistory } from "../../history";
 import type { Point, Project, Screen, SymbolDefinition } from "../../project";
@@ -371,10 +370,7 @@ export function createEditViewController(host: EditViewHost) {
         next?.focus({ preventScroll: true });
       });
   }
-  function openSymbolUsage(
-    usage: SymbolUsage & { equipmentId?: string },
-    sourceMode: "edit" | "preview" = "edit",
-  ) {
+  function openSymbolUsage(usage: SymbolUsage & { equipmentId?: string }) {
     const generation = host.workspaceGeneration;
     const matchesUsage = () => {
       const target = host.project.screens
@@ -388,7 +384,7 @@ export function createEditViewController(host: EditViewHost) {
       );
     };
     const run = () => {
-      if (generation !== host.workspaceGeneration || host.mode !== sourceMode)
+      if (generation !== host.workspaceGeneration || host.mode !== "edit")
         return;
       if (!host.allow(run)) return;
       if (!matchesUsage()) {
@@ -424,10 +420,6 @@ export function createEditViewController(host: EditViewHost) {
       );
     };
     run();
-  }
-  function openPreviewEquipmentUsage(usage: EquipmentUsage) {
-    if (host.menuBlocked || host.mode !== "preview") return;
-    openSymbolUsage(usage, "preview");
   }
   function symbolLibraryCommand(command: EditCommand) {
     if (
@@ -484,7 +476,6 @@ export function createEditViewController(host: EditViewHost) {
     deleteDefinition,
     confirmDelete,
     openSymbolUsage,
-    openPreviewEquipmentUsage,
     symbolLibraryCommand,
   };
 }

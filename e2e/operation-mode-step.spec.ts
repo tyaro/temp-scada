@@ -58,10 +58,10 @@ for (const theme of ["light", "dark"])
     const stop = running.getByRole("button", { name: "停止", exact: true });
     const dialog = page.getByRole("dialog", { name: "操作の確認" });
 
-    // 模擬の書込みで今の値が Good の true になると「運転」が選択中。
+    // 模擬の書込みで今の値が Good の true になると「運転」が選択中（盤面は
+    // 今の値の文字を出さず、選択中のボタンで示す）。
     await run.click();
     await dialog.getByRole("button", { name: "実行" }).click();
-    await expect(running.locator(".value")).toContainText("SIM · true");
     await expect(run).toHaveAttribute("aria-pressed", "true");
     await expect(stop).toHaveAttribute("aria-pressed", "false");
     // 選択中の塗りは地の色と違う（両テーマで見える）。
@@ -72,12 +72,14 @@ for (const theme of ["light", "dark"])
     await expect(run).toBeEnabled();
     await stop.click();
     await dialog.getByRole("button", { name: "実行" }).click();
-    await expect(running.locator(".value")).toContainText("SIM · false");
     await expect(stop).toHaveAttribute("aria-pressed", "true");
     await expect(run).toHaveAttribute("aria-pressed", "false");
 
-    // ▲▼ は入力欄を刻み（0.5、小数 1 桁）だけ変え、端で止める。
-    const current = rows.locator("[data-operation-slot='current']");
+    // ▲▼ は入力欄を刻み（0.5、小数 1 桁）だけ変え、端で止める。盤面の数値の行
+    // （#311 F4b）を押すと、その行の下に入力と ▲▼ が開く。
+    const currentRow = rows.locator('[data-faceplate-number="current"]');
+    await currentRow.getByRole("button", { expanded: false }).click();
+    const current = currentRow.locator("[data-operation-slot='current']");
     const box = current.getByRole("textbox");
     const up = current.getByRole("button", { name: "電流 設定を増やす" });
     const down = current.getByRole("button", { name: "電流 設定を減らす" });
@@ -116,7 +118,7 @@ for (const theme of ["light", "dark"])
       dialog.locator("[data-operation-confirm-value]"),
     ).toContainText("12.8");
     await dialog.getByRole("button", { name: "実行" }).click();
-    await expect(current.locator(".value")).toContainText("12.8");
+    await expect(currentRow.locator(".value")).toContainText("12.8");
 
     // 入力欄が空なら今の Good の値（12.8）から。
     await box.fill("");

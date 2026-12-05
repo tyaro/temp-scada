@@ -58,6 +58,12 @@ describe("faceplateBars", () => {
       ["37.25", "%"],
     ]);
     expect(bars[0].level).toMatchObject({ state: "good", fraction: 0.25 });
+    // The scale's ends read at the bar's ends, with scale.decimals digits.
+    expect(bars.map((bar) => [bar.min, bar.max])).toEqual([
+      ["0.0", "200.0"],
+      ["0.0", "200.0"],
+      ["0", "100"],
+    ]);
   });
 
   it("leaves Bad, stale and disconnected unfilled and marks out of range", () => {
@@ -82,12 +88,12 @@ describe("faceplateBars", () => {
     ).toBe("low");
   });
 
-  it("marks a simulated value and formats its digits", () => {
+  it("formats a simulated value's digits without marking it SIM", () => {
     const [bar] = faceplateBars(pid, [
       { name: "pv", display: good(-0.01, sim) },
     ]);
-    expect(bar.value).toBe("SIM · 0.0");
-    expect(bar.level.simulated).toBe(true);
+    // Whether a value is simulated is the Hub's concern (2026-12-05).
+    expect(bar.value).toBe("0.0");
   });
 
   it("draws at most four bars and skips unadopted slots", () => {

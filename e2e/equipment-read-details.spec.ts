@@ -40,13 +40,10 @@ for (const theme of ["light", "dark"] as const) {
     const [first, second] = sample.equipment;
     await open(first.id);
     const one = popup(first.id);
-    await expect(one).toContainText(`${first.code} · ${first.name}`);
-    await expect(one.locator("[data-equipment-slot]")).toHaveCount(
-      first.bindings.length,
-    );
-    await expect(
-      one.locator('[data-equipment-slot="running"]'),
-    ).toHaveAttribute("data-slot-state", "unassigned");
+    // 小窓は盤面だけ（読取の一覧は 2026-12-05 に外した）。
+    await expect(one.locator("[data-faceplate-code]")).toHaveText(first.code);
+    await expect(one).toContainText(first.name);
+    await expect(one.locator('[aria-label="機器の読取詳細"]')).toHaveCount(0);
     const move = one.locator("[data-popup-move]");
     const before = await one.boundingBox();
     await move.press("ArrowRight");
@@ -113,62 +110,3 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.locator("[data-preview-popup]")).toHaveCount(0);
   });
 }
-
-test("equipment details page and keyboard-scroll more than twenty adopted roles", async ({
-  page,
-}) => {
-  const project = structuredClone(sample);
-  const equipment = project.equipment[0];
-  const type = project.equipmentTypes.find(
-    (item) => item.id === equipment.typeId,
-  )!;
-  const original = type.slots[0];
-  type.slots = Array.from({ length: 24 }, (_, i) => ({
-    ...original,
-    name: `role${String(i).padStart(2, "0")}`,
-  }));
-  for (const item of project.equipment.filter(
-    (item) => item.typeId === type.id,
-  ))
-    item.bindings = [];
-  equipment.bindings = type.slots.map((slot) => ({
-    slotName: slot.name,
-    externalName: null,
-  }));
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.goto("/");
-  await page.getByRole("button", { name: "編集", exact: true }).click();
-  await page.getByLabel("Project を開く", { exact: true }).setInputFiles({
-    name: "many.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(project)),
-  });
-  await page
-    .getByRole("button", { name: "表示プレビュー", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "機器の読取詳細", exact: true })
-    .click();
-  const picker = page.getByRole("dialog", {
-    name: "機器の読取詳細を開く",
-    exact: true,
-  });
-  await picker.locator(`input[value="${equipment.id}"]`).check();
-  await picker.getByRole("button", { name: "小窓を表示", exact: true }).click();
-  const window = page.locator('[data-popup-kind="equipment"]');
-  await expect(window.locator("[data-equipment-slot]")).toHaveCount(20);
-  const region = window.getByRole("region", {
-    name: "機器の読取一覧をスクロール",
-    exact: true,
-  });
-  await region.focus();
-  await region.press("PageDown");
-  await expect
-    .poll(() => region.evaluate((e) => e.scrollTop))
-    .toBeGreaterThan(0);
-  await window.getByRole("button", { name: "次へ", exact: true }).click();
-  await expect(window.locator("[data-equipment-slot]")).toHaveCount(4);
-  await expect(window.locator('[data-equipment-slot="role20"]')).toBeVisible();
-  await window.getByRole("button", { name: "前へ", exact: true }).click();
-  await expect(window.locator("[data-equipment-slot]")).toHaveCount(20);
-});

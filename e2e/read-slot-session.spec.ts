@@ -25,8 +25,9 @@ for (const theme of ["light", "dark"] as const)
         );
         const { parseProject } = await import(projectPath);
         const { default: SlotReadStatus } = await import(statusPath);
-        const detailsPath = "/src/lib/designer/EquipmentReadDetails.svelte";
-        const { default: EquipmentReadDetails } = await import(detailsPath);
+        // 機器の読取（小窓の一覧は 2026-12-05 に外したので、同じ計算を直接読む）。
+        const detailsPath = "/src/lib/equipment-read-details.ts";
+        const { equipmentReadDetails } = await import(detailsPath);
         const { default: Renderer } = await import(rendererPath),
           { default: ScreenPainting } = await import(paintingPath);
         // The sample Text follows the slot's boolDisplay colors; they must win
@@ -117,24 +118,8 @@ for (const theme of ["light", "dark"] as const)
         const mainStatus = document.createElement("div"),
           popupStatus = document.createElement("div");
         target.append(mainStatus, popupStatus);
-        const detailTargets = [
-          document.createElement("div"),
-          document.createElement("div"),
-        ];
-        target.append(...detailTargets);
+        const detailIds = [project.equipment![0].id, project.equipment![1].id];
         const apps = [
-          ...detailTargets.map((target, index) =>
-            mount(EquipmentReadDetails, {
-              target,
-              props: {
-                equipmentId: project.equipment![index].id,
-                get equipmentContext() {
-                  track();
-                  return context;
-                },
-              },
-            }),
-          ),
           mount(SlotReadStatus, { target: mainStatus, props }),
           mount(SlotReadStatus, {
             target: popupStatus,
@@ -196,17 +181,16 @@ for (const theme of ["light", "dark"] as const)
           await flush();
           snapshots.push({
             name,
-            details: detailTargets.map((root) => ({
-              state: root
-                .querySelector('[data-equipment-slot="running"]')
-                ?.getAttribute("data-slot-state"),
-              value: root.querySelector(
-                '[data-equipment-slot="running"] .value',
-              )?.textContent,
-              origin: root.querySelector(
-                '[data-equipment-slot="running"] .origin',
-              )?.textContent,
-            })),
+            details: detailIds.map((id) => {
+              const row = equipmentReadDetails(id, context)?.rows.find(
+                (item: { name: string }) => item.name === "running",
+              );
+              return {
+                state: row?.display.state,
+                value: row?.display.text,
+                origin: row?.display.provenance ? "origin" : undefined,
+              };
+            }),
             paints: roots().map((root) => {
               const line = root.querySelector(
                 `[data-symbol-child-id="${sample.symbols[0].objects[0].id}"]`,

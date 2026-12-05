@@ -90,7 +90,7 @@ for (const theme of ["light", "dark"] as const) {
     await page
       .getByRole("button", { name: "画面を小窓で表示確認", exact: true })
       .click();
-    let dialog = page.getByRole("dialog", {
+    const dialog = page.getByRole("dialog", {
       name: "画面を小窓で表示確認",
       exact: true,
     });
@@ -98,27 +98,12 @@ for (const theme of ["light", "dark"] as const) {
     await dialog
       .getByRole("button", { name: "小窓を表示", exact: true })
       .click();
-    await page
-      .getByRole("button", { name: "機器の読取詳細", exact: true })
-      .click();
-    dialog = page.getByRole("dialog", {
-      name: "機器の読取詳細を開く",
-      exact: true,
-    });
-    await dialog.locator(`input[value="${sample.equipment[0].id}"]`).check();
-    await dialog
-      .getByRole("button", { name: "小窓を表示", exact: true })
-      .click();
     const popupNumbers = page.locator(
       '[data-popup-kind="screen"] [data-tag-name="Demo.Number"]',
-    );
-    const detail = page.locator(
-      '[data-popup-kind="equipment"] [data-equipment-slot="current"]',
     );
     await expect(popupNumbers).toHaveCount(2);
     for (const number of await popupNumbers.all())
       await expect(number).toHaveAttribute("data-tag-state", "good");
-    await expect(detail).toHaveAttribute("data-slot-state", "good");
     // The second equipment is intentionally unresolved while the first stays live.
     await expect(
       main.locator('[data-tag-state="unresolved"]').first(),
@@ -143,11 +128,9 @@ for (const theme of ["light", "dark"] as const) {
       for (const root of [numbers, popupNumbers, slots])
         for (const node of await root.all())
           await expect(node).toHaveAttribute("data-tag-state", state);
-      await expect(detail).toHaveAttribute("data-slot-state", state);
       if (name === "simulation") {
         for (const node of await numbers.all())
           await expect(node).toContainText("SIM · 12.5");
-        await expect(detail).toContainText("SIM");
         await page.screenshot({
           path: info.outputPath(`read-display-${theme}.png`),
         });
@@ -155,7 +138,6 @@ for (const theme of ["light", "dark"] as const) {
       if (name === "waiting" || name === "disconnected") {
         for (const node of await numbers.all())
           await expect(node).not.toHaveAttribute("data-tag-source");
-        await expect(detail.locator(".origin")).toHaveCount(0);
       }
     }
     await numbers.first().evaluate((node) => {
@@ -174,7 +156,6 @@ for (const theme of ["light", "dark"] as const) {
       ),
     ).toBe(false);
     await expect(numbers.first()).toHaveAttribute("data-tag-state", "invalid");
-    await expect(detail).toHaveAttribute("data-slot-state", "invalid");
     await page.evaluate(() => (window as any).__readHarness.restart());
     expect(await send(page, "good", 1, 1)).toBe(true);
     await expect(numbers.first()).toHaveAttribute("data-tag-state", "good");

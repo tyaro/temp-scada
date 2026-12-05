@@ -3700,7 +3700,6 @@
                 readings={readContext.readings}
                 {project}
                 images={assetImages}
-                onopenusage={editView.openPreviewEquipmentUsage}
                 onmessage={(message) => report("error", message)}
                 operations={simulatedOperations}
               />

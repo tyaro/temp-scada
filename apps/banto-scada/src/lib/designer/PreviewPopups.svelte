@@ -2,7 +2,6 @@
   import type { LiveTrendHost } from "../history/live-trend-state.svelte";
   import { onDestroy, tick, untrack } from "svelte";
   import { Modal, restoreFocus } from "@banto/ui";
-  import type { EquipmentUsage } from "../equipment";
   import type { Project } from "../project";
   import type { TagReadings } from "../tag-presentation";
   import { projectScreenReferences } from "../screen-references";
@@ -32,7 +31,6 @@
     readings,
     live,
     onmessage,
-    onopenusage,
     onopentrend,
     onretiretrend,
     operations,
@@ -54,7 +52,6 @@
     /** トレンドの常時表示（#359 L5）。運転表示の Popup の画面の配置が受ける。 */
     live?: LiveTrendHost;
     onmessage: (message: string) => void;
-    onopenusage?: (usage: EquipmentUsage) => void;
   } = $props();
   let root = $state<HTMLElement>(),
     width = $state(0),
@@ -258,7 +255,6 @@
       {project}
       {area}
       {equipmentContext}
-      {onopenusage}
       {operations}
       placement={placements[popupKey(entry)] ?? null}
       rank={windows.findIndex((w) => popupKey(w) === popupKey(entry))}

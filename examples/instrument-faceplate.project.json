@@ -395,17 +395,17 @@
             "rows": [
               {
                 "match": 1,
-                "text": "手動",
+                "text": "MAN",
                 "color": "#d97706"
               },
               {
                 "match": 2,
-                "text": "自動",
+                "text": "AUTO",
                 "color": "#16a34a"
               },
               {
                 "match": 3,
-                "text": "カスケード",
+                "text": "CAS",
                 "color": "#2563eb"
               }
             ],
@@ -418,21 +418,21 @@
             "label": "モード",
             "buttons": [
               {
-                "label": "手動",
+                "label": "MAN",
                 "value": 1
               },
               {
-                "label": "自動",
+                "label": "AUTO",
                 "value": 2
               },
               {
-                "label": "カスケード",
+                "label": "CAS",
                 "value": 3
               }
             ]
           },
           "label": "モード",
-          "description": "運転モード（手動・自動・カスケード）"
+          "description": "運転モード（MAN 手動・AUTO 自動・CAS カスケード）"
         }
       ]
     },

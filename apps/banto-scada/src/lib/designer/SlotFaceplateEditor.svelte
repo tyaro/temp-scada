@@ -36,6 +36,8 @@
           other !== slot &&
           other.type === "number" &&
           !!other.scale &&
+          other.faceplate?.show !== "marker" &&
+          other.faceplate?.show !== "hbar" &&
           other.name,
       )
       .filter(
@@ -134,7 +136,7 @@
         >{#each bars as bar (bar.name)}<option value={bar.name}
             >{bar.label ?? bar.name}</option
           >{/each}{#if faceplate.on && !bars.some((bar) => bar.name === faceplate.on)}<option
-            value={faceplate.on}>{faceplate.on}（表示の範囲が無い）</option
+            value={faceplate.on}>{faceplate.on}（縦の棒にならない）</option
           >{/if}</select
       ></label
     >

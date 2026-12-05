@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { Modal } from "@banto/ui";
   import type { Project } from "../project";
   import type { SlotPresentation } from "../slot-presentation";
@@ -31,8 +31,19 @@
     type RowAnswer,
     type ViewState,
   } from "../operation-faceplate";
+  import {
+    equipmentFaceplatePanel,
+    type FaceplateControlPart,
+    type FaceplatePanel,
+  } from "../faceplate-panel";
+  import { plainText } from "../faceplate-bars";
+  import EquipmentFaceplatePanel from "./EquipmentFaceplatePanel.svelte";
 
-  /** 標準 Faceplate の操作の行（段階3の運転操作 §8）。Runtime mode だけで出す。 */
+  /**
+   * 標準 Faceplate の盤面と操作の行（段階3の運転操作 §8、#311 F4b）。操作の
+   * host があるときに出す。確認の小窓・権限・実行記録・書ける条件は行ごとに
+   * 今までの規則のまま。
+   */
   let {
     equipmentId,
     project,
@@ -51,6 +62,10 @@
     project.equipment?.find((item) => item.id === equipmentId),
   );
   const rows = $derived(operationRows(project, equipmentId));
+  /** 盤面（#311 F4b）。操作の行は盤面の段 5・段 7 と、その下の「その他の操作」に出す。 */
+  const panel = $derived(
+    equipmentFaceplatePanel(equipmentId, equipmentContext, rows),
+  );
   let viewState = $state<ViewState>({ status: "loading" });
   let sending = $state(false);
   let answers = $state<Record<string, RowAnswer | undefined>>({});
@@ -63,6 +78,62 @@
     content: ConfirmationContent;
   } | null>(null);
   let cancelButton = $state<HTMLButtonElement>();
+  /**
+   * 確認を閉じたとき、開いた元が消えていたら焦点を返す先（モードの選択、#311 F4b）。
+   * 確認ごとに決め直し、前の確認の戻り先を持ち越さない。
+   */
+  let confirmReturn: HTMLElement | null = null;
+  /** 送信中も焦点を受けられる、小窓の中の固定の戻り先（操作の欄そのもの）。 */
+  let rowsEl = $state<HTMLElement>();
+  function confirmFallback() {
+    return confirmReturn && !(confirmReturn as HTMLButtonElement).disabled
+      ? confirmReturn
+      : (rowsEl ?? null);
+  }
+  /**
+   * 「実行」で閉じると開いた元のボタンも送信中で押せなくなり、Banto の焦点の
+   * 戻しが届かない。戻しの後で焦点が落ちていたら操作の欄へ置く。
+   */
+  function keepFocusInside() {
+    void tick().then(() =>
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (!active || active === document.body)
+          confirmFallback()?.focus({ preventScroll: true });
+      }),
+    );
+  }
+  const uid = $props.id();
+  /** 開いているモードの選択（段 7 の `chooser`）。slot ごと。 */
+  let choosing = $state<Record<string, boolean>>({});
+
+  /** 段 7: 今のモードのボタンを押すと選択肢を開き、選択中（無ければ先頭）へ移る。 */
+  async function toggleChooser(slot: string, container: HTMLElement) {
+    choosing[slot] = !choosing[slot];
+    if (!choosing[slot]) return;
+    await tick();
+    const choices = container.querySelector<HTMLElement>("[data-mode-choices]");
+    (
+      choices?.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ??
+      choices?.querySelector<HTMLButtonElement>("button")
+    )?.focus();
+  }
+  /** 選択の小窓の外を押すと閉じる（今のモードのボタン自身は toggle が扱う）。 */
+  function closeOutside(event: PointerEvent) {
+    const target = event.target as Element | null;
+    if (target?.closest("[data-mode-choices], [data-mode-chooser]")) return;
+    for (const slot of Object.keys(choosing)) choosing[slot] = false;
+  }
+  /** Esc で選択肢を閉じ、今のモードのボタンへ戻る。 */
+  function closeChooser(slot: string, event: KeyboardEvent) {
+    if (event.key !== "Escape" || !choosing[slot]) return;
+    event.preventDefault();
+    event.stopPropagation();
+    choosing[slot] = false;
+    (event.currentTarget as HTMLElement)
+      .querySelector<HTMLButtonElement>("[data-mode-chooser]")
+      ?.focus();
+  }
   let issued = 0,
     reading = 0;
 
@@ -79,18 +150,23 @@
       reading--;
     }
   }
+  // 親が小窓の枠を作り直すと prop の取得元も変わるので、値で比べて同じ機器なら
+  // 照会と入力の誤りをやり直さない（小窓の寸法の変化で誤りが消えないように）。
+  const equipmentKey = $derived(equipmentId);
   $effect(() => {
-    equipmentId;
+    equipmentKey;
     host;
     viewState = { status: "loading" };
     answers = {};
     inputErrors = {};
-    void refresh();
+    // 模擬の host の view は Project と模擬の状態を同期で読むので、それを追わない
+    // （追うと書込みのたびに入力の誤りまで消える。照会し直しは下の間隔と書込みの後）。
+    void untrack(() => refresh());
   });
   // 開いている間は照会し直す。ログイン・フェーズの遷移・ほかの書込みの終了
   // （busy）・送信中の行の確定は、この小窓の操作なしに変わるため（§8）。
   $effect(() => {
-    equipmentId;
+    equipmentKey;
     host;
     // 照会が終わる前に次を始めない（遅い応答が新しい照会で古い扱いになり、
     // いつまでも読込中のままになるのを避ける）。
@@ -151,7 +227,12 @@
     inputs[row.slotName] = result.text;
   }
 
-  async function ask(row: OperationRow, choice: OperationChoice) {
+  async function ask(
+    row: OperationRow,
+    choice: OperationChoice,
+    returnTo: HTMLElement | null = null,
+  ) {
+    confirmReturn = returnTo;
     if (rowDisabled(row) || !equipment) return;
     let expectedValue: boolean | number;
     if ("buttonIndex" in choice) {
@@ -196,6 +277,7 @@
     if (!target || !placement || sending) return;
     pending = null;
     sending = true;
+    keepFocusInside();
     const slot = target.row.slotName;
     try {
       const result = await host.write(
@@ -224,47 +306,87 @@
   }
 </script>
 
-{#if rows.length}
-  <section
-    class="operation-rows"
-    aria-label="機器の操作"
-    data-operation-blocked={notice.disabled ? "true" : undefined}
-  >
-    <h4>
-      操作{#if host.simulated}<span class="simulated" data-operation-simulated
-          >模擬</span
-        >{/if}
-    </h4>
-    {#if notice.banner}<p class="banner" role="status" data-operation-banner>
-        {notice.banner}
-      </p>{/if}
-    {#if notice.disabled}<p
-        class="disabled"
-        role="status"
-        data-operation-disabled
+<svelte:window onpointerdown={closeOutside} />
+
+<!--
+  part: "full" は見出し・操作・結果（その他の操作）、"stack" は段 7 の縦積みの
+  大きいボタン、"chooser" は段 7 の今のモードのボタン 1 つと、押すと開く
+  選択肢、"open" は開いた段 5 の行（見出しは行のボタン）、"status" は閉じた
+  段 5 の行で、送信中・結果・応答を失った注意だけを残す（閉じても操作者に
+  届くように。#454 オーナーのレビュー）。
+-->
+{#snippet controlsOf(slot: string, part: FaceplateControlPart)}
+  {@const row = rows.find((item) => item.slotName === slot)}
+  {@const head = part === "full"}
+  {@const chooser = part === "chooser"}
+  {@const showInputs = part !== "status"}
+  {#if row}
+    {@const display = current(row)}
+    {@const selected = selectedButtonIndex(row, display)}
+    {@const condition = conditionText(row)}
+    {@const disabled = !!notice.disabled || condition !== null}
+    {@const status = rowStatus(
+      latestOf(row.slotName),
+      answers[row.slotName] ?? null,
+      row,
+    )}
+    {#if showInputs || status?.notice || status?.texts.length}<div
+        class="operation"
+        class:stack={part === "stack"}
+        data-operation-slot={row.slotName}
+        data-operation-part={part}
+        onkeydown={chooser
+          ? (event) => closeChooser(row.slotName, event)
+          : undefined}
+        role={chooser ? "group" : undefined}
+        class:chooser-host={chooser}
+        aria-label={chooser ? row.label : undefined}
       >
-        {notice.disabled}
-      </p>{/if}
-    <ul>
-      {#each rows as row (row.slotName)}
-        {@const display = current(row)}
-        {@const selected = selectedButtonIndex(row, display)}
-        {@const condition = conditionText(row)}
-        {@const disabled = !!notice.disabled || condition !== null}
-        {@const status = rowStatus(
-          latestOf(row.slotName),
-          answers[row.slotName] ?? null,
-          row,
-        )}
-        <li data-operation-slot={row.slotName}>
+        {#if chooser}
+          {@const mode = panel?.modes.find((item) => item.name === slot)}
+          {@const open = !!choosing[row.slotName] && !disabled}
+          <!-- 段 7（§1）: 今のモードの文字のボタン。押すとモードの選択が開く。 -->
+          <button
+            type="button"
+            class="chooser"
+            class:open
+            class:unavailable={mode?.state === "unavailable"}
+            data-mode-chooser
+            aria-expanded={open}
+            aria-controls={`${uid}-${row.slotName}-choices`}
+            title={disabled ? undefined : `${row.label}を選ぶ`}
+            {disabled}
+            onclick={(event) =>
+              toggleChooser(
+                row.slotName,
+                (event.currentTarget as HTMLElement).parentElement!,
+              )}
+            aria-label={`${row.label}: ${mode?.text ?? display.text}`}
+            ><span class="chooser-value"
+              >{mode?.text ??
+                display.text}{#if mode?.state === "unavailable"}<span
+                  class="missing"
+                  aria-hidden="true">!</span
+                >{/if}</span
+            ><span class="chevron" aria-hidden="true">{open ? "▴" : "▾"}</span
+            ></button
+          >
+        {/if}
+        {#if head}
           <div class="head">
             <strong>{row.label}</strong>
             <span class="value"
-              >現在値 {display.text}{#if display.state !== "good"}
+              >現在値 {plainText(display.text)}{#if display.state !== "good"}
                 · {display.label}{/if}</span
             >
           </div>
-          <div class="controls">
+        {/if}
+        {#if showInputs && (!chooser || (choosing[row.slotName] && !disabled))}<div
+            class="controls"
+            class:choices={chooser}
+            id={chooser ? `${uid}-${row.slotName}-choices` : undefined}
+            data-mode-choices={chooser ? "" : undefined}
+          >
             {#each row.buttons as button (button.index)}
               <!-- モードの強調（F1b-2）。選択中も押せる（同じ値の書き直し）。 -->
               <button
@@ -276,8 +398,17 @@
                     : "false"
                   : undefined}
                 {disabled}
-                onclick={() => ask(row, { buttonIndex: button.index })}
-                >{button.label}</button
+                onclick={(event) => {
+                  // 選択肢は閉じて消えるので、確認を閉じたら今のモードのボタンへ戻す。
+                  const returnTo = chooser
+                    ? ((event.currentTarget as HTMLElement)
+                        .closest("[data-operation-slot]")
+                        ?.querySelector<HTMLElement>("[data-mode-chooser]") ??
+                      null)
+                    : null;
+                  choosing[row.slotName] = false;
+                  void ask(row, { buttonIndex: button.index }, returnTo);
+                }}>{button.label}</button
               >
             {/each}
             {#if row.input}
@@ -319,39 +450,88 @@
                 {/if}<button type="submit" {disabled}>設定</button>
               </form>
             {/if}
-          </div>
+          </div>{/if}{#if showInputs}
           {#if condition !== null}<p class="condition" data-operation-condition>
               {condition}
             </p>{/if}
           {#if inputErrors[row.slotName]}<p class="error" role="alert">
               {inputErrors[row.slotName]}
-            </p>{/if}
-          {#if status?.notice}
-            <!-- 応答を失った操作の注意。記録の最後の行とは分け、その行が変わっても消さない。 -->
-            <p class="error" role="alert" data-operation-notice>
-              {status.notice.text}{#if status.notice.value !== null}
-                · 要求値 {status.notice.value}{/if}
-            </p>
-          {/if}
-          {#if status?.texts.length}
-            <p class="result" data-operation-result>
-              {status.texts.join(" · ")}{#if status.value !== null}
-                · 要求値 {status.value}{/if}{#if status.atMs !== null}
-                · {operationTimeText(status.atMs)}{/if}{#if status.reason}
-                · {status.reason}{/if}
-            </p>
-          {/if}
-        </li>
-      {/each}
-    </ul>
-  </section>
+            </p>{/if}{/if}
+        {#if status?.notice}
+          <!-- 応答を失った操作の注意。記録の最後の行とは分け、その行が変わっても消さない。 -->
+          <p class="error" role="alert" data-operation-notice>
+            {status.notice.text}{#if status.notice.value !== null}
+              · 要求値 {status.notice.value}{/if}
+          </p>
+        {/if}
+        {#if status?.texts.length}
+          <p class="result" data-operation-result>
+            {status.texts.join(" · ")}{#if status.value !== null}
+              · 要求値 {status.value}{/if}{#if status.atMs !== null}
+              · {operationTimeText(status.atMs)}{/if}{#if status.reason}
+              · {status.reason}{/if}
+          </p>
+        {/if}
+      </div>{/if}
+  {/if}
+{/snippet}
+
+{#snippet operationNotices()}
+  {#if rows.length}
+    <div class="notices">
+      {#if notice.banner}<p class="banner" role="status" data-operation-banner>
+          {notice.banner}
+        </p>{/if}
+      {#if notice.disabled}<p
+          class="disabled"
+          role="status"
+          data-operation-disabled
+        >
+          {notice.disabled}
+        </p>{/if}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet body(panel: FaceplatePanel)}
+  <EquipmentFaceplatePanel
+    {panel}
+    controls={rows.length ? controlsOf : undefined}
+    notices={operationNotices}
+  />
+  {#if panel.others.length}
+    <!-- 盤面に出ない書ける slot（scale の無い数値など）も操作できるように残す。 -->
+    <div class="others" role="group" aria-label="その他の操作">
+      <h4>その他の操作</h4>
+      {#each panel.others as slot (slot)}{@render controlsOf(
+          slot,
+          "full",
+        )}{/each}
+    </div>
+  {/if}
+{/snippet}
+
+{#if panel}
+  {#if rows.length}
+    <section
+      bind:this={rowsEl}
+      tabindex="-1"
+      class="operation-rows"
+      aria-label="機器の操作"
+      data-operation-blocked={notice.disabled ? "true" : undefined}
+    >
+      {@render body(panel)}
+    </section>
+  {:else}
+    {@render body(panel)}
+  {/if}
 {/if}
 
 <Modal
   open={!!pending}
   title="操作の確認"
   onclose={() => (pending = null)}
-  focusFallback={() => null}
+  focusFallback={confirmFallback}
 >
   {#if pending}
     {#if host.simulated}<p class="simulated-note" data-operation-simulated>
@@ -380,24 +560,29 @@
 </Modal>
 
 <style>
-  .operation-rows {
-    margin-top: 12px;
+  .others {
+    margin: 0 12px;
     border-top: 1px solid var(--banto-border);
-    padding-top: 10px;
+    padding-top: 6px;
   }
   h4 {
-    margin: 0 0 8px;
+    margin: 0 0 4px;
   }
   p {
     margin: 4px 0;
   }
-  .simulated {
-    margin-left: 8px;
-    padding: 0 6px;
-    border: 1px solid var(--banto-border);
-    border-radius: 4px;
-    font-size: 0.85em;
-    font-weight: normal;
+  /* 盤面の一番下（段 8 の下）に小さく出す注意。 */
+  .notices {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 6px;
+    padding: 4px 0 0;
+    border-top: 1px solid var(--banto-border);
+    font-size: 11px;
+  }
+  .notices p {
+    margin: 2px 0;
   }
   .simulated-note {
     margin: 0 0 12px;
@@ -417,15 +602,13 @@
   .error {
     color: var(--banto-danger, var(--banto-text));
   }
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-  li {
-    border-top: 1px solid var(--banto-border);
-    padding: 8px 0;
+  .operation {
+    padding: 4px 0;
     overflow-wrap: anywhere;
+  }
+  .others .operation + .operation,
+  :global(.faceplate-panel .modes) .operation + .operation {
+    border-top: 1px solid var(--banto-border);
   }
   .head {
     display: flex;
@@ -454,6 +637,82 @@
   }
   .step {
     min-width: 2em;
+  }
+  /* 段 7 の縦積み（機器操作の盤面）: 幅いっぱいの大きいボタン。 */
+  .stack .controls {
+    flex-direction: column;
+    gap: 4px;
+  }
+  .stack .controls button,
+  .choices button {
+    width: 100%;
+    padding: 5px 8px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  /* 段 7 のモード（計器の盤面）: 今のモードの文字のボタン 1 つ。 */
+  .chooser-host {
+    position: relative;
+  }
+  .chooser {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 4px 8px;
+    border: 1px solid var(--banto-border-strong, var(--banto-border));
+    border-radius: 3px;
+    background: var(--banto-surface);
+    color: var(--banto-text);
+    font: inherit;
+    cursor: pointer;
+  }
+  .chooser:hover:not(:disabled),
+  .chooser.open {
+    background: var(--banto-surface-subtle);
+  }
+  .chooser:focus-visible {
+    outline: none;
+    box-shadow: var(--banto-focus-ring);
+  }
+  .chooser:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+  .chooser.unavailable {
+    border-style: dashed;
+  }
+  .chooser-value {
+    grid-column: 2;
+    font-size: 14px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+  .chooser .chevron {
+    grid-column: 3;
+    justify-self: end;
+    color: var(--banto-text-muted);
+    font-size: 10px;
+  }
+  .missing {
+    margin-left: 2px;
+    color: var(--banto-caution);
+  }
+  /* 選択の小窓: 今のモードのボタンの上に浮かべ、盤面を押し下げない。 */
+  .choices {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 4px);
+    left: 0;
+    z-index: 2;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px;
+    border: 1px solid var(--banto-border-strong, var(--banto-border));
+    border-radius: 4px;
+    background: var(--banto-surface);
+    box-shadow: var(--banto-shadow-md, 0 4px 12px rgb(0 0 0 / 0.25));
   }
   .confirm {
     display: grid;

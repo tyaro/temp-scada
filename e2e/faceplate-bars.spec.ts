@@ -124,13 +124,18 @@ for (const theme of ["light", "dark"] as const)
       "37.5 %",
     ]);
     await expect(bars.locator("[data-level-fill]")).toHaveCount(3);
-    // pv 50.27 of 0〜200 fills a quarter of the 120px bar.
+    // pv 50.27 of 0〜200 fills a quarter of the 140px bar; its scale's ends
+    // read at the bar's ends (max on top, min and the unit at the bottom).
     const fill = bar("pv").locator("[data-level-fill]");
     expect(Number(await fill.getAttribute("height"))).toBeCloseTo(
-      120 * (50.27 / 200),
+      140 * (50.27 / 200),
     );
-    // The rows below stay, including the bar slots.
-    await expect(popup.locator('[data-equipment-slot="pv"]')).toHaveCount(1);
+    await expect(bar("pv").locator("[data-faceplate-scale-max]")).toHaveText(
+      "200.0",
+    );
+    await expect(bar("pv").locator("[data-faceplate-scale-min]")).toHaveText(
+      "0.0 ℃",
+    );
     await page.screenshot({
       path: test.info().outputPath(`faceplate-bars-${theme}.png`),
     });

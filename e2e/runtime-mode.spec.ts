@@ -45,6 +45,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         slotBlocked: {} as Record<string, string | null>,
         /** `operation_write` rejects without an answer (a lost IPC answer). */
         writeLost: false,
+        /** Milliseconds `operation_write` takes to answer (a held answer). */
+        writeDelayMs: 0,
         /** The write key and the write state (`operation_key_status`, O2c-4a). */
         keyStatus: {
           keyEndpoint: null as null | string,
@@ -311,6 +313,10 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
               case "operation_write": {
                 host.writes.push(structuredClone(args!.request));
                 if (host.writeLost) throw new Error("the answer was lost");
+                if (host.writeDelayMs)
+                  await new Promise((done) =>
+                    setTimeout(done, host.writeDelayMs),
+                  );
                 host.latest = {
                   id: `record-${host.writes.length}`,
                   state: "finished",
@@ -1353,6 +1359,29 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     await expect(
       rows.getByRole("button", { name: "運転", exact: true }),
     ).toBeEnabled({ timeout: 10_000 });
+  });
+
+  test("実行 keeps focus inside the faceplate while the answer is held (#311 F4b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.goto("/runtime.html");
+    await page.evaluate(() => {
+      (window as any).__runtimeHost.writeDelayMs = 3000;
+    });
+    await page.locator(pump).first().click();
+    const rows = page.getByRole("region", { name: "機器の操作" });
+    const run = rows.getByRole("button", { name: "運転", exact: true });
+    await run.click();
+    const dialog = page.getByRole("dialog", { name: "操作の確認" });
+    await dialog.getByRole("button", { name: "実行" }).press("Enter");
+    await expect(dialog).toHaveCount(0);
+    // 送信中は開いた元のボタンも押せないので、焦点は操作の欄に置く（body へ落とさない）。
+    await expect(run).toBeDisabled();
+    await expect(rows).toBeFocused();
+    await expect(
+      rows.locator("[data-operation-slot='running'] [data-operation-result]"),
+    ).toContainText("書込みました");
   });
 
   test("a write whose answer is lost reads as unknown, not as refused", async ({
