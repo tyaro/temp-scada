@@ -624,3 +624,50 @@ test("the tuning trend fixes the time gridline interval", async ({ page }) => {
   await select.selectOption({ label: "自動" });
   await expect.poll(async () => (await xs()).length).toBe(auto.length);
 });
+
+// #465 レビュー: 1 分のまま範囲を広げて罫線が細かすぎると、部品は自動で描き、
+// 窓は選択を変えずに案内を出す。範囲を狭めて 1 分で描けるようになると案内だけ消える。
+test("the tuning trend says when the chosen gridline interval is too dense", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await start(page, "light");
+  expect(
+    await send(page, 2, {
+      "TIC-01.pv": 25,
+      "TIC-01.sv": 250,
+      "TIC-01.mv": 750,
+      "TIC-01.mode": 2,
+    }),
+  ).toBe(true);
+  const popup = await openFromPlacement(page, tic.id);
+  await popup.getByRole("button", { name: "詳細", exact: true }).click();
+  const window = tuningWindow(page, tic.id);
+  const trend = window.getByRole("region", { name: "トレンド" });
+  const t = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(t + 2000);
+  await trend.locator("[data-tuning-trend-start]").click();
+  await page.clock.runFor(3000);
+  const select = trend.locator("[data-tuning-time-step]");
+  await select.selectOption({ label: "1 分" });
+  const dense = trend.locator("[data-tuning-time-step-dense]");
+  await expect(dense).toHaveCount(0);
+  // Ctrl+ホイールで範囲を広げる（1 回で 1.25 倍）。
+  const plot = window
+    .locator("svg")
+    .filter({ has: page.locator("line.bi-trend__grid") })
+    .first();
+  const box = (await plot.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 30 && (await dense.count()) === 0; i++)
+    await page.mouse.wheel(0, 100);
+  await expect(dense).toBeVisible();
+  await expect(select).toHaveValue("60000");
+  // 狭めると 1 分で描けるようになり、案内だけ消える。
+  for (let i = 0; i < 30 && (await dense.count()) > 0; i++)
+    await page.mouse.wheel(0, -100);
+  await page.keyboard.up("Control");
+  await expect(dense).toHaveCount(0);
+  await expect(select).toHaveValue("60000");
+});
