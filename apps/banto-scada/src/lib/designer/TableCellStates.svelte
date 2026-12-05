@@ -48,7 +48,10 @@
       HTMLInputElement | HTMLSelectElement
     >("input[name], select[name]")) {
       const value = values[control.name];
-      if (value !== undefined && control.value !== value) control.value = value;
+      if (value === undefined) continue;
+      if (control instanceof HTMLInputElement && control.type === "checkbox")
+        control.checked = value === control.getAttribute("value");
+      else if (control.value !== value) control.value = value;
     }
   });
 
@@ -61,11 +64,17 @@
         control instanceof HTMLInputElement ||
         control instanceof HTMLSelectElement
       ) ||
-      !(control.name in draft) ||
-      draft[control.name] === control.value
+      !(control.name in draft)
     )
       return;
-    draft = { ...draft, [control.name]: control.value };
+    const value =
+      control instanceof HTMLInputElement && control.type === "checkbox"
+        ? control.checked
+          ? control.value
+          : ""
+        : control.value;
+    if (draft[control.name] === value) return;
+    draft = { ...draft, [control.name]: value };
     store.value = JSON.stringify(draft);
     store.dispatchEvent(new Event("input", { bubbles: true }));
   }
@@ -120,6 +129,17 @@
             clearFormat(event, current.row, current.column)}
         />
       {/if}
+      {#if definition}
+        <label class="press-check"
+          ><input
+            type="checkbox"
+            form={DETACHED}
+            name={tableCellStateField(current.row, current.column, "press")}
+            value="write"
+            aria-label="押すとその場で書く（セル）"
+          /><span>押すとその場で書く</span></label
+        >
+      {/if}
       <label class="banto-field banto-field--stacked target"
         ><span class="banto-field-label">状態の色の使い先</span><select
           class="banto-field-control"
@@ -154,6 +174,14 @@
     font-size: 13px;
     font-weight: 600;
     margin: 0;
+  }
+  .press-check {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .press-check input {
+    width: auto;
   }
   .target {
     margin-top: 8px;

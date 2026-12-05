@@ -76,6 +76,8 @@ export interface ObjectPatch {
   binding?: TagBinding | null;
   slotBinding?: { slotName: string } | null;
   equipmentProperty?: { field: EquipmentPropertyField } | null;
+  /** 押すとその場で書く（#312 W1a。slot を表示元にした Text だけ）。null は削除。 */
+  press?: "write" | null;
   stateColors?: StateTextColors | null;
   format?: NumericFormat | null;
   /** Screen-level bool display of a tag-bound Text; null removes it. */

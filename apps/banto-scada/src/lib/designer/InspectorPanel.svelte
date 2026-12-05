@@ -1246,6 +1246,17 @@
                       ></select
                     ></label
                   >
+                  <label class="full-width press-check"
+                    ><input
+                      type="checkbox"
+                      name="pressWrite"
+                      value="write"
+                      aria-label="押すとその場で書く"
+                      checked={selected.shape.press === "write"}
+                    /><span
+                      >押すとその場で書く（読取slotを表示元にしたときだけ）</span
+                    ></label
+                  >
                   <p class="full-width tag-note">
                     配置に関連付けた機器から解決します。機器情報は保存した台帳を表示し、定義編集中だけ例示します。読取slotは定義編集中も機器未関連付けです。機器情報・静的テキスト・number
                     slotへ変更すると状態の色に従う指定も解除します。
@@ -2048,6 +2059,14 @@
   .table-grid-input {
     font-family: ui-monospace, monospace;
     tab-size: 8;
+  }
+  .press-check {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .press-check input {
+    width: auto;
   }
   .tag-note {
     font-size: 11px;

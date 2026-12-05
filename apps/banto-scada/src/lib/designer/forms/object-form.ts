@@ -88,6 +88,13 @@ export function objectFormCommand(
         patch.equipmentProperty = null;
         patch.slotBinding = slotName ? { slotName } : null;
       }
+      // 押すとその場で書く（#312 W1a）は slot を表示元にしたときだけ。外したら外す。
+      patch.press =
+        slotName &&
+        !slotName.startsWith("@") &&
+        data.get("pressWrite") === "write"
+          ? "write"
+          : null;
       if (
         selected.shape.stateColors &&
         !context.readSlots?.some(

@@ -90,6 +90,7 @@ export function tableCellStateValues(
     const cell = shape.cells[row][column];
     const field = (key: string) => tableCellStateField(row, column, key);
     values[field("stateTarget")] = cell.stateTarget ?? "text";
+    if (definition) values[field("press")] = cell.press ?? "";
     if (definition) continue;
     const shown = cell.boolDisplay ?? DEFAULT_BOOL_DISPLAY;
     values[field("boolDisplayMode")] = cell.boolDisplay
@@ -145,6 +146,10 @@ export function parseTableCellStates(
         ...(boolDisplay ? { boolDisplay } : {}),
         // 文字は既定（項目なし）なので保存しない。
         ...(target === "fill" ? { stateTarget: "fill" as const } : {}),
+        // 押すとその場で書く（#312 W1a）。Symbol 定義の slot のセルだけ。
+        ...(definition && draft.get(field("press")) === "write"
+          ? { press: "write" as const }
+          : {}),
       };
     }),
   );

@@ -27,6 +27,7 @@ import {
   parseTableCellStates,
   tableCellStateCandidates,
   tableCellStateField,
+  tableCellStateValues,
   TABLE_CELL_STATES_FIELD,
   readTableCellStateDraft,
   writeTableCellStateDraft,
@@ -673,6 +674,48 @@ describe("table cell states in the Inspector", () => {
     // 文字（既定）は項目を持たない。
     const { stateTarget: _, ...second } = before[1];
     expect(cells[0][1]).toEqual(second);
+  });
+
+  it("sets and removes press write on a slot cell through the cell draft (#312 W1a)", () => {
+    const { project, definition, object } = definitionTable();
+    const { data, form } = formOf(objectFormValues(object, true));
+    const draft = () =>
+      readTableCellStateDraft(data.get(TABLE_CELL_STATES_FIELD)!);
+    const pressField = tableCellStateField(0, 0, "press");
+    expect(draft()[pressField]).toBe("");
+    const apply = () => {
+      const after = applyCommand(
+        project,
+        {
+          ...objectFormCommand(form, {
+            screenId: project.screens[0].id,
+            definition: true,
+            readSlots: definition.readSlots,
+            selected: object,
+          }),
+          definitionId: definition.id,
+        } as EditCommand,
+        "edit",
+      );
+      return (after.symbols[0].objects.at(-1)!.shape as TableShape).cells;
+    };
+    expect(apply()[0][0].press).toBeUndefined();
+    setState(data, pressField, "write");
+    const cells = apply();
+    expect(cells[0][0].press).toBe("write");
+    expect(cells[0][0].stateTarget).toBe("fill");
+    // 保存した press は次の読込でも出てくる。
+    const saved = structuredClone(object);
+    (saved.shape as TableShape).cells[0][0].press = "write";
+    expect(
+      tableCellStateValues(saved.shape as TableShape, true)[
+        TABLE_CELL_STATES_FIELD
+      ],
+    ).toContain('"write"');
+    // slot を外したセルは同じ適用で press も外す。
+    data.set("tableSlots", "");
+    data.set("tableUnknownColors", "");
+    expect(apply()[0][0]).not.toHaveProperty("press");
   });
 
   it("keeps each cell's saved blink through an unchanged apply (#310)", () => {

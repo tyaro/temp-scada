@@ -435,6 +435,9 @@
                   },
                   "required": ["field"],
                   "additionalProperties": false
+                },
+                "press": {
+                  "const": "write"
                 }
               },
               "required": ["type", "text", "style"],
@@ -472,6 +475,7 @@
               },
               "dependentRequired": {
                 "stateColors": ["slotBinding"],
+                "press": ["slotBinding"],
                 "boolDisplay": ["binding"],
                 "alarmColor": ["binding"]
               },
@@ -567,11 +571,13 @@
                         "slotBinding": { "$ref": "#/$defs/slotBinding" },
                         "stateColors": { "$ref": "#/$defs/stateTextColors" },
                         "boolDisplay": { "$ref": "#/$defs/textBoolDisplay" },
-                        "stateTarget": { "enum": ["text", "fill"] }
+                        "stateTarget": { "enum": ["text", "fill"] },
+                        "press": { "const": "write" }
                       },
                       "required": ["text"],
                       "dependentRequired": {
                         "stateColors": ["slotBinding"],
+                        "press": ["slotBinding"],
                         "boolDisplay": ["binding"]
                       },
                       "not": {

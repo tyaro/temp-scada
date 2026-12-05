@@ -491,5 +491,90 @@
         "field": "name"
       }
     }
+  },
+  {
+    "name": "press write on slot Text",
+    "target": "/symbols/0/objects/5/shape",
+    "key": "press",
+    "valid": true,
+    "value": "write"
+  },
+  {
+    "name": "press value other than write",
+    "target": "/symbols/0/objects/5/shape",
+    "key": "press",
+    "valid": false,
+    "value": "read"
+  },
+  {
+    "name": "press true is rejected",
+    "target": "/symbols/0/objects/5/shape",
+    "key": "press",
+    "valid": false,
+    "value": true
+  },
+  {
+    "name": "press write without slotBinding",
+    "target": "/symbols/0/objects/5",
+    "key": "shape",
+    "valid": false,
+    "value": {
+      "type": "text",
+      "text": "",
+      "style": {
+        "fontSize": 14,
+        "fontWeight": "normal",
+        "align": "left"
+      },
+      "press": "write"
+    }
+  },
+  {
+    "name": "press write with equipmentProperty",
+    "target": "/symbols/0/objects/5",
+    "key": "shape",
+    "valid": false,
+    "value": {
+      "type": "text",
+      "text": "",
+      "style": {
+        "fontSize": 14,
+        "fontWeight": "normal",
+        "align": "left"
+      },
+      "press": "write",
+      "equipmentProperty": {
+        "field": "name"
+      }
+    }
+  },
+  {
+    "name": "press write with slotBinding and equipmentProperty",
+    "target": "/symbols/0/objects/5",
+    "key": "shape",
+    "valid": false,
+    "value": {
+      "type": "text",
+      "text": "",
+      "style": {
+        "fontSize": 14,
+        "fontWeight": "normal",
+        "align": "left"
+      },
+      "press": "write",
+      "slotBinding": {
+        "slotName": "running"
+      },
+      "equipmentProperty": {
+        "field": "name"
+      }
+    }
+  },
+  {
+    "name": "press write on screen Text",
+    "target": "/screens/0/objects/1/shape",
+    "key": "press",
+    "valid": false,
+    "value": "write"
   }
 ]
