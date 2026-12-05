@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import EquipmentOperationRows from "./EquipmentOperationRows.svelte";
   import EquipmentFaceplatePanel from "./EquipmentFaceplatePanel.svelte";
   import { equipmentFaceplatePanel } from "../faceplate-panel";
@@ -82,6 +83,19 @@
     !!placement &&
     row.state === "good" &&
     !!operationPanel?.canEditInput(row.name);
+  // 配置が替わったら（同じ窓を別の配置や一覧から開き直したとき）、セルの下書きを
+  // 持ち越さない。右の盤面の入力と同じ規則で、同じ配置からの前面化では保つ。
+  const placementKey = $derived(
+    placement ? `${placement.screenId}\u0000${placement.objectId}` : "",
+  );
+  $effect(() => {
+    placementKey;
+    untrack(() => {
+      editing = undefined;
+      draft = "";
+      draftError = undefined;
+    });
+  });
   function startEdit(row: TuningRow) {
     chosenRow = row.name;
     if (editing === row.name || !editable(row)) return;

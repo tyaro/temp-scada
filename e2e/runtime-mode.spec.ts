@@ -1441,6 +1441,60 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     });
   });
 
+  test("reopening the tuning window from another entry drops the cell draft (#311 F5b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.goto("/runtime.html");
+    await emitGoodReading(page);
+    const id = "0199f700-0000-7000-8000-000000000002";
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="equipment"]`,
+    );
+    const tuning = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="tuning"]`,
+    );
+    const cell = tuning.locator(
+      "[data-tuning-row='current'] [data-tuning-value]",
+    );
+    const input = cell.getByRole("textbox");
+    // 配置から開いた詳細のセルで値を打ち、確定せずに小窓を閉じる。
+    await page.locator(pump).first().click();
+    await popup
+      .getByRole("button", { name: "詳細", exact: true })
+      .press("Enter");
+    await popup
+      .getByRole("button", { name: "小窓を閉じる", exact: false })
+      .press("Enter");
+    await cell.click();
+    await input.fill("50");
+    // 一覧から開いた小窓の詳細で、同じ窓を読むだけにする。
+    await page.locator("[data-runtime-equipment-list-entry]").click();
+    const picker = page.getByRole("dialog", { name: "機器一覧", exact: true });
+    await picker.locator(`input[value="${id}"]`).check();
+    await picker
+      .getByRole("button", { name: "小窓を表示", exact: true })
+      .click();
+    await popup
+      .getByRole("button", { name: "詳細", exact: true })
+      .press("Enter");
+    await expect(tuning).toHaveCount(1);
+    await expect(input).toHaveCount(0);
+    await popup
+      .getByRole("button", { name: "小窓を閉じる", exact: false })
+      .press("Enter");
+    // 配置から開き直しても、古い下書きの入力欄は戻らない。
+    await page.locator(pump).first().press("Enter");
+    await popup
+      .getByRole("button", { name: "詳細", exact: true })
+      .press("Enter");
+    await expect(cell).toHaveAttribute("data-tuning-editable", "");
+    await expect(input).toHaveCount(0);
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toEqual([]);
+  });
+
   test("the tuning table does not edit rows the faceplate cannot write (#311 F5b)", async ({
     page,
   }) => {
