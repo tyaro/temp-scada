@@ -70,6 +70,7 @@
       collector.sample(
         nowMs,
         tuningTrendValues(equipmentId, equipmentContext, pens),
+        performance.now(),
       )
     )
       refresh();

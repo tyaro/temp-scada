@@ -103,14 +103,14 @@ describe("tuningTrendPens", () => {
 describe("TuningCollector", () => {
   const values = (pv: number | null) => new Map([["pv", pv]]);
 
-  it("開始の前と停止の後は貯めず、1 秒に 1 点だけ足す", () => {
+  it("開始の前と停止の後は貯めず、周期の半分に満たない呼び出しは足さない", () => {
     const collector = new TuningCollector();
     expect(collector.sample(0, values(1))).toBe(false);
     collector.start(1000);
     expect(collector.state).toBe("collecting");
     expect(collector.startedMs).toBe(1000);
     expect(collector.sample(1000, values(1))).toBe(true);
-    expect(collector.sample(1500, values(2))).toBe(false);
+    expect(collector.sample(1400, values(2))).toBe(false);
     expect(collector.sample(2000, values(null))).toBe(true);
     collector.stop();
     expect(collector.state).toBe("stopped");
@@ -129,6 +129,45 @@ describe("TuningCollector", () => {
         },
       },
     });
+  });
+
+  it("タイマーの小さな揺れでは点を落とさず、周期の半分に満たない重なりだけ捨てる（#461 レビュー）", () => {
+    const collector = new TuningCollector();
+    collector.start(0);
+    const times = [0, 999, 1999, 2998, 3998];
+    expect(times.map((t) => collector.sample(t, values(1)))).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
+    expect(collector.sample(4100, values(1))).toBe(false);
+    expect(collector.count).toBe(5);
+  });
+
+  it("周期は単調な時計で決め、壁時計が戻っても止まらず先の点を捨てる（#461 レビュー）", () => {
+    const collector = new TuningCollector();
+    collector.start(10_000);
+    collector.sample(10_000, values(1), 0);
+    collector.sample(11_000, values(2), 1000);
+    collector.sample(12_000, values(3), 2000);
+    // 壁時計が 10,500 へ戻った。単調な時計は進んでいるので足す。
+    expect(collector.sample(10_500, values(4), 3000)).toBe(true);
+    expect(collector.sample(11_500, values(5), 4000)).toBe(true);
+    expect(collector.data()!.series.pv!.bins.map((bin) => bin.tMs)).toEqual([
+      10_000, 10_500, 11_500,
+    ]);
+  });
+
+  it("長く止まった間は埋めない", () => {
+    const collector = new TuningCollector();
+    collector.start(0);
+    collector.sample(0, values(1));
+    collector.sample(60_000, values(1));
+    expect(collector.data()!.series.pv!.bins.map((bin) => bin.tMs)).toEqual([
+      0, 60_000,
+    ]);
   });
 
   it("上限を超えたら古い点から捨てる", () => {

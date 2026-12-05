@@ -89,7 +89,8 @@ export class TuningCollector {
   #state: TuningCollectState = "idle";
   #startedMs: number | undefined;
   #samples = new Map<string, Sample[]>();
-  #lastMs: number | undefined;
+  /** 最後に足した点の周期判定の時刻（単調な時計）。 */
+  #lastTickMs: number | undefined;
 
   get state() {
     return this.#state;
@@ -117,7 +118,7 @@ export class TuningCollector {
   /** 貯めた点を消す。収集中なら続ける。 */
   clear() {
     this.#samples.clear();
-    this.#lastMs = undefined;
+    this.#lastTickMs = undefined;
     if (this.#state === "stopped") {
       this.#state = "idle";
       this.#startedMs = undefined;
@@ -125,16 +126,36 @@ export class TuningCollector {
   }
 
   /**
-   * 収集中なら 1 点ずつ足す。前の点から周期に満たない呼び出しは捨てる
-   * （値の更新ごとに呼ばれても 1 秒に 1 点）。足したら true。
+   * 収集中なら 1 点ずつ足す。足したら true。
+   *
+   * 周期の判定は単調な時計 `tickMs`（既定は `nowMs`。画面は `performance.now()`）で、
+   * 前の点から周期の半分に満たない呼び出しだけ捨てる（「開始」の直後のタイマーなど
+   * の重なり）。タイマーが数 ms 早く来ても一周期まるごとは捨てない。横軸の時刻は
+   * 壁時計 `nowMs`。壁時計が戻ったら、戻った時刻より後の点を捨てて続ける（止まらない）。
+   * 長く止まった間は埋めない（点の間が空けば部品が線を切る）。
    */
-  sample(nowMs: number, values: ReadonlyMap<string, number | null>) {
-    if (this.#state !== "collecting" || !Number.isFinite(nowMs)) return false;
-    if (this.#lastMs !== undefined && nowMs - this.#lastMs < TUNING_SAMPLE_MS)
+  sample(
+    nowMs: number,
+    values: ReadonlyMap<string, number | null>,
+    tickMs: number = nowMs,
+  ) {
+    if (
+      this.#state !== "collecting" ||
+      !Number.isFinite(nowMs) ||
+      !Number.isFinite(tickMs)
+    )
       return false;
-    this.#lastMs = nowMs;
+    if (
+      this.#lastTickMs !== undefined &&
+      tickMs >= this.#lastTickMs &&
+      tickMs - this.#lastTickMs < TUNING_SAMPLE_MS / 2
+    )
+      return false;
+    this.#lastTickMs = tickMs;
     for (const [name, value] of values) {
       const list = this.#samples.get(name) ?? [];
+      // 壁時計が戻った: 横軸は昇順でなければならないので、先の点を捨てる。
+      while (list.length && list[list.length - 1].tMs >= nowMs) list.pop();
       list.push({
         tMs: nowMs,
         value: value !== null && Number.isFinite(value) ? value : null,
