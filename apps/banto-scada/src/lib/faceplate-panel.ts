@@ -16,7 +16,7 @@ import { isSimulatedSlot, type SlotPresentation } from "./slot-presentation";
  * The equipment faceplate as one narrow column (instrument-faceplate §1,
  * #311 F4b). Steps from the top:
  * 1 tag space and state badge, 2 code and name, 3 alarm lamps, 4 vertical
- * bars with markers, 5 number rows, 6 horizontal bars, 7 mode buttons,
+ * bars with markers, 5 number rows, 6 horizontal bars, 7 mode chooser,
  * 8 mode lamps and the control text. Step 9 (「詳細」) comes with F5.
  *
  * A kind without any `scale` slot is an operation faceplate: steps 1, 2, 3,
@@ -79,14 +79,30 @@ export type FaceplateNumber = {
   operable: boolean;
 };
 
-/** A mode row; the panel without operations shows only its text. */
+/**
+ * A mode row; the panel without operations shows only its text. On an
+ * instrument faceplate a state row is a `chooser`: one button reading the
+ * current mode opens the choice of modes (§1 step 7). Other rows (an
+ * operation faceplate's buttons, a bool row) stack their buttons.
+ */
 export type FaceplateMode = {
   name: string;
   label: string;
   text: string;
   state: "good" | "unavailable";
   simulated: boolean;
+  chooser: boolean;
 };
+
+/**
+ * What the panel asks the operation parts to draw for one slot: `full` the
+ * heading, controls and result (「その他の操作」), `open` an opened step 5
+ * row, `status` a closed step 5 row (sending, result and lost-answer notice
+ * only), `chooser` a step 7 mode chooser and `stack` step 7 buttons stacked
+ * full width.
+ */
+export type FaceplateControlPart =
+  "full" | "open" | "status" | "chooser" | "stack";
 
 type Row = { name: string; display: SlotPresentation };
 
@@ -157,14 +173,16 @@ export function faceplatePanel(
     modes: modes.map((row) => {
       const slot = slots.find((item) => item.name === row.slotName);
       const display = rows.find((item) => item.name === row.slotName)?.display;
+      const chooser = kind === "instrument" && row.slotType === "state";
       return slot && display
-        ? { label: row.label, ...text(slot, display) }
+        ? { label: row.label, chooser, ...text(slot, display) }
         : {
             name: row.slotName,
             label: row.label,
             text: "未採用",
             state: "unavailable" as const,
             simulated: false,
+            chooser,
           };
     }),
     lamps: lamps("lamp"),

@@ -58,6 +58,12 @@ describe("faceplateBars", () => {
       ["37.25", "%"],
     ]);
     expect(bars[0].level).toMatchObject({ state: "good", fraction: 0.25 });
+    // The scale's ends read at the bar's ends, with scale.decimals digits.
+    expect(bars.map((bar) => [bar.min, bar.max])).toEqual([
+      ["0.0", "200.0"],
+      ["0.0", "200.0"],
+      ["0", "100"],
+    ]);
   });
 
   it("leaves Bad, stale and disconnected unfilled and marks out of range", () => {

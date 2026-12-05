@@ -145,7 +145,10 @@ describe("faceplatePanel", () => {
       ["MV", "37.5", "%", true],
     ]);
     expect(panel.hbars.map((bar) => bar.name)).toEqual(["mv"]);
-    expect(panel.modes.map((mode) => mode.name)).toEqual(["mode"]);
+    // An instrument's state row chooses the mode from one button (§1 step 7).
+    expect(panel.modes.map((mode) => [mode.name, mode.chooser])).toEqual([
+      ["mode", true],
+    ]);
     expect(panel.lamps).toMatchObject([{ text: "AUT", state: "on" }]);
     expect(panel.control).toMatchObject({ text: "単ループ", state: "good" });
     // A write the steps do not show stays reachable under the panel.
@@ -235,7 +238,10 @@ describe("faceplatePanel", () => {
     expect(panel.numbers).toEqual([]);
     expect(panel.hbars).toEqual([]);
     expect(panel.alarms.map((lamp) => lamp.state)).toEqual(["on"]);
-    expect(panel.modes.map((mode) => mode.name)).toEqual(["run"]);
+    // An operation faceplate stacks its buttons instead of a chooser.
+    expect(panel.modes.map((mode) => [mode.name, mode.chooser])).toEqual([
+      ["run", false],
+    ]);
     expect(panel.lamps.map((lamp) => lamp.state)).toEqual(["off"]);
     expect(panel.others).toEqual([]);
   });

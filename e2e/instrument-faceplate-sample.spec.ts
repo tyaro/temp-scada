@@ -97,18 +97,64 @@ for (const theme of ["light", "dark"] as const)
       popup.locator('[data-faceplate-bar="pv"] [data-faceplate-marker="sv"]'),
     ).toHaveAttribute("data-marker-state", "good");
     await expect(popup.locator('[data-faceplate-hbar="mv"]')).toHaveCount(1);
+    // 段 7: 今のモードの文字のボタン 1 つ（生の値は出さない）。Enter で
+    // モードの選択が開き、今のモードへ移る。Esc で閉じてボタンへ戻る。
     const mode = popup.locator("[data-operation-slot='mode']");
-    await expect(mode.getByRole("button")).toHaveText([
-      "手動",
-      "自動",
-      "カスケード",
-    ]);
+    const chooser = mode.locator("[data-mode-chooser]");
+    await expect(chooser).toContainText("自動");
+    await expect(mode).not.toContainText("現在値");
+    await expect(chooser).toHaveAttribute("aria-expanded", "false");
+    await expect(mode.locator("[data-mode-choices]")).toHaveCount(0);
+    await chooser.focus();
+    await page.keyboard.press("Enter");
+    await expect(chooser).toHaveAttribute("aria-expanded", "true");
+    const choices = mode.locator("[data-mode-choices]");
+    await expect(
+      choices.getByRole("button", { name: "自動", exact: true }),
+    ).toBeFocused();
+    // 選択肢は幅の揃った縦の並び。
+    const choiceBoxes = await Promise.all(
+      (await choices.getByRole("button").all()).map(
+        async (item) => (await item.boundingBox())!,
+      ),
+    );
+    expect(choiceBoxes[1].y).toBeGreaterThan(choiceBoxes[0].y);
+    expect(Math.abs(choiceBoxes[1].width - choiceBoxes[0].width)).toBeLessThan(
+      1,
+    );
+    await popup.screenshot({
+      path: test.info().outputPath(`faceplate-look-mode-open-${theme}.png`),
+    });
+    await page.keyboard.press("Escape");
+    await expect(chooser).toHaveAttribute("aria-expanded", "false");
+    await expect(choices).toHaveCount(0);
+    await expect(chooser).toBeFocused();
+    await expect(popup).toBeVisible();
+    // Space でも開く。選ぶと閉じて確認の小窓へ（取消なら書かない）。
+    await page.keyboard.press(" ");
+    await expect(chooser).toHaveAttribute("aria-expanded", "true");
+    await choices
+      .getByRole("button", { name: "カスケード", exact: true })
+      .click();
+    const cancelDialog = page.getByRole("dialog", { name: "操作の確認" });
+    await expect(cancelDialog).toBeVisible();
+    await expect(choices).toHaveCount(0);
+    await cancelDialog.getByRole("button", { name: "取消" }).click();
+    await expect(cancelDialog).toHaveCount(0);
+    await expect(chooser).toContainText("自動");
+    await chooser.click();
+    await expect(
+      mode.locator("[data-mode-choices]").getByRole("button"),
+    ).toHaveText(["手動", "自動", "カスケード"]);
     const modeButton = (name: string) =>
       mode.getByRole("button", { name, exact: true });
     await expect(modeButton("自動")).toHaveAttribute("aria-pressed", "true");
     await expect(modeButton("手動")).toHaveAttribute("aria-pressed", "false");
     await page.screenshot({
       path: test.info().outputPath(`instrument-pid-${theme}.png`),
+    });
+    await popup.screenshot({
+      path: test.info().outputPath(`faceplate-look-pid-${theme}.png`),
     });
 
     // #311 F4a: 書ける条件。自動の TIC-01 は SV を書け、MV は押せず理由が出る。
@@ -135,7 +181,11 @@ for (const theme of ["light", "dark"] as const)
     const dialog = page.getByRole("dialog", { name: "操作の確認" });
     await dialog.getByRole("button", { name: "実行" }).click();
     await expect(dialog).toHaveCount(0);
+    // 選ぶと選択は閉じ、ボタンの文字が今のモードになる。
+    await expect(chooser).toContainText("手動");
+    await chooser.click();
     await expect(modeButton("手動")).toHaveAttribute("aria-pressed", "true");
+    await chooser.click();
     await expect(mvSet).toBeEnabled();
     await expect(mv.locator("[data-operation-condition]")).toHaveCount(0);
     await expect(svSet).toBeDisabled();
@@ -175,6 +225,9 @@ for (const theme of ["light", "dark"] as const)
     await expect(second).toBeVisible();
     await expect(second.locator("[data-faceplate-bar]")).toHaveCount(1);
     await expect(second.locator("[data-operation-slot]")).toHaveCount(0);
+    await second.screenshot({
+      path: test.info().outputPath(`faceplate-look-indicator-${theme}.png`),
+    });
   });
 
 test("the instrument sample's SIM values do not stay after another Project opens", async ({
@@ -229,9 +282,10 @@ test("the instrument sample's SIM values are not laid over a Hub read", async ({
   const popup = page.locator(
     `[data-preview-popup="${equipmentByCode("TIC-01").id}"][data-popup-kind="equipment"]`,
   );
-  await expect(
-    popup
-      .locator("[data-operation-slot='mode']")
-      .getByRole("button", { name: "カスケード", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+  // 実Hubの購読中は模擬を書けないのでモードのボタンは押せず、文字で今の値を出す。
+  const chooser = popup
+    .locator("[data-operation-slot='mode']")
+    .locator("[data-mode-chooser]");
+  await expect(chooser).toContainText("カスケード");
+  await expect(chooser).toBeDisabled();
 });

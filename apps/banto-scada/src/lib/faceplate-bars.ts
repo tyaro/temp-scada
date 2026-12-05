@@ -30,7 +30,17 @@ export type FaceplateBar = {
   level: LevelDisplay;
   /** Marker slots drawn on this bar's scale, in declaration order. */
   markers: FaceplateMarker[];
+  /** The scale's ends as read at the bar's ends (`scale.decimals` digits). */
+  min: string;
+  max: string;
 };
+
+/**
+ * Major scale ticks of a faceplate bar, as fractions of the scale (0 bottom
+ * or left .. 1 top or right): four even divisions, as on a classic
+ * instrument faceplate. The minor ticks halve each division.
+ */
+export const FACEPLATE_TICKS = [0, 0.25, 0.5, 0.75, 1] as const;
 
 type Row = { name: string; display: SlotPresentation };
 
@@ -90,6 +100,8 @@ function bar(
     heading: slotHeading(slot),
     value: scaledValueText(row.display, scale.decimals),
     ...(scale.unit === undefined ? {} : { unit: scale.unit }),
+    min: scaleEndText(scale.min, scale.decimals),
+    max: scaleEndText(scale.max, scale.decimals),
     level: levelFromSlot(scale, row.display),
     markers: rows.flatMap((other) => {
       const marker = slots.find((item) => item.name === other.name);
@@ -109,6 +121,11 @@ function bar(
       ];
     }),
   };
+}
+
+/** A scale end: `scale.decimals` digits when set, else the number as saved. */
+export function scaleEndText(value: number, decimals?: number) {
+  return formatNumber(value, { decimals });
 }
 
 /** `scale.decimals` digits for a Good number; otherwise the row's own text. */

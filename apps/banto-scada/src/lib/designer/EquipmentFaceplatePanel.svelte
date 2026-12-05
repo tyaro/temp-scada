@@ -1,12 +1,18 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import type { FaceplateLamp, FaceplatePanel } from "../faceplate-panel";
+  import type {
+    FaceplateControlPart,
+    FaceplateLamp,
+    FaceplatePanel,
+  } from "../faceplate-panel";
   import EquipmentScaleBars from "./EquipmentScaleBars.svelte";
 
   /**
    * 機器の小窓の盤面（instrument-faceplate §1、#311 F4b）。並びは
    * `faceplatePanel` が決め、この部品は描くだけ。操作の部品
-   * （`controls`）が無いときは読むだけの盤面になる。
+   * （`controls`）が無いときは読むだけの盤面になる。見た目は伝統的な計器の
+   * 小窓に寄せる（細い区切り線で段を分け、数値は平らな行、灯は小さい文字）。
+   * 色はすべて Banto のテーマの変数に従う。
    */
   let {
     panel,
@@ -15,12 +21,15 @@
   }: {
     panel: FaceplatePanel;
     /**
-     * 1 つの slot の操作。`full` は見出し・操作・結果、`open` は開いた段 5 の
-     * 行の操作と結果、`status` は閉じた段 5 の行の送信中・結果・応答を失った
-     * 注意だけ（閉じても消さない）。
+     * 1 つの slot の操作（`FaceplateControlPart`）。段 5 は `open`・`status`
+     * （閉じても送信中・結果・応答を失った注意は消さない）、段 7 は
+     * `chooser`（今のモードのボタン 1 つから選ぶ）か `stack`（縦積み）。
      */
-    controls?: Snippet<[string, "full" | "open" | "status"]>;
-    /** 操作の注意（模擬・ログイン・押せない理由）。段 2 の下に出す。 */
+    controls?: Snippet<[string, FaceplateControlPart]>;
+    /**
+     * 操作の注意（模擬・ログイン・押せない理由）。盤面の流れを切らないよう
+     * 一番下（段 8 の下）に小さく出す。
+     */
     notices?: Snippet;
   } = $props();
 
@@ -101,7 +110,6 @@
     <div class="code" data-faceplate-code>{panel.code}</div>
     <div class="name" data-faceplate-name>{panel.name}</div>
   </div>
-  {#if notices}{@render notices()}{/if}
   {#if panel.alarms.length}
     <div
       class="step lamps"
@@ -134,12 +142,12 @@
               title={isOpen(row.name) ? "閉じる" : "入力と増減を開く"}
               onclick={() => (opened[row.name] = !isOpen(row.name))}
             >
-              <span class="label">{row.label}</span><span class="value"
+              <span class="chevron" aria-hidden="true"
+                >{isOpen(row.name) ? "▾" : "▸"}</span
+              ><span class="label">{row.label}</span><span class="value"
                 >{row.value}{#if row.unit}{" "}<span class="unit"
                     >{row.unit}</span
                   >{/if}</span
-              ><span class="chevron" aria-hidden="true"
-                >{isOpen(row.name) ? "▴" : "▾"}</span
               >
             </button>
             {#if controls}
@@ -153,7 +161,9 @@
             {/if}
           {:else}
             <div class="number">
-              <span class="label">{row.label}</span><span class="value"
+              <span class="chevron" aria-hidden="true"></span><span
+                class="label">{row.label}</span
+              ><span class="value"
                 >{row.value}{#if row.unit}{" "}<span class="unit"
                     >{row.unit}</span
                   >{/if}</span
@@ -173,7 +183,7 @@
     <div class="step modes" data-faceplate-step="7">
       {#each panel.modes as mode (mode.name)}
         {#if controls}
-          {@render controls(mode.name, "full")}
+          {@render controls(mode.name, mode.chooser ? "chooser" : "stack")}
         {:else}
           <div
             class="mode"
@@ -215,18 +225,24 @@
       {/if}
     </div>
   {/if}
+  {#if notices}{@render notices()}{/if}
 </section>
 
 <style>
+  /*
+   * 伝統的な計器の小窓に寄せる: 細い区切り線で段を分け、余白を詰める。
+   * 色は Banto のテーマの変数だけ（明るい・ダークのどちらでも読める）。
+   */
   .faceplate-panel {
     display: grid;
     gap: 0;
-    padding: 8px 12px;
+    padding: 4px 10px 6px;
     font-size: 12px;
+    line-height: 1.35;
     color: var(--banto-text);
   }
   .step {
-    padding: 6px 0;
+    padding: 4px 0;
     border-top: 1px solid var(--banto-border);
   }
   .step:first-child {
@@ -239,27 +255,31 @@
     gap: 8px;
   }
   .tag-space {
-    width: 48px;
-    height: 20px;
+    width: 40px;
+    height: 16px;
     border: 1px dashed var(--banto-border);
-    border-radius: 3px;
+    border-radius: 2px;
   }
   .badge,
   .control {
-    padding: 1px 8px;
+    padding: 0 6px;
     border: 1px solid var(--banto-border-strong, var(--banto-border));
-    border-radius: 3px;
+    border-radius: 2px;
     background: var(--banto-surface);
+    font-size: 11px;
     font-weight: 600;
     overflow-wrap: anywhere;
   }
+  /* 段 2: 機器番号を中央に大きく、名称をその下に小さく。 */
   .identity {
     border-top: none;
-    padding-top: 0;
+    padding: 0 0 4px;
+    text-align: center;
   }
   .code {
-    font-size: 18px;
+    font-size: 17px;
     font-weight: 700;
+    letter-spacing: 0.02em;
     overflow-wrap: anywhere;
   }
   .name {
@@ -268,6 +288,7 @@
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+    font-size: 11px;
     color: var(--banto-text-muted);
   }
   .lamps,
@@ -275,21 +296,30 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px;
+    justify-content: center;
+    gap: 2px 6px;
   }
-  /* 段 8: 左にモードの灯、右に制御の形式。 */
+  /* 段 8: 灯の行の下に制御の形式を中央寄せ。 */
   .lamps.mode-step {
-    justify-content: space-between;
+    flex-direction: column;
+    gap: 3px;
   }
-  .lamp {
-    min-width: 3.5em;
-    padding: 1px 4px;
-    border: 1px solid var(--banto-border);
-    border-radius: 3px;
-    background: var(--banto-surface-subtle);
+  .control {
+    border-color: transparent;
+    background: none;
     color: var(--banto-text-muted);
-    text-align: center;
+  }
+  /* 灯は小さい文字。消灯は塗りも枠も無く控えめに、点灯だけテーマの色で塗る。 */
+  .lamp {
+    min-width: 3em;
+    padding: 0 4px;
+    border: 1px solid transparent;
+    border-radius: 2px;
+    background: none;
+    color: var(--banto-text-muted);
+    font-size: 11px;
     font-weight: 600;
+    text-align: center;
   }
   /* 灯は Good の真だけで点ける。警報は危険の色、モードは主の色。 */
   .lamp.alarm.on {
@@ -314,31 +344,27 @@
     color: var(--banto-caution);
     font-weight: 700;
   }
+  /* 段 5: 項目名（左）と値・単位（右寄せ、等幅数字）の平らな行。 */
   .numbers {
     list-style: none;
     margin: 0;
-    padding: 6px 0;
   }
   .number {
     display: grid;
-    grid-template-columns: 1fr auto 1em;
+    grid-template-columns: 0.9em 1fr auto;
     align-items: baseline;
-    gap: 8px;
+    gap: 4px;
     width: 100%;
-    padding: 3px 4px;
-    border: 1px solid transparent;
-    border-radius: 3px;
+    padding: 1px 2px;
+    border: none;
+    border-radius: 2px;
     background: none;
     color: var(--banto-text);
     font: inherit;
     text-align: left;
   }
-  div.number {
-    grid-template-columns: 1fr auto;
-  }
   button.number {
     cursor: pointer;
-    border-color: var(--banto-border);
   }
   button.number:hover,
   button.number.open {
@@ -348,23 +374,27 @@
     outline: none;
     box-shadow: var(--banto-focus-ring);
   }
-  .numbers li + li {
-    margin-top: 2px;
-  }
   .label {
     font-weight: 600;
     overflow-wrap: anywhere;
   }
   .value {
     font-variant-numeric: tabular-nums;
+    font-weight: 600;
     text-align: right;
+  }
+  .unit {
+    font-weight: 400;
   }
   .unit,
   .chevron {
     color: var(--banto-text-muted);
   }
+  .chevron {
+    font-size: 9px;
+  }
   .row-controls {
-    padding: 0 4px;
+    padding: 0 2px;
   }
   .row-controls.open {
     padding-bottom: 4px;
@@ -374,7 +404,7 @@
     margin: 0 4px 0 2px;
     padding: 0 3px;
     border: 1px dashed currentColor;
-    border-radius: 3px;
+    border-radius: 2px;
     font-size: 9px;
     font-weight: 700;
     line-height: 1.3;

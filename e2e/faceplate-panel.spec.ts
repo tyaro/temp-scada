@@ -254,13 +254,24 @@ for (const theme of ["light", "dark"] as const)
     await expect(numbers.locator(".label")).toHaveText(["PV", "SV", "MV"]);
     await expect(numbers.nth(0).locator(".value")).toHaveText("72.4 ℃");
 
-    // 段 7: モードのボタン（今のモードが選択中）。
+    // 段 7: 今のモードの文字のボタン 1 つ（生の値は出さない）。実Hubの購読中の
+    // 模擬は書けないので押せず、選択肢は開かない（理由は盤面の一番下）。
+    // 開閉・キーボード・確認の小窓は instrument-faceplate-sample.spec.ts。
     const mode = panel.locator(
       '[data-faceplate-step="7"] [data-operation-slot="mode"]',
     );
-    await expect(
-      mode.getByRole("button", { name: "自動", exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
+    const chooser = mode.locator("[data-mode-chooser]");
+    await expect(chooser).toContainText("自動");
+    await expect(mode).not.toContainText("現在値");
+    await expect(chooser).toBeDisabled();
+    await expect(chooser).toHaveAttribute("aria-expanded", "false");
+    await expect(mode.locator("[data-mode-choices]")).toHaveCount(0);
+    // 注意は盤面の一番下（段 8 の下）。
+    const disabledNotice = panel.locator("[data-operation-disabled]");
+    await expect(disabledNotice).toBeVisible();
+    expect((await disabledNotice.boundingBox())!.y).toBeGreaterThan(
+      (await panel.locator('[data-faceplate-step="8"]').boundingBox())!.y,
+    );
 
     // 段 5 の書ける行を押すと、その行の下に入力と ▲▼ が開く。読むだけの行は開かない。
     await expect(numbers.nth(0).getByRole("button")).toHaveCount(0);
@@ -485,6 +496,15 @@ for (const theme of ["light", "dark"] as const)
       .getByRole("button", { name: "実行" })
       .click();
     await expect(run).toHaveAttribute("aria-pressed", "true");
+    // 操作のボタンは幅いっぱいの大きいボタンを縦に積む。
+    const stop = running.getByRole("button", { name: "停止", exact: true });
+    const runBox = (await run.boundingBox())!;
+    const stopBox = (await stop.boundingBox())!;
+    expect(stopBox.y).toBeGreaterThan(runBox.y + runBox.height - 1);
+    expect(Math.abs(stopBox.width - runBox.width)).toBeLessThan(1);
+    expect(runBox.width).toBeGreaterThan(
+      (await panel.boundingBox())!.width * 0.8,
+    );
 
     // 読取の一覧は盤面の下に残る。
     const list = popup.getByRole("region", { name: "機器の読取詳細" });
@@ -492,6 +512,6 @@ for (const theme of ["light", "dark"] as const)
       1,
     );
     await popup.screenshot({
-      path: test.info().outputPath(`faceplate-operation-${theme}.png`),
+      path: test.info().outputPath(`faceplate-look-operation-${theme}.png`),
     });
   });

@@ -33,6 +33,7 @@
   } from "../operation-faceplate";
   import {
     equipmentFaceplatePanel,
+    type FaceplateControlPart,
     type FaceplatePanel,
   } from "../faceplate-panel";
   import EquipmentFaceplatePanel from "./EquipmentFaceplatePanel.svelte";
@@ -76,6 +77,31 @@
     content: ConfirmationContent;
   } | null>(null);
   let cancelButton = $state<HTMLButtonElement>();
+  const uid = $props.id();
+  /** 開いているモードの選択（段 7 の `chooser`）。slot ごと。 */
+  let choosing = $state<Record<string, boolean>>({});
+
+  /** 段 7: 今のモードのボタンを押すと選択肢を開き、選択中（無ければ先頭）へ移る。 */
+  async function toggleChooser(slot: string, container: HTMLElement) {
+    choosing[slot] = !choosing[slot];
+    if (!choosing[slot]) return;
+    await tick();
+    const choices = container.querySelector<HTMLElement>("[data-mode-choices]");
+    (
+      choices?.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ??
+      choices?.querySelector<HTMLButtonElement>("button")
+    )?.focus();
+  }
+  /** Esc で選択肢を閉じ、今のモードのボタンへ戻る。 */
+  function closeChooser(slot: string, event: KeyboardEvent) {
+    if (event.key !== "Escape" || !choosing[slot]) return;
+    event.preventDefault();
+    event.stopPropagation();
+    choosing[slot] = false;
+    (event.currentTarget as HTMLElement)
+      .querySelector<HTMLButtonElement>("[data-mode-chooser]")
+      ?.focus();
+  }
   let issued = 0,
     reading = 0;
 
@@ -238,14 +264,16 @@
 </script>
 
 <!--
-  part: "full" は見出し・操作・結果（段 7・その他の操作）、"open" は開いた段 5
-  の行（見出しは行のボタン）、"status" は閉じた段 5 の行で、送信中・結果・
-  応答を失った注意だけを残す（閉じても操作者に届くように。#454 オーナーの
-  レビュー）。
+  part: "full" は見出し・操作・結果（その他の操作）、"stack" は段 7 の縦積みの
+  大きいボタン、"chooser" は段 7 の今のモードのボタン 1 つと、押すと開く
+  選択肢、"open" は開いた段 5 の行（見出しは行のボタン）、"status" は閉じた
+  段 5 の行で、送信中・結果・応答を失った注意だけを残す（閉じても操作者に
+  届くように。#454 オーナーのレビュー）。
 -->
-{#snippet controlsOf(slot: string, part: "full" | "open" | "status")}
+{#snippet controlsOf(slot: string, part: FaceplateControlPart)}
   {@const row = rows.find((item) => item.slotName === slot)}
-  {@const head = part === "full"}
+  {@const head = part === "full" || part === "stack"}
+  {@const chooser = part === "chooser"}
   {@const showInputs = part !== "status"}
   {#if row}
     {@const display = current(row)}
@@ -259,9 +287,45 @@
     )}
     {#if showInputs || status?.notice || status?.texts.length}<div
         class="operation"
+        class:stack={part === "stack"}
         data-operation-slot={row.slotName}
         data-operation-part={part}
+        onkeydown={chooser
+          ? (event) => closeChooser(row.slotName, event)
+          : undefined}
+        role={chooser ? "group" : undefined}
+        aria-label={chooser ? row.label : undefined}
       >
+        {#if chooser}
+          {@const mode = panel?.modes.find((item) => item.name === slot)}
+          {@const open = !!choosing[row.slotName] && !disabled}
+          <!-- 段 7（§1）: 今のモードの文字のボタン。押すとモードの選択が開く。 -->
+          <button
+            type="button"
+            class="chooser"
+            class:open
+            class:unavailable={mode?.state === "unavailable"}
+            data-mode-chooser
+            aria-expanded={open}
+            aria-controls={`${uid}-${row.slotName}-choices`}
+            title={disabled ? undefined : `${row.label}を選ぶ`}
+            {disabled}
+            onclick={(event) =>
+              toggleChooser(
+                row.slotName,
+                (event.currentTarget as HTMLElement).parentElement!,
+              )}
+            ><span class="chooser-label">{row.label}</span><span
+              class="chooser-value"
+              >{mode?.text ??
+                display.text}{#if mode?.state === "unavailable"}<span
+                  class="missing"
+                  aria-hidden="true">!</span
+                >{/if}</span
+            ><span class="chevron" aria-hidden="true">{open ? "▴" : "▾"}</span
+            ></button
+          >
+        {/if}
         {#if head}
           <div class="head">
             <strong>{row.label}</strong>
@@ -271,7 +335,12 @@
             >
           </div>
         {/if}
-        {#if showInputs}<div class="controls">
+        {#if showInputs && (!chooser || (choosing[row.slotName] && !disabled))}<div
+            class="controls"
+            class:choices={chooser}
+            id={chooser ? `${uid}-${row.slotName}-choices` : undefined}
+            data-mode-choices={chooser ? "" : undefined}
+          >
             {#each row.buttons as button (button.index)}
               <!-- モードの強調（F1b-2）。選択中も押せる（同じ値の書き直し）。 -->
               <button
@@ -283,8 +352,10 @@
                     : "false"
                   : undefined}
                 {disabled}
-                onclick={() => ask(row, { buttonIndex: button.index })}
-                >{button.label}</button
+                onclick={() => {
+                  choosing[row.slotName] = false;
+                  void ask(row, { buttonIndex: button.index });
+                }}>{button.label}</button
               >
             {/each}
             {#if row.input}
@@ -326,7 +397,7 @@
                 {/if}<button type="submit" {disabled}>設定</button>
               </form>
             {/if}
-          </div>
+          </div>{/if}{#if showInputs}
           {#if condition !== null}<p class="condition" data-operation-condition>
               {condition}
             </p>{/if}
@@ -448,8 +519,18 @@
   p {
     margin: 4px 0;
   }
+  /* 盤面の一番下（段 8 の下）に小さく出す注意。 */
   .notices {
-    padding: 0 0 4px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 6px;
+    padding: 4px 0 0;
+    border-top: 1px solid var(--banto-border);
+    font-size: 11px;
+  }
+  .notices p {
+    margin: 2px 0;
   }
   .simulated {
     display: inline-block;
@@ -511,6 +592,72 @@
   }
   .step {
     min-width: 2em;
+  }
+  /* 段 7 の縦積み（機器操作の盤面）: 幅いっぱいの大きいボタン。 */
+  .stack .controls {
+    flex-direction: column;
+    gap: 4px;
+  }
+  .stack .controls button,
+  .choices button {
+    width: 100%;
+    padding: 5px 8px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  /* 段 7 のモード（計器の盤面）: 今のモードの文字のボタン 1 つ。 */
+  .chooser {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 4px 8px;
+    border: 1px solid var(--banto-border-strong, var(--banto-border));
+    border-radius: 3px;
+    background: var(--banto-surface);
+    color: var(--banto-text);
+    font: inherit;
+    cursor: pointer;
+  }
+  .chooser:hover:not(:disabled),
+  .chooser.open {
+    background: var(--banto-surface-subtle);
+  }
+  .chooser:focus-visible {
+    outline: none;
+    box-shadow: var(--banto-focus-ring);
+  }
+  .chooser:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+  .chooser.unavailable {
+    border-style: dashed;
+  }
+  .chooser-label {
+    justify-self: start;
+    color: var(--banto-text-muted);
+    font-size: 11px;
+  }
+  .chooser-value {
+    font-size: 14px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+  .chooser .chevron {
+    justify-self: end;
+    color: var(--banto-text-muted);
+    font-size: 10px;
+  }
+  .missing {
+    margin-left: 2px;
+    color: var(--banto-caution);
+  }
+  .choices {
+    flex-direction: column;
+    gap: 2px;
+    margin-top: 4px;
   }
   .confirm {
     display: grid;
