@@ -180,7 +180,20 @@ function resolveWrite(
   const placement = project.screens
     .find((screen) => screen.id === request.screenId)
     ?.objects.find((object) => object.id === request.objectId);
-  if (
+  // 画面直下の表のセル（#312 W3b）は、そのセルの `equipmentSlot` が要求の
+  // 機器・slot と一致するか（host `placement_matches`）。
+  if (request.cell) {
+    const ref =
+      placement?.shape.type === "table"
+        ? placement.shape.cells[request.cell.row]?.[request.cell.column]
+            ?.equipmentSlot
+        : undefined;
+    if (
+      ref?.equipmentId !== request.equipmentId ||
+      ref.slotName !== request.slotName
+    )
+      return { reason: "invalid_request" };
+  } else if (
     placement?.shape.type !== "symbol" ||
     placement.shape.equipmentId !== request.equipmentId
   )
@@ -216,6 +229,7 @@ function resolveWrite(
         request.screenId,
         request.objectId,
         request.slotName,
+        request.cell,
       ),
       slot.write.input ?? null,
     );

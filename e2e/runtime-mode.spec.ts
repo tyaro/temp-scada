@@ -29,6 +29,8 @@ interface RuntimeHostOptions {
   pressWrite?: boolean;
   /** The pump Symbol gets a `running` switch (#312 W2b). */
   switchShape?: boolean;
+  /** The screen gets a table whose cell writes the pump's `current` (#312 W3b). */
+  tableCell?: boolean;
 }
 
 async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
@@ -576,7 +578,11 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
               operatorFrame: { headerScreenId: sample.screens[0].id },
             }
           : options.operation
-            ? operationProject(options.pressWrite, options.switchShape)
+            ? operationProject(
+                options.pressWrite,
+                options.switchShape,
+                options.tableCell,
+              )
             : sample,
       ),
       historyResult: rawCases[0].expected as any,
@@ -585,8 +591,43 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
 }
 
 /** The sample with `write` on the motor type's slots (operation stage 3 §3). */
-function operationProject(pressWrite = false, switchShape = false) {
+function operationProject(
+  pressWrite = false,
+  switchShape = false,
+  tableCell = false,
+) {
   const project = structuredClone(sample) as any;
+  if (tableCell)
+    project.screens[0].objects.push({
+      id: "0199f6ab-0000-7000-8000-0000000008c1",
+      order: 980,
+      x: 30,
+      y: 620,
+      width: 240,
+      height: 40,
+      rotation: 0,
+      fill: "#e5e7eb",
+      shape: {
+        type: "table",
+        columns: [1, 1],
+        rows: [1],
+        cells: [
+          [
+            { text: "P-101 電流" },
+            {
+              text: "",
+              equipmentSlot: {
+                equipmentId: "0199f700-0000-7000-8000-000000000002",
+                slotName: "current",
+              },
+              format: { decimals: 1 },
+              press: "write",
+            },
+          ],
+        ],
+        style: { fontSize: 14, fontWeight: "normal", align: "center" },
+      },
+    });
   if (switchShape)
     project.symbols[0].objects.push({
       id: "0199f6ab-0000-7000-8000-0000000008b1",
@@ -1772,6 +1813,57 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
       },
     ]);
     await expect(popup).toHaveCount(0);
+  });
+
+  test("a screen table cell sends one operation_write with its cell (#312 W3b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", tableCell: true });
+    await page.goto("/runtime.html");
+    const id = "0199f700-0000-7000-8000-000000000002";
+    const table = page.locator(
+      "g[data-object-id='0199f6ab-0000-7000-8000-0000000008c1']",
+    );
+    await expect(table).not.toHaveAttribute("role", "button");
+    const target = table.locator('[data-press-write-cell="0:1"]');
+    await expect(target).toHaveAttribute(
+      "aria-label",
+      "P-101 電流 設定 を書く",
+    );
+    await target.click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    const input = popup.getByRole("textbox");
+    await expect(input).toBeFocused();
+    // セルの format.decimals（1 桁）を超える桁は確認へ進まない。
+    await input.fill("40.25");
+    await input.press("Enter");
+    await expect(popup.locator("[data-press-write-confirm]")).toHaveCount(0);
+    await input.fill("40.5");
+    await input.press("Enter");
+    await expect(popup.locator("[data-press-write-confirm]")).toContainText(
+      "→ 40.5",
+    );
+    await page.keyboard.press("Enter");
+    await expect(popup.locator("[data-press-write-result]")).toContainText(
+      "書込みました",
+    );
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toEqual([
+      {
+        projectId: sample.manifest.projectId,
+        projectDigest: "00",
+        screenId: sample.screens[0].id,
+        objectId: "0199f6ab-0000-7000-8000-0000000008c1",
+        equipmentId: id,
+        slotName: "current",
+        expectedValue: 40.5,
+        cell: { row: 0, column: 1 },
+        input: "40.5",
+      },
+    ]);
   });
 
   test("a press write Text focuses its input once a slow first view answers (#312 W1b)", async ({

@@ -212,6 +212,155 @@
             "colorMode": "definition",
             "equipmentId": "0199f900-0000-7000-8000-000000000205"
           }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000407",
+          "order": 11,
+          "x": 420,
+          "y": 300,
+          "width": 480,
+          "height": 24,
+          "rotation": 0,
+          "fill": "#0f172a",
+          "shape": {
+            "type": "text",
+            "text": "設定値の表（値のセルを押すとその場で書く）",
+            "style": {
+              "fontSize": 18,
+              "fontWeight": "bold",
+              "align": "left"
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000601",
+          "order": 12,
+          "x": 420,
+          "y": 330,
+          "width": 480,
+          "height": 144,
+          "rotation": 0,
+          "fill": "#0f172a",
+          "shape": {
+            "type": "table",
+            "columns": [2, 2, 2],
+            "rows": [1, 1, 1, 1, 1, 1],
+            "cells": [
+              [
+                {
+                  "text": "機器"
+                },
+                {
+                  "text": "項目"
+                },
+                {
+                  "text": "値"
+                }
+              ],
+              [
+                {
+                  "text": "TIC-01"
+                },
+                {
+                  "text": "SV（℃）"
+                },
+                {
+                  "text": "",
+                  "equipmentSlot": {
+                    "equipmentId": "0199f900-0000-7000-8000-000000000201",
+                    "slotName": "sv"
+                  },
+                  "format": {
+                    "decimals": 1
+                  },
+                  "press": "write"
+                }
+              ],
+              [
+                {
+                  "text": "TIC-01"
+                },
+                {
+                  "text": "MV（%）"
+                },
+                {
+                  "text": "",
+                  "equipmentSlot": {
+                    "equipmentId": "0199f900-0000-7000-8000-000000000201",
+                    "slotName": "mv"
+                  },
+                  "format": {
+                    "decimals": 1
+                  },
+                  "press": "write"
+                }
+              ],
+              [
+                {
+                  "text": "TIC-01"
+                },
+                {
+                  "text": "モード"
+                },
+                {
+                  "text": "",
+                  "equipmentSlot": {
+                    "equipmentId": "0199f900-0000-7000-8000-000000000201",
+                    "slotName": "mode"
+                  },
+                  "press": "write"
+                }
+              ],
+              [
+                {
+                  "text": "TIC-02"
+                },
+                {
+                  "text": "SV（℃）"
+                },
+                {
+                  "text": "",
+                  "equipmentSlot": {
+                    "equipmentId": "0199f900-0000-7000-8000-000000000202",
+                    "slotName": "sv"
+                  },
+                  "format": {
+                    "decimals": 1
+                  },
+                  "press": "write"
+                }
+              ],
+              [
+                {
+                  "text": "AO-01"
+                },
+                {
+                  "text": "出力（%）"
+                },
+                {
+                  "text": "",
+                  "equipmentSlot": {
+                    "equipmentId": "0199f900-0000-7000-8000-000000000205",
+                    "slotName": "pv"
+                  },
+                  "format": {
+                    "decimals": 1
+                  },
+                  "press": "write"
+                }
+              ]
+            ],
+            "style": {
+              "fontSize": 14,
+              "fontWeight": "normal",
+              "align": "center"
+            },
+            "border": {
+              "color": "#94a3b8",
+              "width": 1
+            },
+            "background": "#ffffff"
+          }
         }
       ],
       "background": "#f8fafc",

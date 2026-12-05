@@ -260,7 +260,8 @@
     const id = request.equipmentId;
     if (!active || !project.equipment?.some((item) => item.id === id)) return;
     if (!operations) {
-      showEquipment(id, origin, request.placement);
+      // 画面直下の表のセル（W3b）は機器の小窓への入口にしない（§4.3）。
+      if (!request.placement.cell) showEquipment(id, origin, request.placement);
       return;
     }
     for (const controller of Object.values(controllers)) controller?.cancel();

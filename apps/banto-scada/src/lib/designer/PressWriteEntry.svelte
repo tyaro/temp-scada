@@ -89,7 +89,13 @@
       : null,
   );
   const decimals = $derived(
-    inputDecimals(project, placement.screenId, placement.objectId, slotName),
+    inputDecimals(
+      project,
+      placement.screenId,
+      placement.objectId,
+      slotName,
+      placement.cell,
+    ),
   );
 
   let viewState = $state<ViewState>({ status: "loading" });
@@ -287,6 +293,7 @@
           slotName,
           choice: target.choice,
           expectedValue: target.expectedValue,
+          cell: placement.cell,
         }),
       );
       answer = { kind: "result", result, atMs: Date.now() };

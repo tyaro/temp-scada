@@ -67,6 +67,7 @@
   import {
     pressMarkKey,
     pressWriteTargets,
+    screenTablePressTargets,
     type PressWriteRequest,
     type PressWriteTarget,
   } from "./press-write";
@@ -270,6 +271,26 @@
       equipmentContext,
     );
     return targets.length ? { definition, targets } : null;
+  }
+  /**
+   * 画面直下の表の、押すとその場で書くセル（#312 W3b）。機器の文脈はセルの
+   * `equipmentSlot` から取り、`objectId` は表の配置。Symbol 定義の編集中の表は無し。
+   */
+  function tablePressTargets(object: ScreenObject): PressWriteTarget[] {
+    if (
+      editable ||
+      !onpresswrite ||
+      !("background" in screen) ||
+      object.shape.type !== "table" ||
+      !("width" in object)
+    )
+      return [];
+    return screenTablePressTargets(
+      object.shape,
+      object.width,
+      object.height,
+      equipmentContext,
+    );
   }
   function openEquipment(id: string, objectId: string, event: Event) {
     event.stopPropagation();
@@ -1153,6 +1174,40 @@
                       target.markKey ?? target.key,
                     ),
                     buttonIndex: target.button?.index,
+                  },
+                  origin,
+                )}
+            />
+          {/if}
+        {/if}
+        {#if !linked && "width" in visual && visual.shape.type === "table"}
+          {@const cells = tablePressTargets(visual)}
+          {#if cells.length}
+            <PressWriteTargets
+              object={visual}
+              targets={cells}
+              marks={(target) =>
+                pressMarks?.[
+                  pressMarkKey(
+                    { screenId: screen.id, objectId: object.id },
+                    target.key,
+                  )
+                ]}
+              onpress={(target, origin) =>
+                target.equipment &&
+                onpresswrite?.(
+                  {
+                    equipmentId: target.equipment.id,
+                    slotName: target.slotName,
+                    placement: {
+                      screenId: screen.id,
+                      objectId: object.id,
+                      cell: target.cell,
+                    },
+                    mark: pressMarkKey(
+                      { screenId: screen.id, objectId: object.id },
+                      target.key,
+                    ),
                   },
                   origin,
                 )}
