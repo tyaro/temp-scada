@@ -143,6 +143,7 @@ export function applySingleObjectCommand(
       binding,
       slotBinding,
       equipmentProperty,
+      press,
       stateColors,
       format,
       boolDisplay,
@@ -283,6 +284,12 @@ export function applySingleObjectCommand(
         throw new Error("slot表示は共有定義内のTextと液位だけに設定できます");
       if (slotBinding === null) delete object.shape.slotBinding;
       else object.shape.slotBinding = slotBinding;
+    }
+    if (press !== undefined) {
+      if (object.shape.type !== "text" || !definitionId)
+        throw new Error("押すと書く指定は共有定義内のTextだけに設定できます");
+      if (press === null) delete object.shape.press;
+      else object.shape.press = press;
     }
     if (stateColor !== undefined) {
       if (!(isAreaShape(object.shape) || object.shape.type === "polyline"))

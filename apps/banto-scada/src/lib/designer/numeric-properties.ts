@@ -75,6 +75,7 @@ export function objectFormValues(
       values.slotName = object.shape.equipmentProperty
         ? `@${object.shape.equipmentProperty.field}`
         : (object.shape.slotBinding?.slotName ?? "");
+    if (definition) values.pressWrite = object.shape.press ?? "";
   }
   if (object.shape.type === "level") {
     values.levelDirection = object.shape.direction;

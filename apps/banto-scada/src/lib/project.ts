@@ -207,6 +207,12 @@ export interface TableCell {
    * fill (`"fill"`). Only on a cell with `boolDisplay` or `stateColors`.
    */
   stateTarget?: "text" | "fill";
+  /**
+   * `"write"`: pressing this cell writes the slot's setpoint in place (W1a;
+   * requires `slotBinding`). Whether the slot has `write` is decided per
+   * placement at runtime. Spec: docs/design/runtime/screen-write-entry.md §4.1
+   */
+  press?: "write";
 }
 /**
  * A grid of fixed-text cells. `columns` and `rows` are relative weights that
@@ -309,6 +315,8 @@ export interface LayoutObject extends BaseObject {
         binding?: TagBinding;
         slotBinding?: { slotName: string };
         equipmentProperty?: { field: EquipmentPropertyField };
+        /** `"write"`: press to write the slot in place (requires `slotBinding`). */
+        press?: "write";
         stateColors?: StateTextColors;
         format?: NumericFormat;
         boolDisplay?: TextBoolDisplay;

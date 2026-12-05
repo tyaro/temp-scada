@@ -88,6 +88,8 @@ export function validateTableShape(shape: TableShape) {
         throw new Error(
           "表のセルの書式はタグかslotのあるセルだけに付けられます",
         );
+      if (cell.press !== undefined && cell.slotBinding === undefined)
+        throw new Error("押すと書く指定はslotのあるセルだけに付けられます");
       if (cell.stateColors !== undefined && cell.slotBinding === undefined)
         throw new Error(
           "表のセルの取得不能の色はslotのあるセルだけに付けられます",
@@ -402,6 +404,8 @@ export interface TableSlotGrids {
 export interface TableCellState {
   boolDisplay?: TextBoolDisplay;
   stateTarget?: "text" | "fill";
+  /** 押すとその場で書く（#312 W1a。Symbol 定義の slot のセルだけ）。 */
+  press?: "write";
 }
 
 /**
@@ -460,6 +464,7 @@ export function buildTableCells(
         ...(format && Object.keys(format).length ? { format } : {}),
         ...(boolDisplay ? { boolDisplay } : {}),
         ...(stateTarget ? { stateTarget } : {}),
+        ...(slotBinding && state?.press ? { press: state.press } : {}),
       };
     }),
   );

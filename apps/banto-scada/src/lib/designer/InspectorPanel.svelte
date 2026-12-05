@@ -1246,6 +1246,17 @@
                       ></select
                     ></label
                   >
+                  <label class="banto-field full-width"
+                    ><span class="banto-field-label">押したとき</span><select
+                      class="banto-field-control"
+                      name="pressWrite"
+                      aria-label="押したとき"
+                      ><option value="">機器の小窓を開く</option><option
+                        value="write"
+                        >その場で書く（読取slotを表示元にしたときだけ）</option
+                      ></select
+                    ></label
+                  >
                   <p class="full-width tag-note">
                     配置に関連付けた機器から解決します。機器情報は保存した台帳を表示し、定義編集中だけ例示します。読取slotは定義編集中も機器未関連付けです。機器情報・静的テキスト・number
                     slotへ変更すると状態の色に従う指定も解除します。

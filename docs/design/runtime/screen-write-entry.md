@@ -34,7 +34,7 @@
 
 ### 4.1 Symbol 定義の中の要素（追加の結合は無し）
 
-Symbol 定義の中の Text と表のセルが、`slotBinding` で `write` を持つ slot を指すとき、任意の `press: "write"` を持てる。
+Symbol 定義の中の Text と表のセルが `slotBinding` を持つとき、任意の `press: "write"` を持てる。
 
 ```jsonc
 // Symbol 定義の中の Text
@@ -44,7 +44,8 @@ Symbol 定義の中の Text と表のセルが、`slotBinding` で `write` を�
 ```
 
 - `press: "write"` が無ければ今のまま（押すと機器の小窓）。有れば、その要素を押したときだけ §5 の書込みを開く。要素の外を押すと今のまま機器の小窓。
-- 指す slot が `write` を持たない、`slotBinding` が無い、`equipmentProperty` の Text には置けない（Rust・TS の検査と共通ケースで拒む）。種別の側で `write` を外したら、保存時の検査で拒む（`write.when` と同じく追従しない）。
+- 保存時の検査（Rust・TS・共通ケース）: `press: "write"` は `slotBinding` を持つ Text・表のセル（つまり Symbol 定義の中）だけ。`slotBinding` が無い・`equipmentProperty` の Text・画面直下の要素には置けない。値は `"write"` だけ。
+- 書けるかどうかは配置ごとに Runtime で決める（2026-12-06 W1a で改めた）。Symbol 定義はどの機器にも関連付けられ、slot の型の適合を保存時に保証しない（[Symbol 配置と機器の関連付け](../equipment/equipment-symbol-association.md)）ので、指す slot が `write` を持つかは保存時に確かめられない。配置の機器の種別の同じ名前の slot に下の `write` が無いときは、その要素は `press: "write"` が無いのと同じに振る舞う（枠を出さず、押すと機器の小窓）。
 - 数値の slot は `write.input` が要る。bool・state の slot は `write.buttons` が要る（押すとボタンの選択、§5.2）。
 
 ### 4.2 切替スイッチ（新しい図形）

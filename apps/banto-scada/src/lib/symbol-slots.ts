@@ -57,6 +57,8 @@ export function validateSymbolSlots(project: Project) {
         continue;
       }
       if (object.shape.type !== "text") continue;
+      if (object.shape.press !== undefined && !object.shape.slotBinding)
+        throw new Error("押すと書く指定はslotのあるTextだけに付けられます");
       if (object.shape.equipmentProperty && !definition)
         throw new Error("機器情報は共有定義内のTextだけに設定できます");
       if (!object.shape.slotBinding) continue;

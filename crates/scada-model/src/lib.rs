@@ -497,6 +497,11 @@ impl Project {
                 {
                     return Err("Symbol 定義内の直接タグ割り当てには対応していません".into());
                 }
+                if shape.get("press").is_some()
+                    && (shape["type"] != "text" || shape.get("slotBinding").is_none())
+                {
+                    return Err("押すと書く指定はslotのあるTextだけに設定できます".into());
+                }
                 if shape.get("equipmentProperty").is_some()
                     && !symbols.contains(screen["id"].as_str().unwrap())
                 {
@@ -586,6 +591,11 @@ impl Project {
                     }
                     if in_symbol && table_cells().any(|cell| cell.get("binding").is_some()) {
                         return Err("Symbol 定義内の直接タグ割り当てには対応していません".into());
+                    }
+                    if table_cells().any(|cell| {
+                        cell.get("press").is_some() && cell.get("slotBinding").is_none()
+                    }) {
+                        return Err("押すと書く指定はslotのあるセルだけに設定できます".into());
                     }
                     let read_slots = || screen["readSlots"].as_array().into_iter().flatten();
                     for cell in table_cells() {

@@ -7,6 +7,9 @@ import { resolveSymbolSlot } from "./symbol-slots";
 import { applyCommand } from "./editor";
 import { emptyHistory, recordEdit, travelHistory } from "./history";
 import { copyObjects, parseClipboard } from "./clipboard";
+import { objectFormValues } from "./designer/numeric-properties";
+import { objectFormCommand } from "./designer/forms/object-form";
+import type { LayoutObject } from "./project";
 import ObjectPainting from "./ObjectPainting.svelte";
 import ScreenPainting from "./ScreenPainting.svelte";
 const fresh = () => parseProject(JSON.stringify(sample));
@@ -145,4 +148,97 @@ it("passes equipment context into embedded screens without borrowing the owner p
   for (const state of ["unassigned", "unadopted", "disconnected", "unbound"])
     expect(body).toContain(`data-tag-state="${state}"`);
   expect(body).not.toContain("STATIC FALLBACK");
+});
+
+// Issue #312 W1a: 押すとその場で書く（press: "write"）の編集と保存。
+it("edits press write on a slot Text with Undo, and removes it when the source is no longer a slot", () => {
+  const original = fresh(),
+    definition = original.symbols[0],
+    object = definition.objects[5] as LayoutObject;
+  const run = (project: typeof original, form: Map<string, string>) => {
+    const command = objectFormCommand(
+      { get: (key) => form.get(key) ?? null, has: (key) => form.has(key) },
+      {
+        screenId: definition.id,
+        definition: true,
+        selected: project.symbols[0].objects[5] as LayoutObject,
+        readSlots: definition.readSlots,
+      },
+    );
+    if (command.type !== "update") throw new Error("fixture command");
+    return recordEdit(
+      project,
+      emptyHistory(),
+      { ...command, definitionId: definition.id },
+      "edit",
+    );
+  };
+  const form = new Map(Object.entries(objectFormValues(object, true)));
+  form.set("pressWrite", "write");
+  const on = run(original, form);
+  expect(on.project.symbols[0].objects[5].shape).toMatchObject({
+    slotBinding: { slotName: "running" },
+    press: "write",
+  });
+  expect(
+    parseProject(serializeProject(on.project)).symbols[0].objects[5].shape,
+  ).toHaveProperty("press", "write");
+  expect(
+    travelHistory(on.project, on.history, "undo", "edit").project.symbols,
+  ).toEqual(original.symbols);
+  // 無変更の適用は press を保つ。チェックを外す・表示元を変えると外れる。
+  const keep = new Map(
+    Object.entries(objectFormValues(on.project.symbols[0].objects[5], true)),
+  );
+  keep.set("pressWrite", "write");
+  expect(
+    run(on.project, keep).project.symbols[0].objects[5].shape,
+  ).toHaveProperty("press", "write");
+  keep.delete("pressWrite");
+  expect(
+    run(on.project, keep).project.symbols[0].objects[5].shape,
+  ).not.toHaveProperty("press");
+  for (const source of ["@name", ""]) {
+    const other = new Map(keep);
+    other.set("pressWrite", "write");
+    other.set("slotName", source);
+    expect(
+      run(on.project, other).project.symbols[0].objects[5].shape,
+    ).not.toHaveProperty("press");
+  }
+});
+it("refuses press write on a screen Text and keeps it through copy and duplicate", () => {
+  const project = fresh(),
+    screen = project.screens[0];
+  expect(() =>
+    applyCommand(
+      project,
+      {
+        type: "update",
+        screenId: screen.id,
+        objectId: screen.objects[1].id,
+        patch: { press: "write" },
+      },
+      "edit",
+    ),
+  ).toThrow();
+  const marked = structuredClone(project);
+  (marked.symbols[0].objects[5].shape as any).press = "write";
+  const fragment = parseClipboard(
+    copyObjects(marked, marked.screens[0].id, [screen.objects[4].id], "test"),
+  );
+  expect(fragment.project.symbols[0].objects[5].shape).toHaveProperty(
+    "press",
+    "write",
+  );
+  const copied = applyCommand(
+    marked,
+    { type: "duplicate-symbol", symbolId: marked.symbols[0].id },
+    "edit",
+  );
+  expect(copied.symbols).toHaveLength(marked.symbols.length + 1);
+  expect(copied.symbols.at(-1)!.objects[5].shape).toHaveProperty(
+    "press",
+    "write",
+  );
 });
