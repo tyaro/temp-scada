@@ -8,9 +8,12 @@ import {
   pressEnterAction,
   pressInputText,
   pressMarkKey,
+  pressResultCurrent,
+  pressWriteReopen,
   pressWriteKind,
   pressWriteTargets,
   type PressStage,
+  type PressWriteRequest,
 } from "./press-write";
 import { checkOperationInput, operationRows } from "./operation";
 import { slotPresentation } from "./slot-presentation";
@@ -323,5 +326,42 @@ describe("the input checks shared with the faceplate", () => {
     expect(pressInputText(good(47), 1)).toBe("47.0");
     expect(pressInputText(good(0.25), null)).toBe("0.25");
     expect(pressInputText(slotPresentation("unbound"), 1)).toBe("");
+  });
+});
+
+describe("pressing a switch again while sending (#470 review)", () => {
+  const placement = { screenId: "s", objectId: "o" };
+  const press = (
+    mark: string,
+    buttonIndex?: number,
+    epoch = 1,
+  ): PressWriteRequest => ({
+    equipmentId: "e",
+    slotName: "run",
+    placement,
+    mark,
+    buttonIndex,
+    epoch,
+  });
+  it("fronts the sending popup for the same switch instead of recreating it", () => {
+    const sending = press("m", 0);
+    expect(pressWriteReopen(sending, sending, press("m", 1))).toBe("front");
+    // 送信中でなければ、押したボタンで作り直す。
+    expect(pressWriteReopen(sending, undefined, press("m", 1))).toBe("replace");
+    // 別のスイッチ・別の世代・Text は従来どおり替える。
+    expect(pressWriteReopen(sending, sending, press("n", 1))).toBe("replace");
+    expect(pressWriteReopen(sending, sending, press("m", 1, 2))).toBe(
+      "replace",
+    );
+    const text = press("t");
+    expect(pressWriteReopen(text, text, press("t"))).toBe("replace");
+  });
+  it("takes a switch result only from the latest press on its mark", () => {
+    const first = press("m", 0),
+      second = press("m", 1);
+    expect(pressResultCurrent(second, first)).toBe(false);
+    expect(pressResultCurrent(second, second)).toBe(true);
+    // Text は押し直しに関わらず採る（W1b）。
+    expect(pressResultCurrent(press("t"), press("t"))).toBe(true);
   });
 });

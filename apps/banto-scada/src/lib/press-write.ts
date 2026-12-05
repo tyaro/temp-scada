@@ -176,6 +176,36 @@ export function pressMarkKey(
 }
 
 /**
+ * 機器の入力の小窓が開いているところへ、要素を押し直したときの扱い
+ * （#470 レビュー）。切替スイッチ（`buttonIndex`）は、同じ印の要求が送信中
+ * （`sending` が今の要求）なら小窓を作り直さず前面に出すだけ（端末で送信は
+ * 1 つ、段階3 §8）。それ以外は押した要求に替える（Text の W1b は従来どおり）。
+ */
+export function pressWriteReopen(
+  current: PressWriteRequest | undefined,
+  sending: PressWriteRequest | undefined,
+  next: PressWriteRequest,
+): "replace" | "front" {
+  if (next.buttonIndex === undefined || !current || sending !== current)
+    return "replace";
+  return current.mark === next.mark && current.epoch === next.epoch
+    ? "front"
+    : "replace";
+}
+
+/**
+ * 送った結果を印に反映するか（#470 レビュー）。切替スイッチのボタンは印の鍵を
+ * 共有するので、その印へ最後に押した要求（`latest`）の結果だけを採る（閉じた
+ * 小窓・古い押下の遅い応答で後の結果を消さない）。Text は従来どおり採る。
+ */
+export function pressResultCurrent(
+  latest: PressWriteRequest | undefined,
+  request: PressWriteRequest,
+): boolean {
+  return request.buttonIndex === undefined || latest === request;
+}
+
+/**
  * 入力の小窓の段（§5.1）。`confirm` は小窓の下段に「現在値 → 書く値」を
  * 出している段で、`shownAt` はその表示を出した時刻（`performance.now()` と
  * 同じ時計。キーの `event.timeStamp` と比べる）。

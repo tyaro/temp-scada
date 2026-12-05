@@ -48,6 +48,7 @@
     placement,
     onclose,
     onresult,
+    onsending,
   }: {
     equipmentId: string;
     slotName: string;
@@ -60,6 +61,8 @@
     onclose: () => void;
     /** 送った結果。`ok` は null、それ以外は要素の横に出す理由の文。 */
     onresult: (text: string | null) => void;
+    /** 送信中になった・終わった（#470 レビュー。押し直しで作り直さない判定に使う）。 */
+    onsending?: (busy: boolean) => void;
   } = $props();
 
   const equipment = $derived(
@@ -271,6 +274,7 @@
     if (target.stage !== "confirm" || !row || disabled) return;
     keepOpen();
     stage = { stage: "sending" };
+    onsending?.(true);
     let ok = false;
     try {
       const result = await host.write(
@@ -295,6 +299,7 @@
       };
     }
     stage = { stage: "done" };
+    onsending?.(false);
     onresult(ok ? null : resultText);
     if (!alive) return;
     // 成功は 1 秒後に閉じる。それ以外は閉じない（見落とさない）。

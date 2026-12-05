@@ -320,6 +320,9 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
               case "operation_write": {
                 host.writes.push(structuredClone(args!.request));
                 if (host.writeLost) throw new Error("the answer was lost");
+                // 結果は受けた時点の設定で返す（遅い応答の間に次の要求の設定を替えられる）。
+                const outcome = host.writeOutcome,
+                  reason = host.writeReason;
                 if (host.writeDelayMs)
                   await new Promise((done) =>
                     setTimeout(done, host.writeDelayMs),
@@ -327,8 +330,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                 host.latest = {
                   id: `record-${host.writes.length}`,
                   state: "finished",
-                  outcome: host.writeOutcome,
-                  reason: host.writeReason,
+                  outcome,
+                  reason,
                   requestedAtMs: Date.UTC(2026, 10, 19, 1, 2, 3),
                   finishedAtMs: Date.UTC(2026, 10, 19, 1, 2, 4),
                   tag: "Plant.Run",
@@ -336,8 +339,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                   auditId: 42,
                 };
                 return {
-                  outcome: host.writeOutcome,
-                  reason: host.writeReason,
+                  outcome,
+                  reason,
                   tag: "Plant.Run",
                   value: true,
                   auditId: 42,
@@ -1997,6 +2000,58 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
       ),
     ).toHaveCount(1);
     await expect(placement.locator("[data-press-write-mark]")).toHaveCount(1);
+  });
+
+  test("pressing the same switch again while it sends keeps that send, and its slow answer does not clear a later mark (#470 review)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", switchShape: true });
+    await page.goto("/runtime.html");
+    await page.evaluate(() => {
+      (window as any).__runtimeHost.writeDelayMs = 2_500;
+    });
+    const id = "0199f700-0000-7000-8000-000000000002";
+    const placement = page.locator(pump).first();
+    const button = (index: number) =>
+      placement.locator(
+        `[data-press-write="running"][data-press-write-button="${index}"]`,
+      );
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    const writes = () =>
+      page.evaluate(() => (window as any).__runtimeHost.writes.length);
+    // 先の送信（運転、成功が遅れて返る）。
+    await button(0).click();
+    await popup.getByRole("button", { name: "実行" }).click();
+    await expect(popup.locator(".sending")).toBeVisible();
+    // 送信中に別のボタンを押し直しても小窓は作り直さず、送信中のまま。
+    await button(1).dispatchEvent("click");
+    await expect(popup).toHaveCount(1);
+    await expect(popup.locator(".sending")).toBeVisible();
+    await expect(popup.locator("[data-press-write-confirm]")).toHaveCount(0);
+    expect(await writes()).toBe(1);
+
+    // 送信中に小窓を閉じ、後の操作（停止）は拒否される。
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.writeDelayMs = 0;
+      host.writeOutcome = "failed";
+      host.writeReason = "WriteFailed";
+    });
+    await popup
+      .getByRole("button", { name: "小窓を閉じる", exact: false })
+      .click();
+    await expect(popup).toHaveCount(0);
+    await button(1).click();
+    await popup.getByRole("button", { name: "実行" }).click();
+    await expect(popup.locator("[data-press-write-result]")).toBeVisible();
+    await expect(placement.locator("[data-press-write-mark]")).toHaveCount(1);
+    expect(await writes()).toBe(2);
+    // 先の遅い成功が返っても、後の失敗の「!」は消えない。
+    await page.waitForTimeout(3_000);
+    await expect(placement.locator("[data-press-write-mark]")).toHaveCount(1);
+    expect(await writes()).toBe(2);
   });
 
   test("a switch the host blocks opens with the reason and sends nothing (#312 W2b)", async ({

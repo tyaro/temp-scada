@@ -20,7 +20,11 @@
     type PopupFrame,
     type PopupAnchor,
   } from "../preview-popups";
-  import type { PressWriteRequest } from "../press-write";
+  import {
+    pressResultCurrent,
+    pressWriteReopen,
+    type PressWriteRequest,
+  } from "../press-write";
   import PreviewWindow from "./PreviewWindow.svelte";
   import type { EquipmentContext } from "../symbol-slots";
   import type {
@@ -79,6 +83,21 @@
   const writeRequests = $state<Record<string, PressWriteRequest | undefined>>(
     {},
   );
+  // 送信中の入力の小窓の要求（小窓ごと）と、印ごとに最後に押した要求（#470 レビュー）。
+  const sendingWrites = new Map<string, PressWriteRequest>();
+  const latestPress = new Map<string, PressWriteRequest>();
+  function pressSending(
+    key: string,
+    request: PressWriteRequest,
+    busy: boolean,
+  ) {
+    if (busy) sendingWrites.set(key, request);
+    else if (sendingWrites.get(key) === request) sendingWrites.delete(key);
+  }
+  function pressResult(request: PressWriteRequest, text: string | null) {
+    if (pressResultCurrent(latestPress.get(request.mark), request))
+      onpressresult?.(request, text);
+  }
   const controllers = $state<
     Record<string, { cancel: () => void } | undefined>
   >({});
@@ -238,6 +257,15 @@
     }
     for (const controller of Object.values(controllers)) controller?.cancel();
     const key = popupKey({ targetId: id, kind: "write" });
+    // 切替スイッチの送信中に同じスイッチを押し直したら、作り直さず前面へ出すだけ。
+    if (
+      windows.some((w) => popupKey(w) === key) &&
+      pressWriteReopen(writeRequests[key], sendingWrites.get(key), request) ===
+        "front"
+    ) {
+      front(id, "write");
+      return;
+    }
     const box = origin.getBoundingClientRect(),
       base = root?.getBoundingClientRect();
     const anchor = base
@@ -252,6 +280,8 @@
     opener = origin;
     origins.delete(key);
     writeRequests[key] = request;
+    // 状態の proxy で持つ（小窓から返る要求と同じもので照合する）。
+    latestPress.set(request.mark, writeRequests[key]!);
     placements[key] = request.placement;
     openTarget(id, "write", 0, anchor);
     if (reopened && anchor && windows.some((w) => popupKey(w) === key))
@@ -290,6 +320,7 @@
     windows = closePopup(windows, id, kind);
     delete placements[key];
     delete writeRequests[key];
+    sendingWrites.delete(key);
     origins.delete(popupKey({ targetId: id, kind }));
     if (restore)
       void tick().then(() => {
@@ -331,7 +362,9 @@
       writeRequest={entry.kind === "write"
         ? writeRequests[popupKey(entry)]
         : undefined}
-      onpressresult={(request, text) => onpressresult?.(request, text)}
+      onpressresult={pressResult}
+      onpresssending={(request, busy) =>
+        pressSending(popupKey(entry), request, busy)}
       ondetail={entry.kind === "equipment"
         ? (origin) => showTuning(entry.targetId, origin)
         : undefined}

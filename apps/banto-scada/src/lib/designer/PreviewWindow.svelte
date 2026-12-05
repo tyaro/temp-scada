@@ -36,6 +36,7 @@
     ondetail,
     writeRequest,
     onpressresult,
+    onpresssending,
     onfront,
     onframe,
     onclose,
@@ -63,6 +64,8 @@
     writeRequest?: PressWriteRequest;
     /** 入力の小窓から送った結果（`ok` は null）。 */
     onpressresult?: (request: PressWriteRequest, text: string | null) => void;
+    /** 入力の小窓の送信中の始まりと終わり（#470 レビュー）。 */
+    onpresssending?: (request: PressWriteRequest, busy: boolean) => void;
     onfront: () => void;
     onframe: (frame: PopupFrame) => void;
     onclose: () => void;
@@ -369,7 +372,8 @@
       <div class="fit" bind:this={fitEl}>
         {#if operations && writeRequest && placement}
           <!-- 結果は押した要求に結び付ける（送信中に別の要素で押し直されても、前の結果を新しい要素の印にしない）。
-               切替スイッチ（W2b）は押すたびに作り直して、押したボタンの確認から始める。 -->
+               切替スイッチ（W2b）は押すたびに作り直して、押したボタンの確認から始める（送信中の押し直しは
+               PreviewPopups が作り直さずに前面へ出すだけ、#470 レビュー）。 -->
           {#each [writeRequest] as request (request.buttonIndex === undefined ? `${request.slotName}|${request.mark}|${request.epoch ?? ""}` : request)}
             <PressWriteEntry
               equipmentId={entry.targetId}
@@ -381,6 +385,7 @@
               {placement}
               {onclose}
               onresult={(text) => onpressresult?.(request, text)}
+              onsending={(busy) => onpresssending?.(request, busy)}
             />
           {/each}
         {/if}
