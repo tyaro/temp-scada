@@ -117,6 +117,8 @@
     if (!isEquipment || !fitEl || !headerEl) return;
     const header = headerEl,
       content = fitEl;
+    // 上限は表示域の高さで決まるので、表示域の高さが変われば合わせ直す。
+    const maxHeight = equipmentPopupMaxHeight({ height: area.height });
     // 同じ目標を書き直さない（枠で抑えられて届かない高さを繰り返し求めない）。
     let applied = -1;
     const fit = () =>
@@ -125,7 +127,7 @@
         const height = Math.ceil(
           header.offsetHeight + content.offsetHeight + 2 /* border */,
         );
-        const target = Math.min(equipmentPopupMaxHeight(area), height);
+        const target = Math.min(maxHeight, height);
         if (target === applied) return;
         applied = target;
         if (Math.abs(entry.frame.height - target) >= 1)

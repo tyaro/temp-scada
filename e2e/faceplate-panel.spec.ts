@@ -219,6 +219,16 @@ for (const theme of ["light", "dark"] as const)
         return overflow <= 1 && Math.abs(gap) <= 2;
       })
       .toBe(true);
+    // 低い画面では上限で抑えてスクロールし、画面の縦だけを広げると中身に合わせ直す。
+    await page.setViewportSize({ width: 1280, height: 560 });
+    await expect.poll(async () => (await fitGap()).overflow).toBeGreaterThan(1);
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await expect
+      .poll(async () => {
+        const { overflow, gap } = await fitGap();
+        return overflow <= 1 && Math.abs(gap) <= 2;
+      })
+      .toBe(true);
 
     const panel = popup.getByRole("region", { name: "機器の盤面" });
     await expect(panel).toHaveAttribute("data-faceplate-kind", "instrument");
