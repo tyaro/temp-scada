@@ -25,6 +25,19 @@
     type TuningTrendPen,
   } from "../tuning-trend";
   import { tuningCollections } from "../tuning-collections.svelte";
+  import {
+    TUNING_CSV_FALLBACK_PERIOD_MS,
+    TUNING_CSV_MAX_POINTS,
+    tuningCsv,
+    tuningCsvChunks,
+    tuningCsvFileName,
+    tuningCsvHasPoints,
+    tuningCsvPointOfSample,
+    tuningCsvReadSplitting,
+    type TuningCsvPoint,
+  } from "../tuning-trend-csv";
+  import { parseHistoryContract } from "../history-contract";
+  import { downloadBlob } from "../download";
 
   /**
    * チューニングの窓の中央のトレンド（instrument-faceplate §5、#311 F6）。
@@ -254,6 +267,110 @@
     axisError = undefined;
     axisOpen = false;
   }
+
+  /** 「CSV 出力」: 窓で集めた点と、記録のペンを履歴から読み直した点を書き出す。 */
+  let csvBusy = $state(false);
+  let csvError = $state<string>();
+  let csvAbort: AbortController | undefined;
+  let csvRequests = 0;
+  /** CSV の読みの待ち行列の鍵（窓ごと）。窓を閉じたら外す（空の行列を残さない）。 */
+  const csvKey = `tuning-csv:${uid}`;
+  onDestroy(() => {
+    csvAbort?.abort();
+    live?.retireRead(csvKey);
+  });
+  const collectedPoints = (): Map<string, TuningCsvPoint[]> =>
+    new Map(
+      collectedPens.map((pen) => [
+        pen.name,
+        collector
+          .samples(pen.name)
+          .map((s) => ({ tMs: s.tMs, value: s.value, quality: null })),
+      ]),
+    );
+  // 描いている範囲に点がある（記録のペンは読み直すまで分からないので、あれば使える）。
+  const csvReady = $derived(
+    visiblePens.some((pen) => recorded.has(pen.name)) ||
+      tuningCsvHasPoints(
+        visiblePens.filter((pen) => !recorded.has(pen.name)),
+        range,
+        // collected を依存に入れて、点が増えたら再計算する。
+        collected ? collectedPoints() : new Map(),
+      ),
+  );
+  async function exportCsv() {
+    if (csvBusy) return;
+    const shown = [...visiblePens];
+    // 読む間に context が変わっても（再取得で一時的に空になる）、押したときの
+    // 記録の対応で読む。
+    const mapping = new Map(recorded);
+    const at = {
+      startMs: Math.floor(range.startMs),
+      endMs: Math.ceil(range.endMs),
+    };
+    const points = collectedPoints();
+    const host = live;
+    const periods = new Map(
+      host?.context?.series.map((row) => [
+        row.seriesId,
+        row.live?.periodMs ?? TUNING_CSV_FALLBACK_PERIOD_MS,
+      ]) ?? [],
+    );
+    const controller = new AbortController();
+    csvAbort = controller;
+    csvBusy = true;
+    csvError = undefined;
+    try {
+      for (const pen of shown) {
+        const seriesId = mapping.get(pen.name);
+        if (seriesId === undefined) continue;
+        if (!host) throw Error("no host");
+        const rows: TuningCsvPoint[] = [];
+        for (const chunk of tuningCsvChunks(at, periods.get(seriesId))) {
+          // 周期は今の記録のもの（無ければ 1 秒）なので、昔の区間がより細かく
+          // 記録されていて上限を超えたら、区間を分けて読み直す。
+          const read = await tuningCsvReadSplitting(chunk, async (part) => {
+            const query = parseHistoryContract({
+              version: 1,
+              kind: "query",
+              requestId: `tuning-csv-${uid}-${++csvRequests}`,
+              seriesIds: [seriesId],
+              fromMs: part.fromMs,
+              toMs: part.toMs,
+              mode: "raw",
+              maxPointsPerSeries: TUNING_CSV_MAX_POINTS,
+            });
+            if (query.kind !== "query") throw Error("query");
+            const result = await host.read(csvKey, query, controller.signal);
+            const row = result.series.find(
+              (item) => item.seriesId === seriesId,
+            );
+            if (result.status !== "ready" || !row || row.status !== "ready")
+              throw Error("not ready");
+            // 区間（segment）が変わっても 1 本の列にまとめる。
+            return row.raw.map(tuningCsvPointOfSample);
+          });
+          rows.push(...read);
+        }
+        points.set(pen.name, rows);
+      }
+      if (controller.signal.aborted) return;
+      const csv = tuningCsv(shown, at, points);
+      downloadBlob(
+        new Blob([csv], { type: "text/csv;charset=utf-8" }),
+        tuningCsvFileName(equipmentId, Date.now()),
+      );
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      csvError = "CSV を書き出せませんでした（履歴を読めませんでした）";
+      void error;
+    } finally {
+      if (csvAbort === controller) {
+        csvAbort = undefined;
+        csvBusy = false;
+      }
+    }
+  }
   let listOpen = $state(false);
   const collections = $derived(tuningCollections.entries);
 
@@ -329,6 +446,12 @@
       >
       <button
         type="button"
+        data-tuning-trend-csv
+        disabled={csvBusy || !csvReady}
+        onclick={exportCsv}>{csvBusy ? "読込中" : "CSV 出力"}</button
+      >
+      <button
+        type="button"
         aria-expanded={listOpen}
         aria-controls={`${uid}-collections`}
         data-tuning-collections-toggle
@@ -346,6 +469,7 @@
         </span>
       {/if}
     </div>
+    {#if csvError}<p class="error" role="alert">{csvError}</p>{/if}
     {#if axisOpen}
       <form
         class="axes"

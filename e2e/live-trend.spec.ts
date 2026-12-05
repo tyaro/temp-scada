@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import base from "../examples/trend.project.json" with { type: "json" };
 import instrument from "../examples/instrument-faceplate.project.json" with { type: "json" };
@@ -160,25 +161,46 @@ async function mockHost(
                     source: "real",
                   },
                 ],
-                raw: [],
-                bins: edges.slice(0, n).map((fromMs, i) => {
-                  const gap = fromMs >= gapFrom;
-                  // bool: 0 / 1 in runs of 10 s; number: the given value.
-                  const v = bool
-                    ? Math.floor(fromMs / 10_000) % 2
-                    : (o.value ?? 1);
-                  return {
-                    fromMs,
-                    toMs: edges[i + 1],
-                    min: gap ? null : v,
-                    max: gap ? null : v,
-                    validCount: gap ? 0 : 2,
-                    invalidCount: 0,
-                    state: gap ? "gap" : "complete",
-                    segmentId,
-                    source: "real",
-                  };
-                }),
+                // 生の読み（mode: "raw"）は昇順の 3 点（最後の点は品質 bad）。
+                raw:
+                  query.mode === "raw"
+                    ? [1, 2, 3].map((k) => ({
+                        seriesId,
+                        segmentId,
+                        recordId: { sessionId: "sess", sequence: k },
+                        clockEpoch: "epoch",
+                        sampleTimeMs: query.toMs - (4 - k) * 1000,
+                        sourceTimeMs:
+                          k === 3 ? null : query.toMs - (4 - k) * 1000,
+                        ingestedAtMs: query.toMs - (4 - k) * 1000,
+                        quality: k === 3 ? "bad" : "good",
+                        source: "real",
+                        value:
+                          k === 3 ? null : bool ? true : (o.value ?? 1) + k,
+                        reason: k === 3 ? "bad" : null,
+                      }))
+                    : [],
+                bins:
+                  query.mode === "raw"
+                    ? []
+                    : edges.slice(0, n).map((fromMs, i) => {
+                        const gap = fromMs >= gapFrom;
+                        // bool: 0 / 1 in runs of 10 s; number: the given value.
+                        const v = bool
+                          ? Math.floor(fromMs / 10_000) % 2
+                          : (o.value ?? 1);
+                        return {
+                          fromMs,
+                          toMs: edges[i + 1],
+                          min: gap ? null : v,
+                          max: gap ? null : v,
+                          validCount: gap ? 0 : 2,
+                          invalidCount: 0,
+                          state: gap ? "gap" : "complete",
+                          segmentId,
+                          source: "real",
+                        };
+                      }),
                 coverage:
                   gapFrom < query.toMs
                     ? [
@@ -1140,6 +1162,76 @@ test("the tuning window draws a recorded slot from the history and live (#311 F6
   // 閉じると記録のペンの表示をやめる（購読は猶予の後に外れる）。
   await window.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(window).toHaveCount(0);
+});
+
+// #311 F6d: 「CSV 出力」は記録のペンの描いている範囲を履歴から生で読み直して書き出す。
+test("the tuning window exports a recorded pen read again from the history (#311 F6d)", async ({
+  page,
+}) => {
+  const tic = "0199f900-0000-7000-8000-000000000201";
+  const pv: ContextSeries = {
+    seriesId: "s:pv",
+    label: "Sample.Loop1.PV",
+    live: {
+      segmentId: "seg:pv",
+      valueType: "number",
+      unit: "℃",
+      periodMs: 1000,
+    },
+  };
+  await open(page, instrument, [pv], instrument.manifest.projectId);
+  await page
+    .getByTestId("operator-frame")
+    .locator('g[data-object-id="0199f900-0000-7000-8000-000000000501"]')
+    .first()
+    .click();
+  await page
+    .locator(`[data-preview-popup="${tic}"][data-popup-kind="equipment"]`)
+    .getByRole("button", { name: "詳細", exact: true })
+    .click();
+  const window = page.locator(
+    `[data-preview-popup="${tic}"][data-popup-kind="tuning"]`,
+  );
+  const trend = window.getByRole("region", { name: "トレンド" });
+  const button = trend.locator("[data-tuning-trend-csv]");
+  await expect(button).toBeEnabled();
+  await advance(page, 0);
+  // 常時表示の読取を先に済ませる（生の読みだけを数える）。
+  await liveHost(page, "replyAll", { value: 70 });
+  const downloading = page.waitForEvent("download");
+  await button.click();
+  await expect(button).toBeDisabled();
+  await expect(button).toHaveText("読込中");
+  // 1 時間を周期 1 秒で 2000 点ずつに分け、1 区間ずつ読む。
+  const rawQueries = async () =>
+    (await openQueries(page)).filter((q) => q.mode === "raw");
+  await expect.poll(async () => (await rawQueries()).length).toBe(1);
+  const first = (await rawQueries())[0];
+  expect(first.seriesIds).toEqual(["s:pv"]);
+  expect(first.toMs - first.fromMs).toBe(2_000_000);
+  expect(first.maxPointsPerSeries).toBeLessThanOrEqual(2000);
+  await liveHost(page, "replyAll", { value: 70 });
+  await expect.poll(async () => (await rawQueries()).length).toBe(1);
+  const second = (await rawQueries())[0];
+  expect(second.fromMs).toBe(first.toMs);
+  expect(second.toMs - second.fromMs).toBe(1_600_000);
+  await liveHost(page, "replyAll", { value: 70 });
+  const download = await downloading;
+  expect(download.suggestedFilename()).toMatch(
+    /^tuning-0199f900-0000-7000-8000-000000000201-\d{8}-\d{6}\.csv$/,
+  );
+  const text = (await readFile((await download.path())!, "utf8")).replace(
+    "﻿",
+    "",
+  );
+  const rows = text.trimEnd().split("\r\n");
+  expect(rows[0]).toBe("時刻,PV [℃],PV 品質,SV [℃],SV 品質,MV [%],MV 品質");
+  expect(rows).toHaveLength(7);
+  expect(rows[1]).toMatch(
+    /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3},71,good,,,,$/,
+  );
+  expect(rows[6]).toMatch(/,,bad,,,,$/);
+  await expect(button).toHaveText("CSV 出力");
 });
 
 // #311 F6c レビュー: 「開始」の後に記録の context が届き、全部の slot が記録の

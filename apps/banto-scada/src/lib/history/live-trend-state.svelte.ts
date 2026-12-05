@@ -9,6 +9,7 @@ import {
   type LiveTrendShow,
   type LiveTrendView,
 } from "./live-trend-controller";
+import type { HistoryQuery, HistoryResult } from "../history-contract";
 import { livePathOfKey, livePathRank } from "./live-demand";
 import type { HistoryContext } from "./workspace-model";
 
@@ -26,6 +27,18 @@ export interface LiveTrendHost {
   readonly context: HistoryContext | undefined;
   show(placement: LiveTrendShow): void;
   hide(key: string): void;
+  /**
+   * 履歴を 1 回読む（チューニングの窓の CSV 出力、F6d1）。常時表示と同じ待ち行列に
+   * `placement` の鍵で並ぶので、履歴の窓の検索が先に走り、ホストへは同時に 1 本まで。
+   * 返事は契約で検証し、問い合わせと合わない返事・読めない履歴は投げる。
+   */
+  read(
+    placement: string,
+    query: HistoryQuery,
+    signal: AbortSignal,
+  ): Promise<HistoryResult>;
+  /** `read` の持ち主（窓）が閉じた: その鍵の待ち行列を外す（読み中・待ちも止める）。 */
+  retireRead(placement: string): void;
 }
 
 /** The controller and its host, made by the shell (Runtime / desktop Editor). */
@@ -74,6 +87,12 @@ export function createLiveTrendState(
     hide(key) {
       pending = pending.filter((p) => p.key !== key);
       controller.hide(key);
+    },
+    read(placement, query, signal) {
+      return controller.read(placement, query, signal);
+    },
+    retireRead(placement) {
+      controller.retireRead(placement);
     },
   };
   return {

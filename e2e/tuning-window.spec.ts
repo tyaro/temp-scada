@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import instrument from "../examples/instrument-faceplate.project.json" with { type: "json" };
 import fixtures from "../examples/read-display-cases.json" with { type: "json" };
@@ -523,4 +524,53 @@ test("with three pens the axis owners are named and the cursor reads real values
   await expect(legend).toContainText("MV（この窓で収集）");
   await pointLatest();
   await expect(mvValue()).toContainText("750");
+});
+
+// #311 F6d: 「CSV 出力」。窓で集めた点だけのとき、履歴は読まずに書き出す。
+test("the tuning trend exports the collected pens as CSV", async ({ page }) => {
+  await page.clock.install();
+  await start(page, "light");
+  expect(
+    await send(page, 2, {
+      "TIC-01.pv": 25,
+      "TIC-01.sv": 250,
+      "TIC-01.mv": 750,
+      "TIC-01.mode": 2,
+    }),
+  ).toBe(true);
+  const popup = await openFromPlacement(page, tic.id);
+  await popup.getByRole("button", { name: "詳細", exact: true }).click();
+  const window = tuningWindow(page, tic.id);
+  const trend = window.getByRole("region", { name: "トレンド" });
+  const button = trend.locator("[data-tuning-trend-csv]");
+  // 点がまだ無い間は押せない。
+  await expect(button).toBeDisabled();
+  const t = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(t + 2000);
+  await trend.locator("[data-tuning-trend-start]").click();
+  await page.clock.runFor(3000);
+  await expect(trend.locator("[data-tuning-trend-state]")).toContainText(
+    "4 点",
+  );
+  await expect(button).toBeEnabled();
+  const downloading = page.waitForEvent("download");
+  await button.click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toMatch(
+    new RegExp(`^tuning-${tic.id}-\\d{8}-\\d{6}\\.csv$`),
+  );
+  const text = (await readFile((await download.path())!, "utf8")).replace(
+    "﻿",
+    "",
+  );
+  const rows = text.trimEnd().split("\r\n");
+  expect(rows[0]).toMatch(
+    /^時刻,PV( \[.*\])?,PV 品質,SV.*,SV 品質,MV.*,MV 品質$/,
+  );
+  expect(rows).toHaveLength(5);
+  // 窓で集めた値には品質が無い。
+  expect(rows[1]).toMatch(
+    /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3},25,,250,,750,$/,
+  );
+  await expect(trend.getByRole("alert")).toHaveCount(0);
 });

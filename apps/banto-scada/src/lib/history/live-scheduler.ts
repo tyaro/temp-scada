@@ -180,6 +180,11 @@ export class LiveQueryScheduler {
     return this.#active ? 1 : 0;
   }
 
+  /** Placements that have a queue (empty ones included, until `cancel`). */
+  get placements(): number {
+    return this.#queues.size;
+  }
+
   /** Entries waiting, for all placements. */
   get waiting(): number {
     let n = 0;

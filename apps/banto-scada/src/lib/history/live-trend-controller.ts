@@ -340,6 +340,40 @@ export class LiveTrendController {
     void this.#sync();
   }
 
+  /**
+   * One read outside the always-on placements (the tuning window's CSV export,
+   * instrument-faceplate §5 F6d1). It waits in the same scheduler as the
+   * placements under its own `placement` key (one normal slot: a new read
+   * replaces a waiting one), so the HistoryWorkspace search still goes first
+   * and the host holds at most one of these queries. `signal` withdraws it.
+   */
+  read(
+    placement: string,
+    query: HistoryQuery,
+    signal: AbortSignal,
+  ): Promise<HistoryResult> {
+    return this.#scheduler.submit(
+      placement,
+      { kind: "normal" },
+      (inner) => this.#run(query, inner),
+      { signal },
+    );
+  }
+
+  /**
+   * The owner of `read`'s `placement` is gone (the tuning window closed): drop
+   * its queue, waiting and running reads included. An emptied queue otherwise
+   * stays in the scheduler's turn order until `cancel`.
+   */
+  retireRead(placement: string): void {
+    this.#scheduler.cancel(placement);
+  }
+
+  /** Read-only diagnostics: placements with a queue in the scheduler. */
+  get queuedPlacements(): number {
+    return this.#scheduler.placements;
+  }
+
   /** The HistoryWorkspace's own search waits or runs (§2.3). */
   workspaceBusy(busy: boolean): void {
     this.#scheduler.workspaceBusy(busy);

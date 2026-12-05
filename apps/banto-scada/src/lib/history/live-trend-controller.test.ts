@@ -646,6 +646,77 @@ describe("history", () => {
     await flush();
     expect(h.calls).toHaveLength(1);
   });
+
+  it("queues one-off reads (the tuning window's CSV) behind the search, one at a time, and withdraws only the closed window's (#464 review)", async () => {
+    const h = harness();
+    const raw = (requestId: string) =>
+      ({
+        version: 1,
+        kind: "query",
+        requestId,
+        seriesIds: ["s:1"],
+        fromMs: T0 - 60_000,
+        toMs: T0,
+        mode: "raw",
+        maxPointsPerSeries: 2000,
+      }) as HistoryQuery;
+    h.controller.workspaceBusy(true);
+    const a = new AbortController();
+    const b = new AbortController();
+    const readA = h.controller.read("csv:a", raw("a"), a.signal);
+    const readB = h.controller.read("csv:b", raw("b"), b.signal);
+    const settledA = readA.catch((error: Error) => error.name);
+    const settledB = readB.catch((error: Error) => error.name);
+    await vi.advanceTimersByTimeAsync(5000);
+    // 履歴の窓の検索が先。
+    expect(h.calls).toHaveLength(0);
+    h.controller.workspaceBusy(false);
+    await flush();
+    // ホストへは 1 本ずつ。
+    expect(h.calls.map((c) => c.query.requestId)).toEqual(["a"]);
+    // 待っている窓を閉じると、その窓の読みだけが外れる。
+    b.abort();
+    expect(await settledB).toBe("AbortError");
+    expect(h.calls[0].signal.aborted).toBe(false);
+    // 読んでいる窓を閉じると、その問い合わせを取り消す。
+    a.abort();
+    expect(await settledA).toBe("AbortError");
+    expect(h.calls[0].signal.aborted).toBe(true);
+    await flush();
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it("drops a closed window's read queue, after a finished read too (#464 review)", async () => {
+    const h = harness();
+    const query = {
+      version: 1,
+      kind: "query",
+      requestId: "a",
+      seriesIds: ["s:1"],
+      fromMs: T0 - 60_000,
+      toMs: T0,
+      mode: "raw",
+      maxPointsPerSeries: 2000,
+    } as HistoryQuery;
+    const read = h.controller
+      .read("csv:a", query, new AbortController().signal)
+      .catch(() => "settled");
+    await flush();
+    h.calls[0].resolve(Error("not a reply"));
+    await read;
+    // 読み終えても行列は残り、窓を閉じたら外れる。
+    expect(h.controller.queuedPlacements).toBe(1);
+    h.controller.retireRead("csv:a");
+    expect(h.controller.queuedPlacements).toBe(0);
+    // 待っている読みも、閉じれば外れる。
+    h.controller.workspaceBusy(true);
+    const waiting = h.controller
+      .read("csv:b", { ...query, requestId: "b" }, new AbortController().signal)
+      .catch((error: Error) => error.name);
+    h.controller.retireRead("csv:b");
+    expect(await waiting).toBe("AbortError");
+    expect(h.controller.queuedPlacements).toBe(0);
+  });
 });
 
 describe("placements and demand", () => {
