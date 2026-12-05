@@ -293,10 +293,54 @@ export function validateEquipment(project: Project, ids: Set<string>) {
       bound.add(binding.slotName);
     }
   }
+  validateTableEquipmentSlots(project, types);
 }
 
-export interface EquipmentUsage extends SymbolUsage {
+/**
+ * 画面直下の表のセルの `equipmentSlot`（#312 W3a）: 機器が台帳にあり、その種別に
+ * slot があること。状態の色は bool・state の slot だけ。Rust の
+ * `validate_table_equipment_slots` と同じ順と文言。
+ */
+function validateTableEquipmentSlots(
+  project: Project,
+  types: ReadonlyMap<string, EquipmentType>,
+) {
+  for (const screen of project.screens)
+    for (const object of screen.objects) {
+      if (object.shape.type !== "table") continue;
+      for (const cell of object.shape.cells.flat()) {
+        const target = cell.equipmentSlot;
+        if (!target) continue;
+        const equipment = project.equipment?.find(
+          (item) => item.id === target.equipmentId,
+        );
+        if (!equipment) throw new Error("表のセルの機器が見つかりません");
+        const slot = types
+          .get(equipment.typeId)
+          ?.slots.find((item) => item.name === target.slotName);
+        if (!slot) throw new Error("表のセルの機器の種別にslotがありません");
+        if (cell.stateColors && !isStateSlotType(slot.type))
+          throw new Error("状態の色に従う指定にはboolかstateのslotが必要です");
+      }
+    }
+}
+
+export interface EquipmentUsage extends Omit<SymbolUsage, "symbolId"> {
   equipmentId: string;
+  /** Symbol 配置の定義。画面直下の表（セルの `equipmentSlot`、#312 W3a）は無し。 */
+  symbolId?: string;
+}
+/** 画面直下の表のセルがこの機器の slot を指すか（#312 W3a）。 */
+export function tableUsesEquipment(
+  shape: Project["screens"][number]["objects"][number]["shape"],
+  equipmentId: string,
+): boolean {
+  return (
+    shape.type === "table" &&
+    shape.cells.some((row) =>
+      row.some((cell) => cell.equipmentSlot?.equipmentId === equipmentId),
+    )
+  );
 }
 /** Derived index: hidden and locked placements in every screen remain usages. */
 export function equipmentUsages(
@@ -307,12 +351,15 @@ export function equipmentUsages(
     [...screen.objects]
       .sort((a, b) => a.order - b.order)
       .flatMap((object) =>
-        object.shape.type === "symbol" &&
-        object.shape.equipmentId === equipmentId
+        (object.shape.type === "symbol" &&
+          object.shape.equipmentId === equipmentId) ||
+        tableUsesEquipment(object.shape, equipmentId)
           ? [
               {
                 equipmentId,
-                symbolId: object.shape.symbolId,
+                ...(object.shape.type === "symbol"
+                  ? { symbolId: object.shape.symbolId }
+                  : {}),
                 screenId: screen.id,
                 screenName: screen.name,
                 objectId: object.id,

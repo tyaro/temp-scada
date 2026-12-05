@@ -1608,6 +1608,7 @@
                   <TableCellStates
                     shape={selected.shape}
                     definition={activeDefinition}
+                    equipment={project}
                   />
                 </div>
                 <label class="banto-field banto-field--stacked"

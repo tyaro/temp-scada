@@ -572,18 +572,48 @@
                         "stateColors": { "$ref": "#/$defs/stateTextColors" },
                         "boolDisplay": { "$ref": "#/$defs/textBoolDisplay" },
                         "stateTarget": { "enum": ["text", "fill"] },
-                        "press": { "const": "write" }
+                        "press": { "const": "write" },
+                        "equipmentSlot": {
+                          "type": "object",
+                          "properties": {
+                            "equipmentId": { "$ref": "#/$defs/id" },
+                            "slotName": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+                              "not": {
+                                "pattern": "[^A-Za-z0-9_]"
+                              }
+                            }
+                          },
+                          "required": ["equipmentId", "slotName"],
+                          "additionalProperties": false
+                        }
                       },
                       "required": ["text"],
                       "dependentRequired": {
-                        "stateColors": ["slotBinding"],
-                        "press": ["slotBinding"],
                         "boolDisplay": ["binding"]
+                      },
+                      "dependentSchemas": {
+                        "stateColors": {
+                          "anyOf": [
+                            { "required": ["slotBinding"] },
+                            { "required": ["equipmentSlot"] }
+                          ]
+                        },
+                        "press": {
+                          "anyOf": [
+                            { "required": ["slotBinding"] },
+                            { "required": ["equipmentSlot"] }
+                          ]
+                        }
                       },
                       "not": {
                         "anyOf": [
                           { "required": ["binding", "slotBinding"] },
-                          { "required": ["boolDisplay", "format"] }
+                          { "required": ["boolDisplay", "format"] },
+                          { "required": ["equipmentSlot", "binding"] },
+                          { "required": ["equipmentSlot", "slotBinding"] },
+                          { "required": ["equipmentSlot", "boolDisplay"] }
                         ]
                       },
                       "additionalProperties": false

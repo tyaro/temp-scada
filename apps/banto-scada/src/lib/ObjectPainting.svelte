@@ -4,6 +4,7 @@
   import { resolveScreenStatePaint, resolveStatePaint } from "./state-color";
   import {
     resolveSymbolSlot,
+    resolveTableEquipmentSlot,
     symbolEquipmentSlot,
     type EquipmentContext,
   } from "./symbol-slots";
@@ -253,6 +254,10 @@
         )
       : undefined}
     {readings}
+    tableSlots={!ownerDefinition && object.shape.type === "table"
+      ? (slotName, equipmentId) =>
+          resolveTableEquipmentSlot(equipmentId, slotName, equipmentContext)
+      : undefined}
     {onsummary}
     stateColor={ownPaint.color}
     stateColorBlink={ownPaint.blink}

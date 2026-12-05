@@ -7,6 +7,7 @@ import {
   serializeProject,
   type Project,
   type ScreenObject,
+  type Shape,
 } from "./project";
 export const CLIPBOARD_LIMIT = 4 * 1024 * 1024;
 export const IMAGE_CLIPBOARD_LIMIT = 32 * 1024 * 1024;
@@ -96,7 +97,9 @@ export function parseClipboard(text: string): ObjectClipboard {
     project.equipmentTypes?.length ||
     project.screens.some((screen) =>
       screen.objects.some(
-        (object) => object.shape.type === "symbol" && object.shape.equipmentId,
+        (object) =>
+          (object.shape.type === "symbol" && object.shape.equipmentId) ||
+          tableCellsUseEquipment(object.shape),
       ),
     )
   )
@@ -261,7 +264,9 @@ export function copyObjectSnapshot(
   ]);
   if (
     [...objects, ...dependencyScreens.flatMap((screen) => screen.objects)].some(
-      (object) => object.shape.type === "symbol" && object.shape.equipmentId,
+      (object) =>
+        (object.shape.type === "symbol" && object.shape.equipmentId) ||
+        tableCellsUseEquipment(object.shape),
     )
   )
     throw new Error(
@@ -389,4 +394,12 @@ export function serializeObjectClipboard(
   );
   parseClipboard(text);
   return text;
+}
+
+/** 画面直下の表のセルが機器の slot を指す（#312 W3a。機器の関連付けと同じく写さない）。 */
+function tableCellsUseEquipment(shape: Shape): boolean {
+  return (
+    shape.type === "table" &&
+    shape.cells.some((row) => row.some((cell) => cell.equipmentSlot))
+  );
 }

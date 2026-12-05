@@ -1,5 +1,6 @@
 import type {
   NumericFormat,
+  StateTextColors,
   TableCell,
   TableShape,
   TagBinding,
@@ -81,16 +82,23 @@ export function validateTableShape(shape: TableShape) {
       if (cell.binding !== undefined && cell.slotBinding !== undefined)
         throw new Error("表のセルにタグとslotを同時には結合できません");
       if (
-        cell.format !== undefined &&
-        cell.binding === undefined &&
-        cell.slotBinding === undefined
+        cell.equipmentSlot !== undefined &&
+        (cell.binding !== undefined ||
+          cell.slotBinding !== undefined ||
+          cell.boolDisplay !== undefined)
       )
+        throw new Error(
+          "表のセルの機器のslotはタグ・slot・bool表示と同時に持てません",
+        );
+      const slotCell =
+        cell.slotBinding !== undefined || cell.equipmentSlot !== undefined;
+      if (cell.format !== undefined && cell.binding === undefined && !slotCell)
         throw new Error(
           "表のセルの書式はタグかslotのあるセルだけに付けられます",
         );
-      if (cell.press !== undefined && cell.slotBinding === undefined)
+      if (cell.press !== undefined && !slotCell)
         throw new Error("押すと書く指定はslotのあるセルだけに付けられます");
-      if (cell.stateColors !== undefined && cell.slotBinding === undefined)
+      if (cell.stateColors !== undefined && !slotCell)
         throw new Error(
           "表のセルの取得不能の色はslotのあるセルだけに付けられます",
         );
@@ -404,8 +412,15 @@ export interface TableSlotGrids {
 export interface TableCellState {
   boolDisplay?: TextBoolDisplay;
   stateTarget?: "text" | "fill";
-  /** 押すとその場で書く（#312 W1a。Symbol 定義の slot のセルだけ）。 */
+  /** 押すとその場で書く（#312 W1a・W3a。slot か機器の slot のセルだけ）。 */
   press?: "write";
+  /** 画面の表のセルが表す機器の slot（#312 W3a。タグとは同時に持てない）。 */
+  equipmentSlot?: { equipmentId: string; slotName: string };
+  /**
+   * 機器の slot のセルの保存済みの状態の色。Inspector では作らず、同じ機器・slot
+   * のままなら保つ（`parseTableCellStates` が機器・slot を替えたら外す）。
+   */
+  stateColors?: StateTextColors;
 }
 
 /**
@@ -435,17 +450,26 @@ export function buildTableCells(
       // bool の表示は画面の表のタグのあるセルだけ（Symbol 定義では持たない）。
       const boolDisplay =
         !slotGrids && binding ? state?.boolDisplay : undefined;
+      // 機器の slot は画面の表のセルだけ（#312 W3a）。
+      const equipmentSlot = !slotGrids ? state?.equipmentSlot : undefined;
+      const savedStateColors = equipmentSlot ? state?.stateColors : undefined;
       const stateTarget =
-        boolDisplay || unknownColor ? state?.stateTarget : undefined;
+        boolDisplay || unknownColor || savedStateColors
+          ? state?.stateTarget
+          : undefined;
+      if (binding && equipmentSlot)
+        throw new Error(
+          `セルのタグの${where}は機器のslotを割り当てたセルです。タグか機器のslotのどちらかを外してください`,
+        );
       if (boolDisplay && format && Object.keys(format).length)
         throw new Error(
           `セルの書式の${where}はbool の表示を使うセルです。書式を消すか、bool の表示を使わないにしてください`,
         );
-      if (format && !binding && !slotBinding)
+      if (format && !binding && !slotBinding && !equipmentSlot)
         throw new Error(
           slotGrids
             ? `セルの書式の${where}はslotのないセルです。書式はslotのあるセルだけに付けてください`
-            : `セルの書式の${where}はタグのないセルです。書式はタグのあるセルだけに付けてください`,
+            : `セルの書式の${where}はタグも機器のslotもないセルです。書式はタグか機器のslotのあるセルだけに付けてください`,
         );
       if (
         unknownColor &&
@@ -460,11 +484,18 @@ export function buildTableCells(
         ...(colors[r]?.[c] ? { color: colors[r][c] } : {}),
         ...(binding ? { binding } : {}),
         ...(slotBinding ? { slotBinding } : {}),
-        ...(unknownColor ? { stateColors: { unknownColor } } : {}),
+        ...(equipmentSlot ? { equipmentSlot: { ...equipmentSlot } } : {}),
+        ...(unknownColor
+          ? { stateColors: { unknownColor } }
+          : savedStateColors
+            ? { stateColors: { ...savedStateColors } }
+            : {}),
         ...(format && Object.keys(format).length ? { format } : {}),
         ...(boolDisplay ? { boolDisplay } : {}),
         ...(stateTarget ? { stateTarget } : {}),
-        ...(slotBinding && state?.press ? { press: state.press } : {}),
+        ...((slotBinding || equipmentSlot) && state?.press
+          ? { press: state.press }
+          : {}),
       };
     }),
   );

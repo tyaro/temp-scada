@@ -54,6 +54,10 @@ export function validateSymbolSlots(project: Project) {
       }
       if (object.shape.type === "table") {
         for (const cell of object.shape.cells.flat()) {
+          if (cell.equipmentSlot && definition)
+            throw new Error(
+              "表のセルの機器のslotは画面直下の表だけに設定できます",
+            );
           if (!cell.slotBinding) continue;
           if (!definition)
             throw new Error("表のセルのslotは共有定義内の表だけに設定できます");
@@ -140,6 +144,30 @@ export function resolveEquipmentSlot(
       binding.externalName,
     ) ?? slotPresentation("disconnected")
   );
+}
+
+/**
+ * 画面直下の表の `equipmentSlot` のセル（#312 W3a）の読取と slot の定義。
+ * 宣言の型は無いので、機器の種別の slot の型で読む（保存時の検査で機器と slot の
+ * 存在は保証されるが、描画は fail closed にする）。
+ */
+export function resolveTableEquipmentSlot(
+  equipmentId: string | undefined,
+  slotName: string,
+  context?: EquipmentContext,
+): { display: SlotPresentation; slot?: EquipmentSlot; code?: string } {
+  const equipment = context?.equipment?.find((item) => item.id === equipmentId);
+  if (!equipment) return { display: slotPresentation("unbound") };
+  const slot = context?.equipmentTypes
+    ?.find((item) => item.id === equipment.typeId)
+    ?.slots.find((item) => item.name === slotName);
+  if (!slot)
+    return { display: slotPresentation("missingSlot"), code: equipment.code };
+  return {
+    display: resolveEquipmentSlot(equipment.id, slotName, slot.type, context),
+    slot,
+    code: equipment.code,
+  };
 }
 
 /**

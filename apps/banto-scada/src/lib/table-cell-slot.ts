@@ -23,11 +23,21 @@ import {
 export interface ResolvedTableSlot {
   display: SlotPresentation;
   slot?: EquipmentSlot;
+  /** 機器番号（画面直下の表の `equipmentSlot` のセルだけ。ツールチップに添える）。 */
+  code?: string;
 }
-/** slot 名から読取と定義を返す（Symbol 配置ごとに ObjectPainting が作る）。 */
-export type TableSlotResolver = (slotName: string) => ResolvedTableSlot;
+/**
+ * slot 名から読取と定義を返す。Symbol 配置ごと（`slotBinding` のセル、機器は
+ * 配置のもの）と、画面直下の表（`equipmentSlot` のセル、#312 W3a。機器は
+ * セルのもの）に ObjectPainting が作る。
+ */
+export type TableSlotResolver = (
+  slotName: string,
+  equipmentId?: string,
+) => ResolvedTableSlot;
 
 export interface TableCellSlotView {
+  /** ツールチップの名前（`equipmentSlot` のセルは機器番号を前に添える）。 */
   slotName: string;
   text: string;
   /** 読取の状態（定義された状態が不明ならその理由）。 */
@@ -49,9 +59,12 @@ export function tableCellSlotView(
   cell: TableCell,
   resolve?: TableSlotResolver,
 ): TableCellSlotView | undefined {
-  const slotName = cell.slotBinding?.slotName;
+  const slotName = cell.slotBinding?.slotName ?? cell.equipmentSlot?.slotName;
   if (slotName === undefined) return undefined;
-  const { display, slot } = resolve?.(slotName) ?? {
+  const { display, slot, code } = resolve?.(
+    slotName,
+    cell.equipmentSlot?.equipmentId,
+  ) ?? {
     display: slotPresentation("unbound"),
   };
   const evaluation = definedSlotState(slot, display);
@@ -60,7 +73,7 @@ export function tableCellSlotView(
       ? evaluation
       : undefined;
   return {
-    slotName,
+    slotName: code === undefined ? slotName : `${code} ${slotName}`,
     text: defined
       ? slotStateText(defined)
       : formatSlotText(display, cell.format),
