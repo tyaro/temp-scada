@@ -202,8 +202,18 @@
       : null,
   );
 
+  /**
+   * 成功の後の「1 秒後に閉じる」をやめる。成功の表示の間に入力を変えたり
+   * 次の操作を始めたら、小窓を閉じない（次の結果を隠さない）。
+   */
+  function keepOpen() {
+    clearTimeout(closeTimer);
+    closeTimer = undefined;
+  }
+
   /** 確認の段へ進める（入力は検査を通ったときだけ）。 */
   async function ask(choice: OperationChoice) {
+    keepOpen();
     if (!row || !equipment || !display || disabled) return;
     let expectedValue: boolean | number;
     if ("buttonIndex" in choice) {
@@ -234,6 +244,7 @@
   async function send() {
     const target = stage;
     if (target.stage !== "confirm" || !row || disabled) return;
+    keepOpen();
     stage = { stage: "sending" };
     let ok = false;
     try {
@@ -272,6 +283,7 @@
     if (pressEnterAction(stage, event) === "confirm") void ask({ input: text });
   }
   function changed() {
+    keepOpen();
     // 確認の後に入力を変えたら確認を消して入力へ戻る。
     if (stage.stage === "confirm" || stage.stage === "done")
       stage = { stage: "input" };

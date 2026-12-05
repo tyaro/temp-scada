@@ -1791,6 +1791,34 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     ).toHaveCount(0);
   });
 
+  test("a press write popup stays open when the value is edited during the success display (#312 W1b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", pressWrite: true });
+    await page.goto("/runtime.html");
+    const id = "0199f700-0000-7000-8000-000000000002";
+    await page
+      .locator(pump)
+      .first()
+      .locator('[data-press-write="current"]')
+      .click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    const input = popup.getByRole("textbox");
+    await input.fill("40");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(popup.locator("[data-press-write-result]")).toContainText(
+      "書込みました",
+    );
+    // 成功の表示の間（1 秒）に入力を変えると、閉じる予定をやめる。
+    await input.fill("41");
+    await page.waitForTimeout(1_500);
+    await expect(popup).toBeVisible();
+    await expect(input).toHaveValue("41");
+  });
+
   test("a press write bool Text chooses a button and asks with 取消 focused (#312 W1b)", async ({
     page,
   }) => {
