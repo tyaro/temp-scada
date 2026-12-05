@@ -318,7 +318,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(state).toContainText(/[2-9] 点|\d{2,} 点/, { timeout: 5000 });
     await expect(
       window.getByRole("list", { name: "ペンの凡例" }),
-    ).toContainText("PV（この窓で収集）");
+    ).toContainText("PV（この窓で収集・左の目盛）");
     // 外したペンは描かない。
     await trend.locator('[data-tuning-pen="mv"] input').uncheck();
     await expect(
@@ -382,4 +382,145 @@ test("tuning windows share the four-window limit and front an open one", async (
   await expect(picker).toContainText("小窓は4件まで");
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-preview-popup]")).toHaveCount(4);
+});
+
+// #311 F6c: 縦軸スケール（窓の間だけ）と、いま収集している窓の一覧。
+test("the tuning trend changes the vertical axis and lists collecting windows", async ({
+  page,
+}) => {
+  await start(page, "light");
+  const first = await openFromPlacement(page, tic.id);
+  const second = await openFromPlacement(page, tic2.id);
+  await pressDetail(first);
+  await pressDetail(second);
+  const one = tuningWindow(page, tic.id);
+  const two = tuningWindow(page, tic2.id);
+  const legend = (window: Locator) =>
+    window.getByRole("list", { name: "ペンの凡例" });
+
+  const startIn = (window: Locator) =>
+    window.locator("[data-tuning-trend-start]").click();
+  // 後から開いた窓（TIC-02）が前にあるうちに収集を始め、TIC-01 の窓を前へ出す。
+  await startIn(two);
+  await pressDetail(first);
+
+  // 縦軸: 最小が最大以上なら誤りで変えない。正しければ凡例の範囲が変わる。
+  await one.locator("[data-tuning-axes-toggle]").click();
+  const axes = one.getByRole("form", { name: "縦軸スケール" });
+  await axes.getByLabel("PVの最小").fill("120");
+  await axes.getByLabel("PVの最大").fill("100");
+  await axes.getByRole("button", { name: "適用", exact: true }).click();
+  await expect(axes.getByRole("alert")).toContainText("最小は最大より小さく");
+  await axes.getByLabel("PVの最小").fill("50");
+  await axes.getByRole("button", { name: "適用", exact: true }).click();
+  await expect(axes).toHaveCount(0);
+  await expect(legend(one)).toContainText("50.0〜100.0");
+  await expect(one.locator("[data-tuning-axes-toggle]")).toContainText(
+    "変更あり",
+  );
+  // 既定に戻す。
+  await one.locator("[data-tuning-axes-toggle]").click();
+  await axes.getByRole("button", { name: "既定に戻す", exact: true }).click();
+  await expect(legend(one)).toContainText("0.0〜200.0");
+
+  // 収集中一覧: 2 つの窓で開始すると両方載り、一覧から止められる。
+  await startIn(one);
+  await one.locator("[data-tuning-collections-toggle]").click();
+  const list = one.getByRole("region", { name: "収集中一覧" });
+  await expect(list.locator("[data-tuning-collection]")).toHaveCount(2);
+  await expect(one.locator("[data-tuning-collections-toggle]")).toContainText(
+    "（2）",
+  );
+  const row = list.locator(`[data-tuning-collection="${tic2.id}"]`);
+  await expect(row).toContainText("TIC-02");
+  // 前面へ: もう一方の窓が前に出る。
+  await row.getByRole("button", { name: "前面へ", exact: true }).click();
+  await expect(two).toHaveCSS("z-index", "4");
+  // 停止: その窓の収集が止まり、一覧から外れる。
+  await row
+    .getByRole("button", { name: "停止", exact: true })
+    .dispatchEvent("click");
+  await expect(two.locator("[data-tuning-trend-state]")).toHaveAttribute(
+    "data-tuning-trend-state",
+    "stopped",
+  );
+  await expect(list.locator("[data-tuning-collection]")).toHaveCount(1);
+  // 窓を閉じると外れる。
+  await one
+    .getByRole("button", { name: "閉じる", exact: true })
+    .dispatchEvent("click");
+  await expect(one).toHaveCount(0);
+  await two.locator("[data-tuning-collections-toggle]").click();
+  await expect(
+    two
+      .getByRole("region", { name: "収集中一覧" })
+      .locator("[data-tuning-collection]"),
+  ).toHaveCount(0);
+});
+
+// #311 F6c レビュー: ペンが 3 本以上のとき、左右の目盛の持ち主と目盛の無いペンを
+// 出す。目盛の無いペンはそれぞれの範囲で描かれ、カーソルは実値を返す。
+test("with three pens the axis owners are named and the cursor reads real values", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await start(page, "light");
+  expect(
+    await send(page, 2, {
+      "TIC-01.pv": 25,
+      "TIC-01.sv": 250,
+      "TIC-01.mv": 750,
+      "TIC-01.mode": 2,
+    }),
+  ).toBe(true);
+  const popup = await openFromPlacement(page, tic.id);
+  await popup.getByRole("button", { name: "詳細", exact: true }).click();
+  const window = tuningWindow(page, tic.id);
+  const trend = window.getByRole("region", { name: "トレンド" });
+  // PV 0–100・SV 0–500・MV 0–1,000 にする。
+  await trend.locator("[data-tuning-axes-toggle]").click();
+  const axes = trend.getByRole("form", { name: "縦軸スケール" });
+  for (const [label, max] of [
+    ["PV", "100"],
+    ["SV", "500"],
+    ["MV", "1000"],
+  ] as const) {
+    await axes.getByLabel(`${label}の最小`).fill("0");
+    await axes.getByLabel(`${label}の最大`).fill(max);
+  }
+  await axes.getByRole("button", { name: "適用", exact: true }).click();
+  const owners = trend.locator("[data-tuning-axis-owners]");
+  await expect(owners).toContainText("左の目盛は PV、右の目盛は SV");
+  const legend = window.getByRole("list", { name: "ペンの凡例" });
+  await expect(legend).toContainText("PV（この窓で収集・左の目盛）");
+  await expect(legend).toContainText("MV（この窓で収集・目盛なし）");
+
+  const t = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(t + 2000);
+  await trend.locator("[data-tuning-trend-start]").click();
+  await page.clock.runFor(3000);
+  await expect(trend.locator("[data-tuning-trend-state]")).toContainText(
+    "4 点",
+  );
+  const mvValue = () =>
+    legend
+      .locator("li", { hasText: "MV（" })
+      .locator(".bi-trend__value")
+      .first();
+  /** 描画域の右端（最後の点）を指す。 */
+  async function pointLatest() {
+    const grid = (await window
+      .locator("line.bi-trend__grid")
+      .first()
+      .boundingBox())!;
+    await page.mouse.move(grid.x + grid.width - 2, grid.y);
+  }
+  await pointLatest();
+  await expect(mvValue()).toContainText("750");
+  // PV を隠すと左が SV・右が MV になり、MV のカーソルは同じ実値のまま。
+  await trend.locator('[data-tuning-pen="pv"] input').uncheck();
+  await expect(owners).toHaveCount(0);
+  await expect(legend).toContainText("MV（この窓で収集）");
+  await pointLatest();
+  await expect(mvValue()).toContainText("750");
 });

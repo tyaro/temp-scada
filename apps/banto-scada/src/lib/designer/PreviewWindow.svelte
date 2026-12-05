@@ -333,6 +333,7 @@
       {operations}
       {placement}
       {live}
+      {onfront}
       {onclose}
     />
   {:else if screen}

@@ -32,6 +32,7 @@
     operations,
     placement = null,
     live,
+    onfront,
     onclose,
   }: {
     equipmentId: string;
@@ -43,6 +44,8 @@
     placement?: OperationPlacement | null;
     /** 運転表示の常時表示の口。あればトレンドの記録のペンが過去を描く（F6b）。 */
     live?: LiveTrendHost;
+    /** この窓を前面へ出す（トレンドの収集中一覧から）。 */
+    onfront?: () => void;
     onclose: () => void;
   } = $props();
   const uid = $props.id();
@@ -285,7 +288,13 @@
   </section>
   {#if trendPens.length}
     {#key trendKey}
-      <TuningTrend {equipmentId} {equipmentContext} pens={trendPens} {live} />
+      <TuningTrend
+        {equipmentId}
+        {equipmentContext}
+        pens={trendPens}
+        {live}
+        {onfront}
+      />
     {/key}
   {/if}
   <section class="panel" aria-label="盤面">

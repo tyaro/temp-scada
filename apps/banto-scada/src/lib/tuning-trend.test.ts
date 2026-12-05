@@ -13,6 +13,8 @@ import {
   tuningTrendDefinition,
   tuningTrendPens,
   tuningTrendValues,
+  tuningAxisRange,
+  withTuningAxes,
 } from "./tuning-trend";
 
 // チューニングの窓のトレンド（instrument-faceplate §5、#311 F6a）。
@@ -362,5 +364,89 @@ describe("同じタグを割り付けた slot（#462 レビュー）", () => {
     expect(new Set(ids).size).toBe(2);
     expect(ids[0]).toBe("a");
     expect(model.data!.series[ids[1]]).toBe(model.data!.series.a);
+  });
+});
+
+describe("縦軸スケール（#311 F6c）", () => {
+  it("有限の数で最小が最大より小さいときだけ範囲にする", () => {
+    expect(tuningAxisRange(" 10 ", "90.5")).toEqual({ min: 10, max: 90.5 });
+    expect(tuningAxisRange("", "1")).toBe("最小と最大に数を入れてください");
+    expect(tuningAxisRange("a", "1")).toBe("最小と最大に数を入れてください");
+    expect(tuningAxisRange("5", "5")).toBe("最小は最大より小さくしてください");
+  });
+
+  it("手で変えたペンだけ縦軸を替え、部品のペンの縦軸になる", () => {
+    const pens = withTuningAxes(
+      tuningTrendPens("e", context()),
+      new Map([["pv", { min: 50, max: 100 }]]),
+    );
+    const model = tuningChartModel(pens, new Map(), null, undefined);
+    expect(model.pens.map((pen) => [pen.id, pen.yMin, pen.yMax])).toEqual([
+      ["pv", 50, 100],
+      ["mv", 0, 100],
+    ]);
+  });
+});
+
+describe("3 本以上のペンの目盛の持ち主（#463 レビュー）", () => {
+  it("1 本目に左の目盛、3 本目以降に目盛なしを名前に出し、2 本なら出さない", () => {
+    const three = [
+      ...tuningTrendPens("e", context()),
+      {
+        ...tuningTrendPens("e", context())[1],
+        name: "sv",
+        label: "SV",
+      },
+    ];
+    expect(
+      tuningChartModel(three, new Map(), null, undefined).pens.map(
+        (pen) => pen.label,
+      ),
+    ).toEqual([
+      "PV（この窓で収集・左の目盛）",
+      "mv（この窓で収集）",
+      "SV（この窓で収集・目盛なし）",
+    ]);
+    expect(
+      tuningChartModel(three.slice(0, 2), new Map(), null, undefined).pens.map(
+        (pen) => pen.label,
+      ),
+    ).toEqual(["PV（この窓で収集）", "mv（この窓で収集）"]);
+  });
+
+  it("記録が未到着で描かない slot は目盛の持ち主にも本数にも数えない", () => {
+    const three = [
+      ...tuningTrendPens("e", context()),
+      {
+        ...tuningTrendPens("e", context())[1],
+        name: "sv",
+        label: "SV",
+      },
+    ];
+    const recorded = new Map([["pv", "s.pv"]]);
+    const waiting = tuningChartModel(three, recorded, null, undefined);
+    expect(waiting.pens.map((pen) => [pen.label, pen.axis])).toEqual([
+      ["mv（この窓で収集）", undefined],
+      ["SV（この窓で収集）", "right"],
+    ]);
+    expect(waiting.owners).toEqual({
+      left: "mv",
+      right: "SV",
+      unscaled: false,
+    });
+    const view = {
+      pens: [{ id: "a", seriesId: "s.pv" }],
+      data: {
+        range: { startMs: 0, endMs: 1000 },
+        series: { a: { bins: [], binMs: 1000 } },
+      },
+    } as unknown as LiveTrendView;
+    const arrived = tuningChartModel(three, recorded, null, view);
+    expect(arrived.pens.map((pen) => [pen.label, pen.axis])).toEqual([
+      ["PV（記録・左の目盛）", undefined],
+      ["mv（この窓で収集）", "right"],
+      ["SV（この窓で収集・目盛なし）", undefined],
+    ]);
+    expect(arrived.owners).toEqual({ left: "PV", right: "mv", unscaled: true });
   });
 });
