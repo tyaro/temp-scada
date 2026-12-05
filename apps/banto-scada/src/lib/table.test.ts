@@ -35,7 +35,13 @@ import {
 import { objectFormValues } from "./designer/numeric-properties";
 import { canFlip } from "./flip";
 import { shapeSlotNames, shapeTagBindings } from "./shape-bindings";
-import { symbolSlotUsages } from "./symbol-slots";
+import {
+  resolveTableEquipmentSlot,
+  slotPresentation,
+  symbolSlotUsages,
+} from "./symbol-slots";
+import { tableCellView } from "./table-cell-slot";
+import { equipmentUsages } from "./equipment";
 import { slotStatusRows } from "./slot-status-summary";
 import { bindingReferences } from "./binding-references";
 import {
@@ -332,7 +338,7 @@ describe("table cell bindings", () => {
   it("rejects a format without a tag, bad formats and grids larger than the table", () => {
     expect(() =>
       buildTableCells([["a"]], [], [], [], [[{ decimals: 1 }]]),
-    ).toThrow("タグのないセル");
+    ).toThrow("タグも機器のslotもないセル");
     expect(() => parseTableFormats("7;℃", 1, 1)).toThrow("0〜6");
     expect(() => parseTableFormats("a;℃", 1, 1)).toThrow("0〜6");
     expect(() => parseTableFormats("1 ℃", 1, 1)).toThrow("小数桁;単位");
@@ -420,7 +426,7 @@ describe("table cell bindings", () => {
         definition: false,
         selected: object,
       }),
-    ).toThrow("タグのないセル");
+    ).toThrow("タグも機器のslotもないセル");
     // Symbol 定義の編集では、セルのタグの欄を読まない。
     data.set("tableFormats", "");
     const definition = objectFormCommand(form, {
@@ -639,7 +645,7 @@ describe("table cell states in the Inspector", () => {
     return (after.screens[0].objects.at(-1)!.shape as TableShape).cells;
   };
 
-  it("lists bound cells as candidates (screen tag, Symbol slot)", () => {
+  it("lists every screen cell and the slot cells of a Symbol as candidates", () => {
     const { object } = screenTable();
     const shape = object.shape as TableShape;
     expect(tableCellStateCandidates(shape, false)).toEqual([
@@ -651,10 +657,25 @@ describe("table cell states in the Inspector", () => {
     expect(tableCellStateCandidates(slot, true)).toEqual([
       { row: 0, column: 0, label: "1:1 · running" },
     ]);
-    // 結合のない表には欄を出さない。
+    // 画面の表は結合の無いセルにも機器の slot を割り当てられる（#312 W3a）。
     expect(
-      tableCellStateCandidates({ ...slot, cells: [[{ text: "a" }]] }, false),
-    ).toEqual([]);
+      tableCellStateCandidates(
+        {
+          ...slot,
+          cells: [
+            [
+              { text: "a" },
+              { text: "", equipmentSlot: { equipmentId: "e", slotName: "sv" } },
+            ],
+          ],
+        },
+        false,
+        (id) => (id === "e" ? "TIC-101" : undefined),
+      ),
+    ).toEqual([
+      { row: 0, column: 0, label: "1:1 · （値なし）" },
+      { row: 0, column: 1, label: "1:2 · TIC-101 sv" },
+    ]);
   });
 
   it("keeps the bool display and state target through an apply of other fields", () => {
@@ -859,5 +880,155 @@ describe("table cell states in the Inspector", () => {
     expect(() => objectFormCommand(form, context)).toThrow(
       "状態の色の使い先を選択してください",
     );
+  });
+});
+
+describe("screen table equipment slot cells (#312 W3a)", () => {
+  const P101 = "0199f700-0000-7000-8000-000000000002";
+  const caseObject = (name: string) =>
+    structuredClone(cases.find((c) => c.name === name)!.object);
+  function equipmentTable() {
+    const value = structuredClone(sample);
+    value.screens[0].objects.push(
+      caseObject(
+        "screen table with equipment slot cells, format, state colors and press",
+      ) as any,
+    );
+    const project = parseProject(JSON.stringify(value));
+    return { project, object: project.screens[0].objects.at(-1)! };
+  }
+  function formOf(values: Record<string, string>) {
+    const data = new Map(Object.entries(values));
+    return {
+      data,
+      form: {
+        get: (key: string) => data.get(key) ?? null,
+        has: (key: string) => data.has(key),
+      },
+    };
+  }
+  function setState(data: Map<string, string>, field: string, value: string) {
+    data.set(
+      TABLE_CELL_STATES_FIELD,
+      writeTableCellStateDraft(
+        data.get(TABLE_CELL_STATES_FIELD) ?? "",
+        field,
+        value,
+      ),
+    );
+  }
+  function apply(
+    project: ReturnType<typeof parseProject>,
+    object: ReturnType<
+      typeof parseProject
+    >["screens"][number]["objects"][number],
+    form: Pick<FormData, "get" | "has">,
+  ) {
+    const after = applyCommand(
+      project,
+      objectFormCommand(form, {
+        screenId: project.screens[0].id,
+        definition: false,
+        selected: object,
+      }),
+      "edit",
+    );
+    return (after.screens[0].objects.at(-1)!.shape as TableShape).cells;
+  }
+
+  it("keeps the equipment slots, press and state colors through an unchanged apply", () => {
+    const { project, object } = equipmentTable();
+    const { form } = formOf(objectFormValues(object, false));
+    expect(apply(project, object, form)).toEqual(
+      (object.shape as TableShape).cells,
+    );
+  });
+
+  it("assigns an equipment slot to a plain cell and rejects it with a tag", () => {
+    const { project, object } = equipmentTable();
+    const { data, form } = formOf(objectFormValues(object, false));
+    setState(data, tableCellStateField(0, 0, "equipmentId"), P101);
+    setState(data, tableCellStateField(0, 0, "slotName"), "running");
+    setState(data, tableCellStateField(0, 0, "press"), "write");
+    expect(apply(project, object, form)[0][0]).toEqual({
+      text: "P-101 電流",
+      equipmentSlot: { equipmentId: P101, slotName: "running" },
+      press: "write",
+    });
+    data.set("tableTags", "Demo.Number");
+    expect(() => apply(project, object, form)).toThrow(
+      "機器のslotを割り当てたセル",
+    );
+  });
+
+  it("drops the saved state colors when the slot changes and press when the equipment is removed", () => {
+    const { project, object } = equipmentTable();
+    const { data, form } = formOf(objectFormValues(object, false));
+    setState(data, tableCellStateField(1, 1, "slotName"), "current");
+    const changed = apply(project, object, form)[1][1];
+    expect(changed).not.toHaveProperty("stateColors");
+    expect(changed).not.toHaveProperty("stateTarget");
+    const { data: other, form: otherForm } = formOf(
+      objectFormValues(object, false),
+    );
+    setState(other, tableCellStateField(0, 1, "equipmentId"), "");
+    other.set("tableFormats", "");
+    expect(apply(project, object, otherForm)[0][1]).toEqual({ text: "" });
+  });
+
+  it("requires a slot once an equipment is chosen", () => {
+    const { project, object } = equipmentTable();
+    const { data, form } = formOf(objectFormValues(object, false));
+    setState(data, tableCellStateField(0, 0, "equipmentId"), P101);
+    expect(() => apply(project, object, form)).toThrow(
+      "機器のslotを選択してください",
+    );
+  });
+
+  it("shows the equipment slot like a slot cell, with the code in the title", () => {
+    const { project, object } = equipmentTable();
+    const shape = object.shape as TableShape;
+    const context = {
+      ...project,
+      readSlot: () => slotPresentation("stale"),
+    };
+    const view = tableCellView(shape.cells[0][1], {
+      textColor: "#000000",
+      slots: (slotName, equipmentId) =>
+        resolveTableEquipmentSlot(equipmentId, slotName, context),
+    });
+    expect(view.title).toBe(
+      `P-101 current · ${slotPresentation("stale").label}`,
+    );
+    expect(view.state).toBe("stale");
+    const missing = tableCellView(
+      {
+        text: "",
+        equipmentSlot: { equipmentId: "missing", slotName: "current" },
+      },
+      {
+        textColor: "#000000",
+        slots: (slotName, equipmentId) =>
+          resolveTableEquipmentSlot(equipmentId, slotName, project),
+      },
+    );
+    expect(missing.state).toBe("unbound");
+  });
+
+  it("counts the table as a usage of the equipment and refuses to copy it", () => {
+    const { project, object } = equipmentTable();
+    expect(
+      equipmentUsages(project, P101).map((usage) => usage.objectId),
+    ).toContain(object.id);
+    expect(() =>
+      applyCommand(
+        project,
+        { type: "remove-equipment", equipmentId: P101 },
+        "edit",
+      ),
+    ).toThrow("図面で使用中の機器は削除できません");
+    expect(() =>
+      copyObjects(project, project.screens[0].id, [object.id], "test"),
+    ).toThrow("機器の関連付けを含む");
   });
 });

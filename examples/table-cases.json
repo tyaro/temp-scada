@@ -2299,5 +2299,483 @@
         }
       }
     }
+  },
+  {
+    "name": "screen table with equipment slot cells, format, state colors and press",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000961",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 60,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1, 1],
+        "rows": [1, 1],
+        "cells": [
+          [
+            {
+              "text": "P-101 電流"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "current"
+              },
+              "format": {
+                "decimals": 1,
+                "unit": "A"
+              },
+              "press": "write"
+            }
+          ],
+          [
+            {
+              "text": "P-102 運転"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000003",
+                "slotName": "running"
+              },
+              "stateColors": {
+                "unknownColor": "#ff00ff"
+              },
+              "stateTarget": "fill"
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        }
+      }
+    }
+  },
+  {
+    "name": "screen table with an equipment slot not adopted by the equipment",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000962",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 60,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1],
+        "rows": [1],
+        "cells": [
+          [
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000003",
+                "slotName": "current"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        }
+      }
+    }
+  },
+  {
+    "name": "equipment slot cell in a symbol definition table",
+    "target": "/symbols/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000963",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 60,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1],
+        "rows": [1],
+        "cells": [
+          [
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "current"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        }
+      }
+    }
+  },
+  {
+    "name": "equipment slot cell with a tag binding",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000964",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 60,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1],
+        "rows": [1],
+        "cells": [
+          [
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "current"
+              },
+              "binding": {
+                "externalName": "Demo.Number"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        }
+      }
+    }
+  },
+  {
+    "name": "equipment slot cell with a slot binding",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000965",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 60,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1],
+        "rows": [1],
+        "cells": [
+          [
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "current"
+              },
+              "slotBinding": {
+                "slotName": "current"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        }
+      }
+    }
+  },
+  {
+    "name": "equipment slot cell with bool display",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000966",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 60,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1],
+        "rows": [1],
+        "cells": [
+          [
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "running"
+              },
+              "boolDisplay": {
+                "true": {
+                  "text": "ON",
+                  "color": "#22c55e"
+                },
+                "false": {
+                  "text": "OFF",
+                  "color": "#94a3b8"
+                },
+                "unknownColor": "#ff00ff"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        }
+      }
+    }
+  },
+  {
+    "name": "equipment slot cell with unknown equipment",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000967",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 60,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1],
+        "rows": [1],
+        "cells": [
+          [
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000099",
+                "slotName": "current"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        }
+      }
+    }
+  },
+  {
+    "name": "equipment slot cell with a slot missing from the equipment type",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000968",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 60,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1],
+        "rows": [1],
+        "cells": [
+          [
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "missing"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        }
+      }
+    }
+  },
+  {
+    "name": "state colors on a number equipment slot cell",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000969",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 60,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1],
+        "rows": [1],
+        "cells": [
+          [
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "current"
+              },
+              "stateColors": {
+                "unknownColor": "#ff00ff"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        }
+      }
+    }
+  },
+  {
+    "name": "unknown key in a cell equipment slot",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000970",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 60,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1],
+        "rows": [1],
+        "cells": [
+          [
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "current",
+                "extra": 1
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        }
+      }
+    }
+  },
+  {
+    "name": "equipment slot without a slot name",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000971",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 60,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1],
+        "rows": [1],
+        "cells": [
+          [
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        }
+      }
+    }
+  },
+  {
+    "name": "state colors on a screen cell without a slot",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000972",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 60,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1],
+        "rows": [1],
+        "cells": [
+          [
+            {
+              "text": "",
+              "binding": {
+                "externalName": "Demo.Number"
+              },
+              "stateColors": {
+                "unknownColor": "#ff00ff"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        }
+      }
+    }
   }
 ]

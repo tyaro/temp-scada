@@ -193,9 +193,15 @@ export interface TableCell {
    * only; never together with `binding`). Shown like a slot-bound Text.
    */
   slotBinding?: { slotName: string };
+  /**
+   * The equipment slot the cell shows (screen tables only; never together
+   * with `binding`, `slotBinding` or `boolDisplay`). Shown like a slot-bound
+   * cell. Spec: docs/design/runtime/screen-write-entry.md §4.3 (#312 W3a)
+   */
+  equipmentSlot?: { equipmentId: string; slotName: string };
   /** State text colors (a cell bound to a bool or state slot only). */
   stateColors?: StateTextColors;
-  /** Numeric format; requires `binding` or `slotBinding`. */
+  /** Numeric format; requires `binding`, `slotBinding` or `equipmentSlot`. */
   format?: NumericFormat;
   /**
    * The bound tag shown as a bool (screen tables only; requires `binding`,
@@ -209,7 +215,7 @@ export interface TableCell {
   stateTarget?: "text" | "fill";
   /**
    * `"write"`: pressing this cell writes the slot's setpoint in place (W1a;
-   * requires `slotBinding`). Whether the slot has `write` is decided per
+   * requires `slotBinding` or `equipmentSlot`). Whether the slot has `write` is decided per
    * placement at runtime. Spec: docs/design/runtime/screen-write-entry.md §4.1
    */
   press?: "write";

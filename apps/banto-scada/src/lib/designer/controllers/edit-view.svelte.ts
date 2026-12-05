@@ -1,6 +1,7 @@
 import { tick } from "svelte";
 import { symbolUsage, type EditCommand } from "../../editor";
 import { expandGroupSelection } from "../../geometric-groups";
+import { tableUsesEquipment } from "../../equipment";
 import type { EditHistory } from "../../history";
 import type { Point, Project, Screen, SymbolDefinition } from "../../project";
 import type { SelectionTarget } from "../../selection-view";
@@ -370,12 +371,24 @@ export function createEditViewController(host: EditViewHost) {
         next?.focus({ preventScroll: true });
       });
   }
-  function openSymbolUsage(usage: SymbolUsage & { equipmentId?: string }) {
+  function openSymbolUsage(
+    usage: Omit<SymbolUsage, "symbolId"> & {
+      symbolId?: string;
+      equipmentId?: string;
+    },
+  ) {
     const generation = host.workspaceGeneration;
     const matchesUsage = () => {
       const target = host.project.screens
         .find((item) => item.id === usage.screenId)
         ?.objects.find((item) => item.id === usage.objectId);
+      // 機器の slot を指す画面直下の表（#312 W3a）。
+      if (usage.symbolId === undefined)
+        return (
+          usage.equipmentId !== undefined &&
+          target !== undefined &&
+          tableUsesEquipment(target.shape, usage.equipmentId)
+        );
       return (
         target?.shape.type === "symbol" &&
         target.shape.symbolId === usage.symbolId &&
@@ -397,7 +410,7 @@ export function createEditViewController(host: EditViewHost) {
       host.screenId = usage.screenId;
       const targetIds = expandGroupSelection(host.screen, [usage.objectId]);
       host.selectedIds = targetIds;
-      host.libraryId = usage.symbolId;
+      if (usage.symbolId !== undefined) host.libraryId = usage.symbolId;
       void tick().then(() =>
         requestAnimationFrame(() =>
           requestAnimationFrame(() => {

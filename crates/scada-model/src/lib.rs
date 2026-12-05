@@ -582,6 +582,7 @@ impl Project {
                         cell.get("format").is_some()
                             && cell.get("binding").is_none()
                             && cell.get("slotBinding").is_none()
+                            && cell.get("equipmentSlot").is_none()
                     }) {
                         return Err("表のセルの書式はタグかslotのあるセルだけに付けられます".into());
                     }
@@ -611,8 +612,13 @@ impl Project {
                     if in_symbol && table_cells().any(|cell| cell.get("binding").is_some()) {
                         return Err("Symbol 定義内の直接タグ割り当てには対応していません".into());
                     }
+                    if in_symbol && table_cells().any(|cell| cell.get("equipmentSlot").is_some()) {
+                        return Err("表のセルの機器のslotは画面直下の表だけに設定できます".into());
+                    }
                     if table_cells().any(|cell| {
-                        cell.get("press").is_some() && cell.get("slotBinding").is_none()
+                        cell.get("press").is_some()
+                            && cell.get("slotBinding").is_none()
+                            && cell.get("equipmentSlot").is_none()
                     }) {
                         return Err("押すと書く指定はslotのあるセルだけに設定できます".into());
                     }

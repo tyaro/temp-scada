@@ -462,7 +462,9 @@ test("the Inspector binds table cells to tags with a format", async ({
   // タグのないセルの書式は拒否する。
   await form.getByLabel("セルの書式", { exact: true }).fill("1;");
   await form.getByRole("button", { name: "変更を適用" }).click();
-  await expect(page.getByText(/タグのないセル/).first()).toBeVisible();
+  await expect(
+    page.getByText(/タグも機器のslotもないセル/).first(),
+  ).toBeVisible();
   await form.getByLabel("セルの書式", { exact: true }).fill("\n\t1;℃");
   await form.getByRole("button", { name: "変更を適用" }).click();
   await expect(form.getByLabel("セルの書式", { exact: true })).toHaveValue(

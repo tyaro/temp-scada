@@ -524,7 +524,8 @@
                   <button
                     title={`配置ID: ${usage.objectId}`}
                     onclick={() => onopenusage(usage)}
-                    >{usage.screenName} · {usage.name ?? "Symbol 配置"} · #{usage.order}
+                    >{usage.screenName} · {usage.name ??
+                      (usage.symbolId ? "Symbol 配置" : "表")} · #{usage.order}
                     ({usage.x}, {usage.y}){usage.visible === false
                       ? "（非表示）"
                       : ""}</button

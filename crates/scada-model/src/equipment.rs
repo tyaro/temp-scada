@@ -86,6 +86,61 @@ pub(crate) fn validate<'a>(project: &'a Value, ids: &mut HashSet<&'a str>) -> Re
             }
         }
     }
+    validate_table_equipment_slots(project, &types)
+}
+
+/// 画面直下の表のセルの `equipmentSlot`（#312 W3a）: 機器が台帳にあり、その種別に
+/// slot があること。状態の色は bool・state の slot だけ（`slotBinding` のセルと同じ）。
+/// Symbol 定義の中の表に置けないことは `Project::from_json` が確かめる。
+fn validate_table_equipment_slots(
+    project: &Value,
+    types: &HashMap<&str, &Value>,
+) -> Result<(), String> {
+    for screen in project["screens"].as_array().unwrap() {
+        for object in screen["objects"].as_array().unwrap() {
+            let shape = &object["shape"];
+            if shape["type"] != "table" {
+                continue;
+            }
+            for cell in shape["cells"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|row| row.as_array().into_iter().flatten())
+            {
+                let Some(target) = cell.get("equipmentSlot") else {
+                    continue;
+                };
+                let Some(equipment) = project["equipment"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|item| item["id"] == target["equipmentId"])
+                else {
+                    return Err("表のセルの機器が見つかりません".into());
+                };
+                let Some(slot) =
+                    types
+                        .get(equipment["typeId"].as_str().unwrap())
+                        .and_then(|kind| {
+                            kind["slots"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .find(|slot| slot["name"] == target["slotName"])
+                        })
+                else {
+                    return Err("表のセルの機器の種別にslotがありません".into());
+                };
+                if cell.get("stateColors").is_some()
+                    && slot["type"] != "bool"
+                    && slot["type"] != "state"
+                {
+                    return Err("状態の色に従う指定にはboolかstateのslotが必要です".into());
+                }
+            }
+        }
+    }
     Ok(())
 }
 
