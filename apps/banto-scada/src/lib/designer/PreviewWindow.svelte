@@ -11,6 +11,7 @@
   import SlotReadStatus from "./SlotReadStatus.svelte";
   import type { EquipmentContext } from "../symbol-slots";
   import { onDestroy, untrack } from "svelte";
+  import { equipmentPopupMaxHeight } from "../preview-popups";
   import { hasVisibleLayerAbove } from "@banto/ui";
   import type { Project, Screen } from "../project";
   import type { TagReadings } from "../tag-presentation";
@@ -104,8 +105,49 @@
     area.height;
     untrack(() => finish(true));
   });
+  /**
+   * 機器の小窓の高さは盤面の中身に合わせる（空いた下を出さない）。行を開くなど
+   * 中身が変われば追従し、利用者が寸法を変えたら以後は合わせない。
+   */
+  let fitted = true;
+  let headerEl = $state<HTMLElement>();
+  let fitEl = $state<HTMLElement>();
+  const isEquipment = $derived(entry.kind === "equipment");
+  $effect(() => {
+    if (!isEquipment || !fitEl || !headerEl) return;
+    const header = headerEl,
+      content = fitEl;
+    // 同じ目標を書き直さない（枠で抑えられて届かない高さを繰り返し求めない）。
+    let applied = -1;
+    const fit = () =>
+      untrack(() => {
+        if (!fitted) return;
+        const height = Math.ceil(
+          header.offsetHeight + content.offsetHeight + 2 /* border */,
+        );
+        const target = Math.min(equipmentPopupMaxHeight(area), height);
+        if (target === applied) return;
+        applied = target;
+        if (Math.abs(entry.frame.height - target) >= 1)
+          onframe({ ...entry.frame, height: target });
+      });
+    // 寸法の反映は次のフレームへ回す（観測の中で寸法を変えるとループの警告になる）。
+    let frameId = 0;
+    const schedule = () => {
+      cancelAnimationFrame(frameId);
+      frameId = requestAnimationFrame(fit);
+    };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(content);
+    fit();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frameId);
+    };
+  });
   function down(event: PointerEvent, kind: "move" | "resize") {
     if (event.button !== 0 || drag) return;
+    if (kind === "resize") fitted = false;
     event.preventDefault();
     event.stopPropagation();
     onfront();
@@ -156,6 +198,7 @@
     event.preventDefault();
     event.stopPropagation();
     onfront();
+    if (kind === "resize") fitted = false;
     const step = event.shiftKey ? 32 : 8,
       f = entry.frame;
     onframe(
@@ -210,7 +253,7 @@
   onpointerdowncapture={onfront}
   onfocusin={onfront}
 >
-  <header>
+  <header bind:this={headerEl}>
     <button
       class="move"
       data-popup-move
@@ -225,11 +268,8 @@
       onpointercancel={() => finish(true)}
       onlostpointercapture={() => finish(true)}
       onkeydown={(e) => keys(e, "move")}
-      >{title}<small
-        >{entry.kind === "equipment"
-          ? "機器の読取詳細"
-          : "読取表示の確認"}</small
-      ></button
+      >{title}{#if entry.kind !== "equipment"}<small>読取表示の確認</small
+        >{/if}</button
     >
     <button
       class="close"
@@ -247,17 +287,19 @@
       aria-label="機器の小窓をスクロール"
     >
       <!-- 盤面（#311 F4b）だけを出す。盤面に出ない slot は F5 の「詳細」で見る。 -->
-      {#if operations}
-        <EquipmentOperationRows
-          equipmentId={entry.targetId}
-          {project}
-          equipmentContext={equipmentContext ?? project}
-          host={operations}
-          {placement}
-        />
-      {:else if readOnlyPanel}
-        <EquipmentFaceplatePanel panel={readOnlyPanel} />
-      {/if}
+      <div class="fit" bind:this={fitEl}>
+        {#if operations}
+          <EquipmentOperationRows
+            equipmentId={entry.targetId}
+            {project}
+            equipmentContext={equipmentContext ?? project}
+            host={operations}
+            {placement}
+          />
+        {:else if readOnlyPanel}
+          <EquipmentFaceplatePanel panel={readOnlyPanel} />
+        {/if}
+      </div>
     </div>
   {:else if screen}
     <SlotReadStatus
@@ -362,6 +404,9 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
+  }
+  /* 中身の高さを測る枠（右下の寸法の取っ手の分の余白を含む）。 */
+  .fit {
     padding-bottom: 18px;
   }
   .content {

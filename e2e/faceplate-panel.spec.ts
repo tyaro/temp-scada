@@ -200,6 +200,25 @@ for (const theme of ["light", "dark"] as const)
     await expect(popup).toBeVisible();
     // 既定の幅は細長い（最小の 320px）。
     expect((await popup.boundingBox())!.width).toBeLessThanOrEqual(321);
+    // 高さは盤面の中身に合わせる（下に空きを残さず、スクロールも出さない）。
+    await expect(popup.locator("header small")).toHaveCount(0);
+    const fitGap = () =>
+      popup.evaluate((element) => {
+        const scroller = element.querySelector(".equipment-content")!;
+        const content = element.querySelector(".fit")!;
+        return {
+          overflow: scroller.scrollHeight - scroller.clientHeight,
+          gap:
+            scroller.getBoundingClientRect().bottom -
+            content.getBoundingClientRect().bottom,
+        };
+      });
+    await expect
+      .poll(async () => {
+        const { overflow, gap } = await fitGap();
+        return overflow <= 1 && Math.abs(gap) <= 2;
+      })
+      .toBe(true);
 
     const panel = popup.getByRole("region", { name: "機器の盤面" });
     await expect(panel).toHaveAttribute("data-faceplate-kind", "instrument");
@@ -282,6 +301,8 @@ for (const theme of ["light", "dark"] as const)
     await expect(svRow.locator("[data-operation-slot='sv']")).toHaveCount(0);
     await svToggle.click();
     await expect(svToggle).toHaveAttribute("aria-expanded", "true");
+    // 行を開くと小窓の高さが中身に追従する。
+    await expect.poll(async () => (await fitGap()).overflow <= 1).toBe(true);
     const sv = svRow.locator("[data-operation-slot='sv']");
     // 押せるかどうか（模擬・書ける条件）は今の規則のまま。条件の切替は
     // instrument-faceplate-sample.spec.ts が確かめる。
@@ -305,6 +326,14 @@ for (const theme of ["light", "dark"] as const)
     await popup.screenshot({
       path: test.info().outputPath(`faceplate-panel-${theme}.png`),
     });
+    // 利用者が寸法を変えたら、以後は中身に合わせない。
+    const resize = popup.locator("[data-popup-resize]");
+    await resize.press("Shift+ArrowUp");
+    const resized = (await popup.boundingBox())!.height;
+    await svToggle.click();
+    await expect(svRow.locator("[data-operation-slot='sv']")).toHaveCount(0);
+    await page.waitForTimeout(100);
+    expect((await popup.boundingBox())!.height).toBe(resized);
 
     // Bad は消灯にせず取得不能の印（破線の枠）。札・制御の形式・印も同じ。
     expect(

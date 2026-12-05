@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { Modal } from "@banto/ui";
   import type { Project } from "../project";
   import type { SlotPresentation } from "../slot-presentation";
@@ -125,18 +125,23 @@
       reading--;
     }
   }
+  // 親が小窓の枠を作り直すと prop の取得元も変わるので、値で比べて同じ機器なら
+  // 照会と入力の誤りをやり直さない（小窓の寸法の変化で誤りが消えないように）。
+  const equipmentKey = $derived(equipmentId);
   $effect(() => {
-    equipmentId;
+    equipmentKey;
     host;
     viewState = { status: "loading" };
     answers = {};
     inputErrors = {};
-    void refresh();
+    // 模擬の host の view は Project と模擬の状態を同期で読むので、それを追わない
+    // （追うと書込みのたびに入力の誤りまで消える。照会し直しは下の間隔と書込みの後）。
+    void untrack(() => refresh());
   });
   // 開いている間は照会し直す。ログイン・フェーズの遷移・ほかの書込みの終了
   // （busy）・送信中の行の確定は、この小窓の操作なしに変わるため（§8）。
   $effect(() => {
-    equipmentId;
+    equipmentKey;
     host;
     // 照会が終わる前に次を始めない（遅い応答が新しい照会で古い扱いになり、
     // いつまでも読込中のままになるのを避ける）。

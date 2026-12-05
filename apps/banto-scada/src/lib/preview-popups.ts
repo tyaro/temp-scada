@@ -3,6 +3,10 @@ export const MAX_PREVIEW_POPUPS = 4;
 export const MAX_POPUP_PLACEMENTS = 20_000;
 /** Default width of an equipment popup: the narrowest a popup may be. */
 export const EQUIPMENT_POPUP_WIDTH = 320;
+/** The equipment popup's height before it fits its faceplate, and its cap. */
+export function equipmentPopupMaxHeight(area: { height: number }) {
+  return Math.min(720, area.height * 0.9);
+}
 export interface PopupArea {
   readonly width: number;
   readonly height: number;
@@ -88,9 +92,10 @@ export function openPopup(
         kind === "equipment"
           ? EQUIPMENT_POPUP_WIDTH
           : Math.min(720, area.width * 0.8),
+      // 機器の小窓は開いた後に PreviewWindow が中身の高さへ縮める。
       height:
         kind === "equipment"
-          ? Math.min(720, area.height * 0.9)
+          ? equipmentPopupMaxHeight(area)
           : Math.min(480, area.height * 0.8),
     },
     area,
