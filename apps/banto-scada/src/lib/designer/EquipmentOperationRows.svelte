@@ -286,6 +286,32 @@
     cancelButton?.focus();
   }
 
+  /**
+   * チューニングの窓の表のセルから書けるか（#311 F5b）。入力を持つ数値の行で、
+   * この盤面の行が今押せる（配置・権限・書ける条件・送信中を今の規則で見る）とき。
+   */
+  export function canEditInput(slot: string): boolean {
+    const row = rows.find((item) => item.slotName === slot);
+    return !!row?.input && row.slotType === "number" && !rowDisabled(row);
+  }
+
+  /**
+   * 表のセルで打った値を、この盤面の行と同じ経路（入力の検査 → 確認の小窓 →
+   * 「実行」）へ渡す（#311 F5b）。検査の誤りを返し、通れば確認の小窓を開く。
+   * 確認を閉じたら焦点は `returnTo`（表）へ戻す。
+   */
+  export function submitInput(
+    slot: string,
+    text: string,
+    returnTo: HTMLElement | null,
+  ): string | undefined {
+    const row = rows.find((item) => item.slotName === slot);
+    if (!row || !canEditInput(slot)) return undefined;
+    // ask は検査までを同期で済ませるので、戻った時点で誤りが分かる。
+    void ask(row, { input: text }, returnTo);
+    return inputErrors[slot];
+  }
+
   async function execute() {
     const target = pending;
     if (!target || !placement || sending) return;

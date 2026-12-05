@@ -225,6 +225,15 @@ for (const theme of ["light", "dark"] as const) {
     await expect(window.locator("[data-equipment-detail]")).toHaveCount(0);
     // 模擬の表示は出さない。
     await expect(window).not.toContainText("SIM");
+    // 右の盤面の操作が止まっている間は、書ける数値の行（SV）のデータの欄も
+    // 入力にならない（#311 F5b。書込みは runtime-mode.spec.ts で確かめる）。
+    const sv = window.locator('[data-tuning-row="sv"] [data-tuning-value]');
+    await expect(sv).toHaveAttribute("aria-readonly", "true");
+    await expect(sv).not.toHaveAttribute("data-tuning-editable");
+    await window.locator('[data-tuning-row="sv"]').click();
+    await sv.click();
+    await window.getByRole("grid").press("Enter");
+    await expect(window.getByRole("grid").getByRole("textbox")).toHaveCount(0);
 
     // 「閉じる」で閉じ、小窓は残る。
     await window.getByRole("button", { name: "閉じる", exact: true }).click();

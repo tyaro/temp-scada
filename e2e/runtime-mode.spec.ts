@@ -1331,6 +1331,189 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     ).toEqual([]);
   });
 
+  /** 読取の購読へ Good の値（電流 0・運転 停止）を 1 回届ける（#311 F5b）。 */
+  async function emitGoodReading(page: Page) {
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as any).__runtimeHost.starts.length),
+      )
+      .toBeGreaterThan(0);
+    const update = structuredClone(
+      fixtures.find((item) => item.name === "good")!.update,
+    );
+    await page.evaluate(
+      ({ update }) => {
+        const host = (window as any).__runtimeHost;
+        host.emit("scada:read", {
+          subscriptionId: host.starts.at(-1).subscriptionId,
+          update,
+        });
+      },
+      { update },
+    );
+  }
+
+  test("a writable number cell of the tuning table asks through the faceplate's confirmation (#311 F5b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.goto("/runtime.html");
+    await emitGoodReading(page);
+    const id = "0199f700-0000-7000-8000-000000000002";
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="equipment"]`,
+    );
+    const tuning = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="tuning"]`,
+    );
+    await page.locator(pump).first().click();
+    await popup
+      .getByRole("button", { name: "詳細", exact: true })
+      .press("Enter");
+    await expect(tuning).toBeVisible();
+    // 小窓を閉じても窓は残る（重なりでクリックが遮られないように）。
+    await popup
+      .getByRole("button", { name: "小窓を閉じる", exact: false })
+      .press("Enter");
+    const grid = tuning.getByRole("grid");
+    const cell = tuning.locator(
+      "[data-tuning-row='current'] [data-tuning-value]",
+    );
+    const input = cell.getByRole("textbox");
+    const dialog = page.getByRole("dialog", { name: "操作の確認" });
+    await expect(cell).toHaveAttribute("aria-readonly", "false");
+    await expect(cell).toHaveAttribute("data-tuning-editable", "");
+
+    // 範囲の外は確認へ進まず、セルの下に誤りを出す。
+    await cell.click();
+    await expect(input).toBeFocused();
+    await input.fill("120");
+    await input.press("Enter");
+    await expect(cell.locator("[data-tuning-error]")).toHaveText(
+      "値が範囲の外です",
+    );
+    await expect(dialog).toHaveCount(0);
+    // Esc で入力をやめ、表へ戻る（窓は閉じない）。
+    await input.press("Escape");
+    await expect(input).toHaveCount(0);
+    await expect(cell.locator("[data-tuning-error]")).toHaveCount(0);
+    await expect(grid).toBeFocused();
+    await expect(tuning).toBeVisible();
+
+    // 選んだ行で F2 でも入力になる。取消では送らず、焦点は表へ戻る。
+    await grid.press("F2");
+    await expect(input).toBeFocused();
+    await input.fill("50");
+    await input.press("Enter");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "取消" })).toBeFocused();
+    await expect(
+      dialog.locator("[data-operation-confirm-value]"),
+    ).toContainText("→ 50");
+    await dialog.getByRole("button", { name: "取消" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(input).toHaveCount(0);
+    await expect(grid).toBeFocused();
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toEqual([]);
+
+    // Enter で入力し、「設定」→「実行」で 1 件送り、結果は右の盤面に出る。
+    await grid.press("Enter");
+    await input.fill("50");
+    await cell.getByRole("button", { name: "設定", exact: true }).click();
+    await dialog.getByRole("button", { name: "実行" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      tuning
+        .getByRole("region", { name: "機器の操作" })
+        .locator("[data-operation-slot='current'] [data-operation-result]"),
+    ).toContainText("書込みました");
+    await expect(grid).toBeFocused();
+    const writes = await page.evaluate(
+      () => (window as any).__runtimeHost.writes,
+    );
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({
+      equipmentId: id,
+      slotName: "current",
+      expectedValue: 50,
+    });
+  });
+
+  test("the tuning table does not edit rows the faceplate cannot write (#311 F5b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.goto("/runtime.html");
+    await emitGoodReading(page);
+    const id = "0199f700-0000-7000-8000-000000000002";
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="equipment"]`,
+    );
+    const tuning = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="tuning"]`,
+    );
+    const current = tuning.locator(
+      "[data-tuning-row='current'] [data-tuning-value]",
+    );
+    const running = tuning.locator(
+      "[data-tuning-row='running'] [data-tuning-value]",
+    );
+    await page.locator(pump).first().click();
+    await popup
+      .getByRole("button", { name: "詳細", exact: true })
+      .press("Enter");
+    await popup
+      .getByRole("button", { name: "小窓を閉じる", exact: false })
+      .press("Enter");
+    await expect(current).toHaveAttribute("aria-readonly", "false");
+    // 数値でない行は入力にならない。
+    await expect(running).toHaveAttribute("aria-readonly", "true");
+    await running.click();
+    await expect(running.getByRole("textbox")).toHaveCount(0);
+    // 書ける条件を満たさない間は、右の盤面の理由のまま入力にならない。
+    await page.evaluate(() => {
+      (window as any).__runtimeHost.slotBlocked.current = "condition_not_met";
+    });
+    await expect(current).toHaveAttribute("aria-readonly", "true");
+    await current.click();
+    await expect(current.getByRole("textbox")).toHaveCount(0);
+    await expect(
+      tuning.locator(
+        "[data-operation-slot='current'] [data-operation-condition]",
+      ),
+    ).toHaveText("書ける条件を満たしていません");
+    await page.evaluate(() => {
+      (window as any).__runtimeHost.slotBlocked.current = null;
+    });
+    await expect(current).toHaveAttribute("aria-readonly", "false");
+    await tuning.getByRole("button", { name: "閉じる", exact: true }).click();
+
+    // 一覧から開いた窓は読むだけで、入力にならない。
+    await page.locator("[data-runtime-equipment-list-entry]").click();
+    const picker = page.getByRole("dialog", { name: "機器一覧", exact: true });
+    await picker.locator(`input[value="${id}"]`).check();
+    await picker
+      .getByRole("button", { name: "小窓を表示", exact: true })
+      .click();
+    await popup
+      .getByRole("button", { name: "詳細", exact: true })
+      .press("Enter");
+    await popup
+      .getByRole("button", { name: "小窓を閉じる", exact: false })
+      .press("Enter");
+    await expect(current).toHaveAttribute("aria-readonly", "true");
+    await current.click();
+    await expect(current.getByRole("textbox")).toHaveCount(0);
+    await tuning.getByRole("grid").press("Enter");
+    await expect(current.getByRole("textbox")).toHaveCount(0);
+    await expect(tuning).not.toContainText("SIM");
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toEqual([]);
+  });
+
   test("the same equipment opened from the list is read-only again after a placement opened it (F2b)", async ({
     page,
   }) => {
