@@ -239,6 +239,13 @@
         "端末の現在の日付・時刻を出す文字を配置します。書式（日付・時刻・日付と時刻）と秒の有無を選び、1秒ごとに更新します。",
     },
     {
+      kind: "switch",
+      label: "切替スイッチを追加",
+      keywords: "切替 スイッチ モード 選択 ボタン 書込 switch toggle mode",
+      description:
+        "機器の slot の操作のボタン（write.buttons）を並べ、今の値のボタンを点けます。Symbol 定義の中だけに置け、bool か state の slot を指します。",
+    },
+    {
       kind: "navButton",
       label: "画面切替ボタンを追加",
       keywords: "画面切替 ボタン 遷移 ナビ メニュー navigation button",
@@ -281,6 +288,7 @@
   const basicResults = $derived(
     basics.filter(
       (p) =>
+        (p.kind !== "switch" || !allowSymbols) &&
         (allowSymbols ||
           (p.kind !== "navButton" &&
             p.kind !== "alarmBadge" &&
@@ -306,6 +314,7 @@
         part.kind !== "text" &&
         part.kind !== "table" &&
         part.kind !== "clock" &&
+        part.kind !== "switch" &&
         part.kind !== "navButton" &&
         part.kind !== "alarmBadge" &&
         part.kind !== "alarmBanner",
@@ -317,6 +326,7 @@
         part.kind === "text" ||
         part.kind === "table" ||
         part.kind === "clock" ||
+        part.kind === "switch" ||
         part.kind === "navButton" ||
         part.kind === "alarmBadge" ||
         part.kind === "alarmBanner",
@@ -698,6 +708,19 @@
                           cy="20"
                           r="14"
                         /><path d="M30 11v9l6 4" />
+                      {:else if part.kind === "switch"}<rect
+                          x="6"
+                          y="12"
+                          width="48"
+                          height="16"
+                          rx="2"
+                        /><rect
+                          x="8"
+                          y="14"
+                          width="22"
+                          height="12"
+                          fill="currentColor"
+                        /><path d="M30 12v16" />
                       {:else if part.kind === "navButton"}<rect
                           x="6"
                           y="10"

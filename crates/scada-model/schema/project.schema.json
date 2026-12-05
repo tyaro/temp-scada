@@ -645,6 +645,29 @@
               },
               "required": ["type", "format", "style"],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": { "const": "switch" },
+                "slotBinding": { "$ref": "#/$defs/slotBinding" },
+                "direction": { "enum": ["row", "column"] },
+                "style": {
+                  "type": "object",
+                  "properties": {
+                    "fontSize": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 512
+                    },
+                    "fontWeight": { "enum": ["normal", "bold"] }
+                  },
+                  "required": ["fontSize", "fontWeight"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["type", "slotBinding", "direction", "style"],
+              "additionalProperties": false
             }
           ]
         },
@@ -726,7 +749,7 @@
                 "type": "object",
                 "properties": {
                   "type": {
-                    "enum": ["text", "table", "clock"]
+                    "enum": ["text", "table", "clock", "switch"]
                   }
                 }
               }

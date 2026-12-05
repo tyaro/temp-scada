@@ -91,6 +91,13 @@
         cy="12"
         r="8"
       /><path d="M12 7v5l3 2" />
+    {:else if object.shape.type === "switch"}<rect
+        x="2"
+        y="7"
+        width="20"
+        height="10"
+        rx="1.5"
+      /><rect x="3.5" y="8.5" width="8.5" height="7" fill="currentColor" />
     {:else if object.shape.type === "table"}<path
         d="M3 5h18v14H3zM3 10h18M3 15h18M9 5v14M15 5v14"
       />

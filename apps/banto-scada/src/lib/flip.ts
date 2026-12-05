@@ -1,12 +1,13 @@
 import type { ScreenObject } from "./project";
 import { normalizeRotation } from "./rotation";
 
-/** Text, tables, clocks, nav buttons, alarm badges and alarm banners keep reading direction and Trend keeps its axes; none can be mirrored. */
+/** Text, tables, clocks, switches, nav buttons, alarm badges and alarm banners keep reading direction and Trend keeps its axes; none can be mirrored. */
 export function canFlip(object: Pick<ScreenObject, "shape">): boolean {
   return (
     object.shape.type !== "text" &&
     object.shape.type !== "table" &&
     object.shape.type !== "clock" &&
+    object.shape.type !== "switch" &&
     object.shape.type !== "trend" &&
     object.shape.type !== "screenView" &&
     object.shape.type !== "navButton" &&

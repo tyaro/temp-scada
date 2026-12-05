@@ -144,6 +144,14 @@
             stateColor={childPaint.color}
             stateColorBlink={childPaint.blink}
             {slotDisplay}
+            switchSlot={child.shape.type === "switch" && slotName !== undefined
+              ? symbolEquipmentSlot(
+                  definition,
+                  slotName,
+                  object.shape.equipmentId,
+                  equipmentContext,
+                )
+              : undefined}
             tableSlots={child.shape.type === "table"
               ? (slotName) => ({
                   display: resolveSymbolSlot(

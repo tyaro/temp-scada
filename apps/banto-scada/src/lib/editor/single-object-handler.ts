@@ -151,6 +151,7 @@ export function applySingleObjectCommand(
       level,
       table,
       clock,
+      switchShape,
       navButton,
       alarmBadge,
       alarmBanner,
@@ -362,6 +363,13 @@ export function applySingleObjectCommand(
       if (next.seconds !== true) delete next.seconds;
       validateClockShape(next);
       object.shape = next;
+    }
+    if (switchShape !== undefined) {
+      if (object.shape.type !== "switch" || !definitionId)
+        throw new Error(
+          "切替スイッチの設定は共有定義内の切替スイッチだけに付けられます",
+        );
+      object.shape = { type: "switch", ...structuredClone(switchShape) };
     }
     if (table !== undefined) {
       if (object.shape.type !== "table")

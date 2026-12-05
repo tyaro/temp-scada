@@ -26,6 +26,7 @@ const basic = [
   "level",
   "table",
   "clock",
+  "switch",
   "navButton",
   "alarmBadge",
   "alarmBanner",
@@ -86,6 +87,8 @@ export function availableFavorites(
       !allowSymbols
     )
       return [];
+    // 切替スイッチは Symbol 定義の中だけ（#312 W2a）。画面の編集中は出さない。
+    if (kind === "switch" && allowSymbols) return [];
     if (kind)
       return [
         {
@@ -110,6 +113,7 @@ export function availableFavorites(
             level: "液位",
             table: "表",
             clock: "時計",
+            switch: "切替スイッチ",
             navButton: "画面切替ボタン",
             alarmBadge: "警報の小札",
             alarmBanner: "最新の警報の帯",

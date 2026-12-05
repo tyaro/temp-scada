@@ -502,6 +502,25 @@ impl Project {
                 {
                     return Err("押すと書く指定はslotのあるTextだけに設定できます".into());
                 }
+                if shape["type"] == "switch" {
+                    // #312 W2a: 機器の文脈が要るので Symbol 定義の中だけ。指す slot は bool・state。
+                    if !symbols.contains(screen["id"].as_str().unwrap()) {
+                        return Err("切替スイッチは共有定義の中だけに置けます".into());
+                    }
+                    // 宣言が無い slot は下の slotBinding の検査で断る。
+                    if screen["readSlots"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|slot| {
+                            slot["name"] == shape["slotBinding"]["slotName"]
+                                && slot["type"] != "bool"
+                                && slot["type"] != "state"
+                        })
+                    {
+                        return Err("切替スイッチにはboolかstateのslotが必要です".into());
+                    }
+                }
                 if shape.get("equipmentProperty").is_some()
                     && !symbols.contains(screen["id"].as_str().unwrap())
                 {
@@ -1235,6 +1254,40 @@ mod tests {
         .unwrap();
         let cases: Vec<Value> =
             serde_json::from_str(include_str!("../../../examples/clock-cases.json")).unwrap();
+        for case in cases {
+            let mut input = base.clone();
+            input
+                .pointer_mut(case["target"].as_str().unwrap())
+                .unwrap()
+                .as_array_mut()
+                .unwrap()
+                .push(case["object"].clone());
+            let parsed = Project::from_json(&input.to_string());
+            assert_eq!(
+                parsed.is_ok(),
+                case["valid"].as_bool().unwrap(),
+                "{} {:?}",
+                case["name"],
+                parsed.as_ref().err()
+            );
+            if let Ok(project) = parsed {
+                assert_eq!(
+                    Project::from_json(&project.to_json()).unwrap().0,
+                    project.0,
+                    "{}",
+                    case["name"]
+                );
+            }
+        }
+    }
+    #[test]
+    fn shared_switch_contract() {
+        let base: Value = serde_json::from_str(include_str!(
+            "../../../examples/read-presentation.project.json"
+        ))
+        .unwrap();
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../../../examples/switch-cases.json")).unwrap();
         for case in cases {
             let mut input = base.clone();
             input

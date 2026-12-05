@@ -39,6 +39,19 @@ export function validateSymbolSlots(project: Project) {
           throw new Error("液位にはnumberのslotが必要です");
         continue;
       }
+      if (object.shape.type === "switch") {
+        // #312 W2a: Rust の `Project::from_json` と同じ順と文言。
+        if (!definition)
+          throw new Error("切替スイッチは共有定義の中だけに置けます");
+        const slotName = object.shape.slotBinding.slotName;
+        const slot = definition.readSlots?.find(
+          (slot) => slot.name === slotName,
+        );
+        if (slot && !isStateSlotType(slot.type))
+          throw new Error("切替スイッチにはboolかstateのslotが必要です");
+        if (!slot) throw new Error("Symbolの読取slot宣言が見つかりません");
+        continue;
+      }
       if (object.shape.type === "table") {
         for (const cell of object.shape.cells.flat()) {
           if (!cell.slotBinding) continue;

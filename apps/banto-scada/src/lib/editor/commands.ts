@@ -28,6 +28,7 @@ import type {
   LevelShape,
   TableShape,
   ClockShape,
+  SwitchShape,
   AlarmBadgeShape,
   AlarmBannerShape,
   NavButtonShape,
@@ -53,6 +54,7 @@ export type AddKind =
   | "level"
   | "table"
   | "clock"
+  | "switch"
   | "navButton"
   | "alarmBadge"
   | "alarmBanner";
@@ -93,6 +95,8 @@ export interface ObjectPatch {
   table?: Omit<TableShape, "type">;
   /** Format, seconds and text style of a clock. */
   clock?: Omit<ClockShape, "type">;
+  /** Slot, direction and text style of a switch (#312 W2a). */
+  switchShape?: Omit<SwitchShape, "type">;
   /** Target, text and text style of an alarm badge; a missing limit clears it. */
   alarmBadge?: Omit<AlarmBadgeShape, "type">;
   /** Text style of an alarm banner. */

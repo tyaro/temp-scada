@@ -27,11 +27,12 @@ export function shapeTagBindings(shape: ScreenObject["shape"]): TagBinding[] {
 }
 
 /**
- * The slots a shape inside a shared Symbol reads: none or one for a Text or
- * level, and every slot-bound cell of a table (row by row, repeats kept).
+ * The slots a shape inside a shared Symbol reads: none or one for a Text,
+ * level or switch, and every slot-bound cell of a table (row by row, repeats kept).
  */
 export function shapeSlotNames(shape: ScreenObject["shape"]): string[] {
   if (shape.type === "table") return tableCellSlotNames(shape);
+  if (shape.type === "switch") return [shape.slotBinding.slotName];
   const slotName = readingShape(shape)?.slotBinding?.slotName;
   return slotName === undefined ? [] : [slotName];
 }

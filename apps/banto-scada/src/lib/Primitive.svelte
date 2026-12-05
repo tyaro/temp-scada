@@ -23,6 +23,8 @@
   import MultilineTextPrimitive from "./MultilineTextPrimitive.svelte";
   import TablePrimitive from "./TablePrimitive.svelte";
   import ClockPrimitive from "./ClockPrimitive.svelte";
+  import SwitchPrimitive from "./SwitchPrimitive.svelte";
+  import type { EquipmentSlot } from "./equipment";
   import type { TableSlotResolver } from "./table-cell-slot";
   import { isAreaShape, type ScreenObject } from "./project";
   import { labelMirror } from "./rotation";
@@ -43,6 +45,7 @@
     slotDisplay,
     slotState,
     tableSlots,
+    switchSlot,
     equipmentPropertyDisplay,
     stateColor,
     stateColorBlink,
@@ -60,6 +63,8 @@
     slotState?: SlotStateEvaluation;
     /** Symbol 定義内の表のセルが結合した slot の読取。 */
     tableSlots?: TableSlotResolver;
+    /** 切替スイッチが指す、配置の機器の種別の slot（#312 W2a）。 */
+    switchSlot?: EquipmentSlot;
     equipmentPropertyDisplay?: EquipmentPropertyPresentation;
     /**
      * Resolved state color (`resolveStateColor`); it overrides the normal
@@ -394,6 +399,13 @@
       width={object.width}
       height={object.height}
       color={textColor}
+    />
+  {:else if object.shape.type === "switch"}<SwitchPrimitive
+      shape={object.shape}
+      width={object.width}
+      height={object.height}
+      slot={switchSlot}
+      display={slotDisplay}
     />
   {:else if object.shape.type === "table"}<TablePrimitive
       shape={object.shape}
