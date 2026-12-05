@@ -194,7 +194,7 @@ fn validate_slot_scale(slot: &Value) -> Result<(), String> {
 const MAX_FACEPLATE_LAMPS: usize = 16;
 
 /// Checks what the schema cannot see across slots: a marker names another
-/// number slot with `scale` of the same type, at most one `badge` and one
+/// number slot with `scale` of the same type that is not a marker or hbar, at most one `badge` and one
 /// `text`, and at most 16 lamps. The TS `validateSlotFaceplates` matches it.
 fn validate_slot_faceplates(slots: &[Value]) -> Result<(), String> {
     let (mut badges, mut texts, mut lamps) = (0, 0, 0);
@@ -208,10 +208,16 @@ fn validate_slot_faceplates(slots: &[Value]) -> Result<(), String> {
                 let on = faceplate["on"].as_str().unwrap_or_default();
                 let target = slots.iter().find(|other| other["name"] == on);
                 if on == slot["name"]
-                    || !target.is_some_and(|t| t["type"] == "number" && t["scale"].is_object())
+                    || !target.is_some_and(|t| {
+                        // A marker or hbar slot draws no vertical bar, so a
+                        // marker on it would never be drawn.
+                        t["type"] == "number"
+                            && t["scale"].is_object()
+                            && !matches!(t["faceplate"]["show"].as_str(), Some("marker" | "hbar"))
+                    })
                 {
                     return Err(
-                        "印を描く棒は、同じ種別の表示の範囲を持つ別の数値の slot にしてください"
+                        "印を描く棒は、同じ種別の表示の範囲を持つ別の数値の slot（印・横の棒でないもの）にしてください"
                             .into(),
                     );
                 }

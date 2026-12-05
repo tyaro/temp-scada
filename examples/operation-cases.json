@@ -3278,6 +3278,113 @@
     "equipment": []
   },
   {
+    "name": "faceplate: invalid, marker on a marker slot",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            }
+          },
+          {
+            "name": "sv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            },
+            "faceplate": {
+              "show": "marker",
+              "on": "pv"
+            }
+          },
+          {
+            "name": "limit",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            },
+            "faceplate": {
+              "show": "marker",
+              "on": "sv"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
+    "name": "faceplate: invalid, marker on an hbar slot",
+    "valid": false,
+    "equipmentTypes": [
+      {
+        "id": "0199f700-0000-7000-8000-000000000301",
+        "name": "調節計",
+        "slots": [
+          {
+            "name": "pv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            }
+          },
+          {
+            "name": "sv",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            },
+            "faceplate": {
+              "show": "hbar"
+            }
+          },
+          {
+            "name": "limit",
+            "type": "number",
+            "direction": "read",
+            "scale": {
+              "min": 0,
+              "max": 200,
+              "unit": "℃",
+              "decimals": 1
+            },
+            "faceplate": {
+              "show": "marker",
+              "on": "sv"
+            }
+          }
+        ]
+      }
+    ],
+    "equipment": []
+  },
+  {
     "name": "faceplate: invalid, two badges",
     "valid": false,
     "equipmentTypes": [

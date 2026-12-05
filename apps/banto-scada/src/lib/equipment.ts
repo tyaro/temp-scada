@@ -200,10 +200,14 @@ export function validateSlotFaceplates(slots: readonly EquipmentSlot[]) {
       if (
         faceplate.on === slot.name ||
         target?.type !== "number" ||
-        !target.scale
+        !target.scale ||
+        // The bar is drawn only for a slot that is not itself a marker or an
+        // hbar: a marker on one would never be drawn.
+        target.faceplate?.show === "marker" ||
+        target.faceplate?.show === "hbar"
       )
         throw new Error(
-          "印を描く棒は、同じ種別の表示の範囲を持つ別の数値の slot にしてください",
+          "印を描く棒は、同じ種別の表示の範囲を持つ別の数値の slot（印・横の棒でないもの）にしてください",
         );
     }
   }
