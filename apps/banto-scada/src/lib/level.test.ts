@@ -104,7 +104,7 @@ describe("level display", () => {
       });
     }
   });
-  it("keeps the simulated flag without marking the text", () => {
+  it("shows a value of a simulated source like a real one", () => {
     expect(
       levelFromReading(shape, {
         state: "resolved",

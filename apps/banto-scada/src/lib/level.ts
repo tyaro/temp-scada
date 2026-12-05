@@ -1,5 +1,5 @@
 import type { LevelShape } from "./project";
-import { isSimulatedSlot, type SlotPresentation } from "./slot-presentation";
+import type { SlotPresentation } from "./slot-presentation";
 import {
   formatNumber,
   presentNumeric,
