@@ -7,6 +7,8 @@ export const EQUIPMENT_POPUP_WIDTH = 320;
 export function equipmentPopupMaxHeight(area: { height: number }) {
   return Math.min(720, area.height * 0.9);
 }
+/** チューニングの窓の既定の寸法（表示域の 9 割まで）。 */
+export const TUNING_POPUP_SIZE = { width: 960, height: 560 } as const;
 export interface PopupArea {
   readonly width: number;
   readonly height: number;
@@ -21,7 +23,8 @@ export interface PreviewPopup {
   readonly cost: number;
   readonly frame: PopupFrame;
 }
-export type PopupKind = "screen" | "equipment";
+/** `tuning`: 機器のチューニングの窓（instrument-faceplate §3・§4、#311 F5a）。 */
+export type PopupKind = "screen" | "equipment" | "tuning";
 export const popupKey = (entry: Pick<PreviewPopup, "kind" | "targetId">) =>
   `${entry.kind}:${entry.targetId}`;
 /** Bottom to top. Identity is kind + target within the current Project generation. */
@@ -88,15 +91,20 @@ export function openPopup(
       x: 24 + windows.length * 24,
       y: 24 + windows.length * 24,
       // 機器の小窓は細長い 1 列の盤面（instrument-faceplate §1、#311 F4b）。
+      // チューニングの窓は大きく、表示域の 9 割まで（§4）。
       width:
         kind === "equipment"
           ? EQUIPMENT_POPUP_WIDTH
-          : Math.min(720, area.width * 0.8),
+          : kind === "tuning"
+            ? Math.min(TUNING_POPUP_SIZE.width, area.width * 0.9)
+            : Math.min(720, area.width * 0.8),
       // 機器の小窓は開いた後に PreviewWindow が中身の高さへ縮める。
       height:
         kind === "equipment"
           ? equipmentPopupMaxHeight(area)
-          : Math.min(480, area.height * 0.8),
+          : kind === "tuning"
+            ? Math.min(TUNING_POPUP_SIZE.height, area.height * 0.9)
+            : Math.min(480, area.height * 0.8),
     },
     area,
   );

@@ -17,7 +17,8 @@ import type { SlotPresentation } from "./slot-presentation";
  * #311 F4b). Steps from the top:
  * 1 tag space and state badge, 2 code and name, 3 alarm lamps, 4 vertical
  * bars with markers, 5 number rows, 6 horizontal bars, 7 mode chooser,
- * 8 mode lamps and the control text. Step 9 (「詳細」) comes with F5.
+ * 8 mode lamps and the control text. Step 9 (「詳細」) is drawn by the popup
+ * (PreviewWindow), not the panel, so the tuning window shows the panel without it.
  *
  * A kind without any `scale` slot is an operation faceplate: steps 1, 2, 3,
  * the operation buttons (step 7) and step 8 only. SCADA never judges an

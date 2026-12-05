@@ -1218,6 +1218,60 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     ).toEqual([]);
   });
 
+  test("詳細 opens the tuning window with the popup's placement; from the list it is read-only (#311 F5a)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.goto("/runtime.html");
+    const id = "0199f700-0000-7000-8000-000000000002";
+    const tuning = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="tuning"]`,
+    );
+    const tuningRows = tuning.getByRole("region", { name: "機器の操作" });
+    // 配置から開いた小窓の「詳細」は、その配置を引き継いで操作できる。
+    await page.locator(pump).first().click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="equipment"]`,
+    );
+    await popup.getByRole("button", { name: "詳細", exact: true }).click();
+    await expect(tuning).toBeVisible();
+    await expect(tuning.locator("[data-tuning-row]").first()).toBeVisible();
+    await expect(
+      tuningRows.getByRole("button", { name: "運転", exact: true }),
+    ).toBeEnabled();
+    await expect(tuningRows.locator("[data-operation-disabled]")).toHaveCount(
+      0,
+    );
+    await tuning.getByRole("button", { name: "閉じる", exact: true }).click();
+    await expect(tuning).toHaveCount(0);
+    await popup
+      .getByRole("button", { name: "小窓を閉じる", exact: false })
+      .click();
+
+    // 一覧から開いた小窓の「詳細」は読むだけ。
+    await page.locator("[data-runtime-equipment-list-entry]").click();
+    const picker = page.getByRole("dialog", {
+      name: "機器一覧",
+      exact: true,
+    });
+    await picker.locator(`input[value="${id}"]`).check();
+    await picker
+      .getByRole("button", { name: "小窓を表示", exact: true })
+      .click();
+    await popup.getByRole("button", { name: "詳細", exact: true }).click();
+    await expect(tuning).toBeVisible();
+    await expect(tuningRows.locator("[data-operation-disabled]")).toHaveText(
+      "配置から開いたときだけ操作できます",
+    );
+    await expect(
+      tuningRows.getByRole("button", { name: "運転", exact: true }),
+    ).toBeDisabled();
+    await expect(tuning).not.toContainText("SIM");
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toEqual([]);
+  });
+
   test("the same equipment opened from the list is read-only again after a placement opened it (F2b)", async ({
     page,
   }) => {

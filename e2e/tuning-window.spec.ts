@@ -1,0 +1,303 @@
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import instrument from "../examples/instrument-faceplate.project.json" with { type: "json" };
+import fixtures from "../examples/read-display-cases.json" with { type: "json" };
+import { chooseTheme, mainCanvas } from "./helpers/designer";
+import { openProject } from "./helpers/project-files";
+import { fixtureEntry } from "./helpers/read-harness";
+
+// #311 F5a（docs/design/runtime/instrument-faceplate.md「3. チューニングの窓の並び」）:
+// 機器の小窓の段 9「詳細」でチューニングの窓を開く。左に項目の表（基本・全体の
+// タブと選んだ行の説明）、右に小窓と同じ盤面と「閉じる」。小窓と合わせて 4 枚まで。
+// 中央のトレンドの列（F6）とセルからの書込み（F5b）はまだ無い。
+
+const tic = instrument.equipment.find((item) => item.code === "TIC-01")!;
+const tic2 = instrument.equipment.find((item) => item.code === "TIC-02")!;
+const placementOf = (equipmentId: string) =>
+  (instrument.screens[0].objects as any[]).find(
+    (object) =>
+      object.shape.type === "symbol" &&
+      object.shape.equipmentId === equipmentId,
+  )!;
+/** `scale` を持たない機器（図面に置かない。一覧から開く）。 */
+const pumpId = "0199f900-0000-7000-8000-0000000002f1";
+
+function tuningProject() {
+  const project = structuredClone(instrument) as any;
+  project.equipmentTypes.push({
+    id: "0199f900-0000-7000-8000-0000000001f1",
+    name: "ポンプ",
+    slots: [
+      {
+        name: "run",
+        type: "bool",
+        direction: "read",
+        label: "運転",
+        description: "運転中なら真",
+      },
+      {
+        name: "hours",
+        type: "number",
+        direction: "read",
+        label: "運転時間",
+        description: "積算の運転時間",
+      },
+    ],
+  });
+  project.equipment.push({
+    id: pumpId,
+    typeId: "0199f900-0000-7000-8000-0000000001f1",
+    code: "P-01",
+    name: "送液ポンプ",
+    bindings: [
+      { slotName: "run", externalName: "Sample.Pump1.run" },
+      { slotName: "hours", externalName: "Sample.Pump1.hours" },
+    ],
+  });
+  return project;
+}
+
+/** 全機器の slot を Good で届ける。`values` に無い slot は 0 / false。 */
+async function send(
+  page: Page,
+  sequence: number,
+  values: Record<string, number | boolean> = {},
+) {
+  const project = tuningProject();
+  const update = structuredClone(
+    fixtures.find((fixture) => fixture.name === "good")!.update,
+  ) as any;
+  const { projectId, projectRevision } = project.manifest;
+  update.sequence = sequence;
+  Object.assign(update.text, {
+    projectId,
+    projectRevision,
+    readings: {},
+    provenance: {},
+  });
+  const [template] = update.slots.slots;
+  Object.assign(update.slots, { projectId, projectRevision });
+  update.slots.slots = project.equipment.flatMap((equipment: any) => {
+    const type = project.equipmentTypes.find(
+      (item: any) => item.id === equipment.typeId,
+    );
+    return equipment.bindings.map((binding: any) => {
+      const slot = type.slots.find(
+        (item: any) => item.name === binding.slotName,
+      );
+      const kind = slot.type === "bool" ? "bool" : "number";
+      const value =
+        values[`${equipment.code}.${binding.slotName}`] ??
+        (kind === "bool" ? false : 0);
+      return {
+        ...structuredClone(template),
+        key: { equipmentId: equipment.id, slotName: binding.slotName },
+        expectedType: kind,
+        externalName: binding.externalName,
+        reading: {
+          state: "resolved",
+          quality: "good",
+          value: { type: kind, value },
+        },
+      };
+    });
+  });
+  return page.evaluate(
+    (update) => (window as any).__readHarness.delivery.receive(update),
+    update,
+  );
+}
+
+async function start(page: Page, theme: "light" | "dark") {
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  await fixtureEntry(page);
+  await page.goto("/");
+  await chooseTheme(page, theme);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+  await openProject(page, {
+    name: "tuning.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(tuningProject())),
+  });
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  expect(
+    await send(page, 1, {
+      "TIC-01.pv": 72.4,
+      "TIC-01.sv": 80,
+      "TIC-01.mv": 35,
+      "TIC-01.mode": 2,
+      "P-01.run": true,
+      "P-01.hours": 1234,
+    }),
+  ).toBe(true);
+}
+
+const equipmentPopup = (page: Page, id: string) =>
+  page.locator(`[data-preview-popup="${id}"][data-popup-kind="equipment"]`);
+const tuningWindow = (page: Page, id: string) =>
+  page.locator(`[data-preview-popup="${id}"][data-popup-kind="tuning"]`);
+
+async function openFromPlacement(page: Page, equipmentId: string) {
+  // 先に開いた小窓が図面の機器を覆うことがあるので、キーで開く。
+  const symbol = mainCanvas(page).locator(
+    `g[data-object-id="${placementOf(equipmentId).id}"]`,
+  );
+  await symbol.focus();
+  await symbol.press("Enter");
+  const popup = equipmentPopup(page, equipmentId);
+  await expect(popup).toBeVisible();
+  return popup;
+}
+
+const rowNames = (window: Locator) =>
+  window
+    .locator("[data-tuning-row]")
+    .evaluateAll((rows) =>
+      rows.map((row) => row.getAttribute("data-tuning-row")),
+    );
+
+for (const theme of ["light", "dark"] as const) {
+  test(`詳細 opens the tuning window with the item table and the faceplate in ${theme}`, async ({
+    page,
+  }) => {
+    await start(page, theme);
+    const popup = await openFromPlacement(page, tic.id);
+    const detail = popup.getByRole("button", { name: "詳細", exact: true });
+    await detail.click();
+    const window = tuningWindow(page, tic.id);
+    await expect(window).toBeVisible();
+    await expect(window).toHaveAttribute(
+      "aria-label",
+      "チューニングの窓：TIC-01 · 温度調節 1",
+    );
+    // 既定の寸法（960×560 ほど）。
+    const box = (await window.boundingBox())!;
+    const area = (await page
+      .getByRole("group", { name: "小窓表示領域" })
+      .boundingBox())!;
+    expect(Math.round(box.width)).toBe(
+      Math.round(Math.min(960, area.width * 0.9)),
+    );
+    expect(Math.round(box.height)).toBe(
+      Math.round(Math.min(560, area.height * 0.9)),
+    );
+
+    // 基本: scale を持つ slot と write.input を持つ slot。宣言の順。
+    const basic = window.getByRole("tab", { name: "基本", exact: true });
+    const all = window.getByRole("tab", { name: "全体", exact: true });
+    await expect(basic).toHaveAttribute("aria-selected", "true");
+    expect(await rowNames(window)).toEqual(["pv", "sv", "mv"]);
+    const pv = window.locator('[data-tuning-row="pv"]');
+    await expect(pv.locator("td")).toHaveText(["1", "PV", /72\.4/, /./]);
+    // 選んだ行（既定は先頭）の説明。
+    const description = window.locator("[data-tuning-description]");
+    await expect(description).toContainText("測定値");
+    await window.locator('[data-tuning-row="sv"]').click();
+    await expect(window.locator('[data-tuning-row="sv"]')).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(description).toContainText("設定値");
+    // 上下キーで選ぶ。
+    await window.getByRole("grid").focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(description).toContainText("操作出力");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await expect(description).toContainText("測定値");
+
+    // 全体: 採用した全 slot。
+    await all.click();
+    await expect(all).toHaveAttribute("aria-selected", "true");
+    expect(await rowNames(window)).toEqual(["pv", "sv", "mv", "mode"]);
+    await window.locator('[data-tuning-row="mode"]').click();
+    await expect(description).toContainText("運転モード");
+
+    // 右: 小窓と同じ盤面（同じ部品・同じ操作の可否）。窓の中に「詳細」は無い。
+    // 読取の harness は実 Hub の購読なので、Editor の模擬の操作は小窓と同じく止まる。
+    // 配置の引き継ぎと一覧からの読むだけは runtime-mode.spec.ts で確かめる。
+    const rows = window.getByRole("region", { name: "機器の操作" });
+    await expect(rows).toBeVisible();
+    await expect(rows.locator("[data-operation-disabled]")).toHaveText(
+      (await popup.locator("[data-operation-disabled]").textContent()) ?? "",
+    );
+    await expect(window.locator("[data-equipment-detail]")).toHaveCount(0);
+    // 模擬の表示は出さない。
+    await expect(window).not.toContainText("SIM");
+
+    // 「閉じる」で閉じ、小窓は残る。
+    await window.getByRole("button", { name: "閉じる", exact: true }).click();
+    await expect(window).toHaveCount(0);
+    await expect(popup).toBeVisible();
+    // Esc でも閉じる。開き直すと既定のタブに戻る。
+    await detail.click();
+    await expect(window).toBeVisible();
+    await expect(basic).toHaveAttribute("aria-selected", "true");
+    await window.getByRole("grid").focus();
+    await page.keyboard.press("Escape");
+    await expect(window).toHaveCount(0);
+    await expect(popup).toBeVisible();
+  });
+
+  test(`a device without scale opens the tuning window on 全体 from the list in ${theme}`, async ({
+    page,
+  }) => {
+    await start(page, theme);
+    await page.getByRole("button", { name: "機器一覧", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "機器一覧", exact: true });
+    await picker.locator(`input[value="${pumpId}"]`).check();
+    await picker
+      .getByRole("button", { name: "小窓を表示", exact: true })
+      .click();
+    const popup = equipmentPopup(page, pumpId);
+    await popup.getByRole("button", { name: "詳細", exact: true }).click();
+    const window = tuningWindow(page, pumpId);
+    await expect(window).toBeVisible();
+    await expect(
+      window.getByRole("tab", { name: "全体", exact: true }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(await rowNames(window)).toEqual(["run", "hours"]);
+    await expect(window.locator('[data-tuning-row="hours"] td')).toHaveText([
+      "2",
+      "運転時間",
+      "1234",
+      "",
+    ]);
+    await expect(window.locator("[data-tuning-description]")).toContainText(
+      "運転中なら真",
+    );
+    await window.getByRole("tab", { name: "基本", exact: true }).click();
+    await expect(window.locator("[data-tuning-row]")).toHaveCount(0);
+    await expect(window).toContainText("基本の項目がありません");
+  });
+}
+
+/** 重なった小窓の「詳細」もキーで押す（押すと窓が前面へ出る）。 */
+async function pressDetail(popup: Locator) {
+  const detail = popup.getByRole("button", { name: "詳細", exact: true });
+  await detail.focus();
+  await detail.press("Enter");
+}
+
+test("tuning windows share the four-window limit and front an open one", async ({
+  page,
+}) => {
+  await start(page, "light");
+  const first = await openFromPlacement(page, tic.id);
+  const second = await openFromPlacement(page, tic2.id);
+  await pressDetail(first);
+  await pressDetail(second);
+  await expect(page.locator("[data-preview-popup]")).toHaveCount(4);
+  // 同じ機器の窓は前面へ出すだけ。
+  await pressDetail(first);
+  await expect(page.locator("[data-preview-popup]")).toHaveCount(4);
+  await expect(tuningWindow(page, tic.id)).toHaveCSS("z-index", "4");
+  // 5 枚目は開けない。
+  await page.getByRole("button", { name: "機器一覧", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "機器一覧", exact: true });
+  await expect(picker.locator(`input[value="${pumpId}"]`)).toBeDisabled();
+  await expect(picker).toContainText("小窓は4件まで");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-preview-popup]")).toHaveCount(4);
+});

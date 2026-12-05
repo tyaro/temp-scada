@@ -2,6 +2,7 @@
   import type { LiveTrendHost } from "../history/live-trend-state.svelte";
   import EquipmentOperationRows from "./EquipmentOperationRows.svelte";
   import EquipmentFaceplatePanel from "./EquipmentFaceplatePanel.svelte";
+  import TuningWindow from "./TuningWindow.svelte";
   import { equipmentFaceplatePanel } from "../faceplate-panel";
   import { operationRows } from "../operation";
   import type {
@@ -30,6 +31,7 @@
     onopentrend,
     operations,
     placement = null,
+    ondetail,
     onfront,
     onframe,
     onclose,
@@ -51,13 +53,15 @@
     /** Runtime の host の運転操作。あれば機器の小窓に操作の行を出す（段階3 §8）。 */
     operations?: OperationHost;
     placement?: OperationPlacement | null;
+    /** 機器の小窓の段 9「詳細」でチューニングの窓を開く（#311 F5a）。 */
+    ondetail?: (origin: HTMLElement) => void;
     onfront: () => void;
     onframe: (frame: PopupFrame) => void;
     onclose: () => void;
   } = $props();
   const equipment = $derived(
     project.equipment?.find(
-      (item) => entry.kind === "equipment" && item.id === entry.targetId,
+      (item) => entry.kind !== "screen" && item.id === entry.targetId,
     ),
   );
   const title = $derived(
@@ -243,7 +247,13 @@
   bind:this={panel}
   role="dialog"
   aria-modal="false"
-  aria-label={`${entry.kind === "equipment" ? "機器の小窓" : "画面の小窓"}：${title}`}
+  aria-label={`${
+    entry.kind === "equipment"
+      ? "機器の小窓"
+      : entry.kind === "tuning"
+        ? "チューニングの窓"
+        : "画面の小窓"
+  }：${title}`}
   data-preview-popup={entry.targetId}
   data-popup-kind={entry.kind}
   tabindex="-1"
@@ -270,7 +280,8 @@
       onpointercancel={() => finish(true)}
       onlostpointercapture={() => finish(true)}
       onkeydown={(e) => keys(e, "move")}
-      >{title}{#if entry.kind !== "equipment"}<small>読取表示の確認</small
+      >{title}{#if entry.kind === "screen"}<small>読取表示の確認</small
+        >{:else if entry.kind === "tuning"}<small>チューニング</small
         >{/if}</button
     >
     <button
@@ -301,8 +312,28 @@
         {:else if readOnlyPanel}
           <EquipmentFaceplatePanel panel={readOnlyPanel} />
         {/if}
+        <!-- 段 9（instrument-faceplate §1）。すべての機器に出す。 -->
+        {#if ondetail}
+          <div class="detail">
+            <button
+              type="button"
+              data-equipment-detail
+              title="チューニングの窓を開く"
+              onclick={(e) => ondetail(e.currentTarget)}>詳細</button
+            >
+          </div>
+        {/if}
       </div>
     </div>
+  {:else if entry.kind === "tuning"}
+    <TuningWindow
+      equipmentId={entry.targetId}
+      {project}
+      equipmentContext={equipmentContext ?? project}
+      {operations}
+      {placement}
+      {onclose}
+    />
   {:else if screen}
     <SlotReadStatus
       {screen}
@@ -410,6 +441,22 @@
   /* 中身の高さを測る枠（右下の寸法の取っ手の分の余白を含む）。 */
   .fit {
     padding-bottom: 18px;
+  }
+  .detail {
+    display: flex;
+    justify-content: center;
+    padding: 6px 8px 0;
+  }
+  .detail button {
+    min-width: 8em;
+    padding: 4px 12px;
+    border: 1px solid var(--banto-border);
+    border-radius: 4px;
+    background: var(--banto-surface-subtle);
+    cursor: pointer;
+  }
+  .detail button:hover {
+    border-color: var(--banto-primary);
   }
   .content {
     flex: 1;
