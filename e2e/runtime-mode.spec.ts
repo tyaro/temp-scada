@@ -615,6 +615,36 @@ function operationProject(pressWrite = false) {
       textColor: "#f8fafc",
     },
   });
+  if (pressWrite) {
+    // 画面を替えた後の遅い応答の試験（#312 W1b）のための行き来のボタン。
+    const nav = (id: string, target: unknown, label: string) => ({
+      id,
+      order: 991,
+      x: 860,
+      y: 800,
+      width: 140,
+      height: 40,
+      rotation: 0,
+      shape: {
+        type: "navButton",
+        target,
+        label,
+        fontSize: 16,
+        fill: "#334155",
+        textColor: "#f8fafc",
+      },
+    });
+    project.screens[0].objects.push(
+      nav(
+        "0199f6ab-0000-7000-8000-0000000008a2",
+        { kind: "screen", screenId: project.screens[1].id },
+        "次の画面へ",
+      ),
+    );
+    project.screens[1].objects.push(
+      nav("0199f6ab-0000-7000-8000-0000000008a3", { kind: "back" }, "戻る"),
+    );
+  }
   return project;
 }
 
@@ -1817,6 +1847,47 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     await page.waitForTimeout(1_500);
     await expect(popup).toBeVisible();
     await expect(input).toHaveValue("41");
+  });
+
+  test("a press write result that returns after the screen changed leaves no mark (#312 W1b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", pressWrite: true });
+    await page.goto("/runtime.html");
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.writeDelayMs = 1_500;
+      host.writeOutcome = "failed";
+      host.writeReason = "WriteFailed";
+    });
+    const id = "0199f700-0000-7000-8000-000000000002";
+    const placement = page.locator(pump).first();
+    await placement.locator('[data-press-write="running"]').click();
+    const popup = page.locator(
+      `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+    );
+    await popup.getByRole("button", { name: "運転", exact: true }).click();
+    await popup.getByRole("button", { name: "実行" }).click();
+    // 送信を始めたら「閉じる」になり、閉じても取り消さないと出る。
+    await expect(
+      popup.getByRole("button", { name: "閉じる", exact: true }),
+    ).toBeVisible();
+    await expect(popup.getByText(/取り消されません/)).toBeVisible();
+    // 応答の前に画面を替えて戻る（戻った後に前の書込みの応答が返る）。
+    await page
+      .locator('[data-object-id="0199f6ab-0000-7000-8000-0000000008a2"]')
+      .dispatchEvent("click");
+    const back = page.locator(
+      '[data-object-id="0199f6ab-0000-7000-8000-0000000008a3"]',
+    );
+    await expect(back).toHaveCount(1);
+    await back.dispatchEvent("click");
+    await expect(back).toHaveCount(0);
+    await expect(
+      placement.locator('[data-press-write="running"]'),
+    ).toBeVisible();
+    await page.waitForTimeout(2_500);
+    await expect(placement.locator("[data-press-write-mark]")).toHaveCount(0);
   });
 
   test("a press write bool Text chooses a button and asks with 取消 focused (#312 W1b)", async ({

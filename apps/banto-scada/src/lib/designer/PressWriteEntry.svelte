@@ -389,7 +389,7 @@
     </div>
   {/if}
   {#if stage.stage === "sending"}<p class="sending" role="status">
-      送信中
+      送信中（閉じても、送った書込みは取り消されません）
     </p>{/if}
   {#if stage.stage === "done" && resultText}
     <p
@@ -403,7 +403,11 @@
     </p>
   {/if}
   <div class="actions">
-    <button type="button" bind:this={cancelEl} onclick={onclose}>取消</button
+    <!-- 送信を始めたら「閉じる」（閉じても送った書込みは取り消さない）。 -->
+    <button type="button" bind:this={cancelEl} onclick={onclose}
+      >{stage.stage === "sending" || stage.stage === "done"
+        ? "閉じる"
+        : "取消"}</button
     ><button
       type="button"
       class="execute"

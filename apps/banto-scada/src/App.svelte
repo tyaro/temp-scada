@@ -1422,12 +1422,19 @@
       project.screens[0],
   );
   // 画面の要素から書いた結果の印（#312 W1b）。画面・Project・モードを替えたら消す。
+  // 押したときの世代（pressMarkEpoch）と違う結果は印にしない（遅い応答で古い印を出さない）。
   let pressMarks = $state<Record<string, string>>({});
+  let pressMarkEpoch = 0;
   $effect(() => {
     void `${workspaceGeneration}:${screen.id}:${mode}`;
-    untrack(() => (pressMarks = {}));
+    untrack(() => {
+      pressMarkEpoch++;
+      pressMarks = {};
+    });
   });
-  function setPressMark(mark: string, text: string | null) {
+  function setPressMark(request: PressWriteRequest, text: string | null) {
+    if (request.epoch !== pressMarkEpoch) return;
+    const mark = request.mark;
     const { [mark]: _old, ...rest } = pressMarks;
     pressMarks = text === null ? rest : { ...rest, [mark]: text };
   }
@@ -3618,7 +3625,10 @@
                 : undefined}
               onpresswrite={mode === "preview" && !menuBlocked
                 ? (request, origin) =>
-                    previewPopups?.showPressWrite(request, origin)
+                    previewPopups?.showPressWrite(
+                      { ...request, epoch: pressMarkEpoch },
+                      origin,
+                    )
                 : undefined}
               {pressMarks}
               onnavigate={mode === "preview" && !menuBlocked

@@ -114,6 +114,11 @@ export interface PressWriteRequest {
   slotName: string;
   placement: OperationPlacement;
   mark: string;
+  /**
+   * 押したときの印の世代（画面・Project・モードを替えるたびに進む）。結果が
+   * 返ったときに世代が違えば印に反映しない（遅い応答で古い印を出さない）。
+   */
+  epoch?: number;
 }
 
 /** 結果の印の鍵（押した画面・配置・要素）。 */

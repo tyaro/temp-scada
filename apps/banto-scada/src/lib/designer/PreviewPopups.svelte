@@ -43,7 +43,7 @@
     /** 検索の窓の説明文。既定は Editor の表示プレビュー向け（Runtime は運転表示が渡す）。 */
     pickerNote?: string;
     /** 画面の要素から書いた結果（#312 W1b）。`ok` は null、それ以外は印の文。 */
-    onpressresult?: (mark: string, text: string | null) => void;
+    onpressresult?: (request: PressWriteRequest, text: string | null) => void;
     /** Runtime の host の運転操作（段階3 §8）。Editor では模擬の host（O3c-2）。 */
     operations?: OperationHost;
     onopentrend?: (screenId: string, objectId: string, token: object) => void;
@@ -331,7 +331,7 @@
       writeRequest={entry.kind === "write"
         ? writeRequests[popupKey(entry)]
         : undefined}
-      onpressresult={(request, text) => onpressresult?.(request.mark, text)}
+      onpressresult={(request, text) => onpressresult?.(request, text)}
       ondetail={entry.kind === "equipment"
         ? (origin) => showTuning(entry.targetId, origin)
         : undefined}

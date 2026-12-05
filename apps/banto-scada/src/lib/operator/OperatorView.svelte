@@ -94,8 +94,12 @@
     ) => void;
   }>();
   // 画面の要素から書いた結果の印（#312 W1b）。主画面を替えたら消す。
+  // 押したときの世代（pressMarkEpoch）と違う結果は印にしない（遅い応答で古い印を出さない）。
   let pressMarks = $state<Record<string, string>>({});
-  function setPressMark(mark: string, text: string | null) {
+  let pressMarkEpoch = 0;
+  function setPressMark(request: PressWriteRequest, text: string | null) {
+    if (request.epoch !== pressMarkEpoch) return;
+    const mark = request.mark;
     const { [mark]: _old, ...rest } = pressMarks;
     pressMarks = text === null ? rest : { ...rest, [mark]: text };
   }
@@ -105,7 +109,10 @@
   const currentId = $derived(currentScreen(history));
   $effect(() => {
     void currentId;
-    untrack(() => (pressMarks = {}));
+    untrack(() => {
+      pressMarkEpoch++;
+      pressMarks = {};
+    });
   });
   const main = $derived(find(currentId));
   const header = $derived(find(project.operatorFrame?.headerScreenId));
@@ -201,7 +208,7 @@
         onnavigate={navigate}
         onopenequipment={openEquipment}
         onpresswrite={(request, origin) =>
-          popups?.showPressWrite(request, origin)}
+          popups?.showPressWrite({ ...request, epoch: pressMarkEpoch }, origin)}
         {pressMarks}
         onopentrend={onopentrend
           ? (objectId, screenId) => onopentrend(screenId ?? screen.id, objectId)
