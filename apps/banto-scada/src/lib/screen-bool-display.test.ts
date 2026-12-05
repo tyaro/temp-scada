@@ -78,9 +78,9 @@ describe("presentScreenBool", () => {
       color: "#64748b",
     });
   });
-  it("prefixes SIM and keeps the color", () => {
+  it("does not mark SIM and keeps the color", () => {
     expect(presentScreenBool(display, good(true, true))).toMatchObject({
-      text: "SIM · 運転",
+      text: "運転",
       color: "#16a34a",
     });
   });
@@ -90,7 +90,7 @@ describe("presentScreenBool", () => {
       text: "",
       color: "#16a34a",
     });
-    expect(presentScreenBool(empty, good(true, true)).text).toBe("SIM");
+    expect(presentScreenBool(empty, good(true, true)).text).toBe("");
   });
   it.each([
     ["no reading", undefined, "-- · 未接続"],
@@ -110,16 +110,16 @@ describe("presentScreenBool", () => {
       });
     },
   );
-  it("prefixes SIM on a simulated number tag", () => {
+  it("does not mark SIM on a simulated number tag", () => {
     const reading = { ...goodNumber(1), provenance: provenance(true) };
     expect(presentScreenBool(display, reading)).toMatchObject({
-      text: "SIM · -- · 型不一致",
+      text: "-- · 型不一致",
       color: "#d97706",
     });
   });
-  it("prefixes SIM on an unavailable simulated reading", () => {
+  it("does not mark SIM on an unavailable simulated reading", () => {
     expect(presentScreenBool(display, unavailable("bad", true))).toMatchObject({
-      text: "SIM · -- · 不良",
+      text: "-- · 不良",
       color: "#d97706",
     });
   });

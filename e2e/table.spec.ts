@@ -307,9 +307,7 @@ test("bound table cells show the reading with their format and missing readings"
 
   expect(await send(page, 2, "stale")).toBe(true);
   // 更新停止は単位を出さない（Text の数値表示と同じ）。
-  await expect(value.locator("[data-table-text]")).toHaveText(
-    "SIM · -- · 更新停止",
-  );
+  await expect(value.locator("[data-table-text]")).toHaveText("-- · 更新停止");
   await expect(value).toHaveAttribute("data-table-cell-state", "stale");
   await expect(page.locator(".error")).toHaveCount(0);
 });

@@ -293,7 +293,7 @@ describe("simulatedReadContext", () => {
     );
     expect(display).toMatchObject({
       state: "good",
-      text: "SIM · 12.5",
+      text: "12.5",
       value: { type: "number", value: 12.5 },
       provenance: { valueSource: "simulation", sourceTimestampMs: 3 },
     });

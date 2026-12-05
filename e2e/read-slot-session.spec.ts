@@ -411,13 +411,13 @@ for (const theme of ["light", "dark"] as const)
     const simSummary = results.find(
       (snapshot: any) => snapshot.name === "simulation",
     )!.statuses;
-    expect(simSummary[0].summary).toContain("SIM 5件");
-    expect(simSummary[1].summary).toContain("SIM 3件");
+    expect(simSummary[0].summary).not.toContain("SIM");
+    expect(simSummary[1].summary).not.toContain("SIM");
     const staleSummary = results.find(
       (snapshot: any) => snapshot.name === "stale",
     )!.statuses;
     expect(staleSummary[0].summary).toContain("取得不能 8件");
-    expect(staleSummary[0].summary).toContain("SIM 5件");
+    expect(staleSummary[0].summary).not.toContain("SIM");
     for (const name of [
       "disconnected",
       "unbound",
@@ -431,7 +431,7 @@ for (const theme of ["light", "dark"] as const)
       )!.statuses;
       expect(statuses[0].summary).toContain("取得不能 8件");
       for (const status of statuses) {
-        expect(status.summary).toContain("SIM 0件");
+        expect(status.summary).not.toContain("SIM");
         for (const row of status.rows) {
           expect(row.text).not.toContain("source real");
           expect(row.text).not.toContain("source simulation");
@@ -501,7 +501,7 @@ for (const theme of ["light", "dark"] as const)
         );
       if (goodSecondary) expect(snapshot.details[1].value).toContain("true");
       if (snapshot.name === "simulation" || snapshot.name === "stale")
-        expect(snapshot.details[0].value).toContain("SIM");
+        expect(snapshot.details[0].value).not.toContain("SIM");
       if (
         [
           "disconnected",
@@ -558,10 +558,7 @@ for (const theme of ["light", "dark"] as const)
       expect(view[1].text).toBe("0");
     }
     for (const view of byName("simulation")) {
-      expect(view.map((row: any) => row.text)).toEqual([
-        "SIM · false",
-        "SIM · 0",
-      ]);
+      expect(view.map((row: any) => row.text)).toEqual(["false", "0"]);
       expect(view[0].color).toBe("#64748b");
       expect(view[0].description).toContain("source simulation");
       expect(view[0].mode).toBe("configured");

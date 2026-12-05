@@ -290,14 +290,14 @@ test("the instrument sample's SIM values do not stay after another Project opens
   await fileCommand(page, "計器のサンプルを開く");
   const canvas = mainCanvas(page);
   await button(page, "表示プレビュー").click();
-  await expect(canvas).toContainText("SIM");
+  await expect(canvas).toContainText("72.4");
   await button(page, "編集").click();
   await fileCommand(page, "インターロック図のサンプルを開く");
   await expect(canvas.locator("[data-object-id]")).not.toHaveCount(
     sample.screens[0].objects.length,
   );
   await button(page, "表示プレビュー").click();
-  await expect(canvas).not.toContainText("SIM");
+  await expect(canvas).not.toContainText("72.4");
   // 同じサンプルを開き直すと、模擬値は初期値から始まる。
   await button(page, "編集").click();
   await fileCommand(page, "計器のサンプルを開く");

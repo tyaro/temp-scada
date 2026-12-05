@@ -84,7 +84,7 @@ it("formats only Good tag readings; unavailable ones never show the unit", () =>
   ).toBe("-- · 値が不正");
 });
 
-it("formats a Good number slot and keeps the SIM prefix", () => {
+it("formats a Good number slot and without a SIM prefix", () => {
   const good = (value: number, simulated = false): SlotPresentation => ({
     state: "good",
     label: "Good",
@@ -94,7 +94,7 @@ it("formats a Good number slot and keeps the SIM prefix", () => {
   });
   const format = { decimals: 2, unit: "MPa" };
   expect(formatSlotText(good(0.5), format)).toBe("0.50 MPa");
-  expect(formatSlotText(good(0.5, true), format)).toBe("SIM · 0.50 MPa");
+  expect(formatSlotText(good(0.5, true), format)).toBe("0.50 MPa");
   expect(formatSlotText(good(0.5))).toBe("0.5");
   const bool: SlotPresentation = {
     state: "good",

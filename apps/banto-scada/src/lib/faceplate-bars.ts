@@ -130,7 +130,6 @@ export function scaleEndText(value: number, decimals?: number) {
 
 /**
  * `scale.decimals` digits for a Good number; otherwise the row's own text.
- * The faceplate never reads 「SIM · 」 (see `plainText`).
  */
 export function scaledValueText(display: SlotPresentation, decimals?: number) {
   if (
@@ -139,15 +138,6 @@ export function scaledValueText(display: SlotPresentation, decimals?: number) {
     display.value.type !== "number" ||
     !Number.isFinite(display.value.value)
   )
-    return plainText(display.text);
+    return display.text;
   return formatNumber(display.value.value, { decimals });
-}
-
-/**
- * A value as the faceplate shows it: without the 「SIM · 」 prefix of the
- * screen texts. Whether a value is simulated is the Hub's concern, so the
- * faceplate does not show it (instrument-faceplate §1, 2026-12-05).
- */
-export function plainText(text: string) {
-  return text.startsWith("SIM · ") ? text.slice("SIM · ".length) : text;
 }

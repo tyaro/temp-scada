@@ -17,7 +17,7 @@
 
 - 画面直下の結合の読取で、タグ一覧の型が `bit` のタグは bool として読む。数値型のタグは従来どおり。そのほかの型は従来どおり「型が違う」。
 - wire の `NumericReading` の `resolved` に任意の `boolValue`（bit のタグで値が Good のときだけ。`numericValue` は `null`）を加える。
-- Text と表のセルは、Good の bool を `true`／`false` と出す（slot の bool で `boolDisplay` がないときと同じ文字）。数値の書式は使わない。SIM の前置・品質の表示は数値と同じ。
+- Text と表のセルは、Good の bool を `true`／`false` と出す（slot の bool で `boolDisplay` がないときと同じ文字）。数値の書式は使わない。SIM は前置しない（Hub の責任）。品質の表示は数値と同じ。
 - 液位は bool を数値として扱わない（「値が不正」と同じ欠測の表示）。
 - Project の形は変えない。
 

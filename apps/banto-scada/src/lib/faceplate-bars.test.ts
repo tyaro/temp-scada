@@ -19,7 +19,7 @@ function good(value: number, provenance = real): SlotPresentation {
   return {
     state: "good",
     label: "Good",
-    text: provenance === sim ? `SIM · ${text}` : text,
+    text,
     value: { type: "number", value },
     provenance,
   };

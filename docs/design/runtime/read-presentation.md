@@ -26,7 +26,7 @@ P3bのtransport adapterはRust streamとbeginで返されたdeliveryを対応付
 
 Appは任意の`readSource` propを受ける。通常entrypointは渡さない。Project置換・編集・Undo／Redo・source変更・unmountでは、旧callbackを無効化してから購読を解放する。sourceへはProjectの検証済みコピーを渡し、編集本体を変更させない。
 
-controllerの一つのreactive frameからText用readingsと機器contextを同時に導出し、主画面、Symbol、埋込画面、小窓、機器詳細、ミニマップへ配る。数値Textにも由来とSIMを付け、Bad／Staleは値を残さない。別Projectや旧frameに保持したreadingsも、呼出時に所有者・currentを検査して旧値を返さない。
+controllerの一つのreactive frameからText用readingsと機器contextを同時に導出し、主画面、Symbol、埋込画面、小窓、機器詳細、ミニマップへ配る。数値Textにも由来を付け（SIMの札・前置きは出さない）、Bad／Staleは値を残さない。別Projectや旧frameに保持したreadingsも、呼出時に所有者・currentを検査して旧値を返さない。
 
 Sourceの同期例外、unsubscribe例外、終了後の遅延通知で編集操作を壊さない。新しい汎用イベント基盤やテスト用のwindow globalを製品に追加しない。検証はfixture sourceを渡して通常Appをmountする。
 

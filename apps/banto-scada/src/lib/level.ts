@@ -1,5 +1,5 @@
 import type { LevelShape } from "./project";
-import { isSimulatedSlot, type SlotPresentation } from "./slot-presentation";
+import type { SlotPresentation } from "./slot-presentation";
 import {
   formatNumber,
   presentNumeric,
@@ -24,7 +24,6 @@ export function validateLevelShape(shape: LevelShape) {
 export type LevelDisplay = {
   /** Text for the title and the screen summary. */
   description: string;
-  simulated: boolean;
 } & (
   | { state: "good"; fraction: number }
   | { state: "low" | "high"; fraction?: never }
@@ -46,29 +45,24 @@ export function levelFraction(value: number, min: number, max: number) {
 function fromValue(
   shape: Pick<LevelShape, "min" | "max">,
   value: number,
-  simulated: boolean,
 ): LevelDisplay {
-  const prefix = simulated ? "SIM · " : "";
   const range = `${formatNumber(shape.min)}〜${formatNumber(shape.max)}`;
   if (value < shape.min || value > shape.max)
     return {
       state: value < shape.min ? "low" : "high",
-      simulated,
-      description: `${prefix}${formatNumber(value)} · 範囲外（${range}）`,
+      description: `${formatNumber(value)} · 範囲外（${range}）`,
     };
   return {
     state: "good",
-    simulated,
     fraction: levelFraction(value, shape.min, shape.max),
-    description: `${prefix}${formatNumber(value)}（${range}）`,
+    description: `${formatNumber(value)}（${range}）`,
   };
 }
 
-function unavailable(label: string, simulated = false): LevelDisplay {
+function unavailable(label: string): LevelDisplay {
   return {
     state: "unavailable",
     label,
-    simulated,
     description: `-- · ${label}`,
   };
 }
@@ -83,11 +77,7 @@ export function levelFromReading(
     return unavailable(presentation.label);
   // A bit tag is not a level: same missing display as an invalid value.
   if (reading.boolValue !== undefined) return unavailable("値が不正");
-  return fromValue(
-    shape,
-    reading.numericValue!,
-    isSimulatedSlot(presentation.provenance),
-  );
+  return fromValue(shape, reading.numericValue!);
 }
 
 /** A level inside a shared Symbol bound to a number slot. */
@@ -98,11 +88,7 @@ export function levelFromSlot(
   if (display.state !== "good") return unavailable(display.label);
   if (display.value.type !== "number" || !Number.isFinite(display.value.value))
     return unavailable("値が不正");
-  return fromValue(
-    shape,
-    display.value.value,
-    isSimulatedSlot(display.provenance),
-  );
+  return fromValue(shape, display.value.value);
 }
 
 /** The filled rectangle for a fraction, growing upward or rightward. */

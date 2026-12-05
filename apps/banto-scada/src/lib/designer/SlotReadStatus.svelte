@@ -91,18 +91,14 @@
           /></svg
         >{/if}
       表示参照 {counts.total}件
-      <span class="counts"
-        >取得不能 {counts.unavailable}件 · SIM {counts.simulated}件</span
-      >
+      <span class="counts">取得不能 {counts.unavailable}件</span>
       {#if allUnavailable}<strong class="all-unavailable"
           >この画面の値はすべて取得できていません</strong
         >{/if}
     </summary>
     {#if open}
       <div class="panel">
-        <div class="description">
-          図面内の表示参照を集計します。取得不能とSIMは重複することがあります。
-        </div>
+        <div class="description">図面内の表示参照を集計します。</div>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need a focusable scroll region for the read-only list.) -->
         <div
           class="rows"
@@ -115,7 +111,6 @@
               <li
                 data-slot-status-key={row.key}
                 data-slot-state={row.display.state}
-                data-slot-simulated={row.simulated}
               >
                 <div class="identity">{row.path.join(" › ")}</div>
                 <div>
