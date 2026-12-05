@@ -336,7 +336,11 @@
               maxPointsPerSeries: TUNING_CSV_MAX_POINTS,
             });
             if (query.kind !== "query") throw Error("query");
-            const result = await host.read(query, controller.signal);
+            const result = await host.read(
+              `tuning-csv:${uid}`,
+              query,
+              controller.signal,
+            );
             const row = result.series.find(
               (item) => item.seriesId === seriesId,
             );
