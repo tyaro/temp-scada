@@ -94,11 +94,9 @@ for (const theme of ["light", "dark"] as const)
     await page
       .getByRole("button", { name: "表示プレビュー", exact: true })
       .click();
-    await page
-      .getByRole("button", { name: "機器の読取詳細", exact: true })
-      .click();
+    await page.getByRole("button", { name: "機器一覧", exact: true }).click();
     const picker = page.getByRole("dialog", {
-      name: "機器の読取詳細を開く",
+      name: "機器一覧",
       exact: true,
     });
     await picker.locator(`input[value="${pump.id}"]`).check();
@@ -178,11 +176,9 @@ test("four scale bars wrap inside a narrow faceplate", async ({ page }) => {
   await page
     .getByRole("button", { name: "表示プレビュー", exact: true })
     .click();
-  await page
-    .getByRole("button", { name: "機器の読取詳細", exact: true })
-    .click();
+  await page.getByRole("button", { name: "機器一覧", exact: true }).click();
   const picker = page.getByRole("dialog", {
-    name: "機器の読取詳細を開く",
+    name: "機器一覧",
     exact: true,
   });
   await picker.locator(`input[value="${pump.id}"]`).check();

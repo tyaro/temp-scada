@@ -269,9 +269,7 @@
 </div>
 <Modal
   open={picker}
-  title={pickerKind === "screen"
-    ? "画面を小窓で表示確認"
-    : "機器の読取詳細を開く"}
+  title={pickerKind === "screen" ? "画面を小窓で表示確認" : "機器一覧"}
   onclose={() => (picker = false)}
   focusFallback={() => opener as HTMLElement | null}
 >

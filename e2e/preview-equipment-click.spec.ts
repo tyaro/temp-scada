@@ -68,7 +68,7 @@ test("preview Symbol with equipment opens the existing read-detail window by cli
   await page.keyboard.press("Enter");
   await expect(popup(page, spare.id)).toBeVisible();
   // ツールバーの一覧からの入口は残る。
-  await expect(button(page, "機器の読取詳細")).toBeEnabled();
+  await expect(button(page, "機器一覧")).toBeEnabled();
 });
 
 test("full-screen preview also opens read details from the drawing", async ({

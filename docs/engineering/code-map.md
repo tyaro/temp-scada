@@ -237,9 +237,9 @@ Symbol宣言のCRUDは`editor/symbol-handler.ts`、全Text参照の導出は`sym
 
 機器の読取詳細は`equipment-read-details.ts`が全採用slotの導出を持ち、機器の小窓の盤面（`faceplate-panel.ts`）が使う（一覧の部品`EquipmentReadDetails.svelte`は2026-12-05に小窓から外して削除）。`symbol-slots.ts`の`resolveEquipmentSlot`をSymbolと共用する。`preview-popups.ts`の`kind + targetId`を画面／機器小窓が共用し、枠・フォーカス・前後順は既存PreviewWindow／PreviewPopupsが担当する。`equipment-read-details.test.ts`・`preview-popups.test.ts`・`e2e/equipment-read-details.spec.ts`（小窓の枠・前後順）・`e2e/read-slot-session.spec.ts`（同じ導出をsessionの遷移ごとに読む）を変更時の入口にする。[詳細](../design/equipment/equipment-read-details.md)。
 
-Symbolからの読取詳細の起動はInspectorの`onopenequipment`をAppの`openSelectedEquipment`へ渡す。draft解決後の機器再取得とmode遷移・tick後の世代照合はApp、直接起動と既存窓の再前面化はPreviewPopupsの`showEquipment`が担当する。`e2e/equipment-read-entry.spec.ts`で適用／破棄／キャンセル／関連付け解除・ロック中・履歴不変を確認する。
+機器の小窓を開く入口は、表示プレビュー上段の「機器一覧」（Appの`equipmentDetailsButton`→PreviewPopupsの`showPicker`）と、図面上の機器を押す入口だけである（2026-12-05。Inspectorと右クリックの「関連機器の読取詳細を開く」は外した）。既存窓の再前面化はPreviewPopupsの`showEquipment`が担当する。`e2e/equipment-read-entry.spec.ts`で、未適用の関連付けが離れるときに確定されること・ロック中・履歴不変・外した入口が出ないことを確認する。
 
-表示プレビュー（全画面を含む）で機器を関連付けたSymbolを押すと、`Renderer`が`equipment-read-details.ts`の`previewEquipmentLink`で対象機器を決め、`onopenequipment`（`CanvasWorkspace`経由）からAppがPreviewPopupsの`showEquipment`を呼ぶ。編集中・関連付けなし・存在しない機器は入口を付けない。ツールバーの「機器の読取詳細」は一覧からの入口として残す。`preview-equipment-link.test.ts`と`e2e/preview-equipment-click.spec.ts`を変更時の入口にする。
+表示プレビュー（全画面を含む）で機器を関連付けたSymbolを押すと、`Renderer`が`equipment-read-details.ts`の`previewEquipmentLink`で対象機器を決め、`onopenequipment`（`CanvasWorkspace`経由）からAppがPreviewPopupsの`showEquipment`を呼ぶ。編集中・関連付けなし・存在しない機器は入口を付けない。ツールバーの「機器一覧」は一覧からの入口（唯一のボタン）である。`preview-equipment-link.test.ts`と`e2e/preview-equipment-click.spec.ts`を変更時の入口にする。
 
 TextPrimitiveの非表示計測の再試行はResizeObserver通知中にprobeへ書き込まず、requestAnimationFrameへ集約する。破棄時に予約を取り消す。隠れた部品パネルからの計測復帰はtext-style、mode／Modal切替でのResizeObserver配送エラー不在はequipment-read-entryで検証する。
 
@@ -255,9 +255,9 @@ TextPrimitiveの非表示計測の再試行はResizeObserver通知中にprobeへ
 
 Symbolと機器の候補確認は`symbol-equipment-check.ts`が実使用slotを既存resolverで保存設定だけから導出する。`SymbolEquipmentCheck.svelte`は親フォームの現在値を読取専用で監視し、モデル反映後のtick・フォーム同一性・対象keyを保護する。`InspectorPanel`はobjectの世代key内、編集fieldset外へ置く。`symbol-equipment-check.test.ts`と`e2e/symbol-equipment-check.spec.ts`がhidden・未使用・設定状態と未適用／破棄／Undo・ロック・ページ境界を確認する。[詳細](../design/equipment/symbol-equipment-check.md)。
 
-選択Symbolから機器台帳への移動は`App.openSelectedEquipment`のsettings分岐で読取詳細のdraft解決・機器再取得を共用する。`EquipmentLibrary.showEquipment`が一覧への切替とID選択を行い、tick後に同じ世代・対象・接続中のformだけを返す。Appは作業タブ「機器」を`selectNow`で選び、tick後に`showEquipment`を呼んで再照合・focusを担当する（W12）。`e2e/equipment-settings-entry.spec.ts`が作業タブ／種別view復帰とdraft全分岐を確認する。
+選択Symbolから機器台帳への移動は`App.openSelectedEquipmentSettings`がdraft解決・機器再取得を行う。`EquipmentLibrary.showEquipment`が一覧への切替とID選択を行い、tick後に同じ世代・対象・接続中のformだけを返す。Appは作業タブ「機器」を`selectNow`で選び、tick後に`showEquipment`を呼んで再照合・focusを担当する（W12）。`e2e/equipment-settings-entry.spec.ts`が作業タブ／種別view復帰とdraft全分岐を確認する。
 
-機器のcontext操作は`designer-actions.ts`の`selectionContext`が単一・画面Symbolだけに二つの入口を追加し、hostの`openEquipment`へ委譲する。Appの既存起動関数を共用し、メニュー側に別の対象解決・draft処理を作らない。`e2e/equipment-context.spec.ts`でcanvas／レイヤーのShift＋F10・プロパティ非表示・ロック・未関連・複数選択・未適用割付を確認する。
+機器のcontext操作は`designer-actions.ts`の`selectionContext`が単一・画面Symbolだけに「関連機器の台帳設定を開く」を追加し、hostの`openEquipmentSettings`へ委譲する（小窓を開く入口は右クリックに置かない。2026-12-05）。Appの既存起動関数を共用し、メニュー側に別の対象解決・draft処理を作らない。`e2e/equipment-context.spec.ts`でcanvas／レイヤーのShift＋F10・プロパティ非表示・ロック・未関連・複数選択・未適用割付を確認する。
 
 配置画像の表示方式は`image-fit.ts`の閉じた型／SVG対応と、既存image handlerの`set-image-fit`が担当する。`ImageFitSettings`／`forms/image-fit.ts`が独立draft・実枠比率の見本と対象世代照合を持つ。`ObjectPainting`から共通`ImagePainting`へfitを渡し、crop矩形とviewportのclipを共用する。`image-fit-cases.json`をTS／Rustで検証し、`image-fit.test.ts`と`e2e/image-fit.spec.ts`・cropの全fit共通描画試験を変更時の入口とする。[具体設計](../design/images/image-fit-design.md)。
 

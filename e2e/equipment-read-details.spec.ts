@@ -20,7 +20,7 @@ for (const theme of ["light", "dark"] as const) {
       .getByRole("button", { name: "表示プレビュー", exact: true })
       .click();
     const opener = page.getByRole("button", {
-      name: "機器の読取詳細",
+      name: "機器一覧",
       exact: true,
     });
     const popup = (id: string) =>
@@ -28,7 +28,7 @@ for (const theme of ["light", "dark"] as const) {
     async function open(id: string) {
       await opener.click();
       const picker = page.getByRole("dialog", {
-        name: "機器の読取詳細を開く",
+        name: "機器一覧",
         exact: true,
       });
       await picker.locator(`input[value="${id}"]`).check();

@@ -107,10 +107,16 @@ for (const theme of ["light", "dark"] as const)
     await page
       .getByLabel("関連付ける機器", { exact: true })
       .selectOption(item.id);
+    // 離れたら確定: 関連付けは確認なしで適用されてから、プレビューの「機器一覧」で小窓を開く
     await page
-      .getByRole("button", { name: "関連機器の読取詳細を開く", exact: true })
+      .getByRole("button", { name: "表示プレビュー", exact: true })
       .click();
-    // 離れたら確定: 関連付けは確認なしで適用されてから読取詳細が開く
+    await page.getByRole("button", { name: "機器一覧", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "機器一覧", exact: true });
+    await picker.locator(`input[value="${item.id}"]`).check();
+    await picker
+      .getByRole("button", { name: "小窓を表示", exact: true })
+      .click();
     const window = page.locator(`[data-preview-popup="${item.id}"]`);
     await expect(window.locator("[data-faceplate-code]")).toHaveText("PT-901");
   });

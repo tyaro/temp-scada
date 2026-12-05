@@ -1185,7 +1185,7 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     const entry = page.locator("[data-runtime-equipment-list-entry]");
     await expect(entry).toHaveText("機器一覧");
     const picker = page.getByRole("dialog", {
-      name: "機器の読取詳細を開く",
+      name: "機器一覧",
       exact: true,
     });
     // Esc closes the picker and the focus returns to the entry.
@@ -1233,7 +1233,7 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
 
     await page.locator("[data-runtime-equipment-list-entry]").click();
     const picker = page.getByRole("dialog", {
-      name: "機器の読取詳細を開く",
+      name: "機器一覧",
       exact: true,
     });
     await picker
