@@ -36,6 +36,7 @@
     type FaceplateControlPart,
     type FaceplatePanel,
   } from "../faceplate-panel";
+  import { plainText } from "../faceplate-bars";
   import EquipmentFaceplatePanel from "./EquipmentFaceplatePanel.svelte";
 
   /**
@@ -91,6 +92,12 @@
       choices?.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ??
       choices?.querySelector<HTMLButtonElement>("button")
     )?.focus();
+  }
+  /** 選択の小窓の外を押すと閉じる（今のモードのボタン自身は toggle が扱う）。 */
+  function closeOutside(event: PointerEvent) {
+    const target = event.target as Element | null;
+    if (target?.closest("[data-mode-choices], [data-mode-chooser]")) return;
+    for (const slot of Object.keys(choosing)) choosing[slot] = false;
   }
   /** Esc で選択肢を閉じ、今のモードのボタンへ戻る。 */
   function closeChooser(slot: string, event: KeyboardEvent) {
@@ -263,6 +270,8 @@
   }
 </script>
 
+<svelte:window onpointerdown={closeOutside} />
+
 <!--
   part: "full" は見出し・操作・結果（その他の操作）、"stack" は段 7 の縦積みの
   大きいボタン、"chooser" は段 7 の今のモードのボタン 1 つと、押すと開く
@@ -272,7 +281,7 @@
 -->
 {#snippet controlsOf(slot: string, part: FaceplateControlPart)}
   {@const row = rows.find((item) => item.slotName === slot)}
-  {@const head = part === "full" || part === "stack"}
+  {@const head = part === "full"}
   {@const chooser = part === "chooser"}
   {@const showInputs = part !== "status"}
   {#if row}
@@ -294,6 +303,7 @@
           ? (event) => closeChooser(row.slotName, event)
           : undefined}
         role={chooser ? "group" : undefined}
+        class:chooser-host={chooser}
         aria-label={chooser ? row.label : undefined}
       >
         {#if chooser}
@@ -315,8 +325,8 @@
                 row.slotName,
                 (event.currentTarget as HTMLElement).parentElement!,
               )}
-            ><span class="chooser-label">{row.label}</span><span
-              class="chooser-value"
+            aria-label={`${row.label}: ${mode?.text ?? display.text}`}
+            ><span class="chooser-value"
               >{mode?.text ??
                 display.text}{#if mode?.state === "unavailable"}<span
                   class="missing"
@@ -330,7 +340,7 @@
           <div class="head">
             <strong>{row.label}</strong>
             <span class="value"
-              >現在値 {display.text}{#if display.state !== "good"}
+              >現在値 {plainText(display.text)}{#if display.state !== "good"}
                 · {display.label}{/if}</span
             >
           </div>
@@ -426,9 +436,6 @@
 {#snippet operationNotices()}
   {#if rows.length}
     <div class="notices">
-      {#if host.simulated}<p class="simulated" data-operation-simulated>
-          模擬
-        </p>{/if}
       {#if notice.banner}<p class="banner" role="status" data-operation-banner>
           {notice.banner}
         </p>{/if}
@@ -532,13 +539,6 @@
   .notices p {
     margin: 2px 0;
   }
-  .simulated {
-    display: inline-block;
-    padding: 0 6px;
-    border: 1px solid var(--banto-border);
-    border-radius: 4px;
-    font-size: 0.85em;
-  }
   .simulated-note {
     margin: 0 0 12px;
     color: var(--banto-text-muted);
@@ -606,9 +606,12 @@
     font-weight: 600;
   }
   /* 段 7 のモード（計器の盤面）: 今のモードの文字のボタン 1 つ。 */
+  .chooser-host {
+    position: relative;
+  }
   .chooser {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-columns: 1fr auto 1fr;
     align-items: center;
     gap: 6px;
     width: 100%;
@@ -635,17 +638,14 @@
   .chooser.unavailable {
     border-style: dashed;
   }
-  .chooser-label {
-    justify-self: start;
-    color: var(--banto-text-muted);
-    font-size: 11px;
-  }
   .chooser-value {
+    grid-column: 2;
     font-size: 14px;
     font-weight: 700;
     overflow-wrap: anywhere;
   }
   .chooser .chevron {
+    grid-column: 3;
     justify-self: end;
     color: var(--banto-text-muted);
     font-size: 10px;
@@ -654,10 +654,20 @@
     margin-left: 2px;
     color: var(--banto-caution);
   }
+  /* 選択の小窓: 今のモードのボタンの上に浮かべ、盤面を押し下げない。 */
   .choices {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 4px);
+    left: 0;
+    z-index: 2;
     flex-direction: column;
     gap: 2px;
-    margin-top: 4px;
+    padding: 4px;
+    border: 1px solid var(--banto-border-strong, var(--banto-border));
+    border-radius: 4px;
+    background: var(--banto-surface);
+    box-shadow: var(--banto-shadow-md, 0 4px 12px rgb(0 0 0 / 0.25));
   }
   .confirm {
     display: grid;

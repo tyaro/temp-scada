@@ -45,11 +45,11 @@ test("the preview's 実行 changes the simulated value and shows 模擬", async 
   await start(page);
   await mainCanvas(page).locator(`g[data-object-id="${linkedId}"]`).click();
   const rows = page.getByRole("region", { name: "機器の操作" });
-  await expect(rows.locator("[data-operation-simulated]")).toHaveText("模擬");
+  // 盤面には「模擬」の札を出さない（確認の小窓が模擬と伝える）。
+  await expect(rows.locator("[data-operation-simulated]")).toHaveCount(0);
   await expect(rows.locator("[data-operation-disabled]")).toHaveCount(0);
   await expect(rows.locator("[data-operation-banner]")).toHaveCount(0);
   const running = rows.locator("[data-operation-slot='running']");
-  await expect(running.locator(".value")).not.toContainText("SIM");
 
   await running.getByRole("button", { name: "運転", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "操作の確認" });
@@ -65,13 +65,9 @@ test("the preview's 実行 changes the simulated value and shows 模擬", async 
   await expect(running.locator("[data-operation-result]")).toContainText(
     "要求値 運転（true）",
   );
-  await expect(running.locator(".value")).toContainText("SIM · true");
-  // The read details of the same popup show the simulated value too.
   await expect(
-    page.locator(
-      `[data-preview-popup="${pump.id}"] [data-equipment-slot="running"]`,
-    ),
-  ).toContainText("SIM");
+    running.getByRole("button", { name: "運転", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
 
   // An input goes through the same check, then sets the simulated value.
   const current = rows.locator("[data-operation-slot='current']");
@@ -81,7 +77,9 @@ test("the preview's 実行 changes the simulated value and shows 模擬", async 
   await expect(current.locator("[data-operation-result]")).toContainText(
     "書込みました",
   );
-  await expect(current.locator(".value")).toContainText("SIM · 12.5");
+  // 盤面は模擬かどうかを出さない（Hub の責任、2026-12-05）。
+  await expect(current.locator(".value")).toContainText("12.5");
+  await expect(current.locator(".value")).not.toContainText("SIM");
 });
 
 test("the Editor's operator view writes simulated values with its note", async ({
@@ -96,7 +94,6 @@ test("the Editor's operator view writes simulated values with its note", async (
     .first()
     .click();
   const rows = page.getByRole("region", { name: "機器の操作" });
-  await expect(rows.locator("[data-operation-simulated]")).toHaveText("模擬");
   await rows.getByRole("button", { name: "停止", exact: true }).click();
   await page
     .getByRole("dialog", { name: "操作の確認" })
@@ -105,9 +102,10 @@ test("the Editor's operator view writes simulated values with its note", async (
   await expect(
     rows.locator("[data-operation-slot='running'] [data-operation-result]"),
   ).toContainText("書込みました");
+  // 盤面は今の状態のボタンを強調する（模擬値の false が「停止」）。
   await expect(
-    rows.locator("[data-operation-slot='running'] .value"),
-  ).toContainText("SIM · false");
+    rows.getByRole("button", { name: "停止", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
 });
 
 test("reopening the same equipment from the list drops the placement and its operation", async ({

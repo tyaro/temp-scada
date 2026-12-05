@@ -41,19 +41,6 @@
   const isOpen = (name: string) => !!opened[name];
 </script>
 
-<!--
-  Hub の模擬の値の印。灯は文字に値を持たないので、実の値と取り違えないよう
-  点灯のまま横に出す（札・制御の形式・数値は値の文字に「SIM ·」が付く）。
--->
-{#snippet sim(simulated: boolean)}{#if simulated}<span
-      class="sim"
-      data-faceplate-sim
-      title="模擬の値（Hub の模擬）"
-      ><span aria-hidden="true">SIM</span><span class="visually-hidden"
-        >模擬</span
-      ></span
-    >{/if}{/snippet}
-
 {#snippet lamp(item: FaceplateLamp, kind: "alarm" | "mode")}
   <span
     class="lamp {kind}"
@@ -61,12 +48,10 @@
     class:unavailable={item.state === "unavailable"}
     data-faceplate-lamp={item.name}
     data-lamp-state={item.state}
-    data-lamp-simulated={item.simulated ? "" : undefined}
-    title={item.simulated ? `${item.title} · 模擬` : item.title}
-    >{item.text}{@render sim(
-      item.simulated,
-    )}{#if item.state === "unavailable"}<span class="missing" aria-hidden="true"
-        >!</span
+    title={item.title}
+    >{item.text}{#if item.state === "unavailable"}<span
+        class="missing"
+        aria-hidden="true">!</span
       >{/if}<span class="visually-hidden"
       >{item.state === "on"
         ? "点灯"
@@ -95,10 +80,7 @@
         class:unavailable={panel.badge.state === "unavailable"}
         data-faceplate-badge={panel.badge.name}
         data-badge-state={panel.badge.state}
-        data-badge-simulated={panel.badge.simulated ? "" : undefined}
-        title={panel.badge.simulated
-          ? `${panel.badge.title} · 模擬`
-          : panel.badge.title}
+        title={panel.badge.title}
         >{panel.badge.text}{#if panel.badge.state === "unavailable"}<span
             class="missing"
             aria-hidden="true">!</span
@@ -213,10 +195,7 @@
           class:unavailable={panel.control.state === "unavailable"}
           data-faceplate-control={panel.control.name}
           data-control-state={panel.control.state}
-          data-control-simulated={panel.control.simulated ? "" : undefined}
-          title={panel.control.simulated
-            ? `${panel.control.title} · 模擬`
-            : panel.control.title}
+          title={panel.control.title}
           >{panel.control.text}{#if panel.control.state === "unavailable"}<span
               class="missing"
               aria-hidden="true">!</span
@@ -398,17 +377,6 @@
   }
   .row-controls.open {
     padding-bottom: 4px;
-  }
-  .sim {
-    display: inline-block;
-    margin: 0 4px 0 2px;
-    padding: 0 3px;
-    border: 1px dashed currentColor;
-    border-radius: 2px;
-    font-size: 9px;
-    font-weight: 700;
-    line-height: 1.3;
-    vertical-align: middle;
   }
   .mode {
     display: flex;

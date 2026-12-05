@@ -4,13 +4,14 @@ import type { EquipmentContext } from "./symbol-slots";
 import {
   faceplateBars,
   faceplateHBars,
+  plainText,
   scaledValueText,
   slotHeading,
   type FaceplateBar,
 } from "./faceplate-bars";
 import { isModeRow, type OperationRow } from "./operation";
 import { definedSlotState, slotStateText } from "./slot-state";
-import { isSimulatedSlot, type SlotPresentation } from "./slot-presentation";
+import type { SlotPresentation } from "./slot-presentation";
 
 /**
  * The equipment faceplate as one narrow column (instrument-faceplate §1,
@@ -21,7 +22,8 @@ import { isSimulatedSlot, type SlotPresentation } from "./slot-presentation";
  *
  * A kind without any `scale` slot is an operation faceplate: steps 1, 2, 3,
  * the operation buttons (step 7) and step 8 only. SCADA never judges an
- * alarm: a lamp only reads its bool slot.
+ * alarm: a lamp only reads its bool slot. Nor does the faceplate show whether
+ * a value is simulated: that is the Hub's concern (2026-12-05).
  */
 export type FaceplatePanel = {
   kind: "instrument" | "operation";
@@ -52,7 +54,6 @@ export type FaceplateLamp = {
   name: string;
   text: string;
   state: "on" | "off" | "unavailable";
-  simulated: boolean;
   /** Tooltip: the lamp text, the slot name and the reading. */
   title: string;
 };
@@ -62,7 +63,6 @@ export type FaceplateText = {
   name: string;
   text: string;
   state: "good" | "unavailable";
-  simulated: boolean;
   title: string;
 };
 
@@ -73,8 +73,6 @@ export type FaceplateNumber = {
   value: string;
   unit?: string;
   state: SlotPresentation["state"];
-  /** A Good value of a simulated source (its `value` reads 「SIM · …」). */
-  simulated: boolean;
   /** The slot has an operation row: pressing the row opens its input. */
   operable: boolean;
 };
@@ -90,7 +88,6 @@ export type FaceplateMode = {
   label: string;
   text: string;
   state: "good" | "unavailable";
-  simulated: boolean;
   chooser: boolean;
 };
 
@@ -149,7 +146,6 @@ export function faceplatePanel(
                 ? { unit: slot.scale.unit }
                 : {}),
               state: row.display.state,
-              simulated: good && isSimulatedSlot(row.display.provenance),
               operable: operable.has(slot.name),
             },
           ];
@@ -181,7 +177,6 @@ export function faceplatePanel(
             label: row.label,
             text: "未採用",
             state: "unavailable" as const,
-            simulated: false,
             chooser,
           };
     }),
@@ -214,7 +209,6 @@ function lamp(
     name: slot.name,
     text,
     state,
-    simulated: display.state === "good" && isSimulatedSlot(display.provenance),
     title: `${text} · ${slotHeading(slot)} · ${readingText(display)}`,
   };
 }
@@ -226,12 +220,9 @@ function text(slot: EquipmentSlot, display: SlotPresentation): FaceplateText {
   return {
     name: slot.name,
     text: good
-      ? evaluation
-        ? slotStateText(evaluation)
-        : display.text
+      ? plainText(evaluation ? slotStateText(evaluation) : display.text)
       : display.label,
     state: good ? "good" : "unavailable",
-    simulated: good && isSimulatedSlot(display.provenance),
     title: `${slotHeading(slot)} · ${readingText(display)}`,
   };
 }

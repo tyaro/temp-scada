@@ -1,5 +1,4 @@
 import { expect, it } from "vitest";
-import { render } from "svelte/server";
 import fixtures from "../../../../examples/read-slot-view-cases.json";
 import sample from "../../../../examples/symbol-slots.project.json";
 import { parseProject } from "./project";
@@ -8,7 +7,6 @@ import {
   equipmentReadContext,
 } from "./read-slot-session";
 import { equipmentReadDetails } from "./equipment-read-details";
-import EquipmentReadDetails from "./designer/EquipmentReadDetails.svelte";
 
 it.each(fixtures)(
   "equipment details preserve typed result: $name",
@@ -25,11 +23,6 @@ it.each(fixtures)(
     const context = equipmentReadContext(project, frame);
     const details = equipmentReadDetails(id, context)!;
     expect(details.rows[0].display.text).toBe(fixture.display);
-    expect(
-      render(EquipmentReadDetails, {
-        props: { equipmentId: id, equipmentContext: context },
-      }).body,
-    ).toContain(fixture.display);
     session.reset(project);
     expect(equipmentReadDetails(id, context)!.rows[0].display.state).toBe(
       "disconnected",
@@ -59,10 +52,5 @@ it("uses declaration order and includes adopted null and unused roles, with expl
   expect(details.unavailable).toBe(type.slots.length);
   item.bindings = [];
   expect(equipmentReadDetails(item.id, project)!.rows).toEqual([]);
-  expect(
-    render(EquipmentReadDetails, {
-      props: { equipmentId: item.id, equipmentContext: project },
-    }).body,
-  ).toContain("採用した読取slotはありません");
   expect(equipmentReadDetails("missing", project)).toBeUndefined();
 });

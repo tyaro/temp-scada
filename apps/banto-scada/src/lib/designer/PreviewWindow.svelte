@@ -1,7 +1,5 @@
 <script lang="ts">
   import type { LiveTrendHost } from "../history/live-trend-state.svelte";
-  import { equipmentUsages, type EquipmentUsage } from "../equipment";
-  import EquipmentReadDetails from "./EquipmentReadDetails.svelte";
   import EquipmentOperationRows from "./EquipmentOperationRows.svelte";
   import EquipmentFaceplatePanel from "./EquipmentFaceplatePanel.svelte";
   import { equipmentFaceplatePanel } from "../faceplate-panel";
@@ -28,7 +26,6 @@
     readings,
     live,
     equipmentContext,
-    onopenusage,
     onopentrend,
     operations,
     placement = null,
@@ -50,7 +47,6 @@
     /** トレンドの常時表示（#359 L5）。運転表示の画面の小窓だけに渡す。 */
     live?: LiveTrendHost;
     equipmentContext?: EquipmentContext;
-    onopenusage?: (usage: EquipmentUsage) => void;
     /** Runtime の host の運転操作。あれば機器の小窓に操作の行を出す（段階3 §8）。 */
     operations?: OperationHost;
     placement?: OperationPlacement | null;
@@ -243,14 +239,14 @@
     >
   </header>
   {#if entry.kind === "equipment"}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scroll region for a read-only equipment list.) -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scroll region for the faceplate.) -->
     <div
       class="equipment-content"
       tabindex="0"
       role="region"
-      aria-label="機器の読取一覧をスクロール"
+      aria-label="機器の小窓をスクロール"
     >
-      <!-- 盤面（#311 F4b）を上に、今の読取の全 slot の一覧をその下に残す（F5 で移すまで）。 -->
+      <!-- 盤面（#311 F4b）だけを出す。盤面に出ない slot は F5 の「詳細」で見る。 -->
       {#if operations}
         <EquipmentOperationRows
           equipmentId={entry.targetId}
@@ -262,12 +258,6 @@
       {:else if readOnlyPanel}
         <EquipmentFaceplatePanel panel={readOnlyPanel} />
       {/if}
-      <EquipmentReadDetails
-        equipmentId={entry.targetId}
-        equipmentContext={equipmentContext ?? project}
-        usages={equipmentUsages(project, entry.targetId)}
-        {onopenusage}
-      />
     </div>
   {:else if screen}
     <SlotReadStatus

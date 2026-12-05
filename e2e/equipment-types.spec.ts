@@ -112,10 +112,7 @@ for (const theme of ["light", "dark"] as const)
       .click();
     // 離れたら確定: 関連付けは確認なしで適用されてから読取詳細が開く
     const window = page.locator(`[data-preview-popup="${item.id}"]`);
-    await expect(
-      window.locator('[data-equipment-slot="pressure"]'),
-    ).toHaveAttribute("data-slot-state", "unassigned");
-    await expect(window).toContainText("PT-901");
+    await expect(window.locator("[data-faceplate-code]")).toHaveText("PT-901");
   });
 test("structural draft applies on leave and undoes as one step; invalid roles retain input", async ({
   page,

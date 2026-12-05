@@ -58,10 +58,10 @@ for (const theme of ["light", "dark"])
     const stop = running.getByRole("button", { name: "停止", exact: true });
     const dialog = page.getByRole("dialog", { name: "操作の確認" });
 
-    // 模擬の書込みで今の値が Good の true になると「運転」が選択中。
+    // 模擬の書込みで今の値が Good の true になると「運転」が選択中（盤面は
+    // 今の値の文字を出さず、選択中のボタンで示す）。
     await run.click();
     await dialog.getByRole("button", { name: "実行" }).click();
-    await expect(running.locator(".value")).toContainText("SIM · true");
     await expect(run).toHaveAttribute("aria-pressed", "true");
     await expect(stop).toHaveAttribute("aria-pressed", "false");
     // 選択中の塗りは地の色と違う（両テーマで見える）。
@@ -72,7 +72,6 @@ for (const theme of ["light", "dark"])
     await expect(run).toBeEnabled();
     await stop.click();
     await dialog.getByRole("button", { name: "実行" }).click();
-    await expect(running.locator(".value")).toContainText("SIM · false");
     await expect(stop).toHaveAttribute("aria-pressed", "true");
     await expect(run).toHaveAttribute("aria-pressed", "false");
 

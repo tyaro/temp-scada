@@ -136,8 +136,6 @@ for (const theme of ["light", "dark"] as const)
     await expect(bar("pv").locator("[data-faceplate-scale-min]")).toHaveText(
       "0.0 ℃",
     );
-    // The rows below stay, including the bar slots.
-    await expect(popup.locator('[data-equipment-slot="pv"]')).toHaveCount(1);
     await page.screenshot({
       path: test.info().outputPath(`faceplate-bars-${theme}.png`),
     });

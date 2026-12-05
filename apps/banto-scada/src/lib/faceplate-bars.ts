@@ -1,6 +1,6 @@
 import type { EquipmentSlot, SlotScale } from "./equipment";
 import { levelFromSlot, type LevelDisplay } from "./level";
-import { isSimulatedSlot, type SlotPresentation } from "./slot-presentation";
+import type { SlotPresentation } from "./slot-presentation";
 import { formatNumber } from "./tag-presentation";
 
 /** The faceplate shows at most this many bars; later `scale` slots stay rows only. */
@@ -128,7 +128,10 @@ export function scaleEndText(value: number, decimals?: number) {
   return formatNumber(value, { decimals });
 }
 
-/** `scale.decimals` digits for a Good number; otherwise the row's own text. */
+/**
+ * `scale.decimals` digits for a Good number; otherwise the row's own text.
+ * The faceplate never reads 「SIM · 」 (see `plainText`).
+ */
 export function scaledValueText(display: SlotPresentation, decimals?: number) {
   if (
     decimals === undefined ||
@@ -136,7 +139,15 @@ export function scaledValueText(display: SlotPresentation, decimals?: number) {
     display.value.type !== "number" ||
     !Number.isFinite(display.value.value)
   )
-    return display.text;
-  const text = formatNumber(display.value.value, { decimals });
-  return isSimulatedSlot(display.provenance) ? `SIM · ${text}` : text;
+    return plainText(display.text);
+  return formatNumber(display.value.value, { decimals });
+}
+
+/**
+ * A value as the faceplate shows it: without the 「SIM · 」 prefix of the
+ * screen texts. Whether a value is simulated is the Hub's concern, so the
+ * faceplate does not show it (instrument-faceplate §1, 2026-12-05).
+ */
+export function plainText(text: string) {
+  return text.startsWith("SIM · ") ? text.slice("SIM · ".length) : text;
 }

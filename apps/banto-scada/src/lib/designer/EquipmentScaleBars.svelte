@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { FACEPLATE_TICKS, type FaceplateBar } from "../faceplate-bars";
+  import {
+    FACEPLATE_TICKS,
+    plainText,
+    type FaceplateBar,
+  } from "../faceplate-bars";
   import { levelFillRect } from "../level";
   let {
     bars,
@@ -70,9 +74,9 @@
         data-faceplate-bar={vertical ? bar.name : undefined}
         data-faceplate-hbar={vertical ? undefined : bar.name}
         data-level-state={level.state}
-        data-level-simulated={level.simulated ? "" : undefined}
       >
-        <div class="heading">{bar.heading}</div>
+        <!-- 見出しは棒が 2 本以上のときだけ（1 本なら数値の行で分かる）。 -->
+        {#if bars.length > 1}<div class="heading">{bar.heading}</div>{/if}
         <!-- 目盛の端の値（縦は上端に max、下端に min と単位。横は上に min・max と単位）。 -->
         {#if vertical}
           <div class="end" data-faceplate-scale-max>{bar.max}</div>
@@ -94,8 +98,8 @@
           height={svgHeight}
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
           role="img"
-          aria-label={`${bar.heading} · ${level.description}`}
-          ><title>{bar.heading} · {level.description}</title>
+          aria-label={`${bar.heading} · ${plainText(level.description)}`}
+          ><title>{bar.heading} · {plainText(level.description)}</title>
           <g
             transform={vertical
               ? `translate(${TICK},${PAD})`
@@ -115,16 +119,7 @@
                 class="fill"
                 data-level-fill
                 {...levelFillRect(WIDTH, HEIGHT, direction, level.fraction)}
-                fill-opacity={level.simulated ? 0.55 : 1}
               />
-              {#if level.simulated}<rect
-                  class="sim"
-                  x="0.5"
-                  y="0.5"
-                  width={WIDTH - 1}
-                  height={HEIGHT - 1}
-                  stroke-dasharray="4 3"
-                />{/if}
             {:else}
               <rect
                 data-level-marker
@@ -157,7 +152,9 @@
               <g
                 data-faceplate-marker={mark.name}
                 data-marker-state={mark.level.state}
-                ><title>{mark.heading} · {mark.level.description}</title>
+                ><title
+                  >{mark.heading} · {plainText(mark.level.description)}</title
+                >
                 {#if mark.level.state === "unavailable"}
                   <rect
                     class="marker-unavailable"
@@ -171,7 +168,6 @@
                   <polygon
                     class="marker"
                     class:out={mark.level.state !== "good"}
-                    class:simulated={mark.level.simulated}
                     points={markerPoints(markerAt(mark.level))}
                   />
                 {/if}
@@ -182,7 +178,6 @@
               {@const x = WIDTH * Math.min(1, Math.max(0, level.fraction))}
               <polygon
                 class="now"
-                class:simulated={level.simulated}
                 points={`${x},-1 ${x - 3},${-TICK + 1} ${x + 3},${-TICK + 1}`}
               />
             {/if}
@@ -194,7 +189,8 @@
               >{/if}
           </div>
         {/if}
-        <div class="value" data-faceplate-value>
+        <!-- 値は数値の行に出るので、棒の下には読み上げ用にだけ残す。 -->
+        <div class="value visually-hidden" data-faceplate-value>
           {bar.value}{#if bar.unit && level.state !== "unavailable"}{" "}<span
               class="unit"
               data-faceplate-unit>{bar.unit}</span
@@ -206,6 +202,14 @@
 {/if}
 
 <style>
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
   .bars {
     display: flex;
     /* 狭い小窓（幅 320px 未満）では 4 本が横に収まらないので折り返す。 */
@@ -271,20 +275,12 @@
   .fill {
     fill: var(--banto-primary-solid);
   }
-  .sim {
-    fill: none;
-    stroke: var(--banto-primary-solid);
-  }
   .marker,
   .now {
     fill: var(--banto-text);
   }
   .marker.out {
     fill: var(--banto-caution);
-  }
-  .marker.simulated,
-  .now.simulated {
-    fill-opacity: 0.55;
   }
   .marker-unavailable {
     fill: none;

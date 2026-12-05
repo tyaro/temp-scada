@@ -34,9 +34,9 @@ describe("計器のサンプル（#311 F2a）", () => {
     expect(slot("sv").write?.input?.step).toBe(1);
     expect(slot("mv").write?.input?.step).toBe(5);
     expect(slot("mode").write?.buttons?.map((b) => b.label)).toEqual([
-      "手動",
-      "自動",
-      "カスケード",
+      "MAN",
+      "AUTO",
+      "CAS",
     ]);
     // #311 F4a: SV は自動・カスケード、MV は手動のときだけ書ける。
     expect(slot("sv").write?.when).toEqual({ slot: "mode", values: [2, 3] });

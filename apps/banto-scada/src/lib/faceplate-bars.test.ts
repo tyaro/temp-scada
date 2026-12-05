@@ -88,12 +88,12 @@ describe("faceplateBars", () => {
     ).toBe("low");
   });
 
-  it("marks a simulated value and formats its digits", () => {
+  it("formats a simulated value's digits without marking it SIM", () => {
     const [bar] = faceplateBars(pid, [
       { name: "pv", display: good(-0.01, sim) },
     ]);
-    expect(bar.value).toBe("SIM · 0.0");
-    expect(bar.level.simulated).toBe(true);
+    // Whether a value is simulated is the Hub's concern (2026-12-05).
+    expect(bar.value).toBe("0.0");
   });
 
   it("draws at most four bars and skips unadopted slots", () => {

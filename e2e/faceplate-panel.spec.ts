@@ -10,7 +10,8 @@ import { fixtureEntry } from "./helpers/read-harness";
 // 機器の小窓は細長い 1 列の盤面。上から 札掛け・状態の札 → 機器番号・名称 →
 // 警報の灯 → 縦の棒と印 → 数値の行 → 横の棒 → モードのボタン → モードの灯・
 // 制御の形式。灯・札は Good の値だけで点き、取得不能は印で出る。段 5 の書ける
-// 行を押すと入力と ▲▼ が開く。今の読取の一覧は盤面の下に残す。
+// 行を押すと入力と ▲▼ が開く。小窓は盤面だけで、読取の一覧は出さない
+// （2026-12-05）。模擬かどうかも盤面には出さない（Hub の責任）。
 
 const tic = instrument.equipment.find((item) => item.code === "TIC-01")!;
 const ticPlacement = (instrument.screens[0].objects as any[]).find(
@@ -261,7 +262,7 @@ for (const theme of ["light", "dark"] as const)
       '[data-faceplate-step="7"] [data-operation-slot="mode"]',
     );
     const chooser = mode.locator("[data-mode-chooser]");
-    await expect(chooser).toContainText("自動");
+    await expect(chooser).toContainText("AUTO");
     await expect(mode).not.toContainText("現在値");
     await expect(chooser).toBeDisabled();
     await expect(chooser).toHaveAttribute("aria-expanded", "false");
@@ -299,13 +300,8 @@ for (const theme of ["light", "dark"] as const)
       numbers.nth(2).locator("[data-operation-slot='mv']"),
     ).toHaveCount(0);
 
-    // 今の読取の一覧は盤面の下に残る。
-    const list = popup.getByRole("region", { name: "機器の読取詳細" });
-    await expect(list.locator('[data-equipment-slot="pv"]')).toHaveCount(1);
-    await expect(list.locator('[data-equipment-slot="status"]')).toHaveCount(1);
-    expect((await list.boundingBox())!.y).toBeGreaterThan(
-      (await panel.boundingBox())!.y,
-    );
+    // 小窓は盤面だけ（読取の一覧は出さない）。
+    await expect(popup.locator("[data-equipment-slot]")).toHaveCount(0);
     await popup.screenshot({
       path: test.info().outputPath(`faceplate-panel-${theme}.png`),
     });
@@ -384,7 +380,7 @@ function operationProject() {
 }
 
 for (const theme of ["light", "dark"] as const)
-  test(`a simulated value is marked SIM on the faceplate in ${theme}`, async ({
+  test(`a simulated value is not marked on the faceplate in ${theme}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 1000 });
@@ -421,37 +417,28 @@ for (const theme of ["light", "dark"] as const)
       `[data-preview-popup="${tic.id}"][data-popup-kind="equipment"]`,
     );
     const panel = popup.getByRole("region", { name: "機器の盤面" });
-    // Lit as before, with 「SIM」 beside it (and in the tooltip).
+    // Lit as a real value would be: whether a value is simulated is the Hub's
+    // concern, so the faceplate shows no mark (2026-12-05).
     const simulatedLamp = lamp(panel, "pvHigh");
     await expect(simulatedLamp).toHaveAttribute("data-lamp-state", "on");
-    await expect(simulatedLamp.locator("[data-faceplate-sim]")).toBeVisible();
-    await expect(simulatedLamp.locator("[data-faceplate-sim]")).toHaveText(
-      "SIM模擬",
-    );
-    await expect(simulatedLamp).toHaveAttribute("title", /模擬$/);
-    // A real lamp lit the same way has no mark.
+    await expect(simulatedLamp).not.toHaveAttribute("title", /模擬/);
     await expect(lamp(panel, "pvLow")).toHaveAttribute("data-lamp-state", "on");
-    await expect(
-      lamp(panel, "pvLow").locator("[data-faceplate-sim]"),
-    ).toHaveCount(0);
-    await expect(
-      lamp(panel, "auto").locator("[data-faceplate-sim]"),
-    ).toHaveCount(0);
-    // The badge, the control form and the numbers carry 「SIM」 in their text.
-    await expect(
-      panel.locator('[data-faceplate-badge="status"]'),
-    ).toContainText("SIM");
-    await expect(
-      panel.locator('[data-faceplate-control="form"]'),
-    ).toContainText("SIM");
+    await expect(panel.locator("[data-faceplate-sim]")).toHaveCount(0);
+    // The badge, the control form, the numbers and the bar show the value only.
+    await expect(panel.locator('[data-faceplate-badge="status"]')).toHaveText(
+      "正常",
+    );
     const numbers = panel.locator("[data-faceplate-number]");
-    await expect(numbers.nth(0).locator(".value")).toContainText("SIM");
-    await expect(numbers.nth(1).locator(".value")).not.toContainText("SIM");
-    await popup
-      .screenshot({
-        path: `C:/Users/TKent/AppData/Local/Temp/claude/s/990906596663/scratchpad/faceplate-sim-${theme}.png`,
-      })
-      .catch(() => undefined);
+    await expect(numbers.nth(0).locator(".value")).toHaveText("72.4 ℃");
+    const pvBar = panel.locator('[data-faceplate-bar="pv"]');
+    await expect(pvBar.locator("[data-level-fill]")).not.toHaveAttribute(
+      "fill-opacity",
+      /.*/,
+    );
+    await expect(panel).not.toContainText("SIM");
+    await popup.screenshot({
+      path: test.info().outputPath(`faceplate-sim-${theme}.png`),
+    });
   });
 
 for (const theme of ["light", "dark"] as const)
@@ -506,11 +493,8 @@ for (const theme of ["light", "dark"] as const)
       (await panel.boundingBox())!.width * 0.8,
     );
 
-    // 読取の一覧は盤面の下に残る。
-    const list = popup.getByRole("region", { name: "機器の読取詳細" });
-    await expect(list.locator('[data-equipment-slot="current"]')).toHaveCount(
-      1,
-    );
+    // 小窓は盤面だけ（読取の一覧は出さない）。
+    await expect(popup.locator("[data-equipment-slot]")).toHaveCount(0);
     await popup.screenshot({
       path: test.info().outputPath(`faceplate-look-operation-${theme}.png`),
     });
