@@ -10,7 +10,9 @@
 //!   [`BATCH_PROGRESS_EVENT`] to the calling webview only, in order.
 //! - `operation_write_batch_cancel` cancels the batch this terminal runs:
 //!   no further row is sent (the row being written finishes; the rest are
-//!   `batch_cancelled`). The control is kept in `OperationState`.
+//!   `batch_cancelled`). The control is kept in `OperationState`; a batch
+//!   that finds another kept is refused `busy` without entering the run,
+//!   so the cancel reaches the batch that writes (#475 review).
 //! - Both are Runtime-only, as the single write is; Editor mode simulates
 //!   in the webview (`operation-simulation.ts`).
 use std::sync::Arc;
@@ -58,9 +60,9 @@ pub async fn operation_write_batch<R: Runtime>(
     let control = Arc::new(BatchControl::with_progress(move |progress| {
         let _ = app.emit_to(target.clone(), BATCH_PROGRESS_EVENT, progress);
     }));
-    let _kept = Kept::new(&operations, &control);
     let context = write_context(&mode, &startup, &auth, &operations, &host, log);
-    Ok(operation_write::operation_write_batch(&context, &request, &control).await)
+    let keeper = operations.batch_keeper();
+    Ok(operation_write::operation_write_batch_kept(&context, &request, &control, keeper).await)
 }
 
 /// `operation_write_batch_cancel`: send no further row of the batch this
@@ -72,31 +74,6 @@ pub fn operation_write_batch_cancel(
 ) -> Result<bool, String> {
     mode.require_runtime()?;
     Ok(operations.cancel_batch())
-}
-
-/// The control kept for the cancel while the batch runs, forgotten when
-/// the command ends (also when its future is dropped).
-struct Kept<'a> {
-    operations: &'a OperationState,
-    control: Option<Arc<BatchControl>>,
-}
-
-impl<'a> Kept<'a> {
-    fn new(operations: &'a OperationState, control: &Arc<BatchControl>) -> Self {
-        let kept = operations.keep_batch(control);
-        Self {
-            operations,
-            control: kept.then(|| control.clone()),
-        }
-    }
-}
-
-impl Drop for Kept<'_> {
-    fn drop(&mut self) {
-        if let Some(control) = &self.control {
-            self.operations.release_batch(control);
-        }
-    }
 }
 
 /// The answer when the record is not open: a malformed batch is still

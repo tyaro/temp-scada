@@ -569,3 +569,52 @@ async fn the_rows_wait_out_the_minimum_interval() {
     assert!(started.elapsed() >= Duration::from_millis(600));
     assert_eq!(fx.hub.writes().len(), 3);
 }
+
+/// Two batches at once (#475 review): only the kept one runs, so the cancel
+/// reaches the batch that writes; the other is `busy` for every row and
+/// sends nothing, whichever would have taken the hold first.
+#[tokio::test]
+async fn a_cancel_reaches_the_running_batch_and_a_second_is_busy_unsent() {
+    let fx = batch_fixture().await;
+    let keeper = BatchKeeper::new();
+    let first = std::sync::Arc::new(BatchControl::new());
+    let second = std::sync::Arc::new(BatchControl::new());
+    let first_request = batch(0, &[1, 2, 3]);
+    let second_request = batch(1, &[2]);
+    let hold = &fx.hub.state.write_hold;
+    hold.on.store(true, Ordering::SeqCst);
+    let context = fx.context();
+    let (first_result, second_result, ()) = tokio::join!(
+        operation_write_batch_kept(&context, &first_request, &first, &keeper),
+        operation_write_batch_kept(&context, &second_request, &second, &keeper),
+        async {
+            hold.arrived.notified().await;
+            hold.on.store(false, Ordering::SeqCst);
+            assert!(keeper.cancel());
+            hold.release.notify_one();
+        }
+    );
+    assert!(first.is_cancelled());
+    assert!(!second.is_cancelled());
+    assert_eq!(
+        outcomes(&first_result),
+        [
+            (1, Outcome::Ok, None),
+            (2, Outcome::Refused, Some(reason::BATCH_CANCELLED)),
+            (3, Outcome::Refused, Some(reason::BATCH_CANCELLED))
+        ]
+    );
+    assert_eq!(second_result.reason.as_deref(), Some(reason::BUSY));
+    assert_eq!(
+        outcomes(&second_result),
+        [(2, Outcome::Refused, Some(reason::BUSY))]
+    );
+    assert!(second_result.rows[0].result.record_id.is_some());
+    assert_eq!(fx.hub.writes().len(), 1, "the first batch's first row only");
+    // Forgotten once the batch ended: nothing left to cancel, and the next
+    // batch is kept and runs.
+    assert!(!keeper.cancel());
+    let next = std::sync::Arc::new(BatchControl::new());
+    let result = operation_write_batch_kept(&context, &batch(1, &[2]), &next, &keeper).await;
+    assert_eq!(outcomes(&result), [(2, Outcome::Ok, None)]);
+}

@@ -400,6 +400,11 @@ export interface SimulatedBatchControl {
   pause: () => Promise<void>;
   /** 行の模擬の書込みが通るたびに、その時点の模擬の状態を渡す。 */
   update?: (next: Simulation) => void;
+  /**
+   * 行ごとに今の模擬の状態を読み直す（#475 レビュー）。無ければ、始めに渡した
+   * 状態に一括の書込みを重ねる。
+   */
+  simulation?: () => Simulation;
 }
 
 /**
@@ -447,6 +452,7 @@ export async function simulateBatch(
       break;
     }
     control.onProgress({ index, total, row: row.row, result: null });
+    if (control.simulation) state = control.simulation();
     const written = simulateWrite(
       control.project(),
       state,
@@ -482,6 +488,20 @@ export async function simulateBatch(
 }
 
 /**
+ * 模擬の一括と単発の模擬の書込みが共有する busy の門（#475 レビュー）。native の
+ * host（`OperationLog::begin_batch`）と同じく、一括の間は単発を `busy` で拒み、
+ * 一括の待ちの間の単発が一括に上書きされないようにする。
+ */
+export interface SimulatedWriteGate {
+  /** 実行中の模擬の一括。null なら無い。 */
+  batch: { cancelled: boolean } | null;
+}
+
+export function createSimulatedWriteGate(): SimulatedWriteGate {
+  return { batch: null };
+}
+
+/**
  * Editor の模擬の一括の host。実 Hub の購読中は全体を `simulated_on_hub` で拒む。
  * 取消は実行中の一括の次の行の前に効く。
  */
@@ -493,6 +513,8 @@ export function createSimulatedBatchHost(options: {
   now?: () => number;
   /** 行の間の待ち。既定は `SIMULATED_BATCH_INTERVAL_MS` の setTimeout。 */
   pause?: () => Promise<void>;
+  /** 単発の模擬の host（`createSimulatedOperationHost`）と同じものを渡す。 */
+  gate?: SimulatedWriteGate;
 }): BatchHost {
   const now = options.now ?? Date.now;
   const pause =
@@ -501,7 +523,7 @@ export function createSimulatedBatchHost(options: {
       new Promise<void>((resolve) =>
         setTimeout(resolve, SIMULATED_BATCH_INTERVAL_MS),
       ));
-  let running: { cancelled: boolean } | null = null;
+  const gate = options.gate ?? createSimulatedWriteGate();
   return {
     simulated: true,
     run: async (request, onProgress) => {
@@ -514,7 +536,7 @@ export function createSimulatedBatchHost(options: {
             ...refused(SIMULATED_ON_HUB),
           })),
         };
-      if (running)
+      if (gate.batch)
         return {
           reason: "busy",
           stoppedAt: null,
@@ -524,7 +546,7 @@ export function createSimulatedBatchHost(options: {
           })),
         };
       const mine = { cancelled: false };
-      running = mine;
+      gate.batch = mine;
       try {
         const { result } = await simulateBatch(options.simulation(), request, {
           project: options.project,
@@ -534,15 +556,16 @@ export function createSimulatedBatchHost(options: {
           pause,
           // 書いた行はその場で模擬値に反映する（進み具合と表示を合わせる）。
           update: options.update,
+          simulation: options.simulation,
         });
         return result;
       } finally {
-        running = null;
+        if (gate.batch === mine) gate.batch = null;
       }
     },
     cancel: async () => {
-      if (!running) return false;
-      running.cancelled = true;
+      if (!gate.batch) return false;
+      gate.batch.cancelled = true;
       return true;
     },
   };
@@ -556,8 +579,11 @@ export function createSimulatedOperationHost(options: {
   readsHub: () => boolean;
   update: (next: Simulation) => void;
   now?: () => number;
+  /** 模擬の一括の host と同じものを渡す。一括の間は `busy` で拒む。 */
+  gate?: SimulatedWriteGate;
 }): OperationHost {
   const now = options.now ?? Date.now;
+  const gate = options.gate ?? createSimulatedWriteGate();
   return {
     simulated: true,
     get projectId() {
@@ -573,6 +599,7 @@ export function createSimulatedOperationHost(options: {
       ),
     write: async (request) => {
       if (options.readsHub()) return refused(SIMULATED_ON_HUB);
+      if (gate.batch) return refused("busy");
       const { simulation, result } = simulateWrite(
         options.project(),
         options.simulation(),

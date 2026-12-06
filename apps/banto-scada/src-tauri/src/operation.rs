@@ -43,7 +43,7 @@ use scada_host::operation_db::{
 };
 use scada_host::operation_key::{self, WriteKey, WriteKeyStore};
 use scada_host::operation_write::{
-    self, check_shape, reason, BatchControl, HubAccess, OperationEnv, OperationHistory,
+    self, check_shape, reason, BatchKeeper, HubAccess, OperationEnv, OperationHistory,
     OperationHistoryRequest, OperationView, OperationViewRequest, OperationWrite,
     OperationWriteRequest, ViewContext, WriteResult, WRITE_TIMEOUT,
 };
@@ -84,10 +84,11 @@ pub struct OperationState {
     key_lock: tokio::sync::Mutex<()>,
     /// The retention loop of the open record (O4a), stopped at `close`.
     retention_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    /// The control of the batch this terminal runs (#312 W4c), for
-    /// `operation_write_batch_cancel`. The hold that makes every other write
-    /// `busy` is the host's (`OperationLog::begin_batch`), not this.
-    batch: Mutex<Option<Arc<BatchControl>>>,
+    /// The batch this terminal runs (#312 W4c), for
+    /// `operation_write_batch_cancel`. Only the kept batch enters the host,
+    /// so the cancel reaches the one that holds `OperationLog::begin_batch`
+    /// (#475 review).
+    batch: BatchKeeper,
 }
 
 impl OperationState {
@@ -123,7 +124,7 @@ impl OperationState {
                     keys,
                     key_lock: tokio::sync::Mutex::new(()),
                     retention_task: Mutex::new(Some(task)),
-                    batch: Mutex::new(None),
+                    batch: BatchKeeper::new(),
                 }
             }
             Err(error) => {
@@ -139,41 +140,18 @@ impl OperationState {
             keys: Err(NO_KEY_STORE),
             key_lock: tokio::sync::Mutex::new(()),
             retention_task: Mutex::new(None),
-            batch: Mutex::new(None),
+            batch: BatchKeeper::new(),
         }
     }
 
-    /// Keep `control` as the running batch's unless one is kept already
-    /// (that batch's own run refuses this one `busy`). `true` when kept.
-    pub(crate) fn keep_batch(&self, control: &Arc<BatchControl>) -> bool {
-        let mut batch = self.batch.lock().unwrap_or_else(|e| e.into_inner());
-        if batch.is_some() {
-            return false;
-        }
-        *batch = Some(control.clone());
-        true
-    }
-
-    /// Forget `control` when it is the kept one.
-    pub(crate) fn release_batch(&self, control: &Arc<BatchControl>) {
-        let mut batch = self.batch.lock().unwrap_or_else(|e| e.into_inner());
-        if batch
-            .as_ref()
-            .is_some_and(|kept| Arc::ptr_eq(kept, control))
-        {
-            *batch = None;
-        }
+    pub(crate) fn batch_keeper(&self) -> &BatchKeeper {
+        &self.batch
     }
 
     /// Cancel the running batch: no further row is sent. `false` when none
     /// runs.
     pub(crate) fn cancel_batch(&self) -> bool {
-        let batch = self.batch.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(control) = batch.as_ref() else {
-            return false;
-        };
-        control.cancel();
-        true
+        self.batch.cancel()
     }
 
     /// Hold the key lock (tests keep a key change waiting with it).

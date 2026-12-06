@@ -10,6 +10,8 @@ import {
 } from "./operation-batch";
 import {
   createSimulatedBatchHost,
+  createSimulatedOperationHost,
+  createSimulatedWriteGate,
   emptySimulation,
   SIMULATED_DIGEST,
   simulateBatch,
@@ -315,6 +317,63 @@ describe("createSimulatedBatchHost", () => {
       "batch_cancelled",
     ]);
     expect(simulation.values.has("Sample.Loop1.MODE")).toBe(true);
+  });
+});
+
+describe("the simulated busy gate (#475 review)", () => {
+  it("refuses a single simulated write while a batch waits and keeps outside changes", async () => {
+    const p = project();
+    let simulation = emptySimulation();
+    let release: () => void = () => {};
+    let paused: () => void = () => {};
+    const waiting = new Promise<void>((resolve) => (paused = resolve));
+    const gate = createSimulatedWriteGate();
+    const common = {
+      project: () => p,
+      simulation: () => simulation,
+      readsHub: () => false,
+      update: (next: Simulation) => (simulation = next),
+      now: () => 1,
+      gate,
+    };
+    const batch = createSimulatedBatchHost({
+      ...common,
+      pause: () => {
+        paused();
+        return new Promise<void>((resolve) => (release = resolve));
+      },
+    });
+    const single = createSimulatedOperationHost(common);
+    // MAN を 2 行（TIC-01, TIC-02）。
+    const req = request(p, [1, 2], 0);
+    const running = batch.run(req, () => {});
+    await waiting;
+    const man = simulation.values.get("Sample.Loop1.MODE");
+    expect(man).toBeDefined();
+    // 待ちの間の単発（TIC-01 を AUTO）は busy で、何も書かない。
+    const auto = request(p, [1], 1);
+    const refused = await single.write({
+      projectId: auto.projectId,
+      projectDigest: auto.projectDigest,
+      screenId: auto.screenId,
+      objectId: auto.objectId,
+      equipmentId: TIC01,
+      slotName: auto.rows[0].slotName,
+      buttonIndex: 1,
+      expectedValue: auto.rows[0].expectedValue,
+    });
+    expect(refused).toMatchObject({ outcome: "refused", reason: "busy" });
+    // 一括の外で入った模擬の変化は、次の行で読み直して残る。
+    simulation = {
+      ...simulation,
+      values: new Map(simulation.values).set("Sample.Outside", man!),
+    };
+    release();
+    const result = await running;
+    expect(result.rows.map((row) => row.outcome)).toEqual(["ok", "ok"]);
+    expect(simulation.values.get("Sample.Loop1.MODE")).toEqual(man);
+    expect(simulation.values.has("Sample.Outside")).toBe(true);
+    expect(gate.batch).toBe(null);
   });
 });
 
