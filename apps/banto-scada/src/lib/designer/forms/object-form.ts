@@ -276,6 +276,13 @@ export function objectFormCommand(
       style: { fontSize, fontWeight, align },
       ...(border ? { border } : {}),
       ...(background ? { background } : {}),
+      // 行の選択と一括の操作（#312 W4a）は Inspector の欄がまだ無いので保つ。
+      ...(selected.shape.select
+        ? { select: structuredClone(selected.shape.select) }
+        : {}),
+      ...(selected.shape.actions
+        ? { actions: structuredClone(selected.shape.actions) }
+        : {}),
     };
   }
   if (selected.shape.type === "symbol") {

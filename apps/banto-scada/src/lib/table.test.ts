@@ -1032,3 +1032,70 @@ describe("screen table equipment slot cells (#312 W3a)", () => {
     ).toThrow("機器の関連付けを含む");
   });
 });
+
+describe("screen table row select and batch actions (#312 W4a)", () => {
+  const caseObject = (name: string) =>
+    structuredClone(cases.find((c) => c.name === name)!.object);
+  function selectTable() {
+    const value = structuredClone(sample);
+    value.screens[0].objects.push(
+      caseObject("screen table with row select and batch actions") as any,
+    );
+    const project = parseProject(JSON.stringify(value));
+    return { project, object: project.screens[0].objects.at(-1)! };
+  }
+
+  it("keeps select and actions through an apply of the Inspector", () => {
+    const { project, object } = selectTable();
+    const data = new Map(Object.entries(objectFormValues(object, false)));
+    data.set("tableFills", "#334155");
+    const after = applyCommand(
+      project,
+      objectFormCommand(
+        { get: (key) => data.get(key) ?? null, has: (key) => data.has(key) },
+        {
+          screenId: project.screens[0].id,
+          definition: false,
+          selected: object,
+        },
+      ),
+      "edit",
+    );
+    const shape = after.screens[0].objects.at(-1)!.shape as TableShape;
+    const before = object.shape as TableShape;
+    expect(shape.select).toEqual(before.select);
+    expect(shape.actions).toEqual(before.actions);
+    expect(shape.cells[0][0].fill).toBe("#334155");
+  });
+
+  it.each([
+    [
+      "row select with two equipment in a row",
+      "表の選択の行に複数の機器があります",
+    ],
+    [
+      "row select column cell with an equipment slot",
+      "表の選択の列のセルにはタグ・slotを持てません",
+    ],
+    [
+      "row select column cell with text in a selectable row",
+      "表の選べる行の選択の列のセルは文字を空にしてください",
+    ],
+    [
+      "row select without a selectable row",
+      "表に選べる行（機器のslotのセルのある行）がありません",
+    ],
+    ["row select column outside the table", "表の選択の列が表の外です"],
+    [
+      "row select in a symbol definition table",
+      "表の行の選択と一括の操作は画面直下の表だけに設定できます",
+    ],
+  ])("rejects %s", (name, message) => {
+    const value = structuredClone(sample);
+    const target = name.includes("symbol")
+      ? value.symbols[0].objects
+      : value.screens[0].objects;
+    target.push(caseObject(name) as any);
+    expect(() => parseProject(JSON.stringify(value))).toThrow(message);
+  });
+});

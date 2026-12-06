@@ -233,6 +233,23 @@ export interface TableShape {
   style: Pick<TextStyle, "fontSize" | "fontWeight" | "align">;
   border?: { color: string; width: number };
   background?: string;
+  /**
+   * 行を選ぶチェックの列（画面直下の表だけ、`actions` と組）。その列のセルは値を
+   * 持たず、選べる行（`equipmentSlot` のセルのある行）ではチェックを描く。
+   * 仕様: docs/design/runtime/screen-write-entry.md §6（#312 W4a）
+   */
+  select?: { column: number };
+  /** 表の下に並ぶ一括の操作（1〜4 個、`select` と組）。 */
+  actions?: TableAction[];
+}
+/**
+ * 一括の操作: 選んだ各行の機器の slot `slotName` に `write.buttons[buttonIndex]`
+ * を書く。slot・ボタンが行の機器の種別にあるかは host が行ごとに確かめる。
+ */
+export interface TableAction {
+  label: string;
+  slotName: string;
+  buttonIndex: number;
 }
 /** 画面切替ボタンの行き先。仕様: docs/design/graphics/nav-button.md */
 export type NavTarget =
@@ -731,7 +748,8 @@ export function parseProject(json: string): Project {
 
       if (shape.type === "polygon") validatePolygonPoints(shape.points);
       if (shape.type === "level") validateLevelShape(shape);
-      if (shape.type === "table") validateTableShape(shape);
+      if (shape.type === "table")
+        validateTableShape(shape, project.symbols.includes(owner));
       if (shape.type === "clock") validateClockShape(shape);
       // Rust の `Project::from_json` と同じ順で、タグの色を先に断る（#343）。
       if (project.symbols.includes(owner) && "boolColor" in shape)

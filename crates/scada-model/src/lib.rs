@@ -72,6 +72,58 @@ pub struct TextBinding {
     pub external_name: String,
 }
 
+/// 画面直下の表の行の選択と一括の操作（#312 W4a、screen-write-entry §6）。
+/// `select` と `actions` は組で持つ（schema の `dependentRequired`）。選択の列の
+/// セルは値の出どころを持たず、選べる行（`equipmentSlot` のセルのある行）では
+/// 文字も持たない（チェックを描く）。1 行の機器は 1 つ。`actions` の slot・ボタン
+/// が行の機器の種別にあるかは保存時に見ず、host が行ごとに確かめる。TS の
+/// `validateTableSelect` と同じ順と文言。
+fn validate_table_select(shape: &Value, in_symbol: bool, columns: usize) -> Result<(), String> {
+    let Some(select) = shape.get("select") else {
+        return Ok(());
+    };
+    if in_symbol {
+        return Err("表の行の選択と一括の操作は画面直下の表だけに設定できます".into());
+    }
+    let column = select["column"].as_u64().unwrap_or(u64::MAX);
+    if usize::try_from(column).map_or(true, |column| column >= columns) {
+        return Err("表の選択の列が表の外です".into());
+    }
+    let column = column as usize;
+    let mut selectable = false;
+    for row in shape["cells"].as_array().into_iter().flatten() {
+        let row = row.as_array().map(Vec::as_slice).unwrap_or_default();
+        let mut equipment = row
+            .iter()
+            .filter_map(|cell| cell["equipmentSlot"]["equipmentId"].as_str());
+        let first = equipment.next();
+        if let Some(first) = first {
+            if equipment.any(|other| other != first) {
+                return Err("表の選択の行に複数の機器があります".into());
+            }
+        }
+        let Some(cell) = row.get(column) else {
+            continue;
+        };
+        if ["binding", "slotBinding", "equipmentSlot"]
+            .iter()
+            .any(|key| cell.get(*key).is_some())
+        {
+            return Err("表の選択の列のセルにはタグ・slotを持てません".into());
+        }
+        if first.is_some() {
+            selectable = true;
+            if cell["text"] != "" {
+                return Err("表の選べる行の選択の列のセルは文字を空にしてください".into());
+            }
+        }
+    }
+    if !selectable {
+        return Err("表に選べる行（機器のslotのセルのある行）がありません".into());
+    }
+    Ok(())
+}
+
 /// 面の図形（塗りと枠線を持つ矩形・楕円・多角形）かどうかの唯一の判定。新しい面の図形はここに足す。
 fn is_area_shape(shape: &Value) -> bool {
     shape["type"] == "rectangle" || shape["type"] == "ellipse" || shape["type"] == "polygon"
@@ -622,6 +674,7 @@ impl Project {
                     }) {
                         return Err("押すと書く指定はslotのあるセルだけに設定できます".into());
                     }
+                    validate_table_select(shape, in_symbol, columns)?;
                     let read_slots = || screen["readSlots"].as_array().into_iter().flatten();
                     for cell in table_cells() {
                         let Some(binding) = cell.get("slotBinding") else {

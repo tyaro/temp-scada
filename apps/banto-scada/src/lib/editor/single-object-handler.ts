@@ -375,7 +375,7 @@ export function applySingleObjectCommand(
       if (object.shape.type !== "table")
         throw new Error("行・列・セルは表にだけ設定できます");
       const next = { type: "table" as const, ...structuredClone(table) };
-      validateTableShape(next);
+      validateTableShape(next, Boolean(definitionId));
       if (next.border === undefined) delete next.border;
       if (next.background === undefined) delete next.background;
       object.shape = next;

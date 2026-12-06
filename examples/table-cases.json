@@ -2777,5 +2777,943 @@
         }
       }
     }
+  },
+  {
+    "name": "screen table with row select and batch actions",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000981",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 90,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1, 1, 1],
+        "rows": [1, 1, 1],
+        "cells": [
+          [
+            {
+              "text": "選択"
+            },
+            {
+              "text": "機器"
+            },
+            {
+              "text": "運転"
+            }
+          ],
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "P-101"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "running"
+              }
+            }
+          ],
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "P-102"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000003",
+                "slotName": "running"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        },
+        "select": {
+          "column": 0
+        },
+        "actions": [
+          {
+            "label": "一括運転",
+            "slotName": "run",
+            "buttonIndex": 0
+          },
+          {
+            "label": "一括停止",
+            "slotName": "run",
+            "buttonIndex": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "row select without actions",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000982",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 90,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1, 1, 1],
+        "rows": [1, 1, 1],
+        "cells": [
+          [
+            {
+              "text": "選択"
+            },
+            {
+              "text": "機器"
+            },
+            {
+              "text": "運転"
+            }
+          ],
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "P-101"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "running"
+              }
+            }
+          ],
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "P-102"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000003",
+                "slotName": "running"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        },
+        "select": {
+          "column": 0
+        }
+      }
+    }
+  },
+  {
+    "name": "batch actions without row select",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000983",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 90,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1, 1, 1],
+        "rows": [1, 1, 1],
+        "cells": [
+          [
+            {
+              "text": "選択"
+            },
+            {
+              "text": "機器"
+            },
+            {
+              "text": "運転"
+            }
+          ],
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "P-101"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "running"
+              }
+            }
+          ],
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "P-102"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000003",
+                "slotName": "running"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        },
+        "actions": [
+          {
+            "label": "運転",
+            "slotName": "run",
+            "buttonIndex": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "row select column outside the table",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000984",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 90,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1, 1, 1],
+        "rows": [1, 1, 1],
+        "cells": [
+          [
+            {
+              "text": "選択"
+            },
+            {
+              "text": "機器"
+            },
+            {
+              "text": "運転"
+            }
+          ],
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "P-101"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "running"
+              }
+            }
+          ],
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "P-102"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000003",
+                "slotName": "running"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        },
+        "select": {
+          "column": 3
+        },
+        "actions": [
+          {
+            "label": "運転",
+            "slotName": "run",
+            "buttonIndex": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "row select in a symbol definition table",
+    "target": "/symbols/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000985",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 90,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1, 1],
+        "rows": [1],
+        "cells": [
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "x"
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        },
+        "select": {
+          "column": 0
+        },
+        "actions": [
+          {
+            "label": "運転",
+            "slotName": "run",
+            "buttonIndex": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "row select with two equipment in a row",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000986",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 90,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1, 1, 1],
+        "rows": [1, 1],
+        "cells": [
+          [
+            {
+              "text": "選択"
+            },
+            {
+              "text": "機器"
+            },
+            {
+              "text": "運転"
+            }
+          ],
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "current"
+              }
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000003",
+                "slotName": "running"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        },
+        "select": {
+          "column": 0
+        },
+        "actions": [
+          {
+            "label": "運転",
+            "slotName": "run",
+            "buttonIndex": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "row select column cell with an equipment slot",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000987",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 90,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1, 1, 1],
+        "rows": [1, 1],
+        "cells": [
+          [
+            {
+              "text": "選択"
+            },
+            {
+              "text": "機器"
+            },
+            {
+              "text": "運転"
+            }
+          ],
+          [
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "current"
+              }
+            },
+            {
+              "text": "P-101"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "running"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        },
+        "select": {
+          "column": 0
+        },
+        "actions": [
+          {
+            "label": "運転",
+            "slotName": "run",
+            "buttonIndex": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "row select column cell with text in a selectable row",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000988",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 90,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1, 1, 1],
+        "rows": [1, 1],
+        "cells": [
+          [
+            {
+              "text": "選択"
+            },
+            {
+              "text": "機器"
+            },
+            {
+              "text": "運転"
+            }
+          ],
+          [
+            {
+              "text": "x"
+            },
+            {
+              "text": "P-101"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "running"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        },
+        "select": {
+          "column": 0
+        },
+        "actions": [
+          {
+            "label": "運転",
+            "slotName": "run",
+            "buttonIndex": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "row select without a selectable row",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000989",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 90,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1, 1, 1],
+        "rows": [1, 1],
+        "cells": [
+          [
+            {
+              "text": "選択"
+            },
+            {
+              "text": "機器"
+            },
+            {
+              "text": "運転"
+            }
+          ],
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "P-101"
+            },
+            {
+              "text": ""
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        },
+        "select": {
+          "column": 0
+        },
+        "actions": [
+          {
+            "label": "運転",
+            "slotName": "run",
+            "buttonIndex": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "no batch actions",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000990",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 90,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1, 1, 1],
+        "rows": [1, 1],
+        "cells": [
+          [
+            {
+              "text": "選択"
+            },
+            {
+              "text": "機器"
+            },
+            {
+              "text": "運転"
+            }
+          ],
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "P-101"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "running"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        },
+        "select": {
+          "column": 0
+        },
+        "actions": []
+      }
+    }
+  },
+  {
+    "name": "five batch actions",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000991",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 90,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1, 1, 1],
+        "rows": [1, 1],
+        "cells": [
+          [
+            {
+              "text": "選択"
+            },
+            {
+              "text": "機器"
+            },
+            {
+              "text": "運転"
+            }
+          ],
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "P-101"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "running"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        },
+        "select": {
+          "column": 0
+        },
+        "actions": [
+          {
+            "label": "a0",
+            "slotName": "run",
+            "buttonIndex": 0
+          },
+          {
+            "label": "a1",
+            "slotName": "run",
+            "buttonIndex": 0
+          },
+          {
+            "label": "a2",
+            "slotName": "run",
+            "buttonIndex": 0
+          },
+          {
+            "label": "a3",
+            "slotName": "run",
+            "buttonIndex": 0
+          },
+          {
+            "label": "a4",
+            "slotName": "run",
+            "buttonIndex": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "batch action button index above 3",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000992",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 90,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1, 1, 1],
+        "rows": [1, 1],
+        "cells": [
+          [
+            {
+              "text": "選択"
+            },
+            {
+              "text": "機器"
+            },
+            {
+              "text": "運転"
+            }
+          ],
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "P-101"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "running"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        },
+        "select": {
+          "column": 0
+        },
+        "actions": [
+          {
+            "label": "a",
+            "slotName": "run",
+            "buttonIndex": 4
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "batch action with a blank label",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000993",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 90,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1, 1, 1],
+        "rows": [1, 1],
+        "cells": [
+          [
+            {
+              "text": "選択"
+            },
+            {
+              "text": "機器"
+            },
+            {
+              "text": "運転"
+            }
+          ],
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "P-101"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "running"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        },
+        "select": {
+          "column": 0
+        },
+        "actions": [
+          {
+            "label": " ",
+            "slotName": "run",
+            "buttonIndex": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "unknown key in a batch action",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-000000000994",
+      "order": 900,
+      "x": 10,
+      "y": 10,
+      "width": 240,
+      "height": 90,
+      "rotation": 0,
+      "fill": "#e5e7eb",
+      "shape": {
+        "type": "table",
+        "columns": [1, 1, 1],
+        "rows": [1, 1],
+        "cells": [
+          [
+            {
+              "text": "選択"
+            },
+            {
+              "text": "機器"
+            },
+            {
+              "text": "運転"
+            }
+          ],
+          [
+            {
+              "text": ""
+            },
+            {
+              "text": "P-101"
+            },
+            {
+              "text": "",
+              "equipmentSlot": {
+                "equipmentId": "0199f700-0000-7000-8000-000000000002",
+                "slotName": "running"
+              }
+            }
+          ]
+        ],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "normal",
+          "align": "center"
+        },
+        "select": {
+          "column": 0
+        },
+        "actions": [
+          {
+            "label": "a",
+            "slotName": "run",
+            "buttonIndex": 0,
+            "value": 1
+          }
+        ]
+      }
+    }
   }
 ]

@@ -647,9 +647,47 @@
                   "required": ["color", "width"],
                   "additionalProperties": false
                 },
-                "background": { "$ref": "#/$defs/color" }
+                "background": { "$ref": "#/$defs/color" },
+                "select": {
+                  "type": "object",
+                  "properties": {
+                    "column": { "type": "integer", "minimum": 0, "maximum": 31 }
+                  },
+                  "required": ["column"],
+                  "additionalProperties": false
+                },
+                "actions": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 4,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "$ref": "#/$defs/slotWriteLabel",
+                        "maxLength": 16
+                      },
+                      "slotName": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+                        "not": { "pattern": "[^A-Za-z0-9_]" }
+                      },
+                      "buttonIndex": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 3
+                      }
+                    },
+                    "required": ["label", "slotName", "buttonIndex"],
+                    "additionalProperties": false
+                  }
+                }
               },
               "required": ["type", "columns", "rows", "cells", "style"],
+              "dependentRequired": {
+                "select": ["actions"],
+                "actions": ["select"]
+              },
               "additionalProperties": false
             },
             {
