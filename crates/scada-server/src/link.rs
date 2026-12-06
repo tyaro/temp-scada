@@ -267,9 +267,15 @@ async fn keep_subscribed(client: HttpClient, state: watch::Sender<LinkState>) {
             Ok(mut events) => {
                 state.send_replace(LinkState::Connected);
                 delay = FIRST_RETRY_DELAY;
-                read_until_end(&mut events).await;
+                let end = read_until_end(&mut events).await;
+                // A close 4401 is the revocation itself: stop at once. An
+                // end without it is confirmed by the next subscribe (401)
+                // (#485 contract, #486 owner).
+                if matches!(&end, Err(e) if e.code == ErrorCode::UnknownTerminal) {
+                    state.send_replace(LinkState::Revoked);
+                    return;
+                }
                 state.send_replace(LinkState::Connecting);
-                // A close 4401 is confirmed by the next subscribe (401).
                 tokio::time::sleep(RESUBSCRIBE_DELAY).await;
             }
             Err(error) if error.code == ErrorCode::UnknownTerminal => {
@@ -289,14 +295,19 @@ async fn keep_subscribed(client: HttpClient, state: watch::Sender<LinkState>) {
     }
 }
 
-/// Reads events until the subscription ends, or until the cursor asks for a
-/// new snapshot (then the caller subscribes again). The mirrored state is
-/// for display only and comes with the tag-out table (#315 T1).
-async fn read_until_end<E: EventStream>(events: &mut E) {
+/// Reads events until the subscription ends (`Ok(())` for a clean end or a
+/// new snapshot asked by the cursor, the error otherwise). The mirrored
+/// state is for display only and comes with the tag-out table (#315 T1).
+async fn read_until_end<E: EventStream>(events: &mut E) -> Result<(), ServerError> {
     let mut cursor = SubscriptionCursor::new();
-    while let Ok(Some(event)) = events.next_event().await {
-        if let CursorStep::Resnapshot(_) = cursor.accept(&event) {
-            return;
+    loop {
+        match events.next_event().await? {
+            None => return Ok(()),
+            Some(event) => {
+                if let CursorStep::Resnapshot(_) = cursor.accept(&event) {
+                    return Ok(());
+                }
+            }
         }
     }
 }

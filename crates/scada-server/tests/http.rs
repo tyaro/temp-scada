@@ -291,3 +291,82 @@ async fn a_redirect_does_not_carry_the_code_elsewhere() {
     refused(client.register(&code, "B").await, "redirected register");
     assert_eq!(hits.load(Ordering::SeqCst), 0);
 }
+
+/// A server that accepts but never answers does not hold the client: the
+/// status, the registration and the subscription (status answered, the
+/// handshake never) end as `unreachable` (#486 owner, Codex).
+#[tokio::test]
+async fn an_unanswering_server_is_unreachable_within_the_time_limit() {
+    use axum::http::header;
+    use axum::routing::get;
+    use axum::Router;
+
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let real_url = serve(&core).await;
+    let limit = Duration::from_millis(300);
+
+    // Accepts connections and never answers.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let silent_url = format!("http://{}", silent.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = silent.accept().await {
+            held.push(stream);
+        }
+    });
+    let client = HttpClient::new(&target(&core, &silent_url))
+        .unwrap()
+        .with_timeout(limit);
+    let started = std::time::Instant::now();
+    assert_eq!(
+        refused(client.status().await, "status").code,
+        ErrorCode::Unreachable
+    );
+    let code = core.issue_enrollment_code().unwrap();
+    assert_eq!(
+        refused(client.register(&code, "B").await, "register").code,
+        ErrorCode::Unreachable
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+
+    // Answers the status of the real server; the handshake never completes.
+    let status_url = format!("{real_url}{}", http::STATUS_PATH);
+    let front = Router::new()
+        .route(
+            http::STATUS_PATH,
+            get(move || {
+                let status_url = status_url.clone();
+                async move {
+                    let body = reqwest::get(status_url)
+                        .await
+                        .unwrap()
+                        .text()
+                        .await
+                        .unwrap();
+                    ([(header::CONTENT_TYPE, "application/json")], body)
+                }
+            }),
+        )
+        .route(
+            http::EVENTS_PATH,
+            get(|| async {
+                std::future::pending::<()>().await;
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let front_url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, front).await;
+    });
+    let client = HttpClient::new(&target(&core, &front_url))
+        .unwrap()
+        .with_timeout(limit)
+        .with_key(TerminalKey::new("0".repeat(64)));
+    let started = std::time::Instant::now();
+    assert_eq!(
+        refused(client.subscribe().await, "subscribe").code,
+        ErrorCode::Unreachable
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+}

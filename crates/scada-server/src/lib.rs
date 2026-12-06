@@ -30,7 +30,7 @@ pub use client::{EventStream, InProcessClient, InProcessEvents, ServerClient};
 pub use core::{ServerConfig, ServerCore, Subscription, DEFAULT_EVENT_CAPACITY};
 pub use cursor::{CursorStep, ResnapshotReason, SubscriptionCursor};
 pub use error::{ErrorBody, ErrorCode, ServerError};
-pub use http_client::{HttpClient, HttpEvents};
+pub use http_client::{HttpClient, HttpEvents, REQUEST_TIMEOUT};
 pub use ids::{InstanceId, ServiceId, TerminalId};
 pub use launch::{
     load_connection_setting, plan_launch, save_connection_setting, ConnectionMode,
