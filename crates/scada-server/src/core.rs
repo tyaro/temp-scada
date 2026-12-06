@@ -1,0 +1,207 @@
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
+
+use tokio::sync::broadcast;
+
+use crate::api::{ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse};
+use crate::client::InProcessClient;
+use crate::error::ServerError;
+use crate::exclusive::ProfileLock;
+use crate::ids::{InstanceId, ServiceId};
+use crate::profile::ServerProfile;
+
+/// Changes kept for slow subscribers before they lag (and resnapshot).
+pub const DEFAULT_EVENT_CAPACITY: usize = 256;
+
+/// How to start a core.
+#[derive(Debug, Clone)]
+pub struct ServerConfig {
+    /// The profile directory, chosen by the caller (the product uses
+    /// [`crate::default_profile_dir`]).
+    pub profile_dir: PathBuf,
+    /// Changes buffered per subscriber; at least 1.
+    pub event_capacity: usize,
+}
+
+impl ServerConfig {
+    pub fn new(profile_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            profile_dir: profile_dir.into(),
+            event_capacity: DEFAULT_EVENT_CAPACITY,
+        }
+    }
+}
+
+/// The running core. Dropping it stops it, like [`ServerCore::stop`].
+#[derive(Debug)]
+pub struct ServerCore {
+    shared: Arc<Shared>,
+    // Released after `shared` is marked stopped (see `stop`).
+    lock: Option<ProfileLock>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Shared {
+    profile: ServerProfile,
+    instance_id: InstanceId,
+    started: Instant,
+    live: Mutex<Option<Live>>,
+}
+
+#[derive(Debug)]
+struct Live {
+    seq: u64,
+    state: ServerState,
+    sender: broadcast::Sender<ServerEvent>,
+}
+
+impl ServerCore {
+    /// Starts a core: takes the profile's exclusion first, then opens the
+    /// profile, then creates this run's `instanceId` (design §3-10, §3-11).
+    pub fn start(config: ServerConfig) -> Result<Self, ServerError> {
+        let lock = ProfileLock::acquire(&config.profile_dir)?;
+        let profile = ServerProfile::open(&config.profile_dir)?;
+        let (sender, _) = broadcast::channel(config.event_capacity.max(1));
+        let shared = Arc::new(Shared {
+            profile,
+            instance_id: InstanceId::generate(),
+            started: Instant::now(),
+            live: Mutex::new(Some(Live {
+                seq: 0,
+                state: ServerState::default(),
+                sender,
+            })),
+        });
+        Ok(Self {
+            shared,
+            lock: Some(lock),
+        })
+    }
+
+    pub fn profile(&self) -> &ServerProfile {
+        &self.shared.profile
+    }
+
+    pub fn service_id(&self) -> ServiceId {
+        self.shared.profile.service_id()
+    }
+
+    pub fn instance_id(&self) -> InstanceId {
+        self.shared.instance_id
+    }
+
+    pub fn status(&self) -> Result<StatusResponse, ServerError> {
+        self.shared.status()
+    }
+
+    pub fn subscribe(&self) -> Result<Subscription, ServerError> {
+        self.shared.subscribe()
+    }
+
+    /// Replaces the generic notice and publishes the change. Returns its
+    /// `seq`.
+    pub fn post_notice(&self, text: Option<String>) -> Result<u64, ServerError> {
+        self.shared.change(StateChange::Notice { text })
+    }
+
+    /// A client for terminals embedded in this process.
+    pub fn client(&self) -> InProcessClient {
+        InProcessClient::new(Arc::clone(&self.shared))
+    }
+
+    /// Stops the core: clients get `server_stopped`, subscriptions end, and
+    /// the profile is released for the next start.
+    pub fn stop(mut self) {
+        self.shutdown();
+    }
+
+    fn shutdown(&mut self) {
+        self.shared.lock_live().take();
+        self.lock.take();
+    }
+}
+
+impl Drop for ServerCore {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+impl Shared {
+    fn lock_live(&self) -> MutexGuard<'_, Option<Live>> {
+        // The state stays consistent under a poisoned lock: every update is a
+        // single assignment after the fallible work.
+        self.live.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn status(&self) -> Result<StatusResponse, ServerError> {
+        if self.lock_live().is_none() {
+            return Err(ServerError::stopped());
+        }
+        Ok(StatusResponse {
+            service_id: self.profile.service_id(),
+            instance_id: self.instance_id,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            uptime_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            phase: ServerPhase::Commissioning,
+            listen: Vec::new(),
+        })
+    }
+
+    /// The snapshot and the receiver are taken under the same lock as
+    /// `change`, so no change falls between them.
+    pub(crate) fn subscribe(&self) -> Result<Subscription, ServerError> {
+        let live = self.lock_live();
+        let live = live.as_ref().ok_or_else(ServerError::stopped)?;
+        Ok(Subscription {
+            snapshot: Some(ServerEvent::Snapshot {
+                instance_id: self.instance_id,
+                seq: live.seq,
+                state: live.state.clone(),
+            }),
+            receiver: live.sender.subscribe(),
+        })
+    }
+
+    fn change(&self, change: StateChange) -> Result<u64, ServerError> {
+        let mut live = self.lock_live();
+        let live = live.as_mut().ok_or_else(ServerError::stopped)?;
+        live.seq += 1;
+        live.state.apply(&change);
+        // No subscriber is not an error.
+        let _ = live.sender.send(ServerEvent::Change {
+            instance_id: self.instance_id,
+            seq: live.seq,
+            change,
+        });
+        Ok(live.seq)
+    }
+}
+
+/// A subscription: the snapshot first, then the changes in `seq` order.
+///
+/// A subscriber that falls more than the configured capacity behind skips
+/// the changes it lost; the gap shows as a jump in `seq`, and
+/// [`crate::SubscriptionCursor`] asks for a new snapshot.
+#[derive(Debug)]
+pub struct Subscription {
+    snapshot: Option<ServerEvent>,
+    receiver: broadcast::Receiver<ServerEvent>,
+}
+
+impl Subscription {
+    /// The next event, or `None` once the core has stopped.
+    pub async fn next(&mut self) -> Option<ServerEvent> {
+        if let Some(snapshot) = self.snapshot.take() {
+            return Some(snapshot);
+        }
+        loop {
+            match self.receiver.recv().await {
+                Ok(event) => return Some(event),
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    }
+}

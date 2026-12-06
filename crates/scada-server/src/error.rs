@@ -1,0 +1,79 @@
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+/// Error codes of the server API (design §5). Each maps to
+/// `{ "error": { "code": "<snake_case>", "message": "..." } }`.
+///
+/// Only the codes the current stage produces are listed; the tag-out codes
+/// (T1) and the terminal / relay codes (S9b-3, S9b-5) are added with them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// Another core already holds this profile directory.
+    AlreadyRunning,
+    /// A profile file exists but cannot be read as the current format. It is
+    /// left untouched.
+    ProfileCorrupt,
+    /// The profile directory or one of its files could not be read or written.
+    StorageFailed,
+    /// The core has been stopped.
+    ServerStopped,
+    /// A defect in the server (e.g. a response that cannot be encoded).
+    Internal,
+}
+
+impl ErrorCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AlreadyRunning => "already_running",
+            Self::ProfileCorrupt => "profile_corrupt",
+            Self::StorageFailed => "storage_failed",
+            Self::ServerStopped => "server_stopped",
+            Self::Internal => "internal",
+        }
+    }
+}
+
+/// An error of the server API: a code and a human-readable message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl ServerError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn storage(context: &str, err: impl fmt::Display) -> Self {
+        Self::new(ErrorCode::StorageFailed, format!("{context}: {err}"))
+    }
+
+    pub(crate) fn stopped() -> Self {
+        Self::new(ErrorCode::ServerStopped, "the server core has been stopped")
+    }
+
+    /// The response body of this error: `{ "error": { "code", "message" } }`.
+    pub fn into_body(self) -> ErrorBody {
+        ErrorBody { error: self }
+    }
+}
+
+impl fmt::Display for ServerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.code.as_str(), self.message)
+    }
+}
+
+impl std::error::Error for ServerError {}
+
+/// The wire envelope of an error response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorBody {
+    pub error: ServerError,
+}
