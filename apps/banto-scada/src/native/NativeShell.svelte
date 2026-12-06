@@ -20,12 +20,20 @@
   import { StatusBadge } from "@banto/ui";
   import type { NativeAuthClient } from "./auth/client";
   import { AuthSession } from "./auth/session.svelte";
+  import ServerEntry from "./server/ServerEntry.svelte";
+  import {
+    createServerHost,
+    createServerSettingsHost,
+  } from "./server/server-status";
 
   let { authClient }: { authClient: NativeAuthClient } = $props();
   // The client is fixed for the life of the window.
   // svelte-ignore state_referenced_locally
   const authSession = new AuthSession(authClient);
   const projectFileService = nativeProjectFiles(invoke);
+  // host 1 of the scada-server (S9b-2b): Editor changes the connection setting.
+  const serverHost = createServerHost(invoke);
+  const serverSettings = createServerSettingsHost(invoke);
 
   interface HubStatus {
     state: string;
@@ -258,6 +266,7 @@
         {#if streamStatus}<p role="status">読取: {streamStatus}</p>{/if}
       </div>
     </details>
+    <ServerEntry host={serverHost} settings={serverSettings} />
   </div>
 {/snippet}
 <App

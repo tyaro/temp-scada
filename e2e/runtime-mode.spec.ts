@@ -31,7 +31,22 @@ interface RuntimeHostOptions {
   switchShape?: boolean;
   /** The screen gets a table whose cell writes the pump's `current` (#312 W3b). */
   tableCell?: boolean;
+  /** What `server_status` answers (S9b-2b); an embedded local server by default. */
+  server?: Record<string, unknown>;
 }
+
+const SERVER_EMBEDDED = {
+  mode: "local",
+  state: "embedded",
+  server: {
+    serviceId: "0190a0b0-0000-7000-8000-000000000001",
+    instanceId: "0190a0b0-0000-7000-8000-000000000002",
+    version: "0.37.0",
+    uptimeMs: 62 * 60_000,
+    phase: "commissioning",
+    listen: [],
+  },
+};
 
 async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
   await page.addInitScript(
@@ -541,6 +556,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                         authDisabled: true,
                         hasAdmin: true,
                       };
+              case "server_status":
+                return options.server;
               case "auth_resolve":
                 return {
                   identity: {
@@ -560,7 +577,11 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
       });
     },
     {
-      options: { ...options, projectId: sample.manifest.projectId },
+      options: {
+        ...options,
+        server: options.server ?? SERVER_EMBEDDED,
+        projectId: sample.manifest.projectId,
+      },
       projectJson: JSON.stringify(
         options.project === "noScreen"
           ? {
@@ -750,6 +771,70 @@ test("shows only the operator view and the top bar, reading through runtime_read
   expect(used).not.toContain("hub_read_start");
   expect(used).not.toContain("hub_catalog");
   expect(used).not.toContain("hub_connect");
+});
+
+test("shows the server of this terminal and its status window, read only (S9b-2b)", async ({
+  page,
+}) => {
+  await mockRuntimeHost(page);
+  await page.goto("/runtime.html");
+  const entry = page.locator("[data-server-entry]");
+  await expect(entry).toHaveText("server: この端末");
+  await entry.click();
+  const win = page.locator("[data-server-status-window]");
+  await expect(win.locator("[data-server-mode]")).toHaveText(
+    "この端末で動かす（ローカル）",
+  );
+  await expect(win.locator("[data-server-service-id]")).toHaveText(
+    SERVER_EMBEDDED.server.serviceId,
+  );
+  await expect(win.locator("[data-server-instance-id]")).toHaveText(
+    SERVER_EMBEDDED.server.instanceId,
+  );
+  await expect(win.locator("[data-server-listen]")).toHaveText(
+    "なし（この端末の中だけ）",
+  );
+  // Runtime cannot change the connection setting.
+  await expect(win.locator("[data-server-setting]")).toHaveCount(0);
+  expect(
+    await page.evaluate(() =>
+      (window as any).__runtimeHost.calls.filter((c: string) =>
+        c.startsWith("server_connection"),
+      ),
+    ),
+  ).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(win).toHaveCount(0);
+  await expect(entry).toBeFocused();
+});
+
+test("a shared terminal that cannot connect shows not connected and why (S9b-2b)", async ({
+  page,
+}) => {
+  await mockRuntimeHost(page, {
+    server: {
+      mode: "shared",
+      state: "disconnected",
+      reason: "not_connected",
+      message: "connecting to a shared server is not supported yet",
+      target: {
+        url: "https://scada-a.local:8740",
+        serviceId: "0190a0b0-0000-7000-8000-000000000009",
+      },
+    },
+  });
+  await page.goto("/runtime.html");
+  const entry = page.locator("[data-server-entry]");
+  await expect(entry).toHaveText("server: 未接続");
+  await entry.click();
+  const win = page.locator("[data-server-status-window]");
+  await expect(win.locator("[data-server-target]")).toHaveText(
+    "https://scada-a.local:8740",
+  );
+  await expect(win.locator("[data-server-reason]")).toContainText(
+    "共有の server",
+  );
+  await expect(win.locator("[data-server-service-id]")).toHaveCount(0);
 });
 
 test("Editor keys do not reach an Editor screen", async ({ page }) => {
