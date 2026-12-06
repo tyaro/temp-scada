@@ -405,6 +405,11 @@ export interface SimulatedBatchControl {
    * 状態に一括の書込みを重ねる。
    */
   simulation?: () => Simulation;
+  /**
+   * 実 Hub の購読中か。行ごとに確かめ、一括の途中で購読が始まったら残りを
+   * `simulated_on_hub` で書かない（単発の模擬と同じ、#475 レビュー）。
+   */
+  readsHub?: () => boolean;
 }
 
 /**
@@ -412,6 +417,7 @@ export interface SimulatedBatchControl {
  * 形 → 表との照合（1 行でも合わなければ全体を拒み、1 行も書かない）→ 行ごとに
  * `simulateWrite`（一括の行として配置を照合）。止める条件の行で止め、残りを
  * `batch_aborted`、取消は次の行の前に見て残りを `batch_cancelled` にする。
+ * 途中で実 Hub の購読が始まったら残りを `simulated_on_hub` にする。
  * 拒否は記録しない（`recordId` null）。
  */
 export async function simulateBatch(
@@ -449,6 +455,10 @@ export async function simulateBatch(
     if (index > 0) await control.pause();
     if (control.isCancelled()) {
       rest = "batch_cancelled";
+      break;
+    }
+    if (control.readsHub?.()) {
+      rest = SIMULATED_ON_HUB;
       break;
     }
     control.onProgress({ index, total, row: row.row, result: null });
@@ -557,6 +567,7 @@ export function createSimulatedBatchHost(options: {
           // 書いた行はその場で模擬値に反映する（進み具合と表示を合わせる）。
           update: options.update,
           simulation: options.simulation,
+          readsHub: options.readsHub,
         });
         return result;
       } finally {

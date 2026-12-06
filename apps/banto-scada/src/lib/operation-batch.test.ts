@@ -375,6 +375,39 @@ describe("the simulated busy gate (#475 review)", () => {
     expect(simulation.values.has("Sample.Outside")).toBe(true);
     expect(gate.batch).toBe(null);
   });
+  it("stops writing when the real Hub reading begins during the pause", async () => {
+    const p = project();
+    let simulation = emptySimulation();
+    let hub = false;
+    let release: () => void = () => {};
+    let paused: () => void = () => {};
+    const waiting = new Promise<void>((resolve) => (paused = resolve));
+    const batch = createSimulatedBatchHost({
+      project: () => p,
+      simulation: () => simulation,
+      readsHub: () => hub,
+      update: (next: Simulation) => (simulation = next),
+      now: () => 1,
+      pause: () => {
+        paused();
+        return new Promise<void>((resolve) => (release = resolve));
+      },
+    });
+    const running = batch.run(request(p, [1, 2], 0), () => {});
+    await waiting;
+    const afterFirst = simulation;
+    // 待ちの間に実 Hub の購読が始まると、残りの行は書かない（#475 レビュー）。
+    hub = true;
+    release();
+    const result = await running;
+    expect(result.rows.map((row) => [row.outcome, row.reason ?? null])).toEqual(
+      [
+        ["ok", null],
+        ["refused", "simulated_on_hub"],
+      ],
+    );
+    expect(simulation).toBe(afterFirst);
+  });
 });
 
 describe("createBatchHost", () => {
