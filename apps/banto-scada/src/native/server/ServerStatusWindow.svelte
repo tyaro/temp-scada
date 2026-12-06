@@ -105,8 +105,10 @@
   let enrolling = $state(false);
   let enrollIssue = $state<string | null>(null);
   let enrolled = $state<string | null>(null);
+  // 登録が済んだら欄を閉じる（成功の文は欄の外に残す。登録済みの端末の
+  // 登録し直しは host も拒む、#487 オーナー）。
   const showRegistration = $derived(
-    settings !== undefined && (needsRegistration(status) || enrolled !== null),
+    settings !== undefined && enrolled === null && needsRegistration(status),
   );
 
   $effect(() => {
@@ -186,6 +188,7 @@
     }
     enrolling = true;
     enrollIssue = null;
+    const attempt = { name: enrollName.trim(), atMs: Date.now() };
     try {
       const { terminalId } = await settings.register(
         enrollCode.trim(),
@@ -195,7 +198,7 @@
       enrollCode = "";
       onrefresh();
     } catch (error) {
-      enrollIssue = operationErrorText("register", error);
+      enrollIssue = operationErrorText("register", error, attempt);
     } finally {
       enrolling = false;
     }
@@ -453,6 +456,11 @@
       {/if}
     {/if}
 
+    {#if enrolled}
+      <p role="status" data-server-registered>
+        登録しました（端末の id {enrolled}）。server へ接続します。
+      </p>
+    {/if}
     {#if showRegistration}
       <form class="part" onsubmit={register} data-server-register>
         <h3>この端末を登録する</h3>
@@ -491,9 +499,7 @@
           >
             {enrollIssue}
           </p>{/if}
-        {#if enrolled}<p role="status" data-server-registered>
-            登録しました（端末の id {enrolled}）。server へ接続します。
-          </p>{/if}
+
         <div class="actions">
           <button type="submit" disabled={enrolling} data-server-register-submit
             >{enrolling ? "登録しています…" : "登録"}</button

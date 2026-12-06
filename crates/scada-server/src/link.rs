@@ -204,13 +204,25 @@ impl SharedLink {
     }
 
     /// Registers with a one-time code, keeps the registration, and
-    /// subscribes with the new key (replacing a revoked or older one).
+    /// subscribes with the new key. Only a terminal without a registration
+    /// or with a revoked one registers: replacing a key the server still
+    /// accepts would leave a second record of the same terminal on the server
+    /// (`already_registered`, #487 owner).
     pub(crate) async fn register(
         &mut self,
         keys: &dyn TerminalKeyStore,
         code: &EnrollmentCode,
         name: &str,
     ) -> Result<TerminalId, ServerError> {
+        if let Some(id) = self.registration {
+            if self.state() != LinkState::Revoked {
+                return Err(ServerError::new(
+                    ErrorCode::AlreadyRegistered,
+                    format!("this terminal is registered as {id}; revoke it on the server first"),
+                )
+                .with_terminal(id));
+            }
+        }
         let response = self.client.register(code, name).await?;
         let registration = StoredRegistration {
             terminal_id: response.terminal_id,
@@ -225,6 +237,7 @@ impl SharedLink {
                         registration.terminal_id, e.message
                     ),
                 )
+                .with_terminal(registration.terminal_id)
             })?;
         self.run(registration);
         Ok(response.terminal_id)

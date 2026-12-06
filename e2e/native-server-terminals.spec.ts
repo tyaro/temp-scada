@@ -215,14 +215,20 @@ test("a shared terminal registers, and the header follows the link without the w
   await expect(form.locator("[data-server-register-issue]")).toContainText(
     "登録が済み",
   );
+  // Not by the name alone (#487 owner).
+  await expect(form.locator("[data-server-register-issue]")).toContainText(
+    "断定できないときは失効させず",
+  );
 
   await page.evaluate(() => {
     (window as any).__serverHost.registerError = null;
   });
   await form.locator("[data-server-register-submit]").click();
-  await expect(form.locator("[data-server-registered]")).toContainText(
+  await expect(win.locator("[data-server-registered]")).toContainText(
     "登録しました",
   );
+  // The form closes once registered (#487 owner).
+  await expect(form).toHaveCount(0);
   expect(await calls(page)).toContainEqual([
     "server_register",
     { code: "abcd efgh jklm", name: "B 端末" },

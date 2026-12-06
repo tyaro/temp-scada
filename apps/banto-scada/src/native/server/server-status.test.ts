@@ -201,12 +201,37 @@ describe("the terminals of the server (S9b-3b2)", () => {
   });
 
   it("does not claim a timed-out registration failed (#486 owner)", () => {
-    const text = operationErrorText("register", {
-      code: "unreachable",
-      message: "timed out",
-    });
+    const at = new Date(2026, 11, 7, 9, 5).getTime();
+    const text = operationErrorText(
+      "register",
+      { code: "unreachable", message: "timed out" },
+      { name: "B 端末", atMs: at },
+    );
     expect(text).toContain("登録が済み");
     expect(text).toContain("登録した端末");
+    // Not by the name alone (#487 owner): the time of the attempt, and no
+    // revocation unless it is certain.
+    expect(text).toContain("「B 端末」");
+    expect(text).toContain("2026-12-07 09:05");
+    expect(text).toContain("それより前から有る同じ名前の端末は別の端末");
+    expect(text).toContain("断定できないときは失効させず");
+    // A key that could not be kept names the terminal to revoke.
+    expect(
+      operationErrorText("register", {
+        code: "storage_failed",
+        message: "x",
+        terminalId: "0190a0b0-0000-7000-8000-0000000000bb",
+      }),
+    ).toContain("端末の id 0190a0b0-0000-7000-8000-0000000000bb");
+    expect(
+      operationErrorText("register", { code: "storage_failed", message: "x" }),
+    ).toContain("断定できないときは失効させず");
+    expect(
+      operationErrorText("register", {
+        code: "already_registered",
+        terminalId: "t-1",
+      }),
+    ).toContain("先に server の端末でこの端末を失効");
     expect(operationErrorText("list", { code: "unreachable" })).not.toContain(
       "登録が済み",
     );

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use scada_server::{
     save_connection_setting, ConnectionSetting, EmbeddedHost, ErrorCode, HostPaths, LinkState,
-    MemoryKeyStore, NoServiceHost, ServiceId, SharedKeys, TerminalServerState,
+    MemoryKeyStore, NoServiceHost, ServerError, ServiceId, SharedKeys, TerminalServerState,
 };
 use support::TempProfile;
 use tokio::sync::watch;
@@ -114,6 +114,15 @@ async fn a_shared_terminal_registers_connects_and_stops_after_revocation() {
     let terminals = a.terminals().unwrap();
     assert_eq!(terminals[0].name, "B");
 
+    // While the key is accepted, registering again is refused before the
+    // code is sent (#487 owner): the server keeps one record per terminal.
+    let spare = a.issue_enrollment_code().unwrap();
+    let refused = b.register(&spare, "B").await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::AlreadyRegistered);
+    assert_eq!(refused.terminal_id, Some(id));
+    assert_eq!(a.terminals().unwrap().len(), 1);
+    assert_eq!(keys.get(service_id).unwrap().unwrap().terminal_id, id);
+
     // A restarted shared terminal reconnects with the kept key.
     b.stop();
     let mut b = shared_terminal(&b_dir, &url, service_id, keys.clone()).await;
@@ -200,4 +209,41 @@ async fn a_shared_url_on_another_computer_waits_for_tls() {
     let status = b.status().await;
     assert_eq!(status.state, TerminalServerState::Disconnected);
     assert_eq!(status.reason.as_deref(), Some("invalid_setting"));
+}
+
+/// A credential store that reads nothing and refuses to keep a key.
+#[derive(Debug)]
+struct RefusingKeys;
+
+impl scada_server::TerminalKeyStore for RefusingKeys {
+    fn get(&self, _: ServiceId) -> Result<Option<scada_server::StoredRegistration>, ServerError> {
+        Ok(None)
+    }
+
+    fn set(&self, _: ServiceId, _: &scada_server::StoredRegistration) -> Result<(), ServerError> {
+        Err(ServerError::new(ErrorCode::StorageFailed, "refused"))
+    }
+}
+
+/// A key that cannot be kept names the terminal the server registered, so
+/// the operator revokes exactly that one (#487 owner).
+#[tokio::test]
+async fn a_key_that_cannot_be_kept_names_the_registered_terminal() {
+    let a_dir = TempProfile::new();
+    let mut a = server_terminal(&a_dir).await;
+    let url = a.listen_url().unwrap().to_owned();
+    let service_id = a.core().unwrap().service_id();
+    let b_dir = TempProfile::new();
+    let mut b = shared_terminal(&b_dir, &url, service_id, Arc::new(RefusingKeys)).await;
+    let code = a.issue_enrollment_code().unwrap();
+    let error = b.register(&code, "B").await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::StorageFailed);
+    let listed = a.terminals().unwrap();
+    assert_eq!(error.terminal_id, Some(listed[0].id));
+    assert_eq!(
+        serde_json::to_value(&error).unwrap()["terminalId"],
+        serde_json::json!(listed[0].id)
+    );
+    b.stop();
+    a.stop();
 }

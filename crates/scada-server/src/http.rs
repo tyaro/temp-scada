@@ -56,6 +56,7 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         ErrorCode::UnknownTerminal => StatusCode::UNAUTHORIZED,
         ErrorCode::EnrollmentRefused => StatusCode::FORBIDDEN,
         ErrorCode::InvalidRequest | ErrorCode::InvalidSetting => StatusCode::BAD_REQUEST,
+        ErrorCode::AlreadyRegistered => StatusCode::CONFLICT,
         ErrorCode::ServerStopped | ErrorCode::Unreachable => StatusCode::SERVICE_UNAVAILABLE,
         ErrorCode::AlreadyRunning
         | ErrorCode::ProfileCorrupt

@@ -312,21 +312,48 @@ function errorCode(error: unknown): string {
   return typeof error === "string" ? error : "";
 }
 
+function errorTerminal(error: unknown): string | null {
+  if (typeof error === "object" && error && "terminalId" in error) {
+    const id = (error as { terminalId: unknown }).terminalId;
+    return typeof id === "string" ? id : null;
+  }
+  return null;
+}
+
+/** 登録の試みの文脈（時間切れの案内に、名前と試みた時刻を出す）。 */
+export interface RegisterAttempt {
+  name: string;
+  atMs: number;
+}
+
 /**
- * 登録・符号の発行・失効・一覧の誤りの文。`unreachable` の登録は、server の側で
- * 登録が確定して応答だけ失われた場合があるので「登録されなかった」と断定しない
- * （#486 オーナー）。
+ * 登録・符号の発行・失効・一覧の誤りの文。
+ *
+ * 登録の `unreachable` は、server の側で登録が確定して応答だけ失われた場合が
+ * あるので「登録されなかった」と断定しない（#486 オーナー）。名前だけで失効の
+ * 対象を決めさせない（同じ名前の端末は登録できる、#487 オーナー）: 名前・登録の
+ * 時刻・接続の無さで見分け、断定できなければ失効させない。鍵を保存できなかった
+ * ときは host が端末の id を返すので、その id を示す。
  */
 export function operationErrorText(
   operation: "register" | "issue" | "revoke" | "list",
   error: unknown,
+  attempt?: RegisterAttempt,
 ): string {
   const code = errorCode(error);
+  const terminal = errorTerminal(error);
   switch (code) {
     case "unreachable":
-      return operation === "register"
-        ? "server から応答がありませんでした。server の側では登録が済み、応答だけが失われた場合があります。符号を出し直す前に、server の端末の「登録した端末」にこの端末の名前が出ていないか確かめてください（出ていれば、それを失効させてから新しい符号で登録し直します）。"
-        : "server に届きませんでした。";
+      if (operation !== "register") return "server に届きませんでした。";
+      return [
+        "server から応答がありませんでした。server の側では登録が済み、応答だけが失われた場合があります。",
+        attempt
+          ? `符号を出し直す前に、server の端末の「登録した端末」を確かめてください。名前が「${attempt.name}」で、登録の日時がこの試み（${dateTimeText(attempt.atMs)}）と同じ、接続していない端末があれば、この試みで残った登録と見られます。それより前から有る同じ名前の端末は別の端末です。`
+          : "符号を出し直す前に、server の端末の「登録した端末」を確かめてください。",
+        "どれか断定できないときは失効させず、新しい符号で登録してください（残った登録の鍵はどこにも保存されていないので、使われません）。",
+      ].join("");
+    case "already_registered":
+      return `この端末はすでに登録されています${terminal ? `（端末の id ${terminal}）` : ""}。登録し直すときは、先に server の端末でこの端末を失効させてください。`;
     case "enrollment_refused":
       return "登録の符号が違うか、使用済み・期限切れ・出し直し・誤りの回数超えで使えません。server の端末で新しい符号を出してください。";
     case "invalid_request":
@@ -340,9 +367,11 @@ export function operationErrorText(
     case "unknown_terminal":
       return "その端末は server の一覧にありません。";
     case "storage_failed":
-      return operation === "register"
-        ? "登録は server に残りましたが、この端末の鍵を保存できませんでした。server の端末でこの端末を失効させてから登録し直してください。"
-        : "server の置き場を読み書きできませんでした。";
+      if (operation !== "register")
+        return "server の置き場を読み書きできませんでした。";
+      return terminal
+        ? `server には端末の id ${terminal} で登録されましたが、この端末の鍵を保存できませんでした。server の端末で、この id の端末を失効させてから登録し直してください。`
+        : "この端末の鍵を保存できませんでした。server に登録が残ったかは分かりません。断定できないときは失効させず、新しい符号で登録してください。";
     case "server_stopped":
       return "server は停止しました。";
     case "editorOnly":
