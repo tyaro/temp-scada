@@ -209,12 +209,13 @@ describe("the terminals of the server (S9b-3b2)", () => {
     );
     expect(text).toContain("登録が済み");
     expect(text).toContain("登録した端末");
-    // Not by the name alone (#487 owner): the time of the attempt, and no
-    // revocation unless it is certain.
+    // An unknown outcome never grounds a revocation on what this window shows
+    // (#487 owner): name and time are only a reference.
+    expect(text).toContain("失効させずに、新しい符号で登録");
     expect(text).toContain("「B 端末」");
     expect(text).toContain("2026-12-07 09:05");
-    expect(text).toContain("それより前から有る同じ名前の端末は別の端末");
-    expect(text).toContain("断定できないときは失効させず");
+    expect(text).toContain("それだけで失効させないでください");
+    expect(text).not.toContain("残った登録と見られます");
     // A key that could not be kept names the terminal to revoke.
     expect(
       operationErrorText("register", {

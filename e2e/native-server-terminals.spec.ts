@@ -217,7 +217,7 @@ test("a shared terminal registers, and the header follows the link without the w
   );
   // Not by the name alone (#487 owner).
   await expect(form.locator("[data-server-register-issue]")).toContainText(
-    "断定できないときは失効させず",
+    "それだけで失効させないでください",
   );
 
   await page.evaluate(() => {
