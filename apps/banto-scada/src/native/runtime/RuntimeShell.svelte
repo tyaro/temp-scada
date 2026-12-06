@@ -38,6 +38,8 @@
   import { createBatchHost } from "../../lib/operation-batch";
   import OperationSettingsWindow from "./OperationSettingsWindow.svelte";
   import OperationHistoryWindow from "./OperationHistoryWindow.svelte";
+  import ServerEntry from "../server/ServerEntry.svelte";
+  import { createServerHost } from "../server/server-status";
   import { createOperationHistoryHost } from "../../lib/operation-history";
   import {
     createOperationSettingsHost,
@@ -175,6 +177,8 @@
   // The write key and the write state (operation stage 3 §7, §8, O2c-4a): a
   // top bar badge read every few seconds (a write may trip the key), and the
   // terminal settings window for the key and 「書込みを再開」.
+  // host 1 of the scada-server (S9b-2b): the top bar state and its window.
+  const serverHost = createServerHost((command, args) => invoke(command, args));
   const operationSettings = createOperationSettingsHost((command, args) =>
     invoke(command, args),
   );
@@ -520,6 +524,7 @@
       {#if readFailed && hub.connected && !hubBusy}
         <button type="button" onclick={startReading}>読取を再試行</button>
       {/if}
+      <ServerEntry host={serverHost} />
       {#if alarmNotice}
         <span class="runtime-alarm-notice" role="status" data-runtime-alarm
           >{alarmNotice}</span
