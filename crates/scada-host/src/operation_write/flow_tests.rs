@@ -15,8 +15,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
 use super::tests::{
-    button, gated_project, input, project, COMMAND_TAG, DIGEST, GATED_TAG, MODE_TAG, PROJECT_ID,
-    PUMP, SPEED_TAG,
+    button, cell_input, gated_project, input, project, table_project, COMMAND_TAG, DIGEST,
+    GATED_TAG, MODE_TAG, PROJECT_ID, PUMP, SPEED_TAG,
 };
 use super::*;
 use crate::auth_phase::{AuthHost, Checkpoint};
@@ -1825,4 +1825,24 @@ async fn a_simulated_condition_opens_a_write_like_a_real_one() {
         sent += 1;
         assert_eq!(fx.hub.writes().len(), sent, "{source}");
     }
+}
+
+// The pressed cell of a screen table (screen-write-entry §5.3, #312 W3b).
+
+#[tokio::test]
+async fn a_table_cell_write_is_sent_and_a_mismatched_cell_is_recorded_as_invalid() {
+    let mut fx = Fixture::new().await;
+    fx.project = table_project();
+    let wrong = cell_input("10", json!(10), 1, 1);
+    let result = assert_refused(&fx, &wrong, reason::INVALID_REQUEST).await;
+    assert!(result.record_id.is_some());
+    // A display-only cell of the same slot is not a write entry (#472 review).
+    let display_only = cell_input("10", json!(10), 2, 1);
+    let result = assert_refused(&fx, &display_only, reason::INVALID_REQUEST).await;
+    assert!(result.record_id.is_some());
+    assert!(fx.hub.writes().is_empty());
+    let result = fx.run(&cell_input("10", json!(10), 0, 1)).await;
+    assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
+    assert_eq!(result.tag.as_deref(), Some(SPEED_TAG));
+    assert_eq!(fx.hub.writes().len(), 1);
 }

@@ -160,10 +160,27 @@ export function inputDecimals(
   screenId: string,
   objectId: string,
   slotName: string,
+  cell?: { row: number; column: number },
 ): number | null {
   const placement = project.screens
     .find((screen) => screen.id === screenId)
     ?.objects.find((object) => object.id === objectId);
+  // 画面直下の表のセル（#312 W3b）: 種別の slot の `scale.decimals`、無ければ
+  // そのセルの `format.decimals`（host `cell_decimals`）。
+  if (placement?.shape.type === "table") {
+    const found = cell
+      ? placement.shape.cells[cell.row]?.[cell.column]
+      : undefined;
+    const ref = found?.equipmentSlot;
+    if (!ref || ref.slotName !== slotName) return null;
+    const equipment = project.equipment?.find(
+      (item) => item.id === ref.equipmentId,
+    );
+    const scale = project.equipmentTypes
+      ?.find((type) => type.id === equipment?.typeId)
+      ?.slots.find((slot) => slot.name === slotName)?.scale?.decimals;
+    return scale ?? found?.format?.decimals ?? null;
+  }
   if (placement?.shape.type !== "symbol") return null;
   // `scale.decimals` を持つ slot は、それが入力の桁の上限（host `scale_decimals`）。
   const equipmentId = placement.shape.equipmentId;
@@ -253,7 +270,11 @@ export function parseOperationInput(
  */
 export function checkOperationInput(
   project: Project,
-  placement: { screenId: string; objectId: string } | null,
+  placement: {
+    screenId: string;
+    objectId: string;
+    cell?: { row: number; column: number };
+  } | null,
   row: Pick<OperationRow, "slotName" | "slotType" | "input">,
   text: string,
 ): OperationInputResult {
@@ -263,6 +284,7 @@ export function checkOperationInput(
         placement.screenId,
         placement.objectId,
         row.slotName,
+        placement.cell,
       )
     : null;
   return parseOperationInput(text, row.slotType, decimals, row.input);
@@ -385,6 +407,8 @@ export type OperationWriteRequest = {
   equipmentId: string;
   slotName: string;
   expectedValue: boolean | number;
+  /** 画面直下の表のセルから書くとき（#312 W3b）。Symbol の配置の要素には入れない。 */
+  cell?: { row: number; column: number };
 } & (
   | { buttonIndex: number; input?: never }
   | { input: string; buttonIndex?: never }
@@ -399,6 +423,7 @@ export function buildOperationRequest(target: {
   slotName: string;
   choice: OperationChoice;
   expectedValue: boolean | number;
+  cell?: { row: number; column: number };
 }): OperationWriteRequest {
   const base = {
     projectId: target.projectId,
@@ -408,6 +433,9 @@ export function buildOperationRequest(target: {
     equipmentId: target.equipmentId,
     slotName: target.slotName,
     expectedValue: target.expectedValue,
+    ...(target.cell
+      ? { cell: { row: target.cell.row, column: target.cell.column } }
+      : {}),
   };
   return "buttonIndex" in target.choice
     ? { ...base, buttonIndex: target.choice.buttonIndex }

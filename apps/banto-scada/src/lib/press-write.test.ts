@@ -13,10 +13,21 @@ import {
   pressWriteReopen,
   pressWriteKind,
   pressWriteTargets,
+  screenTablePressTargets,
   type PressStage,
   type PressWriteRequest,
 } from "./press-write";
-import { checkOperationInput, operationRows } from "./operation";
+import {
+  buildOperationRequest,
+  checkOperationInput,
+  inputDecimals,
+  operationRows,
+} from "./operation";
+import {
+  emptySimulation,
+  SIMULATED_DIGEST,
+  simulateWrite,
+} from "./operation-simulation";
 import { slotPresentation } from "./slot-presentation";
 import Renderer from "./Renderer.svelte";
 
@@ -230,7 +241,10 @@ describe("Renderer", () => {
     }).body;
   it("draws the press frame only on the writable placement, with its mark", () => {
     const body = markup({ editable: false, press: true });
-    expect(body.match(/data-press-write="/g)).toHaveLength(1);
+    // Symbol の配置は AO-01 の 1 つ。残りは設定値の表の書けるセル（W3b）。
+    expect(body.match(/data-press-write="/g)).toHaveLength(1 + 5);
+    expect(body.match(/data-press-write-cell=/g)).toHaveLength(5);
+    expect(body).toContain('aria-label="TIC-01 SV を書く"');
     expect(body).toContain('aria-label="AO-01 出力 を書く"');
     expect(body).toContain("data-press-write-result-mark=");
     expect(body).toContain("書込みは成立していません");
@@ -377,5 +391,152 @@ describe("pressing a switch again while sending (#470 review)", () => {
     // 送信の終わりでも変えない。後のボタンを実行すれば進む。
     expect(pressLatestOnSending(sent, first, false)).toBe(first);
     expect(pressLatestOnSending(sent, second, true)).toBe(second);
+  });
+});
+
+describe("screen table cells (#312 W3b)", () => {
+  const table = screen.objects.find((object) => object.shape.type === "table")!;
+  const shape = table.shape as Extract<typeof table.shape, { type: "table" }>;
+  const size = table as typeof table & { width: number; height: number };
+  it("targets the equipment slot cells with press whose slot has write", () => {
+    const targets = screenTablePressTargets(
+      shape,
+      size.width,
+      size.height,
+      project,
+    );
+    expect(
+      targets.map((target) => [
+        target.key,
+        target.equipment?.code,
+        target.slotName,
+        target.kind,
+        target.label,
+      ]),
+    ).toEqual([
+      ["cell:1:2", "TIC-01", "sv", "input", "SV"],
+      ["cell:2:2", "TIC-01", "mv", "input", "MV"],
+      ["cell:3:2", "TIC-01", "mode", "buttons", "モード"],
+      ["cell:4:2", "TIC-02", "sv", "input", "SV"],
+      ["cell:5:2", "AO-01", "pv", "input", "出力"],
+    ]);
+    expect(targets[0]).toMatchObject({
+      childId: "",
+      cell: { row: 1, column: 2 },
+      equipment: { id: byCode("TIC-01").id },
+    });
+  });
+  it("leaves a cell without press, or whose slot cannot be written, out", () => {
+    const edited = structuredClone(shape);
+    delete edited.cells[1][2].press;
+    // LI-01 の pv は write を持たない（press が無いのと同じ）。
+    edited.cells[2][2] = {
+      text: "",
+      equipmentSlot: { equipmentId: byCode("LI-01").id, slotName: "pv" },
+      press: "write",
+    };
+    expect(
+      screenTablePressTargets(edited, size.width, size.height, project).map(
+        (target) => target.key,
+      ),
+    ).toEqual(["cell:3:2", "cell:4:2", "cell:5:2"]);
+  });
+  it("limits the input by the slot's scale or the cell's format", () => {
+    expect(
+      inputDecimals(project, screen.id, table.id, "pv", { row: 5, column: 2 }),
+    ).toBe(1);
+    const raw = structuredClone(project) as any;
+    for (const type of raw.equipmentTypes)
+      for (const slot of type.slots) delete slot.scale;
+    raw.screens[0].objects.find(
+      (o: any) => o.id === table.id,
+    ).shape.cells[5][2].format = { decimals: 2 };
+    expect(
+      inputDecimals(raw, screen.id, table.id, "pv", { row: 5, column: 2 }),
+    ).toBe(2);
+    // セルを指さない・別の slot のセルは制限しない（host も読まない）。
+    expect(inputDecimals(project, screen.id, table.id, "pv")).toBe(null);
+    expect(
+      inputDecimals(project, screen.id, table.id, "pv", { row: 1, column: 2 }),
+    ).toBe(null);
+  });
+  it("puts the cell into the request only when given", () => {
+    const base = {
+      projectId: "p",
+      projectDigest: "d",
+      screenId: screen.id,
+      objectId: table.id,
+      equipmentId: byCode("AO-01").id,
+      slotName: "pv",
+      choice: { input: "10" },
+      expectedValue: 10,
+    };
+    expect(buildOperationRequest(base)).not.toHaveProperty("cell");
+    expect(
+      buildOperationRequest({ ...base, cell: { row: 5, column: 2 } }).cell,
+    ).toEqual({ row: 5, column: 2 });
+  });
+  it("the simulated write checks the cell's equipment slot like the host", () => {
+    const write = (
+      cell: { row: number; column: number } | undefined,
+      equipmentId = byCode("AO-01").id,
+      objectId = table.id,
+    ) =>
+      simulateWrite(
+        project,
+        emptySimulation(),
+        {
+          projectId: project.manifest.projectId,
+          projectDigest: SIMULATED_DIGEST,
+          screenId: screen.id,
+          objectId,
+          equipmentId,
+          slotName: "pv",
+          input: "12.5",
+          expectedValue: 12.5,
+          ...(cell ? { cell } : {}),
+        },
+        1000,
+      ).result;
+    expect(write({ row: 5, column: 2 })).toMatchObject({ outcome: "ok" });
+    for (const refused of [
+      write({ row: 4, column: 2 }),
+      write({ row: 9, column: 2 }),
+      write({ row: 5, column: 1 }),
+      write({ row: 5, column: 2 }, byCode("AO-01").id, placementOf("AO-01").id),
+      write(undefined),
+    ])
+      expect(refused).toMatchObject({
+        outcome: "refused",
+        reason: "invalid_request",
+      });
+    // 同じ slot の表示だけのセル（`press` が無い）は通さない（#472 レビュー）。
+    const displayOnly = structuredClone(project);
+    const shape = displayOnly.screens
+      .find((item) => item.id === screen.id)!
+      .objects.find((item) => item.id === table.id)!.shape;
+    if (shape.type !== "table") throw new Error("not a table");
+    delete shape.cells[5][2].press;
+    const before = emptySimulation();
+    const refused = simulateWrite(
+      displayOnly,
+      before,
+      {
+        projectId: project.manifest.projectId,
+        projectDigest: SIMULATED_DIGEST,
+        screenId: screen.id,
+        objectId: table.id,
+        equipmentId: byCode("AO-01").id,
+        slotName: "pv",
+        input: "12.5",
+        expectedValue: 12.5,
+        cell: { row: 5, column: 2 },
+      },
+      1000,
+    );
+    expect(refused.result).toMatchObject({
+      outcome: "refused",
+      reason: "invalid_request",
+    });
   });
 });

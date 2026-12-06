@@ -5,8 +5,12 @@
  * 要求の組み立て・結果の文は operation.ts・operation-faceplate.ts の関数を使う。
  */
 import type { EquipmentSlot } from "./equipment";
-import type { SymbolDefinition } from "./project";
-import { symbolEquipmentSlot, type EquipmentContext } from "./symbol-slots";
+import type { SymbolDefinition, TableShape } from "./project";
+import {
+  resolveTableEquipmentSlot,
+  symbolEquipmentSlot,
+  type EquipmentContext,
+} from "./symbol-slots";
 import { tableCellBoxes } from "./table";
 import { switchPlan } from "./switch-shape";
 import type { ConfirmationContent, OperationChoice } from "./operation";
@@ -50,6 +54,11 @@ export interface PressWriteTarget {
    * 品質の「!」）。
    */
   markKey?: string;
+  /**
+   * 画面直下の表のセル（W3b）の機器。機器の文脈は配置ではなくセルの
+   * `equipmentSlot` から取る（`childId` は空、`box` は表の配置のローカル座標）。
+   */
+  equipment?: { id: string; code: string };
   box: { x: number; y: number; width: number; height: number };
 }
 
@@ -147,6 +156,42 @@ export function pressWriteTargets(
           : [];
       });
     });
+}
+
+/**
+ * 画面直下の表で押すとその場で書けるセル（#312 W3b、§4.3）。`equipmentSlot` と
+ * `press: "write"` を持ち、機器の種別の同じ slot が書ける形のセルだけ。持たない
+ * セルは `press` が無いのと同じ（枠を出さず、押しても何もしない）。
+ */
+export function screenTablePressTargets(
+  shape: TableShape,
+  width: number,
+  height: number,
+  context: EquipmentContext | undefined,
+): PressWriteTarget[] {
+  return tableCellBoxes(shape, width, height).flatMap((box) => {
+    const ref = box.cell.equipmentSlot;
+    if (!ref || box.cell.press !== "write") return [];
+    const { slot, code } = resolveTableEquipmentSlot(
+      ref.equipmentId,
+      ref.slotName,
+      context,
+    );
+    const kind = pressWriteKind(slot);
+    if (!kind || !slot || code === undefined) return [];
+    return [
+      {
+        key: `cell:${box.row}:${box.column}`,
+        childId: "",
+        slotName: ref.slotName,
+        label: slot.write?.label || slot.label || ref.slotName,
+        kind,
+        cell: { row: box.row, column: box.column },
+        equipment: { id: ref.equipmentId, code },
+        box: { x: box.x, y: box.y, width: box.width, height: box.height },
+      },
+    ];
+  });
 }
 
 /** 画面の要素を押して書く要求。`mark` は要素の横の結果の印の鍵。 */

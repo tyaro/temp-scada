@@ -51,10 +51,15 @@ export function createOperationHost(
   };
 }
 
-/** 押した Symbol 配置。書込みの要求と入力の小数桁に要る。 */
+/**
+ * 押した配置（Symbol の配置か、画面直下の表）。書込みの要求と入力の小数桁に要る。
+ * `cell` は画面直下の表のセル（#312 W3b、screen-write-entry §5.3）で、要求に
+ * そのまま入れ、host がそのセルの `equipmentSlot` を照合する。
+ */
 export interface OperationPlacement {
   screenId: string;
   objectId: string;
+  cell?: { row: number; column: number };
 }
 
 /** §6: 開発・初期設定のフェーズで、押せるときに出す文。 */

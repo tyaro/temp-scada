@@ -9,7 +9,8 @@
    * 当たり（機器の小窓）より前に置く。枠は F5b のセルと同じテーマの色だけで
    * 描き、Project の色は持たない。最後の結果が `ok` 以外なら「!」と理由を出す。
    * 切替スイッチ（W2b）はボタンごとに枠を持ち、印は最初のボタンの左上に
-   * 1 つだけ（右上は W2a の品質の「!」）。
+   * 1 つだけ（右上は W2a の品質の「!」）。画面直下の表（W3b）は `definition` を
+   * 持たず、セルの枠を表の配置のローカル座標で描く（機器番号はセルの機器）。
    */
   let {
     object,
@@ -20,10 +21,11 @@
     onpress,
   }: {
     object: ScreenObject & { width: number; height: number };
-    definition: SymbolDefinition;
+    /** Symbol の配置の定義。画面直下の表は無し。 */
+    definition?: SymbolDefinition;
     targets: readonly PressWriteTarget[];
-    /** 機器番号（`aria-label` の頭）。 */
-    label: string;
+    /** 機器番号（`aria-label` の頭）。表のセルはセルの機器番号を使う。 */
+    label?: string;
     /** 要素の鍵 → 結果の印の文。 */
     marks: (target: PressWriteTarget) => string | undefined;
     onpress: (target: PressWriteTarget, origin: SVGElement) => void;
@@ -31,9 +33,16 @@
 
   /** 要素の名前（切替スイッチはどのボタンかを足す）。 */
   function name(target: PressWriteTarget): string {
+    const code = target.equipment?.code ?? label ?? "";
     return target.button
-      ? `${label} ${target.label} ${target.button.label}`
-      : `${label} ${target.label}`;
+      ? `${code} ${target.label} ${target.button.label}`
+      : `${code} ${target.label}`;
+  }
+  /** 要素の変換（表のセルは表の配置のローカル座標のまま）。 */
+  function transform(target: PressWriteTarget): string | null | undefined {
+    if (!definition) return undefined;
+    const child = definition.objects.find((item) => item.id === target.childId);
+    return child ? objectTransform(readableChild(child, object)) : null;
   }
   /** 印を描くか（切替スイッチは最初のボタンだけ）。 */
   function marked(target: PressWriteTarget): boolean {
@@ -48,18 +57,16 @@
 <svg
   width={object.width}
   height={object.height}
-  viewBox={`0 0 ${definition.width} ${definition.height}`}
+  viewBox={`0 0 ${definition?.width ?? object.width} ${definition?.height ?? object.height}`}
   preserveAspectRatio="xMidYMid meet"
   overflow="visible"
   data-press-write-layer
 >
   {#each targets as target (target.key)}
-    {@const child = definition.objects.find(
-      (item) => item.id === target.childId,
-    )}
+    {@const childTransform = transform(target)}
     {@const mark = marks(target)}
-    {#if child}
-      <g transform={objectTransform(readableChild(child, object))}>
+    {#if childTransform !== null}
+      <g transform={childTransform}>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (role は button) -->
         <rect
           class="press-write"

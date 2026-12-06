@@ -53,7 +53,7 @@ pub use history::{
 };
 pub use resolve::{
     check_shape, parse_input, resolve, resolve_target, resolve_value, slot_decimals,
-    AppliedProject, Known, OperationWriteRequest, Resolved, SlotType, Target, WriteValue,
+    AppliedProject, CellRef, Known, OperationWriteRequest, Resolved, SlotType, Target, WriteValue,
     MAX_ID_CHARS, MAX_INPUT_CHARS,
 };
 pub use view::{

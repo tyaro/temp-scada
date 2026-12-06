@@ -36,6 +36,20 @@ pub struct OperationWriteRequest {
     pub input: Option<String>,
     /// The value the confirmation showed.
     pub expected_value: Value,
+    /// The pressed cell of a screen table (screen-write-entry §5.3, #312
+    /// W3b). Step 3 checks that the placement is a table whose cell shows
+    /// this equipment's slot (`equipmentSlot`). Never recorded: the
+    /// placement and the slot identify the write.
+    #[serde(default)]
+    pub cell: Option<CellRef>,
+}
+
+/// A cell of a screen table, by its row and column (from 0).
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CellRef {
+    pub row: u64,
+    pub column: u64,
 }
 
 /// Step 1: whether the request is well formed. A malformed request is
@@ -161,13 +175,14 @@ pub fn resolve_target<'p>(
         .find(|item| item["id"] == request.equipment_id.as_str())
         .ok_or(reason::UNKNOWN_EQUIPMENT)?;
     known.equipment_code = equipment["code"].as_str().map(str::to_owned);
-    // The pressed placement must be on that screen and show this equipment.
+    // The pressed placement must be on that screen and show this equipment
+    // (a table: its pressed cell shows this equipment's slot).
     let placement = items(&doc["screens"])
         .find(|screen| screen["id"] == request.screen_id.as_str())
         .and_then(|screen| {
             items(&screen["objects"]).find(|object| object["id"] == request.object_id.as_str())
         })
-        .filter(|object| object["shape"]["equipmentId"] == request.equipment_id.as_str())
+        .filter(|object| placement_matches(object, request))
         .ok_or(reason::INVALID_REQUEST)?;
     let kind = items(&doc["equipmentTypes"])
         .find(|kind| kind["id"] == equipment["typeId"])
@@ -226,8 +241,10 @@ pub fn resolve_value(
                 .get("input")
                 .filter(|input| slot_type == SlotType::Number && input.is_object())
                 .ok_or(reason::INVALID_VALUE)?;
-            let decimals =
-                scale_decimals(slot).or_else(|| slot_decimals(doc, placement, &request.slot_name));
+            let decimals = scale_decimals(slot).or_else(|| match request.cell {
+                Some(cell) => cell_decimals(placement, cell),
+                None => slot_decimals(doc, placement, &request.slot_name),
+            });
             let value = parse_input(text, decimals)?;
             fractional = has_fraction(text);
             let (Some(min), Some(max)) = (input["min"].as_f64(), input["max"].as_f64()) else {
@@ -264,6 +281,47 @@ pub fn resolve_value(
 
 fn items(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
+}
+
+/// Whether the pressed placement shows the request's equipment (§4-3).
+/// Without `cell` it is a Symbol placement linked to the equipment; with
+/// `cell` it is a screen table whose cell has `press: "write"` and an
+/// `equipmentSlot` of the request's equipment and slot (screen-write-entry
+/// §5.3).
+fn placement_matches(object: &Value, request: &OperationWriteRequest) -> bool {
+    let Some(cell) = request.cell else {
+        return object["shape"]["equipmentId"] == request.equipment_id.as_str();
+    };
+    table_cell(object, cell).is_some_and(|found| {
+        let target = &found["equipmentSlot"];
+        // Only a write entry (`press: "write"`), as on the screen: a
+        // display-only cell of the same slot is not one (#472 review).
+        found["press"] == "write"
+            && target["equipmentId"] == request.equipment_id.as_str()
+            && target["slotName"] == request.slot_name.as_str()
+    })
+}
+
+/// The cell of a screen table placement; `None` when it is not a table or
+/// the cell is out of the table.
+fn table_cell(object: &Value, cell: CellRef) -> Option<&Value> {
+    let shape = &object["shape"];
+    if shape["type"] != "table" {
+        return None;
+    }
+    let row = usize::try_from(cell.row).ok()?;
+    let column = usize::try_from(cell.column).ok()?;
+    shape["cells"].as_array()?.get(row)?.as_array()?.get(column)
+}
+
+/// The input decimals of a table cell (#312 W3b): the cell's own
+/// `format.decimals`, as the Symbol Texts' format is for a placement. The
+/// TS `inputDecimals` matches it.
+fn cell_decimals(placement: &Value, cell: CellRef) -> Option<u32> {
+    table_cell(placement, cell)?["format"]["decimals"]
+        .as_f64()
+        .filter(|d| d.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(d))
+        .map(|d| d as u32)
 }
 
 /// A button's value by the slot type (§3). The Project was checked when it
