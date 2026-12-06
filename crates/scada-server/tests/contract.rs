@@ -240,6 +240,27 @@ async fn a_new_instance_leads_to_a_new_snapshot<F: Fixture>(fixture: &F) {
     second.core.stop();
 }
 
+/// A stop ends the subscription at once: unread events (the snapshot, or
+/// changes already buffered) are discarded, not delivered first.
+async fn a_stop_discards_unread_events<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+
+    // Nothing read yet: not even the snapshot comes out after the stop.
+    let running = fixture.start(profile.config()).expect("start");
+    let mut unread = running.client.subscribe().await.expect("subscribe");
+    running.core.stop();
+    assert!(unread.next_event().await.expect("clean end").is_none());
+
+    // The snapshot read, two changes buffered and unread.
+    let running = fixture.start(profile.config()).expect("restart");
+    let mut events = running.client.subscribe().await.expect("subscribe");
+    next(&mut events).await;
+    running.core.post_notice(Some("a".into())).unwrap();
+    running.core.post_notice(Some("b".into())).unwrap();
+    running.core.stop();
+    assert!(events.next_event().await.expect("clean end").is_none());
+}
+
 // ---- the in-process client ----
 
 #[tokio::test]
@@ -270,4 +291,9 @@ async fn in_process_a_skipped_seq_leads_to_a_new_snapshot() {
 #[tokio::test]
 async fn in_process_a_new_instance_leads_to_a_new_snapshot() {
     a_new_instance_leads_to_a_new_snapshot(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_a_stop_discards_unread_events() {
+    a_stop_discards_unread_events(&InProcessFixture).await;
 }

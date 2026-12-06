@@ -26,7 +26,10 @@ pub trait ServerClient: Send + Sync {
 /// The events of one subscription.
 pub trait EventStream: Send {
     /// The next event; `Ok(None)` when the subscription has ended (the
-    /// server stopped or the connection closed).
+    /// server stopped or the connection closed). After a stop, events not
+    /// read yet are discarded, not delivered first: every implementation
+    /// ends the same way an HTTP subscription does when its connection
+    /// closes.
     fn next_event(
         &mut self,
     ) -> impl Future<Output = Result<Option<ServerEvent>, ServerError>> + Send;

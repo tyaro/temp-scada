@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -47,6 +48,9 @@ pub(crate) struct Shared {
     instance_id: InstanceId,
     started: Instant,
     live: Mutex<Option<Live>>,
+    // Set before `live` is cleared; subscriptions check it so that a stop
+    // also discards the events they have not read yet.
+    stopped: Arc<AtomicBool>,
 }
 
 #[derive(Debug)]
@@ -72,6 +76,7 @@ impl ServerCore {
                 state: ServerState::default(),
                 sender,
             })),
+            stopped: Arc::new(AtomicBool::new(false)),
         });
         Ok(Self {
             shared,
@@ -117,6 +122,7 @@ impl ServerCore {
     }
 
     fn shutdown(&mut self) {
+        self.shared.stopped.store(true, Ordering::SeqCst);
         self.shared.lock_live().take();
         self.lock.take();
     }
@@ -161,6 +167,7 @@ impl Shared {
                 state: live.state.clone(),
             }),
             receiver: live.sender.subscribe(),
+            stopped: Arc::clone(&self.stopped),
         })
     }
 
@@ -181,6 +188,10 @@ impl Shared {
 
 /// A subscription: the snapshot first, then the changes in `seq` order.
 ///
+/// Once the core stops, the subscription ends at once: the snapshot or
+/// changes it has not read yet are discarded, not delivered (an HTTP
+/// subscription loses them the same way when the connection closes).
+///
 /// A subscriber that falls more than the configured capacity behind skips
 /// the changes it lost; the gap shows as a jump in `seq`, and
 /// [`crate::SubscriptionCursor`] asks for a new snapshot.
@@ -188,16 +199,22 @@ impl Shared {
 pub struct Subscription {
     snapshot: Option<ServerEvent>,
     receiver: broadcast::Receiver<ServerEvent>,
+    stopped: Arc<AtomicBool>,
 }
 
 impl Subscription {
-    /// The next event, or `None` once the core has stopped.
+    /// The next event, or `None` once the core has stopped, even if events
+    /// were left unread.
     pub async fn next(&mut self) -> Option<ServerEvent> {
+        if self.stopped.load(Ordering::SeqCst) {
+            return None;
+        }
         if let Some(snapshot) = self.snapshot.take() {
             return Some(snapshot);
         }
         loop {
             match self.receiver.recv().await {
+                Ok(_) if self.stopped.load(Ordering::SeqCst) => return None,
                 Ok(event) => return Some(event),
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(broadcast::error::RecvError::Closed) => return None,

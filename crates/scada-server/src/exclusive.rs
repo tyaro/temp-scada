@@ -51,18 +51,22 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 }
 
 /// The mutex name for a canonical profile path. Paths are compared
-/// case-insensitively, as Windows file systems do.
+/// case-insensitively, as Windows file systems do. The name lives in the
+/// `Global\` namespace so that the exclusion holds across Windows sessions
+/// (a `Local\` name would let a second session open the same profile).
 #[cfg_attr(not(windows), allow(dead_code))]
 fn mutex_name(canonical: &Path) -> String {
     let key = canonical.to_string_lossy().to_lowercase();
-    format!("Local\\temp-scada-server-{:016x}", fnv1a64(key.as_bytes()))
+    format!("Global\\temp-scada-server-{:016x}", fnv1a64(key.as_bytes()))
 }
 
 #[cfg(windows)]
 mod imp {
     use std::path::Path;
 
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, HANDLE,
+    };
     use windows_sys::Win32::System::Threading::CreateMutexW;
 
     use super::{already_running, mutex_name};
@@ -90,6 +94,12 @@ mod imp {
             // Read the last error before any other call can overwrite it.
             let last_error = unsafe { GetLastError() };
             if handle.is_null() {
+                // Another session's core (another user) holds the mutex
+                // under a descriptor that does not let us open it: the
+                // profile is in use all the same.
+                if last_error == ERROR_ACCESS_DENIED {
+                    return Err(already_running(canonical));
+                }
                 return Err(ServerError::storage(
                     "cannot create the profile mutex",
                     std::io::Error::from_raw_os_error(last_error as i32),
@@ -156,8 +166,8 @@ mod tests {
         let a = mutex_name(Path::new(r"C:\Users\Op\AppData\Local\temp-scada\server"));
         let b = mutex_name(Path::new(r"c:\users\op\appdata\local\TEMP-SCADA\server"));
         assert_eq!(a, b);
-        assert!(a.starts_with("Local\\temp-scada-server-"));
-        assert!(!a["Local\\".len()..].contains('\\'));
+        assert!(a.starts_with("Global\\temp-scada-server-"));
+        assert!(!a["Global\\".len()..].contains('\\'));
         assert_ne!(a, mutex_name(Path::new(r"C:\other")));
     }
 }
