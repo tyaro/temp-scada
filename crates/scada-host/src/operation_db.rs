@@ -5,7 +5,7 @@
 //! not in `alarms/`, whose `.db` files are all read as alarm DBs.
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use banto_tagclient::ErrorKind;
@@ -745,6 +745,12 @@ struct InFlight {
     last_begin: Option<Instant>,
     /// The registered write key; `None` when no key is registered (§7).
     key: Option<KeyRef>,
+    /// The batch (`operation_write_batch`, screen-write-entry §6) that holds
+    /// the terminal now: only its rows may take the send slot, every other
+    /// write is `busy` until it ends.
+    batch: Option<u64>,
+    /// The token of the next batch.
+    next_batch: u64,
 }
 
 impl InFlight {
@@ -791,6 +797,29 @@ impl Drop for Reservation<'_> {
         if in_flight.sending.as_deref() == Some(self.id) {
             in_flight.sending = None;
             in_flight.sending_key = None;
+        }
+    }
+}
+
+/// A batch's hold of the terminal ([`OperationLog::begin_batch`]), freed on
+/// drop.
+pub struct BatchSlot {
+    log: Arc<OperationLog>,
+    token: u64,
+}
+
+impl BatchSlot {
+    /// The token the batch's rows start with ([`OperationLog::begin_in`]).
+    pub fn token(&self) -> u64 {
+        self.token
+    }
+}
+
+impl Drop for BatchSlot {
+    fn drop(&mut self) {
+        let mut in_flight = self.log.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        if in_flight.batch == Some(self.token) {
+            in_flight.batch = None;
         }
     }
 }
@@ -969,10 +998,24 @@ impl OperationLog {
         min_interval: Duration,
         key_id: &str,
     ) -> Result<String, BeginError> {
+        self.begin_in(request, min_interval, key_id, None).await
+    }
+
+    /// [`Self::begin`] for a row of the batch `batch` (its token): while a
+    /// batch holds the terminal, only its rows start, others are `Busy`.
+    pub async fn begin_in(
+        &self,
+        request: &RequestRecord,
+        min_interval: Duration,
+        key_id: &str,
+        batch: Option<u64>,
+    ) -> Result<String, BeginError> {
         let id = uuid::Uuid::now_v7().to_string();
         {
             let mut in_flight = self.in_flight.lock().expect("operation log lock");
-            if in_flight.sending.is_some() {
+            if in_flight.sending.is_some()
+                || in_flight.batch.is_some_and(|held| Some(held) != batch)
+            {
                 return Err(BeginError::Busy);
             }
             if in_flight.key.as_ref().map(|key| key.id.as_str()) != Some(key_id) {
@@ -1179,14 +1222,40 @@ impl OperationLog {
         }
     }
 
-    /// Whether a write of this terminal holds the send slot now (`busy`,
-    /// §4-6). A read for the screen; `begin` decides under the same lock.
+    /// Whether a write of this terminal holds the send slot, or a batch
+    /// holds the terminal, now (`busy`, §4-6). A read for the screen;
+    /// `begin` decides under the same lock.
     pub fn is_sending(&self) -> bool {
-        self.in_flight
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .sending
-            .is_some()
+        let in_flight = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        in_flight.sending.is_some() || in_flight.batch.is_some()
+    }
+
+    /// Hold the terminal for one batch (screen-write-entry §6): `None`
+    /// (`busy`) while a write is sending or another batch holds it. Until
+    /// the returned slot drops, only the batch's rows start
+    /// ([`Self::begin_in`] with [`BatchSlot::token`]).
+    pub fn begin_batch(self: &Arc<Self>) -> Option<BatchSlot> {
+        let mut in_flight = self.in_flight.lock().expect("operation log lock");
+        if in_flight.sending.is_some() || in_flight.batch.is_some() {
+            return None;
+        }
+        in_flight.next_batch += 1;
+        let token = in_flight.next_batch;
+        in_flight.batch = Some(token);
+        Some(BatchSlot {
+            log: self.clone(),
+            token,
+        })
+    }
+
+    /// How long until the minimum interval since the last send slot has
+    /// passed (zero when it has): a batch waits it out between its rows
+    /// instead of being refused `too_soon` (§7).
+    pub fn until_interval(&self, min_interval: Duration) -> Duration {
+        let in_flight = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        in_flight.last_begin.map_or(Duration::ZERO, |last| {
+            min_interval.saturating_sub(last.elapsed())
+        })
     }
 
     /// The last request of one slot, with its `pending` state resolved (§9).

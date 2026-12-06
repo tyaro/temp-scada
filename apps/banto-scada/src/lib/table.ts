@@ -42,7 +42,7 @@ const CELL_TEXT = /^[^\t\n\r]*$/;
  * 行・列の数と、cells の行列の形が一致すること（schema では表せない）。
  * 列幅・行の高さは比で、表の枠の幅・高さを比で分ける。
  */
-export function validateTableShape(shape: TableShape) {
+export function validateTableShape(shape: TableShape, inSymbol = false) {
   const { rows, columns, cells } = shape;
   if (rows.length < 1 || rows.length > TABLE_LIMITS.rows)
     throw new Error(`表の行は1〜${TABLE_LIMITS.rows}行にしてください`);
@@ -118,6 +118,41 @@ export function validateTableShape(shape: TableShape) {
           "状態の色の使い先はbool表示か状態の色のあるセルだけに付けられます",
         );
     }
+  validateTableSelect(shape, inSymbol);
+}
+
+/**
+ * 行の選択と一括の操作（#312 W4a、screen-write-entry §6）。選択の列のセルは値の
+ * 出どころを持たず、選べる行（`equipmentSlot` のセルのある行）では文字も持たない。
+ * 1 行の機器は 1 つ。`actions` の slot・ボタンが行の機器の種別にあるかは保存時に
+ * 見ず host が行ごとに確かめる。Rust の `validate_table_select` と同じ順と文言。
+ */
+export function validateTableSelect(shape: TableShape, inSymbol: boolean) {
+  const { select } = shape;
+  if (!select) return;
+  if (inSymbol)
+    throw new Error("表の行の選択と一括の操作は画面直下の表だけに設定できます");
+  if (select.column >= shape.columns.length)
+    throw new Error("表の選択の列が表の外です");
+  let selectable = false;
+  for (const row of shape.cells) {
+    const equipment = row.flatMap((cell) =>
+      cell.equipmentSlot ? [cell.equipmentSlot.equipmentId] : [],
+    );
+    if (equipment.some((id) => id !== equipment[0]))
+      throw new Error("表の選択の行に複数の機器があります");
+    const cell = row[select.column];
+    if (!cell) continue;
+    if (cell.binding || cell.slotBinding || cell.equipmentSlot)
+      throw new Error("表の選択の列のセルにはタグ・slotを持てません");
+    if (equipment.length) {
+      selectable = true;
+      if (cell.text !== "")
+        throw new Error("表の選べる行の選択の列のセルは文字を空にしてください");
+    }
+  }
+  if (!selectable)
+    throw new Error("表に選べる行（機器のslotのセルのある行）がありません");
 }
 
 /** 比 `weights` で `length` を分けたときの各区切りの位置（先頭0・末尾length）。 */
