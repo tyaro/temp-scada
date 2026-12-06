@@ -56,6 +56,11 @@ uuid_id!(
 );
 
 uuid_id!(
+    /// A tag placed on an equipment (#315 T1).
+    TagId
+);
+
+uuid_id!(
     /// One run of the core: created at every start (design §3-10).
     InstanceId
 );

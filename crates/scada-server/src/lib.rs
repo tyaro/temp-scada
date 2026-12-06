@@ -23,6 +23,7 @@ mod launch;
 mod link;
 mod listen;
 mod profile;
+mod tagout;
 mod terminals;
 
 pub use api::{ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse};
@@ -31,7 +32,7 @@ pub use core::{ServerConfig, ServerCore, Subscription, DEFAULT_EVENT_CAPACITY};
 pub use cursor::{CursorStep, ResnapshotReason, SubscriptionCursor};
 pub use error::{ErrorBody, ErrorCode, ServerError};
 pub use http_client::{HttpClient, HttpEvents, REQUEST_TIMEOUT};
-pub use ids::{InstanceId, ServiceId, TerminalId};
+pub use ids::{InstanceId, ServiceId, TagId, TerminalId};
 pub use launch::{
     load_connection_setting, plan_launch, save_connection_setting, ConnectionMode,
     ConnectionSetting, EmbeddedHost, HoldReason, HostPaths, LaunchPlan, NoServiceHost,
@@ -44,6 +45,11 @@ pub use link::{
 };
 pub use listen::DEFAULT_LOOPBACK_PORT;
 pub use profile::{default_profile_dir, ServerProfile, SERVICE_FILE};
+pub use tagout::{
+    Caller, EquipmentTag, PlaceTag, ReconcileCause, RemoveTag, TagEvent, TagEventKind, TagList,
+    TagTerminal, TagoutState, WriteCheck, EMBEDDED_TERMINAL_NAME, MAX_TAG_FIELD_CHARS,
+    MAX_TAG_REASON_CHARS, MAX_TAG_TARGETS, TAGOUT_DB, TAGOUT_REVISION_FILE, UNAUTHENTICATED_USER,
+};
 pub use terminals::{
     EnrollmentCode, RegisterRequest, RegisterResponse, TerminalInfo, TerminalKey,
     ENROLLMENT_ATTEMPTS, ENROLLMENT_CODE_LIFETIME, MAX_TERMINAL_NAME_CHARS, TERMINALS_FILE,

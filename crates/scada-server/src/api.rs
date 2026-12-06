@@ -4,7 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{InstanceId, ServiceId};
+use crate::ids::{InstanceId, ServiceId, TagId};
+use crate::tagout::{EquipmentTag, TagoutState};
 
 /// The server's phase (design §3-7). The phase belongs to the server's
 /// settings, not to the terminal. Until those settings exist (S9b-2 and
@@ -38,9 +39,16 @@ pub struct StatusResponse {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerState {
-    /// A generic notice posted to the core. It is the only state until the
-    /// tag-out table arrives (#315 T1) and lets the subscription be tested.
+    /// A generic notice posted to the core; it lets the subscription be
+    /// tested.
     pub notice: Option<String>,
+    /// Whether the tags can be trusted (#315 T1).
+    #[serde(default)]
+    pub tagout: TagoutState,
+    /// The tags placed now, in placing order (#315 T1). For display only:
+    /// a write is checked by asking the server.
+    #[serde(default)]
+    pub tags: Vec<EquipmentTag>,
 }
 
 impl ServerState {
@@ -48,6 +56,9 @@ impl ServerState {
     pub fn apply(&mut self, change: &StateChange) {
         match change {
             StateChange::Notice { text } => self.notice = text.clone(),
+            StateChange::TagPlaced { tag } => self.tags.push(tag.clone()),
+            StateChange::TagRemoved { tag_id } => self.tags.retain(|t| t.id != *tag_id),
+            StateChange::Tagout { tagout } => self.tagout = tagout.clone(),
         }
     }
 }
@@ -56,7 +67,19 @@ impl ServerState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StateChange {
-    Notice { text: Option<String> },
+    Notice {
+        text: Option<String>,
+    },
+    TagPlaced {
+        tag: EquipmentTag,
+    },
+    #[serde(rename_all = "camelCase")]
+    TagRemoved {
+        tag_id: TagId,
+    },
+    Tagout {
+        tagout: TagoutState,
+    },
 }
 
 /// A message of the subscription (`GET /api/v1/events`).
@@ -173,6 +196,12 @@ mod tests {
             NotRegistered,
             NotEmbedded,
             AlreadyRegistered,
+            TaggedOut,
+            TagUnknown,
+            AlreadyTagged,
+            TagChanged,
+            RecordFailed,
+            AuthUnavailable,
             Internal,
         ] {
             assert_eq!(serde_json::to_value(code).unwrap(), json!(code.as_str()));

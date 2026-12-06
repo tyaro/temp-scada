@@ -11,6 +11,10 @@ use crate::error::ServerError;
 use crate::exclusive::ProfileLock;
 use crate::ids::{InstanceId, ServiceId, TerminalId};
 use crate::profile::ServerProfile;
+use crate::tagout::{
+    Caller, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, TagTerminal, Tagout, WriteCheck,
+    EMBEDDED_TERMINAL_NAME, UNAUTHENTICATED_USER,
+};
 use crate::terminals::{EnrollmentCode, RegisterRequest, RegisterResponse, Registry, TerminalInfo};
 
 /// Changes kept for slow subscribers before they lag (and resnapshot).
@@ -50,6 +54,10 @@ pub(crate) struct Shared {
     started: Instant,
     live: Mutex<Option<Live>>,
     terminals: Mutex<Registry>,
+    // Taken before `live` when both are held: a tag change is published
+    // under the store's lock, so the subscription sees changes in the
+    // order they were stored.
+    tagout: Mutex<Tagout>,
     listen: Mutex<Vec<String>>,
     // Set before `live` is cleared; subscriptions check it so that a stop
     // also discards the events they have not read yet.
@@ -70,6 +78,13 @@ impl ServerCore {
         let lock = ProfileLock::acquire(&config.profile_dir)?;
         let profile = ServerProfile::open(&config.profile_dir)?;
         let terminals = Registry::open(profile.dir())?;
+        // Never fails: a tag store that cannot be used answers `tag_unknown`.
+        let tagout = Tagout::open(profile.dir());
+        let state = ServerState {
+            tagout: tagout.state().clone(),
+            tags: tagout.tags().to_vec(),
+            ..ServerState::default()
+        };
         let (sender, _) = broadcast::channel(config.event_capacity.max(1));
         let shared = Arc::new(Shared {
             profile,
@@ -77,10 +92,11 @@ impl ServerCore {
             started: Instant::now(),
             live: Mutex::new(Some(Live {
                 seq: 0,
-                state: ServerState::default(),
+                state,
                 sender,
             })),
             terminals: Mutex::new(terminals),
+            tagout: Mutex::new(tagout),
             listen: Mutex::new(Vec::new()),
             stopped: Arc::new(AtomicBool::new(false)),
         });
@@ -143,6 +159,61 @@ impl ServerCore {
         self.shared.lock_terminals().changes()
     }
 
+    /// Places a tag on an equipment (#315 T1). The request carries what the
+    /// caller's host resolved from its applied Project (2026-12-07 owner).
+    /// Only the commissioning phase places tags (`auth_unavailable`
+    /// otherwise), as the user `未ログイン`.
+    pub fn place_tag(
+        &self,
+        caller: &Caller,
+        request: &PlaceTag,
+    ) -> Result<EquipmentTag, ServerError> {
+        self.shared.place_tag(caller, request)
+    }
+
+    /// Removes the tag shown to the caller (`tag_changed` if it is not the
+    /// equipment's tag any more).
+    pub fn remove_tag(
+        &self,
+        caller: &Caller,
+        request: &RemoveTag,
+    ) -> Result<EquipmentTag, ServerError> {
+        self.shared.remove_tag(caller, request)
+    }
+
+    /// The tags placed now and whether they can be trusted. Reading needs
+    /// no permission.
+    pub fn tags(&self) -> Result<TagList, ServerError> {
+        self.shared.open_tagout()?.list()
+    }
+
+    /// Whether a write to `target` of `equipment_id` in `project_id` may be
+    /// sent: `tagged_out` with the tag, or `tag_unknown` while the tags
+    /// cannot be trusted. The relay of writes (S9b-5) asks it under the
+    /// write exclusion.
+    pub fn check_write(
+        &self,
+        project_id: &str,
+        equipment_id: &str,
+        target: &str,
+    ) -> Result<WriteCheck, ServerError> {
+        self.shared
+            .open_tagout()?
+            .check_write(project_id, equipment_id, target)
+    }
+
+    /// Records that the tags were reconciled with the site after they were
+    /// lost or restored; writes are checked again from now on. An operation
+    /// of the server's terminal.
+    pub fn confirm_tagout_reconciled(&self, note: &str) -> Result<(), ServerError> {
+        self.shared.confirm_tagout_reconciled(note)
+    }
+
+    /// The newest `limit` rows of the tag history.
+    pub fn tag_history(&self, limit: u32) -> Result<Vec<TagEvent>, ServerError> {
+        self.shared.open_tagout()?.history(limit)
+    }
+
     /// Records where the host listens, for `status.listen`.
     pub fn set_listen(&self, urls: Vec<String>) {
         *self.shared.listen.lock().unwrap_or_else(|e| e.into_inner()) = urls;
@@ -170,6 +241,7 @@ impl ServerCore {
         // later ones, before the profile is released for the next start
         // (#485 owner).
         self.shared.lock_terminals().close();
+        self.shared.lock_tagout().close();
         self.lock.take();
     }
 }
@@ -230,6 +302,79 @@ impl Shared {
         self.lock_terminals().revocations()
     }
 
+    /// The server's phase. Until the server's settings hold one, it is
+    /// always commissioning (design §3-7).
+    fn phase(&self) -> ServerPhase {
+        ServerPhase::Commissioning
+    }
+
+    fn lock_tagout(&self) -> MutexGuard<'_, Tagout> {
+        // Every change is one database transaction; the memory follows only
+        // a commit.
+        self.tagout.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn open_tagout(&self) -> Result<MutexGuard<'_, Tagout>, ServerError> {
+        let tagout = self.lock_tagout();
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err(ServerError::stopped());
+        }
+        Ok(tagout)
+    }
+
+    /// The terminal a caller is recorded as. A registered terminal must be
+    /// active.
+    fn tag_terminal(&self, caller: &Caller) -> Result<TagTerminal, ServerError> {
+        match caller {
+            Caller::Embedded => Ok(TagTerminal {
+                id: None,
+                name: EMBEDDED_TERMINAL_NAME.to_owned(),
+            }),
+            Caller::Terminal(id) => {
+                let registry = self.open_terminals()?;
+                registry
+                    .list()
+                    .into_iter()
+                    .find(|t| t.id == *id && t.revoked_at_ms.is_none())
+                    .map(|t| TagTerminal {
+                        id: Some(t.id),
+                        name: t.name,
+                    })
+                    .ok_or_else(crate::terminals::unknown_terminal)
+            }
+        }
+    }
+
+    fn place_tag(&self, caller: &Caller, request: &PlaceTag) -> Result<EquipmentTag, ServerError> {
+        let terminal = self.tag_terminal(caller)?;
+        let mut tagout = self.open_tagout()?;
+        let tag = tagout.place(request, UNAUTHENTICATED_USER, self.phase(), &terminal)?;
+        let _ = self.change(StateChange::TagPlaced { tag: tag.clone() });
+        Ok(tag)
+    }
+
+    fn remove_tag(
+        &self,
+        caller: &Caller,
+        request: &RemoveTag,
+    ) -> Result<EquipmentTag, ServerError> {
+        let terminal = self.tag_terminal(caller)?;
+        let mut tagout = self.open_tagout()?;
+        let tag = tagout.remove(request, UNAUTHENTICATED_USER, self.phase(), &terminal)?;
+        let _ = self.change(StateChange::TagRemoved { tag_id: tag.id });
+        Ok(tag)
+    }
+
+    fn confirm_tagout_reconciled(&self, note: &str) -> Result<(), ServerError> {
+        let terminal = self.tag_terminal(&Caller::Embedded)?;
+        let mut tagout = self.open_tagout()?;
+        tagout.confirm_reconciled(note, UNAUTHENTICATED_USER, self.phase(), &terminal)?;
+        let _ = self.change(StateChange::Tagout {
+            tagout: tagout.state().clone(),
+        });
+        Ok(())
+    }
+
     pub(crate) fn status(&self) -> Result<StatusResponse, ServerError> {
         if self.lock_live().is_none() {
             return Err(ServerError::stopped());
@@ -239,7 +384,7 @@ impl Shared {
             instance_id: self.instance_id,
             version: env!("CARGO_PKG_VERSION").to_owned(),
             uptime_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            phase: ServerPhase::Commissioning,
+            phase: self.phase(),
             listen: self
                 .listen
                 .lock()
