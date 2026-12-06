@@ -53,7 +53,13 @@
   let saveIssue = $state<string | null>(null);
   let saved = $state(false);
   let busy = $state(false);
+  /** 読込みの世代。閉じる・開き直す・保存の開始で進め、古い読込みの応答は採らない。 */
   let generation = 0;
+  /**
+   * 送信中の保存。開き直したときの読込みはこれの完了を待ってから読む（保存の確定より
+   * 先に古い設定を読んで下書きに入れないため、#484 オーナー）。
+   */
+  let pendingSave: Promise<unknown> | null = null;
 
   const reason = $derived(status ? serverReasonText(status) : null);
   const server = $derived(status?.server);
@@ -74,10 +80,21 @@
     if (!settings) return;
     const mine = ++generation;
     loading = true;
-    saved = false;
-    saveIssue = null;
     loadIssue = null;
     try {
+      // `undefined` when no save was in flight; else its error or null.
+      const before = pendingSave
+        ? await pendingSave.then(
+            () => null,
+            (error: unknown) => error ?? "failed",
+          )
+        : undefined;
+      if (mine !== generation) return;
+      saved = false;
+      saveIssue =
+        before === undefined || before === null
+          ? null
+          : `前回の保存は失敗しました: ${settingErrorText(before)}`;
       const view = await settings.get();
       if (mine !== generation) return;
       draft = draftOf(view);
@@ -101,18 +118,24 @@
       return;
     }
     // A read still in flight must not overwrite what is saved now.
-    const mine = ++generation;
+    generation += 1;
+    const opened = generation;
     busy = true;
     saveIssue = null;
+    const request = settings.set(built.setting);
+    pendingSave = request;
     try {
-      await settings.set(built.setting);
-      if (mine !== generation) return;
+      await request;
+      // Closed (or reopened, whose read waits for this save) meanwhile: the
+      // read shows the stored setting instead.
+      if (opened !== generation) return;
       saved = true;
       loadIssue = null;
     } catch (error) {
-      if (mine !== generation) return;
+      if (opened !== generation) return;
       saveIssue = settingErrorText(error);
     } finally {
+      if (pendingSave === request) pendingSave = null;
       busy = false;
     }
   }

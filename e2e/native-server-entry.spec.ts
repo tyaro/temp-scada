@@ -12,17 +12,24 @@ async function mockHost(
   page: Page,
   stored: Record<string, unknown> = { setting: { mode: "local" } },
   holdGet = false,
+  holdSet = false,
 ) {
   await page.addInitScript(
-    ({ stored, serviceId, holdGet }) => {
+    ({ stored, serviceId, holdGet, holdSet }) => {
       let release = () => {};
       const held = holdGet
         ? new Promise<void>((resolve) => (release = resolve))
+        : Promise.resolve();
+      let releaseSet = () => {};
+      const setHeld = holdSet
+        ? new Promise<void>((resolve) => (releaseSet = resolve))
         : Promise.resolve();
       const host = {
         sets: [] as unknown[],
         refuseUrl: "https://scada-a/api",
         release: () => release(),
+        releaseSet: () => releaseSet(),
+        gets: 0,
       };
       Object.assign(window, { __serverHost: host });
       Object.defineProperty(window, "__TAURI_INTERNALS__", {
@@ -45,6 +52,7 @@ async function mockHost(
                   },
                 };
               case "server_connection_get":
+                host.gets += 1;
                 await held;
                 return stored;
               case "server_connection_set": {
@@ -52,6 +60,8 @@ async function mockHost(
                 if (setting.url === host.refuseUrl)
                   throw { code: "invalid_setting", message: "path" };
                 host.sets.push(setting);
+                await setHeld;
+                stored = { setting };
                 return null;
               }
             }
@@ -60,7 +70,7 @@ async function mockHost(
         },
       });
     },
-    { stored, serviceId: SERVICE_ID, holdGet },
+    { stored, serviceId: SERVICE_ID, holdGet, holdSet },
   );
 }
 
@@ -172,4 +182,38 @@ test("the setting cannot be changed or saved until the stored one is read (#484)
     "書込みは止まりません",
   );
   expect(await sets(page)).toEqual([]);
+});
+
+test("reopened while a save is in flight, the window reads the saved setting after it (#484)", async ({
+  page,
+}) => {
+  await mockHost(page, { setting: { mode: "local" } }, false, true);
+  await page.goto("/");
+  const entry = page.locator(".app-header [data-server-entry]");
+  await entry.click();
+  const form = page.locator("[data-server-setting]");
+  await expect(form.locator("[data-server-mode-local]")).toBeChecked();
+  await form.locator("[data-server-mode-shared]").check();
+  await form.locator("[data-server-url]").fill("https://scada-a.local:8740");
+  await form.locator("[data-server-service-id-input]").fill(SERVICE_ID);
+  await form.locator("[data-server-save]").click();
+  await expect(form.locator("[data-server-save]")).toBeDisabled();
+
+  // Closed and reopened before the save settles.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-server-status-window]")).toHaveCount(0);
+  await entry.click();
+  await expect(form.locator("[data-server-setting-loading]")).toBeVisible();
+  await expect(form.locator("[data-server-save]")).toBeDisabled();
+  // The reread waits for the save: nothing was read since the first open.
+  expect(await page.evaluate(() => (window as any).__serverHost.gets)).toBe(1);
+
+  await page.evaluate(() => (window as any).__serverHost.releaseSet());
+  await expect(form.locator("[data-server-setting-loading]")).toHaveCount(0);
+  await expect(form.locator("[data-server-mode-shared]")).toBeChecked();
+  await expect(form.locator("[data-server-url]")).toHaveValue(
+    "https://scada-a.local:8740",
+  );
+  await expect(form.locator("[data-server-save]")).toBeEnabled();
+  expect(await page.evaluate(() => (window as any).__serverHost.gets)).toBe(2);
 });
