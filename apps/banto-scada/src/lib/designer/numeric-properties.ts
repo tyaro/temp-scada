@@ -1,3 +1,4 @@
+import { tableBatchValues } from "./forms/table-batch";
 import { tableCellStateValues } from "./forms/table-cell-states";
 import { placementColor } from "../project";
 import type { ScreenObject } from "../project";
@@ -120,6 +121,7 @@ export function objectFormValues(
     values.tableBackgroundMode = shape.background ? "color" : "none";
     values.tableBackground = shape.background ?? "#0f172a";
     Object.assign(values, tableCellStateValues(shape, definition));
+    if (!definition) Object.assign(values, tableBatchValues(shape));
   }
   if (object.shape.type === "symbol") {
     values.symbolId = object.shape.symbolId;

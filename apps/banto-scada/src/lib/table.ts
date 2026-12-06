@@ -178,14 +178,78 @@ export interface TableCellBox {
   cell: TableCell;
 }
 
-/** 描画用のセルの位置（ローカル座標）。 */
+/** 一括のボタンの帯の上の余白（#312 W4b）。 */
+export const TABLE_ACTION_GAP = 6;
+
+/**
+ * 一括のボタンの帯の高さ（#312 W4b、screen-write-entry §6）。ボタンは配置の
+ * 矩形の中の下端に描き、表の格子はその上の残りに描く（当たり・選択の枠・吸着を
+ * 配置の矩形のままにする）。文字サイズの 2 倍と余白で、配置の高さの半分まで。
+ */
+export function tableActionBand(shape: TableShape, height: number) {
+  if (!shape.actions?.length) return 0;
+  return Math.min(
+    Math.max(0, height) / 2,
+    shape.style.fontSize * 2 + TABLE_ACTION_GAP,
+  );
+}
+
+/** 格子（セル）を描く高さ（配置の高さから一括のボタンの帯を除いたもの）。 */
+export function tableGridHeight(shape: TableShape, height: number) {
+  return height - tableActionBand(shape, height);
+}
+
+/**
+ * 選べる行（`equipmentSlot` のセルのある行）。選択の列を持つ表でだけ意味を持つ
+ * （#312 W4a の検査と同じ判定）。
+ */
+export function tableSelectableRows(shape: TableShape): boolean[] {
+  return shape.cells.map((row) =>
+    row.some((cell) => cell.equipmentSlot !== undefined),
+  );
+}
+
+export interface TableActionBox {
+  index: number;
+  label: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 一括のボタンの位置（ローカル座標、帯の中に左から等分に並べる）。 */
+export function tableActionBoxes(
+  shape: TableShape,
+  width: number,
+  height: number,
+): TableActionBox[] {
+  const actions = shape.actions ?? [];
+  const band = tableActionBand(shape, height);
+  if (!actions.length || band <= TABLE_ACTION_GAP) return [];
+  const gap = TABLE_ACTION_GAP;
+  const each = Math.max(
+    0,
+    (width - gap * (actions.length - 1)) / actions.length,
+  );
+  return actions.map((action, index) => ({
+    index,
+    label: action.label,
+    x: index * (each + gap),
+    y: height - band + gap,
+    width: each,
+    height: band - gap,
+  }));
+}
+
+/** 描画用のセルの位置（ローカル座標）。一括のボタンの帯は除く。 */
 export function tableCellBoxes(
   shape: TableShape,
   width: number,
   height: number,
 ): TableCellBox[] {
   const xs = tableEdges(shape.columns, width);
-  const ys = tableEdges(shape.rows, height);
+  const ys = tableEdges(shape.rows, tableGridHeight(shape, height));
   return shape.cells.flatMap((row, r) =>
     row.map((cell, c) => ({
       row: r,

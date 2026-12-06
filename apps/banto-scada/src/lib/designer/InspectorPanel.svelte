@@ -32,6 +32,7 @@
   import { isStateSlotType } from "../equipment";
   import StateTextColor from "./StateTextColor.svelte";
   import BoolDisplay from "./BoolDisplay.svelte";
+  import TableBatchFields from "./TableBatchFields.svelte";
   import TableCellStates from "./TableCellStates.svelte";
   import NumericFormat from "./NumericFormat.svelte";
   import AlarmValueColor from "./AlarmValueColor.svelte";
@@ -1611,6 +1612,14 @@
                     equipment={project}
                   />
                 </div>
+                {#if !activeDefinition}
+                  <div class="full-width">
+                    <TableBatchFields
+                      shape={selected.shape}
+                      equipment={project}
+                    />
+                  </div>
+                {/if}
                 <label class="banto-field banto-field--stacked"
                   ><span class="banto-field-label">文字サイズ</span><input
                     class="banto-field-control"
