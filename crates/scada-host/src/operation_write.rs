@@ -44,8 +44,9 @@ mod flow_tests;
 mod tests;
 
 pub use batch::{
-    check_batch_shape, operation_write_batch, resolve_batch, BatchControl, BatchProgress,
-    BatchResult, BatchRowRequest, BatchRowResult, OperationWriteBatchRequest, MAX_BATCH_ROWS,
+    check_batch_shape, operation_write_batch, operation_write_batch_kept, resolve_batch,
+    BatchControl, BatchKeeper, BatchProgress, BatchResult, BatchRowRequest, BatchRowResult,
+    OperationWriteBatchRequest, MAX_BATCH_ROWS,
 };
 pub use catalog::{check_catalog, hub_value, MAX_SAFE_INTEGER};
 pub use condition::{

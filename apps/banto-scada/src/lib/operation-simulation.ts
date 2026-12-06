@@ -22,6 +22,17 @@ import {
   type OperationWriteRequest,
   type WriteResult,
 } from "./operation";
+import {
+  batchRowValue,
+  batchTable,
+  MAX_BATCH_ROWS,
+  tableRowEquipment,
+  type BatchHost,
+  type BatchProgress,
+  type BatchResult,
+  type BatchRowResult,
+  type OperationWriteBatchRequest,
+} from "./operation-batch";
 import type { OperationHost } from "./operation-faceplate";
 import type { Project } from "./project";
 import type { SlotProvenance } from "./read-slot-session";
@@ -167,6 +178,8 @@ function resolveWrite(
   project: Project,
   request: OperationWriteRequest,
   values: Simulation["values"],
+  /** 一括の行（#312 W4c）。配置は `select` を持つ表で、その行の機器が要求の機器。 */
+  batchRow?: number,
 ): Resolved | { reason: string; tag?: string } {
   if (
     request.projectId !== project.manifest.projectId ||
@@ -182,7 +195,15 @@ function resolveWrite(
     ?.objects.find((object) => object.id === request.objectId);
   // 画面直下の表のセル（#312 W3b）は、そのセルが `press: "write"` を持ち、
   // `equipmentSlot` が要求の機器・slot と一致するか（host `placement_matches`）。
-  if (request.cell) {
+  if (batchRow !== undefined) {
+    if (
+      request.cell ||
+      placement?.shape.type !== "table" ||
+      !placement.shape.select ||
+      tableRowEquipment(placement.shape, batchRow) !== request.equipmentId
+    )
+      return { reason: "invalid_request" };
+  } else if (request.cell) {
     const cell =
       placement?.shape.type === "table"
         ? placement.shape.cells[request.cell.row]?.[request.cell.column]
@@ -256,9 +277,10 @@ export function simulateWrite(
   simulation: Simulation,
   request: OperationWriteRequest,
   nowMs: number,
+  batchRow?: number,
 ): { simulation: Simulation; result: WriteResult } {
   const state = current(simulation, project);
-  const resolved = resolveWrite(project, request, state.values);
+  const resolved = resolveWrite(project, request, state.values, batchRow);
   if ("reason" in resolved)
     return { simulation, result: refused(resolved.reason, resolved.tag) };
   const sequence = state.sequence + 1;
@@ -299,6 +321,278 @@ export function simulateWrite(
   };
 }
 
+/**
+ * 模擬の一括の行どうしの間隔（ミリ秒）。Runtime の最小の間隔（端末の設定）は
+ * Editor に無いので、進み具合と取消が見える固定の短い間を置く（#312 W4c）。
+ */
+export const SIMULATED_BATCH_INTERVAL_MS = 500;
+
+/** 一括を止める行の結果（host `batch::stops`）。 */
+const STOPPING_REASONS = new Set([
+  "auth_changed",
+  "phase_changed",
+  "project_changed",
+  "write_stopped",
+  "key_invalid",
+  "key_changed",
+  "not_runtime",
+]);
+function stopsBatch(result: WriteResult): boolean {
+  if (result.outcome === "uncertain" || result.outcome === "stopped")
+    return true;
+  return (
+    result.outcome === "refused" && STOPPING_REASONS.has(result.reason ?? "")
+  );
+}
+
+/** 一括の形（host `check_batch_shape`）: 1〜50 行、同じ行を 2 度持たない。 */
+function batchShapeOk(request: OperationWriteBatchRequest): boolean {
+  const rows = request.rows.map((row) => row.row);
+  return (
+    rows.length > 0 &&
+    rows.length <= MAX_BATCH_ROWS &&
+    new Set(rows).size === rows.length &&
+    rows.every((row) => Number.isInteger(row) && row >= 0)
+  );
+}
+
+/**
+ * 確認した一覧と表の照合（host `resolve_batch`）。別の Project・模擬の版でなければ
+ * `project_changed`、表・action・選べる行が無ければ `invalid_request`、行の機器・
+ * slot・値が違えば `project_changed`。種別に slot・ボタンが無い行は行ごとの検査へ回す。
+ */
+export function resolveSimulatedBatch(
+  project: Project,
+  request: OperationWriteBatchRequest,
+): { buttonIndex: number } | { reason: string } {
+  if (
+    request.projectId !== project.manifest.projectId ||
+    request.projectDigest !== SIMULATED_DIGEST
+  )
+    return { reason: "project_changed" };
+  const shape = batchTable(project, request.screenId, request.objectId);
+  const action = shape?.actions?.[request.actionIndex];
+  if (!shape || !action) return { reason: "invalid_request" };
+  let changed = false;
+  for (const row of request.rows) {
+    const equipmentId = tableRowEquipment(shape, row.row);
+    if (equipmentId === undefined) return { reason: "invalid_request" };
+    if (row.equipmentId !== equipmentId || row.slotName !== action.slotName) {
+      changed = true;
+      continue;
+    }
+    const value = batchRowValue(project, equipmentId, action);
+    if (value.ok && value.value !== row.expectedValue) changed = true;
+  }
+  return changed
+    ? { reason: "project_changed" }
+    : { buttonIndex: action.buttonIndex };
+}
+
+/** 模擬の一括の外からの口: 今の Project・取消・進み具合・行の間の待ち。 */
+export interface SimulatedBatchControl {
+  /** 行ごとに読み直す（一括の間に Project が変われば行の検査で止まる）。 */
+  project: () => Project;
+  now: () => number;
+  isCancelled: () => boolean;
+  onProgress: (progress: BatchProgress) => void;
+  /** 2 行目から、行を始める前の待ち（`SIMULATED_BATCH_INTERVAL_MS`）。 */
+  pause: () => Promise<void>;
+  /** 行の模擬の書込みが通るたびに、その時点の模擬の状態を渡す。 */
+  update?: (next: Simulation) => void;
+  /**
+   * 行ごとに今の模擬の状態を読み直す（#475 レビュー）。無ければ、始めに渡した
+   * 状態に一括の書込みを重ねる。
+   */
+  simulation?: () => Simulation;
+  /**
+   * 実 Hub の購読中か。行ごとに確かめ、一括の途中で購読が始まったら残りを
+   * `simulated_on_hub` で書かない（単発の模擬と同じ、#475 レビュー）。
+   */
+  readsHub?: () => boolean;
+}
+
+/**
+ * 模擬の一括（`operation_write_batch` の代わり、#312 W4c）。host と同じ規則で、
+ * 形 → 表との照合（1 行でも合わなければ全体を拒み、1 行も書かない）→ 行ごとに
+ * `simulateWrite`（一括の行として配置を照合）。止める条件の行で止め、残りを
+ * `batch_aborted`、取消は次の行の前に見て残りを `batch_cancelled` にする。
+ * 途中で実 Hub の購読が始まったら残りを `simulated_on_hub` にする。
+ * 拒否は記録しない（`recordId` null）。
+ */
+export async function simulateBatch(
+  simulation: Simulation,
+  request: OperationWriteBatchRequest,
+  control: SimulatedBatchControl,
+): Promise<{ simulation: Simulation; result: BatchResult }> {
+  if (!batchShapeOk(request))
+    return {
+      simulation,
+      result: { reason: "invalid_request", stoppedAt: null, rows: [] },
+    };
+  const whole = (reason: string) => ({
+    simulation,
+    result: {
+      reason,
+      stoppedAt: null,
+      rows: request.rows.map((row) => ({ row: row.row, ...refused(reason) })),
+    },
+  });
+  const resolved = resolveSimulatedBatch(control.project(), request);
+  if ("reason" in resolved) return whole(resolved.reason);
+  const total = request.rows.length;
+  const rows: BatchRowResult[] = [];
+  const report = (index: number, row: number, result: WriteResult) => {
+    control.onProgress({ index, total, row, result });
+    rows.push({ row, ...result });
+  };
+  let state = simulation;
+  let stoppedAt: number | null = null;
+  let rest: string | null = null;
+  let index = 0;
+  for (; index < total; index++) {
+    const row = request.rows[index];
+    if (index > 0) await control.pause();
+    if (control.isCancelled()) {
+      rest = "batch_cancelled";
+      break;
+    }
+    if (control.readsHub?.()) {
+      rest = SIMULATED_ON_HUB;
+      break;
+    }
+    // 行ごとに今の Project の表と action を照合し直す。待ちの間に表や action が
+    // 変わったら、その行を `project_changed` にして残りを書かない（host の送信の
+    // 直前の照合と同じ、#475 レビュー）。
+    const current = resolveSimulatedBatch(control.project(), request);
+    if ("reason" in current || current.buttonIndex !== resolved.buttonIndex) {
+      report(index, row.row, refused("project_changed"));
+      stoppedAt = row.row;
+      rest = "batch_aborted";
+      index++;
+      break;
+    }
+    control.onProgress({ index, total, row: row.row, result: null });
+    if (control.simulation) state = control.simulation();
+    const written = simulateWrite(
+      control.project(),
+      state,
+      {
+        projectId: request.projectId,
+        projectDigest: request.projectDigest,
+        screenId: request.screenId,
+        objectId: request.objectId,
+        equipmentId: row.equipmentId,
+        slotName: row.slotName,
+        buttonIndex: resolved.buttonIndex,
+        expectedValue: row.expectedValue,
+      },
+      control.now(),
+      row.row,
+    );
+    if (written.result.outcome === "ok") {
+      state = written.simulation;
+      control.update?.(state);
+    }
+    report(index, row.row, written.result);
+    if (stopsBatch(written.result)) {
+      stoppedAt = row.row;
+      rest = "batch_aborted";
+      index++;
+      break;
+    }
+  }
+  if (rest)
+    for (; index < total; index++)
+      report(index, request.rows[index].row, refused(rest));
+  return { simulation: state, result: { reason: null, stoppedAt, rows } };
+}
+
+/**
+ * 模擬の一括と単発の模擬の書込みが共有する busy の門（#475 レビュー）。native の
+ * host（`OperationLog::begin_batch`）と同じく、一括の間は単発を `busy` で拒み、
+ * 一括の待ちの間の単発が一括に上書きされないようにする。
+ */
+export interface SimulatedWriteGate {
+  /** 実行中の模擬の一括。null なら無い。 */
+  batch: { cancelled: boolean } | null;
+}
+
+export function createSimulatedWriteGate(): SimulatedWriteGate {
+  return { batch: null };
+}
+
+/**
+ * Editor の模擬の一括の host。実 Hub の購読中は全体を `simulated_on_hub` で拒む。
+ * 取消は実行中の一括の次の行の前に効く。
+ */
+export function createSimulatedBatchHost(options: {
+  project: () => Project;
+  simulation: () => Simulation;
+  readsHub: () => boolean;
+  update: (next: Simulation) => void;
+  now?: () => number;
+  /** 行の間の待ち。既定は `SIMULATED_BATCH_INTERVAL_MS` の setTimeout。 */
+  pause?: () => Promise<void>;
+  /** 単発の模擬の host（`createSimulatedOperationHost`）と同じものを渡す。 */
+  gate?: SimulatedWriteGate;
+}): BatchHost {
+  const now = options.now ?? Date.now;
+  const pause =
+    options.pause ??
+    (() =>
+      new Promise<void>((resolve) =>
+        setTimeout(resolve, SIMULATED_BATCH_INTERVAL_MS),
+      ));
+  const gate = options.gate ?? createSimulatedWriteGate();
+  return {
+    simulated: true,
+    run: async (request, onProgress) => {
+      if (options.readsHub())
+        return {
+          reason: SIMULATED_ON_HUB,
+          stoppedAt: null,
+          rows: request.rows.map((row) => ({
+            row: row.row,
+            ...refused(SIMULATED_ON_HUB),
+          })),
+        };
+      if (gate.batch)
+        return {
+          reason: "busy",
+          stoppedAt: null,
+          rows: request.rows.map((row) => ({
+            row: row.row,
+            ...refused("busy"),
+          })),
+        };
+      const mine = { cancelled: false };
+      gate.batch = mine;
+      try {
+        const { result } = await simulateBatch(options.simulation(), request, {
+          project: options.project,
+          now,
+          isCancelled: () => mine.cancelled,
+          onProgress,
+          pause,
+          // 書いた行はその場で模擬値に反映する（進み具合と表示を合わせる）。
+          update: options.update,
+          simulation: options.simulation,
+          readsHub: options.readsHub,
+        });
+        return result;
+      } finally {
+        if (gate.batch === mine) gate.batch = null;
+      }
+    },
+    cancel: async () => {
+      if (!gate.batch) return false;
+      gate.batch.cancelled = true;
+      return true;
+    },
+  };
+}
+
 /** Editor の模擬の host。`simulated` で小窓に「模擬」と出す。 */
 export function createSimulatedOperationHost(options: {
   project: () => Project;
@@ -307,8 +601,11 @@ export function createSimulatedOperationHost(options: {
   readsHub: () => boolean;
   update: (next: Simulation) => void;
   now?: () => number;
+  /** 模擬の一括の host と同じものを渡す。一括の間は `busy` で拒む。 */
+  gate?: SimulatedWriteGate;
 }): OperationHost {
   const now = options.now ?? Date.now;
+  const gate = options.gate ?? createSimulatedWriteGate();
   return {
     simulated: true,
     get projectId() {
@@ -324,6 +621,7 @@ export function createSimulatedOperationHost(options: {
       ),
     write: async (request) => {
       if (options.readsHub()) return refused(SIMULATED_ON_HUB);
+      if (gate.batch) return refused("busy");
       const { simulation, result } = simulateWrite(
         options.project(),
         options.simulation(),

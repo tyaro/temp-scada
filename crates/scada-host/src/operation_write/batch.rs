@@ -15,6 +15,7 @@
 //! back.
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -130,6 +131,84 @@ impl BatchControl {
             report(&progress);
         }
     }
+}
+
+/// The terminal's running batch, for the cancel from another command
+/// (#475 review). Only the batch kept here enters
+/// [`operation_write_batch`]: one that finds another kept is refused
+/// `busy` before it runs, so the hold the host takes
+/// (`OperationLog::begin_batch`) and the control the cancel reaches are
+/// always the same batch's.
+#[derive(Default)]
+pub struct BatchKeeper {
+    running: Mutex<Option<Arc<BatchControl>>>,
+}
+
+impl BatchKeeper {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Cancel the kept batch: no further row is sent. `false` when none
+    /// runs.
+    pub fn cancel(&self) -> bool {
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(control) = running.as_ref() else {
+            return false;
+        };
+        control.cancel();
+        true
+    }
+
+    fn keep(&self, control: &Arc<BatchControl>) -> Option<Kept<'_>> {
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        if running.is_some() {
+            return None;
+        }
+        *running = Some(control.clone());
+        Some(Kept {
+            keeper: self,
+            control: control.clone(),
+        })
+    }
+}
+
+/// The kept control, forgotten when the batch ends (also when its future
+/// is dropped).
+struct Kept<'a> {
+    keeper: &'a BatchKeeper,
+    control: Arc<BatchControl>,
+}
+
+impl Drop for Kept<'_> {
+    fn drop(&mut self) {
+        let mut running = self
+            .keeper
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if running
+            .as_ref()
+            .is_some_and(|kept| Arc::ptr_eq(kept, &self.control))
+        {
+            *running = None;
+        }
+    }
+}
+
+/// Run one batch kept in `keeper` for the cancel (§6). When another batch
+/// is kept, every row is refused `busy` and none is sent: recorded as the
+/// single write's `busy`, after the shape and the admission.
+pub async fn operation_write_batch_kept(
+    context: &OperationWrite<'_>,
+    request: &OperationWriteBatchRequest,
+    control: &Arc<BatchControl>,
+    keeper: &BatchKeeper,
+) -> BatchResult {
+    let Some(_kept) = keeper.keep(control) else {
+        return refuse_busy(context, request).await;
+    };
+    operation_write_batch(context, request, control).await
 }
 
 /// The batch's shape (step 1): the ids, 1–50 rows, no row twice. Refused
@@ -263,30 +342,52 @@ fn stops(result: &WriteResult) -> bool {
     }
 }
 
+/// Steps 1 and 2: the shape (refused without a record), then who the batch
+/// is for, fixed for every row.
+async fn admit(
+    context: &OperationWrite<'_>,
+    request: &OperationWriteBatchRequest,
+) -> Result<(Who, super::Admitted), BatchResult> {
+    if let Err(field) = check_batch_shape(request) {
+        eprintln!("operation write batch: invalid request ({field})");
+        return Err(BatchResult {
+            reason: Some(reason::INVALID_REQUEST.into()),
+            stopped_at: None,
+            rows: Vec::new(),
+        });
+    }
+    let admission = admission(&*context.env, context.auth.as_deref()).await;
+    let who = Who {
+        user: admission.user.clone(),
+        phase: admission.phase.map(|phase| phase.as_str().to_owned()),
+    };
+    match admission.result {
+        Ok(admitted) => Ok((who, admitted)),
+        Err(code) => Err(refuse_all(context, request, &who, code).await),
+    }
+}
+
+/// A batch refused `busy` before it runs, as the single write is: after
+/// the shape and the admission.
+async fn refuse_busy(
+    context: &OperationWrite<'_>,
+    request: &OperationWriteBatchRequest,
+) -> BatchResult {
+    match admit(context, request).await {
+        Ok((who, _)) => refuse_all(context, request, &who, reason::BUSY).await,
+        Err(refused) => refused,
+    }
+}
+
 /// Run one batch (§6). `control` cancels it and hears its progress.
 pub async fn operation_write_batch(
     context: &OperationWrite<'_>,
     request: &OperationWriteBatchRequest,
     control: &BatchControl,
 ) -> BatchResult {
-    // 1. The shape: refused without a record.
-    if let Err(field) = check_batch_shape(request) {
-        eprintln!("operation write batch: invalid request ({field})");
-        return BatchResult {
-            reason: Some(reason::INVALID_REQUEST.into()),
-            stopped_at: None,
-            rows: Vec::new(),
-        };
-    }
-    // 2. Who the batch is for, fixed for every row.
-    let admission = admission(&*context.env, context.auth.as_deref()).await;
-    let who = Who {
-        user: admission.user.clone(),
-        phase: admission.phase.map(|phase| phase.as_str().to_owned()),
-    };
-    let admitted = match admission.result {
+    let (who, admitted) = match admit(context, request).await {
         Ok(admitted) => admitted,
-        Err(code) => return refuse_all(context, request, &who, code).await,
+        Err(refused) => return refused,
     };
     // The terminal's hold: no other write starts until the batch ends.
     let Some(slot) = context.log.begin_batch() else {

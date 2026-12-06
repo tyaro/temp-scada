@@ -15,6 +15,8 @@
     "allow-runtime-recording-context",
     "allow-runtime-alarm-status",
     "allow-operation-write",
+    "allow-operation-write-batch",
+    "allow-operation-write-batch-cancel",
     "allow-operation-view",
     "allow-operation-history",
     "allow-operation-key-status",

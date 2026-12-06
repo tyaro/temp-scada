@@ -43,9 +43,9 @@ use scada_host::operation_db::{
 };
 use scada_host::operation_key::{self, WriteKey, WriteKeyStore};
 use scada_host::operation_write::{
-    self, check_shape, reason, HubAccess, OperationEnv, OperationHistory, OperationHistoryRequest,
-    OperationView, OperationViewRequest, OperationWrite, OperationWriteRequest, ViewContext,
-    WriteResult, WRITE_TIMEOUT,
+    self, check_shape, reason, BatchKeeper, HubAccess, OperationEnv, OperationHistory,
+    OperationHistoryRequest, OperationView, OperationViewRequest, OperationWrite,
+    OperationWriteRequest, ViewContext, WriteResult, WRITE_TIMEOUT,
 };
 use scada_host::recording_runtime::NO_DATA_DIR;
 use serde::Serialize;
@@ -84,6 +84,11 @@ pub struct OperationState {
     key_lock: tokio::sync::Mutex<()>,
     /// The retention loop of the open record (O4a), stopped at `close`.
     retention_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// The batch this terminal runs (#312 W4c), for
+    /// `operation_write_batch_cancel`. Only the kept batch enters the host,
+    /// so the cancel reaches the one that holds `OperationLog::begin_batch`
+    /// (#475 review).
+    batch: BatchKeeper,
 }
 
 impl OperationState {
@@ -119,6 +124,7 @@ impl OperationState {
                     keys,
                     key_lock: tokio::sync::Mutex::new(()),
                     retention_task: Mutex::new(Some(task)),
+                    batch: BatchKeeper::new(),
                 }
             }
             Err(error) => {
@@ -134,7 +140,18 @@ impl OperationState {
             keys: Err(NO_KEY_STORE),
             key_lock: tokio::sync::Mutex::new(()),
             retention_task: Mutex::new(None),
+            batch: BatchKeeper::new(),
         }
+    }
+
+    pub(crate) fn batch_keeper(&self) -> &BatchKeeper {
+        &self.batch
+    }
+
+    /// Cancel the running batch: no further row is sent. `false` when none
+    /// runs.
+    pub(crate) fn cancel_batch(&self) -> bool {
+        self.batch.cancel()
     }
 
     /// Hold the key lock (tests keep a key change waiting with it).
@@ -253,10 +270,24 @@ pub async fn operation_write(
         Ok(log) => log,
         Err(why) => return Ok(unrecordable(&request, why)),
     };
-    let endpoint = read_endpoint(&host);
+    let context = write_context(&mode, &startup, &auth, &operations, &host, log);
+    Ok(operation_write::operation_write(&context, &request).await)
+}
+
+/// The context of a write of the Runtime window: a single write and every
+/// row of a batch (#312 W4c).
+pub(crate) fn write_context<'a>(
+    mode: &AppMode,
+    startup: &'a StartupProject,
+    auth: &AuthState,
+    operations: &OperationState,
+    host: &NativeHost,
+    log: Arc<OperationLog>,
+) -> OperationWrite<'a> {
+    let endpoint = read_endpoint(host);
     let write = operations.write_key(&log);
     let read = host.bootstrap.rest_client().ok().flatten();
-    let context = OperationWrite {
+    OperationWrite {
         env: Arc::new(HostEnv {
             runtime: matches!(*mode, AppMode::Runtime { .. }),
         }),
@@ -272,8 +303,7 @@ pub async fn operation_write(
             write,
             timeout: WRITE_TIMEOUT,
         },
-    };
-    Ok(operation_write::operation_write(&context, &request).await)
+    }
 }
 
 /// `operation_view`: the operation rows of one equipment for the Runtime
