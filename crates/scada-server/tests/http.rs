@@ -195,7 +195,7 @@ async fn enrollment_refusals_over_http() {
 }
 
 #[test]
-fn only_plain_http_to_this_computer_is_accepted_until_tls() {
+fn only_plain_http_to_a_loopback_address_is_accepted_until_tls() {
     let service_id = scada_server::ServiceId::generate();
     let target = |url: &str| SharedTarget {
         url: url.into(),
@@ -203,12 +203,13 @@ fn only_plain_http_to_this_computer_is_accepted_until_tls() {
     };
     for url in [
         "http://127.0.0.1:8730",
-        "http://localhost:8730",
+        "http://127.0.0.2:8730",
         "http://[::1]:8730",
     ] {
         HttpClient::new(&target(url)).unwrap_or_else(|e| panic!("{url}: {e}"));
     }
     for url in [
+        "http://localhost:8730",
         "http://192.168.1.10:8730",
         "http://server.local:8730",
         "https://127.0.0.1:8730",
@@ -218,4 +219,75 @@ fn only_plain_http_to_this_computer_is_accepted_until_tls() {
         let error = refused(HttpClient::new(&target(url)), url);
         assert_eq!(error.code, ErrorCode::InvalidSetting, "{url}");
     }
+}
+
+/// A redirect is not followed, so the code never reaches an unchecked
+/// destination (#485 Codex).
+#[tokio::test]
+async fn a_redirect_does_not_carry_the_code_elsewhere() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use axum::http::{header, StatusCode};
+    use axum::routing::{get, post};
+    use axum::Router;
+
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let real_url = serve(&core).await;
+
+    // Where a redirect would send the code.
+    let hits = Arc::new(AtomicUsize::new(0));
+    let sink_hits = Arc::clone(&hits);
+    let sink = Router::new().fallback(move || {
+        sink_hits.fetch_add(1, Ordering::SeqCst);
+        async { StatusCode::OK }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sink_url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, sink).await;
+    });
+
+    // Answers the status of the real server, then redirects the register.
+    let status_url = format!("{real_url}{}", http::STATUS_PATH);
+    let location = format!("{sink_url}{}", http::REGISTER_PATH);
+    let front = Router::new()
+        .route(
+            http::STATUS_PATH,
+            get(move || {
+                let status_url = status_url.clone();
+                async move {
+                    let body = reqwest::get(status_url)
+                        .await
+                        .unwrap()
+                        .text()
+                        .await
+                        .unwrap();
+                    ([(header::CONTENT_TYPE, "application/json")], body)
+                }
+            }),
+        )
+        .route(
+            http::REGISTER_PATH,
+            post(move || {
+                let location = location.clone();
+                async move {
+                    (
+                        StatusCode::TEMPORARY_REDIRECT,
+                        [(header::LOCATION, location)],
+                    )
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let front_url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, front).await;
+    });
+
+    let client = HttpClient::new(&target(&core, &front_url)).unwrap();
+    let code = core.issue_enrollment_code().unwrap();
+    refused(client.register(&code, "B").await, "redirected register");
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
 }

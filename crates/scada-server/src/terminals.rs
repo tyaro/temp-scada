@@ -149,6 +149,9 @@ pub(crate) struct Registry {
     connections: HashMap<TerminalId, u32>,
     // Bumped on every revocation; open subscriptions re-check their key.
     revocations: watch::Sender<u64>,
+    // Set by the core's stop under the registry's lock, after any update in
+    // progress has been stored; no update starts afterwards (#485 owner).
+    closed: bool,
 }
 
 impl Registry {
@@ -168,7 +171,18 @@ impl Registry {
             pending: None,
             connections: HashMap::new(),
             revocations: watch::channel(0).0,
+            closed: false,
         })
+    }
+
+    /// Refuses every later operation with `server_stopped`.
+    pub(crate) fn close(&mut self) {
+        self.closed = true;
+        self.pending = None;
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed
     }
 
     /// Issues a new enrollment code; the previous one stops working.
@@ -563,6 +577,19 @@ mod tests {
             assert_eq!(error.code, ErrorCode::ProfileCorrupt);
             assert_eq!(fs::read(&path).unwrap(), body);
         }
+    }
+
+    #[test]
+    fn a_closed_registry_drops_its_pending_code() {
+        let dir = Dir::new();
+        let mut registry = Registry::open(&dir.0).unwrap();
+        let now = Instant::now();
+        let code = registry.issue_code(now).unwrap();
+        registry.close();
+        assert!(registry.is_closed());
+        let error = registry.register(&request(&code, "B"), now).unwrap_err();
+        assert_eq!(error.code, ErrorCode::EnrollmentRefused);
+        assert!(!dir.0.join(TERMINALS_FILE).exists());
     }
 
     #[test]

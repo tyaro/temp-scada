@@ -44,7 +44,9 @@ pub struct HttpClient {
 
 impl HttpClient {
     /// A client for `target`, without a terminal key yet. Refuses a URL that
-    /// is not plain HTTP to a loopback address (S9b-3).
+    /// is not plain HTTP to a loopback IP address (S9b-3). Redirects are not
+    /// followed, so every request (status, register, events) goes to that
+    /// address.
     pub fn new(target: &SharedTarget) -> Result<Self, ServerError> {
         let base = Url::parse(&target.url).map_err(|e| invalid(format!("{}: {e}", target.url)))?;
         if base.scheme() != "http" {
@@ -56,8 +58,10 @@ impl HttpClient {
         let loopback = match base.host() {
             Some(Host::Ipv4(ip)) => IpAddr::V4(ip).is_loopback(),
             Some(Host::Ipv6(ip)) => IpAddr::V6(ip).is_loopback(),
-            Some(Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
-            None => false,
+            // A name, `localhost` included, may resolve elsewhere (hosts
+            // file, DNS): only a loopback address is a loopback route
+            // (#485 owner).
+            Some(Host::Domain(_)) | None => false,
         };
         if !loopback {
             return Err(invalid(format!(
@@ -65,8 +69,12 @@ impl HttpClient {
                 target.url
             )));
         }
+        // No redirects: a redirect would resend a code or a key to a
+        // destination whose address and serviceId were never checked
+        // (#485 Codex).
         let http = reqwest::Client::builder()
             .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| ServerError::new(ErrorCode::Internal, format!("http client: {e}")))?;
         Ok(Self {

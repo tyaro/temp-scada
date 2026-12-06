@@ -118,23 +118,20 @@ impl ServerCore {
     /// §3-6). The previous code stops working. An operation of the server's
     /// terminal: it is not offered over HTTP.
     pub fn issue_enrollment_code(&self) -> Result<EnrollmentCode, ServerError> {
-        self.shared.ensure_live()?;
-        self.shared.lock_terminals().issue_code(Instant::now())
+        self.shared.open_terminals()?.issue_code(Instant::now())
     }
 
     /// The registered terminals, revoked ones included, with the number of
     /// subscriptions each has open. An operation of the server's terminal.
     pub fn terminals(&self) -> Result<Vec<TerminalInfo>, ServerError> {
-        self.shared.ensure_live()?;
-        Ok(self.shared.lock_terminals().list())
+        Ok(self.shared.open_terminals()?.list())
     }
 
     /// Revokes a terminal: its key is refused from now on and its open
     /// subscriptions end with `unknown_terminal`. An operation of the
     /// server's terminal.
     pub fn revoke_terminal(&self, id: TerminalId) -> Result<(), ServerError> {
-        self.shared.ensure_live()?;
-        self.shared.lock_terminals().revoke(id)
+        self.shared.open_terminals()?.revoke(id)
     }
 
     pub(crate) fn shared(&self) -> Arc<Shared> {
@@ -155,6 +152,10 @@ impl ServerCore {
     fn shutdown(&mut self) {
         self.shared.stopped.store(true, Ordering::SeqCst);
         self.shared.lock_live().take();
+        // Waits for a registry update in progress to be stored, and refuses
+        // later ones, before the profile is released for the next start
+        // (#485 owner).
+        self.shared.lock_terminals().close();
         self.lock.take();
     }
 }
@@ -177,24 +178,26 @@ impl Shared {
         self.terminals.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn ensure_live(&self) -> Result<(), ServerError> {
-        if self.lock_live().is_none() {
+    /// The registry, unless the core has stopped. The check and the update
+    /// are under the same lock as the stop's close, so no update is stored
+    /// after the profile's exclusion is released.
+    fn open_terminals(&self) -> Result<MutexGuard<'_, Registry>, ServerError> {
+        let registry = self.lock_terminals();
+        if registry.is_closed() {
             return Err(ServerError::stopped());
         }
-        Ok(())
+        Ok(registry)
     }
 
     pub(crate) fn register(
         &self,
         request: &RegisterRequest,
     ) -> Result<RegisterResponse, ServerError> {
-        self.ensure_live()?;
-        self.lock_terminals().register(request, Instant::now())
+        self.open_terminals()?.register(request, Instant::now())
     }
 
     pub(crate) fn authenticate(&self, key: &str) -> Result<TerminalId, ServerError> {
-        self.ensure_live()?;
-        self.lock_terminals().authenticate(key)
+        self.open_terminals()?.authenticate(key)
     }
 
     pub(crate) fn is_active_terminal(&self, id: TerminalId) -> bool {

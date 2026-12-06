@@ -16,6 +16,7 @@
 //! way to tell the server's operator from another local process.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
@@ -24,6 +25,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use tokio::sync::watch;
 
 use crate::core::{Shared, Subscription};
 use crate::error::{ErrorCode, ServerError};
@@ -96,18 +98,23 @@ async fn register(
 
 /// The key is checked and the subscription taken before the upgrade, so a
 /// refused terminal or a stopped core answers with the error envelope.
+///
+/// The revocation watcher is installed before the key is checked: a
+/// revocation after the check marks the watcher changed, so `forward` checks
+/// the terminal again before it sends anything (#485 Codex).
 async fn events(
     State(shared): State<Arc<Shared>>,
     headers: HeaderMap,
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
+    let revocations = shared.revocations();
     let key = bearer(&headers).ok_or_else(unknown_terminal)?;
     let terminal = shared.authenticate(key)?;
     let upgrade =
         upgrade.map_err(|e| ServerError::new(ErrorCode::InvalidRequest, e.body_text()))?;
     let subscription = shared.subscribe()?;
     let connection = Connection::open(Arc::clone(&shared), terminal);
-    Ok(upgrade.on_upgrade(move |socket| forward(socket, subscription, connection)))
+    Ok(upgrade.on_upgrade(move |socket| forward(socket, subscription, connection, revocations)))
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
@@ -138,35 +145,49 @@ impl Drop for Connection {
     }
 }
 
+/// The longest one frame may wait on a terminal that does not read. After
+/// it the connection is dropped, so a stuck terminal holds neither a
+/// revocation nor a stop longer than this (#485 owner).
+pub const SEND_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Sends the subscription as JSON text frames. Ends with a normal close when
 /// the core stops, and with [`CLOSE_UNKNOWN_TERMINAL`] when the terminal is
-/// revoked.
-async fn forward(mut socket: WebSocket, mut subscription: Subscription, connection: Connection) {
-    let mut revocations = connection.shared.revocations();
-    let mut watching = true;
+/// revoked. The watcher was installed before the key was checked, so a
+/// revocation since then is seen before the first frame.
+async fn forward(
+    mut socket: WebSocket,
+    mut subscription: Subscription,
+    connection: Connection,
+    mut revocations: watch::Receiver<u64>,
+) {
     loop {
         tokio::select! {
+            // A pending revocation is looked at before the next event.
+            biased;
+            () = revoked(&mut revocations, &connection) => {
+                let frame = CloseFrame {
+                    code: CLOSE_UNKNOWN_TERMINAL,
+                    reason: ErrorCode::UnknownTerminal.as_str().into(),
+                };
+                send(&mut socket, Message::Close(Some(frame))).await;
+                return;
+            }
             event = subscription.next() => {
                 let Some(event) = event else {
-                    let _ = socket.send(Message::Close(None)).await;
+                    send(&mut socket, Message::Close(None)).await;
                     return;
                 };
                 let Ok(text) = serde_json::to_string(&event) else {
                     return;
                 };
-                if socket.send(Message::Text(text.into())).await.is_err() {
-                    return;
-                }
-            }
-            changed = revocations.changed(), if watching => {
-                if changed.is_err() {
-                    watching = false;
-                } else if !connection.shared.is_active_terminal(connection.terminal) {
-                    let frame = CloseFrame {
-                        code: CLOSE_UNKNOWN_TERMINAL,
-                        reason: ErrorCode::UnknownTerminal.as_str().into(),
-                    };
-                    let _ = socket.send(Message::Close(Some(frame))).await;
+                // A revocation while the frame waits on the terminal drops
+                // the connection at once.
+                let sent = tokio::select! {
+                    biased;
+                    () = revoked(&mut revocations, &connection) => false,
+                    sent = send(&mut socket, Message::Text(text.into())) => sent,
+                };
+                if !sent {
                     return;
                 }
             }
@@ -176,4 +197,26 @@ async fn forward(mut socket: WebSocket, mut subscription: Subscription, connecti
             },
         }
     }
+}
+
+/// Resolves once the terminal is no longer active. Pends for ever if the
+/// revocations cannot change any more.
+async fn revoked(revocations: &mut watch::Receiver<u64>, connection: &Connection) {
+    loop {
+        if revocations.changed().await.is_err() {
+            return std::future::pending().await;
+        }
+        if !connection.shared.is_active_terminal(connection.terminal) {
+            return;
+        }
+    }
+}
+
+/// Sends one frame within [`SEND_TIMEOUT`]; `false` when it failed or timed
+/// out.
+async fn send(socket: &mut WebSocket, message: Message) -> bool {
+    matches!(
+        tokio::time::timeout(SEND_TIMEOUT, socket.send(message)).await,
+        Ok(Ok(()))
+    )
 }
