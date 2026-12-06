@@ -1,6 +1,12 @@
 <script lang="ts">
   import type { TableShape } from "./project";
-  import { tableCellBoxes, tableEdges } from "./table";
+  import {
+    tableActionBoxes,
+    tableCellBoxes,
+    tableEdges,
+    tableGridHeight,
+    tableSelectableRows,
+  } from "./table";
   import { TEXT_FONT } from "./text-layout";
   import type { TagReadings } from "./tag-presentation";
   import { tableCellView, type TableSlotResolver } from "./table-cell-slot";
@@ -31,7 +37,18 @@
   const PADDING = 4;
   const boxes = $derived(tableCellBoxes(shape, width, height));
   const xs = $derived(tableEdges(shape.columns, width));
-  const ys = $derived(tableEdges(shape.rows, height));
+  // 一括のボタン（#312 W4b）は配置の矩形の下端の帯に描き、格子はその上に描く。
+  const gridHeight = $derived(tableGridHeight(shape, height));
+  const ys = $derived(tableEdges(shape.rows, gridHeight));
+  const selectable = $derived(tableSelectableRows(shape));
+  const actionBoxes = $derived(tableActionBoxes(shape, width, height));
+  /** 選択の列のチェックの箱の一辺（セルに収まる大きさ、文字サイズまで）。 */
+  function checkSize(boxWidth: number, boxHeight: number) {
+    return Math.max(
+      0,
+      Math.min(shape.style.fontSize, boxWidth - 4, boxHeight - 4),
+    );
+  }
   const anchor = $derived(
     shape.style.align === "left"
       ? "start"
@@ -49,7 +66,7 @@
   const grid = $derived.by(() => {
     if (!shape.border) return "";
     const inner = [
-      ...xs.slice(1, -1).map((x) => `M${x} 0V${height}`),
+      ...xs.slice(1, -1).map((x) => `M${x} 0V${gridHeight}`),
       ...ys.slice(1, -1).map((y) => `M0 ${y}H${width}`),
     ];
     return inner.join("");
@@ -64,7 +81,7 @@
   {#if shape.background}<rect
       data-table-background
       {width}
-      {height}
+      height={gridHeight}
       fill={shape.background}
     />{/if}
   {#each boxes as box (`${box.row}:${box.column}`)}
@@ -114,6 +131,21 @@
             view.stateFill ? undefined : view.blink,
           )}>{view.text}</text
         >{/if}
+      {#if shape.select?.column === box.column && selectable[box.row]}
+        <!-- 行を選ぶチェック（#312 W4b）。選択の状態は W4c で持つので未選択の見た目。 -->
+        {@const size = checkSize(box.width, box.height)}
+        <rect
+          data-table-select-box={box.row}
+          x={(box.width - size) / 2}
+          y={(box.height - size) / 2}
+          width={size}
+          height={size}
+          rx={2}
+          fill="var(--banto-surface)"
+          stroke="var(--banto-text-muted)"
+          stroke-width={1}
+        />
+      {/if}
     </svg>
   {/each}
   {#if shape.border}
@@ -129,10 +161,45 @@
       x={shape.border.width / 2}
       y={shape.border.width / 2}
       width={Math.max(0, width - shape.border.width)}
-      height={Math.max(0, height - shape.border.width)}
+      height={Math.max(0, gridHeight - shape.border.width)}
       fill="none"
       stroke={color ?? shape.border.color}
       stroke-width={shape.border.width}
     />
   {/if}
+  {#each actionBoxes as action (action.index)}
+    <!-- 一括のボタン（#312 W4b）。押下・確認の小窓は W4c。それまで押せない見た目。 -->
+    <svg
+      x={action.x}
+      y={action.y}
+      width={action.width}
+      height={action.height}
+      overflow="hidden"
+      data-table-action={action.index}
+      aria-disabled="true"
+    >
+      <title>{action.label}</title>
+      <rect
+        x={0.5}
+        y={0.5}
+        width={Math.max(0, action.width - 1)}
+        height={Math.max(0, action.height - 1)}
+        rx={4}
+        fill="var(--banto-surface)"
+        stroke="var(--banto-border)"
+        stroke-width={1}
+      />
+      <text
+        data-table-action-label
+        x={action.width / 2}
+        y={action.height / 2}
+        dominant-baseline="central"
+        text-anchor="middle"
+        font-family={TEXT_FONT}
+        font-size={Math.min(shape.style.fontSize, action.height * 0.7)}
+        font-weight={shape.style.fontWeight}
+        fill="var(--banto-text-muted)">{action.label}</text
+      >
+    </svg>
+  {/each}
 </g>

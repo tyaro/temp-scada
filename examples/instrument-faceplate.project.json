@@ -361,6 +361,89 @@
             },
             "background": "#ffffff"
           }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000602",
+          "order": 13,
+          "x": 40,
+          "y": 424,
+          "width": 360,
+          "height": 108,
+          "rotation": 0,
+          "fill": "#0f172a",
+          "shape": {
+            "type": "table",
+            "columns": [1, 2, 2],
+            "rows": [1, 1, 1],
+            "cells": [
+              [
+                {
+                  "text": "選択"
+                },
+                {
+                  "text": "機器"
+                },
+                {
+                  "text": "モード"
+                }
+              ],
+              [
+                {
+                  "text": ""
+                },
+                {
+                  "text": "TIC-01"
+                },
+                {
+                  "text": "",
+                  "equipmentSlot": {
+                    "equipmentId": "0199f900-0000-7000-8000-000000000201",
+                    "slotName": "mode"
+                  }
+                }
+              ],
+              [
+                {
+                  "text": ""
+                },
+                {
+                  "text": "TIC-02"
+                },
+                {
+                  "text": "",
+                  "equipmentSlot": {
+                    "equipmentId": "0199f900-0000-7000-8000-000000000202",
+                    "slotName": "mode"
+                  }
+                }
+              ]
+            ],
+            "style": {
+              "fontSize": 14,
+              "fontWeight": "normal",
+              "align": "center"
+            },
+            "border": {
+              "color": "#94a3b8",
+              "width": 1
+            },
+            "background": "#ffffff",
+            "select": {
+              "column": 0
+            },
+            "actions": [
+              {
+                "label": "MAN にする",
+                "slotName": "mode",
+                "buttonIndex": 0
+              },
+              {
+                "label": "AUTO にする",
+                "slotName": "mode",
+                "buttonIndex": 1
+              }
+            ]
+          }
         }
       ],
       "background": "#f8fafc",

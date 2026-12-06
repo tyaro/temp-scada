@@ -1,3 +1,4 @@
+import { parseTableBatch } from "./table-batch";
 import { parseTableCellStates } from "./table-cell-states";
 import { parseLineArrow } from "../../line-arrow";
 import { normalizeTextNewlines } from "../../text-content";
@@ -276,13 +277,8 @@ export function objectFormCommand(
       style: { fontSize, fontWeight, align },
       ...(border ? { border } : {}),
       ...(background ? { background } : {}),
-      // 行の選択と一括の操作（#312 W4a）は Inspector の欄がまだ無いので保つ。
-      ...(selected.shape.select
-        ? { select: structuredClone(selected.shape.select) }
-        : {}),
-      ...(selected.shape.actions
-        ? { actions: structuredClone(selected.shape.actions) }
-        : {}),
+      // 行の選択と一括の操作（#312 W4b）。Symbol 定義の表には持たせない。
+      ...(context.definition ? {} : parseTableBatch(data, columns)),
     };
   }
   if (selected.shape.type === "symbol") {
