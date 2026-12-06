@@ -82,6 +82,8 @@ pub const RUNTIME_ONLY: &[&str] = &[
     "runtime_recording_context",
     "runtime_alarm_status",
     "operation_write",
+    "operation_write_batch",
+    "operation_write_batch_cancel",
     "operation_view",
     "operation_history",
     "operation_key_status",

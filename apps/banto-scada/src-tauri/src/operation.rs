@@ -43,9 +43,9 @@ use scada_host::operation_db::{
 };
 use scada_host::operation_key::{self, WriteKey, WriteKeyStore};
 use scada_host::operation_write::{
-    self, check_shape, reason, HubAccess, OperationEnv, OperationHistory, OperationHistoryRequest,
-    OperationView, OperationViewRequest, OperationWrite, OperationWriteRequest, ViewContext,
-    WriteResult, WRITE_TIMEOUT,
+    self, check_shape, reason, BatchControl, HubAccess, OperationEnv, OperationHistory,
+    OperationHistoryRequest, OperationView, OperationViewRequest, OperationWrite,
+    OperationWriteRequest, ViewContext, WriteResult, WRITE_TIMEOUT,
 };
 use scada_host::recording_runtime::NO_DATA_DIR;
 use serde::Serialize;
@@ -84,6 +84,10 @@ pub struct OperationState {
     key_lock: tokio::sync::Mutex<()>,
     /// The retention loop of the open record (O4a), stopped at `close`.
     retention_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// The control of the batch this terminal runs (#312 W4c), for
+    /// `operation_write_batch_cancel`. The hold that makes every other write
+    /// `busy` is the host's (`OperationLog::begin_batch`), not this.
+    batch: Mutex<Option<Arc<BatchControl>>>,
 }
 
 impl OperationState {
@@ -119,6 +123,7 @@ impl OperationState {
                     keys,
                     key_lock: tokio::sync::Mutex::new(()),
                     retention_task: Mutex::new(Some(task)),
+                    batch: Mutex::new(None),
                 }
             }
             Err(error) => {
@@ -134,7 +139,41 @@ impl OperationState {
             keys: Err(NO_KEY_STORE),
             key_lock: tokio::sync::Mutex::new(()),
             retention_task: Mutex::new(None),
+            batch: Mutex::new(None),
         }
+    }
+
+    /// Keep `control` as the running batch's unless one is kept already
+    /// (that batch's own run refuses this one `busy`). `true` when kept.
+    pub(crate) fn keep_batch(&self, control: &Arc<BatchControl>) -> bool {
+        let mut batch = self.batch.lock().unwrap_or_else(|e| e.into_inner());
+        if batch.is_some() {
+            return false;
+        }
+        *batch = Some(control.clone());
+        true
+    }
+
+    /// Forget `control` when it is the kept one.
+    pub(crate) fn release_batch(&self, control: &Arc<BatchControl>) {
+        let mut batch = self.batch.lock().unwrap_or_else(|e| e.into_inner());
+        if batch
+            .as_ref()
+            .is_some_and(|kept| Arc::ptr_eq(kept, control))
+        {
+            *batch = None;
+        }
+    }
+
+    /// Cancel the running batch: no further row is sent. `false` when none
+    /// runs.
+    pub(crate) fn cancel_batch(&self) -> bool {
+        let batch = self.batch.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(control) = batch.as_ref() else {
+            return false;
+        };
+        control.cancel();
+        true
     }
 
     /// Hold the key lock (tests keep a key change waiting with it).
@@ -253,10 +292,24 @@ pub async fn operation_write(
         Ok(log) => log,
         Err(why) => return Ok(unrecordable(&request, why)),
     };
-    let endpoint = read_endpoint(&host);
+    let context = write_context(&mode, &startup, &auth, &operations, &host, log);
+    Ok(operation_write::operation_write(&context, &request).await)
+}
+
+/// The context of a write of the Runtime window: a single write and every
+/// row of a batch (#312 W4c).
+pub(crate) fn write_context<'a>(
+    mode: &AppMode,
+    startup: &'a StartupProject,
+    auth: &AuthState,
+    operations: &OperationState,
+    host: &NativeHost,
+    log: Arc<OperationLog>,
+) -> OperationWrite<'a> {
+    let endpoint = read_endpoint(host);
     let write = operations.write_key(&log);
     let read = host.bootstrap.rest_client().ok().flatten();
-    let context = OperationWrite {
+    OperationWrite {
         env: Arc::new(HostEnv {
             runtime: matches!(*mode, AppMode::Runtime { .. }),
         }),
@@ -272,8 +325,7 @@ pub async fn operation_write(
             write,
             timeout: WRITE_TIMEOUT,
         },
-    };
-    Ok(operation_write::operation_write(&context, &request).await)
+    }
 }
 
 /// `operation_view`: the operation rows of one equipment for the Runtime

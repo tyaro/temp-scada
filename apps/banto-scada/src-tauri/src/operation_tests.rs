@@ -8,6 +8,7 @@ use crate::mode_tests::{app, invoke, runtime_mode, TempDir};
 use crate::operation::{OperationState, OPERATIONS_DB};
 use scada_host::operation_db::{Outcome, RecordState};
 use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
 const SCREEN: &str = "0199d301-0000-7000-8000-000000000001";
@@ -583,4 +584,142 @@ fn a_key_change_waiting_while_the_admin_logs_out_changes_nothing() {
             assert_eq!(log.key(), None);
         }
     }
+}
+
+const INSTRUMENT: &str = include_str!("../../../../examples/instrument-faceplate.project.json");
+
+/// Writes the instrument sample as the startup file and returns the batch
+/// request of its mode table's 「MAN にする」 for TIC-01 and TIC-02 (#312 W4c).
+fn batch_startup(mode: &AppMode) -> Value {
+    let AppMode::Runtime { project_path } = mode else {
+        unreachable!()
+    };
+    std::fs::write(project_path, INSTRUMENT).unwrap();
+    let doc: Value = serde_json::from_str(INSTRUMENT).unwrap();
+    json!({
+        "projectId": doc["manifest"]["projectId"],
+        "projectDigest": scada_host::alarm_project::file_hash(INSTRUMENT.as_bytes()),
+        "screenId": "0199f900-0000-7000-8000-000000000002",
+        "objectId": "0199f900-0000-7000-8000-000000000602",
+        "actionIndex": 0,
+        "rows": [
+            {"row": 1, "equipmentId": "0199f900-0000-7000-8000-000000000201",
+             "slotName": "mode", "expectedValue": 1},
+            {"row": 2, "equipmentId": "0199f900-0000-7000-8000-000000000202",
+             "slotName": "mode", "expectedValue": 1},
+        ],
+    })
+}
+
+fn collect_progress(app: &tauri::App<tauri::test::MockRuntime>) -> Arc<Mutex<Vec<Value>>> {
+    use tauri::Listener;
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = events.clone();
+    app.listen_any(crate::operation_batch::BATCH_PROGRESS_EVENT, move |event| {
+        sink.lock()
+            .unwrap()
+            .push(serde_json::from_str(event.payload()).unwrap());
+    });
+    events
+}
+
+/// No saved Hub: every row is checked and recorded `catalog_unavailable`,
+/// which does not stop the batch; each row's start and result are emitted
+/// in order.
+#[test]
+fn a_runtime_batch_without_a_hub_runs_every_row_and_emits_its_progress() {
+    let dir = TempDir::new();
+    let mode = runtime_mode(&dir);
+    let request = batch_startup(&mode);
+    let (app, webview) = app(&dir, mode, "runtime");
+    let events = collect_progress(&app);
+
+    let result = invoke(
+        &webview,
+        "operation_write_batch",
+        json!({"request": request}),
+    )
+    .unwrap();
+    assert_eq!(result["reason"], Value::Null, "{result}");
+    assert_eq!(result["stoppedAt"], Value::Null, "{result}");
+    let rows = result["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, number) in rows.iter().zip([1, 2]) {
+        assert_eq!(row["row"], number);
+        assert_eq!(row["outcome"], "refused", "{row}");
+        assert_eq!(row["reason"], "catalog_unavailable", "{row}");
+        assert!(row["recordId"].is_string(), "{row}");
+    }
+    let events = events.lock().unwrap();
+    let seen: Vec<(Value, Value, bool)> = events
+        .iter()
+        .map(|event| {
+            assert_eq!(event["total"], 2);
+            (
+                event["index"].clone(),
+                event["row"].clone(),
+                event["result"].is_null(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        vec![
+            (json!(0), json!(1), true),
+            (json!(0), json!(1), false),
+            (json!(1), json!(2), true),
+            (json!(1), json!(2), false),
+        ]
+    );
+    assert_eq!(events[1]["result"]["reason"], "catalog_unavailable");
+    // Nothing runs after the command: the cancel has nothing to stop.
+    assert_eq!(
+        invoke(&webview, "operation_write_batch_cancel", json!({})).unwrap(),
+        json!(false)
+    );
+}
+
+/// The confirmed list was made against another Project: no row is sent,
+/// every row is recorded `project_changed`, and no progress is emitted.
+#[test]
+fn a_batch_against_another_digest_is_refused_whole() {
+    let dir = TempDir::new();
+    let mode = runtime_mode(&dir);
+    let mut request = batch_startup(&mode);
+    request["projectDigest"] = json!("0".repeat(64));
+    let (app, webview) = app(&dir, mode, "runtime");
+    let events = collect_progress(&app);
+
+    let result = invoke(
+        &webview,
+        "operation_write_batch",
+        json!({"request": request}),
+    )
+    .unwrap();
+    assert_eq!(result["reason"], "project_changed", "{result}");
+    let rows = result["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows
+        .iter()
+        .all(|row| row["reason"] == "project_changed" && row["recordId"].is_string()));
+    assert!(events.lock().unwrap().is_empty());
+}
+
+/// A malformed batch (no rows) is `invalid_request` without rows or record.
+#[test]
+fn an_empty_batch_is_invalid_request() {
+    let dir = TempDir::new();
+    let mode = runtime_mode(&dir);
+    let mut request = batch_startup(&mode);
+    request["rows"] = json!([]);
+    let (_app, webview) = app(&dir, mode, "runtime");
+
+    let result = invoke(
+        &webview,
+        "operation_write_batch",
+        json!({"request": request}),
+    )
+    .unwrap();
+    assert_eq!(result["reason"], "invalid_request", "{result}");
+    assert_eq!(result["rows"], json!([]));
 }

@@ -7,6 +7,7 @@ mod close;
 mod control;
 mod history;
 mod operation;
+mod operation_batch;
 mod project;
 mod recording;
 mod runtime;
@@ -432,6 +433,8 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             hub_catalog,
             close::app_close_reply,
             operation::operation_write,
+            operation_batch::operation_write_batch,
+            operation_batch::operation_write_batch_cancel,
             operation::operation_view,
             operation::operation_history,
             operation::operation_key_status,

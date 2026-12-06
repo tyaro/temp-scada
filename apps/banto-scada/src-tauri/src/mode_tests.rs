@@ -102,8 +102,9 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // (`operation_retention_set`) and the record size
     // (`operation_record_size`), and the live trend's 3
     // (`history_live_start`, `runtime_history_live_start`,
-    // `history_live_stop`).
-    assert_eq!(listed.len(), 75);
+    // `history_live_stop`), and the batch write's 2
+    // (`operation_write_batch`, `operation_write_batch_cancel`).
+    assert_eq!(listed.len(), 77);
 }
 
 #[test]
@@ -531,6 +532,15 @@ fn runtime_only_calls() -> Vec<(&'static str, Value)> {
                 "objectId": "o", "equipmentId": "e", "slotName": "x",
                 "buttonIndex": 0, "expectedValue": true}}),
         ),
+        (
+            "operation_write_batch",
+            json!({"request": {
+                "projectId": "p", "projectDigest": "d", "screenId": "s",
+                "objectId": "o", "actionIndex": 0, "rows": [{
+                    "row": 1, "equipmentId": "e", "slotName": "x",
+                    "expectedValue": true}]}}),
+        ),
+        ("operation_write_batch_cancel", json!({})),
         ("operation_view", json!({"request": {"equipmentId": "e"}})),
         ("operation_history", json!({"request": {}})),
         ("operation_key_status", json!({})),
