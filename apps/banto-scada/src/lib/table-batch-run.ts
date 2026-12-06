@@ -81,6 +81,8 @@ export interface BatchRowView {
   name: string;
   /** 書くボタンの見出し（書けない行は null）。 */
   buttonLabel: string | null;
+  /** 送る値（書けない行は null）。見出しは値を表すとは限らないので確認に出す。 */
+  value: boolean | number | null;
   state: BatchRowState;
 }
 
@@ -91,6 +93,7 @@ export function plannedRows(rows: readonly BatchPlanRow[]): BatchRowView[] {
     code: row.code,
     name: row.name,
     buttonLabel: row.buttonLabel,
+    value: row.value,
     state: row.blocked ? { kind: "blocked" } : { kind: "planned" },
   }));
 }
@@ -142,6 +145,12 @@ export function applyBatchResult(
     const { row: _row, ...write } = answer;
     return { ...view, state: { kind: "done", result: write, final: true } };
   });
+}
+
+/** 書く値の文。単発の確認と同じ「見出し（値）」（#476 レビュー）。 */
+export function batchValueText(view: BatchRowView): string {
+  if (view.buttonLabel === null || view.value === null) return "—";
+  return `${view.buttonLabel}（${String(view.value)}）`;
 }
 
 /** 行の状態の文。 */

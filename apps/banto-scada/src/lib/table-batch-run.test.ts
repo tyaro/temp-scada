@@ -10,6 +10,7 @@ import {
   batchRowText,
   batchRowTone,
   batchSummaryText,
+  batchValueText,
   normalizeSelection,
   plannedRows,
   toggleTableRow,
@@ -102,6 +103,11 @@ describe("batch row views", () => {
       "書けない: 項目が見つかりません",
     );
     expect(batchRowTone(rows[1]!)).toBe("warn");
+    expect(rows.map((row) => batchValueText(row))).toEqual([
+      "MAN（1）",
+      "—",
+      "MAN（1）",
+    ]);
   });
 
   it("follows progress and lets the answer decide", () => {

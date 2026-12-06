@@ -17,6 +17,7 @@
     batchRowText,
     batchRowTone,
     batchSummaryText,
+    batchValueText,
     plannedRows,
     type BatchRowView,
     type TablePlacement,
@@ -137,9 +138,6 @@
     event.preventDefault();
     if (event.key === "Enter" && !event.repeat) void execute();
   }
-  function valueText(view: BatchRowView): string {
-    return view.buttonLabel ?? "—";
-  }
 </script>
 
 <Modal
@@ -203,7 +201,7 @@
                 ><strong>{view.code || "（機器なし）"}</strong>
                 {view.name}</td
               >
-              <td>{valueText(view)}</td>
+              <td>{batchValueText(view)}</td>
               <td data-table-batch-row-text
                 >{batchRowText(view, blockedOf.get(view.row))}</td
               >

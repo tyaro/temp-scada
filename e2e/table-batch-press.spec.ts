@@ -78,7 +78,7 @@ for (const theme of ["light", "dark"] as const)
     const rows = dialog(page).locator("[data-table-batch-row]");
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(0)).toContainText("TIC-01");
-    await expect(rows.nth(0)).toContainText("MAN");
+    await expect(rows.nth(0)).toContainText("MAN（1）");
     await expect(rows.nth(0)).toContainText("送る");
     await expect(
       dialog(page).locator("[data-operation-simulated]"),
