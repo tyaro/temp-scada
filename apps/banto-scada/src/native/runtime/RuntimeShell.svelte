@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { StatusBadge } from "@banto/ui";
   import AuthControls from "../auth/AuthControls.svelte";
   import CloseConfirm from "../CloseConfirm.svelte";
@@ -34,6 +35,7 @@
   } from "../../lib/history/workspace-model";
   import RuntimeOperator from "./RuntimeOperator.svelte";
   import { createOperationHost } from "../../lib/operation-faceplate";
+  import { createBatchHost } from "../../lib/operation-batch";
   import OperationSettingsWindow from "./OperationSettingsWindow.svelte";
   import OperationHistoryWindow from "./OperationHistoryWindow.svelte";
   import { createOperationHistoryHost } from "../../lib/operation-history";
@@ -85,6 +87,11 @@
           (command, args) => invoke(command, args),
           loaded.project.manifest.projectId,
           loaded.projectDigest,
+          // 一括の進み具合は呼んだ webview にだけ届く（#312 W4c・W4d）。
+          createBatchHost(
+            (command, args) => invoke(command, args),
+            (event, handler) => getCurrentWebview().listen(event, handler),
+          ),
         )
       : undefined,
   );

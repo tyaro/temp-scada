@@ -17,6 +17,7 @@ import {
   type WriteResult,
 } from "./operation";
 import type { SlotPresentation } from "./slot-presentation";
+import type { BatchHost } from "./operation-batch";
 
 /** Runtime の host（command `operation_view`・`operation_write`）と、起動時の Project。 */
 export interface OperationHost {
@@ -26,6 +27,8 @@ export interface OperationHost {
   projectDigest: string;
   view(equipmentId: string): Promise<OperationView>;
   write(request: OperationWriteRequest): Promise<WriteResult>;
+  /** 選んで一括（screen-write-entry §6、#312 W4d）。無ければ一括のボタンは押せない。 */
+  batch?: BatchHost;
 }
 
 type Invoke = (
@@ -37,11 +40,13 @@ export function createOperationHost(
   invoke: Invoke,
   projectId: string,
   projectDigest: string,
+  batch?: BatchHost,
 ): OperationHost {
   return {
     simulated: false,
     projectId,
     projectDigest,
+    batch,
     view: async (equipmentId) =>
       (await invoke("operation_view", {
         request: { equipmentId },

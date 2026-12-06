@@ -27,6 +27,8 @@
     type PressWriteRequest,
   } from "../press-write";
   import PreviewWindow from "./PreviewWindow.svelte";
+  import TableBatchDialog from "./TableBatchDialog.svelte";
+  import type { TablePlacement } from "../table-batch-run";
   import type { EquipmentContext } from "../symbol-slots";
   import type {
     OperationHost,
@@ -43,12 +45,15 @@
     onretiretrend,
     operations,
     onpressresult,
+    onbatchselect,
     pickerNote = "プレビュー専用の読取表示です。位置やサイズは保存せず、画面切替・編集復帰・Project読込で閉じます。",
   }: {
     /** 検索の窓の説明文。既定は Editor の表示プレビュー向け（Runtime は運転表示が渡す）。 */
     pickerNote?: string;
     /** 画面の要素から書いた結果（#312 W1b）。`ok` は null、それ以外は印の文。 */
     onpressresult?: (request: PressWriteRequest, text: string | null) => void;
+    /** 一括の確認の小窓で全選択・全解除したとき（表の選択を替える、#312 W4d）。 */
+    onbatchselect?: (placement: TablePlacement, rows: number[]) => void;
     /** Runtime の host の運転操作（段階3 §8）。Editor では模擬の host（O3c-2）。 */
     operations?: OperationHost;
     onopentrend?: (screenId: string, objectId: string, token: object) => void;
@@ -338,6 +343,27 @@
           );
       });
   }
+  // 選んで一括の確認の小窓（#312 W4d）。画面に 1 つ。
+  let batch = $state<{
+    placement: TablePlacement;
+    actionIndex: number;
+    selected: number[];
+    origin: FocusOrigin;
+  } | null>(null);
+  /**
+   * 画面直下の表の一括のボタンを押したとき（screen-write-entry §6）。開いている
+   * 小窓の操作は取り消し、確認の小窓を開く。一括の host が無ければ何もしない。
+   */
+  export function showTableBatch(
+    placement: TablePlacement,
+    actionIndex: number,
+    selected: readonly number[],
+    origin: FocusOrigin,
+  ) {
+    if (!active || !operations?.batch || batch) return;
+    for (const controller of Object.values(controllers)) controller?.cancel();
+    batch = { placement, actionIndex, selected: [...selected], origin };
+  }
 </script>
 
 <div class="popup-area" bind:this={root} role="group" aria-label="小窓表示領域">
@@ -387,6 +413,23 @@
     />
   {/each}
 </div>
+{#if batch && operations}
+  {@const current = batch}
+  <TableBatchDialog
+    {project}
+    host={operations}
+    placement={current.placement}
+    actionIndex={current.actionIndex}
+    selected={current.selected}
+    onselect={(rows) => {
+      if (batch) batch.selected = rows;
+      onbatchselect?.(current.placement, rows);
+    }}
+    onclose={() => (batch = null)}
+    focusFallback={() =>
+      current.origin.isConnected ? (current.origin as HTMLElement) : null}
+  />
+{/if}
 <Modal
   open={picker}
   title={pickerKind === "screen" ? "画面を小窓で表示確認" : "機器一覧"}

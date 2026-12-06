@@ -233,28 +233,39 @@ export function parseBatchProgress(payload: unknown): BatchProgress | null {
 }
 
 /**
+ * この webview で進み具合を購読している一括があるか。イベントに実行の ID が
+ * 無いので、同じ webview で購読を重ねない（#475 オーナーの要望）。2 つ目は
+ * host が `busy` で 1 行も送らないので、購読せずに答えだけを受ける。
+ */
+let progressSubscribed = false;
+
+/**
  * Tauri の invoke・listen から作る。listen は呼んだ webview の
  * `getCurrentWebview().listen`（host は呼んだ webview にだけ送る）。購読は
  * 実行の前に始め、答えが返ったら外す（最後の進み具合が答えより遅れて届いても、
  * 答えの `rows` が正）。
  */
 export function createBatchHost(invoke: Invoke, listen: Listen): BatchHost {
+  const call = async (request: OperationWriteBatchRequest) =>
+    (await invoke("operation_write_batch", { request })) as BatchResult;
   return {
     simulated: false,
     run: async (request, onProgress) => {
-      const unlisten = await listen<unknown>(
-        BATCH_PROGRESS_EVENT,
-        ({ payload }) => {
-          const progress = parseBatchProgress(payload);
-          if (progress) onProgress(progress);
-        },
-      );
+      if (progressSubscribed) return call(request);
+      progressSubscribed = true;
+      let unlisten: (() => void) | undefined;
       try {
-        return (await invoke("operation_write_batch", {
-          request,
-        })) as BatchResult;
+        unlisten = await listen<unknown>(
+          BATCH_PROGRESS_EVENT,
+          ({ payload }) => {
+            const progress = parseBatchProgress(payload);
+            if (progress) onProgress(progress);
+          },
+        );
+        return await call(request);
       } finally {
-        unlisten();
+        unlisten?.();
+        progressSubscribed = false;
       }
     },
     cancel: async () => (await invoke("operation_write_batch_cancel")) === true,

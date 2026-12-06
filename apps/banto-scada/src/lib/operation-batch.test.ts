@@ -493,4 +493,41 @@ describe("createBatchHost", () => {
     ]);
     expect(parseBatchProgress(null)).toBe(null);
   });
+
+  it("does not subscribe twice in the same webview (#475 owner)", async () => {
+    const listeners: ((event: { payload: unknown }) => void)[] = [];
+    let release: (value: unknown) => void = () => {};
+    const first = new Promise((resolve) => (release = resolve));
+    const busy = { reason: "busy", stoppedAt: null, rows: [] };
+    let calls = 0;
+    const host = createBatchHost(
+      async () => (++calls === 1 ? first : busy),
+      async (_event, listener) => {
+        listeners.push(listener as (typeof listeners)[number]);
+        return () => listeners.splice(listeners.indexOf(listener as never), 1);
+      },
+    );
+    const seen: BatchProgress[] = [];
+    const other: BatchProgress[] = [];
+    const running = host.run(
+      { rows: [] } as unknown as OperationWriteBatchRequest,
+      (item) => seen.push(item),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    // 2 つ目は購読せずに答えだけを受ける（host は busy）。
+    expect(
+      await host.run(
+        { rows: [] } as unknown as OperationWriteBatchRequest,
+        (item) => other.push(item),
+      ),
+    ).toBe(busy);
+    expect(listeners).toHaveLength(1);
+    listeners[0]!({ payload: { index: 0, total: 1, row: 1, result: null } });
+    release({ reason: null, stoppedAt: null, rows: [] });
+    await running;
+    expect(seen).toHaveLength(1);
+    expect(other).toEqual([]);
+    expect(listeners).toHaveLength(0);
+  });
 });
