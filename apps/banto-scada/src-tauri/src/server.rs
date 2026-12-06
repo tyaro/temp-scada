@@ -17,6 +17,12 @@
 //! - `server_enrollment_code_issue` / `server_terminal_revoke` (Editor only)
 //!   and `server_terminals` (both windows): the operations of the server's
 //!   terminal (`not_embedded` on a shared terminal).
+//!
+//! S9b-3b2: [`start_events`] tells both windows when the view may have
+//! changed ([`STATUS_CHANGED_EVENT`], no payload): the shared link's state
+//! (connected, disconnected, revoked) and the embedded core's terminal list.
+//! The windows read `server_status` / `server_terminals` again, so the
+//! header follows the link without the status window open (#486 owner).
 use scada_server::{
     load_connection_setting, save_connection_setting, ConnectionSetting, EmbeddedHost,
     EnrollmentCode, HostPaths, NoServiceHost, ServerError, SharedKeys, TerminalId, TerminalInfo,
@@ -25,7 +31,7 @@ use scada_server::{
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::State;
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tokio::sync::RwLock;
 
 use crate::app_mode::{AppMode, Guarded};
@@ -90,6 +96,38 @@ impl ServerHost {
                 .unwrap_or("no app data directory")
                 .to_owned()
         })
+    }
+}
+
+/// Sent to every window when the server view may have changed.
+pub const STATUS_CHANGED_EVENT: &str = "server_status_changed";
+
+/// Watches the shared link and the embedded core's terminal list and emits
+/// [`STATUS_CHANGED_EVENT`] on each change. The watches end with the host
+/// (its senders are dropped at stop), and so do these tasks.
+pub fn start_events<R: Runtime>(app: AppHandle<R>) {
+    let (link, terminals) = {
+        let server = app.state::<ServerHost>();
+        let host = tauri::async_runtime::block_on(server.host.read());
+        match host.as_ref() {
+            Some(host) => (host.link_state(), host.terminal_changes()),
+            None => (None, None),
+        }
+    };
+    if let Some(mut link) = link {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while link.changed().await.is_ok() {
+                let _ = app.emit(STATUS_CHANGED_EVENT, ());
+            }
+        });
+    }
+    if let Some(mut terminals) = terminals {
+        tauri::async_runtime::spawn(async move {
+            while terminals.changed().await.is_ok() {
+                let _ = app.emit(STATUS_CHANGED_EVENT, ());
+            }
+        });
     }
 }
 

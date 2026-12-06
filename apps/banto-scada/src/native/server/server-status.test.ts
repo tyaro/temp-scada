@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  createServerHost,
   createServerSettingsHost,
+  expiryText,
+  needsRegistration,
+  operationErrorText,
+  registrationIssue,
+  SERVER_STATUS_CHANGED_EVENT,
+  sortTerminals,
+  terminalStateText,
+  type TerminalInfo,
   draftOf,
   serverBadge,
   serverReasonText,
@@ -142,4 +151,106 @@ it("words the uptime", () => {
   expect(uptimeText(5 * 60_000)).toBe("5 分");
   expect(uptimeText(62 * 60_000)).toBe("1 時間 2 分");
   expect(uptimeText(26 * 3_600_000)).toBe("1 日 2 時間");
+});
+
+describe("the terminals of the server (S9b-3b2)", () => {
+  it("calls the host's commands and listens for its changes", async () => {
+    const calls: [string, unknown][] = [];
+    const invoke = async <T>(command: string, args?: unknown) => {
+      calls.push([command, args]);
+      return (command === "server_register" ? { terminalId: "t" } : null) as T;
+    };
+    const heard: string[] = [];
+    const host = createServerHost(invoke, async (event, handler) => {
+      heard.push(event);
+      handler();
+      return () => {};
+    });
+    let changed = 0;
+    await host.onChange(() => (changed += 1));
+    expect(heard).toEqual([SERVER_STATUS_CHANGED_EVENT]);
+    expect(changed).toBe(1);
+    await host.terminals();
+    const editor = createServerSettingsHost(invoke);
+    expect(await editor.register("ABCD", "B")).toEqual({ terminalId: "t" });
+    await editor.issueCode();
+    await editor.revoke("id-1");
+    expect(calls).toEqual([
+      ["server_terminals", undefined],
+      ["server_register", { code: "ABCD", name: "B" }],
+      ["server_enrollment_code_issue", undefined],
+      ["server_terminal_revoke", { id: "id-1" }],
+    ]);
+  });
+
+  it("offers registration only to a shared terminal without a usable key", () => {
+    const shared = (reason: string) =>
+      ({ mode: "shared", state: "disconnected", reason }) as const;
+    expect(needsRegistration(shared("not_registered"))).toBe(true);
+    expect(needsRegistration(shared("unknown_terminal"))).toBe(true);
+    expect(needsRegistration(shared("unreachable"))).toBe(false);
+    expect(needsRegistration({ mode: "local", state: "embedded" })).toBe(false);
+    expect(needsRegistration(null)).toBe(false);
+  });
+
+  it("checks the code and the name before sending", () => {
+    expect(registrationIssue(" ", "B")).toContain("符号");
+    expect(registrationIssue("ABCD", "  ")).toContain("名前");
+    expect(registrationIssue("ABCD", "x".repeat(65))).toContain("64");
+    expect(registrationIssue("ABCD", "端".repeat(64))).toBeNull();
+  });
+
+  it("does not claim a timed-out registration failed (#486 owner)", () => {
+    const text = operationErrorText("register", {
+      code: "unreachable",
+      message: "timed out",
+    });
+    expect(text).toContain("登録が済み");
+    expect(text).toContain("登録した端末");
+    expect(operationErrorText("list", { code: "unreachable" })).not.toContain(
+      "登録が済み",
+    );
+    expect(
+      operationErrorText("register", { code: "enrollment_refused" }),
+    ).toContain("新しい符号");
+    expect(operationErrorText("issue", "editorOnly")).toContain("Editor");
+  });
+
+  it("lists connected, then idle, then revoked terminals", () => {
+    const t = (
+      id: string,
+      registeredAtMs: number,
+      connections: number,
+      revokedAtMs?: number,
+    ): TerminalInfo => ({
+      id,
+      name: id,
+      registeredAtMs,
+      connections,
+      revokedAtMs,
+    });
+    const sorted = sortTerminals([
+      t("revoked", 1, 0, 9),
+      t("idle-late", 5, 0),
+      t("idle", 2, 0),
+      t("connected", 8, 1),
+    ]);
+    expect(sorted.map((x) => x.id)).toEqual([
+      "connected",
+      "idle",
+      "idle-late",
+      "revoked",
+    ]);
+    expect(terminalStateText(t("a", 1, 2))).toBe("接続中（2 本）");
+    expect(terminalStateText(t("a", 1, 1))).toBe("接続中");
+    expect(terminalStateText(t("a", 1, 0))).toBe("未接続");
+    expect(terminalStateText(t("a", 1, 0, Date.UTC(2026, 0, 1)))).toMatch(
+      /^失効（2026-01-0[12] \d\d:\d\d）$/,
+    );
+  });
+
+  it("words when a code expires", () => {
+    const at = new Date(2026, 11, 7, 13, 55).getTime();
+    expect(expiryText(at, 600)).toBe("14:05 まで（10 分）");
+  });
 });

@@ -1,8 +1,9 @@
 /**
  * host 1 の server の状態と接続の設定（docs/design/runtime/scada-server-core.md
- * §3 の 4・12、S9b-2b）。Tauri の `server_status`（両方の窓）と
- * `server_connection_get`／`server_connection_set`（Editor だけ）の形と、上端の
- * 表示・状態の窓の文を決める純関数。
+ * §3 の 4・6・12、S9b-2b・S9b-3b2）。Tauri の `server_status`・`server_terminals`
+ * （両方の窓）と、`server_connection_get`／`server_connection_set`・
+ * `server_register`・`server_enrollment_code_issue`・`server_terminal_revoke`
+ * （Editor だけ）の形と、上端の表示・状態の窓の文を決める純関数。
  */
 
 export type Invoke = <T>(
@@ -44,17 +45,59 @@ export interface ConnectionSettingView {
   error?: { code: string; message: string };
 }
 
-export interface ServerHost {
-  status(): Promise<TerminalServerStatus>;
+/** `server_terminals` の 1 行（Rust の `TerminalInfo`）。 */
+export interface TerminalInfo {
+  id: string;
+  name: string;
+  registeredAtMs: number;
+  revokedAtMs?: number | null;
+  /** いま開いている購読の数。 */
+  connections: number;
 }
 
+/** `server_enrollment_code_issue` の答え。 */
+export interface IssuedCode {
+  code: string;
+  expiresInSecs: number;
+}
+
+/** host が送る「server の見え方が変わったかもしれない」の知らせ（中身は無い）。 */
+export const SERVER_STATUS_CHANGED_EVENT = "server_status_changed";
+
+export type Listen = (
+  event: string,
+  handler: () => void,
+) => Promise<() => void>;
+
+export interface ServerHost {
+  status(): Promise<TerminalServerStatus>;
+  /** server の端末だけ（共有の端末では `not_embedded`）。 */
+  terminals(): Promise<TerminalInfo[]>;
+  /**
+   * 共有の接続の状態・登録した端末の一覧が変わったときに呼ぶ（S9b-3b2、#486
+   * オーナー: 窓を開かなくても上端が追う）。止める関数を返す。
+   */
+  onChange(handler: () => void): Promise<() => void>;
+}
+
+/** Editor だけの操作（接続の設定・登録・符号の発行・失効）。 */
 export interface ServerSettingsHost {
   get(): Promise<ConnectionSettingView>;
   set(setting: ConnectionSetting): Promise<void>;
+  /** この（共有の）端末を、server の端末で出した符号で登録する。 */
+  register(code: string, name: string): Promise<{ terminalId: string }>;
+  /** 登録の符号を出す（server の端末）。前の符号は使えなくなる。 */
+  issueCode(): Promise<IssuedCode>;
+  /** 登録した端末を失効させる（server の端末）。 */
+  revoke(id: string): Promise<void>;
 }
 
-export function createServerHost(invoke: Invoke): ServerHost {
-  return { status: () => invoke<TerminalServerStatus>("server_status") };
+export function createServerHost(invoke: Invoke, listen: Listen): ServerHost {
+  return {
+    status: () => invoke<TerminalServerStatus>("server_status"),
+    terminals: () => invoke<TerminalInfo[]>("server_terminals"),
+    onChange: (handler) => listen(SERVER_STATUS_CHANGED_EVENT, handler),
+  };
 }
 
 export function createServerSettingsHost(invoke: Invoke): ServerSettingsHost {
@@ -62,6 +105,12 @@ export function createServerSettingsHost(invoke: Invoke): ServerSettingsHost {
     get: () => invoke<ConnectionSettingView>("server_connection_get"),
     set: async (setting) => {
       await invoke("server_connection_set", { setting });
+    },
+    register: (code, name) =>
+      invoke<{ terminalId: string }>("server_register", { code, name }),
+    issueCode: () => invoke<IssuedCode>("server_enrollment_code_issue"),
+    revoke: async (id) => {
+      await invoke("server_terminal_revoke", { id });
     },
   };
 }
@@ -102,11 +151,11 @@ export function targetName(url: string | undefined): string {
 
 const REASONS: Record<string, string> = {
   not_connected:
-    "server へ接続しています。server のサービスへの接続は、この版ではまだできません。",
+    "server へ接続しています（接続を始めた直後か、切れて接続し直すところです）。",
   not_registered:
-    "この端末は server に登録されていません。server の端末で出した登録の符号で登録してください。",
+    "この端末は server に登録されていません。server の端末で出した登録の符号を、Editor の「server」の窓で入れて登録してください。",
   unknown_terminal:
-    "server がこの端末の鍵を受け付けません（失効）。server の端末で新しい登録の符号を出し、登録し直してください。",
+    "server がこの端末の鍵を受け付けません（失効）。server の端末で新しい登録の符号を出し、Editor の「server」の窓で登録し直してください。",
   wrong_service:
     "接続先の server が設定の serviceId と違います。接続の設定を確かめてください。",
   unreachable: "server に届きません。届くようになれば自動で接続し直します。",
@@ -124,6 +173,12 @@ const REASONS: Record<string, string> = {
   storage_failed: "server の置き場か接続の設定を保存できません。",
   server_stopped: "server は停止しました。",
 };
+
+/** 埋め込みの server が待ち受けられなかったとき（この端末では使える）。 */
+export function listenErrorText(status: TerminalServerStatus): string | null {
+  if (!status.listenError) return null;
+  return "この端末の server は、他の端末からの接続を待ち受けていません（ポートが使用中など）。この端末では使えます。";
+}
 
 /** 使えない理由の文。知らない理由はコードをそのまま添える。 */
 export function serverReasonText(status: TerminalServerStatus): string | null {
@@ -209,12 +264,7 @@ export function settingFromDraft(
 
 /** `server_connection_set`・`server_connection_get` の誤りの文。 */
 export function settingErrorText(error: unknown): string {
-  const code =
-    typeof error === "object" && error && "code" in error
-      ? String((error as { code: unknown }).code)
-      : typeof error === "string"
-        ? error
-        : "";
+  const code = errorCode(error);
   switch (code) {
     case "invalid_setting":
       return "URL は http:// か https:// とホスト、任意のポートだけで入れてください（パス・利用者名は付けません）。";
@@ -229,4 +279,105 @@ export function settingErrorText(error: unknown): string {
     default:
       return `接続の設定を扱えませんでした（${code || String(error)}）。`;
   }
+}
+
+/** 共有の端末で登録の欄を出すか（未登録・失効のとき）。 */
+export function needsRegistration(
+  status: TerminalServerStatus | null,
+): boolean {
+  return (
+    status?.mode === "shared" &&
+    status.state === "disconnected" &&
+    (status.reason === "not_registered" || status.reason === "unknown_terminal")
+  );
+}
+
+/** 端末の名前の上限（server の `MAX_TERMINAL_NAME_CHARS`）。 */
+export const MAX_TERMINAL_NAME_CHARS = 64;
+
+/** 登録の欄の入力の検査。host も同じ規則で検査する。 */
+export function registrationIssue(code: string, name: string): string | null {
+  if (!code.trim()) return "server の端末に出た登録の符号を入れてください。";
+  const trimmed = name.trim();
+  if (!trimmed)
+    return "この端末の名前を入れてください（server の一覧と記録に出ます）。";
+  if ([...trimmed].length > MAX_TERMINAL_NAME_CHARS)
+    return `端末の名前は ${MAX_TERMINAL_NAME_CHARS} 文字までにしてください。`;
+  return null;
+}
+
+function errorCode(error: unknown): string {
+  if (typeof error === "object" && error && "code" in error)
+    return String((error as { code: unknown }).code);
+  return typeof error === "string" ? error : "";
+}
+
+/**
+ * 登録・符号の発行・失効・一覧の誤りの文。`unreachable` の登録は、server の側で
+ * 登録が確定して応答だけ失われた場合があるので「登録されなかった」と断定しない
+ * （#486 オーナー）。
+ */
+export function operationErrorText(
+  operation: "register" | "issue" | "revoke" | "list",
+  error: unknown,
+): string {
+  const code = errorCode(error);
+  switch (code) {
+    case "unreachable":
+      return operation === "register"
+        ? "server から応答がありませんでした。server の側では登録が済み、応答だけが失われた場合があります。符号を出し直す前に、server の端末の「登録した端末」にこの端末の名前が出ていないか確かめてください（出ていれば、それを失効させてから新しい符号で登録し直します）。"
+        : "server に届きませんでした。";
+    case "enrollment_refused":
+      return "登録の符号が違うか、使用済み・期限切れ・出し直し・誤りの回数超えで使えません。server の端末で新しい符号を出してください。";
+    case "invalid_request":
+      return `端末の名前は 1〜${MAX_TERMINAL_NAME_CHARS} 文字で、改行などの制御文字を含めないでください。`;
+    case "wrong_service":
+      return "接続先の server が設定の serviceId と違います。符号は送っていません。接続の設定を確かめてください。";
+    case "invalid_setting":
+      return "この接続先には、この版では接続できません（符号は送っていません）。";
+    case "not_embedded":
+      return "この端末は server を動かしていません。登録の符号の発行・端末の一覧・失効は server の端末で行います。";
+    case "unknown_terminal":
+      return "その端末は server の一覧にありません。";
+    case "storage_failed":
+      return operation === "register"
+        ? "登録は server に残りましたが、この端末の鍵を保存できませんでした。server の端末でこの端末を失効させてから登録し直してください。"
+        : "server の置き場を読み書きできませんでした。";
+    case "server_stopped":
+      return "server は停止しました。";
+    case "editorOnly":
+      return "この操作は Editor でだけできます。";
+    default:
+      return `操作できませんでした（${code || String(error)}）。`;
+  }
+}
+
+/** 一覧の並び: 接続中、未接続、失効の順。同じ中は登録の順。 */
+export function sortTerminals(terminals: TerminalInfo[]): TerminalInfo[] {
+  const rank = (t: TerminalInfo) =>
+    t.revokedAtMs != null ? 2 : t.connections > 0 ? 0 : 1;
+  return [...terminals].sort(
+    (a, b) => rank(a) - rank(b) || a.registeredAtMs - b.registeredAtMs,
+  );
+}
+
+export function terminalStateText(t: TerminalInfo): string {
+  if (t.revokedAtMs != null) return `失効（${dateTimeText(t.revokedAtMs)}）`;
+  if (t.connections > 1) return `接続中（${t.connections} 本）`;
+  if (t.connections === 1) return "接続中";
+  return "未接続";
+}
+
+export function dateTimeText(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** 符号の期限（「14:05 まで（10 分）」）。 */
+export function expiryText(issuedAtMs: number, expiresInSecs: number): string {
+  const until = new Date(issuedAtMs + expiresInSecs * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const minutes = Math.round(expiresInSecs / 60);
+  return `${pad(until.getHours())}:${pad(until.getMinutes())} まで（${minutes} 分）`;
 }

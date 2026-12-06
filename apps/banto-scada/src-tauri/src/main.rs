@@ -557,6 +557,7 @@ fn main() {
             let alarm = tauri::async_runtime::block_on(alarm::AlarmState::open(local_data_dir()));
             // host 1 of the scada-server, in both modes (S9b-2, design §3-3).
             app.manage(server::ServerHost::launch(local_data_dir()));
+            server::start_events(app.handle().clone());
             app.manage(NativeHost {
                 bootstrap: std::sync::Arc::new(bootstrap),
                 active: Mutex::new(Active::default()),

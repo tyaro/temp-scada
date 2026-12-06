@@ -6,9 +6,29 @@ use crate::app_mode::AppMode;
 use crate::mode_tests::{app, invoke, runtime_mode, TempDir};
 use crate::server::ServerHost;
 use serde_json::{json, Value};
-use tauri::Manager;
+use std::sync::mpsc;
+use std::time::Duration;
+use tauri::{Listener, Manager};
 
 const SERVICE_ID: &str = "0190a0b0-0000-7000-8000-000000000001";
+
+/// Counts [`crate::server::STATUS_CHANGED_EVENT`] emitted by `app`.
+fn status_events(app: &tauri::App<tauri::test::MockRuntime>) -> mpsc::Receiver<()> {
+    let (sender, receiver) = mpsc::channel();
+    app.listen_any(crate::server::STATUS_CHANGED_EVENT, move |_| {
+        let _ = sender.send(());
+    });
+    crate::server::start_events(app.handle().clone());
+    receiver
+}
+
+/// Waits for at least one event and drops the ones already queued.
+fn expect_event(events: &mpsc::Receiver<()>, what: &str) {
+    events
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap_or_else(|_| panic!("no status event for {what}"));
+    while events.try_recv().is_ok() {}
+}
 
 fn status(webview: &tauri::WebviewWindow<tauri::test::MockRuntime>) -> Value {
     invoke(webview, "server_status", json!({})).unwrap()
@@ -165,6 +185,7 @@ fn an_invalid_setting_is_refused_and_a_corrupt_one_embeds_nothing() {
 fn a_shared_terminal_registers_with_a_code_from_the_server_terminal() {
     let a_dir = TempDir::new();
     let (a_app, a) = app(&a_dir, AppMode::Editor, "editor");
+    let a_events = status_events(&a_app);
     let a_status = status(&a);
     let url = a_status["server"]["listen"][0].as_str().unwrap().to_owned();
     assert!(url.starts_with("http://127.0.0.1:"), "{url}");
@@ -181,6 +202,7 @@ fn a_shared_terminal_registers_with_a_code_from_the_server_terminal() {
     )
     .unwrap();
     let (b_app, b) = app(&b_dir, AppMode::Editor, "editor");
+    let b_events = status_events(&b_app);
     let before = status(&b);
     assert_eq!(before["mode"], json!("shared"), "{before}");
     assert_eq!(before["reason"], json!("not_registered"), "{before}");
@@ -203,6 +225,12 @@ fn a_shared_terminal_registers_with_a_code_from_the_server_terminal() {
     )
     .unwrap();
     let id = registered["terminalId"].clone();
+    // Both windows hear of it without polling (#486 owner): the shared
+    // terminal's link connects, the server's list gains the terminal and its
+    // subscription.
+    expect_event(&b_events, "the shared link");
+    expect_event(&a_events, "the registration");
+    wait_until(|| status(&b)["state"] == json!("connected"), "connected");
 
     let listed = invoke(&a, "server_terminals", json!({})).unwrap();
     assert_eq!(listed[0]["id"], id);
@@ -213,7 +241,24 @@ fn a_shared_terminal_registers_with_a_code_from_the_server_terminal() {
     );
     let listed = invoke(&a, "server_terminals", json!({})).unwrap();
     assert!(listed[0]["revokedAtMs"].is_u64());
+    // The revocation reaches the shared terminal's header by an event too.
+    expect_event(&b_events, "the revocation");
+    wait_until(
+        || status(&b)["reason"] == json!("unknown_terminal"),
+        "revoked",
+    );
 
     tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
     tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
+}
+
+fn wait_until(mut done: impl FnMut() -> bool, what: &str) {
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(
+            std::time::Instant::now() < until,
+            "timed out waiting: {what}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

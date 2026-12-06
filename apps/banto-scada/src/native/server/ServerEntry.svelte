@@ -11,8 +11,9 @@
 
   /**
    * 上端の server の状態（scada-server core 設計 §3 の 12、S9b-2b）と、押すと開く
-   * 状態の窓。状態は起動時・窓を開いたとき・「状態を読み直す」で読む（host の状態は
-   * 起動時に決まり、変わるのは停止だけなので周期では読まない）。
+   * 状態の窓。状態は起動時・窓を開いたとき・「状態を読み直す」と、host の変化の
+   * 知らせ（共有の接続・切断・失効、登録した端末の一覧、S9b-3b2）で読む。周期では
+   * 読まない（窓を開かなくても上端が追う、#486 オーナー）。
    */
   let {
     host,
@@ -29,6 +30,8 @@
   let entry = $state<HTMLButtonElement>();
   let opener: Element | null = null;
   let generation = 0;
+  /** host の変化の知らせの回数。開いている窓は端末の一覧を読み直す。 */
+  let changes = $state(0);
 
   const badge = $derived(serverBadge(status, statusError !== null));
 
@@ -45,7 +48,30 @@
     }
   }
 
-  onMount(() => void refresh());
+  onMount(() => {
+    let stop: (() => void) | null = null;
+    let gone = false;
+    host
+      .onChange(() => {
+        changes += 1;
+        void refresh();
+      })
+      .then(
+        (unlisten) => {
+          if (gone) unlisten();
+          else stop = unlisten;
+        },
+        () => {},
+      )
+      // Read after listening, so a change between the two is not missed.
+      .finally(() => {
+        if (!gone) void refresh();
+      });
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  });
 
   function show() {
     if (open) return;
@@ -70,6 +96,8 @@
   {open}
   {status}
   {statusError}
+  {host}
+  {changes}
   {settings}
   onclose={() => (open = false)}
   onrefresh={() => void refresh()}

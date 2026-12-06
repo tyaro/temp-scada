@@ -149,6 +149,10 @@ pub(crate) struct Registry {
     connections: HashMap<TerminalId, u32>,
     // Bumped on every revocation; open subscriptions re-check their key.
     revocations: watch::Sender<u64>,
+    // Bumped on every change of the list (registration, revocation, a
+    // subscription opened or closed), for the server terminal's view
+    // (S9b-3b2).
+    changes: watch::Sender<u64>,
     // Set by the core's stop under the registry's lock, after any update in
     // progress has been stored; no update starts afterwards (#485 owner).
     closed: bool,
@@ -171,6 +175,7 @@ impl Registry {
             pending: None,
             connections: HashMap::new(),
             revocations: watch::channel(0).0,
+            changes: watch::channel(0).0,
             closed: false,
         })
     }
@@ -249,6 +254,7 @@ impl Registry {
             return Err(e);
         }
         self.pending = None;
+        self.changed();
         Ok(RegisterResponse {
             terminal_id: id,
             terminal_key: TerminalKey(key),
@@ -295,6 +301,7 @@ impl Registry {
             return Err(e);
         }
         self.revocations.send_modify(|n| *n += 1);
+        self.changed();
         Ok(())
     }
 
@@ -313,6 +320,7 @@ impl Registry {
 
     pub(crate) fn connect(&mut self, id: TerminalId) {
         *self.connections.entry(id).or_insert(0) += 1;
+        self.changed();
     }
 
     pub(crate) fn disconnect(&mut self, id: TerminalId) {
@@ -321,11 +329,20 @@ impl Registry {
             if *count == 0 {
                 self.connections.remove(&id);
             }
+            self.changed();
         }
     }
 
     pub(crate) fn revocations(&self) -> watch::Receiver<u64> {
         self.revocations.subscribe()
+    }
+
+    pub(crate) fn changes(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    fn changed(&self) {
+        self.changes.send_modify(|n| *n = n.wrapping_add(1));
     }
 
     fn persist(&self) -> Result<(), ServerError> {
@@ -532,6 +549,47 @@ mod tests {
             assert_eq!(error.code, ErrorCode::InvalidRequest, "{name:?}");
         }
         registry.register(&request(&code, "B"), now).unwrap();
+    }
+
+    #[test]
+    fn every_change_of_the_list_is_signalled() {
+        let dir = Dir::new();
+        let mut registry = Registry::open(&dir.0).unwrap();
+        let mut changes = registry.changes();
+        let now = Instant::now();
+        let code = registry.issue_code(now).unwrap();
+        assert!(
+            !changes.has_changed().unwrap(),
+            "issuing a code is not a change"
+        );
+        let _ = registry.register(&request(&code, ""), now).unwrap_err();
+        assert!(
+            !changes.has_changed().unwrap(),
+            "a refused registration is not"
+        );
+
+        let id = registry
+            .register(&request(&code, "B"), now)
+            .unwrap()
+            .terminal_id;
+        assert!(changes.has_changed().unwrap(), "registration");
+        changes.mark_unchanged();
+        registry.connect(id);
+        assert!(changes.has_changed().unwrap(), "connect");
+        changes.mark_unchanged();
+        registry.disconnect(id);
+        assert!(changes.has_changed().unwrap(), "disconnect");
+        changes.mark_unchanged();
+        registry.disconnect(id);
+        assert!(!changes.has_changed().unwrap(), "nothing to disconnect");
+        registry.revoke(id).unwrap();
+        assert!(changes.has_changed().unwrap(), "revocation");
+        changes.mark_unchanged();
+        registry.revoke(id).unwrap();
+        assert!(
+            !changes.has_changed().unwrap(),
+            "revoking again changes nothing"
+        );
     }
 
     #[test]
