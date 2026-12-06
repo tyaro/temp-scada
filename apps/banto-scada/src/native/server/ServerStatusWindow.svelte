@@ -112,6 +112,17 @@
   );
 
   $effect(() => {
+    // 登録した後に失効したら成功の表示をやめ、欄を戻す（再登録の案内に従えるように、
+    // #487 Codex）。接続を始めるまでの間は表示を保ち、二重の送信を防ぐ。
+    if (
+      enrolled !== null &&
+      status?.reason === "unknown_terminal" &&
+      status.terminalId === enrolled
+    )
+      untrack(() => (enrolled = null));
+  });
+
+  $effect(() => {
     // 開いている間、server の端末なら一覧を読む。知らせのたびに読み直す。
     void changes;
     if (!open || !embedded) {

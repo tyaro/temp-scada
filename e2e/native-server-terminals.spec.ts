@@ -229,6 +229,18 @@ test("a shared terminal registers, and the header follows the link without the w
   );
   // The form closes once registered (#487 owner).
   await expect(form).toHaveCount(0);
+  // Revoked while the window is still open: the success is dropped and the
+  // form comes back (#487 Codex).
+  await hostChanges(
+    page,
+    `host.status = { ...${JSON.stringify(shared("unknown_terminal"))}, terminalId: "0190a0b0-0000-7000-8000-0000000000bb" };`,
+  );
+  await expect(win.locator("[data-server-registered]")).toHaveCount(0);
+  await expect(form).toBeVisible();
+  await hostChanges(
+    page,
+    `host.status = ${JSON.stringify(shared("not_registered"))};`,
+  );
   expect(await calls(page)).toContainEqual([
     "server_register",
     { code: "abcd efgh jklm", name: "B 端末" },
