@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/scada-model", "crates/scada-runtime", "crates/scada-historian", "crates/scada-host", "crates/scada-alarm", "crates/scada-scenario"]
+members = ["crates/scada-model", "crates/scada-runtime", "crates/scada-historian", "crates/scada-host", "crates/scada-alarm", "crates/scada-scenario", "crates/scada-server"]
 exclude = ["apps/banto-scada/src-tauri"]
 
 [workspace.package]

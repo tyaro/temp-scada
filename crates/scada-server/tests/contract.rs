@@ -1,0 +1,299 @@
+//! Contract tests of [`ServerClient`] (design §4, §7 S9b-1).
+//!
+//! Every check is a function over a [`Fixture`], so the HTTP client (S9b-3)
+//! runs the same functions by adding its own fixture next to
+//! [`InProcessFixture`].
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use scada_server::{
+    CursorStep, ErrorCode, EventStream, InProcessClient, InstanceId, ResnapshotReason,
+    ServerClient, ServerConfig, ServerCore, ServerError, ServerEvent, ServerPhase, ServerState,
+    SubscriptionCursor, SERVICE_FILE,
+};
+
+/// A started core and a client connected to it.
+struct Running<C> {
+    core: ServerCore,
+    client: C,
+}
+
+trait Fixture {
+    type Client: ServerClient;
+
+    fn start(&self, config: ServerConfig) -> Result<Running<Self::Client>, ServerError>;
+}
+
+struct InProcessFixture;
+
+impl Fixture for InProcessFixture {
+    type Client = InProcessClient;
+
+    fn start(&self, config: ServerConfig) -> Result<Running<InProcessClient>, ServerError> {
+        let core = ServerCore::start(config)?;
+        let client = core.client();
+        Ok(Running { core, client })
+    }
+}
+
+/// A profile directory removed after the test.
+struct TempProfile(PathBuf);
+
+impl TempProfile {
+    fn new() -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("scada-server-test-{}", InstanceId::generate()));
+        Self(dir)
+    }
+
+    fn config(&self) -> ServerConfig {
+        ServerConfig::new(&self.0)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempProfile {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+async fn next<E: EventStream>(events: &mut E) -> ServerEvent {
+    events
+        .next_event()
+        .await
+        .expect("the subscription failed")
+        .expect("the subscription ended")
+}
+
+fn refused<T>(result: Result<T, ServerError>, what: &str) -> ServerError {
+    match result {
+        Ok(_) => panic!("{what}: expected an error"),
+        Err(error) => error,
+    }
+}
+
+// ---- checks over any fixture ----
+
+async fn a_second_start_on_the_same_profile_is_refused<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let first = fixture.start(profile.config()).expect("first start");
+
+    let second = refused(fixture.start(profile.config()), "second start");
+    assert_eq!(second.code, ErrorCode::AlreadyRunning);
+    // The refused start must not disturb the running one.
+    first.client.status().await.expect("first still answers");
+
+    first.core.stop();
+    let again = fixture.start(profile.config()).expect("start after stop");
+    again.core.stop();
+}
+
+async fn the_service_id_survives_a_restart_and_the_instance_id_does_not<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let first = fixture.start(profile.config()).expect("first start");
+    let before = first.client.status().await.expect("status");
+    assert_eq!(before.phase, ServerPhase::Commissioning);
+    assert_eq!(before.version, env!("CARGO_PKG_VERSION"));
+    assert!(before.listen.is_empty());
+    assert_eq!(before.service_id, first.core.service_id());
+    assert_eq!(before.instance_id, first.core.instance_id());
+    assert!(profile.path().join(SERVICE_FILE).is_file());
+    first.core.stop();
+
+    let second = fixture.start(profile.config()).expect("second start");
+    let after = second.client.status().await.expect("status");
+    assert_eq!(after.service_id, before.service_id);
+    assert_ne!(after.instance_id, before.instance_id);
+    second.core.stop();
+}
+
+async fn a_corrupt_service_file_is_left_untouched<F: Fixture>(fixture: &F) {
+    let cases: [&[u8]; 4] = [
+        b"",
+        b"{ not json",
+        br#"{ "formatVersion": 2, "serviceId": "0190a0b0-0000-7000-8000-000000000001" }"#,
+        // A v4 UUID: not an id this server created.
+        br#"{ "formatVersion": 1, "serviceId": "9b2f7c1e-3a4d-4e5f-8a6b-7c8d9e0f1a2b" }"#,
+    ];
+    for body in cases {
+        let profile = TempProfile::new();
+        fs::create_dir_all(profile.path()).unwrap();
+        let file = profile.path().join(SERVICE_FILE);
+        fs::write(&file, body).unwrap();
+
+        let error = refused(fixture.start(profile.config()), "refused");
+        assert_eq!(error.code, ErrorCode::ProfileCorrupt, "{error}");
+        assert_eq!(fs::read(&file).unwrap(), body);
+        // The exclusion is released after the refused start.
+        fs::remove_file(&file).unwrap();
+        fixture.start(profile.config()).expect("start").core.stop();
+    }
+}
+
+async fn the_subscription_starts_with_a_snapshot_then_changes<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let running = fixture.start(profile.config()).expect("start");
+    running.core.post_notice(Some("a".into())).unwrap();
+
+    let mut events = running.client.subscribe().await.expect("subscribe");
+    let mut cursor = SubscriptionCursor::new();
+
+    let first = next(&mut events).await;
+    assert_eq!(cursor.accept(&first), CursorStep::Replace);
+    let mut state: ServerState = match first {
+        ServerEvent::Snapshot {
+            instance_id,
+            seq,
+            state,
+        } => {
+            assert_eq!(instance_id, running.core.instance_id());
+            assert_eq!(seq, 1);
+            assert_eq!(state.notice.as_deref(), Some("a"));
+            state
+        }
+        other => panic!("expected a snapshot, got {other:?}"),
+    };
+
+    assert_eq!(running.core.post_notice(Some("b".into())).unwrap(), 2);
+    assert_eq!(running.core.post_notice(None).unwrap(), 3);
+    for expected_seq in [2, 3] {
+        let event = next(&mut events).await;
+        assert_eq!(event.seq(), expected_seq);
+        assert_eq!(cursor.accept(&event), CursorStep::Apply);
+        if let ServerEvent::Change { change, .. } = &event {
+            state.apply(change);
+        }
+    }
+    assert_eq!(state.notice, None);
+    assert_eq!(cursor.seq(), Some(3));
+    running.core.stop();
+}
+
+async fn a_skipped_seq_leads_to_a_new_snapshot<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let mut config = profile.config();
+    config.event_capacity = 2;
+    let running = fixture.start(config).expect("start");
+
+    let mut events = running.client.subscribe().await.expect("subscribe");
+    let mut cursor = SubscriptionCursor::new();
+    assert_eq!(cursor.accept(&next(&mut events).await), CursorStep::Replace);
+
+    // More changes than the subscriber's buffer: the oldest are lost.
+    for n in 1..=5 {
+        running.core.post_notice(Some(format!("n{n}"))).unwrap();
+    }
+    let event = next(&mut events).await;
+    assert!(
+        matches!(
+            cursor.accept(&event),
+            CursorStep::Resnapshot(ResnapshotReason::SeqGap { expected: 1, .. })
+        ),
+        "{event:?}"
+    );
+
+    let mut events = running.client.subscribe().await.expect("subscribe again");
+    match next(&mut events).await {
+        ServerEvent::Snapshot { seq, state, .. } => {
+            assert_eq!(seq, 5);
+            assert_eq!(state.notice.as_deref(), Some("n5"));
+        }
+        other => panic!("expected a snapshot, got {other:?}"),
+    }
+    running.core.stop();
+}
+
+async fn a_new_instance_leads_to_a_new_snapshot<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let first = fixture.start(profile.config()).expect("first start");
+    let mut events = first.client.subscribe().await.expect("subscribe");
+    let mut cursor = SubscriptionCursor::new();
+    assert_eq!(cursor.accept(&next(&mut events).await), CursorStep::Replace);
+    let first_client = first.client;
+    first.core.stop();
+
+    // The stopped core ends the subscription and refuses requests.
+    assert!(events.next_event().await.expect("clean end").is_none());
+    let stopped = refused(first_client.status().await, "stopped");
+    assert_eq!(stopped.code, ErrorCode::ServerStopped);
+
+    let second = fixture.start(profile.config()).expect("second start");
+    let mut events = second.client.subscribe().await.expect("subscribe");
+    let snapshot = next(&mut events).await;
+    second.core.post_notice(Some("x".into())).unwrap();
+    let change = next(&mut events).await;
+
+    // A change from the new instance does not continue the old position,
+    // even though its seq would.
+    assert_eq!(
+        cursor.accept(&change),
+        CursorStep::Resnapshot(ResnapshotReason::InstanceChanged)
+    );
+    assert_eq!(cursor.accept(&snapshot), CursorStep::Replace);
+    assert_eq!(cursor.instance_id(), Some(second.core.instance_id()));
+    assert_eq!(cursor.accept(&change), CursorStep::Apply);
+    second.core.stop();
+}
+
+/// A stop ends the subscription at once: unread events (the snapshot, or
+/// changes already buffered) are discarded, not delivered first.
+async fn a_stop_discards_unread_events<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+
+    // Nothing read yet: not even the snapshot comes out after the stop.
+    let running = fixture.start(profile.config()).expect("start");
+    let mut unread = running.client.subscribe().await.expect("subscribe");
+    running.core.stop();
+    assert!(unread.next_event().await.expect("clean end").is_none());
+
+    // The snapshot read, two changes buffered and unread.
+    let running = fixture.start(profile.config()).expect("restart");
+    let mut events = running.client.subscribe().await.expect("subscribe");
+    next(&mut events).await;
+    running.core.post_notice(Some("a".into())).unwrap();
+    running.core.post_notice(Some("b".into())).unwrap();
+    running.core.stop();
+    assert!(events.next_event().await.expect("clean end").is_none());
+}
+
+// ---- the in-process client ----
+
+#[tokio::test]
+async fn in_process_a_second_start_on_the_same_profile_is_refused() {
+    a_second_start_on_the_same_profile_is_refused(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_the_service_id_survives_a_restart_and_the_instance_id_does_not() {
+    the_service_id_survives_a_restart_and_the_instance_id_does_not(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_a_corrupt_service_file_is_left_untouched() {
+    a_corrupt_service_file_is_left_untouched(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_the_subscription_starts_with_a_snapshot_then_changes() {
+    the_subscription_starts_with_a_snapshot_then_changes(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_a_skipped_seq_leads_to_a_new_snapshot() {
+    a_skipped_seq_leads_to_a_new_snapshot(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_a_new_instance_leads_to_a_new_snapshot() {
+    a_new_instance_leads_to_a_new_snapshot(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_a_stop_discards_unread_events() {
+    a_stop_discards_unread_events(&InProcessFixture).await;
+}
