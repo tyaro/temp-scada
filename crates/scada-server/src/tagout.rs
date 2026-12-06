@@ -19,9 +19,18 @@
 //! - `tagout.db` cannot be read: [`TagoutState::Unavailable`]; the file is
 //!   never overwritten.
 //! - `tagout.db` is missing although the server had one (the revision file
-//!   `tagout.revision` exists), or its revision is older than the revision
-//!   file (an older backup was restored): [`TagoutState::NeedsReconcile`]
+//!   `tagout.revision` exists), its revision is older than the revision file
+//!   (an older backup was restored), or the two do not agree otherwise (the
+//!   revision file is missing or behind): [`TagoutState::NeedsReconcile`]
 //!   until an operator records that the tags were reconciled with the site.
+//!
+//! Every change of the tags stores its new revision in the revision file
+//! *before* it commits to the database (#488 owner): a change whose revision
+//! cannot be stored is not made, so the file is never behind the database.
+//! A commit that fails after the file was stored leaves the file ahead,
+//! which the next start takes for a restore (the safe side). The next
+//! revision always follows the larger of the two, so a reconciliation never
+//! moves the revision back.
 //!
 //! A first install (neither file) starts ready. Restoring the whole profile
 //! directory from an older backup cannot be detected; the restore procedure
@@ -116,6 +125,9 @@ pub enum ReconcileCause {
     Missing,
     /// The database is older than the last revision stored.
     Restored,
+    /// The revision file is missing or behind the database: the protection
+    /// against a restore cannot be trusted.
+    Mismatch,
     /// A reconciliation was asked for and not yet recorded (kept across
     /// restarts).
     Pending,
@@ -251,15 +263,19 @@ impl Tagout {
                 .map_err(|e| ServerError::storage("cannot create the tag-out database", e))?;
             create_schema(&conn)?;
             self.conn = Some(conn);
-            self.revision = 0;
             match stored {
-                // First install.
-                None => {
-                    self.state = TagoutState::Ready;
-                    self.store_revision();
+                // First install: the revision file is stored before the
+                // store is trusted.
+                None => match store_revision(&self.dir, 0) {
+                    Ok(()) => self.state = TagoutState::Ready,
+                    Err(_) => self.mark_needs_reconcile(ReconcileCause::Mismatch)?,
+                },
+                // The server had a database: its tags may be lost. Later
+                // revisions follow the stored one.
+                Some(stored) => {
+                    self.revision = stored;
+                    self.mark_needs_reconcile(ReconcileCause::Missing)?;
                 }
-                // The server had a database: its tags may be lost.
-                Some(_) => self.mark_needs_reconcile(ReconcileCause::Missing)?,
             }
             return Ok(());
         }
@@ -283,15 +299,21 @@ impl Tagout {
         let pending = meta(&conn, "state")?.as_deref() == Some("needs_reconcile");
         self.tags = load_tags(&conn)?;
         self.conn = Some(conn);
-        self.revision = revision;
-        if stored.is_some_and(|stored| revision < stored) {
-            self.mark_needs_reconcile(ReconcileCause::Restored)?;
-        } else if pending {
-            self.state = TagoutState::NeedsReconcile {
-                cause: ReconcileCause::Pending,
-            };
-        } else {
-            self.state = TagoutState::Ready;
+        // Never back: the next revision follows the larger one (#488 owner).
+        self.revision = revision.max(stored.unwrap_or(0));
+        match stored {
+            Some(stored) if revision < stored => {
+                self.mark_needs_reconcile(ReconcileCause::Restored)?
+            }
+            Some(stored) if revision == stored && !pending => self.state = TagoutState::Ready,
+            Some(stored) if revision == stored => {
+                self.state = TagoutState::NeedsReconcile {
+                    cause: ReconcileCause::Pending,
+                }
+            }
+            // Missing or behind: the file is always stored first, so this is
+            // not a state the server leaves behind.
+            _ => self.mark_needs_reconcile(ReconcileCause::Mismatch)?,
         }
         Ok(())
     }
@@ -397,7 +419,7 @@ impl Tagout {
             reason,
             targets,
         };
-        self.transaction(|tx, revision| {
+        self.transaction(true, |tx| {
             tx.execute(
                 "INSERT INTO equipment_tags (id, project_id, equipment_id, equipment_code, \
                  placed_by, placed_at_ms, placed_from, reason, targets) \
@@ -430,7 +452,7 @@ impl Tagout {
                     refusal: None,
                 },
             )?;
-            bump(tx, revision)
+            Ok(())
         })?;
         self.tags.push(tag.clone());
         Ok(tag)
@@ -474,7 +496,7 @@ impl Tagout {
             ));
         }
         let at_ms = now_ms();
-        self.transaction(|tx, revision| {
+        self.transaction(true, |tx| {
             tx.execute(
                 "DELETE FROM equipment_tags WHERE id = ?1",
                 params![tag.id.to_string()],
@@ -495,7 +517,7 @@ impl Tagout {
                     refusal: None,
                 },
             )?;
-            bump(tx, revision)
+            Ok(())
         })?;
         self.tags.retain(|t| t.id != tag.id);
         Ok(tag)
@@ -520,7 +542,7 @@ impl Tagout {
         let note = valid_reason(note)?
             .ok_or_else(|| invalid("a note of the reconciliation is required"))?;
         let at_ms = now_ms();
-        self.transaction(|tx, revision| {
+        self.transaction(true, |tx| {
             insert_event(
                 tx,
                 &EventRow {
@@ -541,7 +563,7 @@ impl Tagout {
                 "INSERT OR REPLACE INTO meta (key, value) VALUES ('state', 'ready')",
                 [],
             )?;
-            bump(tx, revision)
+            Ok(())
         })?;
         self.state = TagoutState::Ready;
         Ok(())
@@ -640,7 +662,7 @@ impl Tagout {
         error: ServerError,
     ) -> ServerError {
         let at_ms = now_ms();
-        let recorded = self.transaction(|tx, _| {
+        let recorded = self.transaction(false, |tx| {
             insert_event(
                 tx,
                 &EventRow {
@@ -657,7 +679,7 @@ impl Tagout {
                     refusal: Some(error.code),
                 },
             )
-            .map(|_| None)
+            .map(|_| ())
         });
         match recorded {
             Ok(()) => error,
@@ -665,34 +687,53 @@ impl Tagout {
         }
     }
 
-    /// Runs `body` in a transaction. `body` returns the new revision when it
-    /// changes the tags (`None` for a row of the history only). The revision
-    /// file follows the commit; failing to write it is not an error (the
-    /// database is then newer than the file, which is never taken for a
-    /// restore).
+    /// Runs `body` in a transaction. When the tags change, the next
+    /// revision is stored in the revision file first and then with the
+    /// commit (#488 owner): a revision that cannot be stored makes nothing
+    /// change (`record_failed`). The next revision follows the reserved one
+    /// even if the commit then fails, so the revision never moves back.
     fn transaction(
         &mut self,
-        body: impl FnOnce(&rusqlite::Transaction<'_>, i64) -> rusqlite::Result<Option<i64>>,
+        changes_tags: bool,
+        body: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<()>,
     ) -> Result<(), ServerError> {
+        if self.conn.is_none() {
+            return Err(unavailable());
+        }
+        let next = self.revision + 1;
+        if changes_tags {
+            store_revision(&self.dir, next).map_err(|e| {
+                ServerError::new(
+                    ErrorCode::RecordFailed,
+                    format!(
+                        "the tag-out revision could not be stored, so nothing was changed: {e}"
+                    ),
+                )
+            })?;
+            self.revision = next;
+        }
         let conn = self.conn.as_mut().ok_or_else(unavailable)?;
         let tx = conn.transaction().map_err(|e| record_failed(&e))?;
-        let revision = body(&tx, self.revision).map_err(|e| record_failed(&e))?;
-        tx.commit().map_err(|e| record_failed(&e))?;
-        if let Some(revision) = revision {
-            self.revision = revision;
-            self.store_revision();
+        body(&tx).map_err(|e| record_failed(&e))?;
+        if changes_tags {
+            tx.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('revision', ?1)",
+                params![next.to_string()],
+            )
+            .map_err(|e| record_failed(&e))?;
         }
-        Ok(())
+        tx.commit().map_err(|e| record_failed(&e))
     }
+}
 
-    fn store_revision(&self) {
-        let _ = write_atomically(
-            &self.dir,
-            TAGOUT_REVISION_TMP,
-            &self.dir.join(TAGOUT_REVISION_FILE),
-            self.revision.to_string().as_bytes(),
-        );
-    }
+/// Stores the revision file (atomically).
+fn store_revision(dir: &Path, revision: i64) -> std::io::Result<()> {
+    write_atomically(
+        dir,
+        TAGOUT_REVISION_TMP,
+        &dir.join(TAGOUT_REVISION_FILE),
+        revision.to_string().as_bytes(),
+    )
 }
 
 struct EventRow<'a> {
@@ -728,15 +769,6 @@ fn insert_event(tx: &rusqlite::Transaction<'_>, row: &EventRow<'_>) -> rusqlite:
             row.refusal.map(|c| c.as_str()),
         ],
     )
-}
-
-fn bump(tx: &rusqlite::Transaction<'_>, revision: i64) -> rusqlite::Result<Option<i64>> {
-    let next = revision + 1;
-    tx.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES ('revision', ?1)",
-        params![next.to_string()],
-    )?;
-    Ok(Some(next))
 }
 
 fn create_schema(conn: &Connection) -> Result<(), ServerError> {
@@ -1221,6 +1253,107 @@ mod tests {
             tagout.check_write("p", "e3", "X").unwrap_err().code,
             ErrorCode::TagUnknown
         );
+    }
+
+    #[test]
+    fn a_change_whose_revision_cannot_be_stored_is_not_made() {
+        let dir = Dir::new();
+        let mut tagout = Tagout::open(&dir.0);
+        // The revision file cannot be written (its temporary is a folder).
+        let blocker = dir.0.join(TAGOUT_REVISION_TMP);
+        fs::create_dir(&blocker).unwrap();
+        let error = tagout
+            .place(&place("p", "e1", &["T"]), "u", P, &here())
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::RecordFailed);
+        assert!(tagout.list().unwrap().tags.is_empty());
+        assert!(kinds(&tagout).is_empty());
+        drop(tagout);
+        // Nothing was committed, so a restart agrees with the file.
+        fs::remove_dir(&blocker).unwrap();
+        let mut tagout = Tagout::open(&dir.0);
+        assert_eq!(tagout.state(), &TagoutState::Ready);
+        tagout
+            .place(&place("p", "e1", &["T"]), "u", P, &here())
+            .unwrap();
+    }
+
+    #[test]
+    fn a_reconciliation_never_moves_the_revision_back() {
+        let dir = Dir::new();
+        let db = dir.0.join(TAGOUT_DB);
+        let older = dir.0.join("older.db");
+        let newer = dir.0.join("newer.db");
+        {
+            let mut tagout = Tagout::open(&dir.0);
+            tagout
+                .place(&place("p", "e1", &[]), "u", P, &here())
+                .unwrap();
+            drop(tagout);
+            fs::copy(&db, &older).unwrap();
+            let mut tagout = Tagout::open(&dir.0);
+            tagout
+                .place(&place("p", "e2", &[]), "u", P, &here())
+                .unwrap();
+            drop(tagout);
+            fs::copy(&db, &newer).unwrap();
+            let mut tagout = Tagout::open(&dir.0);
+            tagout
+                .place(&place("p", "e3", &[]), "u", P, &here())
+                .unwrap();
+        }
+        // Restored to the older backup and reconciled.
+        fs::copy(&older, &db).unwrap();
+        let mut tagout = Tagout::open(&dir.0);
+        assert!(matches!(tagout.state(), TagoutState::NeedsReconcile { .. }));
+        tagout
+            .confirm_reconciled("照合した", "u", P, &here())
+            .unwrap();
+        assert_eq!(tagout.state(), &TagoutState::Ready);
+        drop(tagout);
+        // Restoring another old backup afterwards is still detected
+        // (#488 owner): the reconciliation followed the larger revision.
+        fs::copy(&newer, &db).unwrap();
+        let tagout = Tagout::open(&dir.0);
+        assert_eq!(
+            tagout.state(),
+            &TagoutState::NeedsReconcile {
+                cause: ReconcileCause::Restored
+            }
+        );
+        assert_eq!(
+            tagout.check_write("p", "e9", "X").unwrap_err().code,
+            ErrorCode::TagUnknown
+        );
+    }
+
+    #[test]
+    fn a_missing_or_lagging_revision_file_is_not_trusted() {
+        let dir = Dir::new();
+        {
+            let mut tagout = Tagout::open(&dir.0);
+            tagout
+                .place(&place("p", "e1", &[]), "u", P, &here())
+                .unwrap();
+            tagout
+                .place(&place("p", "e2", &[]), "u", P, &here())
+                .unwrap();
+        }
+        let file = dir.0.join(TAGOUT_REVISION_FILE);
+        fs::write(&file, "1").unwrap();
+        let mismatch = TagoutState::NeedsReconcile {
+            cause: ReconcileCause::Mismatch,
+        };
+        let tagout = Tagout::open(&dir.0);
+        assert_eq!(tagout.state(), &mismatch);
+        assert_eq!(
+            tagout.check_write("p", "e9", "X").unwrap_err().code,
+            ErrorCode::TagUnknown
+        );
+        drop(tagout);
+        fs::remove_file(&file).unwrap();
+        let tagout = Tagout::open(&dir.0);
+        assert_eq!(tagout.state(), &mismatch);
     }
 
     #[test]
