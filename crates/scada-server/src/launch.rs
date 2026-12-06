@@ -384,11 +384,17 @@ impl EmbeddedHost {
     pub fn launch(paths: &HostPaths, probe: &dyn ServiceProbe) -> Self {
         let setting = match read_connection_setting(&paths.terminal_dir) {
             // A first start stores the default, so a later loss is told
-            // apart. If it cannot be stored the profile cannot be either,
-            // and the core start reports it.
+            // apart. If it cannot be stored, nothing starts: embedding now
+            // would leave the marker without a setting and hold the next
+            // start as `setting_missing` (#483 owner).
             Ok(None) => {
                 let local = ConnectionSetting::Local;
-                let _ = save_connection_setting(&paths.terminal_dir, &local);
+                if let Err(error) = save_connection_setting(&paths.terminal_dir, &local) {
+                    return Self {
+                        mode: Some(ConnectionMode::Local),
+                        outcome: Outcome::Failed(error),
+                    };
+                }
                 Ok(local)
             }
             other => other.map(Option::unwrap_or_default),
@@ -746,6 +752,21 @@ mod tests {
             recovered.status().await.state,
             TerminalServerState::Embedded
         );
+    }
+
+    #[tokio::test]
+    async fn a_first_start_that_cannot_store_the_default_starts_nothing() {
+        let temp = Temp::new();
+        // The temporary file's name is taken by a folder: the marker is
+        // created, the setting is not.
+        fs::create_dir_all(temp.0.join("server-connection.json.tmp")).unwrap();
+        let host = EmbeddedHost::launch(&temp.paths(), &NoServiceHost);
+        assert!(host.core().is_none());
+        assert!(!temp.paths().profile_dir.exists());
+        let status = host.status().await;
+        assert_eq!(status.state, TerminalServerState::Failed);
+        assert_eq!(status.reason.as_deref(), Some("storage_failed"));
+        assert!(!temp.0.join(CONNECTION_FILE).exists());
     }
 
     #[tokio::test]
