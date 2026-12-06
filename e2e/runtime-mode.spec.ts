@@ -558,6 +558,16 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                       };
               case "server_status":
                 return options.server;
+              case "server_terminals":
+                return [
+                  {
+                    id: "0190a0b0-0000-7000-8000-0000000000bb",
+                    name: "B 端末",
+                    registeredAtMs: Date.now(),
+                    revokedAtMs: null,
+                    connections: 1,
+                  },
+                ];
               case "auth_resolve":
                 return {
                   identity: {
@@ -796,6 +806,13 @@ test("shows the server of this terminal and its status window, read only (S9b-2b
   );
   // Runtime cannot change the connection setting.
   await expect(win.locator("[data-server-setting]")).toHaveCount(0);
+  // It lists the registered terminals without the Editor's operations
+  // (S9b-3b2).
+  await expect(
+    win.locator("[data-server-terminals] [data-server-terminal-state]"),
+  ).toHaveText("接続中");
+  await expect(win.locator("[data-server-revoke]")).toHaveCount(0);
+  await expect(win.locator("[data-server-enrollment]")).toHaveCount(0);
   expect(
     await page.evaluate(() =>
       (window as any).__runtimeHost.calls.filter((c: string) =>

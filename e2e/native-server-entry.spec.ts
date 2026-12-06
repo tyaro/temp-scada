@@ -34,10 +34,15 @@ async function mockHost(
       Object.assign(window, { __serverHost: host });
       Object.defineProperty(window, "__TAURI_INTERNALS__", {
         value: {
+          transformCallback: () => 0,
           invoke: async (command: string, args?: Record<string, any>) => {
             switch (command) {
               case "hub_saved_endpoint":
+              case "plugin:event|listen":
+              case "plugin:event|unlisten":
                 return null;
+              case "server_terminals":
+                return [];
               case "server_status":
                 return {
                   mode: "local",

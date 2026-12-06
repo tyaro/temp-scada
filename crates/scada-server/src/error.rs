@@ -46,6 +46,10 @@ pub enum ErrorCode {
     /// An operation of the server's terminal asked of a terminal that does
     /// not embed the server (S9b-3b).
     NotEmbedded,
+    /// This shared terminal already holds a registration that is not revoked;
+    /// registering again would leave the old one on the server (S9b-3b2,
+    /// #487 owner).
+    AlreadyRegistered,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -68,6 +72,7 @@ impl ErrorCode {
             Self::ListenFailed => "listen_failed",
             Self::NotRegistered => "not_registered",
             Self::NotEmbedded => "not_embedded",
+            Self::AlreadyRegistered => "already_registered",
             Self::Internal => "internal",
         }
     }
@@ -78,6 +83,15 @@ impl ErrorCode {
 pub struct ServerError {
     pub code: ErrorCode,
     pub message: String,
+    /// The terminal the server registered when this terminal could not keep
+    /// its key (`storage_failed` of a registration, #487 owner): the one to
+    /// revoke on the server. Absent otherwise.
+    #[serde(
+        default,
+        rename = "terminalId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub terminal_id: Option<crate::TerminalId>,
 }
 
 impl ServerError {
@@ -85,7 +99,14 @@ impl ServerError {
         Self {
             code,
             message: message.into(),
+            terminal_id: None,
         }
+    }
+
+    /// The same error naming the terminal it concerns.
+    pub fn with_terminal(mut self, id: crate::TerminalId) -> Self {
+        self.terminal_id = Some(id);
+        self
     }
 
     pub(crate) fn storage(context: &str, err: impl fmt::Display) -> Self {

@@ -136,6 +136,13 @@ impl ServerCore {
         self.shared.open_terminals()?.revoke(id)
     }
 
+    /// Changes with every registration, revocation and subscription opened
+    /// or closed, so the server terminal's view can read the list again
+    /// (S9b-3b2). It carries no data: read [`Self::terminals`].
+    pub fn terminal_changes(&self) -> watch::Receiver<u64> {
+        self.shared.lock_terminals().changes()
+    }
+
     /// Records where the host listens, for `status.listen`.
     pub fn set_listen(&self, urls: Vec<String>) {
         *self.shared.listen.lock().unwrap_or_else(|e| e.into_inner()) = urls;

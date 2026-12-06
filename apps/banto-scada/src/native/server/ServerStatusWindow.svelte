@@ -2,27 +2,45 @@
   import { untrack } from "svelte";
   import { Modal } from "@banto/ui";
   import {
+    dateTimeText,
     draftOf,
+    expiryText,
+    listenErrorText,
+    MAX_TERMINAL_NAME_CHARS,
     modeText,
+    needsRegistration,
+    operationErrorText,
+    registrationIssue,
+    sortTerminals,
+    terminalStateText,
     phaseText,
     serverReasonText,
     settingErrorText,
     settingFromDraft,
     uptimeText,
     type ConnectionDraft,
+    type IssuedCode,
+    type ServerHost,
     type ServerSettingsHost,
+    type TerminalInfo,
     type TerminalServerStatus,
   } from "./server-status";
 
   /**
    * server の状態の窓（scada-server core 設計 §3 の 12、S9b-2b）。今の状態は読むだけ。
    * Editor では `settings` を渡し、接続の設定（§3 の 4）を変えられる。保存は次の起動から
-   * 効き、実行中の端末は切り替えない。登録した端末・接続中の端末は S9b-3 で足す。
+   * 効き、実行中の端末は切り替えない。
+   *
+   * S9b-3b2（§3 の 6・12）: server の端末では登録した端末と接続の数を出し、Editor では
+   * 登録の符号を出し、端末を失効させられる。共有の端末（Editor）は未登録・失効のとき
+   * 符号と名前で登録する。
    */
   let {
     open,
     status,
     statusError,
+    host,
+    changes,
     settings,
     onclose,
     onrefresh,
@@ -32,6 +50,9 @@
     status: TerminalServerStatus | null;
     /** `server_status` の IPC が失敗したときの文。 */
     statusError: string | null;
+    host: ServerHost;
+    /** host の変化の知らせの回数。変わると端末の一覧を読み直す。 */
+    changes: number;
     settings?: ServerSettingsHost;
     onclose: () => void;
     onrefresh: () => void;
@@ -62,7 +83,137 @@
   let pendingSave: Promise<unknown> | null = null;
 
   const reason = $derived(status ? serverReasonText(status) : null);
+  const listenIssue = $derived(status ? listenErrorText(status) : null);
   const server = $derived(status?.server);
+  const embedded = $derived(status?.state === "embedded");
+
+  // 登録した端末（server の端末だけ）。
+  let terminals = $state.raw<TerminalInfo[] | null>(null);
+  let terminalsIssue = $state<string | null>(null);
+  let terminalsGeneration = 0;
+  let issued = $state.raw<{ code: IssuedCode; at: number } | null>(null);
+  let issueIssue = $state<string | null>(null);
+  let issuing = $state(false);
+  /** 失効の確かめ中の端末と、失効の送信中・誤り。 */
+  let confirming = $state<string | null>(null);
+  let revoking = $state(false);
+  let revokeIssue = $state<string | null>(null);
+
+  // 共有の端末の登録の欄。
+  let enrollCode = $state("");
+  let enrollName = $state("");
+  let enrolling = $state(false);
+  let enrollIssue = $state<string | null>(null);
+  let enrolled = $state<string | null>(null);
+  // 登録が済んだら欄を閉じる（成功の文は欄の外に残す。登録済みの端末の
+  // 登録し直しは host も拒む、#487 オーナー）。
+  const showRegistration = $derived(
+    settings !== undefined && enrolled === null && needsRegistration(status),
+  );
+
+  $effect(() => {
+    // 登録した後に失効したら成功の表示をやめ、欄を戻す（再登録の案内に従えるように、
+    // #487 Codex）。接続を始めるまでの間は表示を保ち、二重の送信を防ぐ。
+    if (
+      enrolled !== null &&
+      status?.reason === "unknown_terminal" &&
+      status.terminalId === enrolled
+    )
+      untrack(() => (enrolled = null));
+  });
+
+  $effect(() => {
+    // 開いている間、server の端末なら一覧を読む。知らせのたびに読み直す。
+    void changes;
+    if (!open || !embedded) {
+      terminalsGeneration += 1;
+      return;
+    }
+    untrack(() => void loadTerminals());
+  });
+
+  $effect(() => {
+    if (open) return;
+    // 閉じたら符号・確かめ・入力を捨てる（符号を画面に残さない）。
+    untrack(() => {
+      issued = null;
+      issueIssue = null;
+      confirming = null;
+      revokeIssue = null;
+      enrollCode = "";
+      enrollIssue = null;
+      enrolled = null;
+    });
+  });
+
+  async function loadTerminals() {
+    const mine = ++terminalsGeneration;
+    try {
+      const list = await host.terminals();
+      if (mine !== terminalsGeneration) return;
+      terminals = sortTerminals(list);
+      terminalsIssue = null;
+    } catch (error) {
+      if (mine !== terminalsGeneration) return;
+      terminalsIssue = operationErrorText("list", error);
+    }
+  }
+
+  async function issueCode() {
+    if (!settings || issuing) return;
+    issuing = true;
+    issueIssue = null;
+    try {
+      const code = await settings.issueCode();
+      if (open) issued = { code, at: Date.now() };
+    } catch (error) {
+      issueIssue = operationErrorText("issue", error);
+    } finally {
+      issuing = false;
+    }
+  }
+
+  async function revoke(id: string) {
+    if (!settings || revoking) return;
+    revoking = true;
+    revokeIssue = null;
+    try {
+      await settings.revoke(id);
+      confirming = null;
+      void loadTerminals();
+    } catch (error) {
+      revokeIssue = operationErrorText("revoke", error);
+    } finally {
+      revoking = false;
+    }
+  }
+
+  async function register(event: SubmitEvent) {
+    event.preventDefault();
+    if (!settings || enrolling) return;
+    enrolled = null;
+    const issue = registrationIssue(enrollCode, enrollName);
+    if (issue) {
+      enrollIssue = issue;
+      return;
+    }
+    enrolling = true;
+    enrollIssue = null;
+    const attempt = { name: enrollName.trim(), atMs: Date.now() };
+    try {
+      const { terminalId } = await settings.register(
+        enrollCode.trim(),
+        enrollName.trim(),
+      );
+      enrolled = terminalId;
+      enrollCode = "";
+      onrefresh();
+    } catch (error) {
+      enrollIssue = operationErrorText("register", error, attempt);
+    } finally {
+      enrolling = false;
+    }
+  }
 
   // 開くたびに状態と保存した設定を読み直す。
   $effect(() => {
@@ -179,12 +330,194 @@
         <p class="notice" role="status" data-server-reason>{reason}</p>
         {#if status.message}<p class="detail">{status.message}</p>{/if}
       {/if}
+      {#if listenIssue}
+        <p class="notice" role="status" data-server-listen-issue>
+          {listenIssue}
+        </p>
+        {#if status.listenError}<p class="detail">
+            {status.listenError.message}
+          </p>{/if}
+      {/if}
     {/if}
     <div class="actions">
-      <button type="button" onclick={onrefresh} data-server-refresh
-        >状態を読み直す</button
+      <button
+        type="button"
+        onclick={() => {
+          onrefresh();
+          if (embedded) void loadTerminals();
+        }}
+        data-server-refresh>状態を読み直す</button
       >
     </div>
+
+    {#if embedded}
+      <section class="part" data-server-terminals>
+        <h3>登録した端末</h3>
+        {#if terminalsIssue}<p class="notice" role="alert">
+            {terminalsIssue}
+          </p>{/if}
+        {#if terminals === null}
+          {#if !terminalsIssue}<p role="status">読んでいます…</p>{/if}
+        {:else if terminals.length === 0}
+          <p class="detail" data-server-terminals-empty>
+            登録した端末はありません。
+          </p>
+        {:else}
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">名前</th>
+                <th scope="col">状態</th>
+                <th scope="col">登録</th>
+                {#if settings}<th scope="col"
+                    ><span class="visually-hidden">操作</span></th
+                  >{/if}
+              </tr>
+            </thead>
+            <tbody>
+              {#each terminals as terminal (terminal.id)}
+                <tr
+                  data-server-terminal={terminal.id}
+                  data-connected={terminal.connections > 0}
+                  data-revoked={terminal.revokedAtMs != null}
+                >
+                  <td>
+                    <span>{terminal.name}</span>
+                    <span class="detail id">{terminal.id}</span>
+                  </td>
+                  <td data-server-terminal-state
+                    >{terminalStateText(terminal)}</td
+                  >
+                  <td>{dateTimeText(terminal.registeredAtMs)}</td>
+                  {#if settings}
+                    <td>
+                      {#if terminal.revokedAtMs == null && confirming !== terminal.id}
+                        <button
+                          type="button"
+                          onclick={() => {
+                            confirming = terminal.id;
+                            revokeIssue = null;
+                          }}
+                          data-server-revoke>失効</button
+                        >
+                      {/if}
+                    </td>
+                  {/if}
+                </tr>
+                {#if confirming === terminal.id}
+                  <tr class="confirm">
+                    <td colspan="4" data-server-revoke-confirm>
+                      <p>
+                        「{terminal.name}」を失効させます。この端末の鍵は使えなくなり、新しい符号で登録し直すまで接続できません。取り消せません。
+                      </p>
+                      {#if revokeIssue}<p class="notice" role="alert">
+                          {revokeIssue}
+                        </p>{/if}
+                      <div class="actions">
+                        <button
+                          type="button"
+                          class="danger"
+                          disabled={revoking}
+                          onclick={() => void revoke(terminal.id)}
+                          data-server-revoke-yes>失効させる</button
+                        >
+                        <button
+                          type="button"
+                          disabled={revoking}
+                          onclick={() => {
+                            confirming = null;
+                            revokeIssue = null;
+                          }}>やめる</button
+                        >
+                      </div>
+                    </td>
+                  </tr>
+                {/if}
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+      </section>
+
+      {#if settings}
+        <section class="part" data-server-enrollment>
+          <h3>登録の符号</h3>
+          <p class="detail">
+            共有の端末を登録するときに、その端末の Editor で入れる符号です。1
+            回だけ使え、10 分で切れます。新しく出すと前の符号は使えません。5
+            回誤ると使えなくなります。
+          </p>
+          {#if issueIssue}<p class="notice" role="alert">{issueIssue}</p>{/if}
+          {#if issued}
+            <p class="code" data-server-code>{issued.code.code}</p>
+            <p class="detail" data-server-code-expiry>
+              {expiryText(issued.at, issued.code.expiresInSecs)}
+            </p>
+          {/if}
+          <div class="actions">
+            <button
+              type="button"
+              disabled={issuing}
+              onclick={() => void issueCode()}
+              data-server-issue-code
+              >{issued ? "符号を出し直す" : "登録の符号を出す"}</button
+            >
+          </div>
+        </section>
+      {/if}
+    {/if}
+
+    {#if enrolled}
+      <p role="status" data-server-registered>
+        登録しました（端末の id {enrolled}）。server へ接続します。
+      </p>
+    {/if}
+    {#if showRegistration}
+      <form class="part" onsubmit={register} data-server-register>
+        <h3>この端末を登録する</h3>
+        <p class="detail">
+          server の端末の「server
+          の状態」の窓で出した登録の符号と、この端末の名前（server
+          の一覧と記録に出ます）を入れます。
+        </p>
+        <label class="banto-field banto-field--stacked"
+          ><span class="banto-field-label">登録の符号</span><input
+            class="banto-field-control id"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="ABCD-EFGH-JKLM"
+            bind:value={enrollCode}
+            disabled={enrolling}
+            data-server-register-code
+          /></label
+        >
+        <label class="banto-field banto-field--stacked"
+          ><span class="banto-field-label">この端末の名前</span><input
+            class="banto-field-control"
+            type="text"
+            maxlength={MAX_TERMINAL_NAME_CHARS}
+            placeholder="例: 2 号機の操作端末"
+            bind:value={enrollName}
+            disabled={enrolling}
+            data-server-register-name
+          /></label
+        >
+        {#if enrollIssue}<p
+            class="notice"
+            role="alert"
+            data-server-register-issue
+          >
+            {enrollIssue}
+          </p>{/if}
+
+        <div class="actions">
+          <button type="submit" disabled={enrolling} data-server-register-submit
+            >{enrolling ? "登録しています…" : "登録"}</button
+          >
+        </div>
+      </form>
+    {/if}
 
     {#if settings}
       <form class="setting" onsubmit={save} data-server-setting>
@@ -301,6 +634,57 @@
   .actions {
     display: flex;
     gap: 0.5rem;
+  }
+  .part {
+    display: grid;
+    gap: 0.5rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--banto-border);
+  }
+  .part h3 {
+    margin: 0;
+    font-size: 0.95rem;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+  }
+  th,
+  td {
+    padding: 0.3rem 0.4rem;
+    border-bottom: 1px solid var(--banto-border);
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    color: var(--banto-text-muted);
+    font-weight: normal;
+  }
+  td > .detail {
+    display: block;
+    font-size: 0.75rem;
+  }
+  .confirm p {
+    margin: 0 0 0.4rem;
+  }
+  .code {
+    margin: 0;
+    font-family: var(--banto-font-mono, monospace);
+    font-size: 1.4rem;
+    letter-spacing: 0.08em;
+    user-select: all;
+  }
+  .danger {
+    color: var(--banto-danger, #b91c1c);
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
   .setting {
     display: grid;

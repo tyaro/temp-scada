@@ -178,7 +178,10 @@
   // top bar badge read every few seconds (a write may trip the key), and the
   // terminal settings window for the key and 「書込みを再開」.
   // host 1 of the scada-server (S9b-2b): the top bar state and its window.
-  const serverHost = createServerHost((command, args) => invoke(command, args));
+  const serverHost = createServerHost(
+    (command, args) => invoke(command, args),
+    (event, handler) => listen(event, () => handler()),
+  );
   const operationSettings = createOperationSettingsHost((command, args) =>
     invoke(command, args),
   );

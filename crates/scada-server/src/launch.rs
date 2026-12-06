@@ -484,6 +484,12 @@ impl EmbeddedHost {
         }
     }
 
+    /// Changes of the embedded core's terminal list (registrations,
+    /// revocations, subscriptions), for the host's status events.
+    pub fn terminal_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.core().map(ServerCore::terminal_changes)
+    }
+
     /// Registers this shared terminal with a one-time code shown on the
     /// server's terminal (design §3-6) and subscribes with the new key.
     pub async fn register(
