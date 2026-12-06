@@ -147,9 +147,13 @@ export function uptimeText(ms: number): string {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** 設定の画面の下書き。 */
+/**
+ * 設定の画面の下書き。`mode` が null なのは、保存した設定を読めなかったとき
+ * （欠落・破損・IPC の失敗）で、利用者がモードを選ぶまで保存しない（#484 オーナー:
+ * 共有のつもりの端末を既定のローカルで上書きしない）。
+ */
 export interface ConnectionDraft {
-  mode: ConnectionMode;
+  mode: ConnectionMode | null;
   url: string;
   serviceId: string;
 }
@@ -158,7 +162,9 @@ export function draftOf(view: ConnectionSettingView): ConnectionDraft {
   const setting = view.setting;
   if (setting?.mode === "shared")
     return { mode: "shared", url: setting.url, serviceId: setting.serviceId };
-  return { mode: "local", url: "", serviceId: "" };
+  if (setting?.mode === "local")
+    return { mode: "local", url: "", serviceId: "" };
+  return { mode: null, url: "", serviceId: "" };
 }
 
 /**
@@ -169,6 +175,11 @@ export function draftOf(view: ConnectionSettingView): ConnectionDraft {
 export function settingFromDraft(
   draft: ConnectionDraft,
 ): { setting: ConnectionSetting } | { issue: string } {
+  if (draft.mode === null)
+    return {
+      issue:
+        "保存した設定を読めなかったため、この端末で動かすか、別の端末の server に接続するかを選んでください。",
+    };
   if (draft.mode === "local") return { setting: { mode: "local" } };
   const url = draft.url.trim();
   const serviceId = draft.serviceId.trim();

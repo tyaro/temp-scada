@@ -39,10 +39,16 @@
   } = $props();
 
   let draft = $state<ConnectionDraft>({
-    mode: "local",
+    mode: null,
     url: "",
     serviceId: "",
   });
+  /**
+   * 保存した設定の読込み（#484 オーナー）: 読み終えるまで欄も保存も使えない
+   * （古い下書き・既定のまま保存して、共有の設定をローカルで上書きしないため）。
+   * 読めなかったときは `mode` を null にし、選び直すまで保存しない。
+   */
+  let loading = $state(false);
   let loadIssue = $state<string | null>(null);
   let saveIssue = $state<string | null>(null);
   let saved = $state(false);
@@ -67,8 +73,10 @@
   async function loadSetting() {
     if (!settings) return;
     const mine = ++generation;
+    loading = true;
     saved = false;
     saveIssue = null;
+    loadIssue = null;
     try {
       const view = await settings.get();
       if (mine !== generation) return;
@@ -76,26 +84,33 @@
       loadIssue = view.error ? settingErrorText(view.error) : null;
     } catch (error) {
       if (mine !== generation) return;
+      draft = { mode: null, url: "", serviceId: "" };
       loadIssue = settingErrorText(error);
+    } finally {
+      if (mine === generation) loading = false;
     }
   }
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (!settings || busy) return;
+    if (!settings || busy || loading) return;
     saved = false;
     const built = settingFromDraft(draft);
     if ("issue" in built) {
       saveIssue = built.issue;
       return;
     }
+    // A read still in flight must not overwrite what is saved now.
+    const mine = ++generation;
     busy = true;
     saveIssue = null;
     try {
       await settings.set(built.setting);
+      if (mine !== generation) return;
       saved = true;
       loadIssue = null;
     } catch (error) {
+      if (mine !== generation) return;
       saveIssue = settingErrorText(error);
     } finally {
       busy = false;
@@ -154,7 +169,10 @@
         {#if loadIssue}<p class="notice" role="alert" data-server-setting-issue>
             {loadIssue}
           </p>{/if}
-        <fieldset>
+        {#if loading}<p role="status" data-server-setting-loading>
+            保存した設定を読んでいます…
+          </p>{/if}
+        <fieldset disabled={loading || busy}>
           <legend>server</legend>
           <label
             ><input
@@ -183,6 +201,7 @@
               spellcheck="false"
               placeholder="https://scada-a.local:8740"
               bind:value={draft.url}
+              disabled={loading || busy}
               data-server-url
             /></label
           >
@@ -192,12 +211,15 @@
               type="text"
               spellcheck="false"
               bind:value={draft.serviceId}
+              disabled={loading || busy}
               data-server-service-id-input
             /></label
           >
-          <p class="detail">
+          <p class="detail" data-server-shared-note>
             共有の端末は server
-            を自分では起動しません。接続先が動いていないときは「未接続」になり、書込みはできなくなります。
+            を自分では起動しません。接続先に届かないときは「未接続」と出します。この版では、機器への書込みはこの端末から
+            Hub へ直接送る今の経路のままで、server
+            の状態とは連動しません（未接続でも書込みは止まりません）。
           </p>
         {/if}
         {#if saveIssue}<p class="notice" role="alert" data-server-save-issue>
@@ -207,7 +229,11 @@
             保存しました。次の起動から使います（今の端末は切り替えません）。
           </p>{/if}
         <div class="actions">
-          <button type="submit" disabled={busy} data-server-save>保存</button>
+          <button
+            type="submit"
+            disabled={busy || loading || draft.mode === null}
+            data-server-save>保存</button
+          >
         </div>
       </form>
     {/if}

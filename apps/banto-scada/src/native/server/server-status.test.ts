@@ -77,18 +77,23 @@ describe("serverReasonText", () => {
 });
 
 describe("the connection setting form", () => {
-  it("starts from the stored setting, local when it cannot be read", () => {
+  it("starts from the stored setting, with no mode when it cannot be read", () => {
     expect(
       draftOf({
         setting: { mode: "shared", url: "https://a", serviceId: SERVICE_ID },
       }),
     ).toEqual({ mode: "shared", url: "https://a", serviceId: SERVICE_ID });
+    expect(draftOf({ setting: { mode: "local" } }).mode).toBe("local");
+    // Unreadable: no mode until the user chooses one (#484 owner).
     expect(
       draftOf({ error: { code: "setting_missing", message: "m" } }),
-    ).toEqual({ mode: "local", url: "", serviceId: "" });
+    ).toEqual({ mode: null, url: "", serviceId: "" });
   });
 
   it("builds the setting and refuses blanks and a malformed serviceId", () => {
+    expect(
+      settingFromDraft({ mode: null, url: "", serviceId: "" }),
+    ).toHaveProperty("issue");
     expect(
       settingFromDraft({ mode: "local", url: "x", serviceId: "y" }),
     ).toEqual({ setting: { mode: "local" } });

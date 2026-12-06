@@ -11,12 +11,18 @@ const SERVICE_ID = "0190a0b0-0000-7000-8000-000000000001";
 async function mockHost(
   page: Page,
   stored: Record<string, unknown> = { setting: { mode: "local" } },
+  holdGet = false,
 ) {
   await page.addInitScript(
-    ({ stored, serviceId }) => {
+    ({ stored, serviceId, holdGet }) => {
+      let release = () => {};
+      const held = holdGet
+        ? new Promise<void>((resolve) => (release = resolve))
+        : Promise.resolve();
       const host = {
         sets: [] as unknown[],
         refuseUrl: "https://scada-a/api",
+        release: () => release(),
       };
       Object.assign(window, { __serverHost: host });
       Object.defineProperty(window, "__TAURI_INTERNALS__", {
@@ -39,6 +45,7 @@ async function mockHost(
                   },
                 };
               case "server_connection_get":
+                await held;
                 return stored;
               case "server_connection_set": {
                 const setting = args!.setting;
@@ -53,7 +60,7 @@ async function mockHost(
         },
       });
     },
-    { stored, serviceId: SERVICE_ID },
+    { stored, serviceId: SERVICE_ID, holdGet },
   );
 }
 
@@ -107,7 +114,9 @@ test("Editor shows this terminal's server and saves a shared setting for the nex
   await expect(entry).toBeFocused();
 });
 
-test("a lost setting is shown and can be stored again", async ({ page }) => {
+test("a lost setting is shown and is stored again only after a mode is chosen (#484)", async ({
+  page,
+}) => {
   await mockHost(page, {
     error: { code: "setting_missing", message: "missing" },
   });
@@ -117,9 +126,50 @@ test("a lost setting is shown and can be stored again", async ({ page }) => {
   await expect(form.locator("[data-server-setting-issue]")).toContainText(
     "設定し直して",
   );
-  await expect(form.locator("[data-server-mode-local]")).toBeChecked();
+  // No default is offered for a setting that could not be read.
+  await expect(form.locator("[data-server-mode-local]")).not.toBeChecked();
+  await expect(form.locator("[data-server-mode-shared]")).not.toBeChecked();
+  await expect(form.locator("[data-server-save]")).toBeDisabled();
+  await form.locator("[data-server-mode-local]").check();
   await form.locator("[data-server-save]").click();
   await expect(form.locator("[data-server-saved]")).toBeVisible();
   await expect(form.locator("[data-server-setting-issue]")).toHaveCount(0);
   expect(await sets(page)).toEqual([{ mode: "local" }]);
+});
+
+test("the setting cannot be changed or saved until the stored one is read (#484)", async ({
+  page,
+}) => {
+  await mockHost(
+    page,
+    {
+      setting: {
+        mode: "shared",
+        url: "https://scada-a.local:8740",
+        serviceId: SERVICE_ID,
+      },
+    },
+    true,
+  );
+  await page.goto("/");
+  await page.locator(".app-header [data-server-entry]").click();
+  const form = page.locator("[data-server-setting]");
+  await expect(form.locator("[data-server-setting-loading]")).toBeVisible();
+  await expect(form.locator("[data-server-save]")).toBeDisabled();
+  await expect(form.locator("[data-server-mode-local]")).toBeDisabled();
+  await form.locator("[data-server-save]").click({ force: true });
+  expect(await sets(page)).toEqual([]);
+
+  await page.evaluate(() => (window as any).__serverHost.release());
+  await expect(form.locator("[data-server-setting-loading]")).toHaveCount(0);
+  await expect(form.locator("[data-server-mode-shared]")).toBeChecked();
+  await expect(form.locator("[data-server-url]")).toHaveValue(
+    "https://scada-a.local:8740",
+  );
+  await expect(form.locator("[data-server-save]")).toBeEnabled();
+  // The note does not promise that writes stop (#484 owner P1).
+  await expect(form.locator("[data-server-shared-note]")).toContainText(
+    "書込みは止まりません",
+  );
+  expect(await sets(page)).toEqual([]);
 });
