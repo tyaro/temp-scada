@@ -461,6 +461,17 @@ export async function simulateBatch(
       rest = SIMULATED_ON_HUB;
       break;
     }
+    // 行ごとに今の Project の表と action を照合し直す。待ちの間に表や action が
+    // 変わったら、その行を `project_changed` にして残りを書かない（host の送信の
+    // 直前の照合と同じ、#475 レビュー）。
+    const current = resolveSimulatedBatch(control.project(), request);
+    if ("reason" in current || current.buttonIndex !== resolved.buttonIndex) {
+      report(index, row.row, refused("project_changed"));
+      stoppedAt = row.row;
+      rest = "batch_aborted";
+      index++;
+      break;
+    }
     control.onProgress({ index, total, row: row.row, result: null });
     if (control.simulation) state = control.simulation();
     const written = simulateWrite(

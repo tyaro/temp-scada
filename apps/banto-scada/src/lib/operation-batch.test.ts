@@ -410,6 +410,49 @@ describe("the simulated busy gate (#475 review)", () => {
   });
 });
 
+describe("the simulated batch rechecks the table (#475 review)", () => {
+  it("stops when the action changes during the pause", async () => {
+    const p = project();
+    let current = p;
+    let simulation = emptySimulation();
+    let release: () => void = () => {};
+    let paused: () => void = () => {};
+    const waiting = new Promise<void>((resolve) => (paused = resolve));
+    const batch = createSimulatedBatchHost({
+      project: () => current,
+      simulation: () => simulation,
+      readsHub: () => false,
+      update: (next: Simulation) => (simulation = next),
+      now: () => 1,
+      pause: () => {
+        paused();
+        return new Promise<void>((resolve) => (release = resolve));
+      },
+    });
+    const req = request(p, [1, 2], 0);
+    const running = batch.run(req, () => {});
+    await waiting;
+    const afterFirst = simulation;
+    // 待ちの間に action のボタンを MAN から AUTO に替える。
+    current = structuredClone(p);
+    const table = current.screens
+      .flatMap((screen) => screen.objects)
+      .find((object) => object.id === req.objectId)!.shape;
+    if (table.type !== "table" || !table.actions) throw new Error("no actions");
+    table.actions[0].buttonIndex = 1;
+    release();
+    const result = await running;
+    expect(result.rows.map((row) => [row.outcome, row.reason ?? null])).toEqual(
+      [
+        ["ok", null],
+        ["refused", "project_changed"],
+      ],
+    );
+    expect(result.stoppedAt).toBe(req.rows[1].row);
+    expect(simulation).toBe(afterFirst);
+  });
+});
+
 describe("createBatchHost", () => {
   it("listens before invoking and drops malformed progress", async () => {
     const calls: string[] = [];
