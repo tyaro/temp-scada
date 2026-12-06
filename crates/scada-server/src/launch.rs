@@ -22,6 +22,11 @@ use crate::ids::ServiceId;
 
 /// File name of the connection setting inside the terminal's data directory.
 pub const CONNECTION_FILE: &str = "server-connection.json";
+/// Marks a terminal whose connection setting has been stored once. With the
+/// marker and without [`CONNECTION_FILE`], the setting was lost: the terminal
+/// is held until the setting is stored again, never defaulted to local
+/// (#483 owner). Without both, it is a first start.
+pub const CONFIGURED_MARKER: &str = "server-connection.configured";
 const CONNECTION_TMP_FILE: &str = "server-connection.json.tmp";
 const CONNECTION_FORMAT_VERSION: u64 = 1;
 
@@ -46,25 +51,45 @@ impl ConnectionSetting {
     pub fn validate(&self) -> Result<(), ServerError> {
         match self {
             Self::Local => Ok(()),
-            Self::Shared { url, .. } => {
-                let rest = url
-                    .strip_prefix("https://")
-                    .or_else(|| url.strip_prefix("http://"));
-                match rest {
-                    Some(rest) if !rest.is_empty() && !rest.starts_with('/') => {
-                        if url.chars().any(char::is_whitespace) {
-                            Err(invalid_setting("the server URL contains a space"))
-                        } else {
-                            Ok(())
-                        }
-                    }
-                    _ => Err(invalid_setting(
-                        "the server URL must start with http:// or https:// and name a host",
-                    )),
-                }
-            }
+            Self::Shared { url, .. } => validate_url(url),
         }
     }
+}
+
+/// The URL form the connection (S9b-3, S9b-4) accepts: `http` or `https`, a
+/// host, an optional port, and nothing else (no user, path, query or
+/// fragment). Parsed, not pattern-matched, so `https://:8740` is refused
+/// (#483 owner).
+fn validate_url(text: &str) -> Result<(), ServerError> {
+    // The parser forgives extra slashes (`https:///x`) and trims blanks; the
+    // stored text must already be the plain form.
+    let authority = text
+        .strip_prefix("https://")
+        .or_else(|| text.strip_prefix("http://"));
+    if authority.is_none_or(|rest| rest.starts_with('/')) || text.chars().any(char::is_whitespace) {
+        return Err(invalid_setting(
+            "the server URL must start with http:// or https:// followed by a host",
+        ));
+    }
+    let url = url::Url::parse(text)
+        .map_err(|e| invalid_setting(&format!("the server URL cannot be read: {e}")))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(invalid_setting(
+            "the server URL must be http:// or https://",
+        ));
+    }
+    if url.host_str().is_none_or(str::is_empty) {
+        return Err(invalid_setting("the server URL must name a host"));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(invalid_setting("the server URL must not carry a user"));
+    }
+    if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
+        return Err(invalid_setting(
+            "the server URL must not carry a path, query or fragment",
+        ));
+    }
+    Ok(())
 }
 
 fn invalid_setting(message: &str) -> ServerError {
@@ -112,14 +137,36 @@ impl ConnectionFile {
     }
 }
 
-/// Reads the connection setting from the terminal's data directory. A missing
-/// file is the default (local); a file that cannot be read as the current
-/// format is [`ErrorCode::SettingCorrupt`] and is left untouched.
+/// Reads the connection setting from the terminal's data directory.
+///
+/// - No file on a terminal never configured (no [`CONFIGURED_MARKER`]): the
+///   default (local), a first start.
+/// - No file on a configured terminal: [`ErrorCode::SettingMissing`]; a lost
+///   shared setting must not turn the terminal into a local server.
+/// - A file that cannot be read as the current format:
+///   [`ErrorCode::SettingCorrupt`], left untouched.
 pub fn load_connection_setting(dir: &Path) -> Result<ConnectionSetting, ServerError> {
+    read_connection_setting(dir).map(Option::unwrap_or_default)
+}
+
+/// Like [`load_connection_setting`], with `None` for a first start.
+fn read_connection_setting(dir: &Path) -> Result<Option<ConnectionSetting>, ServerError> {
     let path = dir.join(CONNECTION_FILE);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(ConnectionSetting::default()),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return match fs::metadata(dir.join(CONFIGURED_MARKER)) {
+                Ok(_) => Err(ServerError::new(
+                    ErrorCode::SettingMissing,
+                    format!(
+                        "{} is missing on a configured terminal; store the setting again",
+                        path.display()
+                    ),
+                )),
+                Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(ServerError::storage("cannot read the configured marker", e)),
+            };
+        }
         Err(e) => {
             return Err(ServerError::storage(
                 "cannot read the connection setting",
@@ -143,7 +190,7 @@ pub fn load_connection_setting(dir: &Path) -> Result<ConnectionSetting, ServerEr
     }
     let setting = file.setting().map_err(corrupt)?;
     setting.validate().map_err(|e| corrupt(e.message))?;
-    Ok(setting)
+    Ok(Some(setting))
 }
 
 /// Stores the connection setting for the next start (it does not change the
@@ -155,6 +202,14 @@ pub fn save_connection_setting(dir: &Path, setting: &ConnectionSetting) -> Resul
     let tmp = dir.join(CONNECTION_TMP_FILE);
     let write = || -> std::io::Result<()> {
         fs::create_dir_all(dir)?;
+        // The marker first: whenever the setting file exists, so does it.
+        let marker = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join(CONFIGURED_MARKER))?;
+        marker.sync_all()?;
+        drop(marker);
         let mut file = OpenOptions::new()
             .write(true)
             .create(true)
@@ -215,6 +270,9 @@ pub enum LaunchPlan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HoldReason {
+    /// The connection setting of a configured terminal is gone: it may have
+    /// been shared, so nothing is embedded until it is stored again.
+    SettingMissing,
     /// The connection setting cannot be read: embedding could split the
     /// server state if the terminal was meant to be shared.
     SettingUnreadable,
@@ -229,6 +287,9 @@ pub fn plan_launch(
     probe: &dyn ServiceProbe,
 ) -> LaunchPlan {
     match setting {
+        Err(error) if error.code == ErrorCode::SettingMissing => {
+            LaunchPlan::Hold(HoldReason::SettingMissing)
+        }
         Err(_) => LaunchPlan::Hold(HoldReason::SettingUnreadable),
         Ok(ConnectionSetting::Shared { url, service_id }) => LaunchPlan::Connect {
             url: url.clone(),
@@ -321,7 +382,17 @@ impl EmbeddedHost {
     /// Reads the setting, decides, and starts the core when the plan embeds.
     /// It never fails: every outcome is reported by [`Self::status`].
     pub fn launch(paths: &HostPaths, probe: &dyn ServiceProbe) -> Self {
-        let setting = load_connection_setting(&paths.terminal_dir);
+        let setting = match read_connection_setting(&paths.terminal_dir) {
+            // A first start stores the default, so a later loss is told
+            // apart. If it cannot be stored the profile cannot be either,
+            // and the core start reports it.
+            Ok(None) => {
+                let local = ConnectionSetting::Local;
+                let _ = save_connection_setting(&paths.terminal_dir, &local);
+                Ok(local)
+            }
+            other => other.map(Option::unwrap_or_default),
+        };
         let mode = setting.as_ref().ok().map(|s| match s {
             ConnectionSetting::Local => ConnectionMode::Local,
             ConnectionSetting::Shared { .. } => ConnectionMode::Shared,
@@ -558,9 +629,36 @@ mod tests {
     }
 
     #[test]
+    fn host_urls_are_accepted() {
+        for url in [
+            "https://scada-a.local:8740",
+            "http://127.0.0.1:8740/",
+            "https://[::1]:8740",
+        ] {
+            let setting = ConnectionSetting::Shared {
+                url: url.into(),
+                service_id: crate::ids::ServiceId::generate(),
+            };
+            assert!(setting.validate().is_ok(), "{url}");
+        }
+    }
+
+    #[test]
     fn invalid_urls_are_not_saved() {
         let temp = Temp::new();
-        for url in ["", "scada-a:8740", "https://", "https:///x", "https://a b"] {
+        for url in [
+            "",
+            "scada-a:8740",
+            "https://",
+            "https:///x",
+            "https://a b",
+            "https://:8740",
+            "ftp://scada-a",
+            "https://user@scada-a",
+            "https://scada-a/api",
+            "https://scada-a?x=1",
+            "https://scada-a#x",
+        ] {
             let setting = ConnectionSetting::Shared {
                 url: url.into(),
                 service_id: crate::ids::ServiceId::generate(),
@@ -610,6 +708,43 @@ mod tests {
         assert_eq!(
             status.target.unwrap().url,
             "https://scada-a.local:8740".to_owned()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_first_start_stores_local_and_a_lost_setting_holds_the_terminal() {
+        let temp = Temp::new();
+        // First start: the default is stored with the marker.
+        let mut first = EmbeddedHost::launch(&temp.paths(), &NoServiceHost);
+        assert_eq!(first.status().await.state, TerminalServerState::Embedded);
+        first.stop();
+        assert!(temp.0.join(CONFIGURED_MARKER).is_file());
+        assert_eq!(
+            load_connection_setting(&temp.0).unwrap(),
+            ConnectionSetting::Local
+        );
+
+        // A shared terminal whose setting is lost does not become local.
+        save_connection_setting(&temp.0, &shared()).unwrap();
+        fs::remove_file(temp.0.join(CONNECTION_FILE)).unwrap();
+        assert_eq!(
+            load_connection_setting(&temp.0).unwrap_err().code,
+            ErrorCode::SettingMissing
+        );
+        let held = EmbeddedHost::launch(&temp.paths(), &PanicProbe);
+        assert!(held.core().is_none());
+        let status = held.status().await;
+        assert_eq!(status.mode, None);
+        assert_eq!(status.state, TerminalServerState::Disconnected);
+        assert_eq!(status.reason.as_deref(), Some("setting_missing"));
+        assert!(!temp.0.join(CONNECTION_FILE).exists());
+
+        // Recovered only by storing the setting again.
+        save_connection_setting(&temp.0, &ConnectionSetting::Local).unwrap();
+        let recovered = EmbeddedHost::launch(&temp.paths(), &NoServiceHost);
+        assert_eq!(
+            recovered.status().await.state,
+            TerminalServerState::Embedded
         );
     }
 

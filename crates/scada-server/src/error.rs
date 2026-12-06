@@ -22,6 +22,9 @@ pub enum ErrorCode {
     /// The terminal's server connection setting exists but cannot be read as
     /// the current format. It is left untouched (S9b-2).
     SettingCorrupt,
+    /// The connection setting of a configured terminal is gone (S9b-2,
+    /// #483 owner). Stored again explicitly, never defaulted.
+    SettingMissing,
     /// A connection setting to store is not valid (S9b-2).
     InvalidSetting,
     /// A defect in the server (e.g. a response that cannot be encoded).
@@ -36,6 +39,7 @@ impl ErrorCode {
             Self::StorageFailed => "storage_failed",
             Self::ServerStopped => "server_stopped",
             Self::SettingCorrupt => "setting_corrupt",
+            Self::SettingMissing => "setting_missing",
             Self::InvalidSetting => "invalid_setting",
             Self::Internal => "internal",
         }

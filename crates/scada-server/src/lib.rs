@@ -28,6 +28,6 @@ pub use launch::{
     load_connection_setting, plan_launch, save_connection_setting, ConnectionMode,
     ConnectionSetting, EmbeddedHost, HoldReason, HostPaths, LaunchPlan, NoServiceHost,
     ServiceProbe, ServiceState, SharedTarget, TerminalServerState, TerminalServerStatus,
-    CONNECTION_FILE, NOT_CONNECTED,
+    CONFIGURED_MARKER, CONNECTION_FILE, NOT_CONNECTED,
 };
 pub use profile::{default_profile_dir, ServerProfile, SERVICE_FILE};
