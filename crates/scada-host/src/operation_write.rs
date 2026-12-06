@@ -31,6 +31,7 @@ use crate::operation_db::{
 };
 use crate::operation_key::WriteKey;
 
+mod batch;
 mod catalog;
 mod condition;
 mod history;
@@ -42,6 +43,10 @@ mod flow_tests;
 #[cfg(test)]
 mod tests;
 
+pub use batch::{
+    check_batch_shape, operation_write_batch, resolve_batch, BatchControl, BatchProgress,
+    BatchResult, BatchRowRequest, BatchRowResult, OperationWriteBatchRequest, MAX_BATCH_ROWS,
+};
 pub use catalog::{check_catalog, hub_value, MAX_SAFE_INTEGER};
 pub use condition::{
     condition_holds, condition_met, condition_of, condition_tag_readable, snapshot_matches,
@@ -51,6 +56,7 @@ pub use history::{
     operation_history, HistoryOutcome, HistoryRow, OperationHistory, OperationHistoryRequest,
     HISTORY_PAGE,
 };
+use resolve::resolve_target_for;
 pub use resolve::{
     check_shape, parse_input, resolve, resolve_target, resolve_value, slot_decimals,
     AppliedProject, CellRef, Known, OperationWriteRequest, Resolved, SlotType, Target, WriteValue,
@@ -99,6 +105,12 @@ pub mod reason {
     /// The slot's `write.when` is not met: its condition slot is not
     /// adopted, not Good, unreadable or outside the values (#311 F4a).
     pub const CONDITION_NOT_MET: &str = "condition_not_met";
+    /// A batch stopped at an earlier row (`uncertain`・`stopped`, or the
+    /// user, permission, phase, Project or write state changed): this row
+    /// was not sent (screen-write-entry §6, #312 W4a).
+    pub const BATCH_ABORTED: &str = "batch_aborted";
+    /// The batch was cancelled before this row: it was not sent.
+    pub const BATCH_CANCELLED: &str = "batch_cancelled";
 }
 
 /// The default bound of a write and of its catalog fetch (§4 "排他と時間",
@@ -128,6 +140,14 @@ pub trait OperationEnv: Send + Sync + 'static {
     fn now_ms(&self) -> i64;
     /// Whether the terminal runs in Runtime mode now (§4-2 `not_runtime`).
     fn is_runtime(&self) -> bool;
+    /// Whether the applied Project is no longer the one whose
+    /// `projectDigest` is `digest` (§4-3 and again at §4-8, so a batch
+    /// notices a Project applied between its rows, screen-write-entry §6).
+    /// Runtime applies only the Project it read at the start, so by default
+    /// it never changes within the process.
+    fn project_changed(&self, _digest: &str) -> bool {
+        false
+    }
 }
 
 /// The Hub as this write sees it (§4-4, §4-5, §4.1).
@@ -196,6 +216,24 @@ pub async fn operation_write(
     context: &OperationWrite<'_>,
     request: &OperationWriteRequest,
 ) -> WriteResult {
+    write_row(context, request, None).await
+}
+
+/// A row of a batch as the single write sees it (screen-write-entry §6):
+/// the batch's hold of the terminal, who the batch admitted (each row's
+/// step 2 must find the same), and the table row the write is for.
+struct BatchRow<'b> {
+    token: u64,
+    admitted: &'b Admitted,
+    row: u64,
+}
+
+/// [`operation_write`], or one row of [`operation_write_batch`].
+async fn write_row(
+    context: &OperationWrite<'_>,
+    request: &OperationWriteRequest,
+    batch: Option<BatchRow<'_>>,
+) -> WriteResult {
     // 1. The request's shape: refused without a record.
     if let Err(field) = check_shape(request) {
         eprintln!("operation write: invalid request ({field})");
@@ -209,23 +247,16 @@ pub async fn operation_write(
             unrecorded: false,
         };
     }
-    let mut record = RequestRecord {
-        requested_at_ms: context.env.now_ms(),
-        user: NOT_LOGGED_IN.into(),
-        phase: PHASE_UNKNOWN.into(),
-        hub_endpoint: context.hub.endpoint.clone(),
-        project_id: request.project_id.clone(),
-        project_digest: request.project_digest.clone(),
-        screen_id: request.screen_id.clone(),
-        object_id: request.object_id.clone(),
-        equipment_id: request.equipment_id.clone(),
-        equipment_code: None,
-        slot: request.slot_name.clone(),
-        tag: None,
-        value: record_value(request, None),
-    };
-    // 2. Mode, phase and permission.
-    let admitted = match admit(context, &mut record).await {
+    let mut record = request_record(context, request);
+    // 2. Mode, phase and permission; a batch's row must find what the
+    // batch admitted.
+    let admitted = admit(context, &mut record).await;
+    if let Some(batch) = &batch {
+        if let Some(code) = batch_change(&admitted, &record, batch.admitted) {
+            return refuse(context, &record, code).await;
+        }
+    }
+    let admitted = match admitted {
         Ok(admitted) => admitted,
         Err(code) => return refuse(context, &record, code).await,
     };
@@ -233,9 +264,13 @@ pub async fn operation_write(
     // Hub after the permission and before the value (#311 F4a).
     let mut known = Known::default();
     let mut condition = None;
+    let entry = batch.as_ref().map(|batch| batch.row);
     let resolved = match context.project.as_ref() {
         None => Err(reason::PROJECT_CHANGED),
-        Some(applied) => match resolve_target(applied, request, &mut known) {
+        Some(_) if context.env.project_changed(&request.project_digest) => {
+            Err(reason::PROJECT_CHANGED)
+        }
+        Some(applied) => match resolve_target_for(applied, request, entry, &mut known) {
             Err(code) => Err(code),
             Ok(target) => {
                 condition = target.condition.clone();
@@ -275,7 +310,12 @@ pub async fn operation_write(
     // 6. The `pending` row; `busy` when another write holds the send slot.
     let id = match context
         .log
-        .begin(&record, min_interval(&context.hub, &context.log), &key_id)
+        .begin_in(
+            &record,
+            min_interval(&context.hub, &context.log),
+            &key_id,
+            batch.as_ref().map(|batch| batch.token),
+        )
         .await
     {
         Ok(id) => id,
@@ -300,6 +340,7 @@ pub async fn operation_write(
         id: id.clone(),
         user: record.user.clone(),
         admitted,
+        project_digest: request.project_digest.clone(),
         tag: resolved.tag.clone(),
         value,
         client,
@@ -336,6 +377,44 @@ pub async fn operation_write(
         audit_id: finish.audit_id,
         record_id: Some(id),
         unrecorded,
+    }
+}
+
+/// The record of a request before step 2: the request's ids and value.
+fn request_record(context: &OperationWrite<'_>, request: &OperationWriteRequest) -> RequestRecord {
+    RequestRecord {
+        requested_at_ms: context.env.now_ms(),
+        user: NOT_LOGGED_IN.into(),
+        phase: PHASE_UNKNOWN.into(),
+        hub_endpoint: context.hub.endpoint.clone(),
+        project_id: request.project_id.clone(),
+        project_digest: request.project_digest.clone(),
+        screen_id: request.screen_id.clone(),
+        object_id: request.object_id.clone(),
+        equipment_id: request.equipment_id.clone(),
+        equipment_code: None,
+        slot: request.slot_name.clone(),
+        tag: None,
+        value: record_value(request, None),
+    }
+}
+
+/// A batch row's step 2 against what the batch admitted (screen-write-entry
+/// §6): `None` when the row finds the same user, session, permission and
+/// phase; otherwise the change (`phase_changed`, `not_runtime`, else
+/// `auth_changed`), which stops the batch.
+fn batch_change(
+    found: &Result<Admitted, &'static str>,
+    record: &RequestRecord,
+    fixed: &Admitted,
+) -> Option<&'static str> {
+    match found {
+        Ok(admitted) if admitted == fixed => None,
+        Err(code) if *code == reason::NOT_RUNTIME => Some(reason::NOT_RUNTIME),
+        Err(code) if *code == reason::AUTH_UNAVAILABLE => Some(reason::AUTH_CHANGED),
+        _ if record.phase != fixed.phase.as_str() => Some(reason::PHASE_CHANGED),
+        Err(code) if *code == reason::PHASE_UNAVAILABLE => Some(reason::PHASE_CHANGED),
+        _ => Some(reason::AUTH_CHANGED),
     }
 }
 
@@ -544,6 +623,9 @@ struct Sending {
     id: String,
     user: String,
     admitted: Admitted,
+    /// The `projectDigest` the request was confirmed against, checked again
+    /// under the lock (§4-8).
+    project_digest: String,
     tag: String,
     value: RequestedValue,
     client: Arc<RestClient>,
@@ -581,7 +663,15 @@ impl Sending {
             None => Err(reason::AUTH_CHANGED),
             Some(auth) => {
                 let gate = auth.gate().await;
-                let started = match recheck(gate.phase(), auth, &*self.env, &self.admitted).await {
+                let started = match recheck(
+                    gate.phase(),
+                    auth,
+                    &*self.env,
+                    &self.admitted,
+                    &self.project_digest,
+                )
+                .await
+                {
                     Err(code) => Err(code),
                     // The last check of the key's generation and the spawn
                     // are one step against a registration or a deletion.
@@ -668,18 +758,23 @@ fn refused(code: &str, env: &dyn OperationEnv) -> Finish {
 /// §4-8: the state under the lock against what step 2 admitted. A phase
 /// change is `phase_changed`; another user, session generation or role (or
 /// an auth DB that no longer answers) is `auth_changed`. A terminal that
-/// left Runtime mode is refused with step 2's `not_runtime`.
+/// left Runtime mode is refused with step 2's `not_runtime`, and a Project
+/// applied since the confirmation with `project_changed`.
 async fn recheck(
     phase: AuthPhase,
     auth: &AuthHost,
     env: &dyn OperationEnv,
     admitted: &Admitted,
+    project_digest: &str,
 ) -> Result<(), &'static str> {
     if phase != admitted.phase {
         return Err(reason::PHASE_CHANGED);
     }
     if !env.is_runtime() {
         return Err(reason::NOT_RUNTIME);
+    }
+    if env.project_changed(project_digest) {
+        return Err(reason::PROJECT_CHANGED);
     }
     match auth.auth().current().await {
         Ok(session) if session == admitted.session => {}

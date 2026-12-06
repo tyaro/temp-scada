@@ -462,4 +462,10 @@ it("reads write.when as the row's condition with the condition slot's words", ()
   expect(writeConditionMet(commandWhen, good(false))).toBe(false);
   expect(writeConditionMet(commandWhen, good(1))).toBe(false);
   expect(reasonText("condition_not_met")).toBe("書ける条件を満たしていません");
+  expect(reasonText("batch_aborted")).toBe(
+    "一括を途中で止めたので送っていません",
+  );
+  expect(reasonText("batch_cancelled")).toBe(
+    "一括を取り消したので送っていません",
+  );
 });

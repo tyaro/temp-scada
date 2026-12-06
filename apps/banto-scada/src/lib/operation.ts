@@ -537,6 +537,9 @@ const reasonTexts: Record<string, string> = {
   auth_changed: "利用者または権限が変わりました",
   phase_changed: "運用の段階が変わりました",
   condition_not_met: "書ける条件を満たしていません",
+  // 選んで一括（screen-write-entry §6、#312 W4a）
+  batch_aborted: "一括を途中で止めたので送っていません",
+  batch_cancelled: "一括を取り消したので送っていません",
   // §7（O2c）
   hub_mismatch: "書き用キーが別の接続先のものです",
   write_stopped: "この端末の書込みは停止中です",

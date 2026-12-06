@@ -20,6 +20,10 @@ use super::tests::{
 };
 use super::*;
 use crate::auth_phase::{AuthHost, Checkpoint};
+
+// The batch of screen-write-entry §6 (#312 W4a), on this file's mock Hub.
+#[path = "batch_flow_tests.rs"]
+mod batch_flow_tests;
 use crate::operation_db::{OperationDb, RecordState, WriteState};
 use crate::operation_key::WriteKey;
 
@@ -286,6 +290,8 @@ struct TestEnv {
     /// Calls of `now_ms` so far, and the call (1-based) that panics; 0 never.
     clock_calls: AtomicU64,
     panic_at_call: AtomicU64,
+    /// Whether another Project was applied (`project_changed`).
+    project_changed: AtomicBool,
 }
 
 impl OperationEnv for TestEnv {
@@ -302,6 +308,10 @@ impl OperationEnv for TestEnv {
 
     fn is_runtime(&self) -> bool {
         self.runtime.load(Ordering::SeqCst)
+    }
+
+    fn project_changed(&self, _digest: &str) -> bool {
+        self.project_changed.load(Ordering::SeqCst)
     }
 }
 
@@ -355,6 +365,7 @@ impl Fixture {
                 runtime: AtomicBool::new(true),
                 clock_calls: AtomicU64::new(0),
                 panic_at_call: AtomicU64::new(0),
+                project_changed: AtomicBool::new(false),
             }),
             project: project(),
             read,

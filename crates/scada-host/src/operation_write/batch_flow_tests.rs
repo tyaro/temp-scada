@@ -1,0 +1,539 @@
+//! `operation_write_batch` on the mock Hub of `flow_tests` (screen-write-entry
+//! §6, #312 W4a): every row sent, the rows' own refusals, the stops, the
+//! fixed table, the shape, `busy`, the cancel and the minimum interval.
+use std::time::Instant;
+
+use super::super::tests::{OTHER_PUMP, PLACEMENT, SCREEN};
+use super::*;
+
+const OTHER_COMMAND_TAG: &str = "WWT.P102.Command";
+const BATCH_TABLE: &str = "0199d301-0000-7000-8000-000000000f41";
+
+/// [`project`] with the other pump's `command` bound, a `gatedRun` slot
+/// (written only while `mode` reads 2; the other pump's `mode` is not
+/// adopted) and a screen table with `select` and three `actions`: row 0 is
+/// a header; rows 1 and 3 show the pump, row 2 the other pump.
+fn batch_project() -> scada_model::Project {
+    let mut doc = project().as_value().clone();
+    let pump_type = doc["equipment"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == PUMP)
+        .unwrap()["typeId"]
+        .clone();
+    let kind = doc["equipmentTypes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|kind| kind["id"] == pump_type)
+        .unwrap();
+    kind["slots"].as_array_mut().unwrap().push(json!({
+        "name": "gatedRun", "type": "bool", "direction": "read",
+        "write": {"label": "条件つき運転", "buttons": [{"label": "入", "value": true}],
+            "when": {"slot": "mode", "values": [2]}}}));
+    for item in doc["equipment"].as_array_mut().unwrap() {
+        let id = item["id"].clone();
+        let bindings = item["bindings"].as_array_mut().unwrap();
+        if id == PUMP {
+            bindings.push(json!({"slotName": "gatedRun", "externalName": COMMAND_TAG}));
+        } else if id == OTHER_PUMP {
+            bindings.push(json!({"slotName": "command", "externalName": OTHER_COMMAND_TAG}));
+            bindings.push(json!({"slotName": "gatedRun", "externalName": OTHER_COMMAND_TAG}));
+        }
+    }
+    let cell = |equipment: &str| json!({"text": "", "equipmentSlot": {"equipmentId": equipment, "slotName": "command"}});
+    let screen = doc["screens"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|screen| screen["id"] == SCREEN)
+        .unwrap();
+    screen["objects"].as_array_mut().unwrap().push(json!({
+        "id": BATCH_TABLE, "order": 901, "x": 10, "y": 100, "width": 240, "height": 80,
+        "rotation": 0, "fill": "#0f172a",
+        "shape": {"type": "table", "columns": [1, 1, 1], "rows": [1, 1, 1, 1],
+            "cells": [
+                [{"text": "選択"}, {"text": "機器"}, {"text": "運転"}],
+                [{"text": ""}, {"text": "P-101"}, cell(PUMP)],
+                [{"text": ""}, {"text": "P-102"}, cell(OTHER_PUMP)],
+                [{"text": ""}, {"text": "P-101"}, cell(PUMP)]
+            ],
+            "style": {"fontSize": 14, "fontWeight": "normal", "align": "center"},
+            "select": {"column": 0},
+            "actions": [
+                {"label": "一括運転", "slotName": "command", "buttonIndex": 0},
+                {"label": "一括停止", "slotName": "command", "buttonIndex": 1},
+                {"label": "条件つき", "slotName": "gatedRun", "buttonIndex": 0}
+            ]}
+    }));
+    scada_model::Project::from_json(&doc.to_string()).unwrap()
+}
+
+async fn batch_fixture() -> Fixture {
+    batch_fixture_with(LONG).await
+}
+
+async fn batch_fixture_with(timeout: Duration) -> Fixture {
+    let mut fx = Fixture::with_write_timeout(timeout).await;
+    fx.project = batch_project();
+    fx.hub
+        .state
+        .rows
+        .lock()
+        .unwrap()
+        .push((OTHER_COMMAND_TAG, "bit", true, true));
+    fx
+}
+
+fn equipment_of(row: u64) -> &'static str {
+    if row == 2 {
+        OTHER_PUMP
+    } else {
+        PUMP
+    }
+}
+
+/// A confirmed batch of the action `action` over `rows`.
+fn batch(action: u64, rows: &[u64]) -> OperationWriteBatchRequest {
+    let (slot, value) = match action {
+        0 => ("command", json!(true)),
+        1 => ("command", json!(false)),
+        _ => ("gatedRun", json!(true)),
+    };
+    OperationWriteBatchRequest {
+        project_id: PROJECT_ID.into(),
+        project_digest: DIGEST.into(),
+        screen_id: SCREEN.into(),
+        object_id: BATCH_TABLE.into(),
+        action_index: action,
+        rows: rows
+            .iter()
+            .map(|&row| BatchRowRequest {
+                row,
+                equipment_id: equipment_of(row).into(),
+                slot_name: slot.into(),
+                expected_value: value.clone(),
+            })
+            .collect(),
+    }
+}
+
+impl Fixture {
+    async fn run_batch(&self, request: &OperationWriteBatchRequest) -> BatchResult {
+        operation_write_batch(&self.context(), request, &BatchControl::new()).await
+    }
+
+    /// Run `request` with the first row's write held at the Hub; `change`
+    /// runs while it is held (after the send started, so it never stops
+    /// that row), then the write is answered.
+    async fn run_batch_with_change<F: std::future::Future<Output = ()>>(
+        &self,
+        request: &OperationWriteBatchRequest,
+        control: &BatchControl,
+        change: F,
+    ) -> BatchResult {
+        let hold = &self.hub.state.write_hold;
+        hold.on.store(true, Ordering::SeqCst);
+        let context = self.context();
+        let (result, ()) = tokio::join!(operation_write_batch(&context, request, control), async {
+            hold.arrived.notified().await;
+            hold.on.store(false, Ordering::SeqCst);
+            change.await;
+            hold.release.notify_one();
+        });
+        result
+    }
+}
+
+fn outcomes(result: &BatchResult) -> Vec<(u64, Outcome, Option<&str>)> {
+    result
+        .rows
+        .iter()
+        .map(|row| (row.row, row.result.outcome, row.result.reason.as_deref()))
+        .collect()
+}
+
+fn paths(fx: &Fixture) -> Vec<String> {
+    fx.hub.writes().into_iter().map(|(path, _)| path).collect()
+}
+
+/// The first row was sent and the rest were not, with `code`; every row
+/// is recorded.
+fn assert_stopped_after_first(result: &BatchResult, code: &str) {
+    assert_eq!(result.reason, None);
+    assert_eq!(result.stopped_at, Some(1), "{result:?}");
+    assert_eq!(
+        outcomes(result)[1..],
+        [
+            (2, Outcome::Refused, Some(code)),
+            (3, Outcome::Refused, Some(code)),
+        ]
+    );
+    assert!(result.rows.iter().all(|row| row.result.record_id.is_some()));
+}
+
+#[tokio::test]
+async fn every_confirmed_row_is_sent_in_order_and_reported() {
+    let fx = batch_fixture().await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let heard = seen.clone();
+    let control = BatchControl::with_progress(move |progress| {
+        heard.lock().unwrap().push((
+            progress.index,
+            progress.total,
+            progress.row,
+            progress.result.as_ref().map(|result| result.outcome),
+        ));
+    });
+    let result = operation_write_batch(&fx.context(), &batch(0, &[1, 2, 3]), &control).await;
+    assert_eq!(result.reason, None);
+    assert_eq!(result.stopped_at, None);
+    assert_eq!(
+        outcomes(&result),
+        [
+            (1, Outcome::Ok, None),
+            (2, Outcome::Ok, None),
+            (3, Outcome::Ok, None)
+        ]
+    );
+    assert_eq!(
+        paths(&fx),
+        [
+            format!("/api/v1/values/{COMMAND_TAG}"),
+            format!("/api/v1/values/{OTHER_COMMAND_TAG}"),
+            format!("/api/v1/values/{COMMAND_TAG}"),
+        ]
+    );
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            (0, 3, 1, None),
+            (0, 3, 1, Some(Outcome::Ok)),
+            (1, 3, 2, None),
+            (1, 3, 2, Some(Outcome::Ok)),
+            (2, 3, 3, None),
+            (2, 3, 3, Some(Outcome::Ok)),
+        ]
+    );
+    // Each row is its own record, against the table placement.
+    let (row, _) = fx.latest("command").await.unwrap();
+    assert_eq!(row.request.object_id, BATCH_TABLE);
+    assert!(!fx.log.is_sending(), "the terminal is free again");
+}
+
+#[tokio::test]
+async fn a_row_refused_by_its_own_checks_does_not_stop_the_batch() {
+    let fx = batch_fixture().await;
+    // `write.when`: the other pump's `mode` is not adopted.
+    let result = fx.run_batch(&batch(2, &[2, 1])).await;
+    assert_eq!(
+        outcomes(&result),
+        [
+            (2, Outcome::Refused, Some(reason::CONDITION_NOT_MET)),
+            (1, Outcome::Ok, None)
+        ]
+    );
+    assert_eq!(result.stopped_at, None);
+    assert_eq!(fx.hub.writes().len(), 1);
+    // The catalog: the other pump's tag is not writable.
+    fx.hub.state.rows.lock().unwrap().last_mut().unwrap().3 = false;
+    let result = fx.run_batch(&batch(0, &[2, 3])).await;
+    assert_eq!(
+        outcomes(&result),
+        [
+            (2, Outcome::Refused, Some(reason::NOT_WRITABLE)),
+            (3, Outcome::Ok, None)
+        ]
+    );
+    // A Hub refusal before sending (`not_sent`) and `failed` go on too.
+    fx.hub
+        .reply(Reply::Status(404, r#"{"error":"unresolved"}"#));
+    let result = fx.run_batch(&batch(0, &[1, 3])).await;
+    assert!(result
+        .rows
+        .iter()
+        .all(|row| row.result.outcome == Outcome::NotSent));
+    fx.hub
+        .reply(Reply::Status(502, r#"{"error":"write_failed"}"#));
+    let result = fx.run_batch(&batch(0, &[1, 3])).await;
+    assert!(result
+        .rows
+        .iter()
+        .all(|row| row.result.outcome == Outcome::Failed));
+    assert_eq!(result.stopped_at, None);
+}
+
+#[tokio::test]
+async fn an_uncertain_row_stops_the_rest_unsent() {
+    let fx = batch_fixture_with(Duration::from_millis(300)).await;
+    fx.hub.reply(Reply::Hang);
+    let result = fx.run_batch(&batch(0, &[1, 2, 3])).await;
+    assert_eq!(result.rows[0].result.outcome, Outcome::Uncertain);
+    assert_stopped_after_first(&result, reason::BATCH_ABORTED);
+    assert_eq!(fx.hub.writes().len(), 1);
+}
+
+#[tokio::test]
+async fn a_tripped_key_stops_the_rest_unsent() {
+    let fx = batch_fixture().await;
+    fx.hub
+        .reply(Reply::Status(403, r#"{"error":"key_tripped"}"#));
+    let result = fx.run_batch(&batch(0, &[1, 2, 3])).await;
+    assert_eq!(result.rows[0].result.outcome, Outcome::Stopped);
+    assert_stopped_after_first(&result, reason::BATCH_ABORTED);
+    assert_eq!(fx.hub.writes().len(), 1);
+}
+
+#[tokio::test]
+async fn a_change_during_the_batch_stops_it_at_the_next_row() {
+    // The permission revoked: the next row's step 2 refuses it.
+    let fx = batch_fixture().await;
+    fx.transition().await;
+    fx.grant("chief", &[EQUIPMENT_OPERATE]).await;
+    let control = BatchControl::new();
+    let result = fx
+        .run_batch_with_change(&batch(0, &[1, 2, 3]), &control, fx.grant("chief", &[]))
+        .await;
+    assert_eq!(result.rows[0].result.outcome, Outcome::Ok);
+    assert_eq!(
+        result.rows[1].result.reason.as_deref(),
+        Some(reason::AUTH_CHANGED)
+    );
+    assert_eq!(
+        result.rows[2].result.reason.as_deref(),
+        Some(reason::BATCH_ABORTED)
+    );
+    assert_eq!(result.stopped_at, Some(2));
+    assert_eq!(fx.hub.writes().len(), 1);
+
+    // Another user logged in.
+    let fx = batch_fixture().await;
+    fx.transition().await;
+    fx.grant("chief", &[EQUIPMENT_OPERATE]).await;
+    fx.auth
+        .auth()
+        .users()
+        .create_user("op", "correct-horse-2", "運転員", Role::Viewer)
+        .await
+        .unwrap();
+    fx.grant("op", &[EQUIPMENT_OPERATE]).await;
+    let result = fx
+        .run_batch_with_change(&batch(0, &[1, 2, 3]), &control, async {
+            fx.auth.auth().logout().await;
+            fx.auth.auth().login("op", "correct-horse-2").await.unwrap();
+        })
+        .await;
+    assert_eq!(
+        result.rows[1].result.reason.as_deref(),
+        Some(reason::AUTH_CHANGED)
+    );
+    assert_eq!(result.stopped_at, Some(2));
+
+    // The phase.
+    let fx = batch_fixture().await;
+    let result = fx
+        .run_batch_with_change(&batch(0, &[1, 2, 3]), &control, fx.transition())
+        .await;
+    assert_eq!(
+        result.rows[1].result.reason.as_deref(),
+        Some(reason::PHASE_CHANGED)
+    );
+    assert_eq!(
+        result.rows[2].result.reason.as_deref(),
+        Some(reason::BATCH_ABORTED)
+    );
+
+    // Another Project applied.
+    let fx = batch_fixture().await;
+    let result = fx
+        .run_batch_with_change(&batch(0, &[1, 2, 3]), &control, async {
+            fx.env.project_changed.store(true, Ordering::SeqCst);
+        })
+        .await;
+    assert_eq!(
+        result.rows[1].result.reason.as_deref(),
+        Some(reason::PROJECT_CHANGED)
+    );
+    assert_eq!(
+        result.rows[2].result.reason.as_deref(),
+        Some(reason::BATCH_ABORTED)
+    );
+    assert_eq!(fx.hub.writes().len(), 1);
+
+    // The write key deleted (the write state of the terminal).
+    let fx = batch_fixture().await;
+    let result = fx
+        .run_batch_with_change(&batch(0, &[1, 2, 3]), &control, async {
+            fx.log.key_deleted().await.unwrap();
+        })
+        .await;
+    assert_eq!(result.rows[0].result.outcome, Outcome::Ok);
+    assert_eq!(
+        result.rows[1].result.reason.as_deref(),
+        Some(reason::KEY_CHANGED)
+    );
+    assert_eq!(
+        result.rows[2].result.reason.as_deref(),
+        Some(reason::BATCH_ABORTED)
+    );
+}
+
+#[tokio::test]
+async fn a_stopped_terminal_refuses_the_first_row_and_stops() {
+    let fx = batch_fixture().await;
+    fx.hub
+        .reply(Reply::Status(403, r#"{"error":"key_tripped"}"#));
+    fx.run(&button("command", 0, json!(true))).await;
+    let writes = fx.hub.writes().len();
+    let result = fx.run_batch(&batch(0, &[1, 2])).await;
+    assert_eq!(
+        outcomes(&result),
+        [
+            (1, Outcome::Refused, Some(reason::WRITE_STOPPED)),
+            (2, Outcome::Refused, Some(reason::BATCH_ABORTED))
+        ]
+    );
+    assert_eq!(fx.hub.writes().len(), writes);
+}
+
+#[tokio::test]
+async fn a_row_that_differs_from_the_table_sends_nothing() {
+    let fx = batch_fixture().await;
+    // The value the confirmation showed is not the action's.
+    let mut wrong_value = batch(0, &[1, 2]);
+    wrong_value.rows[1].expected_value = json!(false);
+    // The row's equipment is not the table's.
+    let mut wrong_equipment = batch(0, &[1, 2]);
+    wrong_equipment.rows[1].equipment_id = PUMP.into();
+    // The slot is not the action's.
+    let mut wrong_slot = batch(0, &[1, 2]);
+    wrong_slot.rows[0].slot_name = "mode".into();
+    // Another Project.
+    let mut wrong_digest = batch(0, &[1, 2]);
+    wrong_digest.project_digest = "digest-2".into();
+    for request in [wrong_value, wrong_equipment, wrong_slot, wrong_digest] {
+        let result = fx.run_batch(&request).await;
+        assert_eq!(result.reason.as_deref(), Some(reason::PROJECT_CHANGED));
+        assert_eq!(
+            outcomes(&result),
+            [
+                (1, Outcome::Refused, Some(reason::PROJECT_CHANGED)),
+                (2, Outcome::Refused, Some(reason::PROJECT_CHANGED))
+            ]
+        );
+        assert!(result.rows.iter().all(|row| row.result.record_id.is_some()));
+    }
+    // A header row, a row out of the table, another action or placement.
+    let mut no_action = batch(0, &[1]);
+    no_action.action_index = 3;
+    let mut not_a_table = batch(0, &[1]);
+    not_a_table.object_id = PLACEMENT.into();
+    for request in [batch(0, &[1, 0]), batch(0, &[1, 4]), no_action, not_a_table] {
+        let result = fx.run_batch(&request).await;
+        assert_eq!(result.reason.as_deref(), Some(reason::INVALID_REQUEST));
+        assert!(result.rows.iter().all(|row| {
+            row.result.reason.as_deref() == Some(reason::INVALID_REQUEST)
+                && row.result.record_id.is_some()
+        }));
+    }
+    assert!(fx.hub.writes().is_empty());
+}
+
+#[tokio::test]
+async fn a_batch_is_1_to_50_distinct_rows() {
+    let fx = batch_fixture().await;
+    let mut many = batch(0, &[1]);
+    many.rows = (0..=MAX_BATCH_ROWS as u64)
+        .map(|row| BatchRowRequest {
+            row,
+            ..many.rows[0].clone()
+        })
+        .collect();
+    assert_eq!(many.rows.len(), 51);
+    let twice = batch(0, &[1, 1]);
+    let mut blank = batch(0, &[1]);
+    blank.rows[0].equipment_id = String::new();
+    for request in [many, batch(0, &[]), twice, blank] {
+        let result = fx.run_batch(&request).await;
+        assert_eq!(result.reason.as_deref(), Some(reason::INVALID_REQUEST));
+        assert!(result.rows.is_empty(), "never recorded");
+    }
+    assert!(fx.latest("command").await.is_none());
+}
+
+#[tokio::test]
+async fn other_writes_are_busy_while_a_batch_runs() {
+    let fx = batch_fixture().await;
+    let control = BatchControl::new();
+    let mut single = None;
+    let mut other = None;
+    let result = fx
+        .run_batch_with_change(&batch(0, &[1, 3]), &control, async {
+            single = Some(fx.run(&button("mode", 0, json!(1))).await);
+            other = Some(fx.run_batch(&batch(1, &[2])).await);
+            assert!(fx.log.is_sending());
+        })
+        .await;
+    let single = single.unwrap();
+    assert_eq!(single.reason.as_deref(), Some(reason::BUSY));
+    assert_eq!(
+        fx.finished("mode").await.reason.as_deref(),
+        Some(reason::BUSY)
+    );
+    let other = other.unwrap();
+    assert_eq!(other.reason.as_deref(), Some(reason::BUSY));
+    assert_eq!(
+        outcomes(&other),
+        [(2, Outcome::Refused, Some(reason::BUSY))]
+    );
+    assert!(result
+        .rows
+        .iter()
+        .all(|row| row.result.outcome == Outcome::Ok));
+    assert_eq!(fx.hub.writes().len(), 2);
+    // Free again once the batch ended.
+    assert_eq!(
+        fx.run(&button("mode", 0, json!(1))).await.outcome,
+        Outcome::Ok
+    );
+}
+
+#[tokio::test]
+async fn a_cancel_sends_no_further_row() {
+    let fx = batch_fixture().await;
+    let control = BatchControl::new();
+    let result = fx
+        .run_batch_with_change(&batch(0, &[1, 2, 3]), &control, async {
+            control.cancel();
+        })
+        .await;
+    assert_eq!(
+        outcomes(&result),
+        [
+            (1, Outcome::Ok, None),
+            (2, Outcome::Refused, Some(reason::BATCH_CANCELLED)),
+            (3, Outcome::Refused, Some(reason::BATCH_CANCELLED))
+        ]
+    );
+    assert_eq!(result.stopped_at, None);
+    assert_eq!(fx.hub.writes().len(), 1);
+    assert!(result.rows.iter().all(|row| row.result.record_id.is_some()));
+}
+
+#[tokio::test]
+async fn the_rows_wait_out_the_minimum_interval() {
+    let mut fx = batch_fixture().await;
+    fx.min_interval = Some(Duration::from_millis(300));
+    let started = Instant::now();
+    let result = fx.run_batch(&batch(0, &[1, 2, 3])).await;
+    assert!(
+        result
+            .rows
+            .iter()
+            .all(|row| row.result.outcome == Outcome::Ok),
+        "{result:?}"
+    );
+    assert!(started.elapsed() >= Duration::from_millis(600));
+    assert_eq!(fx.hub.writes().len(), 3);
+}

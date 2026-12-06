@@ -167,6 +167,19 @@ pub fn resolve_target<'p>(
     request: &OperationWriteRequest,
     known: &mut Known,
 ) -> Result<Target<'p>, &'static str> {
+    resolve_target_for(applied, request, None, known)
+}
+
+/// [`resolve_target`] for a pressed placement (`batch_row` is `None`) or
+/// for the row `batch_row` of a screen table's batch (screen-write-entry
+/// §6): the placement is then a table with `select` and `actions` whose row
+/// shows the request's equipment.
+pub(super) fn resolve_target_for<'p>(
+    applied: &AppliedProject<'p>,
+    request: &OperationWriteRequest,
+    batch_row: Option<u64>,
+    known: &mut Known,
+) -> Result<Target<'p>, &'static str> {
     if request.project_id != applied.id || request.project_digest != applied.digest {
         return Err(reason::PROJECT_CHANGED);
     }
@@ -182,7 +195,14 @@ pub fn resolve_target<'p>(
         .and_then(|screen| {
             items(&screen["objects"]).find(|object| object["id"] == request.object_id.as_str())
         })
-        .filter(|object| placement_matches(object, request))
+        .filter(|object| match batch_row {
+            None => placement_matches(object, request),
+            Some(row) => {
+                request.cell.is_none()
+                    && object["shape"].get("select").is_some()
+                    && table_row_equipment(object, row) == Some(request.equipment_id.as_str())
+            }
+        })
         .ok_or(reason::INVALID_REQUEST)?;
     let kind = items(&doc["equipmentTypes"])
         .find(|kind| kind["id"] == equipment["typeId"])
@@ -279,7 +299,7 @@ pub fn resolve_value(
     })
 }
 
-fn items(value: &Value) -> impl Iterator<Item = &Value> {
+pub(super) fn items(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 
@@ -300,6 +320,23 @@ fn placement_matches(object: &Value, request: &OperationWriteRequest) -> bool {
             && target["equipmentId"] == request.equipment_id.as_str()
             && target["slotName"] == request.slot_name.as_str()
     })
+}
+
+/// The equipment of a screen table's row (screen-write-entry §6): the
+/// equipment of its `equipmentSlot` cells (the Project check allows one per
+/// row); `None` when the placement is not a table, the row is out of it or
+/// it has no such cell (a row that cannot be selected).
+pub(super) fn table_row_equipment(object: &Value, row: u64) -> Option<&str> {
+    let shape = &object["shape"];
+    if shape["type"] != "table" {
+        return None;
+    }
+    shape["cells"]
+        .as_array()?
+        .get(usize::try_from(row).ok()?)?
+        .as_array()?
+        .iter()
+        .find_map(|cell| cell["equipmentSlot"]["equipmentId"].as_str())
 }
 
 /// The cell of a screen table placement; `None` when it is not a table or
@@ -326,7 +363,7 @@ fn cell_decimals(placement: &Value, cell: CellRef) -> Option<u32> {
 
 /// A button's value by the slot type (§3). The Project was checked when it
 /// was applied, so a mismatch here means a value this host cannot send.
-fn button_value(slot_type: SlotType, value: &Value) -> Option<WriteValue> {
+pub(super) fn button_value(slot_type: SlotType, value: &Value) -> Option<WriteValue> {
     match slot_type {
         SlotType::Bool => value.as_bool().map(WriteValue::Bool),
         SlotType::Number => value
@@ -427,7 +464,7 @@ fn has_fraction(text: &str) -> bool {
 }
 
 /// Whether the resolved value is the one the confirmation showed.
-fn matches_expected(value: WriteValue, expected: &Value) -> bool {
+pub(super) fn matches_expected(value: WriteValue, expected: &Value) -> bool {
     match value {
         WriteValue::Bool(value) => expected.as_bool() == Some(value),
         WriteValue::Number(value) => expected.is_number() && expected.as_f64() == Some(value),
