@@ -105,8 +105,10 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // `history_live_stop`), and the batch write's 2
     // (`operation_write_batch`, `operation_write_batch_cancel`), and the
     // scada-server host's 3 (`server_status`, `server_connection_get`,
-    // `server_connection_set`).
-    assert_eq!(listed.len(), 80);
+    // `server_connection_set`), and its terminal operations' 4
+    // (`server_register`, `server_enrollment_code_issue`,
+    // `server_terminal_revoke`, `server_terminals`).
+    assert_eq!(listed.len(), 84);
 }
 
 #[test]
@@ -240,7 +242,11 @@ pub(crate) fn app(
         .manage(recording)
         .manage(alarm)
         .manage(RecordingRuntime::start(&dir.0, "deployment-a"))
-        .manage(crate::server::ServerHost::launch(Ok(dir.0.clone())))
+        .manage(crate::server::ServerHost::launch_with(
+            Ok(dir.0.clone()),
+            std::sync::Arc::new(scada_server::MemoryKeyStore::default()),
+            0,
+        ))
         .manage(NativeHost {
             bootstrap: Arc::new(Bootstrapper::new(
                 "temp-scada-test",
@@ -368,6 +374,15 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         (
             "server_connection_set",
             json!({"setting": {"mode": "local"}}),
+        ),
+        (
+            "server_register",
+            json!({"code": "AAAA-AAAA-AAAA", "name": "B"}),
+        ),
+        ("server_enrollment_code_issue", json!({})),
+        (
+            "server_terminal_revoke",
+            json!({"id": "0190a0b0-0000-7000-8000-000000000001"}),
         ),
     ];
     let named: BTreeSet<&str> = calls.iter().map(|(name, _)| *name).collect();

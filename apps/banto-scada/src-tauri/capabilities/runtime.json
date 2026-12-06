@@ -56,6 +56,7 @@
     "allow-history-live-stop",
     "allow-recording-status",
     "allow-recording-slot",
-    "allow-server-status"
+    "allow-server-status",
+    "allow-server-terminals"
   ]
 }

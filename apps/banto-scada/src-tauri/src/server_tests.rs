@@ -70,7 +70,8 @@ fn a_shared_setting_is_saved_for_the_next_start_and_never_embeds() {
     let status = status(&webview);
     assert_eq!(status["mode"], json!("shared"));
     assert_eq!(status["state"], json!("disconnected"));
-    assert_eq!(status["reason"], json!("not_connected"));
+    // An https URL waits for the TLS route (S9b-4).
+    assert_eq!(status["reason"], json!("invalid_setting"));
     assert_eq!(status["target"]["serviceId"], json!(SERVICE_ID));
     assert!(status.get("server").is_none());
     assert!(!dir.0.join("server").exists());
@@ -156,4 +157,63 @@ fn an_invalid_setting_is_refused_and_a_corrupt_one_embeds_nothing() {
     assert_eq!(status["reason"], json!("setting_unreadable"));
     let view = invoke(&webview, "server_connection_get", json!({})).unwrap();
     assert_eq!(view["error"]["code"], json!("setting_corrupt"));
+}
+
+/// S9b-3b: a shared terminal registers with a code issued on the server's
+/// terminal, through the IPC of both, and the server lists and revokes it.
+#[test]
+fn a_shared_terminal_registers_with_a_code_from_the_server_terminal() {
+    let a_dir = TempDir::new();
+    let (a_app, a) = app(&a_dir, AppMode::Editor, "editor");
+    let a_status = status(&a);
+    let url = a_status["server"]["listen"][0].as_str().unwrap().to_owned();
+    assert!(url.starts_with("http://127.0.0.1:"), "{url}");
+    let service_id = a_status["server"]["serviceId"].clone();
+    assert_eq!(invoke(&a, "server_terminals", json!({})), Ok(json!([])));
+
+    let b_dir = TempDir::new();
+    scada_server::save_connection_setting(
+        &b_dir.0,
+        &scada_server::ConnectionSetting::Shared {
+            url: url.clone(),
+            service_id: service_id.as_str().unwrap().parse().unwrap(),
+        },
+    )
+    .unwrap();
+    let (b_app, b) = app(&b_dir, AppMode::Editor, "editor");
+    let before = status(&b);
+    assert_eq!(before["mode"], json!("shared"), "{before}");
+    assert_eq!(before["reason"], json!("not_registered"), "{before}");
+    let refused = invoke(&b, "server_enrollment_code_issue", json!({})).unwrap_err();
+    assert_eq!(refused["code"], json!("not_embedded"));
+
+    let issued = invoke(&a, "server_enrollment_code_issue", json!({})).unwrap();
+    assert_eq!(issued["expiresInSecs"], json!(600));
+    let wrong = invoke(
+        &b,
+        "server_register",
+        json!({"code": "AAAA-AAAA-AAAA", "name": "B"}),
+    )
+    .unwrap_err();
+    assert_eq!(wrong["code"], json!("enrollment_refused"));
+    let registered = invoke(
+        &b,
+        "server_register",
+        json!({"code": issued["code"], "name": "B 端末"}),
+    )
+    .unwrap();
+    let id = registered["terminalId"].clone();
+
+    let listed = invoke(&a, "server_terminals", json!({})).unwrap();
+    assert_eq!(listed[0]["id"], id);
+    assert_eq!(listed[0]["name"], json!("B 端末"));
+    assert_eq!(
+        invoke(&a, "server_terminal_revoke", json!({"id": id})),
+        Ok(Value::Null)
+    );
+    let listed = invoke(&a, "server_terminals", json!({})).unwrap();
+    assert!(listed[0]["revokedAtMs"].is_u64());
+
+    tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
+    tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
 }

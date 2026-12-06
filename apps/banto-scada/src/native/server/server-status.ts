@@ -29,6 +29,10 @@ export interface TerminalServerStatus {
   message?: string;
   server?: ServerStatusResponse;
   target?: { url: string; serviceId: string };
+  /** 共有の端末が server に登録済みのときの端末の id（S9b-3b）。 */
+  terminalId?: string;
+  /** 埋め込みの server が loopback で待ち受けられなかった理由（S9b-3b）。この端末は使える。 */
+  listenError?: { code: string; message: string };
 }
 
 export type ConnectionSetting =
@@ -98,7 +102,16 @@ export function targetName(url: string | undefined): string {
 
 const REASONS: Record<string, string> = {
   not_connected:
-    "この版は共有の server・server のサービスへまだ接続できません。",
+    "server へ接続しています。server のサービスへの接続は、この版ではまだできません。",
+  not_registered:
+    "この端末は server に登録されていません。server の端末で出した登録の符号で登録してください。",
+  unknown_terminal:
+    "server がこの端末の鍵を受け付けません（失効）。server の端末で新しい登録の符号を出し、登録し直してください。",
+  wrong_service:
+    "接続先の server が設定の serviceId と違います。接続の設定を確かめてください。",
+  unreachable: "server に届きません。届くようになれば自動で接続し直します。",
+  invalid_setting:
+    "この接続先には、この版では接続できません（別の PC の server へは TLS の経路の追加後）。",
   setting_missing:
     "server の接続の設定がありません。Editor の「server」で設定し直すまで、この端末は server を起動しません。",
   setting_unreadable:

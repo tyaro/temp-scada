@@ -67,6 +67,10 @@
     "allow-recording-slot",
     "allow-server-connection-get",
     "allow-server-connection-set",
-    "allow-server-status"
+    "allow-server-register",
+    "allow-server-enrollment-code-issue",
+    "allow-server-terminal-revoke",
+    "allow-server-status",
+    "allow-server-terminals"
   ]
 }
