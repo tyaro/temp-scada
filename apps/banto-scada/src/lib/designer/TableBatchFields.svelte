@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Project, TableShape } from "../project";
+  import { tableActionOverflows } from "../table";
   import {
     MAX_TABLE_ACTIONS,
     MAX_TABLE_ACTION_BUTTONS,
@@ -16,9 +17,12 @@
   // 存在しないフォームに属させ、変更で JSON を書き換えて input を出す。
   let {
     shape,
+    width,
     equipment,
   }: {
     shape: TableShape;
+    /** 保存済みの表の幅（欄が読めないときの値）。 */
+    width: number;
     /** slot の候補を作る機器の台帳と種別。 */
     equipment?: Pick<Project, "equipment" | "equipmentTypes">;
   } = $props();
@@ -28,8 +32,27 @@
   let store = $state<HTMLInputElement>();
   let draft = $state.raw<TableBatchDraft>({ column: "", actions: [] });
 
+  // 下書きの表の幅・文字サイズ（フォームの欄から読む。幅の警告用）。
+  let size = $state({ width: NaN, fontSize: NaN });
+
   function load() {
-    if (store) draft = readTableBatchDraft(store.value);
+    if (!store) return;
+    draft = readTableBatchDraft(store.value);
+    readSize();
+  }
+
+  function readSize() {
+    const form = store?.form;
+    const read = (name: string, fallback: number) => {
+      const value = (form?.elements.namedItem(name) as HTMLInputElement | null)
+        ?.value;
+      const number = Number(value);
+      return value?.trim() && Number.isFinite(number) ? number : fallback;
+    };
+    size = {
+      width: read("width", width),
+      fontSize: read("tableFontSize", shape.style.fontSize),
+    };
   }
   // hidden の入力の value は value 属性を映すので、drafts の書き込み（update・
   // restore）を属性の変化で拾う。
@@ -38,8 +61,24 @@
     load();
     const observer = new MutationObserver(load);
     observer.observe(store, { attributes: true, attributeFilter: ["value"] });
-    return () => observer.disconnect();
+    const form = store.form;
+    form?.addEventListener("input", readSize);
+    form?.addEventListener("reset", readSize);
+    return () => {
+      observer.disconnect();
+      form?.removeEventListener("input", readSize);
+      form?.removeEventListener("reset", readSize);
+    };
   });
+  const overflows = $derived(
+    draft.column === ""
+      ? []
+      : tableActionOverflows(
+          draft.actions.map((action) => action.label.trim()),
+          size.width,
+          size.fontSize,
+        ),
+  );
 
   function commit(next: TableBatchDraft) {
     if (!store || JSON.stringify(next) === JSON.stringify(draft)) return;
@@ -189,6 +228,14 @@
       onclick={addAction}>一括のボタンを足す</button
     >
   {/if}
+  {#if overflows.length}
+    <p class="warning" role="status" data-table-action-overflow>
+      表の幅が足りず、ボタンの見出しが切れます: {draft.actions[overflows[0]]
+        .label}{overflows.length > 1
+        ? " ほか"
+        : ""}。表を広げるか、ボタンを減らすか、見出しを短くしてください。
+    </p>
+  {/if}
   <p>
     行を選ぶ列は、値（タグ・slot）を持たず、機器のslotのセルのある行では文字も空の列だけ選べます。チェックは機器のslotのセルのある行にだけ描きます。一括のボタン（{MAX_TABLE_ACTIONS}個まで）は表の配置の下端に並び、表の行はその上に詰めます。slotの候補は、表の機器の種別のうち操作のボタンを持つslotです。押したときの動きは今後の版で付けます。「変更を適用」でほかの欄と一緒に確定します。
   </p>
@@ -215,6 +262,9 @@
   legend {
     font-size: 12px;
     padding: 0 4px;
+  }
+  .warning {
+    color: var(--banto-danger, #b3261e);
   }
   p {
     margin: 0;

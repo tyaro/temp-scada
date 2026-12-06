@@ -1616,6 +1616,7 @@
                   <div class="full-width">
                     <TableBatchFields
                       shape={selected.shape}
+                      width={"width" in selected ? selected.width : 0}
                       equipment={project}
                     />
                   </div>

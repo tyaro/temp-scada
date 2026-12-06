@@ -242,6 +242,38 @@ export function tableActionBoxes(
   }));
 }
 
+/** 一括のボタンの見出しの左右の余白の合計（px）。 */
+const ACTION_LABEL_PADDING = 8;
+
+/** 見出しの描画幅の推定（全角は文字サイズ×1、半角は×0.6）。 */
+export function estimateLabelWidth(label: string, fontSize: number): number {
+  let width = 0;
+  for (const char of label)
+    width += (char.charCodeAt(0) < 0x100 ? 0.6 : 1) * fontSize;
+  return width;
+}
+
+/**
+ * 見出しの全文がボタンに収まらない一括のボタンの番号（W4b レビュー）。
+ * ボタンは帯を等分するので、幅の狭い表では見出しが切れる。推定による警告用。
+ */
+export function tableActionOverflows(
+  labels: string[],
+  width: number,
+  fontSize: number,
+): number[] {
+  if (!labels.length || !(width > 0) || !(fontSize > 0)) return [];
+  const each = Math.max(
+    0,
+    (width - TABLE_ACTION_GAP * (labels.length - 1)) / labels.length,
+  );
+  return labels.flatMap((label, index) =>
+    estimateLabelWidth(label, fontSize) + ACTION_LABEL_PADDING > each
+      ? [index]
+      : [],
+  );
+}
+
 /** 描画用のセルの位置（ローカル座標）。一括のボタンの帯は除く。 */
 export function tableCellBoxes(
   shape: TableShape,

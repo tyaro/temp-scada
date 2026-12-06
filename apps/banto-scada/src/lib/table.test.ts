@@ -19,6 +19,8 @@ import {
   parseTableTags,
   parseTableText,
   parseTableWeights,
+  estimateLabelWidth,
+  tableActionOverflows,
   tableCellBoxes,
   tableEdges,
 } from "./table";
@@ -1097,5 +1099,28 @@ describe("screen table row select and batch actions (#312 W4a)", () => {
       : value.screens[0].objects;
     target.push(caseObject(name) as any);
     expect(() => parseProject(JSON.stringify(value))).toThrow(message);
+  });
+});
+
+describe("tableActionOverflows（一括のボタンの見出しの収まり、#474 レビュー）", () => {
+  it("全角の見出しは幅が足りないと番号で返す", () => {
+    // 4 個で 1 個 35.5、「運転時間をリセット」は 14px×9 文字。
+    expect(
+      tableActionOverflows(["運転時間をリセット", "OK", "OK", "OK"], 160, 14),
+    ).toEqual([0]);
+  });
+  it("広げるか短くすると収まる", () => {
+    expect(tableActionOverflows(["運転時間をリセット"], 400, 14)).toEqual([]);
+    expect(tableActionOverflows(["OK", "ON"], 160, 14)).toEqual([]);
+  });
+  it("半角は全角より狭く見積もる", () => {
+    expect(estimateLabelWidth("ABCDE", 10)).toBeCloseTo(30);
+    expect(estimateLabelWidth("あいうえお", 10)).toBeCloseTo(50);
+    expect(tableActionOverflows(["RESET"], 50, 10)).toEqual([]);
+    expect(tableActionOverflows(["あいうえお"], 50, 10)).toEqual([0]);
+  });
+  it("ボタンが無い・寸法が不正なら警告しない", () => {
+    expect(tableActionOverflows([], 100, 14)).toEqual([]);
+    expect(tableActionOverflows(["停止"], NaN, 14)).toEqual([]);
   });
 });
