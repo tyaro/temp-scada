@@ -18,7 +18,10 @@ use crate::api::StatusResponse;
 use crate::client::ServerClient;
 use crate::core::{ServerConfig, ServerCore};
 use crate::error::{ErrorCode, ServerError};
-use crate::ids::ServiceId;
+use crate::ids::{ServiceId, TerminalId};
+use crate::link::{LinkState, SharedKeys, SharedLink};
+use crate::listen::Listener;
+use crate::terminals::{EnrollmentCode, TerminalInfo};
 
 /// File name of the connection setting inside the terminal's data directory.
 pub const CONNECTION_FILE: &str = "server-connection.json";
@@ -332,6 +335,13 @@ pub struct TerminalServerStatus {
     /// The shared server this terminal is set to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<SharedTarget>,
+    /// This shared terminal's id at its server, once registered (S9b-3b).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal_id: Option<TerminalId>,
+    /// Why the embedded server does not listen on loopback (S9b-3b). The
+    /// server still serves this terminal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub listen_error: Option<ServerError>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,6 +376,9 @@ pub struct SharedTarget {
 pub struct EmbeddedHost {
     mode: Option<ConnectionMode>,
     outcome: Outcome,
+    listener: Option<Listener>,
+    listen_error: Option<ServerError>,
+    keys: Option<SharedKeys>,
 }
 
 #[derive(Debug)]
@@ -374,7 +387,11 @@ enum Outcome {
     Failed(ServerError),
     Held(HoldReason, String),
     LocalService,
+    /// Set to a shared server; linked by [`EmbeddedHost::start_services`].
     Shared(SharedTarget),
+    Linked(SharedLink),
+    /// The shared URL cannot be used by this version (S9b-3: loopback only).
+    SharedUnusable(SharedTarget, ServerError),
     Stopped,
 }
 
@@ -390,10 +407,7 @@ impl EmbeddedHost {
             Ok(None) => {
                 let local = ConnectionSetting::Local;
                 if let Err(error) = save_connection_setting(&paths.terminal_dir, &local) {
-                    return Self {
-                        mode: Some(ConnectionMode::Local),
-                        outcome: Outcome::Failed(error),
-                    };
+                    return Self::new(Some(ConnectionMode::Local), Outcome::Failed(error));
                 }
                 Ok(local)
             }
@@ -420,7 +434,98 @@ impl EmbeddedHost {
                 Outcome::Held(reason, message)
             }
         };
-        Self { mode, outcome }
+        Self::new(mode, outcome)
+    }
+
+    fn new(mode: Option<ConnectionMode>, outcome: Outcome) -> Self {
+        Self {
+            mode,
+            outcome,
+            listener: None,
+            listen_error: None,
+            keys: None,
+        }
+    }
+
+    /// Starts what runs beside the launch decision (S9b-3b): the embedded
+    /// core listens on `127.0.0.1:port` (`0` picks a free port); a shared
+    /// terminal reads its registration from `keys` and keeps a subscription
+    /// to its server. Must run inside a Tokio runtime. A port that cannot be
+    /// bound is reported as `listenError`; the embedded core keeps serving
+    /// this terminal.
+    pub async fn start_services(&mut self, keys: SharedKeys, port: u16) {
+        self.keys = Some(keys.clone());
+        match &self.outcome {
+            Outcome::Embedded(core) => match Listener::bind(core, port).await {
+                Ok(listener) => self.listener = Some(listener),
+                Err(error) => self.listen_error = Some(error),
+            },
+            Outcome::Shared(target) => {
+                let target = target.clone();
+                self.outcome = match SharedLink::start(target.clone(), keys.as_ref()) {
+                    Ok(link) => Outcome::Linked(link),
+                    Err(error) => Outcome::SharedUnusable(target, error),
+                };
+            }
+            _ => {}
+        }
+    }
+
+    /// The loopback URL the embedded core listens on.
+    pub fn listen_url(&self) -> Option<&str> {
+        self.listener.as_ref().map(Listener::url)
+    }
+
+    /// The shared link's state, for tests and the host's connection view.
+    pub fn link_state(&self) -> Option<tokio::sync::watch::Receiver<LinkState>> {
+        match &self.outcome {
+            Outcome::Linked(link) => Some(link.watch()),
+            _ => None,
+        }
+    }
+
+    /// Registers this shared terminal with a one-time code shown on the
+    /// server's terminal (design §3-6) and subscribes with the new key.
+    pub async fn register(
+        &mut self,
+        code: &EnrollmentCode,
+        name: &str,
+    ) -> Result<TerminalId, ServerError> {
+        let keys = self.keys.clone();
+        match (&mut self.outcome, keys) {
+            (Outcome::Linked(link), Some(keys)) => link.register(keys.as_ref(), code, name).await,
+            (Outcome::SharedUnusable(_, error), _) => Err(error.clone()),
+            _ => Err(ServerError::new(
+                ErrorCode::InvalidRequest,
+                "this terminal is not set to connect to a shared server",
+            )),
+        }
+    }
+
+    /// Issues an enrollment code (an operation of the server's terminal).
+    pub fn issue_enrollment_code(&self) -> Result<EnrollmentCode, ServerError> {
+        self.embedded()?.issue_enrollment_code()
+    }
+
+    /// The registered terminals (an operation of the server's terminal).
+    pub fn terminals(&self) -> Result<Vec<TerminalInfo>, ServerError> {
+        self.embedded()?.terminals()
+    }
+
+    /// Revokes a terminal (an operation of the server's terminal).
+    pub fn revoke_terminal(&self, id: TerminalId) -> Result<(), ServerError> {
+        self.embedded()?.revoke_terminal(id)
+    }
+
+    fn embedded(&self) -> Result<&ServerCore, ServerError> {
+        match &self.outcome {
+            Outcome::Embedded(core) => Ok(core),
+            Outcome::Stopped => Err(ServerError::stopped()),
+            _ => Err(ServerError::new(
+                ErrorCode::NotEmbedded,
+                "this terminal does not run the server",
+            )),
+        }
     }
 
     /// The embedded core, if this terminal runs one.
@@ -440,12 +545,15 @@ impl EmbeddedHost {
             message: None,
             server: None,
             target: None,
+            terminal_id: None,
+            listen_error: None,
         };
         match &self.outcome {
             Outcome::Embedded(core) => match core.client().status().await {
                 Ok(server) => TerminalServerStatus {
                     state: TerminalServerState::Embedded,
                     server: Some(server),
+                    listen_error: self.listen_error.clone(),
                     ..base
                 },
                 Err(error) => failed(base, error),
@@ -457,8 +565,8 @@ impl EmbeddedHost {
                 message: Some(message.clone()),
                 ..base
             },
-            // Connecting to a service (S12b) or another terminal (S9b-3) is
-            // not built yet: shown as not connected, never embedded.
+            // Connecting to a service (S12b) is not built yet: shown as not
+            // connected, never embedded.
             Outcome::LocalService => TerminalServerStatus {
                 reason: Some(NOT_CONNECTED.into()),
                 message: Some("connecting to the local server service is not supported yet".into()),
@@ -466,27 +574,75 @@ impl EmbeddedHost {
             },
             Outcome::Shared(target) => TerminalServerStatus {
                 reason: Some(NOT_CONNECTED.into()),
-                message: Some("connecting to a shared server is not supported yet".into()),
+                message: Some("the connection has not been started".into()),
                 target: Some(target.clone()),
                 ..base
             },
+            Outcome::SharedUnusable(target, error) => TerminalServerStatus {
+                reason: Some(error.code.as_str().into()),
+                message: Some(error.message.clone()),
+                target: Some(target.clone()),
+                ..base
+            },
+            Outcome::Linked(link) => linked_status(link, base).await,
         }
     }
 
     /// Stops the embedded core (at exit). Later status reports
     /// `server_stopped`.
     pub fn stop(&mut self) {
+        if let Outcome::Linked(link) = &self.outcome {
+            link.stop();
+        }
         if let Outcome::Embedded(_) = self.outcome {
             if let Outcome::Embedded(core) = std::mem::replace(&mut self.outcome, Outcome::Stopped)
             {
                 core.stop();
             }
         }
+        // After the core: its subscriptions have ended.
+        self.listener = None;
     }
 }
 
 /// The reason of a terminal that is set up correctly but has no connection.
 pub const NOT_CONNECTED: &str = "not_connected";
+
+/// A shared terminal's view: connected while its subscription is open.
+async fn linked_status(link: &SharedLink, base: TerminalServerStatus) -> TerminalServerStatus {
+    let base = TerminalServerStatus {
+        target: Some(link.target().clone()),
+        terminal_id: link.registration(),
+        ..base
+    };
+    let disconnected = |reason: &str, message: String| TerminalServerStatus {
+        reason: Some(reason.into()),
+        message: Some(message),
+        ..base.clone()
+    };
+    match link.state() {
+        LinkState::Connected => match link.server_status().await {
+            Ok(server) => TerminalServerStatus {
+                state: TerminalServerState::Connected,
+                server: Some(server),
+                ..base
+            },
+            Err(error) => disconnected(error.code.as_str(), error.message),
+        },
+        LinkState::NotRegistered => disconnected(
+            ErrorCode::NotRegistered.as_str(),
+            "register this terminal with a code issued on the server".into(),
+        ),
+        LinkState::Connecting => disconnected(NOT_CONNECTED, "connecting".into()),
+        LinkState::Retrying(error) | LinkState::Failed(error) => {
+            disconnected(error.code.as_str(), error.message)
+        }
+        LinkState::Revoked => disconnected(
+            ErrorCode::UnknownTerminal.as_str(),
+            "the server does not accept this terminal's key (revoked); register again".into(),
+        ),
+    }
+}
 
 fn failed(base: TerminalServerStatus, error: ServerError) -> TerminalServerStatus {
     TerminalServerStatus {
@@ -794,6 +950,8 @@ mod tests {
                 url: "https://a".into(),
                 service_id: "0190a0b0-0000-7000-8000-000000000001".parse().unwrap(),
             }),
+            terminal_id: None,
+            listen_error: None,
         };
         assert_eq!(
             serde_json::to_value(&status).unwrap(),

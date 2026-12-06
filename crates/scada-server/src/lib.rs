@@ -20,6 +20,8 @@ pub mod http;
 mod http_client;
 mod ids;
 mod launch;
+mod link;
+mod listen;
 mod profile;
 mod terminals;
 
@@ -28,7 +30,7 @@ pub use client::{EventStream, InProcessClient, InProcessEvents, ServerClient};
 pub use core::{ServerConfig, ServerCore, Subscription, DEFAULT_EVENT_CAPACITY};
 pub use cursor::{CursorStep, ResnapshotReason, SubscriptionCursor};
 pub use error::{ErrorBody, ErrorCode, ServerError};
-pub use http_client::{HttpClient, HttpEvents};
+pub use http_client::{HttpClient, HttpEvents, REQUEST_TIMEOUT};
 pub use ids::{InstanceId, ServiceId, TerminalId};
 pub use launch::{
     load_connection_setting, plan_launch, save_connection_setting, ConnectionMode,
@@ -36,6 +38,11 @@ pub use launch::{
     ServiceProbe, ServiceState, SharedTarget, TerminalServerState, TerminalServerStatus,
     CONFIGURED_MARKER, CONNECTION_FILE, NOT_CONNECTED,
 };
+pub use link::{
+    LinkState, MemoryKeyStore, SharedKeys, StoredRegistration, TerminalKeyStore,
+    WindowsTerminalKeys, FIRST_RETRY_DELAY, MAX_RETRY_DELAY, TERMINAL_KEY_SERVICE,
+};
+pub use listen::DEFAULT_LOOPBACK_PORT;
 pub use profile::{default_profile_dir, ServerProfile, SERVICE_FILE};
 pub use terminals::{
     EnrollmentCode, RegisterRequest, RegisterResponse, TerminalInfo, TerminalKey,

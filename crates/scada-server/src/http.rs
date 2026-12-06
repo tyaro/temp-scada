@@ -63,6 +63,9 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         | ErrorCode::SettingCorrupt
         | ErrorCode::SettingMissing
         | ErrorCode::WrongService
+        | ErrorCode::ListenFailed
+        | ErrorCode::NotRegistered
+        | ErrorCode::NotEmbedded
         | ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }

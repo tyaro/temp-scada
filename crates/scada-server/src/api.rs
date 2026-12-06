@@ -29,7 +29,7 @@ pub struct StatusResponse {
     /// Milliseconds since this instance started.
     pub uptime_ms: u64,
     pub phase: ServerPhase,
-    /// Listening URLs. Empty until a host binds the HTTP router (S9b-3).
+    /// Listening URLs; empty when the host does not listen.
     pub listen: Vec<String>,
 }
 
@@ -169,6 +169,9 @@ mod tests {
             EnrollmentRefused,
             InvalidRequest,
             Unreachable,
+            ListenFailed,
+            NotRegistered,
+            NotEmbedded,
             Internal,
         ] {
             assert_eq!(serde_json::to_value(code).unwrap(), json!(code.as_str()));

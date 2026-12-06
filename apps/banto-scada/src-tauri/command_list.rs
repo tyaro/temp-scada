@@ -37,6 +37,9 @@ pub const EDITOR_ONLY: &[&str] = &[
     "auth_config_apply",
     "server_connection_get",
     "server_connection_set",
+    "server_register",
+    "server_enrollment_code_issue",
+    "server_terminal_revoke",
 ];
 
 /// Commands both windows may call.
@@ -72,6 +75,7 @@ pub const BOTH: &[&str] = &[
     "recording_status",
     "recording_slot",
     "server_status",
+    "server_terminals",
 ];
 
 /// Commands only the Runtime window may call (`require_runtime` first).

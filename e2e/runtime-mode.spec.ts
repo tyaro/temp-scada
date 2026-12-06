@@ -815,8 +815,9 @@ test("a shared terminal that cannot connect shows not connected and why (S9b-2b)
     server: {
       mode: "shared",
       state: "disconnected",
-      reason: "not_connected",
-      message: "connecting to a shared server is not supported yet",
+      reason: "invalid_setting",
+      message:
+        "https://scada-a.local:8740: only http to this computer is supported until the TLS route (S9b-4)",
       target: {
         url: "https://scada-a.local:8740",
         serviceId: "0190a0b0-0000-7000-8000-000000000009",
@@ -831,9 +832,7 @@ test("a shared terminal that cannot connect shows not connected and why (S9b-2b)
   await expect(win.locator("[data-server-target]")).toHaveText(
     "https://scada-a.local:8740",
   );
-  await expect(win.locator("[data-server-reason]")).toContainText(
-    "共有の server",
-  );
+  await expect(win.locator("[data-server-reason]")).toContainText("TLS の経路");
   await expect(win.locator("[data-server-service-id]")).toHaveCount(0);
 });
 

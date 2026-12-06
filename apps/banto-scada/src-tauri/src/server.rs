@@ -7,12 +7,24 @@
 //! - `server_connection_get` / `server_connection_set` (Editor only): the
 //!   stored setting. A saved setting takes effect at the next start; the
 //!   running terminal never switches (design §3-4).
+//!
+//! S9b-3b: the embedded core listens on `127.0.0.1:8731`; a shared terminal
+//! keeps its registration in the Windows credential store and stays
+//! subscribed to its server.
+//!
+//! - `server_register` (Editor only): registers this shared terminal with a
+//!   one-time code shown on the server's terminal.
+//! - `server_enrollment_code_issue` / `server_terminal_revoke` (Editor only)
+//!   and `server_terminals` (both windows): the operations of the server's
+//!   terminal (`not_embedded` on a shared terminal).
 use scada_server::{
-    load_connection_setting, save_connection_setting, ConnectionSetting, EmbeddedHost, HostPaths,
-    NoServiceHost, ServerError, TerminalServerStatus,
+    load_connection_setting, save_connection_setting, ConnectionSetting, EmbeddedHost,
+    EnrollmentCode, HostPaths, NoServiceHost, ServerError, SharedKeys, TerminalId, TerminalInfo,
+    TerminalServerStatus, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
 };
 use serde::Serialize;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tauri::State;
 use tokio::sync::RwLock;
 
@@ -29,14 +41,30 @@ impl ServerHost {
     /// Launches host 1 from the terminal's data directory. Never fails: an
     /// outcome that is not a running server is reported by `server_status`.
     pub fn launch(terminal_dir: Result<PathBuf, &'static str>) -> Self {
+        Self::launch_with(
+            terminal_dir,
+            Arc::new(WindowsTerminalKeys),
+            DEFAULT_LOOPBACK_PORT,
+        )
+    }
+
+    /// [`Self::launch`] with the key store and the loopback port (`0` picks
+    /// a free one): tests use memory and a free port.
+    pub fn launch_with(
+        terminal_dir: Result<PathBuf, &'static str>,
+        keys: SharedKeys,
+        port: u16,
+    ) -> Self {
         match terminal_dir {
             Ok(dir) => {
                 let paths = HostPaths {
                     profile_dir: dir.join("server"),
                     terminal_dir: dir.clone(),
                 };
+                let mut host = EmbeddedHost::launch(&paths, &NoServiceHost);
+                tauri::async_runtime::block_on(host.start_services(keys, port));
                 Self {
-                    host: RwLock::new(Some(EmbeddedHost::launch(&paths, &NoServiceHost))),
+                    host: RwLock::new(Some(host)),
                     terminal_dir: Some(dir),
                     unavailable: None,
                 }
@@ -116,4 +144,85 @@ pub fn server_connection_set(
         ))
     })?;
     save_connection_setting(dir, &setting).map_err(Guarded::Inner)
+}
+
+fn guarded_host_error(server: &ServerHost) -> Guarded<ServerError> {
+    Guarded::Inner(ServerError::new(
+        scada_server::ErrorCode::StorageFailed,
+        server.dir().err().unwrap_or_default(),
+    ))
+}
+
+/// The registered terminal id; the key stays in the host.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Registered {
+    terminal_id: TerminalId,
+}
+
+#[tauri::command]
+pub async fn server_register(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+    code: String,
+    name: String,
+) -> Result<Registered, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let mut host = server.host.write().await;
+    let host = host.as_mut().ok_or_else(|| guarded_host_error(&server))?;
+    host.register(&EnrollmentCode::new(code), &name)
+        .await
+        .map(|terminal_id| Registered { terminal_id })
+        .map_err(Guarded::Inner)
+}
+
+/// A one-time code to show on this (the server's) terminal.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssuedCode {
+    code: String,
+    /// Seconds the code can be used.
+    expires_in_secs: u64,
+}
+
+#[tauri::command]
+pub async fn server_enrollment_code_issue(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+) -> Result<IssuedCode, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+    host.issue_enrollment_code()
+        .map(|code| IssuedCode {
+            code: code.as_str().to_owned(),
+            expires_in_secs: scada_server::ENROLLMENT_CODE_LIFETIME.as_secs(),
+        })
+        .map_err(Guarded::Inner)
+}
+
+#[tauri::command]
+pub async fn server_terminal_revoke(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+    id: TerminalId,
+) -> Result<(), Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+    host.revoke_terminal(id).map_err(Guarded::Inner)
+}
+
+#[tauri::command]
+pub async fn server_terminals(
+    server: State<'_, ServerHost>,
+) -> Result<Vec<TerminalInfo>, ServerError> {
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| {
+        ServerError::new(
+            scada_server::ErrorCode::StorageFailed,
+            server.dir().err().unwrap_or_default(),
+        )
+    })?;
+    host.terminals()
 }

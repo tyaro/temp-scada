@@ -38,6 +38,14 @@ pub enum ErrorCode {
     InvalidRequest,
     /// The client cannot reach the server (S9b-3). Produced by the client.
     Unreachable,
+    /// The host could not listen on its loopback port (S9b-3b). The
+    /// embedded core still serves this terminal.
+    ListenFailed,
+    /// This shared terminal has no terminal key for its server yet (S9b-3b).
+    NotRegistered,
+    /// An operation of the server's terminal asked of a terminal that does
+    /// not embed the server (S9b-3b).
+    NotEmbedded,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -57,6 +65,9 @@ impl ErrorCode {
             Self::EnrollmentRefused => "enrollment_refused",
             Self::InvalidRequest => "invalid_request",
             Self::Unreachable => "unreachable",
+            Self::ListenFailed => "listen_failed",
+            Self::NotRegistered => "not_registered",
+            Self::NotEmbedded => "not_embedded",
             Self::Internal => "internal",
         }
     }

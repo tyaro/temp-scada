@@ -20,6 +20,7 @@
 //! an unauthenticated LAN route.
 
 use std::net::IpAddr;
+use std::time::Duration;
 
 use futures_util::StreamExt;
 use reqwest::StatusCode;
@@ -42,6 +43,12 @@ use crate::terminals::{
     unknown_terminal, EnrollmentCode, RegisterRequest, RegisterResponse, TerminalKey,
 };
 
+/// The longest one request may take: status, register, or establishing a
+/// subscription (status and the WebSocket handshake together). After it the
+/// request is `unreachable`, so a server that accepts but never answers
+/// holds neither the host nor the reconnection loop (#486 owner, Codex).
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// The client of a server reached over HTTP.
 #[derive(Debug, Clone)]
 pub struct HttpClient {
@@ -49,6 +56,7 @@ pub struct HttpClient {
     service_id: ServiceId,
     key: Option<TerminalKey>,
     http: reqwest::Client,
+    timeout: Duration,
 }
 
 impl HttpClient {
@@ -91,7 +99,14 @@ impl HttpClient {
             service_id: target.service_id,
             key: None,
             http,
+            timeout: REQUEST_TIMEOUT,
         })
+    }
+
+    /// The same client with another request time limit (tests).
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 
     /// The same client sending `key`.
@@ -111,19 +126,37 @@ impl HttpClient {
         code: &EnrollmentCode,
         name: &str,
     ) -> Result<RegisterResponse, ServerError> {
-        self.verified_status().await?;
-        let request = RegisterRequest {
-            enrollment_code: code.clone(),
-            name: name.to_owned(),
-        };
-        let response = self
-            .http
-            .post(self.url(REGISTER_PATH))
-            .json(&request)
-            .send()
+        self.bounded(async {
+            self.verified_status().await?;
+            let request = RegisterRequest {
+                enrollment_code: code.clone(),
+                name: name.to_owned(),
+            };
+            let response = self
+                .http
+                .post(self.url(REGISTER_PATH))
+                .json(&request)
+                .send()
+                .await
+                .map_err(unreachable)?;
+            read_json(response).await
+        })
+        .await
+    }
+
+    /// Runs `request` within the time limit; past it, `unreachable`.
+    async fn bounded<T>(
+        &self,
+        request: impl std::future::Future<Output = Result<T, ServerError>>,
+    ) -> Result<T, ServerError> {
+        tokio::time::timeout(self.timeout, request)
             .await
-            .map_err(unreachable)?;
-        read_json(response).await
+            .unwrap_or_else(|_| {
+                Err(ServerError::new(
+                    ErrorCode::Unreachable,
+                    format!("the server at {} did not answer in time", self.base),
+                ))
+            })
     }
 
     /// The status, refused with `wrong_service` when it is another server.
@@ -160,11 +193,17 @@ impl ServerClient for HttpClient {
     type Events = HttpEvents;
 
     async fn status(&self) -> Result<StatusResponse, ServerError> {
-        self.verified_status().await
+        self.bounded(self.verified_status()).await
     }
 
     async fn subscribe(&self) -> Result<HttpEvents, ServerError> {
         let key = self.key.as_ref().ok_or_else(unknown_terminal)?;
+        self.bounded(self.open_events(key)).await
+    }
+}
+
+impl HttpClient {
+    async fn open_events(&self, key: &TerminalKey) -> Result<HttpEvents, ServerError> {
         self.verified_status().await?;
 
         let mut url = self.url(EVENTS_PATH);

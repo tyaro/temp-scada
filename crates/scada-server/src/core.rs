@@ -50,6 +50,7 @@ pub(crate) struct Shared {
     started: Instant,
     live: Mutex<Option<Live>>,
     terminals: Mutex<Registry>,
+    listen: Mutex<Vec<String>>,
     // Set before `live` is cleared; subscriptions check it so that a stop
     // also discards the events they have not read yet.
     stopped: Arc<AtomicBool>,
@@ -80,6 +81,7 @@ impl ServerCore {
                 sender,
             })),
             terminals: Mutex::new(terminals),
+            listen: Mutex::new(Vec::new()),
             stopped: Arc::new(AtomicBool::new(false)),
         });
         Ok(Self {
@@ -132,6 +134,11 @@ impl ServerCore {
     /// server's terminal.
     pub fn revoke_terminal(&self, id: TerminalId) -> Result<(), ServerError> {
         self.shared.open_terminals()?.revoke(id)
+    }
+
+    /// Records where the host listens, for `status.listen`.
+    pub fn set_listen(&self, urls: Vec<String>) {
+        *self.shared.listen.lock().unwrap_or_else(|e| e.into_inner()) = urls;
     }
 
     pub(crate) fn shared(&self) -> Arc<Shared> {
@@ -226,7 +233,11 @@ impl Shared {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             uptime_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
             phase: ServerPhase::Commissioning,
-            listen: Vec::new(),
+            listen: self
+                .listen
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
         })
     }
 
