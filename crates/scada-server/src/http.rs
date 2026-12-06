@@ -165,11 +165,7 @@ async fn forward(
             // A pending revocation is looked at before the next event.
             biased;
             () = revoked(&mut revocations, &connection) => {
-                let frame = CloseFrame {
-                    code: CLOSE_UNKNOWN_TERMINAL,
-                    reason: ErrorCode::UnknownTerminal.as_str().into(),
-                };
-                send(&mut socket, Message::Close(Some(frame))).await;
+                close_revoked(&mut socket).await;
                 return;
             }
             event = subscription.next() => {
@@ -180,11 +176,15 @@ async fn forward(
                 let Ok(text) = serde_json::to_string(&event) else {
                     return;
                 };
-                // A revocation while the frame waits on the terminal drops
-                // the connection at once.
+                // A revocation while the frame waits on the terminal stops
+                // waiting for it at once, then tells the terminal like any
+                // other revocation (#485 owner).
                 let sent = tokio::select! {
                     biased;
-                    () = revoked(&mut revocations, &connection) => false,
+                    () = revoked(&mut revocations, &connection) => {
+                        close_revoked(&mut socket).await;
+                        return;
+                    }
                     sent = send(&mut socket, Message::Text(text.into())) => sent,
                 };
                 if !sent {
@@ -197,6 +197,21 @@ async fn forward(
             },
         }
     }
+}
+
+/// Tells the terminal it was revoked (close 4401) when the close frame can
+/// be sent within [`SEND_TIMEOUT`]; otherwise the connection is just dropped
+/// and the terminal learns it from `unknown_terminal` when it subscribes
+/// again (see [`crate::HttpClient`]). No event is sent after the
+/// revocation was seen; a frame whose sending was interrupted may still be
+/// flushed ahead of the close frame, and it is an event from before the
+/// revocation.
+async fn close_revoked(socket: &mut WebSocket) {
+    let frame = CloseFrame {
+        code: CLOSE_UNKNOWN_TERMINAL,
+        reason: ErrorCode::UnknownTerminal.as_str().into(),
+    };
+    send(socket, Message::Close(Some(frame))).await;
 }
 
 /// Resolves once the terminal is no longer active. Pends for ever if the

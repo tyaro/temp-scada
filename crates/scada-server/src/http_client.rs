@@ -5,6 +5,15 @@
 //! the server's status (which needs neither) and refuses with
 //! `wrong_service` when the `serviceId` is not the configured one.
 //!
+//! How a revocation reaches the terminal (#485 owner): an open subscription
+//! ends with `unknown_terminal` when the server could send the close frame
+//! 4401. When it could not (the terminal was not reading, or the connection
+//! broke first), the subscription ends with `unreachable`, like any lost
+//! connection. A terminal therefore subscribes again after `unreachable`,
+//! and treats `unknown_terminal` from `subscribe` (HTTP 401) as the
+//! revocation confirmed: it stops reconnecting with that key and asks for a
+//! new registration (the terminal's connection state, S9b-3b).
+//!
 //! S9b-3 talks plain HTTP to a loopback address only. Plain HTTP to another
 //! host, and HTTPS, are refused until S9b-4 brings the TLS route with the
 //! certificate fingerprint (design §5.1): a code or a key is never sent over
