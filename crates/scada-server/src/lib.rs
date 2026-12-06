@@ -4,9 +4,11 @@
 //! profile directory and the per-profile exclusion, the status, and the
 //! change subscription (`seq` / `snapshot`). It does not depend on Tauri, the
 //! webview or an HTTP framework: terminals talk to it through
-//! [`ServerClient`], whose in-process implementation is [`InProcessClient`]
-//! (the HTTP implementation comes with S9b-3 and passes the same contract
-//! tests in `tests/contract.rs`).
+//! [`ServerClient`], implemented in process ([`InProcessClient`]) and over
+//! HTTP ([`HttpClient`], S9b-3); both pass the contract tests in
+//! `tests/contract.rs`. The HTTP API is [`http::router`], bound by the host.
+//! Shared terminals register with a one-time code and send a terminal key
+//! (design §3-6).
 
 mod api;
 mod client;
@@ -14,16 +16,20 @@ mod core;
 mod cursor;
 mod error;
 mod exclusive;
+pub mod http;
+mod http_client;
 mod ids;
 mod launch;
 mod profile;
+mod terminals;
 
 pub use api::{ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse};
 pub use client::{EventStream, InProcessClient, InProcessEvents, ServerClient};
 pub use core::{ServerConfig, ServerCore, Subscription, DEFAULT_EVENT_CAPACITY};
 pub use cursor::{CursorStep, ResnapshotReason, SubscriptionCursor};
 pub use error::{ErrorBody, ErrorCode, ServerError};
-pub use ids::{InstanceId, ServiceId};
+pub use http_client::{HttpClient, HttpEvents};
+pub use ids::{InstanceId, ServiceId, TerminalId};
 pub use launch::{
     load_connection_setting, plan_launch, save_connection_setting, ConnectionMode,
     ConnectionSetting, EmbeddedHost, HoldReason, HostPaths, LaunchPlan, NoServiceHost,
@@ -31,3 +37,7 @@ pub use launch::{
     CONFIGURED_MARKER, CONNECTION_FILE, NOT_CONNECTED,
 };
 pub use profile::{default_profile_dir, ServerProfile, SERVICE_FILE};
+pub use terminals::{
+    EnrollmentCode, RegisterRequest, RegisterResponse, TerminalInfo, TerminalKey,
+    ENROLLMENT_ATTEMPTS, ENROLLMENT_CODE_LIFETIME, MAX_TERMINAL_NAME_CHARS, TERMINALS_FILE,
+};

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 /// `{ "error": { "code": "<snake_case>", "message": "..." } }`.
 ///
 /// Only the codes the current stage produces are listed; the tag-out codes
-/// (T1) and the terminal / relay codes (S9b-3, S9b-5) are added with them.
+/// (T1) and the relay codes (S9b-5) are added with them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
@@ -27,6 +27,17 @@ pub enum ErrorCode {
     SettingMissing,
     /// A connection setting to store is not valid (S9b-2).
     InvalidSetting,
+    /// The terminal key is missing, unknown or revoked (S9b-3, design §3-6).
+    UnknownTerminal,
+    /// The server answering is not the configured `serviceId` (S9b-3,
+    /// design §3-10). Produced by the client before it sends any code or key.
+    WrongService,
+    /// The enrollment code is wrong, used, replaced or expired (S9b-3).
+    EnrollmentRefused,
+    /// A request body or parameter is not valid (S9b-3).
+    InvalidRequest,
+    /// The client cannot reach the server (S9b-3). Produced by the client.
+    Unreachable,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -41,6 +52,11 @@ impl ErrorCode {
             Self::SettingCorrupt => "setting_corrupt",
             Self::SettingMissing => "setting_missing",
             Self::InvalidSetting => "invalid_setting",
+            Self::UnknownTerminal => "unknown_terminal",
+            Self::WrongService => "wrong_service",
+            Self::EnrollmentRefused => "enrollment_refused",
+            Self::InvalidRequest => "invalid_request",
+            Self::Unreachable => "unreachable",
             Self::Internal => "internal",
         }
     }
