@@ -19,6 +19,11 @@ pub enum ErrorCode {
     StorageFailed,
     /// The core has been stopped.
     ServerStopped,
+    /// The terminal's server connection setting exists but cannot be read as
+    /// the current format. It is left untouched (S9b-2).
+    SettingCorrupt,
+    /// A connection setting to store is not valid (S9b-2).
+    InvalidSetting,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -30,6 +35,8 @@ impl ErrorCode {
             Self::ProfileCorrupt => "profile_corrupt",
             Self::StorageFailed => "storage_failed",
             Self::ServerStopped => "server_stopped",
+            Self::SettingCorrupt => "setting_corrupt",
+            Self::InvalidSetting => "invalid_setting",
             Self::Internal => "internal",
         }
     }
@@ -54,7 +61,7 @@ impl ServerError {
         Self::new(ErrorCode::StorageFailed, format!("{context}: {err}"))
     }
 
-    pub(crate) fn stopped() -> Self {
+    pub fn stopped() -> Self {
         Self::new(ErrorCode::ServerStopped, "the server core has been stopped")
     }
 

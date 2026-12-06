@@ -11,6 +11,7 @@ mod operation_batch;
 mod project;
 mod recording;
 mod runtime;
+mod server;
 
 use app_mode::AppMode;
 use auth::AuthState;
@@ -365,6 +366,9 @@ mod mode_tests;
 #[cfg(test)]
 mod operation_tests;
 
+#[cfg(test)]
+mod server_tests;
+
 /// The commands by mode (`command_list.rs`, also read by `build.rs`).
 #[cfg(test)]
 mod command_list {
@@ -444,6 +448,9 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             operation::operation_min_interval_set,
             operation::operation_retention_set,
             operation::operation_record_size,
+            server::server_status,
+            server::server_connection_get,
+            server::server_connection_set,
             project::project_open,
             project::project_save,
             alarm::alarm_apply,
@@ -544,6 +551,8 @@ fn main() {
                 ),
             };
             let alarm = tauri::async_runtime::block_on(alarm::AlarmState::open(local_data_dir()));
+            // host 1 of the scada-server, in both modes (S9b-2, design §3-3).
+            app.manage(server::ServerHost::launch(local_data_dir()));
             app.manage(NativeHost {
                 bootstrap: std::sync::Arc::new(bootstrap),
                 active: Mutex::new(Active::default()),
@@ -604,6 +613,7 @@ fn on_exit<R: Runtime>() -> impl FnMut(&AppHandle<R>, RunEvent) {
                         let _ = alarm.stop().await;
                     }
                     app.state::<operation::OperationState>().close().await;
+                    app.state::<server::ServerHost>().stop().await;
                     state.store(DONE, Ordering::SeqCst);
                     app.exit(0);
                 });

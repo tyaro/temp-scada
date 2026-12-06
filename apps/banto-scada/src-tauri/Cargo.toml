@@ -15,6 +15,7 @@ tauri-plugin-single-instance = "2"
 scada-host = { path = "../../../crates/scada-host" }
 scada-runtime = { path = "../../../crates/scada-runtime" }
 scada-model = { path = "../../../crates/scada-model" }
+scada-server = { path = "../../../crates/scada-server" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["sync", "rt", "macros", "time"] }

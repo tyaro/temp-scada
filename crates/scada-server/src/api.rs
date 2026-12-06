@@ -161,6 +161,8 @@ mod tests {
             ProfileCorrupt,
             StorageFailed,
             ServerStopped,
+            SettingCorrupt,
+            InvalidSetting,
             Internal,
         ] {
             assert_eq!(serde_json::to_value(code).unwrap(), json!(code.as_str()));

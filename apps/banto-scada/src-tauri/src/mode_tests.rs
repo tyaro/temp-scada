@@ -103,8 +103,10 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // (`operation_record_size`), and the live trend's 3
     // (`history_live_start`, `runtime_history_live_start`,
     // `history_live_stop`), and the batch write's 2
-    // (`operation_write_batch`, `operation_write_batch_cancel`).
-    assert_eq!(listed.len(), 77);
+    // (`operation_write_batch`, `operation_write_batch_cancel`), and the
+    // scada-server host's 3 (`server_status`, `server_connection_get`,
+    // `server_connection_set`).
+    assert_eq!(listed.len(), 80);
 }
 
 #[test]
@@ -238,6 +240,7 @@ pub(crate) fn app(
         .manage(recording)
         .manage(alarm)
         .manage(RecordingRuntime::start(&dir.0, "deployment-a"))
+        .manage(crate::server::ServerHost::launch(Ok(dir.0.clone())))
         .manage(NativeHost {
             bootstrap: Arc::new(Bootstrapper::new(
                 "temp-scada-test",
@@ -360,6 +363,11 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         (
             "auth_config_apply",
             json!({"disabled": false, "disabledRole": "admin"}),
+        ),
+        ("server_connection_get", json!({})),
+        (
+            "server_connection_set",
+            json!({"setting": {"mode": "local"}}),
         ),
     ];
     let named: BTreeSet<&str> = calls.iter().map(|(name, _)| *name).collect();

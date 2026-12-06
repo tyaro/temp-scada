@@ -35,6 +35,8 @@ pub const EDITOR_ONLY: &[&str] = &[
     "recording_control",
     "auth_transition_to_operational",
     "auth_config_apply",
+    "server_connection_get",
+    "server_connection_set",
 ];
 
 /// Commands both windows may call.
@@ -69,6 +71,7 @@ pub const BOTH: &[&str] = &[
     "history_live_stop",
     "recording_status",
     "recording_slot",
+    "server_status",
 ];
 
 /// Commands only the Runtime window may call (`require_runtime` first).

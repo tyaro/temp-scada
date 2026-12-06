@@ -1,0 +1,656 @@
+//! host 1 (S9b-2, design §3-3, §3-4, §3-12): the terminal's server
+//! connection setting, the launch decision, and the embedded core.
+//!
+//! The setting belongs to the terminal (not the Project, not the server
+//! profile) and is read once at start; it is never switched while running.
+//! The decision follows upstream T16-2: in local mode a healthy local service
+//! is used, a stopped or missing one leaves the core to be embedded, and an
+//! undetermined one embeds nothing. Shared mode never embeds: a failed
+//! connection is shown as "not connected" (design §2).
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::api::StatusResponse;
+use crate::client::ServerClient;
+use crate::core::{ServerConfig, ServerCore};
+use crate::error::{ErrorCode, ServerError};
+use crate::ids::ServiceId;
+
+/// File name of the connection setting inside the terminal's data directory.
+pub const CONNECTION_FILE: &str = "server-connection.json";
+const CONNECTION_TMP_FILE: &str = "server-connection.json.tmp";
+const CONNECTION_FORMAT_VERSION: u64 = 1;
+
+/// Where this terminal's server is (design §3-4).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum ConnectionSetting {
+    /// Run the server on this terminal (embedded while no service host
+    /// exists). The default.
+    #[default]
+    Local,
+    /// Connect to another terminal's server. The `serviceId` must match the
+    /// server's, or the terminal does not connect (design §3-10).
+    #[serde(rename_all = "camelCase")]
+    Shared { url: String, service_id: ServiceId },
+}
+
+impl ConnectionSetting {
+    /// Checks the values a terminal may store: a shared URL is `http://` or
+    /// `https://` with a host. (Whether plain HTTP is allowed off loopback is
+    /// decided by the connection, S9b-4.)
+    pub fn validate(&self) -> Result<(), ServerError> {
+        match self {
+            Self::Local => Ok(()),
+            Self::Shared { url, .. } => {
+                let rest = url
+                    .strip_prefix("https://")
+                    .or_else(|| url.strip_prefix("http://"));
+                match rest {
+                    Some(rest) if !rest.is_empty() && !rest.starts_with('/') => {
+                        if url.chars().any(char::is_whitespace) {
+                            Err(invalid_setting("the server URL contains a space"))
+                        } else {
+                            Ok(())
+                        }
+                    }
+                    _ => Err(invalid_setting(
+                        "the server URL must start with http:// or https:// and name a host",
+                    )),
+                }
+            }
+        }
+    }
+}
+
+fn invalid_setting(message: &str) -> ServerError {
+    ServerError::new(ErrorCode::InvalidSetting, message)
+}
+
+/// The stored form. Spelled out rather than flattened, because serde does not
+/// combine `flatten` with `deny_unknown_fields`.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ConnectionFile {
+    format_version: u64,
+    mode: ConnectionMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    service_id: Option<ServiceId>,
+}
+
+impl ConnectionFile {
+    fn new(setting: &ConnectionSetting) -> Self {
+        let (mode, url, service_id) = match setting {
+            ConnectionSetting::Local => (ConnectionMode::Local, None, None),
+            ConnectionSetting::Shared { url, service_id } => {
+                (ConnectionMode::Shared, Some(url.clone()), Some(*service_id))
+            }
+        };
+        Self {
+            format_version: CONNECTION_FORMAT_VERSION,
+            mode,
+            url,
+            service_id,
+        }
+    }
+
+    fn setting(self) -> Result<ConnectionSetting, String> {
+        match (self.mode, self.url, self.service_id) {
+            (ConnectionMode::Local, None, None) => Ok(ConnectionSetting::Local),
+            (ConnectionMode::Shared, Some(url), Some(service_id)) => {
+                Ok(ConnectionSetting::Shared { url, service_id })
+            }
+            (ConnectionMode::Local, _, _) => Err("local mode takes no url or serviceId".into()),
+            (ConnectionMode::Shared, _, _) => Err("shared mode needs url and serviceId".into()),
+        }
+    }
+}
+
+/// Reads the connection setting from the terminal's data directory. A missing
+/// file is the default (local); a file that cannot be read as the current
+/// format is [`ErrorCode::SettingCorrupt`] and is left untouched.
+pub fn load_connection_setting(dir: &Path) -> Result<ConnectionSetting, ServerError> {
+    let path = dir.join(CONNECTION_FILE);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(ConnectionSetting::default()),
+        Err(e) => {
+            return Err(ServerError::storage(
+                "cannot read the connection setting",
+                e,
+            ))
+        }
+    };
+    let corrupt = |detail: String| {
+        ServerError::new(
+            ErrorCode::SettingCorrupt,
+            format!("{} cannot be read: {detail}", path.display()),
+        )
+    };
+    let file: ConnectionFile =
+        serde_json::from_slice(&bytes).map_err(|e| corrupt(e.to_string()))?;
+    if file.format_version != CONNECTION_FORMAT_VERSION {
+        return Err(corrupt(format!(
+            "unsupported format version {}",
+            file.format_version
+        )));
+    }
+    let setting = file.setting().map_err(corrupt)?;
+    setting.validate().map_err(|e| corrupt(e.message))?;
+    Ok(setting)
+}
+
+/// Stores the connection setting for the next start (it does not change the
+/// running terminal). The file is replaced atomically.
+pub fn save_connection_setting(dir: &Path, setting: &ConnectionSetting) -> Result<(), ServerError> {
+    setting.validate()?;
+    let body = serde_json::to_vec_pretty(&ConnectionFile::new(setting))
+        .map_err(|e| ServerError::storage("cannot encode the connection setting", e))?;
+    let tmp = dir.join(CONNECTION_TMP_FILE);
+    let write = || -> std::io::Result<()> {
+        fs::create_dir_all(dir)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp)?;
+        file.write_all(&body)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, dir.join(CONNECTION_FILE))?;
+        if let Ok(d) = File::open(dir) {
+            let _ = d.sync_all();
+        }
+        Ok(())
+    };
+    write().map_err(|e| ServerError::storage("cannot write the connection setting", e))
+}
+
+/// The local SCADA server service as seen at start (upstream T16-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceState {
+    NotInstalled,
+    Stopped,
+    /// Running and answering its health check.
+    Healthy,
+    /// Starting, stopping, running but unhealthy, or not determinable.
+    Undetermined,
+}
+
+/// Detects the local server service. The service host is S12b, so the
+/// product uses [`NoServiceHost`] until then.
+pub trait ServiceProbe {
+    fn probe(&self) -> ServiceState;
+}
+
+/// The probe while no service host exists: always `NotInstalled`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoServiceHost;
+
+impl ServiceProbe for NoServiceHost {
+    fn probe(&self) -> ServiceState {
+        ServiceState::NotInstalled
+    }
+}
+
+/// What the terminal does at start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaunchPlan {
+    /// Start the core in this process.
+    Embed,
+    /// Use the local service (S12b; not connectable yet).
+    LocalService,
+    /// Connect to another terminal's server.
+    Connect { url: String, service_id: ServiceId },
+    /// Start nothing and show the terminal as not connected.
+    Hold(HoldReason),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoldReason {
+    /// The connection setting cannot be read: embedding could split the
+    /// server state if the terminal was meant to be shared.
+    SettingUnreadable,
+    /// The local service is starting, stopping or unhealthy (T16-2: the
+    /// safe side embeds nothing).
+    ServiceUndetermined,
+}
+
+/// The launch decision (design §3-4). The probe is asked only in local mode.
+pub fn plan_launch(
+    setting: Result<&ConnectionSetting, &ServerError>,
+    probe: &dyn ServiceProbe,
+) -> LaunchPlan {
+    match setting {
+        Err(_) => LaunchPlan::Hold(HoldReason::SettingUnreadable),
+        Ok(ConnectionSetting::Shared { url, service_id }) => LaunchPlan::Connect {
+            url: url.clone(),
+            service_id: *service_id,
+        },
+        Ok(ConnectionSetting::Local) => match probe.probe() {
+            ServiceState::NotInstalled | ServiceState::Stopped => LaunchPlan::Embed,
+            ServiceState::Healthy => LaunchPlan::LocalService,
+            ServiceState::Undetermined => LaunchPlan::Hold(HoldReason::ServiceUndetermined),
+        },
+    }
+}
+
+/// Where the terminal's data and the server profile are.
+#[derive(Debug, Clone)]
+pub struct HostPaths {
+    /// The terminal's data directory, holding [`CONNECTION_FILE`].
+    pub terminal_dir: PathBuf,
+    /// The server profile directory used when embedding.
+    pub profile_dir: PathBuf,
+}
+
+/// The terminal's view of its server (design §3-12): what the Runtime bar
+/// and the status window show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalServerStatus {
+    /// The mode read at start; `None` when the setting could not be read.
+    pub mode: Option<ConnectionMode>,
+    pub state: TerminalServerState,
+    /// Why the server is not available (`state` is not `embedded` /
+    /// `connected`): a [`HoldReason`], an [`ErrorCode`], or `not_connected`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// The server's own status, when it answers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<StatusResponse>,
+    /// The shared server this terminal is set to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<SharedTarget>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionMode {
+    Local,
+    Shared,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminalServerState {
+    /// The core runs in this process ("server: この端末").
+    Embedded,
+    /// Connected to another server ("server: 接続中（名前）").
+    Connected,
+    /// Not connected, nothing embedded ("server: 未接続").
+    Disconnected,
+    /// The embedded core could not start or has stopped.
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedTarget {
+    pub url: String,
+    pub service_id: ServiceId,
+}
+
+/// host 1: the outcome of the launch, holding the embedded core if any.
+#[derive(Debug)]
+pub struct EmbeddedHost {
+    mode: Option<ConnectionMode>,
+    outcome: Outcome,
+}
+
+#[derive(Debug)]
+enum Outcome {
+    Embedded(ServerCore),
+    Failed(ServerError),
+    Held(HoldReason, String),
+    LocalService,
+    Shared(SharedTarget),
+    Stopped,
+}
+
+impl EmbeddedHost {
+    /// Reads the setting, decides, and starts the core when the plan embeds.
+    /// It never fails: every outcome is reported by [`Self::status`].
+    pub fn launch(paths: &HostPaths, probe: &dyn ServiceProbe) -> Self {
+        let setting = load_connection_setting(&paths.terminal_dir);
+        let mode = setting.as_ref().ok().map(|s| match s {
+            ConnectionSetting::Local => ConnectionMode::Local,
+            ConnectionSetting::Shared { .. } => ConnectionMode::Shared,
+        });
+        let outcome = match plan_launch(setting.as_ref(), probe) {
+            LaunchPlan::Embed => match ServerCore::start(ServerConfig::new(&paths.profile_dir)) {
+                Ok(core) => Outcome::Embedded(core),
+                Err(error) => Outcome::Failed(error),
+            },
+            LaunchPlan::LocalService => Outcome::LocalService,
+            LaunchPlan::Connect { url, service_id } => {
+                Outcome::Shared(SharedTarget { url, service_id })
+            }
+            LaunchPlan::Hold(reason) => {
+                let message = match (&setting, reason) {
+                    (Err(error), _) => error.message.clone(),
+                    (Ok(_), _) => "the local server service is neither running nor stopped".into(),
+                };
+                Outcome::Held(reason, message)
+            }
+        };
+        Self { mode, outcome }
+    }
+
+    /// The embedded core, if this terminal runs one.
+    pub fn core(&self) -> Option<&ServerCore> {
+        match &self.outcome {
+            Outcome::Embedded(core) => Some(core),
+            _ => None,
+        }
+    }
+
+    /// The terminal's view of its server now.
+    pub async fn status(&self) -> TerminalServerStatus {
+        let base = TerminalServerStatus {
+            mode: self.mode,
+            state: TerminalServerState::Disconnected,
+            reason: None,
+            message: None,
+            server: None,
+            target: None,
+        };
+        match &self.outcome {
+            Outcome::Embedded(core) => match core.client().status().await {
+                Ok(server) => TerminalServerStatus {
+                    state: TerminalServerState::Embedded,
+                    server: Some(server),
+                    ..base
+                },
+                Err(error) => failed(base, error),
+            },
+            Outcome::Failed(error) => failed(base, error.clone()),
+            Outcome::Stopped => failed(base, ServerError::stopped()),
+            Outcome::Held(reason, message) => TerminalServerStatus {
+                reason: Some(wire_name(reason)),
+                message: Some(message.clone()),
+                ..base
+            },
+            // Connecting to a service (S12b) or another terminal (S9b-3) is
+            // not built yet: shown as not connected, never embedded.
+            Outcome::LocalService => TerminalServerStatus {
+                reason: Some(NOT_CONNECTED.into()),
+                message: Some("connecting to the local server service is not supported yet".into()),
+                ..base
+            },
+            Outcome::Shared(target) => TerminalServerStatus {
+                reason: Some(NOT_CONNECTED.into()),
+                message: Some("connecting to a shared server is not supported yet".into()),
+                target: Some(target.clone()),
+                ..base
+            },
+        }
+    }
+
+    /// Stops the embedded core (at exit). Later status reports
+    /// `server_stopped`.
+    pub fn stop(&mut self) {
+        if let Outcome::Embedded(_) = self.outcome {
+            if let Outcome::Embedded(core) = std::mem::replace(&mut self.outcome, Outcome::Stopped)
+            {
+                core.stop();
+            }
+        }
+    }
+}
+
+/// The reason of a terminal that is set up correctly but has no connection.
+pub const NOT_CONNECTED: &str = "not_connected";
+
+fn failed(base: TerminalServerStatus, error: ServerError) -> TerminalServerStatus {
+    TerminalServerStatus {
+        state: TerminalServerState::Failed,
+        reason: Some(error.code.as_str().into()),
+        message: Some(error.message),
+        ..base
+    }
+}
+
+fn wire_name(reason: &HoldReason) -> String {
+    match serde_json::to_value(reason) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => "internal".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    struct Probe(ServiceState);
+
+    impl ServiceProbe for Probe {
+        fn probe(&self) -> ServiceState {
+            self.0
+        }
+    }
+
+    struct PanicProbe;
+
+    impl ServiceProbe for PanicProbe {
+        fn probe(&self) -> ServiceState {
+            panic!("shared mode must not probe the local service")
+        }
+    }
+
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new() -> Self {
+            Self(std::env::temp_dir().join(format!(
+                "scada-server-launch-{}",
+                crate::ids::InstanceId::generate()
+            )))
+        }
+
+        fn paths(&self) -> HostPaths {
+            HostPaths {
+                terminal_dir: self.0.clone(),
+                profile_dir: self.0.join("server"),
+            }
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn shared() -> ConnectionSetting {
+        ConnectionSetting::Shared {
+            url: "https://scada-a.local:8740".into(),
+            service_id: "0190a0b0-0000-7000-8000-000000000001".parse().unwrap(),
+        }
+    }
+
+    #[test]
+    fn local_mode_follows_the_service_state() {
+        let local = ConnectionSetting::Local;
+        for (state, plan) in [
+            (ServiceState::NotInstalled, LaunchPlan::Embed),
+            (ServiceState::Stopped, LaunchPlan::Embed),
+            (ServiceState::Healthy, LaunchPlan::LocalService),
+            (
+                ServiceState::Undetermined,
+                LaunchPlan::Hold(HoldReason::ServiceUndetermined),
+            ),
+        ] {
+            assert_eq!(plan_launch(Ok(&local), &Probe(state)), plan, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn shared_mode_never_embeds_or_probes() {
+        let setting = shared();
+        assert!(matches!(
+            plan_launch(Ok(&setting), &PanicProbe),
+            LaunchPlan::Connect { .. }
+        ));
+    }
+
+    #[test]
+    fn an_unreadable_setting_embeds_nothing() {
+        let error = ServerError::new(ErrorCode::SettingCorrupt, "x");
+        assert_eq!(
+            plan_launch(Err(&error), &PanicProbe),
+            LaunchPlan::Hold(HoldReason::SettingUnreadable)
+        );
+    }
+
+    #[test]
+    fn a_missing_setting_is_local_and_a_saved_one_round_trips() {
+        let temp = Temp::new();
+        assert_eq!(
+            load_connection_setting(&temp.0).unwrap(),
+            ConnectionSetting::Local
+        );
+        save_connection_setting(&temp.0, &shared()).unwrap();
+        assert_eq!(load_connection_setting(&temp.0).unwrap(), shared());
+        let stored: serde_json::Value =
+            serde_json::from_slice(&fs::read(temp.0.join(CONNECTION_FILE)).unwrap()).unwrap();
+        assert_eq!(
+            stored,
+            json!({
+                "formatVersion": 1,
+                "mode": "shared",
+                "url": "https://scada-a.local:8740",
+                "serviceId": "0190a0b0-0000-7000-8000-000000000001",
+            })
+        );
+    }
+
+    #[test]
+    fn a_corrupt_setting_is_reported_and_kept() {
+        let temp = Temp::new();
+        fs::create_dir_all(&temp.0).unwrap();
+        for body in [
+            "{",
+            r#"{"formatVersion":2,"mode":"local"}"#,
+            r#"{"formatVersion":1,"mode":"local","extra":1}"#,
+            r#"{"formatVersion":1,"mode":"shared","url":"https://a"}"#,
+            r#"{"formatVersion":1,"mode":"local","url":"https://a"}"#,
+            r#"{"formatVersion":1,"mode":"shared","url":"ftp://x","serviceId":"0190a0b0-0000-7000-8000-000000000001"}"#,
+        ] {
+            fs::write(temp.0.join(CONNECTION_FILE), body).unwrap();
+            let error = load_connection_setting(&temp.0).unwrap_err();
+            assert_eq!(error.code, ErrorCode::SettingCorrupt, "{body}");
+            assert_eq!(
+                fs::read_to_string(temp.0.join(CONNECTION_FILE)).unwrap(),
+                body
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_urls_are_not_saved() {
+        let temp = Temp::new();
+        for url in ["", "scada-a:8740", "https://", "https:///x", "https://a b"] {
+            let setting = ConnectionSetting::Shared {
+                url: url.into(),
+                service_id: crate::ids::ServiceId::generate(),
+            };
+            let error = save_connection_setting(&temp.0, &setting).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidSetting, "{url}");
+        }
+        assert!(!temp.0.join(CONNECTION_FILE).exists());
+    }
+
+    #[tokio::test]
+    async fn a_local_terminal_embeds_the_core_and_stops_it() {
+        let temp = Temp::new();
+        let mut host = EmbeddedHost::launch(&temp.paths(), &NoServiceHost);
+        let status = host.status().await;
+        assert_eq!(status.mode, Some(ConnectionMode::Local));
+        assert_eq!(status.state, TerminalServerState::Embedded);
+        let server = status.server.unwrap();
+        assert_eq!(server.service_id, host.core().unwrap().service_id());
+
+        // A second terminal process on the same profile cannot embed.
+        let second = EmbeddedHost::launch(&temp.paths(), &NoServiceHost);
+        let refused = second.status().await;
+        assert_eq!(refused.state, TerminalServerState::Failed);
+        assert_eq!(refused.reason.as_deref(), Some("already_running"));
+
+        host.stop();
+        let stopped = host.status().await;
+        assert_eq!(stopped.state, TerminalServerState::Failed);
+        assert_eq!(stopped.reason.as_deref(), Some("server_stopped"));
+        // The profile is free again.
+        let again = EmbeddedHost::launch(&temp.paths(), &NoServiceHost);
+        assert_eq!(again.status().await.state, TerminalServerState::Embedded);
+    }
+
+    #[tokio::test]
+    async fn a_shared_terminal_embeds_nothing_and_is_not_connected() {
+        let temp = Temp::new();
+        save_connection_setting(&temp.0, &shared()).unwrap();
+        let host = EmbeddedHost::launch(&temp.paths(), &PanicProbe);
+        assert!(host.core().is_none());
+        assert!(!temp.paths().profile_dir.exists());
+        let status = host.status().await;
+        assert_eq!(status.mode, Some(ConnectionMode::Shared));
+        assert_eq!(status.state, TerminalServerState::Disconnected);
+        assert_eq!(status.reason.as_deref(), Some(NOT_CONNECTED));
+        assert_eq!(
+            status.target.unwrap().url,
+            "https://scada-a.local:8740".to_owned()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_setting_is_not_connected() {
+        let temp = Temp::new();
+        fs::create_dir_all(&temp.0).unwrap();
+        fs::write(temp.0.join(CONNECTION_FILE), "{").unwrap();
+        let host = EmbeddedHost::launch(&temp.paths(), &PanicProbe);
+        assert!(host.core().is_none());
+        let status = host.status().await;
+        assert_eq!(status.mode, None);
+        assert_eq!(status.state, TerminalServerState::Disconnected);
+        assert_eq!(status.reason.as_deref(), Some("setting_unreadable"));
+    }
+
+    #[test]
+    fn status_uses_the_documented_shape() {
+        let status = TerminalServerStatus {
+            mode: Some(ConnectionMode::Shared),
+            state: TerminalServerState::Disconnected,
+            reason: Some(NOT_CONNECTED.into()),
+            message: Some("m".into()),
+            server: None,
+            target: Some(SharedTarget {
+                url: "https://a".into(),
+                service_id: "0190a0b0-0000-7000-8000-000000000001".parse().unwrap(),
+            }),
+        };
+        assert_eq!(
+            serde_json::to_value(&status).unwrap(),
+            json!({
+                "mode": "shared",
+                "state": "disconnected",
+                "reason": "not_connected",
+                "message": "m",
+                "target": {
+                    "url": "https://a",
+                    "serviceId": "0190a0b0-0000-7000-8000-000000000001",
+                },
+            })
+        );
+    }
+}
