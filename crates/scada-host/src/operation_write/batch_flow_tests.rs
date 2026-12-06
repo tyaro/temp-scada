@@ -519,6 +519,38 @@ async fn a_cancel_sends_no_further_row() {
     assert_eq!(result.stopped_at, None);
     assert_eq!(fx.hub.writes().len(), 1);
     assert!(result.rows.iter().all(|row| row.result.record_id.is_some()));
+    // An unsent table row keeps the tag and value it resolves to (#473
+    // review).
+    for row in &result.rows[1..] {
+        assert!(row.result.tag.is_some(), "{row:?}");
+        assert!(row.result.value.is_some(), "{row:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_cancel_during_the_minimum_interval_sends_no_further_row() {
+    let mut fx = batch_fixture().await;
+    fx.min_interval = Some(Duration::from_millis(500));
+    let control = BatchControl::new();
+    let context = fx.context();
+    let request = batch(0, &[1, 2, 3]);
+    let (result, ()) = tokio::join!(operation_write_batch(&context, &request, &control), async {
+        // Cancel once the first row is sent, while the batch waits out
+        // the interval before the second (#473 review).
+        while fx.hub.writes().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        control.cancel();
+    });
+    assert_eq!(
+        outcomes(&result),
+        [
+            (1, Outcome::Ok, None),
+            (2, Outcome::Refused, Some(reason::BATCH_CANCELLED)),
+            (3, Outcome::Refused, Some(reason::BATCH_CANCELLED))
+        ]
+    );
+    assert_eq!(fx.hub.writes().len(), 1);
 }
 
 #[tokio::test]

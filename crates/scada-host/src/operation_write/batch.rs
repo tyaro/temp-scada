@@ -20,12 +20,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::resolve::{
-    button_value, items, matches_expected, table_row_equipment, AppliedProject, CellRef,
-    OperationWriteRequest, SlotType,
+    button_value, items, matches_expected, resolve_target_for, resolve_value, table_row_equipment,
+    AppliedProject, CellRef, OperationWriteRequest, SlotType,
 };
 use super::{
-    admission, check_shape, min_interval, reason, refuse, request_record, resolve, write_row,
-    BatchRow, Known, OperationWrite, WriteResult,
+    admission, check_shape, min_interval, reason, refuse, request_record, write_row, BatchRow,
+    Known, OperationWrite, WriteResult,
 };
 use crate::operation_db::Outcome;
 
@@ -310,6 +310,15 @@ pub async fn operation_write_batch(
     let mut rows = request.rows.iter().enumerate();
     let mut rest_reason = None;
     for (index, row) in rows.by_ref() {
+        // The minimum interval (§7) is waited out, not refused, between
+        // the batch's own rows. Cancelling is checked after the wait, so a
+        // cancel during the wait sends no further row (#473 review).
+        let wait = context
+            .log
+            .until_interval(min_interval(&context.hub, &context.log));
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
         if control.is_cancelled() {
             rest_reason = Some(reason::BATCH_CANCELLED);
             let result = refuse_row(
@@ -323,14 +332,6 @@ pub async fn operation_write_batch(
             .await;
             report(control, &mut results, index, total, row.row, result);
             break;
-        }
-        // The minimum interval (§7) is waited out, not refused, between
-        // the batch's own rows.
-        let wait = context
-            .log
-            .until_interval(min_interval(&context.hub, &context.log));
-        if !wait.is_zero() {
-            tokio::time::sleep(wait).await;
         }
         control.report(BatchProgress {
             index,
@@ -414,7 +415,10 @@ async fn refuse_row(
     }
     if let Some(applied) = context.project.as_ref() {
         let mut known = Known::default();
-        let _ = resolve(applied, &single, &mut known);
+        // The table row's own target (not the Symbol placement check), so
+        // the record keeps the tag and value of an unsent row (#473 review).
+        let _ = resolve_target_for(applied, &single, Some(row.row), &mut known)
+            .and_then(|target| resolve_value(&target, &single, &mut known));
         record.equipment_code = known.equipment_code;
         record.tag = known.tag;
         record.value = super::record_value(&single, known.value);
