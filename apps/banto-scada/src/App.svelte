@@ -348,11 +348,19 @@
   import OperatorView from "./lib/operator/OperatorView.svelte";
   import {
     createSimulatedOperationHost,
+    createSimulatedBatchHost,
+    createSimulatedWriteGate,
     emptySimulation,
     simulatedReadContext,
   } from "./lib/operation-simulation";
   import { simulationForAdoption } from "./lib/sample-simulation";
   import type { PressWriteRequest } from "./lib/press-write";
+  import { batchTable } from "./lib/operation-batch";
+  import {
+    tableSelectionKey,
+    toggleTableRow,
+    type TablePlacement,
+  } from "./lib/table-batch-run";
   import AlarmListWindow from "./lib/alarm-list/AlarmListWindow.svelte";
   import AlarmSettingsWindow from "./lib/alarm-list/AlarmSettingsWindow.svelte";
   import ArrayCopyDialog from "./lib/designer/ArrayCopyDialog.svelte";
@@ -1093,11 +1101,22 @@
       ? readPresentation.context
       : simulatedReadContext(readPresentation.context, simulation, project),
   );
+  // 模擬の一括と単発は busy の門を共有する（#475 レビュー、#312 W4d）。
+  const simulatedGate = createSimulatedWriteGate();
   const simulatedOperations = createSimulatedOperationHost({
     project: () => project,
     simulation: () => simulation,
     readsHub: () => !!readSource,
     update: (next) => (simulation = next),
+    gate: simulatedGate,
+  });
+  // projectId は getter なので広げずに足す。
+  simulatedOperations.batch = createSimulatedBatchHost({
+    project: () => project,
+    simulation: () => simulation,
+    readsHub: () => !!readSource,
+    update: (next) => (simulation = next),
+    gate: simulatedGate,
   });
   const catalogController = createCatalogController(
     () => project,
@@ -1219,6 +1238,12 @@
     ) => void;
     showPressWrite: (
       request: PressWriteRequest,
+      origin: HTMLElement | SVGElement,
+    ) => void;
+    showTableBatch: (
+      placement: TablePlacement,
+      actionIndex: number,
+      selected: readonly number[],
       origin: HTMLElement | SVGElement,
     ) => void;
   }>();
@@ -1425,13 +1450,34 @@
   // 押したときの世代（pressMarkEpoch）と違う結果は印にしない（遅い応答で古い印を出さない）。
   let pressMarks = $state<Record<string, string>>({});
   let pressMarkEpoch = 0;
+  // 画面直下の表の選んだ行（#312 W4d）。表示の間だけで保存しない。印と同じときに消す。
+  let tableSelections = $state<Record<string, number[]>>({});
   $effect(() => {
     void `${workspaceGeneration}:${screen.id}:${mode}`;
     untrack(() => {
       pressMarkEpoch++;
       pressMarks = {};
+      tableSelections = {};
     });
   });
+  function selectTableRows(placement: TablePlacement, rows: number[]) {
+    tableSelections = {
+      ...tableSelections,
+      [tableSelectionKey(placement)]: rows,
+    };
+  }
+  function toggleTableSelection(placement: TablePlacement, row: number) {
+    const shape = batchTable(project, placement.screenId, placement.objectId);
+    if (!shape) return;
+    selectTableRows(
+      placement,
+      toggleTableRow(
+        shape,
+        tableSelections[tableSelectionKey(placement)] ?? [],
+        row,
+      ),
+    );
+  }
   function setPressMark(request: PressWriteRequest, text: string | null) {
     if (request.epoch !== pressMarkEpoch) return;
     const mark = request.mark;
@@ -3631,6 +3677,19 @@
                     )
                 : undefined}
               {pressMarks}
+              {tableSelections}
+              ontableselect={mode === "preview" && !menuBlocked
+                ? toggleTableSelection
+                : undefined}
+              ontableaction={mode === "preview" && !menuBlocked
+                ? (placement, index, origin) =>
+                    previewPopups?.showTableBatch(
+                      placement,
+                      index,
+                      tableSelections[tableSelectionKey(placement)] ?? [],
+                      origin,
+                    )
+                : undefined}
               onnavigate={mode === "preview" && !menuBlocked
                 ? (target) => {
                     if (target.kind === "screen") openScreen(target.screenId);
@@ -3714,6 +3773,7 @@
                 onmessage={(message) => report("error", message)}
                 operations={simulatedOperations}
                 onpressresult={setPressMark}
+                onbatchselect={selectTableRows}
               />
             {/key}
           {/if}

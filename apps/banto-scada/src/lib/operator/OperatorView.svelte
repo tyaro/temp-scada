@@ -8,6 +8,12 @@
   import type { TagReadings } from "../tag-presentation";
   import type { EquipmentContext } from "../symbol-slots";
   import type { PressWriteRequest } from "../press-write";
+  import { batchTable } from "../operation-batch";
+  import {
+    tableSelectionKey,
+    toggleTableRow,
+    type TablePlacement,
+  } from "../table-batch-run";
   import type {
     OperationHost,
     OperationPlacement,
@@ -92,7 +98,33 @@
       request: PressWriteRequest,
       origin: HTMLElement | SVGElement,
     ) => void;
+    showTableBatch: (
+      placement: TablePlacement,
+      actionIndex: number,
+      selected: readonly number[],
+      origin: HTMLElement | SVGElement,
+    ) => void;
   }>();
+  // 画面直下の表の選んだ行（#312 W4d）。表示の間だけで保存しない。主画面を替えたら消す。
+  let tableSelections = $state<Record<string, number[]>>({});
+  function selectTableRows(placement: TablePlacement, rows: number[]) {
+    tableSelections = {
+      ...tableSelections,
+      [tableSelectionKey(placement)]: rows,
+    };
+  }
+  function toggleTableSelection(placement: TablePlacement, row: number) {
+    const shape = batchTable(project, placement.screenId, placement.objectId);
+    if (!shape) return;
+    selectTableRows(
+      placement,
+      toggleTableRow(
+        shape,
+        tableSelections[tableSelectionKey(placement)] ?? [],
+        row,
+      ),
+    );
+  }
   // 画面の要素から書いた結果の印（#312 W1b）。主画面を替えたら消す。
   // 押したときの世代（pressMarkEpoch）と違う結果は印にしない（遅い応答で古い印を出さない）。
   let pressMarks = $state<Record<string, string>>({});
@@ -112,6 +144,7 @@
     untrack(() => {
       pressMarkEpoch++;
       pressMarks = {};
+      tableSelections = {};
     });
   });
   const main = $derived(find(currentId));
@@ -210,6 +243,17 @@
         onpresswrite={(request, origin) =>
           popups?.showPressWrite({ ...request, epoch: pressMarkEpoch }, origin)}
         {pressMarks}
+        {tableSelections}
+        ontableselect={operations?.batch ? toggleTableSelection : undefined}
+        ontableaction={operations?.batch
+          ? (placement, index, origin) =>
+              popups?.showTableBatch(
+                placement,
+                index,
+                tableSelections[tableSelectionKey(placement)] ?? [],
+                origin,
+              )
+          : undefined}
         onopentrend={onopentrend
           ? (objectId, screenId) => onopentrend(screenId ?? screen.id, objectId)
           : undefined}
@@ -288,6 +332,7 @@
       {onretiretrend}
       {operations}
       onpressresult={setPressMark}
+      onbatchselect={selectTableRows}
       pickerNote="一覧から開いた小窓は読むだけです。操作は画面の機器を押して開いた小窓で行います。位置やサイズは保存しません。"
     />
   </div>

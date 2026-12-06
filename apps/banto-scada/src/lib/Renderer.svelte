@@ -64,6 +64,8 @@
   import ScreenBackground from "./ScreenBackground.svelte";
   import ObjectPainting from "./ObjectPainting.svelte";
   import PressWriteTargets from "./PressWriteTargets.svelte";
+  import TableBatchTargets from "./TableBatchTargets.svelte";
+  import { tableSelectionKey, type TablePlacement } from "./table-batch-run";
   import {
     pressMarkKey,
     pressWriteTargets,
@@ -92,6 +94,9 @@
     onopenequipment,
     onpresswrite,
     pressMarks,
+    tableSelections,
+    ontableselect,
+    ontableaction,
     onnavigate,
     currentScreenId,
     navHistory,
@@ -137,6 +142,16 @@
     onpresswrite?: (request: PressWriteRequest, origin: SVGElement) => void;
     /** 画面の要素から書いた最後の結果が `ok` 以外のときの理由（鍵は `pressMarkKey`）。 */
     pressMarks?: Readonly<Record<string, string>>;
+    /** 画面直下の表の選んだ行（鍵は `tableSelectionKey`、#312 W4d）。 */
+    tableSelections?: Readonly<Record<string, readonly number[]>>;
+    /** 画面直下の表の行のチェックを押したとき。`ontableaction` と組で渡す。 */
+    ontableselect?: (placement: TablePlacement, row: number) => void;
+    /** 画面直下の表の一括のボタンを押したとき。無ければチェックとボタンは押せない。 */
+    ontableaction?: (
+      placement: TablePlacement,
+      actionIndex: number,
+      origin: SVGElement,
+    ) => void;
     /** 表示確認で、画面切替ボタンを押したときに行き先で呼ぶ。編集中は呼ばない。戻る・進むは `navHistory` で動けるときだけ。 */
     onnavigate?: (target: NavTarget) => void;
     /** 画面切替ボタンの強調に使う表示中の画面。省略時は描く画面自身（運転表示のヘッダー・フッターは主画面を渡す）。 */
@@ -290,6 +305,23 @@
       object.width,
       object.height,
       equipmentContext,
+    );
+  }
+  /** 画面直下の表で行を選んで一括を押せるか（#312 W4d）。 */
+  function tableBatchable(object: ScreenObject): boolean {
+    return (
+      !editable &&
+      !!ontableaction &&
+      !!ontableselect &&
+      "background" in screen &&
+      object.shape.type === "table" &&
+      !!object.shape.select &&
+      "width" in object
+    );
+  }
+  function equipmentCode(id: string): string {
+    return (
+      equipmentContext?.equipment?.find((item) => item.id === id)?.code ?? ""
     );
   }
   function openEquipment(id: string, objectId: string, event: Event) {
@@ -1179,6 +1211,19 @@
                 )}
             />
           {/if}
+        {/if}
+        {#if !linked && "width" in visual && visual.shape.type === "table" && tableBatchable(visual)}
+          {@const placement = { screenId: screen.id, objectId: object.id }}
+          <TableBatchTargets
+            shape={visual.shape}
+            width={visual.width}
+            height={visual.height}
+            selected={tableSelections?.[tableSelectionKey(placement)] ?? []}
+            code={equipmentCode}
+            onselect={(row) => ontableselect?.(placement, row)}
+            onaction={(index, origin) =>
+              ontableaction?.(placement, index, origin)}
+          />
         {/if}
         {#if !linked && "width" in visual && visual.shape.type === "table"}
           {@const cells = tablePressTargets(visual)}

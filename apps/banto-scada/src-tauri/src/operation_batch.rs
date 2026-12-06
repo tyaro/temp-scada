@@ -8,7 +8,8 @@
 //!   `result`: none when the row starts, the row's result when it ends,
 //!   also for the rows not sent) is emitted as
 //!   [`BATCH_PROGRESS_EVENT`] to the calling webview only, in order.
-//! - `operation_write_batch_cancel` cancels the batch this terminal runs:
+//! - `operation_write_batch_cancel` cancels the batch this terminal runs,
+//!   when the calling webview started it:
 //!   no further row is sent (the row being written finishes; the rest are
 //!   `batch_cancelled`). The control is kept in `OperationState`; a batch
 //!   that finds another kept is refused `busy` without entering the run,
@@ -57,23 +58,28 @@ pub async fn operation_write_batch<R: Runtime>(
     // The webview only: `labeled` would also reach the listeners of the
     // window and webview window of the same label (as the live trend).
     let target = EventTarget::webview(webview.label());
-    let control = Arc::new(BatchControl::with_progress(move |progress| {
-        let _ = app.emit_to(target.clone(), BATCH_PROGRESS_EVENT, progress);
-    }));
+    let control = Arc::new(
+        BatchControl::with_progress(move |progress| {
+            let _ = app.emit_to(target.clone(), BATCH_PROGRESS_EVENT, progress);
+        })
+        .owned_by(webview.label()),
+    );
     let context = write_context(&mode, &startup, &auth, &operations, &host, log);
     let keeper = operations.batch_keeper();
     Ok(operation_write::operation_write_batch_kept(&context, &request, &control, keeper).await)
 }
 
 /// `operation_write_batch_cancel`: send no further row of the batch this
-/// terminal runs. `true` when one ran. Runtime-only.
+/// terminal runs, when the calling webview started it (#476 review: another
+/// window's batch goes on). `true` when it was cancelled. Runtime-only.
 #[tauri::command]
-pub fn operation_write_batch_cancel(
+pub fn operation_write_batch_cancel<R: Runtime>(
+    webview: Webview<R>,
     mode: State<'_, AppMode>,
     operations: State<'_, OperationState>,
 ) -> Result<bool, String> {
     mode.require_runtime()?;
-    Ok(operations.cancel_batch())
+    Ok(operations.cancel_batch(webview.label()))
 }
 
 /// The answer when the record is not open: a malformed batch is still

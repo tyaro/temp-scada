@@ -200,7 +200,10 @@ export interface BatchHost {
     request: OperationWriteBatchRequest,
     onProgress: (progress: BatchProgress) => void,
   ): Promise<BatchResult>;
-  /** 次の行を送らない。実行中の一括が無ければ false。 */
+  /**
+   * 次の行を送らない。true は受け付けたとき（この画面の一括）。無い・
+   * 受け付けなかったら false（一括はそのまま続く）。
+   */
   cancel(): Promise<boolean>;
 }
 
@@ -233,6 +236,30 @@ export function parseBatchProgress(payload: unknown): BatchProgress | null {
 }
 
 /**
+ * 一括の IPC を呼ぶ前に止めた（進み具合の購読を始められなかった）。どの行も
+ * 送っていない（#476 オーナー）。IPC を呼んだ後の失敗はこれでなく、結果不明。
+ */
+export class BatchNotSentError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BatchNotSentError";
+  }
+}
+
+/** 行の前に全体を断った答え（IPC を呼ばずに、この webview で断る）。 */
+function refusedWhole(reason: string): BatchResult {
+  return { reason, stoppedAt: null, rows: [] };
+}
+
+/**
+ * この webview の一括（購読の準備から答えまで）。イベントに実行の ID が無い
+ * ので、同じ webview で 2 つ目は IPC に送らずここで `busy` と断る（#475・#476
+ * オーナー: 準備中の 2 つ目が先に host に受理され、1 つ目に 2 つ目の進み具合が
+ * 届くのを防ぐ）。`called` は IPC を呼んだか（取消の宛先を決める）。
+ */
+let active: { cancelled: boolean; called: boolean } | null = null;
+
+/**
  * Tauri の invoke・listen から作る。listen は呼んだ webview の
  * `getCurrentWebview().listen`（host は呼んだ webview にだけ送る）。購読は
  * 実行の前に始め、答えが返ったら外す（最後の進み具合が答えより遅れて届いても、
@@ -242,21 +269,45 @@ export function createBatchHost(invoke: Invoke, listen: Listen): BatchHost {
   return {
     simulated: false,
     run: async (request, onProgress) => {
-      const unlisten = await listen<unknown>(
-        BATCH_PROGRESS_EVENT,
-        ({ payload }) => {
-          const progress = parseBatchProgress(payload);
-          if (progress) onProgress(progress);
-        },
-      );
+      if (active) return refusedWhole("busy");
+      const mine = { cancelled: false, called: false };
+      active = mine;
+      let unlisten: (() => void) | undefined;
       try {
+        try {
+          unlisten = await listen<unknown>(
+            BATCH_PROGRESS_EVENT,
+            ({ payload }) => {
+              const progress = parseBatchProgress(payload);
+              if (progress) onProgress(progress);
+            },
+          );
+        } catch (error) {
+          throw new BatchNotSentError(
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+        // 準備中に取り消した: IPC を呼ばずに終える（どの行も送っていない）。
+        if (mine.cancelled) return refusedWhole("batch_cancelled");
+        mine.called = true;
         return (await invoke("operation_write_batch", {
           request,
         })) as BatchResult;
       } finally {
-        unlisten();
+        unlisten?.();
+        if (active === mine) active = null;
       }
     },
-    cancel: async () => (await invoke("operation_write_batch_cancel")) === true,
+    // 取消は答えを見て返す（#476 オーナー）。準備中は IPC の前に止め、実行中は
+    // host がこの webview の一括を取り消したときだけ true。
+    cancel: async () => {
+      const mine = active;
+      if (!mine || mine.cancelled) return false;
+      if (!mine.called) {
+        mine.cancelled = true;
+        return true;
+      }
+      return (await invoke("operation_write_batch_cancel")) === true;
+    },
   };
 }

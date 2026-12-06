@@ -148,10 +148,10 @@ impl OperationState {
         &self.batch
     }
 
-    /// Cancel the running batch: no further row is sent. `false` when none
-    /// runs.
-    pub(crate) fn cancel_batch(&self) -> bool {
-        self.batch.cancel()
+    /// Cancel the running batch `owner` (the webview's label) started: no
+    /// further row is sent. `false` when none runs or another's runs.
+    pub(crate) fn cancel_batch(&self, owner: &str) -> bool {
+        self.batch.cancel_owned(owner)
     }
 
     /// Hold the key lock (tests keep a key change waiting with it).

@@ -19,6 +19,7 @@
   import type { TagReadings } from "../tag-presentation";
   import type { EquipmentContext } from "../symbol-slots";
   import type { PressWriteRequest } from "../press-write";
+  import type { TablePlacement } from "../table-batch-run";
   import { tick, untrack, flushSync } from "svelte";
   import { selectionTarget, selectionView } from "../selection-view";
   import { wheelPixels, wheelZoom } from "../wheel-navigation";
@@ -59,6 +60,9 @@
     onopenequipment,
     onpresswrite,
     pressMarks,
+    tableSelections,
+    ontableselect,
+    ontableaction,
     onnavigate,
     buzzerAvailable = false,
     screens = [],
@@ -103,6 +107,14 @@
     onpresswrite?: (request: PressWriteRequest, origin: SVGElement) => void;
     /** 画面の要素から書いた最後の結果の印（#312 W1b）。 */
     pressMarks?: Readonly<Record<string, string>>;
+    /** 画面直下の表の選んだ行と、チェック・一括のボタンの押下（#312 W4d）。 */
+    tableSelections?: Readonly<Record<string, readonly number[]>>;
+    ontableselect?: (placement: TablePlacement, row: number) => void;
+    ontableaction?: (
+      placement: TablePlacement,
+      actionIndex: number,
+      origin: SVGElement,
+    ) => void;
     /** 表示プレビューで画面切替ボタンを押したとき。編集中は渡さない。 */
     onnavigate?: (target: NavTarget) => void;
     /** ブザー停止を送れる（警報の host がある）。 */
@@ -1142,6 +1154,9 @@
             {onopenequipment}
             {onpresswrite}
             {pressMarks}
+            {tableSelections}
+            {ontableselect}
+            {ontableaction}
             {onnavigate}
             {buzzerAvailable}
             bind:this={renderer}

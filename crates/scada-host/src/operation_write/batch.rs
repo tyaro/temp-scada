@@ -103,6 +103,9 @@ type ProgressFn = dyn Fn(&BatchProgress) + Send + Sync;
 pub struct BatchControl {
     cancelled: AtomicBool,
     progress: Option<Box<ProgressFn>>,
+    /// Who started the batch (the Tauri webview's label), so a cancel from
+    /// another one does not reach it (#476 review).
+    owner: Option<String>,
 }
 
 impl BatchControl {
@@ -114,7 +117,14 @@ impl BatchControl {
         Self {
             cancelled: AtomicBool::new(false),
             progress: Some(Box::new(progress)),
+            owner: None,
         }
+    }
+
+    /// Bind the batch to who started it, for [`BatchKeeper::cancel_owned`].
+    pub fn owned_by(mut self, owner: impl Into<String>) -> Self {
+        self.owner = Some(owner.into());
+        self
     }
 
     /// Send no further row.
@@ -156,6 +166,21 @@ impl BatchKeeper {
         let Some(control) = running.as_ref() else {
             return false;
         };
+        control.cancel();
+        true
+    }
+
+    /// Cancel the kept batch only when `owner` started it (#476 review: a
+    /// cancel is the answer of the batch it was pressed for). `false` when
+    /// none runs or another's runs, which goes on.
+    pub fn cancel_owned(&self, owner: &str) -> bool {
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(control) = running.as_ref() else {
+            return false;
+        };
+        if control.owner.as_deref() != Some(owner) {
+            return false;
+        }
         control.cancel();
         true
     }
