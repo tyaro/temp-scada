@@ -3,6 +3,7 @@
   import type { Project } from "../project";
   import type { OperationHost } from "../operation-faceplate";
   import {
+    BatchNotSentError,
     batchTable,
     buildBatchPlan,
     MAX_BATCH_ROWS,
@@ -18,6 +19,7 @@
     batchRowTone,
     batchSummaryText,
     batchValueText,
+    markBatchUnsent,
     plannedRows,
     type BatchRowView,
     type TablePlacement,
@@ -60,6 +62,8 @@
   let rows = $state.raw<BatchRowView[]>([]);
   let summary = $state<string | null>(null);
   let cancelRequested = $state(false);
+  /** 取消を受け付けなかった（もう終わった・別の一括）。 */
+  let cancelRefused = $state(false);
 
   const shape = $derived(
     batchTable(project, placement.screenId, placement.objectId),
@@ -109,6 +113,7 @@
     rows = plannedRows(plan.rows);
     summary = null;
     cancelRequested = false;
+    cancelRefused = false;
     phase = "running";
     try {
       const result = await host.batch.run(request, (progress) => {
@@ -118,19 +123,38 @@
       rows = applyBatchResult(rows, request, result);
       summary = batchSummaryText(rows, result);
     } catch (error) {
-      rows = applyBatchResult(rows, request, {
-        reason: null,
-        stoppedAt: null,
-        rows: [],
-      });
-      summary = `一括を呼べませんでした: ${error instanceof Error ? error.message : String(error)}`;
+      const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof BatchNotSentError) {
+        // IPC を呼ぶ前に止めた: どの行も送っていない（#476 オーナー）。
+        rows = markBatchUnsent(rows, request);
+        summary = `送っていません: 進み具合を受け取る準備ができませんでした（${message}）`;
+      } else {
+        // IPC を呼んだ後: 送ったかもしれないので結果不明（再送しない）。
+        rows = applyBatchResult(rows, request, {
+          reason: null,
+          stoppedAt: null,
+          rows: [],
+        });
+        summary = `一括の答えを受け取れませんでした。現在値を確かめてください（${message}）`;
+      }
     }
     phase = "done";
   }
+  // 取消は答えを見る（#476 オーナー）。受け付けなかったら押せる状態へ戻す。
   async function cancelRest() {
-    if (phase !== "running" || !host.batch) return;
+    if (phase !== "running" || !host.batch || cancelRequested) return;
     cancelRequested = true;
-    await host.batch.cancel();
+    cancelRefused = false;
+    let accepted = false;
+    try {
+      accepted = await host.batch.cancel();
+    } catch {
+      accepted = false;
+    }
+    if (!accepted) {
+      cancelRequested = false;
+      cancelRefused = phase === "running";
+    }
   }
   function executeKey(event: KeyboardEvent) {
     if (event.key !== "Enter" && event.key !== " ") return;
@@ -181,6 +205,8 @@
           : `${running.request.rows.length} 行の一括を終えました`}{phase ===
           "running" && cancelRequested
           ? "（残りを取り消しています）"
+          : ""}{phase === "running" && cancelRefused
+          ? "（取消を受け付けませんでした）"
           : ""}
       </p>
     {/if}

@@ -618,3 +618,35 @@ async fn a_cancel_reaches_the_running_batch_and_a_second_is_busy_unsent() {
     let result = operation_write_batch_kept(&context, &batch(1, &[2]), &next, &keeper).await;
     assert_eq!(outcomes(&result), [(2, Outcome::Ok, None)]);
 }
+
+/// A cancel reaches only the batch its webview started (#476 review): the
+/// cancel from another window answers `false` and the batch goes on.
+#[tokio::test]
+async fn a_cancel_from_another_owner_does_not_reach_the_batch() {
+    let fx = batch_fixture().await;
+    let keeper = BatchKeeper::new();
+    let control = std::sync::Arc::new(BatchControl::with_progress(|_| {}).owned_by("main"));
+    let request = batch(0, &[1, 2]);
+    let hold = &fx.hub.state.write_hold;
+    hold.on.store(true, Ordering::SeqCst);
+    let context = fx.context();
+    let (result, ()) = tokio::join!(
+        operation_write_batch_kept(&context, &request, &control, &keeper),
+        async {
+            hold.arrived.notified().await;
+            hold.on.store(false, Ordering::SeqCst);
+            assert!(!keeper.cancel_owned("operator"));
+            assert!(!control.is_cancelled());
+            assert!(keeper.cancel_owned("main"));
+            hold.release.notify_one();
+        }
+    );
+    assert_eq!(
+        outcomes(&result),
+        [
+            (1, Outcome::Ok, None),
+            (2, Outcome::Refused, Some(reason::BATCH_CANCELLED))
+        ]
+    );
+    assert!(!keeper.cancel_owned("main"), "forgotten once ended");
+}

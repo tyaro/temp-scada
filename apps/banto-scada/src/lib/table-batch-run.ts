@@ -72,7 +72,9 @@ export type BatchRowState =
   | { kind: "done"; result: WriteResult; final: boolean }
   /** 書けない行（要求に入れていない）。 */
   | { kind: "blocked" }
-  /** 答えに行が無かった（全体を拒んだときなど）。 */
+  /** 送っていない（host が行の前に全体を断った・IPC を呼ぶ前に止めた）。 */
+  | { kind: "unsent" }
+  /** IPC を呼んだが、この行の確かな答えが無い（送ったかもしれない）。 */
   | { kind: "unknown" };
 
 export interface BatchRowView {
@@ -129,7 +131,9 @@ export function applyBatchProgress(
 
 /**
  * 答えで行ごとの結果を確定する（答えの `rows` が正）。要求に入れた行で答えに
- * 無い行は「不明」にする（送信中のまま残さない）。
+ * 無い行は、全体を断った答え（`reason` あり: 行の前に断ったので送っていない）
+ * なら「未送信」、それ以外は「不明」にする（送信中のまま残さない、#476
+ * オーナー）。要求に入れていない行（書けない行）は変えない。
  */
 export function applyBatchResult(
   rows: readonly BatchRowView[],
@@ -141,10 +145,28 @@ export function applyBatchResult(
   return rows.map((view) => {
     if (!sent.has(view.row)) return view;
     const answer = byRow.get(view.row);
-    if (!answer) return { ...view, state: { kind: "unknown" } };
+    if (!answer)
+      return {
+        ...view,
+        state: { kind: result.reason !== null ? "unsent" : "unknown" },
+      };
     const { row: _row, ...write } = answer;
     return { ...view, state: { kind: "done", result: write, final: true } };
   });
+}
+
+/**
+ * IPC を呼ぶ前に止めた（購読の準備の失敗）: 要求に入れた行はどれも送って
+ * いない。書けない行は変えない。
+ */
+export function markBatchUnsent(
+  rows: readonly BatchRowView[],
+  request: OperationWriteBatchRequest,
+): BatchRowView[] {
+  const sent = new Set(request.rows.map((row) => row.row));
+  return rows.map((view) =>
+    sent.has(view.row) ? { ...view, state: { kind: "unsent" } } : view,
+  );
 }
 
 /** 書く値の文。単発の確認と同じ「見出し（値）」（#476 レビュー）。 */
@@ -162,6 +184,8 @@ export function batchRowText(view: BatchRowView, blocked?: string): string {
       return blocked ? `書けない: ${reasonText(blocked)}` : "書けない";
     case "sending":
       return SENDING_TEXT;
+    case "unsent":
+      return "送っていません";
     case "unknown":
       return "結果を受け取れませんでした。現在値を確かめてください";
     case "done": {
@@ -179,7 +203,8 @@ export function batchRowText(view: BatchRowView, blocked?: string): string {
 export function batchRowTone(
   view: BatchRowView,
 ): "neutral" | "ok" | "warn" | "danger" {
-  if (view.state.kind === "blocked") return "warn";
+  if (view.state.kind === "blocked" || view.state.kind === "unsent")
+    return "warn";
   if (view.state.kind === "unknown") return "danger";
   if (view.state.kind !== "done") return "neutral";
   const { outcome, unrecorded } = view.state.result;
@@ -214,6 +239,8 @@ export function batchSummaryText(
   rows: readonly BatchRowView[],
   result: BatchResult,
 ): string | null {
+  if (result.reason === "batch_cancelled")
+    return "取り消しました。どの行も送っていません";
   if (result.reason) return `送っていません: ${reasonText(result.reason)}`;
   if (result.stoppedAt !== null) {
     // stoppedAt は表の行の番号。見出しの行を含むので機器番号で示す。

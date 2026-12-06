@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import sample from "../../../../examples/instrument-faceplate.project.json";
 import {
   BATCH_PROGRESS_EVENT,
+  BatchNotSentError,
   buildBatchPlan,
   createBatchHost,
   parseBatchProgress,
@@ -484,50 +485,133 @@ describe("createBatchHost", () => {
       ),
     ).toBe(result);
     expect(progress).toEqual([{ index: 0, total: 1, row: 1, result: null }]);
-    expect(await host.cancel()).toBe(true);
-    expect(calls).toEqual([
-      "listen",
-      "operation_write_batch",
-      "unlisten",
-      "operation_write_batch_cancel",
-    ]);
+    // 終わった後の取消は host に聞かずに false（#476 オーナー）。
+    expect(await host.cancel()).toBe(false);
+    expect(calls).toEqual(["listen", "operation_write_batch", "unlisten"]);
     expect(parseBatchProgress(null)).toBe(null);
   });
 
-  it("does not subscribe twice in the same webview (#475 owner)", async () => {
+  // 購読の準備を保留できる偽の listen と、呼んだコマンドを数える invoke。
+  function fakeTauri() {
     const listeners: ((event: { payload: unknown }) => void)[] = [];
-    let release: (value: unknown) => void = () => {};
-    const first = new Promise((resolve) => (release = resolve));
-    const busy = { reason: "busy", stoppedAt: null, rows: [] };
-    let calls = 0;
+    let ready: () => void = () => {};
+    let fail: (error: Error) => void = () => {};
+    let answer: (value: unknown) => void = () => {};
+    const commands: string[] = [];
+    let cancelAnswer = true;
     const host = createBatchHost(
-      async () => (++calls === 1 ? first : busy),
-      async (_event, listener) => {
-        listeners.push(listener as (typeof listeners)[number]);
-        return () => listeners.splice(listeners.indexOf(listener as never), 1);
+      async (command) => {
+        commands.push(command);
+        if (command === "operation_write_batch_cancel") return cancelAnswer;
+        return new Promise((resolve) => (answer = resolve));
       },
+      (_event, listener) =>
+        new Promise((resolve, reject) => {
+          fail = reject;
+          ready = () => {
+            listeners.push(listener as (typeof listeners)[number]);
+            resolve(() =>
+              listeners.splice(listeners.indexOf(listener as never), 1),
+            );
+          };
+        }),
     );
+    return {
+      host,
+      listeners,
+      commands,
+      ready: () => ready(),
+      fail: (error: Error) => fail(error),
+      answer: (value: unknown) => answer(value),
+      cancelAnswers: (value: boolean) => (cancelAnswer = value),
+    };
+  }
+  const tick = async () => {
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+  };
+  const req = { rows: [] } as unknown as OperationWriteBatchRequest;
+  const done = { reason: null, stoppedAt: null, rows: [] };
+
+  it("refuses a second batch while the first prepares, without the IPC (#476 owner)", async () => {
+    const fake = fakeTauri();
     const seen: BatchProgress[] = [];
-    const other: BatchProgress[] = [];
-    const running = host.run(
-      { rows: [] } as unknown as OperationWriteBatchRequest,
-      (item) => seen.push(item),
-    );
-    await Promise.resolve();
-    await Promise.resolve();
-    // 2 つ目は購読せずに答えだけを受ける（host は busy）。
-    expect(
-      await host.run(
-        { rows: [] } as unknown as OperationWriteBatchRequest,
-        (item) => other.push(item),
-      ),
-    ).toBe(busy);
-    expect(listeners).toHaveLength(1);
-    listeners[0]!({ payload: { index: 0, total: 1, row: 1, result: null } });
-    release({ reason: null, stoppedAt: null, rows: [] });
-    await running;
+    const running = fake.host.run(req, (item) => seen.push(item));
+    await tick();
+    // 1 つ目の購読の準備中: 2 つ目は IPC に送らずここで busy。
+    expect(await fake.host.run(req, () => {})).toEqual({
+      reason: "busy",
+      stoppedAt: null,
+      rows: [],
+    });
+    expect(fake.commands).toEqual([]);
+    fake.ready();
+    await tick();
+    expect(fake.commands).toEqual(["operation_write_batch"]);
+    // 実行中も同じ。
+    expect((await fake.host.run(req, () => {})).reason).toBe("busy");
+    fake.listeners[0]!({
+      payload: { index: 0, total: 1, row: 1, result: null },
+    });
+    fake.answer(done);
+    expect(await running).toBe(done);
     expect(seen).toHaveLength(1);
-    expect(other).toEqual([]);
-    expect(listeners).toHaveLength(0);
+    expect(fake.listeners).toHaveLength(0);
+    expect(fake.commands).toEqual(["operation_write_batch"]);
+  });
+
+  it("stops a batch cancelled while it prepares before the IPC (#476 owner)", async () => {
+    const fake = fakeTauri();
+    const running = fake.host.run(req, () => {});
+    await tick();
+    expect(await fake.host.cancel()).toBe(true);
+    // 2 度目は受け付けない（もう取り消した）。
+    expect(await fake.host.cancel()).toBe(false);
+    fake.ready();
+    expect(await running).toEqual({
+      reason: "batch_cancelled",
+      stoppedAt: null,
+      rows: [],
+    });
+    expect(fake.commands).toEqual([]);
+    expect(fake.listeners).toHaveLength(0);
+  });
+
+  it("answers the host's cancel only while its IPC runs (#476 owner)", async () => {
+    const fake = fakeTauri();
+    // 何も走っていなければ host に聞かずに false。
+    expect(await fake.host.cancel()).toBe(false);
+    expect(fake.commands).toEqual([]);
+    const running = fake.host.run(req, () => {});
+    await tick();
+    fake.ready();
+    await tick();
+    fake.cancelAnswers(false);
+    expect(await fake.host.cancel()).toBe(false);
+    fake.cancelAnswers(true);
+    expect(await fake.host.cancel()).toBe(true);
+    expect(fake.commands).toEqual([
+      "operation_write_batch",
+      "operation_write_batch_cancel",
+      "operation_write_batch_cancel",
+    ]);
+    fake.answer(done);
+    await running;
+    expect(await fake.host.cancel()).toBe(false);
+  });
+
+  it("reports a failed subscription as not sent (#476 owner)", async () => {
+    const fake = fakeTauri();
+    const running = fake.host.run(req, () => {});
+    await tick();
+    fake.fail(new Error("no webview"));
+    await expect(running).rejects.toBeInstanceOf(BatchNotSentError);
+    expect(fake.commands).toEqual([]);
+    // 次の一括は始められる。
+    const next = fake.host.run(req, () => {});
+    await tick();
+    fake.ready();
+    await tick();
+    fake.answer(done);
+    expect(await next).toBe(done);
   });
 });

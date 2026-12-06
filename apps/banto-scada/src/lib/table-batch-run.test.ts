@@ -11,6 +11,7 @@ import {
   batchRowTone,
   batchSummaryText,
   batchValueText,
+  markBatchUnsent,
   normalizeSelection,
   plannedRows,
   toggleTableRow,
@@ -173,9 +174,9 @@ describe("batch row views", () => {
 
   it("marks rows missing from the answer as unknown", () => {
     const rows = applyBatchResult(planned(), request, {
-      reason: "busy",
+      reason: null,
       stoppedAt: null,
-      rows: [{ row: 1, ...refused("busy") }],
+      rows: [{ row: 1, ...ok }],
     });
     expect(rows[2]!.state.kind).toBe("unknown");
     expect(batchRowTone(rows[2]!)).toBe("danger");
@@ -190,5 +191,42 @@ describe("batch row views", () => {
         rows: [{ row: 3, ...refused("batch_cancelled") }],
       }),
     ).toBe("取り消しました。送った行は取り消していません");
+  });
+
+  // 送信候補 2 行（1・3）＋対象外 1 行（2）で 3 つの場合を分ける（#476 オーナー）。
+  it("tells unsent from unknown, keeping blocked rows (#476 owner)", () => {
+    const kinds = (rows: ReturnType<typeof planned>) =>
+      rows.map((row) => row.state.kind);
+    // host が行の前に全体を断った（invalid_request、行なし）: 未送信。
+    const refusedWhole = applyBatchResult(planned(), request, {
+      reason: "invalid_request",
+      stoppedAt: null,
+      rows: [],
+    });
+    expect(kinds(refusedWhole)).toEqual(["unsent", "blocked", "unsent"]);
+    expect(batchRowText(refusedWhole[0]!)).toBe("送っていません");
+    expect(batchRowTone(refusedWhole[0]!)).toBe("warn");
+    // 購読の準備に失敗して IPC を呼んでいない: 未送信。
+    expect(kinds(markBatchUnsent(planned(), request))).toEqual([
+      "unsent",
+      "blocked",
+      "unsent",
+    ]);
+    // IPC を呼んだ後に確かな答えが無い: 結果不明（再送しない）。
+    const lost = applyBatchResult(planned(), request, {
+      reason: null,
+      stoppedAt: null,
+      rows: [],
+    });
+    expect(kinds(lost)).toEqual(["unknown", "blocked", "unknown"]);
+    expect(batchRowTone(lost[0]!)).toBe("danger");
+    // 準備中の取消は全体の文で示す。
+    expect(
+      batchSummaryText(refusedWhole, {
+        reason: "batch_cancelled",
+        stoppedAt: null,
+        rows: [],
+      }),
+    ).toBe("取り消しました。どの行も送っていません");
   });
 });
