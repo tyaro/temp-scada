@@ -15,6 +15,7 @@ mod cursor;
 mod error;
 mod exclusive;
 mod ids;
+mod launch;
 mod profile;
 
 pub use api::{ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse};
@@ -23,4 +24,10 @@ pub use core::{ServerConfig, ServerCore, Subscription, DEFAULT_EVENT_CAPACITY};
 pub use cursor::{CursorStep, ResnapshotReason, SubscriptionCursor};
 pub use error::{ErrorBody, ErrorCode, ServerError};
 pub use ids::{InstanceId, ServiceId};
+pub use launch::{
+    load_connection_setting, plan_launch, save_connection_setting, ConnectionMode,
+    ConnectionSetting, EmbeddedHost, HoldReason, HostPaths, LaunchPlan, NoServiceHost,
+    ServiceProbe, ServiceState, SharedTarget, TerminalServerState, TerminalServerStatus,
+    CONFIGURED_MARKER, CONNECTION_FILE, NOT_CONNECTED,
+};
 pub use profile::{default_profile_dir, ServerProfile, SERVICE_FILE};
