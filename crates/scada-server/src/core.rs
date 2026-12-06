@@ -3,14 +3,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::api::{ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse};
 use crate::client::InProcessClient;
 use crate::error::ServerError;
 use crate::exclusive::ProfileLock;
-use crate::ids::{InstanceId, ServiceId};
+use crate::ids::{InstanceId, ServiceId, TerminalId};
 use crate::profile::ServerProfile;
+use crate::terminals::{EnrollmentCode, RegisterRequest, RegisterResponse, Registry, TerminalInfo};
 
 /// Changes kept for slow subscribers before they lag (and resnapshot).
 pub const DEFAULT_EVENT_CAPACITY: usize = 256;
@@ -48,6 +49,7 @@ pub(crate) struct Shared {
     instance_id: InstanceId,
     started: Instant,
     live: Mutex<Option<Live>>,
+    terminals: Mutex<Registry>,
     // Set before `live` is cleared; subscriptions check it so that a stop
     // also discards the events they have not read yet.
     stopped: Arc<AtomicBool>,
@@ -66,6 +68,7 @@ impl ServerCore {
     pub fn start(config: ServerConfig) -> Result<Self, ServerError> {
         let lock = ProfileLock::acquire(&config.profile_dir)?;
         let profile = ServerProfile::open(&config.profile_dir)?;
+        let terminals = Registry::open(profile.dir())?;
         let (sender, _) = broadcast::channel(config.event_capacity.max(1));
         let shared = Arc::new(Shared {
             profile,
@@ -76,6 +79,7 @@ impl ServerCore {
                 state: ServerState::default(),
                 sender,
             })),
+            terminals: Mutex::new(terminals),
             stopped: Arc::new(AtomicBool::new(false)),
         });
         Ok(Self {
@@ -110,6 +114,33 @@ impl ServerCore {
         self.shared.change(StateChange::Notice { text })
     }
 
+    /// Issues a one-time enrollment code for a shared terminal (design
+    /// §3-6). The previous code stops working. An operation of the server's
+    /// terminal: it is not offered over HTTP.
+    pub fn issue_enrollment_code(&self) -> Result<EnrollmentCode, ServerError> {
+        self.shared.ensure_live()?;
+        self.shared.lock_terminals().issue_code(Instant::now())
+    }
+
+    /// The registered terminals, revoked ones included, with the number of
+    /// subscriptions each has open. An operation of the server's terminal.
+    pub fn terminals(&self) -> Result<Vec<TerminalInfo>, ServerError> {
+        self.shared.ensure_live()?;
+        Ok(self.shared.lock_terminals().list())
+    }
+
+    /// Revokes a terminal: its key is refused from now on and its open
+    /// subscriptions end with `unknown_terminal`. An operation of the
+    /// server's terminal.
+    pub fn revoke_terminal(&self, id: TerminalId) -> Result<(), ServerError> {
+        self.shared.ensure_live()?;
+        self.shared.lock_terminals().revoke(id)
+    }
+
+    pub(crate) fn shared(&self) -> Arc<Shared> {
+        Arc::clone(&self.shared)
+    }
+
     /// A client for terminals embedded in this process.
     pub fn client(&self) -> InProcessClient {
         InProcessClient::new(Arc::clone(&self.shared))
@@ -139,6 +170,47 @@ impl Shared {
         // The state stays consistent under a poisoned lock: every update is a
         // single assignment after the fallible work.
         self.live.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn lock_terminals(&self) -> MutexGuard<'_, Registry> {
+        // Every registry update restores its previous value when storing fails.
+        self.terminals.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn ensure_live(&self) -> Result<(), ServerError> {
+        if self.lock_live().is_none() {
+            return Err(ServerError::stopped());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn register(
+        &self,
+        request: &RegisterRequest,
+    ) -> Result<RegisterResponse, ServerError> {
+        self.ensure_live()?;
+        self.lock_terminals().register(request, Instant::now())
+    }
+
+    pub(crate) fn authenticate(&self, key: &str) -> Result<TerminalId, ServerError> {
+        self.ensure_live()?;
+        self.lock_terminals().authenticate(key)
+    }
+
+    pub(crate) fn is_active_terminal(&self, id: TerminalId) -> bool {
+        self.lock_terminals().is_active(id)
+    }
+
+    pub(crate) fn connect_terminal(&self, id: TerminalId) {
+        self.lock_terminals().connect(id);
+    }
+
+    pub(crate) fn disconnect_terminal(&self, id: TerminalId) {
+        self.lock_terminals().disconnect(id);
+    }
+
+    pub(crate) fn revocations(&self) -> watch::Receiver<u64> {
+        self.lock_terminals().revocations()
     }
 
     pub(crate) fn status(&self) -> Result<StatusResponse, ServerError> {

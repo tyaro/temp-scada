@@ -94,23 +94,32 @@ fn create_service_file(dir: &Path, path: &Path) -> Result<ServiceId, ServerError
         service_id,
     })
     .map_err(|e| ServerError::storage("cannot encode the service file", e))?;
-    let tmp = dir.join(SERVICE_TMP_FILE);
-    let write = || -> std::io::Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&tmp)?;
-        file.write_all(&body)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp, path)?;
-        // Persist the rename itself where the platform allows opening a dir.
-        if let Ok(d) = File::open(dir) {
-            let _ = d.sync_all();
-        }
-        Ok(())
-    };
-    write().map_err(|e| ServerError::storage("cannot write the service file", e))?;
+    write_atomically(dir, SERVICE_TMP_FILE, path, &body)
+        .map_err(|e| ServerError::storage("cannot write the service file", e))?;
     Ok(service_id)
+}
+
+/// Writes `body` to `dir/tmp_name` and moves it onto `path`, so a crash never
+/// leaves a half-written profile file behind.
+pub(crate) fn write_atomically(
+    dir: &Path,
+    tmp_name: &str,
+    path: &Path,
+    body: &[u8],
+) -> std::io::Result<()> {
+    let tmp = dir.join(tmp_name);
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&tmp)?;
+    file.write_all(body)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&tmp, path)?;
+    // Persist the rename itself where the platform allows opening a dir.
+    if let Ok(d) = File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
 }

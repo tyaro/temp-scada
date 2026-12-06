@@ -1,0 +1,179 @@
+//! The HTTP API of the server (design §3-2, §3-8, §5; S9b-3).
+//!
+//! [`router`] returns an axum `Router` and binds nothing: the host decides
+//! where it listens (S9b-3 binds loopback only; the LAN listener with TLS
+//! comes with S9b-4).
+//!
+//! | route                              | authentication                 |
+//! | ---------------------------------- | ------------------------------ |
+//! | `GET /api/v1/status`               | none (loopback)                |
+//! | `POST /api/v1/terminals/register`  | the enrollment code            |
+//! | `GET /api/v1/events` (WebSocket)   | `Authorization: Bearer <key>`  |
+//!
+//! Listing and revoking terminals are operations of the server's terminal
+//! ([`crate::ServerCore::terminals`], [`crate::ServerCore::revoke_terminal`])
+//! and are not offered over HTTP: until authentication resumes there is no
+//! way to tell the server's operator from another local process.
+
+use std::sync::Arc;
+
+use axum::extract::rejection::JsonRejection;
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::State;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+
+use crate::core::{Shared, Subscription};
+use crate::error::{ErrorCode, ServerError};
+use crate::ids::TerminalId;
+use crate::terminals::{unknown_terminal, RegisterRequest};
+use crate::ServerCore;
+
+/// The WebSocket close code sent when the terminal's key is revoked while
+/// it is subscribed. The client reports it as `unknown_terminal`.
+pub const CLOSE_UNKNOWN_TERMINAL: u16 = 4401;
+
+pub const STATUS_PATH: &str = "/api/v1/status";
+pub const REGISTER_PATH: &str = "/api/v1/terminals/register";
+pub const EVENTS_PATH: &str = "/api/v1/events";
+
+/// The API of `core` as a router to be bound by the host.
+pub fn router(core: &ServerCore) -> Router {
+    Router::new()
+        .route(STATUS_PATH, get(status))
+        .route(REGISTER_PATH, post(register))
+        .route(EVENTS_PATH, get(events))
+        .with_state(core.shared())
+}
+
+/// The HTTP status of an error response.
+pub fn status_code(code: ErrorCode) -> StatusCode {
+    match code {
+        ErrorCode::UnknownTerminal => StatusCode::UNAUTHORIZED,
+        ErrorCode::EnrollmentRefused => StatusCode::FORBIDDEN,
+        ErrorCode::InvalidRequest | ErrorCode::InvalidSetting => StatusCode::BAD_REQUEST,
+        ErrorCode::ServerStopped | ErrorCode::Unreachable => StatusCode::SERVICE_UNAVAILABLE,
+        ErrorCode::AlreadyRunning
+        | ErrorCode::ProfileCorrupt
+        | ErrorCode::StorageFailed
+        | ErrorCode::SettingCorrupt
+        | ErrorCode::SettingMissing
+        | ErrorCode::WrongService
+        | ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+struct ApiError(ServerError);
+
+impl From<ServerError> for ApiError {
+    fn from(error: ServerError) -> Self {
+        Self(error)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (status_code(self.0.code), Json(self.0.into_body())).into_response()
+    }
+}
+
+async fn status(
+    State(shared): State<Arc<Shared>>,
+) -> Result<Json<crate::StatusResponse>, ApiError> {
+    Ok(Json(shared.status()?))
+}
+
+async fn register(
+    State(shared): State<Arc<Shared>>,
+    body: Result<Json<RegisterRequest>, JsonRejection>,
+) -> Result<Json<crate::RegisterResponse>, ApiError> {
+    let Json(request) =
+        body.map_err(|e| ServerError::new(ErrorCode::InvalidRequest, e.body_text()))?;
+    Ok(Json(shared.register(&request)?))
+}
+
+/// The key is checked and the subscription taken before the upgrade, so a
+/// refused terminal or a stopped core answers with the error envelope.
+async fn events(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
+) -> Result<Response, ApiError> {
+    let key = bearer(&headers).ok_or_else(unknown_terminal)?;
+    let terminal = shared.authenticate(key)?;
+    let upgrade =
+        upgrade.map_err(|e| ServerError::new(ErrorCode::InvalidRequest, e.body_text()))?;
+    let subscription = shared.subscribe()?;
+    let connection = Connection::open(Arc::clone(&shared), terminal);
+    Ok(upgrade.on_upgrade(move |socket| forward(socket, subscription, connection)))
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, key) = value.split_once(' ')?;
+    scheme
+        .eq_ignore_ascii_case("bearer")
+        .then(|| key.trim())
+        .filter(|key| !key.is_empty())
+}
+
+/// One open subscription of a terminal, counted while it lives.
+struct Connection {
+    shared: Arc<Shared>,
+    terminal: TerminalId,
+}
+
+impl Connection {
+    fn open(shared: Arc<Shared>, terminal: TerminalId) -> Self {
+        shared.connect_terminal(terminal);
+        Self { shared, terminal }
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.shared.disconnect_terminal(self.terminal);
+    }
+}
+
+/// Sends the subscription as JSON text frames. Ends with a normal close when
+/// the core stops, and with [`CLOSE_UNKNOWN_TERMINAL`] when the terminal is
+/// revoked.
+async fn forward(mut socket: WebSocket, mut subscription: Subscription, connection: Connection) {
+    let mut revocations = connection.shared.revocations();
+    let mut watching = true;
+    loop {
+        tokio::select! {
+            event = subscription.next() => {
+                let Some(event) = event else {
+                    let _ = socket.send(Message::Close(None)).await;
+                    return;
+                };
+                let Ok(text) = serde_json::to_string(&event) else {
+                    return;
+                };
+                if socket.send(Message::Text(text.into())).await.is_err() {
+                    return;
+                }
+            }
+            changed = revocations.changed(), if watching => {
+                if changed.is_err() {
+                    watching = false;
+                } else if !connection.shared.is_active_terminal(connection.terminal) {
+                    let frame = CloseFrame {
+                        code: CLOSE_UNKNOWN_TERMINAL,
+                        reason: ErrorCode::UnknownTerminal.as_str().into(),
+                    };
+                    let _ = socket.send(Message::Close(Some(frame))).await;
+                    return;
+                }
+            }
+            incoming = socket.recv() => match incoming {
+                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
+                Some(Ok(_)) => {}
+            },
+        }
+    }
+}

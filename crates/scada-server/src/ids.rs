@@ -59,3 +59,8 @@ uuid_id!(
     /// One run of the core: created at every start (design §3-10).
     InstanceId
 );
+
+uuid_id!(
+    /// A terminal registered with the server (design §3-6, S9b-3).
+    TerminalId
+);

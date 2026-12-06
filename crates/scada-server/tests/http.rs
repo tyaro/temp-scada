@@ -1,0 +1,221 @@
+//! The HTTP route of the server (S9b-3, design §3-6, §3-10, §5): terminal
+//! keys, enrollment codes, the `serviceId` check and the loopback-only rule.
+
+mod support;
+
+use std::time::Duration;
+
+use scada_server::{
+    http, EnrollmentCode, ErrorCode, EventStream, HttpClient, ServerClient, ServerCore,
+    ServerError, ServerEvent, SharedTarget, TerminalKey,
+};
+use support::{serve, target, TempProfile};
+
+fn refused<T>(result: Result<T, ServerError>, what: &str) -> ServerError {
+    match result {
+        Ok(_) => panic!("{what}: expected an error"),
+        Err(error) => error,
+    }
+}
+
+async fn registered(core: &ServerCore, url: &str, name: &str) -> HttpClient {
+    let client = HttpClient::new(&target(core, url)).unwrap();
+    let code = core.issue_enrollment_code().unwrap();
+    let response = client.register(&code, name).await.expect("register");
+    client.with_key(response.terminal_key)
+}
+
+/// Waits until `check` holds (the server counts a connection after the
+/// upgrade, on its own task).
+async fn eventually(mut check: impl FnMut() -> bool, what: &str) {
+    for _ in 0..200 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{what}: not reached");
+}
+
+#[tokio::test]
+async fn a_terminal_without_a_valid_key_cannot_subscribe() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let url = serve(&core).await;
+    let client = HttpClient::new(&target(&core, &url)).unwrap();
+
+    // No key: refused before connecting. Status needs no key (loopback).
+    let none = refused(client.subscribe().await, "no key");
+    assert_eq!(none.code, ErrorCode::UnknownTerminal);
+    client.status().await.expect("status without a key");
+
+    let unknown = client.clone().with_key(TerminalKey::new("0".repeat(64)));
+    let error = refused(unknown.subscribe().await, "unknown key");
+    assert_eq!(error.code, ErrorCode::UnknownTerminal);
+    assert!(core.terminals().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn revoking_a_terminal_ends_its_subscription_and_refuses_its_key() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let url = serve(&core).await;
+    let b = registered(&core, &url, "B").await;
+    let c = registered(&core, &url, "C").await;
+
+    let mut b_events = b.subscribe().await.expect("B subscribes");
+    let mut c_events = c.subscribe().await.expect("C subscribes");
+    assert!(matches!(
+        b_events.next_event().await.unwrap(),
+        Some(ServerEvent::Snapshot { .. })
+    ));
+    c_events.next_event().await.unwrap();
+    let terminals = core.terminals().unwrap();
+    let b_id = terminals.iter().find(|t| t.name == "B").unwrap().id;
+    eventually(
+        || core.terminals().unwrap().iter().all(|t| t.connections == 1),
+        "both connected",
+    )
+    .await;
+
+    core.revoke_terminal(b_id).unwrap();
+    let ended = refused(b_events.next_event().await, "revoked subscription");
+    assert_eq!(ended.code, ErrorCode::UnknownTerminal);
+    let again = refused(b.subscribe().await, "revoked key");
+    assert_eq!(again.code, ErrorCode::UnknownTerminal);
+
+    // The other terminal is not affected.
+    core.post_notice(Some("x".into())).unwrap();
+    assert_eq!(c_events.next_event().await.unwrap().unwrap().seq(), 1);
+    eventually(
+        || {
+            let terminals = core.terminals().unwrap();
+            let b = terminals.iter().find(|t| t.id == b_id).unwrap();
+            b.connections == 0 && b.revoked_at_ms.is_some()
+        },
+        "B disconnected and kept as revoked",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn registered_terminals_survive_a_restart() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let url = serve(&core).await;
+    let code = core.issue_enrollment_code().unwrap();
+    let response = HttpClient::new(&target(&core, &url))
+        .unwrap()
+        .register(&code, "B")
+        .await
+        .unwrap();
+    core.stop();
+
+    let core = ServerCore::start(profile.config()).unwrap();
+    let url = serve(&core).await;
+    let client = HttpClient::new(&target(&core, &url))
+        .unwrap()
+        .with_key(response.terminal_key);
+    let mut events = client.subscribe().await.expect("the key is still known");
+    events.next_event().await.unwrap();
+    let terminals = core.terminals().unwrap();
+    assert_eq!(terminals.len(), 1);
+    assert_eq!(terminals[0].id, response.terminal_id);
+}
+
+#[tokio::test]
+async fn a_wrong_service_gets_neither_the_code_nor_the_key() {
+    let profile_a = TempProfile::new();
+    let profile_b = TempProfile::new();
+    let a = ServerCore::start(profile_a.config()).unwrap();
+    let b = ServerCore::start(profile_b.config()).unwrap();
+    let b_url = serve(&b).await;
+
+    // Configured for A, but B answers at the URL.
+    let wrong = HttpClient::new(&SharedTarget {
+        url: b_url.clone(),
+        service_id: a.service_id(),
+    })
+    .unwrap();
+    let code = b.issue_enrollment_code().unwrap();
+    let error = refused(wrong.register(&code, "X").await, "register");
+    assert_eq!(error.code, ErrorCode::WrongService);
+    let error = refused(wrong.status().await, "status");
+    assert_eq!(error.code, ErrorCode::WrongService);
+
+    // B's code was not used up, so it was not accepted by B.
+    let right = HttpClient::new(&target(&b, &b_url)).unwrap();
+    let registered = right.register(&code, "B").await.expect("code still valid");
+
+    // Even with a key B knows, the wrong client does not subscribe.
+    let wrong = wrong.with_key(registered.terminal_key);
+    let error = refused(wrong.subscribe().await, "subscribe");
+    assert_eq!(error.code, ErrorCode::WrongService);
+    assert_eq!(b.terminals().unwrap()[0].connections, 0);
+}
+
+#[tokio::test]
+async fn enrollment_refusals_over_http() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let url = serve(&core).await;
+    let client = HttpClient::new(&target(&core, &url)).unwrap();
+
+    // No code issued yet.
+    let error = refused(
+        client
+            .register(&EnrollmentCode::new("AAAA-AAAA-AAAA"), "B")
+            .await,
+        "no code",
+    );
+    assert_eq!(error.code, ErrorCode::EnrollmentRefused);
+
+    let code = core.issue_enrollment_code().unwrap();
+    let error = refused(client.register(&code, "").await, "empty name");
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    client.register(&code, "B").await.expect("register");
+    let error = refused(client.register(&code, "C").await, "used code");
+    assert_eq!(error.code, ErrorCode::EnrollmentRefused);
+
+    // A body that is not a register request.
+    let response = reqwest::Client::new()
+        .post(format!("{url}{}", http::REGISTER_PATH))
+        .header("content-type", "application/json")
+        .body(r#"{ "code": 1 }"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    let body: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "invalid_request");
+
+    core.stop();
+    let error = refused(client.status().await, "stopped");
+    assert_eq!(error.code, ErrorCode::ServerStopped);
+}
+
+#[test]
+fn only_plain_http_to_this_computer_is_accepted_until_tls() {
+    let service_id = scada_server::ServiceId::generate();
+    let target = |url: &str| SharedTarget {
+        url: url.into(),
+        service_id,
+    };
+    for url in [
+        "http://127.0.0.1:8730",
+        "http://localhost:8730",
+        "http://[::1]:8730",
+    ] {
+        HttpClient::new(&target(url)).unwrap_or_else(|e| panic!("{url}: {e}"));
+    }
+    for url in [
+        "http://192.168.1.10:8730",
+        "http://server.local:8730",
+        "https://127.0.0.1:8730",
+        "ws://127.0.0.1:8730",
+        "not a url",
+    ] {
+        let error = refused(HttpClient::new(&target(url)), url);
+        assert_eq!(error.code, ErrorCode::InvalidSetting, "{url}");
+    }
+}

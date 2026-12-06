@@ -164,6 +164,11 @@ mod tests {
             SettingCorrupt,
             SettingMissing,
             InvalidSetting,
+            UnknownTerminal,
+            WrongService,
+            EnrollmentRefused,
+            InvalidRequest,
+            Unreachable,
             Internal,
         ] {
             assert_eq!(serde_json::to_value(code).unwrap(), json!(code.as_str()));
