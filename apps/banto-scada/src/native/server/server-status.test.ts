@@ -19,7 +19,11 @@ import {
   uptimeText,
   isAllInterfaces,
   lanConnectUrl,
+  lanCertificateUnreadable,
   lanErrorText,
+  lanListenIssueText,
+  LAN_NOT_LISTENING,
+  isBindAddressUrl,
   lanFromDraft,
   lanGuideText,
   lanOutcome,
@@ -111,7 +115,7 @@ describe("serverReasonText", () => {
         reason: "certificate_mismatch",
       }),
     ).toBe(
-      "接続先の証明書が違います（何も送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。",
+      "接続先の証明書が違います（何も送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。指紋を保存したら、アプリを起動し直すと新しい設定でつながります。",
     );
     expect(serverReasonText({ state: "failed", reason: "odd" })).toBe(
       "server を使えません（odd）。",
@@ -455,6 +459,60 @@ describe("the LAN listener of the server terminal (S9b-4b2)", () => {
       "証明書は変えていません",
     );
     expect(lanErrorText("set", { code: "odd" })).toContain("（odd）");
+  });
+
+  it("tells an unreadable certificate from a port in use (#498)", () => {
+    const base = { enabled: true, address: "0.0.0.0", port: 8740 };
+    const broken = {
+      ...base,
+      listenError: { code: "profile_corrupt", message: "x" },
+    };
+    expect(lanCertificateUnreadable(broken)).toBe(true);
+    expect(
+      lanCertificateUnreadable({
+        ...base,
+        certificateFingerprint: FINGERPRINT,
+      }),
+    ).toBe(false);
+    expect(lanCertificateUnreadable({ ...base, enabled: false })).toBe(false);
+    expect(lanListenIssueText(broken)).toContain(
+      "証明書のファイルを読めません",
+    );
+    expect(
+      lanListenIssueText({
+        ...base,
+        certificateFingerprint: FINGERPRINT,
+        listenError: { code: "listen_failed", message: "in use" },
+      }),
+    ).toBe(LAN_NOT_LISTENING);
+    expect(lanErrorText("set", { code: "profile_corrupt" })).toContain(
+      "新しい指紋を入れ直すまで接続しません",
+    );
+    expect(
+      lanErrorText("regenerate", { code: "storage_failed" }),
+    ).not.toContain("証明書のファイルを読めません");
+  });
+
+  it("refuses a bind address as a shared URL and says to restart after a fingerprint fix (#498)", () => {
+    for (const url of [
+      "https://0.0.0.0:8740",
+      "https://[::]:8740",
+      "http://0.0.0.0",
+    ])
+      expect(isBindAddressUrl(url)).toBe(true);
+    for (const url of ["https://192.168.0.10:8740", "https://[::1]:8740"])
+      expect(isBindAddressUrl(url)).toBe(false);
+    const built = settingFromDraft({
+      mode: "shared",
+      url: "https://0.0.0.0:8740",
+      serviceId: "0190a0b0-0000-7000-8000-000000000001",
+      certificateFingerprint: FINGERPRINT,
+    });
+    expect(built).toHaveProperty("issue");
+    expect((built as { issue: string }).issue).toContain("実際の IP アドレス");
+    expect(
+      operationErrorText("register", { code: "certificate_mismatch" }),
+    ).toContain("起動し直す");
   });
 
   it("words a wrong certificate where registration fails", () => {

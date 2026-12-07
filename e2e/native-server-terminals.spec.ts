@@ -122,10 +122,14 @@ async function mockHost(page: Page, initial: Status) {
               case "server_lan_certificate_regenerate": {
                 host.calls.push([command, null]);
                 const fingerprint = host.fingerprint();
+                // The host retries listening after regenerating.
+                const { listenError: _gone, ...rest } = host.status
+                  .lan as Record<string, unknown>;
                 host.status = {
                   ...host.status,
                   lan: {
-                    ...(host.status.lan as object),
+                    ...rest,
+                    url: `https://${rest.address}:${rest.port}`,
                     certificateFingerprint: fingerprint,
                   },
                 };
@@ -413,12 +417,42 @@ test("the server terminal listens on the LAN, shows the fingerprint and regenera
   );
 
   // In operation it cannot be changed until authentication resumes.
-  await hostChanges(page, `host.status = { ...host.status, server: { ...host.status.server, phase: "operational" } };`);
+  await hostChanges(
+    page,
+    `host.status = { ...host.status, server: { ...host.status.server, phase: "operational" } };`,
+  );
   await expect(lan.locator("[data-server-lan-operational]")).toContainText(
     "運用のフェーズ",
   );
   await expect(lan.locator("[data-server-lan-save]")).toBeDisabled();
   await expect(lan.locator("[data-server-lan-regenerate]")).toHaveCount(0);
+});
+
+test("an unreadable certificate can be regenerated from the screen after confirming (#498)", async ({
+  page,
+}) => {
+  await mockHost(page, embedded);
+  await hostChanges(
+    page,
+    `host.status = { ...host.status, lan: { enabled: true, address: "0.0.0.0", port: 8740, listenError: { code: "profile_corrupt", message: "lan-certificate.json" } } };`,
+  );
+  await page.locator(".app-header [data-server-entry]").click();
+  const lan = page.locator("[data-server-status-window] [data-server-lan]");
+  await expect(lan.locator("[data-server-lan-fingerprint]")).toHaveCount(0);
+  await expect(lan.locator("[data-server-lan-listen-issue]")).toContainText(
+    "証明書のファイルを読めません",
+  );
+  await expect(lan.locator("[data-server-lan-listen-issue]")).toContainText(
+    "新しい指紋を入れ直すまで接続しません",
+  );
+  await lan.locator("[data-server-lan-regenerate]").click();
+  await lan.locator("[data-server-lan-regenerate-yes]").click();
+  await expect(lan.locator("[data-server-lan-new-fingerprint]")).toBeVisible();
+  await expect(lan.locator("[data-server-lan-fingerprint]")).toBeVisible();
+  await expect(lan.locator("[data-server-lan-listen-issue]")).toHaveCount(0);
+  await expect(lan.locator("[data-server-lan-state]")).toContainText(
+    "待ち受け中",
+  );
 });
 
 test("a shared terminal refused for a wrong certificate says so everywhere (S9b-4b2)", async ({
@@ -451,7 +485,7 @@ test("a shared terminal refused for a wrong certificate says so everywhere (S9b-
   await expect(entry).toHaveAttribute("title", /接続先の証明書が違います/);
   await entry.click();
   await expect(win.locator("[data-server-reason]")).toHaveText(
-    "接続先の証明書が違います（何も送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。",
+    "接続先の証明書が違います（何も送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。指紋を保存したら、アプリを起動し直すと新しい設定でつながります。",
   );
   // A shared terminal has no LAN listener of its own.
   await expect(win.locator("[data-server-lan]")).toHaveCount(0);

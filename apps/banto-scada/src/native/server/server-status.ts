@@ -213,7 +213,7 @@ const REASONS: Record<string, string> = {
   invalid_setting:
     "この接続先の設定では接続できません（URL は IP アドレスで、別の計算機の server へは https:// と証明書の指紋が要ります）。Editor の「server」で接続の設定を確かめてください。",
   certificate_mismatch:
-    "接続先の証明書が違います（何も送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。",
+    "接続先の証明書が違います（何も送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。指紋を保存したら、アプリを起動し直すと新しい設定でつながります。",
   setting_missing:
     "server の接続の設定がありません。Editor の「server」で設定し直すまで、この端末は server を起動しません。",
   setting_unreadable:
@@ -319,6 +319,14 @@ export function normalizeFingerprint(text: string): string | null {
   return hex.toUpperCase().match(/../g)!.join(":");
 }
 
+/** URL のホストが全インターフェースの待ち受けのアドレス（`0.0.0.0`・`::`）か。 */
+export function isBindAddressUrl(url: string): boolean {
+  const m = /^[a-z][a-z0-9+.-]*:\/\/(\[[^\]]*\]|[^/:?#]*)/i.exec(url.trim());
+  if (!m) return false;
+  const host = m[1].replace(/^\[|\]$/g, "");
+  return host === "0.0.0.0" || (host.includes(":") && /^[0:]+$/.test(host));
+}
+
 /**
  * 下書きから保存する設定を作る。host も同じ規則で検査する（URL は host の解析が正）。
  * ここでは空欄と serviceId・指紋の形だけを先に示す（形が違うと host の引数の
@@ -337,6 +345,11 @@ export function settingFromDraft(
   const url = draft.url.trim();
   const serviceId = draft.serviceId.trim();
   if (!url) return { issue: "接続先の URL を入れてください。" };
+  if (isBindAddressUrl(url))
+    return {
+      issue:
+        "URL のアドレスは待ち受けのアドレスです。server の計算機の実際の IP アドレスを入れてください（0.0.0.0・:: は入れません）。",
+    };
   if (!UUID.test(serviceId))
     return {
       issue:
@@ -465,7 +478,7 @@ export function operationErrorText(
     case "invalid_setting":
       return "この接続先の設定では接続できません（符号は送っていません）。接続の設定を確かめてください。";
     case "certificate_mismatch":
-      return "接続先の証明書が違います（符号は送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。";
+      return "接続先の証明書が違います（符号は送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。指紋を保存したら、アプリを起動し直すと新しい設定でつながります。";
     case "not_embedded":
       return "この端末は server を動かしていません。登録の符号の発行・端末の一覧・失効は server の端末で行います。";
     case "unknown_terminal":
@@ -589,6 +602,25 @@ export function lanGuideText(lan: LanStatus): string {
 export const LAN_NOT_LISTENING =
   "設定は保存しましたが、LAN で待ち受けていません（ポートが使用中か、この計算機に無いアドレスなど）。この端末では使えます。アドレスとポートを見直して保存し直してください。";
 
+/** 有効なのに証明書の指紋が無い: 証明書のファイルを読めていない。 */
+export function lanCertificateUnreadable(lan: LanStatus): boolean {
+  return lan.enabled && !lan.certificateFingerprint;
+}
+
+/** 証明書を読めないとき（作り直すと新しい証明書で待ち受ける）。 */
+export const LAN_CERTIFICATE_UNREADABLE =
+  "証明書のファイルを読めません。作り直すと新しい証明書で待ち受けます（各端末で新しい指紋を入れ直すまで接続しません）。";
+
+/** 待ち受けていない理由の文。証明書を読めないときは、ポートの使用中などと文を分ける。 */
+export function lanListenIssueText(lan: LanStatus): string {
+  if (
+    lan.listenError?.code === "profile_corrupt" ||
+    lanCertificateUnreadable(lan)
+  )
+    return LAN_CERTIFICATE_UNREADABLE;
+  return LAN_NOT_LISTENING;
+}
+
 /** `server_lan_set` の成功の分類。 */
 export type LanOutcome = "listening" | "stopped" | "not_listening";
 
@@ -626,8 +658,9 @@ export function lanErrorText(
   switch (code) {
     case "auth_unavailable":
       return `${LAN_OPERATIONAL}${nothing}`;
-    case "storage_failed":
     case "profile_corrupt":
+      return `${LAN_CERTIFICATE_UNREADABLE}${nothing}`;
+    case "storage_failed":
       return `server の置き場を読み書きできませんでした。${nothing}`;
     case "invalid_setting":
       return `この設定では待ち受けられません。${nothing}`;

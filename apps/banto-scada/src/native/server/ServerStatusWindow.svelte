@@ -599,9 +599,10 @@
               /></label
             >
             <p class="detail" data-server-fingerprint-note>
-              https:// の接続先は、接続先の端末の「server の状態」の窓に出る URL
-              の IP
-              アドレスとポート・serviceId・証明書の指紋を入れます。指紋が違う
+              https:// の接続先は、server の計算機の実際の IP
+              アドレスとポート・serviceId・証明書の指紋を入れます。0.0.0.0・::
+              は待ち受けのアドレスなので入れません（server
+              の状態の窓の上部に出ていても、接続先には使えません）。指紋が違う
               server には何も送りません。
             </p>
           {/if}

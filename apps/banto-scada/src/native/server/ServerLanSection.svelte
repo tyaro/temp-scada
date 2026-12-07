@@ -1,13 +1,14 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import {
-    LAN_NOT_LISTENING,
     LAN_OPERATIONAL,
+    lanCertificateUnreadable,
     lanConnectUrl,
     lanDraftOf,
     lanErrorText,
     lanFromDraft,
     lanGuideText,
+    lanListenIssueText,
     lanOutcome,
     lanOutcomeText,
     type LanDraft,
@@ -52,6 +53,7 @@
   const operational = $derived(phase === "operational");
   const connectUrl = $derived(lanConnectUrl(lan));
   const listening = $derived(lan.enabled && !!lan.url);
+  const unreadable = $derived(lanCertificateUnreadable(lan));
 
   $effect(() => {
     if (open) {
@@ -138,7 +140,7 @@
   </dl>
   {#if lan.listenError}
     <p class="notice" role="status" data-server-lan-listen-issue>
-      {LAN_NOT_LISTENING}
+      {lanListenIssueText(lan)}
     </p>
     <p class="detail">{lan.listenError.message}</p>
   {/if}
@@ -207,7 +209,7 @@
       </div>
     </form>
 
-    {#if lan.enabled && lan.certificateFingerprint && !operational}
+    {#if lan.enabled && (lan.certificateFingerprint || unreadable) && !operational}
       {#if regenerated}
         <p role="status" data-server-lan-regenerated>
           証明書を作り直しました。新しい指紋を各端末の接続の設定に入れ直してください。
