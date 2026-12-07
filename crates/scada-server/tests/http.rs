@@ -55,6 +55,24 @@ async fn a_terminal_without_a_valid_key_cannot_subscribe() {
     assert!(core.terminals().unwrap().is_empty());
 }
 
+/// The identity names the server and nothing else (#496 owner).
+#[tokio::test]
+async fn the_identity_is_the_service_id_only() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let url = serve(&core).await;
+    let body: serde_json::Value = reqwest::get(format!("{url}{}", http::IDENTITY_PATH))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({ "serviceId": core.service_id().to_string() })
+    );
+}
+
 #[tokio::test]
 async fn revoking_a_terminal_ends_its_subscription_and_refuses_its_key() {
     let profile = TempProfile::new();
@@ -274,12 +292,12 @@ async fn a_redirect_does_not_carry_the_code_elsewhere() {
         let _ = axum::serve(listener, sink).await;
     });
 
-    // Answers the status of the real server, then redirects the register.
-    let status_url = format!("{real_url}{}", http::STATUS_PATH);
+    // Answers the identity of the real server, then redirects the register.
+    let status_url = format!("{real_url}{}", http::IDENTITY_PATH);
     let location = format!("{sink_url}{}", http::REGISTER_PATH);
     let front = Router::new()
         .route(
-            http::STATUS_PATH,
+            http::IDENTITY_PATH,
             get(move || {
                 let status_url = status_url.clone();
                 async move {
@@ -355,11 +373,11 @@ async fn an_unanswering_server_is_unreachable_within_the_time_limit() {
     );
     assert!(started.elapsed() < Duration::from_secs(5));
 
-    // Answers the status of the real server; the handshake never completes.
-    let status_url = format!("{real_url}{}", http::STATUS_PATH);
+    // Answers the identity of the real server; the handshake never completes.
+    let status_url = format!("{real_url}{}", http::IDENTITY_PATH);
     let front = Router::new()
         .route(
-            http::STATUS_PATH,
+            http::IDENTITY_PATH,
             get(move || {
                 let status_url = status_url.clone();
                 async move {

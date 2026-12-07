@@ -108,15 +108,57 @@ pub(crate) fn write_atomically(
     body: &[u8],
 ) -> std::io::Result<()> {
     let tmp = dir.join(tmp_name);
-    let mut file = OpenOptions::new()
+    let file = OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .open(&tmp)?;
+    finish_atomically(dir, &tmp, path, file, body)
+}
+
+/// [`write_atomically`] for a file holding a secret (the LAN certificate's
+/// private key, #496 Codex): on Unix the temporary file is created readable
+/// and writable by its owner only (0600) before the secret is written, and
+/// the rename keeps that mode. A temporary file left by a crash is removed
+/// first, since opening it again would keep its old mode.
+///
+/// On Windows the file inherits the ACL of the profile directory (the
+/// user's `%LOCALAPPDATA%`, readable by that user and administrators); the
+/// directory's ACL for a service account is the S12b issue (design §7).
+pub(crate) fn write_private_atomically(
+    dir: &Path,
+    tmp_name: &str,
+    path: &Path,
+    body: &[u8],
+) -> std::io::Result<()> {
+    let tmp = dir.join(tmp_name);
+    match fs::remove_file(&tmp) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(&tmp)?;
+    finish_atomically(dir, &tmp, path, file, body)
+}
+
+fn finish_atomically(
+    dir: &Path,
+    tmp: &Path,
+    path: &Path,
+    mut file: File,
+    body: &[u8],
+) -> std::io::Result<()> {
     file.write_all(body)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(&tmp, path)?;
+    fs::rename(tmp, path)?;
     // Persist the rename itself where the platform allows opening a dir.
     if let Ok(d) = File::open(dir) {
         let _ = d.sync_all();

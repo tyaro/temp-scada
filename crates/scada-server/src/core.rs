@@ -457,28 +457,38 @@ impl Shared {
         let identity = ServerIdentity::replace(self.profile.dir())?;
         let fingerprint = identity.fingerprint();
         lan.identity = Some(identity);
-        drop(lan);
+        // Announced before the lock is released, so a connection whose TLS
+        // config was taken under the lock always sees this replacement
+        // (#496 owner, Codex).
         self.certificate_changes.send_modify(|n| *n += 1);
+        drop(lan);
         Ok(fingerprint)
     }
 
-    /// The TLS config of a new LAN connection: the current certificate, made
-    /// now if the profile has none.
-    pub(crate) fn lan_tls_config(&self) -> Result<Arc<rustls::ServerConfig>, ServerError> {
+    /// The TLS config of a new LAN connection (the current certificate, made
+    /// now if the profile has none) and a watcher of the certificate that
+    /// has already seen this one: it changes when this certificate is
+    /// replaced.
+    ///
+    /// Both are taken under the lock that the replacement holds while it
+    /// swaps the certificate and announces it, so the watcher is of the
+    /// config's generation: a replacement cannot fall between them and
+    /// leave an old-certificate connection uncut (#496 owner, Codex).
+    pub(crate) fn lan_tls_config(
+        &self,
+    ) -> Result<(Arc<rustls::ServerConfig>, watch::Receiver<u64>), ServerError> {
         let mut lan = self.open_lan()?;
+        let mut certificates = self.certificate_changes.subscribe();
+        certificates.borrow_and_update();
         if let Some(tls) = &lan.tls {
-            return Ok(Arc::clone(tls));
+            return Ok((Arc::clone(tls), certificates));
         }
         let tls = self
             .lan_identity(&mut lan, true)?
             .ok_or_else(|| ServerError::new(ErrorCode::Internal, "no LAN certificate"))?
             .server_config()?;
         lan.tls = Some(Arc::clone(&tls));
-        Ok(tls)
-    }
-
-    pub(crate) fn certificate_changes(&self) -> watch::Receiver<u64> {
-        self.certificate_changes.subscribe()
+        Ok((tls, certificates))
     }
 
     pub(crate) fn add_listen(&self, url: &str) {
@@ -672,5 +682,67 @@ impl Subscription {
                 Err(broadcast::error::RecvError::Closed) => return None,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_core() -> (ServerCore, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("scada-server-core-{}", InstanceId::generate()));
+        (ServerCore::start(ServerConfig::new(&dir)).unwrap(), dir)
+    }
+
+    /// A replacement that falls between taking the TLS config and starting
+    /// the handshake changes the watcher taken with that config, so the
+    /// connection is cut (#496 owner, Codex).
+    #[test]
+    fn a_replacement_after_the_config_was_taken_changes_its_watcher() {
+        let (core, dir) = temp_core();
+        let shared = core.shared();
+        let (old, old_watcher) = shared.lan_tls_config().unwrap();
+        assert!(!old_watcher.has_changed().unwrap());
+
+        shared.regenerate_lan_certificate().unwrap();
+        assert!(old_watcher.has_changed().unwrap());
+
+        let (new, new_watcher) = shared.lan_tls_config().unwrap();
+        assert!(!Arc::ptr_eq(&old, &new));
+        assert!(!new_watcher.has_changed().unwrap());
+        core.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Taken while replacements run on another thread, every config that is
+    /// not the last certificate's comes with a watcher that has seen the
+    /// change: no pair is of two generations.
+    #[test]
+    fn configs_taken_during_replacements_are_never_left_uncut() {
+        let (core, dir) = temp_core();
+        let shared = core.shared();
+        shared.lan_tls_config().unwrap();
+        let replacer = {
+            let shared = Arc::clone(&shared);
+            std::thread::spawn(move || {
+                for _ in 0..20 {
+                    shared.regenerate_lan_certificate().unwrap();
+                }
+            })
+        };
+        let mut taken = Vec::new();
+        while !replacer.is_finished() {
+            taken.push(shared.lan_tls_config().unwrap());
+        }
+        replacer.join().unwrap();
+        let (last, _) = shared.lan_tls_config().unwrap();
+        for (config, watcher) in &taken {
+            if !Arc::ptr_eq(config, &last) {
+                assert!(watcher.has_changed().unwrap());
+            }
+        }
+        core.stop();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

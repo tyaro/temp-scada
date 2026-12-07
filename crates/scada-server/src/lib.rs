@@ -32,7 +32,9 @@ mod terminal_client;
 mod terminals;
 mod tls;
 
-pub use api::{ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse};
+pub use api::{
+    IdentityResponse, ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse,
+};
 pub use client::{EventStream, InProcessClient, InProcessEvents, ServerClient};
 pub use core::{ServerConfig, ServerCore, Subscription, DEFAULT_EVENT_CAPACITY};
 pub use cursor::{CursorStep, ResnapshotReason, SubscriptionCursor};

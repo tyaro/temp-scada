@@ -151,8 +151,18 @@ async fn the_lan_url_is_https_in_the_status_while_bound() {
     );
     assert_eq!(core.status().unwrap().listen, vec![target.url.clone()]);
 
+    // On the LAN the status is for registered terminals only; the identity
+    // the registration checks first needs no key (#496 owner).
     let client = HttpClient::new(&target).unwrap();
-    let status = client.status().await.expect("status over TLS");
+    let error = refused(client.status().await, "status without a key");
+    assert_eq!(error.code, ErrorCode::UnknownTerminal);
+    let code = core.issue_enrollment_code().unwrap();
+    let key = client.register(&code, "b").await.unwrap().terminal_key;
+    let status = client
+        .with_key(key)
+        .status()
+        .await
+        .expect("status over TLS with the key");
     assert_eq!(status.listen, vec![target.url.clone()]);
 
     drop(listener);
@@ -270,7 +280,7 @@ async fn a_server_with_another_certificate_receives_no_request() {
     let error = refused(control.status().await, "control");
     assert_eq!(error.code, ErrorCode::Unreachable);
     let seen = String::from_utf8_lossy(&received.0.lock().unwrap()).into_owned();
-    assert!(seen.starts_with("GET /api/v1/status"), "{seen}");
+    assert!(seen.starts_with("GET /api/v1/identity"), "{seen}");
 }
 
 #[tokio::test]

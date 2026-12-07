@@ -27,7 +27,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 
 use crate::error::{ErrorCode, ServerError};
-use crate::profile::write_atomically;
+use crate::profile::write_private_atomically;
 
 /// File of the LAN listener's certificate and private key inside the profile
 /// directory. One file, replaced atomically, so the two never disagree.
@@ -211,7 +211,7 @@ impl ServerIdentity {
         .map_err(|e| ServerError::storage("cannot encode the LAN certificate", e))?;
         fs::create_dir_all(dir)
             .map_err(|e| ServerError::storage("cannot create the profile directory", e))?;
-        write_atomically(
+        write_private_atomically(
             dir,
             LAN_CERTIFICATE_TMP_FILE,
             &dir.join(LAN_CERTIFICATE_FILE),
@@ -411,6 +411,37 @@ mod tests {
         );
         let not_hex = format!("{}ZZ", &plain[..62]);
         assert!(not_hex.parse::<CertificateFingerprint>().is_err());
+    }
+
+    /// The file holding the private key is the owner's only, from its
+    /// creation and after a replacement (#496 Codex).
+    #[cfg(unix)]
+    #[test]
+    fn the_certificate_file_is_readable_by_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "scada-server-tls-mode-{}",
+            crate::ids::InstanceId::generate()
+        ));
+        let mode = || {
+            fs::metadata(dir.join(LAN_CERTIFICATE_FILE))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        ServerIdentity::load_or_create(&dir).unwrap();
+        assert_eq!(mode(), 0o600);
+        // A temporary file a crash left with a wider mode is not reused.
+        fs::write(dir.join(LAN_CERTIFICATE_TMP_FILE), b"left").unwrap();
+        fs::set_permissions(
+            dir.join(LAN_CERTIFICATE_TMP_FILE),
+            fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        ServerIdentity::replace(&dir).unwrap();
+        assert_eq!(mode(), 0o600);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

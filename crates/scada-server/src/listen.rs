@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Semaphore};
 use tokio::task::JoinHandle;
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
@@ -29,6 +29,18 @@ pub const DEFAULT_LOOPBACK_PORT: u16 = 8731;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Handshaken connections waiting for the router.
 const ACCEPT_QUEUE: usize = 16;
+/// The most LAN connections between the accept and the router: in their TLS
+/// handshake or waiting for the router's queue (#496 owner). A site has a
+/// few dozen terminals at most and a handshake takes milliseconds, so all of
+/// them reconnecting at once after a restart still proceed side by side;
+/// a peer that opens connections and never finishes a handshake holds at
+/// most this many tasks and sockets, each for at most [`HANDSHAKE_TIMEOUT`].
+///
+/// At the limit the listener stops accepting until a slot frees, rather
+/// than closing new connections: they wait in the system's backlog, so a
+/// terminal that connects while slow handshakes hold every slot is served
+/// within [`HANDSHAKE_TIMEOUT`] instead of being refused and left to retry.
+const HANDSHAKE_LIMIT: usize = 32;
 
 /// The running loopback listener. Dropping it stops accepting; open
 /// subscriptions end when the core stops.
@@ -76,8 +88,11 @@ pub struct LanListener {
     shared: Arc<Shared>,
     accept: JoinHandle<()>,
     serve: JoinHandle<()>,
-    // Dropped with the listener: its connections see the channel close.
+    // Dropped with the listener: its connections and the handshakes in
+    // progress see the channel close.
     _closing: watch::Sender<()>,
+    #[cfg(test)]
+    slots: Arc<Semaphore>,
 }
 
 impl LanListener {
@@ -104,8 +119,15 @@ impl LanListener {
 
         let (closing, closed) = watch::channel(());
         let (sender, receiver) = mpsc::channel(ACCEPT_QUEUE);
-        let accept = tokio::spawn(accept_tls(listener, Arc::clone(&shared), closed, sender));
-        let router = http::router(core);
+        let slots = Arc::new(Semaphore::new(HANDSHAKE_LIMIT));
+        let accept = tokio::spawn(accept_tls(
+            listener,
+            Arc::clone(&shared),
+            closed,
+            sender,
+            Arc::clone(&slots),
+        ));
+        let router = http::lan_router(core);
         let incoming = TlsIncoming {
             receiver,
             local: bound,
@@ -120,6 +142,8 @@ impl LanListener {
             accept,
             serve,
             _closing: closing,
+            #[cfg(test)]
+            slots,
         })
     }
 
@@ -156,14 +180,29 @@ type Handshaken = (CutStream<TlsStream<TcpStream>>, SocketAddr);
 
 /// Accepts TCP connections and runs each TLS handshake in its own task, with
 /// the certificate current at that moment; finished ones go to the router.
+/// Each connection holds one of `slots` until the router takes it, and the
+/// loop accepts only with a slot free ([`HANDSHAKE_LIMIT`]). Ends, with the
+/// handshakes in progress, when the listener is dropped (`closed`).
 async fn accept_tls(
     listener: TcpListener,
     shared: Arc<Shared>,
-    closed: watch::Receiver<()>,
+    mut closed: watch::Receiver<()>,
     sender: mpsc::Sender<Handshaken>,
+    slots: Arc<Semaphore>,
 ) {
     loop {
-        let (stream, peer) = match listener.accept().await {
+        let slot = tokio::select! {
+            slot = Arc::clone(&slots).acquire_owned() => match slot {
+                Ok(slot) => slot,
+                Err(_) => return,
+            },
+            _ = closed.changed() => return,
+        };
+        let accepted = tokio::select! {
+            accepted = listener.accept() => accepted,
+            _ = closed.changed() => return,
+        };
+        let (stream, peer) = match accepted {
             Ok(accepted) => accepted,
             Err(_) => {
                 // Out of descriptors and the like: wait instead of spinning.
@@ -171,24 +210,31 @@ async fn accept_tls(
                 continue;
             }
         };
-        let Ok(config) = shared.lan_tls_config() else {
+        // The config and the watcher of its certificate come together: a
+        // certificate replaced from here on, during the handshake included,
+        // cuts this connection (#496 owner, Codex).
+        let Ok((config, certificates)) = shared.lan_tls_config() else {
             // The core stopped or the certificate became unusable.
             continue;
         };
-        // Taken before the handshake: a certificate replaced during it cuts
-        // this connection too.
-        let mut certificates = shared.certificate_changes();
-        certificates.borrow_and_update();
-        let closed = closed.clone();
+        let connection_closed = closed.clone();
+        let mut stop = closed.clone();
         let sender = sender.clone();
         tokio::spawn(async move {
+            let _slot = slot;
             let _ = stream.set_nodelay(true);
-            let handshake = TlsAcceptor::from(config).accept(stream);
-            let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await else {
-                return;
+            let handshake = async move {
+                let accept = TlsAcceptor::from(config).accept(stream);
+                let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, accept).await else {
+                    return;
+                };
+                let stream = CutStream::new(tls, connection_closed, certificates);
+                let _ = sender.send((stream, peer)).await;
             };
-            let stream = CutStream::new(tls, closed, certificates);
-            let _ = sender.send((stream, peer)).await;
+            tokio::select! {
+                _ = handshake => {}
+                _ = stop.changed() => {}
+            }
         });
     }
 }
@@ -298,5 +344,72 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for CutStream<S> {
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::ServerConfig;
+    use crate::lan::LanListen;
+
+    /// Waits up to `limit` for `done`.
+    async fn eventually(limit: Duration, done: impl Fn() -> bool) -> bool {
+        let started = std::time::Instant::now();
+        while started.elapsed() < limit {
+            if done() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        done()
+    }
+
+    /// Connections that never start their handshake hold at most
+    /// [`HANDSHAKE_LIMIT`] slots, the rest wait unaccepted, and dropping the
+    /// listener ends the handshakes in progress well before their time
+    /// limit (#496 owner).
+    #[tokio::test]
+    async fn stalled_handshakes_stay_within_the_limit_and_end_with_the_listener() {
+        let dir = std::env::temp_dir().join(format!(
+            "scada-server-listen-{}",
+            crate::ids::InstanceId::generate()
+        ));
+        let core = ServerCore::start(ServerConfig::new(&dir)).unwrap();
+        core.set_lan_listen(LanListen {
+            enabled: true,
+            address: Ipv4Addr::LOCALHOST.into(),
+            port: 0,
+        })
+        .unwrap();
+        let listener = LanListener::bind(&core).await.unwrap();
+        let slots = Arc::clone(&listener.slots);
+        let addr = listener.url().trim_start_matches("https://").to_owned();
+
+        let mut stalled = Vec::new();
+        for _ in 0..HANDSHAKE_LIMIT + 8 {
+            stalled.push(TcpStream::connect(&addr).await.unwrap());
+        }
+        assert!(
+            eventually(Duration::from_secs(5), || slots.available_permits() == 0).await,
+            "the stalled connections did not take every slot"
+        );
+        // The ones past the limit stay unaccepted: no slot is taken twice.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(slots.available_permits(), 0);
+
+        let started = std::time::Instant::now();
+        drop(listener);
+        assert!(
+            eventually(Duration::from_secs(3), || {
+                slots.available_permits() == HANDSHAKE_LIMIT
+            })
+            .await,
+            "the handshakes in progress did not end with the listener"
+        );
+        assert!(started.elapsed() < HANDSHAKE_TIMEOUT);
+        drop(stalled);
+        core.stop();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

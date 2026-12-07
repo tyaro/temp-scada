@@ -2,8 +2,10 @@
 //! S9b-3).
 //!
 //! Before it sends an enrollment code or its terminal key, the client asks
-//! the server's status (which needs neither) and refuses with
-//! `wrong_service` when the `serviceId` is not the configured one.
+//! the server's identity (`GET /api/v1/identity`, which needs neither) and
+//! refuses with `wrong_service` when the `serviceId` is not the configured
+//! one. The status itself is then asked with the key when the client has
+//! one: on the LAN it is for registered terminals only (#496 owner).
 //!
 //! How a revocation reaches the terminal (#485 owner): an open subscription
 //! ends with `unknown_terminal` when the server could send the close frame
@@ -46,12 +48,12 @@ use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::WebSocketStream;
 use url::{Host, Url};
 
-use crate::api::{ServerEvent, StatusResponse};
+use crate::api::{IdentityResponse, ServerEvent, StatusResponse};
 use crate::client::{EventStream, ServerClient};
 use crate::error::{ErrorBody, ErrorCode, ServerError};
 use crate::http::{
-    CLOSE_UNKNOWN_TERMINAL, EVENTS_PATH, REGISTER_PATH, STATUS_PATH, TAGOUT_CHECK_PATH,
-    TAGOUT_HISTORY_PATH, TAGOUT_PATH, TAGOUT_PLACE_PATH, TAGOUT_REMOVE_PATH,
+    CLOSE_UNKNOWN_TERMINAL, EVENTS_PATH, IDENTITY_PATH, REGISTER_PATH, STATUS_PATH,
+    TAGOUT_CHECK_PATH, TAGOUT_HISTORY_PATH, TAGOUT_PATH, TAGOUT_PLACE_PATH, TAGOUT_REMOVE_PATH,
 };
 use crate::ids::ServiceId;
 use crate::launch::SharedTarget;
@@ -181,7 +183,7 @@ impl HttpClient {
         name: &str,
     ) -> Result<RegisterResponse, ServerError> {
         self.bounded(async {
-            self.verified_status().await?;
+            self.verify_identity().await?;
             let request = RegisterRequest {
                 enrollment_code: code.clone(),
                 name: name.to_owned(),
@@ -214,13 +216,36 @@ impl HttpClient {
     }
 
     /// The status, refused with `wrong_service` when it is another server.
-    async fn verified_status(&self) -> Result<StatusResponse, ServerError> {
+    async fn verify_identity(&self) -> Result<(), ServerError> {
         let response = self
             .http
-            .get(self.url(STATUS_PATH))
+            .get(self.url(IDENTITY_PATH))
             .send()
             .await
             .map_err(|e| self.send_error(e))?;
+        let identity: IdentityResponse = read_json(response).await?;
+        if identity.service_id != self.service_id {
+            return Err(ServerError::new(
+                ErrorCode::WrongService,
+                format!(
+                    "the server at {} is service {}, not the configured {}",
+                    self.base, identity.service_id, self.service_id
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The status after the identity matched, with the key when there is
+    /// one (the LAN asks for it). Checked again against the configured
+    /// `serviceId`, in case the server changed in between.
+    async fn verified_status(&self) -> Result<StatusResponse, ServerError> {
+        self.verify_identity().await?;
+        let mut request = self.http.get(self.url(STATUS_PATH));
+        if let Some(key) = &self.key {
+            request = request.bearer_auth(key.as_str());
+        }
+        let response = request.send().await.map_err(|e| self.send_error(e))?;
         let status: StatusResponse = read_json(response).await?;
         if status.service_id != self.service_id {
             return Err(ServerError::new(
@@ -320,7 +345,7 @@ impl HttpClient {
     ) -> Result<T, ServerError> {
         let key = self.key.as_ref().ok_or_else(unknown_terminal)?;
         self.bounded(async {
-            self.verified_status().await?;
+            self.verify_identity().await?;
             let mut request = self.http.request(method, url).bearer_auth(key.as_str());
             if let Some(body) = body {
                 request = request.json(body);
@@ -332,7 +357,7 @@ impl HttpClient {
     }
 
     async fn open_events(&self, key: &TerminalKey) -> Result<HttpEvents, ServerError> {
-        self.verified_status().await?;
+        self.verify_identity().await?;
 
         let mut url = self.url(EVENTS_PATH);
         let scheme = if self.tls.is_some() { "wss" } else { "ws" };
