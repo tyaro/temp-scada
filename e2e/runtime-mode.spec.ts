@@ -2595,6 +2595,18 @@ test.describe("the faceplate's tag-out (#315 T3b)", () => {
     await expect(
       rows.getByRole("button", { name: "運転", exact: true }),
     ).toBeDisabled();
+
+    // 読み直すと、server に届けば札の欄と操作の行が戻る（#492 Codex）。
+    await page.evaluate(() => {
+      (window as any).__runtimeHost.tagoutError = null;
+    });
+    await rows.locator("[data-tagout-retry]").click();
+    await expect(
+      rows.getByRole("button", { name: "札を掛ける" }),
+    ).toBeVisible();
+    await expect(
+      rows.getByRole("button", { name: "運転", exact: true }),
+    ).toBeEnabled();
   });
 });
 

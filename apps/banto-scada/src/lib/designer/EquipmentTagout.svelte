@@ -119,6 +119,20 @@
     }
   }
 
+  /**
+   * 札を確かめられないときの読み直し（#492 Codex）。知らせの登録に失敗した
+   * 写しは知らせでは戻らないので、ここから登録ごとやり直せるようにする。
+   */
+  let retrying = $state(false);
+  async function retry() {
+    retrying = true;
+    try {
+      await refresh();
+    } finally {
+      retrying = false;
+    }
+  }
+
   const tagLabel = (tag: EquipmentTag) =>
     `札: ${tag.placedBy}・${tag.reason.split(/\r?\n/, 1)[0]}`;
 </script>
@@ -151,11 +165,20 @@
     ></button
   >
 {:else if view.kind === "unknown"}
-  <span
-    class="tag-unknown"
-    data-tagout-unknown
-    title={view.reason}
-    role="status">札を確かめられません</span
+  <span class="tag-unknown-row"
+    ><span
+      class="tag-unknown"
+      data-tagout-unknown
+      title={view.reason}
+      role="status">札を確かめられません</span
+    ><button
+      type="button"
+      class="tag-retry"
+      data-tagout-retry
+      title="札を読み直す"
+      disabled={retrying}
+      onclick={retry}>読み直す</button
+    ></span
   >
 {:else}
   <span class="tag-loading" data-tagout-loading title="札を確かめています"
@@ -261,6 +284,20 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .tag-unknown-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .tag-retry {
+    padding: 0 6px;
+    border: 1px solid var(--banto-border-strong, var(--banto-border));
+    border-radius: 2px;
+    background: var(--banto-surface);
+    color: var(--banto-text);
+    font-size: 11px;
+    cursor: pointer;
   }
   .tag-unknown,
   .tag-loading {
