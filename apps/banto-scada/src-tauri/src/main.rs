@@ -12,6 +12,7 @@ mod project;
 mod recording;
 mod runtime;
 mod server;
+mod tagout;
 
 use app_mode::AppMode;
 use auth::AuthState;
@@ -368,6 +369,8 @@ mod operation_tests;
 
 #[cfg(test)]
 mod server_tests;
+#[cfg(test)]
+mod tagout_tests;
 
 /// The commands by mode (`command_list.rs`, also read by `build.rs`).
 #[cfg(test)]
@@ -455,6 +458,11 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             server::server_enrollment_code_issue,
             server::server_terminal_revoke,
             server::server_terminals,
+            tagout::tagout_list,
+            tagout::tagout_history,
+            tagout::tagout_place,
+            tagout::tagout_remove,
+            tagout::server_tagout_reconcile,
             project::project_open,
             project::project_save,
             alarm::alarm_apply,

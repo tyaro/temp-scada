@@ -40,6 +40,7 @@ pub const EDITOR_ONLY: &[&str] = &[
     "server_register",
     "server_enrollment_code_issue",
     "server_terminal_revoke",
+    "server_tagout_reconcile",
 ];
 
 /// Commands both windows may call.
@@ -76,6 +77,8 @@ pub const BOTH: &[&str] = &[
     "recording_slot",
     "server_status",
     "server_terminals",
+    "tagout_list",
+    "tagout_history",
 ];
 
 /// Commands only the Runtime window may call (`require_runtime` first).
@@ -93,6 +96,8 @@ pub const RUNTIME_ONLY: &[&str] = &[
     "operation_write_batch_cancel",
     "operation_view",
     "operation_history",
+    "tagout_place",
+    "tagout_remove",
     "operation_key_status",
     "operation_key_register",
     "operation_key_delete",

@@ -57,6 +57,10 @@
     "allow-recording-status",
     "allow-recording-slot",
     "allow-server-status",
-    "allow-server-terminals"
+    "allow-server-terminals",
+    "allow-tagout-list",
+    "allow-tagout-history",
+    "allow-tagout-place",
+    "allow-tagout-remove"
   ]
 }

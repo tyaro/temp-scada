@@ -59,9 +59,9 @@ pub use history::{
 };
 use resolve::resolve_target_for;
 pub use resolve::{
-    check_shape, parse_input, resolve, resolve_target, resolve_value, slot_decimals,
-    AppliedProject, CellRef, Known, OperationWriteRequest, Resolved, SlotType, Target, WriteValue,
-    MAX_ID_CHARS, MAX_INPUT_CHARS,
+    check_shape, parse_input, resolve, resolve_target, resolve_value, slot_decimals, tag_targets,
+    AppliedProject, CellRef, Known, OperationWriteRequest, Resolved, SlotType, TagTargets, Target,
+    WriteValue, MAX_ID_CHARS, MAX_INPUT_CHARS,
 };
 pub use view::{
     operation_view, LatestRow, LatestState, OperationView, OperationViewRequest, SlotView,

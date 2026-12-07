@@ -231,6 +231,61 @@ pub(super) fn resolve_target_for<'p>(
     })
 }
 
+/// What a tag is placed with (#315 T1, equipment tag-out §6): the
+/// equipment's code and the external names its writable slots resolve to
+/// in the applied Project, as this terminal states them to the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagTargets {
+    pub equipment_code: String,
+    pub targets: Vec<String>,
+}
+
+/// Resolves a tag's equipment against the applied Project. Another Project
+/// (id or digest) is `project_changed`, an equipment not in it
+/// `unknown_equipment`. The targets are the bound external names of the
+/// type's slots with a `write`, in slot order and without repeats; a slot
+/// without a binding cannot be written and adds none. An equipment without
+/// a code is named by its id.
+pub fn tag_targets(
+    applied: &AppliedProject<'_>,
+    project_id: &str,
+    project_digest: &str,
+    equipment_id: &str,
+) -> Result<TagTargets, &'static str> {
+    if project_id != applied.id || project_digest != applied.digest {
+        return Err(reason::PROJECT_CHANGED);
+    }
+    let doc = applied.project.as_value();
+    let equipment = items(&doc["equipment"])
+        .find(|item| item["id"] == equipment_id)
+        .ok_or(reason::UNKNOWN_EQUIPMENT)?;
+    let equipment_code = equipment["code"]
+        .as_str()
+        .filter(|code| !code.trim().is_empty())
+        .unwrap_or(equipment_id)
+        .to_owned();
+    let kind = items(&doc["equipmentTypes"]).find(|kind| kind["id"] == equipment["typeId"]);
+    let mut targets: Vec<String> = Vec::new();
+    for slot in kind.into_iter().flat_map(|kind| items(&kind["slots"])) {
+        if !slot.get("write").is_some_and(Value::is_object) {
+            continue;
+        }
+        let target = items(&equipment["bindings"])
+            .find(|binding| binding["slotName"] == slot["name"])
+            .and_then(|binding| binding["externalName"].as_str())
+            .filter(|name| !name.trim().is_empty());
+        if let Some(target) = target {
+            if !targets.iter().any(|t| t == target) {
+                targets.push(target.to_owned());
+            }
+        }
+    }
+    Ok(TagTargets {
+        equipment_code,
+        targets,
+    })
+}
+
 /// The rest of step 3: the button or the typed value, the slot's tag and
 /// the value the confirmation showed.
 pub fn resolve_value(

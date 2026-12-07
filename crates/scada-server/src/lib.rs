@@ -24,6 +24,7 @@ mod link;
 mod listen;
 mod profile;
 mod tagout;
+mod terminal_client;
 mod terminals;
 
 pub use api::{ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse};
@@ -51,6 +52,7 @@ pub use tagout::{
     MAX_TAG_HISTORY_ROWS, MAX_TAG_REASON_CHARS, MAX_TAG_TARGETS, TAGOUT_DB, TAGOUT_REVISION_FILE,
     UNAUTHENTICATED_USER,
 };
+pub use terminal_client::TerminalClient;
 pub use terminals::{
     EnrollmentCode, RegisterRequest, RegisterResponse, TerminalInfo, TerminalKey,
     ENROLLMENT_ATTEMPTS, ENROLLMENT_CODE_LIFETIME, MAX_TERMINAL_NAME_CHARS, TERMINALS_FILE,

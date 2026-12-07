@@ -107,8 +107,10 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // scada-server host's 3 (`server_status`, `server_connection_get`,
     // `server_connection_set`), and its terminal operations' 4
     // (`server_register`, `server_enrollment_code_issue`,
-    // `server_terminal_revoke`, `server_terminals`).
-    assert_eq!(listed.len(), 84);
+    // `server_terminal_revoke`, `server_terminals`), and the tag-out's 5
+    // (`tagout_list`, `tagout_history`, `tagout_place`, `tagout_remove`,
+    // `server_tagout_reconcile`).
+    assert_eq!(listed.len(), 89);
 }
 
 #[test]
@@ -384,6 +386,7 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
             "server_terminal_revoke",
             json!({"id": "0190a0b0-0000-7000-8000-000000000001"}),
         ),
+        ("server_tagout_reconcile", json!({"note": "照合した"})),
     ];
     let named: BTreeSet<&str> = calls.iter().map(|(name, _)| *name).collect();
     assert_eq!(named, EDITOR_ONLY.iter().copied().collect());
@@ -579,6 +582,18 @@ fn runtime_only_calls() -> Vec<(&'static str, Value)> {
             json!({"retentionDays": 30, "retentionCount": 20_000}),
         ),
         ("operation_record_size", json!({})),
+        (
+            "tagout_place",
+            json!({"request": {
+                "projectId": "p", "projectDigest": "d", "equipmentId": "e",
+                "reason": "点検"}}),
+        ),
+        (
+            "tagout_remove",
+            json!({"request": {
+                "projectId": "p", "equipmentId": "e",
+                "tagId": "0190a0b0-0000-7000-8000-000000000001"}}),
+        ),
     ];
     let named: BTreeSet<&str> = calls.iter().map(|(name, _)| *name).collect();
     assert_eq!(named, RUNTIME_ONLY.iter().copied().collect());

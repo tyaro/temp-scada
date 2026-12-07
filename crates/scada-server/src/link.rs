@@ -152,6 +152,9 @@ pub(crate) struct SharedLink {
     target: SharedTarget,
     client: HttpClient,
     registration: Option<TerminalId>,
+    /// The client with the registration's key, for requests beside the
+    /// subscription (#315 T1b2).
+    keyed: Option<HttpClient>,
     state: watch::Sender<LinkState>,
     task: Mutex<Option<JoinHandle<()>>>,
 }
@@ -169,6 +172,7 @@ impl SharedLink {
             target,
             client,
             registration: None,
+            keyed: None,
             state,
             task: Mutex::new(None),
         };
@@ -196,6 +200,24 @@ impl SharedLink {
 
     pub(crate) fn watch(&self) -> watch::Receiver<LinkState> {
         self.state.subscribe()
+    }
+
+    /// The client with this terminal's key: `not_registered` without a
+    /// registration, `unknown_terminal` once the key was confirmed revoked
+    /// (nothing is sent with it any more), `invalid_setting` when the link
+    /// could not start.
+    pub(crate) fn keyed_client(&self) -> Result<HttpClient, ServerError> {
+        match self.state() {
+            LinkState::Revoked => return Err(crate::terminals::unknown_terminal()),
+            LinkState::Failed(error) => return Err(error),
+            _ => {}
+        }
+        self.keyed.clone().ok_or_else(|| {
+            ServerError::new(
+                ErrorCode::NotRegistered,
+                "this terminal is not registered with its server",
+            )
+        })
     }
 
     /// The server's status without the key (it needs none on loopback).
@@ -254,6 +276,7 @@ impl SharedLink {
         self.stop();
         self.registration = Some(registration.terminal_id);
         let client = self.client.clone().with_key(registration.terminal_key);
+        self.keyed = Some(client.clone());
         let state = self.state.clone();
         state.send_replace(LinkState::Connecting);
         *self.lock_task() = Some(tokio::spawn(keep_subscribed(client, state)));

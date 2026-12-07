@@ -88,7 +88,9 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         ErrorCode::AlreadyRegistered
         | ErrorCode::TaggedOut
         | ErrorCode::AlreadyTagged
-        | ErrorCode::TagChanged => StatusCode::CONFLICT,
+        | ErrorCode::TagChanged
+        | ErrorCode::ProjectChanged => StatusCode::CONFLICT,
+        ErrorCode::UnknownEquipment => StatusCode::NOT_FOUND,
         ErrorCode::AuthUnavailable => StatusCode::FORBIDDEN,
         ErrorCode::TagUnknown => StatusCode::SERVICE_UNAVAILABLE,
         ErrorCode::RecordFailed => StatusCode::INTERNAL_SERVER_ERROR,

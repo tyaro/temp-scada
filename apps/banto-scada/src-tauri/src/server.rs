@@ -25,8 +25,8 @@
 //! header follows the link without the status window open (#486 owner).
 use scada_server::{
     load_connection_setting, save_connection_setting, ConnectionSetting, EmbeddedHost,
-    EnrollmentCode, HostPaths, NoServiceHost, ServerError, SharedKeys, TerminalId, TerminalInfo,
-    TerminalServerStatus, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
+    EnrollmentCode, HostPaths, NoServiceHost, ServerError, SharedKeys, TerminalClient, TerminalId,
+    TerminalInfo, TerminalServerStatus, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -88,6 +88,39 @@ impl ServerHost {
         if let Some(host) = self.host.write().await.as_mut() {
             host.stop();
         }
+    }
+
+    /// The client of this terminal's server, taken out of the lock so a
+    /// request over HTTP does not hold it (#315 T1b2).
+    pub(crate) async fn client(&self) -> Result<TerminalClient, ServerError> {
+        match self.host.read().await.as_ref() {
+            Some(host) => host.server_client(),
+            None => Err(self.missing()),
+        }
+    }
+
+    /// Records a reconciliation of the tags (the server's terminal).
+    pub(crate) async fn reconcile(&self, note: &str) -> Result<(), ServerError> {
+        match self.host.read().await.as_ref() {
+            Some(host) => host.confirm_tagout_reconciled(note),
+            None => Err(self.missing()),
+        }
+    }
+
+    /// An enrollment code of the embedded core, for tests whose server's
+    /// terminal is a Runtime window (the command is the Editor's).
+    #[cfg(test)]
+    pub(crate) fn issue_code_for_tests(&self) -> Option<String> {
+        let host = tauri::async_runtime::block_on(self.host.read());
+        let code = host.as_ref()?.issue_enrollment_code().ok()?;
+        Some(code.as_str().to_owned())
+    }
+
+    fn missing(&self) -> ServerError {
+        ServerError::new(
+            scada_server::ErrorCode::StorageFailed,
+            self.dir().err().unwrap_or_default(),
+        )
     }
 
     fn dir(&self) -> Result<&PathBuf, String> {

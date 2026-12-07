@@ -994,3 +994,30 @@ fn a_cell_that_does_not_show_the_requested_slot_is_an_invalid_request() {
         assert_eq!(result.unwrap_err(), reason::INVALID_REQUEST, "{request:?}");
     }
 }
+
+#[test]
+fn tag_targets_are_the_bound_writable_slots_of_the_equipment() {
+    let project = project();
+    let applied = AppliedProject {
+        id: PROJECT_ID,
+        digest: DIGEST,
+        project: &project,
+    };
+    let resolved = tag_targets(&applied, PROJECT_ID, DIGEST, PUMP).unwrap();
+    assert!(!resolved.equipment_code.is_empty());
+    // `spare` has a `write` but no binding: it cannot be written.
+    assert_eq!(resolved.targets, [COMMAND_TAG, SPEED_TAG, MODE_TAG]);
+
+    assert_eq!(
+        tag_targets(&applied, PROJECT_ID, DIGEST, "nope"),
+        Err(reason::UNKNOWN_EQUIPMENT)
+    );
+    assert_eq!(
+        tag_targets(&applied, PROJECT_ID, "other", PUMP),
+        Err(reason::PROJECT_CHANGED)
+    );
+    assert_eq!(
+        tag_targets(&applied, "other", DIGEST, PUMP),
+        Err(reason::PROJECT_CHANGED)
+    );
+}
