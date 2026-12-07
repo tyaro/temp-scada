@@ -50,6 +50,19 @@ pub enum ErrorCode {
     /// registering again would leave the old one on the server (S9b-3b2,
     /// #487 owner).
     AlreadyRegistered,
+    /// The equipment or one of its targets is tagged out (#315).
+    TaggedOut,
+    /// The tags cannot be checked: the server is unreachable, or its tag
+    /// state cannot be trusted (missing, restored, unreadable) (#315).
+    TagUnknown,
+    /// The equipment already has a tag (#315).
+    AlreadyTagged,
+    /// The tag to remove is not the equipment's tag any more (#315).
+    TagChanged,
+    /// The change could not be recorded, so it was not made (#315).
+    RecordFailed,
+    /// The server cannot verify the user in this phase (#315, core §3-7).
+    AuthUnavailable,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -73,6 +86,12 @@ impl ErrorCode {
             Self::NotRegistered => "not_registered",
             Self::NotEmbedded => "not_embedded",
             Self::AlreadyRegistered => "already_registered",
+            Self::TaggedOut => "tagged_out",
+            Self::TagUnknown => "tag_unknown",
+            Self::AlreadyTagged => "already_tagged",
+            Self::TagChanged => "tag_changed",
+            Self::RecordFailed => "record_failed",
+            Self::AuthUnavailable => "auth_unavailable",
             Self::Internal => "internal",
         }
     }
