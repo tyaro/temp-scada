@@ -607,17 +607,29 @@ export function lanCertificateUnreadable(lan: LanStatus): boolean {
   return lan.enabled && !lan.certificateFingerprint;
 }
 
-/** 証明書を読めないとき（作り直すと新しい証明書で待ち受ける）。 */
+/**
+ * 証明書を読めないとき。作り直すと host は待ち受けを試し直すが、待ち受けたかは
+ * 作り直しの後の状態で示す（必ず戻るとは言わない、#498 オーナー）。
+ */
 export const LAN_CERTIFICATE_UNREADABLE =
-  "証明書のファイルを読めません。作り直すと新しい証明書で待ち受けます（各端末で新しい指紋を入れ直すまで接続しません）。";
+  "証明書のファイルを読めません。証明書を作り直すと、新しい証明書で待ち受けを試し直します（待ち受けたかは作り直しの後の表示で確かめてください。各端末は新しい指紋を入れ直すまで接続しません）。";
 
-/** 待ち受けていない理由の文。証明書を読めないときは、ポートの使用中などと文を分ける。 */
+/**
+ * LAN の設定のファイル（`lan-listen.json`）を読めないとき。host は無効として
+ * 扱い、保存し直すとファイルを置き換える（読み込まずに書く）。
+ */
+export const LAN_SETTING_UNREADABLE =
+  "LAN の設定のファイルを読めません（今は LAN で待ち受けていません）。Editor の状態の窓で LAN の設定を入れ直して保存すると、ファイルを置き換えます。";
+
+/**
+ * 待ち受けていない理由の文。証明書を読めない（有効で指紋なし）、LAN の設定を
+ * 読めない（無効と読んだうえで `profile_corrupt`）、ポートの使用中などを分ける
+ * （#498 オーナー）。
+ */
 export function lanListenIssueText(lan: LanStatus): string {
-  if (
-    lan.listenError?.code === "profile_corrupt" ||
-    lanCertificateUnreadable(lan)
-  )
-    return LAN_CERTIFICATE_UNREADABLE;
+  if (lanCertificateUnreadable(lan)) return LAN_CERTIFICATE_UNREADABLE;
+  if (lan.listenError?.code === "profile_corrupt")
+    return LAN_SETTING_UNREADABLE;
   return LAN_NOT_LISTENING;
 }
 

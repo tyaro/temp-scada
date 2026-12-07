@@ -23,6 +23,8 @@ import {
   lanErrorText,
   lanListenIssueText,
   LAN_NOT_LISTENING,
+  LAN_CERTIFICATE_UNREADABLE,
+  LAN_SETTING_UNREADABLE,
   isBindAddressUrl,
   lanFromDraft,
   lanGuideText,
@@ -485,6 +487,15 @@ describe("the LAN listener of the server terminal (S9b-4b2)", () => {
         listenError: { code: "listen_failed", message: "in use" },
       }),
     ).toBe(LAN_NOT_LISTENING);
+    // The LAN setting file unreadable: read as disabled, fixed by saving.
+    const settingBroken = {
+      ...base,
+      enabled: false,
+      listenError: { code: "profile_corrupt", message: "lan-listen.json" },
+    };
+    expect(lanCertificateUnreadable(settingBroken)).toBe(false);
+    expect(lanListenIssueText(settingBroken)).toBe(LAN_SETTING_UNREADABLE);
+    expect(LAN_CERTIFICATE_UNREADABLE).not.toContain("待ち受けます");
     expect(lanErrorText("set", { code: "profile_corrupt" })).toContain(
       "新しい指紋を入れ直すまで接続しません",
     );
