@@ -5,6 +5,7 @@ import { HISTORY_OUTCOMES } from "./operation-history";
 import { createTagoutHost } from "./tagout";
 import {
   filterTagEvents,
+  historyEmptyText,
   historyRequest,
   mergeHistory,
   TAG_HISTORY_LIMIT,
@@ -37,6 +38,25 @@ function event(patch: Partial<TagEvent> = {}): TagEvent {
     ...patch,
   };
 }
+
+describe("historyEmptyText (#495 owner)", () => {
+  const ok = { operationFailed: false, tagFailed: false, tagTruncated: false };
+  it("says there is nothing only when everything was read", () => {
+    expect(historyEmptyText(ok)).toBe("該当する履歴はありません。");
+  });
+  it("does not say there is nothing when a history could not be read", () => {
+    expect(historyEmptyText({ ...ok, tagFailed: true })).toBeNull();
+    expect(historyEmptyText({ ...ok, operationFailed: true })).toBeNull();
+    expect(
+      historyEmptyText({ ...ok, tagFailed: true, tagTruncated: true }),
+    ).toBeNull();
+  });
+  it("limits the claim to the rows read when the tag history hit the limit", () => {
+    expect(historyEmptyText({ ...ok, tagTruncated: true })).toBe(
+      `読み込んだ範囲（札の履歴は新しい ${TAG_HISTORY_LIMIT} 件）に該当する履歴はありません。`,
+    );
+  });
+});
 
 describe("historyRequest", () => {
   const base = { from: "", to: "", equipmentId: "", outcomes: ALL };

@@ -130,6 +130,22 @@ export function tagHistoryTruncated(
 
 export const TAG_HISTORY_TRUNCATED_TEXT = `これより古い札の履歴は出していません（scada-server から読むのは新しい ${TAG_HISTORY_LIMIT} 件までです）。`;
 
+/**
+ * 表示する行が無いときの文（#495 オーナー）。読めなかった履歴があるときは
+ * 「該当なし」と断定しない（null。読めない理由は窓の上に出ている）。札の履歴が
+ * 上限に達していたら、読み込んだ範囲に無いことだけを言う。
+ */
+export function historyEmptyText(state: {
+  operationFailed: boolean;
+  tagFailed: boolean;
+  tagTruncated: boolean;
+}): string | null {
+  if (state.operationFailed || state.tagFailed) return null;
+  if (state.tagTruncated)
+    return `読み込んだ範囲（札の履歴は新しい ${TAG_HISTORY_LIMIT} 件）に該当する履歴はありません。`;
+  return "該当する履歴はありません。";
+}
+
 /** 札の履歴を読めないときの文（操作の行は出したまま、窓に添える）。 */
 export function tagHistoryIssueText(error: unknown): string {
   return `札の履歴を読めません（${tagoutErrorText(asTagoutError(error))}）`;

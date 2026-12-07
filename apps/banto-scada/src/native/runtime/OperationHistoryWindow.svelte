@@ -15,6 +15,7 @@
     filterTagEvents,
     historyRequest,
     mergeHistory,
+    historyEmptyText,
     TAG_HISTORY_LIMIT,
     TAG_HISTORY_TRUNCATED_TEXT,
     tagHistoryIssueText,
@@ -64,6 +65,8 @@
   let tagTruncated = $state(false);
   let nextBeforeSeq = $state<number | null>(null);
   let loaded = $state(false);
+  /** 照会で操作の行を読めなかった（「該当なし」と断定しない、#495 オーナー）。 */
+  let operationFailed = $state(false);
   let busy = $state(false);
   let issue = $state<string | null>(null);
   /** 表示中の行を取った条件。「さらに読む」はこれを使う。 */
@@ -72,6 +75,13 @@
   let generation = 0;
 
   const equipment = $derived(project.equipment ?? []);
+  const emptyText = $derived(
+    historyEmptyText({
+      operationFailed,
+      tagFailed: tagIssue !== null,
+      tagTruncated,
+    }),
+  );
   const entries = $derived(
     mergeHistory(
       rows?.map((row) => ({
@@ -122,12 +132,15 @@
     if (opAnswer.status === "rejected") {
       issue = `操作履歴を読めません: ${ipcErrorText(opAnswer.reason)}`;
       if (more) return;
+      operationFailed = true;
       rows = [];
       nextBeforeSeq = null;
     } else if (opAnswer.value === null) {
+      if (!more) operationFailed = false;
       rows = null;
       nextBeforeSeq = null;
     } else {
+      if (!more) operationFailed = false;
       rows =
         more && rows ? [...rows, ...opAnswer.value.rows] : opAnswer.value.rows;
       nextBeforeSeq = opAnswer.value.nextBeforeSeq;
@@ -273,14 +286,17 @@
               </tr>
             {/if}
           {:else}
-            {#if loaded}
-              <tr><td colspan="11">該当する履歴はありません。</td></tr>
+            {#if loaded && emptyText}
+              <tr data-operation-history-empty
+                ><td colspan="11">{emptyText}</td></tr
+              >
             {/if}
           {/each}
         </tbody>
       </table>
     </div>
-    {#if tagTruncated && nextBeforeSeq === null}
+    <!-- 上限は「さらに読む」と関わらず初めから出す（#495 オーナー）。 -->
+    {#if tagTruncated}
       <p class="note" data-operation-history-tag-truncated>
         {TAG_HISTORY_TRUNCATED_TEXT}
       </p>

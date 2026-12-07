@@ -3011,6 +3011,55 @@ test("the operation history lists the server's tag history as 札 rows and keeps
     "札の履歴を読めません（scada-server に接続できません）",
   );
   await expect.poll(order).toEqual(["op-12", "op-11"]);
+  await expect(dialog.locator("[data-operation-history-empty]")).toHaveCount(0);
+
+  // 札だけを選び、読めなければ「該当なし」と断定しない（#495 オーナー）。
+  for (const box of await dialog
+    .locator("[data-operation-history-outcome]")
+    .all())
+    await box.uncheck();
+  await dialog.getByRole("button", { name: "照会", exact: true }).click();
+  await expect(
+    dialog.locator("[data-operation-history-tag-issue]"),
+  ).toBeVisible();
+  await expect.poll(order).toEqual([]);
+  await expect(dialog.locator("[data-operation-history-empty]")).toHaveCount(0);
+
+  // 上限まで別の Project の札で埋まっていたら、読み込んだ範囲に無いとだけ言う。
+  await page.evaluate((projectId) => {
+    const host = (window as any).__runtimeHost;
+    host.tagHistoryError = null;
+    host.tagHistory = Array.from({ length: 1000 }, (_, i) => ({
+      seq: 5000 - i,
+      kind: "placed",
+      tagId: `other-${i}`,
+      user: "山田",
+      phase: "commissioning",
+      terminal: { id: "term-b", name: "B 端末" },
+      atMs: Date.UTC(2026, 10, 21) - i,
+      projectId,
+      equipmentId: "other-equipment",
+      equipmentCode: "X-1",
+      reason: "別",
+    }));
+  }, "other-project");
+  await dialog.getByRole("button", { name: "照会", exact: true }).click();
+  await expect(dialog.locator("[data-operation-history-empty]")).toHaveText(
+    "読み込んだ範囲（札の履歴は新しい 1000 件）に該当する履歴はありません。",
+  );
+  await expect(
+    dialog.locator("[data-operation-history-tag-truncated]"),
+  ).toBeVisible();
+
+  // 読めて上限に達していなければ「該当する履歴はありません」。
+  await page.evaluate(() => ((window as any).__runtimeHost.tagHistory = []));
+  await dialog.getByRole("button", { name: "照会", exact: true }).click();
+  await expect(dialog.locator("[data-operation-history-empty]")).toHaveText(
+    "該当する履歴はありません。",
+  );
+  await expect(
+    dialog.locator("[data-operation-history-tag-truncated]"),
+  ).toHaveCount(0);
 });
 
 test.describe("the write terminal settings (operation stage 3, O2c-4a)", () => {
