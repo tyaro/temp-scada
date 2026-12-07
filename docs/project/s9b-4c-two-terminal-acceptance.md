@@ -111,10 +111,31 @@ try {
 復元（試験の後。**途中で不合格になって確認を止めた場合も必ず行う**）:
 
 1. A・B のアプリをすべて閉じる（トレイも）。
-2. 試験で作ったもの（`$base` の `server`・`server-connection.json`・`server-connection.configured`）を別の場所へ移す（残すなら `…-s9b4c-result` などへ。不要なら消す）。**退避で移した項目だけ**が対象と確かめてから行う。
-3. 退避先の項目を `$base` へ戻す（`Move-Item -LiteralPath "$keep\<項目>" -Destination "$base\<項目>"` を項目ごとに）。退避先が空になったことを確かめてから退避先を消す。
-4. B の登録の鍵は、**今回の A の server の 1 件だけ**を消す。名前（ターゲット）は `<A の serviceId>.temp-scada-server-terminal`。`cmdkey /list | Select-String temp-scada-server-terminal` で確かめ、`cmdkey /delete:<A の serviceId>.temp-scada-server-terminal` で消す。ほかの serviceId の項目は触らない。
-5. ファイアウォールの規則を消す（§2.3 の組の規則だけ）。
+2. 次を実行する（`$keep` は退避のときに出た退避先のパス）。退避のときに `$base` に 3 項目が残っていないことを確かめてから始めたので、**今 `$base` にある 3 項目はどれも試験で作ったもの**（試験の前に無かった項目も含む。段 2 の後に途中で止めた場合も同じ）。それをすべて試験の結果の置き場へ移してから、退避した項目だけを戻す（#500 オーナー）。
+
+   ```powershell
+   $ErrorActionPreference = "Stop"
+   $base = "$env:LOCALAPPDATA\temp-scada"
+   $keep = "<退避先のパス>"
+   $result = "$keep-result"
+   $names = "server", "server-connection.json", "server-connection.configured"
+   New-Item -ItemType Directory $result | Out-Null
+   foreach ($name in $names) {
+     if (Test-Path -LiteralPath "$base\$name") { Move-Item -LiteralPath "$base\$name" -Destination "$result\$name" }
+   }
+   foreach ($name in $names) {
+     if (Test-Path -LiteralPath "$keep\$name") { Move-Item -LiteralPath "$keep\$name" -Destination "$base\$name" }
+   }
+   if (Get-ChildItem -LiteralPath $keep) { throw "退避先に戻していない項目があります: $keep" }
+   Remove-Item -LiteralPath $keep
+   "戻しました。試験で作ったものは $result にあります"
+   ```
+
+   - 試験の前に無かった項目は、戻した後も `$base` に無い（B が試験用の A を向いたまま残らない）。
+   - 誤りで止まったら、`$base`・`$keep`・`$result` の中身を見て手で揃え、記録に書く。`$result` は確かめが終わったら消してよい。
+
+3. B の登録の鍵は、**今回の A の server の 1 件だけ**を消す。名前（ターゲット）は `<A の serviceId>.temp-scada-server-terminal`。`cmdkey /list | Select-String temp-scada-server-terminal` で確かめ、`cmdkey /delete:<A の serviceId>.temp-scada-server-terminal` で消す。ほかの serviceId の項目は触らない。
+4. ファイアウォールの規則を消す（§2.3 の組の規則だけ）。
 
 ## 3. 手順
 
