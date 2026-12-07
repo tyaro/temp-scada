@@ -49,14 +49,16 @@ Get-NetIPAddress -AddressFamily IPv4 | Select-Object InterfaceAlias, IPAddress
 
 - Default Switch なら `vEthernet (Default Switch)` の行、外部スイッチなら外部スイッチの `vEthernet (…)` の行の IP を使う（以下 `<A の IP>`）。`0.0.0.0` は待ち受けのアドレスで、接続先には使えない。
 
-受信の許可（LAN の待ち受けのポート 8740 だけ。loopback の 8731 は開けない）:
+受信の許可は、**試験用の経路（A の `vEthernet` の NIC）と B の IP からの TCP 8740 だけ**にする（#500 オーナー）。待ち受けは既定の `0.0.0.0` のまま試すが、Windows の許可は絞る。loopback の 8731 は開けない。B の IP は B の PowerShell の `Get-NetIPAddress -AddressFamily IPv4` で調べる（以下 `<B の IP>`）。
 
 ```powershell
-New-NetFirewallRule -DisplayName "temp-scada server LAN (S9b-4c)" -Direction Inbound -Protocol TCP -LocalPort 8740 -Action Allow -Profile Private,Public
+New-NetFirewallRule -Group "temp-scada S9b-4c" -DisplayName "temp-scada server LAN (S9b-4c)" -Direction Inbound -Protocol TCP -LocalPort 8740 -Action Allow -InterfaceAlias "<A の vEthernet の名前>" -RemoteAddress <B の IP> -Profile Any
 ```
 
-- Default Switch の `vEthernet` はネットワークの種類が「パブリック」になることが多いので `Public` も含める。確認が終わったら `Remove-NetFirewallRule -DisplayName "temp-scada server LAN (S9b-4c)"` で消す。
-- 初めて待ち受けたときに Windows の「アクセスを許可する」の窓が出たら、許可せずに閉じてよい（上の規則で足りる。許可すると exe 全体の規則が増える）。
+- `-InterfaceAlias` は上の `Get-NetIPAddress` の `InterfaceAlias`（例 `vEthernet (Default Switch)`）。NIC と接続元で絞るので、ネットワークの種類（Default Switch は「パブリック」になりやすい）によらず `-Profile Any` でよい。
+- 外部スイッチを使うのは、隔離した試験用の LAN（他の機器の無いスイッチ）のときだけにする。会社・家庭の LAN に A の 8740 を出さない。
+- 確かめと片付け: 今回作った規則だけを `Get-NetFirewallRule -Group "temp-scada S9b-4c"` で確かめ、`Remove-NetFirewallRule -Group "temp-scada S9b-4c"` で消す。
+- 初めて待ち受けたときに Windows の「アクセスを許可する」の窓が出たら、**許可せずに**閉じる（許可すると exe 全体に広い規則が増える。出てしまったら `Get-NetFirewallRule -DisplayName "*banto-scada*"` で探して消す）。
 
 疎通の確かめ（B の PowerShell、A の LAN の待ち受けを有効にした後）:
 
@@ -66,11 +68,35 @@ Test-NetConnection <A の IP> -Port 8740
 
 `TcpTestSucceeded : True` なら届いている。
 
-### 2.4 消しておくもの（やり直すとき）
+### 2.4 既存のデータを守る（必ず先に読む）
 
-- 端末の設定: `%LOCALAPPDATA%\temp-scada\server-connection.json` と `server-connection.configured`（B）。
-- server の置き場: `%LOCALAPPDATA%\temp-scada\server\`（A。`terminals.json`・`lan-listen.json`・`lan-certificate.json`・`tagout.db` などがある）。A の開発の DB を残したいときは、消さずに名前を変えて退避する。
-- B の登録の鍵: Windows の資格情報マネージャーの「Windows 資格情報」で、名前が `temp-scada-server-terminal` で始まるもの。
+この確認は A の server の置き場（登録した端末・証明書・札の DB）と、B の設定・登録の鍵を作り・変える。既存のデータを失わないよう、次のどちらかで行う（#500 オーナー）。
+
+- **推奨**: A は試験専用の Windows の利用者でサインインして行う（`%LOCALAPPDATA%` と資格情報が別になる）。B は使い捨ての VM（チェックポイントを取っておき、終わったら戻すか消す）。
+- **既存の利用者で行うとき**: 次の退避と復元を必ず行う。
+
+退避（試験の前、A・B それぞれで。アプリを**すべて閉じてから**。トレイに残っていないことも確かめる）:
+
+```powershell
+$stamp = Get-Date -Format yyyyMMdd-HHmm
+$base = "$env:LOCALAPPDATA\temp-scada"
+$keep = "$env:LOCALAPPDATA\temp-scada-backup-$stamp-s9b4c"
+New-Item -ItemType Directory $keep
+foreach ($name in "server", "server-connection.json", "server-connection.configured") {
+  if (Test-Path "$base\$name") { Move-Item "$base\$name" "$keep\$name" }
+}
+```
+
+- `server` は A の置き場（`terminals.json`・`lan-listen.json`・`lan-certificate.json`・`tagout.db` など）。B では無ければ何もしない。
+- 退避先のパスを記録に書く。
+
+復元（試験の後。**途中で不合格になって確認を止めた場合も必ず行う**）:
+
+1. A・B のアプリをすべて閉じる（トレイも）。
+2. 試験で作ったものを退避の外へ移す（消さずに残すなら `…-s9b4c-result` などへ。不要なら消す）: `$base\server`・`server-connection.json`・`server-connection.configured`。
+3. 退避したものを `$base` へ戻す（`Move-Item "$keep\*" $base`）。
+4. B の登録の鍵は、**今回の A の server の 1 件だけ**を消す。名前（ターゲット）は `<A の serviceId>.temp-scada-server-terminal`。`cmdkey /list | Select-String temp-scada-server-terminal` で確かめ、`cmdkey /delete:<A の serviceId>.temp-scada-server-terminal` で消す。ほかの serviceId の項目は触らない。
+5. ファイアウォールの規則を消す（§2.3 の `Remove-NetFirewallRule -Group`）。
 
 ## 3. 手順
 
@@ -85,10 +111,10 @@ Test-NetConnection <A の IP> -Port 8740
 | 5   | 同じく URL に `https://0.0.0.0:8740` を入れて保存                                                                                                                                        | 保存の前に止まる（待ち受けのアドレス）                                                                                                                                             |
 | 6   | URL `https://<A の IP>:8740`、serviceId（A の窓から写す）、指紋（A の窓から写す。**最後の 1 組だけ変えて**わざと違える）で保存し、B の Editor を閉じて起動し直す                         | 上端が「server: 未接続」で理由は未登録（登録の前は購読しないので、指紋の違いはまだ出ない）。A の「登録した端末」に何も増えない                                                     |
 | 7   | A の窓で「登録の符号を出す」。B の窓で符号と名前（例 `B-VM`）を入れて「この端末を登録する」                                                                                              | B: 登録できず「接続先の証明書が違います（符号は送っていません）」。A: 一覧は増えない。**同じ符号**が次の段で使える（符号が A に届いていない）                                      |
-| 8   | B の接続の設定の指紋を正しい値に直して保存し、B の Editor を起動し直す。段 7 の符号で登録する                                                                                            | B: 登録でき、上端が「server: 接続中」。A: 「登録した端末」に `B-VM` が接続中（接続 1）で出る                                                                                       |
+| 8   | B の接続の設定の指紋を正しい値に直して保存し、B の Editor を起動し直す。段 7 の符号で登録する。登録の後に出る「端末の id」と、A の「登録した端末」の行の数を記録する                     | B: 登録でき、上端が「server: 接続中」。A: 「登録した端末」に `B-VM` が接続中（接続 1）で出る                                                                                       |
 | 9   | B の Editor を閉じ、`--runtime <Project のファイル>` で起動する（Project は `examples/` のどれでもよい）                                                                                 | B の Runtime の上端が「server: 接続中」（同じ Windows の利用者なので登録の鍵を共有する）。上端の「札」は件数か「札: 確かめられません」以外の読める表示。A の一覧で `B-VM` が接続中 |
 | 10  | A で「証明書を作り直す」→ 確かめの文を読んで「作り直す」                                                                                                                                 | A: 新しい指紋。B: 数秒以内に「server: 証明書が違う」へ変わる。A の一覧で `B-VM` は未接続                                                                                           |
-| 11  | B の Runtime を閉じ、Editor を引数なしで起動する（接続の設定は Editor でだけ変えられる）。接続の設定に新しい指紋を入れて保存し、B を閉じて `--runtime <Project のファイル>` で起動し直す | B: 登録し直さずに「server: 接続中」に戻る（同じ端末 id のまま。A の一覧に `B-VM` が 2 行にならない）                                                                               |
+| 11  | B の Runtime を閉じ、Editor を引数なしで起動する（接続の設定は Editor でだけ変えられる）。接続の設定に新しい指紋を入れて保存し、B を閉じて `--runtime <Project のファイル>` で起動し直す | B: 登録し直さずに「server: 接続中」に戻る。A の「登録した端末」の行の数が段 8 と同じで、接続中の行の端末の id が段 8 の id と同じ（再登録なしの復帰）                              |
 | 12  | A の Editor の主窓の × を押す                                                                                                                                                            | 「他の端末へ server を提供中」の確認。本文に「閉じると、他の端末はこの server につながらなくなります」。「書けなくなる」とは書いていない。「やめる」で何も起きない                 |
 | 13  | もう一度 × →「トレイに残す」                                                                                                                                                             | A の窓が消え、通知領域に temp-scada のアイコン（ツールチップ「temp-scada: 他の端末へ server を提供中」）。B は「server: 接続中」のまま（数十秒待つ）                               |
 | 14  | トレイのアイコンを左クリック                                                                                                                                                             | A の窓が前面に戻り、アイコンが通知領域から消える                                                                                                                                   |
@@ -97,7 +123,7 @@ Test-NetConnection <A の IP> -Port 8740
 | 17  | A を起動し直す                                                                                                                                                                           | LAN の待ち受けは有効のまま（保存されている）、指紋は段 10 の新しい値のまま。B は待つだけで「server: 接続中」に戻る（再接続の間は最長 30 秒）                                       |
 | 18  | A の LAN の欄で有効を外して保存                                                                                                                                                          | 「LAN の待ち受けを止めました」。B は「未接続（届かない）」。A の × で LAN の確認が出ず、今までどおり閉じる                                                                         |
 | 19  | A を起動し直し、LAN を有効に戻す。A の窓で `B-VM` を「失効」→ 確かめて「失効させる」                                                                                                     | B: 「server がこの端末の鍵を受け付けません（失効）」で再登録の案内。同じ鍵で再接続を繰り返さない（A の一覧で接続の数が増えない）                                                   |
-| 20  | 後片付け: ファイアウォールの規則を消す（§2.3）。A の置き場を退避から戻す・B の設定を消す（§2.4）                                                                                         | —                                                                                                                                                                                  |
+| 20  | 後片付け: §2.4 の「復元」を行う（途中で止めた場合も）                                                                                                                                    | 退避したものが戻り、今回の資格情報の 1 件とファイアウォールの規則（`-Group "temp-scada S9b-4c"`）が無い                                                                            |
 
 補足:
 
@@ -107,13 +133,14 @@ Test-NetConnection <A の IP> -Port 8740
 
 ## 4. 記録
 
-実施日・版（`work` のコミット）・A と B の Windows の版・スイッチの種類（Default Switch／外部）を書いてから、段ごとに「合格」か、合わなかった内容を書く。
+実施日・版（`work` のコミット）・A と B の Windows の版・スイッチの種類（Default Switch／外部）・退避先を書いてから、段ごとに「合格」か、合わなかった内容を書く。**登録の符号・端末の鍵は記録に書かない**（端末の id・指紋・serviceId は書いてよい）。途中で不合格になったら確認はそこで止めてよいが、段 20 の後片付けは必ず行う。
 
 - 実施日:
 - 版:
 - A:
 - B:
 - スイッチ:
+- 退避先:
 
 | 段  | 結果 |
 | --- | ---- |
