@@ -25,6 +25,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
+use serde::Serialize;
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
@@ -36,9 +37,13 @@ use url::{Host, Url};
 use crate::api::{ServerEvent, StatusResponse};
 use crate::client::{EventStream, ServerClient};
 use crate::error::{ErrorBody, ErrorCode, ServerError};
-use crate::http::{CLOSE_UNKNOWN_TERMINAL, EVENTS_PATH, REGISTER_PATH, STATUS_PATH};
+use crate::http::{
+    CLOSE_UNKNOWN_TERMINAL, EVENTS_PATH, REGISTER_PATH, STATUS_PATH, TAGOUT_CHECK_PATH,
+    TAGOUT_HISTORY_PATH, TAGOUT_PATH, TAGOUT_PLACE_PATH, TAGOUT_REMOVE_PATH,
+};
 use crate::ids::ServiceId;
 use crate::launch::SharedTarget;
+use crate::tagout::{CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck};
 use crate::terminals::{
     unknown_terminal, EnrollmentCode, RegisterRequest, RegisterResponse, TerminalKey,
 };
@@ -200,9 +205,73 @@ impl ServerClient for HttpClient {
         let key = self.key.as_ref().ok_or_else(unknown_terminal)?;
         self.bounded(self.open_events(key)).await
     }
+
+    async fn tags(&self) -> Result<TagList, ServerError> {
+        self.keyed(reqwest::Method::GET, self.url(TAGOUT_PATH), None::<&()>)
+            .await
+    }
+
+    async fn place_tag(&self, request: &PlaceTag) -> Result<EquipmentTag, ServerError> {
+        self.keyed(
+            reqwest::Method::POST,
+            self.url(TAGOUT_PLACE_PATH),
+            Some(request),
+        )
+        .await
+    }
+
+    async fn remove_tag(&self, request: &RemoveTag) -> Result<EquipmentTag, ServerError> {
+        self.keyed(
+            reqwest::Method::POST,
+            self.url(TAGOUT_REMOVE_PATH),
+            Some(request),
+        )
+        .await
+    }
+
+    async fn check_write(&self, request: &CheckWrite) -> Result<WriteCheck, ServerError> {
+        self.keyed(
+            reqwest::Method::POST,
+            self.url(TAGOUT_CHECK_PATH),
+            Some(request),
+        )
+        .await
+    }
+
+    async fn tag_history(&self, limit: u32) -> Result<Vec<TagEvent>, ServerError> {
+        let mut url = self.url(TAGOUT_HISTORY_PATH);
+        url.set_query(Some(&format!("limit={limit}")));
+        self.keyed(reqwest::Method::GET, url, None::<&()>).await
+    }
 }
 
 impl HttpClient {
+    /// One request with the terminal key, after the `serviceId` matched,
+    /// within the time limit (#315 T1b).
+    ///
+    /// A placement or removal that runs out of time or loses its connection
+    /// after it was sent is `unreachable` although the server may have
+    /// recorded it: the terminal reads the tags again ([`ServerClient::tags`]
+    /// or the subscription) before it says whether the tag holds.
+    async fn keyed<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        url: Url,
+        body: Option<&B>,
+    ) -> Result<T, ServerError> {
+        let key = self.key.as_ref().ok_or_else(unknown_terminal)?;
+        self.bounded(async {
+            self.verified_status().await?;
+            let mut request = self.http.request(method, url).bearer_auth(key.as_str());
+            if let Some(body) = body {
+                request = request.json(body);
+            }
+            let response = request.send().await.map_err(unreachable)?;
+            read_json(response).await
+        })
+        .await
+    }
+
     async fn open_events(&self, key: &TerminalKey) -> Result<HttpEvents, ServerError> {
         self.verified_status().await?;
 

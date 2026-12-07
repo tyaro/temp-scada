@@ -46,9 +46,10 @@ pub use link::{
 pub use listen::DEFAULT_LOOPBACK_PORT;
 pub use profile::{default_profile_dir, ServerProfile, SERVICE_FILE};
 pub use tagout::{
-    Caller, EquipmentTag, PlaceTag, ReconcileCause, RemoveTag, TagEvent, TagEventKind, TagList,
-    TagTerminal, TagoutState, WriteCheck, EMBEDDED_TERMINAL_NAME, MAX_TAG_FIELD_CHARS,
-    MAX_TAG_REASON_CHARS, MAX_TAG_TARGETS, TAGOUT_DB, TAGOUT_REVISION_FILE, UNAUTHENTICATED_USER,
+    Caller, CheckWrite, EquipmentTag, PlaceTag, ReconcileCause, RemoveTag, TagEvent, TagEventKind,
+    TagList, TagTerminal, TagoutState, WriteCheck, EMBEDDED_TERMINAL_NAME, MAX_TAG_FIELD_CHARS,
+    MAX_TAG_HISTORY_ROWS, MAX_TAG_REASON_CHARS, MAX_TAG_TARGETS, TAGOUT_DB, TAGOUT_REVISION_FILE,
+    UNAUTHENTICATED_USER,
 };
 pub use terminals::{
     EnrollmentCode, RegisterRequest, RegisterResponse, TerminalInfo, TerminalKey,

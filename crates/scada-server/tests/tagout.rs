@@ -4,9 +4,9 @@
 mod support;
 
 use scada_server::{
-    Caller, ErrorCode, HttpClient, InProcessEvents, PlaceTag, RemoveTag, ServerClient, ServerCore,
-    ServerEvent, StateChange, TagoutState, WriteCheck, EMBEDDED_TERMINAL_NAME,
-    UNAUTHENTICATED_USER,
+    http, Caller, ErrorCode, HttpClient, InProcessEvents, PlaceTag, RemoveTag, ServerClient,
+    ServerCore, ServerEvent, SharedTarget, StateChange, TagoutState, TerminalKey, WriteCheck,
+    EMBEDDED_TERMINAL_NAME, UNAUTHENTICATED_USER,
 };
 use support::{serve, target, TempProfile};
 
@@ -142,4 +142,161 @@ async fn tags_survive_a_restart_of_the_core_and_a_stopped_core_refuses() {
         shared.status().await.unwrap_err().code,
         ErrorCode::ServerStopped
     );
+}
+
+/// A raw request with `key`, for what the client never sends.
+async fn raw(
+    url: &str,
+    method: reqwest::Method,
+    path: &str,
+    key: Option<&str>,
+    body: Option<&str>,
+) -> (u16, serde_json::Value) {
+    let mut request = reqwest::Client::new().request(method, format!("{url}{path}"));
+    if let Some(key) = key {
+        request = request.bearer_auth(key);
+    }
+    if let Some(body) = body {
+        request = request
+            .header("content-type", "application/json")
+            .body(body.to_owned());
+    }
+    let response = request.send().await.expect("send");
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or_default())
+}
+
+#[tokio::test]
+async fn the_tagout_routes_need_an_active_key_and_record_nothing_without_one() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let url = serve(&core).await;
+    let client = HttpClient::new(&target(&core, &url)).unwrap();
+
+    // No key: refused by the client before anything is sent.
+    let error = client.place_tag(&place("e1", &[])).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::UnknownTerminal);
+    assert_eq!(
+        client.tags().await.unwrap_err().code,
+        ErrorCode::UnknownTerminal
+    );
+
+    // The key is checked before the body: a bad body without a key is 401.
+    let (status, body) = raw(
+        &url,
+        reqwest::Method::POST,
+        http::TAGOUT_PLACE_PATH,
+        None,
+        Some("{"),
+    )
+    .await;
+    assert_eq!(status, 401);
+    assert_eq!(body["error"]["code"], "unknown_terminal");
+    let unknown = client.clone().with_key(TerminalKey::new("0".repeat(64)));
+    assert_eq!(
+        unknown.place_tag(&place("e1", &[])).await.unwrap_err().code,
+        ErrorCode::UnknownTerminal
+    );
+
+    // A revoked key places, removes and reads nothing.
+    let code = core.issue_enrollment_code().unwrap();
+    let registered = client.register(&code, "B 端末").await.unwrap();
+    let b = client.clone().with_key(registered.terminal_key.clone());
+    let tag = b.place_tag(&place("e1", &["T1"])).await.unwrap();
+    assert_eq!(tag.placed_from.id, Some(registered.terminal_id));
+    core.revoke_terminal(registered.terminal_id).unwrap();
+    for error in [
+        b.place_tag(&place("e2", &[])).await.unwrap_err(),
+        b.remove_tag(&RemoveTag {
+            project_id: "project-1".into(),
+            equipment_id: "e1".into(),
+            tag_id: tag.id,
+            reason: None,
+        })
+        .await
+        .unwrap_err(),
+        b.tags().await.unwrap_err(),
+        b.tag_history(10).await.unwrap_err(),
+    ] {
+        assert_eq!(error.code, ErrorCode::UnknownTerminal);
+    }
+    assert_eq!(core.tags().unwrap().tags, [tag]);
+    assert_eq!(core.tag_history(10).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn malformed_tagout_requests_are_refused_and_not_recorded() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let url = serve(&core).await;
+    let client = HttpClient::new(&target(&core, &url)).unwrap();
+    let code = core.issue_enrollment_code().unwrap();
+    let registered = client.register(&code, "B 端末").await.unwrap();
+    let key = registered.terminal_key.as_str();
+
+    for (method, path, body) in [
+        (reqwest::Method::POST, http::TAGOUT_PLACE_PATH, Some("{")),
+        // An unknown field is refused, not ignored.
+        (
+            reqwest::Method::POST,
+            http::TAGOUT_PLACE_PATH,
+            Some(
+                r#"{"projectId":"p","projectDigest":"d","equipmentId":"e","equipmentCode":"c","targets":[],"reason":"r","user":"x"}"#,
+            ),
+        ),
+        (reqwest::Method::POST, http::TAGOUT_REMOVE_PATH, Some("{}")),
+        (reqwest::Method::POST, http::TAGOUT_CHECK_PATH, Some("[]")),
+        (reqwest::Method::GET, "/api/v1/tagout/history?limit=x", None),
+        (
+            reqwest::Method::GET,
+            "/api/v1/tagout/history?offset=1",
+            None,
+        ),
+        (
+            reqwest::Method::GET,
+            "/api/v1/tagout/history?limit=1001",
+            None,
+        ),
+    ] {
+        let (status, body) = raw(&url, method, path, Some(key), body).await;
+        assert_eq!(status, 400, "{path}: {body}");
+        assert_eq!(body["error"]["code"], "invalid_request", "{path}");
+    }
+    assert!(core.tag_history(10).unwrap().is_empty());
+
+    // Without a limit the history has its default length.
+    let (status, body) = raw(
+        &url,
+        reqwest::Method::GET,
+        http::TAGOUT_HISTORY_PATH,
+        Some(key),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(body, serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn a_wrong_service_gets_no_key_for_the_tagout_routes() {
+    let profile_a = TempProfile::new();
+    let profile_b = TempProfile::new();
+    let a = ServerCore::start(profile_a.config()).unwrap();
+    let b = ServerCore::start(profile_b.config()).unwrap();
+    let b_url = serve(&b).await;
+    let right = HttpClient::new(&target(&b, &b_url)).unwrap();
+    let code = b.issue_enrollment_code().unwrap();
+    let registered = right.register(&code, "B").await.unwrap();
+
+    // Configured for A, but B answers at the URL: nothing reaches B.
+    let wrong = HttpClient::new(&SharedTarget {
+        url: b_url.clone(),
+        service_id: a.service_id(),
+    })
+    .unwrap()
+    .with_key(registered.terminal_key);
+    let error = wrong.place_tag(&place("e1", &[])).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::WrongService);
+    assert!(b.tags().unwrap().tags.is_empty());
+    assert!(b.tag_history(10).unwrap().is_empty());
 }

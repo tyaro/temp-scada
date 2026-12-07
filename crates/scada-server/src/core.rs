@@ -7,13 +7,13 @@ use tokio::sync::{broadcast, watch};
 
 use crate::api::{ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse};
 use crate::client::InProcessClient;
-use crate::error::ServerError;
+use crate::error::{ErrorCode, ServerError};
 use crate::exclusive::ProfileLock;
 use crate::ids::{InstanceId, ServiceId, TerminalId};
 use crate::profile::ServerProfile;
 use crate::tagout::{
-    Caller, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, TagTerminal, Tagout, WriteCheck,
-    EMBEDDED_TERMINAL_NAME, UNAUTHENTICATED_USER,
+    Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, TagTerminal, Tagout,
+    WriteCheck, EMBEDDED_TERMINAL_NAME, MAX_TAG_HISTORY_ROWS, UNAUTHENTICATED_USER,
 };
 use crate::terminals::{EnrollmentCode, RegisterRequest, RegisterResponse, Registry, TerminalInfo};
 
@@ -184,7 +184,7 @@ impl ServerCore {
     /// The tags placed now and whether they can be trusted. Reading needs
     /// no permission.
     pub fn tags(&self) -> Result<TagList, ServerError> {
-        self.shared.open_tagout()?.list()
+        self.shared.tag_list()
     }
 
     /// Whether a write to `target` of `equipment_id` in `project_id` may be
@@ -197,9 +197,11 @@ impl ServerCore {
         equipment_id: &str,
         target: &str,
     ) -> Result<WriteCheck, ServerError> {
-        self.shared
-            .open_tagout()?
-            .check_write(project_id, equipment_id, target)
+        self.shared.check_write(&CheckWrite {
+            project_id: project_id.to_owned(),
+            equipment_id: equipment_id.to_owned(),
+            target: target.to_owned(),
+        })
     }
 
     /// Records that the tags were reconciled with the site after they were
@@ -209,9 +211,10 @@ impl ServerCore {
         self.shared.confirm_tagout_reconciled(note)
     }
 
-    /// The newest `limit` rows of the tag history.
+    /// The newest `limit` rows of the tag history, at most
+    /// [`MAX_TAG_HISTORY_ROWS`] (`invalid_request` above it).
     pub fn tag_history(&self, limit: u32) -> Result<Vec<TagEvent>, ServerError> {
-        self.shared.open_tagout()?.history(limit)
+        self.shared.tag_history(limit)
     }
 
     /// Records where the host listens, for `status.listen`.
@@ -345,7 +348,11 @@ impl Shared {
         }
     }
 
-    fn place_tag(&self, caller: &Caller, request: &PlaceTag) -> Result<EquipmentTag, ServerError> {
+    pub(crate) fn place_tag(
+        &self,
+        caller: &Caller,
+        request: &PlaceTag,
+    ) -> Result<EquipmentTag, ServerError> {
         let terminal = self.tag_terminal(caller)?;
         let mut tagout = self.open_tagout()?;
         let tag = tagout.place(request, UNAUTHENTICATED_USER, self.phase(), &terminal)?;
@@ -353,7 +360,7 @@ impl Shared {
         Ok(tag)
     }
 
-    fn remove_tag(
+    pub(crate) fn remove_tag(
         &self,
         caller: &Caller,
         request: &RemoveTag,
@@ -363,6 +370,25 @@ impl Shared {
         let tag = tagout.remove(request, UNAUTHENTICATED_USER, self.phase(), &terminal)?;
         let _ = self.change(StateChange::TagRemoved { tag_id: tag.id });
         Ok(tag)
+    }
+
+    pub(crate) fn tag_list(&self) -> Result<TagList, ServerError> {
+        self.open_tagout()?.list()
+    }
+
+    pub(crate) fn check_write(&self, request: &CheckWrite) -> Result<WriteCheck, ServerError> {
+        self.open_tagout()?
+            .check_write(&request.project_id, &request.equipment_id, &request.target)
+    }
+
+    pub(crate) fn tag_history(&self, limit: u32) -> Result<Vec<TagEvent>, ServerError> {
+        if limit > MAX_TAG_HISTORY_ROWS {
+            return Err(ServerError::new(
+                ErrorCode::InvalidRequest,
+                format!("limit {limit} is above {MAX_TAG_HISTORY_ROWS}"),
+            ));
+        }
+        self.open_tagout()?.history(limit)
     }
 
     fn confirm_tagout_reconciled(&self, note: &str) -> Result<(), ServerError> {

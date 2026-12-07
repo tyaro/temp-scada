@@ -9,6 +9,9 @@ use serde::Serialize;
 use crate::api::{ServerEvent, StatusResponse};
 use crate::core::{Shared, Subscription};
 use crate::error::{ErrorBody, ErrorCode, ServerError};
+use crate::tagout::{
+    Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck,
+};
 
 /// What a terminal can ask of the server. Implemented in process
 /// ([`InProcessClient`]) and over HTTP (S9b-3); both pass the same contract
@@ -21,6 +24,36 @@ pub trait ServerClient: Send + Sync {
 
     /// `GET /api/v1/events`: a snapshot, then the changes.
     fn subscribe(&self) -> impl Future<Output = Result<Self::Events, ServerError>> + Send;
+
+    /// `GET /api/v1/tagout`: the tags placed now and whether they can be
+    /// trusted (#315 T1b).
+    fn tags(&self) -> impl Future<Output = Result<TagList, ServerError>> + Send;
+
+    /// `POST /api/v1/tagout/place`. The server records this terminal by its
+    /// own name for it (the embedded terminal, or the registered name).
+    fn place_tag(
+        &self,
+        request: &PlaceTag,
+    ) -> impl Future<Output = Result<EquipmentTag, ServerError>> + Send;
+
+    /// `POST /api/v1/tagout/remove`.
+    fn remove_tag(
+        &self,
+        request: &RemoveTag,
+    ) -> impl Future<Output = Result<EquipmentTag, ServerError>> + Send;
+
+    /// `POST /api/v1/tagout/check`: may this write be sent?
+    fn check_write(
+        &self,
+        request: &CheckWrite,
+    ) -> impl Future<Output = Result<WriteCheck, ServerError>> + Send;
+
+    /// `GET /api/v1/tagout/history?limit=`: the newest rows, at most
+    /// [`crate::MAX_TAG_HISTORY_ROWS`].
+    fn tag_history(
+        &self,
+        limit: u32,
+    ) -> impl Future<Output = Result<Vec<TagEvent>, ServerError>> + Send;
 }
 
 /// The events of one subscription.
@@ -36,6 +69,7 @@ pub trait EventStream: Send {
 }
 
 /// The client for a terminal embedded in the same process as the core.
+/// It asks as the server's own terminal ([`Caller::Embedded`]).
 ///
 /// Every response is passed through its JSON form, so the embedded terminal
 /// sees exactly what an HTTP terminal would (design §4).
@@ -59,6 +93,29 @@ impl ServerClient for InProcessClient {
 
     async fn subscribe(&self) -> Result<InProcessEvents, ServerError> {
         wire_error(self.shared.subscribe()).map(|inner| InProcessEvents { inner })
+    }
+
+    async fn tags(&self) -> Result<TagList, ServerError> {
+        wire_result(self.shared.tag_list())
+    }
+
+    async fn place_tag(&self, request: &PlaceTag) -> Result<EquipmentTag, ServerError> {
+        let request = through_wire(request)?;
+        wire_result(self.shared.place_tag(&Caller::Embedded, &request))
+    }
+
+    async fn remove_tag(&self, request: &RemoveTag) -> Result<EquipmentTag, ServerError> {
+        let request = through_wire(request)?;
+        wire_result(self.shared.remove_tag(&Caller::Embedded, &request))
+    }
+
+    async fn check_write(&self, request: &CheckWrite) -> Result<WriteCheck, ServerError> {
+        let request = through_wire(request)?;
+        wire_result(self.shared.check_write(&request))
+    }
+
+    async fn tag_history(&self, limit: u32) -> Result<Vec<TagEvent>, ServerError> {
+        wire_result(self.shared.tag_history(limit))
     }
 }
 

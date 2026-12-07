@@ -9,6 +9,18 @@
 //! | `GET /api/v1/status`               | none (loopback)                |
 //! | `POST /api/v1/terminals/register`  | the enrollment code            |
 //! | `GET /api/v1/events` (WebSocket)   | `Authorization: Bearer <key>`  |
+//! | `GET /api/v1/tagout`               | `Authorization: Bearer <key>`  |
+//! | `POST /api/v1/tagout/place`        | `Authorization: Bearer <key>`  |
+//! | `POST /api/v1/tagout/remove`       | `Authorization: Bearer <key>`  |
+//! | `POST /api/v1/tagout/check`        | `Authorization: Bearer <key>`  |
+//! | `GET /api/v1/tagout/history?limit` | `Authorization: Bearer <key>`  |
+//!
+//! The tag-out routes (#315 T1b) record the terminal by the name the server
+//! registered it with. The key is checked before the body is read, so a
+//! terminal the server does not know gets `unknown_terminal` whatever it
+//! sent, and nothing is recorded for it. Recording a reconciliation stays an
+//! operation of the server's terminal
+//! ([`crate::ServerCore::confirm_tagout_reconciled`]).
 //!
 //! Listing and revoking terminals are operations of the server's terminal
 //! ([`crate::ServerCore::terminals`], [`crate::ServerCore::revoke_terminal`])
@@ -20,7 +32,7 @@ use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
+use axum::extract::{RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -30,6 +42,9 @@ use tokio::sync::watch;
 use crate::core::{Shared, Subscription};
 use crate::error::{ErrorCode, ServerError};
 use crate::ids::TerminalId;
+use crate::tagout::{
+    Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck,
+};
 use crate::terminals::{unknown_terminal, RegisterRequest};
 use crate::ServerCore;
 
@@ -40,6 +55,13 @@ pub const CLOSE_UNKNOWN_TERMINAL: u16 = 4401;
 pub const STATUS_PATH: &str = "/api/v1/status";
 pub const REGISTER_PATH: &str = "/api/v1/terminals/register";
 pub const EVENTS_PATH: &str = "/api/v1/events";
+pub const TAGOUT_PATH: &str = "/api/v1/tagout";
+pub const TAGOUT_PLACE_PATH: &str = "/api/v1/tagout/place";
+pub const TAGOUT_REMOVE_PATH: &str = "/api/v1/tagout/remove";
+pub const TAGOUT_CHECK_PATH: &str = "/api/v1/tagout/check";
+pub const TAGOUT_HISTORY_PATH: &str = "/api/v1/tagout/history";
+/// The rows of the history when the request names no `limit`.
+pub const DEFAULT_TAG_HISTORY_ROWS: u32 = 100;
 
 /// The API of `core` as a router to be bound by the host.
 pub fn router(core: &ServerCore) -> Router {
@@ -47,6 +69,11 @@ pub fn router(core: &ServerCore) -> Router {
         .route(STATUS_PATH, get(status))
         .route(REGISTER_PATH, post(register))
         .route(EVENTS_PATH, get(events))
+        .route(TAGOUT_PATH, get(tag_list))
+        .route(TAGOUT_PLACE_PATH, post(place_tag))
+        .route(TAGOUT_REMOVE_PATH, post(remove_tag))
+        .route(TAGOUT_CHECK_PATH, post(check_write))
+        .route(TAGOUT_HISTORY_PATH, get(tag_history))
         .with_state(core.shared())
 }
 
@@ -125,6 +152,87 @@ async fn events(
     let subscription = shared.subscribe()?;
     let connection = Connection::open(Arc::clone(&shared), terminal);
     Ok(upgrade.on_upgrade(move |socket| forward(socket, subscription, connection, revocations)))
+}
+
+/// The registered terminal sending the request's key.
+fn terminal(shared: &Shared, headers: &HeaderMap) -> Result<TerminalId, ServerError> {
+    let key = bearer(headers).ok_or_else(unknown_terminal)?;
+    shared.authenticate(key)
+}
+
+fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, ServerError> {
+    body.map(|Json(value)| value)
+        .map_err(|e| ServerError::new(ErrorCode::InvalidRequest, e.body_text()))
+}
+
+async fn tag_list(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Result<Json<TagList>, ApiError> {
+    terminal(&shared, &headers)?;
+    Ok(Json(shared.tag_list()?))
+}
+
+async fn place_tag(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Result<Json<PlaceTag>, JsonRejection>,
+) -> Result<Json<EquipmentTag>, ApiError> {
+    let caller = Caller::Terminal(terminal(&shared, &headers)?);
+    Ok(Json(shared.place_tag(&caller, &json_body(body)?)?))
+}
+
+async fn remove_tag(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Result<Json<RemoveTag>, JsonRejection>,
+) -> Result<Json<EquipmentTag>, ApiError> {
+    let caller = Caller::Terminal(terminal(&shared, &headers)?);
+    Ok(Json(shared.remove_tag(&caller, &json_body(body)?)?))
+}
+
+async fn check_write(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Result<Json<CheckWrite>, JsonRejection>,
+) -> Result<Json<WriteCheck>, ApiError> {
+    terminal(&shared, &headers)?;
+    Ok(Json(shared.check_write(&json_body(body)?)?))
+}
+
+async fn tag_history(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Result<Json<Vec<TagEvent>>, ApiError> {
+    terminal(&shared, &headers)?;
+    let limit = history_limit(query.as_deref())?;
+    Ok(Json(shared.tag_history(limit)?))
+}
+
+/// `limit=<n>` of the query, [`DEFAULT_TAG_HISTORY_ROWS`] when absent.
+fn history_limit(query: Option<&str>) -> Result<u32, ServerError> {
+    let mut limit = DEFAULT_TAG_HISTORY_ROWS;
+    for pair in query
+        .unwrap_or_default()
+        .split('&')
+        .filter(|p| !p.is_empty())
+    {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if name != "limit" {
+            return Err(ServerError::new(
+                ErrorCode::InvalidRequest,
+                format!("unknown query parameter {name:?}"),
+            ));
+        }
+        limit = value.parse().map_err(|_| {
+            ServerError::new(
+                ErrorCode::InvalidRequest,
+                format!("limit {value:?} is not a count"),
+            )
+        })?;
+    }
+    Ok(limit)
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
