@@ -651,7 +651,16 @@ impl EmbeddedHost {
         let fingerprint = core.set_lan_listen(setting)?;
         let unchanged = before == Some(setting) && self.lan_listener.is_some();
         if !(setting.enabled && unchanged) {
-            let rebinding = self.lan_listener.take().is_some();
+            // Wait for the old socket to be released before binding again,
+            // also when it is disabled now and enabled by a later call
+            // (#497 Codex). The retries stay for what the OS may still hold.
+            let rebinding = match self.lan_listener.take() {
+                Some(old) => {
+                    old.close().await;
+                    true
+                }
+                None => false,
+            };
             self.lan_error = None;
             if setting.enabled {
                 self.bind_lan(rebinding).await;

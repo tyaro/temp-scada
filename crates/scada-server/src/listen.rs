@@ -148,6 +148,16 @@ impl LanListener {
     }
 
     /// The `https://` URL (address and port as bound).
+    /// Stops listening and waits until the tasks holding the socket have
+    /// ended, so the address can be bound again at once (#497 Codex). A plain
+    /// drop only aborts them; the socket may stay bound for a moment.
+    pub async fn close(mut self) {
+        self.accept.abort();
+        self.serve.abort();
+        let _ = (&mut self.accept).await;
+        let _ = (&mut self.serve).await;
+    }
+
     pub fn url(&self) -> &str {
         &self.url
     }

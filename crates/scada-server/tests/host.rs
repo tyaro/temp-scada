@@ -568,6 +568,40 @@ async fn the_lan_listener_opens_and_closes_with_its_setting() {
     assert!(lan.certificate_fingerprint.is_some());
 }
 
+/// Off and at once on again, on the same fixed port and a single-thread
+/// runtime: the disabling call has released the socket, so the enabling one
+/// listens (#497 Codex).
+#[tokio::test(flavor = "current_thread")]
+async fn the_lan_listener_turns_off_and_on_at_once_on_a_fixed_port() {
+    let a_dir = TempProfile::new();
+    let (mut a, _) = lan_server_terminal(&a_dir).await;
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let fixed = LanListen { port, ..LAN_ON };
+    for _ in 0..3 {
+        let on = a.set_lan_listen(fixed).await.unwrap();
+        assert!(on.listen_error.is_none(), "{:?}", on.listen_error);
+        assert!(on.url.is_some());
+        let off = a
+            .set_lan_listen(LanListen {
+                enabled: false,
+                ..fixed
+            })
+            .await
+            .unwrap();
+        assert!(off.url.is_none());
+        // Closed when the call returns, not a moment later.
+        assert!(tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_err());
+    }
+    let on = a.set_lan_listen(fixed).await.unwrap();
+    assert!(on.listen_error.is_none(), "{:?}", on.listen_error);
+}
+
 /// A new certificate cuts the pinned terminal off: it reconnects into
 /// `certificate_mismatch` and stays there until its setting is changed.
 #[tokio::test]
