@@ -14,6 +14,7 @@ async function mockNativeHost(page: Page) {
     const host = {
       replies: [] as { id: number; reply: string }[],
       refuse: false,
+      trayFail: "",
       emit(payload: unknown) {
         for (const { event, handler } of listeners.values())
           if (event === "scada:close")
@@ -65,6 +66,7 @@ async function mockNativeHost(page: Page) {
             case "app_close_reply":
               host.replies.push({ id: args.id, reply: args.reply });
               if (host.refuse && args.reply !== "shown") throw "stale_prompt";
+              if (host.trayFail && args.reply === "tray") throw host.trayFail;
               return null;
           }
           throw new Error(`Unexpected command: ${command}`);
@@ -194,5 +196,40 @@ test("serving on the LAN asks tray, exit or stay before the exit", async ({
   await emit(page, { id: 4, kind: "candidate" });
   await expect(question(page)).toContainText(
     "未完了の変更候補があります。破棄して終了しますか。",
+  );
+});
+
+// #499: a `tray` the host could not carry out keeps the window and says why.
+test("a window that could not go to the tray stays and says why", async ({
+  page,
+}) => {
+  await ready(page);
+  await page.evaluate(
+    () => ((window as any).__closeHost.trayFail = "tray_unavailable"),
+  );
+  await first(page, { id: 1, kind: "lan_serving" }, lanQuestion(page));
+  await lanQuestion(page)
+    .getByRole("button", { name: "トレイに残す", exact: true })
+    .click();
+  const failed = page.getByRole("dialog", {
+    name: "トレイに移せませんでした",
+    exact: true,
+  });
+  await expect(failed).toContainText(
+    "トレイのアイコンを作れなかったため、窓を隠さずに残しました。server は提供を続けています。",
+  );
+  expect((await replies(page)).at(-1)).toEqual({ id: 1, reply: "tray" });
+  await failed.getByRole("button", { name: "OK", exact: true }).click();
+  await expect(failed).toBeHidden();
+
+  await page.evaluate(
+    () => ((window as any).__closeHost.trayFail = "tray_hide_failed"),
+  );
+  await emit(page, { id: 2, kind: "lan_serving" });
+  await lanQuestion(page)
+    .getByRole("button", { name: "トレイに残す", exact: true })
+    .click();
+  await expect(failed).toContainText(
+    "窓を隠せなかったため、トレイに移しませんでした。server は提供を続けています。",
   );
 });

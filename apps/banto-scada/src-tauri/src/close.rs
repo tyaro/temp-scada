@@ -27,11 +27,16 @@
 //! Once the exit has started, further close requests are held: the exit
 //! ends the process itself.
 //!
-//! The tray icon exists only while the window is hidden by `tray`: showing
-//! the window again (the tray's 開く or a click on the icon, a second
-//! launch) removes it, so a terminal that serves only on loopback never
-//! has one. The tray's 終了 shows the window and runs the steps after the
-//! LAN question (it was answered by choosing the tray).
+//! The tray icon is made the first time the window goes to the tray and
+//! is never removed after: it is shown while the window is hidden and
+//! hidden once the window is seen shown again (the tray's 開く or a click
+//! on the icon, a second launch), so its menu handler is registered once
+//! and a terminal that serves only on loopback never has one. Showing,
+//! hiding and the icon change together on the main thread; a window that
+//! fails to show keeps the icon, and one that cannot go to the tray stays
+//! shown (`tray` then fails with the reason). The tray's 終了 shows the
+//! window and, once shown, runs the steps after the LAN question (it was
+//! answered by choosing the tray).
 use crate::auth::AuthState;
 use crate::server::ServerHost;
 use scada_host::recording_control;
@@ -40,7 +45,7 @@ use serde::Serialize;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, EventTarget, Manager, Runtime, State, Window};
 
 /// The event that asks the webview, or tells it the exit waits.
@@ -53,6 +58,10 @@ pub const SHOWN_LIMIT: Duration = Duration::from_secs(3);
 /// The tray icon of a window kept serving on the LAN.
 pub const TRAY_ID: &str = "scada-lan-serving";
 
+/// The tray menu's items. The menu handler hears every menu of the app.
+const MENU_OPEN: &str = "scada-tray-open";
+const MENU_EXIT: &str = "scada-tray-exit";
+
 /// The confirmation state of the app.
 #[derive(Default)]
 pub struct CloseGuard(Mutex<Guard>);
@@ -64,6 +73,8 @@ struct Guard {
     /// has shown it.
     prompt: Option<Open>,
     exiting: bool,
+    /// How many times the tray icon was made (and its handlers registered).
+    trays_built: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,6 +239,17 @@ impl CloseGuard {
         Outcome::Exit
     }
 
+    /// The tray icon was made.
+    fn tray_built(&self) {
+        self.guard().trays_built += 1;
+    }
+
+    /// How many times the tray icon was made: once at most.
+    #[cfg(test)]
+    pub fn trays_built(&self) -> u32 {
+        self.guard().trays_built
+    }
+
     /// The exit has started by any route (the last window closed, the OS,
     /// a reply): close requests are held from now on.
     pub fn begin_exit(&self) {
@@ -288,7 +310,7 @@ fn close_check<R: Runtime>(app: &AppHandle<R>) -> CloseCheck {
 }
 
 /// Carries out `decision` for window `label`. Answers whether the window
-/// may close now ([`Decision::Close`]).
+/// may close now ([`Decision::Close`]). Runs on the main thread.
 fn act<R: Runtime>(app: &AppHandle<R>, label: &str, decision: Decision) -> bool {
     let target = EventTarget::webview(label);
     match decision {
@@ -297,15 +319,20 @@ fn act<R: Runtime>(app: &AppHandle<R>, label: &str, decision: Decision) -> bool 
         Decision::Ask(prompt) => {
             let id = prompt.id;
             if app.emit_to(target, CLOSE_EVENT, prompt).is_err() {
-                follow(app, label, app.state::<CloseGuard>().unanswered(id));
+                let outcome = app.state::<CloseGuard>().unanswered(id);
+                follow_logged(app, label, outcome);
                 return false;
             }
             let app = app.clone();
             let label = label.to_owned();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(SHOWN_LIMIT).await;
-                let outcome = app.state::<CloseGuard>().unanswered(id);
-                follow(&app, &label, outcome);
+                // The window and the tray change only on the main thread.
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    let outcome = handle.state::<CloseGuard>().unanswered(id);
+                    follow_logged(&handle, &label, outcome);
+                });
             });
             false
         }
@@ -317,13 +344,28 @@ fn act<R: Runtime>(app: &AppHandle<R>, label: &str, decision: Decision) -> bool 
     }
 }
 
-/// Carries out an answer's `outcome` for window `label`.
-fn follow<R: Runtime>(app: &AppHandle<R>, label: &str, outcome: Outcome) {
+/// Carries out an answer's `outcome` for window `label`. Runs on the main
+/// thread. Fails only when the window could not go to the tray: it stays
+/// shown, and the reason is the error.
+fn follow<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    outcome: Outcome,
+) -> Result<(), &'static str> {
     match outcome {
         Outcome::Stay => {}
         Outcome::Exit => app.exit(0),
-        Outcome::Tray => to_tray(app, label),
+        Outcome::Tray => to_tray(app, label)?,
         Outcome::Continue => exit_past_lan(app, label),
+    }
+    Ok(())
+}
+
+/// [`follow`] with no one to answer: a window that could not go to the
+/// tray stays shown and serving.
+fn follow_logged<R: Runtime>(app: &AppHandle<R>, label: &str, outcome: Outcome) {
+    if let Err(reason) = follow(app, label, outcome) {
+        eprintln!("window kept shown: {reason}");
     }
 }
 
@@ -347,25 +389,66 @@ pub fn requested<R: Runtime>(window: &Window<R>, api: &tauri::CloseRequestApi) {
     }
 }
 
-/// Hides window `label` and keeps the process serving behind a tray icon.
-/// Without a tray icon the window stays shown: a hidden window with no
-/// way back would serve on with no one able to end it.
-fn to_tray<R: Runtime>(app: &AppHandle<R>, label: &str) {
-    let Some(window) = app.get_webview_window(label) else {
-        return;
-    };
-    if app.tray_by_id(TRAY_ID).is_none() {
-        if let Err(error) = build_tray(app, label) {
-            eprintln!("tray icon unavailable: {error}");
-            return;
-        }
-    }
-    let _ = window.hide();
+/// The tray icon could not be made or shown: the window stays.
+pub const TRAY_UNAVAILABLE: &str = "tray_unavailable";
+/// The window could not be hidden: it stays, and the tray icon is not
+/// left behind.
+pub const TRAY_HIDE_FAILED: &str = "tray_hide_failed";
+
+/// Hiding to the tray, apart from tauri: `prepare` makes (once) and shows
+/// the tray icon, then `hide` hides the window. Without a tray icon the
+/// window is not hidden: a hidden window with no way back would serve on
+/// with no one able to end it. A failed `hide` takes the icon back
+/// (`take_back`).
+fn hide_behind_tray<T, E: std::fmt::Display>(
+    prepare: impl FnOnce() -> Result<T, E>,
+    hide: impl FnOnce() -> Result<(), E>,
+    take_back: impl FnOnce(&T),
+) -> Result<(), &'static str> {
+    let tray = prepare().map_err(|error| {
+        eprintln!("tray icon unavailable: {error}");
+        TRAY_UNAVAILABLE
+    })?;
+    hide().map_err(|error| {
+        eprintln!("window not hidden: {error}");
+        take_back(&tray);
+        TRAY_HIDE_FAILED
+    })
 }
 
-fn build_tray<R: Runtime>(app: &AppHandle<R>, label: &str) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "開く", true, None::<&str>)?;
-    let exit = MenuItem::with_id(app, "exit", "終了", true, None::<&str>)?;
+/// Whether a window counts as shown, so the tray icon may go: `show()`
+/// succeeded and the window is seen visible right after it.
+fn shown_after(show_ok: bool, visible: Option<bool>) -> bool {
+    show_ok && visible == Some(true)
+}
+
+/// Hides window `label` and keeps the process serving behind the tray
+/// icon. Runs on the main thread, as does [`reveal`].
+fn to_tray<R: Runtime>(app: &AppHandle<R>, label: &str) -> Result<(), &'static str> {
+    let window = app.get_webview_window(label).ok_or(TRAY_HIDE_FAILED)?;
+    hide_behind_tray(
+        || {
+            let tray = tray_icon(app, label)?;
+            tray.set_visible(true)?;
+            Ok::<_, tauri::Error>(tray)
+        },
+        || window.hide(),
+        |tray| {
+            let _ = tray.set_visible(false);
+        },
+    )
+}
+
+/// The tray icon, made the first time a window goes to the tray and never
+/// removed after: it is only shown and hidden, so its menu handler (an
+/// app-wide listener that removing the icon would not take away) is
+/// registered once.
+fn tray_icon<R: Runtime>(app: &AppHandle<R>, label: &str) -> tauri::Result<TrayIcon<R>> {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        return Ok(tray);
+    }
+    let open = MenuItem::with_id(app, MENU_OPEN, "開く", true, None::<&str>)?;
+    let exit = MenuItem::with_id(app, MENU_EXIT, "終了", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &exit])?;
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("temp-scada: 他の端末へ server を提供中")
@@ -374,49 +457,79 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>, label: &str) -> tauri::Result<()> 
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
+    // The handlers only after the icon exists: a failed build registers
+    // nothing, and the next try registers them once.
+    let tray = builder.build(app)?;
+    app.state::<CloseGuard>().tray_built();
     let on_menu = label.to_owned();
+    tray.on_menu_event(move |app, event| match event.id().as_ref() {
+        MENU_OPEN => show_window(app, &on_menu),
+        MENU_EXIT => {
+            let handle = app.clone();
+            let label = on_menu.clone();
+            let _ = app.run_on_main_thread(move || {
+                // Only a window shown again asks; otherwise the icon stays.
+                if reveal(&handle, &label) {
+                    exit_past_lan(&handle, &label);
+                }
+            });
+        }
+        _ => {}
+    });
     let on_click = label.to_owned();
-    builder
-        .on_menu_event(move |app, event| match event.id().as_ref() {
-            "open" => show_window(app, &on_menu),
-            "exit" => {
-                show_window(app, &on_menu);
-                exit_past_lan(app, &on_menu);
-            }
-            _ => {}
-        })
-        .on_tray_icon_event(move |tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                show_window(tray.app_handle(), &on_click);
-            }
-        })
-        .build(app)?;
-    Ok(())
+    tray.on_tray_icon_event(move |tray, event| {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } = event
+        {
+            show_window(tray.app_handle(), &on_click);
+        }
+    });
+    Ok(tray)
 }
 
-/// Shows window `label` in front and removes the tray icon (it exists only
-/// while the window is hidden). Also used by a second launch.
+/// Shows window `label` in front and, once it is seen shown, hides the
+/// tray icon. Also used by a second launch. Done later on the main thread
+/// as one step, so it cannot interleave with a hide to the tray.
 pub fn show_window<R: Runtime>(app: &AppHandle<R>, label: &str) {
-    if let Some(window) = app.get_webview_window(label) {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
-    // Later on the main thread: this may run in the tray icon's own event.
     let handle = app.clone();
+    let label = label.to_owned();
     let _ = app.run_on_main_thread(move || {
-        let _ = handle.remove_tray_by_id(TRAY_ID);
+        reveal(&handle, &label);
     });
+}
+
+/// Shows window `label` in front. Answers whether it is shown; only then
+/// is the tray icon hidden, and a window that failed to show keeps it.
+/// Main thread only.
+fn reveal<R: Runtime>(app: &AppHandle<R>, label: &str) -> bool {
+    let Some(window) = app.get_webview_window(label) else {
+        return false;
+    };
+    let show = window.show();
+    if let Err(error) = &show {
+        eprintln!("window not shown: {error}");
+    }
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    // Seen right before the icon goes, on the same thread as any hide.
+    let shown = shown_after(show.is_ok(), window.is_visible().ok());
+    if shown {
+        if let Some(tray) = app.tray_by_id(TRAY_ID) {
+            let _ = tray.set_visible(false);
+        }
+    }
+    shown
 }
 
 /// The webview's answer to confirmation `id`: `shown`, then `discard` or
 /// `cancel` to a Candidate, `tray`, `exit` or `cancel` to the LAN
-/// question. `discard` starts the exit, which discards the Candidate.
+/// question. `discard` starts the exit, which discards the Candidate. A
+/// `tray` that could not hide the window fails with [`TRAY_UNAVAILABLE`]
+/// or [`TRAY_HIDE_FAILED`]: the window stays shown and serving. A sync
+/// command: it runs on the main thread.
 #[tauri::command]
 pub fn app_close_reply<R: Runtime>(
     app: AppHandle<R>,
@@ -427,7 +540,7 @@ pub fn app_close_reply<R: Runtime>(
 ) -> Result<(), String> {
     let reply = Reply::parse(&reply).ok_or("invalid_reply")?;
     let outcome = guard.reply(id, reply)?;
-    follow(&app, window.label(), outcome);
+    follow(&app, window.label(), outcome)?;
     Ok(())
 }
 
@@ -604,6 +717,42 @@ mod tests {
             guard.request_window(CloseCheck::Candidate, true),
             PromptKind::LanServing,
         );
+    }
+
+    /// #499: without a tray icon the window is not hidden, and a window
+    /// that cannot be hidden takes the icon back.
+    #[test]
+    fn hiding_to_the_tray_needs_the_icon_and_takes_it_back_on_failure() {
+        use std::cell::Cell;
+        let hidden = Cell::new(false);
+        let taken_back = Cell::new(false);
+        let run = |prepare: Result<(), &str>, hide: Result<(), &'static str>| {
+            hidden.set(false);
+            taken_back.set(false);
+            hide_behind_tray(
+                || prepare,
+                || {
+                    hidden.set(true);
+                    hide
+                },
+                |_| taken_back.set(true),
+            )
+        };
+        assert_eq!(run(Err("no tray"), Ok(())), Err(TRAY_UNAVAILABLE));
+        assert!(!hidden.get() && !taken_back.get());
+        assert_eq!(run(Ok(()), Err("no hide")), Err(TRAY_HIDE_FAILED));
+        assert!(hidden.get() && taken_back.get());
+        assert_eq!(run(Ok(()), Ok(())), Ok(()));
+        assert!(hidden.get() && !taken_back.get());
+    }
+
+    /// #499: the tray icon goes only once the window is seen shown.
+    #[test]
+    fn the_tray_icon_goes_only_when_the_window_is_seen_shown() {
+        assert!(shown_after(true, Some(true)));
+        assert!(!shown_after(false, Some(true)));
+        assert!(!shown_after(true, Some(false)));
+        assert!(!shown_after(true, None));
     }
 
     #[test]

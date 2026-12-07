@@ -71,6 +71,20 @@
 </Modal>
 
 <Modal
+  open={view?.kind === "tray_failed"}
+  title="トレイに移せませんでした"
+  width="420px"
+  onclose={() => confirmation.dismiss()}
+>
+  <div class="close-confirm">
+    <p role="alert">{view?.kind === "tray_failed" ? view.message : ""}</p>
+    <div class="actions">
+      <button type="button" onclick={() => confirmation.dismiss()}>OK</button>
+    </div>
+  </div>
+</Modal>
+
+<Modal
   open={view?.kind === "waiting" || view?.kind === "discarding"}
   title="終了しています"
   width="420px"

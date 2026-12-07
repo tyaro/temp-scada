@@ -9,6 +9,10 @@
 // ("lan_serving"): keep serving from the tray (`tray`), go on to the exit
 // (`exit`, then the questions above) or stay (`cancel`). Unacknowledged,
 // the host keeps serving from the tray.
+//
+// #499: a `tray` the host could not carry out (no tray icon, or the window
+// would not hide) fails with the reason; the window stays, and the reason is
+// shown ("tray_failed") until dismissed.
 
 export const CLOSE_EVENT = "scada:close";
 
@@ -23,7 +27,16 @@ export type CloseView =
   | { kind: "candidate"; id: number }
   | { kind: "waiting" }
   | { kind: "discarding"; id: number }
+  | { kind: "tray_failed"; message: string }
   | undefined;
+
+/** Why the window did not go to the tray, by the host's reason. */
+export const TRAY_FAILURES: Record<string, string> = {
+  tray_unavailable:
+    "トレイのアイコンを作れなかったため、窓を隠さずに残しました。server は提供を続けています。",
+  tray_hide_failed:
+    "窓を隠せなかったため、トレイに移しませんでした。server は提供を続けています。",
+};
 
 type Invoke = (
   command: string,
@@ -48,6 +61,8 @@ export interface CloseConfirmation {
    * the LAN question keep serving from the tray, go on to the exit, or stay.
    */
   answer(reply: CloseReply): Promise<void>;
+  /** Close the notice that the window did not go to the tray. */
+  dismiss(): void;
   dispose(): void;
 }
 
@@ -93,13 +108,26 @@ export function createCloseConfirmation(
       );
       try {
         await invoke("app_close_reply", { id: asked.id, reply });
-      } catch {
+      } catch (error) {
+        const failure =
+          reply === "tray" && typeof error === "string"
+            ? TRAY_FAILURES[error]
+            : undefined;
+        // The window stayed: say why, unless a newer question is shown.
+        if (failure !== undefined) {
+          if (view === undefined)
+            show({ kind: "tray_failed", message: failure });
+          return;
+        }
         // A newer question replaced it, or the exit already started: the
         // host's latest event decides what is shown. Only this answer's
         // own notice is dropped.
         if (view?.kind === "discarding" && view.id === asked.id)
           show(undefined);
       }
+    },
+    dismiss() {
+      if (view?.kind === "tray_failed") show(undefined);
     },
     dispose() {
       disposed = true;

@@ -4,6 +4,7 @@ import {
   createCloseConfirmation,
   type ClosePrompt,
   type CloseView,
+  TRAY_FAILURES,
 } from "./close";
 
 function setup(reply: (args: Record<string, unknown>) => Promise<unknown>) {
@@ -131,4 +132,39 @@ it("goes on to the Candidate after exit on the LAN question", async () => {
   // The LAN answers do not fit a Candidate.
   await t.confirmation.answer("tray");
   expect(t.calls.at(-1)).toEqual({ id: 10, reply: "shown" });
+});
+
+it("shows why the window did not go to the tray and keeps it (#499)", async () => {
+  for (const reason of ["tray_unavailable", "tray_hide_failed"]) {
+    const t = setup(async (args) => {
+      if (args.reply === "tray") throw reason;
+      return null;
+    });
+    await t.emit({ id: 11, kind: "lan_serving" });
+    await t.confirmation.answer("tray");
+    expect(t.views.at(-1)).toEqual({
+      kind: "tray_failed",
+      message: TRAY_FAILURES[reason],
+    });
+    // Nothing more to answer; the notice is only closed.
+    await t.confirmation.answer("exit");
+    expect(t.calls).toHaveLength(2);
+    t.confirmation.dismiss();
+    expect(t.views.at(-1)).toBeUndefined();
+  }
+});
+
+it("does not cover a newer question with the tray failure", async () => {
+  let refuse: (reason: unknown) => void = () => {};
+  const t = setup((args) =>
+    args.reply === "tray"
+      ? new Promise((_, reject) => (refuse = reject))
+      : Promise.resolve(null),
+  );
+  await t.emit({ id: 12, kind: "lan_serving" });
+  const tray = t.confirmation.answer("tray");
+  await t.emit({ id: 13, kind: "lan_serving" });
+  refuse("tray_unavailable");
+  await tray;
+  expect(t.views.at(-1)).toEqual({ kind: "lan_serving", id: 13 });
 });

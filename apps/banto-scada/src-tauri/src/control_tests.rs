@@ -224,7 +224,20 @@ fn the_close_confirmation_is_answered_over_ipc() {
     assert_eq!(reply(lan.id, "tray"), Ok(Value::Null));
     assert_eq!(reply(lan.id, "exit"), Err(json!("stale_prompt")));
     assert!(app.tray_by_id(close::TRAY_ID).is_some());
-    // Shown again (the tray's 開く, a second launch): the tray icon goes.
+    // Shown again (the tray's 開く, a second launch): the tray icon is
+    // hidden, not removed. Hidden and shown again and again, the icon (and
+    // its app-wide menu handler, so the 終了 runs once) is made once (#499).
     close::show_window(app.handle(), webview.label());
-    assert!(app.tray_by_id(close::TRAY_ID).is_none());
+    assert!(app.tray_by_id(close::TRAY_ID).is_some());
+    for _ in 0..3 {
+        let Decision::Ask(lan) = app
+            .state::<CloseGuard>()
+            .request_window(CloseCheck::Close, true)
+        else {
+            panic!("LAN not asked");
+        };
+        assert_eq!(reply(lan.id, "tray"), Ok(Value::Null));
+        close::show_window(app.handle(), webview.label());
+    }
+    assert_eq!(app.state::<CloseGuard>().trays_built(), 1);
 }
