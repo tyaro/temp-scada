@@ -532,6 +532,10 @@ const reasonTexts: Record<string, string> = {
   hub_unsupported: "Hub が書込みに対応していません",
   no_write_key: "書き用キーが登録されていません",
   busy: "別の書込みを送信中です",
+  // 札掛け（equipment-tagout §5、#315）
+  tagged_out: "操作禁止の札が掛かっています",
+  tag_unknown:
+    "札を確かめられないため書けません（scada-server に接続できません）",
   record_failed: "実行記録に書けません",
   invalid_operator: "利用者名を送れません",
   auth_changed: "利用者または権限が変わりました",

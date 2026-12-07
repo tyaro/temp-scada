@@ -18,6 +18,7 @@ import {
 } from "./operation";
 import type { SlotPresentation } from "./slot-presentation";
 import type { BatchHost } from "./operation-batch";
+import type { TagoutHost } from "./tagout";
 
 /** Runtime の host（command `operation_view`・`operation_write`）と、起動時の Project。 */
 export interface OperationHost {
@@ -29,6 +30,11 @@ export interface OperationHost {
   write(request: OperationWriteRequest): Promise<WriteResult>;
   /** 選んで一括（screen-write-entry §6、#312 W4d）。無ければ一括のボタンは押せない。 */
   batch?: BatchHost;
+  /**
+   * 札掛け（equipment-tagout §7・§8、#315 T3b）。無ければ小窓の札の欄は空欄の
+   * まま。Runtime は server の札、Editor は模擬の札。
+   */
+  tagout?: TagoutHost;
 }
 
 type Invoke = (
@@ -41,12 +47,14 @@ export function createOperationHost(
   projectId: string,
   projectDigest: string,
   batch?: BatchHost,
+  tagout?: TagoutHost,
 ): OperationHost {
   return {
     simulated: false,
     projectId,
     projectDigest,
     batch,
+    tagout,
     view: async (equipmentId) =>
       (await invoke("operation_view", {
         request: { equipmentId },

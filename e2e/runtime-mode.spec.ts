@@ -97,6 +97,10 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         histories: [] as Record<string, unknown>[],
         /** Milliseconds `operation_key_status` takes to answer. */
         keyStatusDelayMs: 0,
+        /** The server's tags (`tagout_list`, #315 T3b). */
+        tags: [] as Record<string, any>[],
+        /** When set, the tag-out commands reject with this code. */
+        tagoutError: null as null | string,
         seq: 1,
         starts: [] as Record<string, unknown>[],
         acks: [] as unknown[],
@@ -556,6 +560,40 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                         authDisabled: true,
                         hasAdmin: true,
                       };
+              case "tagout_list":
+                if (host.tagoutError)
+                  throw { code: host.tagoutError, message: "" };
+                return { tagout: { state: "ready" }, tags: host.tags };
+              case "tagout_place": {
+                if (host.tagoutError)
+                  throw { code: host.tagoutError, message: "" };
+                const request = args!.request;
+                const tag = {
+                  id: `tag-${host.tags.length + 1}`,
+                  projectId: request.projectId,
+                  equipmentId: request.equipmentId,
+                  equipmentCode: "P-101",
+                  placedBy: "未ログイン",
+                  placedAtMs: Date.now(),
+                  placedFrom: { name: "server の端末" },
+                  reason: request.reason,
+                  targets: [],
+                };
+                host.tags.push(tag);
+                host.emit("tagout_changed", null);
+                return tag;
+              }
+              case "tagout_remove": {
+                if (host.tagoutError)
+                  throw { code: host.tagoutError, message: "" };
+                const index = host.tags.findIndex(
+                  (t) => t.id === args!.request.tagId,
+                );
+                if (index < 0) throw { code: "tag_changed", message: "" };
+                const [removed] = host.tags.splice(index, 1);
+                host.emit("tagout_changed", null);
+                return removed;
+              }
               case "server_status":
                 return options.server;
               case "server_terminals":
@@ -2454,6 +2492,115 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     await expect(notice).toContainText(
       "結果不明。現在値と実行記録を確認してください",
     );
+  });
+});
+
+test.describe("the faceplate's tag-out (#315 T3b)", () => {
+  const pump = "[data-equipment-link='0199f700-0000-7000-8000-000000000002']";
+
+  test("until the host checks writes, Runtime shows why it cannot place or remove a tag", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.goto("/runtime.html");
+    await page.locator(pump).first().click();
+    const rows = page.getByRole("region", { name: "機器の操作" });
+    await expect(
+      rows.getByRole("button", { name: "運転", exact: true }),
+    ).toBeEnabled();
+
+    // T2 の前の札は書込みを止めないので、掛け外しは送らず、すべての端末を
+    // 止めるとも書かない（#492 オーナー）。
+    await rows.getByRole("button", { name: "札を掛ける" }).click();
+    const place = page.getByRole("dialog", { name: "札を掛ける" });
+    await expect(place.locator("[data-tagout-locked]")).toContainText(
+      "この段階の札は書込みを止めない",
+    );
+    await expect(place.locator("[data-tagout-note]")).toHaveCount(0);
+    await expect(place.getByRole("button", { name: "掛ける" })).toBeDisabled();
+    await place.getByRole("button", { name: "取消" }).click();
+    await expect(place).toBeHidden();
+    expect(
+      await page.evaluate(() =>
+        (window as any).__runtimeHost.calls.includes("tagout_place"),
+      ),
+    ).toBe(false);
+  });
+
+  test("a tag placed elsewhere shows up through tagout_changed", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.goto("/runtime.html");
+    await page.locator(pump).first().click();
+    const rows = page.getByRole("region", { name: "機器の操作" });
+    await expect(
+      rows.getByRole("button", { name: "札を掛ける" }),
+    ).toBeVisible();
+    // 別の端末が掛けた札が server の知らせで届く。
+    await page.evaluate((projectId) => {
+      const host = (window as any).__runtimeHost;
+      host.tags.push({
+        id: "tag-b",
+        projectId,
+        equipmentId: "0199f700-0000-7000-8000-000000000002",
+        equipmentCode: "P-101",
+        placedBy: "未ログイン",
+        placedAtMs: Date.now(),
+        placedFrom: { id: "t-b", name: "B 端末" },
+        reason: "別の端末で点検",
+        targets: [],
+      });
+      host.emit("tagout_changed", null);
+    }, sample.manifest.projectId);
+    await expect(rows.locator("[data-tagout-tag]")).toHaveAccessibleName(
+      "札: 未ログイン・別の端末で点検",
+    );
+    await expect(rows.locator("[data-operation-disabled]")).toContainText(
+      "操作禁止の札が掛かっています（未ログイン・",
+    );
+    await expect(
+      rows.getByRole("button", { name: "運転", exact: true }),
+    ).toBeDisabled();
+
+    // 外す小窓は札の中身を見せるが、この段階では送らない。
+    await rows.locator("[data-tagout-tag]").click();
+    const remove = page.getByRole("dialog", { name: "札を外す" });
+    await expect(remove).toContainText("B 端末");
+    await expect(remove.locator("[data-tagout-locked]")).toBeVisible();
+    await expect(remove.getByRole("button", { name: "外す" })).toBeDisabled();
+  });
+
+  test("tags that cannot be read stop the rows", async ({ page }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.addInitScript(() => {
+      // 読込より前に失敗させる（init script は mock の後に走る）。
+      (window as any).__runtimeHost.tagoutError = "unreachable";
+    });
+    await page.goto("/runtime.html");
+    await page.locator(pump).first().click();
+    const rows = page.getByRole("region", { name: "機器の操作" });
+    await expect(rows.locator("[data-tagout-unknown]")).toHaveText(
+      "札を確かめられません",
+    );
+    await expect(rows.locator("[data-operation-disabled]")).toHaveText(
+      "札を確かめられないため書けません（scada-server に接続できません）",
+    );
+    await expect(
+      rows.getByRole("button", { name: "運転", exact: true }),
+    ).toBeDisabled();
+
+    // 読み直すと、server に届けば札の欄と操作の行が戻る（#492 Codex）。
+    await page.evaluate(() => {
+      (window as any).__runtimeHost.tagoutError = null;
+    });
+    await rows.locator("[data-tagout-retry]").click();
+    await expect(
+      rows.getByRole("button", { name: "札を掛ける" }),
+    ).toBeVisible();
+    await expect(
+      rows.getByRole("button", { name: "運転", exact: true }),
+    ).toBeEnabled();
   });
 });
 

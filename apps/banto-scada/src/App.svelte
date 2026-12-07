@@ -353,6 +353,7 @@
     emptySimulation,
     simulatedReadContext,
   } from "./lib/operation-simulation";
+  import { createSimulatedTagoutHost } from "./lib/tagout";
   import { simulationForAdoption } from "./lib/sample-simulation";
   import type { PressWriteRequest } from "./lib/press-write";
   import { batchTable } from "./lib/operation-batch";
@@ -1103,13 +1104,26 @@
   );
   // 模擬の一括と単発は busy の門を共有する（#475 レビュー、#312 W4d）。
   const simulatedGate = createSimulatedWriteGate();
+  // 札掛けの模擬（equipment-tagout §8、#315 T3b）。webview のメモリに持ち、
+  // Project の採用・モードの切替で消す。模擬の書込みも模擬の札で拒む。
+  const simulatedTagout = createSimulatedTagoutHost({
+    equipmentCode: (projectId, equipmentId) =>
+      projectId === project.manifest.projectId
+        ? (project.equipment?.find((item) => item.id === equipmentId)?.code ??
+          null)
+        : null,
+  });
+  const simulatedTagged = (equipmentId: string) =>
+    simulatedTagout.tagged(project.manifest.projectId, equipmentId);
   const simulatedOperations = createSimulatedOperationHost({
     project: () => project,
     simulation: () => simulation,
     readsHub: () => !!readSource,
     update: (next) => (simulation = next),
     gate: simulatedGate,
+    tagged: simulatedTagged,
   });
+  simulatedOperations.tagout = simulatedTagout;
   // projectId は getter なので広げずに足す。
   simulatedOperations.batch = createSimulatedBatchHost({
     project: () => project,
@@ -1117,6 +1131,12 @@
     readsHub: () => !!readSource,
     update: (next) => (simulation = next),
     gate: simulatedGate,
+    tagged: simulatedTagged,
+  });
+  // モードを替えたら模擬の札を消す（§8）。
+  $effect(() => {
+    void mode;
+    untrack(() => simulatedTagout.reset());
   });
   const catalogController = createCatalogController(
     () => project,
@@ -1543,6 +1563,7 @@
     // #311 F2a: 模擬値は採用した Project ごとに作り直す。初期値を持つサンプル
     // （計器のサンプル）だけ SIM の初期値を入れ、ほかは空にする。
     simulation = simulationForAdoption(next, source, Date.now());
+    simulatedTagout.reset();
     recordingTrend.closeHistory();
     runtimeWindows.closeAlarmList();
     recordingManagementOpen = null;

@@ -18,8 +18,13 @@
     panel,
     controls,
     notices,
+    tag,
   }: {
     panel: FaceplatePanel;
+    /**
+     * 段 1 の左の札の欄（equipment-tagout §7、#315 T3b）。無ければ空欄の枠。
+     */
+    tag?: Snippet;
     /**
      * 1 つの slot の操作（`FaceplateControlPart`）。段 5 は `open`・`status`
      * （閉じても送信中・結果・応答を失った注意は消さない）、段 7 は
@@ -68,12 +73,16 @@
   data-faceplate-kind={panel.kind}
 >
   <div class="step head-row" data-faceplate-step="1">
-    <!-- 札掛けの欄（#315 まで空欄）。 -->
-    <div
-      class="tag-space"
-      data-faceplate-tag-space
-      title="札掛け（未対応）"
-    ></div>
+    <!-- 札掛けの欄（#315）。札の host が無い読むだけの盤面では空欄。 -->
+    {#if tag}
+      <div class="tag-cell" data-faceplate-tag-space>{@render tag()}</div>
+    {:else}
+      <div
+        class="tag-space"
+        data-faceplate-tag-space
+        title="札掛け（操作できる小窓で使えます）"
+      ></div>
+    {/if}
     {#if panel.badge}
       <span
         class="badge"
@@ -232,6 +241,10 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+  }
+  .tag-cell {
+    min-width: 40px;
+    max-width: 75%;
   }
   .tag-space {
     width: 40px;

@@ -36,6 +36,7 @@
   import RuntimeOperator from "./RuntimeOperator.svelte";
   import { createOperationHost } from "../../lib/operation-faceplate";
   import { createBatchHost } from "../../lib/operation-batch";
+  import { createTagoutHost } from "../../lib/tagout";
   import OperationSettingsWindow from "./OperationSettingsWindow.svelte";
   import OperationHistoryWindow from "./OperationHistoryWindow.svelte";
   import ServerEntry from "../server/ServerEntry.svelte";
@@ -93,6 +94,11 @@
           createBatchHost(
             (command, args) => invoke(command, args),
             (event, handler) => getCurrentWebview().listen(event, handler),
+          ),
+          // 札掛け（#315 T3b）: 札は server が持ち、host の知らせで読み直す。
+          createTagoutHost(
+            (command, args) => invoke(command, args),
+            (event, handler) => listen(event, handler),
           ),
         )
       : undefined,
