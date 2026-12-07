@@ -60,7 +60,7 @@ fn a_local_terminal_embeds_the_core_in_both_modes() {
 #[test]
 fn a_shared_setting_is_saved_for_the_next_start_and_never_embeds() {
     let dir = TempDir::new();
-    let shared = json!({"mode": "shared", "url": "https://scada-a.local:8740", "serviceId": SERVICE_ID, "certificateFingerprint": FINGERPRINT});
+    let shared = json!({"mode": "shared", "url": "https://192.168.1.10:8740", "serviceId": SERVICE_ID, "certificateFingerprint": FINGERPRINT});
     {
         let (app, webview) = app(&dir, AppMode::Editor, "editor");
         assert_eq!(
@@ -90,8 +90,8 @@ fn a_shared_setting_is_saved_for_the_next_start_and_never_embeds() {
     let status = status(&webview);
     assert_eq!(status["mode"], json!("shared"));
     assert_eq!(status["state"], json!("disconnected"));
-    // An https URL waits for the TLS route (S9b-4).
-    assert_eq!(status["reason"], json!("invalid_setting"));
+    // The pinned https URL is usable; this terminal is not registered yet.
+    assert_eq!(status["reason"], json!("not_registered"));
     assert_eq!(status["target"]["serviceId"], json!(SERVICE_ID));
     assert!(status.get("server").is_none());
     assert!(!dir.0.join("server").exists());
@@ -100,7 +100,7 @@ fn a_shared_setting_is_saved_for_the_next_start_and_never_embeds() {
 #[test]
 fn a_shared_terminal_that_lost_its_setting_embeds_nothing_until_it_is_stored_again() {
     let dir = TempDir::new();
-    let shared = json!({"mode": "shared", "url": "https://scada-a.local:8740", "serviceId": SERVICE_ID, "certificateFingerprint": FINGERPRINT});
+    let shared = json!({"mode": "shared", "url": "https://192.168.1.10:8740", "serviceId": SERVICE_ID, "certificateFingerprint": FINGERPRINT});
     {
         // A first start stores the default (local) and embeds.
         let (app, webview) = app(&dir, AppMode::Editor, "editor");
@@ -156,14 +156,31 @@ fn an_invalid_setting_is_refused_and_a_corrupt_one_embeds_nothing() {
     let dir = TempDir::new();
     {
         let (app, webview) = app(&dir, AppMode::Editor, "editor");
-        for url in ["scada-a", "https://:8740"] {
+        // The last two pass the form but the next start would refuse them
+        // (a name, plain http to another computer): refused before they are
+        // stored, so the setting in use stays (#497 owner).
+        for (url, pin) in [
+            ("scada-a", None),
+            ("https://:8740", None),
+            ("https://scada-a.local:8740", Some(FINGERPRINT)),
+            ("http://192.168.1.10:8731", None),
+        ] {
+            let mut setting = json!({"mode": "shared", "url": url, "serviceId": SERVICE_ID});
+            if let Some(pin) = pin {
+                setting["certificateFingerprint"] = json!(pin);
+            }
             let refused = invoke(
                 &webview,
                 "server_connection_set",
-                json!({"setting": {"mode": "shared", "url": url, "serviceId": SERVICE_ID}}),
+                json!({ "setting": setting }),
             )
             .unwrap_err();
             assert_eq!(refused["code"], json!("invalid_setting"), "{url}");
+            assert_eq!(
+                invoke(&webview, "server_connection_get", json!({})),
+                Ok(json!({"setting": {"mode": "local"}})),
+                "{url}"
+            );
         }
         tauri::async_runtime::block_on(app.state::<ServerHost>().stop());
     }

@@ -61,7 +61,9 @@ use crate::tagout::{CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, Tag
 use crate::terminals::{
     unknown_terminal, EnrollmentCode, RegisterRequest, RegisterResponse, TerminalKey,
 };
-use crate::tls::{certificate_mismatch, is_certificate_refusal, pinned_client_config};
+use crate::tls::{
+    certificate_mismatch, is_certificate_refusal, pinned_client_config, CertificateFingerprint,
+};
 
 /// The longest one request may take: status, register, or establishing a
 /// subscription (status and the WebSocket handshake together). After it the
@@ -91,47 +93,11 @@ impl HttpClient {
     /// followed, so every request (status, register, events) goes to that
     /// address.
     pub fn new(target: &SharedTarget) -> Result<Self, ServerError> {
-        let base = Url::parse(&target.url).map_err(|e| invalid(format!("{}: {e}", target.url)))?;
-        let ip = match base.host() {
-            Some(Host::Ipv4(ip)) => IpAddr::V4(ip),
-            Some(Host::Ipv6(ip)) => IpAddr::V6(ip),
-            // A name, `localhost` included, may resolve elsewhere (hosts
-            // file, DNS): only an address is checked as an address
-            // (#485 owner).
-            Some(Host::Domain(_)) | None => {
-                return Err(invalid(format!(
-                    "{}: the server must be given by its IP address",
-                    target.url
-                )))
-            }
-        };
-        let tls = match (base.scheme(), target.certificate_fingerprint) {
-            ("http", None) if ip.is_loopback() => None,
-            ("http", None) => {
-                return Err(invalid(format!(
-                    "{}: another computer needs https with the certificate fingerprint; plain http is for this computer only",
-                    target.url
-                )))
-            }
-            ("http", Some(_)) => {
-                return Err(invalid(format!(
-                    "{}: a certificate fingerprint needs an https URL",
-                    target.url
-                )))
-            }
-            ("https", Some(pin)) => Some(pinned_client_config(pin)?),
-            ("https", None) => {
-                return Err(invalid(format!(
-                    "{}: https needs the server certificate's fingerprint",
-                    target.url
-                )))
-            }
-            _ => {
-                return Err(invalid(format!(
-                    "{}: the server URL must be http or https",
-                    target.url
-                )))
-            }
+        let route = connection_route(&target.url, target.certificate_fingerprint)?;
+        let (base, ip) = (route.base, route.ip);
+        let tls = match route.pin {
+            Some(pin) => Some(pinned_client_config(pin)?),
+            None => None,
         };
         let port = base
             .port_or_known_default()
@@ -479,6 +445,62 @@ fn error_from_body(status: u16, body: &[u8]) -> ServerError {
             format!("HTTP {status} without the server's error envelope"),
         ),
     }
+}
+
+/// The address and the pin a connection to `url` would use.
+pub(crate) struct ConnectionRoute {
+    pub(crate) base: Url,
+    pub(crate) ip: IpAddr,
+    /// `Some` for `https://` (TLS pinned to it), `None` for loopback `http://`.
+    pub(crate) pin: Option<CertificateFingerprint>,
+}
+
+/// The route rules of [`HttpClient::new`], without connecting: plain HTTP to
+/// a loopback IP address, or HTTPS to an IP address with the certificate's
+/// fingerprint. The terminal's setting is checked with the same rules before
+/// it is stored, so a setting the next start would refuse is never saved
+/// over the current one (#497 owner).
+pub(crate) fn connection_route(
+    url: &str,
+    fingerprint: Option<CertificateFingerprint>,
+) -> Result<ConnectionRoute, ServerError> {
+    let base = Url::parse(url).map_err(|e| invalid(format!("{url}: {e}")))?;
+    let ip = match base.host() {
+        Some(Host::Ipv4(ip)) => IpAddr::V4(ip),
+        Some(Host::Ipv6(ip)) => IpAddr::V6(ip),
+        // A name, `localhost` included, may resolve elsewhere (hosts file,
+        // DNS): only an address is checked as an address (#485 owner).
+        Some(Host::Domain(_)) | None => {
+            return Err(invalid(format!(
+                "{url}: the server must be given by its IP address"
+            )))
+        }
+    };
+    let pin = match (base.scheme(), fingerprint) {
+        ("http", None) if ip.is_loopback() => None,
+        ("http", None) => {
+            return Err(invalid(format!(
+                "{url}: another computer needs https with the certificate fingerprint; plain http is for this computer only"
+            )))
+        }
+        ("http", Some(_)) => {
+            return Err(invalid(format!(
+                "{url}: a certificate fingerprint needs an https URL"
+            )))
+        }
+        ("https", Some(pin)) => Some(pin),
+        ("https", None) => {
+            return Err(invalid(format!(
+                "{url}: https needs the server certificate's fingerprint"
+            )))
+        }
+        _ => {
+            return Err(invalid(format!(
+                "{url}: the server URL must be http or https"
+            )))
+        }
+    };
+    Ok(ConnectionRoute { base, ip, pin })
 }
 
 fn invalid(message: impl Into<String>) -> ServerError {

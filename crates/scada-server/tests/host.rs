@@ -10,9 +10,10 @@ use std::time::Duration;
 use std::net::{IpAddr, Ipv4Addr};
 
 use scada_server::{
-    save_connection_setting, Caller, CertificateFingerprint, ConnectionSetting, EmbeddedHost,
-    ErrorCode, HostPaths, LanApplied, LanListen, LinkState, MemoryKeyStore, NoServiceHost,
-    PlaceTag, ServerError, ServiceId, SharedKeys, TerminalServerState,
+    load_connection_setting, save_connection_setting, Caller, CertificateFingerprint,
+    ConnectionSetting, EmbeddedHost, ErrorCode, HostPaths, LanApplied, LanListen, LinkState,
+    MemoryKeyStore, NoServiceHost, PlaceTag, ServerError, ServiceId, SharedKeys,
+    TerminalServerState, CONNECTION_FILE,
 };
 use support::TempProfile;
 use tokio::sync::watch;
@@ -215,13 +216,41 @@ async fn a_lost_server_is_retried_and_a_wrong_service_is_not_connected() {
 #[tokio::test]
 async fn a_shared_url_on_another_computer_waits_for_tls() {
     let b_dir = TempProfile::new();
-    let b = shared_terminal(
-        &b_dir,
-        "http://192.168.1.10:8731",
-        ServiceId::generate(),
-        Arc::new(MemoryKeyStore::default()),
+    std::fs::create_dir_all(b_dir.path()).unwrap();
+    let local = ConnectionSetting::Local;
+    save_connection_setting(b_dir.path(), &local).unwrap();
+    // Refused before it is stored, so the setting in use stays (#497 owner):
+    // plain http to another computer, and https to a name.
+    let fingerprint = Some(CertificateFingerprint::of(b"x"));
+    for (url, pin) in [
+        ("http://192.168.1.10:8731", None),
+        ("https://scada-a.local:8740", fingerprint),
+    ] {
+        let refused = save_connection_setting(
+            b_dir.path(),
+            &ConnectionSetting::Shared {
+                url: url.into(),
+                service_id: ServiceId::generate(),
+                certificate_fingerprint: pin,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidSetting, "{url}");
+        assert_eq!(load_connection_setting(b_dir.path()).unwrap(), local);
+    }
+    // A file that breaks the rules anyway (edited by hand) is refused by the
+    // connection at start, and nothing is sent.
+    std::fs::write(
+        b_dir.path().join(CONNECTION_FILE),
+        format!(
+            r#"{{"formatVersion":1,"mode":"shared","url":"http://192.168.1.10:8731","serviceId":"{}"}}"#,
+            ServiceId::generate()
+        ),
     )
-    .await;
+    .unwrap();
+    let mut b = EmbeddedHost::launch(&paths(&b_dir), &NoServiceHost);
+    b.start_services(Arc::new(MemoryKeyStore::default()), 0)
+        .await;
     let status = b.status().await;
     assert_eq!(status.state, TerminalServerState::Disconnected);
     assert_eq!(status.reason.as_deref(), Some("invalid_setting"));

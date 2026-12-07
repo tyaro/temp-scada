@@ -249,6 +249,18 @@ fn read_connection_setting(dir: &Path) -> Result<Option<ConnectionSetting>, Serv
 /// running terminal). The file is replaced atomically.
 pub fn save_connection_setting(dir: &Path, setting: &ConnectionSetting) -> Result<(), ServerError> {
     setting.validate()?;
+    // The connection's own route rules too (an IP address; plain http only
+    // to loopback): a setting the next start would refuse is not stored over
+    // the current one (#497 owner). A file read at start that breaks them is
+    // reported by the connection as `invalid_setting`.
+    if let ConnectionSetting::Shared {
+        url,
+        certificate_fingerprint,
+        ..
+    } = setting
+    {
+        crate::http_client::connection_route(url, *certificate_fingerprint)?;
+    }
     let body = serde_json::to_vec_pretty(&ConnectionFile::new(setting))
         .map_err(|e| ServerError::storage("cannot encode the connection setting", e))?;
     let tmp = dir.join(CONNECTION_TMP_FILE);
@@ -991,7 +1003,7 @@ mod tests {
 
     fn shared() -> ConnectionSetting {
         ConnectionSetting::Shared {
-            url: "https://scada-a.local:8740".into(),
+            url: "https://192.168.1.10:8740".into(),
             service_id: "0190a0b0-0000-7000-8000-000000000001".parse().unwrap(),
             certificate_fingerprint: Some(fingerprint()),
         }
@@ -1047,7 +1059,7 @@ mod tests {
             json!({
                 "formatVersion": 1,
                 "mode": "shared",
-                "url": "https://scada-a.local:8740",
+                "url": "https://192.168.1.10:8740",
                 "serviceId": "0190a0b0-0000-7000-8000-000000000001",
                 "certificateFingerprint": FINGERPRINT,
             })
@@ -1056,7 +1068,7 @@ mod tests {
         assert_eq!(
             plan_launch(Ok(&shared()), &Probe(ServiceState::NotInstalled)),
             LaunchPlan::Connect {
-                url: "https://scada-a.local:8740".into(),
+                url: "https://192.168.1.10:8740".into(),
                 service_id: "0190a0b0-0000-7000-8000-000000000001".parse().unwrap(),
                 certificate_fingerprint: Some(fingerprint()),
             }
@@ -1149,7 +1161,7 @@ mod tests {
     #[test]
     fn host_urls_are_accepted() {
         for url in [
-            "https://scada-a.local:8740",
+            "https://192.168.1.10:8740",
             "http://127.0.0.1:8740/",
             "https://[::1]:8740",
         ] {
@@ -1227,7 +1239,7 @@ mod tests {
         assert_eq!(status.reason.as_deref(), Some(NOT_CONNECTED));
         assert_eq!(
             status.target.unwrap().url,
-            "https://scada-a.local:8740".to_owned()
+            "https://192.168.1.10:8740".to_owned()
         );
     }
 
