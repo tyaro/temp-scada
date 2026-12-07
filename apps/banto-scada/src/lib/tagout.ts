@@ -382,7 +382,8 @@ export function formatTagTime(ms: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-function tagoutStateText(state: TagoutState): string {
+/** 札の状態を信じてよくない理由の文。`ready` は空。 */
+export function tagoutStateText(state: TagoutState): string {
   switch (state.state) {
     case "ready":
       return "";
