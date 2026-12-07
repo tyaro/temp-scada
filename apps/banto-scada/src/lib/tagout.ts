@@ -430,11 +430,17 @@ export function createTagoutMirror(
     snapshot = next;
     onUpdate(snapshot);
   };
+  // 購読の登録が済む前の変化は知らせが来ないので、登録が済んだらもう一度
+  // 読む（最初の読みはすぐ出すために先に始める。#491 Codex）。
   void host
     .onChange(() => void refresh())
     .then((stop) => {
-      if (stopped) stop();
-      else unlisten = stop;
+      if (stopped) {
+        stop();
+        return;
+      }
+      unlisten = stop;
+      void refresh();
     });
   void refresh();
   return {

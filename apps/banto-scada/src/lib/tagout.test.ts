@@ -235,10 +235,12 @@ describe("createTagoutMirror", () => {
     expect(mirror.current()).toEqual({ kind: "loading" });
     await Promise.resolve();
     fire();
-    expect(answers).toHaveLength(2);
+    // 最初の読み・登録の後の読み・知らせの読み。
+    expect(answers).toHaveLength(3);
     // 新しい読み直しが先に答え、遅れた古い答えは捨てる。
-    answers[1]({ tagout: { state: "ready" }, tags: [tag()] });
+    answers[2]({ tagout: { state: "ready" }, tags: [tag()] });
     await new Promise((r) => setTimeout(r, 0));
+    answers[1]({ tagout: { state: "ready" }, tags: [] });
     answers[0]({ tagout: { state: "ready" }, tags: [] });
     await new Promise((r) => setTimeout(r, 0));
     expect(seen).toHaveLength(1);
@@ -246,6 +248,30 @@ describe("createTagoutMirror", () => {
     if (mirror.current().kind === "loaded") {
       expect((mirror.current() as { list: TagList }).list.tags).toHaveLength(1);
     }
+    mirror.stop();
+  });
+
+  it("reads again once the listener is registered", async () => {
+    let tags: EquipmentTag[] = [];
+    let registered: () => void = () => {};
+    const host: TagoutHost = {
+      simulated: false,
+      list: async () => ({ tagout: { state: "ready" }, tags: [...tags] }),
+      place: async () => tag(),
+      remove: async () => tag(),
+      onChange: () =>
+        new Promise((resolve) => {
+          registered = () => resolve(() => {});
+        }),
+    };
+    const mirror = createTagoutMirror(host, () => {});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mirror.current()).toMatchObject({ list: { tags: [] } });
+    // 登録が済む前に掛かった札は知らせが来ない。登録の後の読み直しで追う。
+    tags = [tag()];
+    registered();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mirror.current()).toMatchObject({ list: { tags: [tag()] } });
     mirror.stop();
   });
 
