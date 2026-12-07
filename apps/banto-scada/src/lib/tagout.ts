@@ -157,10 +157,19 @@ export function createTagoutHost(invoke: Invoke, listen: Listen): TagoutHost {
     remove: (request) =>
       call<EquipmentTag>(invoke, "tagout_remove", { request }),
     async onChange(handler) {
-      const stops = await Promise.all([
+      // 片方だけ登録できたときは、それを解いてから失敗を返す（#491 オーナー）。
+      const results = await Promise.allSettled([
         listen(TAGOUT_CHANGED_EVENT, handler),
         listen(SERVER_STATUS_CHANGED_EVENT, handler),
       ]);
+      const stops = results.flatMap((r) =>
+        r.status === "fulfilled" ? [r.value] : [],
+      );
+      const failed = results.find((r) => r.status === "rejected");
+      if (failed) {
+        stops.forEach((stop) => stop());
+        throw (failed as PromiseRejectedResult).reason;
+      }
       return () => stops.forEach((stop) => stop());
     },
   };
@@ -281,11 +290,17 @@ export function createSimulatedTagoutHost(
   };
 }
 
-/** 一覧を読んだ結果。読めなければ `error`。 */
+/**
+ * 一覧を読んだ結果。読めなければ `error`。`tracking` は札の変化の知らせを
+ * 受けられているか（登録が済むまでは `false`。#491 オーナー）。
+ */
 export type TagoutSnapshot =
   | { kind: "loading" }
-  | { kind: "loaded"; list: TagList }
+  | { kind: "loaded"; list: TagList; tracking: boolean }
   | { kind: "failed"; error: TagoutError };
+
+/** 札の変化の知らせを受けられないとき（登録の失敗）の誤りのコード。TS だけ。 */
+export const NOT_TRACKING = "not_tracking";
 
 /** 機器の小窓の札の欄の見え方（§7）。 */
 export type EquipmentTagView =
@@ -320,6 +335,8 @@ export function equipmentTagView(
   if (tag) return { kind: "tagged", tag, checkable };
   if (!checkable)
     return { kind: "unknown", reason: tagoutStateText(list.tagout) };
+  // 知らせを受けられると確かめるまでは、札の無い一覧を信じて押させない。
+  if (!snapshot.tracking) return { kind: "loading" };
   return { kind: "clear" };
 }
 
@@ -384,6 +401,8 @@ export function tagoutErrorText(error: TagoutError): string {
       return "この端末の登録が失効しています";
     case "tag_unknown":
       return "札を確かめられません";
+    case NOT_TRACKING:
+      return "札の変化の知らせを受けられません";
     case "unreachable":
     case "server_stopped":
     default:
@@ -409,6 +428,12 @@ export interface TagoutMirror {
 /**
  * 一覧を読み、host の知らせのたびに読み直して最新の 1 つを持つ。読み直しが
  * 重なったら、後に始めたものの答えだけを採る（遅れた古い答えで戻さない）。
+ *
+ * 最初の読みは表示を速くするため知らせの登録と並べて始めるが、登録が済む
+ * までは `tracking: false` で、札の無い機器を押させない。登録が済んだら読み
+ * 直す（登録の前の変化は知らせが来ない。#491 Codex・オーナー）。登録に失敗
+ * したら `not_tracking` で「札を確かめられません」にし、`refresh` で登録から
+ * やり直す。
  */
 export function createTagoutMirror(
   host: TagoutHost,
@@ -418,34 +443,62 @@ export function createTagoutMirror(
   let latest = 0;
   let stopped = false;
   let unlisten: (() => void) | null = null;
-  const refresh = async () => {
-    const run = ++latest;
-    let next: TagoutSnapshot;
-    try {
-      next = { kind: "loaded", list: await host.list() };
-    } catch (error) {
-      next = { kind: "failed", error: asTagoutError(error) };
-    }
-    if (stopped || run !== latest) return;
+  let listening: "pending" | "ok" | "failed" = "pending";
+  const publish = (next: TagoutSnapshot) => {
     snapshot = next;
     onUpdate(snapshot);
   };
-  // 購読の登録が済む前の変化は知らせが来ないので、登録が済んだらもう一度
-  // 読む（最初の読みはすぐ出すために先に始める。#491 Codex）。
-  void host
-    .onChange(() => void refresh())
-    .then((stop) => {
-      if (stopped) {
-        stop();
-        return;
-      }
-      unlisten = stop;
-      void refresh();
-    });
-  void refresh();
+  const read = async () => {
+    const run = ++latest;
+    let next: TagoutSnapshot;
+    try {
+      const list = await host.list();
+      next = { kind: "loaded", list, tracking: listening === "ok" };
+    } catch (error) {
+      next = { kind: "failed", error: asTagoutError(error) };
+    }
+    if (stopped || run !== latest || listening === "failed") return;
+    publish(next);
+  };
+  const register = () => {
+    listening = "pending";
+    host
+      .onChange(() => void read())
+      .then(
+        (stop) => {
+          if (stopped) {
+            stop();
+            return;
+          }
+          unlisten = stop;
+          listening = "ok";
+          void read();
+        },
+        (error) => {
+          if (stopped) return;
+          listening = "failed";
+          // 進行中の読みの答えで上書きしない。
+          latest++;
+          publish({
+            kind: "failed",
+            error: {
+              code: NOT_TRACKING,
+              message: asTagoutError(error).message,
+            },
+          });
+        },
+      );
+  };
+  register();
+  void read();
   return {
     current: () => snapshot,
-    refresh,
+    async refresh() {
+      if (listening === "failed") {
+        register();
+      }
+      await read();
+    },
     stop() {
       stopped = true;
       unlisten?.();

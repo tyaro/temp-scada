@@ -4,6 +4,7 @@ import {
   createSimulatedTagoutHost,
   createTagoutHost,
   createTagoutMirror,
+  NOT_TRACKING,
   equipmentTagView,
   MAX_TAG_REASON_CHARS,
   normalizeTagReason,
@@ -31,7 +32,11 @@ function tag(overrides: Partial<EquipmentTag> = {}): EquipmentTag {
   };
 }
 
-const loaded = (list: TagList): TagoutSnapshot => ({ kind: "loaded", list });
+const loaded = (list: TagList, tracking = true): TagoutSnapshot => ({
+  kind: "loaded",
+  list,
+  tracking,
+});
 
 describe("normalizeTagReason", () => {
   it("trims and follows the server's rules", () => {
@@ -60,6 +65,17 @@ describe("equipmentTagView", () => {
     expect(equipmentTagView(loaded(list), "p2", "e1")).toEqual({
       kind: "clear",
     });
+  });
+
+  it("does not let a list it cannot follow look clear", () => {
+    const list = { tagout: { state: "ready" as const }, tags: [tag()] };
+    expect(equipmentTagView(loaded(list, false), "p1", "e2")).toEqual({
+      kind: "loading",
+    });
+    // 札のある機器は、知らせを受けられる前でも札を出す。
+    expect(equipmentTagView(loaded(list, false), "p1", "e1").kind).toBe(
+      "tagged",
+    );
   });
 
   it("does not let an untrusted tag state look clear", () => {
@@ -148,6 +164,21 @@ describe("createTagoutHost", () => {
     expect(listened).toEqual([TAGOUT_CHANGED_EVENT, "server_status_changed"]);
     stop();
     expect(stopped).toHaveLength(2);
+  });
+});
+
+describe("createTagoutHost registration", () => {
+  it("undoes a partial registration and reports the refusal", async () => {
+    const stopped: string[] = [];
+    const host = createTagoutHost(
+      async () => undefined,
+      async (event) => {
+        if (event === "server_status_changed") throw new Error("denied");
+        return () => stopped.push(event);
+      },
+    );
+    await expect(host.onChange(() => {})).rejects.toThrow("denied");
+    expect(stopped).toEqual([TAGOUT_CHANGED_EVENT]);
   });
 });
 
@@ -273,6 +304,62 @@ describe("createTagoutMirror", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(mirror.current()).toMatchObject({ list: { tags: [tag()] } });
     mirror.stop();
+  });
+
+  it("does not keep a list it cannot follow and registers again on refresh", async () => {
+    let refuse = true;
+    let registrations = 0;
+    const host: TagoutHost = {
+      simulated: false,
+      list: async () => ({ tagout: { state: "ready" }, tags: [] }),
+      place: async () => tag(),
+      remove: async () => tag(),
+      onChange: async () => {
+        registrations++;
+        if (refuse) throw new Error("denied");
+        return () => {};
+      },
+    };
+    const mirror = createTagoutMirror(host, () => {});
+    await new Promise((r) => setTimeout(r, 0));
+    // 一覧が札なしで読めても、知らせを受けられなければ押させない。
+    expect(mirror.current()).toMatchObject({
+      kind: "failed",
+      error: { code: NOT_TRACKING },
+    });
+    expect(tagBlockText(equipmentTagView(mirror.current(), "p1", "e1"))).toBe(
+      "札を確かめられないため書けません（札の変化の知らせを受けられません）",
+    );
+    refuse = false;
+    await mirror.refresh();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(registrations).toBe(2);
+    expect(mirror.current()).toMatchObject({ kind: "loaded", tracking: true });
+    mirror.stop();
+  });
+
+  it("leaves no listener behind when stopped before the registration ends", async () => {
+    let registered: () => void = () => {};
+    let unlistened = 0;
+    const host: TagoutHost = {
+      simulated: false,
+      list: async () => ({ tagout: { state: "ready" }, tags: [] }),
+      place: async () => tag(),
+      remove: async () => tag(),
+      onChange: () =>
+        new Promise((resolve) => {
+          registered = () => resolve(() => unlistened++);
+        }),
+    };
+    const seen: TagoutSnapshot[] = [];
+    const mirror = createTagoutMirror(host, (s) => seen.push(s));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mirror.current()).toMatchObject({ tracking: false });
+    mirror.stop();
+    registered();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(unlistened).toBe(1);
+    expect(seen).toHaveLength(1);
   });
 
   it("shows a failed read as an error", async () => {
