@@ -11,6 +11,7 @@ use std::time::Duration;
 use tauri::{Listener, Manager};
 
 const SERVICE_ID: &str = "0190a0b0-0000-7000-8000-000000000001";
+const FINGERPRINT: &str = "AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB";
 
 /// Counts [`crate::server::STATUS_CHANGED_EVENT`] emitted by `app`.
 fn status_events(app: &tauri::App<tauri::test::MockRuntime>) -> mpsc::Receiver<()> {
@@ -59,8 +60,7 @@ fn a_local_terminal_embeds_the_core_in_both_modes() {
 #[test]
 fn a_shared_setting_is_saved_for_the_next_start_and_never_embeds() {
     let dir = TempDir::new();
-    let shared =
-        json!({"mode": "shared", "url": "https://scada-a.local:8740", "serviceId": SERVICE_ID});
+    let shared = json!({"mode": "shared", "url": "https://192.168.1.10:8740", "serviceId": SERVICE_ID, "certificateFingerprint": FINGERPRINT});
     {
         let (app, webview) = app(&dir, AppMode::Editor, "editor");
         assert_eq!(
@@ -90,8 +90,8 @@ fn a_shared_setting_is_saved_for_the_next_start_and_never_embeds() {
     let status = status(&webview);
     assert_eq!(status["mode"], json!("shared"));
     assert_eq!(status["state"], json!("disconnected"));
-    // An https URL waits for the TLS route (S9b-4).
-    assert_eq!(status["reason"], json!("invalid_setting"));
+    // The pinned https URL is usable; this terminal is not registered yet.
+    assert_eq!(status["reason"], json!("not_registered"));
     assert_eq!(status["target"]["serviceId"], json!(SERVICE_ID));
     assert!(status.get("server").is_none());
     assert!(!dir.0.join("server").exists());
@@ -100,8 +100,7 @@ fn a_shared_setting_is_saved_for_the_next_start_and_never_embeds() {
 #[test]
 fn a_shared_terminal_that_lost_its_setting_embeds_nothing_until_it_is_stored_again() {
     let dir = TempDir::new();
-    let shared =
-        json!({"mode": "shared", "url": "https://scada-a.local:8740", "serviceId": SERVICE_ID});
+    let shared = json!({"mode": "shared", "url": "https://192.168.1.10:8740", "serviceId": SERVICE_ID, "certificateFingerprint": FINGERPRINT});
     {
         // A first start stores the default (local) and embeds.
         let (app, webview) = app(&dir, AppMode::Editor, "editor");
@@ -157,14 +156,31 @@ fn an_invalid_setting_is_refused_and_a_corrupt_one_embeds_nothing() {
     let dir = TempDir::new();
     {
         let (app, webview) = app(&dir, AppMode::Editor, "editor");
-        for url in ["scada-a", "https://:8740"] {
+        // The last two pass the form but the next start would refuse them
+        // (a name, plain http to another computer): refused before they are
+        // stored, so the setting in use stays (#497 owner).
+        for (url, pin) in [
+            ("scada-a", None),
+            ("https://:8740", None),
+            ("https://scada-a.local:8740", Some(FINGERPRINT)),
+            ("http://192.168.1.10:8731", None),
+        ] {
+            let mut setting = json!({"mode": "shared", "url": url, "serviceId": SERVICE_ID});
+            if let Some(pin) = pin {
+                setting["certificateFingerprint"] = json!(pin);
+            }
             let refused = invoke(
                 &webview,
                 "server_connection_set",
-                json!({"setting": {"mode": "shared", "url": url, "serviceId": SERVICE_ID}}),
+                json!({ "setting": setting }),
             )
             .unwrap_err();
             assert_eq!(refused["code"], json!("invalid_setting"), "{url}");
+            assert_eq!(
+                invoke(&webview, "server_connection_get", json!({})),
+                Ok(json!({"setting": {"mode": "local"}})),
+                "{url}"
+            );
         }
         tauri::async_runtime::block_on(app.state::<ServerHost>().stop());
     }
@@ -198,6 +214,7 @@ fn a_shared_terminal_registers_with_a_code_from_the_server_terminal() {
         &scada_server::ConnectionSetting::Shared {
             url: url.clone(),
             service_id: service_id.as_str().unwrap().parse().unwrap(),
+            certificate_fingerprint: None,
         },
     )
     .unwrap();
@@ -261,4 +278,79 @@ fn wait_until(mut done: impl FnMut() -> bool, what: &str) {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// S9b-4b1: the server's terminal changes its LAN listener and makes a new
+/// certificate through the IPC; both take effect at once and tell both
+/// windows. A shared terminal has none to change.
+#[test]
+fn the_server_terminal_changes_its_lan_listener_at_once() {
+    let dir = TempDir::new();
+    let (a_app, webview) = app(&dir, AppMode::Editor, "editor");
+    let events = status_events(&a_app);
+    assert_eq!(
+        status(&webview)["lan"],
+        json!({"enabled": false, "address": "0.0.0.0", "port": 8740})
+    );
+
+    let on = json!({"setting": {"enabled": true, "address": "127.0.0.1", "port": 0}});
+    let applied = invoke(&webview, "server_lan_set", on.clone()).unwrap();
+    let url = applied["url"].as_str().unwrap().to_owned();
+    assert!(url.starts_with("https://127.0.0.1:"), "{applied}");
+    let first = applied["certificateFingerprint"].clone();
+    assert_eq!(first.as_str().unwrap().len(), 95, "{first}");
+    assert!(applied.get("listenError").is_none(), "{applied}");
+    expect_event(&events, "enabling the LAN");
+    let lan = status(&webview)["lan"].clone();
+    assert_eq!(lan["enabled"], json!(true));
+    assert_eq!(lan["url"], json!(url));
+    assert_eq!(lan["certificateFingerprint"], first);
+
+    let second = invoke(&webview, "server_lan_certificate_regenerate", json!({})).unwrap();
+    assert_ne!(second, first);
+    expect_event(&events, "the new certificate");
+    assert_eq!(status(&webview)["lan"]["certificateFingerprint"], second);
+
+    let off = json!({"setting": {"enabled": false, "address": "127.0.0.1", "port": 0}});
+    assert_eq!(invoke(&webview, "server_lan_set", off), Ok(json!({})));
+    expect_event(&events, "disabling the LAN");
+    let lan = status(&webview)["lan"].clone();
+    assert_eq!(
+        lan,
+        json!({"enabled": false, "address": "127.0.0.1", "port": 0})
+    );
+    tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
+
+    // A shared terminal runs no server: nothing to change.
+    let shared_dir = TempDir::new();
+    scada_server::save_connection_setting(
+        &shared_dir.0,
+        &scada_server::ConnectionSetting::Shared {
+            url: "http://127.0.0.1:1".into(),
+            service_id: SERVICE_ID.parse().unwrap(),
+            certificate_fingerprint: None,
+        },
+    )
+    .unwrap();
+    let (_app, shared) = app(&shared_dir, AppMode::Editor, "editor");
+    for (command, args) in [
+        ("server_lan_set", on.clone()),
+        ("server_lan_certificate_regenerate", json!({})),
+    ] {
+        let refused = invoke(&shared, command, args).unwrap_err();
+        assert_eq!(refused["code"], json!("not_embedded"), "{command}");
+    }
+    assert!(status(&shared).get("lan").is_none());
+
+    // Runtime refuses both before touching the server.
+    let runtime_dir = TempDir::new();
+    let (_app, runtime) = app(&runtime_dir, runtime_mode(&runtime_dir), "runtime");
+    for (command, args) in [
+        ("server_lan_set", on),
+        ("server_lan_certificate_regenerate", json!({})),
+    ] {
+        let refused = invoke(&runtime, command, args).unwrap_err();
+        assert_eq!(refused, json!("editorOnly"), "{command}");
+    }
+    assert_eq!(status(&runtime)["lan"]["enabled"], json!(false));
 }

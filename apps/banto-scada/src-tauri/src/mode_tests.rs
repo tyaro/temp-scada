@@ -109,8 +109,9 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // (`server_register`, `server_enrollment_code_issue`,
     // `server_terminal_revoke`, `server_terminals`), and the tag-out's 5
     // (`tagout_list`, `tagout_history`, `tagout_place`, `tagout_remove`,
-    // `server_tagout_reconcile`).
-    assert_eq!(listed.len(), 89);
+    // `server_tagout_reconcile`), and the LAN listener's 2
+    // (`server_lan_set`, `server_lan_certificate_regenerate`).
+    assert_eq!(listed.len(), 91);
 }
 
 #[test]
@@ -386,6 +387,11 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
             "server_terminal_revoke",
             json!({"id": "0190a0b0-0000-7000-8000-000000000001"}),
         ),
+        (
+            "server_lan_set",
+            json!({"setting": {"enabled": true, "address": "127.0.0.1", "port": 0}}),
+        ),
+        ("server_lan_certificate_regenerate", json!({})),
         ("server_tagout_reconcile", json!({"note": "照合した"})),
     ];
     let named: BTreeSet<&str> = calls.iter().map(|(name, _)| *name).collect();

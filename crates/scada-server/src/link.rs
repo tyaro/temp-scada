@@ -231,9 +231,10 @@ impl SharedLink {
         })
     }
 
-    /// The server's status without the key (it needs none on loopback).
+    /// The server's status, with this terminal's key once registered: the
+    /// LAN's status asks for it, loopback's needs none (S9b-4b1).
     pub(crate) async fn server_status(&self) -> Result<crate::StatusResponse, ServerError> {
-        self.client.status().await
+        self.keyed.as_ref().unwrap_or(&self.client).status().await
     }
 
     /// Registers with a one-time code, keeps the registration, and

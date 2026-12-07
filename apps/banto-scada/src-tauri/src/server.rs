@@ -23,10 +23,21 @@
 //! (connected, disconnected, revoked) and the embedded core's terminal list.
 //! The windows read `server_status` / `server_terminals` again, so the
 //! header follows the link without the status window open (#486 owner).
+//!
+//! S9b-4b1: the embedded core also listens on the LAN (HTTPS) when its
+//! profile enables it; `server_status` shows it as `lan` on the server's
+//! terminal.
+//!
+//! - `server_lan_set` / `server_lan_certificate_regenerate` (Editor only):
+//!   change the LAN listener and make a new certificate. Both take effect
+//!   at once (no restart) and tell both windows by
+//!   [`STATUS_CHANGED_EVENT`]; `not_embedded` on a shared terminal,
+//!   `auth_unavailable` outside the commissioning phase.
 use scada_server::{
-    load_connection_setting, save_connection_setting, ConnectionSetting, EmbeddedHost,
-    EnrollmentCode, HostPaths, NoServiceHost, ServerError, SharedKeys, TerminalClient, TerminalId,
-    TerminalInfo, TerminalServerStatus, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
+    load_connection_setting, save_connection_setting, CertificateFingerprint, ConnectionSetting,
+    EmbeddedHost, EnrollmentCode, HostPaths, LanApplied, LanListen, NoServiceHost, ServerError,
+    SharedKeys, TerminalClient, TerminalId, TerminalInfo, TerminalServerStatus,
+    WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -314,4 +325,44 @@ pub async fn server_terminals(
         )
     })?;
     host.terminals()
+}
+
+/// Changes the LAN listener now (S9b-4b1). An error means nothing changed;
+/// a stored setting that cannot be bound is `Ok` with `listenError`.
+#[tauri::command]
+pub async fn server_lan_set<R: Runtime>(
+    app: AppHandle<R>,
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+    setting: LanListen,
+) -> Result<LanApplied, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let applied = {
+        let mut host = server.host.write().await;
+        let host = host.as_mut().ok_or_else(|| guarded_host_error(&server))?;
+        host.set_lan_listen(setting).await.map_err(Guarded::Inner)?
+    };
+    let _ = app.emit(STATUS_CHANGED_EVENT, ());
+    Ok(applied)
+}
+
+/// Makes a new LAN certificate and returns its fingerprint; the terminals
+/// pinning the old one are refused (`certificate_mismatch`) until their
+/// setting holds the new one.
+#[tauri::command]
+pub async fn server_lan_certificate_regenerate<R: Runtime>(
+    app: AppHandle<R>,
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+) -> Result<CertificateFingerprint, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let fingerprint = {
+        let mut host = server.host.write().await;
+        let host = host.as_mut().ok_or_else(|| guarded_host_error(&server))?;
+        host.regenerate_lan_certificate()
+            .await
+            .map_err(Guarded::Inner)?
+    };
+    let _ = app.emit(STATUS_CHANGED_EVENT, ());
+    Ok(fingerprint)
 }
