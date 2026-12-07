@@ -63,6 +63,9 @@ pub const MAX_TAG_REASON_CHARS: usize = 200;
 pub const MAX_TAG_FIELD_CHARS: usize = 256;
 /// The most targets one tag holds.
 pub const MAX_TAG_TARGETS: usize = 256;
+/// The most history rows one request returns (T1b): a terminal pages no
+/// further than this.
+pub const MAX_TAG_HISTORY_ROWS: u32 = 1000;
 /// The user recorded while the server cannot verify users (design §3-7 of
 /// the core: only the commissioning phase places and removes tags).
 pub const UNAUTHENTICATED_USER: &str = "未ログイン";
@@ -155,6 +158,16 @@ pub struct RemoveTag {
     /// Required unless the remover placed the tag.
     #[serde(default)]
     pub reason: Option<String>,
+}
+
+/// "May this write be sent?": the equipment and the external name the
+/// write resolves to, as the asking terminal's host resolved them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckWrite {
+    pub project_id: String,
+    pub equipment_id: String,
+    pub target: String,
 }
 
 /// The answer to "may this write be sent?".
@@ -354,12 +367,26 @@ impl Tagout {
 
     /// Whether a write to `target` of `equipment_id` in `project_id` may be
     /// sent. `tag_unknown` unless the tag state can be trusted.
+    ///
+    /// An identifier the terminal did not resolve (empty, blank, too long or
+    /// with control characters) is `invalid_request`, never `clear`: a
+    /// resolution that failed on the terminal is not the same answer as a
+    /// valid target without a tag (#489 owner).
     pub(crate) fn check_write(
         &self,
         project_id: &str,
         equipment_id: &str,
         target: &str,
     ) -> Result<WriteCheck, ServerError> {
+        for (name, value) in [
+            ("projectId", project_id),
+            ("equipmentId", equipment_id),
+            ("target", target),
+        ] {
+            if valid_field(name, value)?.trim().is_empty() {
+                return Err(invalid(format!("{name} must not be blank")));
+            }
+        }
         self.usable()?;
         if self.state != TagoutState::Ready {
             return Err(tag_unknown(&self.state));

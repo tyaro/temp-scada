@@ -11,6 +11,10 @@ use std::future::Future;
 use std::time::Duration;
 
 use scada_server::{
+    CheckWrite, PlaceTag, RemoveTag, TagEventKind, TagoutState, WriteCheck, EMBEDDED_TERMINAL_NAME,
+    MAX_TAG_HISTORY_ROWS,
+};
+use scada_server::{
     CursorStep, ErrorCode, EventStream, HttpClient, InProcessClient, ResnapshotReason,
     ServerClient, ServerConfig, ServerCore, ServerError, ServerEvent, ServerPhase, ServerState,
     SubscriptionCursor, SERVICE_FILE,
@@ -26,6 +30,9 @@ struct Running<C> {
 trait Fixture {
     type Client: ServerClient;
 
+    /// The name the server records this client's terminal by.
+    fn terminal_name(&self) -> &'static str;
+
     fn start(
         &self,
         config: ServerConfig,
@@ -36,6 +43,10 @@ struct InProcessFixture;
 
 impl Fixture for InProcessFixture {
     type Client = InProcessClient;
+
+    fn terminal_name(&self) -> &'static str {
+        EMBEDDED_TERMINAL_NAME
+    }
 
     async fn start(&self, config: ServerConfig) -> Result<Running<InProcessClient>, ServerError> {
         let core = ServerCore::start(config)?;
@@ -49,6 +60,10 @@ struct HttpFixture;
 
 impl Fixture for HttpFixture {
     type Client = HttpClient;
+
+    fn terminal_name(&self) -> &'static str {
+        "contract"
+    }
 
     async fn start(&self, config: ServerConfig) -> Result<Running<HttpClient>, ServerError> {
         let core = ServerCore::start(config)?;
@@ -296,6 +311,117 @@ async fn a_stop_discards_unread_events<F: Fixture>(fixture: &F) {
     assert!(events.next_event().await.expect("clean end").is_none());
 }
 
+async fn tags_are_placed_checked_and_removed<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let running = fixture.start(profile.config()).await.expect("start");
+    let client = &running.client;
+    let place = PlaceTag {
+        project_id: "project-1".into(),
+        project_digest: "sha256:0".into(),
+        equipment_id: "e1".into(),
+        equipment_code: "P-101".into(),
+        targets: vec!["T1".into()],
+        reason: "  点検中 ".into(),
+    };
+    let tag = client.place_tag(&place).await.expect("place");
+    assert_eq!(tag.reason, "点検中");
+    assert_eq!(tag.placed_from.name, fixture.terminal_name());
+
+    let list = client.tags().await.expect("list");
+    assert_eq!(list.tagout, TagoutState::Ready);
+    assert_eq!(list.tags, std::slice::from_ref(&tag));
+    let check = |equipment: &str, target: &str| CheckWrite {
+        project_id: "project-1".into(),
+        equipment_id: equipment.into(),
+        target: target.into(),
+    };
+    assert_eq!(
+        client.check_write(&check("e1", "X")).await.expect("check"),
+        WriteCheck::TaggedOut {
+            tag: Box::new(tag.clone())
+        }
+    );
+    assert_eq!(
+        client.check_write(&check("e2", "X")).await.expect("check"),
+        WriteCheck::Clear
+    );
+
+    // An identifier the terminal did not resolve is refused, not `clear`,
+    // while a resolved target without a tag is `clear` (#489 owner).
+    let too_long = "x".repeat(scada_server::MAX_TAG_FIELD_CHARS + 1);
+    for (project, equipment, target) in [
+        ("", "e2", "X"),
+        ("project-1", "", "X"),
+        ("project-1", "e2", ""),
+        ("project-1", "e2", "  "),
+        ("project-1", "e2", "X\n"),
+        ("project-1", "e2", too_long.as_str()),
+    ] {
+        let request = CheckWrite {
+            project_id: project.into(),
+            equipment_id: equipment.into(),
+            target: target.into(),
+        };
+        let error = refused(client.check_write(&request).await, "unresolved");
+        assert_eq!(error.code, ErrorCode::InvalidRequest, "{request:?}");
+    }
+
+    // Refusals come back with their code, the same over every client.
+    let error = refused(client.place_tag(&place).await, "placed twice");
+    assert_eq!(error.code, ErrorCode::AlreadyTagged);
+    let error = refused(
+        client
+            .place_tag(&PlaceTag {
+                reason: " ".into(),
+                ..place.clone()
+            })
+            .await,
+        "empty reason",
+    );
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    let remove = |tag_id| RemoveTag {
+        project_id: "project-1".into(),
+        equipment_id: "e1".into(),
+        tag_id,
+        reason: None,
+    };
+    let other = scada_server::TagId::generate();
+    let error = refused(client.remove_tag(&remove(other)).await, "another tag");
+    assert_eq!(error.code, ErrorCode::TagChanged);
+
+    let removed = client.remove_tag(&remove(tag.id)).await.expect("remove");
+    assert_eq!(removed.id, tag.id);
+    assert!(client.tags().await.expect("list").tags.is_empty());
+    assert_eq!(
+        client.check_write(&check("e1", "T1")).await.expect("check"),
+        WriteCheck::Clear
+    );
+
+    // placed, refused (already tagged), refused (tag changed), removed; the
+    // malformed request is not recorded.
+    let history = client.tag_history(10).await.expect("history");
+    let kinds: Vec<_> = history.iter().map(|e| e.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            TagEventKind::Removed,
+            TagEventKind::Refused,
+            TagEventKind::Refused,
+            TagEventKind::Placed
+        ]
+    );
+    assert!(history
+        .iter()
+        .all(|e| e.terminal.name == fixture.terminal_name()));
+    assert_eq!(client.tag_history(1).await.expect("history").len(), 1);
+    let error = refused(
+        client.tag_history(MAX_TAG_HISTORY_ROWS + 1).await,
+        "too many rows",
+    );
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    running.core.stop();
+}
+
 // ---- the in-process client ----
 
 #[tokio::test]
@@ -373,4 +499,14 @@ async fn http_a_new_instance_leads_to_a_new_snapshot() {
 #[tokio::test]
 async fn http_a_stop_ends_the_subscription() {
     a_stop_ends_the_subscription(&HttpFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_tags_are_placed_checked_and_removed() {
+    tags_are_placed_checked_and_removed(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn http_tags_are_placed_checked_and_removed() {
+    tags_are_placed_checked_and_removed(&HttpFixture).await;
 }
