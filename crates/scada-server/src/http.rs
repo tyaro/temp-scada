@@ -1,12 +1,12 @@
 //! The HTTP API of the server (design §3-2, §3-8, §5; S9b-3).
 //!
 //! [`router`] returns an axum `Router` and binds nothing: the host decides
-//! where it listens (S9b-3 binds loopback only; the LAN listener with TLS
-//! comes with S9b-4).
+//! where it listens: plain HTTP on loopback (S9b-3), and the same router
+//! behind TLS on the LAN when enabled ([`crate::LanListener`], S9b-4a).
 //!
 //! | route                              | authentication                 |
 //! | ---------------------------------- | ------------------------------ |
-//! | `GET /api/v1/status`               | none (loopback)                |
+//! | `GET /api/v1/status`               | none                           |
 //! | `POST /api/v1/terminals/register`  | the enrollment code            |
 //! | `GET /api/v1/events` (WebSocket)   | `Authorization: Bearer <key>`  |
 //! | `GET /api/v1/tagout`               | `Authorization: Bearer <key>`  |
@@ -22,6 +22,10 @@
 //! nothing is recorded for it. Recording a reconciliation stays an
 //! operation of the server's terminal
 //! ([`crate::ServerCore::confirm_tagout_reconciled`]).
+//!
+//! The status needs no key on the LAN either: a terminal reads the
+//! `serviceId` before it sends an enrollment code (design §5.1), and the TLS
+//! pin already keeps it from talking to another server.
 //!
 //! Listing and revoking terminals are operations of the server's terminal
 //! ([`crate::ServerCore::terminals`], [`crate::ServerCore::revoke_terminal`])
@@ -101,6 +105,7 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         | ErrorCode::SettingCorrupt
         | ErrorCode::SettingMissing
         | ErrorCode::WrongService
+        | ErrorCode::CertificateMismatch
         | ErrorCode::ListenFailed
         | ErrorCode::NotRegistered
         | ErrorCode::NotEmbedded

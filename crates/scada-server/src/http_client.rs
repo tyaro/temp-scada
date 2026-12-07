@@ -14,24 +14,36 @@
 //! revocation confirmed: it stops reconnecting with that key and asks for a
 //! new registration (the terminal's connection state, S9b-3b).
 //!
-//! S9b-3 talks plain HTTP to a loopback address only. Plain HTTP to another
-//! host, and HTTPS, are refused until S9b-4 brings the TLS route with the
-//! certificate fingerprint (design §5.1): a code or a key is never sent over
-//! an unauthenticated LAN route.
+//! The routes (design §5.1, S9b-4a):
+//!
+//! - `http://` to a loopback IP address (this computer, the S9b-3 route);
+//! - `https://` to an IP address, with the server certificate's SHA-256
+//!   fingerprint in the target. The TLS handshake accepts only that
+//!   certificate; any other ends the connection before a request is written,
+//!   as `certificate_mismatch`, so a wrong server never receives an
+//!   enrollment code, a terminal key, a subscription or a write. The
+//!   `serviceId` is checked after the fingerprint, as on loopback.
+//!
+//! Anything else (plain HTTP to another computer, a host name, HTTPS without
+//! a fingerprint) is refused by [`HttpClient::new`], before any connection.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
 use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
+use tokio_rustls::rustls::pki_types::ServerName;
+use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{self, Message};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::WebSocketStream;
 use url::{Host, Url};
 
 use crate::api::{ServerEvent, StatusResponse};
@@ -47,6 +59,7 @@ use crate::tagout::{CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, Tag
 use crate::terminals::{
     unknown_terminal, EnrollmentCode, RegisterRequest, RegisterResponse, TerminalKey,
 };
+use crate::tls::{certificate_mismatch, is_certificate_refusal, pinned_client_config};
 
 /// The longest one request may take: status, register, or establishing a
 /// subscription (status and the WebSocket handshake together). After it the
@@ -58,6 +71,10 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone)]
 pub struct HttpClient {
     base: Url,
+    /// The server's address (the URL names an IP address, never a name).
+    addr: SocketAddr,
+    /// The pinned TLS config of an `https://` target.
+    tls: Option<Arc<rustls::ClientConfig>>,
     service_id: ServiceId,
     key: Option<TerminalKey>,
     http: reqwest::Client,
@@ -65,42 +82,74 @@ pub struct HttpClient {
 }
 
 impl HttpClient {
-    /// A client for `target`, without a terminal key yet. Refuses a URL that
-    /// is not plain HTTP to a loopback IP address (S9b-3). Redirects are not
+    /// A client for `target`, without a terminal key yet. Accepts plain
+    /// HTTP to a loopback IP address, and HTTPS to an IP address with the
+    /// certificate's fingerprint (see the module docs); refuses anything
+    /// else with `invalid_setting`, before any connection. Redirects are not
     /// followed, so every request (status, register, events) goes to that
     /// address.
     pub fn new(target: &SharedTarget) -> Result<Self, ServerError> {
         let base = Url::parse(&target.url).map_err(|e| invalid(format!("{}: {e}", target.url)))?;
-        if base.scheme() != "http" {
-            return Err(invalid(format!(
-                "{}: only http to this computer is supported until the TLS route (S9b-4)",
-                target.url
-            )));
-        }
-        let loopback = match base.host() {
-            Some(Host::Ipv4(ip)) => IpAddr::V4(ip).is_loopback(),
-            Some(Host::Ipv6(ip)) => IpAddr::V6(ip).is_loopback(),
+        let ip = match base.host() {
+            Some(Host::Ipv4(ip)) => IpAddr::V4(ip),
+            Some(Host::Ipv6(ip)) => IpAddr::V6(ip),
             // A name, `localhost` included, may resolve elsewhere (hosts
-            // file, DNS): only a loopback address is a loopback route
+            // file, DNS): only an address is checked as an address
             // (#485 owner).
-            Some(Host::Domain(_)) | None => false,
+            Some(Host::Domain(_)) | None => {
+                return Err(invalid(format!(
+                    "{}: the server must be given by its IP address",
+                    target.url
+                )))
+            }
         };
-        if !loopback {
-            return Err(invalid(format!(
-                "{}: another computer needs the TLS route (S9b-4); plain http is for this computer only",
-                target.url
-            )));
-        }
+        let tls = match (base.scheme(), target.certificate_fingerprint) {
+            ("http", None) if ip.is_loopback() => None,
+            ("http", None) => {
+                return Err(invalid(format!(
+                    "{}: another computer needs https with the certificate fingerprint; plain http is for this computer only",
+                    target.url
+                )))
+            }
+            ("http", Some(_)) => {
+                return Err(invalid(format!(
+                    "{}: a certificate fingerprint needs an https URL",
+                    target.url
+                )))
+            }
+            ("https", Some(pin)) => Some(pinned_client_config(pin)?),
+            ("https", None) => {
+                return Err(invalid(format!(
+                    "{}: https needs the server certificate's fingerprint",
+                    target.url
+                )))
+            }
+            _ => {
+                return Err(invalid(format!(
+                    "{}: the server URL must be http or https",
+                    target.url
+                )))
+            }
+        };
+        let port = base
+            .port_or_known_default()
+            .ok_or_else(|| invalid(format!("{}: no port", target.url)))?;
         // No redirects: a redirect would resend a code or a key to a
         // destination whose address and serviceId were never checked
         // (#485 Codex).
-        let http = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(reqwest::redirect::Policy::none());
+        if let Some(tls) = &tls {
+            builder = builder.tls_backend_preconfigured(rustls::ClientConfig::clone(tls));
+        }
+        let http = builder
             .build()
             .map_err(|e| ServerError::new(ErrorCode::Internal, format!("http client: {e}")))?;
         Ok(Self {
             base,
+            addr: SocketAddr::new(ip, port),
+            tls,
             service_id: target.service_id,
             key: None,
             http,
@@ -143,7 +192,7 @@ impl HttpClient {
                 .json(&request)
                 .send()
                 .await
-                .map_err(unreachable)?;
+                .map_err(|e| self.send_error(e))?;
             read_json(response).await
         })
         .await
@@ -171,7 +220,7 @@ impl HttpClient {
             .get(self.url(STATUS_PATH))
             .send()
             .await
-            .map_err(unreachable)?;
+            .map_err(|e| self.send_error(e))?;
         let status: StatusResponse = read_json(response).await?;
         if status.service_id != self.service_id {
             return Err(ServerError::new(
@@ -183,6 +232,16 @@ impl HttpClient {
             ));
         }
         Ok(status)
+    }
+
+    /// `certificate_mismatch` when the handshake refused the server's
+    /// certificate, otherwise `unreachable`.
+    fn send_error(&self, error: reqwest::Error) -> ServerError {
+        if is_certificate_refusal(&error) {
+            certificate_mismatch(&self.base)
+        } else {
+            unreachable(error)
+        }
     }
 
     fn url(&self, path: &str) -> Url {
@@ -266,7 +325,7 @@ impl HttpClient {
             if let Some(body) = body {
                 request = request.json(body);
             }
-            let response = request.send().await.map_err(unreachable)?;
+            let response = request.send().await.map_err(|e| self.send_error(e))?;
             read_json(response).await
         })
         .await
@@ -276,7 +335,8 @@ impl HttpClient {
         self.verified_status().await?;
 
         let mut url = self.url(EVENTS_PATH);
-        url.set_scheme("ws")
+        let scheme = if self.tls.is_some() { "wss" } else { "ws" };
+        url.set_scheme(scheme)
             .map_err(|()| ServerError::new(ErrorCode::Internal, "cannot form the ws URL"))?;
         let mut request = url
             .as_str()
@@ -287,7 +347,8 @@ impl HttpClient {
         request
             .headers_mut()
             .insert(tungstenite::http::header::AUTHORIZATION, bearer);
-        match tokio_tungstenite::connect_async(request).await {
+        let stream = self.connect_stream().await?;
+        match tokio_tungstenite::client_async(request, stream).await {
             Ok((stream, _)) => Ok(HttpEvents {
                 stream: Some(stream),
             }),
@@ -300,10 +361,34 @@ impl HttpClient {
     }
 }
 
+impl HttpClient {
+    /// A connection to the server for the subscription: TCP, then TLS with
+    /// the pin on an `https://` target. A refused certificate is
+    /// `certificate_mismatch`, before the WebSocket request is written.
+    async fn connect_stream(&self) -> Result<Box<dyn Io>, ServerError> {
+        let tcp = TcpStream::connect(self.addr).await.map_err(unreachable)?;
+        let _ = tcp.set_nodelay(true);
+        let Some(tls) = &self.tls else {
+            return Ok(Box::new(tcp));
+        };
+        let name = ServerName::IpAddress(self.addr.ip().into());
+        match TlsConnector::from(Arc::clone(tls)).connect(name, tcp).await {
+            Ok(stream) => Ok(Box::new(stream)),
+            Err(e) if is_certificate_refusal(&e) => Err(certificate_mismatch(&self.base)),
+            Err(e) => Err(unreachable(e)),
+        }
+    }
+}
+
+/// The connection under a subscription: plain TCP (loopback) or TLS (LAN).
+trait Io: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug {}
+
+impl<T: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug> Io for T {}
+
 /// The events of an HTTP subscription.
 #[derive(Debug)]
 pub struct HttpEvents {
-    stream: Option<WebSocketStream<MaybeTlsStream<TcpStream>>>,
+    stream: Option<WebSocketStream<Box<dyn Io>>>,
 }
 
 impl EventStream for HttpEvents {

@@ -135,6 +135,7 @@ async fn a_wrong_service_gets_neither_the_code_nor_the_key() {
     let wrong = HttpClient::new(&SharedTarget {
         url: b_url.clone(),
         service_id: a.service_id(),
+        certificate_fingerprint: None,
     })
     .unwrap();
     let code = b.issue_enrollment_code().unwrap();
@@ -195,11 +196,12 @@ async fn enrollment_refusals_over_http() {
 }
 
 #[test]
-fn only_plain_http_to_a_loopback_address_is_accepted_until_tls() {
+fn plain_http_to_a_loopback_address_or_pinned_https_to_an_address_is_accepted() {
     let service_id = scada_server::ServiceId::generate();
     let target = |url: &str| SharedTarget {
         url: url.into(),
         service_id,
+        certificate_fingerprint: None,
     };
     for url in [
         "http://127.0.0.1:8730",
@@ -217,6 +219,29 @@ fn only_plain_http_to_a_loopback_address_is_accepted_until_tls() {
         "not a url",
     ] {
         let error = refused(HttpClient::new(&target(url)), url);
+        assert_eq!(error.code, ErrorCode::InvalidSetting, "{url}");
+    }
+    // S9b-4a: https to an address, with the certificate fingerprint.
+    let pin = Some(scada_server::CertificateFingerprint::of(b"certificate"));
+    let pinned = |url: &str| SharedTarget {
+        certificate_fingerprint: pin,
+        ..target(url)
+    };
+    for url in [
+        "https://192.168.1.10:8740",
+        "https://127.0.0.1:8740",
+        "https://[fe80::1]:8740",
+    ] {
+        HttpClient::new(&pinned(url)).unwrap_or_else(|e| panic!("{url}: {e}"));
+    }
+    for url in [
+        // A name is not checked as an address, pinned or not.
+        "https://server.local:8740",
+        // A fingerprint does not make plain HTTP safe, nor allowed.
+        "http://192.168.1.10:8740",
+        "http://127.0.0.1:8740",
+    ] {
+        let error = refused(HttpClient::new(&pinned(url)), url);
         assert_eq!(error.code, ErrorCode::InvalidSetting, "{url}");
     }
 }

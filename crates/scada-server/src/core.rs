@@ -10,12 +10,14 @@ use crate::client::InProcessClient;
 use crate::error::{ErrorCode, ServerError};
 use crate::exclusive::ProfileLock;
 use crate::ids::{InstanceId, ServiceId, TerminalId};
+use crate::lan::{self, LanListen};
 use crate::profile::ServerProfile;
 use crate::tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, TagTerminal, Tagout,
     WriteCheck, EMBEDDED_TERMINAL_NAME, MAX_TAG_HISTORY_ROWS, UNAUTHENTICATED_USER,
 };
 use crate::terminals::{EnrollmentCode, RegisterRequest, RegisterResponse, Registry, TerminalInfo};
+use crate::tls::{CertificateFingerprint, ServerIdentity};
 
 /// Changes kept for slow subscribers before they lag (and resnapshot).
 pub const DEFAULT_EVENT_CAPACITY: usize = 256;
@@ -59,11 +61,25 @@ pub(crate) struct Shared {
     // order they were stored.
     tagout: Mutex<Tagout>,
     listen: Mutex<Vec<String>>,
+    // The LAN listener's setting and certificate (S9b-4a). Files are
+    // written under this lock, and not after the stop.
+    lan: Mutex<LanState>,
+    // Bumped when the LAN certificate is replaced: the LAN connections made
+    // with the old one are cut (design §5.1).
+    certificate_changes: watch::Sender<u64>,
     // Bumped after every published tag change (#315 T3a).
     tag_changes: watch::Sender<u64>,
     // Set before `live` is cleared; subscriptions check it so that a stop
     // also discards the events they have not read yet.
     stopped: Arc<AtomicBool>,
+}
+
+#[derive(Debug, Default)]
+struct LanState {
+    identity: Option<ServerIdentity>,
+    // Built from `identity` on the first LAN connection.
+    tls: Option<Arc<rustls::ServerConfig>>,
+    closed: bool,
 }
 
 #[derive(Debug)]
@@ -100,6 +116,8 @@ impl ServerCore {
             terminals: Mutex::new(terminals),
             tagout: Mutex::new(tagout),
             listen: Mutex::new(Vec::new()),
+            lan: Mutex::new(LanState::default()),
+            certificate_changes: watch::channel(0).0,
             tag_changes: watch::channel(0).0,
             stopped: Arc::new(AtomicBool::new(false)),
         });
@@ -232,6 +250,44 @@ impl ServerCore {
         *self.shared.listen.lock().unwrap_or_else(|e| e.into_inner()) = urls;
     }
 
+    /// The LAN listener's setting (off unless enabled, design §3-5).
+    pub fn lan_listen(&self) -> Result<LanListen, ServerError> {
+        self.shared.lan_listen()
+    }
+
+    /// Stores the LAN listener's setting for the next bind of
+    /// [`crate::LanListener`]; a listener already bound keeps listening
+    /// until the host drops it. Enabling makes the self-signed certificate
+    /// first when the profile has none, so an enabled setting always has
+    /// one. Returns the certificate's fingerprint when enabled.
+    ///
+    /// Only the commissioning phase changes it: in operation it is
+    /// `auth_unavailable` until authentication resumes (design §3-5).
+    pub fn set_lan_listen(
+        &self,
+        setting: LanListen,
+    ) -> Result<Option<CertificateFingerprint>, ServerError> {
+        self.shared.set_lan_listen(setting)
+    }
+
+    /// The fingerprint of the LAN certificate, `None` while the profile has
+    /// none (the LAN listener was never enabled). Shown on the server's
+    /// terminal for the terminals' settings (design §5.1).
+    pub fn lan_certificate_fingerprint(
+        &self,
+    ) -> Result<Option<CertificateFingerprint>, ServerError> {
+        self.shared.lan_certificate_fingerprint()
+    }
+
+    /// Makes a new LAN certificate in place of the old one and returns its
+    /// fingerprint. LAN connections made with the old certificate are cut,
+    /// and terminals refuse the server (`certificate_mismatch`) until their
+    /// setting holds the new fingerprint (design §5.1). Commissioning only,
+    /// like [`Self::set_lan_listen`].
+    pub fn regenerate_lan_certificate(&self) -> Result<CertificateFingerprint, ServerError> {
+        self.shared.regenerate_lan_certificate()
+    }
+
     pub(crate) fn shared(&self) -> Arc<Shared> {
         Arc::clone(&self.shared)
     }
@@ -255,6 +311,7 @@ impl ServerCore {
         // (#485 owner).
         self.shared.lock_terminals().close();
         self.shared.lock_tagout().close();
+        self.shared.lock_lan().closed = true;
         self.lock.take();
     }
 }
@@ -319,6 +376,123 @@ impl Shared {
     /// always commissioning (design §3-7).
     fn phase(&self) -> ServerPhase {
         ServerPhase::Commissioning
+    }
+
+    /// Refuses a change of the server's settings outside commissioning:
+    /// until authentication resumes, operation has no administrator to
+    /// allow it (design §3-5).
+    fn commissioning_only(&self) -> Result<(), ServerError> {
+        match self.phase() {
+            ServerPhase::Commissioning => Ok(()),
+            ServerPhase::Operational => Err(ServerError::new(
+                ErrorCode::AuthUnavailable,
+                "the LAN listener and its certificate change only during commissioning",
+            )),
+        }
+    }
+
+    fn lock_lan(&self) -> MutexGuard<'_, LanState> {
+        self.lan.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn open_lan(&self) -> Result<MutexGuard<'_, LanState>, ServerError> {
+        let lan = self.lock_lan();
+        if lan.closed {
+            return Err(ServerError::stopped());
+        }
+        Ok(lan)
+    }
+
+    /// The cached identity, loaded from the profile on first use.
+    fn lan_identity<'a>(
+        &self,
+        lan: &'a mut LanState,
+        create: bool,
+    ) -> Result<Option<&'a ServerIdentity>, ServerError> {
+        if lan.identity.is_none() {
+            lan.identity = if create {
+                Some(ServerIdentity::load_or_create(self.profile.dir())?)
+            } else {
+                ServerIdentity::load(self.profile.dir())?
+            };
+        }
+        Ok(lan.identity.as_ref())
+    }
+
+    pub(crate) fn lan_listen(&self) -> Result<LanListen, ServerError> {
+        let _lan = self.open_lan()?;
+        lan::load(self.profile.dir())
+    }
+
+    fn set_lan_listen(
+        &self,
+        setting: LanListen,
+    ) -> Result<Option<CertificateFingerprint>, ServerError> {
+        self.commissioning_only()?;
+        let mut lan = self.open_lan()?;
+        let fingerprint = if setting.enabled {
+            self.lan_identity(&mut lan, true)?
+                .map(ServerIdentity::fingerprint)
+        } else {
+            None
+        };
+        lan::save(self.profile.dir(), &setting)?;
+        Ok(fingerprint)
+    }
+
+    fn lan_certificate_fingerprint(&self) -> Result<Option<CertificateFingerprint>, ServerError> {
+        let mut lan = self.open_lan()?;
+        Ok(self
+            .lan_identity(&mut lan, false)?
+            .map(ServerIdentity::fingerprint))
+    }
+
+    fn regenerate_lan_certificate(&self) -> Result<CertificateFingerprint, ServerError> {
+        self.commissioning_only()?;
+        let mut lan = self.open_lan()?;
+        // Forget the old one first: if the new one cannot be stored, the
+        // file is reloaded rather than trusted from memory.
+        lan.identity = None;
+        lan.tls = None;
+        let identity = ServerIdentity::replace(self.profile.dir())?;
+        let fingerprint = identity.fingerprint();
+        lan.identity = Some(identity);
+        drop(lan);
+        self.certificate_changes.send_modify(|n| *n += 1);
+        Ok(fingerprint)
+    }
+
+    /// The TLS config of a new LAN connection: the current certificate, made
+    /// now if the profile has none.
+    pub(crate) fn lan_tls_config(&self) -> Result<Arc<rustls::ServerConfig>, ServerError> {
+        let mut lan = self.open_lan()?;
+        if let Some(tls) = &lan.tls {
+            return Ok(Arc::clone(tls));
+        }
+        let tls = self
+            .lan_identity(&mut lan, true)?
+            .ok_or_else(|| ServerError::new(ErrorCode::Internal, "no LAN certificate"))?
+            .server_config()?;
+        lan.tls = Some(Arc::clone(&tls));
+        Ok(tls)
+    }
+
+    pub(crate) fn certificate_changes(&self) -> watch::Receiver<u64> {
+        self.certificate_changes.subscribe()
+    }
+
+    pub(crate) fn add_listen(&self, url: &str) {
+        self.listen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(url.to_owned());
+    }
+
+    pub(crate) fn remove_listen(&self, url: &str) {
+        self.listen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|u| u != url);
     }
 
     fn lock_tagout(&self) -> MutexGuard<'_, Tagout> {

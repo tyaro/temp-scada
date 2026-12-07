@@ -292,6 +292,7 @@ async fn a_wrong_service_gets_no_key_for_the_tagout_routes() {
     let wrong = HttpClient::new(&SharedTarget {
         url: b_url.clone(),
         service_id: a.service_id(),
+        certificate_fingerprint: None,
     })
     .unwrap()
     .with_key(registered.terminal_key);
