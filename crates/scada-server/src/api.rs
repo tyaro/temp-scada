@@ -19,6 +19,15 @@ pub enum ServerPhase {
     Operational,
 }
 
+/// `GET /api/v1/identity` (design §5.1, #496 owner): which server this is,
+/// and nothing more. A terminal reads it before it sends an enrollment code
+/// or its key; it needs neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdentityResponse {
+    pub service_id: ServiceId,
+}
+
 /// `GET /api/v1/status` (design §5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

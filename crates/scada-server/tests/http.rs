@@ -55,6 +55,24 @@ async fn a_terminal_without_a_valid_key_cannot_subscribe() {
     assert!(core.terminals().unwrap().is_empty());
 }
 
+/// The identity names the server and nothing else (#496 owner).
+#[tokio::test]
+async fn the_identity_is_the_service_id_only() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let url = serve(&core).await;
+    let body: serde_json::Value = reqwest::get(format!("{url}{}", http::IDENTITY_PATH))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({ "serviceId": core.service_id().to_string() })
+    );
+}
+
 #[tokio::test]
 async fn revoking_a_terminal_ends_its_subscription_and_refuses_its_key() {
     let profile = TempProfile::new();
@@ -135,6 +153,7 @@ async fn a_wrong_service_gets_neither_the_code_nor_the_key() {
     let wrong = HttpClient::new(&SharedTarget {
         url: b_url.clone(),
         service_id: a.service_id(),
+        certificate_fingerprint: None,
     })
     .unwrap();
     let code = b.issue_enrollment_code().unwrap();
@@ -195,11 +214,12 @@ async fn enrollment_refusals_over_http() {
 }
 
 #[test]
-fn only_plain_http_to_a_loopback_address_is_accepted_until_tls() {
+fn plain_http_to_a_loopback_address_or_pinned_https_to_an_address_is_accepted() {
     let service_id = scada_server::ServiceId::generate();
     let target = |url: &str| SharedTarget {
         url: url.into(),
         service_id,
+        certificate_fingerprint: None,
     };
     for url in [
         "http://127.0.0.1:8730",
@@ -217,6 +237,29 @@ fn only_plain_http_to_a_loopback_address_is_accepted_until_tls() {
         "not a url",
     ] {
         let error = refused(HttpClient::new(&target(url)), url);
+        assert_eq!(error.code, ErrorCode::InvalidSetting, "{url}");
+    }
+    // S9b-4a: https to an address, with the certificate fingerprint.
+    let pin = Some(scada_server::CertificateFingerprint::of(b"certificate"));
+    let pinned = |url: &str| SharedTarget {
+        certificate_fingerprint: pin,
+        ..target(url)
+    };
+    for url in [
+        "https://192.168.1.10:8740",
+        "https://127.0.0.1:8740",
+        "https://[fe80::1]:8740",
+    ] {
+        HttpClient::new(&pinned(url)).unwrap_or_else(|e| panic!("{url}: {e}"));
+    }
+    for url in [
+        // A name is not checked as an address, pinned or not.
+        "https://server.local:8740",
+        // A fingerprint does not make plain HTTP safe, nor allowed.
+        "http://192.168.1.10:8740",
+        "http://127.0.0.1:8740",
+    ] {
+        let error = refused(HttpClient::new(&pinned(url)), url);
         assert_eq!(error.code, ErrorCode::InvalidSetting, "{url}");
     }
 }
@@ -249,12 +292,12 @@ async fn a_redirect_does_not_carry_the_code_elsewhere() {
         let _ = axum::serve(listener, sink).await;
     });
 
-    // Answers the status of the real server, then redirects the register.
-    let status_url = format!("{real_url}{}", http::STATUS_PATH);
+    // Answers the identity of the real server, then redirects the register.
+    let status_url = format!("{real_url}{}", http::IDENTITY_PATH);
     let location = format!("{sink_url}{}", http::REGISTER_PATH);
     let front = Router::new()
         .route(
-            http::STATUS_PATH,
+            http::IDENTITY_PATH,
             get(move || {
                 let status_url = status_url.clone();
                 async move {
@@ -330,11 +373,11 @@ async fn an_unanswering_server_is_unreachable_within_the_time_limit() {
     );
     assert!(started.elapsed() < Duration::from_secs(5));
 
-    // Answers the status of the real server; the handshake never completes.
-    let status_url = format!("{real_url}{}", http::STATUS_PATH);
+    // Answers the identity of the real server; the handshake never completes.
+    let status_url = format!("{real_url}{}", http::IDENTITY_PATH);
     let front = Router::new()
         .route(
-            http::STATUS_PATH,
+            http::IDENTITY_PATH,
             get(move || {
                 let status_url = status_url.clone();
                 async move {

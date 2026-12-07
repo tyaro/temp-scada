@@ -4,7 +4,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use scada_server::{http, InstanceId, ServerConfig, ServerCore, SharedTarget};
+use scada_server::{
+    http, InstanceId, LanListen, LanListener, ServerConfig, ServerCore, SharedTarget,
+};
 
 /// A profile directory removed after the test.
 pub struct TempProfile(PathBuf);
@@ -50,5 +52,29 @@ pub fn target(core: &ServerCore, url: &str) -> SharedTarget {
     SharedTarget {
         url: url.to_owned(),
         service_id: core.service_id(),
+        certificate_fingerprint: None,
     }
+}
+
+/// Enables the LAN listener of `core` on a free loopback port, binds it, and
+/// returns it with the pinned target (S9b-4a). Keep the listener for as long
+/// as the test needs the route.
+pub async fn serve_lan(core: &ServerCore) -> (LanListener, SharedTarget) {
+    let fingerprint = core
+        .set_lan_listen(LanListen {
+            enabled: true,
+            address: std::net::Ipv4Addr::LOCALHOST.into(),
+            port: 0,
+        })
+        .expect("enable the LAN listener")
+        .expect("a fingerprint");
+    let listener = LanListener::bind(core)
+        .await
+        .expect("bind the LAN listener");
+    let target = SharedTarget {
+        url: listener.url().to_owned(),
+        service_id: core.service_id(),
+        certificate_fingerprint: Some(fingerprint),
+    };
+    (listener, target)
 }

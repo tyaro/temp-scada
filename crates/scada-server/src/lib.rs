@@ -8,7 +8,10 @@
 //! HTTP ([`HttpClient`], S9b-3); both pass the contract tests in
 //! `tests/contract.rs`. The HTTP API is [`http::router`], bound by the host.
 //! Shared terminals register with a one-time code and send a terminal key
-//! (design §3-6).
+//! (design §3-6). Other computers reach the server only through the LAN
+//! listener ([`LanListener`], off unless enabled), over TLS with the
+//! server's self-signed certificate, which terminals pin by its SHA-256
+//! fingerprint (design §5.1, S9b-4a).
 
 mod api;
 mod client;
@@ -19,6 +22,7 @@ mod exclusive;
 pub mod http;
 mod http_client;
 mod ids;
+mod lan;
 mod launch;
 mod link;
 mod listen;
@@ -26,14 +30,18 @@ mod profile;
 mod tagout;
 mod terminal_client;
 mod terminals;
+mod tls;
 
-pub use api::{ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse};
+pub use api::{
+    IdentityResponse, ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse,
+};
 pub use client::{EventStream, InProcessClient, InProcessEvents, ServerClient};
 pub use core::{ServerConfig, ServerCore, Subscription, DEFAULT_EVENT_CAPACITY};
 pub use cursor::{CursorStep, ResnapshotReason, SubscriptionCursor};
 pub use error::{ErrorBody, ErrorCode, ServerError};
 pub use http_client::{HttpClient, HttpEvents, REQUEST_TIMEOUT};
 pub use ids::{InstanceId, ServiceId, TagId, TerminalId};
+pub use lan::{LanListen, DEFAULT_LAN_PORT, LAN_LISTEN_FILE};
 pub use launch::{
     load_connection_setting, plan_launch, save_connection_setting, ConnectionMode,
     ConnectionSetting, EmbeddedHost, HoldReason, HostPaths, LaunchPlan, NoServiceHost,
@@ -44,7 +52,7 @@ pub use link::{
     LinkState, MemoryKeyStore, SharedKeys, StoredRegistration, TerminalKeyStore,
     WindowsTerminalKeys, FIRST_RETRY_DELAY, MAX_RETRY_DELAY, TERMINAL_KEY_SERVICE,
 };
-pub use listen::DEFAULT_LOOPBACK_PORT;
+pub use listen::{LanListener, DEFAULT_LOOPBACK_PORT};
 pub use profile::{default_profile_dir, ServerProfile, SERVICE_FILE};
 pub use tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, ReconcileCause, RemoveTag, TagEvent, TagEventKind,
@@ -57,3 +65,4 @@ pub use terminals::{
     EnrollmentCode, RegisterRequest, RegisterResponse, TerminalInfo, TerminalKey,
     ENROLLMENT_ATTEMPTS, ENROLLMENT_CODE_LIFETIME, MAX_TERMINAL_NAME_CHARS, TERMINALS_FILE,
 };
+pub use tls::{CertificateFingerprint, LAN_CERTIFICATE_FILE};

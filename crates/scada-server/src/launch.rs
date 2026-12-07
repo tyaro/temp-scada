@@ -23,6 +23,7 @@ use crate::link::{LinkState, SharedKeys, SharedLink};
 use crate::listen::Listener;
 use crate::terminal_client::TerminalClient;
 use crate::terminals::{EnrollmentCode, TerminalInfo};
+use crate::tls::CertificateFingerprint;
 
 /// File name of the connection setting inside the terminal's data directory.
 pub const CONNECTION_FILE: &str = "server-connection.json";
@@ -370,6 +371,11 @@ pub enum TerminalServerState {
 pub struct SharedTarget {
     pub url: String,
     pub service_id: ServiceId,
+    /// The SHA-256 of the server's certificate, required for an `https://`
+    /// URL (design §5.1, S9b-4a). The terminal's setting does not hold it
+    /// yet (S9b-4b), so a launch from the setting has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate_fingerprint: Option<CertificateFingerprint>,
 }
 
 /// host 1: the outcome of the launch, holding the embedded core if any.
@@ -391,7 +397,8 @@ enum Outcome {
     /// Set to a shared server; linked by [`EmbeddedHost::start_services`].
     Shared(SharedTarget),
     Linked(Box<SharedLink>),
-    /// The shared URL cannot be used by this version (S9b-3: loopback only).
+    /// The shared URL cannot be used (`HttpClient::new` refused it; an
+    /// `https://` URL needs the fingerprint the setting holds from S9b-4b).
     SharedUnusable(SharedTarget, ServerError),
     Stopped,
 }
@@ -424,9 +431,11 @@ impl EmbeddedHost {
                 Err(error) => Outcome::Failed(error),
             },
             LaunchPlan::LocalService => Outcome::LocalService,
-            LaunchPlan::Connect { url, service_id } => {
-                Outcome::Shared(SharedTarget { url, service_id })
-            }
+            LaunchPlan::Connect { url, service_id } => Outcome::Shared(SharedTarget {
+                url,
+                service_id,
+                certificate_fingerprint: None,
+            }),
             LaunchPlan::Hold(reason) => {
                 let message = match (&setting, reason) {
                     (Err(error), _) => error.message.clone(),
@@ -995,6 +1004,7 @@ mod tests {
             target: Some(SharedTarget {
                 url: "https://a".into(),
                 service_id: "0190a0b0-0000-7000-8000-000000000001".parse().unwrap(),
+                certificate_fingerprint: None,
             }),
             terminal_id: None,
             listen_error: None,

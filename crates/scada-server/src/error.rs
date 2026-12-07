@@ -32,6 +32,10 @@ pub enum ErrorCode {
     /// The server answering is not the configured `serviceId` (S9b-3,
     /// design §3-10). Produced by the client before it sends any code or key.
     WrongService,
+    /// The server's TLS certificate is not the one whose fingerprint the
+    /// terminal was configured with (S9b-4a, design §5.1). Produced by the
+    /// client during the TLS handshake, before it sends any request.
+    CertificateMismatch,
     /// The enrollment code is wrong, used, replaced or expired (S9b-3).
     EnrollmentRefused,
     /// A request body or parameter is not valid (S9b-3).
@@ -85,6 +89,7 @@ impl ErrorCode {
             Self::InvalidSetting => "invalid_setting",
             Self::UnknownTerminal => "unknown_terminal",
             Self::WrongService => "wrong_service",
+            Self::CertificateMismatch => "certificate_mismatch",
             Self::EnrollmentRefused => "enrollment_refused",
             Self::InvalidRequest => "invalid_request",
             Self::Unreachable => "unreachable",

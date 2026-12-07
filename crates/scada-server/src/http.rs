@@ -1,12 +1,14 @@
 //! The HTTP API of the server (design §3-2, §3-8, §5; S9b-3).
 //!
 //! [`router`] returns an axum `Router` and binds nothing: the host decides
-//! where it listens (S9b-3 binds loopback only; the LAN listener with TLS
-//! comes with S9b-4).
+//! where it listens: plain HTTP on loopback (S9b-3), and the same router
+//! behind TLS on the LAN when enabled ([`crate::LanListener`], S9b-4a).
 //!
 //! | route                              | authentication                 |
 //! | ---------------------------------- | ------------------------------ |
-//! | `GET /api/v1/status`               | none (loopback)                |
+//! | `GET /api/v1/identity`             | none                           |
+//! | `GET /api/v1/status`               | none on loopback; on the LAN   |
+//! |                                    | `Authorization: Bearer <key>`  |
 //! | `POST /api/v1/terminals/register`  | the enrollment code            |
 //! | `GET /api/v1/events` (WebSocket)   | `Authorization: Bearer <key>`  |
 //! | `GET /api/v1/tagout`               | `Authorization: Bearer <key>`  |
@@ -22,6 +24,14 @@
 //! nothing is recorded for it. Recording a reconciliation stays an
 //! operation of the server's terminal
 //! ([`crate::ServerCore::confirm_tagout_reconciled`]).
+//!
+//! The identity (`{ serviceId }` only) needs no key anywhere: a terminal
+//! reads it before it sends an enrollment code or its key (design §5.1). On
+//! the LAN the status (version, uptime, listening URLs) is for registered
+//! terminals only ([`lan_router`], #496 owner), so an unregistered peer
+//! learns nothing but the `serviceId`. On loopback it stays open as in
+//! S9b-3: the loopback port serves this computer only, and the host's own
+//! status display reads it without a key.
 //!
 //! Listing and revoking terminals are operations of the server's terminal
 //! ([`crate::ServerCore::terminals`], [`crate::ServerCore::revoke_terminal`])
@@ -54,6 +64,7 @@ use crate::ServerCore;
 /// it is subscribed. The client reports it as `unknown_terminal`.
 pub const CLOSE_UNKNOWN_TERMINAL: u16 = 4401;
 
+pub const IDENTITY_PATH: &str = "/api/v1/identity";
 pub const STATUS_PATH: &str = "/api/v1/status";
 pub const REGISTER_PATH: &str = "/api/v1/terminals/register";
 pub const EVENTS_PATH: &str = "/api/v1/events";
@@ -65,10 +76,21 @@ pub const TAGOUT_HISTORY_PATH: &str = "/api/v1/tagout/history";
 /// The rows of the history when the request names no `limit`.
 pub const DEFAULT_TAG_HISTORY_ROWS: u32 = 100;
 
-/// The API of `core` as a router to be bound by the host.
+/// The API of `core` as a router to be bound by the host on loopback: the
+/// status needs no key.
 pub fn router(core: &ServerCore) -> Router {
-    Router::new()
-        .route(STATUS_PATH, get(status))
+    routes(Router::new().route(STATUS_PATH, get(status)), core)
+}
+
+/// The API of `core` for the LAN listener: as [`router`], but the status
+/// needs a registered terminal's key (#496 owner).
+pub(crate) fn lan_router(core: &ServerCore) -> Router {
+    routes(Router::new().route(STATUS_PATH, get(keyed_status)), core)
+}
+
+fn routes(with_status: Router<Arc<Shared>>, core: &ServerCore) -> Router {
+    with_status
+        .route(IDENTITY_PATH, get(identity))
         .route(REGISTER_PATH, post(register))
         .route(EVENTS_PATH, get(events))
         .route(TAGOUT_PATH, get(tag_list))
@@ -101,6 +123,7 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         | ErrorCode::SettingCorrupt
         | ErrorCode::SettingMissing
         | ErrorCode::WrongService
+        | ErrorCode::CertificateMismatch
         | ErrorCode::ListenFailed
         | ErrorCode::NotRegistered
         | ErrorCode::NotEmbedded
@@ -122,7 +145,23 @@ impl IntoResponse for ApiError {
     }
 }
 
+async fn identity(
+    State(shared): State<Arc<Shared>>,
+) -> Result<Json<crate::IdentityResponse>, ApiError> {
+    Ok(Json(crate::IdentityResponse {
+        service_id: shared.status()?.service_id,
+    }))
+}
+
 async fn status(
+    State(shared): State<Arc<Shared>>,
+) -> Result<Json<crate::StatusResponse>, ApiError> {
+    Ok(Json(shared.status()?))
+}
+
+/// The key is checked from the request's head, before the status is read.
+async fn keyed_status(
+    _terminal: Authenticated,
     State(shared): State<Arc<Shared>>,
 ) -> Result<Json<crate::StatusResponse>, ApiError> {
     Ok(Json(shared.status()?))

@@ -1,8 +1,9 @@
 //! Contract tests of [`ServerClient`] (design §4, §7 S9b-1).
 //!
 //! Every check is a function over a [`Fixture`]; the in-process client and
-//! the HTTP client (S9b-3, a registered terminal on a loopback router) run
-//! the same functions.
+//! the HTTP client (S9b-3, a registered terminal on a loopback router; S9b-4a,
+//! the same over the LAN listener's TLS with the pinned certificate) run the
+//! same functions.
 
 mod support;
 
@@ -76,6 +77,30 @@ impl Fixture for HttpFixture {
     }
 }
 
+/// The same terminal over the LAN route: HTTPS and WSS with the pinned
+/// certificate (S9b-4a, design §5.1).
+struct TlsFixture;
+
+impl Fixture for TlsFixture {
+    type Client = HttpClient;
+
+    fn terminal_name(&self) -> &'static str {
+        "contract"
+    }
+
+    async fn start(&self, config: ServerConfig) -> Result<Running<HttpClient>, ServerError> {
+        let core = ServerCore::start(config)?;
+        let (listener, target) = support::serve_lan(&core).await;
+        // Serves for the rest of the test, like the loopback router.
+        std::mem::forget(listener);
+        let client = HttpClient::new(&target)?;
+        let code = core.issue_enrollment_code()?;
+        let registered = client.register(&code, "contract").await?;
+        let client = client.with_key(registered.terminal_key);
+        Ok(Running { core, client })
+    }
+}
+
 async fn next<E: EventStream>(events: &mut E) -> ServerEvent {
     events
         .next_event()
@@ -116,7 +141,12 @@ async fn the_service_id_survives_a_restart_and_the_instance_id_does_not<F: Fixtu
     let before = first.client.status().await.expect("status");
     assert_eq!(before.phase, ServerPhase::Commissioning);
     assert_eq!(before.version, env!("CARGO_PKG_VERSION"));
-    assert!(before.listen.is_empty());
+    // The test routers record no URL; the LAN listener records its own.
+    assert!(
+        before.listen.iter().all(|url| url.starts_with("https://")),
+        "{:?}",
+        before.listen
+    );
     assert_eq!(before.service_id, first.core.service_id());
     assert_eq!(before.instance_id, first.core.instance_id());
     assert!(profile.path().join(SERVICE_FILE).is_file());
@@ -509,4 +539,44 @@ async fn in_process_tags_are_placed_checked_and_removed() {
 #[tokio::test]
 async fn http_tags_are_placed_checked_and_removed() {
     tags_are_placed_checked_and_removed(&HttpFixture).await;
+}
+
+#[tokio::test]
+async fn tls_a_second_start_on_the_same_profile_is_refused() {
+    a_second_start_on_the_same_profile_is_refused(&TlsFixture).await;
+}
+
+#[tokio::test]
+async fn tls_the_service_id_survives_a_restart_and_the_instance_id_does_not() {
+    the_service_id_survives_a_restart_and_the_instance_id_does_not(&TlsFixture).await;
+}
+
+#[tokio::test]
+async fn tls_a_corrupt_service_file_is_left_untouched() {
+    a_corrupt_service_file_is_left_untouched(&TlsFixture).await;
+}
+
+#[tokio::test]
+async fn tls_the_subscription_starts_with_a_snapshot_then_changes() {
+    the_subscription_starts_with_a_snapshot_then_changes(&TlsFixture).await;
+}
+
+#[tokio::test]
+async fn tls_a_skipped_seq_leads_to_a_new_snapshot() {
+    a_skipped_seq_leads_to_a_new_snapshot(&TlsFixture).await;
+}
+
+#[tokio::test]
+async fn tls_a_new_instance_leads_to_a_new_snapshot() {
+    a_new_instance_leads_to_a_new_snapshot(&TlsFixture).await;
+}
+
+#[tokio::test]
+async fn tls_a_stop_ends_the_subscription() {
+    a_stop_ends_the_subscription(&TlsFixture).await;
+}
+
+#[tokio::test]
+async fn tls_tags_are_placed_checked_and_removed() {
+    tags_are_placed_checked_and_removed(&TlsFixture).await;
 }
