@@ -307,11 +307,13 @@ export function createSimulatedTagoutHost(
 
 /**
  * 一覧を読んだ結果。読めなければ `error`。`tracking` は札の変化の知らせを
- * 受けられているか（登録が済むまでは `false`。#491 オーナー）。
+ * 受けられているか（登録が済むまでは `false`。#491 オーナー）。`rereading` は
+ * 知らせ・読み直しで新しい一覧を待っている間（`list` は前の一覧）。その間は
+ * 前の一覧の「札なし」を信じない（札の印は残す。#494 オーナー）。
  */
 export type TagoutSnapshot =
   | { kind: "loading" }
-  | { kind: "loaded"; list: TagList; tracking: boolean }
+  | { kind: "loaded"; list: TagList; tracking: boolean; rereading?: boolean }
   | { kind: "failed"; error: TagoutError };
 
 /** 札の変化の知らせを受けられないとき（登録の失敗）の誤りのコード。TS だけ。 */
@@ -350,8 +352,9 @@ export function equipmentTagView(
   if (tag) return { kind: "tagged", tag, checkable };
   if (!checkable)
     return { kind: "unknown", reason: tagoutStateText(list.tagout) };
-  // 知らせを受けられると確かめるまでは、札の無い一覧を信じて押させない。
-  if (!snapshot.tracking) return { kind: "loading" };
+  // 知らせを受けられると確かめるまで・知らせの後の読み直しが済むまでは、
+  // 札の無い一覧を信じて押させない（#491・#494 オーナー）。
+  if (!snapshot.tracking || snapshot.rereading) return { kind: "loading" };
   return { kind: "clear" };
 }
 
@@ -472,6 +475,9 @@ export function createTagoutMirror(
   };
   const read = async () => {
     const run = ++latest;
+    // 答えが届くまで前の一覧の「札なし」を信じない（#494 オーナー）。
+    if (snapshot.kind === "loaded" && !snapshot.rereading)
+      publish({ ...snapshot, rereading: true });
     let next: TagoutSnapshot;
     try {
       const list = await host.list();

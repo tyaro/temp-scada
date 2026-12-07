@@ -30,7 +30,8 @@ export function tagoutUnknownReason(snapshot: TagoutSnapshot): string | null {
 /**
  * 上端の札。0 件のときも出す。server に届かない・一覧を読めない・照合待ち・
  * 知らせを受けられないときは「札: 確かめられません」で、件数を出さない。
- * 知らせの登録が済むまで（`tracking: false`）は確かめている途中とする。
+ * 知らせの登録が済むまで（`tracking: false`）・知らせの後の読み直しの間
+ * （`rereading`、#494 オーナー）は確かめている途中とする。
  */
 export function tagEntryBadge(snapshot: TagoutSnapshot): TagEntryBadge {
   const unknown = tagoutUnknownReason(snapshot);
@@ -41,7 +42,7 @@ export function tagEntryBadge(snapshot: TagoutSnapshot): TagEntryBadge {
       title: `札を確かめられません（${unknown}）。押すと一覧を開きます`,
       known: false,
     };
-  if (snapshot.kind !== "loaded" || !snapshot.tracking)
+  if (snapshot.kind !== "loaded" || !snapshot.tracking || snapshot.rereading)
     return {
       variant: "neutral",
       label: "札: 確認中",

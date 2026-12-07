@@ -195,7 +195,7 @@
     if (!mirror) return false;
     await mirror.refresh();
     const now = mirror.current();
-    return now.kind === "loaded" && now.tracking;
+    return now.kind === "loaded" && now.tracking && !now.rereading;
   };
   let tagListOpen = $state(false);
   let tagListOpener: Element | null = null;
@@ -683,6 +683,10 @@
         onsilencebuzzer={alarms.canSilence ? alarms.silenceBuzzer : undefined}
         {overlays}
         {operations}
+        tagout={{
+          snapshot: tagSnapshot,
+          projectId: loaded.project.manifest.projectId,
+        }}
         live={liveTrend.host}
       />
     </div>

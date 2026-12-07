@@ -28,6 +28,7 @@
   } from "../press-write";
   import PreviewWindow from "./PreviewWindow.svelte";
   import TableBatchDialog from "./TableBatchDialog.svelte";
+  import type { TagoutDisplay } from "../tagout-marks";
   import type { TablePlacement } from "../table-batch-run";
   import type { EquipmentContext } from "../symbol-slots";
   import type {
@@ -44,6 +45,7 @@
     onopentrend,
     onretiretrend,
     operations,
+    tagout,
     onpressresult,
     onbatchselect,
     pickerNote = "プレビュー専用の読取表示です。位置やサイズは保存せず、画面切替・編集復帰・Project読込で閉じます。",
@@ -56,6 +58,8 @@
     onbatchselect?: (placement: TablePlacement, rows: number[]) => void;
     /** Runtime の host の運転操作（段階3 §8）。Editor では模擬の host（O3c-2）。 */
     operations?: OperationHost;
+    /** 札の写し（equipment-tagout §7、#315 T4b）。無ければ札で止めない・印を出さない。 */
+    tagout?: TagoutDisplay;
     onopentrend?: (screenId: string, objectId: string, token: object) => void;
     onretiretrend?: (token: object) => void;
     project: Project;
@@ -391,6 +395,7 @@
       {area}
       {equipmentContext}
       {operations}
+      {tagout}
       placement={placements[popupKey(entry)] ?? null}
       writeRequest={entry.kind === "write"
         ? writeRequests[popupKey(entry)]
@@ -418,6 +423,7 @@
   <TableBatchDialog
     {project}
     host={operations}
+    {tagout}
     placement={current.placement}
     actionIndex={current.actionIndex}
     selected={current.selected}

@@ -9,6 +9,8 @@
    * チェックの当たりは選択の列のセル全体（タッチで押しやすく）、選んだ行は箱に
    * 印を描く。ボタンは押すと確認の小窓を開き、操作名の全文はその見出しで
    * 確かめる（`<title>` はタッチで見られない、#474 オーナー）。色はテーマだけ。
+   * 札の機器の行（#315 T4b）は箱を押せない見た目（破線の警告色の枠）にする。
+   * 選ぶことはでき、確認の小窓で「書けない」と理由を出して要求から外す。
    */
   let {
     shape,
@@ -16,6 +18,7 @@
     height,
     selected,
     code,
+    blocked,
     onselect,
     onaction,
   }: {
@@ -26,6 +29,8 @@
     selected: readonly number[];
     /** 機器番号（`aria-label` 用）。 */
     code: (equipmentId: string) => string;
+    /** 札で書けない行の理由（機器の id から、#315 T4b）。書けるときは null。 */
+    blocked?: (equipmentId: string) => string | null;
     onselect: (row: number) => void;
     onaction: (index: number, origin: SVGElement) => void;
   } = $props();
@@ -56,7 +61,20 @@
   {#each boxes as box (box.row)}
     {@const checked = selected.includes(box.row)}
     {@const s = size(box.width, box.height)}
+    {@const tagBlock = blocked?.(box.equipmentId) ?? null}
     <g transform={`translate(${box.x} ${box.y})`}>
+      {#if tagBlock !== null}
+        <rect
+          class="tag-blocked"
+          pointer-events="none"
+          x={(box.width - s) / 2}
+          y={(box.height - s) / 2}
+          width={s}
+          height={s}
+          rx={2}
+          data-table-select-tagout={box.row}
+        />
+      {/if}
       {#if checked}
         <g pointer-events="none" data-table-select-checked={box.row}>
           <rect
@@ -92,7 +110,8 @@
           onselect(box.row);
         }}
         onkeydown={(event) => keydown(event, () => onselect(box.row))}
-      />
+        >{#if tagBlock !== null}<title>{tagBlock}</title>{/if}</rect
+      >
     </g>
   {/each}
   {#each actions as action (action.index)}
@@ -147,6 +166,12 @@
   .batch-hit:focus-visible {
     stroke: var(--banto-primary);
     stroke-width: 3px;
+  }
+  .tag-blocked {
+    fill: var(--banto-warning-tint);
+    stroke: var(--banto-warning);
+    stroke-dasharray: 3 2;
+    vector-effect: non-scaling-stroke;
   }
   .checked-box {
     fill: var(--banto-primary);

@@ -107,7 +107,7 @@
           data-tag-list-retry>読み直す</button
         >
       </p>
-    {:else if snapshot.kind === "loading" || (snapshot.kind === "loaded" && !snapshot.tracking)}
+    {:else if snapshot.kind === "loading" || (snapshot.kind === "loaded" && (!snapshot.tracking || snapshot.rereading))}
       <p role="status" data-tag-list-loading>札を確かめています…</p>
     {/if}
     <div class="table-wrap">

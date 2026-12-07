@@ -65,6 +65,8 @@ export interface BatchPlanRow {
     | "unknown_slot"
     | "no_write_def"
     | "invalid_button"
+    /** 札の機器（札を確かめられない行を含む。画面の写しで外す、#315 T4b）。 */
+    | "tagged_out"
     | null;
 }
 export type BatchPlan =

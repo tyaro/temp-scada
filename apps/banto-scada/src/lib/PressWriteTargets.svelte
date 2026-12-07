@@ -11,6 +11,8 @@
    * 切替スイッチ（W2b）はボタンごとに枠を持ち、印は最初のボタンの左上に
    * 1 つだけ（右上は W2a の品質の「!」）。画面直下の表（W3b）は `definition` を
    * 持たず、セルの枠を表の配置のローカル座標で描く（機器番号はセルの機器）。
+   * 札の機器（#315 T4b）を指す要素は、枠を押せない見た目（破線・`aria-disabled`）
+   * にする。押すと入力の小窓が開いて理由を出す（§5.4 の押せないときと同じ）。
    */
   let {
     object,
@@ -18,6 +20,7 @@
     targets,
     label,
     marks,
+    blocked,
     onpress,
   }: {
     object: ScreenObject & { width: number; height: number };
@@ -28,6 +31,8 @@
     label?: string;
     /** 要素の鍵 → 結果の印の文。 */
     marks: (target: PressWriteTarget) => string | undefined;
+    /** 札で押せない理由（#315 T4b）。押せるときは null。 */
+    blocked?: (target: PressWriteTarget) => string | null;
     onpress: (target: PressWriteTarget, origin: SVGElement) => void;
   } = $props();
 
@@ -65,11 +70,14 @@
   {#each targets as target (target.key)}
     {@const childTransform = transform(target)}
     {@const mark = marks(target)}
+    {@const tagBlock = blocked?.(target) ?? null}
+    {@const tip = [name(target), tagBlock, mark].filter(Boolean).join("\n")}
     {#if childTransform !== null}
       <g transform={childTransform}>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (role は button) -->
         <rect
           class="press-write"
+          class:tag-blocked={tagBlock !== null}
           x={target.box.x + 1}
           y={target.box.y + 1}
           width={Math.max(0, target.box.width - 2)}
@@ -80,6 +88,8 @@
           role="button"
           tabindex="0"
           aria-label={`${name(target)} を書く`}
+          aria-disabled={tagBlock !== null ? "true" : undefined}
+          data-press-write-tagout={tagBlock !== null ? "" : undefined}
           data-press-write={target.slotName}
           data-press-write-button={target.button?.index}
           data-press-write-key={target.key}
@@ -94,9 +104,7 @@
               if (!event.repeat) press(target, event);
               else event.stopPropagation();
             }
-          }}
-          ><title>{mark ? `${name(target)}\n${mark}` : name(target)}</title
-          ></rect
+          }}><title>{tip}</title></rect
         >
         {#if mark && marked(target)}
           {@const r = Math.min(7, target.box.height / 3)}
@@ -126,6 +134,14 @@
   }
   .press-write:hover {
     stroke: var(--banto-primary);
+  }
+  /* 札で押せない（#315 T4b）。枠は残し、破線と警告色で示す（押すと理由を出す）。 */
+  .press-write.tag-blocked {
+    cursor: not-allowed;
+    fill: var(--banto-warning-tint);
+    fill-opacity: 0.35;
+    stroke: var(--banto-warning);
+    stroke-dasharray: 4 3;
   }
   .press-write:focus {
     outline: none;

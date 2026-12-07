@@ -353,7 +353,12 @@
     emptySimulation,
     simulatedReadContext,
   } from "./lib/operation-simulation";
-  import { createSimulatedTagoutHost } from "./lib/tagout";
+  import {
+    createSimulatedTagoutHost,
+    createTagoutMirror,
+    type TagoutSnapshot,
+  } from "./lib/tagout";
+  import type { TagoutDisplay } from "./lib/tagout-marks";
   import { simulationForAdoption } from "./lib/sample-simulation";
   import type { PressWriteRequest } from "./lib/press-write";
   import { batchTable } from "./lib/operation-batch";
@@ -1137,6 +1142,21 @@
   $effect(() => {
     void mode;
     untrack(() => simulatedTagout.reset());
+  });
+  // 工程図の札の印と画面の上の入力の押せなさ（equipment-tagout §7、#315 T4b）。
+  // 模擬の札の写しを 1 つ持ち、表示プレビューと運転表示の描画へ渡す。
+  let simulatedTagSnapshot = $state.raw<TagoutSnapshot>({ kind: "loading" });
+  $effect(() => {
+    const mirror = createTagoutMirror(
+      simulatedTagout,
+      (next) => (simulatedTagSnapshot = next),
+    );
+    simulatedTagSnapshot = mirror.current();
+    return () => mirror.stop();
+  });
+  const simulatedTagDisplay: TagoutDisplay = $derived({
+    snapshot: simulatedTagSnapshot,
+    projectId: project.manifest.projectId,
   });
   const catalogController = createCatalogController(
     () => project,
@@ -3698,6 +3718,7 @@
                     )
                 : undefined}
               {pressMarks}
+              tagout={mode === "preview" ? simulatedTagDisplay : undefined}
               {tableSelections}
               ontableselect={mode === "preview" && !menuBlocked
                 ? toggleTableSelection
@@ -3793,6 +3814,7 @@
                 images={assetImages}
                 onmessage={(message) => report("error", message)}
                 operations={simulatedOperations}
+                tagout={simulatedTagDisplay}
                 onpressresult={setPressMark}
                 onbatchselect={selectTableRows}
               />
@@ -4260,6 +4282,7 @@
     onclose={runtimeWindows.closeOperatorView}
     onmessage={(message) => report("error", message)}
     operations={simulatedOperations}
+    tagout={simulatedTagDisplay}
     onopentrend={recordingTrend.openTrendHistory}
     onretiretrend={recordingTrend.retirePopupTrend}
     onopenalarms={openAlarmList}

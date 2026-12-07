@@ -29,6 +29,7 @@
   } from "./operator-history";
   import { operatorLayout, type Box } from "./operator-layout";
   import type { LiveTrendHost } from "../history/live-trend-state.svelte";
+  import type { TagoutDisplay } from "../tagout-marks";
 
   /**
    * 運転表示。枠（ヘッダー・フッター）と主画面を窓に収めて描き、画面切替ボタンで自前の履歴を動かす。
@@ -50,6 +51,7 @@
     onsilencebuzzer,
     overlay,
     operations,
+    tagout,
     live,
   }: {
     project: Project;
@@ -75,6 +77,11 @@
     overlay?: Snippet;
     /** Runtime の host の運転操作（段階3 §8）。Editor の運転表示では模擬の host（O3c-2）。 */
     operations?: OperationHost;
+    /**
+     * 札の写し（equipment-tagout §7、#315 T4b）。Runtime は上端の写し（T4a）、
+     * Editor の運転表示は模擬の札の写し。工程図の印と画面の上の入力の押せなさに使う。
+     */
+    tagout?: TagoutDisplay;
     /**
      * トレンドの常時表示（#359 L4c・L5）。主画面・枠（ヘッダー／フッター）・画面の小窓と、
      * それらの埋め込みの画面の中の配置が受ける。
@@ -243,6 +250,7 @@
         onpresswrite={(request, origin) =>
           popups?.showPressWrite({ ...request, epoch: pressMarkEpoch }, origin)}
         {pressMarks}
+        {tagout}
         {tableSelections}
         ontableselect={operations?.batch ? toggleTableSelection : undefined}
         ontableaction={operations?.batch
@@ -331,6 +339,7 @@
       {onopentrend}
       {onretiretrend}
       {operations}
+      {tagout}
       onpressresult={setPressMark}
       onbatchselect={selectTableRows}
       pickerNote="一覧から開いた小窓は読むだけです。操作は画面の機器を押して開いた小窓で行います。位置やサイズは保存しません。"

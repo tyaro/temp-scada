@@ -20,6 +20,7 @@
   import type { TagReadings } from "../tag-presentation";
   import type { PreviewPopup, PopupArea, PopupFrame } from "../preview-popups";
   import ScreenPainting from "../ScreenPainting.svelte";
+  import { pressTagView, type TagoutDisplay } from "../tagout-marks";
   let {
     entry,
     screen,
@@ -32,6 +33,7 @@
     equipmentContext,
     onopentrend,
     operations,
+    tagout,
     placement = null,
     ondetail,
     writeRequest,
@@ -57,6 +59,8 @@
     equipmentContext?: EquipmentContext;
     /** Runtime の host の運転操作。あれば機器の小窓に操作の行を出す（段階3 §8）。 */
     operations?: OperationHost;
+    /** 札の写し（equipment-tagout §7、#315 T4b）。無ければ札で止めない・印を出さない。 */
+    tagout?: TagoutDisplay;
     placement?: OperationPlacement | null;
     /** 機器の小窓の段 9「詳細」でチューニングの窓を開く（#311 F5a）。 */
     ondetail?: (origin: HTMLElement) => void;
@@ -383,6 +387,7 @@
               equipmentContext={equipmentContext ?? project}
               host={operations}
               {placement}
+              tag={pressTagView(tagout, entry.targetId)}
               {onclose}
               onresult={(text) => onpressresult?.(request, text)}
               onsending={(busy) => onpresssending?.(request, busy)}
@@ -420,6 +425,7 @@
         {images}
         {readings}
         {live}
+        {tagout}
         trends={project.trends}
       />
     </div>

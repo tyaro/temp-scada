@@ -103,6 +103,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         tagoutError: null as null | string,
         /** The state `tagout_list` answers (#315 T4a). */
         tagoutState: { state: "ready" } as Record<string, unknown>,
+        /** 一覧の応答を止める（#494 オーナー）。解くまで tagout_list は答えない。 */
+        tagoutHold: null as Promise<void> | null,
         seq: 1,
         starts: [] as Record<string, unknown>[],
         acks: [] as unknown[],
@@ -563,9 +565,10 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                         hasAdmin: true,
                       };
               case "tagout_list":
+                if (host.tagoutHold) await host.tagoutHold;
                 if (host.tagoutError)
                   throw { code: host.tagoutError, message: "" };
-                return { tagout: host.tagoutState, tags: host.tags };
+                return { tagout: host.tagoutState, tags: [...host.tags] };
               case "tagout_place": {
                 if (host.tagoutError)
                   throw { code: host.tagoutError, message: "" };
@@ -2729,6 +2732,81 @@ test.describe("the top bar's tag list (#315 T4a)", () => {
     await expect(list.locator("[data-tag-list-empty]")).toHaveText(
       "掛かっている札はありません。",
     );
+  });
+
+  test("the top bar's tags mark the diagram and block its press write elements (#315 T4b)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", pressWrite: true });
+    await page.addInitScript(
+      (tag) => {
+        (window as any).__runtimeHost.tags.push(tag);
+      },
+      tagOf({ reason: "ポンプの点検" }),
+    );
+    await page.goto("/runtime.html");
+    await expect(page.locator("[data-runtime-tagout-entry]")).toHaveText(
+      "札 1",
+    );
+    const placement = page.locator(`[data-equipment-link='${pumpId}']`).first();
+    const objectId = await placement.getAttribute("data-object-id");
+    const mark = page.locator(`[data-diagram-tag="${objectId}"]`);
+    await expect(mark).toHaveAccessibleName("札: 未ログイン・ポンプの点検");
+    const target = placement.locator('[data-press-write="current"]');
+    await expect(target).toHaveAttribute("aria-disabled", "true");
+    // 押すと入力の小窓が開き、札の理由を出して書けない。
+    await target.click({ force: true });
+    const popup = page.locator(
+      `[data-preview-popup="${pumpId}"][data-popup-kind="write"]`,
+    );
+    await expect(popup.locator("[data-press-write-blocked]")).toContainText(
+      "操作禁止の札が掛かっています",
+    );
+    await expect(popup.getByRole("textbox")).toBeDisabled();
+
+    // 外れたら（知らせで読み直す）印が消え、押せる。
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.tags.length = 0;
+      host.emit("tagout_changed", null);
+    });
+    await expect(mark).toHaveCount(0);
+    await expect(target).not.toHaveAttribute("aria-disabled", "true");
+    await expect(popup.getByRole("textbox")).toBeEnabled();
+
+    // 知らせの後、新しい一覧の応答が遅れている間は、開いている小窓でも前の
+    // 「札なし」で書かせない（#494 オーナー）。
+    await page.evaluate(
+      (tag) => {
+        const host = (window as any).__runtimeHost;
+        host.tagoutHold = new Promise<void>((resolve) => {
+          host.releaseTagout = resolve;
+        });
+        host.tags.push(tag);
+        host.emit("tagout_changed", null);
+      },
+      tagOf({ reason: "再点検" }),
+    );
+    await expect(popup.locator("[data-press-write-blocked]")).toContainText(
+      "札を確かめています",
+    );
+    await expect(popup.getByRole("textbox")).toBeDisabled();
+    await expect(target).toHaveAttribute("aria-disabled", "true");
+    await expect(page.locator("[data-runtime-tagout-entry]")).toHaveText(
+      "札: 確認中",
+    );
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.tagoutHold = null;
+      host.releaseTagout();
+    });
+    await expect(popup.locator("[data-press-write-blocked]")).toContainText(
+      "操作禁止の札が掛かっています",
+    );
+    await expect(mark).toHaveAccessibleName("札: 未ログイン・再点検");
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toEqual([]);
   });
 });
 

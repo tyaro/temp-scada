@@ -24,6 +24,11 @@
     type BatchRowView,
     type TablePlacement,
   } from "../table-batch-run";
+  import {
+    batchPlanWithTags,
+    pressTagBlock,
+    type TagoutDisplay,
+  } from "../tagout-marks";
 
   /**
    * 選んで一括の確認の小窓（screen-write-entry §6、#312 W4d）。見出しに操作名の
@@ -34,6 +39,7 @@
   let {
     project,
     host,
+    tagout,
     placement,
     actionIndex,
     selected,
@@ -43,6 +49,11 @@
   }: {
     project: Project;
     host: OperationHost;
+    /**
+     * 札の写し（#315 T4b）。札の機器の行（札を確かめられない行を含む）は
+     * 「書けない」と理由を出して要求から外す。無ければ札で外さない。
+     */
+    tagout?: TagoutDisplay;
     placement: TablePlacement;
     actionIndex: number;
     /** 表で選んだ行（確認の段で全選択・全解除すると替わる）。 */
@@ -68,15 +79,24 @@
   const shape = $derived(
     batchTable(project, placement.screenId, placement.objectId),
   );
-  const plan = $derived(
-    buildBatchPlan(project, {
-      projectId: host.projectId,
-      projectDigest: host.projectDigest,
-      screenId: placement.screenId,
-      objectId: placement.objectId,
-      actionIndex,
-      selected,
-    }),
+  const tagged = $derived(
+    batchPlanWithTags(
+      buildBatchPlan(project, {
+        projectId: host.projectId,
+        projectDigest: host.projectDigest,
+        screenId: placement.screenId,
+        objectId: placement.objectId,
+        actionIndex,
+        selected,
+      }),
+      (equipmentId) => pressTagBlock(tagout, equipmentId),
+    ),
+  );
+  const plan = $derived(tagged.plan);
+  /** 実行した一覧の札の理由（実行の後は実行したときの文のまま）。 */
+  let runTagTexts = $state.raw<ReadonlyMap<number, string>>(new Map());
+  const tagTexts = $derived(
+    phase === "confirm" ? tagged.tagTexts : runTagTexts,
   );
   const action = $derived(shape?.actions?.[actionIndex]);
   const title = $derived(`一括: ${action?.label ?? "（ボタンがありません）"}`);
@@ -110,6 +130,7 @@
     if (!canExecute || !plan.ok || !plan.request || !host.batch) return;
     const request = plan.request;
     running = { request, plan: plan.rows };
+    runTagTexts = tagged.tagTexts;
     rows = plannedRows(plan.rows);
     summary = null;
     cancelRequested = false;
@@ -229,7 +250,11 @@
               >
               <td>{batchValueText(view)}</td>
               <td data-table-batch-row-text
-                >{batchRowText(view, blockedOf.get(view.row))}</td
+                >{batchRowText(
+                  view,
+                  blockedOf.get(view.row),
+                  tagTexts.get(view.row),
+                )}</td
               >
             </tr>
           {/each}

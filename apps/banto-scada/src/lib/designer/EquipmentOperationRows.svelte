@@ -246,7 +246,7 @@
     if (!mirror) return false;
     await mirror.refresh();
     const now = mirror.current();
-    return now.kind === "loaded" && now.tracking;
+    return now.kind === "loaded" && now.tracking && !now.rereading;
   };
   const latestOf = (slot: string) =>
     viewState.status === "ready"

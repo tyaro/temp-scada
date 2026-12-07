@@ -10,6 +10,7 @@
   import type { Project } from "../../lib/project";
   import type { OperationHost } from "../../lib/operation-faceplate";
   import type { LiveTrendHost } from "../../lib/history/live-trend-state.svelte";
+  import type { TagoutDisplay } from "../../lib/tagout-marks";
 
   /**
    * The operator view of the startup Project, filling the Runtime window
@@ -28,6 +29,7 @@
     onsilencebuzzer,
     overlays,
     operations,
+    tagout,
     live,
   }: {
     project: Project;
@@ -43,6 +45,8 @@
     overlays?: Snippet;
     /** 機器の小窓の操作の行（段階3の運転操作 §8）。 */
     operations?: OperationHost;
+    /** 札の写し（上端の写し、#315 T4b）。工程図の印と画面の上の入力の押せなさ。 */
+    tagout?: TagoutDisplay;
     /** トレンドの常時表示（#359 L4c、主画面の配置だけ）。 */
     live?: LiveTrendHost;
   } = $props();
@@ -96,6 +100,7 @@
     {onsilencebuzzer}
     overlay={overlays}
     {operations}
+    {tagout}
     {live}
   />
 {:else}
