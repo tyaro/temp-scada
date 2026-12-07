@@ -1,9 +1,11 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { Modal } from "@banto/ui";
+  import ServerLanSection from "./ServerLanSection.svelte";
   import {
     dateTimeText,
     draftOf,
+    EMPTY_DRAFT,
     expiryText,
     listenErrorText,
     MAX_TERMINAL_NAME_CHARS,
@@ -18,6 +20,7 @@
     settingErrorText,
     settingFromDraft,
     uptimeText,
+    wantsFingerprint,
     type ConnectionDraft,
     type IssuedCode,
     type ServerHost,
@@ -34,6 +37,9 @@
    * S9b-3b2（§3 の 6・12）: server の端末では登録した端末と接続の数を出し、Editor では
    * 登録の符号を出し、端末を失効させられる。共有の端末（Editor）は未登録・失効のとき
    * 符号と名前で登録する。
+   *
+   * S9b-4b2（§3 の 5、§5.1）: server の端末では LAN の待ち受けと証明書の指紋の欄
+   * （`ServerLanSection`）。共有の端末の接続の設定に証明書の指紋を入れる。
    */
   let {
     open,
@@ -59,11 +65,7 @@
     focusFallback?: () => HTMLElement | null | undefined;
   } = $props();
 
-  let draft = $state<ConnectionDraft>({
-    mode: null,
-    url: "",
-    serviceId: "",
-  });
+  let draft = $state<ConnectionDraft>({ ...EMPTY_DRAFT });
   /**
    * 保存した設定の読込み（#484 オーナー）: 読み終えるまで欄も保存も使えない
    * （古い下書き・既定のまま保存して、共有の設定をローカルで上書きしないため）。
@@ -252,7 +254,7 @@
       loadIssue = view.error ? settingErrorText(view.error) : null;
     } catch (error) {
       if (mine !== generation) return;
-      draft = { mode: null, url: "", serviceId: "" };
+      draft = { ...EMPTY_DRAFT };
       loadIssue = settingErrorText(error);
     } finally {
       if (mine === generation) loading = false;
@@ -349,6 +351,16 @@
         data-server-refresh>状態を読み直す</button
       >
     </div>
+
+    {#if embedded && status?.lan}
+      <ServerLanSection
+        {open}
+        lan={status.lan}
+        phase={server?.phase}
+        {settings}
+        {onrefresh}
+      />
+    {/if}
 
     {#if embedded}
       <section class="part" data-server-terminals>
@@ -555,7 +567,7 @@
               class="banto-field-control"
               type="text"
               spellcheck="false"
-              placeholder="https://scada-a.local:8740"
+              placeholder="https://192.168.0.10:8740"
               bind:value={draft.url}
               disabled={loading || busy}
               data-server-url
@@ -571,6 +583,28 @@
               data-server-service-id-input
             /></label
           >
+          {#if wantsFingerprint(draft.url)}
+            <label class="banto-field banto-field--stacked"
+              ><span class="banto-field-label"
+                >接続先の証明書の指紋（SHA-256）</span
+              ><input
+                class="banto-field-control id"
+                type="text"
+                spellcheck="false"
+                autocomplete="off"
+                placeholder="AB:CD:…（32 組）"
+                bind:value={draft.certificateFingerprint}
+                disabled={loading || busy}
+                data-server-fingerprint-input
+              /></label
+            >
+            <p class="detail" data-server-fingerprint-note>
+              https:// の接続先は、接続先の端末の「server の状態」の窓に出る URL
+              の IP
+              アドレスとポート・serviceId・証明書の指紋を入れます。指紋が違う
+              server には何も送りません。
+            </p>
+          {/if}
           <p class="detail" data-server-shared-note>
             共有の端末は server
             を自分では起動しません。接続先に届かないときは「未接続」と出します。この版では、機器への書込みはこの端末から

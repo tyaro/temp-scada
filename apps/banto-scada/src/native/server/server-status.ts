@@ -4,6 +4,10 @@
  * （両方の窓）と、`server_connection_get`／`server_connection_set`・
  * `server_register`・`server_enrollment_code_issue`・`server_terminal_revoke`
  * （Editor だけ）の形と、上端の表示・状態の窓の文を決める純関数。
+ *
+ * S9b-4b2（§3 の 5・12、§5.1）: server の端末の LAN の待ち受け（`server_status`
+ * の `lan`、Editor の `server_lan_set`・`server_lan_certificate_regenerate`）と、
+ * 共有の端末の設定の証明書の指紋。
  */
 
 export type Invoke = <T>(
@@ -34,10 +38,44 @@ export interface TerminalServerStatus {
   terminalId?: string;
   /** 埋め込みの server が loopback で待ち受けられなかった理由（S9b-3b）。この端末は使える。 */
   listenError?: { code: string; message: string };
+  /** server の端末（埋め込み）だけ: LAN の待ち受け（S9b-4b1）。loopback の `listenError` とは別。 */
+  lan?: LanStatus;
+}
+
+/** LAN の待ち受けの設定（Rust の `LanListen`）。 */
+export interface LanListen {
+  enabled: boolean;
+  /** この計算機のアドレスか、全インターフェースの `0.0.0.0`（`::`）。 */
+  address: string;
+  port: number;
+}
+
+/** `server_status` の `lan`（Rust の `LanStatus`）。 */
+export interface LanStatus extends LanListen {
+  /** bind した待ち受けの URL。全インターフェースでは `https://0.0.0.0:8740` のまま。 */
+  url?: string;
+  /** 有効なときの証明書の指紋（SHA-256、大文字 16 進を `:` で区切った 32 組）。 */
+  certificateFingerprint?: string;
+  /** 保存したが待ち受けられなかった理由（この端末は使える）。 */
+  listenError?: { code: string; message: string };
+}
+
+/** `server_lan_set` の答え（Rust の `LanApplied`）。 */
+export interface LanApplied {
+  url?: string;
+  certificateFingerprint?: string;
+  listenError?: { code: string; message: string };
 }
 
 export type ConnectionSetting =
-  { mode: "local" } | { mode: "shared"; url: string; serviceId: string };
+  | { mode: "local" }
+  | {
+      mode: "shared";
+      url: string;
+      serviceId: string;
+      /** `https://` のとき必須、`http://`（loopback だけ）のときは無し（S9b-4b1）。 */
+      certificateFingerprint?: string;
+    };
 
 /** `server_connection_get` の答え。読めないときは `error` だけ。 */
 export interface ConnectionSettingView {
@@ -90,6 +128,13 @@ export interface ServerSettingsHost {
   issueCode(): Promise<IssuedCode>;
   /** 登録した端末を失効させる（server の端末）。 */
   revoke(id: string): Promise<void>;
+  /**
+   * LAN の待ち受けを変える（server の端末、すぐ効く）。保存できなければ誤り、
+   * 保存したが待ち受けられなければ成功の中の `listenError`。
+   */
+  setLan(setting: LanListen): Promise<LanApplied>;
+  /** LAN の証明書を作り直し、新しい指紋を返す（server の端末）。 */
+  regenerateCertificate(): Promise<string>;
 }
 
 export function createServerHost(invoke: Invoke, listen: Listen): ServerHost {
@@ -112,6 +157,9 @@ export function createServerSettingsHost(invoke: Invoke): ServerSettingsHost {
     revoke: async (id) => {
       await invoke("server_terminal_revoke", { id });
     },
+    setLan: (setting) => invoke<LanApplied>("server_lan_set", { setting }),
+    regenerateCertificate: () =>
+      invoke<string>("server_lan_certificate_regenerate"),
   };
 }
 
@@ -133,6 +181,9 @@ export function serverBadge(
         variant: "success",
       };
     case "disconnected":
+      // 指紋の違いは接続し直しても直らないので、上端でも分ける（S9b-4b2）。
+      if (status.reason === "certificate_mismatch")
+        return { label: "server: 証明書が違う", variant: "danger" };
       return { label: "server: 未接続", variant: "danger" };
     case "failed":
       return { label: "server: 起動できない", variant: "danger" };
@@ -160,7 +211,9 @@ const REASONS: Record<string, string> = {
     "接続先の server が設定の serviceId と違います。接続の設定を確かめてください。",
   unreachable: "server に届きません。届くようになれば自動で接続し直します。",
   invalid_setting:
-    "この接続先には、この版では接続できません（別の PC の server へは TLS の経路の追加後）。",
+    "この接続先の設定では接続できません（URL は IP アドレスで、別の計算機の server へは https:// と証明書の指紋が要ります）。Editor の「server」で接続の設定を確かめてください。",
+  certificate_mismatch:
+    "接続先の証明書が違います（何も送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。",
   setting_missing:
     "server の接続の設定がありません。Editor の「server」で設定し直すまで、この端末は server を起動しません。",
   setting_unreadable:
@@ -224,21 +277,53 @@ export interface ConnectionDraft {
   mode: ConnectionMode | null;
   url: string;
   serviceId: string;
+  /** 接続先の証明書の指紋（`https://` のとき）。 */
+  certificateFingerprint: string;
 }
+
+export const EMPTY_DRAFT: ConnectionDraft = {
+  mode: null,
+  url: "",
+  serviceId: "",
+  certificateFingerprint: "",
+};
 
 export function draftOf(view: ConnectionSettingView): ConnectionDraft {
   const setting = view.setting;
   if (setting?.mode === "shared")
-    return { mode: "shared", url: setting.url, serviceId: setting.serviceId };
-  if (setting?.mode === "local")
-    return { mode: "local", url: "", serviceId: "" };
-  return { mode: null, url: "", serviceId: "" };
+    return {
+      mode: "shared",
+      url: setting.url,
+      serviceId: setting.serviceId,
+      certificateFingerprint: setting.certificateFingerprint ?? "",
+    };
+  if (setting?.mode === "local") return { ...EMPTY_DRAFT, mode: "local" };
+  return { ...EMPTY_DRAFT };
+}
+
+/**
+ * 指紋の欄を出すか: 平文の `http://`（この計算機の server だけ）では出さず、送らない。
+ * それ以外（`https://`・入れる途中）では出す。
+ */
+export function wantsFingerprint(url: string): boolean {
+  return !/^http:\/\//i.test(url.trim());
+}
+
+/**
+ * 指紋の入力を正規の形（大文字 16 進を `:` で区切った 32 組）にする。`:`・空白の
+ * 有無と大小文字は問わない（host と同じ）。形が違えば null。
+ */
+export function normalizeFingerprint(text: string): string | null {
+  const hex = text.replace(/[:\s]/g, "");
+  if (!/^[0-9a-f]{64}$/i.test(hex)) return null;
+  return hex.toUpperCase().match(/../g)!.join(":");
 }
 
 /**
  * 下書きから保存する設定を作る。host も同じ規則で検査する（URL は host の解析が正）。
- * ここでは空欄と serviceId の形だけを先に示す（serviceId の形が違うと host の
- * 引数の読込みで落ち、理由の文が出せないため）。
+ * ここでは空欄と serviceId・指紋の形だけを先に示す（形が違うと host の引数の
+ * 読込みで落ち、理由の文が出せないため）。URL の規則（IP アドレスだけ、平文は
+ * loopback だけ）は host の `invalid_setting` に任せる。
  */
 export function settingFromDraft(
   draft: ConnectionDraft,
@@ -257,9 +342,25 @@ export function settingFromDraft(
       issue:
         "serviceId は接続先の server の状態の窓に出る UUID（例: 0190a0b0-0000-7000-8000-000000000001）を入れてください。",
     };
-  return {
-    setting: { mode: "shared", url, serviceId: serviceId.toLowerCase() },
+  const setting: ConnectionSetting = {
+    mode: "shared",
+    url,
+    serviceId: serviceId.toLowerCase(),
   };
+  if (!wantsFingerprint(url)) return { setting };
+  const typed = draft.certificateFingerprint.trim();
+  if (!typed)
+    return {
+      issue:
+        "https:// の接続先には、接続先の server の状態の窓に出る証明書の指紋（SHA-256）を入れてください。",
+    };
+  const fingerprint = normalizeFingerprint(typed);
+  if (!fingerprint)
+    return {
+      issue:
+        "証明書の指紋は 16 進 2 桁を 32 組（例: AB:CD:…、`:` は省いてもよい）で入れてください。",
+    };
+  return { setting: { ...setting, certificateFingerprint: fingerprint } };
 }
 
 /** `server_connection_set`・`server_connection_get` の誤りの文。 */
@@ -267,7 +368,7 @@ export function settingErrorText(error: unknown): string {
   const code = errorCode(error);
   switch (code) {
     case "invalid_setting":
-      return "URL は http:// か https:// とホスト、任意のポートだけで入れてください（パス・利用者名は付けません）。";
+      return "接続先の URL は https://<IP アドレス>:<ポート> と、その server の証明書の指紋で入れてください（ホスト名・パス・利用者名は使えません）。平文の http:// は、この計算機の server（127.0.0.1 など）にだけ使え、指紋は入れません。";
     case "setting_missing":
       return "接続の設定がありません（一度設定した端末で消えています）。設定し直して保存してください。";
     case "setting_corrupt":
@@ -362,7 +463,9 @@ export function operationErrorText(
     case "wrong_service":
       return "接続先の server が設定の serviceId と違います。符号は送っていません。接続の設定を確かめてください。";
     case "invalid_setting":
-      return "この接続先には、この版では接続できません（符号は送っていません）。";
+      return "この接続先の設定では接続できません（符号は送っていません）。接続の設定を確かめてください。";
+    case "certificate_mismatch":
+      return "接続先の証明書が違います（符号は送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。";
     case "not_embedded":
       return "この端末は server を動かしていません。登録の符号の発行・端末の一覧・失効は server の端末で行います。";
     case "unknown_terminal":
@@ -410,4 +513,131 @@ export function expiryText(issuedAtMs: number, expiresInSecs: number): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   const minutes = Math.round(expiresInSecs / 60);
   return `${pad(until.getHours())}:${pad(until.getMinutes())} まで（${minutes} 分）`;
+}
+
+// ---- LAN の待ち受け（S9b-4b2、設計 §3 の 5・§5.1） ----
+
+/** LAN の欄の下書き（ポートは入力のまま）。 */
+export interface LanDraft {
+  enabled: boolean;
+  address: string;
+  port: string;
+}
+
+export function lanDraftOf(lan: LanListen): LanDraft {
+  return { enabled: lan.enabled, address: lan.address, port: String(lan.port) };
+}
+
+const IPV4 =
+  /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+
+function isIpv6(text: string): boolean {
+  if (!text.includes(":") || /[^0-9a-f:.]/i.test(text)) return false;
+  try {
+    new URL(`http://[${text}]/`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 下書きから保存する設定を作る。アドレスとポートの形だけを先に示す（形が違うと
+ * host の引数の読込みで落ちるため）。そのアドレスがこの計算機にあるかは bind で
+ * 分かる（`listenError`）。
+ */
+export function lanFromDraft(
+  draft: LanDraft,
+): { setting: LanListen } | { issue: string } {
+  const address = draft.address.trim();
+  if (!IPV4.test(address) && !isIpv6(address))
+    return {
+      issue:
+        "アドレスは、この計算機の IP アドレスか、すべてのアドレスで待ち受ける 0.0.0.0 を入れてください。",
+    };
+  const text = draft.port.trim();
+  const port = Number(text);
+  if (!/^\d+$/.test(text) || port < 1 || port > 65535)
+    return { issue: "ポートは 1〜65535 の数で入れてください（既定は 8740）。" };
+  return { setting: { enabled: draft.enabled, address, port } };
+}
+
+/** 全インターフェース（`0.0.0.0`・`::`）での待ち受けか。 */
+export function isAllInterfaces(address: string): boolean {
+  const a = address.trim();
+  return a === "0.0.0.0" || /^[0:]+$/.test(a);
+}
+
+/**
+ * 別の端末に入れる接続先の例。特定のアドレスで待ち受けているときだけ、その URL を
+ * 返す。全インターフェースの待ち受けの URL（`https://0.0.0.0:8740`）は待ち受けの
+ * 表示で、接続先ではないので null（#497 オーナー）。
+ */
+export function lanConnectUrl(lan: LanStatus): string | null {
+  if (!lan.url || isAllInterfaces(lan.address)) return null;
+  return lan.url;
+}
+
+/** 別の端末に入れるものの案内。 */
+export function lanGuideText(lan: LanStatus): string {
+  return isAllInterfaces(lan.address)
+    ? `上の待ち受けは、この計算機のすべてのアドレスで待つという意味で、別の端末に入れる接続先ではありません。別の端末の Editor の「server」には、この計算機の IP アドレスとポート ${lan.port} の https://<IP アドレス>:${lan.port}、この窓の serviceId、証明書の指紋を入れます。`
+    : "別の端末の Editor の「server」には、この接続先の URL、この窓の serviceId、証明書の指紋を入れます。";
+}
+
+/** 保存したが待ち受けていないとき（この端末は使える）。 */
+export const LAN_NOT_LISTENING =
+  "設定は保存しましたが、LAN で待ち受けていません（ポートが使用中か、この計算機に無いアドレスなど）。この端末では使えます。アドレスとポートを見直して保存し直してください。";
+
+/** `server_lan_set` の成功の分類。 */
+export type LanOutcome = "listening" | "stopped" | "not_listening";
+
+export function lanOutcome(enabled: boolean, applied: LanApplied): LanOutcome {
+  if (applied.listenError) return "not_listening";
+  if (enabled && applied.url) return "listening";
+  return enabled ? "not_listening" : "stopped";
+}
+
+export function lanOutcomeText(outcome: LanOutcome): string {
+  switch (outcome) {
+    case "listening":
+      return "保存しました。LAN で待ち受けています。";
+    case "stopped":
+      return "保存しました。LAN の待ち受けを止めました（他の端末からは接続できません）。";
+    case "not_listening":
+      return LAN_NOT_LISTENING;
+  }
+}
+
+/** 運用のフェーズでは変えられない（認証の再開まで、設計 §3 の 5）。 */
+export const LAN_OPERATIONAL =
+  "運用のフェーズでは LAN の待ち受けと証明書を変えられません（認証の再開までは、開発・初期設定のフェーズでだけ変えられます）。";
+
+/** `server_lan_set`・`server_lan_certificate_regenerate` の誤り（何も変えていない）。 */
+export function lanErrorText(
+  operation: "set" | "regenerate",
+  error: unknown,
+): string {
+  const code = errorCode(error);
+  const nothing =
+    operation === "set"
+      ? "LAN の設定は変えていません。"
+      : "証明書は変えていません。";
+  switch (code) {
+    case "auth_unavailable":
+      return `${LAN_OPERATIONAL}${nothing}`;
+    case "storage_failed":
+    case "profile_corrupt":
+      return `server の置き場を読み書きできませんでした。${nothing}`;
+    case "invalid_setting":
+      return `この設定では待ち受けられません。${nothing}`;
+    case "not_embedded":
+      return "この端末は server を動かしていません。LAN の待ち受けは server の端末で変えます。";
+    case "server_stopped":
+      return "server は停止しました。";
+    case "editorOnly":
+      return "この操作は Editor でだけできます。";
+    default:
+      return `${operation === "set" ? "LAN の設定を保存" : "証明書を作り直"}できませんでした（${code || String(error)}）。${nothing}`;
+  }
 }

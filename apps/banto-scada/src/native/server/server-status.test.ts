@@ -17,8 +17,23 @@ import {
   settingFromDraft,
   targetName,
   uptimeText,
+  isAllInterfaces,
+  lanConnectUrl,
+  lanErrorText,
+  lanFromDraft,
+  lanGuideText,
+  lanOutcome,
+  lanOutcomeText,
+  normalizeFingerprint,
+  wantsFingerprint,
+  type ConnectionDraft,
+  type LanStatus,
   type TerminalServerStatus,
 } from "./server-status";
+
+const FINGERPRINT = Array.from({ length: 32 }, (_, i) =>
+  (i * 7 + 10).toString(16).padStart(2, "0").toUpperCase(),
+).join(":");
 
 const SERVICE_ID = "0190a0b0-0000-7000-8000-000000000001";
 
@@ -54,6 +69,17 @@ describe("serverBadge", () => {
     expect(
       serverBadge({ mode: "shared", state: "disconnected" }, false),
     ).toEqual({ label: "server: 未接続", variant: "danger" });
+    // A wrong certificate does not heal by reconnecting (S9b-4b2).
+    expect(
+      serverBadge(
+        {
+          mode: "shared",
+          state: "disconnected",
+          reason: "certificate_mismatch",
+        },
+        false,
+      ),
+    ).toEqual({ label: "server: 証明書が違う", variant: "danger" });
     expect(serverBadge({ state: "failed" }, false).label).toBe(
       "server: 起動できない",
     );
@@ -79,6 +105,14 @@ describe("serverReasonText", () => {
     expect(
       serverReasonText({ state: "failed", reason: "already_running" }),
     ).toContain("別に動いています");
+    expect(
+      serverReasonText({
+        state: "disconnected",
+        reason: "certificate_mismatch",
+      }),
+    ).toBe(
+      "接続先の証明書が違います（何も送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。",
+    );
     expect(serverReasonText({ state: "failed", reason: "odd" })).toBe(
       "server を使えません（odd）。",
     );
@@ -91,42 +125,113 @@ describe("the connection setting form", () => {
       draftOf({
         setting: { mode: "shared", url: "https://a", serviceId: SERVICE_ID },
       }),
-    ).toEqual({ mode: "shared", url: "https://a", serviceId: SERVICE_ID });
+    ).toEqual({
+      mode: "shared",
+      url: "https://a",
+      serviceId: SERVICE_ID,
+      certificateFingerprint: "",
+    });
+    expect(
+      draftOf({
+        setting: {
+          mode: "shared",
+          url: "https://192.168.0.10:8740",
+          serviceId: SERVICE_ID,
+          certificateFingerprint: FINGERPRINT,
+        },
+      }).certificateFingerprint,
+    ).toBe(FINGERPRINT);
     expect(draftOf({ setting: { mode: "local" } }).mode).toBe("local");
     // Unreadable: no mode until the user chooses one (#484 owner).
     expect(
       draftOf({ error: { code: "setting_missing", message: "m" } }),
-    ).toEqual({ mode: null, url: "", serviceId: "" });
+    ).toEqual({
+      mode: null,
+      url: "",
+      serviceId: "",
+      certificateFingerprint: "",
+    });
   });
 
   it("builds the setting and refuses blanks and a malformed serviceId", () => {
+    const draft = (d: Partial<ConnectionDraft>): ConnectionDraft => ({
+      mode: "shared",
+      url: "",
+      serviceId: SERVICE_ID,
+      certificateFingerprint: "",
+      ...d,
+    });
+    expect(settingFromDraft(draft({ mode: null }))).toHaveProperty("issue");
     expect(
-      settingFromDraft({ mode: null, url: "", serviceId: "" }),
-    ).toHaveProperty("issue");
-    expect(
-      settingFromDraft({ mode: "local", url: "x", serviceId: "y" }),
+      settingFromDraft(draft({ mode: "local", url: "x", serviceId: "y" })),
     ).toEqual({ setting: { mode: "local" } });
     expect(
-      settingFromDraft({
-        mode: "shared",
-        url: " https://a:8740 ",
-        serviceId: SERVICE_ID.toUpperCase(),
-      }),
+      settingFromDraft(
+        draft({
+          url: " https://192.168.0.10:8740 ",
+          serviceId: SERVICE_ID.toUpperCase(),
+          certificateFingerprint: ` ${FINGERPRINT.toLowerCase().replaceAll(":", "")} `,
+        }),
+      ),
     ).toEqual({
-      setting: { mode: "shared", url: "https://a:8740", serviceId: SERVICE_ID },
+      setting: {
+        mode: "shared",
+        url: "https://192.168.0.10:8740",
+        serviceId: SERVICE_ID,
+        certificateFingerprint: FINGERPRINT,
+      },
+    });
+    expect(settingFromDraft(draft({ url: "" }))).toHaveProperty("issue");
+    expect(
+      settingFromDraft(draft({ url: "https://a", serviceId: "x" })),
+    ).toHaveProperty("issue");
+  });
+
+  it("asks for the fingerprint of an https server only (S9b-4b2)", () => {
+    const base: ConnectionDraft = {
+      mode: "shared",
+      url: "https://192.168.0.10:8740",
+      serviceId: SERVICE_ID,
+      certificateFingerprint: "",
+    };
+    expect(settingFromDraft(base)).toEqual({
+      issue: expect.stringContaining("証明書の指紋"),
     });
     expect(
-      settingFromDraft({ mode: "shared", url: "", serviceId: SERVICE_ID }),
-    ).toHaveProperty("issue");
+      settingFromDraft({ ...base, certificateFingerprint: "AB:CD" }),
+    ).toEqual({ issue: expect.stringContaining("32 組") });
+    // Plain http (this computer only) neither shows nor sends one.
+    expect(wantsFingerprint("http://127.0.0.1:8731")).toBe(false);
+    expect(wantsFingerprint("HTTP://127.0.0.1")).toBe(false);
+    expect(wantsFingerprint("")).toBe(true);
     expect(
-      settingFromDraft({ mode: "shared", url: "https://a", serviceId: "x" }),
-    ).toHaveProperty("issue");
+      settingFromDraft({
+        ...base,
+        url: "http://127.0.0.1:8731",
+        certificateFingerprint: "left over",
+      }),
+    ).toEqual({
+      setting: {
+        mode: "shared",
+        url: "http://127.0.0.1:8731",
+        serviceId: SERVICE_ID,
+      },
+    });
+  });
+
+  it("reads a fingerprint with or without colons and blanks, in either case", () => {
+    expect(normalizeFingerprint(FINGERPRINT)).toBe(FINGERPRINT);
+    expect(
+      normalizeFingerprint(FINGERPRINT.toLowerCase().replaceAll(":", " ")),
+    ).toBe(FINGERPRINT);
+    expect(normalizeFingerprint(FINGERPRINT.slice(3))).toBeNull();
+    expect(normalizeFingerprint(FINGERPRINT.replace("0A", "0G"))).toBeNull();
   });
 
   it("words the host's errors", () => {
     expect(
       settingErrorText({ code: "invalid_setting", message: "m" }),
-    ).toContain("http://");
+    ).toContain("https://<IP アドレス>");
     expect(settingErrorText("editorOnly")).toContain("Editor");
     expect(settingErrorText({ code: "x" })).toContain("（x）");
   });
@@ -140,8 +245,13 @@ describe("the connection setting form", () => {
       },
     );
     await host.set({ mode: "local" });
+    const lan = { enabled: true, address: "0.0.0.0", port: 8740 };
+    await host.setLan(lan);
+    await host.regenerateCertificate();
     expect(calls).toEqual([
       ["server_connection_set", { setting: { mode: "local" } }],
+      ["server_lan_set", { setting: lan }],
+      ["server_lan_certificate_regenerate", undefined],
     ]);
   });
 });
@@ -278,5 +388,78 @@ describe("the terminals of the server (S9b-3b2)", () => {
   it("words when a code expires", () => {
     const at = new Date(2026, 11, 7, 13, 55).getTime();
     expect(expiryText(at, 600)).toBe("14:05 まで（10 分）");
+  });
+});
+
+describe("the LAN listener of the server terminal (S9b-4b2)", () => {
+  const lan = (l: Partial<LanStatus>): LanStatus => ({
+    enabled: true,
+    address: "0.0.0.0",
+    port: 8740,
+    url: "https://0.0.0.0:8740",
+    certificateFingerprint: FINGERPRINT,
+    ...l,
+  });
+
+  it("checks the address and the port before sending", () => {
+    expect(
+      lanFromDraft({ enabled: true, address: " 0.0.0.0 ", port: "8740" }),
+    ).toEqual({ setting: { enabled: true, address: "0.0.0.0", port: 8740 } });
+    expect(
+      lanFromDraft({ enabled: false, address: "fe80::1", port: "9000" }),
+    ).toEqual({ setting: { enabled: false, address: "fe80::1", port: 9000 } });
+    for (const address of ["scada-a", "192.168.0.256", "", "1.2.3"])
+      expect(lanFromDraft({ enabled: true, address, port: "8740" })).toEqual({
+        issue: expect.stringContaining("アドレス"),
+      });
+    for (const port of ["0", "65536", "87a", ""])
+      expect(lanFromDraft({ enabled: true, address: "0.0.0.0", port })).toEqual(
+        { issue: expect.stringContaining("ポート") },
+      );
+  });
+
+  it("does not offer the all-interfaces URL as the address to connect to (#497 owner)", () => {
+    expect(isAllInterfaces("0.0.0.0")).toBe(true);
+    expect(isAllInterfaces("::")).toBe(true);
+    expect(isAllInterfaces("192.168.0.10")).toBe(false);
+    expect(lanConnectUrl(lan({}))).toBeNull();
+    expect(lanGuideText(lan({}))).toContain("https://<IP アドレス>:8740");
+    expect(lanGuideText(lan({}))).toContain("接続先ではありません");
+    const specific = lan({
+      address: "192.168.0.10",
+      url: "https://192.168.0.10:8740",
+    });
+    expect(lanConnectUrl(specific)).toBe("https://192.168.0.10:8740");
+    expect(lanConnectUrl(lan({ url: undefined }))).toBeNull();
+  });
+
+  it("tells a saved setting that does not listen from one that was not saved", () => {
+    expect(lanOutcome(true, { url: "https://0.0.0.0:8740" })).toBe("listening");
+    expect(lanOutcome(false, {})).toBe("stopped");
+    expect(
+      lanOutcome(true, {
+        certificateFingerprint: FINGERPRINT,
+        listenError: { code: "listen_failed", message: "in use" },
+      }),
+    ).toBe("not_listening");
+    expect(lanOutcomeText("not_listening")).toContain("設定は保存しましたが");
+    expect(lanOutcomeText("stopped")).toContain("止めました");
+    // Not saved: nothing changed.
+    expect(lanErrorText("set", { code: "storage_failed" })).toContain(
+      "LAN の設定は変えていません",
+    );
+    expect(lanErrorText("set", { code: "auth_unavailable" })).toContain(
+      "運用のフェーズ",
+    );
+    expect(lanErrorText("regenerate", { code: "auth_unavailable" })).toContain(
+      "証明書は変えていません",
+    );
+    expect(lanErrorText("set", { code: "odd" })).toContain("（odd）");
+  });
+
+  it("words a wrong certificate where registration fails", () => {
+    expect(
+      operationErrorText("register", { code: "certificate_mismatch" }),
+    ).toContain("符号は送っていません");
   });
 });
