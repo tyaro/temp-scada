@@ -683,6 +683,10 @@
         onsilencebuzzer={alarms.canSilence ? alarms.silenceBuzzer : undefined}
         {overlays}
         {operations}
+        tagout={{
+          snapshot: tagSnapshot,
+          projectId: loaded.project.manifest.projectId,
+        }}
         live={liveTrend.host}
       />
     </div>

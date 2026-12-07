@@ -9,6 +9,8 @@
   import ObjectPainting from "./ObjectPainting.svelte";
   import LineJunctionDots from "./LineJunctionDots.svelte";
   import BoolColorBadge from "./BoolColorBadge.svelte";
+  import TagMarks from "./TagMarks.svelte";
+  import type { TagoutDisplay } from "./tagout-marks";
   import { screenJunctions } from "./line-junction";
   import { screenHopPaths } from "./line-hop";
   import ScreenView from "./ScreenView.svelte";
@@ -24,6 +26,7 @@
     images,
     readings,
     live,
+    tagout,
   }: {
     screen: Screen;
     screens: Screen[];
@@ -38,6 +41,8 @@
     readings?: TagReadings;
     /** トレンドの常時表示（#359 L5）。運転表示の Popup の画面だけに渡す。 */
     live?: LiveTrendHost;
+    /** 札の写し（#315 T4b）。札の機器の Symbol に印を重ねる（押せないが見える）。 */
+    tagout?: TagoutDisplay;
   } = $props();
   const clipId = $props.id();
   const junctions = $derived(screenJunctions(screen.objects, readings));
@@ -84,6 +89,7 @@
               {equipmentContext}
               {trends}
               {live}
+              {tagout}
               livePath={live
                 ? livePlacementPath("popup", screen.id, object.id)
                 : undefined}
@@ -113,5 +119,6 @@
       .sort((a, b) => a.order - b.order) as object (object.id)}
       <BoolColorBadge {object} {readings} transform={objectTransform(object)} />
     {/each}
+    <TagMarks objects={screen.objects} {tagout} />
   </g>
 </svg>

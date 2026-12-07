@@ -2,6 +2,8 @@
   import { onDestroy, tick, untrack } from "svelte";
   import type { Project } from "../project";
   import { resolveEquipmentSlot, type EquipmentContext } from "../symbol-slots";
+  import type { EquipmentTagView } from "../tagout";
+  import { withTagBlock } from "../tagout-marks";
   import {
     buildOperationRequest,
     checkOperationInput,
@@ -46,6 +48,7 @@
     equipmentContext,
     host,
     placement,
+    tag = null,
     onclose,
     onresult,
     onsending,
@@ -58,6 +61,11 @@
     equipmentContext: EquipmentContext;
     host: OperationHost;
     placement: OperationPlacement;
+    /**
+     * 機器の札の見え方（equipment-tagout §7、#315 T4b）。札・確かめられないときは
+     * 押せない理由を出す。無ければ札で止めない。
+     */
+    tag?: EquipmentTagView | null;
     onclose: () => void;
     /** 送った結果。`ok` は null、それ以外は要素の横に出す理由の文。 */
     onresult: (text: string | null) => void;
@@ -179,8 +187,9 @@
 
   const sending = $derived(stage.stage === "sending");
   const notice = $derived(faceplateNotice(viewState, placement, false, host));
-  /** 押せない理由（権限・書込み停止・書ける条件・slot が書けない）。null は押せる。 */
-  const blocked = $derived.by(() => {
+  /** 押せない理由（札・権限・書込み停止・書ける条件・slot が書けない）。null は押せる。 */
+  const blocked = $derived(withTagBlock(tag, baseBlocked()));
+  function baseBlocked(): string | null {
     if (!row || !equipment) return "この slot は書けません";
     if (notice.disabled) return notice.disabled;
     return rowConditionText(
@@ -197,7 +206,7 @@
         ? viewState.view.slots.find((item) => item.slot === slotName)?.blocked
         : null,
     );
-  });
+  }
   const disabled = $derived(blocked !== null || sending);
   const status = $derived(row ? rowStatus(null, answer, row) : null);
   const resultText = $derived(

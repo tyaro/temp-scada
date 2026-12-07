@@ -176,11 +176,17 @@ export function batchValueText(view: BatchRowView): string {
 }
 
 /** 行の状態の文。 */
-export function batchRowText(view: BatchRowView, blocked?: string): string {
+export function batchRowText(
+  view: BatchRowView,
+  blocked?: string,
+  /** 書けない理由の全文（札の文、#315 T4b）。あればコードの文より優先。 */
+  detail?: string,
+): string {
   switch (view.state.kind) {
     case "planned":
       return "送る";
     case "blocked":
+      if (detail) return `書けない: ${detail}`;
       return blocked ? `書けない: ${reasonText(blocked)}` : "書けない";
     case "sending":
       return SENDING_TEXT;

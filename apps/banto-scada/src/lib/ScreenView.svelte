@@ -9,6 +9,8 @@
   import ObjectPainting from "./ObjectPainting.svelte";
   import LineJunctionDots from "./LineJunctionDots.svelte";
   import BoolColorBadge from "./BoolColorBadge.svelte";
+  import TagMarks from "./TagMarks.svelte";
+  import type { TagoutDisplay } from "./tagout-marks";
   import { screenJunctions } from "./line-junction";
   import { screenHopPaths } from "./line-hop";
   import type { LiveTrendHost } from "./history/live-trend-state.svelte";
@@ -25,6 +27,7 @@
     live,
     livePath,
     onopentrend,
+    tagout,
   }: {
     source: Screen;
     width: number;
@@ -44,6 +47,8 @@
     /** 埋め込みの中のトレンドの履歴を開く（運転表示の主画面・枠だけ。表示確認とその小窓の埋め込みは表示専用のまま。#359 L5a）。
      * 外側は表示専用（`pointer-events="none"`）のまま、トレンドの押し所だけが受ける。 */
     onopentrend?: (objectId: string) => void;
+    /** 札の写し（#315 T4b）。札の機器の Symbol に印を重ねる（押せないが見える）。 */
+    tagout?: TagoutDisplay;
   } = $props();
   const clipId = $props.id();
   const junctions = $derived(screenJunctions(source.objects, readings));
@@ -103,5 +108,6 @@
         transform={objectTransform(child)}
       />
     {/each}
+    <TagMarks objects={source.objects} {tagout} />
   </g>
 </svg>

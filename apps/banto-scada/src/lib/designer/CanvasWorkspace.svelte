@@ -52,6 +52,7 @@
     zoomLevels,
     type ViewState,
   } from "../viewport";
+  import type { TagoutDisplay } from "../tagout-marks";
   let {
     screen,
     symbols,
@@ -60,6 +61,7 @@
     onopenequipment,
     onpresswrite,
     pressMarks,
+    tagout,
     tableSelections,
     ontableselect,
     ontableaction,
@@ -107,6 +109,8 @@
     onpresswrite?: (request: PressWriteRequest, origin: SVGElement) => void;
     /** 画面の要素から書いた最後の結果の印（#312 W1b）。 */
     pressMarks?: Readonly<Record<string, string>>;
+    /** 札の写し（#315 T4b）。表示プレビューだけで渡す（編集中は Renderer が使わない）。 */
+    tagout?: TagoutDisplay;
     /** 画面直下の表の選んだ行と、チェック・一括のボタンの押下（#312 W4d）。 */
     tableSelections?: Readonly<Record<string, readonly number[]>>;
     ontableselect?: (placement: TablePlacement, row: number) => void;
@@ -1154,6 +1158,7 @@
             {onopenequipment}
             {onpresswrite}
             {pressMarks}
+            {tagout}
             {tableSelections}
             {ontableselect}
             {ontableaction}

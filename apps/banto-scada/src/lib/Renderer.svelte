@@ -64,6 +64,8 @@
   import ScreenBackground from "./ScreenBackground.svelte";
   import ObjectPainting from "./ObjectPainting.svelte";
   import PressWriteTargets from "./PressWriteTargets.svelte";
+  import TagMarks from "./TagMarks.svelte";
+  import { pressTagBlock, type TagoutDisplay } from "./tagout-marks";
   import TableBatchTargets from "./TableBatchTargets.svelte";
   import { tableSelectionKey, type TablePlacement } from "./table-batch-run";
   import {
@@ -94,6 +96,7 @@
     onopenequipment,
     onpresswrite,
     pressMarks,
+    tagout,
     tableSelections,
     ontableselect,
     ontableaction,
@@ -142,6 +145,12 @@
     onpresswrite?: (request: PressWriteRequest, origin: SVGElement) => void;
     /** 画面の要素から書いた最後の結果が `ok` 以外のときの理由（鍵は `pressMarkKey`）。 */
     pressMarks?: Readonly<Record<string, string>>;
+    /**
+     * 札の写し（equipment-tagout §7、#315 T4b）。札の機器の Symbol の配置に印を
+     * 重ね、画面の上の入力（#312）を押せない見た目にする。表示プレビュー・運転表示・
+     * Runtime だけが渡す（編集中は出さない）。
+     */
+    tagout?: TagoutDisplay;
     /** 画面直下の表の選んだ行（鍵は `tableSelectionKey`、#312 W4d）。 */
     tableSelections?: Readonly<Record<string, readonly number[]>>;
     /** 画面直下の表の行のチェックを押したとき。`ontableaction` と組で渡す。 */
@@ -228,6 +237,8 @@
         )
       : new Map<string, string>(),
   );
+  // 札の写しは編集中には使わない（#315 T4b、表示プレビュー・運転表示・Runtime だけ）。
+  const shownTagout = $derived(editable ? undefined : tagout);
   // 表示プレビューで、機器を関連付けた Symbol を読取詳細の小窓への入口にする。
   // 関連付けのない Symbol と、存在しない機器を指す Symbol は無反応のまま。
   function equipmentLink(object: ScreenObject) {
@@ -1118,6 +1129,7 @@
               {readings}
               {equipmentContext}
               {trends}
+              tagout={editable ? undefined : tagout}
               onopentrend={!editable && embeddedTrendLinks && onopentrend
                 ? (childId) => onopentrend(childId, source.id)
                 : undefined}
@@ -1188,6 +1200,7 @@
               definition={press.definition}
               targets={press.targets}
               label={linked.code}
+              blocked={() => pressTagBlock(shownTagout, linked.id)}
               marks={(target) =>
                 pressMarks?.[
                   pressMarkKey(
@@ -1220,6 +1233,7 @@
             height={visual.height}
             selected={tableSelections?.[tableSelectionKey(placement)] ?? []}
             code={equipmentCode}
+            blocked={(equipmentId) => pressTagBlock(shownTagout, equipmentId)}
             onselect={(row) => ontableselect?.(placement, row)}
             onaction={(index, origin) =>
               ontableaction?.(placement, index, origin)}
@@ -1231,6 +1245,10 @@
             <PressWriteTargets
               object={visual}
               targets={cells}
+              blocked={(target) =>
+                target.equipment
+                  ? pressTagBlock(shownTagout, target.equipment.id)
+                  : null}
               marks={(target) =>
                 pressMarks?.[
                   pressMarkKey(
@@ -1323,6 +1341,13 @@
           .join(" ")}
       />
     {/each}
+  {/if}
+  <!-- 札の印（#315 T4b）も、後に描く配置に隠れないよう全部の配置の後に描く。 -->
+  {#if shownTagout}
+    <TagMarks
+      objects={screen.objects.map((object) => previewObject(object))}
+      tagout={shownTagout}
+    />
   {/if}
   {#if editable && selectedIds.length === 1}
     {@const object = screen.objects.find((o) => o.id === selectedIds[0])}
