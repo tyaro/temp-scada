@@ -206,4 +206,38 @@ fn the_close_confirmation_is_answered_over_ipc() {
     assert_eq!(reply(prompt.id + 1, "cancel"), Err(json!("stale_prompt")));
     assert_eq!(reply(prompt.id, "cancel"), Ok(Value::Null));
     assert_eq!(reply(prompt.id, "discard"), Err(json!("stale_prompt")));
+
+    // S9b-4b3: the LAN question takes only its own answers; `tray` hides
+    // the window and keeps the process.
+    let Decision::Ask(lan) = app
+        .state::<CloseGuard>()
+        .request_window(CloseCheck::Close, true)
+    else {
+        panic!("LAN not asked");
+    };
+    assert_eq!(
+        serde_json::to_value(&lan).unwrap()["kind"],
+        json!("lan_serving")
+    );
+    assert_eq!(reply(lan.id, "shown"), Ok(Value::Null));
+    assert_eq!(reply(lan.id, "discard"), Err(json!("invalid_reply")));
+    assert_eq!(reply(lan.id, "tray"), Ok(Value::Null));
+    assert_eq!(reply(lan.id, "exit"), Err(json!("stale_prompt")));
+    assert!(app.tray_by_id(close::TRAY_ID).is_some());
+    // Shown again (the tray's 開く, a second launch): the tray icon is
+    // hidden, not removed. Hidden and shown again and again, the icon (and
+    // its app-wide menu handler, so the 終了 runs once) is made once (#499).
+    close::show_window(app.handle(), webview.label());
+    assert!(app.tray_by_id(close::TRAY_ID).is_some());
+    for _ in 0..3 {
+        let Decision::Ask(lan) = app
+            .state::<CloseGuard>()
+            .request_window(CloseCheck::Close, true)
+        else {
+            panic!("LAN not asked");
+        };
+        assert_eq!(reply(lan.id, "tray"), Ok(Value::Null));
+        close::show_window(app.handle(), webview.label());
+    }
+    assert_eq!(app.state::<CloseGuard>().trays_built(), 1);
 }

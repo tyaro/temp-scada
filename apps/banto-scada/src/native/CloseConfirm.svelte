@@ -16,6 +16,37 @@
 </script>
 
 <Modal
+  open={view?.kind === "lan_serving"}
+  title="他の端末へ server を提供中"
+  width="460px"
+  onclose={() => void confirmation.answer("cancel")}
+>
+  <div class="close-confirm">
+    <p>
+      この端末は他の端末へ server を提供中です。閉じると、他の端末はこの server
+      につながらなくなります（札の一覧・掛け外しを含む）。
+    </p>
+    <p class="note">
+      トレイに残すと、窓を隠して server
+      を動かし続けます。トレイのアイコンから開くか終了できます。
+    </p>
+    <div class="actions">
+      <button type="button" onclick={() => void confirmation.answer("tray")}
+        >トレイに残す</button
+      >
+      <button
+        type="button"
+        class="danger"
+        onclick={() => void confirmation.answer("exit")}>終了する</button
+      >
+      <button type="button" onclick={() => void confirmation.answer("cancel")}
+        >やめる</button
+      >
+    </div>
+  </div>
+</Modal>
+
+<Modal
   open={view?.kind === "candidate"}
   title="終了の確認"
   width="420px"
@@ -35,6 +66,20 @@
       <button type="button" onclick={() => void confirmation.answer("cancel")}
         >キャンセル</button
       >
+    </div>
+  </div>
+</Modal>
+
+<Modal
+  open={view?.kind === "tray_failed"}
+  title="トレイに移せませんでした"
+  width="420px"
+  onclose={() => confirmation.dismiss()}
+>
+  <div class="close-confirm">
+    <p role="alert">{view?.kind === "tray_failed" ? view.message : ""}</p>
+    <div class="actions">
+      <button type="button" onclick={() => confirmation.dismiss()}>OK</button>
     </div>
   </div>
 </Modal>

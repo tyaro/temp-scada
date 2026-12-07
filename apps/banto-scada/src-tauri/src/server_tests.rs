@@ -46,6 +46,8 @@ fn a_local_terminal_embeds_the_core_in_both_modes() {
         let status = status(&webview);
         assert_eq!(status["mode"], json!("local"), "{label}");
         assert_eq!(status["state"], json!("embedded"), "{label}");
+        // Loopback only: nobody else is served, no LAN question (S9b-4b3).
+        assert!(!app.state::<ServerHost>().lan_serving(), "{label}");
         assert_eq!(status["server"]["phase"], json!("commissioning"));
         assert!(dir.0.join("server").join("service.json").is_file());
 
@@ -301,6 +303,8 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
     assert_eq!(first.as_str().unwrap().len(), 95, "{first}");
     assert!(applied.get("listenError").is_none(), "{applied}");
     expect_event(&events, "enabling the LAN");
+    // Serving on the LAN: closing the window asks first (S9b-4b3).
+    assert!(a_app.state::<ServerHost>().lan_serving());
     let lan = status(&webview)["lan"].clone();
     assert_eq!(lan["enabled"], json!(true));
     assert_eq!(lan["url"], json!(url));
@@ -310,10 +314,12 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
     assert_ne!(second, first);
     expect_event(&events, "the new certificate");
     assert_eq!(status(&webview)["lan"]["certificateFingerprint"], second);
+    assert!(a_app.state::<ServerHost>().lan_serving());
 
     let off = json!({"setting": {"enabled": false, "address": "127.0.0.1", "port": 0}});
     assert_eq!(invoke(&webview, "server_lan_set", off), Ok(json!({})));
     expect_event(&events, "disabling the LAN");
+    assert!(!a_app.state::<ServerHost>().lan_serving());
     let lan = status(&webview)["lan"].clone();
     assert_eq!(
         lan,

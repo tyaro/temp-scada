@@ -313,11 +313,9 @@ fn lexical(path: &Path) -> PathBuf {
 pub fn on_second_instance<R: Runtime>(app: &AppHandle<R>, args: Vec<String>, cwd: String) {
     let mode = app.state::<AppMode>();
     let label = mode.window_label();
-    if let Some(window) = app.get_webview_window(label) {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    // Also a window hidden to the tray (S9b-4b3): it is shown, and the tray
+    // icon hidden only once it is seen shown.
+    crate::close::show_window(app, label);
     if let Some(reason) = second_instance(&mode, &args, Path::new(&cwd)) {
         let _ = app.emit_to(
             label,

@@ -4,6 +4,7 @@ import {
   createCloseConfirmation,
   type ClosePrompt,
   type CloseView,
+  TRAY_FAILURES,
 } from "./close";
 
 function setup(reply: (args: Record<string, unknown>) => Promise<unknown>) {
@@ -105,4 +106,65 @@ it("stops listening when disposed", async () => {
   await t.emit({ id: 5, kind: "candidate" });
   t.confirmation.dispose();
   expect(t.unlisten).toHaveBeenCalledOnce();
+});
+
+it("asks the LAN question first and answers it with its own replies", async () => {
+  const t = setup(async () => null);
+  await t.emit({ id: 8, kind: "lan_serving" });
+  expect(t.views).toEqual([{ kind: "lan_serving", id: 8 }]);
+  expect(t.calls).toEqual([{ id: 8, reply: "shown" }]);
+  // A Candidate's answer does not fit the LAN question.
+  await t.confirmation.answer("discard");
+  expect(t.calls).toHaveLength(1);
+  await t.confirmation.answer("tray");
+  expect(t.views.at(-1)).toBeUndefined();
+  expect(t.calls.at(-1)).toEqual({ id: 8, reply: "tray" });
+});
+
+it("goes on to the Candidate after exit on the LAN question", async () => {
+  const t = setup(async () => null);
+  await t.emit({ id: 9, kind: "lan_serving" });
+  await t.confirmation.answer("exit");
+  expect(t.calls.at(-1)).toEqual({ id: 9, reply: "exit" });
+  expect(t.views.at(-1)).toBeUndefined();
+  await t.emit({ id: 10, kind: "candidate" });
+  expect(t.views.at(-1)).toEqual({ kind: "candidate", id: 10 });
+  // The LAN answers do not fit a Candidate.
+  await t.confirmation.answer("tray");
+  expect(t.calls.at(-1)).toEqual({ id: 10, reply: "shown" });
+});
+
+it("shows why the window did not go to the tray and keeps it (#499)", async () => {
+  for (const reason of ["tray_unavailable", "tray_hide_failed"]) {
+    const t = setup(async (args) => {
+      if (args.reply === "tray") throw reason;
+      return null;
+    });
+    await t.emit({ id: 11, kind: "lan_serving" });
+    await t.confirmation.answer("tray");
+    expect(t.views.at(-1)).toEqual({
+      kind: "tray_failed",
+      message: TRAY_FAILURES[reason],
+    });
+    // Nothing more to answer; the notice is only closed.
+    await t.confirmation.answer("exit");
+    expect(t.calls).toHaveLength(2);
+    t.confirmation.dismiss();
+    expect(t.views.at(-1)).toBeUndefined();
+  }
+});
+
+it("does not cover a newer question with the tray failure", async () => {
+  let refuse: (reason: unknown) => void = () => {};
+  const t = setup((args) =>
+    args.reply === "tray"
+      ? new Promise((_, reject) => (refuse = reject))
+      : Promise.resolve(null),
+  );
+  await t.emit({ id: 12, kind: "lan_serving" });
+  const tray = t.confirmation.answer("tray");
+  await t.emit({ id: 13, kind: "lan_serving" });
+  refuse("tray_unavailable");
+  await tray;
+  expect(t.views.at(-1)).toEqual({ kind: "lan_serving", id: 13 });
 });
