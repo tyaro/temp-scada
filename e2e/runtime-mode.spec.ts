@@ -46,6 +46,13 @@ const SERVER_EMBEDDED = {
     phase: "commissioning",
     listen: [],
   },
+  lan: {
+    enabled: true,
+    address: "0.0.0.0",
+    port: 8740,
+    url: "https://0.0.0.0:8740",
+    certificateFingerprint: Array(32).fill("AB").join(":"),
+  },
 };
 
 async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
@@ -860,6 +867,16 @@ test("shows the server of this terminal and its status window, read only (S9b-2b
   );
   // Runtime cannot change the connection setting.
   await expect(win.locator("[data-server-setting]")).toHaveCount(0);
+  // The LAN listener is shown without its operations (S9b-4b2).
+  const lan = win.locator("[data-server-lan]");
+  await expect(lan.locator("[data-server-lan-listen]")).toHaveText(
+    "https://0.0.0.0:8740",
+  );
+  await expect(lan.locator("[data-server-lan-fingerprint]")).toHaveText(
+    SERVER_EMBEDDED.lan.certificateFingerprint,
+  );
+  await expect(lan.locator("[data-server-lan-form]")).toHaveCount(0);
+  await expect(lan.locator("[data-server-lan-regenerate]")).toHaveCount(0);
   // It lists the registered terminals without the Editor's operations
   // (S9b-3b2).
   await expect(
@@ -903,7 +920,9 @@ test("a shared terminal that cannot connect shows not connected and why (S9b-2b)
   await expect(win.locator("[data-server-target]")).toHaveText(
     "https://scada-a.local:8740",
   );
-  await expect(win.locator("[data-server-reason]")).toContainText("TLS の経路");
+  await expect(win.locator("[data-server-reason]")).toContainText(
+    "証明書の指紋",
+  );
   await expect(win.locator("[data-server-service-id]")).toHaveCount(0);
 });
 

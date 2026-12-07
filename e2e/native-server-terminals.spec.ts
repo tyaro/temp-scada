@@ -6,6 +6,8 @@ import { expect, test, type Page } from "@playwright/test";
  * shapes of `server.rs` / `launch.rs`: the server terminal lists, issues a
  * code and revokes; a shared terminal registers; the header follows the
  * host's `server_status_changed` event without the window open (#486 owner).
+ * S9b-4b2: the server terminal's LAN listener and certificate fingerprint,
+ * and a shared terminal refused for a wrong certificate.
  */
 const SERVICE_ID = "0190a0b0-0000-7000-8000-000000000001";
 
@@ -22,6 +24,15 @@ async function mockHost(page: Page, initial: Status) {
         terminals: [] as Record<string, unknown>[],
         calls: [] as [string, unknown][],
         registerError: null as unknown,
+        lanSetError: null as unknown,
+        lanListenError: false,
+        fingerprints: 0,
+        fingerprint() {
+          host.fingerprints += 1;
+          return Array(32)
+            .fill(String(host.fingerprints).padStart(2, "0"))
+            .join(":");
+        },
         emit() {
           for (const [id, l] of listeners)
             if (l.event === "server_status_changed")
@@ -81,6 +92,50 @@ async function mockHost(page: Page, initial: Status) {
                 }
                 return null;
               }
+              case "server_lan_set": {
+                host.calls.push([command, args]);
+                if (host.lanSetError) throw host.lanSetError;
+                const s = args!.setting;
+                const lan = host.status.lan as Record<string, unknown>;
+                const fingerprint = s.enabled
+                  ? ((lan.certificateFingerprint as string | undefined) ??
+                    host.fingerprint())
+                  : undefined;
+                const applied = !s.enabled
+                  ? {}
+                  : host.lanListenError
+                    ? {
+                        certificateFingerprint: fingerprint,
+                        listenError: {
+                          code: "listen_failed",
+                          message: "address in use",
+                        },
+                      }
+                    : {
+                        url: `https://${s.address}:${s.port}`,
+                        certificateFingerprint: fingerprint,
+                      };
+                host.status = { ...host.status, lan: { ...s, ...applied } };
+                setTimeout(() => host.emit());
+                return applied;
+              }
+              case "server_lan_certificate_regenerate": {
+                host.calls.push([command, null]);
+                const fingerprint = host.fingerprint();
+                // The host retries listening after regenerating.
+                const { listenError: _gone, ...rest } = host.status
+                  .lan as Record<string, unknown>;
+                host.status = {
+                  ...host.status,
+                  lan: {
+                    ...rest,
+                    url: `https://${rest.address}:${rest.port}`,
+                    certificateFingerprint: fingerprint,
+                  },
+                };
+                setTimeout(() => host.emit());
+                return fingerprint;
+              }
               case "server_register":
                 host.calls.push([command, args]);
                 if (host.registerError) throw host.registerError;
@@ -107,6 +162,7 @@ const embedded: Status = {
     phase: "commissioning",
     listen: ["http://127.0.0.1:8731"],
   },
+  lan: { enabled: false, address: "0.0.0.0", port: 8740 },
 };
 
 const sharedTarget = { url: "http://127.0.0.1:8731", serviceId: SERVICE_ID };
@@ -261,4 +317,176 @@ test("a shared terminal registers, and the header follows the link without the w
   await entry.click();
   await expect(win.locator("[data-server-reason]")).toContainText("失効");
   await expect(win.locator("[data-server-register]")).toBeVisible();
+});
+
+const fingerprintOf = (n: number) =>
+  Array(32).fill(String(n).padStart(2, "0")).join(":");
+
+test("the server terminal listens on the LAN, shows the fingerprint and regenerates it after confirming (S9b-4b2)", async ({
+  page,
+}) => {
+  await mockHost(page, embedded);
+  await page.locator(".app-header [data-server-entry]").click();
+  const lan = page.locator("[data-server-status-window] [data-server-lan]");
+  await expect(lan.locator("[data-server-lan-state]")).toContainText("無効");
+  await expect(lan.locator("[data-server-lan-fingerprint]")).toHaveCount(0);
+
+  // The shape is checked before sending.
+  await lan.locator("[data-server-lan-enabled]").check();
+  await lan.locator("[data-server-lan-port]").fill("http");
+  await lan.locator("[data-server-lan-save]").click();
+  await expect(lan.locator("[data-server-lan-save-issue]")).toContainText(
+    "ポート",
+  );
+  expect(await calls(page)).not.toContainEqual(
+    expect.arrayContaining(["server_lan_set"]),
+  );
+
+  await lan.locator("[data-server-lan-port]").fill("8740");
+  await lan.locator("[data-server-lan-save]").click();
+  await expect(lan.locator("[data-server-lan-saved]")).toContainText(
+    "LAN で待ち受けています",
+  );
+  expect(await calls(page)).toContainEqual([
+    "server_lan_set",
+    { setting: { enabled: true, address: "0.0.0.0", port: 8740 } },
+  ]);
+  // The all-interfaces URL is a listener, not the address to give the other
+  // terminals (#497 owner).
+  await expect(lan.locator("[data-server-lan-listen]")).toHaveText(
+    "https://0.0.0.0:8740",
+  );
+  await expect(lan.locator("[data-server-lan-connect]")).toHaveCount(0);
+  await expect(lan.locator("[data-server-lan-guide]")).toContainText(
+    "接続先ではありません",
+  );
+  await expect(lan.locator("[data-server-lan-guide]")).toContainText(
+    "https://<IP アドレス>:8740",
+  );
+  await expect(lan.locator("[data-server-lan-fingerprint]")).toHaveText(
+    fingerprintOf(1),
+  );
+
+  // Regenerating asks first.
+  await lan.locator("[data-server-lan-regenerate]").click();
+  const confirm = lan.locator("[data-server-lan-regenerate-confirm]");
+  await expect(confirm).toContainText(
+    "今つながっている他の端末はすべて切れ、各端末で新しい指紋を入れ直すまで接続しません",
+  );
+  expect((await calls(page)).map(([c]) => c)).not.toContain(
+    "server_lan_certificate_regenerate",
+  );
+  await confirm.locator("[data-server-lan-regenerate-yes]").click();
+  await expect(lan.locator("[data-server-lan-new-fingerprint]")).toHaveText(
+    fingerprintOf(2),
+  );
+  await expect(lan.locator("[data-server-lan-fingerprint]")).toHaveText(
+    fingerprintOf(2),
+  );
+  await expect(confirm).toHaveCount(0);
+
+  // A specific address is also the address to connect to.
+  await lan.locator("[data-server-lan-address]").fill("192.168.0.10");
+  await lan.locator("[data-server-lan-save]").click();
+  await expect(lan.locator("[data-server-lan-connect]")).toHaveText(
+    "https://192.168.0.10:8740",
+  );
+
+  // Saved but not listening is told apart from not saved.
+  await page.evaluate(() => {
+    (window as any).__serverHost.lanListenError = true;
+  });
+  await lan.locator("[data-server-lan-port]").fill("8741");
+  await lan.locator("[data-server-lan-save]").click();
+  await expect(lan.locator("[data-server-lan-save-issue]")).toContainText(
+    "設定は保存しましたが、LAN で待ち受けていません",
+  );
+  await expect(lan.locator("[data-server-lan-listen-issue]")).toBeVisible();
+  await expect(lan.locator("[data-server-lan-state]")).toContainText(
+    "待ち受けていない",
+  );
+  await page.evaluate(() => {
+    (window as any).__serverHost.lanSetError = {
+      code: "storage_failed",
+      message: "disk",
+    };
+  });
+  await lan.locator("[data-server-lan-save]").click();
+  await expect(lan.locator("[data-server-lan-save-issue]")).toContainText(
+    "LAN の設定は変えていません",
+  );
+
+  // In operation it cannot be changed until authentication resumes.
+  await hostChanges(
+    page,
+    `host.status = { ...host.status, server: { ...host.status.server, phase: "operational" } };`,
+  );
+  await expect(lan.locator("[data-server-lan-operational]")).toContainText(
+    "運用のフェーズ",
+  );
+  await expect(lan.locator("[data-server-lan-save]")).toBeDisabled();
+  await expect(lan.locator("[data-server-lan-regenerate]")).toHaveCount(0);
+});
+
+test("an unreadable certificate can be regenerated from the screen after confirming (#498)", async ({
+  page,
+}) => {
+  await mockHost(page, embedded);
+  await hostChanges(
+    page,
+    `host.status = { ...host.status, lan: { enabled: true, address: "0.0.0.0", port: 8740, listenError: { code: "profile_corrupt", message: "lan-certificate.json" } } };`,
+  );
+  await page.locator(".app-header [data-server-entry]").click();
+  const lan = page.locator("[data-server-status-window] [data-server-lan]");
+  await expect(lan.locator("[data-server-lan-fingerprint]")).toHaveCount(0);
+  await expect(lan.locator("[data-server-lan-listen-issue]")).toContainText(
+    "証明書のファイルを読めません",
+  );
+  await expect(lan.locator("[data-server-lan-listen-issue]")).toContainText(
+    "新しい指紋を入れ直すまで接続しません",
+  );
+  await lan.locator("[data-server-lan-regenerate]").click();
+  await lan.locator("[data-server-lan-regenerate-yes]").click();
+  await expect(lan.locator("[data-server-lan-new-fingerprint]")).toBeVisible();
+  await expect(lan.locator("[data-server-lan-fingerprint]")).toBeVisible();
+  await expect(lan.locator("[data-server-lan-listen-issue]")).toHaveCount(0);
+  await expect(lan.locator("[data-server-lan-state]")).toContainText(
+    "待ち受け中",
+  );
+});
+
+test("a shared terminal refused for a wrong certificate says so everywhere (S9b-4b2)", async ({
+  page,
+}) => {
+  await mockHost(page, shared("not_registered"));
+  const entry = page.locator(".app-header [data-server-entry]");
+  await entry.click();
+  const win = page.locator("[data-server-status-window]");
+  const form = win.locator("[data-server-register]");
+  await page.evaluate(() => {
+    (window as any).__serverHost.registerError = {
+      code: "certificate_mismatch",
+      message: "the certificate differs",
+    };
+  });
+  await form.locator("[data-server-register-code]").fill("ABCD-EFGH-JKLM");
+  await form.locator("[data-server-register-name]").fill("B 端末");
+  await form.locator("[data-server-register-submit]").click();
+  await expect(form.locator("[data-server-register-issue]")).toContainText(
+    "接続先の証明書が違います（符号は送っていません）",
+  );
+  await page.keyboard.press("Escape");
+
+  await hostChanges(
+    page,
+    `host.status = ${JSON.stringify(shared("certificate_mismatch"))};`,
+  );
+  await expect(entry).toHaveText("server: 証明書が違う");
+  await expect(entry).toHaveAttribute("title", /接続先の証明書が違います/);
+  await entry.click();
+  await expect(win.locator("[data-server-reason]")).toHaveText(
+    "接続先の証明書が違います（何も送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。指紋を保存したら、アプリを起動し直すと新しい設定でつながります。",
+  );
+  // A shared terminal has no LAN listener of its own.
+  await expect(win.locator("[data-server-lan]")).toHaveCount(0);
 });

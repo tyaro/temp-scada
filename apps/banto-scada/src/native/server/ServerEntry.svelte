@@ -4,6 +4,7 @@
   import ServerStatusWindow from "./ServerStatusWindow.svelte";
   import {
     serverBadge,
+    serverReasonText,
     type ServerHost,
     type ServerSettingsHost,
     type TerminalServerStatus,
@@ -34,6 +35,8 @@
   let changes = $state(0);
 
   const badge = $derived(serverBadge(status, statusError !== null));
+  /** 使えない理由（上端の title にも出す、S9b-4b2: 証明書の違いなど）。 */
+  const reason = $derived(status ? serverReasonText(status) : null);
 
   async function refresh() {
     const mine = ++generation;
@@ -87,7 +90,7 @@
   onclick={show}
   title={status?.state === "embedded"
     ? "この端末で server を動かしています。押すと状態の窓を開きます"
-    : "押すと server の状態の窓を開きます"}
+    : `${reason ? `${reason}\n` : ""}押すと server の状態の窓を開きます`}
   data-server-entry
   data-server-state={statusError ? "unknown" : (status?.state ?? "loading")}
   ><StatusBadge variant={badge.variant} label={badge.label} /></button
