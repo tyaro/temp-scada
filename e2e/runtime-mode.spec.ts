@@ -105,6 +105,12 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         tagoutState: { state: "ready" } as Record<string, unknown>,
         /** 一覧の応答を止める（#494 オーナー）。解くまで tagout_list は答えない。 */
         tagoutHold: null as Promise<void> | null,
+        /** The rows `tagout_history` answers, newest first (#315 T4c). */
+        tagHistory: [] as Record<string, unknown>[],
+        /** When set, `tagout_history` rejects with this code. */
+        tagHistoryError: null as null | string,
+        /** The limits `tagout_history` received. */
+        tagHistoryLimits: [] as number[],
         seq: 1,
         starts: [] as Record<string, unknown>[],
         acks: [] as unknown[],
@@ -569,6 +575,11 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                 if (host.tagoutError)
                   throw { code: host.tagoutError, message: "" };
                 return { tagout: host.tagoutState, tags: [...host.tags] };
+              case "tagout_history":
+                host.tagHistoryLimits.push(args!.limit);
+                if (host.tagHistoryError)
+                  throw { code: host.tagHistoryError, message: "" };
+                return [...host.tagHistory];
               case "tagout_place": {
                 if (host.tagoutError)
                   throw { code: host.tagoutError, message: "" };
@@ -2890,6 +2901,165 @@ test("the top bar opens the operation history; its filters and さらに読む g
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(entry).toBeFocused();
+});
+
+test("the operation history lists the server's tag history as 札 rows and keeps the operations when it cannot (#315 T4c)", async ({
+  page,
+}) => {
+  await mockRuntimeHost(page, { operation: "ready" });
+  await page.goto("/runtime.html");
+  await expect(page.getByTestId("operator-frame")).toBeVisible();
+  const pump = "0199f700-0000-7000-8000-000000000002";
+  const at = (second: number) => Date.UTC(2026, 10, 20, 0, 0, second);
+  const tagEvent = (seq: number, patch: Record<string, unknown>) => ({
+    seq,
+    kind: "placed",
+    tagId: `tag-${seq}`,
+    user: "山田",
+    phase: "commissioning",
+    terminal: { id: "term-b", name: "B 端末" },
+    atMs: at(seq),
+    projectId: sample.manifest.projectId,
+    equipmentId: pump,
+    equipmentCode: "P-101",
+    reason: "点検中",
+    ...patch,
+  });
+  await page.evaluate(
+    (rows) => ((window as any).__runtimeHost.tagHistory = rows),
+    [
+      // Between the operation rows 12 and 11 (seconds 12 and 11).
+      tagEvent(13, {
+        kind: "refused",
+        tagId: undefined,
+        atMs: at(11) + 500,
+        refusal: "already_tagged",
+      }),
+      // Another Project's row is not shown.
+      tagEvent(12, { projectId: "other-project", atMs: at(11) + 600 }),
+      // Older than the first page of operations: shown after さらに読む.
+      tagEvent(3, { kind: "removed", atMs: at(3), reason: "点検終わり" }),
+    ],
+  );
+  const entry = page.locator("[data-runtime-operation-history-entry]");
+  await entry.click();
+  const dialog = page.getByRole("dialog", { name: "操作履歴" });
+  await expect(dialog).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as any).__runtimeHost.tagHistoryLimits),
+    )
+    .toEqual([1000]);
+
+  const refused = dialog.locator('[data-operation-history-tag-row="13"]');
+  await expect(refused).toContainText("札: 掛けるのを拒みました");
+  await expect(refused).toContainText("この機器にはすでに札が掛かっています");
+  await expect(refused).toContainText("B 端末");
+  await expect(refused).toContainText("P-101 ");
+  await expect(
+    dialog.locator('[data-operation-history-tag-row="12"]'),
+  ).toHaveCount(0);
+  await expect(
+    dialog.locator('[data-operation-history-tag-row="3"]'),
+  ).toHaveCount(0);
+  const order = () =>
+    dialog
+      .locator("[data-operation-history-row], [data-operation-history-tag-row]")
+      .evaluateAll((rows) =>
+        rows.map((row) =>
+          row.hasAttribute("data-operation-history-tag-row")
+            ? `tag-${row.getAttribute("data-operation-history-tag-row")}`
+            : `op-${row.getAttribute("data-operation-history-row")}`,
+        ),
+      );
+  await expect.poll(order).toEqual(["op-12", "tag-13", "op-11"]);
+
+  await dialog.locator("[data-operation-history-more]").click();
+  await expect
+    .poll(order)
+    .toEqual(["op-12", "tag-13", "op-11", "op-4", "tag-3"]);
+  await expect(
+    dialog.locator('[data-operation-history-tag-row="3"]'),
+  ).toContainText("札: 外しました");
+  // さらに読むは札の履歴を読み直さない。
+  expect(
+    await page.evaluate(() => (window as any).__runtimeHost.tagHistoryLimits),
+  ).toEqual([1000]);
+
+  // 札だけを選ぶと操作の行は読まない。
+  const histories = () =>
+    page.evaluate(() => (window as any).__runtimeHost.histories.length);
+  const asked = await histories();
+  for (const box of await dialog
+    .locator("[data-operation-history-outcome]")
+    .all())
+    await box.uncheck();
+  await dialog.getByRole("button", { name: "照会", exact: true }).click();
+  await expect.poll(order).toEqual(["tag-13", "tag-3"]);
+  expect(await histories()).toBe(asked);
+
+  // 札の履歴を読めなくても操作の行は出す。
+  await page.evaluate(
+    () => ((window as any).__runtimeHost.tagHistoryError = "unreachable"),
+  );
+  for (const box of await dialog
+    .locator("[data-operation-history-outcome]")
+    .all())
+    await box.check();
+  await dialog.getByRole("button", { name: "照会", exact: true }).click();
+  await expect(dialog.locator("[data-operation-history-tag-issue]")).toHaveText(
+    "札の履歴を読めません（scada-server に接続できません）",
+  );
+  await expect.poll(order).toEqual(["op-12", "op-11"]);
+  await expect(dialog.locator("[data-operation-history-empty]")).toHaveCount(0);
+
+  // 札だけを選び、読めなければ「該当なし」と断定しない（#495 オーナー）。
+  for (const box of await dialog
+    .locator("[data-operation-history-outcome]")
+    .all())
+    await box.uncheck();
+  await dialog.getByRole("button", { name: "照会", exact: true }).click();
+  await expect(
+    dialog.locator("[data-operation-history-tag-issue]"),
+  ).toBeVisible();
+  await expect.poll(order).toEqual([]);
+  await expect(dialog.locator("[data-operation-history-empty]")).toHaveCount(0);
+
+  // 上限まで別の Project の札で埋まっていたら、読み込んだ範囲に無いとだけ言う。
+  await page.evaluate((projectId) => {
+    const host = (window as any).__runtimeHost;
+    host.tagHistoryError = null;
+    host.tagHistory = Array.from({ length: 1000 }, (_, i) => ({
+      seq: 5000 - i,
+      kind: "placed",
+      tagId: `other-${i}`,
+      user: "山田",
+      phase: "commissioning",
+      terminal: { id: "term-b", name: "B 端末" },
+      atMs: Date.UTC(2026, 10, 21) - i,
+      projectId,
+      equipmentId: "other-equipment",
+      equipmentCode: "X-1",
+      reason: "別",
+    }));
+  }, "other-project");
+  await dialog.getByRole("button", { name: "照会", exact: true }).click();
+  await expect(dialog.locator("[data-operation-history-empty]")).toHaveText(
+    "読み込んだ範囲（札の履歴は新しい 1000 件）に該当する履歴はありません。",
+  );
+  await expect(
+    dialog.locator("[data-operation-history-tag-truncated]"),
+  ).toBeVisible();
+
+  // 読めて上限に達していなければ「該当する履歴はありません」。
+  await page.evaluate(() => ((window as any).__runtimeHost.tagHistory = []));
+  await dialog.getByRole("button", { name: "照会", exact: true }).click();
+  await expect(dialog.locator("[data-operation-history-empty]")).toHaveText(
+    "該当する履歴はありません。",
+  );
+  await expect(
+    dialog.locator("[data-operation-history-tag-truncated]"),
+  ).toHaveCount(0);
 });
 
 test.describe("the write terminal settings (operation stage 3, O2c-4a)", () => {
