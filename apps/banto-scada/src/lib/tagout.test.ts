@@ -269,6 +269,49 @@ describe("createSimulatedTagoutHost", () => {
 });
 
 describe("createTagoutMirror", () => {
+  it("does not trust the old clear list while a change is being read (#494 owner)", async () => {
+    const answers: ((list: TagList) => void)[] = [];
+    let fire: () => void = () => {};
+    const host: TagoutHost = {
+      simulated: false,
+      list: () => new Promise((resolve) => answers.push(resolve)),
+      place: async () => tag(),
+      remove: async () => tag(),
+      onChange: async (handler) => {
+        fire = handler;
+        return () => {};
+      },
+    };
+    const mirror = createTagoutMirror(host, () => {});
+    await Promise.resolve();
+    const known = { tagout: { state: "ready" as const }, tags: [tag()] };
+    answers[0](known);
+    answers[1](known);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(equipmentTagView(mirror.current(), "p1", "e2")).toEqual({
+      kind: "clear",
+    });
+    // 知らせの後、答えが届くまでは札の無い機器を押させず、札の印は残す。
+    fire();
+    expect(mirror.current()).toMatchObject({ rereading: true });
+    expect(equipmentTagView(mirror.current(), "p1", "e2")).toEqual({
+      kind: "loading",
+    });
+    expect(equipmentTagView(mirror.current(), "p1", "e1")).toMatchObject({
+      kind: "tagged",
+    });
+    answers[2]({
+      tagout: { state: "ready" },
+      tags: [tag(), tag({ id: "tag-2", equipmentId: "e2" })],
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mirror.current()).not.toMatchObject({ rereading: true });
+    expect(equipmentTagView(mirror.current(), "p1", "e2")).toMatchObject({
+      kind: "tagged",
+    });
+    mirror.stop();
+  });
+
   it("reads again on a change and keeps only the latest answer", async () => {
     const answers: ((list: TagList) => void)[] = [];
     let fire: () => void = () => {};
