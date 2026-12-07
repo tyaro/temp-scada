@@ -300,3 +300,35 @@ async fn a_wrong_service_gets_no_key_for_the_tagout_routes() {
     assert!(b.tags().unwrap().tags.is_empty());
     assert!(b.tag_history(10).unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_request_without_a_key_is_answered_before_its_body_arrives() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let url = serve(&core).await;
+    let address = url.trim_start_matches("http://");
+    for path in [
+        http::TAGOUT_PLACE_PATH,
+        http::TAGOUT_REMOVE_PATH,
+        http::TAGOUT_CHECK_PATH,
+    ] {
+        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        // The body announces 1000 bytes and sends one; the connection stays
+        // open, so a handler waiting for the body would never answer.
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{{"
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        let mut answer = vec![0; 512];
+        let read =
+            tokio::time::timeout(std::time::Duration::from_secs(5), stream.read(&mut answer))
+                .await
+                .unwrap_or_else(|_| panic!("{path}: no answer before the body"))
+                .unwrap();
+        let answer = String::from_utf8_lossy(&answer[..read]);
+        assert!(answer.starts_with("HTTP/1.1 401"), "{path}: {answer}");
+    }
+    assert!(core.tag_history(10).unwrap().is_empty());
+}

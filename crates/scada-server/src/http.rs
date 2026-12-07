@@ -16,9 +16,10 @@
 //! | `GET /api/v1/tagout/history?limit` | `Authorization: Bearer <key>`  |
 //!
 //! The tag-out routes (#315 T1b) record the terminal by the name the server
-//! registered it with. The key is checked before the body is read, so a
-//! terminal the server does not know gets `unknown_terminal` whatever it
-//! sent, and nothing is recorded for it. Recording a reconciliation stays an
+//! registered it with. The key is checked from the request's head before the
+//! body is read, so a terminal the server does not know gets
+//! `unknown_terminal` at once, whatever body it sends or withholds, and
+//! nothing is recorded for it. Recording a reconciliation stays an
 //! operation of the server's terminal
 //! ([`crate::ServerCore::confirm_tagout_reconciled`]).
 //!
@@ -32,7 +33,8 @@ use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{RawQuery, State};
+use axum::extract::{FromRequestParts, RawQuery, State};
+use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -154,10 +156,19 @@ async fn events(
     Ok(upgrade.on_upgrade(move |socket| forward(socket, subscription, connection, revocations)))
 }
 
-/// The registered terminal sending the request's key.
-fn terminal(shared: &Shared, headers: &HeaderMap) -> Result<TerminalId, ServerError> {
-    let key = bearer(headers).ok_or_else(unknown_terminal)?;
-    shared.authenticate(key)
+/// The registered terminal sending the request's key, as an extractor of
+/// the request's head. Axum runs it before the body extractor, so a
+/// request without an active key is answered `unknown_terminal` without
+/// waiting for its body (#489 Codex).
+struct Authenticated(TerminalId);
+
+impl FromRequestParts<Arc<Shared>> for Authenticated {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, shared: &Arc<Shared>) -> Result<Self, ApiError> {
+        let key = bearer(&parts.headers).ok_or_else(unknown_terminal)?;
+        Ok(Self(shared.authenticate(key)?))
+    }
 }
 
 fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, ServerError> {
@@ -167,45 +178,42 @@ fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, ServerError> 
 
 async fn tag_list(
     State(shared): State<Arc<Shared>>,
-    headers: HeaderMap,
+    _: Authenticated,
 ) -> Result<Json<TagList>, ApiError> {
-    terminal(&shared, &headers)?;
     Ok(Json(shared.tag_list()?))
 }
 
 async fn place_tag(
     State(shared): State<Arc<Shared>>,
-    headers: HeaderMap,
+    Authenticated(terminal): Authenticated,
     body: Result<Json<PlaceTag>, JsonRejection>,
 ) -> Result<Json<EquipmentTag>, ApiError> {
-    let caller = Caller::Terminal(terminal(&shared, &headers)?);
+    let caller = Caller::Terminal(terminal);
     Ok(Json(shared.place_tag(&caller, &json_body(body)?)?))
 }
 
 async fn remove_tag(
     State(shared): State<Arc<Shared>>,
-    headers: HeaderMap,
+    Authenticated(terminal): Authenticated,
     body: Result<Json<RemoveTag>, JsonRejection>,
 ) -> Result<Json<EquipmentTag>, ApiError> {
-    let caller = Caller::Terminal(terminal(&shared, &headers)?);
+    let caller = Caller::Terminal(terminal);
     Ok(Json(shared.remove_tag(&caller, &json_body(body)?)?))
 }
 
 async fn check_write(
     State(shared): State<Arc<Shared>>,
-    headers: HeaderMap,
+    _: Authenticated,
     body: Result<Json<CheckWrite>, JsonRejection>,
 ) -> Result<Json<WriteCheck>, ApiError> {
-    terminal(&shared, &headers)?;
     Ok(Json(shared.check_write(&json_body(body)?)?))
 }
 
 async fn tag_history(
     State(shared): State<Arc<Shared>>,
-    headers: HeaderMap,
+    _: Authenticated,
     RawQuery(query): RawQuery,
 ) -> Result<Json<Vec<TagEvent>>, ApiError> {
-    terminal(&shared, &headers)?;
     let limit = history_limit(query.as_deref())?;
     Ok(Json(shared.tag_history(limit)?))
 }
