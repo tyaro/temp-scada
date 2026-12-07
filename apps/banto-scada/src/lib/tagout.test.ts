@@ -225,6 +225,25 @@ describe("createSimulatedTagoutHost", () => {
     expect(changes).toBe(2);
   });
 
+  it("tells whether an equipment is tagged and clears on reset", async () => {
+    const host = make();
+    let changes = 0;
+    await host.onChange(() => changes++);
+    host.reset();
+    expect(changes).toBe(0);
+    await host.place({
+      projectId: "p1",
+      projectDigest: "d",
+      equipmentId: "e1",
+      reason: "r",
+    });
+    expect(host.tagged("p1", "e1")).toBe(true);
+    expect(host.tagged("p1", "e2")).toBe(false);
+    host.reset();
+    expect(host.tagged("p1", "e1")).toBe(false);
+    expect(changes).toBe(2);
+  });
+
   it("refuses a blank reason and an equipment not in the Project", async () => {
     const host = make();
     await expect(

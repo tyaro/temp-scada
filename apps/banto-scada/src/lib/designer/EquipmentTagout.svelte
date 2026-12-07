@@ -1,0 +1,318 @@
+<script lang="ts">
+  import { Modal } from "@banto/ui";
+  import {
+    asTagoutError,
+    formatTagTime,
+    isOutcomeUnknown,
+    normalizeTagReason,
+    tagoutErrorText,
+    tagSummary,
+    MAX_TAG_REASON_CHARS,
+    type EquipmentTag,
+    type EquipmentTagView,
+    type TagoutHost,
+  } from "../tagout";
+
+  /**
+   * 機器の小窓の段 1 の左の札の欄と、掛ける・外す小窓（equipment-tagout §7・
+   * §8、#315 T3b）。札は server（Editor は模擬）が持ち、ここは写しを見せて
+   * 掛け外しを頼むだけ。書込みを止める判定は host が行う（§5）。
+   */
+  let {
+    view,
+    host,
+    projectId,
+    projectDigest,
+    equipmentId,
+    equipmentCode,
+    equipmentName,
+    locked,
+    refresh,
+  }: {
+    view: EquipmentTagView;
+    host: TagoutHost;
+    projectId: string;
+    projectDigest: string;
+    equipmentId: string;
+    equipmentCode: string;
+    equipmentName: string;
+    /** 掛け外しを押せない理由（実 Hub の購読中の模擬など）。null は押せる。 */
+    locked: string | null;
+    /** 一覧を読み直す（掛け外しの後・応答を失った後）。 */
+    refresh: () => Promise<void>;
+  } = $props();
+
+  /** §7 の注記。掛ける・外す小窓の両方に出す。 */
+  const SCOPE_NOTE =
+    "この札は、すべての端末の SCADA からの操作を止めます。現場の盤からの操作は止まりません。現場の安全隔離・非常停止の代わりではなく、機器が止まっていることも示しません。";
+  const OUTCOME_UNKNOWN_TEXT =
+    "応答がありませんでした。記録されたかは分かりません。一覧を読み直したので、札の欄で今の状態を確かめてください。";
+
+  let dialog = $state<
+    { kind: "place" } | { kind: "remove"; tag: EquipmentTag } | null
+  >(null);
+  let reason = $state("");
+  let problem = $state<string | null>(null);
+  let error = $state<string | null>(null);
+  let busy = $state(false);
+  let opener: HTMLButtonElement | null = null;
+
+  function open(next: NonNullable<typeof dialog>, event: MouseEvent) {
+    opener = event.currentTarget as HTMLButtonElement;
+    reason = "";
+    problem = null;
+    error = null;
+    dialog = next;
+  }
+  function close() {
+    if (busy) return;
+    dialog = null;
+  }
+
+  async function submit() {
+    if (!dialog || busy) return;
+    const normalized = normalizeTagReason(reason);
+    if (!normalized.ok) {
+      problem = normalized.problem;
+      return;
+    }
+    if (dialog.kind === "place" && normalized.value === null) {
+      problem = "理由を入れてください";
+      return;
+    }
+    problem = null;
+    error = null;
+    busy = true;
+    const current = dialog;
+    try {
+      if (current.kind === "place")
+        await host.place({
+          projectId,
+          projectDigest,
+          equipmentId,
+          reason: normalized.value ?? "",
+        });
+      else
+        await host.remove({
+          projectId: current.tag.projectId,
+          equipmentId: current.tag.equipmentId,
+          tagId: current.tag.id,
+          ...(normalized.value === null ? {} : { reason: normalized.value }),
+        });
+      busy = false;
+      dialog = null;
+      await refresh();
+    } catch (caught) {
+      const e = asTagoutError(caught);
+      if (isOutcomeUnknown(e)) {
+        // 記録されたかが分からない（#489 オーナー）。読み直すまで成立とも
+        // 不成立とも出さない。
+        error = "応答を待っています…";
+        await refresh();
+        error = OUTCOME_UNKNOWN_TEXT;
+      } else {
+        error = tagoutErrorText(e);
+        if (e.code === "tag_changed" || e.code === "already_tagged")
+          await refresh();
+      }
+      busy = false;
+    }
+  }
+
+  const tagLabel = (tag: EquipmentTag) =>
+    `札: ${tag.placedBy}・${tag.reason.split(/\r?\n/, 1)[0]}`;
+</script>
+
+{#if view.kind === "clear"}
+  <button
+    type="button"
+    class="tag-button"
+    data-tagout-place
+    aria-label="札を掛ける"
+    title={locked ?? "札を掛ける"}
+    disabled={locked !== null}
+    onclick={(event) => open({ kind: "place" }, event)}>札</button
+  >
+{:else if view.kind === "tagged"}
+  <button
+    type="button"
+    class="tag-mark"
+    data-tagout-tag={view.tag.id}
+    data-tagout-checkable={view.checkable ? "true" : "false"}
+    aria-label={tagLabel(view.tag)}
+    title={locked ?? tagSummary(view.tag)}
+    disabled={locked !== null}
+    onclick={(event) =>
+      view.kind === "tagged" && open({ kind: "remove", tag: view.tag }, event)}
+    ><svg class="tag-shape" viewBox="0 0 12 14" aria-hidden="true"
+      ><path d="M2 1h8v12l-4-3-4 3z" /></svg
+    ><span class="tag-text"
+      >{view.tag.placedBy}・{view.tag.reason.split(/\r?\n/, 1)[0]}</span
+    ></button
+  >
+{:else if view.kind === "unknown"}
+  <span
+    class="tag-unknown"
+    data-tagout-unknown
+    title={view.reason}
+    role="status">札を確かめられません</span
+  >
+{:else}
+  <span class="tag-loading" data-tagout-loading title="札を確かめています"
+    >札…</span
+  >
+{/if}
+
+<Modal
+  open={!!dialog}
+  title={dialog?.kind === "remove" ? "札を外す" : "札を掛ける"}
+  onclose={close}
+  focusFallback={() => opener}
+>
+  {#if dialog}
+    <form
+      class="tag-dialog"
+      data-tagout-dialog={dialog.kind}
+      onsubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      {#if host.simulated}<p class="simulated" data-tagout-simulated>
+          模擬: scada-server へは送らず、この画面の中だけで札を掛け外しします
+        </p>{/if}
+      <dl>
+        <dt>機器</dt>
+        <dd>{equipmentCode} · {equipmentName}</dd>
+        {#if dialog.kind === "remove"}
+          <dt>掛けた人</dt>
+          <dd>{dialog.tag.placedBy}</dd>
+          <dt>掛けた端末</dt>
+          <dd>{dialog.tag.placedFrom.name}</dd>
+          <dt>時刻</dt>
+          <dd>{formatTagTime(dialog.tag.placedAtMs)}</dd>
+          <dt>理由</dt>
+          <dd class="reason">{dialog.tag.reason}</dd>
+        {/if}
+      </dl>
+      <label>
+        {dialog.kind === "place"
+          ? "理由（必須）"
+          : "外す理由（掛けた本人でなければ必須）"}
+        <input
+          type="text"
+          bind:value={reason}
+          maxlength={MAX_TAG_REASON_CHARS * 2}
+          aria-invalid={problem ? "true" : undefined}
+          data-tagout-reason
+        />
+      </label>
+      {#if problem}<p class="problem" role="alert" data-tagout-problem>
+          {problem}
+        </p>{/if}
+      <p class="note" data-tagout-note>{SCOPE_NOTE}</p>
+      {#if error}<p class="error" role="alert" data-tagout-error>
+          {error}
+        </p>{/if}
+      <div class="actions">
+        <button type="button" onclick={close} disabled={busy}>取消</button
+        ><button type="submit" class="execute" disabled={busy}
+          >{dialog.kind === "place" ? "掛ける" : "外す"}</button
+        >
+      </div>
+    </form>
+  {/if}
+</Modal>
+
+<style>
+  .tag-button,
+  .tag-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    max-width: 100%;
+    min-height: 18px;
+    padding: 0 6px;
+    border: 1px solid var(--banto-border-strong, var(--banto-border));
+    border-radius: 2px;
+    background: var(--banto-surface);
+    color: var(--banto-text);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tag-mark {
+    border-color: var(--banto-warning);
+    background: var(--banto-warning-tint);
+    color: var(--banto-warning-tint-text);
+  }
+  .tag-button:disabled,
+  .tag-mark:disabled {
+    cursor: not-allowed;
+    opacity: 0.7;
+  }
+  .tag-shape {
+    flex: none;
+    width: 10px;
+    height: 12px;
+    fill: var(--banto-warning);
+  }
+  .tag-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tag-unknown,
+  .tag-loading {
+    display: inline-block;
+    padding: 0 4px;
+    border: 1px dashed var(--banto-border-strong, var(--banto-border));
+    border-radius: 2px;
+    font-size: 11px;
+    color: var(--banto-text-muted, var(--banto-text));
+  }
+  .tag-dialog {
+    display: grid;
+    gap: 8px;
+    min-width: min(420px, 80vw);
+  }
+  dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 2px 12px;
+    margin: 0;
+  }
+  dt {
+    color: var(--banto-text-muted, var(--banto-text));
+  }
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .reason {
+    white-space: pre-wrap;
+  }
+  label {
+    display: grid;
+    gap: 2px;
+  }
+  p {
+    margin: 0;
+  }
+  .note {
+    font-size: 12px;
+    color: var(--banto-text-muted, var(--banto-text));
+  }
+  .problem,
+  .error {
+    color: var(--banto-danger);
+  }
+  .simulated {
+    font-size: 12px;
+  }
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+</style>

@@ -36,6 +36,14 @@
     type FaceplatePanel,
   } from "../faceplate-panel";
   import EquipmentFaceplatePanel from "./EquipmentFaceplatePanel.svelte";
+  import EquipmentTagout from "./EquipmentTagout.svelte";
+  import {
+    createTagoutMirror,
+    equipmentTagView,
+    tagBlockText,
+    type TagoutMirror,
+    type TagoutSnapshot,
+  } from "../tagout";
 
   /**
    * 標準 Faceplate の盤面と操作の行（段階3の運転操作 §8、#311 F4b）。操作の
@@ -190,6 +198,45 @@
   });
 
   const notice = $derived(faceplateNotice(viewState, placement, sending, host));
+
+  // 札掛け（equipment-tagout §7、#315 T3b）。写しは表示にだけ使い、書込みを
+  // 止める判定は host が行う（§5）。小窓ごとに一覧を読み、知らせで読み直す。
+  let tagSnapshot = $state.raw<TagoutSnapshot>({ kind: "loading" });
+  let tagMirror: TagoutMirror | null = null;
+  $effect(() => {
+    const tagout = host.tagout;
+    if (!tagout) return;
+    const mirror = createTagoutMirror(tagout, (next) => (tagSnapshot = next));
+    tagMirror = mirror;
+    tagSnapshot = mirror.current();
+    return () => {
+      mirror.stop();
+      if (tagMirror === mirror) tagMirror = null;
+      tagSnapshot = { kind: "loading" };
+    };
+  });
+  const tagView = $derived(
+    host.tagout
+      ? equipmentTagView(tagSnapshot, host.projectId, equipmentId)
+      : null,
+  );
+  const tagBlock = $derived(tagView ? tagBlockText(tagView) : null);
+  /** 操作の行を押せない理由。札が掛かっていれば札を先に出す。 */
+  const blocked = $derived(
+    tagView?.kind === "tagged" ? tagBlock : (notice.disabled ?? tagBlock),
+  );
+  /** 実 Hub の購読中のプレビューでは模擬の札も掛け外しできない（§8）。 */
+  const SIMULATED_ON_HUB = "simulated_on_hub";
+  const tagLocked = $derived(
+    host.simulated &&
+      viewState.status === "ready" &&
+      viewState.view.blocked === SIMULATED_ON_HUB
+      ? reasonText(SIMULATED_ON_HUB)
+      : null,
+  );
+  const refreshTags = async () => {
+    await tagMirror?.refresh();
+  };
   const latestOf = (slot: string) =>
     viewState.status === "ready"
       ? (viewState.view.slots.find((item) => item.slot === slot)?.latest ??
@@ -213,7 +260,7 @@
         : null,
     );
   const rowDisabled = (row: OperationRow) =>
-    !!notice.disabled || conditionText(row) !== null;
+    !!blocked || conditionText(row) !== null;
 
   const goodNumber = (display: SlotPresentation) =>
     display.state === "good" && display.value.type === "number"
@@ -350,7 +397,7 @@
     {@const display = current(row)}
     {@const selected = selectedButtonIndex(row, display)}
     {@const condition = conditionText(row)}
-    {@const disabled = !!notice.disabled || condition !== null}
+    {@const disabled = !!blocked || condition !== null}
     {@const status = rowStatus(
       latestOf(row.slotName),
       answers[row.slotName] ?? null,
@@ -508,14 +555,31 @@
       {#if notice.banner}<p class="banner" role="status" data-operation-banner>
           {notice.banner}
         </p>{/if}
-      {#if notice.disabled}<p
+      {#if blocked}<p
           class="disabled"
           role="status"
           data-operation-disabled
+          data-operation-tagout={blocked === tagBlock ? "true" : undefined}
         >
-          {notice.disabled}
+          {blocked}
         </p>{/if}
     </div>
+  {/if}
+{/snippet}
+
+{#snippet tagCell()}
+  {#if host.tagout && tagView}
+    <EquipmentTagout
+      view={tagView}
+      host={host.tagout}
+      projectId={host.projectId}
+      projectDigest={host.projectDigest}
+      {equipmentId}
+      equipmentCode={equipment?.code ?? equipmentId}
+      equipmentName={equipment?.name ?? ""}
+      locked={tagLocked}
+      refresh={refreshTags}
+    />
   {/if}
 {/snippet}
 
@@ -524,6 +588,7 @@
     {panel}
     controls={rows.length ? controlsOf : undefined}
     notices={operationNotices}
+    tag={host.tagout ? tagCell : undefined}
   />
   {#if panel.others.length}
     <!-- 盤面に出ない書ける slot（scale の無い数値など）も操作できるように残す。 -->
@@ -544,7 +609,7 @@
       tabindex="-1"
       class="operation-rows"
       aria-label="機器の操作"
-      data-operation-blocked={notice.disabled ? "true" : undefined}
+      data-operation-blocked={blocked ? "true" : undefined}
     >
       {@render body(panel)}
     </section>

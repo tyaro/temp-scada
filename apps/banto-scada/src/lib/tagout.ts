@@ -210,7 +210,13 @@ export interface SimulatedTagoutOptions {
  */
 export function createSimulatedTagoutHost(
   options: SimulatedTagoutOptions,
-): TagoutHost & { tags(): EquipmentTag[] } {
+): TagoutHost & {
+  tags(): EquipmentTag[];
+  /** 機器に模擬の札が掛かっているか（模擬の書込みの拒否に使う）。 */
+  tagged(projectId: string, equipmentId: string): boolean;
+  /** 模擬の札をすべて消す（Project・モードを替えたとき、§8）。 */
+  reset(): void;
+} {
   const tags: EquipmentTag[] = [];
   const handlers = new Set<() => void>();
   const now = options.now ?? (() => Date.now());
@@ -229,6 +235,15 @@ export function createSimulatedTagoutHost(
   return {
     simulated: true,
     tags: () => snapshot().tags,
+    tagged: (projectId, equipmentId) =>
+      tags.some(
+        (t) => t.projectId === projectId && t.equipmentId === equipmentId,
+      ),
+    reset() {
+      if (!tags.length) return;
+      tags.length = 0;
+      notify();
+    },
     list: async () => snapshot(),
     async place(input) {
       const reason = normalizeTagReason(input.reason);

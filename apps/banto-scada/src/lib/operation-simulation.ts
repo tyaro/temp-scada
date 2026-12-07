@@ -45,6 +45,8 @@ import type { NumericReading, TagReadings } from "./tag-presentation";
  * host は返さない（文は `operation.ts` の `reasonText`）。
  */
 export const SIMULATED_ON_HUB = "simulated_on_hub";
+/** 模擬の札が掛かった機器への模擬の書込み（equipment-tagout §8）。 */
+export const TAGGED_OUT = "tagged_out";
 /** 模擬の host の Project の版。Editor の Project には digest が無い。 */
 export const SIMULATED_DIGEST = "editor-simulation";
 /** 模擬の host の `phase`（初期設定中の文を出さない）。 */
@@ -410,6 +412,11 @@ export interface SimulatedBatchControl {
    * `simulated_on_hub` で書かない（単発の模擬と同じ、#475 レビュー）。
    */
   readsHub?: () => boolean;
+  /**
+   * 模擬の札（equipment-tagout §8、#315 T3b）。札の機器の行は `tagged_out` で
+   * 拒み、一括は次の行へ進む（§5 の一括）。
+   */
+  tagged?: (equipmentId: string) => boolean;
 }
 
 /**
@@ -471,6 +478,10 @@ export async function simulateBatch(
       rest = "batch_aborted";
       index++;
       break;
+    }
+    if (control.tagged?.(row.equipmentId)) {
+      report(index, row.row, refused(TAGGED_OUT));
+      continue;
     }
     control.onProgress({ index, total, row: row.row, result: null });
     if (control.simulation) state = control.simulation();
@@ -536,6 +547,8 @@ export function createSimulatedBatchHost(options: {
   pause?: () => Promise<void>;
   /** 単発の模擬の host（`createSimulatedOperationHost`）と同じものを渡す。 */
   gate?: SimulatedWriteGate;
+  /** 模擬の札が掛かっているか（#315 T3b）。 */
+  tagged?: (equipmentId: string) => boolean;
 }): BatchHost {
   const now = options.now ?? Date.now;
   const pause =
@@ -579,6 +592,7 @@ export function createSimulatedBatchHost(options: {
           update: options.update,
           simulation: options.simulation,
           readsHub: options.readsHub,
+          tagged: options.tagged,
         });
         return result;
       } finally {
@@ -603,6 +617,8 @@ export function createSimulatedOperationHost(options: {
   now?: () => number;
   /** 模擬の一括の host と同じものを渡す。一括の間は `busy` で拒む。 */
   gate?: SimulatedWriteGate;
+  /** 模擬の札が掛かっているか（#315 T3b）。札の機器は `tagged_out` で拒む。 */
+  tagged?: (equipmentId: string) => boolean;
 }): OperationHost {
   const now = options.now ?? Date.now;
   const gate = options.gate ?? createSimulatedWriteGate();
@@ -622,6 +638,7 @@ export function createSimulatedOperationHost(options: {
     write: async (request) => {
       if (options.readsHub()) return refused(SIMULATED_ON_HUB);
       if (gate.batch) return refused("busy");
+      if (options.tagged?.(request.equipmentId)) return refused(TAGGED_OUT);
       const { simulation, result } = simulateWrite(
         options.project(),
         options.simulation(),

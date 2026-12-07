@@ -615,3 +615,49 @@ describe("createBatchHost", () => {
     expect(await next).toBe(done);
   });
 });
+
+describe("simulated tags (#315 T3b)", () => {
+  it("refuses a tagged equipment's single write and goes on past its batch row", async () => {
+    const p = project();
+    let simulation = emptySimulation();
+    const tagged = (equipmentId: string) => equipmentId === TIC01;
+    const common = {
+      project: () => p,
+      simulation: () => simulation,
+      readsHub: () => false,
+      update: (next: Simulation) => (simulation = next),
+      now: () => 1,
+      tagged,
+    };
+    const single = createSimulatedOperationHost(common);
+    const one = request(p, [1], 0);
+    const refused = await single.write({
+      projectId: one.projectId,
+      projectDigest: one.projectDigest,
+      screenId: one.screenId,
+      objectId: one.objectId,
+      equipmentId: TIC01,
+      slotName: one.rows[0].slotName,
+      buttonIndex: 0,
+      expectedValue: one.rows[0].expectedValue,
+    });
+    expect(refused).toMatchObject({ outcome: "refused", reason: "tagged_out" });
+    expect(simulation.values.size).toBe(0);
+
+    // 一括は札の行だけを拒み、次の行へ進む（§5）。
+    const batch = createSimulatedBatchHost({
+      ...common,
+      pause: async () => {},
+    });
+    const result = await batch.run(request(p, [1, 2], 0), () => {});
+    expect(result.stoppedAt).toBe(null);
+    expect(
+      result.rows.map((row) => [row.row, row.outcome, row.reason]),
+    ).toEqual([
+      [1, "refused", "tagged_out"],
+      [2, "ok", null],
+    ]);
+    expect(simulation.values.get("Sample.Loop1.MODE")).toBeUndefined();
+    expect(simulation.values.get("Sample.Loop2.MODE")?.value.value).toBe(1);
+  });
+});
