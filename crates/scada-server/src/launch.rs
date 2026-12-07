@@ -21,6 +21,7 @@ use crate::error::{ErrorCode, ServerError};
 use crate::ids::{ServiceId, TerminalId};
 use crate::link::{LinkState, SharedKeys, SharedLink};
 use crate::listen::Listener;
+use crate::terminal_client::TerminalClient;
 use crate::terminals::{EnrollmentCode, TerminalInfo};
 
 /// File name of the connection setting inside the terminal's data directory.
@@ -389,7 +390,7 @@ enum Outcome {
     LocalService,
     /// Set to a shared server; linked by [`EmbeddedHost::start_services`].
     Shared(SharedTarget),
-    Linked(SharedLink),
+    Linked(Box<SharedLink>),
     /// The shared URL cannot be used by this version (S9b-3: loopback only).
     SharedUnusable(SharedTarget, ServerError),
     Stopped,
@@ -463,7 +464,7 @@ impl EmbeddedHost {
             Outcome::Shared(target) => {
                 let target = target.clone();
                 self.outcome = match SharedLink::start(target.clone(), keys.as_ref()) {
-                    Ok(link) => Outcome::Linked(link),
+                    Ok(link) => Outcome::Linked(Box::new(link)),
                     Err(error) => Outcome::SharedUnusable(target, error),
                 };
             }
@@ -521,6 +522,33 @@ impl EmbeddedHost {
     /// Revokes a terminal (an operation of the server's terminal).
     pub fn revoke_terminal(&self, id: TerminalId) -> Result<(), ServerError> {
         self.embedded()?.revoke_terminal(id)
+    }
+
+    /// The client of this terminal's server for the tag-out calls
+    /// (#315 T1b2): the embedded core, or the shared server with this
+    /// terminal's key. A terminal without a usable server gets the reason
+    /// (`not_registered`, `unknown_terminal`, `server_stopped`, the launch's
+    /// error, or `unreachable`); the caller shows the tags as not checkable.
+    pub fn server_client(&self) -> Result<TerminalClient, ServerError> {
+        match &self.outcome {
+            Outcome::Embedded(core) => Ok(TerminalClient::Embedded(core.client())),
+            Outcome::Linked(link) => link.keyed_client().map(TerminalClient::Shared),
+            Outcome::Stopped => Err(ServerError::stopped()),
+            Outcome::Failed(error) | Outcome::SharedUnusable(_, error) => Err(error.clone()),
+            Outcome::Held(_, message) => {
+                Err(ServerError::new(ErrorCode::Unreachable, message.clone()))
+            }
+            Outcome::LocalService | Outcome::Shared(_) => Err(ServerError::new(
+                ErrorCode::Unreachable,
+                "this terminal is not connected to a server",
+            )),
+        }
+    }
+
+    /// Records that the tags were reconciled with the site (an operation of
+    /// the server's terminal, #315 T1).
+    pub fn confirm_tagout_reconciled(&self, note: &str) -> Result<(), ServerError> {
+        self.embedded()?.confirm_tagout_reconciled(note)
     }
 
     fn embedded(&self) -> Result<&ServerCore, ServerError> {

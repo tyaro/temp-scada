@@ -70,7 +70,10 @@
     "allow-server-register",
     "allow-server-enrollment-code-issue",
     "allow-server-terminal-revoke",
+    "allow-server-tagout-reconcile",
     "allow-server-status",
-    "allow-server-terminals"
+    "allow-server-terminals",
+    "allow-tagout-list",
+    "allow-tagout-history"
   ]
 }

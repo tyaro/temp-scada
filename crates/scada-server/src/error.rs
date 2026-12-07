@@ -63,6 +63,12 @@ pub enum ErrorCode {
     RecordFailed,
     /// The server cannot verify the user in this phase (#315, core §3-7).
     AuthUnavailable,
+    /// The equipment is not in the terminal's applied Project. Produced by
+    /// the terminal's host before it asks the server (#315 T1b2).
+    UnknownEquipment,
+    /// The request names another Project than the terminal's applied one
+    /// (or none is applied). Produced by the terminal's host (#315 T1b2).
+    ProjectChanged,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -92,6 +98,8 @@ impl ErrorCode {
             Self::TagChanged => "tag_changed",
             Self::RecordFailed => "record_failed",
             Self::AuthUnavailable => "auth_unavailable",
+            Self::UnknownEquipment => "unknown_equipment",
+            Self::ProjectChanged => "project_changed",
             Self::Internal => "internal",
         }
     }

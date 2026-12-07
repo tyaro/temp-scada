@@ -13,12 +13,12 @@ use tauri::Manager;
 
 const SCREEN: &str = "0199d301-0000-7000-8000-000000000001";
 const PLACEMENT: &str = "0199d301-0000-7000-8000-000000000047";
-const PUMP: &str = "0199d301-0000-7000-8000-000000000022";
-const COMMAND_TAG: &str = "WWT.P101.Command";
+pub(crate) const PUMP: &str = "0199d301-0000-7000-8000-000000000022";
+pub(crate) const COMMAND_TAG: &str = "WWT.P101.Command";
 
 /// The demo Project with a `command` write slot (bool buttons) on the pump
 /// type, bound on the first pump.
-fn project_bytes() -> Vec<u8> {
+pub(crate) fn project_bytes() -> Vec<u8> {
     let mut doc: Value =
         serde_json::from_str(include_str!("../../../../examples/demo-water.project.json")).unwrap();
     let pump_type = doc["equipment"]
