@@ -135,6 +135,7 @@ T1 で決めたこと（2026-12-07）:
 - 購読: 状態に札の一覧（`tags`）と札の状態（`tagout`）を足し、変化は `tag_placed`・`tag_removed`・`tagout` で送る。札の変化は置き場の排他の下で記録の後に送るので、購読は記録の順に届く。表示用で、書込みの判断は問い合わせで行う。
 - HTTP の口（T1b1）: `GET /api/v1/tagout`（一覧）、`POST /api/v1/tagout/place`（掛ける）、`POST /api/v1/tagout/remove`（外す）、`POST /api/v1/tagout/check`（送ってよいか。`projectId`・`equipmentId`・`target`。どれかが空・空白だけ・長すぎる・制御文字を含むときは、端末が解決できなかったものとして `clear` にせず `invalid_request`、#489 オーナー）、`GET /api/v1/tagout/history?limit=`（新しい順、既定 100・上限 1000）。どれも端末の鍵が要り、鍵は本文より先に確かめる（server が誰か分からない要求は記録しない）。照合済みの記録は HTTP に出さず server の端末の操作のまま（端末の一覧・失効と同じ理由）。掛け外しの要求が時間切れ・切断で終わったときは記録されたかが分からないので、端末は一覧か購読で読み直してから成立を出す。
 - 端末の command（T1b2）: `tagout_list`・`tagout_history`（両方の窓、権限なし）、`tagout_place`・`tagout_remove`（Runtime だけ。Editor の表示プレビューは §8 の模擬で server に触れない）、`server_tagout_reconcile`（Editor だけ、server の端末の操作。共有の端末は `not_embedded`）。掛けるときは host が適用中の Project から機器番号と書込先（`write` を持つ slot の割付の外部名、割付の無い slot は書けないので含めない）を解決し、別の Project は `project_changed`、Project に無い機器は `unknown_equipment` で server に送らない。外すのは一覧の札を指すので Project に無い機器の札も外せる。host は埋め込みの core か、共有の server へ端末の鍵で問い合わせる（未登録は `not_registered`、失効を確かめた後は `unknown_terminal`）。
+- 未対応（#490 オーナー、T2 で書込みの経路をつなぐ前の受入）: 置き場の `tagout.db` と `tagout.revision` を同じ古い時点の組で戻すと改訂が一致し、server は `Ready` とみなす（照合待ちに入らない）。`server_tagout_reconcile` は照合待ちを解く操作なので、この状態では記録できない。T2 の前に、復元の入口（復元した側が照合待ちを永続に記録する操作）を作り、再起動の後も照合済みの記録までは送ってよいかに `tag_unknown` で答えることを、実機につながない試験で確かめる。今の試験が確かめるのは DB だけを失った場合である。
 - 残り: 履歴の保持の上限（server の設定ができてから）。
 
 ## 11. 受入（Issue の受入の言い換え）
