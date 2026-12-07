@@ -338,6 +338,37 @@ describe("createTagoutMirror", () => {
     mirror.stop();
   });
 
+  it("waits on refresh for the read after a delayed registration", async () => {
+    let refuse = true;
+    let release: () => void = () => {};
+    const host: TagoutHost = {
+      simulated: false,
+      list: async () => ({ tagout: { state: "ready" }, tags: [] }),
+      place: async () => tag(),
+      remove: async () => tag(),
+      onChange: () => {
+        if (refuse) return Promise.reject(new Error("denied"));
+        return new Promise((resolve) => {
+          release = () => resolve(() => {});
+        });
+      },
+    };
+    const mirror = createTagoutMirror(host, () => {});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mirror.current()).toMatchObject({ kind: "failed" });
+    refuse = false;
+    let done = false;
+    const refreshing = mirror.refresh().then(() => (done = true));
+    await new Promise((r) => setTimeout(r, 0));
+    // 登録が済むまでは終わらず、先に読んだ一覧は tracking: false。
+    expect(done).toBe(false);
+    expect(mirror.current()).toMatchObject({ kind: "loaded", tracking: false });
+    release();
+    await refreshing;
+    expect(mirror.current()).toMatchObject({ kind: "loaded", tracking: true });
+    mirror.stop();
+  });
+
   it("leaves no listener behind when stopped before the registration ends", async () => {
     let registered: () => void = () => {};
     let unlistened = 0;

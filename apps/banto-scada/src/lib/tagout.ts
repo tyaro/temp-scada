@@ -420,7 +420,13 @@ export function isOutcomeUnknown(error: TagoutError): boolean {
 
 export interface TagoutMirror {
   current(): TagoutSnapshot;
-  /** 一覧を読み直す（掛け外しの後・時間切れの後）。 */
+  /**
+   * 一覧を読み直す（掛け外しの後・時間切れの後）。知らせの登録に失敗して
+   * いたら登録からやり直し、登録の後の読みが済むまで（または登録がまた
+   * 失敗するまで）待つ。済んだ後の状態は `current()` で見る（`tracking` と
+   * `failed`）。時間切れの後に札が見えないことだけで不成立と断定しない
+   * （#489・#491 オーナー）。
+   */
   refresh(): Promise<void>;
   stop(): void;
 }
@@ -460,42 +466,41 @@ export function createTagoutMirror(
     if (stopped || run !== latest || listening === "failed") return;
     publish(next);
   };
-  const register = () => {
+  /** 登録し、済んだら読み直す。登録の後の読みまで待つ（#491 オーナー）。 */
+  const register = async () => {
     listening = "pending";
-    host
-      .onChange(() => void read())
-      .then(
-        (stop) => {
-          if (stopped) {
-            stop();
-            return;
-          }
-          unlisten = stop;
-          listening = "ok";
-          void read();
-        },
-        (error) => {
-          if (stopped) return;
-          listening = "failed";
-          // 進行中の読みの答えで上書きしない。
-          latest++;
-          publish({
-            kind: "failed",
-            error: {
-              code: NOT_TRACKING,
-              message: asTagoutError(error).message,
-            },
-          });
-        },
-      );
+    let stop: () => void;
+    try {
+      stop = await host.onChange(() => void read());
+    } catch (error) {
+      if (stopped) return;
+      listening = "failed";
+      // 進行中の読みの答えで上書きしない。
+      latest++;
+      publish({
+        kind: "failed",
+        error: { code: NOT_TRACKING, message: asTagoutError(error).message },
+      });
+      return;
+    }
+    if (stopped) {
+      stop();
+      return;
+    }
+    unlisten = stop;
+    listening = "ok";
+    await read();
   };
-  register();
+  void register();
   void read();
   return {
     current: () => snapshot,
     async refresh() {
       if (listening === "failed") {
-        register();
+        // 表示は先に読んで速くし（tracking: false）、登録の後の読みまで待つ。
+        void read();
+        await register();
+        return;
       }
       await read();
     },
