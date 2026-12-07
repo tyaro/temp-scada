@@ -1,0 +1,413 @@
+import { describe, expect, it } from "vitest";
+import {
+  asTagoutError,
+  createSimulatedTagoutHost,
+  createTagoutHost,
+  createTagoutMirror,
+  NOT_TRACKING,
+  equipmentTagView,
+  MAX_TAG_REASON_CHARS,
+  normalizeTagReason,
+  SIMULATED_TAG_USER,
+  tagBlockText,
+  TAGOUT_CHANGED_EVENT,
+  type EquipmentTag,
+  type TagList,
+  type TagoutHost,
+  type TagoutSnapshot,
+} from "./tagout";
+
+function tag(overrides: Partial<EquipmentTag> = {}): EquipmentTag {
+  return {
+    id: "tag-1",
+    projectId: "p1",
+    equipmentId: "e1",
+    equipmentCode: "P-101",
+    placedBy: "未ログイン",
+    placedAtMs: Date.UTC(2026, 11, 7, 1, 2, 3),
+    placedFrom: { name: "server の端末" },
+    reason: "ポンプの点検\n2 行目",
+    targets: ["PLC1.D100"],
+    ...overrides,
+  };
+}
+
+const loaded = (list: TagList, tracking = true): TagoutSnapshot => ({
+  kind: "loaded",
+  list,
+  tracking,
+});
+
+describe("normalizeTagReason", () => {
+  it("trims and follows the server's rules", () => {
+    expect(normalizeTagReason("  点検  ")).toEqual({ ok: true, value: "点検" });
+    expect(normalizeTagReason("   ")).toEqual({ ok: true, value: null });
+    expect(normalizeTagReason("a\nb").ok).toBe(false);
+    expect(normalizeTagReason("あ".repeat(MAX_TAG_REASON_CHARS)).ok).toBe(true);
+    expect(normalizeTagReason("あ".repeat(MAX_TAG_REASON_CHARS + 1)).ok).toBe(
+      false,
+    );
+    // 文字数は code point で数える（サロゲートの組は 1 文字）。
+    expect(normalizeTagReason("𠀋".repeat(MAX_TAG_REASON_CHARS)).ok).toBe(true);
+  });
+});
+
+describe("equipmentTagView", () => {
+  it("matches the tag by the Project and the equipment", () => {
+    const list = { tagout: { state: "ready" as const }, tags: [tag()] };
+    expect(equipmentTagView(loaded(list), "p1", "e1")).toMatchObject({
+      kind: "tagged",
+      checkable: true,
+    });
+    expect(equipmentTagView(loaded(list), "p1", "e2")).toEqual({
+      kind: "clear",
+    });
+    expect(equipmentTagView(loaded(list), "p2", "e1")).toEqual({
+      kind: "clear",
+    });
+  });
+
+  it("does not let a list it cannot follow look clear", () => {
+    const list = { tagout: { state: "ready" as const }, tags: [tag()] };
+    expect(equipmentTagView(loaded(list, false), "p1", "e2")).toEqual({
+      kind: "loading",
+    });
+    // 札のある機器は、知らせを受けられる前でも札を出す。
+    expect(equipmentTagView(loaded(list, false), "p1", "e1").kind).toBe(
+      "tagged",
+    );
+  });
+
+  it("does not let an untrusted tag state look clear", () => {
+    const list: TagList = {
+      tagout: { state: "needs_reconcile", cause: "restored" },
+      tags: [tag()],
+    };
+    expect(equipmentTagView(loaded(list), "p1", "e1")).toMatchObject({
+      kind: "tagged",
+      checkable: false,
+    });
+    const other = equipmentTagView(loaded(list), "p1", "e2");
+    expect(other.kind).toBe("unknown");
+    expect(tagBlockText(other)).toContain("照合");
+  });
+
+  it("blocks the operation rows unless the equipment is clear", () => {
+    expect(tagBlockText({ kind: "clear" })).toBeNull();
+    expect(tagBlockText({ kind: "loading" })).not.toBeNull();
+    const failed = equipmentTagView(
+      { kind: "failed", error: { code: "unreachable", message: "" } },
+      "p1",
+      "e1",
+    );
+    expect(tagBlockText(failed)).toBe(
+      "札を確かめられないため書けません（scada-server に接続できません）",
+    );
+    const tagged = equipmentTagView(
+      loaded({ tagout: { state: "ready" }, tags: [tag()] }),
+      "p1",
+      "e1",
+    );
+    // 理由は最初の行だけ。
+    expect(tagBlockText(tagged)).toMatch(
+      /^操作禁止の札が掛かっています（未ログイン・2026-12-07 \d\d:02:03・ポンプの点検）$/,
+    );
+  });
+});
+
+describe("asTagoutError", () => {
+  it("keeps the server's code and maps the rest", () => {
+    expect(asTagoutError({ code: "already_tagged", message: "m" })).toEqual({
+      code: "already_tagged",
+      message: "m",
+    });
+    expect(asTagoutError("runtimeOnly").code).toBe("invalid_request");
+    expect(asTagoutError(new Error("ipc")).code).toBe("unreachable");
+  });
+});
+
+describe("createTagoutHost", () => {
+  it("calls the commands and listens to both changes", async () => {
+    const calls: [string, unknown][] = [];
+    const invoke = async (command: string, args?: unknown) => {
+      calls.push([command, args]);
+      if (command === "tagout_place")
+        throw { code: "auth_unavailable", message: "x" };
+      return { tagout: { state: "ready" }, tags: [] };
+    };
+    const listened: string[] = [];
+    const stopped: string[] = [];
+    const host = createTagoutHost(invoke, async (event) => {
+      listened.push(event);
+      return () => stopped.push(event);
+    });
+    expect(host.simulated).toBe(false);
+    await host.list();
+    await expect(
+      host.place({
+        projectId: "p1",
+        projectDigest: "sha256:0",
+        equipmentId: "e1",
+        reason: "r",
+      }),
+    ).rejects.toEqual({ code: "auth_unavailable", message: "x" });
+    await host.remove({ projectId: "p1", equipmentId: "e1", tagId: "t" });
+    expect(calls.map(([c]) => c)).toEqual([
+      "tagout_list",
+      "tagout_place",
+      "tagout_remove",
+    ]);
+    expect(calls[2][1]).toEqual({
+      request: { projectId: "p1", equipmentId: "e1", tagId: "t" },
+    });
+    const stop = await host.onChange(() => {});
+    expect(listened).toEqual([TAGOUT_CHANGED_EVENT, "server_status_changed"]);
+    stop();
+    expect(stopped).toHaveLength(2);
+  });
+});
+
+describe("createTagoutHost registration", () => {
+  it("undoes a partial registration and reports the refusal", async () => {
+    const stopped: string[] = [];
+    const host = createTagoutHost(
+      async () => undefined,
+      async (event) => {
+        if (event === "server_status_changed") throw new Error("denied");
+        return () => stopped.push(event);
+      },
+    );
+    await expect(host.onChange(() => {})).rejects.toThrow("denied");
+    expect(stopped).toEqual([TAGOUT_CHANGED_EVENT]);
+  });
+});
+
+describe("createSimulatedTagoutHost", () => {
+  const make = () =>
+    createSimulatedTagoutHost({
+      equipmentCode: (projectId, equipmentId) =>
+        projectId === "p1" && equipmentId !== "gone"
+          ? `${equipmentId}-code`
+          : null,
+      now: () => 1000,
+      newId: () => "sim-1",
+    });
+
+  it("places and removes like the server", async () => {
+    const host = make();
+    let changes = 0;
+    await host.onChange(() => changes++);
+    const placed = await host.place({
+      projectId: "p1",
+      projectDigest: "d",
+      equipmentId: "e1",
+      reason: "  点検 ",
+    });
+    expect(placed).toMatchObject({
+      equipmentCode: "e1-code",
+      placedBy: SIMULATED_TAG_USER,
+      reason: "点検",
+      placedAtMs: 1000,
+    });
+    await expect(
+      host.place({
+        projectId: "p1",
+        projectDigest: "d",
+        equipmentId: "e1",
+        reason: "x",
+      }),
+    ).rejects.toMatchObject({ code: "already_tagged" });
+    await expect(
+      host.remove({ projectId: "p1", equipmentId: "e1", tagId: "other" }),
+    ).rejects.toMatchObject({ code: "tag_changed" });
+    await host.remove({ projectId: "p1", equipmentId: "e1", tagId: "sim-1" });
+    expect((await host.list()).tags).toEqual([]);
+    expect(changes).toBe(2);
+  });
+
+  it("refuses a blank reason and an equipment not in the Project", async () => {
+    const host = make();
+    await expect(
+      host.place({
+        projectId: "p1",
+        projectDigest: "d",
+        equipmentId: "e1",
+        reason: " ",
+      }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(
+      host.place({
+        projectId: "p1",
+        projectDigest: "d",
+        equipmentId: "gone",
+        reason: "r",
+      }),
+    ).rejects.toMatchObject({ code: "unknown_equipment" });
+    expect(host.tags()).toEqual([]);
+  });
+});
+
+describe("createTagoutMirror", () => {
+  it("reads again on a change and keeps only the latest answer", async () => {
+    const answers: ((list: TagList) => void)[] = [];
+    let fire: () => void = () => {};
+    const host: TagoutHost = {
+      simulated: false,
+      list: () => new Promise((resolve) => answers.push(resolve)),
+      place: async () => tag(),
+      remove: async () => tag(),
+      onChange: async (handler) => {
+        fire = handler;
+        return () => {};
+      },
+    };
+    const seen: TagoutSnapshot[] = [];
+    const mirror = createTagoutMirror(host, (s) => seen.push(s));
+    expect(mirror.current()).toEqual({ kind: "loading" });
+    await Promise.resolve();
+    fire();
+    // 最初の読み・登録の後の読み・知らせの読み。
+    expect(answers).toHaveLength(3);
+    // 新しい読み直しが先に答え、遅れた古い答えは捨てる。
+    answers[2]({ tagout: { state: "ready" }, tags: [tag()] });
+    await new Promise((r) => setTimeout(r, 0));
+    answers[1]({ tagout: { state: "ready" }, tags: [] });
+    answers[0]({ tagout: { state: "ready" }, tags: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(seen).toHaveLength(1);
+    expect(mirror.current()).toMatchObject({ kind: "loaded" });
+    if (mirror.current().kind === "loaded") {
+      expect((mirror.current() as { list: TagList }).list.tags).toHaveLength(1);
+    }
+    mirror.stop();
+  });
+
+  it("reads again once the listener is registered", async () => {
+    let tags: EquipmentTag[] = [];
+    let registered: () => void = () => {};
+    const host: TagoutHost = {
+      simulated: false,
+      list: async () => ({ tagout: { state: "ready" }, tags: [...tags] }),
+      place: async () => tag(),
+      remove: async () => tag(),
+      onChange: () =>
+        new Promise((resolve) => {
+          registered = () => resolve(() => {});
+        }),
+    };
+    const mirror = createTagoutMirror(host, () => {});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mirror.current()).toMatchObject({ list: { tags: [] } });
+    // 登録が済む前に掛かった札は知らせが来ない。登録の後の読み直しで追う。
+    tags = [tag()];
+    registered();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mirror.current()).toMatchObject({ list: { tags: [tag()] } });
+    mirror.stop();
+  });
+
+  it("does not keep a list it cannot follow and registers again on refresh", async () => {
+    let refuse = true;
+    let registrations = 0;
+    const host: TagoutHost = {
+      simulated: false,
+      list: async () => ({ tagout: { state: "ready" }, tags: [] }),
+      place: async () => tag(),
+      remove: async () => tag(),
+      onChange: async () => {
+        registrations++;
+        if (refuse) throw new Error("denied");
+        return () => {};
+      },
+    };
+    const mirror = createTagoutMirror(host, () => {});
+    await new Promise((r) => setTimeout(r, 0));
+    // 一覧が札なしで読めても、知らせを受けられなければ押させない。
+    expect(mirror.current()).toMatchObject({
+      kind: "failed",
+      error: { code: NOT_TRACKING },
+    });
+    expect(tagBlockText(equipmentTagView(mirror.current(), "p1", "e1"))).toBe(
+      "札を確かめられないため書けません（札の変化の知らせを受けられません）",
+    );
+    refuse = false;
+    await mirror.refresh();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(registrations).toBe(2);
+    expect(mirror.current()).toMatchObject({ kind: "loaded", tracking: true });
+    mirror.stop();
+  });
+
+  it("waits on refresh for the read after a delayed registration", async () => {
+    let refuse = true;
+    let release: () => void = () => {};
+    const host: TagoutHost = {
+      simulated: false,
+      list: async () => ({ tagout: { state: "ready" }, tags: [] }),
+      place: async () => tag(),
+      remove: async () => tag(),
+      onChange: () => {
+        if (refuse) return Promise.reject(new Error("denied"));
+        return new Promise((resolve) => {
+          release = () => resolve(() => {});
+        });
+      },
+    };
+    const mirror = createTagoutMirror(host, () => {});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mirror.current()).toMatchObject({ kind: "failed" });
+    refuse = false;
+    let done = false;
+    const refreshing = mirror.refresh().then(() => (done = true));
+    await new Promise((r) => setTimeout(r, 0));
+    // 登録が済むまでは終わらず、先に読んだ一覧は tracking: false。
+    expect(done).toBe(false);
+    expect(mirror.current()).toMatchObject({ kind: "loaded", tracking: false });
+    release();
+    await refreshing;
+    expect(mirror.current()).toMatchObject({ kind: "loaded", tracking: true });
+    mirror.stop();
+  });
+
+  it("leaves no listener behind when stopped before the registration ends", async () => {
+    let registered: () => void = () => {};
+    let unlistened = 0;
+    const host: TagoutHost = {
+      simulated: false,
+      list: async () => ({ tagout: { state: "ready" }, tags: [] }),
+      place: async () => tag(),
+      remove: async () => tag(),
+      onChange: () =>
+        new Promise((resolve) => {
+          registered = () => resolve(() => unlistened++);
+        }),
+    };
+    const seen: TagoutSnapshot[] = [];
+    const mirror = createTagoutMirror(host, (s) => seen.push(s));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mirror.current()).toMatchObject({ tracking: false });
+    mirror.stop();
+    registered();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(unlistened).toBe(1);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("shows a failed read as an error", async () => {
+    const host: TagoutHost = {
+      simulated: false,
+      list: async () => {
+        throw { code: "not_registered", message: "" };
+      },
+      place: async () => tag(),
+      remove: async () => tag(),
+      onChange: async () => () => {},
+    };
+    const mirror = createTagoutMirror(host, () => {});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mirror.current()).toEqual({
+      kind: "failed",
+      error: { code: "not_registered", message: "" },
+    });
+  });
+});

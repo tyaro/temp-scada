@@ -8,8 +8,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use scada_server::{
-    save_connection_setting, ConnectionSetting, EmbeddedHost, ErrorCode, HostPaths, LinkState,
-    MemoryKeyStore, NoServiceHost, ServerError, ServiceId, SharedKeys, TerminalServerState,
+    save_connection_setting, Caller, ConnectionSetting, EmbeddedHost, ErrorCode, HostPaths,
+    LinkState, MemoryKeyStore, NoServiceHost, PlaceTag, ServerError, ServiceId, SharedKeys,
+    TerminalServerState,
 };
 use support::TempProfile;
 use tokio::sync::watch;
@@ -246,4 +247,66 @@ async fn a_key_that_cannot_be_kept_names_the_registered_terminal() {
     );
     b.stop();
     a.stop();
+}
+
+async fn changed(changes: &mut watch::Receiver<u64>) {
+    tokio::time::timeout(Duration::from_secs(10), changes.changed())
+        .await
+        .expect("no tag change in time")
+        .expect("the changes ended");
+}
+
+#[tokio::test]
+async fn both_terminals_hear_of_tag_changes_and_not_of_notices() {
+    let a_dir = TempProfile::new();
+    let a = server_terminal(&a_dir).await;
+    let url = a.listen_url().unwrap().to_owned();
+    let core = a.core().unwrap();
+    let mut a_tags = a.tag_changes().expect("the embedded core's changes");
+
+    let b_dir = TempProfile::new();
+    let keys: SharedKeys = Arc::new(MemoryKeyStore::default());
+    let mut b = shared_terminal(&b_dir, &url, core.service_id(), keys).await;
+    let code = a.issue_enrollment_code().unwrap();
+    b.register(&code, "B").await.expect("register");
+    let mut b_tags = b.tag_changes().expect("the link's changes");
+    // The snapshot of the new subscription is a change for the shared one.
+    changed(&mut b_tags).await;
+
+    // A notice is not about the tags.
+    core.post_notice(Some("点検".into())).unwrap();
+    assert!(!a_tags.has_changed().unwrap());
+
+    core.place_tag(
+        &Caller::Embedded,
+        &PlaceTag {
+            project_id: "project-1".into(),
+            project_digest: "sha256:0".into(),
+            equipment_id: "e1".into(),
+            equipment_code: "P-1".into(),
+            targets: vec!["T1".into()],
+            reason: "点検中".into(),
+        },
+    )
+    .unwrap();
+    changed(&mut a_tags).await;
+    changed(&mut b_tags).await;
+    b.stop();
+}
+
+#[tokio::test]
+async fn a_terminal_without_a_server_has_no_tag_changes() {
+    let dir = TempProfile::new();
+    std::fs::create_dir_all(dir.path()).unwrap();
+    save_connection_setting(
+        dir.path(),
+        &ConnectionSetting::Shared {
+            url: "http://127.0.0.1:1".into(),
+            service_id: ServiceId::generate(),
+        },
+    )
+    .unwrap();
+    // Not started: no link yet.
+    let host = EmbeddedHost::launch(&paths(&dir), &NoServiceHost);
+    assert!(host.tag_changes().is_none());
 }

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use crate::api::ServerEvent;
 use crate::client::{EventStream, ServerClient};
 use crate::cursor::{CursorStep, SubscriptionCursor};
 use crate::error::{ErrorCode, ServerError};
@@ -156,6 +157,9 @@ pub(crate) struct SharedLink {
     /// subscription (#315 T1b2).
     keyed: Option<HttpClient>,
     state: watch::Sender<LinkState>,
+    /// Bumped on every snapshot and tag change the subscription reads
+    /// (#315 T3a).
+    tags: watch::Sender<u64>,
     task: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -174,6 +178,7 @@ impl SharedLink {
             registration: None,
             keyed: None,
             state,
+            tags: watch::channel(0).0,
             task: Mutex::new(None),
         };
         match keys.get(link.target.service_id) {
@@ -206,6 +211,12 @@ impl SharedLink {
     /// registration, `unknown_terminal` once the key was confirmed revoked
     /// (nothing is sent with it any more), `invalid_setting` when the link
     /// could not start.
+    /// Changes with every snapshot and tag change the subscription reads
+    /// (#315 T3a). It carries no data: read the tags with the keyed client.
+    pub(crate) fn tag_changes(&self) -> watch::Receiver<u64> {
+        self.tags.subscribe()
+    }
+
     pub(crate) fn keyed_client(&self) -> Result<HttpClient, ServerError> {
         match self.state() {
             LinkState::Revoked => return Err(crate::terminals::unknown_terminal()),
@@ -279,7 +290,8 @@ impl SharedLink {
         self.keyed = Some(client.clone());
         let state = self.state.clone();
         state.send_replace(LinkState::Connecting);
-        *self.lock_task() = Some(tokio::spawn(keep_subscribed(client, state)));
+        let tags = self.tags.clone();
+        *self.lock_task() = Some(tokio::spawn(keep_subscribed(client, state, tags)));
     }
 
     fn lock_task(&self) -> std::sync::MutexGuard<'_, Option<JoinHandle<()>>> {
@@ -296,14 +308,18 @@ impl Drop for SharedLink {
 /// Subscribes, reads until the subscription ends, and subscribes again.
 /// Stops only when subscribing is refused with `unknown_terminal` (or the
 /// URL is not usable).
-async fn keep_subscribed(client: HttpClient, state: watch::Sender<LinkState>) {
+async fn keep_subscribed(
+    client: HttpClient,
+    state: watch::Sender<LinkState>,
+    tags: watch::Sender<u64>,
+) {
     let mut delay = FIRST_RETRY_DELAY;
     loop {
         match client.subscribe().await {
             Ok(mut events) => {
                 state.send_replace(LinkState::Connected);
                 delay = FIRST_RETRY_DELAY;
-                let end = read_until_end(&mut events).await;
+                let end = read_until_end(&mut events, &tags).await;
                 // A close 4401 is the revocation itself: stop at once. An
                 // end without it is confirmed by the next subscribe (401)
                 // (#485 contract, #486 owner).
@@ -334,7 +350,12 @@ async fn keep_subscribed(client: HttpClient, state: watch::Sender<LinkState>) {
 /// Reads events until the subscription ends (`Ok(())` for a clean end or a
 /// new snapshot asked by the cursor, the error otherwise). The mirrored
 /// state is for display only and comes with the tag-out table (#315 T1).
-async fn read_until_end<E: EventStream>(events: &mut E) -> Result<(), ServerError> {
+/// Every snapshot and tag change bumps `tags` so the terminal's windows read
+/// the tags again (#315 T3a).
+async fn read_until_end<E: EventStream>(
+    events: &mut E,
+    tags: &watch::Sender<u64>,
+) -> Result<(), ServerError> {
     let mut cursor = SubscriptionCursor::new();
     loop {
         match events.next_event().await? {
@@ -342,6 +363,13 @@ async fn read_until_end<E: EventStream>(events: &mut E) -> Result<(), ServerErro
             Some(event) => {
                 if let CursorStep::Resnapshot(_) = cursor.accept(&event) {
                     return Ok(());
+                }
+                let about_tags = match &event {
+                    ServerEvent::Snapshot { .. } => true,
+                    ServerEvent::Change { change, .. } => change.is_tagout(),
+                };
+                if about_tags {
+                    tags.send_modify(|n| *n = n.wrapping_add(1));
                 }
             }
         }

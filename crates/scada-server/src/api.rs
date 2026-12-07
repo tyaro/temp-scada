@@ -82,6 +82,13 @@ pub enum StateChange {
     },
 }
 
+impl StateChange {
+    /// Whether the change is about the tags (#315 T3a).
+    pub fn is_tagout(&self) -> bool {
+        !matches!(self, Self::Notice { .. })
+    }
+}
+
 /// A message of the subscription (`GET /api/v1/events`).
 ///
 /// `seq` increases by one with every change of an instance. A snapshot

@@ -135,18 +135,36 @@ impl ServerHost {
 /// Sent to every window when the server view may have changed.
 pub const STATUS_CHANGED_EVENT: &str = "server_status_changed";
 
+/// Sent to every window when the tags this terminal's server holds may have
+/// changed (#315 T3a): the window reads `tagout_list` again. The tags'
+/// availability also follows [`STATUS_CHANGED_EVENT`].
+pub const TAGOUT_CHANGED_EVENT: &str = "tagout_changed";
+
 /// Watches the shared link and the embedded core's terminal list and emits
-/// [`STATUS_CHANGED_EVENT`] on each change. The watches end with the host
-/// (its senders are dropped at stop), and so do these tasks.
+/// [`STATUS_CHANGED_EVENT`] on each change, and the server's tags for
+/// [`TAGOUT_CHANGED_EVENT`]. The watches end with the host (its senders are
+/// dropped at stop), and so do these tasks.
 pub fn start_events<R: Runtime>(app: AppHandle<R>) {
-    let (link, terminals) = {
+    let (link, terminals, tags) = {
         let server = app.state::<ServerHost>();
         let host = tauri::async_runtime::block_on(server.host.read());
         match host.as_ref() {
-            Some(host) => (host.link_state(), host.terminal_changes()),
-            None => (None, None),
+            Some(host) => (
+                host.link_state(),
+                host.terminal_changes(),
+                host.tag_changes(),
+            ),
+            None => (None, None, None),
         }
     };
+    if let Some(mut tags) = tags {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while tags.changed().await.is_ok() {
+                let _ = app.emit(TAGOUT_CHANGED_EVENT, ());
+            }
+        });
+    }
     if let Some(mut link) = link {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {

@@ -491,6 +491,18 @@ impl EmbeddedHost {
         self.core().map(ServerCore::terminal_changes)
     }
 
+    /// Changes of the tags this terminal's server holds (#315 T3a): the
+    /// embedded core's, or what the shared link's subscription reads. For
+    /// the host's `tagout_changed` event; read the tags with
+    /// [`Self::server_client`].
+    pub fn tag_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        match &self.outcome {
+            Outcome::Embedded(core) => Some(core.tag_changes()),
+            Outcome::Linked(link) => Some(link.tag_changes()),
+            _ => None,
+        }
+    }
+
     /// Registers this shared terminal with a one-time code shown on the
     /// server's terminal (design §3-6) and subscribes with the new key.
     pub async fn register(
