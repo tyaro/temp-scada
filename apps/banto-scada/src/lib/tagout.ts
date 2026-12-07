@@ -1,8 +1,8 @@
 /**
  * 札掛けの端末の側（#315 T3a、docs/design/runtime/equipment-tagout.md §5〜§8）。
  *
- * - `createTagoutHost`: Runtime の command（`tagout_list`・`tagout_place`・
- *   `tagout_remove`）と、host が送る `tagout_changed`・`server_status_changed`
+ * - `createTagoutHost`: Runtime の command（`tagout_list`・`tagout_history`・
+ *   `tagout_place`・`tagout_remove`）と、host が送る `tagout_changed`・`server_status_changed`
  *   の知らせを包む。札は server が持ち、ここは表示のための写しだけを持つ
  *   （書込みを止める判定は host が server へ問い合わせて行う。§5）。
  * - `createSimulatedTagoutHost`: Editor の表示プレビュー・運転表示の模擬の札
@@ -10,6 +10,8 @@
  * - `equipmentTagView`: 機器の小窓の札の欄と操作の行の押せなさを決める純関数。
  * - `createTagoutMirror`: 一覧を読み、知らせのたびに読み直して最新の 1 つを持つ。
  */
+
+import type { TagEvent, TagHistoryHost } from "./tag-history";
 
 /** server の誤りのコード（Rust の `ErrorCode`）のうち札で出るもの。 */
 export type TagoutErrorCode =
@@ -148,11 +150,18 @@ async function call<T>(
   }
 }
 
-/** Runtime の札の host。誤りは `TagoutError` で投げる。 */
-export function createTagoutHost(invoke: Invoke, listen: Listen): TagoutHost {
+/**
+ * Runtime の札の host。誤りは `TagoutError` で投げる。`history` は操作履歴の窓
+ * の札の行（T4c、`tagout_history`、新しい順に `limit` 件まで）。
+ */
+export function createTagoutHost(
+  invoke: Invoke,
+  listen: Listen,
+): TagoutHost & TagHistoryHost {
   return {
     simulated: false,
     list: () => call<TagList>(invoke, "tagout_list"),
+    history: (limit) => call<TagEvent[]>(invoke, "tagout_history", { limit }),
     place: (request) => call<EquipmentTag>(invoke, "tagout_place", { request }),
     remove: (request) =>
       call<EquipmentTag>(invoke, "tagout_remove", { request }),

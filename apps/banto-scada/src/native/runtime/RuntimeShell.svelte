@@ -731,6 +731,7 @@
     <OperationHistoryWindow
       open={operationHistoryOpen}
       host={operationHistory}
+      tagHost={tagoutHost}
       {project}
       onclose={() => (operationHistoryOpen = false)}
       focusFallback={() => {
