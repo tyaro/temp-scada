@@ -32,11 +32,11 @@ cargo build --release --locked --features tauri/custom-protocol
 ### 2.2 Hyper-V の VM（B）
 
 1. Hyper-V を有効にする（管理者の PowerShell で `Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`、再起動）。
-2. Hyper-V マネージャーの「クイック作成」で Windows 11 の VM を作る（評価版のイメージでよい）。
+2. Windows 11 の VM を作る。Microsoft の Windows 11 のダウンロードのページから x64 のマルチエディション ISO（日本語）を落とし、ページに載っている SHA-256 と照合してから、管理者の PowerShell で `scripts/s9b-4c-create-vm.ps1 -IsoPath <ISO のパス>` を実行する（既定: VM 名 `temp-scada-B`、置き場 `D:\Hyper-V`、第 2 世代・セキュアブート・vTPM、メモリ 4GB（動的・上限 6GB）、4 コア、ディスク 80GB（可変）、Default Switch。同じ名前の VM・ディスクが既にあれば何も変えずに止まる）。スクリプトは VM を起動して vmconnect を開き、ホストから VM のキーボードへ Enter を送り続ける（ISO の「Press any key」は数秒で消え、vmconnect のキーが届かないことが多い。2026-12-08 の構築で確認）。セットアップは「プロダクト キーがありません」→ Windows 11 Pro → カスタム。アカウントの画面で `Shift+F10` → `start ms-cxh:localonly` でローカルの利用者を作れる。入れ終えたら DVD を外し、チェックポイント `clean-os` を取る（スクリプトの最後に命令を出す）。Hyper-V マネージャーの「クイック作成」でもよい（評価版のイメージでよい）。
 3. ネットワークのスイッチを選ぶ。
    - **Default Switch**（既定、設定が要らない）: VM は NAT の内側。A は `vEthernet (Default Switch)` のアドレスで VM から見える。**このアドレスはホストの再起動で変わる**ので、変わったら B の接続先の URL を入れ直す。
    - **外部スイッチ**（仮想スイッチ マネージャーで、A の物理の NIC に紐づけて作る）: VM が A と同じ LAN に出る。A の LAN の IP で接続する。アドレスが固定なら入れ直しは要らない。
-4. VM に `banto-scada-desktop.exe` を写す（拡張セッションのクリップボード、または共有フォルダー）。置き場はどこでもよい（例: `C:\temp-scada\banto-scada-desktop.exe`）。
+4. VM に `banto-scada-desktop.exe` を写す。ホストの管理者の PowerShell で `Copy-VMFile -Name temp-scada-B -SourcePath <exe> -DestinationPath C:\temp-scada\banto-scada-desktop.exe -CreateFullPath -FileSource Host`（スクリプトがゲスト サービスを有効にしている）。拡張セッションのクリップボードや共有フォルダーでもよい。写したらチェックポイント `clean-<コミット>` を取り、試験の後はそこへ戻す。
 5. VM の Windows 11 には WebView2 が入っている。起動時に `VCRUNTIME140.dll` が無いと出たら、Microsoft の Visual C++ 再頒布可能パッケージ（x64）を入れる。
 
 ### 2.3 A の IP アドレスとファイアウォール
