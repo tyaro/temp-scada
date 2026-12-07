@@ -150,3 +150,49 @@ test("a refused discard drops the notice", async ({ page }) => {
   await expect(question(page)).toBeHidden();
   await expect(exiting(page)).toBeHidden();
 });
+
+// S9b-4b3: a terminal serving others on the LAN is asked first.
+const lanQuestion = (page: Page) =>
+  page.getByRole("dialog", { name: "他の端末へ server を提供中", exact: true });
+
+test("serving on the LAN asks tray, exit or stay before the exit", async ({
+  page,
+}) => {
+  await ready(page);
+  await first(page, { id: 1, kind: "lan_serving" }, lanQuestion(page));
+  await expect(lanQuestion(page)).toContainText(
+    "閉じると、他の端末はこの server につながらなくなります（札の一覧・掛け外しを含む）。",
+  );
+  await expect(lanQuestion(page)).not.toContainText("書けなく");
+  for (const name of ["トレイに残す", "終了する", "やめる"])
+    await expect(
+      lanQuestion(page).getByRole("button", { name, exact: true }),
+    ).toBeVisible();
+  await expect
+    .poll(() => replies(page))
+    .toContainEqual({ id: 1, reply: "shown" });
+  await lanQuestion(page)
+    .getByRole("button", { name: "やめる", exact: true })
+    .click();
+  await expect(lanQuestion(page)).toBeHidden();
+  expect((await replies(page)).at(-1)).toEqual({ id: 1, reply: "cancel" });
+
+  await emit(page, { id: 2, kind: "lan_serving" });
+  await lanQuestion(page)
+    .getByRole("button", { name: "トレイに残す", exact: true })
+    .click();
+  await expect(lanQuestion(page)).toBeHidden();
+  expect((await replies(page)).at(-1)).toEqual({ id: 2, reply: "tray" });
+
+  // Exit goes on to the exit's own confirmation.
+  await emit(page, { id: 3, kind: "lan_serving" });
+  await lanQuestion(page)
+    .getByRole("button", { name: "終了する", exact: true })
+    .click();
+  await expect(lanQuestion(page)).toBeHidden();
+  expect((await replies(page)).at(-1)).toEqual({ id: 3, reply: "exit" });
+  await emit(page, { id: 4, kind: "candidate" });
+  await expect(question(page)).toContainText(
+    "未完了の変更候補があります。破棄して終了しますか。",
+  );
+});

@@ -41,6 +41,7 @@ use scada_server::{
 };
 use serde::Serialize;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tokio::sync::RwLock;
@@ -52,6 +53,9 @@ pub struct ServerHost {
     terminal_dir: Option<PathBuf>,
     host: RwLock<Option<EmbeddedHost>>,
     unavailable: Option<&'static str>,
+    /// Whether the embedded core's LAN listener is bound (S9b-4b3): read
+    /// without the lock by the window's close request.
+    lan_serving: AtomicBool,
 }
 
 impl ServerHost {
@@ -81,6 +85,7 @@ impl ServerHost {
                 let mut host = EmbeddedHost::launch(&paths, &NoServiceHost);
                 tauri::async_runtime::block_on(host.start_services(keys, port));
                 Self {
+                    lan_serving: AtomicBool::new(host.lan_url().is_some()),
                     host: RwLock::new(Some(host)),
                     terminal_dir: Some(dir),
                     unavailable: None,
@@ -90,6 +95,7 @@ impl ServerHost {
                 terminal_dir: None,
                 host: RwLock::new(None),
                 unavailable: Some(reason),
+                lan_serving: AtomicBool::new(false),
             },
         }
     }
@@ -99,6 +105,20 @@ impl ServerHost {
         if let Some(host) = self.host.write().await.as_mut() {
             host.stop();
         }
+        self.lan_serving.store(false, Ordering::SeqCst);
+    }
+
+    /// Whether this terminal serves other terminals on the LAN now: the
+    /// embedded core's LAN listener is bound. Enabled but not bound serves
+    /// nobody.
+    pub fn lan_serving(&self) -> bool {
+        self.lan_serving.load(Ordering::SeqCst)
+    }
+
+    /// Notes the LAN listener of `host` after a change, under the lock.
+    fn note_lan(&self, host: &EmbeddedHost) {
+        self.lan_serving
+            .store(host.lan_url().is_some(), Ordering::SeqCst);
     }
 
     /// The client of this terminal's server, taken out of the lock so a
@@ -340,7 +360,9 @@ pub async fn server_lan_set<R: Runtime>(
     let applied = {
         let mut host = server.host.write().await;
         let host = host.as_mut().ok_or_else(|| guarded_host_error(&server))?;
-        host.set_lan_listen(setting).await.map_err(Guarded::Inner)?
+        let applied = host.set_lan_listen(setting).await;
+        server.note_lan(host);
+        applied.map_err(Guarded::Inner)?
     };
     let _ = app.emit(STATUS_CHANGED_EVENT, ());
     Ok(applied)
@@ -359,9 +381,9 @@ pub async fn server_lan_certificate_regenerate<R: Runtime>(
     let fingerprint = {
         let mut host = server.host.write().await;
         let host = host.as_mut().ok_or_else(|| guarded_host_error(&server))?;
-        host.regenerate_lan_certificate()
-            .await
-            .map_err(Guarded::Inner)?
+        let fingerprint = host.regenerate_lan_certificate().await;
+        server.note_lan(host);
+        fingerprint.map_err(Guarded::Inner)?
     };
     let _ = app.emit(STATUS_CHANGED_EVENT, ());
     Ok(fingerprint)

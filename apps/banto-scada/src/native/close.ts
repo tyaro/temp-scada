@@ -4,16 +4,22 @@
 // exit waits ("waiting"). A confirmation is acknowledged with `shown` at
 // once; a webview that does not acknowledge is taken as unresponsive and the
 // exit proceeds without it.
+//
+// S9b-4b3: a terminal serving other terminals on the LAN is asked first
+// ("lan_serving"): keep serving from the tray (`tray`), go on to the exit
+// (`exit`, then the questions above) or stay (`cancel`). Unacknowledged,
+// the host keeps serving from the tray.
 
 export const CLOSE_EVENT = "scada:close";
 
 export interface ClosePrompt {
   id: number;
-  kind: "candidate" | "waiting";
+  kind: "lan_serving" | "candidate" | "waiting";
 }
 
 /** What the window shows: a question, the exit's wait, or nothing. */
 export type CloseView =
+  | { kind: "lan_serving"; id: number }
   | { kind: "candidate"; id: number }
   | { kind: "waiting" }
   | { kind: "discarding"; id: number }
@@ -28,9 +34,20 @@ type Listen = <T>(
   handler: (event: { payload: T }) => void,
 ) => Promise<() => void>;
 
+export type CloseReply = "discard" | "tray" | "exit" | "cancel";
+
+/** The answers each question takes. */
+const ANSWERS: Record<"lan_serving" | "candidate", readonly CloseReply[]> = {
+  lan_serving: ["tray", "exit", "cancel"],
+  candidate: ["discard", "cancel"],
+};
+
 export interface CloseConfirmation {
-  /** Answer the open question: discard the Candidate and exit, or stay. */
-  answer(reply: "discard" | "cancel"): Promise<void>;
+  /**
+   * Answer the open question: to a Candidate discard and exit, or stay; to
+   * the LAN question keep serving from the tray, go on to the exit, or stay.
+   */
+  answer(reply: CloseReply): Promise<void>;
   dispose(): void;
 }
 
@@ -47,8 +64,11 @@ export function createCloseConfirmation(
     onchange(next);
   };
   void listen<ClosePrompt>(CLOSE_EVENT, ({ payload }) => {
-    if (payload?.kind === "candidate" && typeof payload.id === "number") {
-      show({ kind: "candidate", id: payload.id });
+    if (
+      (payload?.kind === "candidate" || payload?.kind === "lan_serving") &&
+      typeof payload.id === "number"
+    ) {
+      show({ kind: payload.kind, id: payload.id });
       void invoke("app_close_reply", { id: payload.id, reply: "shown" }).catch(
         () => {},
       );
@@ -63,7 +83,11 @@ export function createCloseConfirmation(
   return {
     async answer(reply) {
       const asked = view;
-      if (asked?.kind !== "candidate") return;
+      if (
+        (asked?.kind !== "candidate" && asked?.kind !== "lan_serving") ||
+        !ANSWERS[asked.kind].includes(reply)
+      )
+        return;
       show(
         reply === "discard" ? { kind: "discarding", id: asked.id } : undefined,
       );

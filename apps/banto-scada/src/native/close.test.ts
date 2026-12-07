@@ -106,3 +106,29 @@ it("stops listening when disposed", async () => {
   t.confirmation.dispose();
   expect(t.unlisten).toHaveBeenCalledOnce();
 });
+
+it("asks the LAN question first and answers it with its own replies", async () => {
+  const t = setup(async () => null);
+  await t.emit({ id: 8, kind: "lan_serving" });
+  expect(t.views).toEqual([{ kind: "lan_serving", id: 8 }]);
+  expect(t.calls).toEqual([{ id: 8, reply: "shown" }]);
+  // A Candidate's answer does not fit the LAN question.
+  await t.confirmation.answer("discard");
+  expect(t.calls).toHaveLength(1);
+  await t.confirmation.answer("tray");
+  expect(t.views.at(-1)).toBeUndefined();
+  expect(t.calls.at(-1)).toEqual({ id: 8, reply: "tray" });
+});
+
+it("goes on to the Candidate after exit on the LAN question", async () => {
+  const t = setup(async () => null);
+  await t.emit({ id: 9, kind: "lan_serving" });
+  await t.confirmation.answer("exit");
+  expect(t.calls.at(-1)).toEqual({ id: 9, reply: "exit" });
+  expect(t.views.at(-1)).toBeUndefined();
+  await t.emit({ id: 10, kind: "candidate" });
+  expect(t.views.at(-1)).toEqual({ kind: "candidate", id: 10 });
+  // The LAN answers do not fit a Candidate.
+  await t.confirmation.answer("tray");
+  expect(t.calls.at(-1)).toEqual({ id: 10, reply: "shown" });
+});
