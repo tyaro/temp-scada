@@ -36,7 +36,7 @@ cargo build --release --locked --features tauri/custom-protocol
 3. ネットワークのスイッチを選ぶ。
    - **Default Switch**（既定、設定が要らない）: VM は NAT の内側。A は `vEthernet (Default Switch)` のアドレスで VM から見える。**このアドレスはホストの再起動で変わる**ので、変わったら B の接続先の URL を入れ直す。
    - **外部スイッチ**（仮想スイッチ マネージャーで、A の物理の NIC に紐づけて作る）: VM が A と同じ LAN に出る。A の LAN の IP で接続する。アドレスが固定なら入れ直しは要らない。
-4. VM に `banto-scada-desktop.exe` を写す。ホストの管理者の PowerShell で `Copy-VMFile -Name temp-scada-B -SourcePath <exe> -DestinationPath C:\temp-scada\banto-scada-desktop.exe -CreateFullPath -FileSource Host`（スクリプトがゲスト サービスを有効にしている）。拡張セッションのクリップボードや共有フォルダーでもよい。写したらチェックポイント `clean-<コミット>` を取り、試験の後はそこへ戻す。
+4. VM に `banto-scada-desktop.exe` を写す。ホストの管理者の PowerShell で `Copy-VMFile -Name temp-scada-B -SourcePath <exe> -DestinationPath C:\temp-scada\banto-scada-desktop.exe -CreateFullPath -FileSource Host`（スクリプトがゲスト サービスを有効にしている）。拡張セッションのクリップボードや共有フォルダーでもよい。写したらチェックポイント `clean-<コミット>` を取り、試験の後はそこへ戻す。チェックポイントは動いている VM の状態ごと戻すので、IP も取った時点の割り当てのまま戻る（Default Switch のネットワークが変わっていると A に届かない）。戻したら B で `ipconfig /release; ipconfig /renew` を行い、B の IP を調べ直す（2026-12-08 に確認）。B の Windows は ping に応えるが、A は既定で ping に応えないことがあるので、疎通は下の `Test-NetConnection <A の IP> -Port 8740` で確かめる。
 5. VM の Windows 11 には WebView2 が入っている。起動時に `VCRUNTIME140.dll` が無いと出たら、Microsoft の Visual C++ 再頒布可能パッケージ（x64）を入れる。
 
 ### 2.3 A の IP アドレスとファイアウォール
