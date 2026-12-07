@@ -2498,49 +2498,33 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
 test.describe("the faceplate's tag-out (#315 T3b)", () => {
   const pump = "[data-equipment-link='0199f700-0000-7000-8000-000000000002']";
 
-  test("placing a tag stops the rows and removing it frees them", async ({
+  test("until the host checks writes, Runtime shows why it cannot place or remove a tag", async ({
     page,
   }) => {
     await mockRuntimeHost(page, { operation: "ready" });
     await page.goto("/runtime.html");
     await page.locator(pump).first().click();
     const rows = page.getByRole("region", { name: "機器の操作" });
-    const run = rows.getByRole("button", { name: "運転", exact: true });
-    await expect(run).toBeEnabled();
+    await expect(
+      rows.getByRole("button", { name: "運転", exact: true }),
+    ).toBeEnabled();
 
+    // T2 の前の札は書込みを止めないので、掛け外しは送らず、すべての端末を
+    // 止めるとも書かない（#492 オーナー）。
     await rows.getByRole("button", { name: "札を掛ける" }).click();
     const place = page.getByRole("dialog", { name: "札を掛ける" });
-    await expect(place.locator("[data-tagout-note]")).toContainText(
-      "現場の盤からの操作は止まりません",
+    await expect(place.locator("[data-tagout-locked]")).toContainText(
+      "この段階の札は書込みを止めない",
     );
-    await expect(place.locator("[data-tagout-simulated]")).toHaveCount(0);
-    // 理由は必須。
-    await place.getByRole("button", { name: "掛ける" }).click();
-    await expect(place.locator("[data-tagout-problem]")).toHaveText(
-      "理由を入れてください",
-    );
-    await place.getByRole("textbox").fill("  ポンプの点検  ");
-    await place.getByRole("button", { name: "掛ける" }).click();
+    await expect(place.locator("[data-tagout-note]")).toHaveCount(0);
+    await expect(place.getByRole("button", { name: "掛ける" })).toBeDisabled();
+    await place.getByRole("button", { name: "取消" }).click();
     await expect(place).toBeHidden();
-    const calls = await page.evaluate(() => (window as any).__runtimeHost.tags);
-    expect(calls[0].reason).toBe("ポンプの点検");
-
-    const mark = rows.locator("[data-tagout-tag]");
-    await expect(mark).toHaveAccessibleName("札: 未ログイン・ポンプの点検");
-    await expect(rows.locator("[data-operation-disabled]")).toContainText(
-      "操作禁止の札が掛かっています（未ログイン・",
-    );
-    await expect(run).toBeDisabled();
-
-    await mark.click();
-    const remove = page.getByRole("dialog", { name: "札を外す" });
-    await expect(remove).toContainText("server の端末");
-    await remove.getByRole("button", { name: "外す" }).click();
-    await expect(remove).toBeHidden();
-    await expect(
-      rows.getByRole("button", { name: "札を掛ける" }),
-    ).toBeVisible();
-    await expect(run).toBeEnabled();
+    expect(
+      await page.evaluate(() =>
+        (window as any).__runtimeHost.calls.includes("tagout_place"),
+      ),
+    ).toBe(false);
   });
 
   test("a tag placed elsewhere shows up through tagout_changed", async ({
@@ -2572,9 +2556,19 @@ test.describe("the faceplate's tag-out (#315 T3b)", () => {
     await expect(rows.locator("[data-tagout-tag]")).toHaveAccessibleName(
       "札: 未ログイン・別の端末で点検",
     );
+    await expect(rows.locator("[data-operation-disabled]")).toContainText(
+      "操作禁止の札が掛かっています（未ログイン・",
+    );
     await expect(
       rows.getByRole("button", { name: "運転", exact: true }),
     ).toBeDisabled();
+
+    // 外す小窓は札の中身を見せるが、この段階では送らない。
+    await rows.locator("[data-tagout-tag]").click();
+    const remove = page.getByRole("dialog", { name: "札を外す" });
+    await expect(remove).toContainText("B 端末");
+    await expect(remove.locator("[data-tagout-locked]")).toBeVisible();
+    await expect(remove.getByRole("button", { name: "外す" })).toBeDisabled();
   });
 
   test("tags that cannot be read stop the rows", async ({ page }) => {

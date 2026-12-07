@@ -526,3 +526,70 @@ export function createTagoutMirror(
     },
   };
 }
+
+/**
+ * Runtime の札が書込みを止めるか。host の書込みの検査（T2）がつながるまでは
+ * `false` で、Runtime の掛け外しは押せない（#492 オーナー: 小窓の表示だけで
+ * すべての経路を止めた扱いにしない）。Editor の模擬の札は模擬の書込みを
+ * 止めるので掛け外しできる。
+ */
+export const RUNTIME_TAGOUT_ENFORCED = false;
+export const RUNTIME_TAGOUT_LOCKED_TEXT =
+  "この段階の札は書込みを止めないため、Runtime では札を掛け外しできません（書込みの検査をつなぐまで）";
+
+/** 掛け外しを頼んだ結果（掛ける・外す小窓の表示）。 */
+export type TagChangeOutcome =
+  /** 成立した。小窓を閉じる。 */
+  | { kind: "done" }
+  /** server（か host）が断った。理由を出し、直して送り直せる。 */
+  | { kind: "refused"; text: string }
+  /**
+   * 応答を失い、記録されたかが分からない（#489 オーナー）。この小窓からは
+   * 送り直さず、「状態を再確認」だけを出す。`confirmed` は一覧を読み直せたか
+   * （読み直せても、元の要求が成立したかは分からない。#492 オーナー）。
+   */
+  | { kind: "unknown"; confirmed: boolean; text: string };
+
+/** 一覧を読み直す。知らせを受けられる一覧を読めたら `true`。 */
+export type Reread = () => Promise<boolean>;
+
+/** 応答を失った後の読み直しの結果の文。 */
+export async function recheckTagChange(
+  reread: Reread,
+): Promise<Extract<TagChangeOutcome, { kind: "unknown" }>> {
+  let confirmed = false;
+  try {
+    confirmed = await reread();
+  } catch {
+    confirmed = false;
+  }
+  return {
+    kind: "unknown",
+    confirmed,
+    text: confirmed
+      ? "応答がありませんでした。記録されたかは分かりません。一覧を読み直したので、札の欄で今の状態を確かめてください（この小窓からは送り直しません）。"
+      : "応答がなく、一覧も読み直せませんでした。記録されたかは分かりません。「状態を再確認」で読み直してください（この小窓からは送り直しません）。",
+  };
+}
+
+/**
+ * 掛け外しを送り、結果を決める。成立と `tag_changed`・`already_tagged` の後は
+ * 一覧を読み直す。`unreachable` は記録されたかが分からないので、読み直して
+ * `unknown` にする（成立とも不成立とも言わない）。
+ */
+export async function requestTagChange(
+  send: () => Promise<unknown>,
+  reread: Reread,
+): Promise<TagChangeOutcome> {
+  try {
+    await send();
+  } catch (caught) {
+    const error = asTagoutError(caught);
+    if (isOutcomeUnknown(error)) return recheckTagChange(reread);
+    if (error.code === "tag_changed" || error.code === "already_tagged")
+      await reread().catch(() => false);
+    return { kind: "refused", text: tagoutErrorText(error) };
+  }
+  await reread().catch(() => false);
+  return { kind: "done" };
+}

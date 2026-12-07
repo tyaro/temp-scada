@@ -5,6 +5,8 @@ import {
   createTagoutHost,
   createTagoutMirror,
   NOT_TRACKING,
+  recheckTagChange,
+  requestTagChange,
   equipmentTagView,
   MAX_TAG_REASON_CHARS,
   normalizeTagReason,
@@ -428,5 +430,89 @@ describe("createTagoutMirror", () => {
       kind: "failed",
       error: { code: "not_registered", message: "" },
     });
+  });
+});
+
+describe("requestTagChange (#492 owner)", () => {
+  const lost = async () => {
+    throw { code: "unreachable", message: "timeout" };
+  };
+
+  it("separates a lost answer from whether the list could be read again", async () => {
+    const readable = await requestTagChange(lost, async () => true);
+    expect(readable).toMatchObject({ kind: "unknown", confirmed: true });
+    const unreadable = await requestTagChange(lost, async () => false);
+    expect(unreadable).toMatchObject({ kind: "unknown", confirmed: false });
+    expect(unreadable.kind === "unknown" && unreadable.text).toContain(
+      "一覧も読み直せませんでした",
+    );
+    const thrown = await requestTagChange(lost, async () => {
+      throw new Error("ipc");
+    });
+    expect(thrown).toMatchObject({ kind: "unknown", confirmed: false });
+    // 再確認も送り直さず、読み直しだけ。
+    expect(await recheckTagChange(async () => true)).toMatchObject({
+      confirmed: true,
+    });
+  });
+
+  it("reads again after a success and a changed tag, not after other refusals", async () => {
+    let rereads = 0;
+    const reread = async () => (rereads++, true);
+    expect(await requestTagChange(async () => tag(), reread)).toEqual({
+      kind: "done",
+    });
+    expect(rereads).toBe(1);
+    const changed = await requestTagChange(async () => {
+      throw { code: "tag_changed", message: "" };
+    }, reread);
+    expect(changed).toMatchObject({ kind: "refused" });
+    expect(rereads).toBe(2);
+    const auth = await requestTagChange(async () => {
+      throw { code: "auth_unavailable", message: "" };
+    }, reread);
+    expect(auth).toMatchObject({ kind: "refused" });
+    expect(rereads).toBe(2);
+  });
+
+  it("a placement recorded late arrives through the change notice", async () => {
+    let tags: EquipmentTag[] = [];
+    let fire: () => void = () => {};
+    const host: TagoutHost = {
+      simulated: false,
+      list: async () => ({ tagout: { state: "ready" }, tags: [...tags] }),
+      place: lost,
+      remove: async () => tag(),
+      onChange: async (handler) => {
+        fire = handler;
+        return () => {};
+      },
+    };
+    const mirror = createTagoutMirror(host, () => {});
+    await new Promise((r) => setTimeout(r, 0));
+    const reread = async () => {
+      await mirror.refresh();
+      const now = mirror.current();
+      return now.kind === "loaded" && now.tracking;
+    };
+    const outcome = await requestTagChange(
+      () =>
+        host.place({
+          projectId: "p1",
+          projectDigest: "d",
+          equipmentId: "e1",
+          reason: "r",
+        }),
+      reread,
+    );
+    // 読み直せたが、まだ札は見えない。不成立とは言わない。
+    expect(outcome).toMatchObject({ kind: "unknown", confirmed: true });
+    expect(equipmentTagView(mirror.current(), "p1", "e1").kind).toBe("clear");
+    // 遅れて記録された札が知らせで届く。
+    tags = [tag()];
+    fire();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(equipmentTagView(mirror.current(), "p1", "e1").kind).toBe("tagged");
+    mirror.stop();
   });
 });

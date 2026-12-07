@@ -40,6 +40,8 @@
   import {
     createTagoutMirror,
     equipmentTagView,
+    RUNTIME_TAGOUT_ENFORCED,
+    RUNTIME_TAGOUT_LOCKED_TEXT,
     tagBlockText,
     type TagoutMirror,
     type TagoutSnapshot,
@@ -228,14 +230,23 @@
   /** 実 Hub の購読中のプレビューでは模擬の札も掛け外しできない（§8）。 */
   const SIMULATED_ON_HUB = "simulated_on_hub";
   const tagLocked = $derived(
-    host.simulated &&
-      viewState.status === "ready" &&
-      viewState.view.blocked === SIMULATED_ON_HUB
-      ? reasonText(SIMULATED_ON_HUB)
-      : null,
+    host.simulated
+      ? viewState.status === "ready" &&
+        viewState.view.blocked === SIMULATED_ON_HUB
+        ? reasonText(SIMULATED_ON_HUB)
+        : null
+      : // T2 の書込みの検査がつながるまで、Runtime の札は書込みを止めない
+        // ので掛け外しさせない（#492 オーナー）。
+        RUNTIME_TAGOUT_ENFORCED
+        ? null
+        : RUNTIME_TAGOUT_LOCKED_TEXT,
   );
   const refreshTags = async () => {
-    await tagMirror?.refresh();
+    const mirror = tagMirror;
+    if (!mirror) return false;
+    await mirror.refresh();
+    const now = mirror.current();
+    return now.kind === "loaded" && now.tracking;
   };
   const latestOf = (slot: string) =>
     viewState.status === "ready"

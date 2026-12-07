@@ -1,13 +1,14 @@
 <script lang="ts">
   import { Modal } from "@banto/ui";
   import {
-    asTagoutError,
     formatTagTime,
-    isOutcomeUnknown,
     normalizeTagReason,
-    tagoutErrorText,
+    recheckTagChange,
+    requestTagChange,
     tagSummary,
     MAX_TAG_REASON_CHARS,
+    type Reread,
+    type TagChangeOutcome,
     type EquipmentTag,
     type EquipmentTagView,
     type TagoutHost,
@@ -36,17 +37,18 @@
     equipmentId: string;
     equipmentCode: string;
     equipmentName: string;
-    /** 掛け外しを押せない理由（実 Hub の購読中の模擬など）。null は押せる。 */
+    /**
+     * 掛け外しを送れない理由（実 Hub の購読中の模擬、書込みの検査の前の
+     * Runtime）。札のボタンは押せ、小窓に理由を出して送信だけを止める。
+     */
     locked: string | null;
-    /** 一覧を読み直す（掛け外しの後・応答を失った後）。 */
-    refresh: () => Promise<void>;
+    /** 一覧を読み直す。知らせを受けられる一覧を読めたら `true`。 */
+    refresh: Reread;
   } = $props();
 
   /** §7 の注記。掛ける・外す小窓の両方に出す。 */
   const SCOPE_NOTE =
     "この札は、すべての端末の SCADA からの操作を止めます。現場の盤からの操作は止まりません。現場の安全隔離・非常停止の代わりではなく、機器が止まっていることも示しません。";
-  const OUTCOME_UNKNOWN_TEXT =
-    "応答がありませんでした。記録されたかは分かりません。一覧を読み直したので、札の欄で今の状態を確かめてください。";
 
   let dialog = $state<
     { kind: "place" } | { kind: "remove"; tag: EquipmentTag } | null
@@ -55,6 +57,10 @@
   let problem = $state<string | null>(null);
   let error = $state<string | null>(null);
   let busy = $state(false);
+  /** 応答を失った掛け外し。送信のボタンを出さず「状態を再確認」だけにする。 */
+  let unknown = $state<Extract<TagChangeOutcome, { kind: "unknown" }> | null>(
+    null,
+  );
   let opener: HTMLButtonElement | null = null;
 
   function open(next: NonNullable<typeof dialog>, event: MouseEvent) {
@@ -62,6 +68,7 @@
     reason = "";
     problem = null;
     error = null;
+    unknown = null;
     dialog = next;
   }
   function close() {
@@ -70,7 +77,7 @@
   }
 
   async function submit() {
-    if (!dialog || busy) return;
+    if (!dialog || busy || unknown || locked !== null) return;
     const normalized = normalizeTagReason(reason);
     if (!normalized.ok) {
       problem = normalized.problem;
@@ -84,39 +91,37 @@
     error = null;
     busy = true;
     const current = dialog;
-    try {
-      if (current.kind === "place")
-        await host.place({
-          projectId,
-          projectDigest,
-          equipmentId,
-          reason: normalized.value ?? "",
-        });
-      else
-        await host.remove({
-          projectId: current.tag.projectId,
-          equipmentId: current.tag.equipmentId,
-          tagId: current.tag.id,
-          ...(normalized.value === null ? {} : { reason: normalized.value }),
-        });
-      busy = false;
-      dialog = null;
-      await refresh();
-    } catch (caught) {
-      const e = asTagoutError(caught);
-      if (isOutcomeUnknown(e)) {
-        // 記録されたかが分からない（#489 オーナー）。読み直すまで成立とも
-        // 不成立とも出さない。
-        error = "応答を待っています…";
-        await refresh();
-        error = OUTCOME_UNKNOWN_TEXT;
-      } else {
-        error = tagoutErrorText(e);
-        if (e.code === "tag_changed" || e.code === "already_tagged")
-          await refresh();
-      }
-      busy = false;
-    }
+    const outcome = await requestTagChange(
+      () =>
+        current.kind === "place"
+          ? host.place({
+              projectId,
+              projectDigest,
+              equipmentId,
+              reason: normalized.value ?? "",
+            })
+          : host.remove({
+              projectId: current.tag.projectId,
+              equipmentId: current.tag.equipmentId,
+              tagId: current.tag.id,
+              ...(normalized.value === null
+                ? {}
+                : { reason: normalized.value }),
+            }),
+      refresh,
+    );
+    busy = false;
+    if (outcome.kind === "done") dialog = null;
+    else if (outcome.kind === "refused") error = outcome.text;
+    else unknown = outcome;
+  }
+
+  /** 応答を失った後は、送り直さずに読み直しだけを許す（#492 オーナー）。 */
+  async function recheck() {
+    if (busy) return;
+    busy = true;
+    unknown = await recheckTagChange(refresh);
+    busy = false;
   }
 
   /**
@@ -143,8 +148,7 @@
     class="tag-button"
     data-tagout-place
     aria-label="札を掛ける"
-    title={locked ?? "札を掛ける"}
-    disabled={locked !== null}
+    title="札を掛ける"
     onclick={(event) => open({ kind: "place" }, event)}>札</button
   >
 {:else if view.kind === "tagged"}
@@ -154,8 +158,7 @@
     data-tagout-tag={view.tag.id}
     data-tagout-checkable={view.checkable ? "true" : "false"}
     aria-label={tagLabel(view.tag)}
-    title={locked ?? tagSummary(view.tag)}
-    disabled={locked !== null}
+    title={tagSummary(view.tag)}
     onclick={(event) =>
       view.kind === "tagged" && open({ kind: "remove", tag: view.tag }, event)}
     ><svg class="tag-shape" viewBox="0 0 12 14" aria-hidden="true"
@@ -233,15 +236,37 @@
       {#if problem}<p class="problem" role="alert" data-tagout-problem>
           {problem}
         </p>{/if}
-      <p class="note" data-tagout-note>{SCOPE_NOTE}</p>
+      <!-- 札が書込みを止めない段階では、すべての端末を止めるとは書かない（#492 オーナー）。 -->
+      {#if !locked}<p class="note" data-tagout-note>{SCOPE_NOTE}</p>{/if}
+      {#if locked}<p class="locked" role="status" data-tagout-locked>
+          {locked}
+        </p>{/if}
       {#if error}<p class="error" role="alert" data-tagout-error>
           {error}
         </p>{/if}
-      <div class="actions">
-        <button type="button" onclick={close} disabled={busy}>取消</button
-        ><button type="submit" class="execute" disabled={busy}
-          >{dialog.kind === "place" ? "掛ける" : "外す"}</button
+      {#if unknown}<p
+          class="error"
+          role="alert"
+          data-tagout-unknown-outcome
+          data-tagout-confirmed={unknown.confirmed ? "true" : "false"}
         >
+          {unknown.text}
+        </p>{/if}
+      <div class="actions">
+        <button type="button" onclick={close} disabled={busy}
+          >{unknown ? "閉じる" : "取消"}</button
+        >{#if unknown}<button
+            type="button"
+            class="execute"
+            data-tagout-recheck
+            disabled={busy}
+            onclick={recheck}>状態を再確認</button
+          >{:else}<button
+            type="submit"
+            class="execute"
+            disabled={busy || locked !== null}
+            >{dialog.kind === "place" ? "掛ける" : "外す"}</button
+          >{/if}
       </div>
     </form>
   {/if}
@@ -343,6 +368,10 @@
   .problem,
   .error {
     color: var(--banto-danger);
+  }
+  .locked {
+    font-size: 12px;
+    font-weight: 600;
   }
   .simulated {
     font-size: 12px;
