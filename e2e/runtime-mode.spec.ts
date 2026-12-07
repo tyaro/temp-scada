@@ -101,6 +101,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         tags: [] as Record<string, any>[],
         /** When set, the tag-out commands reject with this code. */
         tagoutError: null as null | string,
+        /** The state `tagout_list` answers (#315 T4a). */
+        tagoutState: { state: "ready" } as Record<string, unknown>,
         seq: 1,
         starts: [] as Record<string, unknown>[],
         acks: [] as unknown[],
@@ -563,7 +565,7 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
               case "tagout_list":
                 if (host.tagoutError)
                   throw { code: host.tagoutError, message: "" };
-                return { tagout: { state: "ready" }, tags: host.tags };
+                return { tagout: host.tagoutState, tags: host.tags };
               case "tagout_place": {
                 if (host.tagoutError)
                   throw { code: host.tagoutError, message: "" };
@@ -2601,6 +2603,132 @@ test.describe("the faceplate's tag-out (#315 T3b)", () => {
     await expect(
       rows.getByRole("button", { name: "運転", exact: true }),
     ).toBeEnabled();
+  });
+});
+
+test.describe("the top bar's tag list (#315 T4a)", () => {
+  const pumpId = "0199f700-0000-7000-8000-000000000002";
+  const tagOf = (overrides: Record<string, unknown>) => ({
+    id: "tag-a",
+    projectId: sample.manifest.projectId,
+    equipmentId: pumpId,
+    equipmentCode: "P-101",
+    placedBy: "未ログイン",
+    placedAtMs: Date.UTC(2026, 11, 7, 1, 2, 3),
+    placedFrom: { id: "t-b", name: "B 端末" },
+    reason: "点検",
+    targets: [],
+    ...overrides,
+  });
+
+  test("shows 札 0, then the count through tagout_changed", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.goto("/runtime.html");
+    const entry = page.locator("[data-runtime-tagout-entry]");
+    await expect(entry).toHaveText("札 0");
+    await page.evaluate((tag) => {
+      const host = (window as any).__runtimeHost;
+      host.tags.push(tag);
+      host.emit("tagout_changed", null);
+    }, tagOf({}));
+    await expect(entry).toHaveText("札 1");
+  });
+
+  test("the list puts tags outside the applied Project first and cannot remove before the host checks writes", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.addInitScript(
+      (tags) => {
+        (window as any).__runtimeHost.tags.push(...tags);
+      },
+      [
+        tagOf({ id: "tag-here" }),
+        tagOf({
+          id: "tag-gone",
+          equipmentId: "0199f700-0000-7000-8000-0000000000ff",
+          equipmentCode: "P-999",
+          reason: "撤去した機器",
+        }),
+      ],
+    );
+    await page.goto("/runtime.html");
+    const entry = page.locator("[data-runtime-tagout-entry]");
+    await expect(entry).toHaveText("札 2");
+    await entry.click();
+    const list = page.getByRole("dialog", { name: "札の一覧" });
+    await expect(list.locator("[data-tag-list-note]")).toContainText(
+      "現場の盤からの操作は止まりません",
+    );
+    const rows = list.locator("[data-tag-list-row]");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toHaveAttribute("data-tag-list-row", "tag-gone");
+    await expect(rows.nth(0)).toContainText("適用中の Project に無い機器");
+    await expect(rows.nth(0)).toContainText("P-999");
+    await expect(rows.nth(1)).toHaveAttribute("data-tag-list-row", "tag-here");
+    await expect(rows.nth(1)).toContainText("B 端末");
+    await expect(rows.nth(1)).toContainText("点検");
+
+    // 外す小窓（T3b と同じ）は開くが、書込みの検査の前は送らない（#492）。
+    await rows.nth(0).getByRole("button", { name: "P-999 の札を外す" }).click();
+    const remove = page.getByRole("dialog", { name: "札を外す" });
+    await expect(remove).toContainText("撤去した機器");
+    await expect(remove.locator("[data-tagout-locked]")).toContainText(
+      "この段階の札は書込みを止めない",
+    );
+    await expect(remove.getByRole("button", { name: "外す" })).toBeDisabled();
+    await remove.getByRole("button", { name: "取消" }).click();
+    await expect(remove).toBeHidden();
+    await expect(list).toBeVisible();
+    expect(
+      await page.evaluate(() =>
+        (window as any).__runtimeHost.calls.includes("tagout_remove"),
+      ),
+    ).toBe(false);
+  });
+
+  test("says it cannot confirm while the server is unreachable or reconciling", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.addInitScript(() => {
+      (window as any).__runtimeHost.tagoutError = "unreachable";
+    });
+    await page.goto("/runtime.html");
+    const entry = page.locator("[data-runtime-tagout-entry]");
+    await expect(entry).toHaveText("札: 確かめられません");
+    await entry.click();
+    const list = page.getByRole("dialog", { name: "札の一覧" });
+    await expect(list.locator("[data-tag-list-unknown]")).toContainText(
+      "scada-server に接続できません",
+    );
+
+    // 届いても照合待ちなら確かめられない。
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.tagoutError = null;
+      host.tagoutState = { state: "needs_reconcile", cause: "missing" };
+    });
+    await list.locator("[data-tag-list-retry]").click();
+    await expect(list.locator("[data-tag-list-unknown]")).toContainText(
+      "照合を待っています",
+    );
+    await expect(entry).toHaveText("札: 確かめられません");
+    // 照合待ちの空の一覧では「札なし」と断定しない（#493 オーナー）。
+    await expect(list.locator("[data-tag-list-empty]")).toHaveCount(0);
+
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.tagoutState = { state: "ready" };
+      host.emit("tagout_changed", null);
+    });
+    await expect(entry).toHaveText("札 0");
+    await expect(list.locator("[data-tag-list-unknown]")).toHaveCount(0);
+    await expect(list.locator("[data-tag-list-empty]")).toHaveText(
+      "掛かっている札はありません。",
+    );
   });
 });
 

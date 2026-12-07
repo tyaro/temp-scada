@@ -36,7 +36,14 @@
   import RuntimeOperator from "./RuntimeOperator.svelte";
   import { createOperationHost } from "../../lib/operation-faceplate";
   import { createBatchHost } from "../../lib/operation-batch";
-  import { createTagoutHost } from "../../lib/tagout";
+  import {
+    createTagoutHost,
+    createTagoutMirror,
+    type TagoutMirror,
+    type TagoutSnapshot,
+  } from "../../lib/tagout";
+  import { tagEntryBadge } from "../../lib/tagout-list";
+  import TagListWindow from "./TagListWindow.svelte";
   import OperationSettingsWindow from "./OperationSettingsWindow.svelte";
   import OperationHistoryWindow from "./OperationHistoryWindow.svelte";
   import ServerEntry from "../server/ServerEntry.svelte";
@@ -83,6 +90,11 @@
   const authSession = new AuthSession(authClient);
 
   let loaded = $state.raw<RuntimeProject>();
+  // 札掛け（#315）: 小窓（T3b）と上端の「札 n」・一覧の窓（T4a）が同じ host を使う。
+  const tagoutHost = createTagoutHost(
+    (command, args) => invoke(command, args),
+    (event, handler) => listen(event, handler),
+  );
   // The faceplate's operation rows (operation stage 3 §8) for the startup Project.
   const operations = $derived(
     loaded?.status === "opened"
@@ -96,10 +108,7 @@
             (event, handler) => getCurrentWebview().listen(event, handler),
           ),
           // 札掛け（#315 T3b）: 札は server が持ち、host の知らせで読み直す。
-          createTagoutHost(
-            (command, args) => invoke(command, args),
-            (event, handler) => listen(event, handler),
-          ),
+          tagoutHost,
         )
       : undefined,
   );
@@ -160,6 +169,41 @@
     if (operationHistoryOpen) return;
     operationHistoryOpener = document.activeElement;
     operationHistoryOpen = true;
+  }
+  // 上端の「札 n」と札の一覧の窓（equipment-tagout §7、#315 T4a）。写しは
+  // 表示にだけ使い、host の知らせ（`tagout_changed`・`server_status_changed`）
+  // で読み直す。
+  let tagSnapshot = $state.raw<TagoutSnapshot>({ kind: "loading" });
+  let tagMirror: TagoutMirror | null = null;
+  $effect(() => {
+    if (!project) return;
+    const mirror = createTagoutMirror(
+      tagoutHost,
+      (next) => (tagSnapshot = next),
+    );
+    tagMirror = mirror;
+    tagSnapshot = mirror.current();
+    return () => {
+      mirror.stop();
+      if (tagMirror === mirror) tagMirror = null;
+      tagSnapshot = { kind: "loading" };
+    };
+  });
+  const tagBadge = $derived(tagEntryBadge(tagSnapshot));
+  const refreshTags = async () => {
+    const mirror = tagMirror;
+    if (!mirror) return false;
+    await mirror.refresh();
+    const now = mirror.current();
+    return now.kind === "loaded" && now.tracking;
+  };
+  let tagListOpen = $state(false);
+  let tagListOpener: Element | null = null;
+  let tagListEntry = $state<HTMLButtonElement>();
+  function openTagList() {
+    if (tagListOpen) return;
+    tagListOpener = document.activeElement;
+    tagListOpen = true;
   }
   function openAlarmSettings() {
     if (alarmSettingsOpen || alarmSettingsReason) return;
@@ -534,6 +578,19 @@
         <button type="button" onclick={startReading}>読取を再試行</button>
       {/if}
       <ServerEntry host={serverHost} />
+      <button
+        type="button"
+        class="runtime-entry"
+        bind:this={tagListEntry}
+        onclick={openTagList}
+        title={tagBadge.title}
+        data-runtime-tagout-entry
+        data-runtime-tagout-known={tagBadge.known ? "true" : "false"}
+        ><StatusBadge
+          variant={tagBadge.variant}
+          label={tagBadge.label}
+        /></button
+      >
       {#if alarmNotice}
         <span class="runtime-alarm-notice" role="status" data-runtime-alarm
           >{alarmNotice}</span
@@ -678,6 +735,22 @@
         return restoreFocus(opener, operationHistoryEntry);
       }}
     />
+    {#if loaded?.status === "opened"}
+      <TagListWindow
+        open={tagListOpen}
+        host={tagoutHost}
+        snapshot={tagSnapshot}
+        {project}
+        projectDigest={loaded.projectDigest}
+        refresh={refreshTags}
+        onclose={() => (tagListOpen = false)}
+        focusFallback={() => {
+          const opener = tagListOpener;
+          tagListOpener = null;
+          return restoreFocus(opener, tagListEntry);
+        }}
+      />
+    {/if}
     <OperationSettingsWindow
       open={writeSettingsOpen}
       host={operationSettings}
