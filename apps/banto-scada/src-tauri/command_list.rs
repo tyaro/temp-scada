@@ -40,6 +40,8 @@ pub const EDITOR_ONLY: &[&str] = &[
     "server_register",
     "server_enrollment_code_issue",
     "server_terminal_revoke",
+    "server_lan_set",
+    "server_lan_certificate_regenerate",
     "server_tagout_reconcile",
 ];
 

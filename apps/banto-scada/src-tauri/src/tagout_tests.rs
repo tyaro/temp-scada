@@ -106,7 +106,11 @@ fn a_shared_terminal_reads_the_tags_of_its_server_with_its_key() {
     let b_dir = TempDir::new();
     scada_server::save_connection_setting(
         &b_dir.0,
-        &scada_server::ConnectionSetting::Shared { url, service_id },
+        &scada_server::ConnectionSetting::Shared {
+            url,
+            service_id,
+            certificate_fingerprint: None,
+        },
     )
     .unwrap();
     let (b_app, b) = app(&b_dir, AppMode::Editor, "editor");

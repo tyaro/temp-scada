@@ -19,8 +19,9 @@ use crate::client::ServerClient;
 use crate::core::{ServerConfig, ServerCore};
 use crate::error::{ErrorCode, ServerError};
 use crate::ids::{ServiceId, TerminalId};
+use crate::lan::LanListen;
 use crate::link::{LinkState, SharedKeys, SharedLink};
-use crate::listen::Listener;
+use crate::listen::{LanListener, Listener};
 use crate::terminal_client::TerminalClient;
 use crate::terminals::{EnrollmentCode, TerminalInfo};
 use crate::tls::CertificateFingerprint;
@@ -45,18 +46,43 @@ pub enum ConnectionSetting {
     Local,
     /// Connect to another terminal's server. The `serviceId` must match the
     /// server's, or the terminal does not connect (design §3-10).
+    ///
+    /// An `https://` URL needs the fingerprint of the server's LAN
+    /// certificate (design §5.1, S9b-4b1); an `http://` one (loopback only)
+    /// takes none.
     #[serde(rename_all = "camelCase")]
-    Shared { url: String, service_id: ServiceId },
+    Shared {
+        url: String,
+        service_id: ServiceId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        certificate_fingerprint: Option<CertificateFingerprint>,
+    },
 }
 
 impl ConnectionSetting {
     /// Checks the values a terminal may store: a shared URL is `http://` or
-    /// `https://` with a host. (Whether plain HTTP is allowed off loopback is
-    /// decided by the connection, S9b-4.)
+    /// `https://` with a host; `https://` comes with the certificate's
+    /// fingerprint and `http://` without one. (Whether plain HTTP is allowed
+    /// off loopback is decided by the connection, S9b-4a.)
     pub fn validate(&self) -> Result<(), ServerError> {
         match self {
             Self::Local => Ok(()),
-            Self::Shared { url, .. } => validate_url(url),
+            Self::Shared {
+                url,
+                certificate_fingerprint,
+                ..
+            } => {
+                validate_url(url)?;
+                match (url.starts_with("https://"), certificate_fingerprint) {
+                    (true, None) => Err(invalid_setting(
+                        "an https:// server URL needs the fingerprint of the server's certificate",
+                    )),
+                    (false, Some(_)) => Err(invalid_setting(
+                        "a certificate fingerprint is only for an https:// server URL",
+                    )),
+                    _ => Ok(()),
+                }
+            }
         }
     }
 }
@@ -112,32 +138,53 @@ struct ConnectionFile {
     url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     service_id: Option<ServiceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    certificate_fingerprint: Option<CertificateFingerprint>,
 }
 
 impl ConnectionFile {
     fn new(setting: &ConnectionSetting) -> Self {
-        let (mode, url, service_id) = match setting {
-            ConnectionSetting::Local => (ConnectionMode::Local, None, None),
-            ConnectionSetting::Shared { url, service_id } => {
-                (ConnectionMode::Shared, Some(url.clone()), Some(*service_id))
-            }
+        let (mode, url, service_id, certificate_fingerprint) = match setting {
+            ConnectionSetting::Local => (ConnectionMode::Local, None, None, None),
+            ConnectionSetting::Shared {
+                url,
+                service_id,
+                certificate_fingerprint,
+            } => (
+                ConnectionMode::Shared,
+                Some(url.clone()),
+                Some(*service_id),
+                *certificate_fingerprint,
+            ),
         };
         Self {
             format_version: CONNECTION_FORMAT_VERSION,
             mode,
             url,
             service_id,
+            certificate_fingerprint,
         }
     }
 
     fn setting(self) -> Result<ConnectionSetting, String> {
-        match (self.mode, self.url, self.service_id) {
-            (ConnectionMode::Local, None, None) => Ok(ConnectionSetting::Local),
-            (ConnectionMode::Shared, Some(url), Some(service_id)) => {
-                Ok(ConnectionSetting::Shared { url, service_id })
+        match (
+            self.mode,
+            self.url,
+            self.service_id,
+            self.certificate_fingerprint,
+        ) {
+            (ConnectionMode::Local, None, None, None) => Ok(ConnectionSetting::Local),
+            (ConnectionMode::Shared, Some(url), Some(service_id), certificate_fingerprint) => {
+                Ok(ConnectionSetting::Shared {
+                    url,
+                    service_id,
+                    certificate_fingerprint,
+                })
             }
-            (ConnectionMode::Local, _, _) => Err("local mode takes no url or serviceId".into()),
-            (ConnectionMode::Shared, _, _) => Err("shared mode needs url and serviceId".into()),
+            (ConnectionMode::Local, ..) => {
+                Err("local mode takes no url, serviceId or certificateFingerprint".into())
+            }
+            (ConnectionMode::Shared, ..) => Err("shared mode needs url and serviceId".into()),
         }
     }
 }
@@ -267,7 +314,11 @@ pub enum LaunchPlan {
     /// Use the local service (S12b; not connectable yet).
     LocalService,
     /// Connect to another terminal's server.
-    Connect { url: String, service_id: ServiceId },
+    Connect {
+        url: String,
+        service_id: ServiceId,
+        certificate_fingerprint: Option<CertificateFingerprint>,
+    },
     /// Start nothing and show the terminal as not connected.
     Hold(HoldReason),
 }
@@ -296,9 +347,14 @@ pub fn plan_launch(
             LaunchPlan::Hold(HoldReason::SettingMissing)
         }
         Err(_) => LaunchPlan::Hold(HoldReason::SettingUnreadable),
-        Ok(ConnectionSetting::Shared { url, service_id }) => LaunchPlan::Connect {
+        Ok(ConnectionSetting::Shared {
+            url,
+            service_id,
+            certificate_fingerprint,
+        }) => LaunchPlan::Connect {
             url: url.clone(),
             service_id: *service_id,
+            certificate_fingerprint: *certificate_fingerprint,
         },
         Ok(ConnectionSetting::Local) => match probe.probe() {
             ServiceState::NotInstalled | ServiceState::Stopped => LaunchPlan::Embed,
@@ -344,6 +400,50 @@ pub struct TerminalServerStatus {
     /// server still serves this terminal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub listen_error: Option<ServerError>,
+    /// The embedded server's LAN listener (S9b-4b1); only on the server's
+    /// terminal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lan: Option<LanStatus>,
+}
+
+/// The LAN listener of the embedded server as the server's terminal shows
+/// and edits it (design §5.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanStatus {
+    /// The stored setting (the default, off, when it cannot be read; then
+    /// `listenError` says why).
+    pub enabled: bool,
+    pub address: std::net::IpAddr,
+    pub port: u16,
+    /// The `https://` URL while listening (the port as bound).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// The certificate the terminals pin, while enabled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub certificate_fingerprint: Option<CertificateFingerprint>,
+    /// Why the server does not listen on the LAN although enabled (or why
+    /// the setting or the certificate cannot be read). Apart from the
+    /// loopback's `listenError`: the server keeps serving this terminal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub listen_error: Option<ServerError>,
+}
+
+/// What a change of the LAN setting did ([`EmbeddedHost::set_lan_listen`]).
+/// The setting is stored either way; `listenError` tells that it is not
+/// listening.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanApplied {
+    /// The `https://` URL when the server now listens on the LAN.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// The certificate's fingerprint when enabled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub certificate_fingerprint: Option<CertificateFingerprint>,
+    /// Stored and enabled, but the address or port could not be bound.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub listen_error: Option<ServerError>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -372,8 +472,8 @@ pub struct SharedTarget {
     pub url: String,
     pub service_id: ServiceId,
     /// The SHA-256 of the server's certificate, required for an `https://`
-    /// URL (design §5.1, S9b-4a). The terminal's setting does not hold it
-    /// yet (S9b-4b), so a launch from the setting has none.
+    /// URL (design §5.1, S9b-4a), taken from the terminal's setting
+    /// (S9b-4b1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certificate_fingerprint: Option<CertificateFingerprint>,
 }
@@ -385,6 +485,8 @@ pub struct EmbeddedHost {
     outcome: Outcome,
     listener: Option<Listener>,
     listen_error: Option<ServerError>,
+    lan_listener: Option<LanListener>,
+    lan_error: Option<ServerError>,
     keys: Option<SharedKeys>,
 }
 
@@ -397,8 +499,8 @@ enum Outcome {
     /// Set to a shared server; linked by [`EmbeddedHost::start_services`].
     Shared(SharedTarget),
     Linked(Box<SharedLink>),
-    /// The shared URL cannot be used (`HttpClient::new` refused it; an
-    /// `https://` URL needs the fingerprint the setting holds from S9b-4b).
+    /// The shared URL cannot be used (`HttpClient::new` refused it, e.g. an
+    /// `https://` URL naming a host instead of an IP address).
     SharedUnusable(SharedTarget, ServerError),
     Stopped,
 }
@@ -431,10 +533,14 @@ impl EmbeddedHost {
                 Err(error) => Outcome::Failed(error),
             },
             LaunchPlan::LocalService => Outcome::LocalService,
-            LaunchPlan::Connect { url, service_id } => Outcome::Shared(SharedTarget {
+            LaunchPlan::Connect {
                 url,
                 service_id,
-                certificate_fingerprint: None,
+                certificate_fingerprint,
+            } => Outcome::Shared(SharedTarget {
+                url,
+                service_id,
+                certificate_fingerprint,
             }),
             LaunchPlan::Hold(reason) => {
                 let message = match (&setting, reason) {
@@ -453,6 +559,8 @@ impl EmbeddedHost {
             outcome,
             listener: None,
             listen_error: None,
+            lan_listener: None,
+            lan_error: None,
             keys: None,
         }
     }
@@ -462,14 +570,23 @@ impl EmbeddedHost {
     /// terminal reads its registration from `keys` and keeps a subscription
     /// to its server. Must run inside a Tokio runtime. A port that cannot be
     /// bound is reported as `listenError`; the embedded core keeps serving
-    /// this terminal.
+    /// this terminal. When the LAN listener is enabled in the profile, the
+    /// core listens there too (S9b-4b1); its failure is the LAN's own
+    /// `listenError`.
     pub async fn start_services(&mut self, keys: SharedKeys, port: u16) {
         self.keys = Some(keys.clone());
         match &self.outcome {
-            Outcome::Embedded(core) => match Listener::bind(core, port).await {
-                Ok(listener) => self.listener = Some(listener),
-                Err(error) => self.listen_error = Some(error),
-            },
+            Outcome::Embedded(core) => {
+                match Listener::bind(core, port).await {
+                    Ok(listener) => self.listener = Some(listener),
+                    Err(error) => self.listen_error = Some(error),
+                }
+                match core.lan_listen() {
+                    Ok(setting) if setting.enabled => self.bind_lan(false).await,
+                    Ok(_) => {}
+                    Err(error) => self.lan_error = Some(error),
+                }
+            }
             Outcome::Shared(target) => {
                 let target = target.clone();
                 self.outcome = match SharedLink::start(target.clone(), keys.as_ref()) {
@@ -479,6 +596,109 @@ impl EmbeddedHost {
             }
             _ => {}
         }
+    }
+
+    /// Binds the LAN listener of the stored setting, recording the outcome.
+    /// `rebinding`: a listener was just dropped, and its socket may close a
+    /// moment later, so a taken port is tried again briefly.
+    async fn bind_lan(&mut self, rebinding: bool) {
+        let Outcome::Embedded(core) = &self.outcome else {
+            return;
+        };
+        let mut tries = if rebinding { 20 } else { 1 };
+        loop {
+            tries -= 1;
+            match LanListener::bind(core).await {
+                Ok(listener) => {
+                    self.lan_listener = Some(listener);
+                    self.lan_error = None;
+                    return;
+                }
+                Err(error) if error.code == ErrorCode::ListenFailed && tries > 0 => {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                Err(error) => {
+                    self.lan_error = Some(error);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Changes the LAN listener now (an operation of the server's terminal,
+    /// S9b-4b1): stores the setting, then listens on it when enabled or
+    /// stops listening when not. A setting that cannot be stored (the
+    /// phase, `auth_unavailable`; storage) is the error and changes nothing.
+    /// A stored setting whose address or port cannot be bound is not an
+    /// error: it stays stored, and [`LanApplied::listen_error`] (also in the
+    /// status) says why the server is not listening. The same setting as
+    /// the running listener's keeps it (its connections stay open).
+    pub async fn set_lan_listen(&mut self, setting: LanListen) -> Result<LanApplied, ServerError> {
+        let core = self.embedded()?;
+        let before = core.lan_listen().ok();
+        let fingerprint = core.set_lan_listen(setting)?;
+        let unchanged = before == Some(setting) && self.lan_listener.is_some();
+        if !(setting.enabled && unchanged) {
+            let rebinding = self.lan_listener.take().is_some();
+            self.lan_error = None;
+            if setting.enabled {
+                self.bind_lan(rebinding).await;
+            }
+        }
+        Ok(LanApplied {
+            url: self.lan_listener.as_ref().map(|l| l.url().to_owned()),
+            certificate_fingerprint: fingerprint,
+            listen_error: self.lan_error.clone(),
+        })
+    }
+
+    /// Makes a new LAN certificate (an operation of the server's terminal)
+    /// and returns its fingerprint. The core cuts the LAN connections made
+    /// with the old one; terminals refuse the server until their setting
+    /// holds the new fingerprint. An enabled listener that could not start
+    /// (e.g. an unreadable certificate) is tried again.
+    pub async fn regenerate_lan_certificate(
+        &mut self,
+    ) -> Result<CertificateFingerprint, ServerError> {
+        let core = self.embedded()?;
+        let fingerprint = core.regenerate_lan_certificate()?;
+        let enabled = core.lan_listen().is_ok_and(|s| s.enabled);
+        if enabled && self.lan_listener.is_none() {
+            self.bind_lan(false).await;
+        }
+        Ok(fingerprint)
+    }
+
+    /// The LAN listener's view, on the server's terminal.
+    fn lan_status(&self, core: &ServerCore) -> LanStatus {
+        let (setting, mut listen_error) = match core.lan_listen() {
+            Ok(setting) => (setting, self.lan_error.clone()),
+            Err(error) => (LanListen::default(), Some(error)),
+        };
+        let certificate_fingerprint = if setting.enabled {
+            match core.lan_certificate_fingerprint() {
+                Ok(fingerprint) => fingerprint,
+                Err(error) => {
+                    listen_error.get_or_insert(error);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        LanStatus {
+            enabled: setting.enabled,
+            address: setting.address,
+            port: setting.port,
+            url: self.lan_listener.as_ref().map(|l| l.url().to_owned()),
+            certificate_fingerprint,
+            listen_error,
+        }
+    }
+
+    /// The LAN URL the embedded core listens on.
+    pub fn lan_url(&self) -> Option<&str> {
+        self.lan_listener.as_ref().map(LanListener::url)
     }
 
     /// The loopback URL the embedded core listens on.
@@ -602,6 +822,7 @@ impl EmbeddedHost {
             target: None,
             terminal_id: None,
             listen_error: None,
+            lan: None,
         };
         match &self.outcome {
             Outcome::Embedded(core) => match core.client().status().await {
@@ -609,6 +830,7 @@ impl EmbeddedHost {
                     state: TerminalServerState::Embedded,
                     server: Some(server),
                     listen_error: self.listen_error.clone(),
+                    lan: Some(self.lan_status(core)),
                     ..base
                 },
                 Err(error) => failed(base, error),
@@ -657,6 +879,7 @@ impl EmbeddedHost {
         }
         // After the core: its subscriptions have ended.
         self.listener = None;
+        self.lan_listener = None;
     }
 }
 
@@ -760,10 +983,17 @@ mod tests {
         }
     }
 
+    const FINGERPRINT: &str = "AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB";
+
+    fn fingerprint() -> CertificateFingerprint {
+        FINGERPRINT.parse().unwrap()
+    }
+
     fn shared() -> ConnectionSetting {
         ConnectionSetting::Shared {
             url: "https://scada-a.local:8740".into(),
             service_id: "0190a0b0-0000-7000-8000-000000000001".parse().unwrap(),
+            certificate_fingerprint: Some(fingerprint()),
         }
     }
 
@@ -819,7 +1049,77 @@ mod tests {
                 "mode": "shared",
                 "url": "https://scada-a.local:8740",
                 "serviceId": "0190a0b0-0000-7000-8000-000000000001",
+                "certificateFingerprint": FINGERPRINT,
             })
+        );
+        // The launch takes the fingerprint to the shared target.
+        assert_eq!(
+            plan_launch(Ok(&shared()), &Probe(ServiceState::NotInstalled)),
+            LaunchPlan::Connect {
+                url: "https://scada-a.local:8740".into(),
+                service_id: "0190a0b0-0000-7000-8000-000000000001".parse().unwrap(),
+                certificate_fingerprint: Some(fingerprint()),
+            }
+        );
+    }
+
+    #[test]
+    fn the_fingerprint_goes_with_https_only() {
+        let temp = Temp::new();
+        let service_id = crate::ids::ServiceId::generate();
+        for (url, certificate_fingerprint) in [
+            ("https://192.168.1.10:8740", None),
+            ("http://127.0.0.1:8731", Some(fingerprint())),
+        ] {
+            let setting = ConnectionSetting::Shared {
+                url: url.into(),
+                service_id,
+                certificate_fingerprint,
+            };
+            let error = save_connection_setting(&temp.0, &setting).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidSetting, "{url}");
+        }
+        assert!(!temp.0.join(CONNECTION_FILE).exists());
+
+        // A plain loopback setting has no fingerprint in the file; a stored
+        // https:// one without it is not used.
+        let plain = ConnectionSetting::Shared {
+            url: "http://127.0.0.1:8731".into(),
+            service_id,
+            certificate_fingerprint: None,
+        };
+        save_connection_setting(&temp.0, &plain).unwrap();
+        let stored = fs::read_to_string(temp.0.join(CONNECTION_FILE)).unwrap();
+        assert!(!stored.contains("certificateFingerprint"), "{stored}");
+        assert_eq!(load_connection_setting(&temp.0).unwrap(), plain);
+        fs::write(
+            temp.0.join(CONNECTION_FILE),
+            format!(
+                r#"{{"formatVersion":1,"mode":"shared","url":"https://192.168.1.10:8740","serviceId":"{service_id}"}}"#
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            load_connection_setting(&temp.0).unwrap_err().code,
+            ErrorCode::SettingCorrupt
+        );
+
+        // The fingerprint is read in any of its accepted spellings.
+        fs::write(
+            temp.0.join(CONNECTION_FILE),
+            format!(
+                r#"{{"formatVersion":1,"mode":"shared","url":"https://192.168.1.10:8740","serviceId":"{service_id}","certificateFingerprint":"{}"}}"#,
+                "ab".repeat(32)
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            load_connection_setting(&temp.0).unwrap(),
+            ConnectionSetting::Shared {
+                url: "https://192.168.1.10:8740".into(),
+                service_id,
+                certificate_fingerprint: Some(fingerprint()),
+            }
         );
     }
 
@@ -833,6 +1133,7 @@ mod tests {
             r#"{"formatVersion":1,"mode":"local","extra":1}"#,
             r#"{"formatVersion":1,"mode":"shared","url":"https://a"}"#,
             r#"{"formatVersion":1,"mode":"local","url":"https://a"}"#,
+            r#"{"formatVersion":1,"mode":"local","certificateFingerprint":"AB"}"#,
             r#"{"formatVersion":1,"mode":"shared","url":"ftp://x","serviceId":"0190a0b0-0000-7000-8000-000000000001"}"#,
         ] {
             fs::write(temp.0.join(CONNECTION_FILE), body).unwrap();
@@ -855,6 +1156,7 @@ mod tests {
             let setting = ConnectionSetting::Shared {
                 url: url.into(),
                 service_id: crate::ids::ServiceId::generate(),
+                certificate_fingerprint: url.starts_with("https").then(fingerprint),
             };
             assert!(setting.validate().is_ok(), "{url}");
         }
@@ -879,6 +1181,7 @@ mod tests {
             let setting = ConnectionSetting::Shared {
                 url: url.into(),
                 service_id: crate::ids::ServiceId::generate(),
+                certificate_fingerprint: Some(fingerprint()),
             };
             let error = save_connection_setting(&temp.0, &setting).unwrap_err();
             assert_eq!(error.code, ErrorCode::InvalidSetting, "{url}");
@@ -1008,6 +1311,7 @@ mod tests {
             }),
             terminal_id: None,
             listen_error: None,
+            lan: None,
         };
         assert_eq!(
             serde_json::to_value(&status).unwrap(),

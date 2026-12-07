@@ -44,9 +44,9 @@ pub use ids::{InstanceId, ServiceId, TagId, TerminalId};
 pub use lan::{LanListen, DEFAULT_LAN_PORT, LAN_LISTEN_FILE};
 pub use launch::{
     load_connection_setting, plan_launch, save_connection_setting, ConnectionMode,
-    ConnectionSetting, EmbeddedHost, HoldReason, HostPaths, LaunchPlan, NoServiceHost,
-    ServiceProbe, ServiceState, SharedTarget, TerminalServerState, TerminalServerStatus,
-    CONFIGURED_MARKER, CONNECTION_FILE, NOT_CONNECTED,
+    ConnectionSetting, EmbeddedHost, HoldReason, HostPaths, LanApplied, LanStatus, LaunchPlan,
+    NoServiceHost, ServiceProbe, ServiceState, SharedTarget, TerminalServerState,
+    TerminalServerStatus, CONFIGURED_MARKER, CONNECTION_FILE, NOT_CONNECTED,
 };
 pub use link::{
     LinkState, MemoryKeyStore, SharedKeys, StoredRegistration, TerminalKeyStore,
