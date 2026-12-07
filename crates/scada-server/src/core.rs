@@ -59,6 +59,8 @@ pub(crate) struct Shared {
     // order they were stored.
     tagout: Mutex<Tagout>,
     listen: Mutex<Vec<String>>,
+    // Bumped after every published tag change (#315 T3a).
+    tag_changes: watch::Sender<u64>,
     // Set before `live` is cleared; subscriptions check it so that a stop
     // also discards the events they have not read yet.
     stopped: Arc<AtomicBool>,
@@ -98,6 +100,7 @@ impl ServerCore {
             terminals: Mutex::new(terminals),
             tagout: Mutex::new(tagout),
             listen: Mutex::new(Vec::new()),
+            tag_changes: watch::channel(0).0,
             stopped: Arc::new(AtomicBool::new(false)),
         });
         Ok(Self {
@@ -157,6 +160,13 @@ impl ServerCore {
     /// (S9b-3b2). It carries no data: read [`Self::terminals`].
     pub fn terminal_changes(&self) -> watch::Receiver<u64> {
         self.shared.lock_terminals().changes()
+    }
+
+    /// Changes after every tag placed or removed and every change of the
+    /// tag state (#315 T3a), so the terminal's windows can read the tags
+    /// again. It carries no data: read [`Self::tags`].
+    pub fn tag_changes(&self) -> watch::Receiver<u64> {
+        self.shared.tag_changes.subscribe()
     }
 
     /// Places a tag on an equipment (#315 T1). The request carries what the
@@ -440,12 +450,16 @@ impl Shared {
         let live = live.as_mut().ok_or_else(ServerError::stopped)?;
         live.seq += 1;
         live.state.apply(&change);
+        let tags = change.is_tagout();
         // No subscriber is not an error.
         let _ = live.sender.send(ServerEvent::Change {
             instance_id: self.instance_id,
             seq: live.seq,
             change,
         });
+        if tags {
+            self.tag_changes.send_modify(|n| *n = n.wrapping_add(1));
+        }
         Ok(live.seq)
     }
 }

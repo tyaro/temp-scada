@@ -1,0 +1,449 @@
+/**
+ * 札掛けの端末の側（#315 T3a、docs/design/runtime/equipment-tagout.md §5〜§8）。
+ *
+ * - `createTagoutHost`: Runtime の command（`tagout_list`・`tagout_place`・
+ *   `tagout_remove`）と、host が送る `tagout_changed`・`server_status_changed`
+ *   の知らせを包む。札は server が持ち、ここは表示のための写しだけを持つ
+ *   （書込みを止める判定は host が server へ問い合わせて行う。§5）。
+ * - `createSimulatedTagoutHost`: Editor の表示プレビュー・運転表示の模擬の札
+ *   （§8）。webview のメモリに持ち、server には触れない。
+ * - `equipmentTagView`: 機器の小窓の札の欄と操作の行の押せなさを決める純関数。
+ * - `createTagoutMirror`: 一覧を読み、知らせのたびに読み直して最新の 1 つを持つ。
+ */
+
+/** server の誤りのコード（Rust の `ErrorCode`）のうち札で出るもの。 */
+export type TagoutErrorCode =
+  | "tagged_out"
+  | "tag_unknown"
+  | "already_tagged"
+  | "tag_changed"
+  | "record_failed"
+  | "auth_unavailable"
+  | "unknown_equipment"
+  | "project_changed"
+  | "invalid_request"
+  | "unknown_terminal"
+  | "not_registered"
+  | "unreachable"
+  | "server_stopped"
+  | (string & {});
+
+/** command の誤り（Rust の `ServerError`）。窓の種類の拒否は文字列で来る。 */
+export interface TagoutError {
+  code: TagoutErrorCode;
+  message: string;
+}
+
+export interface TagTerminal {
+  /** server の端末（埋め込み）では無い。 */
+  id?: string;
+  name: string;
+}
+
+/** 今掛かっている札（Rust の `EquipmentTag`）。 */
+export interface EquipmentTag {
+  id: string;
+  projectId: string;
+  equipmentId: string;
+  /** 掛けたときの機器番号（表示用）。 */
+  equipmentCode: string;
+  placedBy: string;
+  placedAtMs: number;
+  placedFrom: TagTerminal;
+  reason: string;
+  /** 掛けたときの書込先の外部名。 */
+  targets: string[];
+}
+
+/** 札の状態を信じてよいか（Rust の `TagoutState`）。 */
+export type TagoutState =
+  | { state: "ready" }
+  | {
+      state: "needs_reconcile";
+      cause: "missing" | "restored" | "mismatch" | "pending";
+    }
+  | { state: "unavailable"; message: string };
+
+/** `tagout_list` の答え。 */
+export interface TagList {
+  tagout: TagoutState;
+  tags: EquipmentTag[];
+}
+
+export interface PlaceTagInput {
+  projectId: string;
+  projectDigest: string;
+  equipmentId: string;
+  reason: string;
+}
+
+export interface RemoveTagInput {
+  projectId: string;
+  equipmentId: string;
+  tagId: string;
+  /** 掛けた本人でないときは必須（§6）。 */
+  reason?: string;
+}
+
+export interface TagoutHost {
+  /** Editor の模擬の札（§8）。小窓に「模擬」と出し、server には触れない。 */
+  simulated: boolean;
+  list(): Promise<TagList>;
+  place(input: PlaceTagInput): Promise<EquipmentTag>;
+  remove(input: RemoveTagInput): Promise<EquipmentTag>;
+  /** 札が変わったかもしれないときに呼ぶ。止める関数を返す。 */
+  onChange(handler: () => void): Promise<() => void>;
+}
+
+/** 掛ける理由の上限（Rust の `MAX_TAG_REASON_CHARS`）。 */
+export const MAX_TAG_REASON_CHARS = 200;
+
+/** host が送る「札が変わったかもしれない」の知らせ（中身は無い）。 */
+export const TAGOUT_CHANGED_EVENT = "tagout_changed";
+/** server の接続が変わると、札を読めるかも変わる。 */
+const SERVER_STATUS_CHANGED_EVENT = "server_status_changed";
+
+/** Editor の模擬の札の掛けた人・端末（server の未ログインと同じ名前）。 */
+export const SIMULATED_TAG_USER = "未ログイン";
+export const SIMULATED_TAG_TERMINAL = "この端末（模擬）";
+
+type Invoke = (
+  command: string,
+  args?: Record<string, unknown>,
+) => Promise<unknown>;
+
+type Listen = (event: string, handler: () => void) => Promise<() => void>;
+
+/** command の誤りを `TagoutError` にそろえる（窓の拒否・IPC の失敗も含む）。 */
+export function asTagoutError(error: unknown): TagoutError {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    typeof (error as { code?: unknown }).code === "string"
+  ) {
+    const e = error as { code: string; message?: unknown };
+    return {
+      code: e.code,
+      message: typeof e.message === "string" ? e.message : "",
+    };
+  }
+  if (error === "runtimeOnly" || error === "editorOnly") {
+    return { code: "invalid_request", message: error };
+  }
+  return {
+    code: "unreachable",
+    message: error instanceof Error ? error.message : String(error),
+  };
+}
+
+async function call<T>(
+  invoke: Invoke,
+  command: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  try {
+    return (await invoke(command, args)) as T;
+  } catch (error) {
+    throw asTagoutError(error);
+  }
+}
+
+/** Runtime の札の host。誤りは `TagoutError` で投げる。 */
+export function createTagoutHost(invoke: Invoke, listen: Listen): TagoutHost {
+  return {
+    simulated: false,
+    list: () => call<TagList>(invoke, "tagout_list"),
+    place: (request) => call<EquipmentTag>(invoke, "tagout_place", { request }),
+    remove: (request) =>
+      call<EquipmentTag>(invoke, "tagout_remove", { request }),
+    async onChange(handler) {
+      const stops = await Promise.all([
+        listen(TAGOUT_CHANGED_EVENT, handler),
+        listen(SERVER_STATUS_CHANGED_EVENT, handler),
+      ]);
+      return () => stops.forEach((stop) => stop());
+    },
+  };
+}
+
+/**
+ * 理由の前後の空白を落とし、server と同じ規則（1〜200 文字、制御文字は不可）で
+ * 確かめる。空は `null`（掛けるときは必須、外すときは本人なら任意）。
+ */
+export function normalizeTagReason(
+  reason: string,
+): { ok: true; value: string | null } | { ok: false; problem: string } {
+  const value = reason.trim();
+  if (value === "") return { ok: true, value: null };
+  if (/\p{Cc}/u.test(value)) {
+    return { ok: false, problem: "理由に改行や制御文字は使えません" };
+  }
+  if ([...value].length > MAX_TAG_REASON_CHARS) {
+    return {
+      ok: false,
+      problem: `理由は ${MAX_TAG_REASON_CHARS} 文字までです`,
+    };
+  }
+  return { ok: true, value };
+}
+
+export interface SimulatedTagoutOptions {
+  /** 適用中の Project の機器の機器番号。Project に無い機器は `null`。 */
+  equipmentCode(projectId: string, equipmentId: string): string | null;
+  now?: () => number;
+  newId?: () => string;
+}
+
+/**
+ * Editor の模擬の札（§8）。webview のメモリに持ち、作り直すと消える
+ * （Project・モードを替えたとき）。判定は server と同じ（`already_tagged`・
+ * `tag_changed`・`unknown_equipment`・理由の形）。
+ */
+export function createSimulatedTagoutHost(
+  options: SimulatedTagoutOptions,
+): TagoutHost & { tags(): EquipmentTag[] } {
+  const tags: EquipmentTag[] = [];
+  const handlers = new Set<() => void>();
+  const now = options.now ?? (() => Date.now());
+  let counter = 0;
+  const newId =
+    options.newId ??
+    (() => globalThis.crypto?.randomUUID?.() ?? `simulated-tag-${++counter}`);
+  const notify = () => handlers.forEach((handler) => handler());
+  const refuse = (code: TagoutErrorCode, message: string): never => {
+    throw { code, message } satisfies TagoutError;
+  };
+  const snapshot = (): TagList => ({
+    tagout: { state: "ready" },
+    tags: tags.map((tag) => ({ ...tag, targets: [...tag.targets] })),
+  });
+  return {
+    simulated: true,
+    tags: () => snapshot().tags,
+    list: async () => snapshot(),
+    async place(input) {
+      const reason = normalizeTagReason(input.reason);
+      if (!reason.ok) refuse("invalid_request", reason.problem);
+      const text = reason.ok ? reason.value : null;
+      if (text === null)
+        return refuse("invalid_request", "理由を入れてください");
+      const code = options.equipmentCode(input.projectId, input.equipmentId);
+      if (code === null) {
+        return refuse(
+          "unknown_equipment",
+          `${input.equipmentId} is not an equipment of the applied Project`,
+        );
+      }
+      if (
+        tags.some(
+          (t) =>
+            t.projectId === input.projectId &&
+            t.equipmentId === input.equipmentId,
+        )
+      ) {
+        return refuse("already_tagged", "the equipment already has a tag");
+      }
+      const tag: EquipmentTag = {
+        id: newId(),
+        projectId: input.projectId,
+        equipmentId: input.equipmentId,
+        equipmentCode: code,
+        placedBy: SIMULATED_TAG_USER,
+        placedAtMs: now(),
+        placedFrom: { name: SIMULATED_TAG_TERMINAL },
+        reason: text,
+        targets: [],
+      };
+      tags.push(tag);
+      notify();
+      return { ...tag };
+    },
+    async remove(input) {
+      const reason = normalizeTagReason(input.reason ?? "");
+      if (!reason.ok) refuse("invalid_request", reason.problem);
+      const index = tags.findIndex(
+        (t) =>
+          t.projectId === input.projectId &&
+          t.equipmentId === input.equipmentId,
+      );
+      if (index < 0 || tags[index].id !== input.tagId) {
+        return refuse("tag_changed", "the tag is not the equipment's tag");
+      }
+      // 模擬の利用者は全員「未ログイン」なので、外す理由は任意（server と同じ）。
+      const [removed] = tags.splice(index, 1);
+      notify();
+      return removed;
+    },
+    async onChange(handler) {
+      handlers.add(handler);
+      return () => handlers.delete(handler);
+    },
+  };
+}
+
+/** 一覧を読んだ結果。読めなければ `error`。 */
+export type TagoutSnapshot =
+  | { kind: "loading" }
+  | { kind: "loaded"; list: TagList }
+  | { kind: "failed"; error: TagoutError };
+
+/** 機器の小窓の札の欄の見え方（§7）。 */
+export type EquipmentTagView =
+  /** 一覧を読んでいる途中。操作の行は押せない。 */
+  | { kind: "loading" }
+  /** 札は無く、書込みは host の検査に任せる。「札」のボタンを出す。 */
+  | { kind: "clear" }
+  /** 札が掛かっている。操作の行は押せず、札の印を出す。 */
+  | { kind: "tagged"; tag: EquipmentTag; checkable: boolean }
+  /** 札を確かめられない（server に届かない・照合待ち・読めない）。 */
+  | { kind: "unknown"; reason: string };
+
+/**
+ * 機器の札の見え方。札は同じ Project の機器の id で当てる。札の状態を信じて
+ * よくないとき（照合待ち・読めない）は、札があっても無くても書けないので、
+ * 札があれば `tagged`（`checkable: false`）、無ければ `unknown` にする。
+ */
+export function equipmentTagView(
+  snapshot: TagoutSnapshot,
+  projectId: string,
+  equipmentId: string,
+): EquipmentTagView {
+  if (snapshot.kind === "loading") return { kind: "loading" };
+  if (snapshot.kind === "failed") {
+    return { kind: "unknown", reason: tagoutErrorText(snapshot.error) };
+  }
+  const { list } = snapshot;
+  const tag = list.tags.find(
+    (t) => t.projectId === projectId && t.equipmentId === equipmentId,
+  );
+  const checkable = list.tagout.state === "ready";
+  if (tag) return { kind: "tagged", tag, checkable };
+  if (!checkable)
+    return { kind: "unknown", reason: tagoutStateText(list.tagout) };
+  return { kind: "clear" };
+}
+
+/** 操作の行を押せないときの理由の文。押せるときは `null`。 */
+export function tagBlockText(view: EquipmentTagView): string | null {
+  switch (view.kind) {
+    case "clear":
+      return null;
+    case "loading":
+      return "札を確かめています";
+    case "tagged":
+      return `操作禁止の札が掛かっています（${tagSummary(view.tag)}）`;
+    case "unknown":
+      return `札を確かめられないため書けません（${view.reason}）`;
+  }
+}
+
+/** 掛けた人・時刻・理由の最初の行（§7 の札の印）。 */
+export function tagSummary(tag: EquipmentTag): string {
+  const firstLine = tag.reason.split(/\r?\n/, 1)[0];
+  return `${tag.placedBy}・${formatTagTime(tag.placedAtMs)}・${firstLine}`;
+}
+
+/** 札の時刻（端末の地方時、秒まで）。 */
+export function formatTagTime(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function tagoutStateText(state: TagoutState): string {
+  switch (state.state) {
+    case "ready":
+      return "";
+    case "needs_reconcile":
+      return "scada-server の札が現場との照合を待っています";
+    case "unavailable":
+      return "scada-server の札の記録を読めません";
+  }
+}
+
+/** 札の誤りの文（掛ける・外す小窓と札の欄に出す）。 */
+export function tagoutErrorText(error: TagoutError): string {
+  switch (error.code) {
+    case "already_tagged":
+      return "この機器にはすでに札が掛かっています";
+    case "tag_changed":
+      return "札が変わりました。一覧を読み直してから操作してください";
+    case "record_failed":
+      return "札の記録に書けなかったため、変えていません";
+    case "auth_unavailable":
+      return "運用のフェーズでは、利用者を確かめられないため札を掛け外しできません";
+    case "unknown_equipment":
+      return "この機器は適用中の Project にありません";
+    case "project_changed":
+      return "適用中の Project が変わりました";
+    case "invalid_request":
+      return error.message || "入力を確かめてください";
+    case "not_registered":
+      return "この端末は scada-server に登録されていません";
+    case "unknown_terminal":
+      return "この端末の登録が失効しています";
+    case "tag_unknown":
+      return "札を確かめられません";
+    case "unreachable":
+    case "server_stopped":
+    default:
+      return "scada-server に接続できません";
+  }
+}
+
+/**
+ * 掛け外しが時間切れ・切断で終わったときは、記録されたかが分からない
+ * （#489 オーナー）。一覧を読み直すまで成立とも不成立とも出さない。
+ */
+export function isOutcomeUnknown(error: TagoutError): boolean {
+  return error.code === "unreachable";
+}
+
+export interface TagoutMirror {
+  current(): TagoutSnapshot;
+  /** 一覧を読み直す（掛け外しの後・時間切れの後）。 */
+  refresh(): Promise<void>;
+  stop(): void;
+}
+
+/**
+ * 一覧を読み、host の知らせのたびに読み直して最新の 1 つを持つ。読み直しが
+ * 重なったら、後に始めたものの答えだけを採る（遅れた古い答えで戻さない）。
+ */
+export function createTagoutMirror(
+  host: TagoutHost,
+  onUpdate: (snapshot: TagoutSnapshot) => void,
+): TagoutMirror {
+  let snapshot: TagoutSnapshot = { kind: "loading" };
+  let latest = 0;
+  let stopped = false;
+  let unlisten: (() => void) | null = null;
+  const refresh = async () => {
+    const run = ++latest;
+    let next: TagoutSnapshot;
+    try {
+      next = { kind: "loaded", list: await host.list() };
+    } catch (error) {
+      next = { kind: "failed", error: asTagoutError(error) };
+    }
+    if (stopped || run !== latest) return;
+    snapshot = next;
+    onUpdate(snapshot);
+  };
+  void host
+    .onChange(() => void refresh())
+    .then((stop) => {
+      if (stopped) stop();
+      else unlisten = stop;
+    });
+  void refresh();
+  return {
+    current: () => snapshot,
+    refresh,
+    stop() {
+      stopped = true;
+      unlisten?.();
+      unlisten = null;
+    },
+  };
+}
