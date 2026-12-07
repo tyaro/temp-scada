@@ -2716,6 +2716,8 @@ test.describe("the top bar's tag list (#315 T4a)", () => {
       "照合を待っています",
     );
     await expect(entry).toHaveText("札: 確かめられません");
+    // 照合待ちの空の一覧では「札なし」と断定しない（#493 オーナー）。
+    await expect(list.locator("[data-tag-list-empty]")).toHaveCount(0);
 
     await page.evaluate(() => {
       const host = (window as any).__runtimeHost;
@@ -2724,6 +2726,9 @@ test.describe("the top bar's tag list (#315 T4a)", () => {
     });
     await expect(entry).toHaveText("札 0");
     await expect(list.locator("[data-tag-list-unknown]")).toHaveCount(0);
+    await expect(list.locator("[data-tag-list-empty]")).toHaveText(
+      "掛かっている札はありません。",
+    );
   });
 });
 

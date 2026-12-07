@@ -10,6 +10,7 @@
     type TagoutSnapshot,
   } from "../../lib/tagout";
   import {
+    tagEntryBadge,
     tagListRows,
     tagoutUnknownReason,
     type TagRow,
@@ -53,6 +54,11 @@
       : [],
   );
   const unknown = $derived(tagoutUnknownReason(snapshot));
+  /**
+   * 札なしと言えるのは、上端の件数と同じく札の状態が ready で知らせを受けて
+   * いる一覧だけ（照合待ち・知らせの登録前の空の一覧では断定しない、#493 オーナー）。
+   */
+  const confirmed = $derived(tagEntryBadge(snapshot).known);
 
   let dialog = $state<TagChangeDialog>();
   function openRemove(row: TagRow, event: MouseEvent) {
@@ -144,8 +150,10 @@
               >
             </tr>
           {:else}
-            {#if snapshot.kind === "loaded"}
-              <tr><td colspan="8">掛かっている札はありません。</td></tr>
+            {#if confirmed}
+              <tr data-tag-list-empty
+                ><td colspan="8">掛かっている札はありません。</td></tr
+              >
             {/if}
           {/each}
         </tbody>
