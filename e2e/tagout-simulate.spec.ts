@@ -55,7 +55,10 @@ for (const theme of ["light", "dark"])
       "模擬",
     );
     await expect(place.locator("[data-tagout-note]")).toContainText(
-      "すべての端末の SCADA からの操作を止めます",
+      "この画面の模擬の書込みだけを止めます",
+    );
+    await expect(place.locator("[data-tagout-note]")).not.toContainText(
+      "すべての端末",
     );
     await place.getByRole("textbox").fill("モーターの点検");
     await place.getByRole("button", { name: "掛ける" }).click();

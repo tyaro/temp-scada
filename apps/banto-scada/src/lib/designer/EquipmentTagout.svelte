@@ -49,6 +49,9 @@
   /** §7 の注記。掛ける・外す小窓の両方に出す。 */
   const SCOPE_NOTE =
     "この札は、すべての端末の SCADA からの操作を止めます。現場の盤からの操作は止まりません。現場の安全隔離・非常停止の代わりではなく、機器が止まっていることも示しません。";
+  /** 模擬の札の注記。止めるのはこの画面の模擬の書込みだけ（#492 オーナー）。 */
+  const SIMULATED_SCOPE_NOTE =
+    "この模擬の札は、この画面の模擬の書込みだけを止めます。ほかの端末・実際の機器には効きません。実際の札も現場の盤からの操作は止めず、現場の安全隔離・非常停止の代わりではありません。";
 
   let dialog = $state<
     { kind: "place" } | { kind: "remove"; tag: EquipmentTag } | null
@@ -237,7 +240,9 @@
           {problem}
         </p>{/if}
       <!-- 札が書込みを止めない段階では、すべての端末を止めるとは書かない（#492 オーナー）。 -->
-      {#if !locked}<p class="note" data-tagout-note>{SCOPE_NOTE}</p>{/if}
+      {#if !locked}<p class="note" data-tagout-note>
+          {host.simulated ? SIMULATED_SCOPE_NOTE : SCOPE_NOTE}
+        </p>{/if}
       {#if locked}<p class="locked" role="status" data-tagout-locked>
           {locked}
         </p>{/if}
