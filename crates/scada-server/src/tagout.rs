@@ -367,12 +367,26 @@ impl Tagout {
 
     /// Whether a write to `target` of `equipment_id` in `project_id` may be
     /// sent. `tag_unknown` unless the tag state can be trusted.
+    ///
+    /// An identifier the terminal did not resolve (empty, blank, too long or
+    /// with control characters) is `invalid_request`, never `clear`: a
+    /// resolution that failed on the terminal is not the same answer as a
+    /// valid target without a tag (#489 owner).
     pub(crate) fn check_write(
         &self,
         project_id: &str,
         equipment_id: &str,
         target: &str,
     ) -> Result<WriteCheck, ServerError> {
+        for (name, value) in [
+            ("projectId", project_id),
+            ("equipmentId", equipment_id),
+            ("target", target),
+        ] {
+            if valid_field(name, value)?.trim().is_empty() {
+                return Err(invalid(format!("{name} must not be blank")));
+            }
+        }
         self.usable()?;
         if self.state != TagoutState::Ready {
             return Err(tag_unknown(&self.state));

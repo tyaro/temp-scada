@@ -346,6 +346,26 @@ async fn tags_are_placed_checked_and_removed<F: Fixture>(fixture: &F) {
         WriteCheck::Clear
     );
 
+    // An identifier the terminal did not resolve is refused, not `clear`,
+    // while a resolved target without a tag is `clear` (#489 owner).
+    let too_long = "x".repeat(scada_server::MAX_TAG_FIELD_CHARS + 1);
+    for (project, equipment, target) in [
+        ("", "e2", "X"),
+        ("project-1", "", "X"),
+        ("project-1", "e2", ""),
+        ("project-1", "e2", "  "),
+        ("project-1", "e2", "X\n"),
+        ("project-1", "e2", too_long.as_str()),
+    ] {
+        let request = CheckWrite {
+            project_id: project.into(),
+            equipment_id: equipment.into(),
+            target: target.into(),
+        };
+        let error = refused(client.check_write(&request).await, "unresolved");
+        assert_eq!(error.code, ErrorCode::InvalidRequest, "{request:?}");
+    }
+
     // Refusals come back with their code, the same over every client.
     let error = refused(client.place_tag(&place).await, "placed twice");
     assert_eq!(error.code, ErrorCode::AlreadyTagged);
