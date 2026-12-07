@@ -52,13 +52,17 @@ Get-NetIPAddress -AddressFamily IPv4 | Select-Object InterfaceAlias, IPAddress
 受信の許可は、**試験用の経路（A の `vEthernet` の NIC）と B の IP からの TCP 8740 だけ**にする（#500 オーナー）。待ち受けは既定の `0.0.0.0` のまま試すが、Windows の許可は絞る。loopback の 8731 は開けない。B の IP は B の PowerShell の `Get-NetIPAddress -AddressFamily IPv4` で調べる（以下 `<B の IP>`）。
 
 ```powershell
-New-NetFirewallRule -Group "temp-scada S9b-4c" -DisplayName "temp-scada server LAN (S9b-4c)" -Direction Inbound -Protocol TCP -LocalPort 8740 -Action Allow -InterfaceAlias "<A の vEthernet の名前>" -RemoteAddress <B の IP> -Profile Any
+$ErrorActionPreference = "Stop"
+$fwGroup = "temp-scada S9b-4c"
+# 同じ名前の組が既にあれば止める（前回の残り。中身を確かめてから人が判断する）
+if (Get-NetFirewallRule -Group $fwGroup -ErrorAction SilentlyContinue) { throw "$fwGroup の規則が既にあります" }
+New-NetFirewallRule -Group $fwGroup -DisplayName "temp-scada server LAN (S9b-4c)" -Direction Inbound -Protocol TCP -LocalPort 8740 -Action Allow -InterfaceAlias "<A の vEthernet の名前>" -RemoteAddress <B の IP> -Profile Any
 ```
 
 - `-InterfaceAlias` は上の `Get-NetIPAddress` の `InterfaceAlias`（例 `vEthernet (Default Switch)`）。NIC と接続元で絞るので、ネットワークの種類（Default Switch は「パブリック」になりやすい）によらず `-Profile Any` でよい。
 - 外部スイッチを使うのは、隔離した試験用の LAN（他の機器の無いスイッチ）のときだけにする。会社・家庭の LAN に A の 8740 を出さない。
-- 確かめと片付け: 今回作った規則だけを `Get-NetFirewallRule -Group "temp-scada S9b-4c"` で確かめ、`Remove-NetFirewallRule -Group "temp-scada S9b-4c"` で消す。
-- 初めて待ち受けたときに Windows の「アクセスを許可する」の窓が出たら、**許可せずに**閉じる（許可すると exe 全体に広い規則が増える。出てしまったら `Get-NetFirewallRule -DisplayName "*banto-scada*"` で探して消す）。
+- 片付けは**この組の規則だけ**を消す: `Get-NetFirewallRule -Group "temp-scada S9b-4c"` で 1 件だけであることを確かめ、`Remove-NetFirewallRule -Group "temp-scada S9b-4c"`。名前で検索して消さない（既存の運用の規則を巻き込むため、#500 オーナー）。
+- 初めて待ち受けたときに Windows の「アクセスを許可する」の窓が出たら、**許可せずに**閉じる。誤って許可してしまったときは、その旨と時刻を記録に書き、規則は消さずにオーナーに相談する（名前が似ているだけの既存の規則と見分けられないため）。
 
 疎通の確かめ（B の PowerShell、A の LAN の待ち受けを有効にした後）:
 
@@ -75,28 +79,42 @@ Test-NetConnection <A の IP> -Port 8740
 - **推奨**: A は試験専用の Windows の利用者でサインインして行う（`%LOCALAPPDATA%` と資格情報が別になる）。B は使い捨ての VM（チェックポイントを取っておき、終わったら戻すか消す）。
 - **既存の利用者で行うとき**: 次の退避と復元を必ず行う。
 
-退避（試験の前、A・B それぞれで。アプリを**すべて閉じてから**。トレイに残っていないことも確かめる）:
+退避（試験の前、A・B それぞれで。アプリを**すべて閉じてから**。トレイに残っていないことも確かめる）。**退避が 1 つでも失敗したら試験を始めない**（#500 オーナー）。次をそのまま実行する（失敗すると移した分を戻して止まる）:
 
 ```powershell
-$stamp = Get-Date -Format yyyyMMdd-HHmm
+$ErrorActionPreference = "Stop"
 $base = "$env:LOCALAPPDATA\temp-scada"
-$keep = "$env:LOCALAPPDATA\temp-scada-backup-$stamp-s9b4c"
-New-Item -ItemType Directory $keep
-foreach ($name in "server", "server-connection.json", "server-connection.configured") {
-  if (Test-Path "$base\$name") { Move-Item "$base\$name" "$keep\$name" }
+$keep = "$env:LOCALAPPDATA\temp-scada-backup-$(Get-Date -Format yyyyMMdd-HHmmss)-s9b4c"
+$names = "server", "server-connection.json", "server-connection.configured"
+New-Item -ItemType Directory $keep | Out-Null   # 既にあれば失敗して止まる（毎回新しい退避先）
+$moved = @()
+try {
+  foreach ($name in $names) {
+    if (Test-Path -LiteralPath "$base\$name") {
+      Move-Item -LiteralPath "$base\$name" -Destination "$keep\$name"
+      $moved += $name
+    }
+  }
+  # どれも $base に残っていないことを確かめる
+  foreach ($name in $names) { if (Test-Path -LiteralPath "$base\$name") { throw "$name が退避できていません" } }
+  "退避しました: $keep（$($moved -join ', ')）"
+} catch {
+  foreach ($name in $moved) { Move-Item -LiteralPath "$keep\$name" -Destination "$base\$name" }
+  throw "退避に失敗したため、移した分を戻しました。試験を始めないでください: $_"
 }
 ```
 
+- 最後に「退避しました: …」が出たときだけ試験を始める。赤い誤りで終わったら始めない（原因はアプリが動いている・ファイルを開いている、など）。
 - `server` は A の置き場（`terminals.json`・`lan-listen.json`・`lan-certificate.json`・`tagout.db` など）。B では無ければ何もしない。
-- 退避先のパスを記録に書く。
+- 退避先のパス（`$keep`）と、移した項目を記録に書く。
 
 復元（試験の後。**途中で不合格になって確認を止めた場合も必ず行う**）:
 
 1. A・B のアプリをすべて閉じる（トレイも）。
-2. 試験で作ったものを退避の外へ移す（消さずに残すなら `…-s9b4c-result` などへ。不要なら消す）: `$base\server`・`server-connection.json`・`server-connection.configured`。
-3. 退避したものを `$base` へ戻す（`Move-Item "$keep\*" $base`）。
+2. 試験で作ったもの（`$base` の `server`・`server-connection.json`・`server-connection.configured`）を別の場所へ移す（残すなら `…-s9b4c-result` などへ。不要なら消す）。**退避で移した項目だけ**が対象と確かめてから行う。
+3. 退避先の項目を `$base` へ戻す（`Move-Item -LiteralPath "$keep\<項目>" -Destination "$base\<項目>"` を項目ごとに）。退避先が空になったことを確かめてから退避先を消す。
 4. B の登録の鍵は、**今回の A の server の 1 件だけ**を消す。名前（ターゲット）は `<A の serviceId>.temp-scada-server-terminal`。`cmdkey /list | Select-String temp-scada-server-terminal` で確かめ、`cmdkey /delete:<A の serviceId>.temp-scada-server-terminal` で消す。ほかの serviceId の項目は触らない。
-5. ファイアウォールの規則を消す（§2.3 の `Remove-NetFirewallRule -Group`）。
+5. ファイアウォールの規則を消す（§2.3 の組の規則だけ）。
 
 ## 3. 手順
 
