@@ -544,16 +544,6 @@ export function createTagoutMirror(
 }
 
 /**
- * Runtime の札が書込みを止めるか。host の書込みの検査（T2）がつながるまでは
- * `false` で、Runtime の掛け外しは押せない（#492 オーナー: 小窓の表示だけで
- * すべての経路を止めた扱いにしない）。Editor の模擬の札は模擬の書込みを
- * 止めるので掛け外しできる。
- */
-export const RUNTIME_TAGOUT_ENFORCED = false;
-export const RUNTIME_TAGOUT_LOCKED_TEXT =
-  "この段階の札は書込みを止めないため、Runtime では札を掛け外しできません（書込みの検査をつなぐまで）";
-
-/**
  * 掛け外しを送り、server の答えを待つ間の文（scada-server core 設計 §6 の 8、
  * S9b-5c）。server は進行中の書込みの終わりを待ってから札を通すので、答えを
  * 受けるまで成立と見せない（#502 オーナー）。この間は取り消せない（送った
@@ -599,6 +589,62 @@ export async function recheckTagChange(
       : "応答がなく、一覧も読み直せませんでした。記録されたかは分かりません。「状態を再確認」で読み直してください（この小窓からは送り直しません）。",
   };
 }
+
+/**
+ * 応答を失った掛け外しを、小窓を閉じて開き直しても送り直さないための控え
+ * （#492 オーナー、#315 T2b）。同じ機器への掛ける・同じ札の外すを開き直すと
+ * 「状態を再確認」だけを出す。応答を失ってから `LOST_TAG_CHANGE_SETTLE_MS`
+ * の後に知らせを受けられる一覧を読み直せたら控えを消す（server は札の操作を
+ * 進行中の書込みの区間（12 秒）の後に通すので、それまでに届いた要求の結果は
+ * その一覧に出ている）。消しても小窓は閉じるだけで、開き直して初めて送れる。
+ */
+export const LOST_TAG_CHANGE_SETTLE_MS = 30_000;
+
+/** 控えの鍵。掛けるは機器、外すは札で分ける。 */
+export function tagChangeKey(
+  request:
+    | { kind: "place"; projectId: string; equipmentId: string }
+    | { kind: "remove"; tagId: string },
+): string {
+  return request.kind === "place"
+    ? `place\u0000${request.projectId}\u0000${request.equipmentId}`
+    : `remove\u0000${request.tagId}`;
+}
+
+export interface LostTagChanges {
+  /** 応答を失ったことを控える。 */
+  mark(key: string): void;
+  lost(key: string): boolean;
+  /**
+   * 「状態を再確認」の後。読み直せて、控えてから十分に経っていれば消し、
+   * `true`（今の一覧はその要求の結果を含む）を返す。
+   */
+  settle(key: string, confirmed: boolean): boolean;
+}
+
+export function createLostTagChanges(
+  now: () => number = Date.now,
+): LostTagChanges {
+  const marks = new Map<string, number>();
+  return {
+    mark: (key) => void marks.set(key, now()),
+    lost: (key) => marks.has(key),
+    settle(key, confirmed) {
+      const at = marks.get(key);
+      if (at === undefined) return true;
+      if (!confirmed || now() - at < LOST_TAG_CHANGE_SETTLE_MS) return false;
+      marks.delete(key);
+      return true;
+    },
+  };
+}
+
+/** 控えのある小窓を開き直したときの文。 */
+export const LOST_TAG_CHANGE_REOPEN_TEXT =
+  "前に送った掛け外しの応答がありませんでした。記録されたかは分かりません。「状態を再確認」で読み直してください（この小窓からは送り直しません）。";
+/** 控えを消せた後の文。小窓は閉じ、札の欄で確かめてから開き直す。 */
+export const LOST_TAG_CHANGE_SETTLED_TEXT =
+  "一覧を読み直しました。前の要求の結果は札の欄・一覧に出ています。確かめてから、必要なら小窓を開き直してください。";
 
 /**
  * 掛け外しを送り、結果を決める。成立と `tag_changed`・`already_tagged` の後は

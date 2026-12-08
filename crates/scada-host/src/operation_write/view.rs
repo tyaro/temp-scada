@@ -13,13 +13,24 @@
 //! Each row also says whether its `write.when` is met now (#311 F4a), read
 //! from the Hub as the write reads it, so the faceplate can show which rows
 //! the condition stops.
+//!
+//! Before the confirmation, it also asks the server whether the equipment
+//! or a slot's bound target is tagged out (#315 T2b, equipment-tagout §5
+//! 「3 の後」, the same check as the write's): a tagged slot is
+//! `tagged_out` with the tag, and a server that cannot answer makes the
+//! whole view `tag_unknown` with its cause. The write checks again; this
+//! only shows the reason before the dialog opens.
 use std::sync::Arc;
 
+use scada_server::{CheckWrite, EquipmentTag};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::condition::{condition_of, conditions_met, Condition};
-use super::{admission, reason, write_client, AppliedProject, HubAccess, Interval, OperationEnv};
+use super::{
+    admission, check_tagout, reason, write_client, AppliedProject, HubAccess, Interval,
+    OperationEnv,
+};
 use super::{MAX_ID_CHARS, PHASE_UNKNOWN};
 use crate::auth_phase::AuthHost;
 use crate::operation_db::{OperationLog, Outcome, RecordState, StoredRow};
@@ -54,6 +65,10 @@ pub struct OperationView {
     /// The phase word a record would carry (`unknown` without the auth DB).
     pub phase: String,
     pub slots: Vec<SlotView>,
+    /// Why the tags could not be checked when `blocked` is `tag_unknown`
+    /// (#315 T2b 3a, display only; see `WriteResult::tag_unknown_cause`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag_unknown_cause: Option<String>,
 }
 
 /// One slot with `write`, in the equipment type's slot order.
@@ -66,8 +81,13 @@ pub struct SlotView {
     pub latest: Option<LatestRow>,
     /// `condition_not_met` when the slot's `write.when` is not met now;
     /// `None` when it is, when the slot has none, and while the whole view
-    /// is `blocked` (the Hub is then not asked).
+    /// is `blocked` (the Hub is then not asked). `tagged_out` when the
+    /// equipment or the slot's target is tagged out (#315 T2b), before the
+    /// condition.
     pub blocked: Option<&'static str>,
+    /// The tag of a `tagged_out` slot: who placed it, when and why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tagged_out: Option<Box<EquipmentTag>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -156,7 +176,50 @@ pub async fn operation_view(
                 .or(log.is_sending().then_some(reason::BUSY)),
         },
     };
-    let conditions: Vec<&Condition> = slots.iter().filter_map(|(_, when)| when.as_ref()).collect();
+    // 3 の後 (#315 T2b): the tag check of the write, per bound target,
+    // before the Hub is read for the conditions.
+    let mut tags: Vec<Option<Box<EquipmentTag>>> = vec![None; slots.len()];
+    let mut tag_unknown_cause = None;
+    if let (None, Some(relay), Some(applied)) = (
+        blocked,
+        context.hub.relay.as_ref(),
+        context.project.as_ref(),
+    ) {
+        let mut asked: Vec<(&str, Option<Box<EquipmentTag>>)> = Vec::new();
+        for (index, slot) in slots.iter().enumerate() {
+            let Some(target) = slot.target.as_deref() else {
+                continue;
+            };
+            if let Some((_, tag)) = asked.iter().find(|(name, _)| *name == target) {
+                tags[index] = tag.clone();
+                continue;
+            }
+            let check = CheckWrite {
+                project_id: applied.id.to_owned(),
+                equipment_id: request.equipment_id.clone(),
+                target: target.to_owned(),
+            };
+            match check_tagout(relay.as_ref(), check, context.hub.timeout).await {
+                Ok(()) => asked.push((target, None)),
+                Err(refusal) if refusal.code == reason::TAGGED_OUT => {
+                    tags[index] = refusal.tag.clone();
+                    asked.push((target, refusal.tag));
+                }
+                Err(refusal) => {
+                    blocked = Some(refusal.code);
+                    tag_unknown_cause = refusal.cause;
+                    tags.iter_mut().for_each(|tag| *tag = None);
+                    break;
+                }
+            }
+        }
+    }
+    let conditions: Vec<&Condition> = slots
+        .iter()
+        .zip(&tags)
+        .filter(|(_, tag)| tag.is_none())
+        .filter_map(|(slot, _)| slot.when.as_ref())
+        .collect();
     let mut met = if blocked.is_none() && !conditions.is_empty() {
         conditions_met(
             context.hub.read.as_deref(),
@@ -170,8 +233,15 @@ pub async fn operation_view(
     .into_iter();
     let mut views = Vec::with_capacity(slots.len());
     let mut unreadable = false;
-    for (slot, when) in slots {
+    for (
+        WriteSlot {
+            name: slot, when, ..
+        },
+        tagged_out,
+    ) in slots.into_iter().zip(tags)
+    {
         let slot_blocked = match when {
+            _ if tagged_out.is_some() => Some(reason::TAGGED_OUT),
             Some(_) if blocked.is_none() => {
                 (!met.next().unwrap_or(false)).then_some(reason::CONDITION_NOT_MET)
             }
@@ -194,6 +264,7 @@ pub async fn operation_view(
             slot,
             latest,
             blocked: slot_blocked,
+            tagged_out,
         });
     }
     // A record read only in part is not shown: `latest: null` must mean
@@ -211,15 +282,25 @@ pub async fn operation_view(
         blocked,
         phase,
         slots: views,
+        tag_unknown_cause,
     })
 }
 
-/// The names of the equipment type's slots with `write` (§3), in order,
-/// with their `write.when`.
+/// A slot with `write`: its name, its `write.when` and the external name
+/// it is bound to (`None` without a binding: it cannot be written, and the
+/// write refuses it `unbound` before the tag check).
+struct WriteSlot {
+    name: String,
+    when: Option<Condition>,
+    target: Option<String>,
+}
+
+/// The equipment type's slots with `write` (§3), in order, with their
+/// `write.when` and bound target.
 fn write_slots(
     applied: &AppliedProject<'_>,
     equipment_id: &str,
-) -> Result<Vec<(String, Option<Condition>)>, &'static str> {
+) -> Result<Vec<WriteSlot>, &'static str> {
     let doc = applied.project.as_value();
     let equipment = items(&doc["equipment"])
         .find(|item| item["id"] == equipment_id)
@@ -231,7 +312,16 @@ fn write_slots(
         .filter(|(_, slot)| slot.get("write").is_some_and(Value::is_object))
         .filter_map(|(kind, slot)| {
             let name = slot["name"].as_str()?.to_owned();
-            Some((name, condition_of(kind, equipment, slot)))
+            let target = items(&equipment["bindings"])
+                .find(|binding| binding["slotName"] == slot["name"])
+                .and_then(|binding| binding["externalName"].as_str())
+                .filter(|target| !target.trim().is_empty())
+                .map(str::to_owned);
+            Some(WriteSlot {
+                when: condition_of(kind, equipment, slot),
+                name,
+                target,
+            })
         })
         .collect())
 }

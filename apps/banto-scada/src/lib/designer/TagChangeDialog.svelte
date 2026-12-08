@@ -1,5 +1,11 @@
 <script lang="ts" module>
-  import type { EquipmentTag } from "../tagout";
+  import { createLostTagChanges, type EquipmentTag } from "../tagout";
+
+  /**
+   * 応答を失った掛け外しの控え（#492 オーナー、#315 T2b）。窓の中のすべての
+   * 小窓で共有し、閉じて開き直しても送り直させない。
+   */
+  const lostChanges = createLostTagChanges();
 
   /** 小窓に出す機器。外すときの機器番号は札が持つ（掛けたときのもの）。 */
   export interface TagDialogEquipment {
@@ -15,9 +21,12 @@
   import { Modal } from "@banto/ui";
   import {
     formatTagTime,
+    LOST_TAG_CHANGE_REOPEN_TEXT,
+    LOST_TAG_CHANGE_SETTLED_TEXT,
     normalizeTagReason,
     recheckTagChange,
     requestTagChange,
+    tagChangeKey,
     tagChangePendingText,
     MAX_TAG_REASON_CHARS,
     type Reread,
@@ -42,8 +51,8 @@
     projectId: string;
     projectDigest: string;
     /**
-     * 掛け外しを送れない理由（実 Hub の購読中の模擬、書込みの検査の前の
-     * Runtime）。小窓は開き、理由を出して送信だけを止める。
+     * 掛け外しを送れない理由（実 Hub の購読中の模擬）。小窓は開き、理由を
+     * 出して送信だけを止める。
      */
     locked: string | null;
     /** 一覧を読み直す。知らせを受けられる一覧を読めたら `true`。 */
@@ -70,13 +79,23 @@
   );
   let opener: HTMLElement | null = null;
 
+  const keyOf = (request: TagDialogRequest) =>
+    tagChangeKey(
+      request.kind === "place"
+        ? { kind: "place", projectId, equipmentId: request.equipmentId }
+        : { kind: "remove", tagId: request.tag.id },
+    );
+
   /** 小窓を開く。閉じたらフォーカスを `from` へ戻す。 */
   export function open(next: TagDialogRequest, from: HTMLElement | null) {
     opener = from;
     reason = "";
     problem = null;
     error = null;
-    unknown = null;
+    // 前に応答を失った同じ掛け外しは、開き直しても送らせない（#492）。
+    unknown = lostChanges.lost(keyOf(next))
+      ? { kind: "unknown", confirmed: false, text: LOST_TAG_CHANGE_REOPEN_TEXT }
+      : null;
     dialog = next;
   }
   function close() {
@@ -125,14 +144,21 @@
     waiting = false;
     if (outcome.kind === "done") dialog = null;
     else if (outcome.kind === "refused") error = outcome.text;
-    else unknown = outcome;
+    else {
+      lostChanges.mark(keyOf(current));
+      unknown = outcome;
+    }
   }
 
   /** 応答を失った後は、送り直さずに読み直しだけを許す（#492 オーナー）。 */
   async function recheck() {
-    if (busy) return;
+    if (busy || !dialog) return;
     busy = true;
-    unknown = await recheckTagChange(refresh);
+    const key = keyOf(dialog);
+    const result = await recheckTagChange(refresh);
+    unknown = lostChanges.settle(key, result.confirmed)
+      ? { ...result, text: LOST_TAG_CHANGE_SETTLED_TEXT }
+      : result;
     busy = false;
   }
 </script>
@@ -188,7 +214,7 @@
       {#if problem}<p class="problem" role="alert" data-tagout-problem>
           {problem}
         </p>{/if}
-      <!-- 札が書込みを止めない段階では、すべての端末を止めるとは書かない（#492 オーナー）。 -->
+      <!-- 送れないときは注記を出さず理由だけを出す。 -->
       {#if !locked}<p class="note" data-tagout-note>
           {host.simulated ? SIMULATED_SCOPE_NOTE : SCOPE_NOTE}
         </p>{/if}

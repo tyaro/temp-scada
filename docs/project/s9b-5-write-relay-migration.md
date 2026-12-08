@@ -53,7 +53,7 @@ S9b-5（[scada-server core 設計](../design/runtime/scada-server-core.md) §6�
 
 ## 今の段階の制限
 
-- **札はまだ書込みを止めない**: `RUNTIME_TAGOUT_ENFORCED` は T2（書込みの検査）の受入まで `false` のままで、Runtime からは札を掛け外しできない。server の中継は札を確かめるが、この段階の札を安全の手段として使わない。
+- **札は SCADA からの書込みを止める**（#315 T2b）: 端末の host の検査（確認の前の照会と「3 の後」）と server の中継の検査（排他の下）がつながり、Runtime から札を掛け外しできる。札が止めるのは SCADA からの操作だけで、現場の盤からの操作は止まらない。現場の安全隔離・非常停止の代わりではない（[札掛け](../design/runtime/equipment-tagout.md) §7）。
 - **同じ番地の Hub の入れ替わり**: server が Hub の `hub_id` を確かめてから要求を送るまでの間に、同じ番地の Hub が別の Hub に入れ替わると、その Hub で書き用キーが有効なら書込みはそこへ届く。server だけでは塞げず、ユーザーの判断（2026-12-08）により **Hub の冗長化に取り組むときに合わせて扱う**。それまでは、1 件の書込みの間に Hub を入れ替えない運用とする。
 - **同じ `hub_id` の Hub が 2 つ**: 1 つの Hub のバックアップを 2 台に戻すと、同じ `hub_id` の Hub が 2 つでき、SCADA は見分けられない。検証用に戻した写しを本番の網に混ぜない。
 - **`hub_id` を返さない Hub**: 上流 #1295 より前の Hub は `hub_id` を返さないので、中継では書けない（端末は `hub_unidentified`、server は `hub_mismatch`）。Hub を更新する。

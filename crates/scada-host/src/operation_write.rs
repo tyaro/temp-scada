@@ -242,6 +242,13 @@ pub struct WriteResult {
     /// refused (its answer names the code only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tagged_out: Option<Box<EquipmentTag>>,
+    /// Why the tags could not be checked, for a `tag_unknown` of the host's
+    /// check (#315 T2b, decision 3a): the server's error code
+    /// (`not_registered`, `unknown_terminal`, `tag_unknown`, ...), or
+    /// `timeout` when it did not answer in time. Shown after the reason
+    /// only; the code stays `tag_unknown` (fail-closed).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag_unknown_cause: Option<String>,
 }
 
 /// Who §4-2 admitted, compared again under the transition lock at §4-8.
@@ -286,6 +293,7 @@ async fn write_row(
             record_id: None,
             unrecorded: false,
             tagged_out: None,
+            tag_unknown_cause: None,
         };
     }
     let mut record = request_record(context, request);
@@ -349,9 +357,10 @@ async fn write_row(
             equipment_id: request.equipment_id.clone(),
             target: resolved.tag.clone(),
         };
-        if let Err((code, tag)) = check_tagout(relay.as_ref(), check, context.hub.timeout).await {
-            let mut result = refuse(context, &record, code).await;
-            result.tagged_out = tag;
+        if let Err(refusal) = check_tagout(relay.as_ref(), check, context.hub.timeout).await {
+            let mut result = refuse(context, &record, refusal.code).await;
+            result.tagged_out = refusal.tag;
+            result.tag_unknown_cause = refusal.cause;
             return result;
         }
     }
@@ -398,6 +407,7 @@ async fn write_row(
                 record_id: None,
                 unrecorded: true,
                 tagged_out: None,
+                tag_unknown_cause: None,
             };
         }
     };
@@ -447,6 +457,7 @@ async fn write_row(
         record_id: Some(id),
         unrecorded,
         tagged_out: None,
+        tag_unknown_cause: None,
     }
 }
 
@@ -663,29 +674,54 @@ async fn fetch_and_check(
     )
 }
 
+/// Why the host's tag-out check refused: `tagged_out` with the tag, or
+/// `tag_unknown` with the cause (#315 T2b 3a, display only).
+#[derive(Debug)]
+pub(crate) struct TagRefusal {
+    pub code: &'static str,
+    pub tag: Option<Box<EquipmentTag>>,
+    pub cause: Option<String>,
+}
+
+/// The cause of a `tag_unknown` that did not answer in time.
+pub const TAG_CHECK_TIMEOUT: &str = "timeout";
+
 /// The host's tag-out check after step 3 (#315 T2): `tagged_out` with the
 /// tag, or `tag_unknown` when the server cannot answer (unreachable, any
 /// error, or no answer within `timeout`). Fail-closed: only `clear` lets
-/// the write go on.
-async fn check_tagout(
+/// the write go on. The view asks the same before the confirmation
+/// (#315 T2b).
+pub(crate) async fn check_tagout(
     relay: &dyn WriteRelay,
     check: CheckWrite,
     timeout: Duration,
-) -> Result<(), (&'static str, Option<Box<EquipmentTag>>)> {
+) -> Result<(), TagRefusal> {
     match tokio::time::timeout(timeout, relay.check(check)).await {
         Ok(Ok(WriteCheck::Clear)) => Ok(()),
-        Ok(Ok(WriteCheck::TaggedOut { tag })) => Err((reason::TAGGED_OUT, Some(tag))),
+        Ok(Ok(WriteCheck::TaggedOut { tag })) => Err(TagRefusal {
+            code: reason::TAGGED_OUT,
+            tag: Some(tag),
+            cause: None,
+        }),
         Ok(Err(error)) => {
             eprintln!(
                 "operation write: the tags could not be checked ({}): {}",
                 error.code.as_str(),
                 error.message
             );
-            Err((reason::TAG_UNKNOWN, None))
+            Err(TagRefusal {
+                code: reason::TAG_UNKNOWN,
+                tag: None,
+                cause: Some(error.code.as_str().to_owned()),
+            })
         }
         Err(_) => {
             eprintln!("operation write: the tag check did not answer in time");
-            Err((reason::TAG_UNKNOWN, None))
+            Err(TagRefusal {
+                code: reason::TAG_UNKNOWN,
+                tag: None,
+                cause: Some(TAG_CHECK_TIMEOUT.to_owned()),
+            })
         }
     }
 }
@@ -709,6 +745,7 @@ async fn refuse(context: &OperationWrite<'_>, record: &RequestRecord, code: &str
         record_id,
         unrecorded,
         tagged_out: None,
+        tag_unknown_cause: None,
     }
 }
 

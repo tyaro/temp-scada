@@ -80,13 +80,17 @@ impl WriteRelay for UnknownAtSend {
 }
 
 impl Fixture {
-    async fn place(&self, tag: &PlaceTag) -> scada_server::EquipmentTag {
+    pub(super) async fn place(&self, tag: &PlaceTag) -> scada_server::EquipmentTag {
         ServerClient::place_tag(&self.server.client(), tag)
             .await
             .unwrap()
     }
 
-    async fn run_via(&self, relay: Arc<dyn WriteRelay>, timeout: Duration) -> WriteResult {
+    pub(super) async fn run_via(
+        &self,
+        relay: Arc<dyn WriteRelay>,
+        timeout: Duration,
+    ) -> WriteResult {
         let mut context = self.context();
         context.hub.relay = Some(relay);
         context.hub.timeout = timeout;
@@ -179,12 +183,14 @@ async fn a_server_that_cannot_be_reached_or_answer_is_tag_unknown() {
     let result = fx.run_via(unreachable, LONG).await;
     assert_refused_unsent(&fx, &result, reason::TAG_UNKNOWN).await;
     assert!(result.tagged_out.is_none());
+    assert_eq!(result.tag_unknown_cause.as_deref(), Some("unreachable"));
 
     // No answer within the bound.
     let fx = Fixture::new().await;
     let silent = Arc::new(SilentCheck(fx.relay.clone()));
     let result = fx.run_via(silent, Duration::from_millis(300)).await;
     assert_refused_unsent(&fx, &result, reason::TAG_UNKNOWN).await;
+    assert_eq!(result.tag_unknown_cause.as_deref(), Some(TAG_CHECK_TIMEOUT));
 }
 
 /// #490 owner: after the restore entry the server cannot trust its tags;

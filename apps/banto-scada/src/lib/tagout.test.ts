@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  createLostTagChanges,
+  LOST_TAG_CHANGE_SETTLE_MS,
+  tagChangeKey,
   asTagoutError,
   createSimulatedTagoutHost,
   createTagoutHost,
@@ -567,5 +570,29 @@ describe("tagChangePendingText (S9b-5c)", () => {
       "札はまだ成立していません（先に始まった書込みの終わりを待っています）",
     );
     expect(tagChangePendingText("remove")).toContain("まだ外れていません");
+  });
+});
+
+describe("lost tag changes (#492 owner, #315 T2b)", () => {
+  it("keeps a lost change until a confirmed reread after the settle time", () => {
+    let now = 1_000;
+    const lost = createLostTagChanges(() => now);
+    const place = tagChangeKey({
+      kind: "place",
+      projectId: "p",
+      equipmentId: "e",
+    });
+    const remove = tagChangeKey({ kind: "remove", tagId: "t" });
+    expect(lost.lost(place)).toBe(false);
+    lost.mark(place);
+    expect(lost.lost(place)).toBe(true);
+    expect(lost.lost(remove)).toBe(false);
+    // Too early, or the list could not be read: kept.
+    expect(lost.settle(place, true)).toBe(false);
+    now += LOST_TAG_CHANGE_SETTLE_MS;
+    expect(lost.settle(place, false)).toBe(false);
+    expect(lost.lost(place)).toBe(true);
+    expect(lost.settle(place, true)).toBe(true);
+    expect(lost.lost(place)).toBe(false);
   });
 });

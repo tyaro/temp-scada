@@ -40,8 +40,6 @@
   import {
     createTagoutMirror,
     equipmentTagView,
-    RUNTIME_TAGOUT_ENFORCED,
-    RUNTIME_TAGOUT_LOCKED_TEXT,
     tagBlockText,
     type TagoutMirror,
     type TagoutSnapshot,
@@ -230,16 +228,11 @@
   /** 実 Hub の購読中のプレビューでは模擬の札も掛け外しできない（§8）。 */
   const SIMULATED_ON_HUB = "simulated_on_hub";
   const tagLocked = $derived(
-    host.simulated
-      ? viewState.status === "ready" &&
-        viewState.view.blocked === SIMULATED_ON_HUB
-        ? reasonText(SIMULATED_ON_HUB)
-        : null
-      : // T2 の書込みの検査がつながるまで、Runtime の札は書込みを止めない
-        // ので掛け外しさせない（#492 オーナー）。
-        RUNTIME_TAGOUT_ENFORCED
-        ? null
-        : RUNTIME_TAGOUT_LOCKED_TEXT,
+    host.simulated &&
+      viewState.status === "ready" &&
+      viewState.view.blocked === SIMULATED_ON_HUB
+      ? reasonText(SIMULATED_ON_HUB)
+      : null,
   );
   const refreshTags = async () => {
     const mirror = tagMirror;
@@ -261,15 +254,19 @@
       equipmentContext,
     );
   /** 書ける条件（#311 F4a）で押せない理由の文。null は押せる。 */
-  const conditionText = (row: OperationRow) =>
-    rowConditionText(
-      row,
-      row.when ? current(row.when) : null,
+  const conditionText = (row: OperationRow) => {
+    const slot =
       viewState.status === "ready"
         ? viewState.view.slots.find((item) => item.slot === row.slotName)
-            ?.blocked
-        : null,
+        : undefined;
+    // 札（確認の小窓の前の host の検査、#315 T2b）は書ける条件より先に出す。
+    return rowConditionText(
+      row,
+      row.when ? current(row.when) : null,
+      slot?.blocked,
+      slot?.taggedOut,
     );
+  };
   const rowDisabled = (row: OperationRow) =>
     !!blocked || conditionText(row) !== null;
 

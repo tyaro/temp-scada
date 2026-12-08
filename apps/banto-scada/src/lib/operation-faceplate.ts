@@ -8,8 +8,11 @@ import {
   outcomeText,
   reasonText,
   SENDING_TEXT,
+  taggedOutText,
+  tagUnknownText,
   UNRECORDED_TEXT,
   writeConditionMet,
+  writeReasonText,
   type OperationLatest,
   type OperationRow,
   type OperationView,
@@ -20,7 +23,7 @@ import {
 } from "./operation";
 import type { SlotPresentation } from "./slot-presentation";
 import type { BatchHost } from "./operation-batch";
-import type { TagoutHost } from "./tagout";
+import type { EquipmentTag, TagoutHost } from "./tagout";
 
 /** Runtime の host（command `operation_view`・`operation_write`）と、起動時の Project。 */
 export interface OperationHost {
@@ -134,7 +137,7 @@ export function faceplateNotice(
       banner: null,
     };
   if (state.view.blocked)
-    return { disabled: reasonText(state.view.blocked), banner: null };
+    return { disabled: viewBlockedText(state.view), banner: null };
   // host の適用中の Project が無いか、この窓の Project と違えば送らない
   // （要求の projectId・projectDigest は Runtime の Project のもの）。
   if (
@@ -148,6 +151,16 @@ export function faceplateNotice(
   if (!placement) return { disabled: NO_PLACEMENT_TEXT, banner };
   // 送信中は小窓の操作をすべて止める（2 度押し。host も端末で 1 つに限る）。
   return { disabled: sending ? SENDING_TEXT : null, banner };
+}
+
+/** 照会の `blocked` の文。`tag_unknown` は元の理由を添える（#315 T2b）。 */
+export function viewBlockedText(
+  view: Pick<OperationView, "blocked" | "tagUnknownCause">,
+): string | null {
+  if (!view.blocked) return null;
+  return view.blocked === "tag_unknown"
+    ? tagUnknownText(view.tagUnknownCause)
+    : reasonText(view.blocked);
 }
 
 /**
@@ -260,12 +273,18 @@ export function rowStatus(
         outcomeText(answer.result.outcome),
         ...(answer.result.unrecorded ? ["記録に失敗"] : []),
       ],
-      reason: answer.result.reason ? reasonText(answer.result.reason) : null,
+      reason: writeReasonText(answer.result),
       atMs: answer.atMs,
       value: requestedValueText(answer.result.value, row),
       notice: null,
     };
-  return latest ? latestStatus(latest, row) : null;
+  if (!latest) return null;
+  const status = latestStatus(latest, row);
+  // 記録の行は札の中身・元の理由を持たないので、同じ行への答えがあればその
+  // 文を出す（#315 T2b）。
+  if (answer && answer.result.recordId === latest.id)
+    status.reason = writeReasonText(answer.result) ?? status.reason;
+  return status;
 }
 
 /** 結果の時刻（端末の時刻帯の 24 時間表記）。 */
@@ -283,7 +302,12 @@ export function rowConditionText(
   row: Pick<OperationRow, "when">,
   condition: SlotPresentation | null,
   blocked: string | null | undefined,
+  /** 照会が `tagged_out` とした行の札（確認の小窓の前の検査、#315 T2b）。 */
+  taggedOut?: EquipmentTag | null,
 ): string | null {
+  // 札は書ける条件より先に出す（T3b の押せない理由の順）。
+  if (blocked === "tagged_out")
+    return taggedOut ? taggedOutText(taggedOut) : reasonText(blocked);
   if (row.when)
     return !condition || !writeConditionMet(row.when, condition) || blocked
       ? row.when.text

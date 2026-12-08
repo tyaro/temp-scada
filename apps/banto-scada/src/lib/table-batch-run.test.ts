@@ -161,6 +161,39 @@ describe("batch row views", () => {
     );
   });
 
+  it("names the tag of a tagged_out row (#315 T2b)", () => {
+    const tag = {
+      id: "tag-1",
+      projectId: "p",
+      equipmentId: "a",
+      equipmentCode: "TIC-01",
+      placedBy: "山田",
+      placedAtMs: Date.UTC(2026, 11, 8, 1, 2, 3),
+      placedFrom: { id: "t-b", name: "B 端末" },
+      reason: "点検中",
+      targets: [],
+    };
+    let rows = planned();
+    rows = applyBatchProgress(rows, request, {
+      index: 0,
+      total: 2,
+      row: 1,
+      result: { ...refused("tagged_out"), taggedOut: tag },
+    });
+    expect(batchRowText(rows[0]!)).toMatch(
+      /^送っていません: 操作禁止の札が掛かっています（山田・.+・点検中）$/,
+    );
+    rows = applyBatchProgress(planned(), request, {
+      index: 0,
+      total: 2,
+      row: 1,
+      result: { ...refused("tag_unknown"), tagUnknownCause: "not_registered" },
+    });
+    expect(batchRowText(rows[0]!)).toBe(
+      "送っていません: 札を確かめられないため書けません（理由: この端末は scada-server に未登録）",
+    );
+  });
+
   it("ignores progress of another batch (#475 owner)", () => {
     const rows = planned();
     // 行数の違う一括・要求に無い行・番号のずれは捨てる。
