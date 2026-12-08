@@ -350,19 +350,21 @@ async fn write_row(
     // equipment or its resolved target is tagged out, before the Hub is
     // read. The relay checks again under the write gate (the authoritative
     // check); this one refuses early with the tag for the dialog. Without
-    // a way to the server, step 5 refuses `server_unavailable`.
-    if let Some(relay) = context.hub.relay.as_ref() {
-        let check = CheckWrite {
-            project_id: request.project_id.clone(),
-            equipment_id: request.equipment_id.clone(),
-            target: resolved.tag.clone(),
-        };
-        if let Err(refusal) = check_tagout(relay.as_ref(), check, context.hub.timeout).await {
-            let mut result = refuse(context, &record, refusal.code).await;
-            result.tagged_out = refusal.tag;
-            result.tag_unknown_cause = refusal.cause;
-            return result;
-        }
+    // a way to the server, nothing can be sent: `server_unavailable` here,
+    // before the Hub's reasons (the view's order, S9b-5 受入 気づき 1).
+    let Some(relay) = context.hub.relay.as_ref() else {
+        return refuse(context, &record, reason::SERVER_UNAVAILABLE).await;
+    };
+    let check = CheckWrite {
+        project_id: request.project_id.clone(),
+        equipment_id: request.equipment_id.clone(),
+        target: resolved.tag.clone(),
+    };
+    if let Err(refusal) = check_tagout(relay.as_ref(), check, context.hub.timeout).await {
+        let mut result = refuse(context, &record, refusal.code).await;
+        result.tagged_out = refusal.tag;
+        result.tag_unknown_cause = refusal.cause;
+        return result;
     }
     // 4. The Hub's contract and `hub_id`, read before the catalog, then
     // the catalog, fetched now with the read key (§4.1). The id is read

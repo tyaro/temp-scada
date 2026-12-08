@@ -1429,7 +1429,7 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     const rows = page.getByRole("region", { name: "機器の操作" });
     await expect(rows).toBeVisible();
     await expect(rows.locator("[data-operation-disabled]")).toHaveText(
-      "Hub が書込みに対応していません",
+      "Hub を読めないか、Hub が書込みに対応していません",
     );
     await expect(rows.locator("[data-operation-banner]")).toHaveCount(0);
     await expect(rows.getByRole("button", { name: "運転" })).toBeDisabled();
@@ -1437,30 +1437,34 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     await expect(page.getByText("表示確認（書込みなし）")).toHaveCount(0);
   });
 
-  test("a server running in Editor disables every row with why (S9b-5c)", async ({
-    page,
-  }) => {
-    await mockRuntimeHost(page, {
-      operation: "ready",
-      server: {
-        mode: "shared",
-        state: "connected",
-        target: {
-          url: "https://192.168.0.10:8740",
-          serviceId: SERVER_EMBEDDED.server.serviceId,
+  for (const operation of ["ready", "hubUnsupported"] as const) {
+    test(`a server running in Editor disables every row with why (S9b-5c, view ${operation})`, async ({
+      page,
+    }) => {
+      // Hub を読めない共有の端末（hubUnsupported）でも server の理由を先に出す
+      // （S9b-5 受入 気づき 1）。
+      await mockRuntimeHost(page, {
+        operation,
+        server: {
+          mode: "shared",
+          state: "connected",
+          target: {
+            url: "https://192.168.0.10:8740",
+            serviceId: SERVER_EMBEDDED.server.serviceId,
+          },
+          terminalId: "t-b",
+          server: { ...SERVER_EMBEDDED.server, writer: "editor" },
         },
-        terminalId: "t-b",
-        server: { ...SERVER_EMBEDDED.server, writer: "editor" },
-      },
+      });
+      await page.goto("/runtime.html");
+      await page.locator(pump).first().click();
+      const rows = page.getByRole("region", { name: "機器の操作" });
+      await expect(rows.locator("[data-operation-disabled]")).toHaveText(
+        "scada-server が Editor で動いているため書けません（server の端末を Runtime で起動すると書けます）",
+      );
+      await expect(rows.getByRole("button", { name: "運転" })).toBeDisabled();
     });
-    await page.goto("/runtime.html");
-    await page.locator(pump).first().click();
-    const rows = page.getByRole("region", { name: "機器の操作" });
-    await expect(rows.locator("[data-operation-disabled]")).toHaveText(
-      "scada-server が Editor で動いているため書けません（server の端末を Runtime で起動すると書けます）",
-    );
-    await expect(rows.getByRole("button", { name: "運転" })).toBeDisabled();
-  });
+  }
 
   test("a row the host finds outside its write.when is disabled with the reason (#311 F4a)", async ({
     page,

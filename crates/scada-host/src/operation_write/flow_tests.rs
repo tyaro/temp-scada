@@ -862,7 +862,12 @@ async fn the_hub_contract_and_the_server_are_required() {
     context.hub.relay = None;
     let result = operation_write(&context, &command).await;
     assert_eq!(result.reason.as_deref(), Some(reason::SERVER_UNAVAILABLE));
+    // The server's reason comes before the Hub's (S9b-5 受入 気づき 1):
+    // without a way to the server, a Hub that cannot be read is not named.
     context.hub.read = None;
+    let result = operation_write(&context, &command).await;
+    assert_eq!(result.reason.as_deref(), Some(reason::SERVER_UNAVAILABLE));
+    context.hub.relay = Some(fx.relay.clone());
     let result = operation_write(&context, &command).await;
     assert_eq!(result.reason.as_deref(), Some(reason::CATALOG_UNAVAILABLE));
     assert!(fx.hub.writes().is_empty());

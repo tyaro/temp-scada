@@ -82,7 +82,10 @@ describe("faceplateNotice", () => {
         false,
         runtime,
       ),
-    ).toEqual({ disabled: "Hub が書込みに対応していません", banner: null });
+    ).toEqual({
+      disabled: "Hub を読めないか、Hub が書込みに対応していません",
+      banner: null,
+    });
   });
   it("disables a view without the Runtime's Project", () => {
     for (const patch of [
@@ -290,6 +293,19 @@ describe("host", () => {
     invoke.mockResolvedValueOnce({ ...view, blocked: "not_authorized" });
     expect((await at(async () => "editor").view("e")).blocked).toBe(
       "not_authorized",
+    );
+    // The server's reason comes before the Hub's (S9b-5 受入 気づき 1).
+    invoke.mockResolvedValueOnce({ ...view, blocked: "hub_unsupported" });
+    expect((await at(async () => "editor").view("e")).blocked).toBe(
+      "server_in_editor",
+    );
+    invoke.mockResolvedValueOnce({ ...view, blocked: "hub_unidentified" });
+    expect((await at(async () => "no_writer").view("e")).blocked).toBe(
+      "server_no_writer",
+    );
+    invoke.mockResolvedValueOnce({ ...view, blocked: "hub_unsupported" });
+    expect((await at(async () => "ready").view("e")).blocked).toBe(
+      "hub_unsupported",
     );
     expect(reasonText("server_in_editor")).toContain("Editor で動いている");
   });

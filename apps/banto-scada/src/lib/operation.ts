@@ -530,7 +530,7 @@ const reasonTexts: Record<string, string> = {
   tag_disabled: "タグが無効です",
   not_writable: "タグは書込みできません",
   type_mismatch: "タグの型と値が合いません",
-  hub_unsupported: "Hub が書込みに対応していません",
+  hub_unsupported: "Hub を読めないか、Hub が書込みに対応していません",
   no_write_key: "書き用キーが登録されていません",
   busy: "別の書込みを送信中です",
   // 札掛け（equipment-tagout §5、#315）
