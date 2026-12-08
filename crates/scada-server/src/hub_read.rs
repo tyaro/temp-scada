@@ -23,6 +23,10 @@
 //!   was lost and is back, or when the reader is replaced (§7.1 の 3).
 //! - An answer read with a replaced reader changes nothing, nor one that
 //!   started before the answer the link was last set from.
+//! - One query observes all its steps (both statuses, a failed catalog or
+//!   values read, its time-out) with the one start number taken at its
+//!   start: once a read started later has set the link, the rest of an
+//!   older query (pinned to an older place) changes nothing.
 //! - One query reads all its steps at one place ([`HubReader::pinned`]).
 
 use std::fmt;
@@ -234,10 +238,12 @@ struct Slot {
     // Advances with every replacement of the reader; an answer read with
     // an older one is not applied.
     epoch: u64,
-    // The start order of the status reads (and the failed catalog / values
-    // reads): `started` is the last number handed out, `applied` the
-    // number of the observation the link was last set from. An observation
-    // started before `applied` is older than the link and is not applied.
+    // The start order of the watch's reads and of the queries (one number
+    // per query, for all its observations): `started` is the last number
+    // handed out, `applied` the number of the observation the link was
+    // last set from. An observation started before `applied` is older than
+    // the link and is not applied; one of the same number (a later step of
+    // the same query) is.
     started: u64,
     applied: u64,
     link: HubLink,
@@ -290,16 +296,16 @@ impl HubSide {
         self.lock().link.clone()
     }
 
-    fn reader(&self) -> Option<(Arc<dyn HubReader>, u64)> {
-        let slot = self.lock();
-        slot.reader.clone().map(|reader| (reader, slot.epoch))
-    }
-
-    /// The start number of a read about to start.
-    fn start(&self) -> u64 {
+    /// Starts one read (a watch's status read or a whole query): the
+    /// reader pinned to the place of now ([`HubReader::pinned`]), its epoch
+    /// and its start number. The place is fixed in the same step as the
+    /// number, so the start order is the order the places were fixed in.
+    fn begin(&self) -> Option<(Arc<dyn HubReader>, u64, u64)> {
         let mut slot = self.lock();
+        let reader = slot.reader.clone()?;
         slot.started += 1;
-        slot.started
+        let pinned = reader.pinned().unwrap_or(reader);
+        Some((pinned, slot.epoch, slot.started))
     }
 
     /// Stops the watch (the core stops).
@@ -375,14 +381,14 @@ async fn watch(shared: Weak<Shared>, epoch: u64) {
 fn current_reader(shared: &Weak<Shared>, epoch: u64) -> Option<(Arc<dyn HubReader>, u64)> {
     let shared = shared.upgrade()?;
     shared.running().ok()?;
-    match shared.hub_side().reader() {
-        Some((reader, current)) if current == epoch => Some((reader, shared.hub_side().start())),
+    match shared.hub_side().begin() {
+        Some((reader, current, seq)) if current == epoch => Some((reader, seq)),
         _ => None,
     }
 }
 
 /// Applies one status read made with the reader of `epoch` and started as
-/// `seq` ([`HubSide::start`]), and publishes the link when it changed.
+/// `seq` ([`HubSide::begin`]), and publishes the link when it changed.
 /// Returns the link after it, or `None` when the reader has been replaced
 /// since.
 ///
@@ -513,14 +519,15 @@ fn hub_changed() -> ServerError {
     )
 }
 
-/// Reads the status with the reader of `epoch`: the `hub_id` and the
-/// generation when connected, the reason otherwise.
+/// Reads the status with the reader of `epoch` for the query started as
+/// `seq`: the `hub_id` and the generation when connected, the reason
+/// otherwise.
 async fn checked_status(
     shared: &Shared,
     reader: &Arc<dyn HubReader>,
     epoch: u64,
+    seq: u64,
 ) -> Result<(String, u64), ServerError> {
-    let seq = shared.hub_side().start();
     let (observation, failure) = match reader.status().await {
         Ok(status) => (Observation::of_status(&status), None),
         Err(error) => (Observation::of_error(&error), Some(error)),
@@ -543,8 +550,8 @@ fn with_reason(mut error: ServerError, failure: Option<&HubReadError>) -> Server
     error
 }
 
-/// Applies a failed catalog or values read started as `seq` and returns
-/// its error.
+/// Applies a failed catalog or values read of the query started as `seq`
+/// and returns its error.
 fn read_failed(shared: &Shared, epoch: u64, seq: u64, error: &HubReadError) -> ServerError {
     match observe(shared, epoch, seq, Observation::of_error(error)) {
         None => hub_changed(),
@@ -560,32 +567,29 @@ struct Answer {
 }
 
 /// `status → catalog (and values) → status`, bounded by
-/// [`HUB_QUERY_TIMEOUT`].
+/// [`HUB_QUERY_TIMEOUT`]. Every observation of the query, its time-out
+/// included, carries the one start number taken here.
 async fn query(shared: &Shared, tags: Option<Vec<String>>) -> Result<Answer, ServerError> {
     shared.running()?;
-    let (reader, epoch) = shared.hub_side().reader().ok_or_else(no_reader)?;
-    // Every step reads the place of the query's start.
-    let reader = reader.pinned().unwrap_or(reader);
+    // Every step reads the place of the query's start, and observes with
+    // its one start number.
+    let (reader, epoch, seq) = shared.hub_side().begin().ok_or_else(no_reader)?;
     let reads = async {
-        let (before, generation) = checked_status(shared, &reader, epoch).await?;
-        let seq = shared.hub_side().start();
+        let (before, generation) = checked_status(shared, &reader, epoch, seq).await?;
         let catalog = reader
             .catalog()
             .await
             .map_err(|e| read_failed(shared, epoch, seq, &e))?;
         let values = match tags {
-            Some(tags) => {
-                let seq = shared.hub_side().start();
-                Some(
-                    reader
-                        .values(tags)
-                        .await
-                        .map_err(|e| read_failed(shared, epoch, seq, &e))?,
-                )
-            }
+            Some(tags) => Some(
+                reader
+                    .values(tags)
+                    .await
+                    .map_err(|e| read_failed(shared, epoch, seq, &e))?,
+            ),
             None => None,
         };
-        let (after, generation_after) = checked_status(shared, &reader, epoch).await?;
+        let (after, generation_after) = checked_status(shared, &reader, epoch, seq).await?;
         if !same_hub_id(&before, &after) || generation != generation_after {
             return Err(hub_changed());
         }
@@ -599,7 +603,6 @@ async fn query(shared: &Shared, tags: Option<Vec<String>>) -> Result<Answer, Ser
     match tokio::time::timeout(HUB_QUERY_TIMEOUT, reads).await {
         Ok(answer) => answer,
         Err(_) => {
-            let seq = shared.hub_side().start();
             observe(shared, epoch, seq, Observation::Unreachable);
             Err(ServerError::new(
                 ErrorCode::HubUnreachable,

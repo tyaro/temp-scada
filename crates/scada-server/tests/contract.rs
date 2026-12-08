@@ -1158,3 +1158,86 @@ async fn an_older_status_read_finishing_last_changes_nothing() {
     assert_eq!(again.hub_generation, catalog.hub_generation);
     core.stop();
 }
+
+/// Waits until the watch's first read has set the link (connected).
+async fn wait_connected(core: &ServerCore) -> scada_server::HubLink {
+    let started = std::time::Instant::now();
+    loop {
+        let link = core.client().status().await.unwrap().hub;
+        if link.state == HubLinkState::Connected {
+            return link;
+        }
+        assert!(started.elapsed() < Duration::from_secs(5), "the watch read");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A query started at Hub A whose last status read starts and finishes
+/// after a newer read has set the link to Hub B changes nothing: the link
+/// stays at B, its generation does not advance, and the query answers
+/// `hub_changed` (#514).
+#[tokio::test]
+async fn an_old_query_tail_after_the_watch_saw_a_new_hub_changes_nothing() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let hub = MockReader::answering(Ok(hub_status(Some(support::HUB_A), true)));
+    core.set_hub_reader(Some(hub.reader()));
+    wait_connected(&core).await;
+
+    // The old query reads Hub A and stops in its catalog read.
+    let release = hub.hold_next_catalog();
+    let client = core.client();
+    let old = tokio::spawn(async move { client.hub_catalog().await });
+    let started = std::time::Instant::now();
+    while hub.script().held_catalog.is_some() {
+        assert!(started.elapsed() < Duration::from_secs(5), "the old query");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // A newer read sees Hub B and sets the link.
+    hub.set_status(Ok(hub_status(Some(support::HUB_B), true)));
+    let newer = core.client().hub_catalog().await.expect("catalog");
+    assert_eq!(newer.hub_id, support::HUB_B);
+    let link = core.client().status().await.unwrap().hub;
+    assert_eq!(link.hub_id.as_deref(), Some(support::HUB_B));
+
+    // The old query's last status starts now and still sees Hub A (the
+    // place it was pinned to).
+    hub.set_status(Ok(hub_status(Some(support::HUB_A), true)));
+    release.send(()).unwrap();
+    let error = old.await.unwrap().expect_err("the old query");
+    assert_eq!(error.code, ErrorCode::HubChanged);
+    assert_eq!(core.client().status().await.unwrap().hub, link);
+    core.stop();
+}
+
+/// A query whose time-out comes after a newer read has set the link
+/// connected changes nothing: the link stays connected (#514).
+#[tokio::test]
+async fn an_old_query_timing_out_after_a_newer_watch_changes_nothing() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let hub = MockReader::connected();
+    core.set_hub_reader(Some(hub.reader()));
+    wait_connected(&core).await;
+
+    // The old query's first status read never answers in time.
+    let _release = hub.hold_next_status(Ok(hub_status(Some(support::HUB_A), true)));
+    let client = core.client();
+    let old = tokio::spawn(async move { client.hub_catalog().await });
+    let started = std::time::Instant::now();
+    while hub.script().held.is_some() {
+        assert!(started.elapsed() < Duration::from_secs(5), "the old query");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // A newer read succeeds and sets the link.
+    core.client().hub_catalog().await.expect("catalog");
+    let link = core.client().status().await.unwrap().hub;
+    assert_eq!(link.state, HubLinkState::Connected);
+
+    let error = old.await.unwrap().expect_err("the old query");
+    assert_eq!(error.code, ErrorCode::HubUnreachable);
+    assert_eq!(core.client().status().await.unwrap().hub, link);
+    core.stop();
+}

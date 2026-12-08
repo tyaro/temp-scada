@@ -96,6 +96,8 @@ pub struct ReaderScript {
         Result<HubStatus, HubReadError>,
         tokio::sync::oneshot::Receiver<()>,
     )>,
+    /// The next catalog read answers only once released.
+    pub held_catalog: Option<tokio::sync::oneshot::Receiver<()>>,
     /// Set when the held read has answered.
     pub held_answered: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -117,6 +119,7 @@ impl MockReader {
             catalog: catalog_of(&["T1", "T2", "T3"]),
             value_reads: Vec::new(),
             held: None,
+            held_catalog: None,
             held_answered: Arc::default(),
         })))
     }
@@ -129,6 +132,14 @@ impl MockReader {
     ) -> tokio::sync::oneshot::Sender<()> {
         let (release, held) = tokio::sync::oneshot::channel();
         self.script().held = Some((status, held));
+        release
+    }
+
+    /// Holds the next catalog read (a query's middle step) until the
+    /// returned sender is used (or dropped).
+    pub fn hold_next_catalog(&self) -> tokio::sync::oneshot::Sender<()> {
+        let (release, held) = tokio::sync::oneshot::channel();
+        self.script().held_catalog = Some(held);
         release
     }
 
@@ -168,6 +179,12 @@ impl HubReader for MockReader {
         };
         if let Some(next) = script.status_after_catalog.take() {
             script.status = Ok(next);
+        }
+        if let Some(held) = script.held_catalog.take() {
+            return Box::pin(async move {
+                let _ = held.await;
+                answer
+            });
         }
         Box::pin(async move { answer })
     }
