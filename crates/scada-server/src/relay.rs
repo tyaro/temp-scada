@@ -19,9 +19,12 @@
 //! (`section_timeout`) unsent. A request in progress at the bound is closed
 //! `uncertain` (`section_timeout`), as the Hub may still apply it. The gate
 //! is released when the Hub answers or the bound runs out, and the closing
-//! record is written outside it; so the gate is held at most the bound plus
-//! one record statement in progress, itself bounded by
-//! [`RELAY_DB_BUSY_TIMEOUT`]. Once a write holds the gate it runs in its
+//! record is written outside it. The bound is the deadline for starting the
+//! Hub request and the limit of waiting for its answer; it is **not** a
+//! hard bound on holding the gate: a slow `pending` row (disk I/O, or the
+//! record's mutex held by an earlier write's closing record) holds the gate
+//! that much longer, and tag operations wait that much longer. Ordering is
+//! kept either way. [`RELAY_DB_BUSY_TIMEOUT`] only bounds SQLite lock waits. Once a write holds the gate it runs in its
 //! own task, so a terminal that goes away cannot cut the section short. A
 //! write still waiting for the gate when its terminal goes away is never
 //! sent, and the terminal is checked again under the gate: one revoked
@@ -54,12 +57,13 @@ pub const HUB_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The upper bound of a write's section under the gate (§6-8): the relay
 /// row, the Hub request and its answer. The Hub write timeout plus 2 s for
-/// the record. A write blocks a tag operation for at most this long.
+/// the record. It bounds when the Hub request may start and how long its
+/// answer is awaited; a slow relay record can hold the gate past it.
 pub const WRITE_SECTION_BOUND: Duration = Duration::from_secs(12);
 
 /// How long a relay record statement waits for a locked `relay.db` before
-/// it fails (`record_failed`), well below [`WRITE_SECTION_BOUND`]: a blocked
-/// record holds the gate at most this long past the bound.
+/// it fails (`record_failed`). It bounds SQLite lock waits only, not disk
+/// I/O or the record's mutex, so it is no bound on holding the gate.
 pub const RELAY_DB_BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Test-only delays of the record steps of the relay (see

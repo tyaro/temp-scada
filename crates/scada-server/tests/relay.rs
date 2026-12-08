@@ -494,6 +494,10 @@ async fn a_write_whose_record_runs_past_the_bound_is_refused_unsent() {
     assert_eq!(records[0].reason.as_deref(), Some(SECTION_TIMEOUT));
 }
 
+/// The gate is released before the closing record. The delay is an async
+/// sleep before the record's mutex is taken, so this does not cover a later
+/// write waiting on that mutex (a slow DB can still delay tag operations;
+/// see `WRITE_SECTION_BOUND`).
 #[tokio::test]
 async fn the_gate_is_free_while_the_closing_record_is_written() {
     let profile = TempProfile::new();
