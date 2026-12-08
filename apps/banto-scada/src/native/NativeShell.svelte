@@ -21,6 +21,10 @@
   import type { NativeAuthClient } from "./auth/client";
   import { AuthSession } from "./auth/session.svelte";
   import ServerEntry from "./server/ServerEntry.svelte";
+  import HubApplySection from "./server/HubApplySection.svelte";
+  import HubApplyConfirm from "./server/HubApplyConfirm.svelte";
+  import { createHubApplyHost } from "./server/hub-apply";
+  import { HubApplyState } from "./server/hub-apply.svelte";
   import {
     createServerHost,
     createServerSettingsHost,
@@ -36,6 +40,8 @@
     listen(event, () => handler()),
   );
   const serverSettings = createServerSettingsHost(invoke);
+  // PR-E2: the saved Hub is applied to operation only on request.
+  const hubApply = new HubApplyState(createHubApplyHost(invoke));
 
   interface HubStatus {
     state: string;
@@ -121,12 +127,20 @@
   let hubDetails: HTMLDetailsElement;
 
   function closeHubOnOutsidePointer(event: PointerEvent) {
+    // The application's confirmation sits outside the popover.
+    if (hubApply.confirming) return;
     if (hubDetails?.open && !hubDetails.contains(event.target as Node))
       hubDetails.open = false;
   }
 
   function closeHubOnEscape(event: KeyboardEvent) {
-    if (event.key !== "Escape" || !hubDetails.open) return;
+    if (
+      event.key !== "Escape" ||
+      !hubDetails.open ||
+      hubApply.confirming ||
+      event.defaultPrevented
+    )
+      return;
     hubDetails.open = false;
     hubDetails.querySelector("summary")?.focus();
     event.stopPropagation();
@@ -165,6 +179,8 @@
       error = true;
     } finally {
       busy = false;
+      // The try saved the record; the server keeps the applied one.
+      void hubApply.refresh();
     }
   }
 
@@ -235,7 +251,13 @@
 {#snippet hubControls()}
   <div class="native-controls">
     <AuthControls session={authSession} />
-    <details class="hub-connection" bind:this={hubDetails}>
+    <details
+      class="hub-connection"
+      bind:this={hubDetails}
+      ontoggle={() => {
+        if (hubDetails.open) void hubApply.refresh();
+      }}
+    >
       <summary aria-label={`Hub: ${status}。接続設定を開く`} title={status}>
         <span class="hub-dot" class:connected class:error></span>
         <span>Hub</span>
@@ -266,6 +288,7 @@
         </div>
         <p role="status">{status}</p>
         {#if streamStatus}<p role="status">読取: {streamStatus}</p>{/if}
+        <HubApplySection apply={hubApply} />
       </div>
     </details>
     <ServerEntry host={serverHost} settings={serverSettings} />
@@ -287,6 +310,7 @@
   connectionStatus={hubBadge}
 />
 <CloseConfirm />
+<HubApplyConfirm apply={hubApply} />
 
 <style>
   .native-controls {
