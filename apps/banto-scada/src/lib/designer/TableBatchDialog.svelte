@@ -4,6 +4,7 @@
   import {
     confirmationBinding,
     confirmationStale,
+    HUB_ARRIVED_TEXT,
     reasonText,
   } from "../operation";
   import type { Project } from "../project";
@@ -132,12 +133,22 @@
    * 確認を開いたときの読取りの Hub（§7.1 の 7）。全行に同じ組を載せる。保留
    * （null）なら実行できない。確認の間に変われば小窓を閉じて送らない。
    */
-  const seen = untrack(() => confirmationBinding(host));
+  let seen = $state(untrack(() => confirmationBinding(host)));
+  /** 保留で開いた確認に、後から届いた読取りの組。操作員が確かめるまで結び付けない。 */
+  const arrived = $derived(
+    phase === "confirm" && seen === null ? confirmationBinding(host) : null,
+  );
+  function bindArrived() {
+    const now = confirmationBinding(host);
+    if (phase === "confirm" && seen === null && now) seen = now;
+  }
   $effect(() => {
     if (phase === "confirm" && seen !== null && confirmationStale(host, seen))
       untrack(() => onclose());
   });
-  const hubPending = $derived(seen === null ? reasonText("hub_pending") : null);
+  const hubPending = $derived(
+    seen === null && !arrived ? reasonText("hub_pending") : null,
+  );
   const canExecute = $derived(
     phase === "confirm" &&
       plan.ok &&
@@ -245,6 +256,12 @@
         </p>{/if}
       {#if hubPending}<p class="note" role="status" data-table-batch-hub>
           {hubPending}
+        </p>{/if}
+      {#if arrived}<p class="note" role="status" data-table-batch-arrived>
+          {HUB_ARRIVED_TEXT}
+          <button type="button" data-table-batch-bind onclick={bindArrived}
+            >確かめる</button
+          >
         </p>{/if}
     {:else if running}
       <p class="progress" role="status" data-table-batch-progress>

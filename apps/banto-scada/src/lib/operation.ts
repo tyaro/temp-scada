@@ -462,6 +462,10 @@ export function confirmationStale(
 export const STALE_CONFIRMATION_TEXT =
   "確認の間に Hub が変わりました。送っていません。新しい値で確かめ直してください";
 
+/** 読取りの保留で開いた一括の確認に、後から Hub の値が届いたときの文（自動では結び付けない）。 */
+export const HUB_ARRIVED_TEXT =
+  "Hub の値が届きました。行を確かめてから実行してください";
+
 /** ボタンか入力か。どちらか 1 つだけを送る。 */
 export type OperationChoice = { buttonIndex: number } | { input: string };
 
