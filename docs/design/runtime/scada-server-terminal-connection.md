@@ -234,9 +234,15 @@ S9b の文書の元の決めごとは消さず、置き換えたことと日付�
 - 書込みの中継（server の書き用キー、`hub_mismatch` の照合）。
 - 共有の端末の書込みの前の `checked_hub_id`（端末自身の Hub の読取りの接続を使う。届かないと `hub_unsupported`）。
 
+実装済み（段階 1 のうち PR-R1〜R3）:
+
+- R1: server の Hub の読取りと問い合わせの口（`hub_read.rs`、`HubLink`・Hub の世代、`GET /api/v1/hub/catalog`・`POST /api/v1/hub/read`）。
+- R2: 値の購読の口（`values.rs`、`GET /api/v1/values`、Hub の購読 1 本・間引き・上限）。
+- R3: 端末の host の読取りの付け替え。Runtime（埋め込み・共有の端末とも）は値の口だけで読み、Hub を直接購読しない。server の読み手は保存済みの Hub の記録から渡し、「Hub 切断」では止めない。Editor の Tag Browser・catalog・プレビューは直接の読取りのまま。
+
 未実装（この文書の段階 1〜4）:
 
-- server の Hub の購読・読み用キー・catalog の中継・値の購読の口・Hub とのつながりの状態。
+- 段階 1 の残り: 書込みの検査の付け替え（R4、今の `checked_hub_id` は端末の直接の読取り）、確認と Hub の結び付けと画面（R5）、Editor で動く server の書込みの中継（§7.1 の 5、別 PR）。
 - 見つける仕組み（mDNS など）と防火壁の手順。
 - 照合の番号・承認待ち・承認の画面と記録。
 - ブラウザの端末（小さな認証局・URL と QR・cookie の鍵）。

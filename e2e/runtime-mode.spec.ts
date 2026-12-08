@@ -1005,7 +1005,65 @@ test("without a saved Hub it asks to connect in Editor and has no endpoint field
   await expect(page.locator("#hub-endpoint")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "再接続" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "運転表示" })).toBeVisible();
-  expect(await calls(page)).not.toContain("runtime_read_start");
+  // The values come through scada-server (PR-R3): the read starts anyway.
+  await expect.poll(() => calls(page)).toContain("runtime_read_start");
+});
+
+test("a shared terminal reads through its server without a Hub connection and says why there are no values (PR-R3)", async ({
+  page,
+}) => {
+  await mockRuntimeHost(page, {
+    server: {
+      mode: "shared",
+      state: "connected",
+      target: {
+        url: "https://192.168.0.10:8740",
+        serviceId: SERVER_EMBEDDED.server.serviceId,
+      },
+      terminalId: "t-b",
+      server: SERVER_EMBEDDED.server,
+    },
+  });
+  await page.goto("/runtime.html");
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as any).__runtimeHost.starts.length),
+    )
+    .toBe(1);
+  expect(await calls(page)).not.toContain("runtime_hub_connect");
+  await expect(page.locator("[data-hub-status]")).toHaveCount(0);
+  const subscriptionId = await page.evaluate(
+    () => (window as any).__runtimeHost.starts[0].subscriptionId,
+  );
+  // The server does not reach its Hub: no values, and the reason.
+  const update = structuredClone(
+    fixtures.find((item) => item.name === "good")!.update,
+  ) as any;
+  update.sequence = 1;
+  update.sdkGeneration = null;
+  for (const view of [update.text, update.slots]) {
+    view.connection = "reconnecting";
+    view.lastError = "hub_unreachable";
+    view.metadataReady = false;
+  }
+  for (const name of Object.keys(update.text.readings))
+    update.text.readings[name] = { state: "disconnected" };
+  update.text.provenance = {};
+  for (const slot of update.slots.slots) {
+    slot.provenance = null;
+    if (slot.externalName) slot.reading = { state: "disconnected" };
+  }
+  await page.evaluate(
+    ({ subscriptionId, update }) =>
+      (window as any).__runtimeHost.emit("scada:read", {
+        subscriptionId,
+        update,
+      }),
+    { subscriptionId, update },
+  );
+  await expect(page.locator("[data-runtime-stream]")).toHaveText(
+    "読取: server から Hub に届きません",
+  );
 });
 
 for (const [alarm, text] of [
