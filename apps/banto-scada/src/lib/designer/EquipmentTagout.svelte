@@ -100,7 +100,14 @@
   >
 {:else if view.kind === "unknown"}
   <span class="tag-unknown-row"
-    ><span
+    >{#if view.placeable}<!-- 照合待ちでも server は掛け外しを受ける（#505 オーナー、S9b-5 受入 段 32）。 --><button
+        type="button"
+        class="tag-button"
+        data-tagout-place
+        aria-label="札を掛ける"
+        title="札を掛ける"
+        onclick={openPlace}>札</button
+      >{/if}<span
       class="tag-unknown"
       data-tagout-unknown
       title={view.reason}
@@ -128,6 +135,9 @@
   {locked}
   {refresh}
   currentTags={() =>
+    // 照合待ち（unknown）は `null` のまま。掛ける入口の可否（placeable）とは別で、
+    // 消失した応答の再確認は、照合待ちの一覧では「外す要求がもう効かない」と
+    // 断定せず、控えを残す。
     view.kind === "tagged" ? [view.tag] : view.kind === "clear" ? [] : null}
 />
 

@@ -336,8 +336,13 @@ export type EquipmentTagView =
   | { kind: "clear" }
   /** 札が掛かっている。操作の行は押せず、札の印を出す。 */
   | { kind: "tagged"; tag: EquipmentTag; checkable: boolean }
-  /** 札を確かめられない（server に届かない・照合待ち・読めない）。 */
-  | { kind: "unknown"; reason: string };
+  /**
+   * 札を確かめられない（server に届かない・照合待ち・読めない）。`placeable` は
+   * 一覧を読めて照合待ちのとき（server は照合待ちの間も掛け外しを受ける、
+   * #505 オーナー）。そのときは「札」のボタンも出して掛け直せるようにする
+   * （S9b-5 受入 段 32）。書込みは照合済みを記録するまで止まったまま。
+   */
+  | { kind: "unknown"; reason: string; placeable: boolean };
 
 /**
  * 機器の札の見え方。札は同じ Project の機器の id で当てる。札の状態を信じて
@@ -351,7 +356,11 @@ export function equipmentTagView(
 ): EquipmentTagView {
   if (snapshot.kind === "loading") return { kind: "loading" };
   if (snapshot.kind === "failed") {
-    return { kind: "unknown", reason: tagoutErrorText(snapshot.error) };
+    return {
+      kind: "unknown",
+      reason: tagoutErrorText(snapshot.error),
+      placeable: false,
+    };
   }
   const { list } = snapshot;
   const tag = list.tags.find(
@@ -360,7 +369,11 @@ export function equipmentTagView(
   const checkable = list.tagout.state === "ready";
   if (tag) return { kind: "tagged", tag, checkable };
   if (!checkable)
-    return { kind: "unknown", reason: tagoutStateText(list.tagout) };
+    return {
+      kind: "unknown",
+      reason: tagoutStateText(list.tagout),
+      placeable: list.tagout.state === "needs_reconcile",
+    };
   // 知らせを受けられると確かめるまで・知らせの後の読み直しが済むまでは、
   // 札の無い一覧を信じて押させない（#491・#494 オーナー）。
   if (!snapshot.tracking || snapshot.rereading) return { kind: "loading" };
