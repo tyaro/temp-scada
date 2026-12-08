@@ -1487,7 +1487,7 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     const rows = page.getByRole("region", { name: "機器の操作" });
     await expect(rows).toBeVisible();
     await expect(rows.locator("[data-operation-disabled]")).toHaveText(
-      "Hub を読めないか、Hub が書込みに対応していません",
+      "Hub が書込みに対応していません",
     );
     await expect(rows.locator("[data-operation-banner]")).toHaveCount(0);
     await expect(rows.getByRole("button", { name: "運転" })).toBeDisabled();
@@ -1499,7 +1499,7 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     test(`a server running in Editor disables every row with why (S9b-5c, view ${operation})`, async ({
       page,
     }) => {
-      // Hub を読めない共有の端末（hubUnsupported）でも server の理由を先に出す
+      // Hub の理由（hubUnsupported）より server の理由を先に出す
       // （S9b-5 受入 気づき 1）。
       await mockRuntimeHost(page, {
         operation,

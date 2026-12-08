@@ -67,8 +67,8 @@ pub async fn operation_write_batch<R: Runtime>(
     );
     // The rows go through the server one at a time (S9b-5b), with the
     // client taken once for the batch.
-    let relay = server.relay().await;
-    let context = write_context(&mode, &startup, &auth, &host, log, relay);
+    let (relay, reader) = server.terminal().await;
+    let context = write_context(&mode, &startup, &auth, &host, log, relay, reader);
     let keeper = operations.batch_keeper();
     Ok(operation_write::operation_write_batch_kept(&context, &request, &control, keeper).await)
 }

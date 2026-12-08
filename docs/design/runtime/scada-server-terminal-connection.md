@@ -233,17 +233,18 @@ S9b の文書の元の決めごとは消さず、置き換えたことと日付�
 - `crates/scada-server` の core・HTTP の口（`identity`・`status`・`terminals/register`・`events`・`tagout`・`writes`）。
 - 登録の符号による端末の登録と端末の鍵、LAN の HTTPS・WSS と自己署名の証明書、端末の側の指紋と `serviceId` の照合（S9b §5.1）。
 - 書込みの中継（server の書き用キー、`hub_mismatch` の照合）。
-- 共有の端末の書込みの前の `checked_hub_id`（端末自身の Hub の読取りの接続を使う。届かないと `hub_unsupported`）。
+- 共有の端末の書込みの前の Hub の確かめ（S9b-5b の `checked_hub_id` は端末自身の Hub の読取りの接続を使い、届かないと `hub_unsupported` だった。R4 で server への問い合わせに替えた。届かないと `hub_unreachable`）。
 
-実装済み（段階 1 のうち PR-R1〜R3）:
+実装済み（段階 1 のうち PR-R1〜R4）:
 
 - R1: server の Hub の読取りと問い合わせの口（`hub_read.rs`、`HubLink`・Hub の世代、`GET /api/v1/hub/catalog`・`POST /api/v1/hub/read`）。
 - R2: 値の購読の口（`values.rs`、`GET /api/v1/values`、Hub の購読 1 本・間引き・上限）。
 - R3: 端末の host の読取りの付け替え。Runtime（埋め込み・共有の端末とも）は値の口だけで読み、Hub を直接購読しない。server の読み手は保存済みの Hub の記録から渡し、「Hub 切断」では止めない。Editor の Tag Browser・catalog・プレビューは直接の読取りのまま。
+- R4: 書込みの検査の付け替え。段階 4 の catalog と段階 8 の条件・`hubId` の問い直しを server の `GET /api/v1/hub/catalog`・`POST /api/v1/hub/read` から取り、段階 4 と段階 8 の `hubId` と世代が同じでなければ送らない（`hub_mismatch`）。server の `hub_unreachable`・`hub_key_invalid`・`hub_no_reader` を書込みの理由にそのまま使い、`hub_changed` は `hub_mismatch` に写す。`hub_unsupported` は server が Hub に問えて契約が無いときだけ。共有の端末は Hub の記録を持たずに照会・単発・一括の書込みを通せる。
 
 未実装（この文書の段階 1〜4）:
 
-- 段階 1 の残り: 書込みの検査の付け替え（R4、今の `checked_hub_id` は端末の直接の読取り）、確認と Hub の結び付けと画面（R5）、Editor で動く server の書込みの中継（§7.1 の 5、別 PR）。
+- 段階 1 の残り: 確認と Hub の結び付けと画面（R5）、Editor で動く server の書込みの中継（§7.1 の 5、別 PR）。
 - 見つける仕組み（mDNS など）と防火壁の手順。
 - 照合の番号・承認待ち・承認の画面と記録。
 - ブラウザの端末（小さな認証局・URL と QR・cookie の鍵）。

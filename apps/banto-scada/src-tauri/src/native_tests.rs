@@ -600,7 +600,7 @@ fn live_with_values(packet: &Value) -> bool {
 }
 
 /// Gives the window's server its reader from a record of `hub`.
-fn give_reader(app: &tauri::App<tauri::test::MockRuntime>, hub: &MockHub) {
+pub(crate) fn give_reader(app: &tauri::App<tauri::test::MockRuntime>, hub: &MockHub) {
     let host = app.state::<NativeHost>();
     tauri::async_runtime::block_on(async {
         assert!(host

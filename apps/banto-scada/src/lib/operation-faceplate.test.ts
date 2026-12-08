@@ -83,7 +83,7 @@ describe("faceplateNotice", () => {
         runtime,
       ),
     ).toEqual({
-      disabled: "Hub を読めないか、Hub が書込みに対応していません",
+      disabled: "Hub が書込みに対応していません",
       banner: null,
     });
   });
@@ -303,9 +303,20 @@ describe("host", () => {
     expect((await at(async () => "no_writer").view("e")).blocked).toBe(
       "server_no_writer",
     );
+    // The Hub's reasons the server answers (PR-R4) come after it too.
+    for (const hub of ["hub_unreachable", "hub_key_invalid", "hub_no_reader"]) {
+      invoke.mockResolvedValueOnce({ ...view, blocked: hub });
+      expect((await at(async () => "no_writer").view("e")).blocked, hub).toBe(
+        "server_no_writer",
+      );
+    }
     invoke.mockResolvedValueOnce({ ...view, blocked: "hub_unsupported" });
     expect((await at(async () => "ready").view("e")).blocked).toBe(
       "hub_unsupported",
+    );
+    invoke.mockResolvedValueOnce({ ...view, blocked: "hub_unreachable" });
+    expect((await at(async () => "ready").view("e")).blocked).toBe(
+      "hub_unreachable",
     );
     expect(reasonText("server_in_editor")).toContain("Editor で動いている");
   });

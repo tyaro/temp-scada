@@ -73,8 +73,9 @@ export function createOperationHost(
         writer ? writer().catch(() => undefined) : undefined,
       ]);
       // 書込みは server を通るので、server の理由（Editor で動いている・書き手
-      // が無い）は Hub の理由より先に出す（S9b-5 受入 気づき 1: Hub を読めない
-      // 共有の端末で `hub_unsupported` が server の理由を隠した）。
+      // が無い）は Hub の理由より先に出す（S9b-5 受入 気づき 1）。PR-R4 から
+      // 端末は Hub を直接読まず、Hub の理由も server が答えるが、書き手が無ければ
+      // Hub が読めても書けないので、順は残す。
       const block =
         !view.blocked || HUB_REASONS.has(view.blocked)
           ? serverWriterBlock(now)
@@ -87,12 +88,15 @@ export function createOperationHost(
 }
 
 /**
- * 照会の `blocked` のうち、この端末が読む Hub の理由。server の書き手の理由が
- * あればそちらを先に出す。
+ * 照会の `blocked` のうち、server が Hub に問うて答えた Hub の理由（PR-R4）。
+ * server の書き手の理由があればそちらを先に出す。
  */
 const HUB_REASONS: ReadonlySet<string> = new Set([
   "hub_unsupported",
   "hub_unidentified",
+  "hub_unreachable",
+  "hub_key_invalid",
+  "hub_no_reader",
 ]);
 
 /**
