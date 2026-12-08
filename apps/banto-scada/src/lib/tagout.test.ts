@@ -100,6 +100,38 @@ describe("equipmentTagView", () => {
     expect(tagBlockText(other)).toContain("照合");
   });
 
+  it("lets the equipment be tagged while the server waits for reconciling (S9b-5 段 32)", () => {
+    // server は照合待ちの間も掛け外しを受ける（#505 オーナー）。
+    const reconciling: TagList = {
+      tagout: { state: "needs_reconcile", cause: "restored" },
+      tags: [],
+    };
+    expect(equipmentTagView(loaded(reconciling), "p1", "e1")).toMatchObject({
+      kind: "unknown",
+      placeable: true,
+    });
+    // 知らせを受けられる前でも、照合待ちと読めた一覧なら掛けられる（重なれば server が拒む）。
+    expect(
+      equipmentTagView(loaded(reconciling, false), "p1", "e1"),
+    ).toMatchObject({ kind: "unknown", placeable: true });
+    // 札の記録を読めない・届かないときは掛けられない。
+    const unavailable: TagList = {
+      tagout: { state: "unavailable", message: "x" },
+      tags: [],
+    };
+    expect(equipmentTagView(loaded(unavailable), "p1", "e1")).toMatchObject({
+      kind: "unknown",
+      placeable: false,
+    });
+    expect(
+      equipmentTagView(
+        { kind: "failed", error: { code: "unreachable", message: "" } },
+        "p1",
+        "e1",
+      ),
+    ).toMatchObject({ kind: "unknown", placeable: false });
+  });
+
   it("blocks the operation rows unless the equipment is clear", () => {
     expect(tagBlockText({ kind: "clear" })).toBeNull();
     expect(tagBlockText({ kind: "loading" })).not.toBeNull();

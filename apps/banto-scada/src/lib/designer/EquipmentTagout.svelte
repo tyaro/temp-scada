@@ -100,7 +100,14 @@
   >
 {:else if view.kind === "unknown"}
   <span class="tag-unknown-row"
-    ><span
+    >{#if view.placeable}<!-- 照合待ちでも server は掛け外しを受ける（#505 オーナー、S9b-5 受入 段 32）。 --><button
+        type="button"
+        class="tag-button"
+        data-tagout-place
+        aria-label="札を掛ける"
+        title="札を掛ける"
+        onclick={openPlace}>札</button
+      >{/if}<span
       class="tag-unknown"
       data-tagout-unknown
       title={view.reason}
@@ -128,7 +135,11 @@
   {locked}
   {refresh}
   currentTags={() =>
-    view.kind === "tagged" ? [view.tag] : view.kind === "clear" ? [] : null}
+    view.kind === "tagged"
+      ? [view.tag]
+      : view.kind === "clear" || (view.kind === "unknown" && view.placeable)
+        ? []
+        : null}
 />
 
 <style>

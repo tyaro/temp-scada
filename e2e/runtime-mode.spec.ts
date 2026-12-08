@@ -2863,6 +2863,41 @@ test.describe("the faceplate's tag-out (#315 T3b)", () => {
     await expect(remove.getByRole("button", { name: "外す" })).toBeEnabled();
   });
 
+  test("a tag can be placed again while the server waits for reconciling (S9b-5 段 32, #505)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.addInitScript(() => {
+      (window as any).__runtimeHost.tagoutState = {
+        state: "needs_reconcile",
+        cause: "restored",
+      };
+    });
+    await page.goto("/runtime.html");
+    await page.locator(pump).first().click();
+    const rows = page.getByRole("region", { name: "機器の操作" });
+    // 照合待ちは「札を確かめられません」と一緒に掛ける入口を出す。
+    await expect(rows.locator("[data-tagout-unknown]")).toHaveText(
+      "札を確かめられません",
+    );
+    await expect(rows.locator("[data-operation-disabled]")).toContainText(
+      "照合を待っています",
+    );
+    await rows.getByRole("button", { name: "札を掛ける" }).click();
+    const place = page.getByRole("dialog", { name: "札を掛ける" });
+    await expect(place.locator("[data-tagout-locked]")).toHaveCount(0);
+    await place.locator("[data-tagout-reason]").fill("掛け直し");
+    await place.getByRole("button", { name: "掛ける" }).click();
+    await expect(place).toBeHidden();
+    // 掛け直した札を出し、照合済みまで操作の行は押せないまま。
+    await expect(rows.locator("[data-tagout-tag]")).toHaveAccessibleName(
+      "札: 未ログイン・掛け直し",
+    );
+    await expect(
+      rows.getByRole("button", { name: "運転", exact: true }),
+    ).toBeDisabled();
+  });
+
   test("tags that cannot be read stop the rows", async ({ page }) => {
     await mockRuntimeHost(page, { operation: "ready" });
     await page.addInitScript(() => {
