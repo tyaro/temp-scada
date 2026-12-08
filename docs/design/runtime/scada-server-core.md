@@ -69,7 +69,7 @@
 | `GET /api/v1/terminals`・`DELETE /api/v1/terminals/{id}` | 登録した端末の一覧・失効                                          | server の端末の操作（§3 の 6）    |
 | `GET /api/v1/events`（WebSocket）                        | `snapshot` と変化（`seq`）                                        | 端末の鍵                          |
 
-札の口（掛ける・外す・一覧・送ってよいか・履歴）は T1 で `/api/v1/tagout/…` に（形は札掛けの §10 の T1 で決めたこと）、書込みの中継の口は S9b-5 で `/api/v1/writes` に足す（§6）。誤りのコードは札掛けの `tagged_out`・`tag_unknown`・`already_tagged`・`unknown_equipment`・`tag_changed`・`record_failed` に、この文書の `auth_unavailable`・`unknown_terminal`・`wrong_service`・`hub_unavailable` を足す。
+札の口（掛ける・外す・一覧・送ってよいか・履歴）は T1 で `/api/v1/tagout/…` に（形は札掛けの §10 の T1 で決めたこと）、書込みの中継の口は S9b-5 で `/api/v1/writes` に足す（§6）。誤りのコードは札掛けの `tagged_out`・`tag_unknown`・`already_tagged`・`unknown_equipment`・`tag_changed`・`record_failed` に、この文書の `auth_unavailable`・`unknown_terminal`・`wrong_service`・`hub_unavailable` を足す。S9b-5a で書込みの中継の `write_uncertain`・`already_relayed`・`section_timeout` を足した（§7）。
 
 ### 5.1 LAN の経路の TLS（#479 オーナー）
 
