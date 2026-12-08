@@ -6,6 +6,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# S9b-5a: the server's Hub writer (`RestHubWriter`) uses the same client and
+# write options as the terminal's write today.
+banto-tagclient.workspace = true
 # S9b-3: the HTTP router (`http`) and the HTTP client. The router is built
 # here and bound by the host (design §3-2).
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }

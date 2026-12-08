@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::api::{ServerEvent, StatusResponse};
 use crate::core::{Shared, Subscription};
 use crate::error::{ErrorBody, ErrorCode, ServerError};
+use crate::relay::{relay_write, WriteRequest, WriteResult};
 use crate::tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck,
 };
@@ -54,6 +55,16 @@ pub trait ServerClient: Send + Sync {
         &self,
         limit: u32,
     ) -> impl Future<Output = Result<Vec<TagEvent>, ServerError>> + Send;
+
+    /// `POST /api/v1/writes`: relays one write to the Hub (S9b-5a, design
+    /// §6). A write that was sent answers `accepted`, `rejected` or
+    /// `uncertain`; one refused before any send is an error. An answer lost
+    /// after the request may have reached the server is `write_uncertain`:
+    /// the caller records it so and never sends it again.
+    fn write(
+        &self,
+        request: &WriteRequest,
+    ) -> impl Future<Output = Result<WriteResult, ServerError>> + Send;
 }
 
 /// The events of one subscription.
@@ -101,12 +112,12 @@ impl ServerClient for InProcessClient {
 
     async fn place_tag(&self, request: &PlaceTag) -> Result<EquipmentTag, ServerError> {
         let request = through_wire(request)?;
-        wire_result(self.shared.place_tag(&Caller::Embedded, &request))
+        wire_result(self.shared.place_tag(&Caller::Embedded, &request).await)
     }
 
     async fn remove_tag(&self, request: &RemoveTag) -> Result<EquipmentTag, ServerError> {
         let request = through_wire(request)?;
-        wire_result(self.shared.remove_tag(&Caller::Embedded, &request))
+        wire_result(self.shared.remove_tag(&Caller::Embedded, &request).await)
     }
 
     async fn check_write(&self, request: &CheckWrite) -> Result<WriteCheck, ServerError> {
@@ -116,6 +127,12 @@ impl ServerClient for InProcessClient {
 
     async fn tag_history(&self, limit: u32) -> Result<Vec<TagEvent>, ServerError> {
         wire_result(self.shared.tag_history(limit))
+    }
+
+    async fn write(&self, request: &WriteRequest) -> Result<WriteResult, ServerError> {
+        let request = through_wire(request)?;
+        let shared = Arc::clone(&self.shared);
+        wire_result(relay_write(shared, &Caller::Embedded, request).await)
     }
 }
 

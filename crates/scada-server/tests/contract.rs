@@ -20,7 +20,8 @@ use scada_server::{
     ServerClient, ServerConfig, ServerCore, ServerError, ServerEvent, ServerPhase, ServerState,
     SubscriptionCursor, SERVICE_FILE,
 };
-use support::TempProfile;
+use scada_server::{RelayOutcome, WriteValue};
+use support::{write_request, MockHub, TempProfile};
 
 /// A started core and a client connected to it.
 struct Running<C> {
@@ -453,6 +454,78 @@ async fn tags_are_placed_checked_and_removed<F: Fixture>(fixture: &F) {
 }
 
 // ---- the in-process client ----
+
+async fn writes_are_relayed_or_refused<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let running = fixture.start(profile.config()).await.expect("start");
+    let (core, client) = (&running.core, &running.client);
+
+    // No writer yet: refused, nothing sent.
+    let error = refused(
+        client.write(&write_request("e1", "T1", "w-1")).await,
+        "without a writer",
+    );
+    assert_eq!(error.code, ErrorCode::HubUnavailable);
+
+    let hub = MockHub::accepting();
+    core.set_hub_writer(Some(hub.writer()));
+    let mut request = write_request("e1", "T1", "w-2");
+    request.value = WriteValue::Bool(true);
+    let result = client.write(&request).await.expect("write");
+    assert_eq!(result.outcome, RelayOutcome::Accepted);
+    assert_eq!(result.audit_id, Some(7));
+    let records = core.write_records(10).expect("records");
+    assert_eq!(records[0].id, result.relay_id);
+    assert_eq!(records[0].terminal.name, fixture.terminal_name());
+    assert_eq!(records[0].value, WriteValue::Bool(true));
+    let sent = hub.calls();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].on_behalf_of,
+        format!("山田（{}）", fixture.terminal_name())
+    );
+
+    let error = refused(client.write(&request).await, "the same record id");
+    assert_eq!(error.code, ErrorCode::AlreadyRelayed);
+
+    client
+        .place_tag(&PlaceTag {
+            project_id: "project-1".into(),
+            project_digest: "sha256:0".into(),
+            equipment_id: "e1".into(),
+            equipment_code: "P-101".into(),
+            targets: vec!["T1".into()],
+            reason: "点検中".into(),
+        })
+        .await
+        .expect("place");
+    let error = refused(
+        client.write(&write_request("e1", "T1", "w-3")).await,
+        "tagged out",
+    );
+    assert_eq!(error.code, ErrorCode::TaggedOut);
+    let error = refused(
+        client.write(&write_request("e1", "T1", "bad id")).await,
+        "an invalid record id",
+    );
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    assert_eq!(hub.calls().len(), 1, "nothing else reached the Hub");
+}
+
+#[tokio::test]
+async fn in_process_writes_are_relayed_or_refused() {
+    writes_are_relayed_or_refused(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn http_writes_are_relayed_or_refused() {
+    writes_are_relayed_or_refused(&HttpFixture).await;
+}
+
+#[tokio::test]
+async fn tls_writes_are_relayed_or_refused() {
+    writes_are_relayed_or_refused(&TlsFixture).await;
+}
 
 #[tokio::test]
 async fn in_process_a_second_start_on_the_same_profile_is_refused() {

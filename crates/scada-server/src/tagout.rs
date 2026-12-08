@@ -900,7 +900,7 @@ fn read_revision(dir: &Path) -> Result<Option<i64>, ServerError> {
     }
 }
 
-fn valid_field<'a>(name: &str, value: &'a str) -> Result<&'a str, ServerError> {
+pub(crate) fn valid_field<'a>(name: &str, value: &'a str) -> Result<&'a str, ServerError> {
     let chars = value.chars().count();
     if chars == 0 || chars > MAX_TAG_FIELD_CHARS || value.chars().any(char::is_control) {
         return Err(invalid(format!(

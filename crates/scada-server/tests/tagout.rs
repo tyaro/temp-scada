@@ -37,6 +37,7 @@ async fn tags_are_mirrored_by_the_subscription_in_order() {
     let client = core.client();
     let tag = core
         .place_tag(&Caller::Embedded, &place("e1", &["T1"]))
+        .await
         .unwrap();
     assert_eq!(tag.placed_by, UNAUTHENTICATED_USER);
     assert_eq!(tag.placed_from.name, EMBEDDED_TERMINAL_NAME);
@@ -54,6 +55,7 @@ async fn tags_are_mirrored_by_the_subscription_in_order() {
 
     let second = core
         .place_tag(&Caller::Embedded, &place("e2", &[]))
+        .await
         .unwrap();
     core.remove_tag(
         &Caller::Embedded,
@@ -64,6 +66,7 @@ async fn tags_are_mirrored_by_the_subscription_in_order() {
             reason: None,
         },
     )
+    .await
     .unwrap();
     match next(&mut events).await {
         ServerEvent::Change {
@@ -103,12 +106,15 @@ async fn a_registered_terminal_is_recorded_by_its_name_and_a_revoked_one_is_refu
         .unwrap();
     let caller = Caller::Terminal(registered.terminal_id);
 
-    let tag = core.place_tag(&caller, &place("e1", &[])).unwrap();
+    let tag = core.place_tag(&caller, &place("e1", &[])).await.unwrap();
     assert_eq!(tag.placed_from.id, Some(registered.terminal_id));
     assert_eq!(tag.placed_from.name, "B 端末");
 
     core.revoke_terminal(registered.terminal_id).unwrap();
-    let error = core.place_tag(&caller, &place("e2", &[])).unwrap_err();
+    let error = core
+        .place_tag(&caller, &place("e2", &[]))
+        .await
+        .unwrap_err();
     assert_eq!(error.code, ErrorCode::UnknownTerminal);
     // Not recorded: the server does not know who asked.
     assert_eq!(core.tag_history(10).unwrap().len(), 1);
@@ -120,6 +126,7 @@ async fn tags_survive_a_restart_of_the_core_and_a_stopped_core_refuses() {
     let core = ServerCore::start(profile.config()).unwrap();
     let tag = core
         .place_tag(&Caller::Embedded, &place("e1", &["T1"]))
+        .await
         .unwrap();
     core.stop();
 
@@ -314,6 +321,7 @@ async fn a_request_without_a_key_is_answered_before_its_body_arrives() {
         http::TAGOUT_PLACE_PATH,
         http::TAGOUT_REMOVE_PATH,
         http::TAGOUT_CHECK_PATH,
+        http::WRITES_PATH,
     ] {
         let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
         // The body announces 1000 bytes and sends one; the connection stays

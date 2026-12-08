@@ -5,8 +5,7 @@ use serde::{Deserialize, Serialize};
 /// Error codes of the server API (design §5). Each maps to
 /// `{ "error": { "code": "<snake_case>", "message": "..." } }`.
 ///
-/// Only the codes the current stage produces are listed; the tag-out codes
-/// (T1) and the relay codes (S9b-5) are added with them.
+/// Only the codes the current stage produces are listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
@@ -73,6 +72,16 @@ pub enum ErrorCode {
     /// The request names another Project than the terminal's applied one
     /// (or none is applied). Produced by the terminal's host (#315 T1b2).
     ProjectChanged,
+    /// The server has no Hub write key (or no way to reach the Hub), so
+    /// the write was not sent (S9b-5a, design §6-4).
+    HubUnavailable,
+    /// The write may have reached the Hub but its answer was not received:
+    /// the connection to the server was lost or timed out after the request
+    /// was sent. Produced by the client (design §6-4); never sent again.
+    WriteUncertain,
+    /// The terminal already asked a write with this correlation id; the
+    /// server never sends a write twice (S9b-5a).
+    AlreadyRelayed,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -105,6 +114,9 @@ impl ErrorCode {
             Self::AuthUnavailable => "auth_unavailable",
             Self::UnknownEquipment => "unknown_equipment",
             Self::ProjectChanged => "project_changed",
+            Self::HubUnavailable => "hub_unavailable",
+            Self::WriteUncertain => "write_uncertain",
+            Self::AlreadyRelayed => "already_relayed",
             Self::Internal => "internal",
         }
     }

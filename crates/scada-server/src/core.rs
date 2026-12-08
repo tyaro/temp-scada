@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tokio::sync::{broadcast, watch};
 
@@ -12,6 +12,10 @@ use crate::exclusive::ProfileLock;
 use crate::ids::{InstanceId, ServiceId, TerminalId};
 use crate::lan::{self, LanListen};
 use crate::profile::ServerProfile;
+use crate::relay::{
+    self, GatePass, HubWriter, Turn, WriteGate, WriteRequest, WriteResult, WriterSlot,
+};
+use crate::relay_log::{RelayLog, RelayRecord};
 use crate::tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, TagTerminal, Tagout,
     WriteCheck, EMBEDDED_TERMINAL_NAME, MAX_TAG_HISTORY_ROWS, UNAUTHENTICATED_USER,
@@ -30,6 +34,10 @@ pub struct ServerConfig {
     pub profile_dir: PathBuf,
     /// Changes buffered per subscriber; at least 1.
     pub event_capacity: usize,
+    /// The upper bound of a relayed write's section under the write gate
+    /// (S9b-5a, design §6-8). The product keeps
+    /// [`crate::WRITE_SECTION_BOUND`]; tests shorten it.
+    pub write_section_bound: Duration,
 }
 
 impl ServerConfig {
@@ -37,6 +45,7 @@ impl ServerConfig {
         Self {
             profile_dir: profile_dir.into(),
             event_capacity: DEFAULT_EVENT_CAPACITY,
+            write_section_bound: relay::WRITE_SECTION_BOUND,
         }
     }
 }
@@ -69,6 +78,14 @@ pub(crate) struct Shared {
     certificate_changes: watch::Sender<u64>,
     // Bumped after every published tag change (#315 T3a).
     tag_changes: watch::Sender<u64>,
+    // The one server-wide exclusion of relayed writes and tag operations
+    // (S9b-5a, design §6-8). Taken before `tagout` and `relay`.
+    write_gate: Arc<WriteGate>,
+    // The relay record (`relay.db`).
+    relay: Mutex<RelayLog>,
+    // The server's Hub writer; none refuses writes with `hub_unavailable`.
+    hub_writer: WriterSlot,
+    write_section_bound: Duration,
     // Set before `live` is cleared; subscriptions check it so that a stop
     // also discards the events they have not read yet.
     stopped: Arc<AtomicBool>,
@@ -98,6 +115,8 @@ impl ServerCore {
         let terminals = Registry::open(profile.dir())?;
         // Never fails: a tag store that cannot be used answers `tag_unknown`.
         let tagout = Tagout::open(profile.dir());
+        // Never fails: a record that cannot be used refuses writes.
+        let relay = RelayLog::open(profile.dir());
         let state = ServerState {
             tagout: tagout.state().clone(),
             tags: tagout.tags().to_vec(),
@@ -119,6 +138,10 @@ impl ServerCore {
             lan: Mutex::new(LanState::default()),
             certificate_changes: watch::channel(0).0,
             tag_changes: watch::channel(0).0,
+            write_gate: Arc::new(WriteGate::default()),
+            relay: Mutex::new(relay),
+            hub_writer: WriterSlot::default(),
+            write_section_bound: config.write_section_bound,
             stopped: Arc::new(AtomicBool::new(false)),
         });
         Ok(Self {
@@ -190,23 +213,54 @@ impl ServerCore {
     /// Places a tag on an equipment (#315 T1). The request carries what the
     /// caller's host resolved from its applied Project (2026-12-07 owner).
     /// Only the commissioning phase places tags (`auth_unavailable`
-    /// otherwise), as the user `未ログイン`.
-    pub fn place_tag(
+    /// otherwise), as the user `未ログイン`. The tag is established under
+    /// the write gate: after the write holding it is answered, before every
+    /// waiting write (S9b-5a, design §6-8).
+    pub async fn place_tag(
         &self,
         caller: &Caller,
         request: &PlaceTag,
     ) -> Result<EquipmentTag, ServerError> {
-        self.shared.place_tag(caller, request)
+        self.shared.place_tag(caller, request).await
     }
 
     /// Removes the tag shown to the caller (`tag_changed` if it is not the
     /// equipment's tag any more).
-    pub fn remove_tag(
+    pub async fn remove_tag(
         &self,
         caller: &Caller,
         request: &RemoveTag,
     ) -> Result<EquipmentTag, ServerError> {
-        self.shared.remove_tag(caller, request)
+        self.shared.remove_tag(caller, request).await
+    }
+
+    /// Relays a write to the Hub (S9b-5a, design §6): the tag-out check,
+    /// the relay row and the Hub request under the write gate.
+    pub async fn write(
+        &self,
+        caller: &Caller,
+        request: WriteRequest,
+    ) -> Result<WriteResult, ServerError> {
+        relay::relay_write(Arc::clone(&self.shared), caller, request).await
+    }
+
+    /// Sets the server's Hub writer (S9b-5b makes it from the server's
+    /// write key); `None` refuses writes with `hub_unavailable`.
+    pub fn set_hub_writer(&self, writer: Option<Arc<dyn HubWriter>>) {
+        self.shared.hub_writer.set(writer);
+    }
+
+    /// The newest rows of the relay record, at most
+    /// [`crate::MAX_RELAY_RECORD_ROWS`]. An operation of the server's
+    /// terminal.
+    pub fn write_records(&self, limit: u32) -> Result<Vec<RelayRecord>, ServerError> {
+        self.shared.lock_relay().records(limit)
+    }
+
+    /// Tag operations and writes waiting for the write gate now (tests).
+    #[doc(hidden)]
+    pub fn write_gate_waiting(&self) -> (usize, usize) {
+        self.shared.write_gate.waiting()
     }
 
     /// The tags placed now and whether they can be trusted. Reading needs
@@ -311,6 +365,7 @@ impl ServerCore {
         // (#485 owner).
         self.shared.lock_terminals().close();
         self.shared.lock_tagout().close();
+        self.shared.lock_relay().close();
         self.shared.lock_lan().closed = true;
         self.lock.take();
     }
@@ -521,7 +576,7 @@ impl Shared {
 
     /// The terminal a caller is recorded as. A registered terminal must be
     /// active.
-    fn tag_terminal(&self, caller: &Caller) -> Result<TagTerminal, ServerError> {
+    pub(crate) fn tag_terminal(&self, caller: &Caller) -> Result<TagTerminal, ServerError> {
         match caller {
             Caller::Embedded => Ok(TagTerminal {
                 id: None,
@@ -542,24 +597,56 @@ impl Shared {
         }
     }
 
-    pub(crate) fn place_tag(
+    pub(crate) fn write_gate(&self) -> &Arc<WriteGate> {
+        &self.write_gate
+    }
+
+    pub(crate) fn hub_writer(&self) -> Option<Arc<dyn HubWriter>> {
+        self.hub_writer.get()
+    }
+
+    pub(crate) fn section_bound(&self) -> Duration {
+        self.write_section_bound
+    }
+
+    pub(crate) fn lock_relay(&self) -> MutexGuard<'_, RelayLog> {
+        self.relay.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `server_stopped` once the core is stopped.
+    pub(crate) fn running(&self) -> Result<(), ServerError> {
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err(ServerError::stopped());
+        }
+        Ok(())
+    }
+
+    /// The write gate for a tag operation: after the write holding it,
+    /// before every waiting write (design §6-8).
+    async fn tag_turn(&self) -> GatePass {
+        self.write_gate.enter(Turn::Tag).await
+    }
+
+    pub(crate) async fn place_tag(
         &self,
         caller: &Caller,
         request: &PlaceTag,
     ) -> Result<EquipmentTag, ServerError> {
         let terminal = self.tag_terminal(caller)?;
+        let _pass = self.tag_turn().await;
         let mut tagout = self.open_tagout()?;
         let tag = tagout.place(request, UNAUTHENTICATED_USER, self.phase(), &terminal)?;
         let _ = self.change(StateChange::TagPlaced { tag: tag.clone() });
         Ok(tag)
     }
 
-    pub(crate) fn remove_tag(
+    pub(crate) async fn remove_tag(
         &self,
         caller: &Caller,
         request: &RemoveTag,
     ) -> Result<EquipmentTag, ServerError> {
         let terminal = self.tag_terminal(caller)?;
+        let _pass = self.tag_turn().await;
         let mut tagout = self.open_tagout()?;
         let tag = tagout.remove(request, UNAUTHENTICATED_USER, self.phase(), &terminal)?;
         let _ = self.change(StateChange::TagRemoved { tag_id: tag.id });
