@@ -25,7 +25,6 @@ use crate::auth_phase::{AuthHost, Checkpoint};
 #[path = "batch_flow_tests.rs"]
 mod batch_flow_tests;
 use crate::operation_db::{OperationDb, RecordState, WriteState};
-use crate::operation_key::WriteKey;
 
 const READ_KEY: &str = "operation-read-test-only-key";
 const WRITE_KEY: &str = "operation-write-test-only-key";
@@ -102,6 +101,11 @@ struct HubState {
     reply: Mutex<Reply>,
     /// The bodies of the writes that reached the Hub, with their path.
     writes: Mutex<Vec<(String, Value)>>,
+    /// The API key each accepted write request carried, in order.
+    write_keys: Mutex<Vec<String>>,
+    /// Keys the Hub has revoked: a write with one is answered 401 and
+    /// never applied (S9b-5b: the terminal's old key).
+    revoked: Mutex<Vec<String>>,
     catalog_hold: Hold,
     write_hold: Hold,
     /// `GET /api/v1/values` (#311 F4a): `(external name, v, q)` and the
@@ -144,6 +148,8 @@ impl Hub {
             ]),
             reply: Mutex::new(Reply::Status(200, r#"{"audit_id": 42}"#)),
             writes: Mutex::new(Vec::new()),
+            write_keys: Mutex::new(Vec::new()),
+            revoked: Mutex::new(Vec::new()),
             catalog_hold: Hold::default(),
             write_hold: Hold::default(),
             values: Mutex::new(vec![(MODE_TAG, Some(2.0), "good")]),
@@ -270,6 +276,20 @@ async fn serve(mut stream: TcpStream, state: Arc<HubState>) {
         let (status, body) = *state.status.lock().unwrap();
         respond(&mut stream, status, body).await;
     } else if head.starts_with("POST /api/v1/values/") {
+        let key = head
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.trim()
+                    .eq_ignore_ascii_case("authorization")
+                    .then(|| value.trim().trim_start_matches("Bearer ").to_owned())
+            })
+            .unwrap_or_default();
+        if state.revoked.lock().unwrap().contains(&key) {
+            respond(&mut stream, 401, r#"{"error":"unauthorized"}"#).await;
+            return;
+        }
+        state.write_keys.lock().unwrap().push(key);
         let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
         let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
         state.writes.lock().unwrap().push((path, body));
@@ -335,6 +355,11 @@ struct Fixture {
     project: scada_model::Project,
     read: Arc<RestClient>,
     write: Arc<RestClient>,
+    /// The terminal's server (S9b-5b): the write goes through its
+    /// in-process client, and it writes to the loopback Hub with `write`.
+    server: scada_server::ServerCore,
+    /// The terminal's way to `server` (a test may replace it).
+    relay: Arc<dyn WriteRelay>,
     /// `Some(Duration::ZERO)` unless a test checks the interval; `None` is
     /// the product's (the log's terminal setting).
     min_interval: Option<Duration>,
@@ -357,6 +382,13 @@ impl Fixture {
         let write = Arc::new(hub.client(WRITE_KEY, timeout));
         let log = Arc::new(OperationLog::new(db));
         log.key_registered(0, &test_key(&hub.url)).await.unwrap();
+        let server =
+            scada_server::ServerCore::start(scada_server::ServerConfig::new(dir.0.join("server")))
+                .unwrap();
+        server.set_hub_writer(Some(Arc::new(scada_server::RestHubWriter::new(
+            write.clone(),
+        ))));
+        let relay: Arc<dyn WriteRelay> = Arc::new(server.client());
         Self {
             hub,
             auth,
@@ -370,6 +402,8 @@ impl Fixture {
             project: project(),
             read,
             write,
+            server,
+            relay,
             min_interval: Some(Duration::ZERO),
             _dir: dir,
         }
@@ -389,11 +423,7 @@ impl Fixture {
                 endpoint: Some(self.hub.url.clone()),
                 read: Some(self.read.clone()),
                 subscribed_revision: Some(REVISION),
-                write: Some(WriteKey {
-                    endpoint: self.hub.url.clone(),
-                    id: TEST_KEY_ID.into(),
-                    client: self.write.clone(),
-                }),
+                relay: Some(self.relay.clone()),
                 timeout: LONG,
                 min_interval: self.min_interval,
             },
@@ -474,7 +504,8 @@ async fn a_write_is_recorded_sent_once_and_finished_with_the_audit_id() {
     assert_eq!(writes[0].0, format!("/api/v1/values/{COMMAND_TAG}"));
     assert_eq!(
         writes[0].1,
-        json!({"v": true, "correlation_id": id, "on_behalf_of": NOT_LOGGED_IN})
+        json!({"v": true, "correlation_id": id,
+            "on_behalf_of": scada_server::on_behalf_of(NOT_LOGGED_IN, scada_server::EMBEDDED_TERMINAL_NAME)})
     );
     let (row, state) = fx.latest("command").await.unwrap();
     assert_eq!(row.id, id);
@@ -684,18 +715,20 @@ async fn a_connection_cut_after_the_request_is_uncertain() {
 
 #[tokio::test]
 async fn a_hub_that_cannot_be_reached_for_the_write_is_not_sent() {
-    let mut fx = Fixture::new().await;
+    let fx = Fixture::new().await;
     let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", closed.local_addr().unwrap());
     drop(closed);
-    fx.write = Arc::new(
-        RestClient::with_request_timeout(
-            Endpoint::new(&url).unwrap(),
-            SecretApiKey::new(WRITE_KEY.into()).unwrap(),
-            LONG,
-        )
-        .unwrap(),
-    );
+    let unreachable = RestClient::with_request_timeout(
+        Endpoint::new(&url).unwrap(),
+        SecretApiKey::new(WRITE_KEY.into()).unwrap(),
+        LONG,
+    )
+    .unwrap();
+    fx.server
+        .set_hub_writer(Some(Arc::new(scada_server::RestHubWriter::new(Arc::new(
+            unreachable,
+        )))));
     let result = fx.run(&button("command", 0, json!(true))).await;
     assert_eq!(result.outcome, Outcome::NotSent);
     assert_eq!(result.reason, kind(ErrorKind::Transport));
@@ -784,7 +817,7 @@ async fn refusals_before_sending_are_recorded_and_never_sent() {
 }
 
 #[tokio::test]
-async fn the_hub_contract_and_the_write_key_are_required() {
+async fn the_hub_contract_and_the_server_are_required() {
     let fx = Fixture::new().await;
     let command = button("command", 0, json!(true));
     // §11-8: a Hub before #1223 omits `capabilities`; one that lists
@@ -804,9 +837,9 @@ async fn the_hub_contract_and_the_write_key_are_required() {
     }
     fx.hub_status(200, WITH_CONTRACT);
     let mut context = fx.context();
-    context.hub.write = None;
+    context.hub.relay = None;
     let result = operation_write(&context, &command).await;
-    assert_eq!(result.reason.as_deref(), Some(reason::NO_WRITE_KEY));
+    assert_eq!(result.reason.as_deref(), Some(reason::SERVER_UNAVAILABLE));
     context.hub.read = None;
     let result = operation_write(&context, &command).await;
     assert_eq!(result.reason.as_deref(), Some(reason::CATALOG_UNAVAILABLE));
@@ -1375,8 +1408,8 @@ async fn the_view_is_blocked_by_the_rules_of_the_write() {
     assert!(view.slots.is_empty());
     assert_blocked(&fx, context, reason::PROJECT_CHANGED, "initializing").await;
     let mut context = fx.view_context();
-    context.hub.write = None;
-    assert_blocked(&fx, context, reason::NO_WRITE_KEY, "initializing").await;
+    context.hub.relay = None;
+    assert_blocked(&fx, context, reason::SERVER_UNAVAILABLE, "initializing").await;
     fx.hub_status(200, BEFORE_CONTRACT);
     assert_blocked(
         &fx,
@@ -1541,103 +1574,9 @@ async fn assert_refused_after_send(fx: &Fixture, request: &OperationWriteRequest
     assert_eq!(fx.hub.writes().len(), sent, "{code}: sent");
 }
 
-#[tokio::test]
-async fn a_key_of_another_hub_is_never_used() {
-    let fx = Fixture::new().await;
-    let command = button("command", 0, json!(true));
-    let mut context = fx.context();
-    context.hub.write.as_mut().unwrap().endpoint = "http://127.0.0.1:1".into();
-    let result = operation_write(&context, &command).await;
-    assert_eq!(result.reason.as_deref(), Some(reason::HUB_MISMATCH));
-    // No read connection: no endpoint to match either.
-    context.hub.endpoint = None;
-    context.hub.write.as_mut().unwrap().endpoint = fx.hub.url.clone();
-    let view = view_with(&ViewContext {
-        env: context.env.clone(),
-        auth: context.auth.clone(),
-        log: Some(context.log.clone()),
-        project: context.project,
-        hub: HubAccess {
-            endpoint: None,
-            read: Some(fx.read.clone()),
-            subscribed_revision: Some(REVISION),
-            write: context.hub.write.clone(),
-            min_interval: Some(Duration::ZERO),
-            timeout: LONG,
-        },
-    })
-    .await;
-    assert_eq!(view.blocked, Some(reason::HUB_MISMATCH));
-    assert!(fx.hub.writes().is_empty());
-}
-
-#[tokio::test]
-async fn a_key_registered_again_after_the_check_is_not_sent() {
-    // The host loaded the key, then it was registered again (or deleted)
-    // before step 6: the request is not sent with the previous key.
-    let fx = Fixture::new().await;
-    let command = button("command", 0, json!(true));
-    fx.log
-        .key_registered(
-            0,
-            &crate::operation_db::KeyRef {
-                endpoint: fx.hub.url.clone(),
-                id: "newer".into(),
-            },
-        )
-        .await
-        .unwrap();
-    let result = fx.run(&command).await;
-    assert_eq!(result.outcome, Outcome::Refused);
-    assert_eq!(result.reason.as_deref(), Some(reason::KEY_CHANGED));
-    assert!(result.record_id.is_some());
-    assert!(fx.hub.writes().is_empty());
-    assert_eq!(fx.log.write_status().state, WriteState::Ready);
-}
-
-#[tokio::test]
-async fn a_key_changed_between_the_send_slot_and_the_send_is_not_sent() {
-    // #321 review: the key is registered again (or deleted) after step 6
-    // took the slot but before step 8 starts the send. The record's only
-    // connection stops the write at its `pending` row (the slot taken);
-    // the transition lock, taken then, keeps it before step 8 while the
-    // key changes.
-    for delete in [false, true] {
-        let fx = Fixture::new().await;
-        let command = button("command", 0, json!(true));
-        let held = fx.log.db().hold_for_test().await;
-        let change = async {
-            while !fx.log.is_sending() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            let gate = fx.auth.gate().await;
-            drop(held);
-            if delete {
-                fx.log.key_deleted().await.unwrap();
-            } else {
-                fx.log
-                    .key_registered(
-                        0,
-                        &crate::operation_db::KeyRef {
-                            endpoint: fx.hub.url.clone(),
-                            id: "newer".into(),
-                        },
-                    )
-                    .await
-                    .unwrap();
-            }
-            drop(gate);
-        };
-        let (result, ()) = tokio::join!(fx.run(&command), change);
-        assert_eq!(result.outcome, Outcome::Refused, "delete: {delete}");
-        assert_eq!(result.reason.as_deref(), Some(reason::KEY_CHANGED));
-        assert!(fx.hub.writes().is_empty(), "delete: {delete}");
-        let finish = fx.finished("command").await;
-        assert_eq!(finish.reason.as_deref(), Some(reason::KEY_CHANGED));
-        assert!(!fx.log.is_sending());
-        assert_eq!(fx.log.write_status().state, WriteState::Ready);
-    }
-}
+// The send through the terminal's server (S9b-5b).
+#[path = "relay_flow_tests.rs"]
+mod relay_flow_tests;
 
 // `write.when` (instrument-faceplate §2, #311 F4a).
 

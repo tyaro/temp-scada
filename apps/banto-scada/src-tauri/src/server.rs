@@ -33,11 +33,16 @@
 //!   at once (no restart) and tell both windows by
 //!   [`STATUS_CHANGED_EVENT`]; `not_embedded` on a shared terminal,
 //!   `auth_unavailable` outside the commissioning phase.
+//!
+//! S9b-5b: the terminal's writes go through this server ([`ServerHost::relay`]),
+//! and the server's Hub writer is the write key the server's terminal keeps
+//! ([`ServerHost::set_hub_writer`], given by `operation`).
+use scada_host::operation_write::{NoServer, WriteRelay};
 use scada_server::{
-    load_connection_setting, save_connection_setting, CertificateFingerprint, ConnectionSetting,
-    EmbeddedHost, EnrollmentCode, HostPaths, LanApplied, LanListen, NoServiceHost, ServerError,
-    SharedKeys, TerminalClient, TerminalId, TerminalInfo, TerminalServerStatus,
-    WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
+    load_connection_setting, save_connection_setting, CertificateFingerprint, ConnectionMode,
+    ConnectionSetting, EmbeddedHost, EnrollmentCode, HostPaths, HubWriter, LanApplied, LanListen,
+    NoServiceHost, ServerError, SharedKeys, TerminalClient, TerminalId, TerminalInfo,
+    TerminalServerStatus, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -128,6 +133,35 @@ impl ServerHost {
             Some(host) => host.server_client(),
             None => Err(self.missing()),
         }
+    }
+
+    /// The terminal's way to its server's write (S9b-5b): the embedded core
+    /// in process, or the shared server with this terminal's key. A
+    /// terminal without a usable server answers every write with why
+    /// (`not_registered`, `unreachable`, ...), so nothing is sent.
+    pub(crate) async fn relay(&self) -> Arc<dyn WriteRelay> {
+        match self.client().await {
+            Ok(client) => Arc::new(client),
+            Err(error) => Arc::new(NoServer(error)),
+        }
+    }
+
+    /// Gives the embedded core its Hub writer (`None` clears it). `false`
+    /// when this terminal does not run the server (nothing is set).
+    pub(crate) async fn set_hub_writer(&self, writer: Option<Arc<dyn HubWriter>>) -> bool {
+        match self.host.read().await.as_ref().and_then(EmbeddedHost::core) {
+            Some(core) => {
+                core.set_hub_writer(writer);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether this terminal launched as a shared terminal (S9b-5b: it keeps
+    /// no Hub write key).
+    pub(crate) async fn is_shared(&self) -> bool {
+        self.host.read().await.as_ref().and_then(EmbeddedHost::mode) == Some(ConnectionMode::Shared)
     }
 
     /// Records a reconciliation of the tags (the server's terminal).

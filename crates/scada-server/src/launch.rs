@@ -717,6 +717,13 @@ impl EmbeddedHost {
         }
     }
 
+    /// The connection mode this terminal launched with (`None` when its
+    /// setting could not be read). A shared terminal keeps no Hub write key
+    /// (S9b-5b): its host deletes one left from before.
+    pub fn mode(&self) -> Option<ConnectionMode> {
+        self.mode
+    }
+
     /// The LAN URL the embedded core listens on.
     pub fn lan_url(&self) -> Option<&str> {
         self.lan_listener.as_ref().map(LanListener::url)

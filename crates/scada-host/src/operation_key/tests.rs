@@ -125,11 +125,11 @@ async fn a_keyring_that_refuses_leaves_no_key() {
 async fn a_registration_clears_a_stopped_or_invalid_terminal() {
     let store = MemoryStore::default();
     let (log, _) = log().await;
-    let key = register(&store, &log, SECRET, Some(HUB), 1_000)
+    register(&store, &log, SECRET, Some(HUB), 1_000)
         .await
         .unwrap();
     let id = log
-        .begin(&request(), std::time::Duration::ZERO, &key.id)
+        .begin(&request(), std::time::Duration::ZERO)
         .await
         .unwrap();
     log.complete(
@@ -281,4 +281,23 @@ async fn a_replacement_removes_the_previous_entry() {
         .unwrap();
     assert_eq!(store.only().as_deref(), Some("operation-write-second-key"));
     log.close().await;
+}
+
+#[tokio::test]
+async fn the_servers_writer_is_made_only_from_a_key_of_the_read_connections_hub() {
+    // S9b-5b: the server's Hub writer comes from the registered key, and
+    // only for the Hub the key was registered for.
+    let store = MemoryStore::default();
+    let (log, _) = log().await;
+    assert!(hub_writer(&store, &log, Some(HUB)).unwrap().is_none());
+    register(&store, &log, SECRET, Some(HUB), 1_000)
+        .await
+        .unwrap();
+    assert!(hub_writer(&store, &log, Some(HUB)).unwrap().is_some());
+    assert!(hub_writer(&store, &log, Some("http://127.0.0.1:1"))
+        .unwrap()
+        .is_none());
+    assert!(hub_writer(&store, &log, None).unwrap().is_none());
+    delete(&store, &log).await.unwrap();
+    assert!(hub_writer(&store, &log, Some(HUB)).unwrap().is_none());
 }

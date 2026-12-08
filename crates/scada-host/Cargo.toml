@@ -16,6 +16,9 @@ scada-alarm = { path = "../scada-alarm" }
 sha2 = "=0.10.9"
 zip = { version = "=4.6.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 scada-runtime = { path = "../scada-runtime" }
+# S9b-5b: the terminal's writes go through its server (`WriteRelay`), and
+# the server terminal's write key becomes the server's `RestHubWriter`.
+scada-server = { path = "../scada-server" }
 uuid = { version = "1", features = ["v4", "v7"] }
 getrandom = "0.3"
 # Banto v11.1.0 (tag commit). The admin services own users / settings / audit;

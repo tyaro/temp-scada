@@ -16,6 +16,11 @@
 //!   Deleting drops the key from the record first, then its entry.
 //! - The write key has the write scope only, so it cannot be checked by
 //!   reading the Hub; the first write checks it (a 401 is `key_invalid`).
+//! - Since S9b-5b the key is the server's: only the terminal that runs the
+//!   server keeps one, and its host hands it to the embedded core as the
+//!   server's Hub writer ([`hub_writer`]). The terminal itself never writes
+//!   with it. A shared terminal keeps none (its host deletes one left from
+//!   before, [`delete`]).
 use std::sync::Arc;
 
 use banto_tagclient::{Endpoint, RestClient, SecretApiKey};
@@ -155,6 +160,21 @@ pub fn load(store: &dyn WriteKeyStore, log: &OperationLog) -> Result<Option<Writ
         id: key.id,
         client: Arc::new(client),
     }))
+}
+
+/// The server's Hub writer made from the registered key (S9b-5b): `None`
+/// when no key is registered or its entry has no secret, and when it was
+/// registered for another endpoint than the read connection's (`endpoint`,
+/// `None` when there is none), so the server never writes to a Hub the key
+/// was not registered for (it answers `hub_unavailable`).
+pub fn hub_writer(
+    store: &dyn WriteKeyStore,
+    log: &OperationLog,
+    endpoint: Option<&str>,
+) -> Result<Option<scada_server::RestHubWriter>, KeyError> {
+    Ok(load(store, log)?
+        .filter(|key| Some(key.endpoint.as_str()) == endpoint)
+        .map(|key| scada_server::RestHubWriter::new(key.client)))
 }
 
 #[cfg(test)]

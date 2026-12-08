@@ -174,8 +174,11 @@ pub enum HubAnswer {
         audit_id: Option<i64>,
     },
     /// The outcome is unknown (time out, connection lost after the send).
+    /// A Hub's own `write_uncertain` may carry its audit row (S9b-5b keeps
+    /// it, as the terminal's record did).
     Uncertain {
         reason: String,
+        audit_id: Option<i64>,
     },
 }
 
@@ -235,7 +238,7 @@ impl HubWriter for RestHubWriter {
                         | ErrorKind::WriteRejected
                         | ErrorKind::KeyTripped
                         | ErrorKind::WriteFailed => HubAnswer::Rejected { reason, audit_id },
-                        _ => HubAnswer::Uncertain { reason },
+                        _ => HubAnswer::Uncertain { reason, audit_id },
                     }
                 }
             }
@@ -505,6 +508,7 @@ async fn section(
         Ok(answer) => answer,
         Err(_) => HubAnswer::Uncertain {
             reason: SECTION_TIMEOUT.into(),
+            audit_id: None,
         },
     };
     let (outcome, reason, audit_id) = match answer {
@@ -512,7 +516,9 @@ async fn section(
         HubAnswer::Rejected { reason, audit_id } => {
             (RelayOutcome::Rejected, Some(reason), audit_id)
         }
-        HubAnswer::Uncertain { reason } => (RelayOutcome::Uncertain, Some(reason), None),
+        HubAnswer::Uncertain { reason, audit_id } => {
+            (RelayOutcome::Uncertain, Some(reason), audit_id)
+        }
     };
     // The gate is freed as soon as the Hub answers or the bound runs out;
     // the closing record is written outside it. The answer stands even if

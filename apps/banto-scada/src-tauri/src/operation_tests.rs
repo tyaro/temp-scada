@@ -723,3 +723,77 @@ fn an_empty_batch_is_invalid_request() {
     assert_eq!(result["reason"], "invalid_request", "{result}");
     assert_eq!(result["rows"], json!([]));
 }
+
+// S9b-5b: the write key is the server's.
+
+fn save_shared(dir: &TempDir) {
+    scada_server::save_connection_setting(
+        &dir.0,
+        &scada_server::ConnectionSetting::Shared {
+            url: "http://127.0.0.1:9".into(),
+            service_id: scada_server::ServiceId::generate(),
+            certificate_fingerprint: None,
+        },
+    )
+    .unwrap();
+}
+
+/// The start of Runtime on a terminal that launched as a shared terminal
+/// with a write key left from before: the key is dropped from the record
+/// and the keyring, and nothing is given to a server.
+#[test]
+fn a_shared_terminal_deletes_its_write_key_at_the_start() {
+    let dir = TempDir::new();
+    save_shared(&dir);
+    let mode = runtime_mode(&dir);
+    let store: Arc<dyn scada_host::operation_key::WriteKeyStore> =
+        Arc::new(crate::mode_tests::MemoryWriteKeys::default());
+    let operations = tauri::async_runtime::block_on(OperationState::open(
+        &mode,
+        Ok::<_, ()>(&dir.0),
+        Ok(store.clone()),
+    ));
+    let log = operations.log().unwrap();
+    tauri::async_runtime::block_on(scada_host::operation_key::register(
+        store.as_ref(),
+        &log,
+        "old-terminal-key",
+        Some("http://127.0.0.1:9"),
+        1,
+    ))
+    .unwrap();
+    let id = log.key().unwrap().id;
+    assert!(store.get(&id).unwrap().is_some());
+    let server = crate::server::ServerHost::launch_with(
+        Ok(dir.0.clone()),
+        Arc::new(scada_server::MemoryKeyStore::default()),
+        0,
+    );
+    tauri::async_runtime::block_on(crate::operation::start_server_key(
+        &operations,
+        &server,
+        &crate::mode_tests::native_host(),
+    ));
+    assert_eq!(log.key(), None);
+    assert_eq!(store.get(&id).unwrap(), None);
+    tauri::async_runtime::block_on(server.stop());
+}
+
+/// A shared terminal never registers a write key: `not_embedded`, nothing
+/// stored.
+#[test]
+fn a_shared_terminal_refuses_to_register_a_write_key() {
+    let dir = TempDir::new();
+    save_shared(&dir);
+    let (app, webview) = app(&dir, runtime_mode(&dir), "runtime");
+    assert_eq!(
+        invoke(
+            &webview,
+            "operation_key_register",
+            json!({"secret": "a-write-key"})
+        ),
+        Err(json!("not_embedded"))
+    );
+    let log = app.state::<OperationState>().log().unwrap();
+    assert_eq!(log.key(), None);
+}

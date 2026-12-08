@@ -15,12 +15,15 @@
 //! `key_invalid`) and the minimum interval (`too_soon`) are the log's gate
 //! (§7, O2c-2), checked at step 5 and again when step 6 takes the slot.
 //!
-//! The write key and its pairing with the Hub (`no_write_key`,
-//! `hub_mismatch`) come from `operation_key` (§7, O2c-3a).
+//! The send goes through the terminal's server (S9b-5b, `relay`): the
+//! terminal holds no write key of its own and never writes to the Hub. The
+//! server's write key is the one `operation_key` keeps on the terminal that
+//! runs the server (§7, O2c-3a), handed to the server by the host.
 use std::sync::Arc;
 use std::time::Duration;
 
-use banto_tagclient::{RequestedValue, RestClient, WriteOptions};
+use banto_tagclient::{RequestedValue, RestClient};
+use scada_server::WriteRequest;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -29,12 +32,12 @@ use crate::auth_phase::{AuthHost, AuthPhase};
 use crate::operation_db::{
     BeginError, Finish, Gate, OperationDbError, OperationLog, Outcome, RequestRecord, INTERRUPTED,
 };
-use crate::operation_key::WriteKey;
 
 mod batch;
 mod catalog;
 mod condition;
 mod history;
+mod relay;
 mod resolve;
 mod view;
 
@@ -56,6 +59,9 @@ pub use condition::{
 pub use history::{
     operation_history, HistoryOutcome, HistoryRow, OperationHistory, OperationHistoryRequest,
     HISTORY_PAGE,
+};
+pub use relay::{
+    classify_rejected, classify_relay_error, finish_of_relay, NoServer, RelayFuture, WriteRelay,
 };
 use resolve::resolve_target_for;
 pub use resolve::{
@@ -90,14 +96,22 @@ pub mod reason {
     pub const NOT_WRITABLE: &str = "not_writable";
     pub const TYPE_MISMATCH: &str = "type_mismatch";
     pub const HUB_UNSUPPORTED: &str = "hub_unsupported";
+    /// Not produced by a write since S9b-5b (the write key is the
+    /// server's): kept for the rows recorded before it.
     pub const NO_WRITE_KEY: &str = "no_write_key";
+    /// Not produced by a write since S9b-5b, like [`NO_WRITE_KEY`].
     pub const HUB_MISMATCH: &str = "hub_mismatch";
+    /// The terminal has no way to its server's write (S9b-5b): nothing is
+    /// sent, the terminal never writes to the Hub itself.
+    pub const SERVER_UNAVAILABLE: &str = "server_unavailable";
     pub const WRITE_STOPPED: &str = "write_stopped";
     pub const KEY_INVALID: &str = "key_invalid";
     pub const TOO_SOON: &str = "too_soon";
     pub const BUSY: &str = "busy";
     /// The write key was registered again or deleted between step 5 and
-    /// the send slot (§7): the request is not sent with the previous key.
+    /// the send slot (§7). Not produced since S9b-5b (the terminal sends
+    /// through its server, which holds the key): kept for the rows
+    /// recorded before it.
     pub const KEY_CHANGED: &str = "key_changed";
     pub const RECORD_FAILED: &str = "record_failed";
     pub const INVALID_OPERATOR: &str = "invalid_operator";
@@ -162,9 +176,10 @@ pub struct HubAccess {
     pub read: Option<Arc<RestClient>>,
     /// The catalog revision the terminal's subscription resolved against.
     pub subscribed_revision: Option<u64>,
-    /// The registered write key; `None` is `no_write_key`, one registered
-    /// for another endpoint than `endpoint` is `hub_mismatch` (§7).
-    pub write: Option<WriteKey>,
+    /// The terminal's server, which sends the write to the Hub with the
+    /// write key it holds (S9b-5b). `None` is `server_unavailable`: the
+    /// terminal never writes to the Hub itself.
+    pub relay: Option<Arc<dyn WriteRelay>>,
     /// The minimum interval between sends (§7). `None` (the product) is the
     /// terminal setting, read from the log at each check (5 and 6), so a
     /// write not yet checked uses an interval saved while it waited for
@@ -304,7 +319,7 @@ async fn write_row(
         Err(code) => return refuse(context, &record, code).await,
     };
     // 5. The Hub's contract and the write key.
-    let (client, key_id) = match write_client(&context.hub, &context.log, Interval::Check).await {
+    let relay = match write_client(&context.hub, &context.log, Interval::Check).await {
         Ok(found) => found,
         Err(code) => return refuse(context, &record, code).await,
     };
@@ -314,14 +329,12 @@ async fn write_row(
         .begin_in(
             &record,
             min_interval(&context.hub, &context.log),
-            &key_id,
             batch.as_ref().map(|batch| batch.token),
         )
         .await
     {
         Ok(id) => id,
         Err(BeginError::Busy) => return refuse(context, &record, reason::BUSY).await,
-        Err(BeginError::KeyChanged) => return refuse(context, &record, reason::KEY_CHANGED).await,
         Err(BeginError::Gate(gate)) => return refuse(context, &record, gate_reason(gate)).await,
         Err(BeginError::Record(error)) => {
             eprintln!("operation write: the pending row could not be written: {error:?}");
@@ -341,10 +354,12 @@ async fn write_row(
         id: id.clone(),
         user: record.user.clone(),
         admitted,
+        project_id: request.project_id.clone(),
         project_digest: request.project_digest.clone(),
+        equipment_id: request.equipment_id.clone(),
         tag: resolved.tag.clone(),
         value,
-        client,
+        relay,
         condition,
         read: context.hub.read.clone(),
         timeout: context.hub.timeout,
@@ -503,22 +518,19 @@ enum Interval {
     Skip,
 }
 
-/// Step 5: the Hub's write contract, the write key and the terminal's gate
-/// (§7: the write state, then the minimum interval). Shared by the write
-/// and the view.
+/// Step 5: the Hub's write contract, the terminal's server and the
+/// terminal's gate (§7: the write state, then the minimum interval). Shared
+/// by the write and the view. The write key is the server's since S9b-5b:
+/// whether it is there (`hub_unavailable`) is the server's answer.
 async fn write_client(
     hub: &HubAccess,
     log: &OperationLog,
     interval: Interval,
-) -> Result<(Arc<RestClient>, String), &'static str> {
+) -> Result<Arc<dyn WriteRelay>, &'static str> {
     if !write_contract_confirmed(hub).await {
         return Err(reason::HUB_UNSUPPORTED);
     }
-    let key = hub.write.as_ref().ok_or(reason::NO_WRITE_KEY)?;
-    if hub.endpoint.as_deref() != Some(key.endpoint.as_str()) {
-        return Err(reason::HUB_MISMATCH);
-    }
-    let found = (key.client.clone(), key.id.clone());
+    let found = hub.relay.clone().ok_or(reason::SERVER_UNAVAILABLE)?;
     let min_interval = match interval {
         Interval::Check => min_interval(hub, log),
         Interval::Skip => Duration::ZERO,
@@ -624,12 +636,15 @@ struct Sending {
     id: String,
     user: String,
     admitted: Admitted,
+    project_id: String,
     /// The `projectDigest` the request was confirmed against, checked again
     /// under the lock (§4-8).
     project_digest: String,
+    equipment_id: String,
     tag: String,
     value: RequestedValue,
-    client: Arc<RestClient>,
+    /// The terminal's server, which sends it to the Hub (S9b-5b).
+    relay: Arc<dyn WriteRelay>,
     /// The slot's `write.when`, read again before step 8's lock.
     condition: Option<Condition>,
     read: Option<Arc<RestClient>>,
@@ -674,23 +689,24 @@ impl Sending {
                 .await
                 {
                     Err(code) => Err(code),
-                    // The last check of the key's generation and the spawn
-                    // are one step against a registration or a deletion.
-                    Ok(()) => self
-                        .log
-                        .start_send(&self.id, || {
-                            let client = self.client.clone();
-                            let tag = self.tag.clone();
-                            let value = self.value.clone();
-                            let options = WriteOptions::default()
-                                .with_correlation_id(self.id.clone())
-                                .with_on_behalf_of(self.user.clone());
-                            tokio::spawn(
-                                async move { client.write_tag(&tag, value, options).await },
-                            )
-                        })
-                        .await
-                        .map_err(|_| reason::KEY_CHANGED),
+                    // The send starts under the lock, never waiting for
+                    // the server: the request is handed to a task of its
+                    // own (the row is `pending` already, log-before-write).
+                    Ok(()) => match relay::relay_value(&self.value) {
+                        None => Err(reason::INVALID_REQUEST),
+                        Some(value) => {
+                            let request = WriteRequest {
+                                project_id: self.project_id.clone(),
+                                project_digest: self.project_digest.clone(),
+                                equipment_id: self.equipment_id.clone(),
+                                target: self.tag.clone(),
+                                value,
+                                correlation_id: self.id.clone(),
+                                user: self.user.clone(),
+                            };
+                            Ok(tokio::spawn(self.relay.write(request)))
+                        }
+                    },
                 };
                 drop(gate);
                 started
@@ -699,7 +715,7 @@ impl Sending {
         let finish = match started {
             Err(code) => refused(code, &*self.env),
             Ok(sending) => match sending.await {
-                Ok(result) => Finish::of_write(&result, self.env.now_ms()),
+                Ok(result) => relay::finish_of_relay(&result, self.env.now_ms()),
                 // The send task panicked: whether it reached the Hub is unknown.
                 Err(_) => interrupted(&*self.env),
             },
