@@ -27,8 +27,8 @@
 - 役割の分け方: ロガーは tstore へ書くまで。ヒストリアンはその後の締め・2 段目・集計・補正・保持・読み出しの口・出来事の置き場。帳票はその上の機能。
 - 警報の長期の履歴は、ヒストリアンの部品が、警報サーバーの古い順の追いつきの口（履歴の id ＋通番のカーソル）から引き取る（banto-industrial#1479 の U12 = a′）。§4a の 8 の「日を締めたら #1306 の出来事の Parquet へ出す」は、警報サーバーが書き出すのではなく、ヒストリアンの部品が引き取る形に読む。
 - **SCADA Host ができるまで、SCADA の現場の警報の履歴は、警報サーバーの短期の保持が上限**。
-- 上流の順番: 警報サーバー P1〜P6 → H1（配線の移動）→ H2（出来事の置き場）→ 帳票 #1232 段 4b〜 → H3（警報の引き取り）。詳細は上流の構成の方針の文書（`docs/product-structure.md`、PR の予定）。
-- temp-scada との関係: [統合設計](../design/scada-integrated-design.md)の「Historian は論理分離し、初期は SCADA server と同じプロセスに同梱してよい」と向きは同じ。上流の「SCADA Host」が temp-scada の scada-server／host のどれに当たるか、ヒストリアンの部品を組み込む時期を #480（警報サーバー連携）とどう並べるかは未決（上流の構成の方針の文書が出てから照合する）。
+- 上流の順番: 警報サーバー P1〜P6 → H1（配線の移動）→ H2（出来事の置き場）→ 帳票 #1232 段 4b〜 → H3（警報の引き取り）。詳細は上流の[構成の方針](https://github.com/tyaro/banto-industrial/blob/main/docs/product-structure.md)（banto-industrial#1480 でマージ済み）。
+- temp-scada との関係: [統合設計](../design/scada-integrated-design.md)の「Historian は論理分離し、初期は SCADA server と同じプロセスに同梱してよい」と向きは同じ。上流の「SCADA Host」が temp-scada の scada-server／host のどれに当たるか、ヒストリアンの部品を組み込む時期を #480（警報サーバー連携）とどう並べるかは未決（上流の構成の方針と照合して決める）。
 
 #725 に残っている論点: 警報サーバーの中身（判定の種類・確認の状態の置き場・SCADA とのつなぎ・temp-scada#1 の範囲）。実装は banto v8 の後。
 
