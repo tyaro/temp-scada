@@ -157,6 +157,8 @@
   {projectDigest}
   locked={null}
   {refresh}
+  currentTags={() =>
+    snapshot.kind === "loaded" && snapshot.tracking ? snapshot.list.tags : null}
 />
 
 <style>

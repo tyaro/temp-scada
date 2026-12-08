@@ -23,14 +23,17 @@
     formatTagTime,
     LOST_TAG_CHANGE_REOPEN_TEXT,
     LOST_TAG_CHANGE_SETTLED_TEXT,
+    LOST_TAG_CHANGE_UNSETTLED_TEXT,
     normalizeTagReason,
     recheckTagChange,
     requestTagChange,
     tagChangeKey,
     tagChangePendingText,
+    tagChangeReached,
     MAX_TAG_REASON_CHARS,
     type Reread,
     type TagChangeOutcome,
+    type TagChangeTarget,
     type TagoutHost,
   } from "../tagout";
 
@@ -46,6 +49,7 @@
     projectDigest,
     locked,
     refresh,
+    currentTags,
   }: {
     host: TagoutHost;
     projectId: string;
@@ -57,6 +61,11 @@
     locked: string | null;
     /** 一覧を読み直す。知らせを受けられる一覧を読めたら `true`。 */
     refresh: Reread;
+    /**
+     * 読み直した後の札（信じられる一覧が無ければ `null`）。応答を失った
+     * 要求の控えは、これが求めた状態になったときだけ消す（#506 オーナー）。
+     */
+    currentTags: () => readonly EquipmentTag[] | null;
   } = $props();
 
   /** §7 の注記。掛ける・外す小窓の両方に出す。 */
@@ -79,12 +88,11 @@
   );
   let opener: HTMLElement | null = null;
 
-  const keyOf = (request: TagDialogRequest) =>
-    tagChangeKey(
-      request.kind === "place"
-        ? { kind: "place", projectId, equipmentId: request.equipmentId }
-        : { kind: "remove", tagId: request.tag.id },
-    );
+  const targetOf = (request: TagDialogRequest): TagChangeTarget =>
+    request.kind === "place"
+      ? { kind: "place", projectId, equipmentId: request.equipmentId }
+      : { kind: "remove", tagId: request.tag.id };
+  const keyOf = (request: TagDialogRequest) => tagChangeKey(targetOf(request));
 
   /** 小窓を開く。閉じたらフォーカスを `from` へ戻す。 */
   export function open(next: TagDialogRequest, from: HTMLElement | null) {
@@ -154,11 +162,15 @@
   async function recheck() {
     if (busy || !dialog) return;
     busy = true;
-    const key = keyOf(dialog);
+    const target = targetOf(dialog);
     const result = await recheckTagChange(refresh);
-    unknown = lostChanges.settle(key, result.confirmed)
+    // 読めただけでは消さない。求めた状態になったときだけ（#506 オーナー）。
+    const reached = result.confirmed && tagChangeReached(target, currentTags());
+    unknown = lostChanges.settle(tagChangeKey(target), reached)
       ? { ...result, text: LOST_TAG_CHANGE_SETTLED_TEXT }
-      : result;
+      : result.confirmed
+        ? { ...result, text: LOST_TAG_CHANGE_UNSETTLED_TEXT }
+        : result;
     busy = false;
   }
 </script>

@@ -76,7 +76,9 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a relayed write waits for the server's answer (S9b-5a): the
 /// write holding the server's gate ([`WRITE_SECTION_BOUND`]), this write's
 /// own section, and margin for waiting tag operations and the network.
-/// Past it the write is `write_uncertain`, never sent again.
+/// Past it the write is `write_uncertain`, never sent again. A tag place or
+/// remove waits the same (#315 T2b): it too waits for the write holding the
+/// gate.
 pub const WRITE_REQUEST_TIMEOUT: Duration =
     Duration::from_secs(WRITE_SECTION_BOUND.as_secs() * 2 + 6);
 
@@ -142,7 +144,8 @@ impl HttpClient {
         self
     }
 
-    /// The same client with another time limit for a relayed write (tests).
+    /// The same client with another time limit for a relayed write and a
+    /// tag operation (tests).
     pub fn with_write_timeout(mut self, timeout: Duration) -> Self {
         self.write_timeout = timeout;
         self
@@ -188,7 +191,16 @@ impl HttpClient {
         &self,
         request: impl std::future::Future<Output = Result<T, ServerError>>,
     ) -> Result<T, ServerError> {
-        tokio::time::timeout(self.timeout, request)
+        self.bounded_by(self.timeout, request).await
+    }
+
+    /// Runs `request` within `limit`; past it, `unreachable`.
+    async fn bounded_by<T>(
+        &self,
+        limit: Duration,
+        request: impl std::future::Future<Output = Result<T, ServerError>>,
+    ) -> Result<T, ServerError> {
+        tokio::time::timeout(limit, request)
             .await
             .unwrap_or_else(|_| {
                 Err(ServerError::new(
@@ -279,7 +291,12 @@ impl ServerClient for HttpClient {
     }
 
     async fn place_tag(&self, request: &PlaceTag) -> Result<EquipmentTag, ServerError> {
-        self.keyed(
+        // A tag operation waits behind the write holding the server's gate
+        // (#315 T2b, #506 owner): the write's limit, so the 10 s limit does
+        // not run out first. A longer wait settles nothing: past it the
+        // change is still `unreachable` (result unknown).
+        self.keyed_within(
+            self.write_timeout,
             reqwest::Method::POST,
             self.url(TAGOUT_PLACE_PATH),
             Some(request),
@@ -288,7 +305,12 @@ impl ServerClient for HttpClient {
     }
 
     async fn remove_tag(&self, request: &RemoveTag) -> Result<EquipmentTag, ServerError> {
-        self.keyed(
+        // A tag operation waits behind the write holding the server's gate
+        // (#315 T2b, #506 owner): the write's limit, so the 10 s limit does
+        // not run out first. A longer wait settles nothing: past it the
+        // change is still `unreachable` (result unknown).
+        self.keyed_within(
+            self.write_timeout,
             reqwest::Method::POST,
             self.url(TAGOUT_REMOVE_PATH),
             Some(request),
@@ -371,8 +393,19 @@ impl HttpClient {
         url: Url,
         body: Option<&B>,
     ) -> Result<T, ServerError> {
+        self.keyed_within(self.timeout, method, url, body).await
+    }
+
+    /// [`Self::keyed`] within `limit`.
+    async fn keyed_within<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        limit: Duration,
+        method: reqwest::Method,
+        url: Url,
+        body: Option<&B>,
+    ) -> Result<T, ServerError> {
         let key = self.key.as_ref().ok_or_else(unknown_terminal)?;
-        self.bounded(async {
+        self.bounded_by(limit, async {
             self.verify_identity().await?;
             let mut request = self.http.request(method, url).bearer_auth(key.as_str());
             if let Some(body) = body {

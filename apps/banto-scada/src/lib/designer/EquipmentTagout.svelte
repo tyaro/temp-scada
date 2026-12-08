@@ -127,6 +127,8 @@
   {projectDigest}
   {locked}
   {refresh}
+  currentTags={() =>
+    view.kind === "tagged" ? [view.tag] : view.kind === "clear" ? [] : null}
 />
 
 <style>

@@ -593,22 +593,42 @@ export async function recheckTagChange(
 /**
  * 応答を失った掛け外しを、小窓を閉じて開き直しても送り直さないための控え
  * （#492 オーナー、#315 T2b）。同じ機器への掛ける・同じ札の外すを開き直すと
- * 「状態を再確認」だけを出す。応答を失ってから `LOST_TAG_CHANGE_SETTLE_MS`
- * の後に知らせを受けられる一覧を読み直せたら控えを消す（server は札の操作を
- * 進行中の書込みの区間（12 秒）の後に通すので、それまでに届いた要求の結果は
- * その一覧に出ている）。消しても小窓は閉じるだけで、開き直して初めて送れる。
+ * 「状態を再確認」だけを出す。控えは、読み直した一覧が求めた状態（掛けるは
+ * その機器に札がある、外すはその札が無い）になったときだけ消す
+ * （#506 オーナー）。経った時間や一覧を読めたことだけでは消さない。前の要求が
+ * server の待ち行列・記録・通信のどこかに残っているかもしれず、今の一覧は
+ * 前の要求が終わった証拠ではないからである。求めた状態になっていれば、送り
+ * 直しても成立しない（`already_tagged`・`tag_changed`）。消しても小窓は閉じる
+ * だけで、開き直して初めて送れる。
  */
-export const LOST_TAG_CHANGE_SETTLE_MS = 30_000;
+/** 控えの鍵の元。掛けるは機器、外すは札で分ける。 */
+export type TagChangeTarget =
+  | { kind: "place"; projectId: string; equipmentId: string }
+  | { kind: "remove"; tagId: string };
 
-/** 控えの鍵。掛けるは機器、外すは札で分ける。 */
-export function tagChangeKey(
-  request:
-    | { kind: "place"; projectId: string; equipmentId: string }
-    | { kind: "remove"; tagId: string },
-): string {
+/** 控えの鍵。 */
+export function tagChangeKey(request: TagChangeTarget): string {
   return request.kind === "place"
     ? `place\u0000${request.projectId}\u0000${request.equipmentId}`
     : `remove\u0000${request.tagId}`;
+}
+
+/**
+ * 読み直した一覧（`null` は信じられる一覧が無い）が、要求の求めた状態に
+ * なっているか。前の要求が成立した証拠ではない（別の端末の操作でもなる）。
+ */
+export function tagChangeReached(
+  request: TagChangeTarget,
+  tags: readonly EquipmentTag[] | null,
+): boolean {
+  if (tags === null) return false;
+  return request.kind === "place"
+    ? tags.some(
+        (tag) =>
+          tag.projectId === request.projectId &&
+          tag.equipmentId === request.equipmentId,
+      )
+    : !tags.some((tag) => tag.id === request.tagId);
 }
 
 export interface LostTagChanges {
@@ -616,23 +636,19 @@ export interface LostTagChanges {
   mark(key: string): void;
   lost(key: string): boolean;
   /**
-   * 「状態を再確認」の後。読み直せて、控えてから十分に経っていれば消し、
-   * `true`（今の一覧はその要求の結果を含む）を返す。
+   * 「状態を再確認」の後。読み直した一覧が求めた状態になっていれば
+   * （`reached`）消して `true` を返す。そうでなければ控えたまま `false`。
    */
-  settle(key: string, confirmed: boolean): boolean;
+  settle(key: string, reached: boolean): boolean;
 }
 
-export function createLostTagChanges(
-  now: () => number = Date.now,
-): LostTagChanges {
-  const marks = new Map<string, number>();
+export function createLostTagChanges(): LostTagChanges {
+  const marks = new Set<string>();
   return {
-    mark: (key) => void marks.set(key, now()),
+    mark: (key) => void marks.add(key),
     lost: (key) => marks.has(key),
-    settle(key, confirmed) {
-      const at = marks.get(key);
-      if (at === undefined) return true;
-      if (!confirmed || now() - at < LOST_TAG_CHANGE_SETTLE_MS) return false;
+    settle(key, reached) {
+      if (!reached) return false;
       marks.delete(key);
       return true;
     },
@@ -642,9 +658,12 @@ export function createLostTagChanges(
 /** 控えのある小窓を開き直したときの文。 */
 export const LOST_TAG_CHANGE_REOPEN_TEXT =
   "前に送った掛け外しの応答がありませんでした。記録されたかは分かりません。「状態を再確認」で読み直してください（この小窓からは送り直しません）。";
+/** 一覧は読めたが、求めた状態になっていないときの文（#506 オーナー）。 */
+export const LOST_TAG_CHANGE_UNSETTLED_TEXT =
+  "今の一覧を読み直しましたが、前の要求の結果は分かりません（一覧はまだ求めた状態になっていません）。前の要求がまだ処理を待っていることもあるため、この小窓からは送り直しません。札の履歴で確かめ、時間をおいて「状態を再確認」を押してください。";
 /** 控えを消せた後の文。小窓は閉じ、札の欄で確かめてから開き直す。 */
 export const LOST_TAG_CHANGE_SETTLED_TEXT =
-  "一覧を読み直しました。前の要求の結果は札の欄・一覧に出ています。確かめてから、必要なら小窓を開き直してください。";
+  "一覧を読み直しました。一覧は求めた状態になっています（前の要求によるかは分かりません）。札の欄・一覧で確かめてください。";
 
 /**
  * 掛け外しを送り、結果を決める。成立と `tag_changed`・`already_tagged` の後は

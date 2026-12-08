@@ -2703,6 +2703,10 @@ test.describe("the faceplate's tag-out (#315 T3b)", () => {
     );
     await expect(place.getByRole("button", { name: "掛ける" })).toHaveCount(0);
     await place.getByRole("button", { name: "状態を再確認" }).click();
+    // 一覧を読めても、札が無いうちは前の要求の結果を確定しない（#506 オーナー）。
+    await expect(place.locator("[data-tagout-unknown-outcome]")).toContainText(
+      "前の要求の結果は分かりません",
+    );
     await expect(place.getByRole("button", { name: "掛ける" })).toHaveCount(0);
     const placed = await page.evaluate(
       () =>

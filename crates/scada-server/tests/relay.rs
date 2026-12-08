@@ -570,6 +570,36 @@ async fn an_http_write_without_an_answer_in_time_is_uncertain() {
 }
 
 #[tokio::test]
+async fn an_http_tag_operation_waits_for_the_write_past_the_request_limit() {
+    // #315 T2b (#506 owner): a shared terminal's place waits behind the
+    // write holding the gate with the write's limit, not the 10 s one.
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let hub = MockHub::holding();
+    core.set_hub_writer(Some(hub.writer()));
+    let url = serve(&core).await;
+    let client = HttpClient::new(&target(&core, &url)).unwrap();
+    let code = core.issue_enrollment_code().unwrap();
+    let key = client.register(&code, "B").await.unwrap().terminal_key;
+    let client = client
+        .with_key(key)
+        .with_timeout(Duration::from_millis(200))
+        .with_write_timeout(Duration::from_secs(5));
+    let a = core.client();
+    let write = tokio::spawn(async move { a.write(&write_request("e1", "T1", "a-1")).await });
+    until_entered(&hub).await;
+
+    let tag = tokio::spawn(async move { client.place_tag(&place("e1", &["T1"])).await });
+    until_waiting(&core, 1, 0).await;
+    // Longer than the request limit, then the write is answered.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    hub.release();
+    write.await.unwrap().unwrap();
+    let placed = tag.await.unwrap().expect("the place waited for the write");
+    assert_eq!(core.tags().unwrap().tags, vec![placed]);
+}
+
+#[tokio::test]
 async fn an_unreachable_server_gets_no_write() {
     let profile = TempProfile::new();
     let core = ServerCore::start(profile.config()).unwrap();

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   createLostTagChanges,
-  LOST_TAG_CHANGE_SETTLE_MS,
+  LOST_TAG_CHANGE_SETTLED_TEXT,
+  LOST_TAG_CHANGE_UNSETTLED_TEXT,
+  tagChangeReached,
   tagChangeKey,
   asTagoutError,
   createSimulatedTagoutHost,
@@ -573,26 +575,55 @@ describe("tagChangePendingText (S9b-5c)", () => {
   });
 });
 
-describe("lost tag changes (#492 owner, #315 T2b)", () => {
-  it("keeps a lost change until a confirmed reread after the settle time", () => {
-    let now = 1_000;
-    const lost = createLostTagChanges(() => now);
-    const place = tagChangeKey({
-      kind: "place",
-      projectId: "p",
-      equipmentId: "e",
-    });
-    const remove = tagChangeKey({ kind: "remove", tagId: "t" });
-    expect(lost.lost(place)).toBe(false);
-    lost.mark(place);
-    expect(lost.lost(place)).toBe(true);
-    expect(lost.lost(remove)).toBe(false);
-    // Too early, or the list could not be read: kept.
-    expect(lost.settle(place, true)).toBe(false);
-    now += LOST_TAG_CHANGE_SETTLE_MS;
-    expect(lost.settle(place, false)).toBe(false);
-    expect(lost.lost(place)).toBe(true);
-    expect(lost.settle(place, true)).toBe(true);
-    expect(lost.lost(place)).toBe(false);
+describe("lost tag changes (#492 owner, #315 T2b, #506 owner)", () => {
+  const place = { kind: "place", projectId: "p", equipmentId: "e" } as const;
+  const remove = { kind: "remove", tagId: "t" } as const;
+  const tagOn = (equipmentId: string, id = "t"): EquipmentTag => ({
+    id,
+    projectId: "p",
+    equipmentId,
+    equipmentCode: "P-1",
+    placedBy: "山田",
+    placedAtMs: 0,
+    placedFrom: { id: "a", name: "A" },
+    reason: "点検",
+    targets: [],
+  });
+
+  it("keeps a lost change while the list read does not show the asked state", () => {
+    const lost = createLostTagChanges();
+    const key = tagChangeKey(place);
+    expect(lost.lost(key)).toBe(false);
+    lost.mark(key);
+    expect(lost.lost(key)).toBe(true);
+    expect(lost.lost(tagChangeKey(remove))).toBe(false);
+    // No answer, then the list is read (any time later) without the tag:
+    // the earlier request may still be waiting, so it stays unsettled.
+    expect(lost.settle(key, tagChangeReached(place, []))).toBe(false);
+    // The list could not be trusted: still kept.
+    expect(lost.settle(key, tagChangeReached(place, null))).toBe(false);
+    expect(lost.lost(key)).toBe(true);
+    // The equipment is tagged now: a resend could not succeed, so settled.
+    expect(lost.settle(key, tagChangeReached(place, [tagOn("e")]))).toBe(true);
+    expect(lost.lost(key)).toBe(false);
+  });
+
+  it("knows the asked state of a place and a remove", () => {
+    expect(tagChangeReached(place, [tagOn("other")])).toBe(false);
+    expect(tagChangeReached(place, [tagOn("e")])).toBe(true);
+    expect(tagChangeReached(remove, [tagOn("e", "t")])).toBe(false);
+    expect(tagChangeReached(remove, [tagOn("e", "u")])).toBe(true);
+    expect(tagChangeReached(remove, [])).toBe(true);
+    expect(tagChangeReached(remove, null)).toBe(false);
+  });
+
+  it("tells an unsettled reread apart from a settled one", () => {
+    expect(LOST_TAG_CHANGE_UNSETTLED_TEXT).toContain(
+      "前の要求の結果は分かりません",
+    );
+    expect(LOST_TAG_CHANGE_UNSETTLED_TEXT).toContain("送り直しません");
+    expect(LOST_TAG_CHANGE_SETTLED_TEXT).toContain(
+      "前の要求によるかは分かりません",
+    );
   });
 });
