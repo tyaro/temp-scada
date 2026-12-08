@@ -1054,3 +1054,107 @@ async fn the_rest_reader_reads_a_loopback_hub() {
     assert_eq!(error.code, ErrorCode::HubUnreachable);
     core.stop();
 }
+
+/// One query reads every step at the place of its start: the stored
+/// record pointing at another Hub for one step in the middle mixes no
+/// answer of that Hub into the query (#514).
+#[tokio::test]
+async fn a_query_reads_every_step_at_the_place_of_its_start() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let key = "reader-test-only-key";
+    let a = support::reader::serve_rest_hub_with(key, support::HUB_A, &["T1", "T2"]).await;
+    let b = support::reader::serve_rest_hub_with(key, support::HUB_B, &["B1"]).await;
+    let client = |addr: std::net::SocketAddr| {
+        Arc::new(
+            banto_tagclient::RestClient::with_request_timeout(
+                banto_tagclient::Endpoint::new(format!("http://{addr}")).unwrap(),
+                banto_tagclient::SecretApiKey::new(key.into()).unwrap(),
+                Duration::from_secs(5),
+            )
+            .unwrap(),
+        )
+    };
+    let (at_a, at_b) = (client(a), client(b));
+    // The record names Hub B only for the second place asked after `armed`.
+    let asked = Arc::new(AtomicUsize::new(0));
+    let armed = Arc::new(AtomicUsize::new(usize::MAX));
+    let place: scada_server::HubReadClient = {
+        let (asked, armed) = (Arc::clone(&asked), Arc::clone(&armed));
+        Arc::new(move || {
+            let n = asked.fetch_add(1, Ordering::SeqCst) + 1;
+            let from = armed.load(Ordering::SeqCst);
+            if from != usize::MAX && n == from + 2 {
+                Some(Arc::clone(&at_b))
+            } else {
+                Some(Arc::clone(&at_a))
+            }
+        })
+    };
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    core.set_hub_reader(Some(Arc::new(RestHubReader::new(place))));
+    // The watch's first read asks the place at once; arm after it.
+    let started = std::time::Instant::now();
+    while asked.load(Ordering::SeqCst) == 0 {
+        assert!(started.elapsed() < Duration::from_secs(5), "the watch read");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    armed.store(asked.load(Ordering::SeqCst), Ordering::SeqCst);
+
+    let catalog = core.client().hub_catalog().await.expect("catalog");
+    assert_eq!(catalog.hub_id, support::HUB_A);
+    let names: Vec<&str> = catalog
+        .catalog
+        .tags
+        .iter()
+        .map(|row| row.external_name.as_str())
+        .collect();
+    assert_eq!(names, ["T1", "T2"], "no row of Hub B under Hub A's hub_id");
+    assert_eq!(
+        asked.load(Ordering::SeqCst) - armed.load(Ordering::SeqCst),
+        1,
+        "the place is asked once for the whole query"
+    );
+    core.stop();
+}
+
+/// A status read that started before the one the link was last set from
+/// changes nothing when it finishes last: the link stays, and its
+/// generation does not advance (#514).
+#[tokio::test]
+async fn an_older_status_read_finishing_last_changes_nothing() {
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let hub = MockReader::answering(Ok(hub_status(Some(support::HUB_B), true)));
+    // The watch's first read starts first and answers Hub A, last.
+    let release = hub.hold_next_status(Ok(hub_status(Some(support::HUB_A), true)));
+    core.set_hub_reader(Some(hub.reader()));
+    let started = std::time::Instant::now();
+    while hub.script().held.is_some() {
+        assert!(started.elapsed() < Duration::from_secs(5), "the watch read");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // The query starts later and finishes first.
+    let catalog = core.client().hub_catalog().await.expect("catalog");
+    assert_eq!(catalog.hub_id, support::HUB_B);
+    let link = core.client().status().await.unwrap().hub;
+    assert_eq!(link.state, HubLinkState::Connected);
+
+    let answered = Arc::clone(&hub.script().held_answered);
+    release.send(()).unwrap();
+    while !answered.load(Ordering::SeqCst) {
+        assert!(started.elapsed() < Duration::from_secs(5), "the held read");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // Let the watch apply (or drop) what it read.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(core.client().status().await.unwrap().hub, link);
+    let again = core.client().hub_catalog().await.expect("catalog");
+    assert_eq!(again.hub_id, support::HUB_B);
+    assert_eq!(again.hub_generation, catalog.hub_generation);
+    core.stop();
+}

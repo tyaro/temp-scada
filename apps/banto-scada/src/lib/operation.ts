@@ -555,6 +555,11 @@ const reasonTexts: Record<string, string> = {
   server_unavailable: "scada-server に書込みを頼めません",
   hub_unavailable:
     "scada-server が今は書けません（Hub の書き用キーが無い、書込み先の Hub を確かめられない、または Editor で動いています）",
+  // server の Hub の読取り（PR-R1）
+  hub_unreachable: "server から Hub に届きません",
+  hub_key_invalid: "Hub が server の読み用キーを受け付けません",
+  hub_no_reader: "server に Hub の読み手がありません",
+  hub_changed: "確認の間に Hub が変わりました",
   // TS だけ（S9b-5c）: server の状態の `writer` から、操作の行を押す前に出す。
   server_no_writer:
     "scada-server に Hub の書き用キーが無いため書けません（server の端末の「書込みの端末設定」で登録します）",

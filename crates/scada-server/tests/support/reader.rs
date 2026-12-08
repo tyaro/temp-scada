@@ -90,6 +90,14 @@ pub struct ReaderScript {
     pub status_after_catalog: Option<HubStatus>,
     pub catalog: CatalogSnapshot,
     pub value_reads: Vec<Vec<String>>,
+    /// The next status read answers this, but only once released: a read
+    /// that started first and finishes last.
+    pub held: Option<(
+        Result<HubStatus, HubReadError>,
+        tokio::sync::oneshot::Receiver<()>,
+    )>,
+    /// Set when the held read has answered.
+    pub held_answered: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// A Hub reader answering as scripted.
@@ -108,7 +116,20 @@ impl MockReader {
             status_after_catalog: None,
             catalog: catalog_of(&["T1", "T2", "T3"]),
             value_reads: Vec::new(),
+            held: None,
+            held_answered: Arc::default(),
         })))
+    }
+
+    /// Holds the next status read with the answer `status` until the
+    /// returned sender is used (or dropped).
+    pub fn hold_next_status(
+        &self,
+        status: Result<HubStatus, HubReadError>,
+    ) -> tokio::sync::oneshot::Sender<()> {
+        let (release, held) = tokio::sync::oneshot::channel();
+        self.script().held = Some((status, held));
+        release
     }
 
     pub fn script(&self) -> MutexGuard<'_, ReaderScript> {
@@ -126,7 +147,16 @@ impl MockReader {
 
 impl HubReader for MockReader {
     fn status(&self) -> HubReadFuture<HubStatus> {
-        let status = self.script().status.clone();
+        let mut script = self.script();
+        if let Some((status, held)) = script.held.take() {
+            let answered = Arc::clone(&script.held_answered);
+            return Box::pin(async move {
+                let _ = held.await;
+                answered.store(true, std::sync::atomic::Ordering::SeqCst);
+                status
+            });
+        }
+        let status = script.status.clone();
         Box::pin(async move { status })
     }
 
@@ -156,10 +186,20 @@ impl HubReader for MockReader {
 /// A Hub on loopback answering `GET /api/v1/status`, `/tags` and
 /// `/values?tags=` for the key `key`; 401 for any other.
 pub async fn serve_rest_hub(key: &'static str, hub_id: &'static str) -> SocketAddr {
+    serve_rest_hub_with(key, hub_id, &["T1", "T2", "T3"]).await
+}
+
+/// [`serve_rest_hub`] with the tags `names` in its catalog.
+pub async fn serve_rest_hub_with(
+    key: &'static str,
+    hub_id: &'static str,
+    names: &'static [&'static str],
+) -> SocketAddr {
     #[derive(Clone)]
     struct Hub {
         key: &'static str,
         hub_id: &'static str,
+        names: &'static [&'static str],
     }
     fn authorized(hub: &Hub, headers: &axum::http::HeaderMap) -> bool {
         headers
@@ -177,7 +217,7 @@ pub async fn serve_rest_hub(key: &'static str, hub_id: &'static str) -> SocketAd
         if !authorized(&hub, &headers) {
             return StatusCode::UNAUTHORIZED.into_response();
         }
-        Json(catalog_json(&["T1", "T2", "T3"])).into_response()
+        Json(catalog_json(hub.names)).into_response()
     }
     async fn values(
         State(hub): State<Hub>,
@@ -199,7 +239,7 @@ pub async fn serve_rest_hub(key: &'static str, hub_id: &'static str) -> SocketAd
         .route("/api/v1/status", get(status))
         .route("/api/v1/tags", get(tags))
         .route("/api/v1/values", get(values))
-        .with_state(Hub { key, hub_id });
+        .with_state(Hub { key, hub_id, names });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
