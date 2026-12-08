@@ -995,6 +995,15 @@ async fn manage(shared: Weak<Shared>) {
         let link_now = link_rx.borrow_and_update().clone();
         let hub = strong.values();
         let (desired, grace_ends) = hub.lock().desired(hub.grace, now);
+        // A worker end not seen yet is noted before the subscription follows
+        // the link: its wait belongs to the Hub it ended on, and is dropped
+        // below when that is not the link's Hub any more.
+        if let Some(sub) = m.pending.as_mut().or(m.active.as_mut()) {
+            if let Some(at) = sub.note_end(now) {
+                m.retry_at = Some(m.retry_at.map_or(at, |retry| retry.max(at)));
+                m.retry_gen = sub.hub_generation;
+            }
+        }
         for sub in [m.active.as_mut(), m.pending.as_mut()]
             .into_iter()
             .flatten()
@@ -1054,7 +1063,7 @@ async fn manage(shared: Weak<Shared>) {
         if let Some(sub) = m.pending.as_mut().or(m.active.as_mut()) {
             if let Some(at) = sub.note_end(now) {
                 m.retry_at = Some(m.retry_at.map_or(at, |retry| retry.max(at)));
-                m.retry_gen = link_now.link.generation;
+                m.retry_gen = sub.hub_generation;
             }
         }
 
