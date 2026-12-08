@@ -488,6 +488,13 @@ async fn writes_are_relayed_or_refused<F: Fixture>(fixture: &F) {
     let error = refused(client.write(&request).await, "the same record id");
     assert_eq!(error.code, ErrorCode::AlreadyRelayed);
 
+    // The Hub the terminal checked travels with the request: another one
+    // than the writer's is refused unsent (S9b-5b).
+    let mut elsewhere = write_request("e1", "T1", "w-4");
+    elsewhere.hub_id = support::HUB_B.into();
+    let error = refused(client.write(&elsewhere).await, "another Hub");
+    assert_eq!(error.code, ErrorCode::HubMismatch);
+
     client
         .place_tag(&PlaceTag {
             project_id: "project-1".into(),

@@ -224,6 +224,7 @@ mod tests {
             WriteUncertain,
             AlreadyRelayed,
             SectionTimeout,
+            HubMismatch,
             Internal,
         ] {
             assert_eq!(serde_json::to_value(code).unwrap(), json!(code.as_str()));

@@ -86,6 +86,10 @@ pub enum ErrorCode {
     /// could start (a slow relay record), so the write was not sent
     /// (S9b-5a, design §6-8).
     SectionTimeout,
+    /// The Hub the terminal checked the write against (its read connection)
+    /// is not the Hub the server's writer writes to, or the terminal named
+    /// none, so the write was not sent (S9b-5b, design §6-4).
+    HubMismatch,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -122,6 +126,7 @@ impl ErrorCode {
             Self::WriteUncertain => "write_uncertain",
             Self::AlreadyRelayed => "already_relayed",
             Self::SectionTimeout => "section_timeout",
+            Self::HubMismatch => "hub_mismatch",
             Self::Internal => "internal",
         }
     }

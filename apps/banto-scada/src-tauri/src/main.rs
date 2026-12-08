@@ -589,6 +589,13 @@ fn main() {
                     scada_host::local_write_key_store(),
                 ),
             ));
+            // S9b-5b: the server's Hub writer from the write key (the
+            // server's terminal), or the shared terminal's old key deleted.
+            tauri::async_runtime::block_on(operation::start_server_key(
+                &app.state::<operation::OperationState>(),
+                &app.state::<server::ServerHost>(),
+                &app.state::<NativeHost>(),
+            ));
             app_mode::create_window(app, &mode)?;
             alarm::start_events(app.handle().clone());
             Ok(())

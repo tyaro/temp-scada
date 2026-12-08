@@ -48,6 +48,7 @@ pub async fn operation_write_batch<R: Runtime>(
     auth: State<'_, AuthState>,
     operations: State<'_, OperationState>,
     host: State<'_, NativeHost>,
+    server: State<'_, crate::server::ServerHost>,
     request: OperationWriteBatchRequest,
 ) -> Result<BatchResult, String> {
     mode.require_runtime()?;
@@ -64,7 +65,10 @@ pub async fn operation_write_batch<R: Runtime>(
         })
         .owned_by(webview.label()),
     );
-    let context = write_context(&mode, &startup, &auth, &operations, &host, log);
+    // The rows go through the server one at a time (S9b-5b), with the
+    // client taken once for the batch.
+    let relay = server.relay().await;
+    let context = write_context(&mode, &startup, &auth, &host, log, relay);
     let keeper = operations.batch_keeper();
     Ok(operation_write::operation_write_batch_kept(&context, &request, &control, keeper).await)
 }

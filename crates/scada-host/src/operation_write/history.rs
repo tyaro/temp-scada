@@ -229,7 +229,7 @@ mod tests {
         input.value = json!({"input": "12.5", "value": 12.5});
         log.refuse(&input, "out_of_range", 2_000).await.unwrap();
         let sending = log
-            .begin(&request("command", 3_000), Duration::ZERO, "k0")
+            .begin(&request("command", 3_000), Duration::ZERO)
             .await
             .unwrap();
 

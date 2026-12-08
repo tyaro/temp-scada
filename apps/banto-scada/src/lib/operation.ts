@@ -545,7 +545,29 @@ const reasonTexts: Record<string, string> = {
   batch_aborted: "一括を途中で止めたので送っていません",
   batch_cancelled: "一括を取り消したので送っていません",
   // §7（O2c）
-  hub_mismatch: "書き用キーが別の接続先のものです",
+  // S9b-5b 以前の行（鍵の接続先の違い）と、server の拒否（server の書く Hub の hub_id がこの端末の確かめた Hub と違う、または無い）
+  hub_mismatch: "書込み先の Hub が、この端末が確かめた Hub と違います",
+  // Hub が hub_id を返さない（上流 #1295 より前の Hub）。S9b-5b
+  hub_unidentified:
+    "Hub を見分けられないため書けません（Hub の更新が必要です）",
+  // scada-server を通した書込み（S9b-5b）。端末の host と server の誤りの符号
+  server_unavailable: "scada-server に書込みを頼めません",
+  hub_unavailable:
+    "scada-server が今は書けません（Hub の書き用キーが無い、書込み先の Hub を確かめられない、または Editor で動いています）",
+  section_timeout: "scada-server の処理が間に合わず送っていません",
+  already_relayed: "同じ書込みを scada-server が受け付け済みです",
+  unknown_terminal: "scada-server がこの端末を認めていません",
+  not_registered: "この端末は scada-server に登録されていません",
+  not_embedded: "この端末は scada-server を動かしていません",
+  unreachable: "scada-server に接続できません",
+  server_stopped: "scada-server が止まっています",
+  wrong_service: "接続先が設定の scada-server ではありません",
+  certificate_mismatch: "scada-server の証明書が設定と違います",
+  setting_corrupt: "scada-server への接続の設定を読めません",
+  setting_missing: "scada-server への接続の設定がありません",
+  invalid_setting: "scada-server への接続の設定が正しくありません",
+  storage_failed: "scada-server の記録に書けません",
+  internal: "scada-server の内部の誤りです",
   write_stopped: "この端末の書込みは停止中です",
   key_invalid: "書き用キーが無効です",
   too_soon: "前の書込みから間がありません",

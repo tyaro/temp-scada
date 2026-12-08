@@ -23,6 +23,15 @@ pub(super) const CREATE_TABLE: &str = "CREATE TABLE terminal_write (
        key_id TEXT
      );";
 
+/// Format 7 (S9b-5b): the keyring entries of keys no longer registered
+/// whose removal has not succeeded yet. Each is put here in the statement
+/// that drops (or replaces) its key, and leaves only once the keyring
+/// removed it, so a failed removal is tried again (at the next start). An
+/// entry here is never read for its secret: it is never a writer.
+pub(super) const CREATE_DELETING: &str = "CREATE TABLE IF NOT EXISTS write_key_deleting (
+       key_id TEXT PRIMARY KEY NOT NULL
+     );";
+
 /// Format 2 to 3: the registered write key.
 pub(super) const ADD_KEY: &str = "ALTER TABLE terminal_write ADD COLUMN key_endpoint TEXT;
      ALTER TABLE terminal_write ADD COLUMN key_id TEXT;";
@@ -118,12 +127,15 @@ pub(super) async fn load(
 
 /// Save the state with the write key (`None`: no key), as one statement: a
 /// registration (`ready` and the new key) or a deletion.
-pub(super) async fn save_key(
-    pool: &SqlitePool,
+pub(super) async fn save_key<'e, E>(
+    executor: E,
     state: WriteState,
     changed_at_ms: i64,
     key: Option<&KeyRef>,
-) -> Result<(), OperationDbError> {
+) -> Result<(), OperationDbError>
+where
+    E: sqlx::Executor<'e, Database = Sqlite>,
+{
     sqlx::query(
         "INSERT INTO terminal_write (id, state, changed_at_ms, key_endpoint, key_id) VALUES (1, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET state = excluded.state, changed_at_ms = excluded.changed_at_ms,
@@ -133,8 +145,39 @@ pub(super) async fn save_key(
     .bind(changed_at_ms)
     .bind(key.map(|key| key.endpoint.as_str()))
     .bind(key.map(|key| key.id.as_str()))
-    .execute(pool)
+    .execute(executor)
     .await?;
+    Ok(())
+}
+
+/// Mark the keyring entry `id` for removal (with the statement that drops
+/// its key from the record).
+pub(super) async fn mark_deleting<'e, E>(executor: E, id: &str) -> Result<(), OperationDbError>
+where
+    E: sqlx::Executor<'e, Database = Sqlite>,
+{
+    sqlx::query("INSERT OR IGNORE INTO write_key_deleting (key_id) VALUES (?)")
+        .bind(id)
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
+/// The keyring entries still to remove.
+pub(super) async fn load_deleting(pool: &SqlitePool) -> Result<Vec<String>, OperationDbError> {
+    Ok(
+        sqlx::query_scalar("SELECT key_id FROM write_key_deleting ORDER BY key_id")
+            .fetch_all(pool)
+            .await?,
+    )
+}
+
+/// The keyring removed `id`: it is no longer to remove.
+pub(super) async fn deleted(pool: &SqlitePool, id: &str) -> Result<(), OperationDbError> {
+    sqlx::query("DELETE FROM write_key_deleting WHERE key_id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 

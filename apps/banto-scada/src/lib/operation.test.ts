@@ -363,6 +363,25 @@ it("has a text for every host reason code and names an unknown code", async () =
     "credential_rejected",
   ])
     expect(reasonText(code), code).not.toMatch(/^不明な理由/);
+  // scada-server `ErrorCode::as_str()` a write through the server can end
+  // with (S9b-5b): the terminal records the code as the reason.
+  const serverCodes = [
+    ...read("crates/scada-server/src/error.rs").matchAll(
+      /Self::\w+ => "([a-z_]+)",/g,
+    ),
+  ].map((match) => match[1]);
+  const notOfAWrite = [
+    "already_running",
+    "profile_corrupt",
+    "enrollment_refused",
+    "listen_failed",
+    "already_registered",
+    "already_tagged",
+    "tag_changed",
+  ];
+  expect(serverCodes).toContain("hub_mismatch");
+  for (const code of serverCodes.filter((c) => !notOfAWrite.includes(c)))
+    expect(reasonText(code), code).not.toMatch(/^不明な理由/);
   expect(reasonText("from_the_future")).toBe("不明な理由（from_the_future）");
   expect(reasonText("toString")).toBe("不明な理由（toString）");
 });

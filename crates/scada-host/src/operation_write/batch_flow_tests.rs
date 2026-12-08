@@ -220,6 +220,24 @@ async fn every_confirmed_row_is_sent_in_order_and_reported() {
     let (row, _) = fx.latest("command").await.unwrap();
     assert_eq!(row.request.object_id, BATCH_TABLE);
     assert!(!fx.log.is_sending(), "the terminal is free again");
+    // S9b-5b: each row went through the server, one relay per row, with
+    // the row's record id as the correlation id.
+    let mut relays = fx.server.write_records(10).unwrap();
+    relays.sort_by_key(|relay| relay.seq);
+    let ids: Vec<_> = result
+        .rows
+        .iter()
+        .map(|row| row.result.record_id.clone().unwrap())
+        .collect();
+    assert_eq!(
+        relays
+            .iter()
+            .map(|relay| (relay.correlation_id.clone(), relay.outcome))
+            .collect::<Vec<_>>(),
+        ids.into_iter()
+            .map(|id| (id, scada_server::RelayOutcome::Accepted))
+            .collect::<Vec<_>>()
+    );
 }
 
 #[tokio::test]
@@ -361,22 +379,23 @@ async fn a_change_during_the_batch_stops_it_at_the_next_row() {
     );
     assert_eq!(fx.hub.writes().len(), 1);
 
-    // The write key deleted (the write state of the terminal).
+    // The server lost its write key (S9b-5b): the terminal's key is not
+    // the send's, so the batch goes on and the server sends nothing more.
     let fx = batch_fixture().await;
     let result = fx
         .run_batch_with_change(&batch(0, &[1, 2, 3]), &control, async {
-            fx.log.key_deleted().await.unwrap();
+            fx.server.set_hub_writer(None);
         })
         .await;
-    assert_eq!(result.rows[0].result.outcome, Outcome::Ok);
     assert_eq!(
-        result.rows[1].result.reason.as_deref(),
-        Some(reason::KEY_CHANGED)
+        outcomes(&result),
+        [
+            (1, Outcome::Ok, None),
+            (2, Outcome::NotSent, Some("hub_unavailable")),
+            (3, Outcome::NotSent, Some("hub_unavailable")),
+        ]
     );
-    assert_eq!(
-        result.rows[2].result.reason.as_deref(),
-        Some(reason::BATCH_ABORTED)
-    );
+    assert_eq!(fx.hub.writes().len(), 1);
 }
 
 #[tokio::test]

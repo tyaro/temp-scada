@@ -29,8 +29,8 @@ fn request(slot: &str) -> RequestRecord {
     }
 }
 
-/// A log whose record points at a write key (in memory only), as a
-/// terminal that can send has; `begin` takes that key's id (`key_of`).
+/// A log whose record points at a write key (in memory only), as the
+/// terminal that runs the server has: its answers move the write state.
 fn keyed(db: OperationDb) -> OperationLog {
     let log = OperationLog::new(db);
     {
@@ -40,11 +40,6 @@ fn keyed(db: OperationDb) -> OperationLog {
         }
     }
     log
-}
-
-/// The id of the write key the record points at now.
-fn key_of(log: &OperationLog) -> String {
-    log.key().expect("a registered write key").id
 }
 
 fn finish(outcome: Outcome, at: i64) -> Finish {
@@ -167,7 +162,7 @@ async fn reopening_finishes_rows_an_earlier_process_left_pending() {
 async fn a_file_of_another_format_is_refused_without_changing_it() {
     // A file of a later format, and a foreign SQLite file without our
     // version, both in rollback-journal mode.
-    for setup in ["PRAGMA user_version = 7", "CREATE TABLE foreign_data (x)"] {
+    for setup in ["PRAGMA user_version = 8", "CREATE TABLE foreign_data (x)"] {
         let file = temp_file();
         let mut connection = <sqlx::sqlite::SqliteConnection as sqlx::Connection>::connect_with(
             &SqliteConnectOptions::new()
@@ -222,10 +217,7 @@ async fn a_row_finished_between_the_read_and_the_lock_reads_as_finished() {
 
     // `latest` reads the row while it is pending; `complete` then writes the
     // outcome and frees the send slot before `latest` takes the lock.
-    let id = log
-        .begin(&request, Duration::ZERO, &key_of(&log))
-        .await
-        .unwrap();
+    let id = log.begin(&request, Duration::ZERO).await.unwrap();
     let stale = log
         .db()
         .latest(&request.project_id, "eq-1", "command")
@@ -239,10 +231,7 @@ async fn a_row_finished_between_the_read_and_the_lock_reads_as_finished() {
     assert_eq!(row.finish, Some(finish(Outcome::Ok, 1_300)));
 
     // The same when a kept outcome is rewritten between the read and the lock.
-    let id = log
-        .begin(&request, Duration::ZERO, &key_of(&log))
-        .await
-        .unwrap();
+    let id = log.begin(&request, Duration::ZERO).await.unwrap();
     fail_updates(log.db(), true).await;
     assert!(log
         .complete(&id, finish(Outcome::Failed, 1_400))
@@ -311,10 +300,7 @@ async fn one_write_is_in_flight_per_terminal() {
     let (db, _) = OperationDb::open(&temp_file(), 0).await.unwrap();
     let log = keyed(db);
     let request = request("command");
-    let id = log
-        .begin(&request, Duration::ZERO, &key_of(&log))
-        .await
-        .unwrap();
+    let id = log.begin(&request, Duration::ZERO).await.unwrap();
     assert_eq!(id.len(), 36);
     let (_, state) = log
         .latest(&request.project_id, "eq-1", "command")
@@ -323,7 +309,7 @@ async fn one_write_is_in_flight_per_terminal() {
         .unwrap();
     assert_eq!(state, RecordState::Sending);
     assert!(matches!(
-        log.begin(&request, Duration::ZERO, &key_of(&log)).await,
+        log.begin(&request, Duration::ZERO).await,
         Err(BeginError::Busy)
     ));
 
@@ -340,10 +326,7 @@ async fn one_write_is_in_flight_per_terminal() {
         RecordState::Finished(finish(Outcome::Uncertain, 1_500))
     );
     // The slot is free again.
-    let next = log
-        .begin(&request, Duration::ZERO, &key_of(&log))
-        .await
-        .unwrap();
+    let next = log.begin(&request, Duration::ZERO).await.unwrap();
     assert_ne!(next, id);
     log.close().await;
 }
@@ -355,14 +338,12 @@ async fn nothing_is_sent_when_the_pending_row_cannot_be_written() {
     let log = keyed(db);
     let request = request("command");
     assert!(matches!(
-        log.begin(&request, Duration::ZERO, &key_of(&log)).await,
+        log.begin(&request, Duration::ZERO).await,
         Err(BeginError::Record(_))
     ));
     // The send slot was released.
     fail_inserts(log.db(), false).await;
-    log.begin(&request, Duration::ZERO, &key_of(&log))
-        .await
-        .unwrap();
+    log.begin(&request, Duration::ZERO).await.unwrap();
     log.close().await;
 }
 
@@ -372,10 +353,7 @@ async fn an_outcome_that_could_not_be_written_is_shown_and_rewritten_later() {
     let (db, _) = OperationDb::open(&file, 0).await.unwrap();
     let log = keyed(db);
     let request = request("command");
-    let id = log
-        .begin(&request, Duration::ZERO, &key_of(&log))
-        .await
-        .unwrap();
+    let id = log.begin(&request, Duration::ZERO).await.unwrap();
 
     fail_updates(log.db(), true).await;
     let sent = Finish {
@@ -415,10 +393,7 @@ async fn a_completion_that_is_written_also_rewrites_an_earlier_unrecorded_outcom
     let (db, _) = OperationDb::open(&temp_file(), 0).await.unwrap();
     let log = keyed(db);
     let request = request("command");
-    let first = log
-        .begin(&request, Duration::ZERO, &key_of(&log))
-        .await
-        .unwrap();
+    let first = log.begin(&request, Duration::ZERO).await.unwrap();
     fail_updates(log.db(), true).await;
     let kept = Finish {
         outcome: Outcome::Ok,
@@ -428,10 +403,7 @@ async fn a_completion_that_is_written_also_rewrites_an_earlier_unrecorded_outcom
     };
     assert!(log.complete(&first, kept.clone()).await.is_err());
     // The next request starts while updates still fail (its INSERT works).
-    let second = log
-        .begin(&request, Duration::ZERO, &key_of(&log))
-        .await
-        .unwrap();
+    let second = log.begin(&request, Duration::ZERO).await.unwrap();
     assert!(log
         .db()
         .row(&first)
@@ -477,8 +449,7 @@ async fn a_dropped_begin_frees_the_send_slot() {
     let log = keyed(db);
     let request = request("command");
     {
-        let key = key_of(&log);
-        let mut begin = Box::pin(log.begin(&request, Duration::ZERO, &key));
+        let mut begin = Box::pin(log.begin(&request, Duration::ZERO));
         // Hold the pool's only connection, so the INSERT surely waits.
         let held = log.db().pool.acquire().await.unwrap();
         let first = futures_util::poll!(begin.as_mut());
@@ -488,9 +459,7 @@ async fn a_dropped_begin_frees_the_send_slot() {
         drop(held);
     }
     assert!(log.in_flight.lock().unwrap().sending.is_none());
-    log.begin(&request, Duration::ZERO, &key_of(&log))
-        .await
-        .unwrap();
+    log.begin(&request, Duration::ZERO).await.unwrap();
     log.close().await;
 }
 
@@ -615,10 +584,7 @@ async fn only_the_newest_row_of_the_slot_is_folded_into() {
     let last = log.refuse(&run, "write_stopped", 1_050).await.unwrap();
     assert_ne!(last, id);
     // A sent request is never folded into.
-    let sent = log
-        .begin(&run, Duration::ZERO, &key_of(&log))
-        .await
-        .unwrap();
+    let sent = log.begin(&run, Duration::ZERO).await.unwrap();
     log.complete(&sent, finish(Outcome::Ok, 1_060))
         .await
         .unwrap();
@@ -666,10 +632,7 @@ async fn a_tripped_key_stops_the_terminal_across_restarts_until_resumed() {
     let log = keyed(db);
     assert_eq!(log.write_status(), WriteStatus::default());
     let request = request("command");
-    let id = log
-        .begin(&request, Duration::ZERO, &key_of(&log))
-        .await
-        .unwrap();
+    let id = log.begin(&request, Duration::ZERO).await.unwrap();
     log.complete(
         &id,
         hub_error(Outcome::Stopped, ErrorKind::KeyTripped, 2_000),
@@ -683,7 +646,7 @@ async fn a_tripped_key_stops_the_terminal_across_restarts_until_resumed() {
     assert_eq!(log.write_status(), stopped);
     assert_eq!(log.gate(Duration::ZERO), Err(Gate::Stopped));
     assert!(matches!(
-        log.begin(&request, Duration::ZERO, &key_of(&log)).await,
+        log.begin(&request, Duration::ZERO).await,
         Err(BeginError::Gate(Gate::Stopped))
     ));
     log.close().await;
@@ -715,10 +678,7 @@ async fn a_refused_key_is_cleared_only_by_registering_it_again() {
     let (db, _) = OperationDb::open(&file, 0).await.unwrap();
     let log = keyed(db);
     let request = request("command");
-    let id = log
-        .begin(&request, Duration::ZERO, &key_of(&log))
-        .await
-        .unwrap();
+    let id = log.begin(&request, Duration::ZERO).await.unwrap();
     log.complete(
         &id,
         hub_error(Outcome::NotSent, ErrorKind::Unauthorized, 2_000),
@@ -736,10 +696,7 @@ async fn a_refused_key_is_cleared_only_by_registering_it_again() {
         hub_error(Outcome::NotSent, ErrorKind::WriteForbidden, 2_400),
         hub_error(Outcome::Uncertain, ErrorKind::WriteUncertain, 2_500),
     ] {
-        let id = log
-            .begin(&request, Duration::ZERO, &key_of(&log))
-            .await
-            .unwrap();
+        let id = log.begin(&request, Duration::ZERO).await.unwrap();
         log.complete(&id, finish).await.unwrap();
         assert_eq!(log.write_status().state, WriteState::Ready);
     }
@@ -752,10 +709,7 @@ async fn a_state_that_could_not_be_saved_holds_and_is_saved_later() {
     let (db, _) = OperationDb::open(&file, 0).await.unwrap();
     let log = keyed(db);
     let request = request("command");
-    let id = log
-        .begin(&request, Duration::ZERO, &key_of(&log))
-        .await
-        .unwrap();
+    let id = log.begin(&request, Duration::ZERO).await.unwrap();
     log.db()
         .execute_for_test(
             "CREATE TRIGGER fail_state BEFORE INSERT ON terminal_write BEGIN SELECT RAISE(ABORT, 'disk full'); END",
@@ -801,10 +755,7 @@ async fn a_process_that_ends_after_a_trip_restarts_stopped() {
         let (db, _) = OperationDb::open(&file, 0).await.unwrap();
         let log = keyed(db);
         let request = request("command");
-        let id = log
-            .begin(&request, Duration::ZERO, &key_of(&log))
-            .await
-            .unwrap();
+        let id = log.begin(&request, Duration::ZERO).await.unwrap();
         log.complete(&id, hub_error(outcome, kind, 2_000))
             .await
             .unwrap();
@@ -827,11 +778,11 @@ async fn sends_keep_the_minimum_interval() {
     let log = keyed(db);
     let request = request("command");
     let interval = Duration::from_millis(300);
-    let id = log.begin(&request, interval, &key_of(&log)).await.unwrap();
+    let id = log.begin(&request, interval).await.unwrap();
     log.complete(&id, finish(Outcome::Ok, 2_000)).await.unwrap();
     assert_eq!(log.gate(interval), Err(Gate::TooSoon));
     assert!(matches!(
-        log.begin(&request, interval, &key_of(&log)).await,
+        log.begin(&request, interval).await,
         Err(BeginError::Gate(Gate::TooSoon))
     ));
     // The refused begin took no slot and did not move the interval.
@@ -839,7 +790,7 @@ async fn sends_keep_the_minimum_interval() {
     assert_eq!(log.gate(Duration::ZERO), Ok(()));
     tokio::time::sleep(interval + Duration::from_millis(100)).await;
     assert_eq!(log.gate(interval), Ok(()));
-    log.begin(&request, interval, &key_of(&log)).await.unwrap();
+    log.begin(&request, interval).await.unwrap();
     log.close().await;
 }
 
@@ -864,7 +815,7 @@ async fn a_format_1_file_gets_the_write_state_and_keeps_its_rows() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     let log = OperationLog::new(db);
     assert_eq!(log.write_status(), WriteStatus::default());
     assert_eq!(log.key_endpoint(), None);
@@ -878,10 +829,7 @@ async fn a_format_2_file_gets_the_key_endpoint_and_keeps_its_state() {
     let (db, _) = OperationDb::open(&file, 0).await.unwrap();
     let log = keyed(db);
     let request = request("command");
-    let id = log
-        .begin(&request, Duration::ZERO, &key_of(&log))
-        .await
-        .unwrap();
+    let id = log.begin(&request, Duration::ZERO).await.unwrap();
     log.complete(
         &id,
         hub_error(Outcome::Stopped, ErrorKind::KeyTripped, 2_000),
@@ -916,10 +864,7 @@ async fn a_deleted_key_keeps_the_state_and_drops_the_endpoint() {
     let log = keyed(db);
     log.key_registered(1_000, &key_ref("k1")).await.unwrap();
     let request = request("command");
-    let id = log
-        .begin(&request, Duration::ZERO, &key_of(&log))
-        .await
-        .unwrap();
+    let id = log.begin(&request, Duration::ZERO).await.unwrap();
     log.complete(
         &id,
         hub_error(Outcome::Stopped, ErrorKind::KeyTripped, 2_000),
@@ -928,7 +873,10 @@ async fn a_deleted_key_keeps_the_state_and_drops_the_endpoint() {
     .unwrap();
     // A trip keeps the key's endpoint.
     assert_eq!(log.key_endpoint().as_deref(), Some("http://127.0.0.1:8722"));
-    assert_eq!(log.key_deleted().await.unwrap(), Some(key_ref("k1")));
+    assert_eq!(
+        log.key_deleted(0, false).await.unwrap(),
+        Some(key_ref("k1"))
+    );
     assert_eq!(log.key_endpoint(), None);
     log.close().await;
     let (db, _) = OperationDb::open(&file, 0).await.unwrap();
@@ -953,7 +901,7 @@ async fn a_late_trip_of_the_previous_key_leaves_the_new_key_ready() {
         let old = key_ref(&format!("old-{round}"));
         log.key_registered(1_000, &old).await.unwrap();
         let request = request("command");
-        let id = log.begin(&request, Duration::ZERO, &old.id).await.unwrap();
+        let id = log.begin(&request, Duration::ZERO).await.unwrap();
         log.key_registered(2_000, &key_ref(&format!("new-{round}")))
             .await
             .unwrap();
@@ -992,10 +940,10 @@ async fn a_late_trip_after_the_key_was_deleted_leaves_the_state() {
     let log = OperationLog::new(db);
     log.key_registered(1_000, &key_ref("k1")).await.unwrap();
     let id = log
-        .begin(&request("command"), Duration::ZERO, "k1")
+        .begin(&request("command"), Duration::ZERO)
         .await
         .unwrap();
-    log.key_deleted().await.unwrap();
+    log.key_deleted(0, false).await.unwrap();
     log.complete(
         &id,
         hub_error(Outcome::Stopped, ErrorKind::KeyTripped, 3_000),
@@ -1007,47 +955,45 @@ async fn a_late_trip_after_the_key_was_deleted_leaves_the_state() {
 }
 
 #[tokio::test]
-async fn a_key_changed_before_the_send_slot_is_not_sent() {
+async fn a_terminal_without_a_key_starts_writes_but_its_answers_move_no_state() {
+    // S9b-5b: the terminal sends through its server, so a shared terminal
+    // (no key of its own) still takes the send slot. A trip or a 401 of the
+    // server's key is recorded in the row but does not stop the terminal:
+    // only the terminal holding the key (the server's) can clear it.
     let (db, _) = OperationDb::open(&temp_file(), 0).await.unwrap();
     let log = OperationLog::new(db);
-    let request = request("command");
-    // No key at all, a key registered again, a key deleted.
-    assert!(matches!(
-        log.begin(&request, Duration::ZERO, "k1").await,
-        Err(BeginError::KeyChanged)
-    ));
-    log.key_registered(1_000, &key_ref("k2")).await.unwrap();
-    assert!(matches!(
-        log.begin(&request, Duration::ZERO, "k1").await,
-        Err(BeginError::KeyChanged)
-    ));
-    log.key_deleted().await.unwrap();
-    assert!(matches!(
-        log.begin(&request, Duration::ZERO, "k2").await,
-        Err(BeginError::KeyChanged)
-    ));
-    assert!(!log.is_sending());
+    for (outcome, kind) in [
+        (Outcome::Stopped, ErrorKind::KeyTripped),
+        (Outcome::NotSent, ErrorKind::Unauthorized),
+    ] {
+        let id = log
+            .begin(&request("command"), Duration::ZERO)
+            .await
+            .unwrap();
+        log.complete(&id, hub_error(outcome, kind, 3_000))
+            .await
+            .unwrap();
+        assert_eq!(log.write_status().state, WriteState::Ready, "{kind:?}");
+    }
     log.close().await;
 }
 
 #[tokio::test]
-async fn the_send_starts_only_with_the_key_it_was_checked_with() {
+async fn a_key_changed_after_the_send_slot_does_not_stop_the_send() {
+    // S9b-5b: the key is the server's, so registering it again does not
+    // take back a write that holds the slot (the server writes with the
+    // key it holds then); the old key's late trip leaves the state.
     let (db, _) = OperationDb::open(&temp_file(), 0).await.unwrap();
     let log = OperationLog::new(db);
     log.key_registered(1_000, &key_ref("k1")).await.unwrap();
-    let request = request("command");
-    let id = log.begin(&request, Duration::ZERO, "k1").await.unwrap();
-    assert_eq!(log.start_send(&id, || 7).await.unwrap(), 7);
-    // Registered again after the slot: the send does not start.
+    let id = log
+        .begin(&request("command"), Duration::ZERO)
+        .await
+        .unwrap();
     log.key_registered(2_000, &key_ref("k2")).await.unwrap();
-    let mut started = false;
-    assert!(matches!(
-        log.start_send(&id, || started = true).await,
-        Err(BeginError::KeyChanged)
-    ));
-    assert!(!started);
-    // Another row than the one holding the slot never starts either.
-    assert!(log.start_send("other", || ()).await.is_err());
+    assert!(log.is_sending());
+    log.complete(&id, finish(Outcome::Ok, 3_000)).await.unwrap();
+    assert!(!log.is_sending());
     log.close().await;
 }
 
@@ -1116,7 +1062,7 @@ async fn a_format_3_file_gets_the_terminal_settings_and_keeps_its_key() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     let log = OperationLog::new(db);
     assert_eq!(log.key(), Some(key_ref("k1")));
     assert_eq!(log.min_interval(), Duration::from_millis(1_000));
@@ -1153,7 +1099,7 @@ async fn a_format_4_file_gets_the_integer_check_and_keeps_a_valid_interval() {
             .fetch_one(&db.pool)
             .await
             .unwrap();
-        assert_eq!(version, 6, "{saved}");
+        assert_eq!(version, 7, "{saved}");
         let log = OperationLog::new(db);
         assert_eq!(log.key(), Some(key_ref("k1")), "{saved}");
         assert_eq!(log.min_interval(), Duration::from_millis(kept), "{saved}");
@@ -1203,7 +1149,7 @@ async fn a_format_5_file_gets_the_retention_and_keeps_its_interval() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     let index: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index'
            AND name IN ('operation_requested', 'operation_project_seq')",

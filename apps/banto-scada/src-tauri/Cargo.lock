@@ -3987,6 +3987,7 @@ dependencies = [
  "scada-historian",
  "scada-model",
  "scada-runtime",
+ "scada-server",
  "serde",
  "serde_json",
  "sha2 0.10.9",

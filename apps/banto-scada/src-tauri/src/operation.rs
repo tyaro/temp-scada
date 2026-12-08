@@ -8,10 +8,17 @@
 //!   any request is taken, so Editor mode has nothing to record.
 //! - The Hub's write contract (§11-8) is asked with the read key of the
 //!   Hub connection (`GET /api/v1/status`, upstream #1223) on every write
-//!   and view. The write key (§7) is read from the record and the keyring
-//!   for every write and view (`operation_key::load`): none is
-//!   `no_write_key`, one registered for another endpoint than the read
-//!   connection's is `hub_mismatch`.
+//!   and view.
+//! - S9b-5b: the write is sent through the terminal's server
+//!   (`ServerHost::relay`), never to the Hub by the terminal. The write key
+//!   (§7) is the server's: on the terminal that runs the server it is read
+//!   from the record and the keyring and given to the embedded core as its
+//!   Hub writer (`sync_server_key`) at the start of Runtime and after each
+//!   registration and deletion; a key registered for another endpoint than
+//!   the read connection's gives no writer (the server answers
+//!   `hub_unavailable`). A shared terminal keeps no write key: one left in
+//!   the keyring is deleted at the start of Runtime, and registering one is
+//!   refused (`not_embedded`).
 //! - The write key is registered and deleted, and writes resumed, by the
 //!   Runtime window's terminal settings (O2c-3b-2): Admin only, login-free
 //!   for the local auth-disabled Admin, in `initializing` and
@@ -39,13 +46,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use scada_host::desktop_auth::SettingsRefusal;
 use scada_host::operation_db::{
     run_retention, OperationDb, OperationLog, OperationRetention, Outcome, RetentionStatus,
-    WriteStatus,
+    WriteState, WriteStatus,
 };
-use scada_host::operation_key::{self, WriteKey, WriteKeyStore};
+use scada_host::operation_key::{self, WriteKeyStore};
 use scada_host::operation_write::{
     self, check_shape, reason, BatchKeeper, HubAccess, OperationEnv, OperationHistory,
     OperationHistoryRequest, OperationView, OperationViewRequest, OperationWrite,
-    OperationWriteRequest, ViewContext, WriteResult, WRITE_TIMEOUT,
+    OperationWriteRequest, ViewContext, WriteRelay, WriteResult, WRITE_TIMEOUT,
 };
 use scada_host::recording_runtime::NO_DATA_DIR;
 use serde::Serialize;
@@ -55,6 +62,7 @@ use crate::alarm::refusal;
 use crate::app_mode::AppMode;
 use crate::auth::AuthState;
 use crate::runtime::StartupProject;
+use crate::server::ServerHost;
 use crate::NativeHost;
 
 /// The bound of the view's status fetch: shorter than a write's, so a Hub
@@ -164,13 +172,21 @@ impl OperationState {
         self.log.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// The registered write key, read now from the record and the keyring.
-    /// A keyring that refuses (or a key that no longer makes a client) is
-    /// no key: `no_write_key`, never a write with a key not confirmed.
-    fn write_key(&self, log: &OperationLog) -> Option<WriteKey> {
+    /// The server's Hub writer from the registered write key, read now
+    /// from the record and the keyring (S9b-5b). A keyring that refuses (or
+    /// a key that no longer makes a client, or one registered for another
+    /// endpoint than `endpoint`) is no writer: the server answers
+    /// `hub_unavailable`, never a write with a key not confirmed. The
+    /// writer reads the Hub's `hub_id` with `status` at each write.
+    fn hub_writer(
+        &self,
+        log: &OperationLog,
+        endpoint: Option<&str>,
+        status: scada_server::StatusClient,
+    ) -> Option<Arc<dyn scada_server::HubWriter>> {
         let store = self.keys.as_ref().ok()?;
-        match operation_key::load(store.as_ref(), log) {
-            Ok(key) => key,
+        match operation_key::hub_writer(store.as_ref(), log, endpoint, status) {
+            Ok(writer) => writer.map(|writer| Arc::new(writer) as Arc<dyn scada_server::HubWriter>),
             Err(error) => {
                 eprintln!(
                     "[banto-scada] the write key could not be read ({})",
@@ -263,6 +279,7 @@ pub async fn operation_write(
     auth: State<'_, AuthState>,
     operations: State<'_, OperationState>,
     host: State<'_, NativeHost>,
+    server: State<'_, ServerHost>,
     request: OperationWriteRequest,
 ) -> Result<WriteResult, String> {
     mode.require_runtime()?;
@@ -270,22 +287,23 @@ pub async fn operation_write(
         Ok(log) => log,
         Err(why) => return Ok(unrecordable(&request, why)),
     };
-    let context = write_context(&mode, &startup, &auth, &operations, &host, log);
+    let relay = server.relay().await;
+    let context = write_context(&mode, &startup, &auth, &host, log, relay);
     Ok(operation_write::operation_write(&context, &request).await)
 }
 
 /// The context of a write of the Runtime window: a single write and every
-/// row of a batch (#312 W4c).
+/// row of a batch (#312 W4c). `relay` is the terminal's server, which sends
+/// it (S9b-5b).
 pub(crate) fn write_context<'a>(
     mode: &AppMode,
     startup: &'a StartupProject,
     auth: &AuthState,
-    operations: &OperationState,
     host: &NativeHost,
     log: Arc<OperationLog>,
+    relay: Arc<dyn WriteRelay>,
 ) -> OperationWrite<'a> {
     let endpoint = read_endpoint(host);
-    let write = operations.write_key(&log);
     let read = host.bootstrap.rest_client().ok().flatten();
     OperationWrite {
         env: Arc::new(HostEnv {
@@ -300,7 +318,7 @@ pub(crate) fn write_context<'a>(
             subscribed_revision: host.read_revision.get(),
             // The terminal setting, read at the check (O2c-4b).
             min_interval: None,
-            write,
+            relay: Some(relay),
             timeout: WRITE_TIMEOUT,
         },
     }
@@ -319,12 +337,13 @@ pub async fn operation_view(
     auth: State<'_, AuthState>,
     operations: State<'_, OperationState>,
     host: State<'_, NativeHost>,
+    server: State<'_, ServerHost>,
     request: OperationViewRequest,
 ) -> Result<OperationView, String> {
     mode.require_runtime()?;
     let read = host.bootstrap.rest_client().ok().flatten();
     let log = operations.log().ok();
-    let write = log.as_deref().and_then(|log| operations.write_key(log));
+    let relay = server.relay().await;
     let context = ViewContext {
         env: Arc::new(HostEnv {
             runtime: matches!(*mode, AppMode::Runtime { .. }),
@@ -338,7 +357,7 @@ pub async fn operation_view(
             subscribed_revision: None,
             // The terminal setting, read at the check (O2c-4b).
             min_interval: None,
-            write,
+            relay: Some(relay),
             timeout: VIEW_TIMEOUT,
         },
     };
@@ -383,6 +402,104 @@ pub struct OperationKeyStatus {
     /// The record's retention (§9, §11-7; O4a): `days` and `count`, both
     /// applied. Saved with `operation_retention_set`.
     pub retention: OperationRetention,
+}
+
+/// Give the embedded core the Hub writer of the key registered now, or
+/// clear it when there is none (S9b-5b). Called with the key lock held, or
+/// at the start before any command.
+async fn give_server_key(
+    operations: &OperationState,
+    server: &ServerHost,
+    log: &OperationLog,
+    host: &NativeHost,
+) {
+    let endpoint = read_endpoint(host);
+    let status = hub_status_client(host, endpoint.clone());
+    let writer = operations.hub_writer(log, endpoint.as_deref(), status);
+    server.set_hub_writer(writer).await;
+}
+
+/// The server writer's way to its Hub's status (S9b-5b): this terminal's
+/// read connection, made anew at each write like the write's own (the
+/// write key cannot read the status). None once the read connection is no
+/// longer the endpoint the key was given for, so the server refuses
+/// (`hub_unavailable`) rather than identify another Hub.
+fn hub_status_client(host: &NativeHost, endpoint: Option<String>) -> scada_server::StatusClient {
+    let bootstrap = Arc::clone(&host.bootstrap);
+    Arc::new(move || {
+        let now = bootstrap.record().ok().flatten()?.endpoint;
+        if Some(&now) != endpoint.as_ref() {
+            return None;
+        }
+        bootstrap.rest_client().ok().flatten().map(Arc::new)
+    })
+}
+
+/// At the start of Runtime (S9b-5b): the terminal that runs the server
+/// gives it the registered write key as its Hub writer; a shared terminal
+/// deletes a write key left in its record and keyring from before (it is
+/// never used: the terminal writes through its server), once, before any
+/// command, and its `stopped` / `key_invalid` state that came from that key
+/// becomes `ready` (only a registration could clear it, and a shared
+/// terminal cannot register). Either way, keyring entries still marked for
+/// removal (one whose removal failed before) are removed again first; one
+/// that fails stays marked for the next start and is never a key.
+/// Editor (no record open) does nothing: its server has no writer.
+pub(crate) async fn start_server_key(
+    operations: &OperationState,
+    server: &ServerHost,
+    host: &NativeHost,
+) {
+    let Ok(log) = operations.log() else {
+        return;
+    };
+    let _keys = operations.key_lock.lock().await;
+    if server.is_shared().await {
+        if log.key().is_some() || log.write_status().state != WriteState::Ready {
+            // The record first (the key dropped, its entry marked, the
+            // state `ready`), even when the keyring cannot be opened.
+            let deleted = match operations.keys.as_ref() {
+                Ok(store) => operation_key::delete(store.as_ref(), &log, now_ms(), true)
+                    .await
+                    .map_err(|error| error.as_str()),
+                Err(why) => {
+                    if log.key_deleted(now_ms(), true).await.is_err() {
+                        eprintln!(
+                            "[banto-scada] the write key could not be dropped from the record"
+                        );
+                    }
+                    Err(*why)
+                }
+            };
+            match deleted {
+                Ok(()) => {
+                    eprintln!("[banto-scada] the write key of this shared terminal was deleted")
+                }
+                Err(why) => eprintln!(
+                    "[banto-scada] the write key of this shared terminal could not be deleted ({why}); tried again at the next start"
+                ),
+            }
+            return;
+        }
+        remove_marked_entries(operations, &log).await;
+        return;
+    }
+    remove_marked_entries(operations, &log).await;
+    give_server_key(operations, server, &log, host).await;
+}
+
+/// Remove the keyring entries still marked for removal (S9b-5b); one that
+/// fails stays marked for the next start.
+async fn remove_marked_entries(operations: &OperationState, log: &OperationLog) {
+    let Ok(store) = operations.keys.as_ref() else {
+        return;
+    };
+    if let Err(error) = operation_key::remove_entries(store.as_ref(), log).await {
+        eprintln!(
+            "[banto-scada] a removed write key's entry could not be removed ({}); tried again at the next start",
+            error.as_str()
+        );
+    }
 }
 
 async fn key_status(log: &OperationLog, host: &NativeHost) -> OperationKeyStatus {
@@ -487,9 +604,14 @@ pub async fn operation_key_register(
     auth: State<'_, AuthState>,
     operations: State<'_, OperationState>,
     host: State<'_, NativeHost>,
+    server: State<'_, ServerHost>,
     secret: String,
 ) -> Result<OperationKeyStatus, String> {
     mode.require_runtime()?;
+    // S9b-5b: the write key is the server's; a shared terminal keeps none.
+    if server.is_shared().await {
+        return Err(scada_server::ErrorCode::NotEmbedded.as_str().to_owned());
+    }
     let log = open_log(&operations)?;
     let store = key_store(&operations)?;
     let _keys = operations.key_lock.lock().await;
@@ -500,6 +622,7 @@ pub async fn operation_key_register(
             .map_err(|error| error.as_str().to_owned())
     })
     .await?;
+    give_server_key(&operations, &server, &log, &host).await;
     Ok(key_status(&log, &host).await)
 }
 
@@ -512,17 +635,22 @@ pub async fn operation_key_delete(
     auth: State<'_, AuthState>,
     operations: State<'_, OperationState>,
     host: State<'_, NativeHost>,
+    server: State<'_, ServerHost>,
 ) -> Result<OperationKeyStatus, String> {
     mode.require_runtime()?;
     let log = open_log(&operations)?;
     let store = key_store(&operations)?;
     let _keys = operations.key_lock.lock().await;
-    as_admin(&auth, || async {
-        operation_key::delete(store.as_ref(), &log)
+    let deleted = as_admin(&auth, || async {
+        operation_key::delete(store.as_ref(), &log, now_ms(), false)
             .await
             .map_err(|error| error.as_str().to_owned())
     })
-    .await?;
+    .await;
+    // Read again even when the keyring refused after the record dropped
+    // the key: the server keeps no writer the record no longer points at.
+    give_server_key(&operations, &server, &log, &host).await;
+    deleted?;
     Ok(key_status(&log, &host).await)
 }
 

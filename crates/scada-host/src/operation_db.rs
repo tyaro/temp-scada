@@ -33,9 +33,10 @@ pub use write_state::{KeyRef, WriteState, WriteStatus};
 /// Format 2 added `terminal_write` (O2c-2), format 3 its write key
 /// (`key_endpoint`, `key_id`; O2c-3a), format 4 `terminal_settings` (the
 /// minimum interval; O2c-4b), format 5 its integer CHECK, format 6 the
-/// retention (O4a) and the index the retention deletes by; an older file is
-/// brought up to date when opened.
-const FORMAT: i64 = 6;
+/// retention (O4a) and the index the retention deletes by, format 7 the
+/// write key entries still to remove (`write_key_deleting`; S9b-5b); an
+/// older file is brought up to date when opened.
+const FORMAT: i64 = 7;
 /// The stored word of a row whose outcome is not in the record yet.
 pub const PENDING: &str = "pending";
 
@@ -162,36 +163,13 @@ pub struct RequestRecord {
 #[serde(rename_all = "camelCase")]
 pub struct Finish {
     pub outcome: Outcome,
-    /// A §4 refusal code, or `ErrorKind::as_str()` for a Hub error.
+    /// A §4 refusal code, `ErrorKind::as_str()` for a Hub error, or the
+    /// server's error code for a write it did not send (S9b-5b).
     pub reason: Option<String>,
     /// The Hub's audit row: on success, or on an error the Hub answered after
     /// writing it.
     pub audit_id: Option<i64>,
     pub finished_at_ms: i64,
-}
-
-impl Finish {
-    /// The finish of a `write_tag` result.
-    pub fn of_write(
-        result: &Result<banto_tagclient::WriteReceipt, banto_tagclient::Error>,
-        finished_at_ms: i64,
-    ) -> Self {
-        match result {
-            Ok(receipt) => Self {
-                outcome: Outcome::Ok,
-                reason: None,
-                audit_id: receipt.audit_id(),
-                finished_at_ms,
-            },
-            Err(error) => Self {
-                outcome: classify_write_error(error.kind()),
-                reason: Some(error.kind().as_str().into()),
-                // The Hub's audit row when it failed after writing it (#1293).
-                audit_id: error.write_detail().and_then(|detail| detail.audit_id()),
-                finished_at_ms,
-            },
-        }
-    }
 }
 
 /// A row as stored. `finish` is `None` while the row is `pending`.
@@ -289,7 +267,10 @@ async fn upgrade(
         .execute(&mut **tx)
         .await?;
     sqlx::raw_sql(HISTORY_INDEX).execute(&mut **tx).await?;
-    sqlx::raw_sql("PRAGMA user_version = 6;")
+    sqlx::raw_sql(write_state::CREATE_DELETING)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::raw_sql("PRAGMA user_version = 7;")
         .execute(&mut **tx)
         .await?;
     Ok(())
@@ -396,13 +377,6 @@ impl OperationDb {
     #[cfg(test)]
     pub(crate) async fn execute_for_test(&self, sql: &'static str) {
         sqlx::query(sql).execute(&self.pool).await.unwrap();
-    }
-
-    /// Hold the pool's only connection (tests stop a write at its next
-    /// statement with it).
-    #[cfg(test)]
-    pub(crate) async fn hold_for_test(&self) -> sqlx::pool::PoolConnection<sqlx::Sqlite> {
-        self.pool.acquire().await.unwrap()
     }
 
     /// Release the SQLite handles (shutdown, or a test removing its dir).
@@ -714,10 +688,6 @@ pub enum Gate {
 pub enum BeginError {
     /// Another write of this terminal is in flight (`busy`, §4).
     Busy,
-    /// The write key the request was checked with is no longer the
-    /// registered one (registered again or deleted meanwhile, §7): nothing
-    /// is sent with a key the record no longer points at (`key_changed`).
-    KeyChanged,
     /// The write state or the minimum interval refused it (§7), checked
     /// again with the send slot taken.
     Gate(Gate),
@@ -729,9 +699,10 @@ pub enum BeginError {
 #[derive(Default)]
 struct InFlight {
     sending: Option<String>,
-    /// The keyring entry id of the write key `sending` was sent with
-    /// (`KeyRef::id`): its outcome moves the write state only while that
-    /// key is still the registered one (§7).
+    /// The keyring entry id of the write key registered when `sending`
+    /// started (`KeyRef::id`; `None` on a terminal without a key, e.g. a
+    /// shared terminal): its outcome moves the write state only while that
+    /// key is still the registered one (§7, S9b-5b).
     sending_key: Option<String>,
     /// Rows whose outcome this process knows but could not write.
     unrecorded: BTreeMap<String, Finish>,
@@ -904,9 +875,18 @@ impl OperationLog {
     /// the file has them in one statement. Called by
     /// `operation_key::register` after the keyring took the secret under
     /// the new entry.
+    ///
+    /// The previous key's entry (another id) is marked for removal in the
+    /// same transaction ([`Self::keys_deleting`]).
     pub async fn key_registered(&self, now_ms: i64, key: &KeyRef) -> Result<(), OperationDbError> {
         let _state = self.state_lock.lock().await;
-        write_state::save_key(&self.db.pool, WriteState::Ready, now_ms, Some(key)).await?;
+        let previous = self.key().filter(|previous| previous.id != key.id);
+        let mut tx = self.db.pool.begin().await?;
+        write_state::save_key(&mut *tx, WriteState::Ready, now_ms, Some(key)).await?;
+        if let Some(previous) = &previous {
+            write_state::mark_deleting(&mut *tx, &previous.id).await?;
+        }
+        tx.commit().await?;
         let mut in_flight = self.in_flight.lock().expect("operation log lock");
         in_flight.write = WriteStatus {
             state: WriteState::Ready,
@@ -919,21 +899,57 @@ impl OperationLog {
 
     /// The write key is being deleted (§7): the key is dropped once the file
     /// has it, so no write finds a key even if the keyring still holds the
-    /// secret. The state is kept (a new key makes it `ready`). Returns the
-    /// key that was registered, whose keyring entry the caller removes.
-    pub async fn key_deleted(&self) -> Result<Option<KeyRef>, OperationDbError> {
+    /// secret, and its keyring entry is marked for removal in the same
+    /// transaction ([`Self::keys_deleting`]; S9b-5b). The state is kept (a
+    /// new key makes it `ready`) unless `reset_state`: a shared terminal's
+    /// `stopped` / `key_invalid` came from its own key, which it never uses
+    /// again, so it becomes `ready` with the deletion. Returns the key that
+    /// was registered.
+    pub async fn key_deleted(
+        &self,
+        now_ms: i64,
+        reset_state: bool,
+    ) -> Result<Option<KeyRef>, OperationDbError> {
         let _state = self.state_lock.lock().await;
         let status = self.write_status();
-        write_state::save_key(
-            &self.db.pool,
-            status.state,
-            status.changed_at_ms.unwrap_or_default(),
-            None,
-        )
-        .await?;
+        let key = self.key();
+        let reset = reset_state && status.state != WriteState::Ready;
+        let (state, changed_at_ms) = if reset {
+            (WriteState::Ready, now_ms)
+        } else {
+            (status.state, status.changed_at_ms.unwrap_or_default())
+        };
+        let mut tx = self.db.pool.begin().await?;
+        write_state::save_key(&mut *tx, state, changed_at_ms, None).await?;
+        if let Some(key) = &key {
+            write_state::mark_deleting(&mut *tx, &key.id).await?;
+        }
+        tx.commit().await?;
         let mut in_flight = self.in_flight.lock().expect("operation log lock");
+        if reset {
+            in_flight.write = WriteStatus {
+                state,
+                changed_at_ms: Some(changed_at_ms),
+            };
+        }
         in_flight.write_unsaved = false;
         Ok(in_flight.key.take())
+    }
+
+    /// The keyring entries of keys no longer registered whose removal has
+    /// not succeeded yet (S9b-5b). Never the registered key's.
+    pub async fn keys_deleting(&self) -> Result<Vec<String>, OperationDbError> {
+        let registered = self.key().map(|key| key.id);
+        Ok(write_state::load_deleting(&self.db.pool)
+            .await?
+            .into_iter()
+            .filter(|id| Some(id) != registered.as_ref())
+            .collect())
+    }
+
+    /// The keyring removed the entry `id` (S9b-5b).
+    pub async fn key_entry_removed(&self, id: &str) -> Result<(), OperationDbError> {
+        write_state::deleted(&self.db.pool, id).await
     }
 
     /// Resume a stopped terminal (§7 「書込みを再開」): `stopped` becomes
@@ -984,21 +1000,23 @@ impl OperationLog {
     }
 
     /// Reserve the terminal's single send slot and write the `pending` row
-    /// (log-before-write). `key_id` is the keyring entry id of the write key
-    /// the request was checked with (`KeyRef::id`); when the record points
-    /// at another key now (registered again or deleted since), nothing
-    /// starts (`KeyChanged`). Returns the row id, which is also the Hub's
-    /// `correlation_id` (UUID v7, 36 chars). On `Record` the slot is free
-    /// again and nothing may be sent. When the future is dropped before it
-    /// returns, the slot is freed too (the caller never got the id, so it
-    /// cannot send); a row it already wrote reads as `unrecorded`.
+    /// (log-before-write). The write key registered now (`KeyRef::id`, none
+    /// on a shared terminal) is noted with the slot: the outcome moves the
+    /// write state only while that key is still the registered one (§7).
+    /// Since S9b-5b the terminal sends through its server, so the key is no
+    /// longer the send's own and a key changed meanwhile does not stop it
+    /// (the server writes with the key it holds then). Returns the row id,
+    /// which is also the Hub's `correlation_id` (UUID v7, 36 chars). On
+    /// `Record` the slot is free again and nothing may be sent. When the
+    /// future is dropped before it returns, the slot is freed too (the
+    /// caller never got the id, so it cannot send); a row it already wrote
+    /// reads as `unrecorded`.
     pub async fn begin(
         &self,
         request: &RequestRecord,
         min_interval: Duration,
-        key_id: &str,
     ) -> Result<String, BeginError> {
-        self.begin_in(request, min_interval, key_id, None).await
+        self.begin_in(request, min_interval, None).await
     }
 
     /// [`Self::begin`] for a row of the batch `batch` (its token): while a
@@ -1007,7 +1025,6 @@ impl OperationLog {
         &self,
         request: &RequestRecord,
         min_interval: Duration,
-        key_id: &str,
         batch: Option<u64>,
     ) -> Result<String, BeginError> {
         let id = uuid::Uuid::now_v7().to_string();
@@ -1018,12 +1035,9 @@ impl OperationLog {
             {
                 return Err(BeginError::Busy);
             }
-            if in_flight.key.as_ref().map(|key| key.id.as_str()) != Some(key_id) {
-                return Err(BeginError::KeyChanged);
-            }
             in_flight.gate(min_interval).map_err(BeginError::Gate)?;
             in_flight.sending = Some(id.clone());
-            in_flight.sending_key = Some(key_id.into());
+            in_flight.sending_key = in_flight.key.as_ref().map(|key| key.id.clone());
             in_flight.last_begin = Some(Instant::now());
         }
         let reservation = Reservation {
@@ -1037,31 +1051,6 @@ impl OperationLog {
         self.retry_unrecorded().await;
         reservation.keep();
         Ok(id)
-    }
-
-    /// Start the send of the row `begin` returned (§4-8): `start` runs (and
-    /// spawns the send task) only while the key the row was checked with is
-    /// still the registered one, under the same lock a registration and a
-    /// deletion take. So a key registered again or deleted after `begin`
-    /// never sends, and one changed after the start is ordered after it (the
-    /// send is not taken back). Never waits for the Hub: `start` only
-    /// spawns. `KeyChanged` when the key changed; the caller finishes the
-    /// row `refused` (`key_changed`).
-    pub async fn start_send<T>(
-        &self,
-        id: &str,
-        start: impl FnOnce() -> T,
-    ) -> Result<T, BeginError> {
-        let _state = self.state_lock.lock().await;
-        if !self
-            .in_flight
-            .lock()
-            .expect("operation log lock")
-            .sent_with_current_key(id)
-        {
-            return Err(BeginError::KeyChanged);
-        }
-        Ok(start())
     }
 
     /// Write a refusal that never reserved the send slot (§4 2–5). A

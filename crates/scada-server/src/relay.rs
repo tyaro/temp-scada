@@ -6,10 +6,21 @@
 //! ([`WriteGate`], §6-8). Under it a write runs, in this order:
 //!
 //! 1. the tag-out check (`tagged_out` / `tag_unknown`, refused unsent),
-//! 2. the writer check (`hub_unavailable` while the server has none),
+//! 2. the writer check (`hub_unavailable` while the server has none,
+//!    refused unsent),
 //! 3. the `pending` row of the relay record (log-before-send; a row that
 //!    cannot be stored is `record_failed`, unsent),
-//! 4. the Hub request, and the gate is held **until the Hub answers or the
+//! 4. the Hub check, right before the Hub request (#503 P2): the `hub_id`
+//!    of the Hub the terminal checked the write against
+//!    ([`WriteRequest::hub_id`]) must be the `hub_id` the writer's Hub
+//!    answers now ([`HubWriter::hub_id`], asked on every write within the
+//!    section bound, compared by [`same_hub_id`]). A Hub that cannot be
+//!    asked is `hub_unavailable`; another id, or none on either side, is
+//!    `hub_mismatch`. Both close the `pending` row `refused`, unsent
+//!    (S9b-5b). A Hub swapped behind the same address between this answer
+//!    and the request is a known limit until the Hub checks an expected
+//!    `hub_id` on the write (upstream; deferred to the Hub redundancy work),
+//! 5. the Hub request, and the gate is held **until the Hub answers or the
 //!    section bound runs out** (§6-2): never released when the request is
 //!    merely queued, created or sent.
 //!
@@ -98,6 +109,24 @@ pub struct WriteRequest {
     pub correlation_id: String,
     /// The user name as the terminal claims it (§6-6).
     pub user: String,
+    /// The `hub_id` (`GET /api/v1/status`, upstream #1295) of the Hub the
+    /// terminal checked the write against, read with its read connection
+    /// for this write (S9b-5b). The server sends nothing unless its writer's
+    /// Hub answers the same id ([`same_hub_id`]); a blank one is refused
+    /// (`hub_mismatch`).
+    #[serde(default)]
+    pub hub_id: String,
+}
+
+/// Whether two `hub_id`s name one Hub (S9b-5b): equal after trimming,
+/// ignoring ASCII case (the Hub answers a lowercase UUID). A blank one
+/// names no Hub. The endpoint is not the identity: two Hubs can answer at
+/// the same URL (each machine's own `localhost`), and one Hub at two URLs.
+/// The catalog's `run_id` and `revision` are counters that repeat across
+/// Hubs, so they cannot tell either.
+pub fn same_hub_id(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    !a.is_empty() && a.eq_ignore_ascii_case(b)
 }
 
 /// The value to write, as JSON: a boolean, a number or a string.
@@ -174,12 +203,26 @@ pub enum HubAnswer {
         audit_id: Option<i64>,
     },
     /// The outcome is unknown (time out, connection lost after the send).
+    /// A Hub's own `write_uncertain` may carry its audit row (S9b-5b keeps
+    /// it, as the terminal's record did).
     Uncertain {
         reason: String,
+        audit_id: Option<i64>,
     },
 }
 
 pub type HubWriteFuture = Pin<Box<dyn Future<Output = HubAnswer> + Send + 'static>>;
+
+/// The `hub_id` the writer's Hub answers now: `Ok(None)` for a Hub that
+/// has none (before upstream #1295), `Err` when it could not be asked.
+pub type HubIdFuture =
+    Pin<Box<dyn Future<Output = Result<Option<String>, String>> + Send + 'static>>;
+
+/// Where [`RestHubWriter`] gets a read-key client for the Hub's status on
+/// each write: the write key has only `write:` scopes and cannot read
+/// `GET /api/v1/status`. `None` (no read connection to the writer's Hub
+/// now) refuses the write (`hub_unavailable`).
+pub type StatusClient = Arc<dyn Fn() -> Option<Arc<banto_tagclient::RestClient>> + Send + Sync>;
 
 /// The port the server sends writes to the Hub through. The product uses
 /// [`RestHubWriter`]; tests use a mock.
@@ -187,21 +230,46 @@ pub trait HubWriter: Send + Sync + 'static {
     /// Sends one write. The future runs while the gate is held; the server
     /// bounds it by what is left of [`WRITE_SECTION_BOUND`].
     fn write(&self, write: HubWrite) -> HubWriteFuture;
+
+    /// The `hub_id` of the Hub this writer writes to, asked now (never
+    /// cached: a writer replaced, or a Hub replaced at its address, is
+    /// seen at the next write). Compared with the request's
+    /// [`WriteRequest::hub_id`] before any send; the server bounds it by
+    /// what is left of [`WRITE_SECTION_BOUND`].
+    fn hub_id(&self) -> HubIdFuture;
 }
 
 /// The writer over banto's `RestClient`, made with the server's write key
-/// and [`HUB_WRITE_TIMEOUT`] (S9b-5b registers the key).
+/// and [`HUB_WRITE_TIMEOUT`] (S9b-5b registers the key). The Hub's
+/// `hub_id` is read with a read-key client of the same endpoint
+/// ([`StatusClient`]), asked on each write.
 pub struct RestHubWriter {
     client: Arc<banto_tagclient::RestClient>,
+    status: StatusClient,
 }
 
 impl RestHubWriter {
-    pub fn new(client: Arc<banto_tagclient::RestClient>) -> Self {
-        Self { client }
+    /// The writer over `client`, whose Hub's status is read with the client
+    /// `status` gives at each write (a read key for the endpoint `client`
+    /// writes to).
+    pub fn new(client: Arc<banto_tagclient::RestClient>, status: StatusClient) -> Self {
+        Self { client, status }
     }
 }
 
 impl HubWriter for RestHubWriter {
+    fn hub_id(&self) -> HubIdFuture {
+        let client = (self.status)();
+        Box::pin(async move {
+            let client = client.ok_or_else(|| "no read connection".to_owned())?;
+            let status = client
+                .fetch_status()
+                .await
+                .map_err(|error| error.kind().as_str().to_owned())?;
+            Ok(status.hub_id)
+        })
+    }
+
     fn write(&self, write: HubWrite) -> HubWriteFuture {
         use banto_tagclient::{ErrorKind, RequestedValue, WriteOptions};
         let client = Arc::clone(&self.client);
@@ -235,7 +303,7 @@ impl HubWriter for RestHubWriter {
                         | ErrorKind::WriteRejected
                         | ErrorKind::KeyTripped
                         | ErrorKind::WriteFailed => HubAnswer::Rejected { reason, audit_id },
-                        _ => HubAnswer::Uncertain { reason },
+                        _ => HubAnswer::Uncertain { reason, audit_id },
                     }
                 }
             }
@@ -476,24 +544,62 @@ async fn section(
     if !delays.before_send.is_zero() {
         tokio::time::sleep(delays.before_send).await;
     }
-    // (c) The Hub request, until its answer or the bound. No request starts
-    // once the bound has run out (a slow record): the row is closed unsent.
-    let remaining = shared.section_bound().saturating_sub(started.elapsed());
-    if remaining.is_zero() {
+    // A refusal after the `pending` row closes it `refused`, unsent.
+    let close_unsent = |pass: GatePass, code: ErrorCode, message: String| {
         drop(pass);
-        let closed = shared.lock_relay().finish(
-            id,
-            RelayOutcome::Refused,
-            Some(ErrorCode::SectionTimeout.as_str()),
-            None,
-        );
+        let closed =
+            shared
+                .lock_relay()
+                .finish(id, RelayOutcome::Refused, Some(code.as_str()), None);
         if let Err(error) = closed {
             eprintln!("scada-server: the refusal of relay {id} could not be recorded: {error}");
         }
-        return Err(ServerError::new(
+        Err(ServerError::new(code, message))
+    };
+    // (c) The Hub check, the last step before the Hub request so the gap
+    // between them is as small as the server can make it (#503 P2): the
+    // Hub the terminal checked (value, permission, catalog) must be the
+    // one the writer writes to, so a tag of the same name on another
+    // plant's Hub is never written. The writer's Hub is asked its
+    // `hub_id` now, within the section bound. Known limit: a Hub swapped
+    // behind the same address between this answer and the request below
+    // receives the write if the key is valid there; only the Hub checking
+    // an expected `hub_id` on the write closes it (upstream; deferred to
+    // the Hub redundancy work, design §7 (7)(d)).
+    let remaining = shared.section_bound().saturating_sub(started.elapsed());
+    let writes_to = match tokio::time::timeout(remaining, writer.hub_id()).await {
+        Ok(Ok(id)) => id,
+        Ok(Err(why)) => {
+            return close_unsent(
+                pass,
+                ErrorCode::HubUnavailable,
+                format!("the Hub the server writes to could not be identified ({why}); the write was not sent"),
+            );
+        }
+        Err(_) => {
+            return close_unsent(
+                pass,
+                ErrorCode::HubUnavailable,
+                "the Hub the server writes to did not answer its status in time; the write was not sent".into(),
+            );
+        }
+    };
+    if !writes_to.is_some_and(|writes| same_hub_id(&request.hub_id, &writes)) {
+        return close_unsent(
+            pass,
+            ErrorCode::HubMismatch,
+            "the terminal checked the write against another Hub than the server writes to; the write was not sent".into(),
+        );
+    }
+    // (d) The Hub request, until its answer or the bound. No request starts
+    // once the bound has run out (a slow record): the row is closed unsent.
+    let remaining = shared.section_bound().saturating_sub(started.elapsed());
+    if remaining.is_zero() {
+        return close_unsent(
+            pass,
             ErrorCode::SectionTimeout,
-            "the write's section ran out before the Hub request; the write was not sent",
-        ));
+            "the write's section ran out before the Hub request; the write was not sent".into(),
+        );
     }
     let send = writer.write(HubWrite {
         target: request.target.clone(),
@@ -505,6 +611,7 @@ async fn section(
         Ok(answer) => answer,
         Err(_) => HubAnswer::Uncertain {
             reason: SECTION_TIMEOUT.into(),
+            audit_id: None,
         },
     };
     let (outcome, reason, audit_id) = match answer {
@@ -512,7 +619,9 @@ async fn section(
         HubAnswer::Rejected { reason, audit_id } => {
             (RelayOutcome::Rejected, Some(reason), audit_id)
         }
-        HubAnswer::Uncertain { reason } => (RelayOutcome::Uncertain, Some(reason), None),
+        HubAnswer::Uncertain { reason, audit_id } => {
+            (RelayOutcome::Uncertain, Some(reason), audit_id)
+        }
     };
     // The gate is freed as soon as the Hub answers or the bound runs out;
     // the closing record is written outside it. The answer stands even if

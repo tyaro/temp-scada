@@ -14,8 +14,19 @@
 //!   before the switch leaves the previous key as it was (its endpoint with
 //!   its own secret); the new entry is removed or simply never read.
 //!   Deleting drops the key from the record first, then its entry.
+//! - An entry no longer registered (the previous one of a registration, a
+//!   deleted one) is marked for removal in the statement that drops it
+//!   from the record (`OperationLog::keys_deleting`), and the mark goes
+//!   only once the keyring removed it: a removal that failed is tried
+//!   again ([`remove_entries`], at each Runtime start). A marked entry is
+//!   never read for its secret (S9b-5b).
 //! - The write key has the write scope only, so it cannot be checked by
 //!   reading the Hub; the first write checks it (a 401 is `key_invalid`).
+//! - Since S9b-5b the key is the server's: only the terminal that runs the
+//!   server keeps one, and its host hands it to the embedded core as the
+//!   server's Hub writer ([`hub_writer`]). The terminal itself never writes
+//!   with it. A shared terminal keeps none (its host deletes one left from
+//!   before, [`delete`]).
 use std::sync::Arc;
 
 use banto_tagclient::{Endpoint, RestClient, SecretApiKey};
@@ -118,10 +129,12 @@ pub async fn register(
         let _ = store.delete(&key.id);
         return Err(error.into());
     }
-    if let Some(previous) = previous.filter(|previous| previous.id != key.id) {
-        if store.delete(&previous.id).is_err() {
-            eprintln!("operation key: the previous entry could not be removed");
-        }
+    if previous.is_some_and(|previous| previous.id != key.id)
+        && remove_entries(store, log).await.is_err()
+    {
+        eprintln!(
+            "operation key: the previous entry could not be removed; tried again at the next start"
+        );
     }
     Ok(WriteKey {
         endpoint: key.endpoint,
@@ -131,13 +144,38 @@ pub async fn register(
 }
 
 /// Delete the write key: dropped from the record first (so no write finds
-/// it), then its entry removed from the keyring. The caller checks the
-/// permission.
-pub async fn delete(store: &dyn WriteKeyStore, log: &OperationLog) -> Result<(), KeyError> {
-    match log.key_deleted().await? {
-        Some(key) => store.delete(&key.id),
-        None => Ok(()),
+/// it) with its entry marked for removal, then the entries marked removed
+/// from the keyring ([`remove_entries`]; one that fails stays marked and is
+/// tried again). `reset_state` makes a `stopped` / `key_invalid` state
+/// `ready` with it (a shared terminal's, which came from this key;
+/// `OperationLog::key_deleted`). The caller checks the permission.
+pub async fn delete(
+    store: &dyn WriteKeyStore,
+    log: &OperationLog,
+    now_ms: i64,
+    reset_state: bool,
+) -> Result<(), KeyError> {
+    log.key_deleted(now_ms, reset_state).await?;
+    remove_entries(store, log).await
+}
+
+/// Remove from the keyring every entry marked for removal, and unmark each
+/// one removed (S9b-5b). The registered key's entry is never removed. The
+/// first failure is returned once every entry was tried; those that
+/// failed stay marked for the next try.
+pub async fn remove_entries(store: &dyn WriteKeyStore, log: &OperationLog) -> Result<(), KeyError> {
+    let mut result = Ok(());
+    for id in log.keys_deleting().await? {
+        match store.delete(&id) {
+            Ok(()) => log.key_entry_removed(&id).await?,
+            Err(error) => {
+                if result.is_ok() {
+                    result = Err(error);
+                }
+            }
+        }
     }
+    result
 }
 
 /// The registered key, or `None` when the record has none or its entry has
@@ -155,6 +193,24 @@ pub fn load(store: &dyn WriteKeyStore, log: &OperationLog) -> Result<Option<Writ
         id: key.id,
         client: Arc::new(client),
     }))
+}
+
+/// The server's Hub writer made from the registered key (S9b-5b): `None`
+/// when no key is registered or its entry has no secret, and when it was
+/// registered for another endpoint than the read connection's (`endpoint`,
+/// `None` when there is none), so the server never writes to a Hub the key
+/// was not registered for (it answers `hub_unavailable`). The write key
+/// cannot read the Hub's status, so the writer asks the Hub's `hub_id`
+/// with the read-key client `status` gives at each write.
+pub fn hub_writer(
+    store: &dyn WriteKeyStore,
+    log: &OperationLog,
+    endpoint: Option<&str>,
+    status: scada_server::StatusClient,
+) -> Result<Option<scada_server::RestHubWriter>, KeyError> {
+    Ok(load(store, log)?
+        .filter(|key| Some(key.endpoint.as_str()) == endpoint)
+        .map(|key| scada_server::RestHubWriter::new(key.client, status)))
 }
 
 #[cfg(test)]
