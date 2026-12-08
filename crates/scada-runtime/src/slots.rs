@@ -1,12 +1,12 @@
 //! Equipment永続化の前段となる、Host内部の型付き読取context。Project形式ではない。
 use std::collections::{BTreeMap, BTreeSet};
 
-use banto_tagclient::{BindingRequest, TagClientConnectionState, TagClientState};
+use banto_tagclient::BindingRequest;
 #[cfg(test)]
 use banto_tagclient::{CatalogSnapshot, ValuesSnapshot};
 use serde::Serialize;
 
-use crate::{projection::SnapshotIndex, Provenance, Quality};
+use crate::{projection::SnapshotIndex, Provenance, Quality, ReadInput};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -184,18 +184,13 @@ pub struct ReadSlotView {
 
 /// SDK更新ごとに全結果を作り直す。未割付を未接続やfalseへ変換しない。
 /// session世代の所有・旧task通知の破棄はReadHostの責務。
-pub fn read_slot_view(plan: &ReadSlotPlan, state: &TagClientState) -> ReadSlotView {
-    let mut view = ReadSlotView::pending(
-        plan,
-        state.connection_state().to_string(),
-        state.last_error().map(|kind| kind.as_str().into()),
-    );
-    if matches!(
-        state.connection_state(),
-        TagClientConnectionState::Live | TagClientConnectionState::Unbound
-    ) {
-        let index = state
-            .snapshot()
+pub fn read_slot_view<'a>(plan: &ReadSlotPlan, input: impl Into<ReadInput<'a>>) -> ReadSlotView {
+    let input = input.into();
+    let settled = input.settled();
+    let mut view = ReadSlotView::pending(plan, input.connection, input.last_error);
+    if settled {
+        let index = input
+            .snapshot
             .ok_or(ReadSlotInvalidReason::MetadataUnavailable)
             .and_then(|generation| SnapshotIndex::from_generation(&plan.requests(), generation));
         project_slot_index(index, &mut view);

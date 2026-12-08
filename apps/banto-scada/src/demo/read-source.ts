@@ -137,6 +137,7 @@ export function demoUpdate(
   return {
     sequence,
     sdkGeneration: 1,
+    hub: null,
     text: { ...head, readings, provenance: origins },
     slots: { ...head, slots },
   };

@@ -6,7 +6,8 @@ use banto_tagclient::{Endpoint, ErrorKind, RestClient, SecretApiKey};
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use scada_model::Project;
 use scada_runtime::{
-    NumericReading, Quality, ReadHost, ReadHostError, ReadHostFrame, ReadSlotReading, ReadSlotValue,
+    NumericReading, Quality, ReadHost, ReadHostError, ReadHostFrame, ReadHub, ReadSlotReading,
+    ReadSlotValue, RelayMessage, RelayRead, RelaySnapshot, RelayValues,
 };
 use serde_json::{json, Value};
 use tokio::{
@@ -47,6 +48,24 @@ fn client(url: &str) -> RestClient {
     .unwrap()
 }
 
+fn catalog(names: &[&str]) -> Value {
+    let tags: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            json!({
+                "external_name":name,"tag_key":name,"ids":[1,2,index+1],
+                "connection":"PLC01","group":"Fast","name":name,"address":"D100",
+                "data_type":"f64","unit":"%","decimals":1,"period_ms":100,
+                "enabled":true,"writable":false,"tag_kind":"plc","expression":null,
+                "retain":false,"simulation":false,"configured_simulation":false,
+                "effective_simulation":false,"value_source":"real"
+            })
+        })
+        .collect();
+    json!({"revision":3,"run_id":7,"collection_mode":"configured","tags":tags})
+}
+
 struct Hub {
     listener: TcpListener,
     url: String,
@@ -63,15 +82,7 @@ impl Hub {
     /// An empty catalog must produce ping/pong + recheck, never subscribe [].
     async fn serve(&self, names: &[&str], value: f64) -> WebSocketStream<TcpStream> {
         timeout(Duration::from_secs(5), async {
-            let tags: Vec<_> = names.iter().enumerate().map(|(index, name)| json!({
-                "external_name":name,"tag_key":name,"ids":[1,2,index+1],
-                "connection":"PLC01","group":"Fast","name":name,"address":"D100",
-                "data_type":"f64","unit":"%","decimals":1,"period_ms":100,
-                "enabled":true,"writable":false,"tag_kind":"plc","expression":null,
-                "retain":false,"simulation":false,"configured_simulation":false,
-                "effective_simulation":false,"value_source":"real"
-            })).collect();
-            let catalog = json!({"revision":3,"run_id":7,"collection_mode":"configured","tags":tags});
+            let catalog = catalog(names);
             let (mut stream, _) = self.listener.accept().await.unwrap();
             assert!(request(&mut stream).await.starts_with("GET /api/v1/tags "));
             reply(&mut stream, &catalog).await;
@@ -576,4 +587,201 @@ async fn explicit_stop_preserves_a_terminal_sdk_error_but_never_retains_its_valu
         host.state().text.last_error.as_deref(),
         Some(error.as_str())
     );
+}
+
+// ---- the server relay (PR-R3) ----
+
+fn rows(names: &[&str], value: f64, time: i64) -> Vec<Value> {
+    names
+        .iter()
+        .map(|name| json!({"tag":name,"v":value,"q":"good","t":time,"value_source":"real"}))
+        .collect()
+}
+
+/// One snapshot part of the server, `live` on a connected link.
+fn relay_part(
+    generation: u64,
+    seq: u64,
+    (part, parts): (u32, u32),
+    names: &[&str],
+    value: f64,
+) -> RelayMessage {
+    RelayMessage::Snapshot(Box::new(RelaySnapshot {
+        instance_id: "instance-a".into(),
+        hub_id: Some("hub-a".into()),
+        hub_generation: generation,
+        snapshot_seq: seq,
+        part,
+        parts,
+        link: "connected".into(),
+        connection: Some("live".into()),
+        last_error: None,
+        catalog: Some(serde_json::from_value(catalog(names)).unwrap()),
+        values: Some(
+            serde_json::from_value(
+                json!({"revision":3,"run_id":7,"collection_mode":"configured",
+                "t":100,"values":rows(names, value, 100)}),
+            )
+            .unwrap(),
+        ),
+    }))
+}
+
+fn reading(frame: &ReadHostFrame) -> &NumericReading {
+    &frame.text.readings[TAG]
+}
+
+fn good(value: f64) -> NumericReading {
+    NumericReading::Resolved {
+        quality: Quality::Good,
+        numeric_value: Some(value),
+        bool_value: None,
+    }
+}
+
+#[tokio::test]
+async fn relay_snapshot_projects_like_the_sdk_state() {
+    let project = project(Some(TAG));
+    let hub = Hub::new().await;
+    let mut host = ReadHost::new(&project).unwrap();
+    let mut frames = host.state_watch();
+    host.replace(&project, Some(client(&hub.url)))
+        .await
+        .unwrap();
+    let _socket = hub.serve(&[TAG], 4.5).await;
+    let direct = wait_frame(&mut frames, |frame| frame.text.connection == "live").await;
+    host.stop().await.unwrap();
+
+    let mut relay = RelayRead::new(&project).unwrap();
+    assert_eq!(relay.wanted(), vec![TAG.to_owned()]);
+    let relayed = relay.apply(relay_part(1, 1, (0, 1), &[TAG], 4.5));
+    let [relayed] = relayed.as_slice() else {
+        panic!("one frame: {relayed:?}");
+    };
+    // The same catalog and values project the same views (§7.1 の 1).
+    assert_eq!(relayed.text, direct.text);
+    assert_eq!(relayed.slots, direct.slots);
+    assert_eq!(relayed.catalog_revision, Some(3));
+    assert!(relayed.sdk_generation.is_some());
+    assert_eq!(direct.hub, None);
+    assert_eq!(
+        relayed.hub,
+        Some(ReadHub {
+            instance_id: "instance-a".into(),
+            hub_id: Some("hub-a".into()),
+            generation: 1
+        })
+    );
+    // None of this Project's tags in the catalog: `unbound`, like the SDK.
+    let unbound = relay.apply(relay_part(1, 2, (0, 1), &[OTHER], 1.0));
+    assert_eq!(unbound[0].text.connection, "unbound");
+    assert_eq!(*reading(&unbound[0]), NumericReading::Unresolved);
+}
+
+#[test]
+fn a_new_hub_generation_clears_values_before_the_new_snapshot() {
+    let project = project(Some(TAG));
+    let mut relay = RelayRead::new(&project).unwrap();
+    let first = relay.apply(relay_part(1, 1, (0, 1), &[TAG], 1.0));
+    assert_eq!(*reading(&first[0]), good(1.0));
+    let changed = relay.apply(RelayMessage::Values(RelayValues {
+        instance_id: "instance-a".into(),
+        hub_generation: 1,
+        snapshot_seq: 1,
+        values: serde_json::from_value(json!(rows(&[TAG], 2.0, 101))).unwrap(),
+    }));
+    assert_eq!(*reading(&changed[0]), good(2.0));
+    assert_eq!(changed[0].sdk_generation, first[0].sdk_generation);
+
+    // A new Hub generation: the old values go before any part of it.
+    let begun = relay.apply(relay_part(2, 2, (0, 2), &[], 0.0));
+    let [cleared] = begun.as_slice() else {
+        panic!("one frame without values: {begun:?}");
+    };
+    assert_empty(cleared);
+    assert_eq!(cleared.hub, None);
+    // A change of the old generation is not applied any more.
+    let stale = relay.apply(RelayMessage::Values(RelayValues {
+        instance_id: "instance-a".into(),
+        hub_generation: 1,
+        snapshot_seq: 1,
+        values: serde_json::from_value(json!(rows(&[TAG], 9.0, 102))).unwrap(),
+    }));
+    assert!(stale.is_empty());
+    let whole = relay.apply(relay_part(2, 2, (1, 2), &[TAG], 3.0));
+    assert_eq!(*reading(&whole[0]), good(3.0));
+    assert_eq!(whole[0].hub.as_ref().unwrap().generation, 2);
+    assert!(whole[0].sdk_generation > first[0].sdk_generation);
+
+    // A new server start drops what is held too.
+    let mut restarted = relay_part(2, 1, (0, 1), &[TAG], 4.0);
+    if let RelayMessage::Snapshot(part) = &mut restarted {
+        part.instance_id = "instance-b".into();
+    }
+    let frames = relay.apply(restarted);
+    assert_eq!(frames.len(), 2);
+    assert_empty(&frames[0]);
+    assert_eq!(*reading(&frames[1]), good(4.0));
+
+    // The server lost: no values, and why.
+    let lost = relay.lost("unreachable");
+    assert_empty(&lost);
+    assert_eq!(lost.text.last_error.as_deref(), Some("unreachable"));
+}
+
+#[test]
+fn parts_are_applied_only_when_complete() {
+    let project = project(Some(TAG));
+    let mut relay = RelayRead::new(&project).unwrap();
+    // A part without its part 0 is not applied.
+    assert!(relay
+        .apply(relay_part(1, 1, (1, 2), &[TAG], 1.0))
+        .is_empty());
+    assert!(relay
+        .apply(relay_part(1, 2, (0, 2), &[OTHER], 1.0))
+        .is_empty());
+    // A part of another snapshot breaks the gathering.
+    assert!(relay
+        .apply(relay_part(1, 3, (1, 2), &[TAG], 1.0))
+        .is_empty());
+    assert!(relay
+        .apply(relay_part(1, 4, (0, 2), &[OTHER], 1.0))
+        .is_empty());
+    let whole = relay.apply(relay_part(1, 4, (1, 2), &[TAG], 5.0));
+    assert_eq!(whole.len(), 1);
+    assert_eq!(whole[0].text.connection, "live");
+    assert_eq!(*reading(&whole[0]), good(5.0));
+}
+
+#[test]
+fn the_relay_says_why_a_snapshot_has_no_values() {
+    let project = project(Some(TAG));
+    let mut relay = RelayRead::new(&project).unwrap();
+    for (link, connection, expected) in [
+        ("unreachable", None, "hub_unreachable"),
+        ("key_invalid", Some("live"), "hub_key_invalid"),
+        ("unsupported", Some("live"), "hub_unsupported"),
+        ("connected", Some("unauthorized"), "hub_key_invalid"),
+    ] {
+        let RelayMessage::Snapshot(mut part) = relay_part(1, 1, (0, 1), &[TAG], 1.0) else {
+            unreachable!()
+        };
+        part.link = link.into();
+        part.connection = connection.map(Into::into);
+        part.catalog = None;
+        part.values = None;
+        let frames = relay.apply(RelayMessage::Snapshot(part));
+        assert_empty(&frames[0]);
+        assert_eq!(*reading(&frames[0]), NumericReading::Disconnected);
+        assert_eq!(frames[0].text.connection, "reconnecting", "{link}");
+        assert_eq!(frames[0].text.last_error.as_deref(), Some(expected));
+    }
+    // A refused want: the server's frames after it are not this Project's.
+    let refused = relay.apply(RelayMessage::Refused {
+        code: "too_many_tags".into(),
+    });
+    assert_eq!(refused[0].text.last_error.as_deref(), Some("too_many_tags"));
+    assert!(relay
+        .apply(relay_part(1, 2, (0, 1), &[TAG], 1.0))
+        .is_empty());
 }

@@ -15,9 +15,17 @@ export interface RuntimeView extends Omit<ReadSlotView, "slots"> {
   readings: Record<string, NumericReading>;
   provenance: Record<string, SlotProvenance>;
 }
+/** The server and Hub the values were read from (PR-R3): set by the
+ * Runtime's read through scada-server, `null` from the direct read. */
+export interface ReadHub {
+  instanceId: string;
+  hubId: string | null;
+  generation: number;
+}
 export interface ReadDisplayUpdate {
   sequence: number;
   sdkGeneration: number | null;
+  hub: ReadHub | null;
   text: RuntimeView;
   slots: ReadSlotView;
 }
