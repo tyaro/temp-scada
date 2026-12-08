@@ -12,8 +12,8 @@
 //! `status → catalog (and values) → status` and answer only when both
 //! statuses name the same `hub_id` within one generation; otherwise
 //! `hub_changed` and nothing is returned. Every query is bounded by
-//! [`HUB_QUERY_TIMEOUT`]. Whether the server runs in an Editor does not
-//! stop the reads (§7.1 の 5).
+//! [`HUB_QUERY_TIMEOUT`]. The core does not know whether its host runs
+//! in an Editor: the reads go on alike (§7.1 の 5).
 //!
 //! Invariants:
 //! - `hub_unsupported` only for a Hub that answered its status without the

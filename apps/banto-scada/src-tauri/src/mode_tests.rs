@@ -253,7 +253,6 @@ pub(crate) fn app(
         tauri::async_runtime::block_on(AuthState::start(&dir.0, "no_recording_run"));
     let alarm = tauri::async_runtime::block_on(alarm::AlarmState::open(Ok::<_, ()>(&dir.0)));
     let operations = tauri::async_runtime::block_on(operation::OperationState::open(
-        &mode,
         Ok::<_, ()>(&dir.0),
         Ok(Arc::new(MemoryWriteKeys::default())),
     ));

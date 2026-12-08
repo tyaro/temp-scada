@@ -185,8 +185,6 @@ async fn values_start_with_a_snapshot_then_changes(way: Way) {
     );
     assert_eq!(entry.q, banto_tagclient::ValueQuality::Good);
 
-    // Running in an Editor does not stop the relay (§7.1 の 5).
-    core.set_in_editor(true);
     hub.set_value("T1", 3.0);
     assert_eq!(change(&mut values).await.values[0].v, Some(3.0));
     core.stop();

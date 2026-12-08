@@ -231,7 +231,7 @@ describe("the record's retention", () => {
 describe("the server's write key (S9b-5c)", () => {
   const server = (
     over: Partial<TerminalServerStatus> = {},
-    writer?: "ready" | "no_writer" | "editor",
+    writer?: "ready" | "no_writer",
   ): TerminalServerStatus => ({
     mode: "local",
     state: "embedded",
@@ -256,11 +256,9 @@ describe("the server's write key (S9b-5c)", () => {
   });
   it("shows a shared terminal's writes by the server's answer, not its own key", () => {
     const none = { status: status(null) };
-    const shared = (writer?: "ready" | "no_writer" | "editor") =>
+    const shared = (writer?: "ready" | "no_writer") =>
       writeBadge(none, server({ mode: "shared", state: "connected" }, writer));
     expect(shared("ready").label).toBe("書込み: server 経由");
-    expect(shared("editor").label).toBe("書込み: server が Editor");
-    expect(shared("editor").title).toContain("Editor で動いている");
     expect(shared("no_writer").label).toBe("書込み: server にキー無し");
     expect(shared().variant).toBe("neutral");
     expect(

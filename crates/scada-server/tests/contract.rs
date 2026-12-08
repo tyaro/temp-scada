@@ -912,10 +912,6 @@ async fn the_hub_catalog_comes_with_its_hub_id<F: Fixture>(fixture: &F) {
     assert_eq!(error.code, ErrorCode::InvalidRequest);
     let error = refused(client.hub_read(&read_request(&["a,b"])).await, "a comma");
     assert_eq!(error.code, ErrorCode::InvalidRequest);
-
-    // Running in an Editor does not stop the reads (§7.1 の 5).
-    core.set_in_editor(true);
-    client.hub_catalog().await.expect("catalog in an Editor");
 }
 
 async fn a_hub_out_of_reach_is_hub_unreachable_not_unsupported<F: Fixture>(fixture: &F) {

@@ -772,7 +772,8 @@ export function lanErrorText(
 
 /**
  * server が今書けるかの文（S9b-5c、状態の窓）。共有の端末も server の答えを
- * そのまま出す（server が Editor で動いている間に書けない理由が分かるように）。
+ * そのまま出す。server が Editor で動いている間も、適用済みの構成で書く
+ * （PR-E1）。
  */
 export function writerText(writer: ServerWriter | undefined): {
   text: string;
@@ -786,12 +787,7 @@ export function writerText(writer: ServerWriter | undefined): {
       };
     case "no_writer":
       return {
-        text: "書けません: server に Hub の書き用キーが無いか、キーが今の Hub の接続先のものではありません（server の端末の「書込みの端末設定」で登録します）",
-        variant: "warning",
-      };
-    case "editor":
-      return {
-        text: "書けません: server が Editor で動いています（Editor の server は Hub へ書きません。server の端末を Runtime で起動すると書けます）",
+        text: "書けません: server に Hub の書き用キーが無いか、キーが server に適用した Hub の接続先のものではありません（server の端末の「書込みの端末設定」で登録します。Editor で試した Hub は、次の起動か Runtime の Hub の接続で適用されます）",
         variant: "warning",
       };
     default:

@@ -202,12 +202,6 @@ function sharedWriteBadge(
         title:
           "書込みは scada-server を通り、server の書き用キーで Hub へ送ります",
       };
-    case "editor":
-      return {
-        variant: "warning",
-        label: "書込み: server が Editor",
-        title: "scada-server が Editor で動いているため書けません",
-      };
     case "no_writer":
       return {
         variant: "warning",

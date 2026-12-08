@@ -1584,7 +1584,7 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
   });
 
   for (const operation of ["ready", "hubUnsupported"] as const) {
-    test(`a server running in Editor disables every row with why (S9b-5c, view ${operation})`, async ({
+    test(`a server without a writer disables every row with why (S9b-5c, view ${operation})`, async ({
       page,
     }) => {
       // Hub の理由（hubUnsupported）より server の理由を先に出す
@@ -1599,14 +1599,14 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
             serviceId: SERVER_EMBEDDED.server.serviceId,
           },
           terminalId: "t-b",
-          server: { ...SERVER_EMBEDDED.server, writer: "editor" },
+          server: { ...SERVER_EMBEDDED.server, writer: "no_writer" },
         },
       });
       await page.goto("/runtime.html");
       await page.locator(pump).first().click();
       const rows = page.getByRole("region", { name: "機器の操作" });
       await expect(rows.locator("[data-operation-disabled]")).toHaveText(
-        "scada-server が Editor で動いているため書けません（server の端末を Runtime で起動すると書けます）",
+        "scada-server に Hub の書き用キーが無いため書けません（server の端末の「書込みの端末設定」で登録します）",
       );
       await expect(rows.getByRole("button", { name: "運転" })).toBeDisabled();
     });
@@ -3844,18 +3844,18 @@ test.describe("the write terminal settings (operation stage 3, O2c-4a)", () => {
           serviceId: SERVER_EMBEDDED.server.serviceId,
         },
         terminalId: "t-b",
-        server: { ...SERVER_EMBEDDED.server, writer: "editor" },
+        server: { ...SERVER_EMBEDDED.server, writer: "no_writer" },
       },
     });
     await page.goto("/runtime.html");
-    await expect(page.locator(entry)).toHaveText("書込み: server が Editor");
+    await expect(page.locator(entry)).toHaveText("書込み: server にキー無し");
     await page.locator(entry).click();
     const dialog = page.getByRole("dialog", { name: "書込みの端末設定" });
     const key = dialog.locator("[data-operation-key-shared]");
     await expect(key).toContainText("この端末は書き用キーを持ちません");
     await expect(
-      key.locator('[data-operation-server-writer="editor"]'),
-    ).toContainText("server が Editor で動いています");
+      key.locator('[data-operation-server-writer="no_writer"]'),
+    ).toContainText("server に Hub の書き用キーが無いか");
     await expect(key.locator("[data-operation-old-key-revoke]")).toContainText(
       "Hub の管理画面で失効させてください",
     );

@@ -74,7 +74,6 @@ const VIEW_TIMEOUT: Duration = Duration::from_secs(3);
 pub const OPERATIONS_DB: &str = "operations.db";
 
 /// Why the record is not open (logged; the screen sees `record_failed`).
-const EDITOR_MODE: &str = "editorMode";
 const DB_UNAVAILABLE: &str = "operationDbUnavailable";
 const CLOSED: &str = "closed";
 
@@ -101,17 +100,16 @@ pub struct OperationState {
 }
 
 impl OperationState {
-    /// Open `operations.db` under `dir` in Runtime mode. A failure does not
-    /// stop the app; the command answers `record_failed`. Rows an earlier
-    /// process left `pending` are finished as `uncertain` here (§9).
+    /// Open `operations.db` under `dir`, in both modes: an Editor's server
+    /// relays writes with the write key the record names (PR-E1), though
+    /// every command here stays Runtime's. A failure does not stop the
+    /// app; the command answers `record_failed`. Rows an earlier process
+    /// left `pending` are finished as `uncertain` here (§9): one process
+    /// per terminal (the single-instance plugin), so none is in flight.
     pub async fn open(
-        mode: &AppMode,
         dir: Result<impl AsRef<Path>, impl std::fmt::Debug>,
         keys: Result<Arc<dyn WriteKeyStore>, &'static str>,
     ) -> Self {
-        if !matches!(mode, AppMode::Runtime { .. }) {
-            return Self::unavailable(EDITOR_MODE);
-        }
         let Ok(dir) = dir else {
             return Self::unavailable(NO_DATA_DIR);
         };
@@ -167,6 +165,12 @@ impl OperationState {
     #[cfg(test)]
     pub(crate) async fn hold_key_lock_for_test(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.key_lock.lock().await
+    }
+
+    /// The keyring of the write key (tests register a key in it).
+    #[cfg(test)]
+    pub(crate) fn keys_for_test(&self) -> Arc<dyn WriteKeyStore> {
+        Arc::clone(self.keys.as_ref().expect("a keyring"))
     }
 
     pub(crate) fn log(&self) -> Result<Arc<OperationLog>, &'static str> {
@@ -405,34 +409,68 @@ pub struct OperationKeyStatus {
 }
 
 /// Give the embedded core the Hub writer of the key registered now, or
-/// clear it when there is none (S9b-5b). Called with the key lock held, or
-/// at the start before any command.
-async fn give_server_key(
-    operations: &OperationState,
-    server: &ServerHost,
-    log: &OperationLog,
-    host: &NativeHost,
-) {
-    let endpoint = read_endpoint(host);
-    let status = hub_status_client(host, endpoint.clone());
-    let writer = operations.hub_writer(log, endpoint.as_deref(), status);
+/// clear it when there is none (S9b-5b), in both modes (PR-E1). The writer
+/// goes to the Hub record applied to the server ([`ServerHost::applied`]),
+/// never to the record saved now: a key registered for another endpoint
+/// than the applied one, or no record applied, is no writer
+/// (`hub_unavailable`). Called with the key lock held, or at the start
+/// before any command.
+async fn give_server_key(operations: &OperationState, server: &ServerHost, log: &OperationLog) {
+    let applied = server.applied();
+    let writer = applied.and_then(|applied| {
+        let endpoint = applied.endpoint().to_owned();
+        operations.hub_writer(log, Some(&endpoint), hub_status_client(applied))
+    });
     server.set_hub_writer(writer).await;
 }
 
-/// The server writer's way to its Hub's status (S9b-5b): this terminal's
-/// read connection, made anew at each write like the write's own (the
-/// write key cannot read the status). None once the read connection is no
-/// longer the endpoint the key was given for, so the server refuses
-/// (`hub_unavailable`) rather than identify another Hub.
-fn hub_status_client(host: &NativeHost, endpoint: Option<String>) -> scada_server::StatusClient {
-    let bootstrap = Arc::clone(&host.bootstrap);
-    Arc::new(move || {
-        let now = bootstrap.record().ok().flatten()?.endpoint;
-        if Some(&now) != endpoint.as_ref() {
-            return None;
+/// The server writer's way to its Hub's status (S9b-5b): a client of the
+/// applied record's copy (PR-E1), the same endpoint and read key as the
+/// server's reader, made anew at each write like the write's own (the
+/// write key cannot read the status). A copy without its key gives none, so
+/// the server refuses (`hub_unavailable`) rather than write unconfirmed.
+/// Saving another record in Editor does not change it.
+fn hub_status_client(applied: Arc<scada_host::AppliedHubRead>) -> scada_server::StatusClient {
+    Arc::new(move || applied.rest_client().map(Arc::new))
+}
+
+/// Applies the saved Hub record to the server (PR-R3, PR-E1, terminal
+/// connection design §7.1 の 5): its reader and its writer are made from
+/// one copy of the record, at once, under the key lock (a key change does
+/// not fall between them, and neither points at a Hub the other does not).
+/// The writer is taken off first and given last, so nothing is written
+/// while the two do not match. Called at the start and after Runtime's Hub connection only, in both
+/// modes; Editor's Hub tries, the Project's edits and the preview's reads
+/// never call it.
+pub(crate) async fn apply_hub_record(
+    operations: &OperationState,
+    server: &ServerHost,
+    host: &NativeHost,
+) {
+    apply_hub_record_between(operations, server, host, async {}).await;
+}
+
+/// [`apply_hub_record`], with `between` awaited after the reader is
+/// swapped and before the writer is given (a seam for the tests, #520
+/// owner). The writer is taken off first: while the reader shows the new
+/// Hub, the old Hub's writer is never `ready` beside it, so a write is
+/// refused as `no_writer` for the switch and not as `hub_mismatch`.
+pub(crate) async fn apply_hub_record_between(
+    operations: &OperationState,
+    server: &ServerHost,
+    host: &NativeHost,
+    between: impl std::future::Future<Output = ()>,
+) {
+    let _keys = operations.key_lock.lock().await;
+    server.set_hub_writer(None).await;
+    give_server_reader(server, host).await;
+    between.await;
+    match operations.log() {
+        Ok(log) => give_server_key(operations, server, &log).await,
+        Err(_) => {
+            server.set_hub_writer(None).await;
         }
-        bootstrap.rest_client().ok().flatten().map(Arc::new)
-    })
+    }
 }
 
 /// Gives the embedded core its Hub reader from the saved Hub record of this
@@ -450,14 +488,18 @@ fn hub_status_client(host: &NativeHost, endpoint: Option<String>) -> scada_serve
 ///
 /// The endpoint and the key are copied here ([`scada_host::AppliedHubRead`]) and every
 /// client is made from the copy, never from the saved record read again.
+/// The copy is kept as the server's applied record
+/// ([`ServerHost::set_applied`]): the writer is made from it too
+/// ([`apply_hub_record`], PR-E1).
 /// The query client is made once and only cloned at each read: the core
 /// takes it under its lock ([`scada_server::HubReader::pinned`], #514
 /// owner). Each Hub subscription makes its own client (banto's `start`
 /// takes it).
 pub(crate) async fn give_server_reader(server: &ServerHost, host: &NativeHost) {
-    let applied = scada_host::AppliedHubRead::capture(&host.bootstrap, host.read_keys.as_ref());
+    let applied =
+        scada_host::AppliedHubRead::capture(&host.bootstrap, host.read_keys.as_ref()).map(Arc::new);
+    server.set_applied(applied.clone());
     let reader = applied.map(|applied| {
-        let applied = Arc::new(applied);
         let saved = applied.rest_client().map(Arc::new);
         let client: scada_server::HubReadClient = Arc::new(move || saved.clone());
         let feed: scada_server::HubFeedClient = Arc::new(move || applied.rest_client());
@@ -476,12 +518,9 @@ pub(crate) async fn give_server_reader(server: &ServerHost, host: &NativeHost) {
 /// terminal cannot register). Either way, keyring entries still marked for
 /// removal (one whose removal failed before) are removed again first; one
 /// that fails stays marked for the next start and is never a key.
-/// Editor (no record open) does nothing: its server has no writer.
-pub(crate) async fn start_server_key(
-    operations: &OperationState,
-    server: &ServerHost,
-    host: &NativeHost,
-) {
+/// The writer itself is given with the reader afterwards
+/// ([`apply_hub_record`]), in both modes (PR-E1).
+pub(crate) async fn start_server_key(operations: &OperationState, server: &ServerHost) {
     let Ok(log) = operations.log() else {
         return;
     };
@@ -517,7 +556,6 @@ pub(crate) async fn start_server_key(
         return;
     }
     remove_marked_entries(operations, &log).await;
-    give_server_key(operations, server, &log, host).await;
 }
 
 /// Remove the keyring entries still marked for removal (S9b-5b); one that
@@ -655,7 +693,7 @@ pub async fn operation_key_register(
             .map_err(|error| error.as_str().to_owned())
     })
     .await?;
-    give_server_key(&operations, &server, &log, &host).await;
+    give_server_key(&operations, &server, &log).await;
     Ok(key_status(&log, &host).await)
 }
 
@@ -682,7 +720,7 @@ pub async fn operation_key_delete(
     .await;
     // Read again even when the keyring refused after the record dropped
     // the key: the server keeps no writer the record no longer points at.
-    give_server_key(&operations, &server, &log, &host).await;
+    give_server_key(&operations, &server, &log).await;
     deleted?;
     Ok(key_status(&log, &host).await)
 }

@@ -50,14 +50,10 @@ fn a_local_terminal_embeds_the_core_in_both_modes() {
         assert!(!app.state::<ServerHost>().lan_serving(), "{label}");
         assert_eq!(status["server"]["phase"], json!("commissioning"));
         assert!(dir.0.join("server").join("service.json").is_file());
-        // No write key: the server cannot relay writes (S9b-5c). The
-        // Editor's start marks its server so the status says why.
+        // No write key: the server cannot relay writes (S9b-5c). An
+        // Editor's server says the same as Runtime's (PR-E1): it relays
+        // writes once a key and a record are applied.
         assert_eq!(status["server"]["writer"], json!("no_writer"), "{label}");
-        if label == "editor" {
-            tauri::async_runtime::block_on(app.state::<ServerHost>().note_editor());
-            let marked = invoke(&webview, "server_status", json!({})).unwrap();
-            assert_eq!(marked["server"]["writer"], json!("editor"));
-        }
 
         // At exit the core stops and the profile is released.
         tauri::async_runtime::block_on(app.state::<ServerHost>().stop());
@@ -255,7 +251,7 @@ fn a_shared_terminal_registers_with_a_code_from_the_server_terminal() {
         hub_id: "hub-a".into(),
         hub_generation: 1,
     }));
-    assert!(written.is_err(), "an Editor's server has no writer");
+    assert!(written.is_err(), "no write key: the server has no writer");
     let rows = invoke(&a, "server_relay_records", json!({"limit": 10})).unwrap();
     assert_eq!(rows[0]["outcome"], json!("refused"), "{rows}");
     assert_eq!(rows[0]["correlationId"], json!("w-1"));
