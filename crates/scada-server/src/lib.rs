@@ -60,10 +60,10 @@ pub use link::{
 pub use listen::{LanListener, DEFAULT_LOOPBACK_PORT};
 pub use profile::{default_profile_dir, ServerProfile, SERVICE_FILE};
 pub use relay::{
-    hub_identity, on_behalf_of, HubAnswer, HubWrite, HubWriteFuture, HubWriter, RelayOutcome,
-    RestHubWriter, WriteRequest, WriteResult, WriteValue, HUB_WRITE_TIMEOUT,
-    MAX_CORRELATION_ID_CHARS, MAX_ON_BEHALF_OF_CHARS, RELAY_DB_BUSY_TIMEOUT, SECTION_TIMEOUT,
-    WRITE_SECTION_BOUND,
+    on_behalf_of, same_hub_id, HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter,
+    RelayOutcome, RestHubWriter, StatusClient, WriteRequest, WriteResult, WriteValue,
+    HUB_WRITE_TIMEOUT, MAX_CORRELATION_ID_CHARS, MAX_ON_BEHALF_OF_CHARS, RELAY_DB_BUSY_TIMEOUT,
+    SECTION_TIMEOUT, WRITE_SECTION_BOUND,
 };
 pub use relay_log::{RelayRecord, INTERRUPTED, MAX_RELAY_RECORD_ROWS, RELAY_DB};
 pub use tagout::{

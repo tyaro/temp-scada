@@ -444,7 +444,7 @@ mod tests {
             value: WriteValue::Num(1.5),
             correlation_id: correlation_id.into(),
             user: "op".into(),
-            hub: "http://hub.test".into(),
+            hub_id: "hub-1".into(),
         }
     }
 

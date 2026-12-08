@@ -491,7 +491,7 @@ async fn writes_are_relayed_or_refused<F: Fixture>(fixture: &F) {
     // The Hub the terminal checked travels with the request: another one
     // than the writer's is refused unsent (S9b-5b).
     let mut elsewhere = write_request("e1", "T1", "w-4");
-    elsewhere.hub = "http://hub-b.test:8000".into();
+    elsewhere.hub_id = support::HUB_B.into();
     let error = refused(client.write(&elsewhere).await, "another Hub");
     assert_eq!(error.code, ErrorCode::HubMismatch);
 

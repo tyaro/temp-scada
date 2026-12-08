@@ -21,7 +21,7 @@ impl Fixture {
         self.server
             .set_hub_writer(Some(Arc::new(scada_server::RestHubWriter::new(
                 client,
-                self.hub.url.clone(),
+                self.hub.status_source(),
             ))));
         self.hub
             .state
@@ -212,7 +212,7 @@ async fn a_write_checked_on_one_hub_is_never_sent_to_another() {
     fx.server
         .set_hub_writer(Some(Arc::new(scada_server::RestHubWriter::new(
             Arc::new(other.client(SERVER_KEY, LONG)),
-            other.url.clone(),
+            other.status_source(),
         ))));
     let result = fx.run(&button("command", 0, json!(true))).await;
     assert_eq!(result.outcome, Outcome::NotSent, "{result:?}");
@@ -232,6 +232,147 @@ async fn a_write_checked_on_one_hub_is_never_sent_to_another() {
     assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
     assert_eq!(fx.hub.writes().len(), 1);
     assert!(other.writes().is_empty());
+}
+
+impl Fixture {
+    /// The server writes to this fixture's Hub by its very endpoint, but
+    /// the Hub that answers the server there is `there` (its status): the
+    /// owner's case of two machines each running a Hub at `localhost` on
+    /// one port, which two listeners cannot share in a test.
+    fn server_writes_here_but_meets(&self, there: &Hub) {
+        self.server
+            .set_hub_writer(Some(Arc::new(scada_server::RestHubWriter::new(
+                Arc::new(self.hub.client(SERVER_KEY, LONG)),
+                there.status_source(),
+            ))));
+    }
+
+    /// A shared terminal's way to the server: registered with a one-time
+    /// code over the LAN route (HTTPS with the pinned certificate). Keep
+    /// the listener while it is used.
+    async fn shared_relay(&self) -> (scada_server::LanListener, Arc<dyn WriteRelay>) {
+        let fingerprint = self
+            .server
+            .set_lan_listen(scada_server::LanListen {
+                enabled: true,
+                address: std::net::Ipv4Addr::LOCALHOST.into(),
+                port: 0,
+            })
+            .unwrap()
+            .unwrap();
+        let listener = scada_server::LanListener::bind(&self.server).await.unwrap();
+        let target = scada_server::SharedTarget {
+            url: listener.url().to_owned(),
+            service_id: self.server.service_id(),
+            certificate_fingerprint: Some(fingerprint),
+        };
+        let client = scada_server::HttpClient::new(&target).unwrap();
+        let code = self.server.issue_enrollment_code().unwrap();
+        let registered = client.register(&code, "shared").await.unwrap();
+        let client = client.with_key(registered.terminal_key);
+        let relay: Arc<dyn WriteRelay> = Arc::new(scada_server::TerminalClient::Shared(client));
+        (listener, relay)
+    }
+}
+
+#[tokio::test]
+async fn another_hub_at_the_same_endpoint_is_never_written_in_process_or_shared() {
+    let fx = Fixture::new().await;
+    let other = Hub::new().await;
+    fx.server_writes_here_but_meets(&other);
+    let (_listener, shared) = fx.shared_relay().await;
+    let paths: [(&str, Arc<dyn WriteRelay>); 2] =
+        [("in-process", fx.relay.clone()), ("shared", shared)];
+    for (path, relay) in paths {
+        let result = fx
+            .run_through(relay, &button("command", 0, json!(true)))
+            .await;
+        assert_eq!(result.outcome, Outcome::NotSent, "{path}: {result:?}");
+        assert_eq!(result.reason.as_deref(), Some("hub_mismatch"), "{path}");
+        let finish = fx.finished("command").await;
+        assert_eq!(finish.outcome, Outcome::NotSent, "{path}");
+        assert_eq!(finish.reason.as_deref(), Some("hub_mismatch"), "{path}");
+    }
+    assert!(fx.hub.writes().is_empty());
+    assert!(other.writes().is_empty());
+    let relays = fx.relay_records();
+    assert_eq!(relays.len(), 2);
+    assert!(
+        relays
+            .iter()
+            .all(|r| r.outcome == RelayOutcome::Refused
+                && r.reason.as_deref() == Some("hub_mismatch"))
+    );
+}
+
+#[tokio::test]
+async fn one_hub_reached_by_another_url_is_written_exactly_once() {
+    let fx = Fixture::new().await;
+    // The terminal reads at `127.0.0.1`; the server writes at `localhost`.
+    let port = fx.hub.url.rsplit(':').next().unwrap().to_owned();
+    let localhost = format!("http://localhost:{port}");
+    let client = |key: &str| {
+        Arc::new(
+            RestClient::with_request_timeout(
+                Endpoint::new(&localhost).unwrap(),
+                SecretApiKey::new(key.into()).unwrap(),
+                LONG,
+            )
+            .unwrap(),
+        )
+    };
+    let status = client(READ_KEY);
+    fx.server
+        .set_hub_writer(Some(Arc::new(scada_server::RestHubWriter::new(
+            client(WRITE_KEY),
+            Arc::new(move || Some(status.clone())),
+        ))));
+    let result = fx.run(&button("command", 0, json!(true))).await;
+    assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
+    assert_eq!(fx.hub.writes().len(), 1);
+    assert_eq!(fx.relay_records().len(), 1);
+}
+
+#[tokio::test]
+async fn a_hub_with_no_id_is_never_written_on_either_side() {
+    // The terminal's Hub has none: the terminal does not send at all.
+    let fx = Fixture::new().await;
+    *fx.hub.state.hub_id.lock().unwrap() = None;
+    let result = fx.run(&button("command", 0, json!(true))).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{result:?}");
+    assert_eq!(result.reason.as_deref(), Some(reason::HUB_UNIDENTIFIED));
+    assert!(fx.hub.writes().is_empty());
+    assert!(fx.relay_records().is_empty());
+    let view = fx.view().await;
+    assert_eq!(view.blocked, Some(reason::HUB_UNIDENTIFIED));
+
+    // The Hub the server meets has none: refused by the server, unsent.
+    let fx = Fixture::new().await;
+    let old = Hub::new().await;
+    *old.state.hub_id.lock().unwrap() = None;
+    fx.server_writes_here_but_meets(&old);
+    let result = fx.run(&button("command", 0, json!(true))).await;
+    assert_eq!(result.outcome, Outcome::NotSent, "{result:?}");
+    assert_eq!(result.reason.as_deref(), Some("hub_mismatch"));
+    assert!(fx.hub.writes().is_empty() && old.writes().is_empty());
+    let relays = fx.relay_records();
+    assert_eq!(relays.len(), 1);
+    assert_eq!(relays[0].outcome, RelayOutcome::Refused);
+}
+
+#[tokio::test]
+async fn a_hub_the_server_cannot_ask_is_hub_unavailable_and_unsent() {
+    let fx = Fixture::new().await;
+    fx.server
+        .set_hub_writer(Some(Arc::new(scada_server::RestHubWriter::new(
+            Arc::new(fx.hub.client(SERVER_KEY, LONG)),
+            Arc::new(|| None),
+        ))));
+    let result = fx.run(&button("command", 0, json!(true))).await;
+    assert_eq!(result.outcome, Outcome::NotSent, "{result:?}");
+    assert_eq!(result.reason.as_deref(), Some("hub_unavailable"));
+    assert!(fx.hub.writes().is_empty());
+    assert_eq!(fx.relay_records()[0].outcome, RelayOutcome::Refused);
 }
 
 /// No keyring: nothing in it.

@@ -96,6 +96,9 @@ struct HubState {
     catalog_status: AtomicU16,
     /// The answer to `GET /api/v1/status` (§11-8).
     status: Mutex<(u16, &'static str)>,
+    /// The `hub_id` added to a JSON object `GET /api/v1/status` answers
+    /// (upstream #1295): a fresh UUID per Hub; `None` is a Hub before it.
+    hub_id: Mutex<Option<String>>,
     /// `(external name, data type, enabled, writable)`.
     rows: Mutex<Vec<(&'static str, &'static str, bool, bool)>>,
     reply: Mutex<Reply>,
@@ -141,6 +144,7 @@ impl Hub {
             revision: AtomicU64::new(REVISION),
             catalog_status: AtomicU16::new(200),
             status: Mutex::new((200, WITH_CONTRACT)),
+            hub_id: Mutex::new(Some(uuid::Uuid::new_v4().to_string())),
             rows: Mutex::new(vec![
                 (COMMAND_TAG, "bit", true, true),
                 (SPEED_TAG, "f32", true, true),
@@ -168,6 +172,12 @@ impl Hub {
             }
         });
         Self { url, state, task }
+    }
+
+    /// The server writer's way to this Hub's status: a read-key client.
+    fn status_source(&self) -> scada_server::StatusClient {
+        let client = Arc::new(self.client(READ_KEY, LONG));
+        Arc::new(move || Some(client.clone()))
     }
 
     fn client(&self, key: &str, timeout: Duration) -> RestClient {
@@ -274,7 +284,15 @@ async fn serve(mut stream: TcpStream, state: Arc<HubState>) {
         respond(&mut stream, status, &body.to_string()).await;
     } else if head.starts_with("GET /api/v1/status ") {
         let (status, body) = *state.status.lock().unwrap();
-        respond(&mut stream, status, body).await;
+        let hub_id = state.hub_id.lock().unwrap().clone();
+        let body = match (serde_json::from_str::<Value>(body), hub_id) {
+            (Ok(Value::Object(mut object)), Some(id)) => {
+                object.insert("hub_id".into(), Value::String(id));
+                Value::Object(object).to_string()
+            }
+            _ => body.to_owned(),
+        };
+        respond(&mut stream, status, &body).await;
     } else if head.starts_with("POST /api/v1/values/") {
         let key = head
             .lines()
@@ -387,7 +405,7 @@ impl Fixture {
                 .unwrap();
         server.set_hub_writer(Some(Arc::new(scada_server::RestHubWriter::new(
             write.clone(),
-            hub.url.clone(),
+            hub.status_source(),
         ))));
         let relay: Arc<dyn WriteRelay> = Arc::new(server.client());
         Self {
@@ -731,7 +749,7 @@ async fn a_hub_that_cannot_be_reached_for_the_write_is_not_sent() {
         // its endpoint, not reached.
         .set_hub_writer(Some(Arc::new(scada_server::RestHubWriter::new(
             Arc::new(unreachable),
-            fx.hub.url.clone(),
+            fx.hub.status_source(),
         ))));
     let result = fx.run(&button("command", 0, json!(true))).await;
     assert_eq!(result.outcome, Outcome::NotSent);

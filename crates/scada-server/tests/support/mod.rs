@@ -86,12 +86,18 @@ pub struct MockHub {
     pub entered: std::sync::Arc<tokio::sync::Notify>,
     pub hold: Option<std::sync::Arc<tokio::sync::Semaphore>>,
     pub answer: scada_server::HubAnswer,
-    /// The endpoint of the Hub this mock stands for ([`HUB_A`] by default).
-    pub hub: String,
+    /// The `hub_id` this mock's status answers ([`HUB_A`] by default;
+    /// `None` is a Hub before upstream #1295).
+    pub hub_id: Option<String>,
+    /// The status cannot be read (the writer answers `hub_unavailable`).
+    pub status_fails: bool,
 }
 
-/// The Hub the test requests are checked against by default.
-pub const HUB_A: &str = "http://hub-a.test:8000";
+/// The `hub_id` of the Hub the test requests are checked against by default.
+pub const HUB_A: &str = "0b1f9c1e-5d5a-4d57-8f0e-3b1a2c4d5e6f";
+
+/// Another Hub's `hub_id`.
+pub const HUB_B: &str = "7c2d4e6f-1a3b-4c5d-9e8f-0a1b2c3d4e5f";
 
 impl MockHub {
     /// Answers at once: accepted with audit id 7.
@@ -101,7 +107,8 @@ impl MockHub {
             entered: Default::default(),
             hold: None,
             answer: scada_server::HubAnswer::Accepted { audit_id: Some(7) },
-            hub: HUB_A.into(),
+            hub_id: Some(HUB_A.into()),
+            status_fails: false,
         }
     }
 
@@ -136,14 +143,20 @@ impl MockHub {
             entered: self.entered.clone(),
             hold: self.hold.clone(),
             answer: self.answer.clone(),
-            hub: self.hub.clone(),
+            hub_id: self.hub_id.clone(),
+            status_fails: self.status_fails,
         })
     }
 }
 
 impl scada_server::HubWriter for MockHub {
-    fn hub(&self) -> &str {
-        &self.hub
+    fn hub_id(&self) -> scada_server::HubIdFuture {
+        let answer = if self.status_fails {
+            Err("transport".to_owned())
+        } else {
+            Ok(self.hub_id.clone())
+        };
+        Box::pin(async move { answer })
     }
 
     fn write(&self, write: scada_server::HubWrite) -> scada_server::HubWriteFuture {
@@ -170,6 +183,6 @@ pub fn write_request(equipment: &str, target: &str, id: &str) -> scada_server::W
         value: scada_server::WriteValue::Num(1.5),
         correlation_id: id.into(),
         user: "山田".into(),
-        hub: HUB_A.into(),
+        hub_id: HUB_A.into(),
     }
 }

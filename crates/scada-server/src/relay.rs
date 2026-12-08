@@ -7,10 +7,12 @@
 //!
 //! 1. the tag-out check (`tagged_out` / `tag_unknown`, refused unsent),
 //! 2. the writer check (`hub_unavailable` while the server has none),
-//!    then the Hub check: the Hub the terminal checked the write against
-//!    ([`WriteRequest::hub`]) must be the Hub the writer writes to
-//!    ([`HubWriter::hub`], both by [`hub_identity`]); another one, or none,
-//!    is `hub_mismatch`, refused unsent (S9b-5b),
+//!    then the Hub check: the `hub_id` of the Hub the terminal checked the
+//!    write against ([`WriteRequest::hub_id`]) must be the `hub_id` the
+//!    writer's Hub answers now ([`HubWriter::hub_id`], asked on every write
+//!    within the section bound, compared by [`same_hub_id`]). A Hub that
+//!    cannot be asked is `hub_unavailable`; another id, or none on either
+//!    side, is `hub_mismatch`. Both are refused unsent (S9b-5b),
 //! 3. the `pending` row of the relay record (log-before-send; a row that
 //!    cannot be stored is `record_failed`, unsent),
 //! 4. the Hub request, and the gate is held **until the Hub answers or the
@@ -102,26 +104,24 @@ pub struct WriteRequest {
     pub correlation_id: String,
     /// The user name as the terminal claims it (§6-6).
     pub user: String,
-    /// The Hub the terminal checked the write against: the endpoint of its
-    /// read connection (S9b-5b). The server sends nothing unless it is the
-    /// Hub its writer writes to ([`hub_identity`]); a blank one is refused
+    /// The `hub_id` (`GET /api/v1/status`, upstream #1295) of the Hub the
+    /// terminal checked the write against, read with its read connection
+    /// for this write (S9b-5b). The server sends nothing unless its writer's
+    /// Hub answers the same id ([`same_hub_id`]); a blank one is refused
     /// (`hub_mismatch`).
     #[serde(default)]
-    pub hub: String,
+    pub hub_id: String,
 }
 
-/// The identity of a Hub by its endpoint (S9b-5b): the endpoint normalized
-/// as banto's client does (scheme and host lower case, default port and
-/// trailing slashes dropped), so two spellings of one endpoint compare
-/// equal. `None` for one that is not a Hub endpoint. The Hub reports no
-/// identity of its own that stays the same across its restarts (its
-/// catalog's `run_id` and `revision` change), so the endpoint is it.
-pub fn hub_identity(endpoint: &str) -> Option<String> {
-    let values = banto_tagclient::Endpoint::new(endpoint).ok()?.values_url();
-    values
-        .as_str()
-        .strip_suffix("api/v1/values")
-        .map(str::to_owned)
+/// Whether two `hub_id`s name one Hub (S9b-5b): equal after trimming,
+/// ignoring ASCII case (the Hub answers a lowercase UUID). A blank one
+/// names no Hub. The endpoint is not the identity: two Hubs can answer at
+/// the same URL (each machine's own `localhost`), and one Hub at two URLs.
+/// The catalog's `run_id` and `revision` are counters that repeat across
+/// Hubs, so they cannot tell either.
+pub fn same_hub_id(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    !a.is_empty() && a.eq_ignore_ascii_case(b)
 }
 
 /// The value to write, as JSON: a boolean, a number or a string.
@@ -208,6 +208,17 @@ pub enum HubAnswer {
 
 pub type HubWriteFuture = Pin<Box<dyn Future<Output = HubAnswer> + Send + 'static>>;
 
+/// The `hub_id` the writer's Hub answers now: `Ok(None)` for a Hub that
+/// has none (before upstream #1295), `Err` when it could not be asked.
+pub type HubIdFuture =
+    Pin<Box<dyn Future<Output = Result<Option<String>, String>> + Send + 'static>>;
+
+/// Where [`RestHubWriter`] gets a read-key client for the Hub's status on
+/// each write: the write key has only `write:` scopes and cannot read
+/// `GET /api/v1/status`. `None` (no read connection to the writer's Hub
+/// now) refuses the write (`hub_unavailable`).
+pub type StatusClient = Arc<dyn Fn() -> Option<Arc<banto_tagclient::RestClient>> + Send + Sync>;
+
 /// The port the server sends writes to the Hub through. The product uses
 /// [`RestHubWriter`]; tests use a mock.
 pub trait HubWriter: Send + Sync + 'static {
@@ -215,32 +226,43 @@ pub trait HubWriter: Send + Sync + 'static {
     /// bounds it by what is left of [`WRITE_SECTION_BOUND`].
     fn write(&self, write: HubWrite) -> HubWriteFuture;
 
-    /// The endpoint of the Hub this writer writes to; compared with the
-    /// request's [`WriteRequest::hub`] by [`hub_identity`] before any send.
-    fn hub(&self) -> &str;
+    /// The `hub_id` of the Hub this writer writes to, asked now (never
+    /// cached: a writer replaced, or a Hub replaced at its address, is
+    /// seen at the next write). Compared with the request's
+    /// [`WriteRequest::hub_id`] before any send; the server bounds it by
+    /// what is left of [`WRITE_SECTION_BOUND`].
+    fn hub_id(&self) -> HubIdFuture;
 }
 
 /// The writer over banto's `RestClient`, made with the server's write key
-/// and [`HUB_WRITE_TIMEOUT`] (S9b-5b registers the key).
+/// and [`HUB_WRITE_TIMEOUT`] (S9b-5b registers the key). The Hub's
+/// `hub_id` is read with a read-key client of the same endpoint
+/// ([`StatusClient`]), asked on each write.
 pub struct RestHubWriter {
     client: Arc<banto_tagclient::RestClient>,
-    hub: String,
+    status: StatusClient,
 }
 
 impl RestHubWriter {
-    /// The writer over `client`, made for `endpoint` (the endpoint the
-    /// client writes to: the server compares it with each request's Hub).
-    pub fn new(client: Arc<banto_tagclient::RestClient>, endpoint: impl Into<String>) -> Self {
-        Self {
-            client,
-            hub: endpoint.into(),
-        }
+    /// The writer over `client`, whose Hub's status is read with the client
+    /// `status` gives at each write (a read key for the endpoint `client`
+    /// writes to).
+    pub fn new(client: Arc<banto_tagclient::RestClient>, status: StatusClient) -> Self {
+        Self { client, status }
     }
 }
 
 impl HubWriter for RestHubWriter {
-    fn hub(&self) -> &str {
-        &self.hub
+    fn hub_id(&self) -> HubIdFuture {
+        let client = (self.status)();
+        Box::pin(async move {
+            let client = client.ok_or_else(|| "no read connection".to_owned())?;
+            let status = client
+                .fetch_status()
+                .await
+                .map_err(|error| error.kind().as_str().to_owned())?;
+            Ok(status.hub_id)
+        })
     }
 
     fn write(&self, write: HubWrite) -> HubWriteFuture {
@@ -507,11 +529,28 @@ async fn section(
     };
     // The Hub the terminal checked (value, permission, catalog) must be the
     // one the writer writes to: a tag of the same name on another plant's
-    // Hub is never written. Checked before the `pending` row, so a refusal
-    // sends nothing and is recorded `refused` like the checks above.
-    let same_hub = hub_identity(&request.hub)
-        .is_some_and(|hub| hub_identity(writer.hub()).is_some_and(|writes| writes == hub));
-    if !same_hub {
+    // Hub is never written. The writer's Hub is asked its `hub_id` now,
+    // within the section bound. Checked before the `pending` row, so a
+    // refusal sends nothing and is recorded `refused` like the checks above.
+    let remaining = shared.section_bound().saturating_sub(started.elapsed());
+    let writes_to = match tokio::time::timeout(remaining, writer.hub_id()).await {
+        Ok(Ok(id)) => id,
+        Ok(Err(why)) => {
+            refused(ErrorCode::HubUnavailable);
+            return Err(ServerError::new(
+                ErrorCode::HubUnavailable,
+                format!("the Hub the server writes to could not be identified ({why}); the write was not sent"),
+            ));
+        }
+        Err(_) => {
+            refused(ErrorCode::HubUnavailable);
+            return Err(ServerError::new(
+                ErrorCode::HubUnavailable,
+                "the Hub the server writes to did not answer its status in time; the write was not sent",
+            ));
+        }
+    };
+    if !writes_to.is_some_and(|writes| same_hub_id(&request.hub_id, &writes)) {
         refused(ErrorCode::HubMismatch);
         return Err(ServerError::new(
             ErrorCode::HubMismatch,

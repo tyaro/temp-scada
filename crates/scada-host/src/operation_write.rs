@@ -101,8 +101,13 @@ pub mod reason {
     pub const NO_WRITE_KEY: &str = "no_write_key";
     /// Not produced by the terminal since S9b-5b, like [`NO_WRITE_KEY`];
     /// the server's refusal of a write checked against another Hub than
-    /// it writes to has the same code (`ErrorCode::HubMismatch`).
+    /// it writes to (another `hub_id`) has the same code
+    /// (`ErrorCode::HubMismatch`).
     pub const HUB_MISMATCH: &str = "hub_mismatch";
+    /// The Hub's status names no `hub_id` (a Hub before upstream #1295):
+    /// the server could not confirm it writes to the Hub this terminal
+    /// checked, so nothing is sent (S9b-5b).
+    pub const HUB_UNIDENTIFIED: &str = "hub_unidentified";
     /// The terminal has no way to its server's write (S9b-5b): nothing is
     /// sent, the terminal never writes to the Hub itself.
     pub const SERVER_UNAVAILABLE: &str = "server_unavailable";
@@ -320,8 +325,8 @@ async fn write_row(
         Ok(value) => value,
         Err(code) => return refuse(context, &record, code).await,
     };
-    // 5. The Hub's contract and the write key.
-    let relay = match write_client(&context.hub, &context.log, Interval::Check).await {
+    // 5. The Hub's contract and `hub_id`, and the terminal's server.
+    let (relay, hub_id) = match write_client(&context.hub, &context.log, Interval::Check).await {
         Ok(found) => found,
         Err(code) => return refuse(context, &record, code).await,
     };
@@ -364,7 +369,7 @@ async fn write_row(
         relay,
         condition,
         read: context.hub.read.clone(),
-        hub: context.hub.endpoint.clone().unwrap_or_default(),
+        hub_id,
         timeout: context.hub.timeout,
         env: context.env.clone(),
         auth: context.auth.clone(),
@@ -521,25 +526,25 @@ enum Interval {
     Skip,
 }
 
-/// Step 5: the Hub's write contract, the terminal's server and the
-/// terminal's gate (§7: the write state, then the minimum interval). Shared
-/// by the write and the view. The write key is the server's since S9b-5b:
-/// whether it is there (`hub_unavailable`) is the server's answer.
+/// Step 5: the Hub's write contract and `hub_id`, the terminal's server
+/// and the terminal's gate (§7: the write state, then the minimum
+/// interval). Shared by the write and the view. The write key is the
+/// server's since S9b-5b: whether it is there (`hub_unavailable`) is the
+/// server's answer. The `hub_id` goes with the write, so the server sends
+/// it only to the Hub this terminal checked.
 async fn write_client(
     hub: &HubAccess,
     log: &OperationLog,
     interval: Interval,
-) -> Result<Arc<dyn WriteRelay>, &'static str> {
-    if !write_contract_confirmed(hub).await {
-        return Err(reason::HUB_UNSUPPORTED);
-    }
+) -> Result<(Arc<dyn WriteRelay>, String), &'static str> {
+    let hub_id = checked_hub_id(hub).await?;
     let found = hub.relay.clone().ok_or(reason::SERVER_UNAVAILABLE)?;
     let min_interval = match interval {
         Interval::Check => min_interval(hub, log),
         Interval::Skip => Duration::ZERO,
     };
     log.gate(min_interval).map_err(gate_reason)?;
-    Ok(found)
+    Ok((found, hub_id))
 }
 
 /// The minimum interval at this check: the fixed one, or the terminal
@@ -557,20 +562,25 @@ fn gate_reason(gate: Gate) -> &'static str {
     }
 }
 
-/// Whether the Hub lists the #1201 write contract (`write_contract_v1`) in
-/// `GET /api/v1/status` now (§11-8, upstream #1223). Asked on every write
-/// and view, like the catalog (§4.1), so a Hub replaced by an older one is
+/// The Hub's `hub_id` from `GET /api/v1/status` now, when it lists the
+/// #1201 write contract (`write_contract_v1`, §11-8, upstream #1223).
+/// Asked on every write and view with the read connection the catalog
+/// (§4.1) is fetched with, so a Hub replaced by an older or another one is
 /// not trusted from an earlier answer. A Hub that cannot be asked (no read
-/// client, an error, no answer within the bound) is not confirmed: never
-/// write to a Hub whose contract is unknown.
-async fn write_contract_confirmed(hub: &HubAccess) -> bool {
-    let Some(client) = hub.read.as_deref() else {
-        return false;
+/// client, an error, no answer within the bound) or lists no contract is
+/// `hub_unsupported`; one with no `hub_id` (before upstream #1295) is
+/// `hub_unidentified` (S9b-5b): never write to a Hub whose contract or
+/// identity is unknown.
+async fn checked_hub_id(hub: &HubAccess) -> Result<String, &'static str> {
+    let client = hub.read.as_deref().ok_or(reason::HUB_UNSUPPORTED)?;
+    let status = match tokio::time::timeout(hub.timeout, client.fetch_status()).await {
+        Ok(Ok(status)) if status.supports_write_contract() => status,
+        _ => return Err(reason::HUB_UNSUPPORTED),
     };
-    matches!(
-        tokio::time::timeout(hub.timeout, client.fetch_status()).await,
-        Ok(Ok(status)) if status.supports_write_contract()
-    )
+    status
+        .hub_id
+        .filter(|id| !id.trim().is_empty())
+        .ok_or(reason::HUB_UNIDENTIFIED)
 }
 
 /// Step 4: fetch the catalog within the write's bound and check the tag.
@@ -651,10 +661,10 @@ struct Sending {
     /// The slot's `write.when`, read again before step 8's lock.
     condition: Option<Condition>,
     read: Option<Arc<RestClient>>,
-    /// The endpoint of the Hub steps 1–6 checked against (the read
-    /// connection's); the server sends nothing to another Hub (S9b-5b,
-    /// `hub_mismatch`). Blank when there is none, which the server refuses.
-    hub: String,
+    /// The `hub_id` of the Hub steps 1–6 checked against, read at step 5
+    /// with the read connection; the server sends nothing to another Hub
+    /// (S9b-5b, `hub_mismatch`).
+    hub_id: String,
     timeout: Duration,
     env: Arc<dyn OperationEnv>,
     auth: Option<Arc<AuthHost>>,
@@ -710,7 +720,7 @@ impl Sending {
                                 value,
                                 correlation_id: self.id.clone(),
                                 user: self.user.clone(),
-                                hub: self.hub.clone(),
+                                hub_id: self.hub_id.clone(),
                             };
                             Ok(tokio::spawn(self.relay.write(request)))
                         }

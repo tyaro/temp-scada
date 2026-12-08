@@ -176,14 +176,16 @@ impl OperationState {
     /// from the record and the keyring (S9b-5b). A keyring that refuses (or
     /// a key that no longer makes a client, or one registered for another
     /// endpoint than `endpoint`) is no writer: the server answers
-    /// `hub_unavailable`, never a write with a key not confirmed.
+    /// `hub_unavailable`, never a write with a key not confirmed. The
+    /// writer reads the Hub's `hub_id` with `status` at each write.
     fn hub_writer(
         &self,
         log: &OperationLog,
         endpoint: Option<&str>,
+        status: scada_server::StatusClient,
     ) -> Option<Arc<dyn scada_server::HubWriter>> {
         let store = self.keys.as_ref().ok()?;
-        match operation_key::hub_writer(store.as_ref(), log, endpoint) {
+        match operation_key::hub_writer(store.as_ref(), log, endpoint, status) {
             Ok(writer) => writer.map(|writer| Arc::new(writer) as Arc<dyn scada_server::HubWriter>),
             Err(error) => {
                 eprintln!(
@@ -411,8 +413,26 @@ async fn give_server_key(
     log: &OperationLog,
     host: &NativeHost,
 ) {
-    let writer = operations.hub_writer(log, read_endpoint(host).as_deref());
+    let endpoint = read_endpoint(host);
+    let status = hub_status_client(host, endpoint.clone());
+    let writer = operations.hub_writer(log, endpoint.as_deref(), status);
     server.set_hub_writer(writer).await;
+}
+
+/// The server writer's way to its Hub's status (S9b-5b): this terminal's
+/// read connection, made anew at each write like the write's own (the
+/// write key cannot read the status). None once the read connection is no
+/// longer the endpoint the key was given for, so the server refuses
+/// (`hub_unavailable`) rather than identify another Hub.
+fn hub_status_client(host: &NativeHost, endpoint: Option<String>) -> scada_server::StatusClient {
+    let bootstrap = Arc::clone(&host.bootstrap);
+    Arc::new(move || {
+        let now = bootstrap.record().ok().flatten()?.endpoint;
+        if Some(&now) != endpoint.as_ref() {
+            return None;
+        }
+        bootstrap.rest_client().ok().flatten().map(Arc::new)
+    })
 }
 
 /// At the start of Runtime (S9b-5b): the terminal that runs the server

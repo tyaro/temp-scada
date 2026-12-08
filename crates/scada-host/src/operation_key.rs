@@ -199,15 +199,18 @@ pub fn load(store: &dyn WriteKeyStore, log: &OperationLog) -> Result<Option<Writ
 /// when no key is registered or its entry has no secret, and when it was
 /// registered for another endpoint than the read connection's (`endpoint`,
 /// `None` when there is none), so the server never writes to a Hub the key
-/// was not registered for (it answers `hub_unavailable`).
+/// was not registered for (it answers `hub_unavailable`). The write key
+/// cannot read the Hub's status, so the writer asks the Hub's `hub_id`
+/// with the read-key client `status` gives at each write.
 pub fn hub_writer(
     store: &dyn WriteKeyStore,
     log: &OperationLog,
     endpoint: Option<&str>,
+    status: scada_server::StatusClient,
 ) -> Result<Option<scada_server::RestHubWriter>, KeyError> {
     Ok(load(store, log)?
         .filter(|key| Some(key.endpoint.as_str()) == endpoint)
-        .map(|key| scada_server::RestHubWriter::new(key.client, key.endpoint)))
+        .map(|key| scada_server::RestHubWriter::new(key.client, status)))
 }
 
 #[cfg(test)]

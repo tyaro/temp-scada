@@ -208,7 +208,9 @@ async fn a_failed_removal_is_tried_again_after_a_restart() {
     let log = OperationLog::new(db);
     assert!(log.key().is_none());
     assert!(load(&store, &log).unwrap().is_none());
-    assert!(hub_writer(&store, &log, Some(HUB)).unwrap().is_none());
+    assert!(hub_writer(&store, &log, Some(HUB), no_status())
+        .unwrap()
+        .is_none());
     assert_eq!(log.keys_deleting().await.unwrap().len(), 1);
     remove_entries(&store, &log).await.unwrap();
     assert!(store.entries.lock().unwrap().is_empty());
@@ -362,15 +364,30 @@ async fn the_servers_writer_is_made_only_from_a_key_of_the_read_connections_hub(
     // only for the Hub the key was registered for.
     let store = MemoryStore::default();
     let (log, _) = log().await;
-    assert!(hub_writer(&store, &log, Some(HUB)).unwrap().is_none());
+    assert!(hub_writer(&store, &log, Some(HUB), no_status())
+        .unwrap()
+        .is_none());
     register(&store, &log, SECRET, Some(HUB), 1_000)
         .await
         .unwrap();
-    assert!(hub_writer(&store, &log, Some(HUB)).unwrap().is_some());
-    assert!(hub_writer(&store, &log, Some("http://127.0.0.1:1"))
+    assert!(hub_writer(&store, &log, Some(HUB), no_status())
+        .unwrap()
+        .is_some());
+    assert!(
+        hub_writer(&store, &log, Some("http://127.0.0.1:1"), no_status())
+            .unwrap()
+            .is_none()
+    );
+    assert!(hub_writer(&store, &log, None, no_status())
         .unwrap()
         .is_none());
-    assert!(hub_writer(&store, &log, None).unwrap().is_none());
     delete(&store, &log, 2_000, false).await.unwrap();
-    assert!(hub_writer(&store, &log, Some(HUB)).unwrap().is_none());
+    assert!(hub_writer(&store, &log, Some(HUB), no_status())
+        .unwrap()
+        .is_none());
+}
+
+/// A writer's status source with no read connection.
+fn no_status() -> scada_server::StatusClient {
+    std::sync::Arc::new(|| None)
 }
