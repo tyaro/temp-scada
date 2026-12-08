@@ -193,6 +193,46 @@ async fn a_server_that_cannot_be_reached_or_answer_is_tag_unknown() {
     assert_eq!(result.tag_unknown_cause.as_deref(), Some(TAG_CHECK_TIMEOUT));
 }
 
+/// S9b-5 受入 気づき 1: a terminal that cannot read the Hub
+/// (`hub_unsupported`) still names the server's reason first, in the view
+/// as in the write: the server cannot be reached, or its tags wait for the
+/// reconciliation. The Hub's reason shows only when the server is clear.
+#[tokio::test]
+async fn the_servers_reason_comes_before_the_hubs_in_the_view() {
+    let fx = Fixture::new().await;
+    fx.hub_status(200, BEFORE_CONTRACT);
+    let unreachable: Arc<dyn WriteRelay> = Arc::new(NoServer(ServerError::new(
+        ErrorCode::Unreachable,
+        "cannot connect",
+    )));
+    let mut context = fx.view_context();
+    context.hub.relay = Some(unreachable.clone());
+    let view = view_with(&context).await;
+    assert_eq!(view.blocked, Some(reason::TAG_UNKNOWN));
+    assert_eq!(view.tag_unknown_cause.as_deref(), Some("unreachable"));
+    let result = fx.run_via(unreachable, LONG).await;
+    assert_refused_unsent(&fx, &result, reason::TAG_UNKNOWN).await;
+
+    let fx = Fixture::new().await;
+    fx.hub_status(200, BEFORE_CONTRACT);
+    fx.server.mark_tagout_restore().await.unwrap();
+    let view = fx.view().await;
+    assert_eq!(view.blocked, Some(reason::TAG_UNKNOWN));
+    assert!(view.tag_unknown_cause.is_some());
+    // No way to the server at all: `server_unavailable`, not the Hub's.
+    let mut context = fx.view_context();
+    context.hub.relay = None;
+    assert_eq!(
+        view_with(&context).await.blocked,
+        Some(reason::SERVER_UNAVAILABLE)
+    );
+    // A tagged equipment shows its tag on the row even when the Hub blocks.
+    fx.server
+        .confirm_tagout_reconciled("現場の札と照合した")
+        .unwrap();
+    assert_eq!(fx.view().await.blocked, Some(reason::HUB_UNSUPPORTED));
+}
+
 /// #490 owner: after the restore entry the server cannot trust its tags;
 /// nothing is sent until the reconciliation is recorded.
 #[tokio::test]

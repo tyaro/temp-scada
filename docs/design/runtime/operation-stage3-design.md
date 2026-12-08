@@ -287,7 +287,7 @@ O3 の分け方と O3a で決めたこと（2026-11-19）: O3a は Runtime の�
 
 - 要求は `{ equipmentId }` だけ（1〜128 文字、ほかの欄は拒む）。Project は host の適用中のものを使い、webview からは受け取らない。答えは `projectId`・`projectDigest`（適用中の Project。無ければ null）、`blocked`、`phase`（記録に書くのと同じ語。認証を開けなければ `unknown`）、`slots`。
 - `slots` は機器種別の slot の順で、`write` を持つ slot だけ。各 slot の `latest` は最後の 1 件で、`state` は `finished`・`sending`・`unrecorded`。`outcome`・`reason`・`finishedAtMs`・`auditId` は確定した結果から取り、`sending` と、結果を持たない `unrecorded` では null。`value` は解決した値（記録の `value.value`）、`tag` は解決した外部名で、`operation_write` の答えと揃える。
-- `blocked` は、要求に依らない 2 と 5 の検査を書込みと同じ関数で記録せずに評価したもの（`not_runtime`・`auth_unavailable`・`phase_unavailable`・`not_authorized`・`project_changed`・`hub_unsupported`・`no_write_key`）と、送信中の `busy`。順は書込みと同じで、記録を開けない・読めないときは最初に `record_failed`（slot は並べ、`latest` は null）。製品では `hub_unsupported` になる。要求ごとの 1・3・4 の拒否は書込みのときに決まる。
+- `blocked` は、要求に依らない 2 と 5 の検査を書込みと同じ関数で記録せずに評価したもの（`not_runtime`・`auth_unavailable`・`phase_unavailable`・`not_authorized`・`project_changed`・`hub_unsupported`・`no_write_key`）と、送信中の `busy`。順は書込みと同じで、記録を開けない・読めないときは最初に `record_failed`（slot は並べ、`latest` は null）。製品では `hub_unsupported` になる。S9b-5 の後（2026-12-08、受入の気づき 1）: 書込みは server を通るので、照会も書込みも server の理由を Hub の理由より先に出す。順は 2・3 の後に server への口が無い `server_unavailable`、札の検査（`tagged_out` は行に、`tag_unknown` は全体に）、その後に Hub の契約と `hub_id`（`hub_unsupported`・`hub_unidentified`）・5 の関門・`busy`。画面は server の書き手の状態（Editor で動いている・書き手が無い）を、照会が押せるときに加えて Hub の理由のときにも先に出す。`hub_unsupported` の文は Hub の状態を読めないときも含むので「Hub を読めないか、Hub が書込みに対応していません」にした。要求ごとの 1・3・4 の拒否は書込みのときに決まる。
 - 適用中の Project に無い機器は `unknown_equipment`、id の形が違えば `invalid_request` のエラーで、記録しない。適用中の Project が無ければ `blocked: "project_changed"` で `slots` は空。
 - 照会は遷移のロックも送信枠も取らない。
 

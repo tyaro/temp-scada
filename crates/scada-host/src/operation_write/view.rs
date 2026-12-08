@@ -160,24 +160,27 @@ pub async fn operation_view(
         .map_or(PHASE_UNKNOWN, |phase| phase.as_str())
         .to_owned();
     // The order of the write: the record (checked by the caller before
-    // step 2), step 2, step 3's applied Project, step 5, step 6's slot.
-    // The Hub is asked only when nothing before step 5 refuses.
+    // step 2), step 2, step 3's applied Project, the tag check after step
+    // 3, then step 4's Hub and step 5, step 6's slot. The writes go
+    // through the server, so the server's reasons (no way to it, its tag
+    // check: unreachable, waiting for the reconciliation) come before the
+    // Hub's (`hub_unsupported` also when this terminal cannot read the Hub,
+    // S9b-5 受入 気づき 1). The Hub is asked only when nothing before
+    // refuses.
     let mut blocked = match &context.log {
         None => Some(reason::RECORD_FAILED),
-        Some(log) => match admission
+        Some(_) => admission
             .result
             .err()
             .or(context.project.is_none().then_some(reason::PROJECT_CHANGED))
-        {
-            Some(code) => Some(code),
-            None => write_client(&context.hub, log, Interval::Skip)
-                .await
-                .err()
-                .or(log.is_sending().then_some(reason::BUSY)),
-        },
+            .or(context
+                .hub
+                .relay
+                .is_none()
+                .then_some(reason::SERVER_UNAVAILABLE)),
     };
     // 3 の後 (#315 T2b): the tag check of the write, per bound target,
-    // before the Hub is read for the conditions.
+    // before the Hub is read for its contract and the conditions.
     let mut tags: Vec<Option<Box<EquipmentTag>>> = vec![None; slots.len()];
     let mut tag_unknown_cause = None;
     if let (None, Some(relay), Some(applied)) = (
@@ -213,6 +216,13 @@ pub async fn operation_view(
                 }
             }
         }
+    }
+    // Step 4's contract and `hub_id`, step 5's gate and the send slot.
+    if let (None, Some(log)) = (blocked, &context.log) {
+        blocked = write_client(&context.hub, log, Interval::Skip)
+            .await
+            .err()
+            .or(log.is_sending().then_some(reason::BUSY));
     }
     let conditions: Vec<&Condition> = slots
         .iter()

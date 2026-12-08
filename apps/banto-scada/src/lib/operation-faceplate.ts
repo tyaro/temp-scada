@@ -72,13 +72,28 @@ export function createOperationHost(
         }) as Promise<OperationView>,
         writer ? writer().catch(() => undefined) : undefined,
       ]);
-      const block = view.blocked ? null : serverWriterBlock(now);
+      // 書込みは server を通るので、server の理由（Editor で動いている・書き手
+      // が無い）は Hub の理由より先に出す（S9b-5 受入 気づき 1: Hub を読めない
+      // 共有の端末で `hub_unsupported` が server の理由を隠した）。
+      const block =
+        !view.blocked || HUB_REASONS.has(view.blocked)
+          ? serverWriterBlock(now)
+          : null;
       return block ? { ...view, blocked: block } : view;
     },
     write: async (request) =>
       (await invoke("operation_write", { request })) as WriteResult,
   };
 }
+
+/**
+ * 照会の `blocked` のうち、この端末が読む Hub の理由。server の書き手の理由が
+ * あればそちらを先に出す。
+ */
+const HUB_REASONS: ReadonlySet<string> = new Set([
+  "hub_unsupported",
+  "hub_unidentified",
+]);
 
 /**
  * 押した配置（Symbol の配置か、画面直下の表）。書込みの要求と入力の小数桁に要る。
