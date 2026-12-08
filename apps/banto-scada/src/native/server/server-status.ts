@@ -10,7 +10,7 @@
  * 共有の端末の設定の証明書の指紋。
  */
 
-import type { ServerWriter } from "../../lib/operation";
+import { reasonText, type ServerWriter } from "../../lib/operation";
 
 export type Invoke = <T>(
   command: string,
@@ -26,6 +26,24 @@ export interface ServerStatusResponse {
   listen: string[];
   /** server が今 Hub へ書けるか（S9b-5c）。古い server は送らない。 */
   writer?: ServerWriter;
+  /** server と Hub のつながり（Rust の `HubLink`、terminal connection design §3.3）。 */
+  hub?: HubLink;
+}
+
+/** Rust の `HubLinkState`。知らない値は `unknown`。 */
+export type HubLinkState =
+  | "connected"
+  | "unreachable"
+  | "key_invalid"
+  | "unsupported"
+  | "unidentified"
+  | "no_reader"
+  | "unknown";
+
+export interface HubLink {
+  state: HubLinkState;
+  hubId?: string | null;
+  generation: number;
 }
 
 export type ConnectionMode = "local" | "shared";
@@ -196,6 +214,13 @@ export function createServerSettingsHost(invoke: Invoke): ServerSettingsHost {
 
 export type BadgeVariant = "success" | "warning" | "danger" | "neutral";
 
+/** 上端の短い文。届かないときは §3.3 の文のまま、ほかは「Hub を使えません」。 */
+function hubShortText(status: TerminalServerStatus): string {
+  return status.server?.hub?.state === "unreachable"
+    ? "server から Hub に届きません"
+    : "Hub を使えません";
+}
+
 /** 上端の表示（設計 §3 の 12: 「server: この端末」「接続中（名前）」「未接続」）。 */
 export function serverBadge(
   status: TerminalServerStatus | null,
@@ -203,14 +228,26 @@ export function serverBadge(
 ): { label: string; variant: BadgeVariant } {
   if (failed) return { label: "server: 状態不明", variant: "warning" };
   if (!status) return { label: "server: 確認中", variant: "neutral" };
+  // server には届くが、server から Hub に届かない（§3.3）。
+  const hub = hubLinkText(status);
   switch (status.state) {
     case "embedded":
-      return { label: "server: この端末", variant: "success" };
+      return hub
+        ? {
+            label: `server: この端末（${hubShortText(status)}）`,
+            variant: "warning",
+          }
+        : { label: "server: この端末", variant: "success" };
     case "connected":
-      return {
-        label: `server: 接続中（${targetName(status.target?.url)}）`,
-        variant: "success",
-      };
+      return hub
+        ? {
+            label: `server: 接続中（${hubShortText(status)}）`,
+            variant: "warning",
+          }
+        : {
+            label: `server: 接続中（${targetName(status.target?.url)}）`,
+            variant: "success",
+          };
     case "disconnected":
       // 指紋の違いは接続し直しても直らないので、上端でも分ける（S9b-4b2）。
       if (status.reason === "certificate_mismatch")
@@ -219,6 +256,21 @@ export function serverBadge(
     case "failed":
       return { label: "server: 起動できない", variant: "danger" };
   }
+}
+
+/**
+ * server から Hub に届かないときの理由（§3.3 の 2 段目）。server に届いて
+ * いるときだけ出す（server に届かないのは `serverReasonText`）。つながって
+ * いる・まだ確かめていないときは null。文は書込みの理由と同じ（§7.1 の 9）。
+ */
+export function hubLinkText(
+  status: TerminalServerStatus | null,
+): string | null {
+  if (!status || (status.state !== "embedded" && status.state !== "connected"))
+    return null;
+  const state = status.server?.hub?.state;
+  if (!state || state === "connected" || state === "unknown") return null;
+  return reasonText(`hub_${state}`);
 }
 
 /** 接続先の URL のホスト（と既定でないポート）。読めなければ URL のまま。 */

@@ -8,6 +8,7 @@ import type { EquipmentSlot, SlotType } from "./equipment";
 import type { Project } from "./project";
 import type { SlotPresentation } from "./slot-presentation";
 import { tagSummary, type EquipmentTag } from "./tagout";
+import type { ReadHub } from "./read-presentation";
 
 /** 入力の文字列の上限（host `MAX_INPUT_CHARS`）。超えたら `invalid_request`。 */
 export const MAX_INPUT_CHARS = 128;
@@ -396,6 +397,71 @@ function fixedText(units: bigint, decimals: number): string {
   return `${units < 0n ? "-" : ""}${integer}${fraction}`;
 }
 
+/**
+ * 確認を開いたときに見ていた値の server の起動・Hub・Hub の世代（host の
+ * `HubBinding`、terminal connection design §7.1 の 7）。書込みの要求に載せ、
+ * host の段階 4 と server の送る直前に、今の値とすべて一致しなければ送らない
+ * （`hub_mismatch`）。server へ問い直した値は使わない。
+ */
+export interface HubBinding {
+  instanceId: string;
+  hubId: string;
+  generation: number;
+}
+
+/** 読取りのフレームの `hub` から確認の組を作る。保留（null）・Hub を見分けられない（hubId が無い）ときは組にならない。 */
+export function hubBinding(hub: ReadHub | null | undefined): HubBinding | null {
+  if (!hub || !hub.instanceId || !hub.hubId) return null;
+  return {
+    instanceId: hub.instanceId,
+    hubId: hub.hubId,
+    generation: hub.generation,
+  };
+}
+
+export function sameHubBinding(
+  a: HubBinding | null | undefined,
+  b: HubBinding | null | undefined,
+): boolean {
+  return (
+    !!a &&
+    !!b &&
+    a.instanceId === b.instanceId &&
+    a.hubId === b.hubId &&
+    a.generation === b.generation
+  );
+}
+
+/**
+ * 確認の小窓を開くときの組。模擬の host（Editor）は Hub へ送らないので組が
+ * 要らない（`undefined`）。実の host は今の読取りの `hub` が要り、無ければ
+ * `null`（確認を開かない・送らない）。
+ */
+export function confirmationBinding(host: {
+  simulated: boolean;
+  hub?: () => ReadHub | null;
+}): HubBinding | null | undefined {
+  if (host.simulated) return undefined;
+  return hubBinding(host.hub?.());
+}
+
+/**
+ * 開いている確認が、今の読取りの Hub と違うか（instanceId・hubId・世代の
+ * どれかが変わった、または保留になった）。違えば小窓を閉じて送らない。
+ * 新しい snapshot を反映した後に確認し直す（§3.1）。
+ */
+export function confirmationStale(
+  host: { simulated: boolean; hub?: () => ReadHub | null },
+  seen: HubBinding | undefined,
+): boolean {
+  if (host.simulated) return false;
+  return !sameHubBinding(hubBinding(host.hub?.()), seen);
+}
+
+/** 確認の間に読取りの Hub が変わって、小窓を閉じたときの文（送っていない）。 */
+export const STALE_CONFIRMATION_TEXT =
+  "確認の間に Hub が変わりました。送っていません。新しい値で確かめ直してください";
+
 /** ボタンか入力か。どちらか 1 つだけを送る。 */
 export type OperationChoice = { buttonIndex: number } | { input: string };
 
@@ -410,6 +476,8 @@ export type OperationWriteRequest = {
   expectedValue: boolean | number;
   /** 画面直下の表のセルから書くとき（#312 W3b）。Symbol の配置の要素には入れない。 */
   cell?: { row: number; column: number };
+  /** 確認を開いたときの組（§7.1 の 7）。host は無い要求を `invalid_request` にする。模擬では無い。 */
+  hub?: HubBinding;
 } & (
   | { buttonIndex: number; input?: never }
   | { input: string; buttonIndex?: never }
@@ -425,6 +493,7 @@ export function buildOperationRequest(target: {
   choice: OperationChoice;
   expectedValue: boolean | number;
   cell?: { row: number; column: number };
+  hub?: HubBinding;
 }): OperationWriteRequest {
   const base = {
     projectId: target.projectId,
@@ -437,6 +506,7 @@ export function buildOperationRequest(target: {
     ...(target.cell
       ? { cell: { row: target.cell.row, column: target.cell.column } }
       : {}),
+    ...(target.hub ? { hub: { ...target.hub } } : {}),
   };
   return "buttonIndex" in target.choice
     ? { ...base, buttonIndex: target.choice.buttonIndex }
@@ -548,7 +618,11 @@ const reasonTexts: Record<string, string> = {
   batch_cancelled: "一括を取り消したので送っていません",
   // §7（O2c）
   // S9b-5b 以前の行（鍵の接続先の違い）と、server の拒否（server の書く Hub の hub_id がこの端末の確かめた Hub と違う、または無い）
-  hub_mismatch: "書込み先の Hub が、この端末が確かめた Hub と違います",
+  // 確認を開いたときの値の server の起動・Hub・世代が今と違う（§7.1 の 7）
+  hub_mismatch:
+    "確認した値の Hub（または server の起動・つなぎ直し）が今と違うので送っていません。確かめ直してください",
+  // 読取りの hub が保留（server から Hub の値がまだ届かない）。確認を開かない
+  hub_pending: "server から Hub の値が届くまで操作を確認できません",
   // Hub が hub_id を返さない（上流 #1295 より前の Hub）。S9b-5b
   hub_unidentified:
     "Hub を見分けられないため書けません（Hub の更新が必要です）",

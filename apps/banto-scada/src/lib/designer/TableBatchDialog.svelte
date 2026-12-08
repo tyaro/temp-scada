@@ -1,5 +1,11 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { Modal } from "@banto/ui";
+  import {
+    confirmationBinding,
+    confirmationStale,
+    reasonText,
+  } from "../operation";
   import type { Project } from "../project";
   import type { OperationHost } from "../operation-faceplate";
   import {
@@ -122,13 +128,31 @@
           ? `1 回に送れるのは ${MAX_BATCH_ROWS} 行までです`
           : "この表の一括は使えません",
   );
+  /**
+   * 確認を開いたときの読取りの Hub（§7.1 の 7）。全行に同じ組を載せる。保留
+   * （null）なら実行できない。確認の間に変われば小窓を閉じて送らない。
+   */
+  const seen = untrack(() => confirmationBinding(host));
+  $effect(() => {
+    if (phase === "confirm" && seen !== null && confirmationStale(host, seen))
+      untrack(() => onclose());
+  });
+  const hubPending = $derived(seen === null ? reasonText("hub_pending") : null);
   const canExecute = $derived(
-    phase === "confirm" && plan.ok && plan.request !== null && !!host.batch,
+    phase === "confirm" &&
+      plan.ok &&
+      plan.request !== null &&
+      !!host.batch &&
+      seen !== null,
   );
 
   async function execute() {
     if (!canExecute || !plan.ok || !plan.request || !host.batch) return;
-    const request = plan.request;
+    if (seen === null || confirmationStale(host, seen)) {
+      onclose();
+      return;
+    }
+    const request = seen ? { ...plan.request, hub: seen } : plan.request;
     running = { request, plan: plan.rows };
     runTagTexts = tagged.tagTexts;
     rows = plannedRows(plan.rows);
@@ -218,6 +242,9 @@
       </div>
       {#if planMessage}<p class="note" role="status" data-table-batch-message>
           {planMessage}
+        </p>{/if}
+      {#if hubPending}<p class="note" role="status" data-table-batch-hub>
+          {hubPending}
         </p>{/if}
     {:else if running}
       <p class="progress" role="status" data-table-batch-progress>

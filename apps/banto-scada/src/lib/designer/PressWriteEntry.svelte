@@ -7,7 +7,10 @@
   import {
     buildOperationRequest,
     checkOperationInput,
+    confirmationBinding,
     confirmationContent,
+    confirmationStale,
+    STALE_CONFIRMATION_TEXT,
     inputDecimals,
     operationRows,
     reasonText,
@@ -273,6 +276,9 @@
       }
       expectedValue = parsed.value;
     }
+    // 確認は開いたときの読取りの Hub に結び付ける。保留なら開かない（§7.1 の 7）。
+    const hub = confirmationBinding(host);
+    if (hub === null) return;
     inputError = undefined;
     stage = {
       stage: "confirm",
@@ -280,6 +286,7 @@
       expectedValue,
       content: confirmationContent(equipment, row, display, choice),
       shownAt: performance.now(),
+      hub,
     };
     await tick();
     if (!byUser && (!alive || !focusOnHeading())) return;
@@ -287,9 +294,24 @@
     ("input" in choice ? executeEl : cancelEl)?.focus();
   }
 
+  /** 確認の間に Hub が変わった: 確認を閉じ、送らずに理由を出す（新しい値で確認し直す）。 */
+  function closeStale(value: boolean | number) {
+    stage = { stage: "input" };
+    answer = { kind: "error", message: STALE_CONFIRMATION_TEXT, value };
+  }
+  $effect(() => {
+    const target = stage;
+    if (target.stage === "confirm" && confirmationStale(host, target.hub))
+      untrack(() => closeStale(target.expectedValue));
+  });
+
   async function send() {
     const target = stage;
     if (target.stage !== "confirm" || !row || disabled) return;
+    if (confirmationStale(host, target.hub)) {
+      closeStale(target.expectedValue);
+      return;
+    }
     keepOpen();
     stage = { stage: "sending" };
     onsending?.(true);
@@ -306,6 +328,7 @@
           choice: target.choice,
           expectedValue: target.expectedValue,
           cell: placement.cell,
+          hub: target.hub,
         }),
       );
       answer = { kind: "result", result, atMs: Date.now() };

@@ -297,8 +297,14 @@ export function readPresentationContext(
         callback.call(thisArg, value, key, readings),
       ),
   };
+  // The server and Hub the shown values were read from (§7.1 の 7): a
+  // confirmation binds its write to it. `null` while pending, for a frame
+  // that is not current or has no values.
+  const current = active() && data?.phase === "ready" ? data.update?.hub : null;
+  const hub: ReadHub | null = current ? { ...current } : null;
   return {
     readings,
+    hub,
     equipmentContext: equipmentReadContext(
       project,
       active() ? data?.slots : undefined,
