@@ -274,6 +274,45 @@ async fn without_a_writer_a_write_is_refused_hub_unavailable() {
 }
 
 #[tokio::test]
+async fn a_write_checked_against_another_hub_is_refused_hub_mismatch() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    // The terminal checked the write against Hub A; the server writes to B.
+    let hub_a = MockHub::accepting();
+    let hub_b = MockHub {
+        hub: "http://hub-b.test:8000".into(),
+        ..MockHub::accepting()
+    };
+    core.set_hub_writer(Some(hub_b.writer()));
+    let error = core
+        .client()
+        .write(&write_request("e1", "T1", "a-1"))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::HubMismatch);
+    // A request naming no Hub is refused too (fail closed).
+    let mut blank = write_request("e1", "T1", "a-2");
+    blank.hub = String::new();
+    let error = core.client().write(&blank).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::HubMismatch);
+    assert!(hub_a.calls().is_empty() && hub_b.calls().is_empty());
+    let records = core.write_records(10).unwrap();
+    assert!(records.iter().all(|r| r.outcome == RelayOutcome::Refused
+        && r.reason.as_deref() == Some("hub_mismatch")
+        && r.on_behalf_of.is_none()));
+    assert_eq!(records.len(), 2);
+
+    // The same Hub, spelled otherwise: sent exactly once.
+    core.set_hub_writer(Some(hub_a.writer()));
+    let mut same = write_request("e1", "T1", "a-3");
+    same.hub = "HTTP://Hub-A.test:8000//".into();
+    let result = core.client().write(&same).await.unwrap();
+    assert_eq!(result.outcome, RelayOutcome::Accepted);
+    assert_eq!(hub_a.calls().len(), 1);
+    assert!(hub_b.calls().is_empty());
+}
+
+#[tokio::test]
 async fn a_hub_refusal_is_rejected_and_a_record_id_is_never_sent_twice() {
     let profile = TempProfile::new();
     let core = ServerCore::start(profile.config()).unwrap();

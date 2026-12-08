@@ -162,24 +162,97 @@ async fn a_deleted_key_is_unpaired_first() {
     // no write finds a key.
     store.fail(true);
     assert_eq!(
-        delete(&store, &log).await.err().unwrap().as_str(),
+        delete(&store, &log, 1_500, false)
+            .await
+            .err()
+            .unwrap()
+            .as_str(),
         "key_store"
     );
     store.fail(false);
     assert_eq!(log.key_endpoint(), None);
     assert!(load(&store, &log).unwrap().is_none());
-    // The entry the keyring kept is never read again; deleting again is
-    // a no-op (the record has no key).
-    delete(&store, &log).await.unwrap();
+    // The entry the keyring kept stays marked and is removed by the next
+    // try (S9b-5b).
     assert_eq!(store.only().as_deref(), Some(SECRET));
+    assert_eq!(log.keys_deleting().await.unwrap().len(), 1);
+    remove_entries(&store, &log).await.unwrap();
+    assert_eq!(store.only(), None);
+    assert!(log.keys_deleting().await.unwrap().is_empty());
     // A registered key is removed whole.
     register(&store, &log, SECRET, Some(HUB), 2_000)
         .await
         .unwrap();
-    delete(&store, &log).await.unwrap();
-    assert_eq!(store.only().as_deref(), Some(SECRET));
+    delete(&store, &log, 2_500, false).await.unwrap();
+    assert!(store.entries.lock().unwrap().is_empty());
     assert!(load(&store, &log).unwrap().is_none());
+    assert!(log.keys_deleting().await.unwrap().is_empty());
     log.close().await;
+}
+
+#[tokio::test]
+async fn a_failed_removal_is_tried_again_after_a_restart() {
+    // S9b-5b: a shared terminal's start deletes its key; the keyring
+    // refuses, so the entry stays marked (never a key) and the next start
+    // removes it.
+    let store = MemoryStore::default();
+    let (log, file) = log().await;
+    register(&store, &log, SECRET, Some(HUB), 1_000)
+        .await
+        .unwrap();
+    store.fail(true);
+    assert!(delete(&store, &log, 1_500, true).await.is_err());
+    log.close().await;
+    store.fail(false);
+    let (db, _) = OperationDb::open(&file, 2_000).await.unwrap();
+    let log = OperationLog::new(db);
+    assert!(log.key().is_none());
+    assert!(load(&store, &log).unwrap().is_none());
+    assert!(hub_writer(&store, &log, Some(HUB)).unwrap().is_none());
+    assert_eq!(log.keys_deleting().await.unwrap().len(), 1);
+    remove_entries(&store, &log).await.unwrap();
+    assert!(store.entries.lock().unwrap().is_empty());
+    assert!(log.keys_deleting().await.unwrap().is_empty());
+    log.close().await;
+}
+
+#[tokio::test]
+async fn a_shared_terminals_deletion_clears_the_state_of_its_own_key() {
+    // A `key_invalid` (or `stopped`) state came from the terminal's own
+    // key: deleted as a shared terminal's, the state becomes `ready`; the
+    // screen's deletion keeps it.
+    for (reset, expected) in [(true, WriteState::Ready), (false, WriteState::KeyInvalid)] {
+        let store = MemoryStore::default();
+        let (log, file) = log().await;
+        register(&store, &log, SECRET, Some(HUB), 1_000)
+            .await
+            .unwrap();
+        log.close().await;
+        set_state_for_test(&file, "key_invalid").await;
+        let (db, _) = OperationDb::open(&file, 2_000).await.unwrap();
+        let log = OperationLog::new(db);
+        assert_eq!(log.write_status().state, WriteState::KeyInvalid);
+        delete(&store, &log, 3_000, reset).await.unwrap();
+        assert_eq!(log.write_status().state, expected);
+        log.close().await;
+        let (db, _) = OperationDb::open(&file, 4_000).await.unwrap();
+        assert_eq!(OperationLog::new(db).write_status().state, expected);
+    }
+}
+
+async fn set_state_for_test(file: &std::path::Path, state: &str) {
+    use sqlx::Connection;
+    let mut connection = sqlx::sqlite::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new().filename(file),
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE terminal_write SET state = ?")
+        .bind(state)
+        .execute(&mut connection)
+        .await
+        .unwrap();
+    connection.close().await.unwrap();
 }
 
 #[tokio::test]
@@ -298,6 +371,6 @@ async fn the_servers_writer_is_made_only_from_a_key_of_the_read_connections_hub(
         .unwrap()
         .is_none());
     assert!(hub_writer(&store, &log, None).unwrap().is_none());
-    delete(&store, &log).await.unwrap();
+    delete(&store, &log, 2_000, false).await.unwrap();
     assert!(hub_writer(&store, &log, Some(HUB)).unwrap().is_none());
 }

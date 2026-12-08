@@ -779,6 +779,91 @@ fn a_shared_terminal_deletes_its_write_key_at_the_start() {
     tauri::async_runtime::block_on(server.stop());
 }
 
+/// A keyring whose removals fail while `fail` is set.
+#[derive(Default)]
+struct FlakyKeys {
+    keys: crate::mode_tests::MemoryWriteKeys,
+    fail: std::sync::atomic::AtomicBool,
+}
+
+impl scada_host::operation_key::WriteKeyStore for FlakyKeys {
+    fn get(&self, id: &str) -> Result<Option<String>, scada_host::operation_key::KeyError> {
+        self.keys.get(id)
+    }
+
+    fn set(&self, id: &str, secret: &str) -> Result<(), scada_host::operation_key::KeyError> {
+        self.keys.set(id, secret)
+    }
+
+    fn delete(&self, id: &str) -> Result<(), scada_host::operation_key::KeyError> {
+        if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(scada_host::operation_key::KeyError::KeyStore);
+        }
+        self.keys.delete(id)
+    }
+}
+
+/// The keyring refuses the removal at the first start: the key is dropped
+/// from the record (never a writer) and its entry stays marked; the next
+/// start removes it and the mark.
+#[test]
+fn a_shared_terminals_failed_key_removal_is_retried_at_the_next_start() {
+    let dir = TempDir::new();
+    save_shared(&dir);
+    let mode = runtime_mode(&dir);
+    let flaky = Arc::new(FlakyKeys::default());
+    let store: Arc<dyn scada_host::operation_key::WriteKeyStore> = flaky.clone();
+    let operations = tauri::async_runtime::block_on(OperationState::open(
+        &mode,
+        Ok::<_, ()>(&dir.0),
+        Ok(store.clone()),
+    ));
+    let log = operations.log().unwrap();
+    tauri::async_runtime::block_on(scada_host::operation_key::register(
+        store.as_ref(),
+        &log,
+        "old-terminal-key",
+        Some("http://127.0.0.1:9"),
+        1,
+    ))
+    .unwrap();
+    let id = log.key().unwrap().id;
+    let server = crate::server::ServerHost::launch_with(
+        Ok(dir.0.clone()),
+        Arc::new(scada_server::MemoryKeyStore::default()),
+        0,
+    );
+    let start = || {
+        tauri::async_runtime::block_on(crate::operation::start_server_key(
+            &operations,
+            &server,
+            &crate::mode_tests::native_host(),
+        ))
+    };
+    flaky.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    start();
+    assert_eq!(log.key(), None);
+    assert!(store.get(&id).unwrap().is_some());
+    assert_eq!(
+        tauri::async_runtime::block_on(log.keys_deleting()).unwrap(),
+        std::slice::from_ref(&id)
+    );
+    assert!(scada_host::operation_key::load(store.as_ref(), &log)
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        log.write_status().state,
+        scada_host::operation_db::WriteState::Ready
+    );
+    flaky.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    start();
+    assert_eq!(store.get(&id).unwrap(), None);
+    assert!(tauri::async_runtime::block_on(log.keys_deleting())
+        .unwrap()
+        .is_empty());
+    tauri::async_runtime::block_on(server.stop());
+}
+
 /// A shared terminal never registers a write key: `not_embedded`, nothing
 /// stored.
 #[test]

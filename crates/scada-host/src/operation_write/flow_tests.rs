@@ -387,6 +387,7 @@ impl Fixture {
                 .unwrap();
         server.set_hub_writer(Some(Arc::new(scada_server::RestHubWriter::new(
             write.clone(),
+            hub.url.clone(),
         ))));
         let relay: Arc<dyn WriteRelay> = Arc::new(server.client());
         Self {
@@ -726,9 +727,12 @@ async fn a_hub_that_cannot_be_reached_for_the_write_is_not_sent() {
     )
     .unwrap();
     fx.server
-        .set_hub_writer(Some(Arc::new(scada_server::RestHubWriter::new(Arc::new(
-            unreachable,
-        )))));
+        // The server's route to the terminal's Hub is down: the same Hub by
+        // its endpoint, not reached.
+        .set_hub_writer(Some(Arc::new(scada_server::RestHubWriter::new(
+            Arc::new(unreachable),
+            fx.hub.url.clone(),
+        ))));
     let result = fx.run(&button("command", 0, json!(true))).await;
     assert_eq!(result.outcome, Outcome::NotSent);
     assert_eq!(result.reason, kind(ErrorKind::Transport));

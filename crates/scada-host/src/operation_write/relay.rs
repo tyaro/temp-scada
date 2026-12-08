@@ -117,6 +117,7 @@ pub fn classify_relay_error(code: ErrorCode) -> Outcome {
         | ErrorCode::TagUnknown
         | ErrorCode::HubUnavailable
         | ErrorCode::SectionTimeout
+        | ErrorCode::HubMismatch
         | ErrorCode::RecordFailed
         | ErrorCode::UnknownTerminal
         | ErrorCode::Unreachable
@@ -206,6 +207,7 @@ mod tests {
             (ErrorCode::TagUnknown, Outcome::NotSent),
             (ErrorCode::HubUnavailable, Outcome::NotSent),
             (ErrorCode::SectionTimeout, Outcome::NotSent),
+            (ErrorCode::HubMismatch, Outcome::NotSent),
             (ErrorCode::RecordFailed, Outcome::NotSent),
             (ErrorCode::UnknownTerminal, Outcome::NotSent),
             (ErrorCode::Unreachable, Outcome::NotSent),

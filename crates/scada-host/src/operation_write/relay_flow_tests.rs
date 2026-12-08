@@ -19,7 +19,10 @@ impl Fixture {
     fn through_server_key(&self) {
         let client = Arc::new(self.hub.client(SERVER_KEY, LONG));
         self.server
-            .set_hub_writer(Some(Arc::new(scada_server::RestHubWriter::new(client))));
+            .set_hub_writer(Some(Arc::new(scada_server::RestHubWriter::new(
+                client,
+                self.hub.url.clone(),
+            ))));
         self.hub
             .state
             .revoked
@@ -198,4 +201,75 @@ async fn a_rejected_answer_of_the_hub_is_mapped_like_the_terminals_own() {
     assert_eq!(fx.relay_records()[0].outcome, RelayOutcome::Rejected);
     // The terminal that holds the server's key stops, as before.
     assert_eq!(fx.log.write_status().state, WriteState::Stopped);
+}
+
+#[tokio::test]
+async fn a_write_checked_on_one_hub_is_never_sent_to_another() {
+    let fx = Fixture::new().await;
+    // The terminal checks on Hub A (its read connection); the server
+    // writes to Hub B, which has the same tag names.
+    let other = Hub::new().await;
+    fx.server
+        .set_hub_writer(Some(Arc::new(scada_server::RestHubWriter::new(
+            Arc::new(other.client(SERVER_KEY, LONG)),
+            other.url.clone(),
+        ))));
+    let result = fx.run(&button("command", 0, json!(true))).await;
+    assert_eq!(result.outcome, Outcome::NotSent, "{result:?}");
+    assert_eq!(result.reason.as_deref(), Some("hub_mismatch"));
+    assert!(fx.hub.writes().is_empty());
+    assert!(other.writes().is_empty());
+    let relays = fx.relay_records();
+    assert_eq!(relays.len(), 1);
+    assert_eq!(relays[0].outcome, RelayOutcome::Refused);
+    assert_eq!(relays[0].reason.as_deref(), Some("hub_mismatch"));
+    let finish = fx.finished("command").await;
+    assert_eq!(finish.outcome, Outcome::NotSent);
+
+    // The server's writer on Hub A: sent exactly once, to A.
+    fx.through_server_key();
+    let result = fx.run(&button("command", 0, json!(true))).await;
+    assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
+    assert_eq!(fx.hub.writes().len(), 1);
+    assert!(other.writes().is_empty());
+}
+
+/// No keyring: nothing in it.
+struct EmptyKeys;
+
+impl crate::operation_key::WriteKeyStore for EmptyKeys {
+    fn get(&self, _: &str) -> Result<Option<String>, crate::operation_key::KeyError> {
+        Ok(None)
+    }
+    fn set(&self, _: &str, _: &str) -> Result<(), crate::operation_key::KeyError> {
+        Ok(())
+    }
+    fn delete(&self, _: &str) -> Result<(), crate::operation_key::KeyError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_shared_terminals_key_deletion_lets_its_writes_reach_the_server_again() {
+    // The terminal's own key was refused (401) before it became a shared
+    // terminal: `key_invalid` refused every write. Deleting the key as a
+    // shared terminal's start does clears that state, and the next write
+    // goes through the server.
+    let fx = Fixture::new().await;
+    fx.hub
+        .reply(Reply::Status(401, r#"{"error":"unauthorized"}"#));
+    let command = button("command", 0, json!(true));
+    assert_eq!(fx.run(&command).await.outcome, Outcome::NotSent);
+    assert_eq!(fx.log.write_status().state, WriteState::KeyInvalid);
+    crate::operation_key::delete(&EmptyKeys, &fx.log, 5_000, true)
+        .await
+        .unwrap();
+    assert_eq!(fx.log.write_status().state, WriteState::Ready);
+    assert!(fx.log.key().is_none());
+    fx.hub.reply(Reply::Status(200, r#"{"audit_id": 42}"#));
+    fx.through_server_key();
+    let before = fx.hub.writes().len();
+    let result = fx.run(&command).await;
+    assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
+    assert_eq!(fx.hub.writes().len(), before + 1);
 }

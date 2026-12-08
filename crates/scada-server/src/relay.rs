@@ -7,6 +7,10 @@
 //!
 //! 1. the tag-out check (`tagged_out` / `tag_unknown`, refused unsent),
 //! 2. the writer check (`hub_unavailable` while the server has none),
+//!    then the Hub check: the Hub the terminal checked the write against
+//!    ([`WriteRequest::hub`]) must be the Hub the writer writes to
+//!    ([`HubWriter::hub`], both by [`hub_identity`]); another one, or none,
+//!    is `hub_mismatch`, refused unsent (S9b-5b),
 //! 3. the `pending` row of the relay record (log-before-send; a row that
 //!    cannot be stored is `record_failed`, unsent),
 //! 4. the Hub request, and the gate is held **until the Hub answers or the
@@ -98,6 +102,26 @@ pub struct WriteRequest {
     pub correlation_id: String,
     /// The user name as the terminal claims it (§6-6).
     pub user: String,
+    /// The Hub the terminal checked the write against: the endpoint of its
+    /// read connection (S9b-5b). The server sends nothing unless it is the
+    /// Hub its writer writes to ([`hub_identity`]); a blank one is refused
+    /// (`hub_mismatch`).
+    #[serde(default)]
+    pub hub: String,
+}
+
+/// The identity of a Hub by its endpoint (S9b-5b): the endpoint normalized
+/// as banto's client does (scheme and host lower case, default port and
+/// trailing slashes dropped), so two spellings of one endpoint compare
+/// equal. `None` for one that is not a Hub endpoint. The Hub reports no
+/// identity of its own that stays the same across its restarts (its
+/// catalog's `run_id` and `revision` change), so the endpoint is it.
+pub fn hub_identity(endpoint: &str) -> Option<String> {
+    let values = banto_tagclient::Endpoint::new(endpoint).ok()?.values_url();
+    values
+        .as_str()
+        .strip_suffix("api/v1/values")
+        .map(str::to_owned)
 }
 
 /// The value to write, as JSON: a boolean, a number or a string.
@@ -190,21 +214,35 @@ pub trait HubWriter: Send + Sync + 'static {
     /// Sends one write. The future runs while the gate is held; the server
     /// bounds it by what is left of [`WRITE_SECTION_BOUND`].
     fn write(&self, write: HubWrite) -> HubWriteFuture;
+
+    /// The endpoint of the Hub this writer writes to; compared with the
+    /// request's [`WriteRequest::hub`] by [`hub_identity`] before any send.
+    fn hub(&self) -> &str;
 }
 
 /// The writer over banto's `RestClient`, made with the server's write key
 /// and [`HUB_WRITE_TIMEOUT`] (S9b-5b registers the key).
 pub struct RestHubWriter {
     client: Arc<banto_tagclient::RestClient>,
+    hub: String,
 }
 
 impl RestHubWriter {
-    pub fn new(client: Arc<banto_tagclient::RestClient>) -> Self {
-        Self { client }
+    /// The writer over `client`, made for `endpoint` (the endpoint the
+    /// client writes to: the server compares it with each request's Hub).
+    pub fn new(client: Arc<banto_tagclient::RestClient>, endpoint: impl Into<String>) -> Self {
+        Self {
+            client,
+            hub: endpoint.into(),
+        }
     }
 }
 
 impl HubWriter for RestHubWriter {
+    fn hub(&self) -> &str {
+        &self.hub
+    }
+
     fn write(&self, write: HubWrite) -> HubWriteFuture {
         use banto_tagclient::{ErrorKind, RequestedValue, WriteOptions};
         let client = Arc::clone(&self.client);
@@ -467,6 +505,19 @@ async fn section(
             "the server has no Hub write key; the write was not sent",
         ));
     };
+    // The Hub the terminal checked (value, permission, catalog) must be the
+    // one the writer writes to: a tag of the same name on another plant's
+    // Hub is never written. Checked before the `pending` row, so a refusal
+    // sends nothing and is recorded `refused` like the checks above.
+    let same_hub = hub_identity(&request.hub)
+        .is_some_and(|hub| hub_identity(writer.hub()).is_some_and(|writes| writes == hub));
+    if !same_hub {
+        refused(ErrorCode::HubMismatch);
+        return Err(ServerError::new(
+            ErrorCode::HubMismatch,
+            "the terminal checked the write against another Hub than the server writes to; the write was not sent",
+        ));
+    }
     // (b) The row before the send, inside the bounded section.
     let on_behalf_of = on_behalf_of(&request.user, &terminal.name);
     shared.lock_relay().insert_pending(&NewRow {

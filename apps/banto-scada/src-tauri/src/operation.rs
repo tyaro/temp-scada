@@ -46,7 +46,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use scada_host::desktop_auth::SettingsRefusal;
 use scada_host::operation_db::{
     run_retention, OperationDb, OperationLog, OperationRetention, Outcome, RetentionStatus,
-    WriteStatus,
+    WriteState, WriteStatus,
 };
 use scada_host::operation_key::{self, WriteKeyStore};
 use scada_host::operation_write::{
@@ -419,7 +419,11 @@ async fn give_server_key(
 /// gives it the registered write key as its Hub writer; a shared terminal
 /// deletes a write key left in its record and keyring from before (it is
 /// never used: the terminal writes through its server), once, before any
-/// command. A failed delete is logged and tried again at the next start.
+/// command, and its `stopped` / `key_invalid` state that came from that key
+/// becomes `ready` (only a registration could clear it, and a shared
+/// terminal cannot register). Either way, keyring entries still marked for
+/// removal (one whose removal failed before) are removed again first; one
+/// that fails stays marked for the next start and is never a key.
 /// Editor (no record open) does nothing: its server has no writer.
 pub(crate) async fn start_server_key(
     operations: &OperationState,
@@ -431,24 +435,51 @@ pub(crate) async fn start_server_key(
     };
     let _keys = operations.key_lock.lock().await;
     if server.is_shared().await {
-        if log.key().is_none() {
+        if log.key().is_some() || log.write_status().state != WriteState::Ready {
+            // The record first (the key dropped, its entry marked, the
+            // state `ready`), even when the keyring cannot be opened.
+            let deleted = match operations.keys.as_ref() {
+                Ok(store) => operation_key::delete(store.as_ref(), &log, now_ms(), true)
+                    .await
+                    .map_err(|error| error.as_str()),
+                Err(why) => {
+                    if log.key_deleted(now_ms(), true).await.is_err() {
+                        eprintln!(
+                            "[banto-scada] the write key could not be dropped from the record"
+                        );
+                    }
+                    Err(*why)
+                }
+            };
+            match deleted {
+                Ok(()) => {
+                    eprintln!("[banto-scada] the write key of this shared terminal was deleted")
+                }
+                Err(why) => eprintln!(
+                    "[banto-scada] the write key of this shared terminal could not be deleted ({why}); tried again at the next start"
+                ),
+            }
             return;
         }
-        let deleted = match operations.keys.as_ref() {
-            Ok(store) => operation_key::delete(store.as_ref(), &log)
-                .await
-                .map_err(|error| error.as_str()),
-            Err(why) => Err(*why),
-        };
-        match deleted {
-            Ok(()) => eprintln!("[banto-scada] the write key of this shared terminal was deleted"),
-            Err(why) => eprintln!(
-                "[banto-scada] the write key of this shared terminal could not be deleted ({why})"
-            ),
-        }
+        remove_marked_entries(operations, &log).await;
         return;
     }
+    remove_marked_entries(operations, &log).await;
     give_server_key(operations, server, &log, host).await;
+}
+
+/// Remove the keyring entries still marked for removal (S9b-5b); one that
+/// fails stays marked for the next start.
+async fn remove_marked_entries(operations: &OperationState, log: &OperationLog) {
+    let Ok(store) = operations.keys.as_ref() else {
+        return;
+    };
+    if let Err(error) = operation_key::remove_entries(store.as_ref(), log).await {
+        eprintln!(
+            "[banto-scada] a removed write key's entry could not be removed ({}); tried again at the next start",
+            error.as_str()
+        );
+    }
 }
 
 async fn key_status(log: &OperationLog, host: &NativeHost) -> OperationKeyStatus {
@@ -591,7 +622,7 @@ pub async fn operation_key_delete(
     let store = key_store(&operations)?;
     let _keys = operations.key_lock.lock().await;
     let deleted = as_admin(&auth, || async {
-        operation_key::delete(store.as_ref(), &log)
+        operation_key::delete(store.as_ref(), &log, now_ms(), false)
             .await
             .map_err(|error| error.as_str().to_owned())
     })

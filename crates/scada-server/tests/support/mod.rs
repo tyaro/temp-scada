@@ -86,7 +86,12 @@ pub struct MockHub {
     pub entered: std::sync::Arc<tokio::sync::Notify>,
     pub hold: Option<std::sync::Arc<tokio::sync::Semaphore>>,
     pub answer: scada_server::HubAnswer,
+    /// The endpoint of the Hub this mock stands for ([`HUB_A`] by default).
+    pub hub: String,
 }
+
+/// The Hub the test requests are checked against by default.
+pub const HUB_A: &str = "http://hub-a.test:8000";
 
 impl MockHub {
     /// Answers at once: accepted with audit id 7.
@@ -96,6 +101,7 @@ impl MockHub {
             entered: Default::default(),
             hold: None,
             answer: scada_server::HubAnswer::Accepted { audit_id: Some(7) },
+            hub: HUB_A.into(),
         }
     }
 
@@ -130,11 +136,16 @@ impl MockHub {
             entered: self.entered.clone(),
             hold: self.hold.clone(),
             answer: self.answer.clone(),
+            hub: self.hub.clone(),
         })
     }
 }
 
 impl scada_server::HubWriter for MockHub {
+    fn hub(&self) -> &str {
+        &self.hub
+    }
+
     fn write(&self, write: scada_server::HubWrite) -> scada_server::HubWriteFuture {
         self.calls.lock().unwrap().push(write);
         self.entered.notify_one();
@@ -159,5 +170,6 @@ pub fn write_request(equipment: &str, target: &str, id: &str) -> scada_server::W
         value: scada_server::WriteValue::Num(1.5),
         correlation_id: id.into(),
         user: "山田".into(),
+        hub: HUB_A.into(),
     }
 }

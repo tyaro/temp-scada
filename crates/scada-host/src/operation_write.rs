@@ -99,7 +99,9 @@ pub mod reason {
     /// Not produced by a write since S9b-5b (the write key is the
     /// server's): kept for the rows recorded before it.
     pub const NO_WRITE_KEY: &str = "no_write_key";
-    /// Not produced by a write since S9b-5b, like [`NO_WRITE_KEY`].
+    /// Not produced by the terminal since S9b-5b, like [`NO_WRITE_KEY`];
+    /// the server's refusal of a write checked against another Hub than
+    /// it writes to has the same code (`ErrorCode::HubMismatch`).
     pub const HUB_MISMATCH: &str = "hub_mismatch";
     /// The terminal has no way to its server's write (S9b-5b): nothing is
     /// sent, the terminal never writes to the Hub itself.
@@ -362,6 +364,7 @@ async fn write_row(
         relay,
         condition,
         read: context.hub.read.clone(),
+        hub: context.hub.endpoint.clone().unwrap_or_default(),
         timeout: context.hub.timeout,
         env: context.env.clone(),
         auth: context.auth.clone(),
@@ -648,6 +651,10 @@ struct Sending {
     /// The slot's `write.when`, read again before step 8's lock.
     condition: Option<Condition>,
     read: Option<Arc<RestClient>>,
+    /// The endpoint of the Hub steps 1–6 checked against (the read
+    /// connection's); the server sends nothing to another Hub (S9b-5b,
+    /// `hub_mismatch`). Blank when there is none, which the server refuses.
+    hub: String,
     timeout: Duration,
     env: Arc<dyn OperationEnv>,
     auth: Option<Arc<AuthHost>>,
@@ -703,6 +710,7 @@ impl Sending {
                                 value,
                                 correlation_id: self.id.clone(),
                                 user: self.user.clone(),
+                                hub: self.hub.clone(),
                             };
                             Ok(tokio::spawn(self.relay.write(request)))
                         }

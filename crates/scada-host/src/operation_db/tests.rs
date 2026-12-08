@@ -162,7 +162,7 @@ async fn reopening_finishes_rows_an_earlier_process_left_pending() {
 async fn a_file_of_another_format_is_refused_without_changing_it() {
     // A file of a later format, and a foreign SQLite file without our
     // version, both in rollback-journal mode.
-    for setup in ["PRAGMA user_version = 7", "CREATE TABLE foreign_data (x)"] {
+    for setup in ["PRAGMA user_version = 8", "CREATE TABLE foreign_data (x)"] {
         let file = temp_file();
         let mut connection = <sqlx::sqlite::SqliteConnection as sqlx::Connection>::connect_with(
             &SqliteConnectOptions::new()
@@ -815,7 +815,7 @@ async fn a_format_1_file_gets_the_write_state_and_keeps_its_rows() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     let log = OperationLog::new(db);
     assert_eq!(log.write_status(), WriteStatus::default());
     assert_eq!(log.key_endpoint(), None);
@@ -873,7 +873,10 @@ async fn a_deleted_key_keeps_the_state_and_drops_the_endpoint() {
     .unwrap();
     // A trip keeps the key's endpoint.
     assert_eq!(log.key_endpoint().as_deref(), Some("http://127.0.0.1:8722"));
-    assert_eq!(log.key_deleted().await.unwrap(), Some(key_ref("k1")));
+    assert_eq!(
+        log.key_deleted(0, false).await.unwrap(),
+        Some(key_ref("k1"))
+    );
     assert_eq!(log.key_endpoint(), None);
     log.close().await;
     let (db, _) = OperationDb::open(&file, 0).await.unwrap();
@@ -940,7 +943,7 @@ async fn a_late_trip_after_the_key_was_deleted_leaves_the_state() {
         .begin(&request("command"), Duration::ZERO)
         .await
         .unwrap();
-    log.key_deleted().await.unwrap();
+    log.key_deleted(0, false).await.unwrap();
     log.complete(
         &id,
         hub_error(Outcome::Stopped, ErrorKind::KeyTripped, 3_000),
@@ -1059,7 +1062,7 @@ async fn a_format_3_file_gets_the_terminal_settings_and_keeps_its_key() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     let log = OperationLog::new(db);
     assert_eq!(log.key(), Some(key_ref("k1")));
     assert_eq!(log.min_interval(), Duration::from_millis(1_000));
@@ -1096,7 +1099,7 @@ async fn a_format_4_file_gets_the_integer_check_and_keeps_a_valid_interval() {
             .fetch_one(&db.pool)
             .await
             .unwrap();
-        assert_eq!(version, 6, "{saved}");
+        assert_eq!(version, 7, "{saved}");
         let log = OperationLog::new(db);
         assert_eq!(log.key(), Some(key_ref("k1")), "{saved}");
         assert_eq!(log.min_interval(), Duration::from_millis(kept), "{saved}");
@@ -1146,7 +1149,7 @@ async fn a_format_5_file_gets_the_retention_and_keeps_its_interval() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     let index: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index'
            AND name IN ('operation_requested', 'operation_project_seq')",

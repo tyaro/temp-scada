@@ -116,6 +116,7 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         | ErrorCode::AlreadyTagged
         | ErrorCode::TagChanged
         | ErrorCode::AlreadyRelayed
+        | ErrorCode::HubMismatch
         | ErrorCode::ProjectChanged => StatusCode::CONFLICT,
         ErrorCode::UnknownEquipment => StatusCode::NOT_FOUND,
         ErrorCode::AuthUnavailable => StatusCode::FORBIDDEN,
