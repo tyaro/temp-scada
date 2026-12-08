@@ -40,12 +40,17 @@
 //! S9b-5b: the terminal's writes go through this server ([`ServerHost::relay`]),
 //! and the server's Hub writer is the write key the server's terminal keeps
 //! ([`ServerHost::set_hub_writer`], given by `operation`).
+//!
+//! PR-R3: the server's Hub reader is the saved Hub record of the server's
+//! terminal ([`ServerHost::set_hub_reader`], given by
+//! `operation::give_server_reader`), and Runtime reads its values through
+//! the server's values relay (`runtime_read_start`).
 use scada_host::operation_write::{NoServer, WriteRelay};
 use scada_server::{
     load_connection_setting, save_connection_setting, CertificateFingerprint, ConnectionMode,
-    ConnectionSetting, EmbeddedHost, EnrollmentCode, HostPaths, HubWriter, LanApplied, LanListen,
-    NoServiceHost, ServerError, SharedKeys, TagoutState, TerminalClient, TerminalId, TerminalInfo,
-    TerminalServerStatus, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
+    ConnectionSetting, EmbeddedHost, EnrollmentCode, HostPaths, HubReader, HubWriter, LanApplied,
+    LanListen, NoServiceHost, ServerError, SharedKeys, TagoutState, TerminalClient, TerminalId,
+    TerminalInfo, TerminalServerStatus, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -161,6 +166,19 @@ impl ServerHost {
         }
     }
 
+    /// Gives the embedded core its Hub reader (PR-R3; `None` clears it).
+    /// Call inside the Tokio runtime: the core's Hub watch starts on it.
+    /// `false` when this terminal does not run the server.
+    pub(crate) async fn set_hub_reader(&self, reader: Option<Arc<dyn HubReader>>) -> bool {
+        match self.host.read().await.as_ref().and_then(EmbeddedHost::core) {
+            Some(core) => {
+                core.set_hub_reader(reader);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Notes that this server runs in an Editor (S9b-5c): its status says
     /// writes stop for that reason (an Editor's server has no writer,
     /// S9b-5b). Nothing when this terminal does not run the server.
@@ -199,6 +217,15 @@ impl ServerHost {
         let host = tauri::async_runtime::block_on(self.host.read());
         let code = host.as_ref()?.issue_enrollment_code().ok()?;
         Some(code.as_str().to_owned())
+    }
+
+    /// Registers this shared terminal with `code` without the Editor's
+    /// command, for a Runtime window in the tests.
+    #[cfg(test)]
+    pub(crate) fn register_for_tests(&self, code: &str) -> Result<TerminalId, ServerError> {
+        let mut host = tauri::async_runtime::block_on(self.host.write());
+        let host = host.as_mut().ok_or_else(|| self.missing())?;
+        tauri::async_runtime::block_on(host.register(&EnrollmentCode::new(code), "test"))
     }
 
     fn missing(&self) -> ServerError {

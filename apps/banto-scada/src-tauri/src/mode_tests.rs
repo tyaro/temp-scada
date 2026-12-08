@@ -663,14 +663,15 @@ fn the_runtime_entries_take_the_startup_project_and_no_project_argument() {
     std::fs::write(project_path, MINIMAL).unwrap();
     let (app, webview) = app(&dir, mode.clone(), "runtime");
 
-    // Past the mode and the Project: the commands' own answers.
+    // Past the mode and the Project: the commands' own answers. The read
+    // starts without a Hub: it goes through the server (PR-R3).
     assert_eq!(
         invoke(
             &webview,
             "runtime_read_start",
             json!({"subscriptionId": "s"})
         ),
-        Err(json!("not_connected"))
+        Ok(Value::Null)
     );
     assert_eq!(
         invoke(&webview, "runtime_history_context", json!({})),

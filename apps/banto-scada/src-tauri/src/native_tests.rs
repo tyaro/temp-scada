@@ -13,10 +13,21 @@ use tokio::sync::mpsc;
 use tokio::time::timeout;
 use tokio_tungstenite::{accept_async, tungstenite::Message, WebSocketStream};
 
-const KEY: &str = "c2-test-only-read-key";
+pub(crate) const KEY: &str = "c2-test-only-read-key";
 const ROTATED_KEY: &str = "c2-test-rotated-read-key";
-const NUMBER: &str = "Demo.Number";
+pub(crate) const NUMBER: &str = "Demo.Number";
 const BOOL: &str = "Demo.Bool";
+pub(crate) const HUB_ID: &str = "0b7c4f9e-1d2a-4c3b-8e5f-6a7b8c9d0e1f";
+
+/// A host without a server (no data directory): `set_hub_reader` sets
+/// nothing.
+fn no_server() -> crate::server::ServerHost {
+    crate::server::ServerHost::launch_with(
+        Err("test"),
+        Arc::new(scada_server::MemoryKeyStore::default()),
+        0,
+    )
+}
 
 fn catalog() -> Value {
     let tags: Vec<_> = [(NUMBER, "f64", "D100"), (BOOL, "bit", "M1000")]
@@ -73,14 +84,14 @@ async fn reply(stream: &mut TcpStream, body: &Value) {
         .unwrap();
 }
 
-struct MockHub {
-    url: String,
+pub(crate) struct MockHub {
+    pub(crate) url: String,
     sockets: mpsc::UnboundedReceiver<WebSocketStream<TcpStream>>,
     task: JoinHandle<()>,
 }
 
 impl MockHub {
-    async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let (sender, sockets) = mpsc::unbounded_channel();
@@ -96,7 +107,17 @@ impl MockHub {
                             break String::from_utf8_lossy(&peek[..end]).into_owned();
                         }
                     };
-                    if first_line.starts_with("GET /api/v1/tags ") {
+                    if first_line.starts_with("GET /api/v1/status ") {
+                        // The server's Hub watch (PR-R3): the write contract
+                        // and a `hub_id`, so its link is `connected`.
+                        request(&mut stream).await;
+                        reply(
+                            &mut stream,
+                            &json!({"version": "1.0.0", "hub_id": HUB_ID,
+                                "capabilities": [banto_tagclient::WRITE_CONTRACT_V1]}),
+                        )
+                        .await;
+                    } else if first_line.starts_with("GET /api/v1/tags ") {
                         request(&mut stream).await;
                         reply(&mut stream, &catalog()).await;
                     } else if first_line.starts_with("GET /api/v1/values?") {
@@ -180,6 +201,7 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
     assert!(adopted.status.is_connected(), "{:?}", adopted.status);
     let app = tauri::test::mock_builder()
         .manage(crate::app_mode::AppMode::Editor)
+        .manage(no_server())
         .manage(alarm::AlarmState::unavailable())
         .manage(NativeHost {
             bootstrap: std::sync::Arc::new(bootstrap),
@@ -196,9 +218,15 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
             .send(serde_json::from_str(event.payload()).unwrap())
             .unwrap();
     });
-    let status = hub_connect(app.state(), app.state(), app.state(), hub.url.clone())
-        .await
-        .unwrap();
+    let status = hub_connect(
+        app.state(),
+        app.state(),
+        app.state(),
+        app.state(),
+        hub.url.clone(),
+    )
+    .await
+    .unwrap();
     assert!(status.is_connected());
     let project = include_str!("../../../../examples/read-presentation.project.json").to_owned();
     let catalog = hub_catalog(app.state(), app.state(), project.clone())
@@ -284,6 +312,7 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
     // A new native owner reuses the protected key and starts with no old stream.
     let restarted = tauri::test::mock_builder()
         .manage(crate::app_mode::AppMode::Editor)
+        .manage(no_server())
         .manage(alarm::AlarmState::unavailable())
         .manage(NativeHost {
             bootstrap: std::sync::Arc::new(Bootstrapper::new(
@@ -306,6 +335,7 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
             .unwrap();
     });
     assert!(hub_connect(
+        restarted.state(),
         restarted.state(),
         restarted.state(),
         restarted.state(),
@@ -374,6 +404,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         .is_connected());
     let app = tauri::test::mock_builder()
         .manage(crate::app_mode::AppMode::Editor)
+        .manage(no_server())
         .manage(alarm::AlarmState::open(Ok::<_, ()>(&dir)).await)
         .manage(NativeHost {
             bootstrap: std::sync::Arc::new(bootstrap),
@@ -384,12 +415,16 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         })
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
-    assert!(
-        hub_connect(app.state(), app.state(), app.state(), hub.url.clone())
-            .await
-            .unwrap()
-            .is_connected()
-    );
+    assert!(hub_connect(
+        app.state(),
+        app.state(),
+        app.state(),
+        app.state(),
+        hub.url.clone()
+    )
+    .await
+    .unwrap()
+    .is_connected());
 
     let mut project: Value = serde_json::from_str(include_str!(
         "../../../../examples/read-presentation.project.json"
@@ -431,12 +466,16 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
     ));
     let first = service.snapshot().await.unwrap().engine.unwrap().session;
 
-    assert!(
-        hub_connect(app.state(), app.state(), app.state(), hub.url.clone())
-            .await
-            .unwrap()
-            .is_connected()
-    );
+    assert!(hub_connect(
+        app.state(),
+        app.state(),
+        app.state(),
+        app.state(),
+        hub.url.clone()
+    )
+    .await
+    .unwrap()
+    .is_connected());
     assert_eq!(
         service.snapshot().await.unwrap().engine.unwrap().session,
         first
@@ -449,12 +488,16 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         .unwrap()
         .status
         .is_connected());
-    assert!(
-        hub_connect(app.state(), app.state(), app.state(), hub.url.clone())
-            .await
-            .unwrap()
-            .is_connected()
-    );
+    assert!(hub_connect(
+        app.state(),
+        app.state(),
+        app.state(),
+        app.state(),
+        hub.url.clone()
+    )
+    .await
+    .unwrap()
+    .is_connected());
     let rotated = service.snapshot().await.unwrap().engine.unwrap().session;
     assert_ne!(rotated.id, first.id);
     assert!(rotated.generation > first.generation);
@@ -465,24 +508,33 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
     let previous_record = record.clone();
     record.endpoint = "http://127.0.0.1:1".into();
     saved_state.save(&record).unwrap();
-    assert!(
-        !hub_connect(app.state(), app.state(), app.state(), record.endpoint)
-            .await
-            .unwrap()
-            .is_connected()
-    );
+    assert!(!hub_connect(
+        app.state(),
+        app.state(),
+        app.state(),
+        app.state(),
+        record.endpoint
+    )
+    .await
+    .unwrap()
+    .is_connected());
     assert!(service.snapshot().await.unwrap().engine.is_none());
 
     saved_state.save(&previous_record).unwrap();
-    assert!(
-        hub_connect(app.state(), app.state(), app.state(), hub.url.clone())
-            .await
-            .unwrap()
-            .is_connected()
-    );
+    assert!(hub_connect(
+        app.state(),
+        app.state(),
+        app.state(),
+        app.state(),
+        hub.url.clone()
+    )
+    .await
+    .unwrap()
+    .is_connected());
     assert!(service.snapshot().await.unwrap().engine.is_some());
     saved_state.clear().unwrap();
     assert!(!hub_connect(
+        app.state(),
         app.state(),
         app.state(),
         app.state(),
@@ -505,4 +557,173 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("temporary alarm DB handles were not released");
+}
+
+// ---- Runtime reads through the scada-server (PR-R3) ----
+
+/// A Runtime window of `dir` whose startup Project reads the two demo tags.
+fn relay_runtime(
+    dir: &crate::mode_tests::TempDir,
+) -> (
+    tauri::App<tauri::test::MockRuntime>,
+    tauri::WebviewWindow<tauri::test::MockRuntime>,
+) {
+    let mode = crate::mode_tests::runtime_mode(dir);
+    let crate::app_mode::AppMode::Runtime { project_path } = &mode else {
+        unreachable!()
+    };
+    std::fs::write(
+        project_path,
+        include_str!("../../../../examples/read-presentation.project.json"),
+    )
+    .unwrap();
+    crate::mode_tests::app(dir, mode, "runtime")
+}
+
+/// The `scada:read` packets of `app`.
+fn read_packets(app: &tauri::App<tauri::test::MockRuntime>) -> std::sync::mpsc::Receiver<Value> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    app.listen("scada:read", move |event| {
+        let _ = sender.send(serde_json::from_str(event.payload()).unwrap());
+    });
+    receiver
+}
+
+fn wait_packet(
+    packets: &std::sync::mpsc::Receiver<Value>,
+    what: &str,
+    predicate: impl Fn(&Value) -> bool,
+) -> Value {
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        let packet = packets
+            .recv_timeout(left)
+            .unwrap_or_else(|_| panic!("no read packet: {what}"));
+        if predicate(&packet) {
+            return packet;
+        }
+    }
+}
+
+fn live_with_values(packet: &Value) -> bool {
+    packet["update"]["text"]["connection"] == "live"
+        && packet["update"]["text"]["readings"][NUMBER]["numericValue"] == 0.0
+}
+
+/// Gives the window's server its reader from a record of `hub`.
+fn give_reader(app: &tauri::App<tauri::test::MockRuntime>, hub: &MockHub) {
+    let host = app.state::<NativeHost>();
+    tauri::async_runtime::block_on(async {
+        assert!(host
+            .bootstrap
+            .adopt_manual_key(&hub.url, KEY.to_owned())
+            .await
+            .unwrap()
+            .status
+            .is_connected());
+        operation::give_server_reader(&app.state::<crate::server::ServerHost>(), &host).await;
+    });
+}
+
+/// The Runtime of the server's terminal reads through its embedded core
+/// (§7.1 の 1): no `runtime_hub_connect` (the window never reached the
+/// Hub), values of the server's one Hub subscription, tied to the Hub.
+#[test]
+fn runtime_reads_through_the_embedded_server() {
+    let hub = tauri::async_runtime::block_on(MockHub::start());
+    let dir = crate::mode_tests::TempDir::new();
+    let (app, webview) = relay_runtime(&dir);
+    give_reader(&app, &hub);
+    let packets = read_packets(&app);
+    assert_eq!(
+        crate::mode_tests::invoke(
+            &webview,
+            "runtime_read_start",
+            json!({"subscriptionId": "relay"})
+        ),
+        Ok(Value::Null)
+    );
+    let live = wait_packet(&packets, "live through the server", live_with_values);
+    assert_eq!(live["subscriptionId"], "relay");
+    let read_hub = &live["update"]["hub"];
+    assert_eq!(read_hub["hubId"], HUB_ID, "{live}");
+    assert!(read_hub["instanceId"]
+        .as_str()
+        .is_some_and(|id| !id.is_empty()));
+    assert!(read_hub["generation"].as_u64().is_some_and(|g| g >= 1));
+    assert_eq!(
+        live["update"]["slots"]["slots"][1]["reading"]["value"]["value"],
+        false
+    );
+    assert!(!live.to_string().contains(KEY));
+    // The write check reads the catalog revision the relay resolved against.
+    assert_eq!(app.state::<NativeHost>().read_revision.get(), Some(3));
+
+    tauri::async_runtime::block_on(app.state::<crate::server::ServerHost>().stop());
+    let lost = wait_packet(&packets, "the server stopped", |packet| {
+        packet["update"]["text"]["connection"] != "live"
+    });
+    assert_eq!(
+        lost["update"]["text"]["readings"][NUMBER]["state"],
+        "disconnected"
+    );
+    assert_eq!(lost["update"]["hub"], Value::Null);
+}
+
+/// A shared terminal keeps no Hub record and reads through the server's
+/// terminal (§7.1 の 2): before it is registered the frames say why.
+#[test]
+fn a_shared_runtime_reads_without_a_hub_record() {
+    let hub = tauri::async_runtime::block_on(MockHub::start());
+    let a_dir = crate::mode_tests::TempDir::new();
+    let (a_app, a) = crate::mode_tests::app(&a_dir, crate::app_mode::AppMode::Editor, "editor");
+    give_reader(&a_app, &hub);
+    let a_status = crate::mode_tests::invoke(&a, "server_status", json!({})).unwrap();
+    let url = a_status["server"]["listen"][0].as_str().unwrap().to_owned();
+    let service_id = a_status["server"]["serviceId"].as_str().unwrap().to_owned();
+
+    let b_dir = crate::mode_tests::TempDir::new();
+    scada_server::save_connection_setting(
+        &b_dir.0,
+        &scada_server::ConnectionSetting::Shared {
+            url,
+            service_id: service_id.parse().unwrap(),
+            certificate_fingerprint: None,
+        },
+    )
+    .unwrap();
+    let (b_app, b) = relay_runtime(&b_dir);
+    assert!(b_app
+        .state::<NativeHost>()
+        .bootstrap
+        .record()
+        .unwrap()
+        .is_none());
+    let packets = read_packets(&b_app);
+    assert_eq!(
+        crate::mode_tests::invoke(&b, "runtime_read_start", json!({"subscriptionId": "b"})),
+        Ok(Value::Null)
+    );
+    let refused = wait_packet(&packets, "not registered yet", |packet| {
+        packet["update"]["text"]["lastError"] == "not_registered"
+    });
+    assert_eq!(
+        refused["update"]["text"]["readings"][NUMBER]["state"],
+        "disconnected"
+    );
+
+    let code = a_app
+        .state::<crate::server::ServerHost>()
+        .issue_code_for_tests()
+        .unwrap();
+    b_app
+        .state::<crate::server::ServerHost>()
+        .register_for_tests(&code)
+        .unwrap();
+    let live = wait_packet(&packets, "live through the shared server", live_with_values);
+    assert_eq!(live["update"]["hub"]["hubId"], HUB_ID);
+
+    tauri::async_runtime::block_on(b_app.state::<crate::server::ServerHost>().stop());
+    tauri::async_runtime::block_on(a_app.state::<crate::server::ServerHost>().stop());
 }

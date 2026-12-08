@@ -437,6 +437,39 @@ fn hub_status_client(host: &NativeHost, endpoint: Option<String>) -> scada_serve
     })
 }
 
+/// Gives the embedded core its Hub reader from the saved Hub record of this
+/// computer (PR-R3, terminal connection design §7.1 の 1・5・6): the read
+/// key Editor issued, never a new one. Called at the start and after each
+/// Hub connection of either window, inside the Tokio runtime; nothing on a
+/// shared terminal (it runs no server). A computer with no record clears
+/// the reader (`hub_no_reader`). Disconnecting the Hub in a window does not
+/// call it: the server keeps reading for every terminal.
+///
+/// The query client is made here once and only cloned at each read: the
+/// core takes it under its lock ([`scada_server::HubReader::pinned`], #514
+/// owner), so it keeps the endpoint given until the next call. Each Hub
+/// subscription makes its own client (banto's `start` takes it) and answers
+/// `None` once the record's endpoint is no longer the one given, like
+/// [`hub_status_client`].
+pub(crate) async fn give_server_reader(server: &ServerHost, host: &NativeHost) {
+    let reader = read_endpoint(host).map(|endpoint| {
+        let saved = host.bootstrap.rest_client().ok().flatten().map(Arc::new);
+        let given = endpoint.clone();
+        let bootstrap = Arc::clone(&host.bootstrap);
+        let client: scada_server::HubReadClient = Arc::new(move || saved.clone());
+        let feed: scada_server::HubFeedClient = Arc::new(move || {
+            let now = bootstrap.record().ok().flatten()?.endpoint;
+            if now != given {
+                return None;
+            }
+            bootstrap.rest_client().ok().flatten()
+        });
+        Arc::new(scada_server::RestHubReader::new(client).with_feed(feed))
+            as Arc<dyn scada_server::HubReader>
+    });
+    server.set_hub_reader(reader).await;
+}
+
 /// At the start of Runtime (S9b-5b): the terminal that runs the server
 /// gives it the registered write key as its Hub writer; a shared terminal
 /// deletes a write key left in its record and keyring from before (it is

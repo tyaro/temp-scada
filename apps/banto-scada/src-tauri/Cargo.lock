@@ -422,6 +422,7 @@ name = "banto-scada-desktop"
 version = "0.37.0"
 dependencies = [
  "banto-hub-bootstrap",
+ "banto-tagclient",
  "futures-util",
  "scada-host",
  "scada-model",
