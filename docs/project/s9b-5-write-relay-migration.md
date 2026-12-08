@@ -46,7 +46,7 @@ S9b-5（[scada-server core 設計](../design/runtime/scada-server-core.md) §6�
 
 `tagout.db` と `tagout.revision` を同じ古い時点の組で戻すと、server は戻したことを見分けられず、その後に掛けた札が失われたまま書込みを通してしまう。戻すときは必ず復元の入口を通す（[札掛け](../design/runtime/equipment-tagout.md) §10 の「T2a で決めたこと」）。
 
-1. **server の端末で復元の入口を実行する**（`server_tagout_restore`）。server はすぐに、どの端末の書込みにも「札を確かめられない」（`tag_unknown`）で答え始め、置き場に復元の印 `tagout.restore` を書く。
+1. **server の端末で復元の入口を実行する**（`server_tagout_restore`）。server は、Hub へ送っている途中の書込み（あれば 1 件）の終わりを待ってから、どの端末の書込みにも「札を確かめられない」（`tag_unknown`）で答え始め、置き場に復元の印 `tagout.restore` を書く。
 2. **端末を止めて、バックアップのファイルを上書きで戻す**。
 3. **起動の前に、置き場に `tagout.restore` が残っていることを確かめる**。置き場のフォルダごと入れ替えたとき、server を起動できずに手順 1 を実行できなかったときは、**空の `tagout.restore` を手で作る**。印が無いまま起動すると、戻した組を正常な状態とみなす。
 4. **起動して現場と照合し、server の端末で照合済みを記録する**（`server_tagout_reconcile`）。印はこのときに消え、書込みが再開する。再起動しても、照合済みを記録するまでは書けない。

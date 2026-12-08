@@ -774,7 +774,7 @@ async fn a_server_that_cannot_check_the_tags_stops_the_rest() {
 
     // The restore entry on the server: the first row's check stops it.
     let fx = batch_fixture().await;
-    fx.server.mark_tagout_restore().unwrap();
+    fx.server.mark_tagout_restore().await.unwrap();
     let result = fx.run_batch(&batch(0, &[1, 2, 3])).await;
     assert_eq!(
         outcomes(&result)[0],

@@ -326,9 +326,12 @@ impl ServerCore {
     /// The restore entry (#490 owner): the profile is restored (or about
     /// to be) from a backup. Writes are answered `tag_unknown` from now on
     /// and after every restart until [`Self::confirm_tagout_reconciled`].
-    /// An operation of the server's terminal, allowed in any phase.
-    pub fn mark_tagout_restore(&self) -> Result<TagoutState, ServerError> {
-        self.shared.mark_tagout_restore()
+    /// An operation of the server's terminal, allowed in any phase. Like a
+    /// tag operation it runs under the write gate (after the write holding
+    /// it is answered, before every waiting write), so once it returns no
+    /// write starts a Hub request (#505 Codex).
+    pub async fn mark_tagout_restore(&self) -> Result<TagoutState, ServerError> {
+        self.shared.mark_tagout_restore().await
     }
 
     /// The newest `limit` rows of the tag history, at most
@@ -720,7 +723,8 @@ impl Shared {
         self.open_tagout()?.history(limit)
     }
 
-    fn mark_tagout_restore(&self) -> Result<TagoutState, ServerError> {
+    async fn mark_tagout_restore(&self) -> Result<TagoutState, ServerError> {
+        let _pass = self.tag_turn().await;
         let mut tagout = self.open_tagout()?;
         tagout.mark_restore()?;
         let state = tagout.state().clone();

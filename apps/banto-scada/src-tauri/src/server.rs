@@ -187,7 +187,7 @@ impl ServerHost {
     /// The tag-out's restore entry (the server's terminal, #490 owner).
     pub(crate) async fn mark_restore(&self) -> Result<TagoutState, ServerError> {
         match self.host.read().await.as_ref() {
-            Some(host) => host.mark_tagout_restore(),
+            Some(host) => host.mark_tagout_restore().await,
             None => Err(self.missing()),
         }
     }

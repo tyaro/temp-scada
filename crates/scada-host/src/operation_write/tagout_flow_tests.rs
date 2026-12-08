@@ -192,7 +192,7 @@ async fn a_server_that_cannot_be_reached_or_answer_is_tag_unknown() {
 #[tokio::test]
 async fn the_restore_entry_refuses_writes_until_reconciled() {
     let fx = Fixture::new().await;
-    fx.server.mark_tagout_restore().unwrap();
+    fx.server.mark_tagout_restore().await.unwrap();
     let result = fx.run(&button("command", 0, json!(true))).await;
     assert_refused_unsent(&fx, &result, reason::TAG_UNKNOWN).await;
     fx.server

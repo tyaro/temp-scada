@@ -80,6 +80,50 @@ async fn a_tag_placed_during_a_write_is_established_only_after_the_hub_answers()
     assert_eq!(hub.calls().len(), 1);
 }
 
+/// #505 Codex: the restore entry is established under the write gate like
+/// a tag operation: it waits only for the write in flight, goes before a
+/// waiting write, and once it returns no write reaches the Hub.
+#[tokio::test]
+async fn the_restore_entry_waits_for_the_write_in_flight_and_stops_the_waiting_ones() {
+    // The write in flight was already sent: its answer is lost (uncertain)
+    // and stays uncertain; the restore entry does not take it back. The
+    // write still waiting for the gate was not sent: it is refused.
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let hub = MockHub::holding_answering(HubAnswer::Uncertain {
+        reason: "transport".into(),
+        audit_id: None,
+    });
+    core.set_hub_writer(Some(hub.writer()));
+    let first = core.client();
+    let first = tokio::spawn(async move { first.write(&write_request("e9", "T9", "w-0")).await });
+    until_entered(&hub).await;
+    let a = core.client();
+    let a = tokio::spawn(async move { a.write(&write_request("e1", "T1", "a-1")).await });
+    until_waiting(&core, 0, 1).await;
+
+    let mut restore = Box::pin(core.mark_tagout_restore());
+    // Not established while the write in flight waits for the Hub.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), &mut restore)
+            .await
+            .is_err(),
+        "the restore entry returned before the write in flight was answered"
+    );
+    assert_eq!(core.write_gate_waiting(), (1, 1));
+
+    hub.release();
+    assert_eq!(
+        first.await.unwrap().expect("first").outcome,
+        RelayOutcome::Uncertain
+    );
+    restore.await.expect("restore");
+    // The waiting write went after the restore entry: refused, never sent.
+    let refused = a.await.unwrap().unwrap_err();
+    assert_eq!(refused.code, ErrorCode::TagUnknown);
+    assert_eq!(hub.calls().len(), 1);
+}
+
 #[tokio::test]
 async fn a_write_stopped_before_the_gate_sends_nothing_after_the_tag() {
     // (1) of §6: A is held before the gate (behind a write in flight), B's

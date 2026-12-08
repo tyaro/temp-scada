@@ -120,6 +120,14 @@ impl MockHub {
         }
     }
 
+    /// Answers `answer` after each permit added to `hold`.
+    pub fn holding_answering(answer: scada_server::HubAnswer) -> Self {
+        Self {
+            answer,
+            ..Self::holding()
+        }
+    }
+
     pub fn answering(answer: scada_server::HubAnswer) -> Self {
         Self {
             answer,
