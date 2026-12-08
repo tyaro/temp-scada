@@ -6,11 +6,12 @@
 //!   (next to `alarm-terminal.json`, §9). It is opened at startup in Runtime
 //!   mode only: the command is Runtime-only and refused by the mode before
 //!   any request is taken, so Editor mode has nothing to record.
-//! - The Hub's write contract (§11-8) is asked with the read key of the
-//!   Hub connection (`GET /api/v1/status`, upstream #1223) on every write
-//!   and view.
+//! - The Hub's write contract (§11-8), `hubId` and catalog are asked of the
+//!   terminal's server on every write and view (PR-R4,
+//!   `GET /api/v1/hub/catalog`・`POST /api/v1/hub/read`), never read from the
+//!   Hub by the terminal, so a shared terminal needs no Hub record to write.
 //! - S9b-5b: the write is sent through the terminal's server
-//!   (`ServerHost::relay`), never to the Hub by the terminal. The write key
+//!   (`ServerHost::terminal`), never to the Hub by the terminal. The write key
 //!   (§7) is the server's: on the terminal that runs the server it is read
 //!   from the record and the keyring and given to the embedded core as its
 //!   Hub writer (`sync_server_key`) at the start of Runtime and after each
@@ -50,7 +51,7 @@ use scada_host::operation_db::{
 };
 use scada_host::operation_key::{self, WriteKeyStore};
 use scada_host::operation_write::{
-    self, check_shape, reason, BatchKeeper, HubAccess, OperationEnv, OperationHistory,
+    self, check_shape, reason, BatchKeeper, HubAccess, HubQuery, OperationEnv, OperationHistory,
     OperationHistoryRequest, OperationView, OperationViewRequest, OperationWrite,
     OperationWriteRequest, ViewContext, WriteRelay, WriteResult, WRITE_TIMEOUT,
 };
@@ -289,14 +290,16 @@ pub async fn operation_write(
         Ok(log) => log,
         Err(why) => return Ok(unrecordable(&request, why)),
     };
-    let relay = server.relay().await;
-    let context = write_context(&mode, &startup, &auth, &host, log, relay);
+    let (relay, reader) = server.terminal().await;
+    let context = write_context(&mode, &startup, &auth, &host, log, relay, reader);
     Ok(operation_write::operation_write(&context, &request).await)
 }
 
 /// The context of a write of the Runtime window: a single write and every
 /// row of a batch (#312 W4c). `relay` is the terminal's server, which sends
-/// it (S9b-5b).
+/// it (S9b-5b); `reader` is the same server, asked for the Hub's catalog
+/// and the conditions (PR-R4). The terminal never reads the Hub itself
+/// here, so a shared terminal writes without a Hub record of its own.
 pub(crate) fn write_context<'a>(
     mode: &AppMode,
     startup: &'a StartupProject,
@@ -304,9 +307,8 @@ pub(crate) fn write_context<'a>(
     host: &NativeHost,
     log: Arc<OperationLog>,
     relay: Arc<dyn WriteRelay>,
+    reader: Arc<dyn HubQuery>,
 ) -> OperationWrite<'a> {
-    let endpoint = read_endpoint(host);
-    let read = host.bootstrap.rest_client().ok().flatten();
     OperationWrite {
         env: Arc::new(HostEnv {
             runtime: matches!(*mode, AppMode::Runtime { .. }),
@@ -315,8 +317,7 @@ pub(crate) fn write_context<'a>(
         log,
         project: startup.applied(),
         hub: HubAccess {
-            endpoint,
-            read: read.map(Arc::new),
+            reader,
             subscribed_revision: host.read_revision.get(),
             // The terminal setting, read at the check (O2c-4b).
             min_interval: None,
@@ -338,14 +339,12 @@ pub async fn operation_view(
     startup: State<'_, StartupProject>,
     auth: State<'_, AuthState>,
     operations: State<'_, OperationState>,
-    host: State<'_, NativeHost>,
     server: State<'_, ServerHost>,
     request: OperationViewRequest,
 ) -> Result<OperationView, String> {
     mode.require_runtime()?;
-    let read = host.bootstrap.rest_client().ok().flatten();
     let log = operations.log().ok();
-    let relay = server.relay().await;
+    let (relay, reader) = server.terminal().await;
     let context = ViewContext {
         env: Arc::new(HostEnv {
             runtime: matches!(*mode, AppMode::Runtime { .. }),
@@ -354,8 +353,7 @@ pub async fn operation_view(
         log,
         project: startup.applied(),
         hub: HubAccess {
-            endpoint: read_endpoint(&host),
-            read: read.map(Arc::new),
+            reader,
             subscribed_revision: None,
             // The terminal setting, read at the check (O2c-4b).
             min_interval: None,
@@ -546,8 +544,9 @@ async fn key_status(log: &OperationLog, host: &NativeHost) -> OperationKeyStatus
     }
 }
 
-/// The endpoint of the saved read connection: the Hub's identity in the
-/// record and the endpoint the write key is paired with (§7).
+/// The endpoint of the saved read connection: the endpoint the write key
+/// is paired with (§7). Never the record's Hub (#517: the record names the
+/// `hubId` the server checked).
 fn read_endpoint(host: &NativeHost) -> Option<String> {
     host.bootstrap
         .record()

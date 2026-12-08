@@ -332,11 +332,12 @@ impl Fixture {
     }
 }
 
-/// #511 owner: with the Hub unreadable (`hub_unsupported`) and a tag of
-/// another Project on a common target, the tag still comes first: the slot
-/// keeps its `tagged_out` and shows the tag's reason, and the write is
-/// refused as `tagged_out` (not `hub_unsupported`) with nothing sent to the
-/// Hub or recorded by the server. The order is tag, server, Hub.
+/// #511 owner: with the Hub out of the server's reach (`hub_unreachable`,
+/// PR-R4) and a tag of another Project on a common target, the tag still
+/// comes first: the slot keeps its `tagged_out` and shows the tag's reason,
+/// and the write is refused as `tagged_out` (not `hub_unreachable`) with
+/// nothing sent to the Hub or recorded by the server. The order is tag,
+/// server, Hub.
 #[tokio::test]
 async fn a_tag_comes_before_the_hubs_reason_when_the_hub_cannot_be_read() {
     let fx = Fixture::new().await;
@@ -348,11 +349,11 @@ async fn a_tag_comes_before_the_hubs_reason_when_the_hub_cannot_be_read() {
         .await
         .unwrap();
     let relay: Arc<dyn WriteRelay> = Arc::new(fx.server.client());
-    fx.hub_status(200, BEFORE_CONTRACT);
+    fx.hub_status(500, WITH_CONTRACT);
 
     let view = fx.view_via(relay.clone()).await;
     // The Hub's reason stays on the view as a whole ...
-    assert_eq!(view.blocked, Some(reason::HUB_UNSUPPORTED));
+    assert_eq!(view.blocked, Some(reason::HUB_UNREACHABLE));
     // ... but the tagged slot keeps the tag and shows the tag's reason.
     let command = slot_view(&view, "command");
     assert_eq!(command.blocked, Some(reason::TAGGED_OUT));

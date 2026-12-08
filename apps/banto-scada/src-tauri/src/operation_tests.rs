@@ -87,7 +87,7 @@ fn latest(app: &tauri::App<tauri::test::MockRuntime>, request: &Value) -> Record
 }
 
 /// No saved Hub: the request passes the mode, the phase and the Project and
-/// stops at the catalog. The refusal is recorded; nothing is sent.
+/// stops at step 4: the embedded server has no Hub reader (`hub_no_reader`, PR-R4). The refusal is recorded; nothing is sent.
 #[test]
 fn a_runtime_write_without_a_hub_is_refused_and_recorded() {
     let dir = TempDir::new();
@@ -98,7 +98,7 @@ fn a_runtime_write_without_a_hub_is_refused_and_recorded() {
 
     let result = invoke(&webview, "operation_write", json!({"request": request})).unwrap();
     assert_eq!(result["outcome"], "refused", "{result}");
-    assert_eq!(result["reason"], "catalog_unavailable", "{result}");
+    assert_eq!(result["reason"], "hub_no_reader", "{result}");
     assert_eq!(result["tag"], COMMAND_TAG);
     assert_eq!(result["value"], json!(true));
     assert_eq!(result["unrecorded"], false);
@@ -107,7 +107,7 @@ fn a_runtime_write_without_a_hub_is_refused_and_recorded() {
         panic!("not finished");
     };
     assert_eq!(finish.outcome, Outcome::Refused);
-    assert_eq!(finish.reason.as_deref(), Some("catalog_unavailable"));
+    assert_eq!(finish.reason.as_deref(), Some("hub_no_reader"));
 }
 
 /// The Project the webview confirmed against is not the startup file.
@@ -204,7 +204,7 @@ fn editor_mode_opens_no_record() {
 }
 
 /// The faceplate's operation rows (`operation_view`, O3a): the product build
-/// is blocked by the Hub contract, and a recorded refusal is the slot's last
+/// is blocked by the server without a Hub reader (PR-R4), and a recorded refusal is the slot's last
 /// request.
 #[test]
 fn the_view_lists_the_write_slots_and_is_blocked_by_the_hub_contract() {
@@ -217,7 +217,7 @@ fn the_view_lists_the_write_slots_and_is_blocked_by_the_hub_contract() {
     let view = invoke(&webview, "operation_view", view_request.clone()).unwrap();
     assert_eq!(view["projectId"], request["projectId"], "{view}");
     assert_eq!(view["projectDigest"], request["projectDigest"]);
-    assert_eq!(view["blocked"], "hub_unsupported");
+    assert_eq!(view["blocked"], "hub_no_reader");
     assert_eq!(view["phase"], "initializing");
     assert_eq!(
         view["slots"],
@@ -230,7 +230,7 @@ fn the_view_lists_the_write_slots_and_is_blocked_by_the_hub_contract() {
     let latest = &view["slots"][0]["latest"];
     assert_eq!(latest["state"], "finished", "{view}");
     assert_eq!(latest["outcome"], "refused");
-    assert_eq!(latest["reason"], "catalog_unavailable");
+    assert_eq!(latest["reason"], "hub_no_reader");
     assert_eq!(latest["tag"], COMMAND_TAG);
     assert_eq!(latest["value"], json!(true));
     assert_eq!(latest["auditId"], Value::Null);
@@ -327,7 +327,7 @@ fn the_history_lists_the_recorded_requests_of_the_applied_project() {
     let row = &history["rows"][0];
     assert_eq!(row["state"], "finished", "{history}");
     assert_eq!(row["outcome"], "refused");
-    assert_eq!(row["reason"], "catalog_unavailable");
+    assert_eq!(row["reason"], "hub_no_reader");
     assert_eq!(row["equipmentId"], PUMP);
     assert_eq!(row["slot"], "command");
     assert_eq!(row["repeatCount"], 1);
@@ -623,7 +623,7 @@ fn collect_progress(app: &tauri::App<tauri::test::MockRuntime>) -> Arc<Mutex<Vec
     events
 }
 
-/// No saved Hub: every row is checked and recorded `catalog_unavailable`,
+/// No saved Hub: every row is checked and recorded `hub_no_reader`,
 /// which does not stop the batch; each row's start and result are emitted
 /// in order.
 #[test]
@@ -647,7 +647,7 @@ fn a_runtime_batch_without_a_hub_runs_every_row_and_emits_its_progress() {
     for (row, number) in rows.iter().zip([1, 2]) {
         assert_eq!(row["row"], number);
         assert_eq!(row["outcome"], "refused", "{row}");
-        assert_eq!(row["reason"], "catalog_unavailable", "{row}");
+        assert_eq!(row["reason"], "hub_no_reader", "{row}");
         assert!(row["recordId"].is_string(), "{row}");
     }
     let events = events.lock().unwrap();
@@ -671,7 +671,7 @@ fn a_runtime_batch_without_a_hub_runs_every_row_and_emits_its_progress() {
             (json!(1), json!(2), false),
         ]
     );
-    assert_eq!(events[1]["result"]["reason"], "catalog_unavailable");
+    assert_eq!(events[1]["result"]["reason"], "hub_no_reader");
     // Nothing runs after the command: the cancel has nothing to stop.
     assert_eq!(
         invoke(&webview, "operation_write_batch_cancel", json!({})).unwrap(),
@@ -881,4 +881,63 @@ fn a_shared_terminal_refuses_to_register_a_write_key() {
     );
     let log = app.state::<OperationState>().log().unwrap();
     assert_eq!(log.key(), None);
+}
+
+/// PR-R4: a shared terminal keeps no Hub record of its own; its view and its
+/// write ask the server for the Hub's contract, `hubId` and catalog. The
+/// view is not blocked by the Hub, and the write gets past the Hub to the
+/// server's catalog (`catalog_pending`: this window has not started its
+/// read, so no revision is subscribed yet), never refused
+/// for a Hub this terminal cannot read.
+#[test]
+fn a_shared_terminal_checks_its_writes_through_the_server_without_a_hub_record() {
+    let hub = tauri::async_runtime::block_on(crate::native_tests::MockHub::start());
+    let a_dir = TempDir::new();
+    let (a_app, a) = app(&a_dir, AppMode::Editor, "editor");
+    crate::native_tests::give_reader(&a_app, &hub);
+    let a_status = invoke(&a, "server_status", json!({})).unwrap();
+    let url = a_status["server"]["listen"][0].as_str().unwrap().to_owned();
+    let service_id = a_status["server"]["serviceId"].as_str().unwrap().to_owned();
+
+    let b_dir = TempDir::new();
+    scada_server::save_connection_setting(
+        &b_dir.0,
+        &scada_server::ConnectionSetting::Shared {
+            url,
+            service_id: service_id.parse().unwrap(),
+            certificate_fingerprint: None,
+        },
+    )
+    .unwrap();
+    let mode = runtime_mode(&b_dir);
+    let request = startup(&mode);
+    let (b_app, b) = app(&b_dir, mode, "runtime");
+    assert!(b_app
+        .state::<crate::NativeHost>()
+        .bootstrap
+        .record()
+        .unwrap()
+        .is_none());
+    let code = a_app
+        .state::<crate::server::ServerHost>()
+        .issue_code_for_tests()
+        .unwrap();
+    b_app
+        .state::<crate::server::ServerHost>()
+        .register_for_tests(&code)
+        .unwrap();
+
+    let view = invoke(
+        &b,
+        "operation_view",
+        json!({"request": {"equipmentId": PUMP}}),
+    )
+    .unwrap();
+    assert_eq!(view["blocked"], Value::Null, "{view}");
+    let result = invoke(&b, "operation_write", json!({"request": request})).unwrap();
+    assert_eq!(result["outcome"], "refused", "{result}");
+    assert_eq!(result["reason"], "catalog_pending", "{result}");
+
+    tauri::async_runtime::block_on(b_app.state::<crate::server::ServerHost>().stop());
+    tauri::async_runtime::block_on(a_app.state::<crate::server::ServerHost>().stop());
 }

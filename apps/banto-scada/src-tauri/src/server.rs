@@ -45,7 +45,7 @@
 //! terminal ([`ServerHost::set_hub_reader`], given by
 //! `operation::give_server_reader`), and Runtime reads its values through
 //! the server's values relay (`runtime_read_start`).
-use scada_host::operation_write::{NoServer, WriteRelay};
+use scada_host::operation_write::{HubQuery, NoServer, WriteRelay};
 use scada_server::{
     load_connection_setting, save_connection_setting, CertificateFingerprint, ConnectionMode,
     ConnectionSetting, EmbeddedHost, EnrollmentCode, HostPaths, HubReader, HubWriter, LanApplied,
@@ -143,14 +143,16 @@ impl ServerHost {
         }
     }
 
-    /// The terminal's way to its server's write (S9b-5b): the embedded core
-    /// in process, or the shared server with this terminal's key. A
-    /// terminal without a usable server answers every write with why
-    /// (`not_registered`, `unreachable`, ...), so nothing is sent.
-    pub(crate) async fn relay(&self) -> Arc<dyn WriteRelay> {
+    /// The terminal's way to its server's write (S9b-5b) and to the
+    /// server's Hub reads (PR-R4: the write's checks read the Hub through
+    /// the server, never directly), from one client: the embedded core in
+    /// process, or the shared server with this terminal's key. A terminal
+    /// without a usable server answers both with why (`not_registered`,
+    /// `unreachable`, ...), so nothing is sent.
+    pub(crate) async fn terminal(&self) -> (Arc<dyn WriteRelay>, Arc<dyn HubQuery>) {
         match self.client().await {
-            Ok(client) => Arc::new(client),
-            Err(error) => Arc::new(NoServer(error)),
+            Ok(client) => (Arc::new(client.clone()), Arc::new(client)),
+            Err(error) => (Arc::new(NoServer(error.clone())), Arc::new(NoServer(error))),
         }
     }
 
