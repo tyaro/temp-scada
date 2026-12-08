@@ -40,6 +40,50 @@ pub enum WriterStatus {
     Unknown,
 }
 
+/// The state of the server's link to the Hub it reads (PR-R1, terminal
+/// connection design §3.3, §7.1 の 9). The server's Hub watch reads the
+/// Hub's status every [`crate::HUB_WATCH_INTERVAL`]; the queries
+/// (`/api/v1/hub/*`) update it too.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HubLinkState {
+    /// The Hub answered its status with the write contract and a `hub_id`.
+    Connected,
+    /// The Hub did not answer: refused, out of reach, or not within
+    /// [`crate::HUB_QUERY_TIMEOUT`] (「server から Hub に届きません」).
+    Unreachable,
+    /// The Hub refused the server's read key (401 / 403).
+    KeyInvalid,
+    /// The Hub answered its status without the write contract. Only a Hub
+    /// that answered is `unsupported`.
+    Unsupported,
+    /// The Hub answered with the write contract but without a `hub_id`, so
+    /// what it answers cannot be tied to one Hub.
+    Unidentified,
+    /// The server has no Hub reader (or no stored Hub record to read with).
+    NoReader,
+    /// Not checked yet since the reader was set, an older server that does
+    /// not say, or a value this build does not know.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// The server's link to the Hub, in the status and the subscription.
+///
+/// `generation` is counted by the server and advances only when the
+/// `hub_id` changes, when the link was lost and is back, or when the
+/// reader is replaced (§7.1 の 3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubLink {
+    pub state: HubLinkState,
+    /// The `hub_id` the Hub answered last while connected or unsupported;
+    /// `None` otherwise.
+    pub hub_id: Option<String>,
+    pub generation: u64,
+}
+
 /// `GET /api/v1/identity` (design §5.1, #496 owner): which server this is,
 /// and nothing more. A terminal reads it before it sends an enrollment code
 /// or its key; it needs neither.
@@ -66,6 +110,10 @@ pub struct StatusResponse {
     /// older server: [`WriterStatus::Unknown`].
     #[serde(default)]
     pub writer: WriterStatus,
+    /// The server's link to the Hub (PR-R1). Absent from an older server:
+    /// [`HubLinkState::Unknown`].
+    #[serde(default)]
+    pub hub: HubLink,
 }
 
 /// The state a subscriber mirrors. It is for display only; decisions are
@@ -83,6 +131,9 @@ pub struct ServerState {
     /// a write is checked by asking the server.
     #[serde(default)]
     pub tags: Vec<EquipmentTag>,
+    /// The server's link to the Hub (PR-R1). For display only.
+    #[serde(default)]
+    pub hub: HubLink,
 }
 
 impl ServerState {
@@ -93,6 +144,7 @@ impl ServerState {
             StateChange::TagPlaced { tag } => self.tags.push(tag.clone()),
             StateChange::TagRemoved { tag_id } => self.tags.retain(|t| t.id != *tag_id),
             StateChange::Tagout { tagout } => self.tagout = tagout.clone(),
+            StateChange::Hub { hub } => self.hub = hub.clone(),
         }
     }
 }
@@ -114,12 +166,16 @@ pub enum StateChange {
     Tagout {
         tagout: TagoutState,
     },
+    /// The server's link to the Hub changed (PR-R1).
+    Hub {
+        hub: HubLink,
+    },
 }
 
 impl StateChange {
     /// Whether the change is about the tags (#315 T3a).
     pub fn is_tagout(&self) -> bool {
-        !matches!(self, Self::Notice { .. })
+        !matches!(self, Self::Notice { .. } | Self::Hub { .. })
     }
 }
 
@@ -174,6 +230,11 @@ mod tests {
             phase: ServerPhase::Commissioning,
             listen: vec![],
             writer: WriterStatus::Editor,
+            hub: HubLink {
+                state: HubLinkState::Connected,
+                hub_id: Some("hub-a".into()),
+                generation: 2,
+            },
         };
         assert_eq!(
             serde_json::to_value(&status).unwrap(),
@@ -185,6 +246,7 @@ mod tests {
                 "phase": "commissioning",
                 "listen": [],
                 "writer": "editor",
+                "hub": { "state": "connected", "hubId": "hub-a", "generation": 2 },
             })
         );
     }
@@ -203,6 +265,25 @@ mod tests {
         assert_eq!(status.writer, WriterStatus::Unknown);
         let later: WriterStatus = serde_json::from_value(json!("later_reason")).unwrap();
         assert_eq!(later, WriterStatus::Unknown);
+        assert_eq!(status.hub, HubLink::default());
+        assert_eq!(status.hub.state, HubLinkState::Unknown);
+        let later: HubLinkState = serde_json::from_value(json!("later_reason")).unwrap();
+        assert_eq!(later, HubLinkState::Unknown);
+    }
+
+    #[test]
+    fn a_state_without_the_hub_reads_as_unknown() {
+        let mut state: ServerState = serde_json::from_value(json!({ "notice": null })).unwrap();
+        assert_eq!(state.hub.state, HubLinkState::Unknown);
+        let change: StateChange = serde_json::from_value(json!({
+            "kind": "hub",
+            "hub": { "state": "unreachable", "hubId": null, "generation": 3 },
+        }))
+        .unwrap();
+        assert!(!change.is_tagout());
+        state.apply(&change);
+        assert_eq!(state.hub.state, HubLinkState::Unreachable);
+        assert_eq!(state.hub.generation, 3);
     }
 
     #[test]
@@ -268,6 +349,12 @@ mod tests {
             AlreadyRelayed,
             SectionTimeout,
             HubMismatch,
+            HubUnreachable,
+            HubKeyInvalid,
+            HubUnsupported,
+            HubUnidentified,
+            HubChanged,
+            HubNoReader,
             Internal,
         ] {
             assert_eq!(serde_json::to_value(code).unwrap(), json!(code.as_str()));

@@ -1,0 +1,657 @@
+//! The server's reads of the Hub (PR-R1, terminal connection design §3,
+//! §7.1).
+//!
+//! The server reads the Hub with one reader ([`HubReader`]): the product
+//! uses [`RestHubReader`] over banto's `RestClient`, made from the stored
+//! Hub record of the computer running the server (§7.1 の 1); tests use a
+//! mock. A watch reads the Hub's status every [`HUB_WATCH_INTERVAL`] and
+//! keeps the server's [`HubLink`] (state, `hub_id`, generation), shown in
+//! the status and the subscription.
+//!
+//! The queries (`GET /api/v1/hub/catalog`, `POST /api/v1/hub/read`) read
+//! `status → catalog (and values) → status` and answer only when both
+//! statuses name the same `hub_id` within one generation; otherwise
+//! `hub_changed` and nothing is returned. Every query is bounded by
+//! [`HUB_QUERY_TIMEOUT`]. Whether the server runs in an Editor does not
+//! stop the reads (§7.1 の 5).
+//!
+//! Invariants:
+//! - `hub_unsupported` only for a Hub that answered its status without the
+//!   write contract; no answer (refused, out of reach, timed out) is
+//!   `hub_unreachable`, a refused key (401 / 403) `hub_key_invalid`.
+//! - The generation advances only when the `hub_id` changes, when the link
+//!   was lost and is back, or when the reader is replaced (§7.1 の 3).
+//! - An answer read with a replaced reader changes nothing.
+
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
+
+use banto_tagclient::{CatalogSnapshot, ErrorKind, HubStatus, RestClient, ValuesSnapshot};
+use serde::{Deserialize, Serialize};
+use tokio::task::JoinHandle;
+
+use crate::api::{HubLink, HubLinkState, StateChange};
+use crate::core::Shared;
+use crate::error::{ErrorCode, ServerError};
+use crate::relay::same_hub_id;
+
+/// The bound of one query of the server to the Hub (§7.1 の 8), and of
+/// one status read of the watch.
+pub const HUB_QUERY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How often the server's Hub watch reads the Hub's status.
+pub const HUB_WATCH_INTERVAL: Duration = Duration::from_secs(5);
+
+/// The most tags one `POST /api/v1/hub/read` may name (§7.1 の 8: one
+/// terminal asks at most 4096).
+pub const MAX_HUB_READ_TAGS: usize = 4096;
+
+/// Why a read of the Hub failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HubReadError {
+    /// No answer: refused, out of reach, an answer that is not the Hub's,
+    /// or any failure that is not the key's.
+    Unreachable(String),
+    /// The Hub refused the key (401 / 403, revoked, expired).
+    KeyInvalid(String),
+    /// There is nothing to read with now (no stored Hub record).
+    NoConnection,
+}
+
+pub type HubReadFuture<T> = Pin<Box<dyn Future<Output = Result<T, HubReadError>> + Send + 'static>>;
+
+/// The port the server reads the Hub through. The product uses
+/// [`RestHubReader`]; tests use a mock.
+pub trait HubReader: Send + Sync + 'static {
+    /// `GET /api/v1/status` of the Hub.
+    fn status(&self) -> HubReadFuture<HubStatus>;
+    /// `GET /api/v1/tags` of the Hub.
+    fn catalog(&self) -> HubReadFuture<CatalogSnapshot>;
+    /// `GET /api/v1/values?tags=` of the Hub.
+    fn values(&self, tags: Vec<String>) -> HubReadFuture<ValuesSnapshot>;
+}
+
+/// Where [`RestHubReader`] gets its read-key client at each read: from the
+/// stored Hub record of the computer running the server. `None` (no record
+/// now) reads as [`HubReadError::NoConnection`].
+pub type HubReadClient = Arc<dyn Fn() -> Option<Arc<RestClient>> + Send + Sync>;
+
+/// The reader over banto's `RestClient` (a read key).
+pub struct RestHubReader {
+    client: HubReadClient,
+}
+
+impl RestHubReader {
+    pub fn new(client: HubReadClient) -> Self {
+        Self { client }
+    }
+
+    fn read<T, F, Fut>(&self, read: F) -> HubReadFuture<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<RestClient>) -> Fut + Send + 'static,
+        Fut: Future<Output = banto_tagclient::Result<T>> + Send + 'static,
+    {
+        let client = (self.client)();
+        Box::pin(async move {
+            let client = client.ok_or(HubReadError::NoConnection)?;
+            read(client).await.map_err(|error| classify(error.kind()))
+        })
+    }
+}
+
+impl HubReader for RestHubReader {
+    fn status(&self) -> HubReadFuture<HubStatus> {
+        self.read(|client| async move { client.fetch_status().await })
+    }
+
+    fn catalog(&self) -> HubReadFuture<CatalogSnapshot> {
+        self.read(|client| async move { client.fetch_catalog().await })
+    }
+
+    fn values(&self, tags: Vec<String>) -> HubReadFuture<ValuesSnapshot> {
+        self.read(move |client| async move {
+            let names: Vec<&str> = tags.iter().map(String::as_str).collect();
+            client.fetch_values(&names).await
+        })
+    }
+}
+
+/// A refused key is the key's; anything else is no answer.
+fn classify(kind: ErrorKind) -> HubReadError {
+    let reason = kind.as_str().to_owned();
+    match kind {
+        ErrorKind::Unauthorized
+        | ErrorKind::InvalidSecret
+        | ErrorKind::KeyRevoked
+        | ErrorKind::KeyExpired
+        | ErrorKind::KeyTripped
+        | ErrorKind::KeyNotFound
+        | ErrorKind::CredentialRejected => HubReadError::KeyInvalid(reason),
+        _ => HubReadError::Unreachable(reason),
+    }
+}
+
+// ---- the query types ----
+
+/// `GET /api/v1/hub/catalog`: the Hub's catalog, with the Hub it was read
+/// from and the server's Hub generation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubCatalog {
+    pub hub_id: String,
+    pub hub_generation: u64,
+    /// As the Hub answers it (`GET /api/v1/tags`).
+    pub catalog: CatalogSnapshot,
+}
+
+/// `POST /api/v1/hub/read`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubReadRequest {
+    /// External names; 1 to [`MAX_HUB_READ_TAGS`], none with a comma.
+    pub tags: Vec<String>,
+}
+
+/// The answer of `POST /api/v1/hub/read`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubRead {
+    pub hub_id: String,
+    pub hub_generation: u64,
+    /// The catalog with only the rows of the names asked.
+    pub catalog: CatalogSnapshot,
+    /// As the Hub answers it (`GET /api/v1/values`).
+    pub values: ValuesSnapshot,
+}
+
+// ---- the link ----
+
+/// What one status read says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Observation {
+    Connected(String),
+    Unsupported(Option<String>),
+    Unidentified,
+    Unreachable,
+    KeyInvalid,
+    NoReader,
+}
+
+impl Observation {
+    fn of_status(status: &HubStatus) -> Self {
+        let hub_id = status
+            .hub_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+        if !status.supports_write_contract() {
+            Self::Unsupported(hub_id.map(str::to_owned))
+        } else {
+            match hub_id {
+                Some(id) => Self::Connected(id.to_owned()),
+                None => Self::Unidentified,
+            }
+        }
+    }
+
+    fn of_error(error: &HubReadError) -> Self {
+        match error {
+            HubReadError::Unreachable(_) => Self::Unreachable,
+            HubReadError::KeyInvalid(_) => Self::KeyInvalid,
+            HubReadError::NoConnection => Self::NoReader,
+        }
+    }
+}
+
+/// The reader, the link and the watch of the core.
+#[derive(Default)]
+pub(crate) struct HubSide(Mutex<Slot>);
+
+struct Slot {
+    reader: Option<Arc<dyn HubReader>>,
+    // Advances with every replacement of the reader; an answer read with
+    // an older one is not applied.
+    epoch: u64,
+    link: HubLink,
+    // Whether this reader has been connected; a connection after a loss
+    // advances the generation.
+    connected_once: bool,
+    watch: Option<JoinHandle<()>>,
+}
+
+impl Default for Slot {
+    fn default() -> Self {
+        Self {
+            reader: None,
+            epoch: 0,
+            link: initial_link(),
+            connected_once: false,
+            watch: None,
+        }
+    }
+}
+
+/// The link of a core without a reader.
+pub(crate) fn initial_link() -> HubLink {
+    HubLink {
+        state: HubLinkState::NoReader,
+        hub_id: None,
+        generation: 0,
+    }
+}
+
+impl fmt::Debug for HubSide {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let slot = self.lock();
+        f.debug_struct("HubSide")
+            .field("reader", &slot.reader.is_some())
+            .field("link", &slot.link)
+            .finish()
+    }
+}
+
+impl HubSide {
+    fn lock(&self) -> MutexGuard<'_, Slot> {
+        // Every update is a set of assignments after the fallible work.
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn link(&self) -> HubLink {
+        self.lock().link.clone()
+    }
+
+    fn reader(&self) -> Option<(Arc<dyn HubReader>, u64)> {
+        let slot = self.lock();
+        slot.reader.clone().map(|reader| (reader, slot.epoch))
+    }
+
+    /// Stops the watch (the core stops).
+    pub(crate) fn close(&self) {
+        let mut slot = self.lock();
+        slot.reader = None;
+        if let Some(watch) = slot.watch.take() {
+            watch.abort();
+        }
+    }
+}
+
+/// Replaces the reader: the generation advances, and a watch starts for a
+/// new reader on the current Tokio runtime (none without a runtime; the
+/// queries still keep the link).
+pub(crate) fn set_reader(shared: &Arc<Shared>, reader: Option<Arc<dyn HubReader>>) {
+    if shared.running().is_err() {
+        return;
+    }
+    let side = shared.hub_side();
+    let mut slot = side.lock();
+    if let Some(watch) = slot.watch.take() {
+        watch.abort();
+    }
+    slot.epoch += 1;
+    slot.connected_once = false;
+    slot.link = HubLink {
+        state: if reader.is_some() {
+            HubLinkState::Unknown
+        } else {
+            HubLinkState::NoReader
+        },
+        hub_id: None,
+        generation: slot.link.generation + 1,
+    };
+    slot.reader = reader;
+    let _ = shared.change(StateChange::Hub {
+        hub: slot.link.clone(),
+    });
+    if slot.reader.is_some() {
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let epoch = slot.epoch;
+            let weak = Arc::downgrade(shared);
+            slot.watch = Some(runtime.spawn(watch(weak, epoch)));
+        }
+    }
+}
+
+/// Reads the Hub's status every [`HUB_WATCH_INTERVAL`] while the core runs
+/// and the reader is the one of `epoch`.
+async fn watch(shared: Weak<Shared>, epoch: u64) {
+    let mut ticks = tokio::time::interval(HUB_WATCH_INTERVAL);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticks.tick().await;
+        let Some(reader) = current_reader(&shared, epoch) else {
+            return;
+        };
+        let observation = match tokio::time::timeout(HUB_QUERY_TIMEOUT, reader.status()).await {
+            Ok(Ok(status)) => Observation::of_status(&status),
+            Ok(Err(error)) => Observation::of_error(&error),
+            Err(_) => Observation::Unreachable,
+        };
+        drop(reader);
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        observe(&shared, epoch, observation);
+    }
+}
+
+fn current_reader(shared: &Weak<Shared>, epoch: u64) -> Option<Arc<dyn HubReader>> {
+    let shared = shared.upgrade()?;
+    shared.running().ok()?;
+    match shared.hub_side().reader() {
+        Some((reader, current)) if current == epoch => Some(reader),
+        _ => None,
+    }
+}
+
+/// Applies one status read made with the reader of `epoch`, and publishes
+/// the link when it changed. Returns the link after it, or `None` when the
+/// reader has been replaced since.
+fn observe(shared: &Shared, epoch: u64, observation: Observation) -> Option<HubLink> {
+    let side = shared.hub_side();
+    let mut slot = side.lock();
+    if slot.epoch != epoch || slot.reader.is_none() {
+        return None;
+    }
+    let before = slot.link.clone();
+    let mut generation = before.generation;
+    let next = match observation {
+        Observation::Connected(id) => {
+            let was_connected = before.state == HubLinkState::Connected;
+            let another_hub = was_connected
+                && before
+                    .hub_id
+                    .as_deref()
+                    .is_some_and(|old| !same_hub_id(old, &id));
+            let back = !was_connected && slot.connected_once;
+            if another_hub || back {
+                generation += 1;
+            }
+            slot.connected_once = true;
+            HubLink {
+                state: HubLinkState::Connected,
+                hub_id: Some(id),
+                generation,
+            }
+        }
+        Observation::Unsupported(id) => HubLink {
+            state: HubLinkState::Unsupported,
+            hub_id: id,
+            generation,
+        },
+        other => HubLink {
+            state: match other {
+                Observation::Unidentified => HubLinkState::Unidentified,
+                Observation::KeyInvalid => HubLinkState::KeyInvalid,
+                Observation::NoReader => HubLinkState::NoReader,
+                _ => HubLinkState::Unreachable,
+            },
+            hub_id: None,
+            generation,
+        },
+    };
+    if next != before {
+        slot.link = next.clone();
+        let _ = shared.change(StateChange::Hub { hub: next.clone() });
+    }
+    Some(next)
+}
+
+// ---- the queries ----
+
+/// The error a query answers for a link that is not connected.
+fn link_error(link: &HubLink) -> ServerError {
+    match link.state {
+        HubLinkState::Connected => ServerError::new(ErrorCode::Internal, "connected"),
+        HubLinkState::KeyInvalid => ServerError::new(
+            ErrorCode::HubKeyInvalid,
+            "the Hub refused the server's read key",
+        ),
+        HubLinkState::Unsupported => ServerError::new(
+            ErrorCode::HubUnsupported,
+            "the Hub answered without the write contract",
+        ),
+        HubLinkState::Unidentified => ServerError::new(
+            ErrorCode::HubUnidentified,
+            "the Hub answered without a hub_id",
+        ),
+        HubLinkState::NoReader => no_reader(),
+        HubLinkState::Unreachable | HubLinkState::Unknown => unreachable_hub(),
+    }
+}
+
+fn no_reader() -> ServerError {
+    ServerError::new(
+        ErrorCode::HubNoReader,
+        "the server has no Hub reader (no stored Hub record)",
+    )
+}
+
+fn unreachable_hub() -> ServerError {
+    ServerError::new(ErrorCode::HubUnreachable, "the server cannot reach the Hub")
+}
+
+fn hub_changed() -> ServerError {
+    ServerError::new(
+        ErrorCode::HubChanged,
+        "the Hub changed while it was read; read again",
+    )
+}
+
+/// Reads the status with the reader of `epoch`: the `hub_id` and the
+/// generation when connected, the reason otherwise.
+async fn checked_status(
+    shared: &Shared,
+    reader: &Arc<dyn HubReader>,
+    epoch: u64,
+) -> Result<(String, u64), ServerError> {
+    let (observation, failure) = match reader.status().await {
+        Ok(status) => (Observation::of_status(&status), None),
+        Err(error) => (Observation::of_error(&error), Some(error)),
+    };
+    match observe(shared, epoch, observation).ok_or_else(hub_changed)? {
+        HubLink {
+            state: HubLinkState::Connected,
+            hub_id: Some(id),
+            generation,
+        } => Ok((id, generation)),
+        link => Err(with_reason(link_error(&link), failure.as_ref())),
+    }
+}
+
+/// The error with the reader's reason, when it gave one.
+fn with_reason(mut error: ServerError, failure: Option<&HubReadError>) -> ServerError {
+    if let Some(HubReadError::Unreachable(reason) | HubReadError::KeyInvalid(reason)) = failure {
+        error.message = format!("{} ({reason})", error.message);
+    }
+    error
+}
+
+/// Applies a failed catalog or values read and returns its error.
+fn read_failed(shared: &Shared, epoch: u64, error: &HubReadError) -> ServerError {
+    match observe(shared, epoch, Observation::of_error(error)) {
+        None => hub_changed(),
+        Some(link) => with_reason(link_error(&link), Some(error)),
+    }
+}
+
+struct Answer {
+    hub_id: String,
+    generation: u64,
+    catalog: CatalogSnapshot,
+    values: Option<ValuesSnapshot>,
+}
+
+/// `status → catalog (and values) → status`, bounded by
+/// [`HUB_QUERY_TIMEOUT`].
+async fn query(shared: &Shared, tags: Option<Vec<String>>) -> Result<Answer, ServerError> {
+    shared.running()?;
+    let (reader, epoch) = shared.hub_side().reader().ok_or_else(no_reader)?;
+    let reads = async {
+        let (before, generation) = checked_status(shared, &reader, epoch).await?;
+        let catalog = reader
+            .catalog()
+            .await
+            .map_err(|e| read_failed(shared, epoch, &e))?;
+        let values = match tags {
+            Some(tags) => Some(
+                reader
+                    .values(tags)
+                    .await
+                    .map_err(|e| read_failed(shared, epoch, &e))?,
+            ),
+            None => None,
+        };
+        let (after, generation_after) = checked_status(shared, &reader, epoch).await?;
+        if !same_hub_id(&before, &after) || generation != generation_after {
+            return Err(hub_changed());
+        }
+        Ok(Answer {
+            hub_id: after,
+            generation,
+            catalog,
+            values,
+        })
+    };
+    match tokio::time::timeout(HUB_QUERY_TIMEOUT, reads).await {
+        Ok(answer) => answer,
+        Err(_) => {
+            observe(shared, epoch, Observation::Unreachable);
+            Err(ServerError::new(
+                ErrorCode::HubUnreachable,
+                format!(
+                    "the Hub did not answer within {} s",
+                    HUB_QUERY_TIMEOUT.as_secs()
+                ),
+            ))
+        }
+    }
+}
+
+pub(crate) async fn hub_catalog(shared: &Shared) -> Result<HubCatalog, ServerError> {
+    let answer = query(shared, None).await?;
+    Ok(HubCatalog {
+        hub_id: answer.hub_id,
+        hub_generation: answer.generation,
+        catalog: answer.catalog,
+    })
+}
+
+pub(crate) async fn hub_read(
+    shared: &Shared,
+    request: &HubReadRequest,
+) -> Result<HubRead, ServerError> {
+    valid_read(request)?;
+    let answer = query(shared, Some(request.tags.clone())).await?;
+    let values = answer
+        .values
+        .ok_or_else(|| ServerError::new(ErrorCode::Internal, "the values were not read"))?;
+    let asked: std::collections::HashSet<&str> = request.tags.iter().map(String::as_str).collect();
+    let mut catalog = answer.catalog;
+    catalog
+        .tags
+        .retain(|row| asked.contains(row.external_name.as_str()));
+    Ok(HubRead {
+        hub_id: answer.hub_id,
+        hub_generation: answer.generation,
+        catalog,
+        values,
+    })
+}
+
+fn valid_read(request: &HubReadRequest) -> Result<(), ServerError> {
+    let invalid = |message: String| Err(ServerError::new(ErrorCode::InvalidRequest, message));
+    if request.tags.is_empty() {
+        return invalid("name at least one tag".into());
+    }
+    if request.tags.len() > MAX_HUB_READ_TAGS {
+        return invalid(format!("name at most {MAX_HUB_READ_TAGS} tags"));
+    }
+    if let Some(name) = request
+        .tags
+        .iter()
+        .find(|name| name.trim().is_empty() || name.contains(','))
+    {
+        return invalid(format!("{name:?} is not a tag name"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ServerConfig, ServerCore};
+
+    fn temp_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "scada-server-hub-read-{}",
+            crate::InstanceId::generate()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn no_reader_is_no_reader_not_unsupported() {
+        let dir = temp_dir();
+        let core = ServerCore::start(ServerConfig::new(&dir)).unwrap();
+        let status = core.status().unwrap();
+        assert_eq!(status.hub.state, HubLinkState::NoReader);
+        let error = hub_catalog(&core.shared()).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::HubNoReader);
+        let error = hub_read(
+            &core.shared(),
+            &HubReadRequest {
+                tags: vec!["T1".into()],
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::HubNoReader);
+
+        // A reader without a stored Hub record is no reader either.
+        let reader = RestHubReader::new(Arc::new(|| None));
+        core.set_hub_reader(Some(Arc::new(reader)));
+        let error = hub_catalog(&core.shared()).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::HubNoReader);
+        assert_eq!(core.status().unwrap().hub.state, HubLinkState::NoReader);
+        core.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_refused_key_is_the_key_and_anything_else_no_answer() {
+        assert!(matches!(
+            classify(ErrorKind::Unauthorized),
+            HubReadError::KeyInvalid(_)
+        ));
+        for kind in [
+            ErrorKind::Transport,
+            ErrorKind::ProtocolError,
+            ErrorKind::CatalogUnavailable,
+            ErrorKind::InvalidEndpoint,
+        ] {
+            assert!(matches!(classify(kind), HubReadError::Unreachable(_)));
+        }
+    }
+
+    #[test]
+    fn a_read_names_one_to_4096_tags_without_commas() {
+        let request = |tags: Vec<String>| HubReadRequest { tags };
+        assert!(valid_read(&request(vec!["T1".into()])).is_ok());
+        for bad in [
+            vec![],
+            vec!["a,b".into()],
+            vec![" ".into()],
+            vec!["T".into(); MAX_HUB_READ_TAGS + 1],
+        ] {
+            assert_eq!(
+                valid_read(&request(bad)).unwrap_err().code,
+                ErrorCode::InvalidRequest
+            );
+        }
+    }
+}

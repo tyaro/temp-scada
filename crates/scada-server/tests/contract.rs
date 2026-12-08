@@ -20,7 +20,11 @@ use scada_server::{
     ServerClient, ServerConfig, ServerCore, ServerError, ServerEvent, ServerPhase, ServerState,
     SubscriptionCursor, SERVICE_FILE,
 };
+use scada_server::{
+    HubLink, HubLinkState, HubReadError, HubReadRequest, RestHubReader, StateChange,
+};
 use scada_server::{RelayOutcome, WriteValue};
+use support::reader::{hub_status, MockReader};
 use support::{write_request, MockHub, TempProfile};
 
 /// A started core and a client connected to it.
@@ -659,4 +663,394 @@ async fn tls_a_stop_ends_the_subscription() {
 #[tokio::test]
 async fn tls_tags_are_placed_checked_and_removed() {
     tags_are_placed_checked_and_removed(&TlsFixture).await;
+}
+
+// ---- the Hub reads through the server (PR-R1) ----
+
+fn read_request(tags: &[&str]) -> HubReadRequest {
+    HubReadRequest {
+        tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+    }
+}
+
+/// The next change of the server's Hub link, skipping other changes.
+async fn next_hub_change<E: EventStream>(events: &mut E) -> HubLink {
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(5), next(events))
+            .await
+            .expect("a Hub change in time");
+        if let ServerEvent::Change {
+            change: StateChange::Hub { hub },
+            ..
+        } = event
+        {
+            return hub;
+        }
+    }
+}
+
+async fn the_hub_catalog_comes_with_its_hub_id<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let running = fixture.start(profile.config()).await.expect("start");
+    let (core, client) = (&running.core, &running.client);
+    let hub = MockReader::connected();
+    core.set_hub_reader(Some(hub.reader()));
+
+    let catalog = client.hub_catalog().await.expect("catalog");
+    assert_eq!(catalog.hub_id, support::HUB_A);
+    let names: Vec<&str> = catalog
+        .catalog
+        .tags
+        .iter()
+        .map(|t| t.external_name.as_str())
+        .collect();
+    assert_eq!(names, ["T1", "T2", "T3"]);
+    let status = client.status().await.expect("status");
+    assert_eq!(status.hub.state, HubLinkState::Connected);
+    assert_eq!(status.hub.hub_id.as_deref(), Some(support::HUB_A));
+    assert_eq!(catalog.hub_generation, status.hub.generation);
+
+    // A read answers only the catalog rows of the names asked.
+    let read = client
+        .hub_read(&read_request(&["T2", "missing"]))
+        .await
+        .expect("read");
+    assert_eq!(read.hub_id, support::HUB_A);
+    assert_eq!(read.hub_generation, catalog.hub_generation);
+    assert_eq!(read.catalog.tags.len(), 1);
+    assert_eq!(read.catalog.tags[0].external_name, "T2");
+    assert_eq!(read.values.values.len(), 2);
+    assert_eq!(hub.script().value_reads, [vec!["T2", "missing"]]);
+
+    let error = refused(client.hub_read(&read_request(&[])).await, "no tags");
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    let error = refused(client.hub_read(&read_request(&["a,b"])).await, "a comma");
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+
+    // Running in an Editor does not stop the reads (§7.1 の 5).
+    core.set_in_editor(true);
+    client.hub_catalog().await.expect("catalog in an Editor");
+}
+
+async fn a_hub_out_of_reach_is_hub_unreachable_not_unsupported<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let running = fixture.start(profile.config()).await.expect("start");
+    let (core, client) = (&running.core, &running.client);
+    let hub = MockReader::answering(Err(HubReadError::Unreachable("transport".into())));
+    core.set_hub_reader(Some(hub.reader()));
+
+    let error = refused(client.hub_catalog().await, "out of reach");
+    assert_eq!(error.code, ErrorCode::HubUnreachable);
+    let error = refused(
+        client.hub_read(&read_request(&["T1"])).await,
+        "out of reach",
+    );
+    assert_eq!(error.code, ErrorCode::HubUnreachable);
+    assert_eq!(
+        client.status().await.unwrap().hub.state,
+        HubLinkState::Unreachable
+    );
+
+    hub.set_status(Err(HubReadError::KeyInvalid("unauthorized".into())));
+    let error = refused(client.hub_catalog().await, "a refused key");
+    assert_eq!(error.code, ErrorCode::HubKeyInvalid);
+    assert_eq!(
+        client.status().await.unwrap().hub.state,
+        HubLinkState::KeyInvalid
+    );
+    assert!(hub.script().value_reads.is_empty(), "no values were read");
+}
+
+async fn a_hub_without_the_contract_is_hub_unsupported<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let running = fixture.start(profile.config()).await.expect("start");
+    let (core, client) = (&running.core, &running.client);
+    let hub = MockReader::answering(Ok(hub_status(Some(support::HUB_A), false)));
+    core.set_hub_reader(Some(hub.reader()));
+
+    let error = refused(client.hub_catalog().await, "no contract");
+    assert_eq!(error.code, ErrorCode::HubUnsupported);
+    let link = client.status().await.unwrap().hub;
+    assert_eq!(link.state, HubLinkState::Unsupported);
+    assert_eq!(link.hub_id.as_deref(), Some(support::HUB_A));
+
+    // The contract without a `hub_id` cannot be tied to one Hub.
+    hub.set_status(Ok(hub_status(None, true)));
+    let error = refused(client.hub_read(&read_request(&["T1"])).await, "no hub_id");
+    assert_eq!(error.code, ErrorCode::HubUnidentified);
+    assert_eq!(
+        client.status().await.unwrap().hub.state,
+        HubLinkState::Unidentified
+    );
+    assert!(hub.script().value_reads.is_empty(), "no values were read");
+}
+
+async fn a_hub_swapped_between_the_reads_is_hub_changed<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let running = fixture.start(profile.config()).await.expect("start");
+    let (core, client) = (&running.core, &running.client);
+    let hub = MockReader::connected();
+    core.set_hub_reader(Some(hub.reader()));
+    let first = client.hub_catalog().await.expect("catalog");
+
+    hub.script().status_after_catalog = Some(hub_status(Some(support::HUB_B), true));
+    let error = refused(client.hub_read(&read_request(&["T1"])).await, "swapped");
+    assert_eq!(error.code, ErrorCode::HubChanged);
+
+    let again = client.hub_catalog().await.expect("catalog of the new Hub");
+    assert_eq!(again.hub_id, support::HUB_B);
+    assert_eq!(again.hub_generation, first.hub_generation + 1);
+}
+
+async fn the_status_and_events_say_why_the_hub_is_not_reached<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let running = fixture.start(profile.config()).await.expect("start");
+    let (core, client) = (&running.core, &running.client);
+    let mut events = client.subscribe().await.expect("subscribe");
+    let link = match next(&mut events).await {
+        ServerEvent::Snapshot { state, .. } => state.hub,
+        other => panic!("expected a snapshot, got {other:?}"),
+    };
+    assert_eq!(link.state, HubLinkState::NoReader);
+    assert_eq!(client.status().await.unwrap().hub, link);
+
+    // The watch reads the status at once: the reason shows without a query.
+    let hub = MockReader::answering(Err(HubReadError::Unreachable("transport".into())));
+    core.set_hub_reader(Some(hub.reader()));
+    let set = next_hub_change(&mut events).await;
+    assert_eq!(set.state, HubLinkState::Unknown);
+    assert_eq!(set.generation, link.generation + 1);
+    let watched = next_hub_change(&mut events).await;
+    assert_eq!(watched.state, HubLinkState::Unreachable);
+    assert_eq!(watched.generation, set.generation);
+    assert_eq!(client.status().await.unwrap().hub, watched);
+
+    hub.set_status(Ok(hub_status(Some(support::HUB_A), true)));
+    client.hub_catalog().await.expect("catalog");
+    let connected = next_hub_change(&mut events).await;
+    assert_eq!(connected.state, HubLinkState::Connected);
+    assert_eq!(connected.hub_id.as_deref(), Some(support::HUB_A));
+
+    core.set_hub_reader(None);
+    let none = next_hub_change(&mut events).await;
+    assert_eq!(none.state, HubLinkState::NoReader);
+    let error = refused(client.hub_catalog().await, "no reader");
+    assert_eq!(error.code, ErrorCode::HubNoReader);
+}
+
+async fn a_new_hub_id_advances_the_hub_generation<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let running = fixture.start(profile.config()).await.expect("start");
+    let (core, client) = (&running.core, &running.client);
+    let hub = MockReader::connected();
+    core.set_hub_reader(Some(hub.reader()));
+    let first = client.hub_catalog().await.expect("catalog").hub_generation;
+    // The same Hub read again keeps its generation.
+    let same = client.hub_catalog().await.expect("catalog").hub_generation;
+    assert_eq!(same, first);
+
+    hub.set_status(Ok(hub_status(Some(support::HUB_B), true)));
+    let other = client.hub_catalog().await.expect("catalog");
+    assert_eq!(other.hub_id, support::HUB_B);
+    assert_eq!(other.hub_generation, first + 1);
+
+    // Lost and back: the generation advances once.
+    hub.set_status(Err(HubReadError::Unreachable("transport".into())));
+    refused(client.hub_catalog().await, "lost");
+    let back = client.hub_catalog().await;
+    assert_eq!(refused(back, "still lost").code, ErrorCode::HubUnreachable);
+    hub.set_status(Ok(hub_status(Some(support::HUB_B), true)));
+    let back = client.hub_catalog().await.expect("back");
+    assert_eq!(back.hub_generation, first + 2);
+
+    // A replaced reader advances it, even for the same Hub.
+    core.set_hub_reader(Some(hub.reader()));
+    let replaced = client.hub_catalog().await.expect("replaced");
+    assert_eq!(replaced.hub_id, support::HUB_B);
+    assert_eq!(replaced.hub_generation, first + 3);
+}
+
+#[tokio::test]
+async fn in_process_the_hub_catalog_comes_with_its_hub_id() {
+    the_hub_catalog_comes_with_its_hub_id(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn http_the_hub_catalog_comes_with_its_hub_id() {
+    the_hub_catalog_comes_with_its_hub_id(&HttpFixture).await;
+}
+
+#[tokio::test]
+async fn tls_the_hub_catalog_comes_with_its_hub_id() {
+    the_hub_catalog_comes_with_its_hub_id(&TlsFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_a_hub_out_of_reach_is_hub_unreachable_not_unsupported() {
+    a_hub_out_of_reach_is_hub_unreachable_not_unsupported(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn http_a_hub_out_of_reach_is_hub_unreachable_not_unsupported() {
+    a_hub_out_of_reach_is_hub_unreachable_not_unsupported(&HttpFixture).await;
+}
+
+#[tokio::test]
+async fn tls_a_hub_out_of_reach_is_hub_unreachable_not_unsupported() {
+    a_hub_out_of_reach_is_hub_unreachable_not_unsupported(&TlsFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_a_hub_without_the_contract_is_hub_unsupported() {
+    a_hub_without_the_contract_is_hub_unsupported(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn http_a_hub_without_the_contract_is_hub_unsupported() {
+    a_hub_without_the_contract_is_hub_unsupported(&HttpFixture).await;
+}
+
+#[tokio::test]
+async fn tls_a_hub_without_the_contract_is_hub_unsupported() {
+    a_hub_without_the_contract_is_hub_unsupported(&TlsFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_a_hub_swapped_between_the_reads_is_hub_changed() {
+    a_hub_swapped_between_the_reads_is_hub_changed(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn http_a_hub_swapped_between_the_reads_is_hub_changed() {
+    a_hub_swapped_between_the_reads_is_hub_changed(&HttpFixture).await;
+}
+
+#[tokio::test]
+async fn tls_a_hub_swapped_between_the_reads_is_hub_changed() {
+    a_hub_swapped_between_the_reads_is_hub_changed(&TlsFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_the_status_and_events_say_why_the_hub_is_not_reached() {
+    the_status_and_events_say_why_the_hub_is_not_reached(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn http_the_status_and_events_say_why_the_hub_is_not_reached() {
+    the_status_and_events_say_why_the_hub_is_not_reached(&HttpFixture).await;
+}
+
+#[tokio::test]
+async fn tls_the_status_and_events_say_why_the_hub_is_not_reached() {
+    the_status_and_events_say_why_the_hub_is_not_reached(&TlsFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_a_new_hub_id_advances_the_hub_generation() {
+    a_new_hub_id_advances_the_hub_generation(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn http_a_new_hub_id_advances_the_hub_generation() {
+    a_new_hub_id_advances_the_hub_generation(&HttpFixture).await;
+}
+
+#[tokio::test]
+async fn tls_a_new_hub_id_advances_the_hub_generation() {
+    a_new_hub_id_advances_the_hub_generation(&TlsFixture).await;
+}
+
+/// Without a key, or with a revoked one, the Hub queries are refused
+/// before the Hub is read (over HTTP and TLS; the embedded terminal has
+/// no key).
+async fn hub_queries_need_the_terminal_key(core: &ServerCore, target: &scada_server::SharedTarget) {
+    let hub = MockReader::connected();
+    core.set_hub_reader(Some(hub.reader()));
+    let keyless = HttpClient::new(target).expect("client");
+    let error = refused(keyless.hub_catalog().await, "no key");
+    assert_eq!(error.code, ErrorCode::UnknownTerminal);
+    let error = refused(keyless.hub_read(&read_request(&["T1"])).await, "no key");
+    assert_eq!(error.code, ErrorCode::UnknownTerminal);
+
+    let code = core.issue_enrollment_code().expect("code");
+    let registered = keyless.register(&code, "reader").await.expect("register");
+    let client = keyless.with_key(registered.terminal_key);
+    client.hub_catalog().await.expect("with the key");
+    core.revoke_terminal(registered.terminal_id)
+        .expect("revoke");
+    let error = refused(client.hub_read(&read_request(&["T1"])).await, "revoked");
+    assert_eq!(error.code, ErrorCode::UnknownTerminal);
+    assert!(hub.script().value_reads.is_empty(), "no values were read");
+}
+
+#[tokio::test]
+async fn http_hub_queries_need_the_terminal_key() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let url = support::serve(&core).await;
+    hub_queries_need_the_terminal_key(&core, &support::target(&core, &url)).await;
+}
+
+#[tokio::test]
+async fn tls_hub_queries_need_the_terminal_key() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let (_listener, target) = support::serve_lan(&core).await;
+    hub_queries_need_the_terminal_key(&core, &target).await;
+}
+
+/// The product's reader over banto's `RestClient`, against a loopback Hub.
+#[tokio::test]
+async fn the_rest_reader_reads_a_loopback_hub() {
+    use std::sync::Arc;
+    let addr = support::reader::serve_rest_hub("reader-test-only-key", support::HUB_A).await;
+    let client = |key: &str| {
+        Arc::new(
+            banto_tagclient::RestClient::with_request_timeout(
+                banto_tagclient::Endpoint::new(format!("http://{addr}")).unwrap(),
+                banto_tagclient::SecretApiKey::new(key.into()).unwrap(),
+                Duration::from_secs(5),
+            )
+            .unwrap(),
+        )
+    };
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let good = client("reader-test-only-key");
+    let reader = RestHubReader::new(Arc::new(move || Some(Arc::clone(&good))));
+    core.set_hub_reader(Some(Arc::new(reader)));
+    let read = core
+        .client()
+        .hub_read(&read_request(&["T1", "T3"]))
+        .await
+        .expect("read");
+    assert_eq!(read.hub_id, support::HUB_A);
+    assert_eq!(read.catalog.tags.len(), 2);
+    let names: Vec<&str> = read.values.values.iter().map(|v| v.tag.as_str()).collect();
+    assert_eq!(names, ["T1", "T3"]);
+
+    let wrong = client("another-test-only-key");
+    let reader = RestHubReader::new(Arc::new(move || Some(Arc::clone(&wrong))));
+    core.set_hub_reader(Some(Arc::new(reader)));
+    let error = refused(core.client().hub_catalog().await, "a refused key");
+    assert_eq!(error.code, ErrorCode::HubKeyInvalid);
+
+    // Nothing listens there any more: out of reach, not unsupported.
+    let closed = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap()
+    };
+    let gone = Arc::new(
+        banto_tagclient::RestClient::with_request_timeout(
+            banto_tagclient::Endpoint::new(format!("http://{closed}")).unwrap(),
+            banto_tagclient::SecretApiKey::new("reader-test-only-key".into()).unwrap(),
+            Duration::from_secs(5),
+        )
+        .unwrap(),
+    );
+    let reader = RestHubReader::new(Arc::new(move || Some(Arc::clone(&gone))));
+    core.set_hub_reader(Some(Arc::new(reader)));
+    let error = refused(core.client().hub_catalog().await, "nothing listens");
+    assert_eq!(error.code, ErrorCode::HubUnreachable);
+    core.stop();
 }

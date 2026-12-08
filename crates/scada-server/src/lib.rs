@@ -14,7 +14,11 @@
 //! fingerprint (design §5.1, S9b-4a). Writes go to the Hub through the
 //! server ([`ServerClient::write`], S9b-5a, design §6): under one
 //! server-wide gate with the tag operations, recorded in `relay.db` before
-//! they are sent.
+//! they are sent. The server reads the Hub with one reader
+//! ([`ServerCore::set_hub_reader`], PR-R1): a watch keeps its [`HubLink`]
+//! in the status and the subscription, and terminals ask the Hub's catalog
+//! and values through the server ([`ServerClient::hub_catalog`],
+//! [`ServerClient::hub_read`]), each answer tied to the Hub's `hub_id`.
 
 mod api;
 mod client;
@@ -24,6 +28,7 @@ mod error;
 mod exclusive;
 pub mod http;
 mod http_client;
+mod hub_read;
 mod ids;
 mod lan;
 mod launch;
@@ -38,14 +43,18 @@ mod terminals;
 mod tls;
 
 pub use api::{
-    IdentityResponse, ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse,
-    WriterStatus,
+    HubLink, HubLinkState, IdentityResponse, ServerEvent, ServerPhase, ServerState, StateChange,
+    StatusResponse, WriterStatus,
 };
 pub use client::{EventStream, InProcessClient, InProcessEvents, ServerClient};
 pub use core::{ServerConfig, ServerCore, Subscription, DEFAULT_EVENT_CAPACITY};
 pub use cursor::{CursorStep, ResnapshotReason, SubscriptionCursor};
 pub use error::{ErrorBody, ErrorCode, ServerError};
 pub use http_client::{HttpClient, HttpEvents, REQUEST_TIMEOUT, WRITE_REQUEST_TIMEOUT};
+pub use hub_read::{
+    HubCatalog, HubRead, HubReadClient, HubReadError, HubReadFuture, HubReadRequest, HubReader,
+    RestHubReader, HUB_QUERY_TIMEOUT, HUB_WATCH_INTERVAL, MAX_HUB_READ_TAGS,
+};
 pub use ids::{InstanceId, RelayId, ServiceId, TagId, TerminalId};
 pub use lan::{LanListen, DEFAULT_LAN_PORT, LAN_LISTEN_FILE};
 pub use launch::{

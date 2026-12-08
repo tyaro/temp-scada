@@ -7,6 +7,7 @@
 use crate::client::{InProcessClient, ServerClient};
 use crate::error::ServerError;
 use crate::http_client::HttpClient;
+use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
 use crate::relay::{WriteRequest, WriteResult};
 use crate::tagout::{CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck};
 
@@ -52,6 +53,20 @@ impl TerminalClient {
         match self {
             Self::Embedded(client) => client.write(request).await,
             Self::Shared(client) => client.write(request).await,
+        }
+    }
+
+    pub async fn hub_catalog(&self) -> Result<HubCatalog, ServerError> {
+        match self {
+            Self::Embedded(client) => client.hub_catalog().await,
+            Self::Shared(client) => client.hub_catalog().await,
+        }
+    }
+
+    pub async fn hub_read(&self, request: &HubReadRequest) -> Result<HubRead, ServerError> {
+        match self {
+            Self::Embedded(client) => client.hub_read(request).await,
+            Self::Shared(client) => client.hub_read(request).await,
         }
     }
 

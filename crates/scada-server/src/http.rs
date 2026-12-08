@@ -17,6 +17,8 @@
 //! | `POST /api/v1/tagout/check`        | `Authorization: Bearer <key>`  |
 //! | `GET /api/v1/tagout/history?limit` | `Authorization: Bearer <key>`  |
 //! | `POST /api/v1/writes`              | `Authorization: Bearer <key>`  |
+//! | `GET /api/v1/hub/catalog`          | `Authorization: Bearer <key>`  |
+//! | `POST /api/v1/hub/read`            | `Authorization: Bearer <key>`  |
 //!
 //! The tag-out routes (#315 T1b) record the terminal by the name the server
 //! registered it with. The key is checked from the request's head before the
@@ -54,6 +56,7 @@ use tokio::sync::watch;
 
 use crate::core::{Shared, Subscription};
 use crate::error::{ErrorCode, ServerError};
+use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
 use crate::ids::TerminalId;
 use crate::relay::{relay_write, WriteRequest, WriteResult};
 use crate::tagout::{
@@ -76,6 +79,8 @@ pub const TAGOUT_REMOVE_PATH: &str = "/api/v1/tagout/remove";
 pub const TAGOUT_CHECK_PATH: &str = "/api/v1/tagout/check";
 pub const TAGOUT_HISTORY_PATH: &str = "/api/v1/tagout/history";
 pub const WRITES_PATH: &str = "/api/v1/writes";
+pub const HUB_CATALOG_PATH: &str = "/api/v1/hub/catalog";
+pub const HUB_READ_PATH: &str = "/api/v1/hub/read";
 /// The rows of the history when the request names no `limit`.
 pub const DEFAULT_TAG_HISTORY_ROWS: u32 = 100;
 
@@ -102,6 +107,8 @@ fn routes(with_status: Router<Arc<Shared>>, core: &ServerCore) -> Router {
         .route(TAGOUT_CHECK_PATH, post(check_write))
         .route(TAGOUT_HISTORY_PATH, get(tag_history))
         .route(WRITES_PATH, post(write))
+        .route(HUB_CATALOG_PATH, get(hub_catalog))
+        .route(HUB_READ_PATH, post(hub_read))
         .with_state(core.shared())
 }
 
@@ -117,12 +124,18 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         | ErrorCode::TagChanged
         | ErrorCode::AlreadyRelayed
         | ErrorCode::HubMismatch
+        | ErrorCode::HubChanged
         | ErrorCode::ProjectChanged => StatusCode::CONFLICT,
         ErrorCode::UnknownEquipment => StatusCode::NOT_FOUND,
         ErrorCode::AuthUnavailable => StatusCode::FORBIDDEN,
-        ErrorCode::TagUnknown | ErrorCode::HubUnavailable | ErrorCode::SectionTimeout => {
-            StatusCode::SERVICE_UNAVAILABLE
-        }
+        ErrorCode::TagUnknown
+        | ErrorCode::HubUnavailable
+        | ErrorCode::SectionTimeout
+        | ErrorCode::HubUnreachable
+        | ErrorCode::HubKeyInvalid
+        | ErrorCode::HubUnsupported
+        | ErrorCode::HubUnidentified
+        | ErrorCode::HubNoReader => StatusCode::SERVICE_UNAVAILABLE,
         ErrorCode::WriteUncertain => StatusCode::BAD_GATEWAY,
         ErrorCode::RecordFailed => StatusCode::INTERNAL_SERVER_ERROR,
         ErrorCode::ServerStopped | ErrorCode::Unreachable => StatusCode::SERVICE_UNAVAILABLE,
@@ -269,6 +282,24 @@ async fn write(
     let caller = Caller::Terminal(terminal);
     let request = json_body(body)?;
     Ok(Json(relay_write(shared, &caller, request).await?))
+}
+
+/// Reads the Hub's catalog through the server (PR-R1).
+async fn hub_catalog(
+    State(shared): State<Arc<Shared>>,
+    _: Authenticated,
+) -> Result<Json<HubCatalog>, ApiError> {
+    Ok(Json(shared.hub_catalog().await?))
+}
+
+/// Reads tags of the Hub through the server (PR-R1). The key is checked
+/// from the head before the body is read.
+async fn hub_read(
+    State(shared): State<Arc<Shared>>,
+    _: Authenticated,
+    body: Result<Json<HubReadRequest>, JsonRejection>,
+) -> Result<Json<HubRead>, ApiError> {
+    Ok(Json(shared.hub_read(&json_body(body)?).await?))
 }
 
 async fn tag_history(
