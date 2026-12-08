@@ -72,6 +72,9 @@ pub fn local_read_keys() -> Arc<dyn KeyStore> {
 /// applied again (Runtime's Hub connection or the next start).
 pub struct AppliedHubRead {
     endpoint: String,
+    /// The read key copied with the record; `None` when it was missing or
+    /// invalid. Compared by [`Self::matches_saved`], never returned.
+    key: Option<String>,
     frozen: Bootstrapper,
 }
 
@@ -83,13 +86,15 @@ impl AppliedHubRead {
         use banto_hub_bootstrap::state::memory::{MemoryKeyStore, MemoryState};
         let record = bootstrap.record().ok().flatten()?;
         let frozen_keys = MemoryKeyStore::new();
-        if let Ok(Some(key)) = keys.get(&record.keyring_account) {
-            frozen_keys.set(&record.keyring_account, &key).ok()?;
+        let key = keys.get(&record.keyring_account).ok().flatten();
+        if let Some(key) = &key {
+            frozen_keys.set(&record.keyring_account, key).ok()?;
         }
         let state = MemoryState::new();
         state.save(&record).ok()?;
         Some(Self {
             endpoint: record.endpoint,
+            key,
             // The same construction as `local_bootstrap` (plain HTTP, no
             // pin): only `rest_client` is called on it.
             frozen: Bootstrapper::new(
@@ -103,6 +108,18 @@ impl AppliedHubRead {
 
     pub fn endpoint(&self) -> &str {
         &self.endpoint
+    }
+
+    /// Whether the saved record of `bootstrap` and the key `keys` holds for
+    /// it now are the copy: the same endpoint and the same read key (both
+    /// missing counts as the same, a key given later or changed does not).
+    /// `false` with no readable record. The key is compared here only.
+    pub fn matches_saved(&self, bootstrap: &Bootstrapper, keys: &dyn KeyStore) -> bool {
+        let Some(record) = bootstrap.record().ok().flatten() else {
+            return false;
+        };
+        record.endpoint == self.endpoint
+            && keys.get(&record.keyring_account).ok().flatten() == self.key
     }
 
     /// A new client of the copied endpoint and key.

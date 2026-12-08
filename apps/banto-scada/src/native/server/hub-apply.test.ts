@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createHubApplyHost,
   hubApplyConfirmText,
+  hubApplyDiffText,
   hubApplyNeeded,
   hubApplyReasonText,
   hubAppliedText,
@@ -17,7 +18,13 @@ const view = (
   appliedEndpoint: string | null,
   savedEndpoint: string | null,
   writeKeyEndpoint: string | null = null,
-): HubApplyView => ({ appliedEndpoint, savedEndpoint, writeKeyEndpoint });
+  savedMatchesApplied: boolean = appliedEndpoint === savedEndpoint,
+): HubApplyView => ({
+  appliedEndpoint,
+  savedEndpoint,
+  writeKeyEndpoint,
+  savedMatchesApplied,
+});
 
 describe("hub apply (PR-E2)", () => {
   it("asks for the application only when the saved Hub differs", () => {
@@ -26,6 +33,18 @@ describe("hub apply (PR-E2)", () => {
     expect(hubApplyNeeded(view(null, B))).toBe(true);
     expect(hubApplyNeeded(view(A, null))).toBe(false);
     expect(hubApplyNeeded(null)).toBe(false);
+  });
+
+  it("asks for the application when only the read key differs", () => {
+    const same = view(A, A, A, false);
+    expect(hubApplyNeeded(same)).toBe(true);
+    expect(hubApplyDiffText(same)).toContain("読み用キー");
+    expect(hubApplyDiffText(same)).toContain("違います");
+    expect(hubApplyDiffText(view(A, B))).not.toContain("読み用キー");
+    const text = hubApplyConfirmText(same);
+    expect(text).toContain("同じ Hub のまま、新しい記録で読み直します");
+    expect(text).not.toContain("の先が");
+    expect(hubApplyNeeded(view(A, A, A, true))).toBe(false);
   });
 
   it("warns that a Hub without its write key cannot be written", () => {

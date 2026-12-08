@@ -1054,7 +1054,7 @@ fn an_editor_applies_the_saved_hub_on_request() {
     };
     assert_eq!(
         view("applied A"),
-        json!({"appliedEndpoint": a.url, "savedEndpoint": a.url, "writeKeyEndpoint": a.url})
+        json!({"appliedEndpoint": a.url, "savedEndpoint": a.url, "writeKeyEndpoint": a.url, "savedMatchesApplied": true})
     );
 
     // Editor tries B: saved, not applied. The server stays on A.
@@ -1063,7 +1063,7 @@ fn an_editor_applies_the_saved_hub_on_request() {
     crate::mode_tests::invoke(&webview, "hub_connect", json!({"endpoint": b.url})).unwrap();
     assert_eq!(
         view("saved B"),
-        json!({"appliedEndpoint": a.url, "savedEndpoint": b.url, "writeKeyEndpoint": a.url})
+        json!({"appliedEndpoint": a.url, "savedEndpoint": b.url, "writeKeyEndpoint": a.url, "savedMatchesApplied": false})
     );
     let still = connected_to(&webview, HUB_ID);
     assert_eq!(still["writer"], "ready", "{still}");
@@ -1072,7 +1072,9 @@ fn an_editor_applies_the_saved_hub_on_request() {
     let applied = crate::mode_tests::invoke(&webview, "server_hub_apply", json!({}));
     assert_eq!(
         applied,
-        Ok(json!({"appliedEndpoint": b.url, "savedEndpoint": b.url, "writeKeyEndpoint": a.url}))
+        Ok(
+            json!({"appliedEndpoint": b.url, "savedEndpoint": b.url, "writeKeyEndpoint": a.url, "savedMatchesApplied": true})
+        )
     );
     let now = connected_to(&webview, HUB_B);
     assert_eq!(now["writer"], "no_writer", "{now}");
@@ -1099,6 +1101,52 @@ fn an_editor_applies_the_saved_hub_on_request() {
     assert_eq!(writes.len(), 1, "{writes:?}");
     assert_eq!(writes[0].1, WRITE_KEY);
     assert!(a.writes().is_empty(), "A got a write");
+
+    tauri::async_runtime::block_on(server.stop());
+}
+
+/// PR-E2 (#521 Codex): a read key issued again for the same endpoint is a
+/// difference too, in both directions (a key missing at the capture, a key
+/// changed), and the key itself never leaves Rust.
+#[test]
+fn a_read_key_issued_again_for_the_same_endpoint_is_a_difference() {
+    let a = tauri::async_runtime::block_on(MockHub::start_as(HUB_ID, 0.0));
+    let dir = crate::mode_tests::TempDir::new();
+    let (app, webview) = crate::mode_tests::app(&dir, crate::app_mode::AppMode::Editor, "editor");
+    let host = app.state::<NativeHost>();
+    let operations = app.state::<operation::OperationState>();
+    let server = app.state::<crate::server::ServerHost>();
+    let view = || crate::mode_tests::invoke(&webview, "server_hub_applied", json!({})).unwrap();
+    tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&a.url, KEY.to_owned()))
+        .unwrap();
+    // The key is lost before the application: the copy has no key.
+    let account = host.bootstrap.record().unwrap().unwrap().keyring_account;
+    host.read_keys.delete(&account).unwrap();
+    tauri::async_runtime::block_on(operation::apply_hub_record(&operations, &server, &host));
+    assert_eq!(view()["savedMatchesApplied"], json!(true));
+
+    // The same endpoint gets a key (as `hub_connect` issues it): different.
+    tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&a.url, KEY.to_owned()))
+        .unwrap();
+    let after = view();
+    assert_eq!(after["appliedEndpoint"], after["savedEndpoint"]);
+    assert_eq!(after["savedMatchesApplied"], json!(false));
+    let text = after.to_string();
+    assert!(!text.contains(KEY) && !text.contains(ROTATED_KEY), "{text}");
+    let applied = crate::mode_tests::invoke(&webview, "server_hub_apply", json!({})).unwrap();
+    assert_eq!(applied["savedMatchesApplied"], json!(true));
+    assert!(!applied.to_string().contains(KEY));
+
+    // A key changed under the same endpoint: different, then the same.
+    tauri::async_runtime::block_on(
+        host.bootstrap
+            .adopt_manual_key(&a.url, ROTATED_KEY.to_owned()),
+    )
+    .unwrap();
+    assert_eq!(view()["savedMatchesApplied"], json!(false));
+    let applied = crate::mode_tests::invoke(&webview, "server_hub_apply", json!({})).unwrap();
+    assert_eq!(applied["savedMatchesApplied"], json!(true));
+    assert!(!applied.to_string().contains(ROTATED_KEY));
 
     tauri::async_runtime::block_on(server.stop());
 }

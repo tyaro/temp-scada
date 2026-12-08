@@ -39,7 +39,8 @@ pub(crate) const NO_SAVED_HUB: &str = "no_saved_hub";
 /// The saved Hub record could not be read.
 pub(crate) const SAVED_HUB_UNREADABLE: &str = "saved_hub_unreadable";
 
-/// The applied and the saved Hub of the server's terminal. Endpoints only.
+/// The applied and the saved Hub of the server's terminal. Endpoints and
+/// whether they match; never a key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HubApplyView {
@@ -51,6 +52,10 @@ pub struct HubApplyView {
     /// The endpoint the registered write key is for; `None` when no key is
     /// registered or the record is not open.
     write_key_endpoint: Option<String>,
+    /// Whether the saved record (endpoint and read key) is the copy the
+    /// server uses. The key is compared here and never returned: a key
+    /// issued again for the same endpoint is a difference too.
+    saved_matches_applied: bool,
 }
 
 async fn view(server: &ServerHost, host: &NativeHost, operations: &OperationState) -> HubApplyView {
@@ -65,6 +70,9 @@ async fn view(server: &ServerHost, host: &NativeHost, operations: &OperationStat
             .flatten()
             .map(|record| record.endpoint),
         write_key_endpoint: operations.log().ok().and_then(|log| log.key_endpoint()),
+        saved_matches_applied: server
+            .applied()
+            .is_some_and(|applied| applied.matches_saved(&host.bootstrap, host.read_keys.as_ref())),
     }
 }
 

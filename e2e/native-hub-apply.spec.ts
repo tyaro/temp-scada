@@ -12,6 +12,8 @@ interface Mock {
   saved: string | null;
   key: string | null;
   refuse?: string;
+  /** The saved record differs in its read key only (the endpoint is the same). */
+  keyDiffers?: boolean;
 }
 
 async function open(page: Page, mock: Mock) {
@@ -23,6 +25,7 @@ async function open(page: Page, mock: Mock) {
       appliedEndpoint: state.applied,
       savedEndpoint: state.saved,
       writeKeyEndpoint: state.key,
+      savedMatchesApplied: state.applied === state.saved && !state.keyDiffers,
     });
     Object.defineProperty(window, "__TAURI_INTERNALS__", {
       value: {
@@ -36,6 +39,7 @@ async function open(page: Page, mock: Mock) {
           if (command === "server_hub_apply") {
             if (state.refuse) throw state.refuse;
             state.applied = state.saved;
+            state.keyDiffers = false;
             return view();
           }
           throw new Error(`Unexpected command: ${command}`);
@@ -71,6 +75,29 @@ test("no apply button while the saved Hub is the applied one", async ({
     `運用に適用済み: ${A}`,
   );
   await expect(applyButton(page)).toHaveCount(0);
+});
+
+test("a read key issued again for the same endpoint can be applied", async ({
+  page,
+}) => {
+  await open(page, { applied: A, saved: A, key: A, keyDiffers: true });
+  await expect(page.locator("[data-hub-apply-same]")).toHaveCount(0);
+  await expect(page.locator("[data-hub-apply-diff]")).toContainText(
+    "保存済みの記録（読み用キー）が運用に適用済みのものと違います",
+  );
+  await applyButton(page).click();
+  const dialog = page.getByRole("alertdialog", { name: "Hub を運用に適用" });
+  await expect(dialog).toContainText(
+    "server の読取りと書込みの先は同じ Hub のまま、新しい記録で読み直します",
+  );
+  await expect(dialog).not.toContainText("の先が");
+  await dialog.getByRole("button", { name: "運用に適用", exact: true }).click();
+  await expect(page.locator("[data-hub-apply-result]")).toContainText(
+    `運用に適用しました: ${A}`,
+  );
+  await expect(applyButton(page)).toHaveCount(0);
+  await expect(page.locator("[data-hub-apply-same]")).toBeVisible();
+  expect(await applyCalls(page)).toBe(1);
 });
 
 test("the apply is confirmed with Cancel first and called once", async ({

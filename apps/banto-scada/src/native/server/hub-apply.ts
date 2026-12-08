@@ -19,6 +19,11 @@ export interface HubApplyView {
   savedEndpoint: string | null;
   /** 登録済みの書き用キーの接続先。無ければ null。 */
   writeKeyEndpoint: string | null;
+  /**
+   * 保存済みの記録（接続先と読み用キー）が server の使う写しと同じか。鍵は
+   * Rust の中で比べ、ここには真偽だけが届く。
+   */
+  savedMatchesApplied: boolean;
 }
 
 export interface HubApplyHost {
@@ -35,10 +40,15 @@ export function createHubApplyHost(invoke: Invoke): HubApplyHost {
 
 /** 保存済みの記録があり、適用済みと違う（「運用に適用」を出す）。 */
 export function hubApplyNeeded(view: HubApplyView | null | undefined): boolean {
+  return !!view && !!view.savedEndpoint && !view.savedMatchesApplied;
+}
+
+/** 接続先は同じで、読み用キーなどの記録だけが違う（番地は替わらない）。 */
+export function hubApplyKeyOnly(view: HubApplyView): boolean {
   return (
-    !!view &&
     !!view.savedEndpoint &&
-    view.savedEndpoint !== view.appliedEndpoint
+    !view.savedMatchesApplied &&
+    view.savedEndpoint === view.appliedEndpoint
   );
 }
 
@@ -56,6 +66,8 @@ export const WRITE_KEY_MISSING_TEXT =
 
 /** 差の説明（窓の中）。 */
 export function hubApplyDiffText(view: HubApplyView): string {
+  if (hubApplyKeyOnly(view))
+    return `保存済みの記録（読み用キー）が運用に適用済みのものと違います。接続先は同じ ${view.savedEndpoint} ですが、運用（server）は前の記録のまま読んでいます。`;
   const applied = view.appliedEndpoint ?? "なし";
   return `運用（server）は ${applied} を使っています。保存済みの接続先 ${view.savedEndpoint ?? "なし"} はまだ運用に適用されていません。`;
 }
@@ -63,7 +75,9 @@ export function hubApplyDiffText(view: HubApplyView): string {
 /** 確認の小窓の本文。 */
 export function hubApplyConfirmText(view: HubApplyView): string {
   const lines = [
-    `server の読取りと書込みの先が ${view.savedEndpoint ?? ""} に替わります。`,
+    hubApplyKeyOnly(view)
+      ? "server の読取りと書込みの先は同じ Hub のまま、新しい記録で読み直します。"
+      : `server の読取りと書込みの先が ${view.savedEndpoint ?? ""} に替わります。`,
     "共有の端末の表示と書込みもこの Hub に替わります。",
     "切替の間は書けません。確かめ中の書込みの確認は閉じます（R5）。",
   ];
