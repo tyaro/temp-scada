@@ -415,6 +415,14 @@ impl Fixture {
             write.clone(),
             hub.status_source(),
         ))));
+        // The server reads the same Hub (its link is the one a write is
+        // checked against before the send, §7.1 の 7): generation 1.
+        server.set_hub_reader(Some(Arc::new(scada_server::RestHubReader::new(
+            hub.status_source(),
+        ))));
+        // Read once, so the server's link is connected (generation 1)
+        // before the first write.
+        let _ = server.hub_catalog().await;
         let relay: Arc<dyn WriteRelay> = Arc::new(server.client());
         Self {
             hub,
@@ -447,7 +455,10 @@ impl Fixture {
                 project: &self.project,
             }),
             hub: HubAccess {
-                reader: Arc::new(hub_query::DirectHubQuery(self.read.clone())),
+                reader: Arc::new(hub_query::DirectHubQuery(
+                    self.read.clone(),
+                    self.server.instance_id(),
+                )),
                 subscribed_revision: Some(REVISION),
                 relay: Some(self.relay.clone()),
                 timeout: LONG,
@@ -462,7 +473,36 @@ impl Fixture {
     }
 
     async fn run(&self, request: &OperationWriteRequest) -> WriteResult {
-        operation_write(&self.context(), request).await
+        operation_write(&self.context(), &self.bound(request).await).await
+    }
+
+    /// What the screen's confirmation saw (§7.1 の 7): the server's start
+    /// and its Hub generation now, and the mock Hub's `hub_id` now (the
+    /// values the screen showed were read from it). Read without a Hub
+    /// request, so a test holding the Hub's catalog holds the write's own.
+    async fn seen(&self) -> HubBinding {
+        let generation = self.server.status().map(|s| s.hub.generation).unwrap_or(1);
+        HubBinding {
+            instance_id: self.server.instance_id().to_string(),
+            hub_id: self
+                .hub
+                .state
+                .hub_id
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| "no-hub-id".into()),
+            generation: Some(generation),
+        }
+    }
+
+    /// `request` with what the confirmation saw, unless it names its own.
+    async fn bound(&self, request: &OperationWriteRequest) -> OperationWriteRequest {
+        let mut request = request.clone();
+        if request.hub.is_none() {
+            request.hub = Some(self.seen().await);
+        }
+        request
     }
 
     async fn latest(&self, slot: &str) -> Option<(crate::operation_db::StoredRow, RecordState)> {
@@ -871,17 +911,17 @@ async fn the_hub_contract_and_the_server_are_required() {
     fx.hub_status(200, WITH_CONTRACT);
     let mut context = fx.context();
     context.hub.relay = None;
-    let result = operation_write(&context, &command).await;
+    let result = operation_write(&context, &fx.bound(&command).await).await;
     assert_eq!(result.reason.as_deref(), Some(reason::SERVER_UNAVAILABLE));
     // The server's reason comes before the Hub's (S9b-5 受入 気づき 1):
     // without a way to the server, a Hub that cannot be read is not named.
     context.hub.reader = no_server();
-    let result = operation_write(&context, &command).await;
+    let result = operation_write(&context, &fx.bound(&command).await).await;
     assert_eq!(result.reason.as_deref(), Some(reason::SERVER_UNAVAILABLE));
     // The Hub is read through the server only (PR-R4): a server that
     // cannot be asked for it is the server's reason, never the Hub's.
     context.hub.relay = Some(fx.relay.clone());
-    let result = operation_write(&context, &command).await;
+    let result = operation_write(&context, &fx.bound(&command).await).await;
     assert_eq!(result.reason.as_deref(), Some(reason::SERVER_UNAVAILABLE));
     assert!(fx.hub.writes().is_empty());
 }
@@ -895,7 +935,7 @@ async fn mode_auth_and_phase_are_checked_first() {
     fx.env.runtime.store(true, Ordering::SeqCst);
     let mut context = fx.context();
     context.auth = None;
-    let result = operation_write(&context, &command).await;
+    let result = operation_write(&context, &fx.bound(&command).await).await;
     assert_eq!(result.reason.as_deref(), Some(reason::AUTH_UNAVAILABLE));
     // Operation: only `equipment.operate` admits (O5), not the Admin role.
     fx.transition().await;
@@ -1428,7 +1468,7 @@ async fn assert_blocked(fx: &Fixture, context: ViewContext<'_>, code: &str, phas
         project: context.project,
         hub: context.hub,
     };
-    let result = operation_write(&write, &button("command", 0, json!(true))).await;
+    let result = operation_write(&write, &fx.bound(&button("command", 0, json!(true))).await).await;
     assert_eq!(result.reason.as_deref(), Some(code), "{result:?}");
 }
 
@@ -1734,7 +1774,7 @@ async fn the_condition_is_checked_after_the_permission_and_before_the_value() {
     // Without the server the condition cannot be read.
     let mut context = fx.context();
     context.hub.reader = no_server();
-    let result = operation_write(&context, &gated("10", json!(10))).await;
+    let result = operation_write(&context, &fx.bound(&gated("10", json!(10))).await).await;
     assert_eq!(result.reason.as_deref(), Some(reason::CONDITION_NOT_MET));
     assert!(fx.hub.writes().is_empty());
     // A slot without `when` is not read against it.

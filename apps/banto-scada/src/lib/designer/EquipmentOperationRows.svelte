@@ -7,13 +7,17 @@
   import {
     buildOperationRequest,
     checkOperationInput,
+    confirmationBinding,
     confirmationContent,
+    confirmationStale,
     operationRows,
+    STALE_CONFIRMATION_TEXT,
     isModeRow,
     reasonText,
     selectedButtonIndex,
     stepOperationInput,
     type ConfirmationContent,
+    type HubBinding,
     type OperationChoice,
     type OperationRow,
   } from "../operation";
@@ -82,6 +86,8 @@
     choice: OperationChoice;
     expectedValue: boolean | number;
     content: ConfirmationContent;
+    /** 開いたときの読取りの Hub（§7.1 の 7）。模擬では無い。 */
+    hub: HubBinding | undefined;
   } | null>(null);
   let cancelButton = $state<HTMLButtonElement>();
   /**
@@ -316,11 +322,15 @@
       inputErrors[row.slotName] = undefined;
       expectedValue = parsed.value;
     }
+    // 確認は開いたときの読取りの Hub に結び付ける。保留なら開かない（§7.1 の 7）。
+    const hub = confirmationBinding(host);
+    if (hub === null) return;
     pending = {
       row,
       choice,
       expectedValue,
       content: confirmationContent(equipment, row, current(row), choice),
+      hub,
     };
     // Modal は開いたときに先頭（×）へ移す。既定のボタンは「取消」（§8）。
     await tick();
@@ -353,9 +363,28 @@
     return inputErrors[slot];
   }
 
+  /** 確認の間に Hub が変わった: 小窓を閉じ、送らずに理由を出す（新しい値で確認し直す）。 */
+  function closeStale(target: NonNullable<typeof pending>) {
+    pending = null;
+    answers[target.row.slotName] = {
+      kind: "error",
+      message: STALE_CONFIRMATION_TEXT,
+      value: target.expectedValue,
+    };
+  }
+  $effect(() => {
+    const target = pending;
+    if (target && confirmationStale(host, target.hub))
+      untrack(() => closeStale(target));
+  });
+
   async function execute() {
     const target = pending;
     if (!target || !placement || sending) return;
+    if (confirmationStale(host, target.hub)) {
+      closeStale(target);
+      return;
+    }
     pending = null;
     sending = true;
     keepFocusInside();
@@ -371,6 +400,7 @@
           slotName: slot,
           choice: target.choice,
           expectedValue: target.expectedValue,
+          hub: target.hub,
         }),
       );
       answers[slot] = { kind: "result", result, atMs: Date.now() };

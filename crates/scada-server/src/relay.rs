@@ -10,12 +10,18 @@
 //!    refused unsent),
 //! 3. the `pending` row of the relay record (log-before-send; a row that
 //!    cannot be stored is `record_failed`, unsent),
-//! 4. the Hub check, right before the Hub request (#503 P2): the `hub_id`
-//!    of the Hub the terminal checked the write against
-//!    ([`WriteRequest::hub_id`]) must be the `hub_id` the writer's Hub
-//!    answers now ([`HubWriter::hub_id`], asked on every write within the
-//!    section bound, compared by [`same_hub_id`]). A Hub that cannot be
-//!    asked is `hub_unavailable`; another id, or none on either side, is
+//! 4. the Hub check, right before the Hub request (#503 P2, §7.1 の 7 of
+//!    the terminal connection design): the request names what the
+//!    terminal's confirmation saw ([`WriteRequest::instance_id`],
+//!    [`WriteRequest::hub_id`], [`WriteRequest::hub_generation`]). The
+//!    server's `instanceId`, its [`HubLink`] (connected, the same `hub_id`
+//!    and generation) and the `hub_id` the writer's Hub answers now
+//!    ([`HubWriter::hub_id`], asked on every write within the section
+//!    bound) must all match it ([`same_hub_id`]); the link is read again
+//!    after the writer's answer, the last step before the request. A
+//!    writer that cannot be asked is `hub_unavailable`; any difference
+//!    (another start of the server, another Hub, another generation, a
+//!    link not connected, a writer's Hub other than the reader's) is
 //!    `hub_mismatch`. Both close the `pending` row `refused`, unsent
 //!    (S9b-5b). A Hub swapped behind the same address between this answer
 //!    and the request is a known limit until the Hub checks an expected
@@ -56,9 +62,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
+use crate::api::{HubLink, HubLinkState};
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
-use crate::ids::RelayId;
+use crate::ids::{InstanceId, RelayId};
 use crate::relay_log::NewRow;
 use crate::tagout::{valid_field, Caller, CheckWrite, WriteCheck};
 
@@ -109,13 +116,20 @@ pub struct WriteRequest {
     pub correlation_id: String,
     /// The user name as the terminal claims it (§6-6).
     pub user: String,
-    /// The `hub_id` (`GET /api/v1/status`, upstream #1295) of the Hub the
-    /// terminal checked the write against, read with its read connection
-    /// for this write (S9b-5b). The server sends nothing unless its writer's
-    /// Hub answers the same id ([`same_hub_id`]); a blank one is refused
-    /// (`hub_mismatch`).
-    #[serde(default)]
+    /// The server's start (`instanceId`, as the values the confirmation
+    /// showed carried it, §3.2) the terminal's confirmation saw (§7.1 の
+    /// 7). Another one (the server restarted since the confirmation) is
+    /// refused unsent (`hub_mismatch`).
+    pub instance_id: InstanceId,
+    /// The `hub_id` of the values and catalog the confirmation saw (§3.1,
+    /// #510 owner), never one asked again for the send. The server sends
+    /// nothing unless its link and its writer's Hub name the same id
+    /// ([`same_hub_id`]); a blank one is `invalid_request`.
     pub hub_id: String,
+    /// The server's Hub generation ([`HubLink::generation`]) of the values
+    /// the confirmation saw: a Hub met again under the same `hub_id` has
+    /// another one, so an older confirmation is refused (`hub_mismatch`).
+    pub hub_generation: u64,
 }
 
 /// Whether two `hub_id`s name one Hub (S9b-5b): equal after trimming,
@@ -557,15 +571,28 @@ async fn section(
         Err(ServerError::new(code, message))
     };
     // (c) The Hub check, the last step before the Hub request so the gap
-    // between them is as small as the server can make it (#503 P2): the
-    // Hub the terminal checked (value, permission, catalog) must be the
-    // one the writer writes to, so a tag of the same name on another
-    // plant's Hub is never written. The writer's Hub is asked its
-    // `hub_id` now, within the section bound. Known limit: a Hub swapped
-    // behind the same address between this answer and the request below
-    // receives the write if the key is valid there; only the Hub checking
-    // an expected `hub_id` on the write closes it (upstream; deferred to
-    // the Hub redundancy work, design §7 (7)(d)).
+    // between them is as small as the server can make it (#503 P2, §7.1
+    // の 7): the Hub the terminal's confirmation saw (its values, the
+    // catalog its host checked) must be the one the server reads now, of
+    // the same server start and generation, and the one the writer writes
+    // to, so a tag of the same name on another plant's Hub, or a
+    // confirmation older than a reconnection or a restart, is never
+    // written. The writer's Hub is asked its `hub_id` now, within the
+    // section bound, and the link is read again after its answer. Known
+    // limit: a Hub swapped behind the same address between this answer
+    // and the request below receives the write if the key is valid there;
+    // only the Hub checking an expected `hub_id` on the write closes it
+    // (upstream; deferred to the Hub redundancy work, design §7 (7)(d)).
+    let mismatch = |pass: GatePass| {
+        close_unsent(
+            pass,
+            ErrorCode::HubMismatch,
+            "the confirmation saw another Hub, Hub generation or server start than the server writes to now; the write was not sent".into(),
+        )
+    };
+    if !bound_to(&request, shared.instance_id(), &shared.hub_side().link()) {
+        return mismatch(pass);
+    }
     let remaining = shared.section_bound().saturating_sub(started.elapsed());
     let writes_to = match tokio::time::timeout(remaining, writer.hub_id()).await {
         Ok(Ok(id)) => id,
@@ -584,12 +611,10 @@ async fn section(
             );
         }
     };
-    if !writes_to.is_some_and(|writes| same_hub_id(&request.hub_id, &writes)) {
-        return close_unsent(
-            pass,
-            ErrorCode::HubMismatch,
-            "the terminal checked the write against another Hub than the server writes to; the write was not sent".into(),
-        );
+    if !writes_to.is_some_and(|writes| same_hub_id(&request.hub_id, &writes))
+        || !bound_to(&request, shared.instance_id(), &shared.hub_side().link())
+    {
+        return mismatch(pass);
     }
     // (d) The Hub request, until its answer or the bound. No request starts
     // once the bound has run out (a slow record): the row is closed unsent.
@@ -645,12 +670,26 @@ async fn section(
     })
 }
 
+/// Whether the confirmation of `request` saw this start of the server
+/// (`instance`) and the Hub of `link` as it is now: connected, the same
+/// `hub_id` and the same generation (§7.1 の 7).
+fn bound_to(request: &WriteRequest, instance: InstanceId, link: &HubLink) -> bool {
+    request.instance_id == instance
+        && link.state == HubLinkState::Connected
+        && link.generation == request.hub_generation
+        && link
+            .hub_id
+            .as_deref()
+            .is_some_and(|now| same_hub_id(&request.hub_id, now))
+}
+
 fn valid_request(request: &WriteRequest) -> Result<(), ServerError> {
     for (name, value) in [
         ("projectId", &request.project_id),
         ("projectDigest", &request.project_digest),
         ("equipmentId", &request.equipment_id),
         ("target", &request.target),
+        ("hubId", &request.hub_id),
     ] {
         if valid_field(name, value)?.trim().is_empty() {
             return Err(invalid(format!("{name} must not be blank")));

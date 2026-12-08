@@ -45,7 +45,7 @@ impl Fixture {
     ) -> WriteResult {
         let mut context = self.context();
         context.hub.relay = Some(relay);
-        operation_write(&context, request).await
+        operation_write(&context, &self.bound(request).await).await
     }
 }
 
@@ -413,8 +413,27 @@ async fn a_hub_swapped_between_the_catalog_and_the_id_check_is_never_written() {
     assert_stopped_before_sending(&fx, &swapped, reason::HUB_MISMATCH).await;
     assert!(fx.relay_records().is_empty(), "the server was asked");
 
-    // The next write checks the new Hub from the start: sent once.
-    let result = fx.run(&button("command", 0, json!(true))).await;
+    // A confirmation still bound to the old Hub is not sent (§7.1 の 7):
+    // the server's link moves to the new Hub as it reads it.
+    let old = fx.bound(&button("command", 0, json!(true))).await;
+    fx.server.hub_catalog().await.expect("the new Hub");
+    let mut context = fx.context();
+    context.hub.reader = Arc::new(fx.server.client());
+    let stale = operation_write(&context, &old).await;
+    assert_eq!(
+        stale.reason.as_deref(),
+        Some(reason::HUB_MISMATCH),
+        "{stale:?}"
+    );
+    assert!(fx.hub.writes().is_empty());
+
+    // Confirmed again on the new Hub's values (a new snapshot from the
+    // server), the next write checks the new Hub from the start: sent once.
+    let result = operation_write(
+        &context,
+        &fx.bound(&button("command", 0, json!(true))).await,
+    )
+    .await;
     assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
     assert_eq!(fx.hub.writes().len(), 1);
 }
@@ -487,7 +506,11 @@ async fn a_shared_terminal_without_a_hub_connection_writes_through_the_server() 
     })
     .await;
     assert_eq!(view.blocked, None, "{view:?}");
-    let result = operation_write(&shared_context(), &button("command", 0, json!(true))).await;
+    let result = operation_write(
+        &shared_context(),
+        &fx.bound(&button("command", 0, json!(true))).await,
+    )
+    .await;
     assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
     assert_eq!(fx.hub.writes().len(), 1);
     assert_eq!(fx.relay_records().len(), 1);
@@ -522,7 +545,7 @@ async fn a_shared_terminals_record_names_the_hub_the_server_sent_to() {
     };
     for (case, index, value) in [("no setting", 0, true), ("old setting A", 1, false)] {
         let request = button("command", index, json!(value));
-        let result = operation_write(&shared_context(), &request).await;
+        let result = operation_write(&shared_context(), &fx.bound(&request).await).await;
         assert_eq!(result.outcome, Outcome::Ok, "{case}: {result:?}");
         let id = result.record_id.clone().unwrap();
         let (row, _) = fx.latest("command").await.unwrap();

@@ -172,6 +172,18 @@ pub(super) fn button(slot: &str, index: u64, expected: Value) -> OperationWriteR
         input: None,
         expected_value: expected,
         cell: None,
+        // The fixture binds it to what the server answers (`Fixture::bound`).
+        hub: None,
+    }
+}
+
+/// A well-formed binding of a confirmation (§7.1 の 7) for the shape
+/// checks; the flow tests bind to their server (`Fixture::bound`).
+pub(super) fn seen_binding() -> HubBinding {
+    HubBinding {
+        instance_id: "0190a0b0-0000-7000-8000-0000000000aa".into(),
+        hub_id: "0b1f9c1e-5d5a-4d57-8f0e-3b1a2c4d5e6f".into(),
+        generation: Some(1),
     }
 }
 
@@ -201,12 +213,22 @@ fn resolve_with(
 fn the_request_deserializes_from_the_webview_shape() {
     let request: OperationWriteRequest = serde_json::from_value(json!({
         "projectId": "p", "projectDigest": "d", "screenId": "s", "objectId": "o",
-        "equipmentId": "e", "slotName": "speedSp", "input": "12.5", "expectedValue": 12.5
+        "equipmentId": "e", "slotName": "speedSp", "input": "12.5", "expectedValue": 12.5,
+        "hub": {
+            "instanceId": "0190a0b0-0000-7000-8000-0000000000aa",
+            "hubId": "0b1f9c1e-5d5a-4d57-8f0e-3b1a2c4d5e6f",
+            "generation": 3
+        }
     }))
     .unwrap();
     assert_eq!(request.input.as_deref(), Some("12.5"));
     assert_eq!(request.button_index, None);
     assert!(check_shape(&request).is_ok());
+    let bound = request.hub.as_ref().and_then(HubBinding::bound).unwrap();
+    assert_eq!(
+        (bound.hub_id.as_str(), bound.generation),
+        ("0b1f9c1e-5d5a-4d57-8f0e-3b1a2c4d5e6f", 3)
+    );
     // An external name is never part of the request.
     assert!(serde_json::from_value::<OperationWriteRequest>(json!({
         "projectId": "p", "projectDigest": "d", "screenId": "s", "objectId": "o",
@@ -218,7 +240,10 @@ fn the_request_deserializes_from_the_webview_shape() {
 
 #[test]
 fn ids_are_1_to_128_characters_and_one_choice_is_given() {
-    let ok = button("command", 0, json!(true));
+    let ok = OperationWriteRequest {
+        hub: Some(seen_binding()),
+        ..button("command", 0, json!(true))
+    };
     assert!(check_shape(&ok).is_ok());
     let long = "あ".repeat(MAX_ID_CHARS);
     assert!(check_shape(&OperationWriteRequest {
@@ -249,6 +274,40 @@ fn ids_are_1_to_128_characters_and_one_choice_is_given() {
             ..ok.clone()
         },
     ] {
+        assert!(check_shape(&broken).is_err(), "{broken:?}");
+    }
+}
+
+/// §7.1 の 7: the confirmation's server start, `hubId` and generation are
+/// required, all of them; there is no compatible default.
+#[test]
+fn a_request_without_the_hub_binding_is_invalid() {
+    let ok = OperationWriteRequest {
+        hub: Some(seen_binding()),
+        ..button("command", 0, json!(true))
+    };
+    assert!(check_shape(&ok).is_ok());
+    for hub in [
+        None,
+        Some(HubBinding::default()),
+        Some(HubBinding {
+            instance_id: String::new(),
+            ..seen_binding()
+        }),
+        Some(HubBinding {
+            instance_id: "not-a-uuid".into(),
+            ..seen_binding()
+        }),
+        Some(HubBinding {
+            hub_id: "  ".into(),
+            ..seen_binding()
+        }),
+        Some(HubBinding {
+            generation: None,
+            ..seen_binding()
+        }),
+    ] {
+        let broken = OperationWriteRequest { hub, ..ok.clone() };
         assert!(check_shape(&broken).is_err(), "{broken:?}");
     }
 }
@@ -684,6 +743,7 @@ fn inputs_match_the_shared_cases() {
             expected.get("value").cloned().unwrap_or(json!(0)),
         );
         request.slot_name = slot_name.into();
+        request.hub = Some(seen_binding());
         let result = check_shape(&request)
             .map_err(|_| reason::INVALID_REQUEST)
             .and_then(|()| resolve_with(&project, &request).0);

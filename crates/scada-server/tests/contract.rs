@@ -25,7 +25,7 @@ use scada_server::{
 };
 use scada_server::{RelayOutcome, WriteValue};
 use support::reader::{hub_status, MockReader};
-use support::{write_request, MockHub, TempProfile};
+use support::{MockHub, TempProfile};
 
 /// A started core and a client connected to it.
 struct Running<C> {
@@ -463,17 +463,18 @@ async fn writes_are_relayed_or_refused<F: Fixture>(fixture: &F) {
     let profile = TempProfile::new();
     let running = fixture.start(profile.config()).await.expect("start");
     let (core, client) = (&running.core, &running.client);
+    let (_hub, seen) = support::seen(core, support::HUB_A).await;
 
     // No writer yet: refused, nothing sent.
     let error = refused(
-        client.write(&write_request("e1", "T1", "w-1")).await,
+        client.write(&seen.request("e1", "T1", "w-1")).await,
         "without a writer",
     );
     assert_eq!(error.code, ErrorCode::HubUnavailable);
 
     let hub = MockHub::accepting();
     core.set_hub_writer(Some(hub.writer()));
-    let mut request = write_request("e1", "T1", "w-2");
+    let mut request = seen.request("e1", "T1", "w-2");
     request.value = WriteValue::Bool(true);
     let result = client.write(&request).await.expect("write");
     assert_eq!(result.outcome, RelayOutcome::Accepted);
@@ -494,7 +495,7 @@ async fn writes_are_relayed_or_refused<F: Fixture>(fixture: &F) {
 
     // The Hub the terminal checked travels with the request: another one
     // than the writer's is refused unsent (S9b-5b).
-    let mut elsewhere = write_request("e1", "T1", "w-4");
+    let mut elsewhere = seen.request("e1", "T1", "w-4");
     elsewhere.hub_id = support::HUB_B.into();
     let error = refused(client.write(&elsewhere).await, "another Hub");
     assert_eq!(error.code, ErrorCode::HubMismatch);
@@ -511,16 +512,201 @@ async fn writes_are_relayed_or_refused<F: Fixture>(fixture: &F) {
         .await
         .expect("place");
     let error = refused(
-        client.write(&write_request("e1", "T1", "w-3")).await,
+        client.write(&seen.request("e1", "T1", "w-3")).await,
         "tagged out",
     );
     assert_eq!(error.code, ErrorCode::TaggedOut);
     let error = refused(
-        client.write(&write_request("e1", "T1", "bad id")).await,
+        client.write(&seen.request("e1", "T1", "bad id")).await,
         "an invalid record id",
     );
     assert_eq!(error.code, ErrorCode::InvalidRequest);
     assert_eq!(hub.calls().len(), 1, "nothing else reached the Hub");
+}
+
+// ---- the confirmation bound to the Hub (§7.1 の 7) ----
+
+/// A server restarted under the same Hub: its Hub generation may count to
+/// the same number again, so only the `instanceId` refuses a confirmation
+/// made before the restart. Nothing is sent until the terminal confirms
+/// again on the new start's values.
+async fn a_write_with_an_old_instance_is_not_sent<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let first = fixture.start(profile.config()).await.expect("first start");
+    let (_hub, old) = support::seen(&first.core, support::HUB_A).await;
+    first.core.stop();
+
+    let second = fixture.start(profile.config()).await.expect("second start");
+    let (core, client) = (&second.core, &second.client);
+    let (_hub, now) = support::seen(core, support::HUB_A).await;
+    assert_eq!(
+        (now.hub_id, now.generation),
+        (old.hub_id, old.generation),
+        "the same Hub and the same generation number after the restart"
+    );
+    let hub = MockHub::accepting();
+    core.set_hub_writer(Some(hub.writer()));
+    let error = refused(client.write(&old.request("e1", "T1", "w-1")).await, "old");
+    assert_eq!(error.code, ErrorCode::HubMismatch);
+    assert!(hub.calls().is_empty(), "nothing from the old confirmation");
+
+    let result = client
+        .write(&now.request("e1", "T1", "w-2"))
+        .await
+        .expect("confirmed again");
+    assert_eq!(result.outcome, RelayOutcome::Accepted);
+    assert_eq!(hub.calls().len(), 1);
+    second.core.stop();
+}
+
+/// The same Hub met again (lost and back): the generation advanced, so a
+/// confirmation made before is refused even if its notice has not reached
+/// the terminal.
+async fn a_write_with_an_old_hub_generation_is_not_sent<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let running = fixture.start(profile.config()).await.expect("start");
+    let (core, client) = (&running.core, &running.client);
+    let (reader, old) = support::seen(core, support::HUB_A).await;
+    let hub = MockHub::accepting();
+    core.set_hub_writer(Some(hub.writer()));
+
+    reader.set_status(Err(HubReadError::Unreachable("transport".into())));
+    refused(client.hub_catalog().await, "lost");
+    reader.set_status(Ok(hub_status(Some(support::HUB_A), true)));
+    let back = client.hub_catalog().await.expect("back");
+    assert_eq!(back.hub_id, support::HUB_A);
+    assert_eq!(back.hub_generation, old.generation + 1);
+
+    let error = refused(client.write(&old.request("e1", "T1", "w-1")).await, "old");
+    assert_eq!(error.code, ErrorCode::HubMismatch);
+    assert!(hub.calls().is_empty(), "nothing from the old confirmation");
+
+    let now = support::Seen {
+        generation: back.hub_generation,
+        ..old
+    };
+    let result = client
+        .write(&now.request("e1", "T1", "w-2"))
+        .await
+        .expect("confirmed again");
+    assert_eq!(result.outcome, RelayOutcome::Accepted);
+    assert_eq!(hub.calls().len(), 1);
+}
+
+/// Another Hub with a tag of the same external name: a confirmation made
+/// on the old Hub's values is never sent to the new one.
+async fn a_write_confirmed_on_the_old_hub_is_not_sent_to_the_new_one<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let running = fixture.start(profile.config()).await.expect("start");
+    let (core, client) = (&running.core, &running.client);
+    let (reader, old) = support::seen(core, support::HUB_A).await;
+    let hub_b = MockHub {
+        hub_id: Some(support::HUB_B.into()),
+        ..MockHub::accepting()
+    };
+    // The server is moved to Hub B (both its reader and its writer).
+    reader.set_status(Ok(hub_status(Some(support::HUB_B), true)));
+    core.set_hub_writer(Some(hub_b.writer()));
+    let new = client.hub_catalog().await.expect("the new Hub");
+    assert_eq!(new.hub_id, support::HUB_B);
+    assert!(new.catalog.tags.iter().any(|row| row.external_name == "T1"));
+
+    let error = refused(
+        client.write(&old.request("e1", "T1", "w-1")).await,
+        "old Hub",
+    );
+    assert_eq!(error.code, ErrorCode::HubMismatch);
+    assert!(hub_b.calls().is_empty(), "nothing reached the new Hub");
+
+    let now = support::Seen {
+        instance_id: new.instance_id,
+        hub_id: support::HUB_B,
+        generation: new.hub_generation,
+    };
+    let result = client
+        .write(&now.request("e1", "T1", "w-2"))
+        .await
+        .expect("confirmed on the new Hub");
+    assert_eq!(result.outcome, RelayOutcome::Accepted);
+    assert_eq!(hub_b.calls().len(), 1);
+}
+
+/// A request without the Hub its confirmation saw is malformed: refused
+/// before any record, nothing sent. (The HTTP body without the fields at
+/// all is in `http.rs`.)
+async fn a_write_without_the_hub_binding_is_invalid<F: Fixture>(fixture: &F) {
+    let profile = TempProfile::new();
+    let running = fixture.start(profile.config()).await.expect("start");
+    let (core, client) = (&running.core, &running.client);
+    let (_hub, seen) = support::seen(core, support::HUB_A).await;
+    let hub = MockHub::accepting();
+    core.set_hub_writer(Some(hub.writer()));
+    let mut blank = seen.request("e1", "T1", "w-1");
+    blank.hub_id = String::new();
+    let error = refused(client.write(&blank).await, "no hubId");
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    assert!(hub.calls().is_empty());
+    assert!(core.write_records(10).expect("records").is_empty());
+}
+
+#[tokio::test]
+async fn in_process_a_write_with_an_old_instance_is_not_sent() {
+    a_write_with_an_old_instance_is_not_sent(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn http_a_write_with_an_old_instance_is_not_sent() {
+    a_write_with_an_old_instance_is_not_sent(&HttpFixture).await;
+}
+
+#[tokio::test]
+async fn tls_a_write_with_an_old_instance_is_not_sent() {
+    a_write_with_an_old_instance_is_not_sent(&TlsFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_a_write_with_an_old_hub_generation_is_not_sent() {
+    a_write_with_an_old_hub_generation_is_not_sent(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn http_a_write_with_an_old_hub_generation_is_not_sent() {
+    a_write_with_an_old_hub_generation_is_not_sent(&HttpFixture).await;
+}
+
+#[tokio::test]
+async fn tls_a_write_with_an_old_hub_generation_is_not_sent() {
+    a_write_with_an_old_hub_generation_is_not_sent(&TlsFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_a_write_confirmed_on_the_old_hub_is_not_sent_to_the_new_one() {
+    a_write_confirmed_on_the_old_hub_is_not_sent_to_the_new_one(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn http_a_write_confirmed_on_the_old_hub_is_not_sent_to_the_new_one() {
+    a_write_confirmed_on_the_old_hub_is_not_sent_to_the_new_one(&HttpFixture).await;
+}
+
+#[tokio::test]
+async fn tls_a_write_confirmed_on_the_old_hub_is_not_sent_to_the_new_one() {
+    a_write_confirmed_on_the_old_hub_is_not_sent_to_the_new_one(&TlsFixture).await;
+}
+
+#[tokio::test]
+async fn in_process_a_write_without_the_hub_binding_is_invalid() {
+    a_write_without_the_hub_binding_is_invalid(&InProcessFixture).await;
+}
+
+#[tokio::test]
+async fn http_a_write_without_the_hub_binding_is_invalid() {
+    a_write_without_the_hub_binding_is_invalid(&HttpFixture).await;
+}
+
+#[tokio::test]
+async fn tls_a_write_without_the_hub_binding_is_invalid() {
+    a_write_without_the_hub_binding_is_invalid(&TlsFixture).await;
 }
 
 #[tokio::test]

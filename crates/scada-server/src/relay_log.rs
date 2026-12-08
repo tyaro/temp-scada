@@ -444,7 +444,9 @@ mod tests {
             value: WriteValue::Num(1.5),
             correlation_id: correlation_id.into(),
             user: "op".into(),
+            instance_id: crate::ids::InstanceId::generate(),
             hub_id: "hub-1".into(),
+            hub_generation: 1,
         }
     }
 

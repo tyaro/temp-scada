@@ -66,6 +66,11 @@
     () => readSource,
   );
   const readContext = $derived(readPresentation.context);
+  // 確認の小窓は、開いたときの読取りの Hub（server の起動・Hub・世代）を
+  // 要求に載せ、確認の間に変われば閉じる（§7.1 の 7）。
+  const boundOperations = $derived(
+    operations ? { ...operations, hub: () => readContext.hub } : undefined,
+  );
   const images = $derived(
     new Map(
       project.assets.map((asset) => [
@@ -99,7 +104,7 @@
     {onopenoperations}
     {onsilencebuzzer}
     overlay={overlays}
-    {operations}
+    operations={boundOperations}
     {tagout}
     {live}
   />

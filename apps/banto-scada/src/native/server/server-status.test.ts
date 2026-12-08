@@ -17,6 +17,7 @@ import {
   draftOf,
   serverBadge,
   serverReasonText,
+  hubLinkText,
   settingErrorText,
   settingFromDraft,
   targetName,
@@ -567,5 +568,61 @@ describe("the server's writer and relay record (S9b-5c)", () => {
     );
     expect(relayValueText(true)).toBe("true");
     expect(relayValueText(1.5)).toBe("1.5");
+  });
+});
+
+describe("hubLinkText", () => {
+  const withHub = (
+    status: TerminalServerStatus,
+    state: NonNullable<
+      NonNullable<TerminalServerStatus["server"]>["hub"]
+    >["state"],
+  ): TerminalServerStatus => ({
+    ...status,
+    server: { ...status.server!, hub: { state, hubId: null, generation: 1 } },
+  });
+
+  it("says the server cannot reach the Hub, as the second step after the server (§3.3)", () => {
+    const status = withHub(embedded, "unreachable");
+    expect(hubLinkText(status)).toBe("server から Hub に届きません");
+    expect(serverBadge(status, false)).toEqual({
+      label: "server: この端末（server から Hub に届きません）",
+      variant: "warning",
+    });
+    const shared = withHub(
+      {
+        mode: "shared",
+        state: "connected",
+        target: { url: "https://scada-a.local:8740", serviceId: SERVICE_ID },
+        server: embedded.server,
+      },
+      "unreachable",
+    );
+    expect(serverBadge(shared, false).label).toBe(
+      "server: 接続中（server から Hub に届きません）",
+    );
+    expect(hubLinkText(withHub(embedded, "key_invalid"))).toBe(
+      "Hub が server の読み用キーを受け付けません",
+    );
+    expect(hubLinkText(withHub(embedded, "unsupported"))).toBe(
+      "Hub が書込みに対応していません",
+    );
+  });
+
+  it("says nothing when connected, not checked yet, or the server itself is out of reach", () => {
+    expect(hubLinkText(withHub(embedded, "connected"))).toBeNull();
+    expect(hubLinkText(withHub(embedded, "unknown"))).toBeNull();
+    expect(hubLinkText(embedded)).toBeNull();
+    expect(
+      hubLinkText({
+        mode: "shared",
+        state: "disconnected",
+        reason: "unreachable",
+      }),
+    ).toBeNull();
+    expect(serverBadge(withHub(embedded, "connected"), false)).toEqual({
+      label: "server: この端末",
+      variant: "success",
+    });
   });
 });

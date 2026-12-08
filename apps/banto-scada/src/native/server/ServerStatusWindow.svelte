@@ -8,6 +8,7 @@
     EMPTY_DRAFT,
     expiryText,
     listenErrorText,
+    hubLinkText,
     MAX_TERMINAL_NAME_CHARS,
     modeText,
     needsRegistration,
@@ -94,6 +95,8 @@
 
   const reason = $derived(status ? serverReasonText(status) : null);
   const listenIssue = $derived(status ? listenErrorText(status) : null);
+  /** server には届くが、server から Hub に届かない理由（§3.3）。 */
+  const hubIssue = $derived(hubLinkText(status));
   const server = $derived(status?.server);
   const embedded = $derived(status?.state === "embedded");
   const writer = $derived(server ? writerText(server.writer) : null);
@@ -367,6 +370,9 @@
       {#if reason}
         <p class="notice" role="status" data-server-reason>{reason}</p>
         {#if status.message}<p class="detail">{status.message}</p>{/if}
+      {/if}
+      {#if hubIssue}
+        <p class="notice" role="status" data-server-hub-reason>{hubIssue}</p>
       {/if}
       {#if listenIssue}
         <p class="notice" role="status" data-server-listen-issue>

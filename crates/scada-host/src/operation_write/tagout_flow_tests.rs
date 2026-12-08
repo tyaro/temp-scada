@@ -94,7 +94,11 @@ impl Fixture {
         let mut context = self.context();
         context.hub.relay = Some(relay);
         context.hub.timeout = timeout;
-        operation_write(&context, &button("command", 0, json!(true))).await
+        operation_write(
+            &context,
+            &self.bound(&button("command", 0, json!(true))).await,
+        )
+        .await
     }
 }
 

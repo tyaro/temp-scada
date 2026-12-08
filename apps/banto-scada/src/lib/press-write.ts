@@ -13,7 +13,11 @@ import {
 } from "./symbol-slots";
 import { tableCellBoxes } from "./table";
 import { switchPlan } from "./switch-shape";
-import type { ConfirmationContent, OperationChoice } from "./operation";
+import type {
+  ConfirmationContent,
+  HubBinding,
+  OperationChoice,
+} from "./operation";
 import type { OperationPlacement } from "./operation-faceplate";
 import type { SlotPresentation } from "./slot-presentation";
 
@@ -277,6 +281,8 @@ export type PressStage =
       expectedValue: boolean | number;
       content: ConfirmationContent;
       shownAt: number;
+      /** 確認を開いたときの読取りの Hub（§7.1 の 7）。模擬では無い。 */
+      hub?: HubBinding;
     }
   | { stage: "sending" }
   | { stage: "done" };

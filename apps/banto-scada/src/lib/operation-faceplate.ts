@@ -5,6 +5,7 @@
  * ここで押せると判断しても送った結果が正となる。
  */
 import {
+  confirmationBinding,
   outcomeText,
   reasonText,
   SENDING_TEXT,
@@ -24,6 +25,7 @@ import {
 import type { SlotPresentation } from "./slot-presentation";
 import type { BatchHost } from "./operation-batch";
 import type { EquipmentTag, TagoutHost } from "./tagout";
+import type { ReadHub } from "./read-presentation";
 
 /** Runtime の host（command `operation_view`・`operation_write`）と、起動時の Project。 */
 export interface OperationHost {
@@ -40,6 +42,12 @@ export interface OperationHost {
    * まま。Runtime は server の札、Editor は模擬の札。
    */
   tagout?: TagoutHost;
+  /**
+   * 今の読取りのフレームの `hub`（server の起動・Hub・世代、§7.1 の 7）。
+   * 確認の小窓は開いたときの値を要求に載せ、確認の間に変われば閉じる。
+   * 実の host で無い・null なら確認を開かない。Runtime の運転表示が付ける。
+   */
+  hub?: () => ReadHub | null;
 }
 
 type Invoke = (
@@ -146,7 +154,8 @@ export function faceplateNotice(
   state: ViewState,
   placement: OperationPlacement | null,
   sending: boolean,
-  runtime: Pick<OperationHost, "projectId" | "projectDigest">,
+  runtime: Pick<OperationHost, "projectId" | "projectDigest"> &
+    Partial<Pick<OperationHost, "simulated" | "hub">>,
 ): { disabled: string | null; banner: string | null } {
   if (state.status === "loading")
     return { disabled: LOADING_TEXT, banner: null };
@@ -166,6 +175,12 @@ export function faceplateNotice(
     state.view.projectDigest !== runtime.projectDigest
   )
     return { disabled: reasonText("project_changed"), banner: null };
+  // 読取りの Hub が保留なら、確認に結び付ける値が無いので開かない（§7.1 の 7）。
+  if (
+    runtime.simulated === false &&
+    confirmationBinding({ simulated: false, hub: runtime.hub }) === null
+  )
+    return { disabled: reasonText("hub_pending"), banner: null };
   const banner = state.view.phase === "initializing" ? INITIALIZING_TEXT : null;
   if (!placement) return { disabled: NO_PLACEMENT_TEXT, banner };
   // 送信中は小窓の操作をすべて止める（2 度押し。host も端末で 1 つに限る）。

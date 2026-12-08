@@ -13,9 +13,11 @@ async function mockHost(
   stored: Record<string, unknown> = { setting: { mode: "local" } },
   holdGet = false,
   holdSet = false,
+  /** The server's `HubLink` state (terminal connection §3.3); none by default. */
+  hubState: string | null = null,
 ) {
   await page.addInitScript(
-    ({ stored, serviceId, holdGet, holdSet }) => {
+    ({ stored, serviceId, holdGet, holdSet, hubState }) => {
       let release = () => {};
       const held = holdGet
         ? new Promise<void>((resolve) => (release = resolve))
@@ -54,6 +56,9 @@ async function mockHost(
                     uptimeMs: 5000,
                     phase: "commissioning",
                     listen: [],
+                    ...(hubState
+                      ? { hub: { state: hubState, hubId: null, generation: 1 } }
+                      : {}),
                   },
                 };
               case "server_connection_get":
@@ -75,7 +80,7 @@ async function mockHost(
         },
       });
     },
-    { stored, serviceId: SERVICE_ID, holdGet, holdSet },
+    { stored, serviceId: SERVICE_ID, holdGet, holdSet, hubState },
   );
 }
 
@@ -244,4 +249,23 @@ test("reopened while a save is in flight, the window reads the saved setting aft
   );
   await expect(form.locator("[data-server-save]")).toBeEnabled();
   expect(await page.evaluate(() => (window as any).__serverHost.gets)).toBe(2);
+});
+
+test("a server that cannot reach the Hub says so in the header and the status window (§3.3)", async ({
+  page,
+}) => {
+  await mockHost(page, undefined, false, false, "unreachable");
+  await page.goto("/");
+  const entry = page.locator(".app-header [data-server-entry]");
+  await expect(entry).toHaveText(
+    "server: この端末（server から Hub に届きません）",
+  );
+  await expect(entry).toHaveAttribute("title", /server から Hub に届きません/);
+  await entry.click();
+  const win = page.locator("[data-server-status-window]");
+  await expect(win.locator("[data-server-hub-reason]")).toHaveText(
+    "server から Hub に届きません",
+  );
+  // The server itself is reached: not the first step's reason.
+  await expect(win.locator("[data-server-reason]")).toHaveCount(0);
 });

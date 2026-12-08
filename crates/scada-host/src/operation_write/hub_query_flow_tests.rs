@@ -44,7 +44,11 @@ async fn a_hub_out_of_reach_is_hub_unreachable_not_unsupported() {
         .unwrap()
     };
     let command = button("command", 0, json!(true));
-    let result = operation_write(&fx.read_through_server(unreachable()), &command).await;
+    let result = operation_write(
+        &fx.read_through_server(unreachable()),
+        &fx.bound(&command).await,
+    )
+    .await;
     assert_eq!(result.outcome, Outcome::Refused, "{result:?}");
     assert_eq!(result.reason.as_deref(), Some(reason::HUB_UNREACHABLE));
     let view = view_with(&view_of(fx.read_through_server(unreachable()))).await;
@@ -52,7 +56,7 @@ async fn a_hub_out_of_reach_is_hub_unreachable_not_unsupported() {
     // A read key the Hub refuses is the key's, not the contract's.
     fx.hub_status(401, WITH_CONTRACT);
     let context = fx.read_through_server(fx.hub.client(READ_KEY, LONG));
-    let result = operation_write(&context, &command).await;
+    let result = operation_write(&context, &fx.bound(&command).await).await;
     assert_eq!(result.reason.as_deref(), Some(reason::HUB_KEY_INVALID));
     assert!(fx.hub.writes().is_empty());
     assert!(fx.server.write_records(10).unwrap().is_empty());
@@ -64,7 +68,7 @@ async fn a_hub_without_the_contract_is_still_hub_unsupported() {
     let command = button("command", 0, json!(true));
     fx.hub_status(200, BEFORE_CONTRACT);
     let context = fx.read_through_server(fx.hub.client(READ_KEY, LONG));
-    let result = operation_write(&context, &command).await;
+    let result = operation_write(&context, &fx.bound(&command).await).await;
     assert_eq!(result.reason.as_deref(), Some(reason::HUB_UNSUPPORTED));
     let view = view_with(&view_of(
         fx.read_through_server(fx.hub.client(READ_KEY, LONG)),
@@ -75,7 +79,7 @@ async fn a_hub_without_the_contract_is_still_hub_unsupported() {
     // With the contract, the same server reads the catalog and it is sent.
     fx.hub_status(200, WITH_CONTRACT);
     let context = fx.read_through_server(fx.hub.client(READ_KEY, LONG));
-    let result = operation_write(&context, &command).await;
+    let result = operation_write(&context, &fx.bound(&command).await).await;
     assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
     assert_eq!(fx.hub.writes().len(), 1);
 }
@@ -88,7 +92,11 @@ async fn a_server_without_a_hub_reader_is_hub_no_reader() {
     fx.server.set_hub_reader(None);
     let mut context = fx.context();
     context.hub.reader = Arc::new(fx.server.client());
-    let result = operation_write(&context, &button("command", 0, json!(true))).await;
+    let result = operation_write(
+        &context,
+        &fx.bound(&button("command", 0, json!(true))).await,
+    )
+    .await;
     assert_eq!(result.reason.as_deref(), Some(reason::HUB_NO_READER));
     assert!(fx.hub.writes().is_empty());
 }
@@ -158,7 +166,7 @@ async fn the_catalog_and_the_conditions_come_from_the_same_hub() {
             fx.mode(Some(2.0), "good");
             let mut context = fx.context();
             context.hub.reader = Arc::new(ChangedAfterCatalog {
-                inner: hub_query::DirectHubQuery(fx.read.clone()),
+                inner: hub_query::DirectHubQuery(fx.read.clone(), fx.server.instance_id()),
                 other_hub,
                 catalogs: AtomicU64::new(0),
             });
@@ -167,7 +175,7 @@ async fn the_catalog_and_the_conditions_come_from_the_same_hub() {
             } else {
                 (button("command", 0, json!(true)), "command")
             };
-            let result = operation_write(&context, &request).await;
+            let result = operation_write(&context, &fx.bound(&request).await).await;
             let case = format!("other_hub {other_hub}, gated {gated_write}");
             assert_eq!(result.outcome, Outcome::Refused, "{case}: {result:?}");
             assert_eq!(
@@ -184,4 +192,59 @@ async fn the_catalog_and_the_conditions_come_from_the_same_hub() {
             assert_eq!(result.outcome, Outcome::Ok, "{case}: {result:?}");
         }
     }
+}
+
+/// §7.1 の 7: step 4 compares what the confirmation saw (the server's
+/// start, the `hubId` and the generation of the values it was opened on)
+/// with the server's catalog of now. Any difference is `hub_mismatch`,
+/// recorded and never sent; the server is not asked to write. The
+/// confirmation of now is sent.
+#[tokio::test]
+async fn a_confirmation_bound_to_another_start_hub_or_generation_is_hub_mismatch() {
+    let fx = Fixture::new().await;
+    let seen = fx.seen().await;
+    for (case, hub) in [
+        (
+            "another start of the server",
+            HubBinding {
+                instance_id: scada_server::InstanceId::generate().to_string(),
+                ..seen.clone()
+            },
+        ),
+        (
+            "another Hub",
+            HubBinding {
+                hub_id: uuid::Uuid::new_v4().to_string(),
+                ..seen.clone()
+            },
+        ),
+        (
+            "another generation",
+            HubBinding {
+                generation: seen.generation.map(|g| g + 1),
+                ..seen.clone()
+            },
+        ),
+    ] {
+        let request = OperationWriteRequest {
+            hub: Some(hub),
+            ..button("command", 0, json!(true))
+        };
+        let result = fx.run(&request).await;
+        assert_eq!(result.outcome, Outcome::Refused, "{case}: {result:?}");
+        assert_eq!(
+            result.reason.as_deref(),
+            Some(reason::HUB_MISMATCH),
+            "{case}"
+        );
+        assert!(result.record_id.is_some(), "{case}: recorded");
+    }
+    assert!(fx.hub.writes().is_empty());
+    assert!(
+        fx.server.write_records(10).unwrap().is_empty(),
+        "the server was asked"
+    );
+    let result = fx.run(&button("command", 0, json!(true))).await;
+    assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
+    assert_eq!(fx.hub.writes().len(), 1);
 }

@@ -216,16 +216,48 @@ impl scada_server::HubWriter for MockHub {
     }
 }
 
-/// A write request to `equipment` / `target` with this record id.
-pub fn write_request(equipment: &str, target: &str, id: &str) -> scada_server::WriteRequest {
-    scada_server::WriteRequest {
-        project_id: "project-1".into(),
-        project_digest: "sha256:0".into(),
-        equipment_id: equipment.into(),
-        target: target.into(),
-        value: scada_server::WriteValue::Num(1.5),
-        correlation_id: id.into(),
-        user: "山田".into(),
-        hub_id: HUB_A.into(),
+/// What a terminal's confirmation saw (§7.1 の 7 of the terminal
+/// connection design): the server's start, the Hub and its generation.
+/// `Copy`, so a spawned write takes its own.
+#[derive(Debug, Clone, Copy)]
+pub struct Seen {
+    pub instance_id: scada_server::InstanceId,
+    pub hub_id: &'static str,
+    pub generation: u64,
+}
+
+impl Seen {
+    /// A write request to `equipment` / `target` with this record id,
+    /// confirmed on what this saw.
+    pub fn request(&self, equipment: &str, target: &str, id: &str) -> scada_server::WriteRequest {
+        scada_server::WriteRequest {
+            project_id: "project-1".into(),
+            project_digest: "sha256:0".into(),
+            equipment_id: equipment.into(),
+            target: target.into(),
+            value: scada_server::WriteValue::Num(1.5),
+            correlation_id: id.into(),
+            user: "山田".into(),
+            instance_id: self.instance_id,
+            hub_id: self.hub_id.into(),
+            hub_generation: self.generation,
+        }
     }
+}
+
+/// Gives `core` a reader of the connected Hub `hub_id` (tags `T1`–`T3`)
+/// and returns it with what a confirmation sees once the server read it.
+pub async fn seen(
+    core: &scada_server::ServerCore,
+    hub_id: &'static str,
+) -> (reader::MockReader, Seen) {
+    let hub = reader::MockReader::answering(Ok(reader::hub_status(Some(hub_id), true)));
+    core.set_hub_reader(Some(hub.reader()));
+    let catalog = core.hub_catalog().await.expect("the Hub is read");
+    let seen = Seen {
+        instance_id: catalog.instance_id,
+        hub_id,
+        generation: catalog.hub_generation,
+    };
+    (hub, seen)
 }

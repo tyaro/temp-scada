@@ -194,7 +194,7 @@ S9b の文書の元の決めごとは消さず、置き換えたことと日付�
 
 ### 7.1 段階 1 の前に決めたこと（2026-12-08 ユーザー）
 
-段階 1 に入る前に、§8 の 4・5・9 と、実装の調べで出た次の点を決めた。どれもまだ実装していない（決めたことの記録で、実装の完了ではない）。
+段階 1 に入る前に、§8 の 4・5・9 と、実装の調べで出た次の点を決めた。決めたことの記録で、実装の状況は §10 に書く（5 は未実装）。
 
 1. **埋め込みの端末と Editor の読取り**（§8 の 4）: server を動かす PC の Runtime（埋め込みの端末）も、共有の端末と同じ値の口・問い合わせの口をプロセスの中で使い、Runtime から Hub を直接購読する経路を無くす。Editor の Tag Browser・catalog とプレビューの読取りは、今の直接の読取りのまま残す。Editor を server と別の PC で使う形は、今は扱わない。server の読み用キーは、server を動かす PC の保存済みの Hub の記録（Editor が local-admin で自己発行した read キー）を使い、Runtime は鍵を発行しない。
 2. **共有の端末の直接の読取り**（§8 の 9）: 上流 #1470 の後も残さない。server に届かない共有の端末は、読めず書けない（§3.4）。
@@ -235,16 +235,17 @@ S9b の文書の元の決めごとは消さず、置き換えたことと日付�
 - 書込みの中継（server の書き用キー、`hub_mismatch` の照合）。
 - 共有の端末の書込みの前の Hub の確かめ（S9b-5b の `checked_hub_id` は端末自身の Hub の読取りの接続を使い、届かないと `hub_unsupported` だった。R4 で server への問い合わせに替えた。届かないと `hub_unreachable`）。
 
-実装済み（段階 1 のうち PR-R1〜R4）:
+実装済み（段階 1 のうち PR-R1〜R5）:
 
 - R1: server の Hub の読取りと問い合わせの口（`hub_read.rs`、`HubLink`・Hub の世代、`GET /api/v1/hub/catalog`・`POST /api/v1/hub/read`）。
 - R2: 値の購読の口（`values.rs`、`GET /api/v1/values`、Hub の購読 1 本・間引き・上限）。
 - R3: 端末の host の読取りの付け替え。Runtime（埋め込み・共有の端末とも）は値の口だけで読み、Hub を直接購読しない。server の読み手は保存済みの Hub の記録から渡し、「Hub 切断」では止めない。Editor の Tag Browser・catalog・プレビューは直接の読取りのまま。
 - R4: 書込みの検査の付け替え。段階 4 の catalog と段階 8 の条件・`hubId` の問い直しを server の `GET /api/v1/hub/catalog`・`POST /api/v1/hub/read` から取り、段階 4 と段階 8 の `hubId` と世代が同じでなければ送らない（`hub_mismatch`）。server の `hub_unreachable`・`hub_key_invalid`・`hub_no_reader` を書込みの理由にそのまま使い、`hub_changed` は `hub_mismatch` に写す。`hub_unsupported` は server が Hub に問えて契約が無いときだけ。共有の端末は Hub の記録を持たずに照会・単発・一括の書込みを通せる。
+- R5: 確認と Hub の結び付けと画面（§7.1 の 7・9）。書込みの要求（単発・一括）に、確認を開いたときの読取りのフレームの `instanceId`・`hubId`・`hubGeneration` を必須で載せる（無い・欠けは `invalid_request`。一括は全行に同じ組）。host は段階 4 と段階 8 で server の catalog の組と比べ、server は送る直前に自分の `instanceId`・`HubLink`（つながっていて同じ `hubId`・世代）・書き手の Hub の `hub_id` とすべて一致することを確かめ、どれか違えば送らない（`hub_mismatch`）。画面は確認の間に読取りの `hub` が変われば小窓を閉じて送らず、保留（`hub` が null）なら確認を開かない。上端と状態の窓は、server に届いて Hub に届かないとき「server から Hub に届きません」（`hub_unreachable`）などを出す。段 1 の受入のうち、Hub を入れ替える・同じ `hub_id` でつなぎ直す・server だけ再起動すると古い確認からの送信が 0 件で、確かめ直した後にだけ送られることを、server の契約の試験（3 経路）と host・e2e の試験で満たした。「Hub が止まると『server から Hub に届きません』が出て `hub_unsupported` が出ない」は R4 の書込みの理由と、この PR の上端・状態の窓で満たした。共有の端末が Hub に届かない網で server を通して読めて書けることは R3・R4 の試験で満たしている（実機の網での確かめは別）。
 
 未実装（この文書の段階 1〜4）:
 
-- 段階 1 の残り: 確認と Hub の結び付けと画面（R5）、Editor で動く server の書込みの中継（§7.1 の 5、別 PR）。
+- 段階 1 の残り: Editor で動く server の書込みの中継（§7.1 の 5、別 PR）。今は Editor で動く server は書かない（`hub_unavailable`）。
 - 見つける仕組み（mDNS など）と防火壁の手順。
 - 照合の番号・承認待ち・承認の画面と記録。
 - ブラウザの端末（小さな認証局・URL と QR・cookie の鍵）。

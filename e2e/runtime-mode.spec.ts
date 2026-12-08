@@ -31,9 +31,24 @@ interface RuntimeHostOptions {
   switchShape?: boolean;
   /** The screen gets a table whose cell writes the pump's `current` (#312 W3b). */
   tableCell?: boolean;
+  /** The screen gets a selectable table with a batch action on the pump's `running`. */
+  batchTable?: boolean;
   /** What `server_status` answers (S9b-2b); an embedded local server by default. */
   server?: Record<string, unknown>;
+  /**
+   * The read frame's `hub` (§7.1 の 7) of the values `runtime_read_start`
+   * delivers when `operation` is set ([`READ_HUB`] by default). `null`
+   * delivers nothing: the read stays pending and no confirmation opens.
+   */
+  readHub?: { instanceId: string; hubId: string; generation: number } | null;
 }
+
+/** The server and Hub the values are read from (the embedded server's start). */
+const READ_HUB = {
+  instanceId: "0190a0b0-0000-7000-8000-000000000002",
+  hubId: "0b1f9c1e-5d5a-4d57-8f0e-3b1a2c4d5e6f",
+  generation: 1,
+};
 
 const SERVER_EMBEDDED = {
   mode: "local",
@@ -57,13 +72,14 @@ const SERVER_EMBEDDED = {
 
 async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
   await page.addInitScript(
-    ({ options, projectJson, historyResult }) => {
+    ({ options, projectJson, historyResult, readUpdate }) => {
       const callbacks = new Map<number, (event: unknown) => void>();
       const listeners = new Map<number, { event: string; handler: number }>();
       let nextId = 0;
       const host = {
         calls: [] as string[],
         writes: [] as Record<string, unknown>[],
+        batches: [] as Record<string, unknown>[],
         latest: null as null | Record<string, unknown>,
         /** Overrides what `operation_view` answers in `blocked` when set. */
         operationBlocked: undefined as undefined | null | string,
@@ -205,6 +221,10 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
       }
       Object.defineProperty(window, "__TAURI_INTERNALS__", {
         value: {
+          metadata: {
+            currentWindow: { label: "main" },
+            currentWebview: { windowLabel: "main", label: "main" },
+          },
           transformCallback(callback: (event: unknown) => void) {
             const id = ++nextId;
             callbacks.set(id, callback);
@@ -403,6 +423,25 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                     : {}),
                 };
               }
+              case "operation_write_batch": {
+                host.batches.push(JSON.parse(JSON.stringify(args!.request)));
+                return {
+                  reason: null,
+                  stoppedAt: null,
+                  rows: (args!.request.rows as { row: number }[]).map(
+                    ({ row }) => ({
+                      row,
+                      outcome: "ok",
+                      reason: null,
+                      tag: "Plant.Run",
+                      value: true,
+                      auditId: 43,
+                      recordId: `batch-${row}`,
+                      unrecorded: false,
+                    }),
+                  ),
+                };
+              }
               case "runtime_hub_connect":
                 if (options.hub === "reconnectInEditor")
                   throw {
@@ -417,6 +456,15 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                   host.starts.length === 1
                 )
                   throw "hub_unavailable";
+                // The values read through the server, with its start, Hub
+                // and generation (§7.1 の 7): a confirmation binds to them.
+                if (readUpdate)
+                  setTimeout(() =>
+                    host.emit("scada:read", {
+                      subscriptionId: (args as any).subscriptionId,
+                      update: structuredClone(readUpdate),
+                    }),
+                  );
                 return null;
               case "hub_read_stop":
                 return null;
@@ -693,10 +741,18 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                 options.pressWrite,
                 options.switchShape,
                 options.tableCell,
+                options.batchTable,
               )
             : sample,
       ),
       historyResult: rawCases[0].expected as any,
+      readUpdate:
+        options.operation && options.readHub !== null
+          ? {
+              ...fixtures.find((item) => item.name === "good")!.update,
+              hub: options.readHub ?? READ_HUB,
+            }
+          : null,
     },
   );
 }
@@ -706,8 +762,40 @@ function operationProject(
   pressWrite = false,
   switchShape = false,
   tableCell = false,
+  batchTable = false,
 ) {
   const project = structuredClone(sample) as any;
+  if (batchTable)
+    project.screens[0].objects.push({
+      id: "0199f6ab-0000-7000-8000-0000000008c2",
+      order: 981,
+      x: 30,
+      y: 680,
+      width: 300,
+      height: 80,
+      rotation: 0,
+      fill: "#e5e7eb",
+      shape: {
+        type: "table",
+        columns: [1, 2],
+        rows: [1],
+        cells: [
+          [
+            { text: "" },
+            {
+              text: "",
+              equipmentSlot: {
+                equipmentId: "0199f700-0000-7000-8000-000000000002",
+                slotName: "running",
+              },
+            },
+          ],
+        ],
+        style: { fontSize: 14, fontWeight: "normal", align: "center" },
+        select: { column: 0 },
+        actions: [{ label: "運転にする", slotName: "running", buttonIndex: 0 }],
+      },
+    });
   if (tableCell)
     project.screens[0].objects.push({
       id: "0199f6ab-0000-7000-8000-0000000008c1",
@@ -1993,6 +2081,150 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     await expect(entry).toHaveAttribute("title", /画面がない/);
   });
 
+  test("a confirmation closes when the Hub changes, and only the one confirmed again is sent (§7.1 の 7)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.goto("/runtime.html");
+    await page.locator(pump).first().click();
+    const rows = page.getByRole("region", { name: "機器の操作" });
+    const run = rows.getByRole("button", { name: "運転", exact: true });
+    await expect(run).toBeEnabled();
+    await run.click();
+    const dialog = page.getByRole("dialog", { name: "操作の確認" });
+    await expect(dialog).toBeVisible();
+    // The server met the same Hub again (a new generation): the values
+    // the confirmation was opened on are gone, so it closes unsent.
+    await page.evaluate(
+      ({ update }) => {
+        const host = (window as any).__runtimeHost;
+        host.emit("scada:read", {
+          subscriptionId: host.starts.at(-1).subscriptionId,
+          update,
+        });
+      },
+      {
+        update: {
+          ...fixtures.find((item) => item.name === "good")!.update,
+          sequence: 2,
+          sdkGeneration: 2,
+          hub: { ...READ_HUB, generation: 2 },
+        },
+      },
+    );
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      rows.locator("[data-operation-slot='running'] [data-operation-notice]"),
+    ).toContainText("確認の間に Hub が変わりました。送っていません");
+    expect(
+      await page.evaluate(() => (window as any).__runtimeHost.writes),
+    ).toEqual([]);
+
+    // Confirmed again on the new values: sent with what it saw.
+    await run.click();
+    await dialog.getByRole("button", { name: "実行" }).click();
+    await expect(dialog).toHaveCount(0);
+    const writes = await page.evaluate(
+      () => (window as any).__runtimeHost.writes,
+    );
+    expect(writes).toHaveLength(1);
+    expect(writes[0].hub).toEqual({ ...READ_HUB, generation: 2 });
+  });
+
+  test("while the values from the server are pending, no confirmation opens (§7.1 の 7)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", readHub: null });
+    await page.goto("/runtime.html");
+    await page.locator(pump).first().click();
+    const rows = page.getByRole("region", { name: "機器の操作" });
+    await expect(rows.locator("[data-operation-disabled]")).toHaveText(
+      "server から Hub の値が届くまで操作を確認できません",
+    );
+    await expect(
+      rows.getByRole("button", { name: "運転", exact: true }),
+    ).toBeDisabled();
+  });
+
+  test("a batch confirmation opened while pending binds the Hub only after the operator checks (#519)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, {
+      operation: "ready",
+      batchTable: true,
+      readHub: null,
+    });
+    await page.goto("/runtime.html");
+    const tableId = "0199f6ab-0000-7000-8000-0000000008c2";
+    const table = page.locator(`g[data-object-id='${tableId}']`);
+    await table.locator('[data-table-select="0"]').click();
+    await table.locator('[data-table-batch-action="0"]').click();
+    const dialog = page.locator("[data-table-batch-dialog]");
+    const execute = dialog.locator("[data-table-batch-execute]");
+    await expect(dialog.locator("[data-table-batch-row]")).toHaveCount(1);
+    // Pending: the sentence says so and nothing can be run.
+    await expect(dialog.locator("[data-table-batch-hub]")).toBeVisible();
+    await expect(dialog.locator("[data-table-batch-bind]")).toHaveCount(0);
+    await expect(execute).toBeDisabled();
+    // The values arrive: still not bound by itself.
+    await page.evaluate(
+      ({ update }) => {
+        const host = (window as any).__runtimeHost;
+        host.emit("scada:read", {
+          subscriptionId: host.starts.at(-1).subscriptionId,
+          update,
+        });
+      },
+      {
+        update: {
+          ...fixtures.find((item) => item.name === "good")!.update,
+          sequence: 1,
+          sdkGeneration: 1,
+          hub: READ_HUB,
+        },
+      },
+    );
+    const bind = dialog.locator("[data-table-batch-bind]");
+    await expect(bind).toBeVisible();
+    await expect(dialog.locator("[data-table-batch-arrived]")).toContainText(
+      "Hub の値が届きました",
+    );
+    await expect(dialog.locator("[data-table-batch-hub]")).toHaveCount(0);
+    await expect(execute).toBeDisabled();
+    // Only the operator's check binds the arrived pair.
+    await bind.click();
+    await expect(bind).toHaveCount(0);
+    await expect(execute).toBeEnabled();
+    // The same pair arriving again keeps the confirmation open.
+    await page.evaluate(
+      ({ update }) => {
+        const host = (window as any).__runtimeHost;
+        host.emit("scada:read", {
+          subscriptionId: host.starts.at(-1).subscriptionId,
+          update,
+        });
+      },
+      {
+        update: {
+          ...fixtures.find((item) => item.name === "good")!.update,
+          sequence: 2,
+          sdkGeneration: 1,
+          hub: READ_HUB,
+        },
+      },
+    );
+    await expect(execute).toBeEnabled();
+    await execute.click();
+    await expect(dialog.locator("[data-table-batch-progress]")).toContainText(
+      "一括を終えました",
+    );
+    const batches = await page.evaluate(
+      () => (window as any).__runtimeHost.batches,
+    );
+    expect(batches).toHaveLength(1);
+    expect(batches[0].hub).toEqual(READ_HUB);
+  });
+
   test("a button asks with 取消 focused and 実行 sends operation_write", async ({
     page,
   }) => {
@@ -2038,6 +2270,7 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
         slotName: "running",
         expectedValue: true,
         buttonIndex: 0,
+        hub: READ_HUB,
       },
     ]);
     const objectId = await page
@@ -2090,6 +2323,7 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
         slotName: "current",
         expectedValue: 40,
         input: "40",
+        hub: READ_HUB,
       },
     ]);
     await expect(popup).toHaveCount(0);
@@ -2142,6 +2376,7 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
         expectedValue: 40.5,
         cell: { row: 0, column: 1 },
         input: "40.5",
+        hub: READ_HUB,
       },
     ]);
   });
@@ -2314,6 +2549,73 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
       { slotName: "running", buttonIndex: 0, expectedValue: true },
     ]);
   });
+
+  for (const kind of ["switch", "text"] as const) {
+    test(`a press write confirmation closed by a Hub change explains it and re-confirms on the new Hub (${kind}) (#519)`, async ({
+      page,
+    }) => {
+      await mockRuntimeHost(
+        page,
+        kind === "switch"
+          ? { operation: "ready", switchShape: true }
+          : { operation: "ready", pressWrite: true },
+      );
+      await page.goto("/runtime.html");
+      const id = "0199f700-0000-7000-8000-000000000002";
+      const placement = page.locator(pump).first();
+      await placement
+        .locator(
+          kind === "switch"
+            ? '[data-press-write="running"][data-press-write-button="1"]'
+            : '[data-press-write="current"]',
+        )
+        .click();
+      const popup = page.locator(
+        `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+      );
+      if (kind === "text") {
+        await popup.getByRole("textbox").fill("40");
+        await page.keyboard.press("Enter");
+      }
+      await expect(popup.locator("[data-press-write-confirm]")).toBeVisible();
+      await page.evaluate(
+        ({ update }) => {
+          const host = (window as any).__runtimeHost;
+          host.emit("scada:read", {
+            subscriptionId: host.starts.at(-1).subscriptionId,
+            update,
+          });
+        },
+        {
+          update: {
+            ...fixtures.find((item) => item.name === "good")!.update,
+            sequence: 2,
+            sdkGeneration: 2,
+            hub: { ...READ_HUB, generation: 2 },
+          },
+        },
+      );
+      await expect(popup.locator("[data-press-write-confirm]")).toHaveCount(0);
+      await expect(popup.locator("[data-press-write-stale]")).toContainText(
+        "確認の間に Hub が変わりました。送っていません",
+      );
+      expect(
+        await page.evaluate(() => (window as any).__runtimeHost.writes),
+      ).toEqual([]);
+      await popup.getByRole("button", { name: "確かめ直す" }).click();
+      await expect(popup.locator("[data-press-write-confirm]")).toBeVisible();
+      await expect(popup.locator("[data-press-write-stale]")).toHaveCount(0);
+      await popup.getByRole("button", { name: "実行" }).click();
+      await expect(popup.locator("[data-press-write-result]")).toContainText(
+        "書込みました",
+      );
+      const writes = await page.evaluate(
+        () => (window as any).__runtimeHost.writes,
+      );
+      expect(writes).toHaveLength(1);
+      expect(writes[0].hub).toEqual({ ...READ_HUB, generation: 2 });
+    });
+  }
 
   test("a switch button asks its own value with 取消 focused and sends it (#312 W2b)", async ({
     page,

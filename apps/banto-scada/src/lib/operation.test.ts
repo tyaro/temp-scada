@@ -6,7 +6,10 @@ import { parseProject, type Project } from "./project";
 import { slotPresentation, type SlotPresentation } from "./slot-presentation";
 import {
   buildOperationRequest,
+  confirmationBinding,
   confirmationContent,
+  confirmationStale,
+  hubBinding,
   inputDecimals,
   operationRows,
   outcomeText,
@@ -518,4 +521,57 @@ it("explains every reason the Runtime's read through scada-server can show (PR-R
   ])
     expect(reasonText(code), code).not.toMatch(/^不明な理由/);
   expect(reasonText("hub_unreachable")).toBe("server から Hub に届きません");
+});
+
+// §7.1 の 7 of the terminal connection design: a confirmation is bound to
+// the read frame's hub it was opened on.
+const HUB = {
+  instanceId: "0190a0b0-0000-7000-8000-000000000002",
+  hubId: "0b1f9c1e-5d5a-4d57-8f0e-3b1a2c4d5e6f",
+  generation: 3,
+};
+
+it("a_confirmation_closes_when_the_hub_changes", () => {
+  let now: typeof HUB | null = { ...HUB };
+  const host = { simulated: false, hub: () => now };
+  const seen = confirmationBinding(host);
+  expect(seen).toEqual(HUB);
+  expect(confirmationStale(host, seen ?? undefined)).toBe(false);
+  for (const change of [
+    { instanceId: "0190a0b0-0000-7000-8000-0000000000ff" },
+    { hubId: "7c2d4e6f-1a3b-4c5d-9e8f-0a1b2c3d4e5f" },
+    { generation: 4 },
+  ]) {
+    now = { ...HUB, ...change };
+    expect(
+      confirmationStale(host, seen ?? undefined),
+      JSON.stringify(change),
+    ).toBe(true);
+  }
+  // Pending again (a frame without values): also closed.
+  now = null;
+  expect(confirmationStale(host, seen ?? undefined)).toBe(true);
+});
+
+it("a confirmation does not open while the hub is pending, and the request carries the one it saw", () => {
+  expect(confirmationBinding({ simulated: false, hub: () => null })).toBeNull();
+  expect(confirmationBinding({ simulated: false })).toBeNull();
+  // A Hub the server cannot tell apart (no hubId) binds nothing either.
+  expect(hubBinding({ ...HUB, hubId: null })).toBeNull();
+  // The Editor's simulation sends nothing to a Hub: no binding needed.
+  expect(confirmationBinding({ simulated: true })).toBeUndefined();
+  expect(confirmationStale({ simulated: true }, undefined)).toBe(false);
+  const request = buildOperationRequest({
+    projectId: "p",
+    projectDigest: "d",
+    screenId: "s",
+    objectId: "o",
+    equipmentId: "e",
+    slotName: "command",
+    choice: { buttonIndex: 0 },
+    expectedValue: true,
+    hub: HUB,
+  });
+  expect(request.hub).toEqual(HUB);
+  expect(request.hub).not.toBe(HUB);
 });

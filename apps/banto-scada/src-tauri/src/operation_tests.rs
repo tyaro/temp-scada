@@ -53,6 +53,13 @@ pub(crate) fn project_bytes() -> Vec<u8> {
     serde_json::to_vec_pretty(&doc).unwrap()
 }
 
+/// `request` with its `objectId` back to the placement.
+fn startup_request_of(request: &Value) -> Value {
+    let mut request = request.clone();
+    request["objectId"] = json!(PLACEMENT);
+    request
+}
+
 /// Writes the startup file and returns the request of the `運転` button.
 fn startup(mode: &AppMode) -> Value {
     let AppMode::Runtime { project_path } = mode else {
@@ -70,6 +77,12 @@ fn startup(mode: &AppMode) -> Value {
         "slotName": "command",
         "buttonIndex": 0,
         "expectedValue": true,
+        // What the confirmation saw (§7.1 の 7); no server reads a Hub here.
+        "hub": {
+            "instanceId": "0190a0b0-0000-7000-8000-0000000000aa",
+            "hubId": "0b1f9c1e-5d5a-4d57-8f0e-3b1a2c4d5e6f",
+            "generation": 1,
+        },
     })
 }
 
@@ -155,6 +168,12 @@ fn a_malformed_request_is_not_recorded() {
     let (app, webview) = app(&dir, mode, "runtime");
 
     let result = invoke(&webview, "operation_write", json!({"request": request})).unwrap();
+    assert_eq!(result["reason"], "invalid_request", "{result}");
+    assert_eq!(result["recordId"], Value::Null);
+    // Without the Hub the confirmation saw (§7.1 の 7): no compatible default.
+    let mut unbound = startup_request_of(&request);
+    unbound.as_object_mut().unwrap().remove("hub");
+    let result = invoke(&webview, "operation_write", json!({"request": unbound})).unwrap();
     assert_eq!(result["reason"], "invalid_request", "{result}");
     assert_eq!(result["recordId"], Value::Null);
     let log = app.state::<OperationState>().log().unwrap();
@@ -608,6 +627,11 @@ fn batch_startup(mode: &AppMode) -> Value {
             {"row": 2, "equipmentId": "0199f900-0000-7000-8000-000000000202",
              "slotName": "mode", "expectedValue": 1},
         ],
+        "hub": {
+            "instanceId": "0190a0b0-0000-7000-8000-0000000000aa",
+            "hubId": "0b1f9c1e-5d5a-4d57-8f0e-3b1a2c4d5e6f",
+            "generation": 1,
+        },
     })
 }
 
@@ -934,6 +958,14 @@ fn a_shared_terminal_checks_its_writes_through_the_server_without_a_hub_record()
     )
     .unwrap();
     assert_eq!(view["blocked"], Value::Null, "{view}");
+    // The confirmation saw the values A's server read (§7.1 の 7).
+    let mut request = request;
+    let server = &invoke(&a, "server_status", json!({})).unwrap()["server"];
+    request["hub"] = json!({
+        "instanceId": server["instanceId"],
+        "hubId": server["hub"]["hubId"],
+        "generation": server["hub"]["generation"],
+    });
     let result = invoke(&b, "operation_write", json!({"request": request})).unwrap();
     assert_eq!(result["outcome"], "refused", "{result}");
     assert_eq!(result["reason"], "catalog_pending", "{result}");

@@ -165,7 +165,11 @@ async fn a_tag_from_the_other_terminal_stops_the_faceplate_the_screen_entry_and_
         fx.project = table_project();
         let mut context = fx.context();
         context.hub.relay = Some(relay.clone());
-        let result = operation_write(&context, &cell_input("10", json!(10), 0, 1)).await;
+        let result = operation_write(
+            &context,
+            &fx.bound(&cell_input("10", json!(10), 0, 1)).await,
+        )
+        .await;
         assert_eq!(
             (result.outcome, result.reason.as_deref()),
             (Outcome::Refused, Some(reason::TAGGED_OUT)),
@@ -186,7 +190,11 @@ async fn a_tag_from_the_other_terminal_stops_the_faceplate_the_screen_entry_and_
         })
         .await
         .unwrap();
-        let result = operation_write(&context, &cell_input("10", json!(10), 0, 1)).await;
+        let result = operation_write(
+            &context,
+            &fx.bound(&cell_input("10", json!(10), 0, 1)).await,
+        )
+        .await;
         assert_eq!(result.outcome, Outcome::Ok, "{pair:?}: {result:?}");
     }
 }
@@ -261,7 +269,11 @@ async fn a_server_the_terminal_cannot_use_stops_every_entry_and_says_why() {
         fx.project = table_project();
         let mut context = fx.context();
         context.hub.relay = Some(relay);
-        let result = operation_write(&context, &cell_input("10", json!(10), 0, 1)).await;
+        let result = operation_write(
+            &context,
+            &fx.bound(&cell_input("10", json!(10), 0, 1)).await,
+        )
+        .await;
         assert_eq!(
             result.reason.as_deref(),
             Some(reason::TAG_UNKNOWN),
@@ -316,7 +328,7 @@ impl Fixture {
 
     /// Stops the core, runs `between` on its directory, and starts it again
     /// with the Hub writer.
-    fn restart_server(&mut self, between: impl FnOnce(&std::path::Path)) {
+    async fn restart_server(&mut self, between: impl FnOnce(&std::path::Path)) {
         let scratch = TempDir::new();
         let placeholder = ServerCore::start(ServerConfig::new(scratch.0.join("server"))).unwrap();
         std::mem::replace(&mut self.server, placeholder).stop();
@@ -328,6 +340,13 @@ impl Fixture {
                 self.write.clone(),
                 self.hub.status_source(),
             ))));
+        // A new start of the server reads the same Hub: the screen's next
+        // confirmation names this start (§7.1 の 7).
+        self.server
+            .set_hub_reader(Some(Arc::new(scada_server::RestHubReader::new(
+                self.hub.status_source(),
+            ))));
+        let _ = self.server.hub_catalog().await;
         self.relay = Arc::new(self.server.client());
     }
 }
@@ -409,7 +428,8 @@ async fn a_tag_placed_after_the_backup_is_placed_again_before_the_reconciliation
         for file in [TAGOUT_DB, TAGOUT_REVISION_FILE] {
             std::fs::copy(backup.0.join(file), dir.join(file)).unwrap();
         }
-    });
+    })
+    .await;
     assert!(fx.server.tags().unwrap().tags.is_empty(), "the tag is lost");
 
     // Pending: nothing is sent to either pump.

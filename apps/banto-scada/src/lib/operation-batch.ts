@@ -5,7 +5,7 @@
  * 正は host が毎回決める（行ごとの検査・記録・止める条件）。
  */
 import { slotReadType } from "./equipment";
-import type { WriteResult } from "./operation";
+import type { HubBinding, WriteResult } from "./operation";
 import type { Project, TableAction, TableShape } from "./project";
 import { tableSelectableRows } from "./table";
 
@@ -32,6 +32,8 @@ export interface OperationWriteBatchRequest {
   actionIndex: number;
   /** 書く順（表の行の順）。1〜50 行、同じ行を 2 度持たない。 */
   rows: BatchRowRequest[];
+  /** 確認を開いたときの読取りの Hub（§7.1 の 7）。全行に同じ組を使う。模擬では無い。 */
+  hub?: HubBinding;
 }
 /** host の `BatchRowResult`（行の番号と `WriteResult`）。 */
 export type BatchRowResult = WriteResult & { row: number };
