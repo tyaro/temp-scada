@@ -22,8 +22,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use banto_tagclient::{RequestedValue, RestClient};
-use scada_server::{CheckWrite, EquipmentTag, WriteCheck, WriteRequest};
+use banto_tagclient::RequestedValue;
+use scada_server::{CheckWrite, EquipmentTag, HubCatalog, HubRead, WriteCheck, WriteRequest};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -37,6 +37,7 @@ mod batch;
 mod catalog;
 mod condition;
 mod history;
+mod hub_query;
 mod relay;
 mod resolve;
 mod view;
@@ -53,13 +54,14 @@ pub use batch::{
 };
 pub use catalog::{check_catalog, hub_value, MAX_SAFE_INTEGER};
 pub use condition::{
-    condition_holds, condition_met, condition_of, condition_tag_readable, snapshot_matches,
-    Condition, ConditionValues,
+    condition_holds, condition_met, condition_of, condition_tag_readable, condition_tags,
+    conditions_met, snapshot_matches, Condition, ConditionValues,
 };
 pub use history::{
     operation_history, HistoryOutcome, HistoryRow, OperationHistory, OperationHistoryRequest,
     HISTORY_PAGE,
 };
+pub use hub_query::{query_reason, HubCatalogFuture, HubQuery, HubReadFuture};
 pub use relay::{
     classify_rejected, classify_relay_error, finish_of_relay, CheckFuture, NoServer, RelayFuture,
     WriteRelay,
@@ -105,7 +107,19 @@ pub mod reason {
     pub const TAG_DISABLED: &str = "tag_disabled";
     pub const NOT_WRITABLE: &str = "not_writable";
     pub const TYPE_MISMATCH: &str = "type_mismatch";
+    /// The server asked the Hub, and the Hub answered without the #1201
+    /// write contract (§7.1 9 of the terminal connection design). Only the
+    /// server's own `hub_unsupported`: a Hub the server cannot reach is
+    /// `hub_unreachable` (PR-R4).
     pub const HUB_UNSUPPORTED: &str = "hub_unsupported";
+    /// The server cannot reach the Hub (its `hub_unreachable`, PR-R4): not
+    /// sent. The terminal never reads the Hub itself.
+    pub const HUB_UNREACHABLE: &str = "hub_unreachable";
+    /// The Hub refuses the server's read key (its `hub_key_invalid`).
+    pub const HUB_KEY_INVALID: &str = "hub_key_invalid";
+    /// The server has no Hub reader: no Hub record applied on the PC that
+    /// runs it (its `hub_no_reader`).
+    pub const HUB_NO_READER: &str = "hub_no_reader";
     /// Not produced by a write since S9b-5b (the write key is the
     /// server's): kept for the rows recorded before it.
     pub const NO_WRITE_KEY: &str = "no_write_key";
@@ -187,11 +201,11 @@ pub trait OperationEnv: Send + Sync + 'static {
 pub struct HubAccess {
     /// The Hub's identity for the record (`hub_endpoint`).
     pub endpoint: Option<String>,
-    /// The read-key client the catalog (§4.1) and the Hub's status
-    /// (§11-8) are fetched with; `None` is `catalog_unavailable` for the
-    /// write and `hub_unsupported` for the view. The write's `write.when`
-    /// is read with it too, again just before step 8 (owned for that task).
-    pub read: Option<Arc<RestClient>>,
+    /// The terminal's server, asked for the catalog (§4.1) and the
+    /// `write.when` values with the Hub's `hubId` and generation (PR-R4).
+    /// The terminal never reads the Hub itself; a terminal without its
+    /// server answers with [`NoServer`] (`server_unavailable`).
+    pub reader: Arc<dyn HubQuery>,
     /// The catalog revision the terminal's subscription resolved against.
     pub subscribed_revision: Option<u64>,
     /// The terminal's server, which sends the write to the Hub with the
@@ -325,12 +339,9 @@ async fn write_row(
                 condition = target.condition.clone();
                 match &condition {
                     Some(when)
-                        if !condition_met(
-                            context.hub.read.as_deref(),
-                            context.hub.timeout,
-                            when,
-                        )
-                        .await =>
+                        if met_reading(&*context.hub.reader, context.hub.timeout, when)
+                            .await
+                            .is_none() =>
                     {
                         Err(reason::CONDITION_NOT_MET)
                     }
@@ -366,18 +377,23 @@ async fn write_row(
         result.tag_unknown_cause = refusal.cause;
         return result;
     }
-    // 4. The Hub's contract and `hub_id`, read before the catalog, then
-    // the catalog, fetched now with the read key (§4.1). The id is read
-    // again after the last Hub read of this write (step 8), so the catalog
-    // and the conditions are bound to the Hub this id names (#503 P2). The
-    // catalog's refusal goes first, as before the id moved here.
-    let first = checked_hub_id(context.hub.read.as_deref(), context.hub.timeout).await;
-    let value = match fetch_and_check(&context.hub, &resolved).await {
-        Ok(value) => value,
+    // 4. The catalog, asked of the server now (§4.1, PR-R4), with the
+    // `hubId` and the generation it was read at. Step 8 asks again after
+    // the last read of this write, so the catalog and the conditions are
+    // bound to one Hub (#503 P2).
+    let checked = match hub_catalog(&*context.hub.reader, context.hub.timeout).await {
+        Ok(checked) => checked,
         Err(code) => return refuse(context, &record, code).await,
     };
-    let hub_id = match first {
-        Ok(id) => id,
+    let value = match check_catalog(
+        &checked.catalog,
+        context.hub.subscribed_revision,
+        &resolved.tag,
+        resolved.slot_type,
+        resolved.value,
+        resolved.fractional,
+    ) {
+        Ok(value) => value,
         Err(code) => return refuse(context, &record, code).await,
     };
     // 5. The terminal's server and gate.
@@ -425,8 +441,9 @@ async fn write_row(
         value,
         relay,
         condition,
-        read: context.hub.read.clone(),
-        hub_id,
+        reader: context.hub.reader.clone(),
+        hub_id: checked.hub_id,
+        hub_generation: checked.hub_generation,
         timeout: context.hub.timeout,
         env: context.env.clone(),
         auth: context.auth.clone(),
@@ -585,18 +602,16 @@ enum Interval {
     Skip,
 }
 
-/// Step 5: the Hub's write contract and `hub_id`, the terminal's server
-/// and the terminal's gate (§7: the write state, then the minimum
-/// interval). Shared by the write and the view. The write key is the
-/// server's since S9b-5b: whether it is there (`hub_unavailable`) is the
-/// server's answer. The `hub_id` goes with the write, so the server sends
-/// it only to the Hub this terminal checked.
+/// Step 5: the Hub's `hub_id` as the server reads it, the terminal's
+/// server and the terminal's gate (§7: the write state, then the minimum
+/// interval). The view's. The write key is the server's since S9b-5b:
+/// whether it is there (`hub_unavailable`) is the server's answer.
 async fn write_client(
     hub: &HubAccess,
     log: &OperationLog,
     interval: Interval,
 ) -> Result<(Arc<dyn WriteRelay>, String), &'static str> {
-    let hub_id = checked_hub_id(hub.read.as_deref(), hub.timeout).await?;
+    let hub_id = hub_catalog(&*hub.reader, hub.timeout).await?.hub_id;
     Ok((server_and_gate(hub, log, interval)?, hub_id))
 }
 
@@ -631,49 +646,46 @@ fn gate_reason(gate: Gate) -> &'static str {
     }
 }
 
-/// The Hub's `hub_id` from `GET /api/v1/status` now, when it lists the
-/// #1201 write contract (`write_contract_v1`, §11-8, upstream #1223).
-/// Asked on every write and view with the read connection the catalog
-/// (§4.1) is fetched with, so a Hub replaced by an older or another one is
-/// not trusted from an earlier answer. A Hub that cannot be asked (no read
-/// client, an error, no answer within the bound) or lists no contract is
-/// `hub_unsupported`; one with no `hub_id` (before upstream #1295) is
-/// `hub_unidentified` (S9b-5b): never write to a Hub whose contract or
-/// identity is unknown. A write asks twice: at step 4 before the catalog,
-/// and at step 8 after the last condition read (#503 P2).
-async fn checked_hub_id(
-    read: Option<&RestClient>,
-    timeout: Duration,
-) -> Result<String, &'static str> {
-    let client = read.ok_or(reason::HUB_UNSUPPORTED)?;
-    let status = match tokio::time::timeout(timeout, client.fetch_status()).await {
-        Ok(Ok(status)) if status.supports_write_contract() => status,
-        _ => return Err(reason::HUB_UNSUPPORTED),
-    };
-    status
-        .hub_id
-        .filter(|id| !id.trim().is_empty())
-        .ok_or(reason::HUB_UNIDENTIFIED)
+/// The catalog the server reads now (`GET /api/v1/hub/catalog`, PR-R4),
+/// within `timeout`. The server answers only for a Hub that lists the #1201
+/// write contract and names its `hub_id` (§11-8, S9b-5b); otherwise its
+/// code is the refusal ([`query_reason`]). No answer in time is the
+/// server's (`server_unavailable`): it bounds its own Hub reads.
+async fn hub_catalog(reader: &dyn HubQuery, timeout: Duration) -> Result<HubCatalog, &'static str> {
+    match tokio::time::timeout(timeout, reader.catalog()).await {
+        Ok(Ok(catalog)) => Ok(catalog),
+        Ok(Err(error)) => Err(query_reason(&error)),
+        Err(_) => Err(reason::SERVER_UNAVAILABLE),
+    }
 }
 
-/// Step 4: fetch the catalog within the write's bound and check the tag.
-async fn fetch_and_check(
-    hub: &HubAccess,
-    resolved: &Resolved,
-) -> Result<RequestedValue, &'static str> {
-    let client = hub.read.as_deref().ok_or(reason::CATALOG_UNAVAILABLE)?;
-    let catalog = match tokio::time::timeout(hub.timeout, client.fetch_catalog()).await {
-        Ok(Ok(catalog)) => catalog,
-        _ => return Err(reason::CATALOG_UNAVAILABLE),
-    };
-    check_catalog(
-        &catalog,
-        hub.subscribed_revision,
-        &resolved.tag,
-        resolved.slot_type,
-        resolved.value,
-        resolved.fractional,
-    )
+/// The server's reading of `tags` (`POST /api/v1/hub/read`), within
+/// `timeout`, as [`hub_catalog`].
+async fn hub_reading(
+    reader: &dyn HubQuery,
+    timeout: Duration,
+    tags: Vec<String>,
+) -> Result<HubRead, &'static str> {
+    match tokio::time::timeout(timeout, reader.read(tags)).await {
+        Ok(Ok(reading)) => Ok(reading),
+        Ok(Err(error)) => Err(query_reason(&error)),
+        Err(_) => Err(reason::SERVER_UNAVAILABLE),
+    }
+}
+
+/// The reading of `when` through the server, when the condition is met
+/// in it. A reading that fails is not met (fail closed, #311 F4a).
+async fn met_reading(
+    reader: &dyn HubQuery,
+    timeout: Duration,
+    when: &Condition,
+) -> Option<HubRead> {
+    let tags = condition_tags(&[when]);
+    if tags.is_empty() {
+        return None;
+    }
+    let reading = hub_reading(reader, timeout, tags).await.ok()?;
+    condition_met(&reading, when).then_some(reading)
 }
 
 /// Why the host's tag-out check refused: `tagged_out` with the tag, or
@@ -787,11 +799,12 @@ struct Sending {
     relay: Arc<dyn WriteRelay>,
     /// The slot's `write.when`, read again before step 8's lock.
     condition: Option<Condition>,
-    read: Option<Arc<RestClient>>,
-    /// The `hub_id` of the Hub steps 1–6 checked against, read at step 4
-    /// (before the catalog) with the read connection and again at step 8;
-    /// the server sends nothing to another Hub (S9b-5b, `hub_mismatch`).
+    reader: Arc<dyn HubQuery>,
+    /// The `hubId` and generation of the server's catalog at step 4; step
+    /// 8's last read must name the same, and the server sends nothing to
+    /// another Hub (S9b-5b, `hub_mismatch`).
     hub_id: String,
+    hub_generation: u64,
     timeout: Duration,
     env: Arc<dyn OperationEnv>,
     auth: Option<Arc<AuthHost>>,
@@ -810,21 +823,28 @@ impl Sending {
         // 8. The condition read again just before the lock (a Hub read is
         // never made under it), so one that changed while the catalog and
         // the record were awaited is not written past (#311 F4a).
-        if let Some(when) = &self.condition {
-            if !condition_met(self.read.as_deref(), self.timeout, when).await {
-                return self
-                    .finish(refused(reason::CONDITION_NOT_MET, &*self.env))
-                    .await;
-            }
-        }
-        // The Hub's id again after its last read for this write (the
-        // catalog, the conditions): the same as at step 4, or nothing is
-        // sent (#503 P2). A Hub swapped behind the same address in between
-        // answered part of the checks; `hub_mismatch`, fail closed.
-        match checked_hub_id(self.read.as_deref(), self.timeout).await {
-            Ok(id) if scada_server::same_hub_id(&id, &self.hub_id) => {}
-            Ok(_) => return self.finish(refused(reason::HUB_MISMATCH, &*self.env)).await,
-            Err(code) => return self.finish(refused(code, &*self.env)).await,
+        // The server's answer names its Hub and generation; without a
+        // condition, the catalog is asked again for them.
+        let last = match &self.condition {
+            Some(when) => match met_reading(&*self.reader, self.timeout, when).await {
+                Some(reading) => (reading.hub_id, reading.hub_generation),
+                None => {
+                    return self
+                        .finish(refused(reason::CONDITION_NOT_MET, &*self.env))
+                        .await
+                }
+            },
+            None => match hub_catalog(&*self.reader, self.timeout).await {
+                Ok(catalog) => (catalog.hub_id, catalog.hub_generation),
+                Err(code) => return self.finish(refused(code, &*self.env)).await,
+            },
+        };
+        // The same Hub and generation as at step 4, or nothing is sent
+        // (#503 P2): a Hub swapped behind the same address, or one the
+        // server lost and met again, answered part of the checks;
+        // `hub_mismatch`, fail closed.
+        if !scada_server::same_hub_id(&last.0, &self.hub_id) || last.1 != self.hub_generation {
+            return self.finish(refused(reason::HUB_MISMATCH, &*self.env)).await;
         }
         // Re-check and start the send under the transition lock; release
         // it once the send has started, never waiting for the Hub.

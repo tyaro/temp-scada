@@ -193,14 +193,14 @@ async fn a_server_that_cannot_be_reached_or_answer_is_tag_unknown() {
     assert_eq!(result.tag_unknown_cause.as_deref(), Some(TAG_CHECK_TIMEOUT));
 }
 
-/// S9b-5 受入 気づき 1: a terminal that cannot read the Hub
-/// (`hub_unsupported`) still names the server's reason first, in the view
+/// S9b-5 受入 気づき 1: a Hub out of the server's reach
+/// (`hub_unreachable`, PR-R4) still names the server's reason first, in the view
 /// as in the write: the server cannot be reached, or its tags wait for the
 /// reconciliation. The Hub's reason shows only when the server is clear.
 #[tokio::test]
 async fn the_servers_reason_comes_before_the_hubs_in_the_view() {
     let fx = Fixture::new().await;
-    fx.hub_status(200, BEFORE_CONTRACT);
+    fx.hub_status(500, WITH_CONTRACT);
     let unreachable: Arc<dyn WriteRelay> = Arc::new(NoServer(ServerError::new(
         ErrorCode::Unreachable,
         "cannot connect",
@@ -214,7 +214,7 @@ async fn the_servers_reason_comes_before_the_hubs_in_the_view() {
     assert_refused_unsent(&fx, &result, reason::TAG_UNKNOWN).await;
 
     let fx = Fixture::new().await;
-    fx.hub_status(200, BEFORE_CONTRACT);
+    fx.hub_status(500, WITH_CONTRACT);
     fx.server.mark_tagout_restore().await.unwrap();
     let view = fx.view().await;
     assert_eq!(view.blocked, Some(reason::TAG_UNKNOWN));
@@ -231,7 +231,7 @@ async fn the_servers_reason_comes_before_the_hubs_in_the_view() {
     fx.server
         .confirm_tagout_reconciled("現場の札と照合した")
         .unwrap();
-    assert_eq!(fx.view().await.blocked, Some(reason::HUB_UNSUPPORTED));
+    assert_eq!(fx.view().await.blocked, Some(reason::HUB_UNREACHABLE));
 }
 
 /// #490 owner: after the restore entry the server cannot trust its tags;

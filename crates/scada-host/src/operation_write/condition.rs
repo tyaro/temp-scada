@@ -1,8 +1,8 @@
 //! `write.when` of the operation write (instrument-faceplate §2, #311 F4a):
 //! a slot may be written only while another slot of the same equipment type
-//! reads Good with one of the listed values. The host reads that slot's tag
-//! again from the Hub (`GET /api/v1/values` with the read key) right after
-//! step 2 and again just before step 8's lock, so a condition that changed
+//! reads Good with one of the listed values. The host asks its server for
+//! that slot's tag (`POST /api/v1/hub/read`, PR-R4) right after step 2 and
+//! again just before step 8's lock, so a condition that changed
 //! after the faceplate showed it is never written past. Anything that is not
 //! a Good value in the list — the slot unadopted, the Hub not answering, a
 //! value it cannot read — is `condition_not_met` (fail closed). The value's
@@ -10,12 +10,10 @@
 //! like a real one (2026-12-05 owner decision — whether a value is simulated
 //! is the Hub's concern, and keeping development and production apart is
 //! people's, so SCADA makes no exception for it).
-use std::time::Duration;
-
 use banto_tagclient::{
-    CatalogSnapshot, CollectionMode, RestClient, ValueEntry, ValueQuality, ValueSource,
-    ValuesSnapshot,
+    CatalogSnapshot, CollectionMode, ValueEntry, ValueQuality, ValueSource, ValuesSnapshot,
 };
+use scada_server::HubRead;
 use serde_json::Value;
 
 /// A slot's `write.when`, resolved against the applied Project.
@@ -133,70 +131,42 @@ pub fn snapshot_matches(catalog: &CatalogSnapshot, snapshot: &ValuesSnapshot) ->
         && snapshot.collection_mode == catalog.collection_mode
 }
 
-/// Read the condition's tag from the Hub within `timeout` and check it.
-/// No client, no tag, no answer, a catalog row it cannot be read through or
-/// no row for the tag is not met.
-pub async fn condition_met(
-    client: Option<&RestClient>,
-    timeout: Duration,
-    condition: &Condition,
-) -> bool {
-    let (Some(client), Some(tag)) = (client, condition.tag.as_deref()) else {
+/// The tags a reading of `conditions` asks the server for, sorted and
+/// without repeats (a condition that cannot be read asks for none).
+pub fn condition_tags(conditions: &[&Condition]) -> Vec<String> {
+    let mut tags: Vec<String> = conditions
+        .iter()
+        .filter(|condition| condition.values != ConditionValues::Unreadable)
+        .filter_map(|condition| condition.tag.clone())
+        .collect();
+    tags.sort_unstable();
+    tags.dedup();
+    tags
+}
+
+/// Whether `condition` holds in `reading` (the server's answer to
+/// `POST /api/v1/hub/read`, PR-R4). No tag, values not read against the
+/// catalog, a catalog row it cannot be read through or no row for the tag
+/// is not met.
+pub fn condition_met(reading: &HubRead, condition: &Condition) -> bool {
+    let Some(tag) = condition.tag.as_deref() else {
         return false;
     };
     if condition.values == ConditionValues::Unreadable {
         return false;
     }
-    let tags = [tag];
-    let read = async { tokio::join!(client.fetch_catalog(), client.fetch_values(&tags)) };
-    match tokio::time::timeout(timeout, read).await {
-        Ok((Ok(catalog), Ok(snapshot))) => {
-            let entry = snapshot.values.iter().find(|entry| entry.tag == tag);
-            snapshot_matches(&catalog, &snapshot)
-                && condition_tag_readable(condition, &catalog)
-                && condition_holds(condition, entry)
-        }
-        _ => false,
-    }
+    let entry = reading.values.values.iter().find(|entry| entry.tag == tag);
+    snapshot_matches(&reading.catalog, &reading.values)
+        && condition_tag_readable(condition, &reading.catalog)
+        && condition_holds(condition, entry)
 }
 
-/// [`condition_met`] for several conditions with one read of the Hub (the
-/// faceplate's view). The answer is in the order of `conditions`.
-pub async fn conditions_met(
-    client: Option<&RestClient>,
-    timeout: Duration,
-    conditions: &[&Condition],
-) -> Vec<bool> {
-    let mut tags: Vec<&str> = conditions
-        .iter()
-        .filter(|condition| condition.values != ConditionValues::Unreadable)
-        .filter_map(|condition| condition.tag.as_deref())
-        .collect();
-    tags.sort_unstable();
-    tags.dedup();
-    let read = match client {
-        Some(client) if !tags.is_empty() => {
-            let read = async { tokio::join!(client.fetch_catalog(), client.fetch_values(&tags)) };
-            match tokio::time::timeout(timeout, read).await {
-                Ok((Ok(catalog), Ok(snapshot))) if snapshot_matches(&catalog, &snapshot) => {
-                    Some((catalog, snapshot))
-                }
-                _ => None,
-            }
-        }
-        _ => None,
-    };
+/// [`condition_met`] for several conditions of one reading (the faceplate's
+/// view); `None` (the server could not read them) meets none. The answer is
+/// in the order of `conditions`.
+pub fn conditions_met(reading: Option<&HubRead>, conditions: &[&Condition]) -> Vec<bool> {
     conditions
         .iter()
-        .map(|condition| {
-            let Some((catalog, snapshot)) = read.as_ref() else {
-                return false;
-            };
-            let entry = condition
-                .tag
-                .as_deref()
-                .and_then(|tag| snapshot.values.iter().find(|entry| entry.tag == tag));
-            condition_tag_readable(condition, catalog) && condition_holds(condition, entry)
-        })
+        .map(|condition| reading.is_some_and(|reading| condition_met(reading, condition)))
         .collect()
 }

@@ -266,6 +266,13 @@ impl Fixture {
     /// code over the LAN route (HTTPS with the pinned certificate). Keep
     /// the listener while it is used.
     async fn shared_relay(&self) -> (scada_server::LanListener, Arc<dyn WriteRelay>) {
+        let (listener, client) = self.shared_terminal().await;
+        (listener, Arc::new(client))
+    }
+
+    /// [`Self::shared_relay`]'s client itself, for both the write and the
+    /// Hub reads of a shared terminal (PR-R4).
+    async fn shared_terminal(&self) -> (scada_server::LanListener, scada_server::TerminalClient) {
         let fingerprint = self
             .server
             .set_lan_listen(scada_server::LanListen {
@@ -285,8 +292,7 @@ impl Fixture {
         let code = self.server.issue_enrollment_code().unwrap();
         let registered = client.register(&code, "shared").await.unwrap();
         let client = client.with_key(registered.terminal_key);
-        let relay: Arc<dyn WriteRelay> = Arc::new(scada_server::TerminalClient::Shared(client));
-        (listener, relay)
+        (listener, scada_server::TerminalClient::Shared(client))
     }
 }
 
@@ -451,4 +457,39 @@ async fn a_shared_terminals_key_deletion_lets_its_writes_reach_the_server_again(
     let result = fx.run(&command).await;
     assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
     assert_eq!(fx.hub.writes().len(), before + 1);
+}
+
+/// PR-R4: a shared terminal keeps no Hub connection of its own. Its view
+/// and its write ask the server for the catalog and the `hubId` over the
+/// LAN route, and the write is sent through the server, once.
+#[tokio::test]
+async fn a_shared_terminal_without_a_hub_connection_writes_through_the_server() {
+    let fx = Fixture::new().await;
+    let client = Arc::new(fx.hub.client(READ_KEY, LONG));
+    fx.server
+        .set_hub_reader(Some(Arc::new(scada_server::RestHubReader::new(Arc::new(
+            move || Some(client.clone()),
+        )))));
+    let (_listener, shared) = fx.shared_terminal().await;
+    let shared_context = || {
+        let mut context = fx.context();
+        context.hub.endpoint = None;
+        context.hub.relay = Some(Arc::new(shared.clone()));
+        context.hub.reader = Arc::new(shared.clone());
+        context
+    };
+    let context = shared_context();
+    let view = view_with(&ViewContext {
+        env: context.env,
+        auth: context.auth,
+        log: Some(context.log),
+        project: context.project,
+        hub: context.hub,
+    })
+    .await;
+    assert_eq!(view.blocked, None, "{view:?}");
+    let result = operation_write(&shared_context(), &button("command", 0, json!(true))).await;
+    assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
+    assert_eq!(fx.hub.writes().len(), 1);
+    assert_eq!(fx.relay_records().len(), 1);
 }

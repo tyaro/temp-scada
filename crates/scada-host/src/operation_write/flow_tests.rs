@@ -365,6 +365,14 @@ fn test_key(endpoint: &str) -> crate::operation_db::KeyRef {
     }
 }
 
+/// A terminal whose server cannot be asked about the Hub.
+fn no_server() -> Arc<dyn HubQuery> {
+    Arc::new(NoServer(scada_server::ServerError::new(
+        scada_server::ErrorCode::Unreachable,
+        "no server",
+    )))
+}
+
 struct Fixture {
     hub: Hub,
     auth: Arc<AuthHost>,
@@ -440,7 +448,7 @@ impl Fixture {
             }),
             hub: HubAccess {
                 endpoint: Some(self.hub.url.clone()),
-                read: Some(self.read.clone()),
+                reader: Arc::new(hub_query::DirectHubQuery(self.read.clone())),
                 subscribed_revision: Some(REVISION),
                 relay: Some(self.relay.clone()),
                 timeout: LONG,
@@ -822,7 +830,7 @@ async fn refusals_before_sending_are_recorded_and_never_sent() {
     assert_refused(&fx, &command, reason::CATALOG_PENDING).await;
     fx.hub.state.revision.store(REVISION, Ordering::SeqCst);
     fx.hub.state.catalog_status.store(503, Ordering::SeqCst);
-    assert_refused(&fx, &command, reason::CATALOG_UNAVAILABLE).await;
+    assert_refused(&fx, &command, reason::HUB_UNREACHABLE).await;
     fx.hub.state.catalog_status.store(200, Ordering::SeqCst);
     for (row, code) in [
         ((COMMAND_TAG, "bit", false, true), reason::TAG_DISABLED),
@@ -843,19 +851,22 @@ async fn the_hub_contract_and_the_server_are_required() {
     let fx = Fixture::new().await;
     let command = button("command", 0, json!(true));
     // §11-8: a Hub before #1223 omits `capabilities`; one that lists
-    // others, fails or answers garbage is not confirmed either.
-    for (status, body) in [
-        (200, BEFORE_CONTRACT),
+    // others is not confirmed either (`hub_unsupported`). One that fails
+    // or answers garbage is not confirmed, and says why (PR-R4): no
+    // answer is `hub_unreachable`, a refused read key `hub_key_invalid`.
+    for (status, body, code) in [
+        (200, BEFORE_CONTRACT, reason::HUB_UNSUPPORTED),
         (
             200,
             r#"{"version": "9.0.0", "capabilities": ["write_contract_v2"]}"#,
+            reason::HUB_UNSUPPORTED,
         ),
-        (500, WITH_CONTRACT),
-        (401, WITH_CONTRACT),
-        (200, "not json"),
+        (500, WITH_CONTRACT, reason::HUB_UNREACHABLE),
+        (401, WITH_CONTRACT, reason::HUB_KEY_INVALID),
+        (200, "not json", reason::HUB_UNREACHABLE),
     ] {
         fx.hub_status(status, body);
-        assert_refused(&fx, &command, reason::HUB_UNSUPPORTED).await;
+        assert_refused(&fx, &command, code).await;
     }
     fx.hub_status(200, WITH_CONTRACT);
     let mut context = fx.context();
@@ -864,12 +875,14 @@ async fn the_hub_contract_and_the_server_are_required() {
     assert_eq!(result.reason.as_deref(), Some(reason::SERVER_UNAVAILABLE));
     // The server's reason comes before the Hub's (S9b-5 受入 気づき 1):
     // without a way to the server, a Hub that cannot be read is not named.
-    context.hub.read = None;
+    context.hub.reader = no_server();
     let result = operation_write(&context, &command).await;
     assert_eq!(result.reason.as_deref(), Some(reason::SERVER_UNAVAILABLE));
+    // The Hub is read through the server only (PR-R4): a server that
+    // cannot be asked for it is the server's reason, never the Hub's.
     context.hub.relay = Some(fx.relay.clone());
     let result = operation_write(&context, &command).await;
-    assert_eq!(result.reason.as_deref(), Some(reason::CATALOG_UNAVAILABLE));
+    assert_eq!(result.reason.as_deref(), Some(reason::SERVER_UNAVAILABLE));
     assert!(fx.hub.writes().is_empty());
 }
 
@@ -1446,12 +1459,12 @@ async fn the_view_is_blocked_by_the_rules_of_the_write() {
     )
     .await;
     fx.hub_status(200, WITH_CONTRACT);
-    // No read client: the contract cannot be asked. (The write stops at
-    // step 4's `catalog_unavailable` before it asks.)
+    // The server cannot be asked about the Hub: the server's reason, not
+    // `hub_unsupported` (PR-R4).
     let mut context = fx.view_context();
-    context.hub.read = None;
+    context.hub.reader = no_server();
     let view = view_with(&context).await;
-    assert_eq!(view.blocked, Some(reason::HUB_UNSUPPORTED));
+    assert_eq!(view.blocked, Some(reason::SERVER_UNAVAILABLE));
     // The record could not be opened: the slots are listed without rows.
     let mut context = fx.view_context();
     context.log = None;
@@ -1613,6 +1626,10 @@ mod tagout_flow_tests;
 #[path = "tagout_acceptance_tests.rs"]
 mod tagout_acceptance_tests;
 
+// The Hub read through the terminal's server (PR-R4).
+#[path = "hub_query_flow_tests.rs"]
+mod hub_query_flow_tests;
+
 // `write.when` (instrument-faceplate §2, #311 F4a).
 
 impl Fixture {
@@ -1714,9 +1731,9 @@ async fn the_condition_is_checked_after_the_permission_and_before_the_value() {
     fx.env.runtime.store(false, Ordering::SeqCst);
     assert_refused(&fx, &gated("10", json!(10)), reason::NOT_RUNTIME).await;
     fx.env.runtime.store(true, Ordering::SeqCst);
-    // Without the read client the condition cannot be read.
+    // Without the server the condition cannot be read.
     let mut context = fx.context();
-    context.hub.read = None;
+    context.hub.reader = no_server();
     let result = operation_write(&context, &gated("10", json!(10))).await;
     assert_eq!(result.reason.as_deref(), Some(reason::CONDITION_NOT_MET));
     assert!(fx.hub.writes().is_empty());

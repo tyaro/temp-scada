@@ -26,10 +26,10 @@ use scada_server::{CheckWrite, EquipmentTag};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::condition::{condition_of, conditions_met, Condition};
+use super::condition::{condition_of, condition_tags, conditions_met, Condition};
 use super::{
-    admission, check_tagout, reason, write_client, AppliedProject, HubAccess, Interval,
-    OperationEnv,
+    admission, check_tagout, hub_reading, reason, write_client, AppliedProject, HubAccess,
+    Interval, OperationEnv,
 };
 use super::{MAX_ID_CHARS, PHASE_UNKNOWN};
 use crate::auth_phase::AuthHost;
@@ -164,9 +164,8 @@ pub async fn operation_view(
     // 3, then step 4's Hub and step 5, step 6's slot. The writes go
     // through the server, so the server's reasons (no way to it, its tag
     // check: unreachable, waiting for the reconciliation) come before the
-    // Hub's (`hub_unsupported` also when this terminal cannot read the Hub,
-    // S9b-5 受入 気づき 1). The Hub is asked only when nothing before
-    // refuses.
+    // Hub's (S9b-5 受入 気づき 1). The Hub is asked through the server
+    // (PR-R4), only when nothing before refuses.
     let mut blocked = match &context.log {
         None => Some(reason::RECORD_FAILED),
         Some(_) => admission
@@ -230,13 +229,16 @@ pub async fn operation_view(
         .filter(|(_, tag)| tag.is_none())
         .filter_map(|(slot, _)| slot.when.as_ref())
         .collect();
+    let names = condition_tags(&conditions);
     let mut met = if blocked.is_none() && !conditions.is_empty() {
-        conditions_met(
-            context.hub.read.as_deref(),
-            context.hub.timeout,
-            &conditions,
-        )
-        .await
+        let reading = if names.is_empty() {
+            None
+        } else {
+            hub_reading(&*context.hub.reader, context.hub.timeout, names)
+                .await
+                .ok()
+        };
+        conditions_met(reading.as_ref(), &conditions)
     } else {
         Vec::new()
     }
