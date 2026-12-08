@@ -29,7 +29,7 @@
     requestTagChange,
     tagChangeKey,
     tagChangePendingText,
-    tagChangeReached,
+    lostTagChangeSettled,
     MAX_TAG_REASON_CHARS,
     type Reread,
     type TagChangeOutcome,
@@ -63,7 +63,7 @@
     refresh: Reread;
     /**
      * 読み直した後の札（信じられる一覧が無ければ `null`）。応答を失った
-     * 要求の控えは、これが求めた状態になったときだけ消す（#506 オーナー）。
+     * 要求の控えは、これで前の要求がもう効き得ないと分かるときだけ消す（#506 オーナー）。
      */
     currentTags: () => readonly EquipmentTag[] | null;
   } = $props();
@@ -164,9 +164,10 @@
     busy = true;
     const target = targetOf(dialog);
     const result = await recheckTagChange(refresh);
-    // 読めただけでは消さない。求めた状態になったときだけ（#506 オーナー）。
-    const reached = result.confirmed && tagChangeReached(target, currentTags());
-    unknown = lostChanges.settle(tagChangeKey(target), reached)
+    // 読めただけでは消さない。前の要求がもう効き得ないときだけ（#506 オーナー）。
+    const settled =
+      result.confirmed && lostTagChangeSettled(target, currentTags());
+    unknown = lostChanges.settle(tagChangeKey(target), settled)
       ? { ...result, text: LOST_TAG_CHANGE_SETTLED_TEXT }
       : result.confirmed
         ? { ...result, text: LOST_TAG_CHANGE_UNSETTLED_TEXT }

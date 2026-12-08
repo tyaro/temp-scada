@@ -2708,6 +2708,43 @@ test.describe("the faceplate's tag-out (#315 T3b)", () => {
       "前の要求の結果は分かりません",
     );
     await expect(place.getByRole("button", { name: "掛ける" })).toHaveCount(0);
+
+    // 別の端末の札が見えても、前の要求の終わりは分からない。その札が外れた
+    // 後に開き直しても送らせない（#506 オーナー）。
+    await page.evaluate((projectId) => {
+      const host = (window as any).__runtimeHost;
+      host.tags.push({
+        id: "tag-b",
+        projectId,
+        equipmentId: "0199f700-0000-7000-8000-000000000002",
+        equipmentCode: "P-101",
+        placedBy: "未ログイン",
+        placedAtMs: Date.now(),
+        placedFrom: { id: "t-b", name: "B 端末" },
+        reason: "別の端末で点検",
+        targets: [],
+      });
+      host.emit("tagout_changed", null);
+    }, sample.manifest.projectId);
+    await place.getByRole("button", { name: "状態を再確認" }).click();
+    await expect(place.locator("[data-tagout-unknown-outcome]")).toContainText(
+      "前の要求の結果は分かりません",
+    );
+    await place
+      .locator(".actions")
+      .getByRole("button", { name: "閉じる" })
+      .click();
+    await expect(rows.locator("[data-tagout-tag]")).toBeVisible();
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.tags.length = 0;
+      host.emit("tagout_changed", null);
+    });
+    await rows.getByRole("button", { name: "札を掛ける" }).click();
+    await expect(place.locator("[data-tagout-unknown-outcome]")).toContainText(
+      "前に送った掛け外しの応答がありませんでした",
+    );
+    await expect(place.getByRole("button", { name: "掛ける" })).toHaveCount(0);
     const placed = await page.evaluate(
       () =>
         (window as any).__runtimeHost.calls.filter(
