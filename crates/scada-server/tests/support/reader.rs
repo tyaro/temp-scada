@@ -9,9 +9,13 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use banto_tagclient::{CatalogSnapshot, HubStatus, ValuesSnapshot};
-use scada_server::{HubReadError, HubReadFuture, HubReader};
+use banto_tagclient::{
+    BindingResolution, CatalogSnapshot, GenerationSnapshot, HubStatus, TagClientConnectionState,
+    ValuesSnapshot,
+};
+use scada_server::{HubFeed, HubFeedState, HubReadError, HubReadFuture, HubReader};
 use serde_json::{json, Value};
+use tokio::sync::watch;
 
 use super::HUB_A;
 
@@ -100,6 +104,80 @@ pub struct ReaderScript {
     pub held_catalog: Option<tokio::sync::oneshot::Receiver<()>>,
     /// Set when the held read has answered.
     pub held_answered: Arc<std::sync::atomic::AtomicBool>,
+    /// The subscriptions (PR-R2).
+    pub feeds: Arc<Mutex<FeedScript>>,
+}
+
+/// The subscriptions of [`MockReader`]: each one is live at once with the
+/// values of its tags (`1.5` unless set).
+#[derive(Default)]
+pub struct FeedScript {
+    /// The tags of every subscription started, in order.
+    pub subscribes: Vec<Vec<String>>,
+    /// The subscriptions not stopped yet: number, tags, state.
+    pub live: Vec<(usize, Vec<String>, watch::Sender<HubFeedState>)>,
+    pub values: std::collections::HashMap<String, f64>,
+    /// The SDK generation of the next subscription.
+    pub next_generation: u64,
+}
+
+impl FeedScript {
+    fn state(&self, tags: &[String], generation: u64, catalog: &CatalogSnapshot) -> HubFeedState {
+        let values: Vec<Value> = tags
+            .iter()
+            .map(|name| {
+                let v = self.values.get(name).copied().unwrap_or(1.5);
+                json!({ "tag": name, "v": v, "q": "good", "t": 1000, "value_source": "real" })
+            })
+            .collect();
+        let values: ValuesSnapshot = serde_json::from_value(json!({
+            "revision": 3, "t": 1000, "run_id": 1, "collection_mode": "configured", "values": values
+        }))
+        .expect("values");
+        HubFeedState {
+            connection: TagClientConnectionState::Live,
+            snapshot: Some(Arc::new(GenerationSnapshot {
+                generation,
+                catalog: Arc::new(catalog.clone()),
+                resolution: Arc::new(BindingResolution {
+                    resolved: Vec::new(),
+                    unresolved: Vec::new(),
+                }),
+                values: Some(Arc::new(values)),
+            })),
+            last_error: None,
+        }
+    }
+}
+
+/// One subscription of [`MockReader`].
+struct MockFeed {
+    number: usize,
+    feeds: Arc<Mutex<FeedScript>>,
+    state: watch::Receiver<HubFeedState>,
+}
+
+impl HubFeed for MockFeed {
+    fn state(&self) -> watch::Receiver<HubFeedState> {
+        self.state.clone()
+    }
+
+    fn stop(self: Box<Self>) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+        self.feeds
+            .lock()
+            .unwrap()
+            .live
+            .retain(|(number, _, _)| *number != self.number);
+        Box::pin(async {})
+    }
+}
+
+impl Drop for MockFeed {
+    fn drop(&mut self) {
+        if let Ok(mut feeds) = self.feeds.lock() {
+            feeds.live.retain(|(number, _, _)| *number != self.number);
+        }
+    }
 }
 
 /// A Hub reader answering as scripted.
@@ -121,7 +199,41 @@ impl MockReader {
             held: None,
             held_catalog: None,
             held_answered: Arc::default(),
+            feeds: Arc::default(),
         })))
+    }
+
+    /// How many subscriptions were started, and how many live now.
+    pub fn subscriptions(&self) -> (usize, usize) {
+        let feeds = self.script().feeds.clone();
+        let feeds = feeds.lock().unwrap();
+        (feeds.subscribes.len(), feeds.live.len())
+    }
+
+    /// The tags of every subscription started.
+    pub fn subscribed(&self) -> Vec<Vec<String>> {
+        let feeds = self.script().feeds.clone();
+        let subscribed = feeds.lock().unwrap().subscribes.clone();
+        subscribed
+    }
+
+    /// The Hub's value of `tag` changes: every live subscription with it
+    /// says so, in the same SDK generation.
+    pub fn set_value(&self, tag: &str, v: f64) {
+        let catalog = self.script().catalog.clone();
+        let feeds = self.script().feeds.clone();
+        let mut feeds = feeds.lock().unwrap();
+        feeds.values.insert(tag.to_owned(), v);
+        for (_, tags, sender) in &feeds.live {
+            if tags.iter().any(|t| t == tag) {
+                let generation = sender
+                    .borrow()
+                    .snapshot
+                    .as_ref()
+                    .map_or(0, |s| s.generation);
+                sender.send_replace(feeds.state(tags, generation, &catalog));
+            }
+        }
     }
 
     /// Holds the next status read with the answer `status` until the
@@ -198,6 +310,39 @@ impl HubReader for MockReader {
         };
         Box::pin(async move { answer })
     }
+
+    /// Live at once while the status answers; reconnecting otherwise.
+    fn subscribe(&self, tags: Vec<String>) -> Result<Box<dyn HubFeed>, HubReadError> {
+        let (reachable, catalog, feeds) = {
+            let script = self.script();
+            (
+                script.status.is_ok(),
+                script.catalog.clone(),
+                Arc::clone(&script.feeds),
+            )
+        };
+        let mut script = feeds.lock().unwrap();
+        script.subscribes.push(tags.clone());
+        let number = script.subscribes.len();
+        script.next_generation += 1;
+        let generation = 100 + script.next_generation;
+        let state = if reachable {
+            script.state(&tags, generation, &catalog)
+        } else {
+            HubFeedState {
+                connection: TagClientConnectionState::Reconnecting,
+                snapshot: None,
+                last_error: Some(banto_tagclient::ErrorKind::Transport),
+            }
+        };
+        let (sender, receiver) = watch::channel(state);
+        script.live.push((number, tags, sender));
+        Ok(Box::new(MockFeed {
+            number,
+            feeds: Arc::clone(&feeds),
+            state: receiver,
+        }))
+    }
 }
 
 /// A Hub on loopback answering `GET /api/v1/status`, `/tags` and
@@ -252,7 +397,42 @@ pub async fn serve_rest_hub_with(
         let names: Vec<String> = joined.split(',').map(str::to_owned).collect();
         Json(values_json(&names)).into_response()
     }
+    // The subscription (PR-R2): one data frame of the tags subscribed,
+    // then pongs.
+    async fn stream(ws: axum::extract::ws::WebSocketUpgrade) -> Response {
+        use axum::extract::ws::Message;
+        ws.on_upgrade(|mut socket| async move {
+            while let Some(Ok(message)) = socket.recv().await {
+                let Message::Text(text) = message else {
+                    continue;
+                };
+                let request: Value = serde_json::from_str(text.as_str()).unwrap_or_default();
+                let answer = match request["op"].as_str() {
+                    Some("subscribe") => {
+                        let values: Vec<Value> = request["tags"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|tag| json!({ "tag": tag, "v": 1.5, "q": "good", "t": 1000 }))
+                            .collect();
+                        json!({ "op": "data", "id": request["id"], "t": 1000, "values": values })
+                    }
+                    Some("ping") => json!({ "op": "pong" }),
+                    _ => continue,
+                };
+                if socket
+                    .send(Message::Text(answer.to_string().into()))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        })
+    }
     let app = Router::new()
+        .route("/api/v1/stream", get(stream))
         .route("/api/v1/status", get(status))
         .route("/api/v1/tags", get(tags))
         .route("/api/v1/values", get(values))

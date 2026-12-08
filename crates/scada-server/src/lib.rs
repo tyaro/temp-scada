@@ -19,6 +19,9 @@
 //! in the status and the subscription, and terminals ask the Hub's catalog
 //! and values through the server ([`ServerClient::hub_catalog`],
 //! [`ServerClient::hub_read`]), each answer tied to the Hub's `hub_id`.
+//! The tags terminals want are gathered into one Hub subscription of the
+//! server and handed out as a snapshot then changes
+//! ([`ServerClient::values`], `GET /api/v1/values`, PR-R2).
 
 mod api;
 mod client;
@@ -41,19 +44,23 @@ mod tagout;
 mod terminal_client;
 mod terminals;
 mod tls;
+mod values;
 
 pub use api::{
     HubLink, HubLinkState, IdentityResponse, ServerEvent, ServerPhase, ServerState, StateChange,
     StatusResponse, WriterStatus,
 };
-pub use client::{EventStream, InProcessClient, InProcessEvents, ServerClient};
+pub use client::{
+    EventStream, InProcessClient, InProcessEvents, InProcessValues, ServerClient, ValueStream,
+};
 pub use core::{ServerConfig, ServerCore, Subscription, DEFAULT_EVENT_CAPACITY};
 pub use cursor::{CursorStep, ResnapshotReason, SubscriptionCursor};
 pub use error::{ErrorBody, ErrorCode, ServerError};
-pub use http_client::{HttpClient, HttpEvents, REQUEST_TIMEOUT, WRITE_REQUEST_TIMEOUT};
+pub use http_client::{HttpClient, HttpEvents, HttpValues, REQUEST_TIMEOUT, WRITE_REQUEST_TIMEOUT};
 pub use hub_read::{
-    HubCatalog, HubRead, HubReadClient, HubReadError, HubReadFuture, HubReadRequest, HubReader,
-    RestHubReader, HUB_QUERY_TIMEOUT, HUB_WATCH_INTERVAL, MAX_HUB_READ_TAGS,
+    HubCatalog, HubFeed, HubFeedClient, HubFeedState, HubRead, HubReadClient, HubReadError,
+    HubReadFuture, HubReadRequest, HubReader, RestHubReader, HUB_QUERY_TIMEOUT, HUB_WATCH_INTERVAL,
+    MAX_HUB_READ_TAGS,
 };
 pub use ids::{InstanceId, RelayId, ServiceId, TagId, TerminalId};
 pub use lan::{LanListen, DEFAULT_LAN_PORT, LAN_LISTEN_FILE};
@@ -82,9 +89,15 @@ pub use tagout::{
     MAX_TAG_HISTORY_ROWS, MAX_TAG_REASON_CHARS, MAX_TAG_TARGETS, TAGOUT_DB, TAGOUT_RESTORE_MARKER,
     TAGOUT_REVISION_FILE, UNAUTHENTICATED_USER,
 };
-pub use terminal_client::TerminalClient;
+pub use terminal_client::{TerminalClient, TerminalValues};
 pub use terminals::{
     EnrollmentCode, RegisterRequest, RegisterResponse, TerminalInfo, TerminalKey,
     ENROLLMENT_ATTEMPTS, ENROLLMENT_CODE_LIFETIME, MAX_TERMINAL_NAME_CHARS, TERMINALS_FILE,
 };
 pub use tls::{CertificateFingerprint, LAN_CERTIFICATE_FILE};
+pub use values::{
+    ValuesCatalog, ValuesChange, ValuesMessage, ValuesRefused, ValuesRequest,
+    ValuesSnapshotMessage, MAX_SERVER_WANTED_TAGS, MAX_TERMINAL_WANTED_TAGS,
+    MAX_VALUES_FRAME_BYTES, RESUBSCRIBE_DELAY, SWITCH_LIMIT, UNWANTED_TAG_GRACE,
+    VALUES_SEND_INTERVAL,
+};

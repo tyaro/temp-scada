@@ -35,8 +35,12 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
-use banto_tagclient::{CatalogSnapshot, ErrorKind, HubStatus, RestClient, ValuesSnapshot};
+use banto_tagclient::{
+    BindingRequest, CatalogSnapshot, ErrorKind, GenerationSnapshot, HubStatus, RestClient,
+    TagClientConnectionState, TagClientHandle, TagClientState, ValuesSnapshot,
+};
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::api::{HubLink, HubLinkState, StateChange};
@@ -85,7 +89,49 @@ pub trait HubReader: Send + Sync + 'static {
     fn pinned(&self) -> Option<Arc<dyn HubReader>> {
         None
     }
+    /// Starts one subscription of the Hub to the tags `tags` (external
+    /// names, at least one), banto's `RestClient::start` in the product
+    /// (PR-R2). The set of tags is fixed for the subscription's life: the
+    /// server starts another one to change it. The default (a reader
+    /// without subscriptions) answers [`HubReadError::NoConnection`].
+    fn subscribe(&self, tags: Vec<String>) -> Result<Box<dyn HubFeed>, HubReadError> {
+        let _ = tags;
+        Err(HubReadError::NoConnection)
+    }
 }
+
+/// One subscription of the Hub ([`HubReader::subscribe`]).
+pub trait HubFeed: Send + 'static {
+    /// The latest state of the subscription.
+    fn state(&self) -> watch::Receiver<HubFeedState>;
+    /// Stops the subscription and waits for it to end.
+    fn stop(self: Box<Self>) -> Pin<Box<dyn Future<Output = ()> + Send>>;
+}
+
+/// The state of one Hub subscription, as banto's `TagClientState` says it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HubFeedState {
+    pub connection: TagClientConnectionState,
+    /// The SDK's generation: its catalog, and its values once read.
+    pub snapshot: Option<Arc<GenerationSnapshot>>,
+    pub last_error: Option<ErrorKind>,
+}
+
+impl HubFeedState {
+    pub fn of(state: &TagClientState) -> Self {
+        Self {
+            connection: state.connection_state(),
+            snapshot: state.snapshot().cloned(),
+            last_error: state.last_error(),
+        }
+    }
+}
+
+/// Where [`RestHubReader`] makes the client of a new subscription: from the
+/// stored Hub record of the computer running the server, like
+/// [`HubReadClient`]. `RestClient::start` takes the client, so each
+/// subscription needs its own.
+pub type HubFeedClient = Arc<dyn Fn() -> Option<RestClient> + Send + Sync>;
 
 /// Where [`RestHubReader`] gets its read-key client at each read: from the
 /// stored Hub record of the computer running the server. `None` (no record
@@ -95,11 +141,19 @@ pub type HubReadClient = Arc<dyn Fn() -> Option<Arc<RestClient>> + Send + Sync>;
 /// The reader over banto's `RestClient` (a read key).
 pub struct RestHubReader {
     client: HubReadClient,
+    feed: Option<HubFeedClient>,
 }
 
 impl RestHubReader {
     pub fn new(client: HubReadClient) -> Self {
-        Self { client }
+        Self { client, feed: None }
+    }
+
+    /// The reader with subscriptions ([`HubReader::subscribe`]) made from
+    /// `feed`.
+    pub fn with_feed(mut self, feed: HubFeedClient) -> Self {
+        self.feed = Some(feed);
+        self
     }
 
     fn read<T, F, Fut>(&self, read: F) -> HubReadFuture<T>
@@ -139,6 +193,67 @@ impl HubReader for RestHubReader {
         Some(Arc::new(RestHubReader::new(Arc::new(move || {
             client.clone()
         }))))
+    }
+
+    fn subscribe(&self, tags: Vec<String>) -> Result<Box<dyn HubFeed>, HubReadError> {
+        let client = self
+            .feed
+            .as_ref()
+            .and_then(|feed| feed())
+            .ok_or(HubReadError::NoConnection)?;
+        let requests = tags
+            .into_iter()
+            .map(|name| BindingRequest {
+                binding_key: name.clone(),
+                external_name: name,
+            })
+            .collect();
+        let handle = client
+            .start(requests)
+            .map_err(|error| classify(error.kind()))?;
+        Ok(Box::new(RestFeed::new(handle)))
+    }
+}
+
+/// A subscription over banto's `TagClientHandle`: its state is copied into
+/// a [`HubFeedState`] as it changes.
+struct RestFeed {
+    handle: TagClientHandle,
+    state: watch::Receiver<HubFeedState>,
+    copy: JoinHandle<()>,
+}
+
+impl RestFeed {
+    fn new(handle: TagClientHandle) -> Self {
+        let mut source = handle.state_watch();
+        let (sender, state) = watch::channel(HubFeedState::of(&source.borrow_and_update()));
+        let copy = tokio::spawn(async move {
+            while source.changed().await.is_ok() {
+                let next = HubFeedState::of(&source.borrow_and_update());
+                if sender.send(next).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            handle,
+            state,
+            copy,
+        }
+    }
+}
+
+impl HubFeed for RestFeed {
+    fn state(&self) -> watch::Receiver<HubFeedState> {
+        self.state.clone()
+    }
+
+    fn stop(self: Box<Self>) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        let Self { handle, copy, .. } = *self;
+        Box::pin(async move {
+            let _ = handle.shutdown().await;
+            copy.abort();
+        })
     }
 }
 
@@ -230,8 +345,32 @@ impl Observation {
 }
 
 /// The reader, the link and the watch of the core.
-#[derive(Default)]
-pub(crate) struct HubSide(Mutex<Slot>);
+pub(crate) struct HubSide {
+    slot: Mutex<Slot>,
+    // The link and the reader's epoch, sent under the slot's lock at every
+    // change, for the values relay (PR-R2).
+    link_now: watch::Sender<LinkNow>,
+}
+
+impl Default for HubSide {
+    fn default() -> Self {
+        Self {
+            slot: Mutex::default(),
+            link_now: watch::channel(LinkNow {
+                link: initial_link(),
+                epoch: 0,
+            })
+            .0,
+        }
+    }
+}
+
+/// The server's Hub link and the epoch of its reader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkNow {
+    pub(crate) link: HubLink,
+    pub(crate) epoch: u64,
+}
 
 struct Slot {
     reader: Option<Arc<dyn HubReader>>,
@@ -289,11 +428,30 @@ impl fmt::Debug for HubSide {
 impl HubSide {
     fn lock(&self) -> MutexGuard<'_, Slot> {
         // Every update is a set of assignments after the fallible work.
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.slot.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn link(&self) -> HubLink {
         self.lock().link.clone()
+    }
+
+    /// Follows the link and the reader's epoch.
+    pub(crate) fn link_watch(&self) -> watch::Receiver<LinkNow> {
+        self.link_now.subscribe()
+    }
+
+    /// The reader of now and its epoch, unpinned: a subscription follows
+    /// the stored record like the reader does.
+    pub(crate) fn reader(&self) -> Option<(Arc<dyn HubReader>, u64)> {
+        let slot = self.lock();
+        slot.reader.clone().map(|reader| (reader, slot.epoch))
+    }
+
+    fn publish(&self, slot: &Slot) {
+        self.link_now.send_replace(LinkNow {
+            link: slot.link.clone(),
+            epoch: slot.epoch,
+        });
     }
 
     /// Starts one read (a watch's status read or a whole query): the
@@ -342,6 +500,7 @@ pub(crate) fn set_reader(shared: &Arc<Shared>, reader: Option<Arc<dyn HubReader>
         generation: slot.link.generation + 1,
     };
     slot.reader = reader;
+    side.publish(&slot);
     let _ = shared.change(StateChange::Hub {
         hub: slot.link.clone(),
     });
@@ -440,6 +599,7 @@ fn observe(shared: &Shared, epoch: u64, seq: u64, observation: Observation) -> O
     };
     if next != before {
         slot.link = next.clone();
+        side.publish(&slot);
         let _ = shared.change(StateChange::Hub { hub: next.clone() });
     }
     Some(next)
@@ -611,6 +771,23 @@ async fn query(shared: &Shared, tags: Option<Vec<String>>) -> Result<Answer, Ser
                     HUB_QUERY_TIMEOUT.as_secs()
                 ),
             ))
+        }
+    }
+}
+
+/// One checked status read for the values relay (PR-R2): the `hub_id`,
+/// the generation and the reader's epoch when connected, bounded by
+/// [`HUB_QUERY_TIMEOUT`]. It observes like a query, so the generation still
+/// advances only in [`observe`].
+pub(crate) async fn checked_hub(shared: &Shared) -> Result<(String, u64, u64), ServerError> {
+    shared.running()?;
+    let (reader, epoch, seq) = shared.hub_side().begin().ok_or_else(no_reader)?;
+    let read = checked_status(shared, &reader, epoch, seq);
+    match tokio::time::timeout(HUB_QUERY_TIMEOUT, read).await {
+        Ok(answer) => answer.map(|(id, generation)| (id, generation, epoch)),
+        Err(_) => {
+            observe(shared, epoch, seq, Observation::Unreachable);
+            Err(unreachable_hub())
         }
     }
 }

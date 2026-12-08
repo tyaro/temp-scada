@@ -4,12 +4,13 @@
 //! [`crate::EmbeddedHost::server_client`] and asks it outside the host's
 //! lock.
 
-use crate::client::{InProcessClient, ServerClient};
+use crate::client::{InProcessClient, InProcessValues, ServerClient, ValueStream};
 use crate::error::ServerError;
-use crate::http_client::HttpClient;
+use crate::http_client::{HttpClient, HttpValues};
 use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
 use crate::relay::{WriteRequest, WriteResult};
 use crate::tagout::{CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck};
+use crate::values::ValuesMessage;
 
 /// The embedded or the shared client, with the same tag-out calls.
 #[derive(Debug, Clone)]
@@ -70,10 +71,41 @@ impl TerminalClient {
         }
     }
 
+    /// The values subscription (PR-R2), in process or over WebSocket.
+    pub async fn values(&self) -> Result<TerminalValues, ServerError> {
+        match self {
+            Self::Embedded(client) => client.values().await.map(TerminalValues::Embedded),
+            Self::Shared(client) => client.values().await.map(TerminalValues::Shared),
+        }
+    }
+
     pub async fn tag_history(&self, limit: u32) -> Result<Vec<TagEvent>, ServerError> {
         match self {
             Self::Embedded(client) => client.tag_history(limit).await,
             Self::Shared(client) => client.tag_history(limit).await,
+        }
+    }
+}
+
+/// The values subscription of [`TerminalClient`].
+#[derive(Debug)]
+pub enum TerminalValues {
+    Embedded(InProcessValues),
+    Shared(HttpValues),
+}
+
+impl ValueStream for TerminalValues {
+    async fn want(&mut self, tags: Vec<String>) -> Result<(), ServerError> {
+        match self {
+            Self::Embedded(values) => values.want(tags).await,
+            Self::Shared(values) => values.want(tags).await,
+        }
+    }
+
+    async fn next_message(&mut self) -> Result<Option<ValuesMessage>, ServerError> {
+        match self {
+            Self::Embedded(values) => values.next_message().await,
+            Self::Shared(values) => values.next_message().await,
         }
     }
 }
