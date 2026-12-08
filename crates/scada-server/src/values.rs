@@ -427,6 +427,19 @@ fn release(wants: &mut Wants, tag: &str, now: Instant) {
     }
 }
 
+/// A `refused` frame with the fixed text of `code`.
+fn refused(code: ErrorCode) -> ValuesMessage {
+    let message = match code {
+        ErrorCode::InvalidRequest => "not a valid values request",
+        ErrorCode::TooManyTags => "too many tags wanted",
+        other => other.as_str(),
+    };
+    ValuesMessage::Refused(ValuesRefused {
+        code,
+        message: message.to_owned(),
+    })
+}
+
 fn too_many(message: String) -> ServerError {
     ServerError::new(ErrorCode::TooManyTags, message)
 }
@@ -465,6 +478,7 @@ pub(crate) fn open(shared: &Arc<Shared>) -> Result<ValuesSession, ServerError> {
         snapshot_seq: 0,
         hub_generation: 0,
         sent: HashMap::new(),
+        left_out: BTreeSet::new(),
         last_send: None,
         outbox: VecDeque::new(),
     })
@@ -483,8 +497,12 @@ pub(crate) struct ValuesSession {
     sent_key: Option<SnapshotKey>,
     snapshot_seq: u64,
     hub_generation: u64,
-    // What the terminal holds of each wanted tag.
+    // What the terminal holds of each wanted tag. A tag left out of the
+    // snapshot as too large is not here, so no change of it is sent until
+    // a snapshot that holds it.
     sent: HashMap<String, ValueEntry>,
+    // Tags the last snapshot left out.
+    left_out: BTreeSet<String>,
     last_send: Option<Instant>,
     outbox: VecDeque<ValuesMessage>,
 }
@@ -507,11 +525,11 @@ impl ValuesSession {
     }
 
     /// Sends `refused` with `error` next.
+    ///
+    /// The message is a fixed short text for the code: nothing of the
+    /// request (a long tag name, a bad JSON) is put into it.
     pub(crate) fn refuse(&mut self, error: ServerError) {
-        self.outbox.push_back(ValuesMessage::Refused(ValuesRefused {
-            code: error.code,
-            message: error.message,
-        }));
+        self.outbox.push_back(refused(error.code));
     }
 
     fn take_wanted(&mut self, tags: Vec<String>) -> Result<(), ServerError> {
@@ -539,6 +557,23 @@ impl ValuesSession {
     /// Cancel-safe: every wait is on the feed or the clock, and the state
     /// is changed only together with the frames put in the outbox.
     pub(crate) async fn next(&mut self) -> Option<ValuesMessage> {
+        let message = self.next_frame().await?;
+        // The one exit of every frame (in-process and WebSocket): a frame
+        // over the limit is never sent. The builders keep every frame
+        // under it, so this is a guard, not a path.
+        let size = serde_json::to_vec(&message).map_or(usize::MAX, |b| b.len());
+        if size > MAX_VALUES_FRAME_BYTES {
+            debug_assert!(false, "values frame of {size} bytes");
+            eprintln!("scada-server: a values frame of {size} bytes was not sent");
+            return Some(ValuesMessage::Refused(ValuesRefused {
+                code: ErrorCode::InvalidRequest,
+                message: FRAME_TOO_LARGE.to_owned(),
+            }));
+        }
+        Some(message)
+    }
+
+    async fn next_frame(&mut self) -> Option<ValuesMessage> {
         loop {
             if let Some(message) = self.outbox.pop_front() {
                 return Some(message);
@@ -585,6 +620,7 @@ impl ValuesSession {
         };
         self.wanted
             .iter()
+            .filter(|tag| !self.left_out.contains(*tag))
             .filter_map(|tag| current.entry(tag))
             .filter(|entry| self.sent.get(&entry.tag) != Some(*entry))
             .cloned()
@@ -597,15 +633,16 @@ impl ValuesSession {
         self.snapshot_seq += 1;
         self.hub_generation = feed.link.generation;
         self.sent.clear();
+        self.left_out.clear();
         let current = feed.current.as_deref();
         let mut tags = Vec::new();
+        let mut entries = Vec::new();
         if let Some(c) = current {
             for tag in self.wanted.iter() {
                 let row = c.row(tag).cloned();
                 let entry = c.entry(tag).cloned();
                 if let Some(entry) = &entry {
-                    // Sent, or left out as too large: not a change either way.
-                    self.sent.insert(entry.tag.clone(), entry.clone());
+                    entries.push(entry.clone());
                 }
                 if row.is_some() || entry.is_some() {
                     tags.push((row, entry));
@@ -638,7 +675,22 @@ impl ValuesSession {
                     values: Vec::new(),
                 }),
         };
-        for part in snapshot_frames(head, tags) {
+        let frames = snapshot_frames(head, tags);
+        // What the frames hold is what the terminal has; a tag left out as
+        // too large is not changed until a snapshot holds it.
+        let in_frames: BTreeSet<&str> = frames
+            .iter()
+            .filter_map(|f| f.values.as_ref())
+            .flat_map(|v| v.values.iter().map(|e| e.tag.as_str()))
+            .collect();
+        for entry in entries {
+            if in_frames.contains(entry.tag.as_str()) {
+                self.sent.insert(entry.tag.clone(), entry);
+            } else {
+                self.left_out.insert(entry.tag);
+            }
+        }
+        for part in frames {
             self.outbox
                 .push_back(ValuesMessage::Snapshot(Box::new(part)));
         }
@@ -977,8 +1029,13 @@ async fn manage(shared: Weak<Shared>) {
                                     }
                                 }
                                 Err(error) => {
-                                    if let Some(old) = m.active.take() {
-                                        old.stop();
+                                    // A subscription still good for its
+                                    // own tags goes on serving them: only
+                                    // the replacement is tried again.
+                                    if m.active.as_ref().is_some_and(|a| !a.bound()) {
+                                        if let Some(old) = m.active.take() {
+                                            old.stop();
+                                        }
                                     }
                                     m.retry_at = Some(now + RETRY_DELAY);
                                     m.dirty_since = Some(now);

@@ -408,6 +408,37 @@ async fn a_failed_subscription_start_is_tried_again_after_the_retry_wait() {
     core.stop();
 }
 
+#[tokio::test]
+async fn a_failed_widening_keeps_the_live_subscription_serving() {
+    let profile = TempProfile::new();
+    let (core, client) = start(Way::InProcess, profile.config()).await;
+    let hub = connected(&core).await;
+    let mut values = client.values().await.expect("values");
+    values.want(tags(&["T1"])).await.expect("want");
+    snapshot_where(&mut values, |s| value(s, "T1").is_some()).await;
+
+    hub.refuse_subscriptions(Some(HubReadError::Unreachable("refused".into())));
+    values.want(tags(&["T1", "T2"])).await.expect("want");
+    let failed_at = std::time::Instant::now();
+    wait_until("the widening is tried", || hub.subscriptions().0 == 2).await;
+    // Until the retry, T1 keeps its value and a change of it comes.
+    hub.set_value("T1", 4.0);
+    let deadline = failed_at + Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        if let Ok(Ok(Some(ValuesMessage::Snapshot(s)))) =
+            tokio::time::timeout(Duration::from_millis(300), values.next_message()).await
+        {
+            assert!(value(&s, "T1").is_some(), "a snapshot without T1's value");
+        }
+    }
+    hub.refuse_subscriptions(None);
+    snapshot_where(&mut values, |s| {
+        value(s, "T1").is_some() && value(s, "T2").is_some()
+    })
+    .await;
+    core.stop();
+}
+
 async fn resubscribing_for_another_terminal_does_not_advance_the_hub_generation(way: Way) {
     let profile = TempProfile::new();
     let (core, client) = start(way, profile.config()).await;
@@ -536,6 +567,60 @@ async fn too_many_wanted_tags_are_refused(way: Way) {
     core.stop();
 }
 three_ways!(too_many_wanted_tags_are_refused);
+
+async fn a_refusal_is_a_short_fixed_frame(way: Way) {
+    let profile = TempProfile::new();
+    let (core, client) = start(way, profile.config()).await;
+    let _hub = connected(&core).await;
+    let mut values = client.values().await.expect("values");
+    next(&mut values).await;
+    // A name with a comma is refused; the long name is not put in the text.
+    let long = format!("{},b", "n".repeat(3 << 20));
+    values.want(vec![long]).await.expect("want");
+    loop {
+        if let ValuesMessage::Refused(refused) = next(&mut values).await {
+            assert_eq!(refused.code, ErrorCode::InvalidRequest);
+            assert!(refused.message.len() < 100, "{}", refused.message);
+            break;
+        }
+    }
+    core.stop();
+}
+three_ways!(a_refusal_is_a_short_fixed_frame);
+
+async fn a_tag_left_out_of_a_snapshot_is_not_in_later_changes(way: Way) {
+    let profile = TempProfile::new();
+    let (core, client) = start(way, profile.config()).await;
+    let hub = MockReader::connected();
+    let huge = "h".repeat(600_000);
+    hub.script().catalog = support::reader::catalog_of(&["T1", "T2", &huge]);
+    core.set_hub_reader(Some(hub.reader()));
+    wait_until("the link is connected", || {
+        core.status().expect("status").hub.state == HubLinkState::Connected
+    })
+    .await;
+    let mut values = client.values().await.expect("values");
+    next(&mut values).await;
+    values
+        .want(vec!["T1".into(), "T2".into(), huge.clone()])
+        .await
+        .expect("want");
+    let snapshot = snapshot_where(&mut values, |s| value(s, "T1").is_some()).await;
+    assert!(value(&snapshot, &huge).is_none());
+    assert!(snapshot
+        .last_error
+        .as_deref()
+        .unwrap_or("")
+        .contains("frame_too_large"));
+
+    hub.set_value(&huge, 9.0);
+    hub.set_value("T2", 7.0);
+    let changed = change(&mut values).await;
+    assert!(changed.values.iter().all(|e| e.tag != huge));
+    assert!(changed.values.iter().any(|e| e.tag == "T2"));
+    core.stop();
+}
+three_ways!(a_tag_left_out_of_a_snapshot_is_not_in_later_changes);
 
 // ---- the key (HTTP and TLS; the embedded terminal has no key) ----
 
