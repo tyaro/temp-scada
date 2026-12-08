@@ -54,6 +54,7 @@ fn app_with_alarm(
                 Arc::new(MemoryKeyStore::new()),
                 Arc::new(MemoryState::new()),
             )),
+            read_keys: Arc::new(MemoryKeyStore::new()),
             active: Mutex::new(Active::default()),
             alarm_operation: Mutex::new(()),
             exiting: AtomicBool::new(false),

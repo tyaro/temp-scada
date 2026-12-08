@@ -341,6 +341,42 @@ fn merge(mut parts: Vec<RelaySnapshot>) -> RelaySnapshot {
     whole
 }
 
+/// The receiver's half of a Hub switch (#516 owner). [`RelayRead::apply`]
+/// gives a frame without values before the first frame of another server
+/// start or Hub generation, but both go to one `watch`, and a receiver that
+/// takes only the latest may never see the first. The receiver passes each
+/// frame it takes through this gate, which puts `switch` (a frame without
+/// values) before a frame whose [`ReadHub`] differs from the last one shown
+/// with a Hub: the old values are never followed directly by the new.
+pub struct HubSwitchGate {
+    switch: Option<Arc<ReadHostFrame>>,
+    shown: Option<ReadHub>,
+}
+
+impl HubSwitchGate {
+    /// `switch` is the frame without values to show; `None` for a read
+    /// whose frames carry no Hub (the direct read): then every frame passes.
+    pub fn new(switch: Option<Arc<ReadHostFrame>>, first: &ReadHostFrame) -> Self {
+        Self {
+            switch,
+            shown: first.hub.clone(),
+        }
+    }
+
+    /// The frames to show for `frame`, in order.
+    pub fn pass(&mut self, frame: Arc<ReadHostFrame>) -> Vec<Arc<ReadHostFrame>> {
+        let mut frames = Vec::with_capacity(2);
+        if let (Some(switch), Some(shown)) = (&self.switch, &self.shown) {
+            if frame.hub.as_ref().is_some_and(|hub| hub != shown) {
+                frames.push(switch.clone());
+            }
+        }
+        self.shown = frame.hub.clone();
+        frames.push(frame);
+        frames
+    }
+}
+
 /// The Runtime's read owner over the server relay: one task opens the
 /// values subscription, asks for the Project's tags and publishes the
 /// frames; it opens the subscription again after it ends. Build and stop
@@ -348,6 +384,7 @@ fn merge(mut parts: Vec<RelaySnapshot>) -> RelaySnapshot {
 pub struct RelayReadHost {
     frames: watch::Sender<Arc<ReadHostFrame>>,
     plan: Arc<ReadPlan>,
+    connecting: Arc<ReadHostFrame>,
     task: Option<JoinHandle<()>>,
 }
 
@@ -355,13 +392,21 @@ impl RelayReadHost {
     pub fn start(project: &Project, opener: Arc<dyn RelayOpen>) -> Result<Self, ReadSlotPlanError> {
         let relay = RelayRead::new(project)?;
         let plan = relay.plan.clone();
-        let (frames, _) = watch::channel(relay.connecting());
+        let connecting = relay.connecting();
+        let (frames, _) = watch::channel(connecting.clone());
         let task = tokio::spawn(drive(relay, opener, frames.clone()));
         Ok(Self {
             frames,
             plan,
+            connecting,
             task: Some(task),
         })
+    }
+
+    /// The frame without values that the receiver shows between two Hubs
+    /// ([`HubSwitchGate`]): the one [`RelayRead`] shows at a switch.
+    pub fn switch_frame(&self) -> Arc<ReadHostFrame> {
+        self.connecting.clone()
     }
 
     pub fn state(&self) -> Arc<ReadHostFrame> {

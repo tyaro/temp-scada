@@ -227,13 +227,15 @@ impl scada_host::operation_key::WriteKeyStore for MemoryWriteKeys {
 
 /// A host without a saved Hub, in memory.
 pub(crate) fn native_host() -> NativeHost {
+    let keys = Arc::new(MemoryKeyStore::new());
     NativeHost {
         bootstrap: Arc::new(Bootstrapper::new(
             "temp-scada-test",
             "11111111-2222-4333-8444-555555555555",
-            Arc::new(MemoryKeyStore::new()),
+            keys.clone(),
             Arc::new(MemoryState::new()),
         )),
+        read_keys: keys,
         active: Mutex::new(Active::default()),
         alarm_operation: Mutex::new(()),
         exiting: AtomicBool::new(false),

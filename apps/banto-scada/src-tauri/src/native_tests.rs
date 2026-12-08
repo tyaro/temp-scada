@@ -49,8 +49,13 @@ fn catalog() -> Value {
 }
 
 fn rows(quality: &str, time: i64) -> Value {
+    rows_of(quality, time, 0.0)
+}
+
+/// The two rows, `Demo.Number` at `number`.
+fn rows_of(quality: &str, time: i64, number: f64) -> Value {
     json!([
-        {"tag": NUMBER, "v": 0, "q": quality, "t": time, "value_source": "real"},
+        {"tag": NUMBER, "v": number, "q": quality, "t": time, "value_source": "real"},
         {"tag": BOOL, "v": 0, "q": quality, "t": time, "value_source": "real"}
     ])
 }
@@ -92,13 +97,20 @@ pub(crate) struct MockHub {
 
 impl MockHub {
     pub(crate) async fn start() -> Self {
+        Self::start_as(HUB_ID, 0.0).await
+    }
+
+    /// A Hub of `hub_id` whose `Demo.Number` reads `number`.
+    pub(crate) async fn start_as(hub_id: &str, number: f64) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let (sender, sockets) = mpsc::unbounded_channel();
+        let hub_id = hub_id.to_owned();
         let task = tokio::spawn(async move {
             loop {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let sender = sender.clone();
+                let hub_id = hub_id.clone();
                 tokio::spawn(async move {
                     let mut peek = [0_u8; 1024];
                     let first_line = loop {
@@ -113,7 +125,7 @@ impl MockHub {
                         request(&mut stream).await;
                         reply(
                             &mut stream,
-                            &json!({"version": "1.0.0", "hub_id": HUB_ID,
+                            &json!({"version": "1.0.0", "hub_id": hub_id,
                                 "capabilities": [banto_tagclient::WRITE_CONTRACT_V1]}),
                         )
                         .await;
@@ -126,7 +138,7 @@ impl MockHub {
                             &mut stream,
                             &json!({
                                 "revision": 3, "run_id": 7, "collection_mode": "configured",
-                                "t": 100, "values": rows("good", 100)
+                                "t": 100, "values": rows_of("good", 100, number)
                             }),
                         )
                         .await;
@@ -145,7 +157,7 @@ impl MockHub {
                         socket
                             .send(Message::Text(
                                 json!({
-                                    "op": "data", "id": 1, "t": 100, "values": rows("good", 100)
+                                    "op": "data", "id": 1, "t": 100, "values": rows_of("good", 100, number)
                                 })
                                 .to_string()
                                 .into(),
@@ -205,6 +217,7 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
         .manage(alarm::AlarmState::unavailable())
         .manage(NativeHost {
             bootstrap: std::sync::Arc::new(bootstrap),
+            read_keys: keys.clone(),
             active: Mutex::new(Active::default()),
             alarm_operation: Mutex::new(()),
             exiting: AtomicBool::new(false),
@@ -218,15 +231,9 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
             .send(serde_json::from_str(event.payload()).unwrap())
             .unwrap();
     });
-    let status = hub_connect(
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        hub.url.clone(),
-    )
-    .await
-    .unwrap();
+    let status = hub_connect(app.state(), app.state(), app.state(), hub.url.clone())
+        .await
+        .unwrap();
     assert!(status.is_connected());
     let project = include_str!("../../../../examples/read-presentation.project.json").to_owned();
     let catalog = hub_catalog(app.state(), app.state(), project.clone())
@@ -318,9 +325,10 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
             bootstrap: std::sync::Arc::new(Bootstrapper::new(
                 "temp-scada-test",
                 "11111111-2222-4333-8444-555555555555",
-                keys,
+                keys.clone(),
                 state,
             )),
+            read_keys: keys,
             active: Mutex::new(Active::default()),
             alarm_operation: Mutex::new(()),
             exiting: AtomicBool::new(false),
@@ -335,7 +343,6 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
             .unwrap();
     });
     assert!(hub_connect(
-        restarted.state(),
         restarted.state(),
         restarted.state(),
         restarted.state(),
@@ -390,10 +397,11 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
     ));
     std::fs::create_dir_all(&dir).unwrap();
     let saved_state = Arc::new(MemoryState::new());
+    let keys = Arc::new(MemoryKeyStore::new());
     let bootstrap = Bootstrapper::new(
         "temp-scada-test",
         "11111111-2222-4333-8444-555555555555",
-        Arc::new(MemoryKeyStore::new()),
+        keys.clone(),
         saved_state.clone(),
     );
     assert!(bootstrap
@@ -408,6 +416,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         .manage(alarm::AlarmState::open(Ok::<_, ()>(&dir)).await)
         .manage(NativeHost {
             bootstrap: std::sync::Arc::new(bootstrap),
+            read_keys: keys,
             active: Mutex::new(Active::default()),
             alarm_operation: Mutex::new(()),
             exiting: AtomicBool::new(false),
@@ -415,16 +424,12 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         })
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
-    assert!(hub_connect(
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        hub.url.clone()
-    )
-    .await
-    .unwrap()
-    .is_connected());
+    assert!(
+        hub_connect(app.state(), app.state(), app.state(), hub.url.clone())
+            .await
+            .unwrap()
+            .is_connected()
+    );
 
     let mut project: Value = serde_json::from_str(include_str!(
         "../../../../examples/read-presentation.project.json"
@@ -466,16 +471,12 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
     ));
     let first = service.snapshot().await.unwrap().engine.unwrap().session;
 
-    assert!(hub_connect(
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        hub.url.clone()
-    )
-    .await
-    .unwrap()
-    .is_connected());
+    assert!(
+        hub_connect(app.state(), app.state(), app.state(), hub.url.clone())
+            .await
+            .unwrap()
+            .is_connected()
+    );
     assert_eq!(
         service.snapshot().await.unwrap().engine.unwrap().session,
         first
@@ -488,16 +489,12 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         .unwrap()
         .status
         .is_connected());
-    assert!(hub_connect(
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        hub.url.clone()
-    )
-    .await
-    .unwrap()
-    .is_connected());
+    assert!(
+        hub_connect(app.state(), app.state(), app.state(), hub.url.clone())
+            .await
+            .unwrap()
+            .is_connected()
+    );
     let rotated = service.snapshot().await.unwrap().engine.unwrap().session;
     assert_ne!(rotated.id, first.id);
     assert!(rotated.generation > first.generation);
@@ -508,33 +505,24 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
     let previous_record = record.clone();
     record.endpoint = "http://127.0.0.1:1".into();
     saved_state.save(&record).unwrap();
-    assert!(!hub_connect(
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        record.endpoint
-    )
-    .await
-    .unwrap()
-    .is_connected());
+    assert!(
+        !hub_connect(app.state(), app.state(), app.state(), record.endpoint)
+            .await
+            .unwrap()
+            .is_connected()
+    );
     assert!(service.snapshot().await.unwrap().engine.is_none());
 
     saved_state.save(&previous_record).unwrap();
-    assert!(hub_connect(
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        hub.url.clone()
-    )
-    .await
-    .unwrap()
-    .is_connected());
+    assert!(
+        hub_connect(app.state(), app.state(), app.state(), hub.url.clone())
+            .await
+            .unwrap()
+            .is_connected()
+    );
     assert!(service.snapshot().await.unwrap().engine.is_some());
     saved_state.clear().unwrap();
     assert!(!hub_connect(
-        app.state(),
         app.state(),
         app.state(),
         app.state(),
@@ -726,4 +714,180 @@ fn a_shared_runtime_reads_without_a_hub_record() {
 
     tauri::async_runtime::block_on(b_app.state::<crate::server::ServerHost>().stop());
     tauri::async_runtime::block_on(a_app.state::<crate::server::ServerHost>().stop());
+}
+
+// ---- The Hub applied to the server, and the switch on the screen (#516) ----
+
+const HUB_B: &str = "1c8d5fa0-2e3b-4d4c-9f60-7b8c9d0e1f2a";
+
+/// The next message of the server's values subscription, as JSON; `None`
+/// once `until` has passed.
+fn next_value_message(
+    values: &mut scada_server::TerminalValues,
+    until: std::time::Instant,
+) -> Option<Value> {
+    let left = until.saturating_duration_since(std::time::Instant::now());
+    let message = tauri::async_runtime::block_on(async {
+        timeout(left, scada_server::ValueStream::next_message(values)).await
+    })
+    .ok()?
+    .unwrap()
+    .unwrap();
+    Some(serde_json::to_value(message).unwrap())
+}
+
+/// Trying another Hub in Editor does not change where the shared terminals
+/// read (§7.1 の 5, #516 owner): the server keeps reading the Hub applied
+/// to it (A), though the saved record is now B's, until the record is
+/// applied again (the next start or Runtime's Hub connection).
+#[test]
+fn trying_another_hub_in_editor_keeps_the_server_on_the_applied_hub() {
+    let a = tauri::async_runtime::block_on(MockHub::start_as(HUB_ID, 0.0));
+    let b = tauri::async_runtime::block_on(MockHub::start_as(HUB_B, 42.0));
+    let dir = crate::mode_tests::TempDir::new();
+    let (app, webview) = crate::mode_tests::app(&dir, crate::app_mode::AppMode::Editor, "editor");
+    give_reader(&app, &a);
+    let server = app.state::<crate::server::ServerHost>();
+    let mut values = tauri::async_runtime::block_on(async {
+        let mut values = server.client().await.unwrap().values().await.unwrap();
+        scada_server::ValueStream::want(&mut values, vec![BOOL.into(), NUMBER.into()])
+            .await
+            .unwrap();
+        values
+    });
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let message = next_value_message(&mut values, until).expect("A's values");
+        if message["type"] == "snapshot"
+            && message["hubId"] == HUB_ID
+            && message["values"]["values"][0]["v"] == 0.0
+        {
+            break;
+        }
+    }
+
+    // Editor tries B: the record and the key saved are B's now.
+    let host = app.state::<NativeHost>();
+    tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&b.url, KEY.to_owned()))
+        .unwrap();
+    let tried = crate::mode_tests::invoke(&webview, "hub_connect", json!({"endpoint": b.url}));
+    let connected = tauri::async_runtime::block_on(host.bootstrap.status()).unwrap();
+    assert!(connected.is_connected(), "{connected:?}");
+    assert_eq!(tried, Ok(serde_json::to_value(connected).unwrap()));
+    assert_eq!(host.bootstrap.record().unwrap().unwrap().endpoint, b.url);
+
+    // The shared terminals still get A's values only.
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while let Some(message) = next_value_message(&mut values, until) {
+        let text = message.to_string();
+        assert!(!text.contains(HUB_B), "B reached the terminals: {text}");
+        assert!(
+            !text.contains("42"),
+            "B's value reached the terminals: {text}"
+        );
+    }
+    let status = crate::mode_tests::invoke(&webview, "server_status", json!({})).unwrap();
+    assert_eq!(status["server"]["hub"]["hubId"], HUB_ID, "{status}");
+
+    drop(values);
+    tauri::async_runtime::block_on(server.stop());
+}
+
+/// The values subscription of a test: the messages it is fed.
+struct FedRelay(std::sync::Mutex<Option<mpsc::UnboundedReceiver<RelayMessage>>>);
+
+impl RelayOpen for FedRelay {
+    fn open(&self) -> RelayFuture<'_, Result<Box<dyn RelayStream>, String>> {
+        let fed = self.0.lock().unwrap().take();
+        Box::pin(async move {
+            fed.map(|fed| Box::new(FedStream(fed)) as Box<dyn RelayStream>)
+                .ok_or_else(|| "unreachable".to_owned())
+        })
+    }
+}
+
+struct FedStream(mpsc::UnboundedReceiver<RelayMessage>);
+
+impl RelayStream for FedStream {
+    fn want(&mut self, _: Vec<String>) -> RelayFuture<'_, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn next(&mut self) -> RelayFuture<'_, Result<Option<RelayMessage>, String>> {
+        Box::pin(async move { Ok(self.0.recv().await) })
+    }
+}
+
+/// A whole server snapshot, in one part, of `hub_id` and `generation`.
+fn whole_snapshot(hub_id: &str, generation: u64, number: f64) -> RelayMessage {
+    RelayMessage::Snapshot(Box::new(RelaySnapshot {
+        instance_id: "instance-a".into(),
+        hub_id: Some(hub_id.into()),
+        hub_generation: generation,
+        snapshot_seq: generation,
+        part: 0,
+        parts: 1,
+        link: "connected".into(),
+        connection: Some("live".into()),
+        last_error: None,
+        catalog: Some(serde_json::from_value(catalog()).unwrap()),
+        values: Some(
+            serde_json::from_value(json!({
+                "revision": 3, "run_id": 7, "collection_mode": "configured",
+                "t": 100, "values": rows_of("good", 100, number)
+            }))
+            .unwrap(),
+        ),
+    }))
+}
+
+/// A new Hub's snapshot that comes in one message still reaches the screen
+/// after a frame without values (#516 owner): the `watch` may keep only the
+/// new values, so the emitting side puts the empty frame between.
+#[test]
+fn a_hub_switch_in_one_snapshot_emits_no_values_between() {
+    let dir = crate::mode_tests::TempDir::new();
+    let (app, _webview) = relay_runtime(&dir);
+    let packets = read_packets(&app);
+    let (feed, fed) = mpsc::unbounded_channel();
+    let opener = Arc::new(FedRelay(std::sync::Mutex::new(Some(fed))));
+    let startup = app.state::<runtime::StartupProject>();
+    tauri::async_runtime::block_on(start_read(
+        app.handle().clone(),
+        &app.state::<NativeHost>(),
+        ReadStart::Relay(startup.project().unwrap(), opener),
+        "switch".into(),
+    ))
+    .unwrap();
+
+    feed.send(whole_snapshot(HUB_ID, 1, 0.0)).unwrap();
+    let old = wait_packet(&packets, "A's values", live_with_values);
+    assert_eq!(old["update"]["hub"]["hubId"], HUB_ID);
+
+    feed.send(whole_snapshot(HUB_B, 2, 42.0)).unwrap();
+    let between = packets
+        .recv_timeout(Duration::from_secs(30))
+        .expect("a packet after A's values");
+    assert_eq!(between["update"]["hub"], Value::Null, "{between}");
+    assert_ne!(between["update"]["text"]["connection"], "live", "{between}");
+    assert_eq!(
+        between["update"]["text"]["readings"][NUMBER]["state"],
+        "disconnected"
+    );
+    let new = packets
+        .recv_timeout(Duration::from_secs(30))
+        .expect("B's values");
+    assert_eq!(new["update"]["hub"]["hubId"], HUB_B, "{new}");
+    assert_eq!(
+        new["update"]["text"]["readings"][NUMBER]["numericValue"],
+        42.0
+    );
+
+    let host = app.state::<NativeHost>();
+    tauri::async_runtime::block_on(async {
+        let mut active = host.active.lock().await;
+        stop_read(&host, &mut active).await;
+    });
+    drop(feed);
+    tauri::async_runtime::block_on(app.state::<crate::server::ServerHost>().stop());
 }

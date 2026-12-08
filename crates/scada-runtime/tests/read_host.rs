@@ -6,8 +6,8 @@ use banto_tagclient::{Endpoint, ErrorKind, RestClient, SecretApiKey};
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use scada_model::Project;
 use scada_runtime::{
-    NumericReading, Quality, ReadHost, ReadHostError, ReadHostFrame, ReadHub, ReadSlotReading,
-    ReadSlotValue, RelayMessage, RelayRead, RelaySnapshot, RelayValues,
+    HubSwitchGate, NumericReading, Quality, ReadHost, ReadHostError, ReadHostFrame, ReadHub,
+    ReadSlotReading, ReadSlotValue, RelayMessage, RelayRead, RelaySnapshot, RelayValues,
 };
 use serde_json::{json, Value};
 use tokio::{
@@ -727,6 +727,33 @@ fn a_new_hub_generation_clears_values_before_the_new_snapshot() {
     let lost = relay.lost("unreachable");
     assert_empty(&lost);
     assert_eq!(lost.text.last_error.as_deref(), Some("unreachable"));
+}
+
+/// The receiver that takes only the latest frame still shows no values
+/// between two Hubs (#516 owner).
+#[test]
+fn the_switch_gate_puts_a_frame_without_values_between_two_hubs() {
+    let project = project(Some(TAG));
+    let mut relay = RelayRead::new(&project).unwrap();
+    let switch = relay.connecting();
+    let mut gate = HubSwitchGate::new(Some(switch), &relay.connecting());
+    let first = relay.apply(relay_part(1, 1, (0, 1), &[TAG], 1.0));
+    let shown = gate.pass(first[0].clone());
+    assert_eq!(shown.len(), 1);
+    // The relay's own empty frame was skipped; only the new values came.
+    let next = relay.apply(relay_part(2, 2, (0, 1), &[TAG], 2.0));
+    let shown = gate.pass(next.last().unwrap().clone());
+    assert_eq!(shown.len(), 2);
+    assert_empty(&shown[0]);
+    assert_eq!(*reading(&shown[1]), good(2.0));
+    // A frame without a Hub between: nothing more is put in.
+    let lost = relay.lost("unreachable");
+    assert_eq!(gate.pass(lost).len(), 1);
+    let again = relay.apply(relay_part(3, 3, (0, 1), &[TAG], 3.0));
+    assert_eq!(gate.pass(again.last().unwrap().clone()).len(), 1);
+    // The direct read has no switch frame: every frame passes alone.
+    let mut direct = HubSwitchGate::new(None, &first[0]);
+    assert_eq!(direct.pass(next.last().unwrap().clone()).len(), 1);
 }
 
 #[test]

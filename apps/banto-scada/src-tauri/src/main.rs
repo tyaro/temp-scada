@@ -36,6 +36,10 @@ use tokio::task::JoinHandle;
 
 struct NativeHost {
     bootstrap: Arc<Bootstrapper>,
+    /// The keyring `bootstrap` keeps the read key in: the server's reader
+    /// copies the key from it when the record is applied
+    /// (`operation::give_server_reader`).
+    read_keys: Arc<dyn scada_host::KeyStore>,
     active: Mutex<Active>,
     alarm_operation: Mutex<()>,
     exiting: AtomicBool,
@@ -94,6 +98,15 @@ impl ReadOwner {
         match self {
             Self::Direct(read) => read.state(),
             Self::Relay(read) => read.state(),
+        }
+    }
+
+    /// The frame without values shown between two Hubs; `None` for the
+    /// direct read (its frames carry no Hub).
+    fn switch_frame(&self) -> Option<Arc<ReadHostFrame>> {
+        match self {
+            Self::Direct(_) => None,
+            Self::Relay(read) => Some(read.switch_frame()),
         }
     }
 
@@ -181,22 +194,20 @@ async fn hub_connect(
     mode: State<'_, AppMode>,
     state: State<'_, NativeHost>,
     alarm: State<'_, alarm::AlarmState>,
-    server: State<'_, server::ServerHost>,
     endpoint: String,
 ) -> Result<HubStatus, String> {
     mode.require_editor()?;
-    let status = reconnect(&state, &alarm, |bootstrap| async move {
+    // Trying a Hub here does not give the server's reader the new record:
+    // the shared terminals keep the Hub applied before (§7.1 の 5, #516
+    // owner). It is applied at the next start or Runtime's Hub connection.
+    reconnect(&state, &alarm, |bootstrap| async move {
         bootstrap
             .connect(&endpoint)
             .await
             .map(|connection| connection.status)
             .map_err(|error| error.kind().as_str().to_owned())
     })
-    .await;
-    // The server reads with the saved record, whatever this connection
-    // did (PR-R3, §7.1 の 5).
-    operation::give_server_reader(&server, &state).await;
-    status
+    .await
 }
 
 /// Why `runtime_hub_connect` did not connect: the saved Hub cannot be used
@@ -242,8 +253,8 @@ async fn runtime_hub_connect(
             .map_err(|error| error.kind().as_str().to_owned())
     })
     .await;
-    // The server's reader follows the saved record (PR-R3); Runtime issues
-    // no key for it.
+    // Runtime's Hub connection applies the saved record to the server's
+    // reader (PR-R3, §7.1 の 5, #516 owner); Runtime issues no key for it.
     operation::give_server_reader(&server, &state).await;
     let status =
         status.map_err(|reason| app_mode::Guarded::Inner(RuntimeHubFailure::Failed(reason)))?;
@@ -442,25 +453,29 @@ async fn start_read<R: Runtime>(
     )
     .map_err(|_| "delivery_failed")?;
     let pump_id = subscription_id.clone();
+    // The `watch` keeps only the latest frame: the gate puts the frame
+    // without values between two Hubs here, where it is emitted (#516
+    // owner), so old values are never followed directly by new ones.
+    let mut gate = scada_runtime::HubSwitchGate::new(read.switch_frame(), &frame);
     let pump = tokio::spawn(async move {
-        while receiver.changed().await.is_ok() {
-            let frame = receiver.borrow_and_update().clone();
-            match stream.next(&frame) {
-                Ok(update) => {
-                    if app
-                        .emit(
-                            "scada:read",
-                            ReadPacket {
-                                subscription_id: pump_id.clone(),
-                                update,
-                            },
-                        )
-                        .is_err()
-                    {
-                        break;
-                    }
+        'pump: while receiver.changed().await.is_ok() {
+            let latest = receiver.borrow_and_update().clone();
+            for frame in gate.pass(latest) {
+                let Ok(update) = stream.next(&frame) else {
+                    break 'pump;
+                };
+                if app
+                    .emit(
+                        "scada:read",
+                        ReadPacket {
+                            subscription_id: pump_id.clone(),
+                            update,
+                        },
+                    )
+                    .is_err()
+                {
+                    break 'pump;
                 }
-                Err(_) => break,
             }
         }
     });
@@ -727,6 +742,7 @@ fn main() {
             server::start_events(app.handle().clone());
             app.manage(NativeHost {
                 bootstrap: std::sync::Arc::new(bootstrap),
+                read_keys: scada_host::local_read_keys(),
                 active: Mutex::new(Active::default()),
                 alarm_operation: Mutex::new(()),
                 exiting: AtomicBool::new(false),
