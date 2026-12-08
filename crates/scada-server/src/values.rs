@@ -962,6 +962,9 @@ struct Manager {
     // The wanted union differs from the subscription's since.
     dirty_since: Option<Instant>,
     retry_at: Option<Instant>,
+    // The link generation `retry_at` was set under: a wait for the old
+    // Hub's key (or failure) is not kept for another Hub.
+    retry_gen: u64,
     checked: Option<Checked>,
     // The (subscription, SDK generation) whose check failed, until when.
     check_failed: Option<(u64, u64, Instant)>,
@@ -997,6 +1000,10 @@ async fn manage(shared: Weak<Shared>) {
             .flatten()
         {
             sub.rebind(link_now.link.generation);
+        }
+        if m.retry_at.is_some() && m.retry_gen != link_now.link.generation {
+            // Another Hub: its start is not held back by the old one's wait.
+            m.retry_at = None;
         }
         if link_now.epoch != m.epoch {
             // Another reader: a failed start is tried again at once.
@@ -1047,6 +1054,7 @@ async fn manage(shared: Weak<Shared>) {
         if let Some(sub) = m.pending.as_mut().or(m.active.as_mut()) {
             if let Some(at) = sub.note_end(now) {
                 m.retry_at = Some(m.retry_at.map_or(at, |retry| retry.max(at)));
+                m.retry_gen = link_now.link.generation;
             }
         }
 
@@ -1113,6 +1121,7 @@ async fn manage(shared: Weak<Shared>) {
                                         }
                                     }
                                     m.retry_at = Some(now + RETRY_DELAY);
+                                    m.retry_gen = link_now.link.generation;
                                     m.dirty_since = Some(now);
                                     m.failure = Some(failure_reason(&error));
                                 }
@@ -1123,6 +1132,7 @@ async fn manage(shared: Weak<Shared>) {
                                 old.stop();
                             }
                             m.retry_at = Some(now + RETRY_DELAY);
+                            m.retry_gen = link_now.link.generation;
                             m.dirty_since = Some(now);
                         }
                     }
