@@ -6,6 +6,7 @@ mod buzzer;
 mod close;
 mod control;
 mod history;
+mod hub_apply;
 mod operation;
 mod operation_batch;
 mod project;
@@ -199,7 +200,8 @@ async fn hub_connect(
     mode.require_editor()?;
     // Trying a Hub here does not give the server's reader the new record:
     // the shared terminals keep the Hub applied before (§7.1 の 5, #516
-    // owner). It is applied at the next start or Runtime's Hub connection.
+    // owner). It is applied at the next start, Runtime's Hub connection or
+    // Editor's explicit application (`server_hub_apply`, PR-E2).
     reconnect(&state, &alarm, |bootstrap| async move {
         bootstrap
             .connect(&endpoint)
@@ -624,6 +626,8 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             operation::operation_retention_set,
             operation::operation_record_size,
             server::server_status,
+            hub_apply::server_hub_applied,
+            hub_apply::server_hub_apply,
             server::server_connection_get,
             server::server_connection_set,
             server::server_register,

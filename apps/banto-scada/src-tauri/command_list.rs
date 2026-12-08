@@ -44,6 +44,8 @@ pub const EDITOR_ONLY: &[&str] = &[
     "server_lan_certificate_regenerate",
     "server_tagout_reconcile",
     "server_tagout_restore",
+    "server_hub_applied",
+    "server_hub_apply",
 ];
 
 /// Commands both windows may call.

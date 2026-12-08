@@ -1021,6 +1021,129 @@ fn a_write_is_refused_while_the_applied_hub_is_switching() {
     tauri::async_runtime::block_on(server.stop());
 }
 
+/// PR-E2 (§7.1 の 5「E2 で決めたこと」): Editor applies the saved record to
+/// operation on request. Saving B's record (a Hub try) leaves the server on
+/// A; `server_hub_apply` moves its reader and its writer to B at once. The
+/// key registered for A gives no writer for B (`no_writer`, nothing sent);
+/// once a key is registered for B, the next application writes to B.
+#[test]
+fn an_editor_applies_the_saved_hub_on_request() {
+    let a = tauri::async_runtime::block_on(MockHub::start_as(HUB_ID, 0.0));
+    let b = tauri::async_runtime::block_on(MockHub::start_as(HUB_B, 42.0));
+    let dir = crate::mode_tests::TempDir::new();
+    let (app, webview) = crate::mode_tests::app(&dir, crate::app_mode::AppMode::Editor, "editor");
+    let host = app.state::<NativeHost>();
+    let operations = app.state::<operation::OperationState>();
+    let server = app.state::<crate::server::ServerHost>();
+    tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&a.url, KEY.to_owned()))
+        .unwrap();
+    let log = operations.log().expect("an Editor opens the record");
+    tauri::async_runtime::block_on(scada_host::operation_key::register(
+        operations.keys_for_test().as_ref(),
+        &log,
+        WRITE_KEY,
+        Some(&a.url),
+        1,
+    ))
+    .unwrap();
+    tauri::async_runtime::block_on(operation::apply_hub_record(&operations, &server, &host));
+    assert_eq!(connected_to(&webview, HUB_ID)["writer"], "ready");
+    let view = |what: &str| {
+        crate::mode_tests::invoke(&webview, "server_hub_applied", json!({}))
+            .unwrap_or_else(|error| panic!("{what}: {error}"))
+    };
+    assert_eq!(
+        view("applied A"),
+        json!({"appliedEndpoint": a.url, "savedEndpoint": a.url, "writeKeyEndpoint": a.url})
+    );
+
+    // Editor tries B: saved, not applied. The server stays on A.
+    tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&b.url, KEY.to_owned()))
+        .unwrap();
+    crate::mode_tests::invoke(&webview, "hub_connect", json!({"endpoint": b.url})).unwrap();
+    assert_eq!(
+        view("saved B"),
+        json!({"appliedEndpoint": a.url, "savedEndpoint": b.url, "writeKeyEndpoint": a.url})
+    );
+    let still = connected_to(&webview, HUB_ID);
+    assert_eq!(still["writer"], "ready", "{still}");
+
+    // Applied on request: B is read, and A's key is no writer for B.
+    let applied = crate::mode_tests::invoke(&webview, "server_hub_apply", json!({}));
+    assert_eq!(
+        applied,
+        Ok(json!({"appliedEndpoint": b.url, "savedEndpoint": b.url, "writeKeyEndpoint": a.url}))
+    );
+    let now = connected_to(&webview, HUB_B);
+    assert_eq!(now["writer"], "no_writer", "{now}");
+    let refused = relay_write(&server, &now, "e2-1").unwrap_err();
+    assert_eq!(refused.code, scada_server::ErrorCode::HubUnavailable);
+    assert!(a.writes().is_empty(), "A got a write");
+    assert!(b.writes().is_empty(), "B got a write");
+
+    // A key registered for B, applied again: the writes go to B.
+    tauri::async_runtime::block_on(scada_host::operation_key::register(
+        operations.keys_for_test().as_ref(),
+        &log,
+        WRITE_KEY,
+        Some(&b.url),
+        2,
+    ))
+    .unwrap();
+    crate::mode_tests::invoke(&webview, "server_hub_apply", json!({})).unwrap();
+    let ready = connected_to(&webview, HUB_B);
+    assert_eq!(ready["writer"], "ready", "{ready}");
+    let written = relay_write(&server, &ready, "e2-2").expect("relayed to B");
+    assert_eq!(written.outcome, scada_server::RelayOutcome::Accepted);
+    let writes = b.writes();
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    assert_eq!(writes[0].1, WRITE_KEY);
+    assert!(a.writes().is_empty(), "A got a write");
+
+    tauri::async_runtime::block_on(server.stop());
+}
+
+/// PR-E2: with no saved record the application is refused and the server
+/// keeps the Hub applied before; a terminal that runs no server applies
+/// nothing.
+#[test]
+fn the_hub_application_needs_a_saved_record_and_a_server() {
+    let a = tauri::async_runtime::block_on(MockHub::start_as(HUB_ID, 0.0));
+    let dir = crate::mode_tests::TempDir::new();
+    let (app, webview) = crate::mode_tests::app(&dir, crate::app_mode::AppMode::Editor, "editor");
+    let host = app.state::<NativeHost>();
+    let operations = app.state::<operation::OperationState>();
+    let server = app.state::<crate::server::ServerHost>();
+    assert_eq!(
+        crate::mode_tests::invoke(&webview, "server_hub_apply", json!({})),
+        Err(json!("no_saved_hub"))
+    );
+    assert!(server.applied().is_none());
+
+    give_reader(&app, &a);
+    connected_to(&webview, HUB_ID);
+    // The record is forgotten: the application is refused, A is kept.
+    host.bootstrap.disconnect().unwrap();
+    assert_eq!(
+        crate::mode_tests::invoke(&webview, "server_hub_apply", json!({})),
+        Err(json!("no_saved_hub"))
+    );
+    assert_eq!(server.applied().unwrap().endpoint(), a.url);
+    connected_to(&webview, HUB_ID);
+
+    // No server: nothing applied.
+    let none = no_server();
+    tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&a.url, KEY.to_owned()))
+        .unwrap();
+    assert_eq!(
+        tauri::async_runtime::block_on(crate::hub_apply::apply_saved(&none, &host, &operations)),
+        Err("no_server".to_owned())
+    );
+    assert!(none.applied().is_none());
+
+    tauri::async_runtime::block_on(server.stop());
+}
+
 /// The values subscription of a test: the messages it is fed.
 struct FedRelay(std::sync::Mutex<Option<mpsc::UnboundedReceiver<RelayMessage>>>);
 

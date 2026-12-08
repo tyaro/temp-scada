@@ -112,8 +112,9 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // (`tagout_list`, `tagout_history`, `tagout_place`, `tagout_remove`,
     // `server_tagout_reconcile`), the tag-out's restore entry
     // (`server_tagout_restore`, #315 T2), and the LAN listener's 2
-    // (`server_lan_set`, `server_lan_certificate_regenerate`).
-    assert_eq!(listed.len(), 93);
+    // (`server_lan_set`, `server_lan_certificate_regenerate`), and the
+    // Hub application's 2 (`server_hub_applied`, `server_hub_apply`, PR-E2).
+    assert_eq!(listed.len(), 95);
 }
 
 #[test]
@@ -382,6 +383,8 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
             json!({"disabled": false, "disabledRole": "admin"}),
         ),
         ("server_connection_get", json!({})),
+        ("server_hub_applied", json!({})),
+        ("server_hub_apply", json!({})),
         (
             "server_connection_set",
             json!({"setting": {"mode": "local"}}),

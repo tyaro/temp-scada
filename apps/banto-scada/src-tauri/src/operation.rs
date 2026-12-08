@@ -231,7 +231,7 @@ impl OperationState {
     }
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as i64)
@@ -439,9 +439,10 @@ fn hub_status_client(applied: Arc<scada_host::AppliedHubRead>) -> scada_server::
 /// one copy of the record, at once, under the key lock (a key change does
 /// not fall between them, and neither points at a Hub the other does not).
 /// The writer is taken off first and given last, so nothing is written
-/// while the two do not match. Called at the start and after Runtime's Hub connection only, in both
-/// modes; Editor's Hub tries, the Project's edits and the preview's reads
-/// never call it.
+/// while the two do not match. Called at the start and after Runtime's Hub
+/// connection, in both modes, and by Editor's explicit application
+/// (`server_hub_apply`, PR-E2) only; Editor's Hub tries, the Project's edits
+/// and the preview's reads never call it.
 pub(crate) async fn apply_hub_record(
     operations: &OperationState,
     server: &ServerHost,
@@ -480,10 +481,11 @@ pub(crate) async fn apply_hub_record_between(
 /// server). Inside the Tokio runtime.
 ///
 /// This is where the record is applied to operation (§7.1 の 5, #516
-/// owner): at the start and after Runtime's Hub connection only. Editor's
+/// owner): at the start, after Runtime's Hub connection and by Editor's
+/// explicit application (`server_hub_apply`, PR-E2) only. Editor's
 /// `hub_connect` tries a Hub and saves its record, but does not call this:
-/// the shared terminals keep reading the Hub applied before until the next
-/// start or Runtime's Hub connection. Disconnecting the Hub in a window
+/// the shared terminals keep reading the Hub applied before until the
+/// record is applied. Disconnecting the Hub in a window
 /// does not call it either: the server keeps reading for every terminal.
 ///
 /// The endpoint and the key are copied here ([`scada_host::AppliedHubRead`]) and every
