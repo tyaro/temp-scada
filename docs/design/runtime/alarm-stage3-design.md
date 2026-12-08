@@ -24,7 +24,7 @@
 - §11.4: ACK／Shelve は Engine の操作者の状態で、PLC の ACK bit・リセットとは初版で結合しない。
 - §11.6・§21 S10: Engine は独立 crate の候補（`banto-alarm`）で、host は SCADA server core（S9b の上の v1.1）。
 - Hub はしきい値・警報 API・警報イベントを持たない。タグの属性は単位・小数桁・書込可否だけ。
-- 上流 Issue tyaro/banto-industrial#725（警報の評価の場所）: 2026-11-24 のオーナー決定で、運転の警報（判定・確認の状態・抑止・知らせ）は**新しい別の警報サーバー**が持ち、SCADA は**表示と確認**になった。記録計（ChronoGazer）は確認の要らない上下限の印だけを持ち、長く残す履歴は #1306 の出来事の Parquet。2026-12-02 に temp-scada 側の推奨をオーナーが承認した（[影響の洗い出し](../../reviews/alarm-server-decision-impact-2026-11-25.md)§4a）。この文書に効くもの:
+- 上流 Issue tyaro/banto-industrial#725（警報の評価の場所）: 2026-11-24 のオーナー決定で、運転の警報（判定・確認の状態・抑止・知らせ）は**新しい別の警報サーバー**が持ち、SCADA は**表示と確認**になった。記録計（ChronoGazer）は確認の要らない上下限の印だけを持ち、長く残す履歴は #1306 の出来事の Parquet（2026-12-09 に、ChronoGazer のアプリではなくヒストリアンの部品（`crates/banto-historian`、2026-12-09 の読み替え）の役目と読み替えた。同 §1a）。2026-12-02 に temp-scada 側の推奨をオーナーが承認した（[影響の洗い出し](../../reviews/alarm-server-decision-impact-2026-11-25.md)§4a）。この文書に効くもの:
   - 定義: 編集の正本は Project、運転の正本は警報サーバーの「適用済みの写し」。§5.2 の `alarm_apply` は、警報サーバーへ配る操作に置き換わる。適用先は Hub の設置の id（`HubStatus.hub_id`）に結ぶ。
   - 発生元: 固定の文字列（`alarmServer`・`recorder`）に Hub の設置の id を添える。一覧（§7）の既定は `alarmServer` だけ。
   - ACK（§6）: 警報サーバーが共通の認証の証明を自分で検証し、SCADA が名乗った利用者名は信じない。「見ている回だけ ACK」は API でも外さない。

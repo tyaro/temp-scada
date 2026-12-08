@@ -19,7 +19,7 @@ S7 SOAK中はIndustrialへのwrite、Issue更新、実Hub／PLC／DB／設定／
 | Historian            | 記録計画の適用、周期記録、時系列の永続化、保持、系列catalog、検索、History API、容量と記録健全性の監視                             |
 | Designer／Runtime UI | 記録計画の編集、適用状態の表示、ライブ／履歴Trend。記録の所有者にならず、DBやデータファイルを直接読まない                          |
 
-警報評価・ACK・警報イベントの正本は、2026-11-24 の上流決定（banto-industrial#725）で別の警報サーバーが持つ。長く残す警報の履歴は ChronoGazer の出来事の Parquet。現行の製品 host の警報 Engine はそれまでの暫定（[段階3の警報設計](alarm-stage3-design.md)§2）。
+警報評価・ACK・警報イベントの正本は、2026-11-24 の上流決定（banto-industrial#725）で別の警報サーバーが持つ。長く残す警報の履歴は ChronoGazer の出来事の Parquet（2026-12-09 のオーナー決定で、ChronoGazer のアプリではなくヒストリアンの部品（`crates/banto-historian`、2026-12-09 の読み替え）が警報サーバーから引き取る、と読み替えた。SCADA Host ができるまで、SCADA の現場の警報の履歴は警報サーバーの短期の保持が上限。[影響の洗い出し](../../reviews/alarm-server-decision-impact-2026-11-25.md)§1a）。現行の製品 host の警報 Engine はそれまでの暫定（[段階3の警報設計](alarm-stage3-design.md)§2）。
 
 Historianは論理的に独立させる。初期はSCADA serverと同一プロセスへ同梱できるが、呼出し境界はデータDTOと取消可能な非同期APIにし、DBハンドルやUI状態を渡さない。将来の独立サービスでも同じ契約を維持する。同一プロセスはCPU／メモリ／プロセスクラッシュを物理隔離しない。この制約は検索実行数・メモリ上限・専用保存経路で緩和し、強い可用性が必要なら独立サービスで検証する。
 
