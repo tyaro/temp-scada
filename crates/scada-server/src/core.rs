@@ -11,6 +11,7 @@ use crate::api::{
 use crate::client::InProcessClient;
 use crate::error::{ErrorCode, ServerError};
 use crate::exclusive::ProfileLock;
+use crate::hub_read::{self, HubCatalog, HubRead, HubReadRequest, HubReader, HubSide};
 use crate::ids::{InstanceId, ServiceId, TerminalId};
 use crate::lan::{self, LanListen};
 use crate::profile::ServerProfile;
@@ -90,6 +91,9 @@ pub(crate) struct Shared {
     // The host runs this server in an Editor, which gives it no writer
     // (S9b-5b); shown in the status (S9b-5c).
     in_editor: AtomicBool,
+    // The server's Hub reader, its watch and the link (PR-R1). Taken
+    // before `live`: a link change is published under its lock.
+    hub: HubSide,
     write_section_bound: Duration,
     // Test-only delays standing in for a slow relay record (S9b-5a).
     record_delays: Mutex<RecordDelays>,
@@ -127,6 +131,7 @@ impl ServerCore {
         let state = ServerState {
             tagout: tagout.state().clone(),
             tags: tagout.tags().to_vec(),
+            hub: hub_read::initial_link(),
             ..ServerState::default()
         };
         let (sender, _) = broadcast::channel(config.event_capacity.max(1));
@@ -149,6 +154,7 @@ impl ServerCore {
             relay: Mutex::new(relay),
             hub_writer: WriterSlot::default(),
             in_editor: AtomicBool::new(false),
+            hub: HubSide::default(),
             write_section_bound: config.write_section_bound,
             record_delays: Mutex::new(RecordDelays::default()),
             stopped: Arc::new(AtomicBool::new(false)),
@@ -257,6 +263,26 @@ impl ServerCore {
     /// write key); `None` refuses writes with `hub_unavailable`.
     pub fn set_hub_writer(&self, writer: Option<Arc<dyn HubWriter>>) {
         self.shared.hub_writer.set(writer);
+    }
+
+    /// Sets the server's Hub reader (PR-R1; the host makes it from the
+    /// stored Hub record of this computer). The Hub generation advances,
+    /// and a watch reads the Hub's status every
+    /// [`crate::HUB_WATCH_INTERVAL`] on the current Tokio runtime. `None`
+    /// answers the Hub queries `hub_no_reader`. Running in an Editor does
+    /// not stop the reads (§7.1 の 5).
+    pub fn set_hub_reader(&self, reader: Option<Arc<dyn HubReader>>) {
+        hub_read::set_reader(&self.shared, reader);
+    }
+
+    /// `GET /api/v1/hub/catalog` of the server's terminal.
+    pub async fn hub_catalog(&self) -> Result<HubCatalog, ServerError> {
+        self.shared.hub_catalog().await
+    }
+
+    /// `POST /api/v1/hub/read` of the server's terminal.
+    pub async fn hub_read(&self, request: &HubReadRequest) -> Result<HubRead, ServerError> {
+        self.shared.hub_read(request).await
     }
 
     /// Notes that the host runs this server in an Editor (S9b-5c): the
@@ -407,6 +433,7 @@ impl ServerCore {
         self.shared.lock_terminals().close();
         self.shared.lock_tagout().close();
         self.shared.lock_relay().close();
+        self.shared.hub.close();
         self.shared.lock_lan().closed = true;
         self.lock.take();
     }
@@ -760,7 +787,20 @@ impl Shared {
                 .unwrap_or_else(|e| e.into_inner())
                 .clone(),
             writer: self.writer_status(),
+            hub: self.hub.link(),
         })
+    }
+
+    pub(crate) fn hub_side(&self) -> &HubSide {
+        &self.hub
+    }
+
+    pub(crate) async fn hub_catalog(&self) -> Result<HubCatalog, ServerError> {
+        hub_read::hub_catalog(self).await
+    }
+
+    pub(crate) async fn hub_read(&self, request: &HubReadRequest) -> Result<HubRead, ServerError> {
+        hub_read::hub_read(self, request).await
     }
 
     fn writer_status(&self) -> WriterStatus {
@@ -789,7 +829,7 @@ impl Shared {
         })
     }
 
-    fn change(&self, change: StateChange) -> Result<u64, ServerError> {
+    pub(crate) fn change(&self, change: StateChange) -> Result<u64, ServerError> {
         let mut live = self.lock_live();
         let live = live.as_mut().ok_or_else(ServerError::stopped)?;
         live.seq += 1;

@@ -52,10 +52,11 @@ use crate::api::{IdentityResponse, ServerEvent, StatusResponse};
 use crate::client::{EventStream, ServerClient};
 use crate::error::{ErrorBody, ErrorCode, ServerError};
 use crate::http::{
-    CLOSE_UNKNOWN_TERMINAL, EVENTS_PATH, IDENTITY_PATH, REGISTER_PATH, STATUS_PATH,
-    TAGOUT_CHECK_PATH, TAGOUT_HISTORY_PATH, TAGOUT_PATH, TAGOUT_PLACE_PATH, TAGOUT_REMOVE_PATH,
-    WRITES_PATH,
+    CLOSE_UNKNOWN_TERMINAL, EVENTS_PATH, HUB_CATALOG_PATH, HUB_READ_PATH, IDENTITY_PATH,
+    REGISTER_PATH, STATUS_PATH, TAGOUT_CHECK_PATH, TAGOUT_HISTORY_PATH, TAGOUT_PATH,
+    TAGOUT_PLACE_PATH, TAGOUT_REMOVE_PATH, WRITES_PATH,
 };
+use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
 use crate::ids::ServiceId;
 use crate::launch::SharedTarget;
 use crate::relay::{WriteRequest, WriteResult, WRITE_SECTION_BOUND};
@@ -331,6 +332,24 @@ impl ServerClient for HttpClient {
         let mut url = self.url(TAGOUT_HISTORY_PATH);
         url.set_query(Some(&format!("limit={limit}")));
         self.keyed(reqwest::Method::GET, url, None::<&()>).await
+    }
+
+    async fn hub_catalog(&self) -> Result<HubCatalog, ServerError> {
+        self.keyed(
+            reqwest::Method::GET,
+            self.url(HUB_CATALOG_PATH),
+            None::<&()>,
+        )
+        .await
+    }
+
+    async fn hub_read(&self, request: &HubReadRequest) -> Result<HubRead, ServerError> {
+        self.keyed(
+            reqwest::Method::POST,
+            self.url(HUB_READ_PATH),
+            Some(request),
+        )
+        .await
     }
 
     /// The identity is checked first (unsent on failure). After the request

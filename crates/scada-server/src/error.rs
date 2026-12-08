@@ -90,6 +90,23 @@ pub enum ErrorCode {
     /// is not the Hub the server's writer writes to, or the terminal named
     /// none, so the write was not sent (S9b-5b, design §6-4).
     HubMismatch,
+    /// The server cannot reach the Hub it reads: refused, out of reach or
+    /// not within 5 s (PR-R1, §7.1 の 9).
+    HubUnreachable,
+    /// The Hub refused the server's read key (401 / 403).
+    HubKeyInvalid,
+    /// The Hub answered its status but has no write contract. Only for a
+    /// Hub that answered (§3.3).
+    HubUnsupported,
+    /// The Hub answered without a `hub_id`, so what it answers cannot be
+    /// tied to one Hub.
+    HubUnidentified,
+    /// The Hub changed (its `hub_id` or the server's Hub generation)
+    /// between the reads of one query, so nothing of it is returned.
+    HubChanged,
+    /// The server has no Hub reader. Not `hub_unavailable`, which is about
+    /// the writer.
+    HubNoReader,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -127,6 +144,12 @@ impl ErrorCode {
             Self::AlreadyRelayed => "already_relayed",
             Self::SectionTimeout => "section_timeout",
             Self::HubMismatch => "hub_mismatch",
+            Self::HubUnreachable => "hub_unreachable",
+            Self::HubKeyInvalid => "hub_key_invalid",
+            Self::HubUnsupported => "hub_unsupported",
+            Self::HubUnidentified => "hub_unidentified",
+            Self::HubChanged => "hub_changed",
+            Self::HubNoReader => "hub_no_reader",
             Self::Internal => "internal",
         }
     }

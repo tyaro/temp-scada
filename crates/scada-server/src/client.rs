@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::api::{ServerEvent, StatusResponse};
 use crate::core::{Shared, Subscription};
 use crate::error::{ErrorBody, ErrorCode, ServerError};
+use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
 use crate::relay::{relay_write, WriteRequest, WriteResult};
 use crate::tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck,
@@ -65,6 +66,17 @@ pub trait ServerClient: Send + Sync {
         &self,
         request: &WriteRequest,
     ) -> impl Future<Output = Result<WriteResult, ServerError>> + Send;
+
+    /// `GET /api/v1/hub/catalog`: the Hub's catalog read by the server,
+    /// with its `hubId` and the server's Hub generation (PR-R1).
+    fn hub_catalog(&self) -> impl Future<Output = Result<HubCatalog, ServerError>> + Send;
+
+    /// `POST /api/v1/hub/read`: the catalog rows and values of the named
+    /// tags read by the server, with its `hubId` and generation (PR-R1).
+    fn hub_read(
+        &self,
+        request: &HubReadRequest,
+    ) -> impl Future<Output = Result<HubRead, ServerError>> + Send;
 }
 
 /// The events of one subscription.
@@ -133,6 +145,15 @@ impl ServerClient for InProcessClient {
         let request = through_wire(request)?;
         let shared = Arc::clone(&self.shared);
         wire_result(relay_write(shared, &Caller::Embedded, request).await)
+    }
+
+    async fn hub_catalog(&self) -> Result<HubCatalog, ServerError> {
+        wire_result(self.shared.hub_catalog().await)
+    }
+
+    async fn hub_read(&self, request: &HubReadRequest) -> Result<HubRead, ServerError> {
+        let request = through_wire(request)?;
+        wire_result(self.shared.hub_read(&request).await)
     }
 }
 
