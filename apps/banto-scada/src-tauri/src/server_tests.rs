@@ -238,7 +238,10 @@ fn a_shared_terminal_registers_with_a_code_from_the_server_terminal() {
     // The relay record is the server's (S9b-5c): read on its terminal only.
     let refused = invoke(&b, "server_relay_records", json!({"limit": 10})).unwrap_err();
     assert_eq!(refused["code"], json!("not_embedded"));
-    assert_eq!(invoke(&a, "server_relay_records", json!({"limit": 10})), Ok(json!([])));
+    assert_eq!(
+        invoke(&a, "server_relay_records", json!({"limit": 10})),
+        Ok(json!([]))
+    );
     let client = tauri::async_runtime::block_on(a_app.state::<ServerHost>().client()).unwrap();
     let written = tauri::async_runtime::block_on(client.write(&scada_server::WriteRequest {
         project_id: "project-1".into(),
