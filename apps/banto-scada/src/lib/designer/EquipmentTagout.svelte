@@ -135,11 +135,10 @@
   {locked}
   {refresh}
   currentTags={() =>
-    view.kind === "tagged"
-      ? [view.tag]
-      : view.kind === "clear" || (view.kind === "unknown" && view.placeable)
-        ? []
-        : null}
+    // 照合待ち（unknown）は `null` のまま。掛ける入口の可否（placeable）とは別で、
+    // 消失した応答の再確認は、照合待ちの一覧では「外す要求がもう効かない」と
+    // 断定せず、控えを残す。
+    view.kind === "tagged" ? [view.tag] : view.kind === "clear" ? [] : null}
 />
 
 <style>

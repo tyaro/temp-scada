@@ -2896,6 +2896,29 @@ test.describe("the faceplate's tag-out (#315 T3b)", () => {
     await expect(
       rows.getByRole("button", { name: "運転", exact: true }),
     ).toBeDisabled();
+
+    // 札の無い別の機器（P-102）も、照合待ちの理由で押せないまま。掛け直した機器は
+    // 札だけでも止まるので、段 32 の要件（照合済みまで書けない）はここで区別して守る。
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.operationBlocked = "tag_unknown";
+      host.viewTagUnknownCause = "tag_unknown";
+      host.emit("tagout_changed", null);
+    });
+    await page
+      .locator("[data-equipment-link='0199f700-0000-7000-8000-000000000003']")
+      .first()
+      .click();
+    const spare = page
+      .getByRole("dialog", { name: /P-102/ })
+      .getByRole("region", { name: "機器の操作" });
+    await expect(spare.locator("[data-tagout-tag]")).toHaveCount(0);
+    await expect(spare.locator("[data-operation-disabled]")).toHaveText(
+      "札を確かめられないため書けません（理由: scada-server の札が現場との照合を待っているか、札の記録を読めない）",
+    );
+    await expect(
+      spare.getByRole("button", { name: "運転", exact: true }),
+    ).toBeDisabled();
   });
 
   test("tags that cannot be read stop the rows", async ({ page }) => {
