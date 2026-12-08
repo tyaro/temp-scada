@@ -318,9 +318,11 @@ async fn a_write_checked_against_another_hub_is_refused_hub_mismatch() {
     assert_eq!(error.code, ErrorCode::HubMismatch);
     assert!(hub_a.calls().is_empty() && hub_b.calls().is_empty());
     let records = core.write_records(10).unwrap();
+    // Checked right after the `pending` row (#503 P2), which is closed
+    // `refused`, unsent.
     assert!(records.iter().all(|r| r.outcome == RelayOutcome::Refused
         && r.reason.as_deref() == Some("hub_mismatch")
-        && r.on_behalf_of.is_none()));
+        && r.finished_at_ms.is_some()));
     assert_eq!(records.len(), 4);
 
     // The same Hub, its id spelled otherwise: sent exactly once.
@@ -353,6 +355,63 @@ async fn a_writer_whose_hub_cannot_be_identified_is_refused_hub_unavailable() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].outcome, RelayOutcome::Refused);
     assert_eq!(records[0].reason.as_deref(), Some("hub_unavailable"));
+}
+
+/// A Hub behind one address that is replaced by another right after it
+/// answers its `hub_id` (#503 P2): the writer's status and its POST reach
+/// different Hubs.
+struct SwappedAfterStatus {
+    /// The `hub_id` the address answers now.
+    current: std::sync::Mutex<String>,
+    /// The Hub that takes the address once the status was answered.
+    next: String,
+    /// The `hub_id` of the Hub each write reached.
+    reached: std::sync::Mutex<Vec<String>>,
+}
+
+impl scada_server::HubWriter for SwappedAfterStatus {
+    fn hub_id(&self) -> scada_server::HubIdFuture {
+        let mut current = self.current.lock().unwrap();
+        let answered = current.clone();
+        *current = self.next.clone();
+        Box::pin(async move { Ok(Some(answered)) })
+    }
+
+    fn write(&self, _: scada_server::HubWrite) -> scada_server::HubWriteFuture {
+        let current = self.current.lock().unwrap().clone();
+        self.reached.lock().unwrap().push(current);
+        Box::pin(async { HubAnswer::Accepted { audit_id: Some(9) } })
+    }
+}
+
+/// The known limit of S9b-5b (#503 P2, design §7 (7)(d)): a Hub swapped
+/// behind the same address between the server's `hub_id` check and the
+/// POST receives the write when the key is valid there. The server cannot
+/// close it alone; the Hub has to check an expected `hub_id` on the write
+/// (upstream; deferred to the Hub redundancy work by the user's
+/// decision). This test records today's outcome, so that fix flips it
+/// (the write then refused by the new Hub).
+#[tokio::test]
+async fn a_hub_swapped_between_the_id_check_and_the_post_is_a_known_limit() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let hub = std::sync::Arc::new(SwappedAfterStatus {
+        current: std::sync::Mutex::new(support::HUB_A.into()),
+        next: support::HUB_B.into(),
+        reached: Default::default(),
+    });
+    core.set_hub_writer(Some(hub.clone()));
+    let result = core
+        .client()
+        .write(&write_request("e1", "T1", "a-1"))
+        .await
+        .unwrap();
+    // Checked against A, written to B.
+    assert_eq!(result.outcome, RelayOutcome::Accepted);
+    assert_eq!(*hub.reached.lock().unwrap(), [support::HUB_B]);
+    let records = core.write_records(10).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].outcome, RelayOutcome::Accepted);
 }
 
 #[tokio::test]

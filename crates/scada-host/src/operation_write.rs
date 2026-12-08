@@ -99,10 +99,11 @@ pub mod reason {
     /// Not produced by a write since S9b-5b (the write key is the
     /// server's): kept for the rows recorded before it.
     pub const NO_WRITE_KEY: &str = "no_write_key";
-    /// Not produced by the terminal since S9b-5b, like [`NO_WRITE_KEY`];
-    /// the server's refusal of a write checked against another Hub than
-    /// it writes to (another `hub_id`) has the same code
-    /// (`ErrorCode::HubMismatch`).
+    /// The Hub answered another `hub_id` just before the send than it did
+    /// before the catalog (#503 P2: a Hub swapped behind the same address
+    /// during the write), so nothing is sent. The server's refusal of a
+    /// write checked against another Hub than it writes to has the same
+    /// code (`ErrorCode::HubMismatch`).
     pub const HUB_MISMATCH: &str = "hub_mismatch";
     /// The Hub's status names no `hub_id` (a Hub before upstream #1295):
     /// the server could not confirm it writes to the Hub this terminal
@@ -320,14 +321,23 @@ async fn write_row(
         Ok(resolved) => resolved,
         Err(code) => return refuse(context, &record, code).await,
     };
-    // 4. The catalog, fetched now with the read key (§4.1).
+    // 4. The Hub's contract and `hub_id`, read before the catalog, then
+    // the catalog, fetched now with the read key (§4.1). The id is read
+    // again after the last Hub read of this write (step 8), so the catalog
+    // and the conditions are bound to the Hub this id names (#503 P2). The
+    // catalog's refusal goes first, as before the id moved here.
+    let first = checked_hub_id(context.hub.read.as_deref(), context.hub.timeout).await;
     let value = match fetch_and_check(&context.hub, &resolved).await {
         Ok(value) => value,
         Err(code) => return refuse(context, &record, code).await,
     };
-    // 5. The Hub's contract and `hub_id`, and the terminal's server.
-    let (relay, hub_id) = match write_client(&context.hub, &context.log, Interval::Check).await {
-        Ok(found) => found,
+    let hub_id = match first {
+        Ok(id) => id,
+        Err(code) => return refuse(context, &record, code).await,
+    };
+    // 5. The terminal's server and gate.
+    let relay = match server_and_gate(&context.hub, &context.log, Interval::Check) {
+        Ok(relay) => relay,
         Err(code) => return refuse(context, &record, code).await,
     };
     // 6. The `pending` row; `busy` when another write holds the send slot.
@@ -537,14 +547,24 @@ async fn write_client(
     log: &OperationLog,
     interval: Interval,
 ) -> Result<(Arc<dyn WriteRelay>, String), &'static str> {
-    let hub_id = checked_hub_id(hub).await?;
+    let hub_id = checked_hub_id(hub.read.as_deref(), hub.timeout).await?;
+    Ok((server_and_gate(hub, log, interval)?, hub_id))
+}
+
+/// Step 5 without the Hub: the terminal's server and the terminal's gate.
+/// The write reads the `hub_id` at step 4 (before the catalog) instead.
+fn server_and_gate(
+    hub: &HubAccess,
+    log: &OperationLog,
+    interval: Interval,
+) -> Result<Arc<dyn WriteRelay>, &'static str> {
     let found = hub.relay.clone().ok_or(reason::SERVER_UNAVAILABLE)?;
     let min_interval = match interval {
         Interval::Check => min_interval(hub, log),
         Interval::Skip => Duration::ZERO,
     };
     log.gate(min_interval).map_err(gate_reason)?;
-    Ok((found, hub_id))
+    Ok(found)
 }
 
 /// The minimum interval at this check: the fixed one, or the terminal
@@ -570,10 +590,14 @@ fn gate_reason(gate: Gate) -> &'static str {
 /// client, an error, no answer within the bound) or lists no contract is
 /// `hub_unsupported`; one with no `hub_id` (before upstream #1295) is
 /// `hub_unidentified` (S9b-5b): never write to a Hub whose contract or
-/// identity is unknown.
-async fn checked_hub_id(hub: &HubAccess) -> Result<String, &'static str> {
-    let client = hub.read.as_deref().ok_or(reason::HUB_UNSUPPORTED)?;
-    let status = match tokio::time::timeout(hub.timeout, client.fetch_status()).await {
+/// identity is unknown. A write asks twice: at step 4 before the catalog,
+/// and at step 8 after the last condition read (#503 P2).
+async fn checked_hub_id(
+    read: Option<&RestClient>,
+    timeout: Duration,
+) -> Result<String, &'static str> {
+    let client = read.ok_or(reason::HUB_UNSUPPORTED)?;
+    let status = match tokio::time::timeout(timeout, client.fetch_status()).await {
         Ok(Ok(status)) if status.supports_write_contract() => status,
         _ => return Err(reason::HUB_UNSUPPORTED),
     };
@@ -661,9 +685,9 @@ struct Sending {
     /// The slot's `write.when`, read again before step 8's lock.
     condition: Option<Condition>,
     read: Option<Arc<RestClient>>,
-    /// The `hub_id` of the Hub steps 1–6 checked against, read at step 5
-    /// with the read connection; the server sends nothing to another Hub
-    /// (S9b-5b, `hub_mismatch`).
+    /// The `hub_id` of the Hub steps 1–6 checked against, read at step 4
+    /// (before the catalog) with the read connection and again at step 8;
+    /// the server sends nothing to another Hub (S9b-5b, `hub_mismatch`).
     hub_id: String,
     timeout: Duration,
     env: Arc<dyn OperationEnv>,
@@ -689,6 +713,15 @@ impl Sending {
                     .finish(refused(reason::CONDITION_NOT_MET, &*self.env))
                     .await;
             }
+        }
+        // The Hub's id again after its last read for this write (the
+        // catalog, the conditions): the same as at step 4, or nothing is
+        // sent (#503 P2). A Hub swapped behind the same address in between
+        // answered part of the checks; `hub_mismatch`, fail closed.
+        match checked_hub_id(self.read.as_deref(), self.timeout).await {
+            Ok(id) if scada_server::same_hub_id(&id, &self.hub_id) => {}
+            Ok(_) => return self.finish(refused(reason::HUB_MISMATCH, &*self.env)).await,
+            Err(code) => return self.finish(refused(code, &*self.env)).await,
         }
         // Re-check and start the send under the transition lock; release
         // it once the send has started, never waiting for the Hub.

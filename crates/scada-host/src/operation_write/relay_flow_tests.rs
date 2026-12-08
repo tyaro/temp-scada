@@ -375,6 +375,29 @@ async fn a_hub_the_server_cannot_ask_is_hub_unavailable_and_unsent() {
     assert_eq!(fx.relay_records()[0].outcome, RelayOutcome::Refused);
 }
 
+#[tokio::test]
+async fn a_hub_swapped_between_the_catalog_and_the_id_check_is_never_written() {
+    // #503 P2: the Hub behind the same address is replaced while the
+    // terminal fetches the catalog. The id read before the catalog names
+    // the old Hub, the one read after it the new: the catalog may be the
+    // new Hub's, so nothing is sent, even though the server would accept
+    // the new Hub (its writer meets this very Hub).
+    let fx = Fixture::new().await;
+    fx.through_server_key();
+    let swapped =
+        run_with_change_at_catalog_fetch(&fx, &button("command", 0, json!(true)), 0, async {
+            *fx.hub.state.hub_id.lock().unwrap() = Some(uuid::Uuid::new_v4().to_string());
+        })
+        .await;
+    assert_stopped_before_sending(&fx, &swapped, reason::HUB_MISMATCH).await;
+    assert!(fx.relay_records().is_empty(), "the server was asked");
+
+    // The next write checks the new Hub from the start: sent once.
+    let result = fx.run(&button("command", 0, json!(true))).await;
+    assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
+    assert_eq!(fx.hub.writes().len(), 1);
+}
+
 /// No keyring: nothing in it.
 struct EmptyKeys;
 

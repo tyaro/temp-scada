@@ -6,16 +6,21 @@
 //! ([`WriteGate`], §6-8). Under it a write runs, in this order:
 //!
 //! 1. the tag-out check (`tagged_out` / `tag_unknown`, refused unsent),
-//! 2. the writer check (`hub_unavailable` while the server has none),
-//!    then the Hub check: the `hub_id` of the Hub the terminal checked the
-//!    write against ([`WriteRequest::hub_id`]) must be the `hub_id` the
-//!    writer's Hub answers now ([`HubWriter::hub_id`], asked on every write
-//!    within the section bound, compared by [`same_hub_id`]). A Hub that
-//!    cannot be asked is `hub_unavailable`; another id, or none on either
-//!    side, is `hub_mismatch`. Both are refused unsent (S9b-5b),
+//! 2. the writer check (`hub_unavailable` while the server has none,
+//!    refused unsent),
 //! 3. the `pending` row of the relay record (log-before-send; a row that
 //!    cannot be stored is `record_failed`, unsent),
-//! 4. the Hub request, and the gate is held **until the Hub answers or the
+//! 4. the Hub check, right before the Hub request (#503 P2): the `hub_id`
+//!    of the Hub the terminal checked the write against
+//!    ([`WriteRequest::hub_id`]) must be the `hub_id` the writer's Hub
+//!    answers now ([`HubWriter::hub_id`], asked on every write within the
+//!    section bound, compared by [`same_hub_id`]). A Hub that cannot be
+//!    asked is `hub_unavailable`; another id, or none on either side, is
+//!    `hub_mismatch`. Both close the `pending` row `refused`, unsent
+//!    (S9b-5b). A Hub swapped behind the same address between this answer
+//!    and the request is a known limit until the Hub checks an expected
+//!    `hub_id` on the write (upstream; deferred to the Hub redundancy work),
+//! 5. the Hub request, and the gate is held **until the Hub answers or the
 //!    section bound runs out** (§6-2): never released when the request is
 //!    merely queued, created or sent.
 //!
@@ -527,36 +532,6 @@ async fn section(
             "the server has no Hub write key; the write was not sent",
         ));
     };
-    // The Hub the terminal checked (value, permission, catalog) must be the
-    // one the writer writes to: a tag of the same name on another plant's
-    // Hub is never written. The writer's Hub is asked its `hub_id` now,
-    // within the section bound. Checked before the `pending` row, so a
-    // refusal sends nothing and is recorded `refused` like the checks above.
-    let remaining = shared.section_bound().saturating_sub(started.elapsed());
-    let writes_to = match tokio::time::timeout(remaining, writer.hub_id()).await {
-        Ok(Ok(id)) => id,
-        Ok(Err(why)) => {
-            refused(ErrorCode::HubUnavailable);
-            return Err(ServerError::new(
-                ErrorCode::HubUnavailable,
-                format!("the Hub the server writes to could not be identified ({why}); the write was not sent"),
-            ));
-        }
-        Err(_) => {
-            refused(ErrorCode::HubUnavailable);
-            return Err(ServerError::new(
-                ErrorCode::HubUnavailable,
-                "the Hub the server writes to did not answer its status in time; the write was not sent",
-            ));
-        }
-    };
-    if !writes_to.is_some_and(|writes| same_hub_id(&request.hub_id, &writes)) {
-        refused(ErrorCode::HubMismatch);
-        return Err(ServerError::new(
-            ErrorCode::HubMismatch,
-            "the terminal checked the write against another Hub than the server writes to; the write was not sent",
-        ));
-    }
     // (b) The row before the send, inside the bounded section.
     let on_behalf_of = on_behalf_of(&request.user, &terminal.name);
     shared.lock_relay().insert_pending(&NewRow {
@@ -569,24 +544,62 @@ async fn section(
     if !delays.before_send.is_zero() {
         tokio::time::sleep(delays.before_send).await;
     }
-    // (c) The Hub request, until its answer or the bound. No request starts
-    // once the bound has run out (a slow record): the row is closed unsent.
-    let remaining = shared.section_bound().saturating_sub(started.elapsed());
-    if remaining.is_zero() {
+    // A refusal after the `pending` row closes it `refused`, unsent.
+    let close_unsent = |pass: GatePass, code: ErrorCode, message: String| {
         drop(pass);
-        let closed = shared.lock_relay().finish(
-            id,
-            RelayOutcome::Refused,
-            Some(ErrorCode::SectionTimeout.as_str()),
-            None,
-        );
+        let closed =
+            shared
+                .lock_relay()
+                .finish(id, RelayOutcome::Refused, Some(code.as_str()), None);
         if let Err(error) = closed {
             eprintln!("scada-server: the refusal of relay {id} could not be recorded: {error}");
         }
-        return Err(ServerError::new(
+        Err(ServerError::new(code, message))
+    };
+    // (c) The Hub check, the last step before the Hub request so the gap
+    // between them is as small as the server can make it (#503 P2): the
+    // Hub the terminal checked (value, permission, catalog) must be the
+    // one the writer writes to, so a tag of the same name on another
+    // plant's Hub is never written. The writer's Hub is asked its
+    // `hub_id` now, within the section bound. Known limit: a Hub swapped
+    // behind the same address between this answer and the request below
+    // receives the write if the key is valid there; only the Hub checking
+    // an expected `hub_id` on the write closes it (upstream; deferred to
+    // the Hub redundancy work, design §7 (7)(d)).
+    let remaining = shared.section_bound().saturating_sub(started.elapsed());
+    let writes_to = match tokio::time::timeout(remaining, writer.hub_id()).await {
+        Ok(Ok(id)) => id,
+        Ok(Err(why)) => {
+            return close_unsent(
+                pass,
+                ErrorCode::HubUnavailable,
+                format!("the Hub the server writes to could not be identified ({why}); the write was not sent"),
+            );
+        }
+        Err(_) => {
+            return close_unsent(
+                pass,
+                ErrorCode::HubUnavailable,
+                "the Hub the server writes to did not answer its status in time; the write was not sent".into(),
+            );
+        }
+    };
+    if !writes_to.is_some_and(|writes| same_hub_id(&request.hub_id, &writes)) {
+        return close_unsent(
+            pass,
+            ErrorCode::HubMismatch,
+            "the terminal checked the write against another Hub than the server writes to; the write was not sent".into(),
+        );
+    }
+    // (d) The Hub request, until its answer or the bound. No request starts
+    // once the bound has run out (a slow record): the row is closed unsent.
+    let remaining = shared.section_bound().saturating_sub(started.elapsed());
+    if remaining.is_zero() {
+        return close_unsent(
+            pass,
             ErrorCode::SectionTimeout,
-            "the write's section ran out before the Hub request; the write was not sent",
-        ));
+            "the write's section ran out before the Hub request; the write was not sent".into(),
+        );
     }
     let send = writer.write(HubWrite {
         target: request.target.clone(),
