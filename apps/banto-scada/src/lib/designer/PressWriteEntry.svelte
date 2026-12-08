@@ -248,6 +248,8 @@
    * 1 度だけそのボタンの確認の段へ進める。押せないままなら理由だけを出す。
    */
   let asked = false;
+  /** 確認の間に Hub が変わって閉じた確認（送っていない）。確かめ直しの道を出す。 */
+  let stale = $state<{ choice: OperationChoice } | null>(null);
   $effect(() => {
     if (buttonIndex === undefined || asked) return;
     if (viewState.status !== "ready" || blocked !== null || !display) return;
@@ -280,6 +282,7 @@
     const hub = confirmationBinding(host);
     if (hub === null) return;
     inputError = undefined;
+    stale = null;
     stage = {
       stage: "confirm",
       choice,
@@ -295,21 +298,26 @@
   }
 
   /** 確認の間に Hub が変わった: 確認を閉じ、送らずに理由を出す（新しい値で確認し直す）。 */
-  function closeStale(value: boolean | number) {
+  function closeStale(target: Extract<PressStage, { stage: "confirm" }>) {
     stage = { stage: "input" };
-    answer = { kind: "error", message: STALE_CONFIRMATION_TEXT, value };
+    stale = { choice: target.choice };
+    answer = {
+      kind: "error",
+      message: STALE_CONFIRMATION_TEXT,
+      value: target.expectedValue,
+    };
   }
   $effect(() => {
     const target = stage;
     if (target.stage === "confirm" && confirmationStale(host, target.hub))
-      untrack(() => closeStale(target.expectedValue));
+      untrack(() => closeStale(target));
   });
 
   async function send() {
     const target = stage;
     if (target.stage !== "confirm" || !row || disabled) return;
     if (confirmationStale(host, target.hub)) {
-      closeStale(target.expectedValue);
+      closeStale(target);
       return;
     }
     keepOpen();
@@ -356,6 +364,7 @@
   }
   function changed() {
     keepOpen();
+    stale = null;
     // 確認の後に入力を変えたら確認を消して入力へ戻る。
     if (stage.stage === "confirm" || stage.stage === "done")
       stage = { stage: "input" };
@@ -458,6 +467,16 @@
     </div>
   {/if}
   {#if inputError}<p class="error" role="alert">{inputError}</p>{/if}
+  {#if stale && stage.stage === "input"}
+    <div class="error" role="alert" data-press-write-stale>
+      <p>{STALE_CONFIRMATION_TEXT}</p>
+      <button
+        type="button"
+        data-press-write-reconfirm
+        onclick={() => stale && void ask(stale.choice)}>確かめ直す</button
+      >
+    </div>
+  {/if}
   {#if stage.stage === "confirm"}
     <div class="confirm" data-press-write-confirm>
       {#if host.simulated}<p class="simulated-note" data-operation-simulated>

@@ -2412,6 +2412,73 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     ]);
   });
 
+  for (const kind of ["switch", "text"] as const) {
+    test(`a press write confirmation closed by a Hub change explains it and re-confirms on the new Hub (${kind}) (#519)`, async ({
+      page,
+    }) => {
+      await mockRuntimeHost(
+        page,
+        kind === "switch"
+          ? { operation: "ready", switchShape: true }
+          : { operation: "ready", pressWrite: true },
+      );
+      await page.goto("/runtime.html");
+      const id = "0199f700-0000-7000-8000-000000000002";
+      const placement = page.locator(pump).first();
+      await placement
+        .locator(
+          kind === "switch"
+            ? '[data-press-write="running"][data-press-write-button="1"]'
+            : '[data-press-write="current"]',
+        )
+        .click();
+      const popup = page.locator(
+        `[data-preview-popup="${id}"][data-popup-kind="write"]`,
+      );
+      if (kind === "text") {
+        await popup.getByRole("textbox").fill("40");
+        await page.keyboard.press("Enter");
+      }
+      await expect(popup.locator("[data-press-write-confirm]")).toBeVisible();
+      await page.evaluate(
+        ({ update }) => {
+          const host = (window as any).__runtimeHost;
+          host.emit("scada:read", {
+            subscriptionId: host.starts.at(-1).subscriptionId,
+            update,
+          });
+        },
+        {
+          update: {
+            ...fixtures.find((item) => item.name === "good")!.update,
+            sequence: 2,
+            sdkGeneration: 2,
+            hub: { ...READ_HUB, generation: 2 },
+          },
+        },
+      );
+      await expect(popup.locator("[data-press-write-confirm]")).toHaveCount(0);
+      await expect(popup.locator("[data-press-write-stale]")).toContainText(
+        "確認の間に Hub が変わりました。送っていません",
+      );
+      expect(
+        await page.evaluate(() => (window as any).__runtimeHost.writes),
+      ).toEqual([]);
+      await popup.getByRole("button", { name: "確かめ直す" }).click();
+      await expect(popup.locator("[data-press-write-confirm]")).toBeVisible();
+      await expect(popup.locator("[data-press-write-stale]")).toHaveCount(0);
+      await popup.getByRole("button", { name: "実行" }).click();
+      await expect(popup.locator("[data-press-write-result]")).toContainText(
+        "書込みました",
+      );
+      const writes = await page.evaluate(
+        () => (window as any).__runtimeHost.writes,
+      );
+      expect(writes).toHaveLength(1);
+      expect(writes[0].hub).toEqual({ ...READ_HUB, generation: 2 });
+    });
+  }
+
   test("a switch button asks its own value with 取消 focused and sends it (#312 W2b)", async ({
     page,
   }) => {
