@@ -15,8 +15,10 @@ import {
 } from "./operation-faceplate";
 import { slotPresentation, type SlotPresentation } from "./slot-presentation";
 import {
+  reasonText,
   SENDING_TEXT,
   UNRECORDED_TEXT,
+  type ServerWriter,
   type OperationLatest,
   type OperationView,
   type WriteResult,
@@ -254,6 +256,40 @@ describe("host", () => {
     };
     await host.write(request);
     expect(invoke).toHaveBeenLastCalledWith("operation_write", { request });
+  });
+  it("blocks the rows when the server cannot write now (S9b-5c)", async () => {
+    const view: OperationView = {
+      projectId: "p",
+      projectDigest: "d",
+      blocked: null,
+      phase: "initializing",
+      slots: [],
+    };
+    const invoke = vi.fn(async () => ({ ...view }));
+    const at = (writer: () => Promise<ServerWriter | undefined>) =>
+      createOperationHost(invoke, "p", "d", undefined, undefined, writer);
+    expect((await at(async () => "editor").view("e")).blocked).toBe(
+      "server_in_editor",
+    );
+    expect((await at(async () => "no_writer").view("e")).blocked).toBe(
+      "server_no_writer",
+    );
+    expect((await at(async () => "ready").view("e")).blocked).toBeNull();
+    expect((await at(async () => "unknown").view("e")).blocked).toBeNull();
+    // A status that cannot be read stops nothing: the server answers the write.
+    expect(
+      (
+        await at(async () => {
+          throw new Error("unreachable");
+        }).view("e")
+      ).blocked,
+    ).toBeNull();
+    // The host's own reason comes first.
+    invoke.mockResolvedValueOnce({ ...view, blocked: "not_authorized" });
+    expect((await at(async () => "editor").view("e")).blocked).toBe(
+      "not_authorized",
+    );
+    expect(reasonText("server_in_editor")).toContain("Editor で動いている");
   });
   it("words an IPC error", () => {
     expect(ipcErrorText("runtimeOnly")).toBe(

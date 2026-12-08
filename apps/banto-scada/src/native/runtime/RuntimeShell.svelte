@@ -47,7 +47,10 @@
   import OperationSettingsWindow from "./OperationSettingsWindow.svelte";
   import OperationHistoryWindow from "./OperationHistoryWindow.svelte";
   import ServerEntry from "../server/ServerEntry.svelte";
-  import { createServerHost } from "../server/server-status";
+  import {
+    createServerHost,
+    type TerminalServerStatus,
+  } from "../server/server-status";
   import { createOperationHistoryHost } from "../../lib/operation-history";
   import {
     createOperationSettingsHost,
@@ -109,6 +112,8 @@
           ),
           // 札掛け（#315 T3b）: 札は server が持ち、host の知らせで読み直す。
           tagoutHost,
+          // server が今書けるか（S9b-5c）: 書き手が無ければ理由を行に出す。
+          async () => (await serverHost.status()).server?.writer,
         )
       : undefined,
   );
@@ -238,7 +243,9 @@
   let writeView = $state.raw<
     { status: OperationKeyStatus } | { error: string } | undefined
   >();
-  const writeEntryBadge = $derived(writeBadge(writeView));
+  /** この端末の server の状態（S9b-5c: 共有の端末か、server が今書けるか）。 */
+  let serverView = $state.raw<TerminalServerStatus | null>(null);
+  const writeEntryBadge = $derived(writeBadge(writeView, serverView));
   let writeSettingsOpen = $state(false);
   let writeSettingsOpener: Element | null = null;
   let writeEntry = $state<HTMLButtonElement>();
@@ -251,6 +258,11 @@
     const generation = writeGeneration;
     let next: { status: OperationKeyStatus } | { error: string };
     try {
+      // 読めなければ前の値のまま（上端の札は鍵の状態で出す）。
+      void serverHost
+        .status()
+        .then((server) => (serverView = server))
+        .catch(() => {});
       next = { status: await operationSettings.status() };
     } catch (error) {
       next = { error: settingsErrorCode(error) };
@@ -759,6 +771,7 @@
     <OperationSettingsWindow
       open={writeSettingsOpen}
       host={operationSettings}
+      server={serverView}
       onclose={() => (writeSettingsOpen = false)}
       onchanged={writeChanged}
       focusFallback={() => {

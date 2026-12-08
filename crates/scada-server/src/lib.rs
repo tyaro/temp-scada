@@ -39,6 +39,7 @@ mod tls;
 
 pub use api::{
     IdentityResponse, ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse,
+    WriterStatus,
 };
 pub use client::{EventStream, InProcessClient, InProcessEvents, ServerClient};
 pub use core::{ServerConfig, ServerCore, Subscription, DEFAULT_EVENT_CAPACITY};

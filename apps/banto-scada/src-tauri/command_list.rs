@@ -79,6 +79,7 @@ pub const BOTH: &[&str] = &[
     "recording_slot",
     "server_status",
     "server_terminals",
+    "server_relay_records",
     "tagout_list",
     "tagout_history",
 ];

@@ -22,6 +22,7 @@ async function mockHost(page: Page, initial: Status) {
       const host = {
         status: initial as Record<string, unknown>,
         terminals: [] as Record<string, unknown>[],
+        relayRecords: [] as Record<string, unknown>[],
         calls: [] as [string, unknown][],
         registerError: null as unknown,
         lanSetError: null as unknown,
@@ -80,6 +81,9 @@ async function mockHost(page: Page, initial: Status) {
               case "server_terminals":
                 host.calls.push([command, null]);
                 return structuredClone(host.terminals);
+              case "server_relay_records":
+                host.calls.push([command, args]);
+                return structuredClone(host.relayRecords);
               case "server_enrollment_code_issue":
                 host.calls.push([command, null]);
                 return { code: "ABCD-EFGH-JKLM", expiresInSecs: 600 };
@@ -238,6 +242,93 @@ test("the server terminal lists terminals, issues a code and revokes after confi
   await page.keyboard.press("Escape");
   await page.locator(".app-header [data-server-entry]").click();
   await expect(win.locator("[data-server-code]")).toHaveCount(0);
+});
+
+test("the server terminal says whether its server can write and lists the relay record (S9b-5c)", async ({
+  page,
+}) => {
+  await mockHost(page, {
+    ...embedded,
+    server: { ...(embedded.server as Status), writer: "editor" },
+  });
+  await page.evaluate(() => {
+    (window as any).__serverHost.relayRecords = [
+      {
+        seq: 2,
+        id: "r-2",
+        requestedAtMs: Date.now(),
+        terminal: { id: "t-b", name: "B 端末" },
+        correlationId: "w-2",
+        user: "山田",
+        projectId: "p",
+        projectDigest: "sha256:0",
+        equipmentId: "e1",
+        target: "PUMP1.RUN",
+        value: true,
+        outcome: "refused",
+        reason: "hub_unavailable",
+      },
+      {
+        seq: 1,
+        id: "r-1",
+        requestedAtMs: Date.now() - 60_000,
+        terminal: { name: "server の端末" },
+        correlationId: "w-1",
+        user: "山田",
+        projectId: "p",
+        projectDigest: "sha256:0",
+        equipmentId: "e1",
+        target: "PUMP1.SP",
+        value: 1.5,
+        onBehalfOf: "山田（server の端末）",
+        outcome: "accepted",
+        auditId: 7,
+        finishedAtMs: Date.now() - 59_000,
+      },
+    ];
+  });
+  await page.locator(".app-header [data-server-entry]").click();
+  const win = page.locator("[data-server-status-window]");
+  await expect(win.locator('[data-server-writer="editor"]')).toContainText(
+    "server が Editor で動いています",
+  );
+  const records = win.locator("[data-server-relay-records]");
+  await expect(records.locator("[data-server-relay-record]")).toHaveCount(2);
+  await expect(
+    records.locator(
+      '[data-server-relay-record="r-2"] [data-server-relay-outcome]',
+    ),
+  ).toHaveText("送らずに拒否（hub_unavailable）");
+  await expect(
+    records.locator(
+      '[data-server-relay-record="r-1"] [data-server-relay-outcome]',
+    ),
+  ).toHaveText("Hub が受理・監査 7");
+  expect(await calls(page)).toContainEqual([
+    "server_relay_records",
+    { limit: 100 },
+  ]);
+});
+
+test("a shared terminal shows the server's writer and no relay record (S9b-5c)", async ({
+  page,
+}) => {
+  await mockHost(page, {
+    mode: "shared",
+    state: "connected",
+    target: sharedTarget,
+    terminalId: "t-b",
+    server: { ...(embedded.server as Status), writer: "editor" },
+  });
+  await page.locator(".app-header [data-server-entry]").click();
+  const win = page.locator("[data-server-status-window]");
+  await expect(win.locator('[data-server-writer="editor"]')).toContainText(
+    "server が Editor で動いています",
+  );
+  await expect(win.locator("[data-server-relay-records]")).toHaveCount(0);
+  expect((await calls(page)).map(([c]) => c)).not.toContain(
+    "server_relay_records",
+  );
 });
 
 test("a shared terminal registers, and the header follows the link without the window open (#486 owner)", async ({

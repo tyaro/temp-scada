@@ -107,11 +107,12 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // scada-server host's 3 (`server_status`, `server_connection_get`,
     // `server_connection_set`), and its terminal operations' 4
     // (`server_register`, `server_enrollment_code_issue`,
-    // `server_terminal_revoke`, `server_terminals`), and the tag-out's 5
+    // `server_terminal_revoke`, `server_terminals`), and the relay record
+    // (`server_relay_records`, S9b-5c), and the tag-out's 5
     // (`tagout_list`, `tagout_history`, `tagout_place`, `tagout_remove`,
     // `server_tagout_reconcile`), and the LAN listener's 2
     // (`server_lan_set`, `server_lan_certificate_regenerate`).
-    assert_eq!(listed.len(), 91);
+    assert_eq!(listed.len(), 92);
 }
 
 #[test]

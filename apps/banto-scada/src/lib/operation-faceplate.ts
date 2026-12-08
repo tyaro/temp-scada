@@ -14,7 +14,9 @@ import {
   type OperationRow,
   type OperationView,
   type OperationWriteRequest,
+  type ServerWriter,
   type WriteResult,
+  serverWriterBlock,
 } from "./operation";
 import type { SlotPresentation } from "./slot-presentation";
 import type { BatchHost } from "./operation-batch";
@@ -41,13 +43,18 @@ type Invoke = (
   command: string,
   args?: Record<string, unknown>,
 ) => Promise<unknown>;
-/** Tauri の invoke から作る。どちらの command も `{ request }` を受ける。 */
+/**
+ * Tauri の invoke から作る。どちらの command も `{ request }` を受ける。
+ * `writer` は server が今 Hub へ書けるか（S9b-5c）。書けないと分かれば、
+ * 照会の答えが押せるときでも、その理由で行を押せなくする（読めなければ止めない）。
+ */
 export function createOperationHost(
   invoke: Invoke,
   projectId: string,
   projectDigest: string,
   batch?: BatchHost,
   tagout?: TagoutHost,
+  writer?: () => Promise<ServerWriter | undefined>,
 ): OperationHost {
   return {
     simulated: false,
@@ -55,10 +62,16 @@ export function createOperationHost(
     projectDigest,
     batch,
     tagout,
-    view: async (equipmentId) =>
-      (await invoke("operation_view", {
-        request: { equipmentId },
-      })) as OperationView,
+    view: async (equipmentId) => {
+      const [view, now] = await Promise.all([
+        invoke("operation_view", {
+          request: { equipmentId },
+        }) as Promise<OperationView>,
+        writer ? writer().catch(() => undefined) : undefined,
+      ]);
+      const block = view.blocked ? null : serverWriterBlock(now);
+      return block ? { ...view, blocked: block } : view;
+    },
     write: async (request) =>
       (await invoke("operation_write", { request })) as WriteResult,
   };

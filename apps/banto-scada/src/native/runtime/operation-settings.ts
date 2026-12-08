@@ -3,7 +3,12 @@
  * `operation_key_status`・`operation_key_register`・`operation_key_delete`・
  * `operation_write_resume`（`src-tauri/src/operation.rs`）の答えと誤りを、
  * Runtime の上端の札と窓の文にする。秘密の値は host から返らない。
+ *
+ * S9b-5c（scada-server core 設計 §6 の 7）: 書き用キーは server のもの。server の
+ * 端末ではこの窓の鍵が server の Hub の書き用キーで、共有の端末は鍵を持たない
+ * （書込みは server を通る）。どちらの端末かは `server_status` で見分ける。
  */
+import type { TerminalServerStatus } from "../server/server-status";
 
 export type WriteState = "ready" | "stopped" | "key_invalid";
 
@@ -82,6 +87,38 @@ export function keyPairing(status: OperationKeyStatus): KeyPairing {
   return status.keyEndpoint === status.hubEndpoint ? "paired" : "mismatch";
 }
 
+/**
+ * この端末の書き用キーの役（S9b-5c）。`server` は server を動かす端末（鍵は
+ * server の Hub の書き用キー）、`shared` は共有の端末（鍵を持たない）、
+ * `unknown` は server の状態をまだ読めていない。
+ */
+export type KeyRole = "server" | "shared" | "unknown";
+export function keyRole(
+  server: TerminalServerStatus | null | undefined,
+): KeyRole {
+  if (!server) return "unknown";
+  if (server.mode === "shared") return "shared";
+  return server.state === "embedded" ? "server" : "unknown";
+}
+
+/** 共有の端末の窓の文（鍵を持たないこと）。 */
+export const SHARED_NO_KEY_TEXT =
+  "この端末は書き用キーを持ちません。書込みは scada-server を通り、server の書き用キーで Hub へ送ります。";
+
+/**
+ * 旧鍵の失効の案内（§6 の 7、#479 オーナー）。端末から消した鍵も、Hub の側では
+ * 失効させるまで有効なまま残る。
+ */
+export const OLD_KEY_REVOKE_TEXT =
+  "S9b-5 より前に各端末へ発行した書き用キーは、端末から消しても Hub の側では有効なまま残ります。Hub の管理画面で失効させてください（失効は Hub の管理の操作です）。";
+
+/** 札掛けを供用する前に分けて確かめ、記録すること（§6 の 7）。 */
+export const OLD_KEY_CHECKS: readonly string[] = [
+  "対象のすべての端末を S9b-5 の版へ移した",
+  "旧端末の書き用キーを Hub の側で失効させた",
+  "各端末の読取りのキーは失効させずに残した",
+];
+
 export interface WriteBadge {
   variant: "success" | "warning" | "danger" | "neutral";
   label: string;
@@ -96,6 +133,7 @@ export interface WriteBadge {
  */
 export function writeBadge(
   view: { status: OperationKeyStatus } | { error: string } | undefined,
+  server?: TerminalServerStatus | null,
 ): WriteBadge {
   if (!view) return { variant: "neutral", label: "書込み: 確認中", title: "" };
   if ("error" in view)
@@ -110,13 +148,16 @@ export function writeBadge(
           label: "書込み: 状態不明",
           title: "書込みの設定を読めません",
         };
+  // 共有の端末は鍵を持たず、server の答えで出す（S9b-5c）。
+  if (keyRole(server) === "shared") return sharedWriteBadge(server);
   const { status } = view;
   const pairing = keyPairing(status);
   if (pairing === "none")
     return {
       variant: "neutral",
       label: "書込み: キー未登録",
-      title: "書き用キーが登録されていないため、この端末からは書込みしません",
+      title:
+        "server の書き用キーが登録されていないため、どの端末からも書込みしません",
     };
   if (pairing === "mismatch")
     return {
@@ -141,6 +182,46 @@ export function writeBadge(
     label: "書込み: キー登録済み",
     title: "書き用キーが登録されています",
   };
+}
+
+function sharedWriteBadge(
+  server: TerminalServerStatus | null | undefined,
+): WriteBadge {
+  if (server?.state !== "connected" || !server.server)
+    return {
+      variant: "warning",
+      label: "書込み: server 未接続",
+      title:
+        "書込みは scada-server を通ります。server に接続できない間は書けません",
+    };
+  switch (server.server.writer) {
+    case "ready":
+      return {
+        variant: "success",
+        label: "書込み: server 経由",
+        title:
+          "書込みは scada-server を通り、server の書き用キーで Hub へ送ります",
+      };
+    case "editor":
+      return {
+        variant: "warning",
+        label: "書込み: server が Editor",
+        title: "scada-server が Editor で動いているため書けません",
+      };
+    case "no_writer":
+      return {
+        variant: "warning",
+        label: "書込み: server にキー無し",
+        title: "scada-server に Hub の書き用キーが無いため書けません",
+      };
+    default:
+      return {
+        variant: "neutral",
+        label: "書込み: server 経由",
+        title:
+          "書込みは scada-server を通ります（server は書けるかを知らせません）",
+      };
+  }
 }
 
 /**
@@ -182,6 +263,8 @@ export function operationSettingsReasonText(code: string): string {
       return "最小間隔は 0.1〜60 秒（0.1 秒刻み）で入れてください。";
     case "invalid_retention":
       return "記録の保持は 1〜3650 日、10000〜10000000 件の整数で入れてください。";
+    case "not_embedded":
+      return "この端末は共有の端末のため、書き用キーを登録できません（書込みは scada-server を通ります）。";
     case "key_store":
       return "資格情報の保存先を使えないため、書き用キーを扱えません。";
     case "ipc_failed":
@@ -202,9 +285,9 @@ export function changeDoneText(
     case "interval":
       return `最小間隔を ${intervalSecondsText(status.minIntervalMs)} 秒にしました。次の書込みから使います。`;
     case "register":
-      return "書き用キーを登録しました。最初の書込みで Hub がキーを確かめます。";
+      return "server の書き用キーを登録しました。最初の書込みで Hub がキーを確かめます。";
     case "remove":
-      return "書き用キーを削除しました。この端末からは書込みしません。";
+      return "server の書き用キーを削除しました。server は Hub へ書きません（共有の端末の書込みも止まります）。Hub の側でもキーを失効させてください。";
     case "resume":
       return status.write.state === "ready"
         ? "書込みを再開しました。次の書込みで Hub がもう一度確かめます。"

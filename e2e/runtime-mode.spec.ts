@@ -1418,6 +1418,31 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     await expect(page.getByText("表示確認（書込みなし）")).toHaveCount(0);
   });
 
+  test("a server running in Editor disables every row with why (S9b-5c)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, {
+      operation: "ready",
+      server: {
+        mode: "shared",
+        state: "connected",
+        target: {
+          url: "https://192.168.0.10:8740",
+          serviceId: SERVER_EMBEDDED.server.serviceId,
+        },
+        terminalId: "t-b",
+        server: { ...SERVER_EMBEDDED.server, writer: "editor" },
+      },
+    });
+    await page.goto("/runtime.html");
+    await page.locator(pump).first().click();
+    const rows = page.getByRole("region", { name: "機器の操作" });
+    await expect(rows.locator("[data-operation-disabled]")).toHaveText(
+      "scada-server が Editor で動いているため書けません（server の端末を Runtime で起動すると書けます）",
+    );
+    await expect(rows.getByRole("button", { name: "運転" })).toBeDisabled();
+  });
+
   test("a row the host finds outside its write.when is disabled with the reason (#311 F4a)", async ({
     page,
   }) => {
@@ -3095,6 +3120,19 @@ test.describe("the write terminal settings (operation stage 3, O2c-4a)", () => {
     await expect(dialog.locator("[data-operation-key]")).toHaveText(
       "登録されていません",
     );
+    // S9b-5c: on the server's terminal the key is the server's Hub write key,
+    // with the old terminal keys' revocation on the Hub and its three checks.
+    await expect(
+      dialog.getByRole("heading", { name: "server の Hub の書き用キー" }),
+    ).toBeVisible();
+    const revoke = dialog.locator("[data-operation-old-key-revoke]");
+    await revoke.locator("summary").click();
+    await expect(revoke).toContainText("Hub の側では有効なまま残ります");
+    await expect(revoke.locator("li")).toHaveText([
+      "対象のすべての端末を S9b-5 の版へ移した",
+      "旧端末の書き用キーを Hub の側で失効させた",
+      "各端末の読取りのキーは失効させずに残した",
+    ]);
     await expect(dialog.locator("[data-operation-hub-endpoint]")).toHaveText(
       "http://127.0.0.1:8722",
     );
@@ -3108,7 +3146,7 @@ test.describe("the write terminal settings (operation stage 3, O2c-4a)", () => {
     await input.fill("  secret-123\n");
     await dialog.getByRole("button", { name: "登録", exact: true }).click();
     await expect(dialog.locator("[data-operation-settings-done]")).toHaveText(
-      "書き用キーを登録しました。最初の書込みで Hub がキーを確かめます。",
+      "server の書き用キーを登録しました。最初の書込みで Hub がキーを確かめます。",
     );
     expect(
       await page.evaluate(() => (window as any).__runtimeHost.keySecrets),
@@ -3141,6 +3179,39 @@ test.describe("the write terminal settings (operation stage 3, O2c-4a)", () => {
     await expect(page.locator(entry)).toBeFocused();
     await page.locator(entry).click();
     await expect(dialog.getByLabel("書き用キーを登録する")).toHaveValue("");
+  });
+
+  test("a shared terminal has no key field and shows the server's answer (S9b-5c)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, {
+      server: {
+        mode: "shared",
+        state: "connected",
+        target: {
+          url: "https://192.168.0.10:8740",
+          serviceId: SERVER_EMBEDDED.server.serviceId,
+        },
+        terminalId: "t-b",
+        server: { ...SERVER_EMBEDDED.server, writer: "editor" },
+      },
+    });
+    await page.goto("/runtime.html");
+    await expect(page.locator(entry)).toHaveText("書込み: server が Editor");
+    await page.locator(entry).click();
+    const dialog = page.getByRole("dialog", { name: "書込みの端末設定" });
+    const key = dialog.locator("[data-operation-key-shared]");
+    await expect(key).toContainText("この端末は書き用キーを持ちません");
+    await expect(
+      key.locator('[data-operation-server-writer="editor"]'),
+    ).toContainText("server が Editor で動いています");
+    await expect(key.locator("[data-operation-old-key-revoke]")).toContainText(
+      "Hub の管理画面で失効させてください",
+    );
+    await expect(dialog.locator("input[type=password]")).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", { name: "キーを削除" }),
+    ).toHaveCount(0);
   });
 
   test("a tripped key shows on the top bar and 書込みを再開 resumes it", async ({

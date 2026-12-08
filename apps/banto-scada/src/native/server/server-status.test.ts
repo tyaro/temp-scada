@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  relayOutcomeText,
+  relayValueText,
+  writerText,
+  type RelayRecord,
   createServerHost,
   createServerSettingsHost,
   expiryText,
@@ -287,12 +291,14 @@ describe("the terminals of the server (S9b-3b2)", () => {
     expect(heard).toEqual([SERVER_STATUS_CHANGED_EVENT]);
     expect(changed).toBe(1);
     await host.terminals();
+    await host.relayRecords(100);
     const editor = createServerSettingsHost(invoke);
     expect(await editor.register("ABCD", "B")).toEqual({ terminalId: "t" });
     await editor.issueCode();
     await editor.revoke("id-1");
     expect(calls).toEqual([
       ["server_terminals", undefined],
+      ["server_relay_records", { limit: 100 }],
       ["server_register", { code: "ABCD", name: "B" }],
       ["server_enrollment_code_issue", undefined],
       ["server_terminal_revoke", { id: "id-1" }],
@@ -530,5 +536,28 @@ describe("the LAN listener of the server terminal (S9b-4b2)", () => {
     expect(
       operationErrorText("register", { code: "certificate_mismatch" }),
     ).toContain("符号は送っていません");
+  });
+});
+
+describe("the server's writer and relay record (S9b-5c)", () => {
+  it("says whether the server can write, and why not", () => {
+    expect(writerText("ready").variant).toBe("success");
+    expect(writerText("no_writer").text).toContain("書き用キーが無い");
+    // 共有の端末にも、server が Editor で動いている間に書けない理由が分かる。
+    expect(writerText("editor").text).toContain("Editor で動いています");
+    expect(writerText(undefined).variant).toBe("neutral");
+    expect(writerText("unknown").text).toContain("分かりません");
+  });
+  it("words a relay row's outcome with its reason", () => {
+    const row = {
+      outcome: "refused",
+      reason: "hub_unavailable",
+    } as RelayRecord;
+    expect(relayOutcomeText(row)).toBe("送らずに拒否（hub_unavailable）");
+    expect(
+      relayOutcomeText({ ...row, outcome: "uncertain", reason: undefined }),
+    ).toBe("結果不明");
+    expect(relayValueText(true)).toBe("true");
+    expect(relayValueText(1.5)).toBe("1.5");
   });
 });

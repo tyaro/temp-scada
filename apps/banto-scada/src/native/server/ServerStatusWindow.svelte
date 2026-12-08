@@ -16,13 +16,18 @@
     sortTerminals,
     terminalStateText,
     phaseText,
+    RELAY_RECORDS_SHOWN,
+    relayOutcomeText,
+    relayValueText,
     serverReasonText,
     settingErrorText,
     settingFromDraft,
     uptimeText,
     wantsFingerprint,
+    writerText,
     type ConnectionDraft,
     type IssuedCode,
+    type RelayRecord,
     type ServerHost,
     type ServerSettingsHost,
     type TerminalInfo,
@@ -40,6 +45,9 @@
    *
    * S9b-4b2（§3 の 5、§5.1）: server の端末では LAN の待ち受けと証明書の指紋の欄
    * （`ServerLanSection`）。共有の端末の接続の設定に証明書の指紋を入れる。
+   *
+   * S9b-5c（§6 の 7）: server が今 Hub へ書けるか（共有の端末も server の答え）と、
+   * server の端末では中継の記録（`relay.db`）の新しい行を読むだけで出す。
    */
   let {
     open,
@@ -88,6 +96,24 @@
   const listenIssue = $derived(status ? listenErrorText(status) : null);
   const server = $derived(status?.server);
   const embedded = $derived(status?.state === "embedded");
+  const writer = $derived(server ? writerText(server.writer) : null);
+
+  // 中継の記録（server の端末だけ、読むだけ。S9b-5c）。
+  let relayRecords = $state.raw<RelayRecord[] | null>(null);
+  let relayIssue = $state<string | null>(null);
+  let relayGeneration = 0;
+  async function loadRelayRecords() {
+    const mine = ++relayGeneration;
+    try {
+      const rows = await host.relayRecords(RELAY_RECORDS_SHOWN);
+      if (mine !== relayGeneration) return;
+      relayRecords = rows;
+      relayIssue = null;
+    } catch (error) {
+      if (mine !== relayGeneration) return;
+      relayIssue = operationErrorText("list", error);
+    }
+  }
 
   // 登録した端末（server の端末だけ）。
   let terminals = $state.raw<TerminalInfo[] | null>(null);
@@ -129,9 +155,13 @@
     void changes;
     if (!open || !embedded) {
       terminalsGeneration += 1;
+      relayGeneration += 1;
       return;
     }
-    untrack(() => void loadTerminals());
+    untrack(() => {
+      void loadTerminals();
+      void loadRelayRecords();
+    });
   });
 
   $effect(() => {
@@ -326,6 +356,12 @@
               ? server.listen.join("、")
               : "なし（この端末の中だけ）"}
           </dd>
+          {#if writer}
+            <dt>書込み</dt>
+            <dd data-server-writer={server.writer ?? "unknown"}>
+              {writer.text}
+            </dd>
+          {/if}
         {/if}
       </dl>
       {#if reason}
@@ -346,7 +382,10 @@
         type="button"
         onclick={() => {
           onrefresh();
-          if (embedded) void loadTerminals();
+          if (embedded) {
+            void loadTerminals();
+            void loadRelayRecords();
+          }
         }}
         data-server-refresh>状態を読み直す</button
       >
@@ -477,6 +516,56 @@
           </div>
         </section>
       {/if}
+
+      <section class="part" data-server-relay-records>
+        <h3>書込みの中継の記録</h3>
+        <p class="detail">
+          この server が Hub へ中継した書込みの新しい {RELAY_RECORDS_SHOWN}
+          件まで（読むだけ）。「結果不明」の行は送り直しません。現在値で確かめてください。
+        </p>
+        {#if relayIssue}<p class="notice" role="alert">{relayIssue}</p>{/if}
+        {#if relayRecords === null}
+          {#if !relayIssue}<p role="status">読んでいます…</p>{/if}
+        {:else if relayRecords.length === 0}
+          <p class="detail" data-server-relay-empty>
+            中継した書込みはありません。
+          </p>
+        {:else}
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">時刻</th>
+                <th scope="col">端末・利用者</th>
+                <th scope="col">書込先・値</th>
+                <th scope="col">結果</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each relayRecords as record (record.id)}
+                <tr
+                  data-server-relay-record={record.id}
+                  data-outcome={record.outcome}
+                >
+                  <td>{dateTimeText(record.requestedAtMs)}</td>
+                  <td>
+                    <span>{record.terminal.name}</span>
+                    <span class="detail">{record.user}</span>
+                  </td>
+                  <td>
+                    <span>{record.target}</span>
+                    <span class="detail">{relayValueText(record.value)}</span>
+                  </td>
+                  <td data-server-relay-outcome
+                    >{relayOutcomeText(record)}{record.auditId != null
+                      ? `・監査 ${record.auditId}`
+                      : ""}</td
+                  >
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+      </section>
     {/if}
 
     {#if enrolled}

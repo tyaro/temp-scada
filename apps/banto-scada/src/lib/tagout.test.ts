@@ -12,6 +12,7 @@ import {
   normalizeTagReason,
   SIMULATED_TAG_USER,
   tagBlockText,
+  tagChangePendingText,
   TAGOUT_CHANGED_EVENT,
   type EquipmentTag,
   type TagList,
@@ -557,5 +558,14 @@ describe("requestTagChange (#492 owner)", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(equipmentTagView(mirror.current(), "p1", "e1").kind).toBe("tagged");
     mirror.stop();
+  });
+});
+
+describe("tagChangePendingText (S9b-5c)", () => {
+  it("never says placed while the server has not answered", () => {
+    expect(tagChangePendingText("place")).toBe(
+      "札はまだ成立していません（先に始まった書込みの終わりを待っています）",
+    );
+    expect(tagChangePendingText("remove")).toContain("まだ外れていません");
   });
 });

@@ -6,6 +6,7 @@ mod support;
 use std::fs;
 use std::time::Duration;
 
+use scada_server::WriterStatus;
 use scada_server::{
     Caller, ErrorCode, HttpClient, HubAnswer, PlaceTag, RelayOutcome, RemoveTag, ServerClient,
     ServerConfig, ServerCore, TagoutState, WriteValue, EMBEDDED_TERMINAL_NAME, INTERRUPTED,
@@ -271,6 +272,24 @@ async fn without_a_writer_a_write_is_refused_hub_unavailable() {
     assert_eq!(records[0].outcome, RelayOutcome::Refused);
     assert_eq!(records[0].reason.as_deref(), Some("hub_unavailable"));
     assert_eq!(records[0].on_behalf_of, None);
+}
+
+#[tokio::test]
+async fn the_status_says_whether_the_server_has_a_writer() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    assert_eq!(core.status().unwrap().writer, WriterStatus::NoWriter);
+    core.set_in_editor(true);
+    assert_eq!(core.status().unwrap().writer, WriterStatus::Editor);
+    let hub = MockHub::holding();
+    core.set_hub_writer(Some(hub.writer()));
+    assert_eq!(core.status().unwrap().writer, WriterStatus::Ready);
+    core.set_hub_writer(None);
+    core.set_in_editor(false);
+    // Over HTTP the shared terminal reads the same answer.
+    let url = serve(&core).await;
+    let http = HttpClient::new(&target(&core, &url)).unwrap();
+    assert_eq!(http.status().await.unwrap().writer, WriterStatus::NoWriter);
 }
 
 #[tokio::test]
