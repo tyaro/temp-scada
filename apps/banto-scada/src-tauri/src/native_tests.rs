@@ -948,6 +948,79 @@ fn an_editor_server_relays_writes_to_the_applied_hub_only() {
     tauri::async_runtime::block_on(server.stop());
 }
 
+/// #520 owner: while an application is half done (the reader shows the new
+/// Hub, the writer not given yet) the old Hub's writer is not `ready` beside
+/// it, and a write is refused without reaching either Hub.
+#[test]
+fn a_write_is_refused_while_the_applied_hub_is_switching() {
+    let a = tauri::async_runtime::block_on(MockHub::start_as(HUB_ID, 0.0));
+    let b = tauri::async_runtime::block_on(MockHub::start_as(HUB_B, 42.0));
+    let dir = crate::mode_tests::TempDir::new();
+    let (app, webview) = crate::mode_tests::app(&dir, crate::app_mode::AppMode::Editor, "editor");
+    let host = app.state::<NativeHost>();
+    let operations = app.state::<operation::OperationState>();
+    let server = app.state::<crate::server::ServerHost>();
+    tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&a.url, KEY.to_owned()))
+        .unwrap();
+    let log = operations.log().expect("an Editor opens the record");
+    tauri::async_runtime::block_on(scada_host::operation_key::register(
+        operations.keys_for_test().as_ref(),
+        &log,
+        WRITE_KEY,
+        Some(&a.url),
+        1,
+    ))
+    .unwrap();
+    tauri::async_runtime::block_on(operation::apply_hub_record(&operations, &server, &host));
+    assert_eq!(connected_to(&webview, HUB_ID)["writer"], "ready");
+    // The key is registered for B too (the same endpoint as the next record).
+    tauri::async_runtime::block_on(scada_host::operation_key::register(
+        operations.keys_for_test().as_ref(),
+        &log,
+        WRITE_KEY,
+        Some(&b.url),
+        2,
+    ))
+    .unwrap();
+    tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&b.url, KEY.to_owned()))
+        .unwrap();
+
+    let (swapped_tx, swapped) = std::sync::mpsc::channel::<()>();
+    let (go, go_rx) = tokio::sync::oneshot::channel::<()>();
+    std::thread::scope(|scope| {
+        let apply = scope.spawn(|| {
+            tauri::async_runtime::block_on(operation::apply_hub_record_between(
+                &operations,
+                &server,
+                &host,
+                async move {
+                    swapped_tx.send(()).unwrap();
+                    let _ = go_rx.await;
+                },
+            ));
+        });
+        swapped.recv_timeout(Duration::from_secs(30)).unwrap();
+        // Half done: B is read, the writer is not given.
+        let seen = connected_to(&webview, HUB_B);
+        assert_eq!(seen["writer"], "no_writer", "{seen}");
+        let refused = relay_write(&server, &seen, "e1-mid").unwrap_err();
+        assert_eq!(refused.code, scada_server::ErrorCode::HubUnavailable);
+        assert!(a.writes().is_empty(), "A got a write");
+        assert!(b.writes().is_empty(), "B got a write");
+        go.send(()).unwrap();
+        apply.join().unwrap();
+    });
+    // Done: both are B's, and a write goes to B.
+    let seen = connected_to(&webview, HUB_B);
+    assert_eq!(seen["writer"], "ready", "{seen}");
+    let written = relay_write(&server, &seen, "e1-done").expect("relayed to B");
+    assert_eq!(written.outcome, scada_server::RelayOutcome::Accepted);
+    assert_eq!(b.writes().len(), 1);
+    assert!(a.writes().is_empty(), "A got a write");
+
+    tauri::async_runtime::block_on(server.stop());
+}
+
 /// The values subscription of a test: the messages it is fed.
 struct FedRelay(std::sync::Mutex<Option<mpsc::UnboundedReceiver<RelayMessage>>>);
 

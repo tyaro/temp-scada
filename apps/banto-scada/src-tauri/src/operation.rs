@@ -438,7 +438,8 @@ fn hub_status_client(applied: Arc<scada_host::AppliedHubRead>) -> scada_server::
 /// connection design §7.1 の 5): its reader and its writer are made from
 /// one copy of the record, at once, under the key lock (a key change does
 /// not fall between them, and neither points at a Hub the other does not).
-/// Called at the start and after Runtime's Hub connection only, in both
+/// The writer is taken off first and given last, so nothing is written
+/// while the two do not match. Called at the start and after Runtime's Hub connection only, in both
 /// modes; Editor's Hub tries, the Project's edits and the preview's reads
 /// never call it.
 pub(crate) async fn apply_hub_record(
@@ -446,8 +447,24 @@ pub(crate) async fn apply_hub_record(
     server: &ServerHost,
     host: &NativeHost,
 ) {
+    apply_hub_record_between(operations, server, host, async {}).await;
+}
+
+/// [`apply_hub_record`], with `between` awaited after the reader is
+/// swapped and before the writer is given (a seam for the tests, #520
+/// owner). The writer is taken off first: while the reader shows the new
+/// Hub, the old Hub's writer is never `ready` beside it, so a write is
+/// refused as `no_writer` for the switch and not as `hub_mismatch`.
+pub(crate) async fn apply_hub_record_between(
+    operations: &OperationState,
+    server: &ServerHost,
+    host: &NativeHost,
+    between: impl std::future::Future<Output = ()>,
+) {
     let _keys = operations.key_lock.lock().await;
+    server.set_hub_writer(None).await;
     give_server_reader(server, host).await;
+    between.await;
     match operations.log() {
         Ok(log) => give_server_key(operations, server, &log).await,
         Err(_) => {
