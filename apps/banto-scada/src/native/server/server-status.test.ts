@@ -544,8 +544,9 @@ describe("the server's writer and relay record (S9b-5c)", () => {
   it("says whether the server can write, and why not", () => {
     expect(writerText("ready").variant).toBe("success");
     expect(writerText("no_writer").text).toContain("書き用キーが無い");
-    // 共有の端末にも、server が Editor で動いている間に書けない理由が分かる。
-    expect(writerText("editor").text).toContain("Editor で動いています");
+    // Editor で動く server も適用済みの構成で書く（PR-E1）。古い "editor" は
+    // 分からないとして出す。
+    expect(writerText("editor" as never).variant).toBe("neutral");
     expect(writerText(undefined).variant).toBe("neutral");
     expect(writerText("unknown").text).toContain("分かりません");
   });

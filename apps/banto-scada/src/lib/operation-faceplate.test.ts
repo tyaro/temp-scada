@@ -273,9 +273,11 @@ describe("host", () => {
     const invoke = vi.fn(async () => ({ ...view }));
     const at = (writer: () => Promise<ServerWriter | undefined>) =>
       createOperationHost(invoke, "p", "d", undefined, undefined, writer);
-    expect((await at(async () => "editor").view("e")).blocked).toBe(
-      "server_in_editor",
-    );
+    // An Editor's server writes with the applied writer (PR-E1): an old
+    // server's "editor" is not known here and stops nothing.
+    expect(
+      (await at(async () => "editor" as never).view("e")).blocked,
+    ).toBeNull();
     expect((await at(async () => "no_writer").view("e")).blocked).toBe(
       "server_no_writer",
     );
@@ -291,13 +293,13 @@ describe("host", () => {
     ).toBeNull();
     // The host's own reason comes first.
     invoke.mockResolvedValueOnce({ ...view, blocked: "not_authorized" });
-    expect((await at(async () => "editor").view("e")).blocked).toBe(
+    expect((await at(async () => "no_writer").view("e")).blocked).toBe(
       "not_authorized",
     );
     // The server's reason comes before the Hub's (S9b-5 受入 気づき 1).
     invoke.mockResolvedValueOnce({ ...view, blocked: "hub_unsupported" });
-    expect((await at(async () => "editor").view("e")).blocked).toBe(
-      "server_in_editor",
+    expect((await at(async () => "no_writer").view("e")).blocked).toBe(
+      "server_no_writer",
     );
     invoke.mockResolvedValueOnce({ ...view, blocked: "hub_unidentified" });
     expect((await at(async () => "no_writer").view("e")).blocked).toBe(
@@ -318,7 +320,7 @@ describe("host", () => {
     expect((await at(async () => "ready").view("e")).blocked).toBe(
       "hub_unreachable",
     );
-    expect(reasonText("server_in_editor")).toContain("Editor で動いている");
+    expect(reasonText("hub_unavailable")).not.toContain("Editor");
   });
   it("words an IPC error", () => {
     expect(ipcErrorText("runtimeOnly")).toBe(

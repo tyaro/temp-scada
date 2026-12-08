@@ -633,7 +633,7 @@ const reasonTexts: Record<string, string> = {
   // scada-server を通した書込み（S9b-5b）。端末の host と server の誤りの符号
   server_unavailable: "scada-server に書込みを頼めません",
   hub_unavailable:
-    "scada-server が今は書けません（Hub の書き用キーが無い、書込み先の Hub を確かめられない、または Editor で動いています）",
+    "scada-server が今は書けません（Hub の書き用キーが無いか server に適用した Hub のものではない、または書込み先の Hub を確かめられない）",
   // server の Hub の読取り（PR-R1）
   hub_unreachable: "server から Hub に届きません",
   hub_key_invalid: "Hub が server の読み用キーを受け付けません",
@@ -646,8 +646,6 @@ const reasonTexts: Record<string, string> = {
   // TS だけ（S9b-5c）: server の状態の `writer` から、操作の行を押す前に出す。
   server_no_writer:
     "scada-server に Hub の書き用キーが無いため書けません（server の端末の「書込みの端末設定」で登録します）",
-  server_in_editor:
-    "scada-server が Editor で動いているため書けません（server の端末を Runtime で起動すると書けます）",
   section_timeout: "scada-server の処理が間に合わず送っていません",
   already_relayed: "同じ書込みを scada-server が受け付け済みです",
   unknown_terminal: "scada-server がこの端末を認めていません",
@@ -755,9 +753,11 @@ export function writeReasonText(
 
 /**
  * server が今 Hub へ書けるか（`server_status` の `server.writer`、S9b-5c）。
- * 表示だけに使い、書けるかの正は server の答え（`hub_unavailable`）。
+ * 表示だけに使い、書けるかの正は server の答え（`hub_unavailable`）。server が
+ * Editor で動いている間も、適用済みの構成で書くので Runtime と同じ値になる
+ * （PR-E1）。
  */
-export type ServerWriter = "ready" | "no_writer" | "editor" | "unknown";
+export type ServerWriter = "ready" | "no_writer" | "unknown";
 
 /**
  * server の書き手の有無から、操作の行を押せなくする理由のコード。分からない
@@ -767,7 +767,6 @@ export function serverWriterBlock(
   writer: ServerWriter | null | undefined,
 ): string | null {
   if (writer === "no_writer") return "server_no_writer";
-  if (writer === "editor") return "server_in_editor";
   return null;
 }
 

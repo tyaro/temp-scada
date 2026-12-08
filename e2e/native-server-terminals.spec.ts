@@ -249,7 +249,7 @@ test("the server terminal says whether its server can write and lists the relay 
 }) => {
   await mockHost(page, {
     ...embedded,
-    server: { ...(embedded.server as Status), writer: "editor" },
+    server: { ...(embedded.server as Status), writer: "no_writer" },
   });
   await page.evaluate(() => {
     (window as any).__serverHost.relayRecords = [
@@ -289,8 +289,8 @@ test("the server terminal says whether its server can write and lists the relay 
   });
   await page.locator(".app-header [data-server-entry]").click();
   const win = page.locator("[data-server-status-window]");
-  await expect(win.locator('[data-server-writer="editor"]')).toContainText(
-    "server が Editor で動いています",
+  await expect(win.locator('[data-server-writer="no_writer"]')).toContainText(
+    "server に Hub の書き用キーが無いか",
   );
   const records = win.locator("[data-server-relay-records]");
   await expect(records.locator("[data-server-relay-record]")).toHaveCount(2);
@@ -318,12 +318,12 @@ test("a shared terminal shows the server's writer and no relay record (S9b-5c)",
     state: "connected",
     target: sharedTarget,
     terminalId: "t-b",
-    server: { ...(embedded.server as Status), writer: "editor" },
+    server: { ...(embedded.server as Status), writer: "no_writer" },
   });
   await page.locator(".app-header [data-server-entry]").click();
   const win = page.locator("[data-server-status-window]");
-  await expect(win.locator('[data-server-writer="editor"]')).toContainText(
-    "server が Editor で動いています",
+  await expect(win.locator('[data-server-writer="no_writer"]')).toContainText(
+    "server に Hub の書き用キーが無いか",
   );
   await expect(win.locator("[data-server-relay-records]")).toHaveCount(0);
   expect((await calls(page)).map(([c]) => c)).not.toContain(

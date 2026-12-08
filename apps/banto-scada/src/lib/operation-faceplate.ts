@@ -80,8 +80,8 @@ export function createOperationHost(
         }) as Promise<OperationView>,
         writer ? writer().catch(() => undefined) : undefined,
       ]);
-      // 書込みは server を通るので、server の理由（Editor で動いている・書き手
-      // が無い）は Hub の理由より先に出す（S9b-5 受入 気づき 1）。PR-R4 から
+      // 書込みは server を通るので、server の理由（書き手が無い）は Hub の
+      // 理由より先に出す（S9b-5 受入 気づき 1）。PR-R4 から
       // 端末は Hub を直接読まず、Hub の理由も server が答えるが、書き手が無ければ
       // Hub が読めても書けないので、順は残す。
       const block =
