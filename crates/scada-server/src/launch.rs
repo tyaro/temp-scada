@@ -827,6 +827,13 @@ impl EmbeddedHost {
         self.embedded()?.confirm_tagout_reconciled(note)
     }
 
+    /// The tag-out's restore entry (an operation of the server's terminal,
+    /// #315 T2, #490 owner): writes answer `tag_unknown` until a
+    /// reconciliation, across restarts.
+    pub fn mark_tagout_restore(&self) -> Result<crate::TagoutState, ServerError> {
+        self.embedded()?.mark_tagout_restore()
+    }
+
     fn embedded(&self) -> Result<&ServerCore, ServerError> {
         match &self.outcome {
             Outcome::Embedded(core) => Ok(core),

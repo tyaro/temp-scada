@@ -23,8 +23,8 @@ use std::pin::Pin;
 
 use banto_tagclient::{ErrorKind, RequestedValue};
 use scada_server::{
-    ErrorCode, InProcessClient, RelayOutcome, ServerClient, ServerError, TerminalClient,
-    WriteRequest, WriteResult, WriteValue,
+    CheckWrite, ErrorCode, InProcessClient, RelayOutcome, ServerClient, ServerError,
+    TerminalClient, WriteCheck, WriteRequest, WriteResult, WriteValue,
 };
 
 use crate::operation_db::{classify_write_error, Finish, Outcome};
@@ -32,12 +32,21 @@ use crate::operation_db::{classify_write_error, Finish, Outcome};
 /// What the relay answered.
 pub type RelayFuture = Pin<Box<dyn Future<Output = Result<WriteResult, ServerError>> + Send>>;
 
+/// What the server answered to the tag-out check (`POST /api/v1/tagout/check`).
+pub type CheckFuture = Pin<Box<dyn Future<Output = Result<WriteCheck, ServerError>> + Send>>;
+
 /// The terminal's way to its server's write (`ServerClient::write`). The
 /// product uses the terminal's [`TerminalClient`] (the embedded core in
 /// process, or the shared server over HTTP/TLS with the terminal key);
 /// tests use the in-process client of a core, or a fake.
+///
+/// `check` is the host's tag-out check after step 3 (#315 T2,
+/// equipment-tagout §5): the same server, asked whether the equipment or
+/// its target is tagged out. The relay's own check under the write gate
+/// stays the authoritative one.
 pub trait WriteRelay: Send + Sync + 'static {
     fn write(&self, request: WriteRequest) -> RelayFuture;
+    fn check(&self, request: CheckWrite) -> CheckFuture;
 }
 
 impl WriteRelay for TerminalClient {
@@ -45,12 +54,22 @@ impl WriteRelay for TerminalClient {
         let client = self.clone();
         Box::pin(async move { client.write(&request).await })
     }
+
+    fn check(&self, request: CheckWrite) -> CheckFuture {
+        let client = self.clone();
+        Box::pin(async move { client.check_write(&request).await })
+    }
 }
 
 impl WriteRelay for InProcessClient {
     fn write(&self, request: WriteRequest) -> RelayFuture {
         let client = self.clone();
         Box::pin(async move { ServerClient::write(&client, &request).await })
+    }
+
+    fn check(&self, request: CheckWrite) -> CheckFuture {
+        let client = self.clone();
+        Box::pin(async move { ServerClient::check_write(&client, &request).await })
     }
 }
 
@@ -61,6 +80,11 @@ pub struct NoServer(pub ServerError);
 
 impl WriteRelay for NoServer {
     fn write(&self, _request: WriteRequest) -> RelayFuture {
+        let error = self.0.clone();
+        Box::pin(async move { Err(error) })
+    }
+
+    fn check(&self, _request: CheckWrite) -> CheckFuture {
         let error = self.0.clone();
         Box::pin(async move { Err(error) })
     }

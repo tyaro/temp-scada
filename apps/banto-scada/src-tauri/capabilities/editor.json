@@ -73,6 +73,7 @@
     "allow-server-lan-set",
     "allow-server-lan-certificate-regenerate",
     "allow-server-tagout-reconcile",
+    "allow-server-tagout-restore",
     "allow-server-status",
     "allow-server-terminals",
     "allow-server-relay-records",

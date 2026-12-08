@@ -70,8 +70,8 @@ pub use relay_log::{RelayRecord, INTERRUPTED, MAX_RELAY_RECORD_ROWS, RELAY_DB};
 pub use tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, ReconcileCause, RemoveTag, TagEvent, TagEventKind,
     TagList, TagTerminal, TagoutState, WriteCheck, EMBEDDED_TERMINAL_NAME, MAX_TAG_FIELD_CHARS,
-    MAX_TAG_HISTORY_ROWS, MAX_TAG_REASON_CHARS, MAX_TAG_TARGETS, TAGOUT_DB, TAGOUT_REVISION_FILE,
-    UNAUTHENTICATED_USER,
+    MAX_TAG_HISTORY_ROWS, MAX_TAG_REASON_CHARS, MAX_TAG_TARGETS, TAGOUT_DB, TAGOUT_RESTORE_MARKER,
+    TAGOUT_REVISION_FILE, UNAUTHENTICATED_USER,
 };
 pub use terminal_client::TerminalClient;
 pub use terminals::{

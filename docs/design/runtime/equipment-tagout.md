@@ -85,7 +85,7 @@ server が持つもの:
 - 記録に書けなければ掛け外しもしない（`record_failed`。段階3 §10 の log-before-write と同じ）。
 - 札の書込先: 札を掛けたとき、server はその機器の書ける slot が解決する外部名の一覧を札に持つ（`equipment_tags.targets`）。§5 の検査は機器の id と、この一覧の両方で当てる。
 - 保持は server の設定の上限で消す。今掛かっている札の `placed` の行は消さない。
-- **札の状態を確かめられないときは書かせない（#478 オーナー）**: server は札の表が無い・読めない・古いバックアップから戻した直後で照合が済んでいない間は、「送ってよい」に答えず `tag_unknown` を返す。初めての導入（札の表を新しく作る）と、稼働していた server の復旧（表が無い・戻した）を分け、復旧のときは、運用者が現場と照合して「照合済み」を明示に記録するまで書込みを再開しない。古いバックアップだけからは、その後に掛けた札が失われたことを判別できないので、復元の手順に照合を入れる。
+- **札の状態を確かめられないときは書かせない（#478 オーナー）**: server は札の表が無い・読めない・古いバックアップから戻した直後で照合が済んでいない間は、「送ってよい」に答えず `tag_unknown` を返す。初めての導入（札の表を新しく作る）と、稼働していた server の復旧（表が無い・戻した）を分け、復旧のときは、運用者が現場と照合して「照合済み」を明示に記録するまで書込みを再開しない。古いバックアップだけからは、その後に掛けた札が失われたことを判別できないので、復元の手順に照合を入れる。復元の手順は、server の端末の「復元の入口」（置き場の復元の印 `tagout.restore`）で照合待ちにしてから戻す（T2a、#490 オーナー）。印がある間は、`tagout.db` と `tagout.revision` が何を言っても照合待ちで、再起動しても照合済みの記録までは `tag_unknown` で答える。
 - 端末の操作履歴の窓（段階3 §9 の照会）に、server の札の履歴を区分「札」として並べて出す。
 
 ## 7. 見える化
@@ -135,8 +135,23 @@ T1 で決めたこと（2026-12-07）:
 - 購読: 状態に札の一覧（`tags`）と札の状態（`tagout`）を足し、変化は `tag_placed`・`tag_removed`・`tagout` で送る。札の変化は置き場の排他の下で記録の後に送るので、購読は記録の順に届く。表示用で、書込みの判断は問い合わせで行う。
 - HTTP の口（T1b1）: `GET /api/v1/tagout`（一覧）、`POST /api/v1/tagout/place`（掛ける）、`POST /api/v1/tagout/remove`（外す）、`POST /api/v1/tagout/check`（送ってよいか。`projectId`・`equipmentId`・`target`。どれかが空・空白だけ・長すぎる・制御文字を含むときは、端末が解決できなかったものとして `clear` にせず `invalid_request`、#489 オーナー）、`GET /api/v1/tagout/history?limit=`（新しい順、既定 100・上限 1000）。どれも端末の鍵が要り、鍵は本文より先に確かめる（server が誰か分からない要求は記録しない）。照合済みの記録は HTTP に出さず server の端末の操作のまま（端末の一覧・失効と同じ理由）。掛け外しの要求が時間切れ・切断で終わったときは記録されたかが分からないので、端末は一覧か購読で読み直してから成立を出す。
 - 端末の command（T1b2）: `tagout_list`・`tagout_history`（両方の窓、権限なし）、`tagout_place`・`tagout_remove`（Runtime だけ。Editor の表示プレビューは §8 の模擬で server に触れない）、`server_tagout_reconcile`（Editor だけ、server の端末の操作。共有の端末は `not_embedded`）。掛けるときは host が適用中の Project から機器番号と書込先（`write` を持つ slot の割付の外部名、割付の無い slot は書けないので含めない）を解決し、別の Project は `project_changed`、Project に無い機器は `unknown_equipment` で server に送らない。外すのは一覧の札を指すので Project に無い機器の札も外せる。host は埋め込みの core か、共有の server へ端末の鍵で問い合わせる（未登録は `not_registered`、失効を確かめた後は `unknown_terminal`）。
-- 未対応（#490 オーナー、T2 で書込みの経路をつなぐ前の受入）: 置き場の `tagout.db` と `tagout.revision` を同じ古い時点の組で戻すと改訂が一致し、server は `Ready` とみなす（照合待ちに入らない）。`server_tagout_reconcile` は照合待ちを解く操作なので、この状態では記録できない。T2 の前に、復元の入口（復元した側が照合待ちを永続に記録する操作）を作り、再起動の後も照合済みの記録までは送ってよいかに `tag_unknown` で答えることを、実機につながない試験で確かめる。今の試験が確かめるのは DB だけを失った場合である。
+- #490 オーナーの受入（置き場の `tagout.db` と `tagout.revision` を同じ古い時点の組で戻すと改訂が一致し、server が `Ready` とみなす）は T2a の復元の入口で塞いだ（下の「T2a で決めたこと」）。
 - 残り: 履歴の保持の上限（server の設定ができてから）。
+
+T2 は 2 つに分ける（2026-12-08）: **T2a**（Rust だけ: 復元の入口、端末の host の「3 の後」の検査、一括の `tagged_out`・`tag_unknown`。`RUNTIME_TAGOUT_ENFORCED` は `false` のまま）と **T2b**（Runtime の掛け外しを有効にする `RUNTIME_TAGOUT_ENFORCED = true`、小窓の文、オーナーの受入の試験・e2e）。フラグは受入の試験と同じ PR でだけ切り替える。
+
+T2a で決めたこと（2026-12-08）:
+
+- **復元の入口（#490 オーナー）**: 置き場に復元の印 `tagout.restore`（中身は読まない。空のファイルでよい）を置く。server は札の置き場を開くたびに印を確かめ、印があれば `tagout.db`・`tagout.revision` の言うことにかかわらず照合待ち（原因 `restored`）にし、DB にも照合待ちを記録する。照合済みの記録（`server_tagout_reconcile`）は**印を先に消してから**記録する（消せなければ何も記録しない `record_failed`。記録が失敗しても DB は照合待ちのまま＝安全側）。
+  - 入口の操作は server の端末（Editor）の `server_tagout_restore`（core は `ServerCore::mark_tagout_restore`）。印を先に書き（書けなければ何も変えない `record_failed`）、今の DB にも照合待ちを記録して、すぐに送ってよいかへ `tag_unknown` で答え始める。照合待ちにするだけなので（安全側）フェーズは問わない。共有の端末からは `not_embedded`。
+  - 手順（[移行の手順](../../project/s9b-5-write-relay-migration.md)の「server の置き場を戻すとき」）: (1) server の端末で復元の入口を実行する、(2) 端末を止めてバックアップのファイルを上書きで戻す、(3) 起動の前に置き場に `tagout.restore` が残っていることを確かめる（置き場のフォルダごと入れ替えた・server を起動できずに入口を実行できなかったときは、空の `tagout.restore` を手で作る）、(4) 起動して現場と照合し、照合済みを記録する。
+  - 印をファイルにしたのは、DB と改訂のファイルはバックアップで置き換わるが、上書きで戻す手順では印が残り、手で作ることもできるため。入口の操作を履歴（`tag_events`）に残さないのは、その後の復元で DB ごと置き換わり残らないため（照合済みの記録は残る）。
+  - 試験: 古い組を戻して入口がある → 再起動しても照合済みまで `tag_unknown`（`tagout.rs`・`tagout_tests.rs`）。手で作った印も同じ。DB だけを失ったときは今までどおり（`missing`）。
+- **端末の host の「3 の後」の検査（§5）**: 書込み（単発・一括の行）は、機器と書込先（外部名）を解決した後・Hub を読む前に、server の `tagout/check`（埋め込みの core か共有の server。中継と同じ `WriteRelay` の口の `check`）に問い合わせる。`tagged_out` なら送らずに `refused`（理由 `tagged_out`）で記録し、答えに札（掛けた人・時刻・理由など。`taggedOut`）を添える。server に届かない・答えが無い（書込みの時間の上限 `WRITE_TIMEOUT` の内に）・どの誤りでも `refused`（理由 `tag_unknown`）。当て方は server の検査（機器の id と書込先の外部名の両方）をそのまま使う。購読の写しは表示だけに使う。
+  - 中継の検査（書込みの排他の下、§5 の 8）は今までどおりで、こちらが本来の判定。検査の後に掛かった札は中継が `tagged_out` で拒み、端末は `not_sent`（理由 `tagged_out`、札は添えない）で記録する。
+  - server への道が無い端末（`server_unavailable`）は今までどおり段階 5 で拒む（検査は行わない）。
+- **一括（#312 W4）**: `tagged_out` の行は拒んで次の行へ進む（検査でも中継の答えでも）。`tag_unknown` は検査の `refused` でも中継の答えの `not_sent` でも一括の残りを止める（`batch_aborted`）。
+- 確認の小窓を開く前の問い合わせ（`operation_view` での札の検査）と、札の内容を小窓・一括の行の文に出すことは T2b で画面と一緒に行う。T2a の間の小窓は T3b/T4b の写しで札を示し、host の検査の結果は理由の文（`tagged_out`・`tag_unknown`）で出す。
 
 T3 は 2 つに分ける（2026-12-07）: **T3a**（札の変化の知らせと TS の札の層。画面は変えない）と **T3b**（小窓の札の欄・掛ける／外す小窓・押せない操作の行、Editor の模擬の札、両テーマの e2e）。
 

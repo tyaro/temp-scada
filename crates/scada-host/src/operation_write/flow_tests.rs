@@ -1600,6 +1600,10 @@ async fn assert_refused_after_send(fx: &Fixture, request: &OperationWriteRequest
 #[path = "relay_flow_tests.rs"]
 mod relay_flow_tests;
 
+// The host's tag-out check after step 3 (#315 T2).
+#[path = "tagout_flow_tests.rs"]
+mod tagout_flow_tests;
+
 // `write.when` (instrument-faceplate §2, #311 F4a).
 
 impl Fixture {

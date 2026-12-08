@@ -131,6 +131,8 @@ fn a_shared_terminal_reads_the_tags_of_its_server_with_its_key() {
     // Recording a reconciliation is the server's terminal's.
     let refused = invoke(&b, "server_tagout_reconcile", json!({"note": "照合した"}));
     assert_eq!(refused.unwrap_err()["code"], json!("not_embedded"));
+    let refused = invoke(&b, "server_tagout_restore", json!({}));
+    assert_eq!(refused.unwrap_err()["code"], json!("not_embedded"));
 
     tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
     tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
@@ -156,6 +158,61 @@ fn the_server_terminal_records_a_reconciliation_after_the_tags_were_lost() {
     );
     let blank = invoke(&editor, "server_tagout_reconcile", json!({"note": " "}));
     assert_eq!(blank.unwrap_err()["code"], json!("invalid_request"));
+    assert_eq!(
+        invoke(
+            &editor,
+            "server_tagout_reconcile",
+            json!({"note": "現場と照合した"})
+        ),
+        Ok(Value::Null)
+    );
+    let list = invoke(&editor, "tagout_list", json!({})).unwrap();
+    assert_eq!(list["tagout"], json!({"state": "ready"}));
+    tauri::async_runtime::block_on(app.state::<ServerHost>().stop());
+}
+
+/// #490 owner: the profile's `tagout.db` and `tagout.revision` restored
+/// together from one older backup agree; the restore entry of the server's
+/// terminal keeps writes answered `tag_unknown` across restarts until the
+/// reconciliation is recorded.
+#[test]
+fn the_restore_entry_keeps_a_restored_pair_unknown_until_reconciled() {
+    let dir = TempDir::new();
+    let mode = runtime_mode(&dir);
+    let (project_id, digest) = startup(&mode);
+    let server_dir = dir.0.join("server");
+    let backup = TempDir::new();
+    {
+        let (app, webview) = app(&dir, mode.clone(), "runtime");
+        invoke(&webview, "tagout_place", place(&project_id, &digest, PUMP)).unwrap();
+        tauri::async_runtime::block_on(app.state::<ServerHost>().stop());
+    }
+    for file in [scada_server::TAGOUT_DB, scada_server::TAGOUT_REVISION_FILE] {
+        std::fs::copy(server_dir.join(file), backup.0.join(file)).unwrap();
+    }
+    {
+        // The restore entry on the server's terminal, before the restore.
+        let (app, editor) = app(&dir, AppMode::Editor, "editor");
+        let state = invoke(&editor, "server_tagout_restore", json!({})).unwrap();
+        assert_eq!(
+            state,
+            json!({"state": "needs_reconcile", "cause": "restored"})
+        );
+        tauri::async_runtime::block_on(app.state::<ServerHost>().stop());
+    }
+    for file in [scada_server::TAGOUT_DB, scada_server::TAGOUT_REVISION_FILE] {
+        std::fs::copy(backup.0.join(file), server_dir.join(file)).unwrap();
+    }
+    for _ in 0..2 {
+        let (app, editor) = app(&dir, AppMode::Editor, "editor");
+        let list = invoke(&editor, "tagout_list", json!({})).unwrap();
+        assert_eq!(
+            list["tagout"],
+            json!({"state": "needs_reconcile", "cause": "restored"})
+        );
+        tauri::async_runtime::block_on(app.state::<ServerHost>().stop());
+    }
+    let (app, editor) = app(&dir, AppMode::Editor, "editor");
     assert_eq!(
         invoke(
             &editor,

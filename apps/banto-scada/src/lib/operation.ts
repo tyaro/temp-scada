@@ -7,6 +7,7 @@
 import type { EquipmentSlot, SlotType } from "./equipment";
 import type { Project } from "./project";
 import type { SlotPresentation } from "./slot-presentation";
+import type { EquipmentTag } from "./tagout";
 
 /** 入力の文字列の上限（host `MAX_INPUT_CHARS`）。超えたら `invalid_request`。 */
 export const MAX_INPUT_CHARS = 128;
@@ -670,4 +671,9 @@ export interface WriteResult {
   recordId: string | null;
   /** 送信を終えたが結果を記録できなかった。 */
   unrecorded: boolean;
+  /**
+   * host の「3 の後」の検査で `tagged_out` にした札（掛けた人・時刻・理由、
+   * #315 T2a）。中継が拒んだときは無い。
+   */
+  taggedOut?: EquipmentTag;
 }

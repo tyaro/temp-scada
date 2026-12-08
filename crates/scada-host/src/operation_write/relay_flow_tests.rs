@@ -62,6 +62,10 @@ impl WriteRelay for LostAnswer {
             Err(ServerError::new(ErrorCode::WriteUncertain, "lost"))
         })
     }
+
+    fn check(&self, request: scada_server::CheckWrite) -> CheckFuture {
+        self.0.check(request)
+    }
 }
 
 #[tokio::test]
@@ -128,8 +132,10 @@ async fn the_terminals_own_key_is_never_used_even_when_registered() {
     assert_eq!(*fx.hub.state.write_keys.lock().unwrap(), [SERVER_KEY]);
 }
 
+/// An unreachable server cannot check the tags (#315 T2): the host's
+/// check refuses `tag_unknown` before the Hub is read; nothing is sent.
 #[tokio::test]
-async fn an_unreachable_server_sends_nothing_and_records_not_sent() {
+async fn an_unreachable_server_sends_nothing_and_records_tag_unknown() {
     let fx = Fixture::new().await;
     let unreachable = Arc::new(NoServer(ServerError::new(
         ErrorCode::Unreachable,
@@ -138,13 +144,13 @@ async fn an_unreachable_server_sends_nothing_and_records_not_sent() {
     let result = fx
         .run_through(unreachable, &button("command", 0, json!(true)))
         .await;
-    assert_eq!(result.outcome, Outcome::NotSent);
-    assert_eq!(result.reason.as_deref(), Some("unreachable"));
+    assert_eq!(result.outcome, Outcome::Refused);
+    assert_eq!(result.reason.as_deref(), Some("tag_unknown"));
     assert!(result.record_id.is_some());
     assert!(fx.hub.writes().is_empty());
     assert!(fx.relay_records().is_empty());
     let finish = fx.finished("command").await;
-    assert_eq!(finish.outcome, Outcome::NotSent);
+    assert_eq!(finish.outcome, Outcome::Refused);
     assert!(!fx.log.is_sending());
 }
 
@@ -164,10 +170,13 @@ async fn an_answer_lost_after_the_send_is_uncertain() {
     assert_eq!(fx.finished("command").await.outcome, Outcome::Uncertain);
 }
 
+/// #315 T2: the host asks the server after step 3, in process and over
+/// the LAN route alike; the tagged equipment is refused with the tag and
+/// nothing reaches the server's relay or the Hub.
 #[tokio::test]
 async fn a_tagged_out_equipment_is_not_sent() {
     let fx = Fixture::new().await;
-    ServerClient::place_tag(
+    let tag = ServerClient::place_tag(
         &fx.server.client(),
         &PlaceTag {
             project_id: PROJECT_ID.into(),
@@ -180,14 +189,20 @@ async fn a_tagged_out_equipment_is_not_sent() {
     )
     .await
     .unwrap();
-    let result = fx.run(&button("command", 0, json!(true))).await;
-    assert_eq!(result.outcome, Outcome::NotSent);
-    assert_eq!(result.reason.as_deref(), Some("tagged_out"));
+    let (_listener, shared) = fx.shared_relay().await;
+    let paths: [(&str, Arc<dyn WriteRelay>); 2] =
+        [("in-process", fx.relay.clone()), ("shared", shared)];
+    for (path, relay) in paths {
+        let result = fx
+            .run_through(relay, &button("command", 0, json!(true)))
+            .await;
+        assert_eq!(result.outcome, Outcome::Refused, "{path}: {result:?}");
+        assert_eq!(result.reason.as_deref(), Some("tagged_out"), "{path}");
+        assert_eq!(result.tagged_out.as_deref(), Some(&tag), "{path}");
+        assert_eq!(fx.finished("command").await.outcome, Outcome::Refused);
+    }
     assert!(fx.hub.writes().is_empty());
-    assert_eq!(fx.finished("command").await.outcome, Outcome::NotSent);
-    let relays = fx.relay_records();
-    assert_eq!(relays[0].outcome, RelayOutcome::Refused);
-    assert_eq!(relays[0].reason.as_deref(), Some("tagged_out"));
+    assert!(fx.relay_records().is_empty());
 }
 
 #[tokio::test]

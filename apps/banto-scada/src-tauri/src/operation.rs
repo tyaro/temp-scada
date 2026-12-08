@@ -264,6 +264,7 @@ fn unrecordable(request: &OperationWriteRequest, why: &'static str) -> WriteResu
         audit_id: None,
         record_id: None,
         unrecorded,
+        tagged_out: None,
     }
 }
 

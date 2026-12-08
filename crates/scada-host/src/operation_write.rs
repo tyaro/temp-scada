@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use banto_tagclient::{RequestedValue, RestClient};
-use scada_server::WriteRequest;
+use scada_server::{CheckWrite, EquipmentTag, WriteCheck, WriteRequest};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -61,7 +61,8 @@ pub use history::{
     HISTORY_PAGE,
 };
 pub use relay::{
-    classify_rejected, classify_relay_error, finish_of_relay, NoServer, RelayFuture, WriteRelay,
+    classify_rejected, classify_relay_error, finish_of_relay, CheckFuture, NoServer, RelayFuture,
+    WriteRelay,
 };
 use resolve::resolve_target_for;
 pub use resolve::{
@@ -83,6 +84,15 @@ pub mod reason {
     pub const NOT_AUTHORIZED: &str = "not_authorized";
     pub const PROJECT_CHANGED: &str = "project_changed";
     pub const UNKNOWN_EQUIPMENT: &str = "unknown_equipment";
+    /// The equipment, or the target its slot resolved to, is tagged out on
+    /// the server (#315 T2, equipment-tagout §5 「3 の後」): not sent. The
+    /// server's relay answers the same code when the tag came after this
+    /// check (`not_sent`).
+    pub const TAGGED_OUT: &str = "tagged_out";
+    /// The tags cannot be checked (the server cannot be reached, did not
+    /// answer in time, or cannot trust its tags, #315 T2): not sent, and a
+    /// batch stops its rest.
+    pub const TAG_UNKNOWN: &str = "tag_unknown";
     pub const UNKNOWN_SLOT: &str = "unknown_slot";
     pub const NO_WRITE_DEF: &str = "no_write_def";
     pub const INVALID_BUTTON: &str = "invalid_button";
@@ -226,6 +236,12 @@ pub struct WriteResult {
     pub audit_id: Option<i64>,
     pub record_id: Option<String>,
     pub unrecorded: bool,
+    /// The tag that refused this write (`tagged_out` of the host's check
+    /// after step 3, #315 T2): who placed it, when and why, for the dialog
+    /// and the batch row. Absent otherwise, also when the server's relay
+    /// refused (its answer names the code only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tagged_out: Option<Box<EquipmentTag>>,
 }
 
 /// Who §4-2 admitted, compared again under the transition lock at §4-8.
@@ -269,6 +285,7 @@ async fn write_row(
             audit_id: None,
             record_id: None,
             unrecorded: false,
+            tagged_out: None,
         };
     }
     let mut record = request_record(context, request);
@@ -321,6 +338,23 @@ async fn write_row(
         Ok(resolved) => resolved,
         Err(code) => return refuse(context, &record, code).await,
     };
+    // 3 の後 (#315 T2, equipment-tagout §5): ask the server whether the
+    // equipment or its resolved target is tagged out, before the Hub is
+    // read. The relay checks again under the write gate (the authoritative
+    // check); this one refuses early with the tag for the dialog. Without
+    // a way to the server, step 5 refuses `server_unavailable`.
+    if let Some(relay) = context.hub.relay.as_ref() {
+        let check = CheckWrite {
+            project_id: request.project_id.clone(),
+            equipment_id: request.equipment_id.clone(),
+            target: resolved.tag.clone(),
+        };
+        if let Err((code, tag)) = check_tagout(relay.as_ref(), check, context.hub.timeout).await {
+            let mut result = refuse(context, &record, code).await;
+            result.tagged_out = tag;
+            return result;
+        }
+    }
     // 4. The Hub's contract and `hub_id`, read before the catalog, then
     // the catalog, fetched now with the read key (§4.1). The id is read
     // again after the last Hub read of this write (step 8), so the catalog
@@ -363,6 +397,7 @@ async fn write_row(
                 audit_id: None,
                 record_id: None,
                 unrecorded: true,
+                tagged_out: None,
             };
         }
     };
@@ -411,6 +446,7 @@ async fn write_row(
         audit_id: finish.audit_id,
         record_id: Some(id),
         unrecorded,
+        tagged_out: None,
     }
 }
 
@@ -627,6 +663,33 @@ async fn fetch_and_check(
     )
 }
 
+/// The host's tag-out check after step 3 (#315 T2): `tagged_out` with the
+/// tag, or `tag_unknown` when the server cannot answer (unreachable, any
+/// error, or no answer within `timeout`). Fail-closed: only `clear` lets
+/// the write go on.
+async fn check_tagout(
+    relay: &dyn WriteRelay,
+    check: CheckWrite,
+    timeout: Duration,
+) -> Result<(), (&'static str, Option<Box<EquipmentTag>>)> {
+    match tokio::time::timeout(timeout, relay.check(check)).await {
+        Ok(Ok(WriteCheck::Clear)) => Ok(()),
+        Ok(Ok(WriteCheck::TaggedOut { tag })) => Err((reason::TAGGED_OUT, Some(tag))),
+        Ok(Err(error)) => {
+            eprintln!(
+                "operation write: the tags could not be checked ({}): {}",
+                error.code.as_str(),
+                error.message
+            );
+            Err((reason::TAG_UNKNOWN, None))
+        }
+        Err(_) => {
+            eprintln!("operation write: the tag check did not answer in time");
+            Err((reason::TAG_UNKNOWN, None))
+        }
+    }
+}
+
 /// Record a refusal of steps 2–5 (§4).
 async fn refuse(context: &OperationWrite<'_>, record: &RequestRecord, code: &str) -> WriteResult {
     let finished_at_ms = context.env.now_ms();
@@ -645,6 +708,7 @@ async fn refuse(context: &OperationWrite<'_>, record: &RequestRecord, code: &str
         audit_id: None,
         record_id,
         unrecorded,
+        tagged_out: None,
     }
 }
 
