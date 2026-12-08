@@ -1530,6 +1530,9 @@ mod tests {
         assert!(tagout
             .confirm_reconciled("照合した", "u", P, &here())
             .is_err());
+        // The marker is gone: what stops writes after the restart is the
+        // database's pending state stored first.
+        assert!(!dir.0.join(TAGOUT_RESTORE_MARKER).exists());
         drop(tagout);
         fs::remove_dir_all(&blocker).unwrap();
         let tagout = Tagout::open(&dir.0);
