@@ -413,3 +413,43 @@ async fn an_unanswering_server_is_unreachable_within_the_time_limit() {
     );
     assert!(started.elapsed() < Duration::from_secs(5));
 }
+
+/// A write body without `instanceId`, `hubId` and `hubGeneration` (§7.1 の
+/// 7): `invalid_request`, nothing recorded or sent. No compatible default.
+#[tokio::test]
+async fn a_write_body_without_the_hub_binding_is_invalid_request() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let (_hub, _seen) = support::seen(&core, support::HUB_A).await;
+    let hub = support::MockHub::accepting();
+    core.set_hub_writer(Some(hub.writer()));
+    let url = serve(&core).await;
+    let client = HttpClient::new(&target(&core, &url)).unwrap();
+    let code = core.issue_enrollment_code().unwrap();
+    let key = client
+        .register(&code, "端末 B")
+        .await
+        .expect("register")
+        .terminal_key;
+    let response = reqwest::Client::new()
+        .post(format!("{url}{}", http::WRITES_PATH))
+        .bearer_auth(key.as_str())
+        .json(&serde_json::json!({
+            "projectId": "project-1",
+            "projectDigest": "sha256:0",
+            "equipmentId": "e1",
+            "target": "T1",
+            "value": 1.5,
+            "correlationId": "w-1",
+            "user": "山田",
+            "hubId": support::HUB_A,
+        }))
+        .send()
+        .await
+        .expect("answered");
+    assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+    let body: serde_json::Value = response.json().await.expect("json");
+    assert_eq!(body["error"]["code"], "invalid_request", "{body}");
+    assert!(hub.calls().is_empty());
+    assert!(core.write_records(10).unwrap().is_empty());
+}

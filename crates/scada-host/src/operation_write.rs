@@ -69,8 +69,8 @@ pub use relay::{
 use resolve::resolve_target_for;
 pub use resolve::{
     check_shape, parse_input, resolve, resolve_target, resolve_value, slot_decimals, tag_targets,
-    AppliedProject, CellRef, Known, OperationWriteRequest, Resolved, SlotType, TagTargets, Target,
-    WriteValue, MAX_ID_CHARS, MAX_INPUT_CHARS,
+    AppliedProject, Bound, CellRef, HubBinding, Known, OperationWriteRequest, Resolved, SlotType,
+    TagTargets, Target, WriteValue, MAX_ID_CHARS, MAX_INPUT_CHARS,
 };
 pub use view::{
     operation_view, LatestRow, LatestState, OperationView, OperationViewRequest, SlotView,
@@ -389,6 +389,23 @@ async fn write_row(
     // `hubId` and generation, or not at all.
     record.hub_id = Some(checked.hub_id.clone());
     record.hub_generation = Some(checked.hub_generation);
+    // The confirmation's Hub (§7.1 の 7 of the terminal connection
+    // design): the server's start, the `hubId` and the generation of the
+    // values the confirmation was opened on must be the ones the server
+    // answers now, or nothing is sent. Never the ones asked here instead:
+    // a confirmation made on an older Hub, generation or start of the
+    // server is refused, even with a tag of the same name.
+    let Some(bound) = request.hub.as_ref().and_then(HubBinding::bound) else {
+        return refuse(context, &record, reason::INVALID_REQUEST).await;
+    };
+    if !checked_is_bound(
+        &checked.instance_id,
+        &checked.hub_id,
+        checked.hub_generation,
+        &bound,
+    ) {
+        return refuse(context, &record, reason::HUB_MISMATCH).await;
+    }
     let value = match check_catalog(
         &checked.catalog,
         context.hub.subscribed_revision,
@@ -446,8 +463,7 @@ async fn write_row(
         relay,
         condition,
         reader: context.hub.reader.clone(),
-        hub_id: checked.hub_id,
-        hub_generation: checked.hub_generation,
+        hub: bound,
         timeout: context.hub.timeout,
         env: context.env.clone(),
         auth: context.auth.clone(),
@@ -605,6 +621,19 @@ async fn admission(env: &dyn OperationEnv, auth: Option<&AuthHost>) -> Admission
 enum Interval {
     Check,
     Skip,
+}
+
+/// Whether the server's answer (its start, `hubId` and generation) names
+/// what the confirmation saw.
+fn checked_is_bound(
+    instance_id: &scada_server::InstanceId,
+    hub_id: &str,
+    generation: u64,
+    bound: &Bound,
+) -> bool {
+    *instance_id == bound.instance_id
+        && scada_server::same_hub_id(hub_id, &bound.hub_id)
+        && generation == bound.generation
 }
 
 /// Step 5: the Hub's `hub_id` as the server reads it, the terminal's
@@ -805,11 +834,11 @@ struct Sending {
     /// The slot's `write.when`, read again before step 8's lock.
     condition: Option<Condition>,
     reader: Arc<dyn HubQuery>,
-    /// The `hubId` and generation of the server's catalog at step 4; step
-    /// 8's last read must name the same, and the server sends nothing to
-    /// another Hub (S9b-5b, `hub_mismatch`).
-    hub_id: String,
-    hub_generation: u64,
+    /// The confirmation's server start, `hubId` and generation, which the
+    /// server's catalog named at step 4; step 8's last read must name the
+    /// same, and the server sends nothing to another (S9b-5b, §7.1 の 7,
+    /// `hub_mismatch`).
+    hub: Bound,
     timeout: Duration,
     env: Arc<dyn OperationEnv>,
     auth: Option<Arc<AuthHost>>,
@@ -832,7 +861,7 @@ impl Sending {
         // condition, the catalog is asked again for them.
         let last = match &self.condition {
             Some(when) => match met_reading(&*self.reader, self.timeout, when).await {
-                Some(reading) => (reading.hub_id, reading.hub_generation),
+                Some(reading) => (reading.instance_id, reading.hub_id, reading.hub_generation),
                 None => {
                     return self
                         .finish(refused(reason::CONDITION_NOT_MET, &*self.env))
@@ -840,7 +869,7 @@ impl Sending {
                 }
             },
             None => match hub_catalog(&*self.reader, self.timeout).await {
-                Ok(catalog) => (catalog.hub_id, catalog.hub_generation),
+                Ok(catalog) => (catalog.instance_id, catalog.hub_id, catalog.hub_generation),
                 Err(code) => return self.finish(refused(code, &*self.env)).await,
             },
         };
@@ -848,7 +877,7 @@ impl Sending {
         // (#503 P2): a Hub swapped behind the same address, or one the
         // server lost and met again, answered part of the checks;
         // `hub_mismatch`, fail closed.
-        if !scada_server::same_hub_id(&last.0, &self.hub_id) || last.1 != self.hub_generation {
+        if !checked_is_bound(&last.0, &last.1, last.2, &self.hub) {
             return self.finish(refused(reason::HUB_MISMATCH, &*self.env)).await;
         }
         // Re-check and start the send under the transition lock; release
@@ -881,7 +910,9 @@ impl Sending {
                                 value,
                                 correlation_id: self.id.clone(),
                                 user: self.user.clone(),
-                                hub_id: self.hub_id.clone(),
+                                instance_id: self.hub.instance_id,
+                                hub_id: self.hub.hub_id.clone(),
+                                hub_generation: self.hub.generation,
                             };
                             Ok(tokio::spawn(self.relay.write(request)))
                         }

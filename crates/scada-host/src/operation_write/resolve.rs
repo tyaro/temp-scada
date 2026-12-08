@@ -42,6 +42,51 @@ pub struct OperationWriteRequest {
     /// placement and the slot identify the write.
     #[serde(default)]
     pub cell: Option<CellRef>,
+    /// What the confirmation's values were read from (§7.1 の 7 of the
+    /// terminal connection design): required; a request without it, or
+    /// with a part of it missing, is `invalid_request` (the screen and the
+    /// host are one version, so there is no compatible default).
+    #[serde(default)]
+    pub hub: Option<HubBinding>,
+}
+
+/// The server's start, the Hub and its generation of the values a
+/// confirmation was opened on (the `hub` of the read frame, §3.2), never
+/// asked again for the write. Step 4 and the server's relay refuse the
+/// write (`hub_mismatch`) unless all three are still the server's.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubBinding {
+    #[serde(default)]
+    pub instance_id: String,
+    #[serde(default)]
+    pub hub_id: String,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+/// A well-formed [`HubBinding`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bound {
+    pub instance_id: scada_server::InstanceId,
+    pub hub_id: String,
+    pub generation: u64,
+}
+
+impl HubBinding {
+    /// The binding when every part is given and the `instanceId` is one.
+    pub fn bound(&self) -> Option<Bound> {
+        let instance_id = self.instance_id.trim().parse().ok()?;
+        let chars = self.hub_id.trim().chars().count();
+        if chars == 0 || chars > MAX_ID_CHARS {
+            return None;
+        }
+        Some(Bound {
+            instance_id,
+            hub_id: self.hub_id.trim().to_owned(),
+            generation: self.generation?,
+        })
+    }
 }
 
 /// A cell of a screen table, by its row and column (from 0).
@@ -68,6 +113,9 @@ pub fn check_shape(request: &OperationWriteRequest) -> Result<(), &'static str> 
         if chars == 0 || chars > MAX_ID_CHARS {
             return Err(name);
         }
+    }
+    if request.hub.as_ref().and_then(HubBinding::bound).is_none() {
+        return Err("hub");
     }
     match (&request.button_index, &request.input) {
         (Some(_), None) => Ok(()),

@@ -22,7 +22,7 @@ use serde_json::Value;
 
 use super::resolve::{
     button_value, items, matches_expected, resolve_target_for, resolve_value, table_row_equipment,
-    AppliedProject, CellRef, OperationWriteRequest, SlotType,
+    AppliedProject, CellRef, HubBinding, OperationWriteRequest, SlotType,
 };
 use super::{
     admission, check_shape, min_interval, reason, refuse, request_record, write_row, BatchRow,
@@ -47,6 +47,10 @@ pub struct OperationWriteBatchRequest {
     pub action_index: u64,
     /// The confirmed rows, in the order they are written (1–50).
     pub rows: Vec<BatchRowRequest>,
+    /// What the confirmation's values were read from (§7.1 の 7): one for
+    /// the batch, every row is written with it.
+    #[serde(default)]
+    pub hub: Option<HubBinding>,
 }
 
 /// One confirmed row: the table row (from 0) and the equipment, slot and
@@ -270,6 +274,7 @@ fn row_request(
         input: None,
         expected_value: row.expected_value.clone(),
         cell: None::<CellRef>,
+        hub: request.hub.clone(),
     }
 }
 

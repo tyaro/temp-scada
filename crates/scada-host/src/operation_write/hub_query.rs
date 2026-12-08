@@ -92,9 +92,15 @@ pub fn query_reason(error: &ServerError) -> &'static str {
 /// Test support: the Hub read directly with a read key, answering like the
 /// server's query (`hub_read.rs`): the status before and after the reads,
 /// the contract and the `hubId` checked, a Hub changed in between is
-/// `hub_changed`. The generation is fixed. Never used by the product.
+/// `hub_changed`. The generation is fixed at 1, the test server's first
+/// one ([`Fixture`](super::flow_tests) gives it a reader of the same Hub).
+/// Never used by the product.
 #[cfg(test)]
-pub(crate) struct DirectHubQuery(pub std::sync::Arc<banto_tagclient::RestClient>);
+pub(crate) struct DirectHubQuery(
+    pub std::sync::Arc<banto_tagclient::RestClient>,
+    /// The server start it answers with (the test's server core).
+    pub scada_server::InstanceId,
+);
 
 #[cfg(test)]
 impl DirectHubQuery {
@@ -157,10 +163,11 @@ impl DirectHubQuery {
 #[cfg(test)]
 impl HubQuery for DirectHubQuery {
     fn catalog(&self) -> HubCatalogFuture {
-        let client = self.0.clone();
+        let (client, instance_id) = (self.0.clone(), self.1);
         Box::pin(async move {
             let (hub_id, catalog, _) = Self::query(client, None).await?;
             Ok(HubCatalog {
+                instance_id,
                 hub_id,
                 hub_generation: 1,
                 catalog,
@@ -169,11 +176,12 @@ impl HubQuery for DirectHubQuery {
     }
 
     fn read(&self, tags: Vec<String>) -> HubReadFuture {
-        let client = self.0.clone();
+        let (client, instance_id) = (self.0.clone(), self.1);
         Box::pin(async move {
             let (hub_id, mut catalog, values) = Self::query(client, Some(tags.clone())).await?;
             catalog.tags.retain(|row| tags.contains(&row.external_name));
             Ok(HubRead {
+                instance_id,
                 hub_id,
                 hub_generation: 1,
                 catalog,

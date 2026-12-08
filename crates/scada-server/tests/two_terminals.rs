@@ -22,7 +22,7 @@ use scada_server::{
     ErrorCode, HttpClient, HubAnswer, PlaceTag, RelayOutcome, ServerCore, TerminalClient,
     WRITE_SECTION_BOUND,
 };
-use support::{serve, target, write_request, MockHub, TempProfile};
+use support::{serve, target, MockHub, TempProfile};
 
 fn place(equipment: &str, targets: &[&str]) -> PlaceTag {
     PlaceTag {
@@ -88,16 +88,17 @@ async fn acceptance_1_a_write_held_before_the_gate_sends_nothing_after_the_tag()
     for pair in PAIRS {
         let profile = TempProfile::new();
         let core = ServerCore::start(profile.config()).unwrap();
+        let (_hub, seen) = support::seen(&core, support::HUB_A).await;
         let hub = MockHub::holding();
         core.set_hub_writer(Some(hub.writer()));
         let (a, b) = terminals(&core, pair).await;
         // A write in flight keeps A before the gate.
         let first = core.client();
         let first = tokio::spawn(async move {
-            scada_server::ServerClient::write(&first, &write_request("e9", "T9", "w-0")).await
+            scada_server::ServerClient::write(&first, &seen.request("e9", "T9", "w-0")).await
         });
         until(&hub.entered).await;
-        let a = tokio::spawn(async move { a.write(&write_request("e1", "T1", "a-1")).await });
+        let a = tokio::spawn(async move { a.write(&seen.request("e1", "T1", "a-1")).await });
         until_waiting(&core, 0, 1).await;
         let tag = tokio::spawn(async move { b.place_tag(&place("e1", &["T1"])).await });
         until_waiting(&core, 1, 1).await;
@@ -118,12 +119,13 @@ async fn acceptance_2_a_tag_is_not_established_while_a_waits_just_before_the_hub
     for pair in PAIRS {
         let profile = TempProfile::new();
         let core = ServerCore::start(profile.config()).unwrap();
+        let (_hub, seen) = support::seen(&core, support::HUB_A).await;
         let hub = MockHub::holding_before_the_request();
         core.set_hub_writer(Some(hub.writer()));
         let (a, b) = terminals(&core, pair).await;
         let a_write = {
             let a = a.clone();
-            tokio::spawn(async move { a.write(&write_request("e1", "T1", "a-1")).await })
+            tokio::spawn(async move { a.write(&seen.request("e1", "T1", "a-1")).await })
         };
         // A holds the gate after its record, reading the Hub's id.
         until(&hub.id_entered).await;
@@ -144,10 +146,7 @@ async fn acceptance_2_a_tag_is_not_established_while_a_waits_just_before_the_hub
         assert_eq!(result.outcome, RelayOutcome::Accepted, "{pair:?}");
         tag.await.unwrap().expect("B's tag after A");
         // After B's tag, A starts nothing new.
-        let error = a
-            .write(&write_request("e1", "T1", "a-2"))
-            .await
-            .unwrap_err();
+        let error = a.write(&seen.request("e1", "T1", "a-2")).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::TaggedOut, "{pair:?}");
         assert_eq!(hub.calls().len(), 1, "{pair:?}");
     }
@@ -158,6 +157,7 @@ async fn acceptance_3_a_tag_goes_after_the_write_in_flight_and_before_the_waitin
     for pair in PAIRS {
         let profile = TempProfile::new();
         let core = ServerCore::start(profile.config()).unwrap();
+        let (_hub, seen) = support::seen(&core, support::HUB_A).await;
         // A's answer is lost at the Hub: it stays uncertain.
         let hub = MockHub::holding_answering(HubAnswer::Uncertain {
             reason: "transport".into(),
@@ -167,12 +167,12 @@ async fn acceptance_3_a_tag_goes_after_the_write_in_flight_and_before_the_waitin
         let (a, b) = terminals(&core, pair).await;
         let a_write = {
             let a = a.clone();
-            tokio::spawn(async move { a.write(&write_request("e9", "T9", "a-1")).await })
+            tokio::spawn(async move { a.write(&seen.request("e9", "T9", "a-1")).await })
         };
         until(&hub.entered).await;
         let b_write = {
             let b = b.clone();
-            tokio::spawn(async move { b.write(&write_request("e1", "T1", "b-1")).await })
+            tokio::spawn(async move { b.write(&seen.request("e1", "T1", "b-1")).await })
         };
         until_waiting(&core, 0, 1).await;
         let c = tokio::spawn(async move { a.place_tag(&place("e1", &["T1"])).await });
@@ -204,12 +204,13 @@ async fn acceptance_4_tags_from_two_terminals_are_established_in_the_order_they_
     for pair in PAIRS {
         let profile = TempProfile::new();
         let core = ServerCore::start(profile.config()).unwrap();
+        let (_hub, seen) = support::seen(&core, support::HUB_A).await;
         let hub = MockHub::holding();
         core.set_hub_writer(Some(hub.writer()));
         let (a, b) = terminals(&core, pair).await;
         let first = core.client();
         let write = tokio::spawn(async move {
-            scada_server::ServerClient::write(&first, &write_request("e9", "T9", "w-0")).await
+            scada_server::ServerClient::write(&first, &seen.request("e9", "T9", "w-0")).await
         });
         until(&hub.entered).await;
 

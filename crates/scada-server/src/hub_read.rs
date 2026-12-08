@@ -46,6 +46,7 @@ use tokio::task::JoinHandle;
 use crate::api::{HubLink, HubLinkState, StateChange};
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
+use crate::ids::InstanceId;
 use crate::relay::same_hub_id;
 
 /// The bound of one query of the server to the Hub (§7.1 の 8), and of
@@ -279,6 +280,9 @@ fn classify(kind: ErrorKind) -> HubReadError {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HubCatalog {
+    /// The server's start (§7.1 の 7): a terminal's write names the one its
+    /// confirmation saw, and its host checks it against this answer.
+    pub instance_id: InstanceId,
     pub hub_id: String,
     pub hub_generation: u64,
     /// As the Hub answers it (`GET /api/v1/tags`).
@@ -297,6 +301,8 @@ pub struct HubReadRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HubRead {
+    /// The server's start, as [`HubCatalog::instance_id`].
+    pub instance_id: InstanceId,
     pub hub_id: String,
     pub hub_generation: u64,
     /// The catalog with only the rows of the names asked.
@@ -795,6 +801,7 @@ pub(crate) async fn checked_hub(shared: &Shared) -> Result<(String, u64, u64), S
 pub(crate) async fn hub_catalog(shared: &Shared) -> Result<HubCatalog, ServerError> {
     let answer = query(shared, None).await?;
     Ok(HubCatalog {
+        instance_id: shared.instance_id(),
         hub_id: answer.hub_id,
         hub_generation: answer.generation,
         catalog: answer.catalog,
@@ -816,6 +823,7 @@ pub(crate) async fn hub_read(
         .tags
         .retain(|row| asked.contains(row.external_name.as_str()));
     Ok(HubRead {
+        instance_id: shared.instance_id(),
         hub_id: answer.hub_id,
         hub_generation: answer.generation,
         catalog,

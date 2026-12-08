@@ -117,12 +117,31 @@ pub(super) fn batch(action: u64, rows: &[u64]) -> OperationWriteBatchRequest {
                 expected_value: value.clone(),
             })
             .collect(),
+        hub: None,
     }
 }
 
 impl Fixture {
+    /// `request` with what the confirmation saw, unless it names its own
+    /// (one for the batch, as the screen sends it).
+    pub(super) async fn bound_batch(
+        &self,
+        request: &OperationWriteBatchRequest,
+    ) -> OperationWriteBatchRequest {
+        let mut request = request.clone();
+        if request.hub.is_none() {
+            request.hub = Some(self.seen().await);
+        }
+        request
+    }
+
     pub(super) async fn run_batch(&self, request: &OperationWriteBatchRequest) -> BatchResult {
-        operation_write_batch(&self.context(), request, &BatchControl::new()).await
+        operation_write_batch(
+            &self.context(),
+            &self.bound_batch(request).await,
+            &BatchControl::new(),
+        )
+        .await
     }
 
     /// Run `request` with the first row's write held at the Hub; `change`
@@ -137,12 +156,14 @@ impl Fixture {
         let hold = &self.hub.state.write_hold;
         hold.on.store(true, Ordering::SeqCst);
         let context = self.context();
-        let (result, ()) = tokio::join!(operation_write_batch(&context, request, control), async {
-            hold.arrived.notified().await;
-            hold.on.store(false, Ordering::SeqCst);
-            change.await;
-            hold.release.notify_one();
-        });
+        let request = self.bound_batch(request).await;
+        let (result, ()) =
+            tokio::join!(operation_write_batch(&context, &request, control), async {
+                hold.arrived.notified().await;
+                hold.on.store(false, Ordering::SeqCst);
+                change.await;
+                hold.release.notify_one();
+            });
         result
     }
 }
@@ -187,7 +208,12 @@ async fn every_confirmed_row_is_sent_in_order_and_reported() {
             progress.result.as_ref().map(|result| result.outcome),
         ));
     });
-    let result = operation_write_batch(&fx.context(), &batch(0, &[1, 2, 3]), &control).await;
+    let result = operation_write_batch(
+        &fx.context(),
+        &fx.bound_batch(&batch(0, &[1, 2, 3])).await,
+        &control,
+    )
+    .await;
     assert_eq!(result.reason, None);
     assert_eq!(result.stopped_at, None);
     assert_eq!(
@@ -553,7 +579,7 @@ async fn a_cancel_during_the_minimum_interval_sends_no_further_row() {
     fx.min_interval = Some(Duration::from_millis(500));
     let control = BatchControl::new();
     let context = fx.context();
-    let request = batch(0, &[1, 2, 3]);
+    let request = fx.bound_batch(&batch(0, &[1, 2, 3])).await;
     let (result, ()) = tokio::join!(operation_write_batch(&context, &request, &control), async {
         // Cancel once the first row is sent, while the batch waits out
         // the interval before the second (#473 review).
@@ -599,8 +625,8 @@ async fn a_cancel_reaches_the_running_batch_and_a_second_is_busy_unsent() {
     let keeper = BatchKeeper::new();
     let first = std::sync::Arc::new(BatchControl::new());
     let second = std::sync::Arc::new(BatchControl::new());
-    let first_request = batch(0, &[1, 2, 3]);
-    let second_request = batch(1, &[2]);
+    let first_request = fx.bound_batch(&batch(0, &[1, 2, 3])).await;
+    let second_request = fx.bound_batch(&batch(1, &[2])).await;
     let hold = &fx.hub.state.write_hold;
     hold.on.store(true, Ordering::SeqCst);
     let context = fx.context();
@@ -635,7 +661,13 @@ async fn a_cancel_reaches_the_running_batch_and_a_second_is_busy_unsent() {
     // batch is kept and runs.
     assert!(!keeper.cancel());
     let next = std::sync::Arc::new(BatchControl::new());
-    let result = operation_write_batch_kept(&context, &batch(1, &[2]), &next, &keeper).await;
+    let result = operation_write_batch_kept(
+        &context,
+        &fx.bound_batch(&batch(1, &[2])).await,
+        &next,
+        &keeper,
+    )
+    .await;
     assert_eq!(outcomes(&result), [(2, Outcome::Ok, None)]);
 }
 
@@ -646,7 +678,7 @@ async fn a_cancel_from_another_owner_does_not_reach_the_batch() {
     let fx = batch_fixture().await;
     let keeper = BatchKeeper::new();
     let control = std::sync::Arc::new(BatchControl::with_progress(|_| {}).owned_by("main"));
-    let request = batch(0, &[1, 2]);
+    let request = fx.bound_batch(&batch(0, &[1, 2])).await;
     let hold = &fx.hub.state.write_hold;
     hold.on.store(true, Ordering::SeqCst);
     let context = fx.context();
@@ -683,7 +715,12 @@ impl Fixture {
     ) -> BatchResult {
         let mut context = self.context();
         context.hub.relay = Some(relay);
-        operation_write_batch(&context, request, &BatchControl::new()).await
+        operation_write_batch(
+            &context,
+            &self.bound_batch(request).await,
+            &BatchControl::new(),
+        )
+        .await
     }
 }
 
@@ -782,4 +819,73 @@ async fn a_server_that_cannot_check_the_tags_stops_the_rest() {
     );
     assert_stopped_after_first(&result, reason::BATCH_ABORTED);
     assert!(fx.hub.writes().is_empty());
+}
+
+/// The server's relay of the fixture, recording what each row asked it.
+struct Recording {
+    inner: Arc<dyn WriteRelay>,
+    seen: Arc<std::sync::Mutex<Vec<scada_server::WriteRequest>>>,
+}
+
+impl WriteRelay for Recording {
+    fn write(&self, request: scada_server::WriteRequest) -> RelayFuture {
+        self.seen.lock().unwrap().push(request.clone());
+        self.inner.write(request)
+    }
+
+    fn check(&self, request: scada_server::CheckWrite) -> CheckFuture {
+        self.inner.check(request)
+    }
+}
+
+/// §7.1 の 7: a batch carries one binding, and every row is sent with it
+/// (the server checks each against its start, Hub and generation). A
+/// batch confirmed on another generation sends no row.
+#[tokio::test]
+async fn every_row_of_a_batch_is_sent_with_the_one_binding() {
+    let fx = batch_fixture().await;
+    let seen = fx.seen().await;
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let relay: Arc<dyn WriteRelay> = Arc::new(Recording {
+        inner: fx.relay.clone(),
+        seen: asked.clone(),
+    });
+    let stale = OperationWriteBatchRequest {
+        hub: Some(HubBinding {
+            generation: seen.generation.map(|g| g + 1),
+            ..seen.clone()
+        }),
+        ..batch(0, &[1, 2, 3])
+    };
+    let result = fx.run_batch_via(relay.clone(), &stale).await;
+    assert!(
+        result
+            .rows
+            .iter()
+            .all(|row| row.result.reason.as_deref() == Some(reason::HUB_MISMATCH)),
+        "{:?}",
+        outcomes(&result)
+    );
+    assert!(asked.lock().unwrap().is_empty() && fx.hub.writes().is_empty());
+
+    let request = OperationWriteBatchRequest {
+        hub: Some(seen.clone()),
+        ..batch(0, &[1, 2, 3])
+    };
+    let result = fx.run_batch_via(relay, &request).await;
+    assert_eq!(
+        outcomes(&result),
+        [
+            (1, Outcome::Ok, None),
+            (2, Outcome::Ok, None),
+            (3, Outcome::Ok, None)
+        ]
+    );
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 3);
+    for sent in asked.iter() {
+        assert_eq!(sent.instance_id.to_string(), seen.instance_id);
+        assert_eq!(sent.hub_id, seen.hub_id);
+        assert_eq!(Some(sent.hub_generation), seen.generation);
+    }
 }

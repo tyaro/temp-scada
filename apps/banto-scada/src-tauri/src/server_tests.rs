@@ -251,7 +251,9 @@ fn a_shared_terminal_registers_with_a_code_from_the_server_terminal() {
         value: scada_server::WriteValue::Num(1.5),
         correlation_id: "w-1".into(),
         user: "山田".into(),
+        instance_id: scada_server::InstanceId::generate(),
         hub_id: "hub-a".into(),
+        hub_generation: 1,
     }));
     assert!(written.is_err(), "an Editor's server has no writer");
     let rows = invoke(&a, "server_relay_records", json!({"limit": 10})).unwrap();
