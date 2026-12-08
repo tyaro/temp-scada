@@ -488,3 +488,34 @@ it("reads write.when as the row's condition with the condition slot's words", ()
     "一括を取り消したので送っていません",
   );
 });
+
+it("explains every reason the Runtime's read through scada-server can show (PR-R3)", async () => {
+  const { readFileSync } = await vi.importActual<{
+    readFileSync(path: URL, encoding: "utf8"): string;
+  }>("node:fs");
+  const relay = readFileSync(
+    new URL("../../../../crates/scada-runtime/src/relay.rs", import.meta.url),
+    "utf8",
+  );
+  // The server's own codes when it cannot be reached or ended the read.
+  const constants = [
+    ...relay.matchAll(/pub const RELAY_\w+: &str = "([a-z_]+)";/g),
+  ].map((match) => match[1]);
+  expect(constants).toEqual(["unreachable", "server_stopped"]);
+  // `hub_{link}` for the server's link to its Hub.
+  const links = /"unreachable" \| "key_invalid"[^=]*=>/.exec(relay)![0];
+  const hubCodes = [...links.matchAll(/"([a-z_]+)"/g)].map(
+    (match) => `hub_${match[1]}`,
+  );
+  expect(hubCodes).toContain("hub_unreachable");
+  for (const code of [
+    ...constants,
+    ...hubCodes,
+    "frame_too_large",
+    "too_many_tags",
+    "not_registered",
+    "unknown_terminal",
+  ])
+    expect(reasonText(code), code).not.toMatch(/^不明な理由/);
+  expect(reasonText("hub_unreachable")).toBe("server から Hub に届きません");
+});

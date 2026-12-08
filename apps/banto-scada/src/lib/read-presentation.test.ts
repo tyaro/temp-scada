@@ -187,6 +187,29 @@ it("rejects SDK generation regression and same-generation metadata/state changes
   expect(session.receive(session.token, copy(0, 7, 7)).accepted).toBe(true);
 });
 
+it("drops the old Hub's generation when the Hub changes without a frame between (#516)", () => {
+  const { session } = setup();
+  const hubA = { instanceId: "i", hubId: "hub-a", generation: 1 };
+  const hubB = { instanceId: "i", hubId: "hub-b", generation: 2 };
+  const withHub = (sequence: number, generation: number, hub: object) => ({
+    ...copy(0, sequence, generation),
+    hub,
+  });
+  expect(session.receive(session.token, withHub(1, 1, hubA)).accepted).toBe(
+    true,
+  );
+  expect(session.receive(session.token, withHub(2, 1, hubA)).accepted).toBe(
+    true,
+  );
+  // Values of B under A's SDK generation are not shown.
+  expect(session.receive(session.token, withHub(3, 1, hubB)).accepted).toBe(
+    false,
+  );
+  expect(session.receive(session.token, withHub(4, 2, hubB)).accepted).toBe(
+    true,
+  );
+});
+
 it("owns accepted values, clears held contexts after reset, and rejects foreign/mutated Project identities", () => {
   const { project, session, read } = setup();
   const payload = copy();

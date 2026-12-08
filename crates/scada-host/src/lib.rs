@@ -30,8 +30,8 @@ use std::sync::Arc;
 /// Tauri commands that return them.
 pub use banto_admin_services::settings::AuthSettings;
 pub use banto_admin_services::users::UserSummary;
-use banto_hub_bootstrap::{BootstrapState, Error, ErrorKind, HubRecord, KeyStore};
-pub use banto_hub_bootstrap::{Bootstrapper, CredentialIdentity, HubStatus};
+use banto_hub_bootstrap::{BootstrapState, Error, ErrorKind, HubRecord};
+pub use banto_hub_bootstrap::{Bootstrapper, CredentialIdentity, HubStatus, KeyStore};
 pub use user_admin::UserEntry;
 
 pub const DEFAULT_HUB_ENDPOINT: &str = "http://127.0.0.1:8722";
@@ -52,9 +52,63 @@ pub fn local_bootstrap() -> Result<Bootstrapper, &'static str> {
     Ok(Bootstrapper::new(
         "temp-scada",
         id,
-        Arc::new(WindowsKeys),
+        local_read_keys(),
         Arc::new(FileState(root.join("hub-read.json"))),
     ))
+}
+
+/// The keyring of the Hub read key that [`local_bootstrap`] uses: the
+/// server's reader copies the key from it when it is given
+/// ([`AppliedHubRead::capture`]).
+pub fn local_read_keys() -> Arc<dyn KeyStore> {
+    Arc::new(WindowsKeys)
+}
+
+/// The saved Hub read record and its key, copied at the moment they are
+/// applied to the server's reader (PR-R3, terminal connection design §7.1
+/// の 5, #516 owner). Every client is made from this copy, never from the
+/// saved record read again: trying another Hub in Editor, which saves a
+/// new record, does not change where the server reads until the record is
+/// applied again (Runtime's Hub connection or the next start).
+pub struct AppliedHubRead {
+    endpoint: String,
+    frozen: Bootstrapper,
+}
+
+impl AppliedHubRead {
+    /// The saved record of `bootstrap` and the key `keys` holds for it now;
+    /// `None` with no record. A record whose key is missing still applies:
+    /// its clients are `None`, as `Bootstrapper::rest_client` answers.
+    pub fn capture(bootstrap: &Bootstrapper, keys: &dyn KeyStore) -> Option<Self> {
+        use banto_hub_bootstrap::state::memory::{MemoryKeyStore, MemoryState};
+        let record = bootstrap.record().ok().flatten()?;
+        let frozen_keys = MemoryKeyStore::new();
+        if let Ok(Some(key)) = keys.get(&record.keyring_account) {
+            frozen_keys.set(&record.keyring_account, &key).ok()?;
+        }
+        let state = MemoryState::new();
+        state.save(&record).ok()?;
+        Some(Self {
+            endpoint: record.endpoint,
+            // The same construction as `local_bootstrap` (plain HTTP, no
+            // pin): only `rest_client` is called on it.
+            frozen: Bootstrapper::new(
+                "temp-scada",
+                "applied",
+                Arc::new(frozen_keys),
+                Arc::new(state),
+            ),
+        })
+    }
+
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    /// A new client of the copied endpoint and key.
+    pub fn rest_client(&self) -> Option<banto_tagclient::RestClient> {
+        self.frozen.rest_client().ok().flatten()
+    }
 }
 
 /// The installation ID of this host (`installation-id` in the app data dir),

@@ -15,9 +15,17 @@ export interface RuntimeView extends Omit<ReadSlotView, "slots"> {
   readings: Record<string, NumericReading>;
   provenance: Record<string, SlotProvenance>;
 }
+/** The server and Hub the values were read from (PR-R3): set by the
+ * Runtime's read through scada-server, `null` from the direct read. */
+export interface ReadHub {
+  instanceId: string;
+  hubId: string | null;
+  generation: number;
+}
 export interface ReadDisplayUpdate {
   sequence: number;
   sdkGeneration: number | null;
+  hub: ReadHub | null;
   text: RuntimeView;
   slots: ReadSlotView;
 }
@@ -52,6 +60,8 @@ export function createReadPresentationSession(project: Project) {
     highGeneration = 0,
     retiredGeneration = 0;
   let previousKind: string | undefined, metadata: string | undefined;
+  // The server and Hub of the last accepted frame (`null`: none).
+  let hubKey: string | null = null;
   function publish(phase: FrameData["phase"], update?: ReadDisplayUpdate) {
     const currentToken = token;
     const publication = Object.freeze({
@@ -79,6 +89,7 @@ export function createReadPresentationSession(project: Project) {
     token = Object.freeze({ kind: "read-presentation-token" as const });
     sequence = highGeneration = retiredGeneration = 0;
     previousKind = metadata = undefined;
+    hubKey = null;
     publish("disconnected");
     return { token, frame };
   }
@@ -104,7 +115,18 @@ export function createReadPresentationSession(project: Project) {
           sequence = serial;
         }
         if (!validate(payload)) throw Error("表示DTOが不正です");
-        const { text, slots: slotView, sdkGeneration } = payload;
+        const { text, slots: slotView, sdkGeneration, hub } = payload;
+        // Another server start, Hub or Hub generation (#516 owner): the
+        // host sends a frame without values first; should one ever come
+        // straight after values, the old generation and its metadata are
+        // dropped here too, so nothing of the old Hub is kept or reused.
+        const nextHub = hub
+          ? JSON.stringify([hub.instanceId, hub.hubId, hub.generation])
+          : null;
+        if (hubKey !== null && nextHub !== null && nextHub !== hubKey) {
+          retiredGeneration = Math.max(retiredGeneration, highGeneration);
+          previousKind = metadata = undefined;
+        }
         for (const key of [
           "projectId",
           "projectRevision",
@@ -225,6 +247,7 @@ export function createReadPresentationSession(project: Project) {
           previousKind = text.connection;
           if (identity) metadata = identity;
         }
+        hubKey = nextHub;
         publish("ready", structuredClone(payload));
         return { accepted: true, frame };
       } catch {

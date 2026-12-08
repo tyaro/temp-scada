@@ -1,7 +1,7 @@
 //! A presentation-only delivery stream. Local Host session tokens stay in Rust.
 use serde::Serialize;
 
-use crate::{ReadHostFrame, ReadSession, ReadSlotView, RuntimeView};
+use crate::{ReadHostFrame, ReadHub, ReadSession, ReadSlotView, RuntimeView};
 
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
@@ -12,6 +12,9 @@ pub struct ReadDisplayUpdate {
     pub sdk_generation: Option<u64>,
     pub text: RuntimeView,
     pub slots: ReadSlotView,
+    /// The server and Hub the values came from; `null` from the direct
+    /// read and without a server snapshot (PR-R3).
+    pub hub: Option<ReadHub>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +46,10 @@ impl ReadDisplayStream {
         if frame
             .sdk_generation
             .is_some_and(|value| value > MAX_SAFE_INTEGER)
+            || frame
+                .hub
+                .as_ref()
+                .is_some_and(|hub| hub.generation > MAX_SAFE_INTEGER)
             || frame.text.project_revision > MAX_SAFE_INTEGER
             || frame.slots.project_revision > MAX_SAFE_INTEGER
             || frame
@@ -74,6 +81,7 @@ impl ReadDisplayStream {
             sdk_generation: frame.sdk_generation,
             text: frame.text.clone(),
             slots: frame.slots.clone(),
+            hub: frame.hub.clone(),
         })
     }
 }
@@ -210,7 +218,8 @@ mod tests {
         assert_eq!(stream.next(&frame).unwrap().sequence, 2);
         let wire = serde_json::to_value(stream.next(&frame).unwrap()).unwrap();
         assert!(validator().is_valid(&wire));
-        assert_eq!(wire.as_object().unwrap().len(), 4);
+        assert_eq!(wire.as_object().unwrap().len(), 5);
+        assert_eq!(wire["hub"], Value::Null);
         host.stop().await.unwrap();
         assert_eq!(
             stream.next(&host.state()),

@@ -11,6 +11,7 @@
     "update": {
       "sequence": 1,
       "sdkGeneration": 1,
+      "hub": null,
       "text": {
         "projectId": "0199f200-0000-7000-8000-000000000001",
         "projectRevision": 1,
@@ -115,6 +116,7 @@
     "update": {
       "sequence": 1,
       "sdkGeneration": 1,
+      "hub": null,
       "text": {
         "projectId": "0199f200-0000-7000-8000-000000000001",
         "projectRevision": 1,
@@ -219,6 +221,7 @@
     "update": {
       "sequence": 1,
       "sdkGeneration": 1,
+      "hub": null,
       "text": {
         "projectId": "0199f200-0000-7000-8000-000000000001",
         "projectRevision": 1,
@@ -317,6 +320,7 @@
     "update": {
       "sequence": 1,
       "sdkGeneration": 1,
+      "hub": null,
       "text": {
         "projectId": "0199f200-0000-7000-8000-000000000001",
         "projectRevision": 1,
@@ -415,6 +419,7 @@
     "update": {
       "sequence": 1,
       "sdkGeneration": 1,
+      "hub": null,
       "text": {
         "projectId": "0199f200-0000-7000-8000-000000000001",
         "projectRevision": 1,
@@ -487,6 +492,7 @@
     "update": {
       "sequence": 1,
       "sdkGeneration": null,
+      "hub": null,
       "text": {
         "projectId": "0199f200-0000-7000-8000-000000000001",
         "projectRevision": 1,

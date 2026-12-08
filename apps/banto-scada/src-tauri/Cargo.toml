@@ -16,6 +16,8 @@ scada-host = { path = "../../../crates/scada-host" }
 scada-runtime = { path = "../../../crates/scada-runtime" }
 scada-model = { path = "../../../crates/scada-model" }
 scada-server = { path = "../../../crates/scada-server" }
+# The relay rebuilds the server snapshot catalog for the runtime read (PR-R3).
+banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "2fdca231d6775fd7c18e5c130edf332d3f82c1eb" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["sync", "rt", "macros", "time"] }

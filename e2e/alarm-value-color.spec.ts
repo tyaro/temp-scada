@@ -147,6 +147,7 @@ function readings(sequence: number, temperature: number) {
   return {
     sequence,
     sdkGeneration: 1,
+    hub: null,
     text: {
       ...head,
       readings: {

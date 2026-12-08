@@ -390,3 +390,46 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
     }
     assert_eq!(status(&runtime)["lan"]["enabled"], json!(false));
 }
+
+/// PR-R3: the server's Hub reader follows the saved Hub record of its
+/// terminal (§7.1 の 1・6): none without a record, the Hub's link once a
+/// record is given, none again once the record is gone.
+#[test]
+fn the_server_reader_follows_the_saved_hub_record() {
+    use crate::native_tests::{MockHub, HUB_ID, KEY};
+    let hub = tauri::async_runtime::block_on(MockHub::start());
+    let dir = TempDir::new();
+    let (app, webview) = app(&dir, AppMode::Editor, "editor");
+    let host = app.state::<crate::NativeHost>();
+    let server = app.state::<ServerHost>();
+    let link = || status(&webview)["server"]["hub"].clone();
+    tauri::async_runtime::block_on(crate::operation::give_server_reader(&server, &host));
+    wait_until(|| link()["state"] == json!("no_reader"), "no reader");
+
+    tauri::async_runtime::block_on(async {
+        host.bootstrap
+            .adopt_manual_key(&hub.url, KEY.to_owned())
+            .await
+            .unwrap();
+        crate::operation::give_server_reader(&server, &host).await;
+    });
+    wait_until(|| link()["state"] == json!("connected"), "connected");
+    assert_eq!(link()["hubId"], json!(HUB_ID));
+    let generation = link()["generation"].as_u64().unwrap();
+
+    // Disconnecting the Hub in the window leaves the server reading.
+    assert_eq!(
+        invoke(&webview, "hub_disconnect", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(link()["state"], json!("connected"));
+
+    host.bootstrap.disconnect().unwrap();
+    tauri::async_runtime::block_on(crate::operation::give_server_reader(&server, &host));
+    wait_until(
+        || link()["state"] == json!("no_reader"),
+        "the record is gone",
+    );
+    assert!(link()["generation"].as_u64().unwrap() > generation);
+    tauri::async_runtime::block_on(server.stop());
+}

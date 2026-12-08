@@ -440,7 +440,22 @@
     } finally {
       hubBusy = false;
     }
-    if (hub.connected) startReading();
+    // The values come through scada-server (PR-R3): the read starts whether
+    // or not this window reached the Hub, and its frames say why not.
+    startReading();
+  }
+
+  /** A shared terminal keeps no Hub connection: it only reads through its
+   * server (PR-R3, terminal connection design §7.1 の 2). */
+  let shared = $state(false);
+  async function startRuntime() {
+    try {
+      shared = (await serverHost.status()).mode === "shared";
+    } catch {
+      shared = false;
+    }
+    if (shared) startReading();
+    else await connect();
   }
 
   /** A new source object makes the read presentation subscribe again. */
@@ -508,7 +523,7 @@
       void checkAlarms();
       alarmFeed = runtimeAlarmFeed((command, args) => invoke(command, args));
       nativeHistory.update(result.project);
-      await connect();
+      await startRuntime();
     })();
   });
   onDestroy(() => {
@@ -553,40 +568,42 @@
       <strong class="runtime-name" title={loaded.fileName}
         >{loaded.project.manifest.name || loaded.fileName}</strong
       >
-      <span data-hub-status title={hub.text}
-        ><StatusBadge
-          variant={hubBusy
-            ? "neutral"
-            : hub.connected
-              ? readFailed
-                ? "warning"
-                : "success"
-              : hub.needsEditor
-                ? "warning"
-                : "danger"}
-          label={hubBusy
-            ? "Hub 処理中"
-            : hub.connected
-              ? readFailed
-                ? "Hub 接続中・読取停止"
-                : `Hub 接続中（${hub.tagCount} 件）`
-              : "Hub 未接続"}
-        /></span
-      >
-      {#if !hubBusy && !hub.connected}
-        <span class="runtime-hub-text" role="status" data-runtime-hub-message
-          >{hub.text}</span
+      {#if !shared}
+        <span data-hub-status title={hub.text}
+          ><StatusBadge
+            variant={hubBusy
+              ? "neutral"
+              : hub.connected
+                ? readFailed
+                  ? "warning"
+                  : "success"
+                : hub.needsEditor
+                  ? "warning"
+                  : "danger"}
+            label={hubBusy
+              ? "Hub 処理中"
+              : hub.connected
+                ? readFailed
+                  ? "Hub 接続中・読取停止"
+                  : `Hub 接続中（${hub.tagCount} 件）`
+                : "Hub 未接続"}
+          /></span
         >
-        {#if !hub.needsEditor}
-          <button type="button" onclick={() => void connect()}>再接続</button>
+        {#if !hubBusy && !hub.connected}
+          <span class="runtime-hub-text" role="status" data-runtime-hub-message
+            >{hub.text}</span
+          >
+          {#if !hub.needsEditor}
+            <button type="button" onclick={() => void connect()}>再接続</button>
+          {/if}
         {/if}
       {/if}
-      {#if streamStatus && hub.connected}
+      {#if streamStatus}
         <span class="runtime-stream" role="status" data-runtime-stream
           >読取: {streamStatus}</span
         >
       {/if}
-      {#if readFailed && hub.connected && !hubBusy}
+      {#if readFailed && !hubBusy}
         <button type="button" onclick={startReading}>読取を再試行</button>
       {/if}
       <ServerEntry host={serverHost} />

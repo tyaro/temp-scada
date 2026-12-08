@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Project } from "../lib/project";
+import { reasonText } from "../lib/operation";
 import type {
   ReadDelivery,
   ReadSource,
@@ -63,18 +64,26 @@ export function nativeReadSource(
             if (active && event.payload.subscriptionId === subscriptionId) {
               const accepted = delivery.receive(event.payload.update);
               const update = event.payload.update as {
-                text?: { connection?: string };
+                text?: { connection?: string; lastError?: string | null };
               };
               const phase = update?.text?.connection;
+              const why = update?.text?.lastError;
               onStream?.(
-                accepted
-                  ? ({
-                      live: "受信中",
-                      stopped: "停止",
-                      unbound: "タグ待ち",
-                      unauthorized: "認証が必要",
-                    }[phase ?? ""] ?? "接続中")
-                  : "表示データを検証できません",
+                !accepted
+                  ? "表示データを検証できません"
+                  : // Runtime reads through scada-server (PR-R3): without
+                    // values, say why (server or its Hub not reached).
+                    start === runtimeReadStart &&
+                      why &&
+                      phase !== "live" &&
+                      phase !== "unbound"
+                    ? reasonText(why)
+                    : ({
+                        live: "受信中",
+                        stopped: "停止",
+                        unbound: "タグ待ち",
+                        unauthorized: "認証が必要",
+                      }[phase ?? ""] ?? "接続中"),
               );
             }
           });

@@ -9,20 +9,54 @@ pub mod recorder_source;
 pub mod recording_host;
 pub mod recording_registry;
 pub mod recording_registry_model;
+mod relay;
 pub use recording_host::operations as recording_operations;
 mod slots;
 pub use catalog::*;
 pub use display::*;
 pub use host::*;
+pub use relay::*;
 pub use slots::*;
 
 use std::collections::BTreeMap;
 
-use banto_tagclient::{BindingRequest, TagClientConnectionState, TagClientState};
+use banto_tagclient::{BindingRequest, GenerationSnapshot, TagClientState};
 #[cfg(test)]
 use banto_tagclient::{CatalogSnapshot, ValuesSnapshot};
 use scada_model::{Project, TextBinding};
 use serde::Serialize;
+
+/// What one read projection is made from (PR-R3): the SDK's own state
+/// (`ReadHost`, Editor) or the server relay's state rebuilt into the same
+/// shape (`RelayReadHost`, Runtime). The projection never sees where it
+/// came from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReadInput<'a> {
+    /// banto's connection name (`live`, `unbound`, `reconnecting`, ...).
+    /// Values are projected only while `live` or `unbound`.
+    pub connection: String,
+    /// Why it is not live, as an error code.
+    pub last_error: Option<String>,
+    /// The catalog, resolution and values that belong together.
+    pub snapshot: Option<&'a GenerationSnapshot>,
+}
+
+impl ReadInput<'_> {
+    /// Whether values may be projected: banto's `Live` / `Unbound`.
+    pub fn settled(&self) -> bool {
+        matches!(self.connection.as_str(), "live" | "unbound")
+    }
+}
+
+impl<'a> From<&'a TagClientState> for ReadInput<'a> {
+    fn from(state: &'a TagClientState) -> Self {
+        Self {
+            connection: state.connection_state().to_string(),
+            last_error: state.last_error().map(|kind| kind.as_str().into()),
+            snapshot: state.snapshot().map(|snapshot| &**snapshot),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct BindingPlan {
@@ -135,18 +169,13 @@ impl RuntimeView {
 
 /// 同じSDK状態のcatalog・解決結果・値から投影する。別fetchのmetadataを受け取らない。
 /// Live以外で値を保持せず、Unboundは無値の未解決診断を返す。
-pub fn project_view(plan: &BindingPlan, state: &TagClientState) -> RuntimeView {
-    let mut view = RuntimeView::pending(
-        plan,
-        state.connection_state().to_string(),
-        state.last_error().map(|kind| kind.as_str().into()),
-    );
-    if matches!(
-        state.connection_state(),
-        TagClientConnectionState::Live | TagClientConnectionState::Unbound
-    ) {
-        let index = state
-            .snapshot()
+pub fn project_view<'a>(plan: &BindingPlan, input: impl Into<ReadInput<'a>>) -> RuntimeView {
+    let input = input.into();
+    let settled = input.settled();
+    let mut view = RuntimeView::pending(plan, input.connection, input.last_error);
+    if settled {
+        let index = input
+            .snapshot
             .ok_or(ReadSlotInvalidReason::MetadataUnavailable)
             .and_then(|generation| {
                 projection::SnapshotIndex::from_generation(&plan.requests(), generation)

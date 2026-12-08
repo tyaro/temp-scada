@@ -21,7 +21,10 @@ use scada_host::recording_gate::NO_RECORDING_RUN;
 use scada_host::recording_runtime::{RecordingRuntime, NO_DATA_DIR, STORE_UNAVAILABLE};
 use scada_host::{local_bootstrap, local_data_dir, local_installation_id, Bootstrapper, HubStatus};
 use scada_model::Project;
-use scada_runtime::{CatalogHost, ReadDisplayStream, ReadHost, ReadHostFrame};
+use scada_runtime::{
+    CatalogHost, ReadDisplayStream, ReadHost, ReadHostFrame, RelayFuture, RelayMessage, RelayOpen,
+    RelayReadHost, RelaySnapshot, RelayStream, RelayValues,
+};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -33,6 +36,10 @@ use tokio::task::JoinHandle;
 
 struct NativeHost {
     bootstrap: Arc<Bootstrapper>,
+    /// The keyring `bootstrap` keeps the read key in: the server's reader
+    /// copies the key from it when the record is applied
+    /// (`operation::give_server_reader`).
+    read_keys: Arc<dyn scada_host::KeyStore>,
     active: Mutex<Active>,
     alarm_operation: Mutex<()>,
     exiting: AtomicBool,
@@ -67,8 +74,57 @@ struct Active {
     connected: bool,
     owner: Option<String>,
     retired: HashSet<String>,
-    read: Option<ReadHost>,
+    read: Option<ReadOwner>,
     pump: Option<JoinHandle<()>>,
+}
+
+/// The owner of the read subscription: Editor reads the Hub directly
+/// (`hub_read_start`), Runtime through its scada-server (PR-R3, terminal
+/// connection design §7.1 の 1・2).
+enum ReadOwner {
+    Direct(ReadHost),
+    Relay(RelayReadHost),
+}
+
+impl ReadOwner {
+    fn state_watch(&self) -> tokio::sync::watch::Receiver<Arc<ReadHostFrame>> {
+        match self {
+            Self::Direct(read) => read.state_watch(),
+            Self::Relay(read) => read.state_watch(),
+        }
+    }
+
+    fn state(&self) -> Arc<ReadHostFrame> {
+        match self {
+            Self::Direct(read) => read.state(),
+            Self::Relay(read) => read.state(),
+        }
+    }
+
+    /// The frame without values shown between two Hubs; `None` for the
+    /// direct read (its frames carry no Hub).
+    fn switch_frame(&self) -> Option<Arc<ReadHostFrame>> {
+        match self {
+            Self::Direct(_) => None,
+            Self::Relay(read) => Some(read.switch_frame()),
+        }
+    }
+
+    async fn stop(&mut self) {
+        match self {
+            Self::Direct(read) => {
+                let _ = read.stop().await;
+            }
+            Self::Relay(read) => read.stop().await,
+        }
+    }
+}
+
+/// How a read subscription starts: the Hub directly with this terminal's
+/// read key (Editor), or the server's values relay (Runtime).
+enum ReadStart<'a> {
+    Direct(&'a Project),
+    Relay(&'a Project, Arc<dyn RelayOpen>),
 }
 
 impl Active {
@@ -100,7 +156,7 @@ async fn stop_read(state: &NativeHost, active: &mut Active) {
         let _ = pump.await;
     }
     if let Some(mut read) = active.read.take() {
-        let _ = read.stop().await;
+        read.stop().await;
     }
     active.owner = None;
 }
@@ -141,6 +197,9 @@ async fn hub_connect(
     endpoint: String,
 ) -> Result<HubStatus, String> {
     mode.require_editor()?;
+    // Trying a Hub here does not give the server's reader the new record:
+    // the shared terminals keep the Hub applied before (§7.1 の 5, #516
+    // owner). It is applied at the next start or Runtime's Hub connection.
     reconnect(&state, &alarm, |bootstrap| async move {
         bootstrap
             .connect(&endpoint)
@@ -184,6 +243,7 @@ async fn runtime_hub_connect(
     mode: State<'_, AppMode>,
     state: State<'_, NativeHost>,
     alarm: State<'_, alarm::AlarmState>,
+    server: State<'_, server::ServerHost>,
 ) -> Result<HubStatus, app_mode::Guarded<RuntimeHubFailure>> {
     mode.require_runtime()?;
     let status = reconnect(&state, &alarm, |bootstrap| async move {
@@ -192,8 +252,12 @@ async fn runtime_hub_connect(
             .await
             .map_err(|error| error.kind().as_str().to_owned())
     })
-    .await
-    .map_err(|reason| app_mode::Guarded::Inner(RuntimeHubFailure::Failed(reason)))?;
+    .await;
+    // Runtime's Hub connection applies the saved record to the server's
+    // reader (PR-R3, §7.1 の 5, #516 owner); Runtime issues no key for it.
+    operation::give_server_reader(&server, &state).await;
+    let status =
+        status.map_err(|reason| app_mode::Guarded::Inner(RuntimeHubFailure::Failed(reason)))?;
     match status {
         HubStatus::NotConfigured
         | HubStatus::AuthFailed
@@ -232,10 +296,15 @@ async fn hub_read_start<R: Runtime>(
 ) -> Result<(), String> {
     mode.require_editor()?;
     let project = Project::from_json(&project_json).map_err(|_| "invalid_project".to_owned())?;
-    start_read(app, &state, &project, subscription_id).await
+    start_read(app, &state, ReadStart::Direct(&project), subscription_id).await
 }
 
-/// `runtime_read_start`: `hub_read_start` with the startup Project.
+/// `runtime_read_start`: the startup Project's read through this terminal's
+/// scada-server (PR-R3, terminal connection design §3, §7.1 の 1・2): the
+/// embedded core in process, or the shared server. It starts whether or not
+/// this window reached the Hub; the frames say why there are no values
+/// (`unreachable`, `hub_unreachable`, ...). Runtime never reads the Hub
+/// directly.
 #[tauri::command]
 async fn runtime_read_start<R: Runtime>(
     app: AppHandle<R>,
@@ -246,15 +315,104 @@ async fn runtime_read_start<R: Runtime>(
 ) -> Result<(), String> {
     mode.require_runtime()?;
     let project = startup.project()?;
-    start_read(app, &state, project, subscription_id).await
+    let opener = Arc::new(ServerValues(app.clone()));
+    start_read(
+        app,
+        &state,
+        ReadStart::Relay(project, opener),
+        subscription_id,
+    )
+    .await
 }
 
-/// Starts the read subscription `subscription_id` of `project` and pumps
-/// its updates as `scada:read`.
+/// The values subscription of this terminal's server (`GET /api/v1/values`).
+struct ServerValues<R: Runtime>(AppHandle<R>);
+
+impl<R: Runtime> RelayOpen for ServerValues<R> {
+    fn open(&self) -> RelayFuture<'_, Result<Box<dyn RelayStream>, String>> {
+        Box::pin(async move {
+            let server = self.0.state::<server::ServerHost>();
+            let client = server.client().await.map_err(code)?;
+            let values = client.values().await.map_err(code)?;
+            Ok(Box::new(ServerValueStream(values)) as Box<dyn RelayStream>)
+        })
+    }
+}
+
+fn code(error: scada_server::ServerError) -> String {
+    error.code.as_str().to_owned()
+}
+
+struct ServerValueStream(scada_server::TerminalValues);
+
+impl RelayStream for ServerValueStream {
+    fn want(&mut self, tags: Vec<String>) -> RelayFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            scada_server::ValueStream::want(&mut self.0, tags)
+                .await
+                .map_err(code)
+        })
+    }
+
+    fn next(&mut self) -> RelayFuture<'_, Result<Option<RelayMessage>, String>> {
+        Box::pin(async move {
+            let message = scada_server::ValueStream::next_message(&mut self.0)
+                .await
+                .map_err(code)?;
+            Ok(message.map(relay_message))
+        })
+    }
+}
+
+/// The server's frame in the runtime crate's form (it does not depend on
+/// the server).
+fn relay_message(message: scada_server::ValuesMessage) -> RelayMessage {
+    use scada_server::ValuesMessage;
+    match message {
+        ValuesMessage::Snapshot(snapshot) => {
+            let snapshot = *snapshot;
+            RelayMessage::Snapshot(Box::new(RelaySnapshot {
+                instance_id: snapshot.instance_id.to_string(),
+                hub_id: snapshot.hub_id,
+                hub_generation: snapshot.hub_generation,
+                snapshot_seq: snapshot.snapshot_seq,
+                part: snapshot.part,
+                parts: snapshot.parts,
+                link: serde_json::to_value(snapshot.link.state)
+                    .ok()
+                    .and_then(|state| state.as_str().map(str::to_owned))
+                    .unwrap_or_else(|| "unknown".into()),
+                connection: snapshot.connection,
+                last_error: snapshot.last_error,
+                catalog: snapshot
+                    .catalog
+                    .map(|catalog| banto_tagclient::CatalogSnapshot {
+                        revision: catalog.revision,
+                        run_id: catalog.run_id,
+                        collection_mode: catalog.collection_mode,
+                        tags: catalog.tags,
+                    }),
+                values: snapshot.values,
+            }))
+        }
+        ValuesMessage::Values(change) => RelayMessage::Values(RelayValues {
+            instance_id: change.instance_id.to_string(),
+            hub_generation: change.hub_generation,
+            snapshot_seq: change.snapshot_seq,
+            values: change.values,
+        }),
+        ValuesMessage::Refused(refused) => RelayMessage::Refused {
+            code: refused.code.as_str().to_owned(),
+        },
+    }
+}
+
+/// Starts the read subscription `subscription_id` as `start` says and
+/// pumps its updates as `scada:read`.
 async fn start_read<R: Runtime>(
     app: AppHandle<R>,
     state: &NativeHost,
-    project: &Project,
+    start: ReadStart<'_>,
     subscription_id: String,
 ) -> Result<(), String> {
     let mut active = state.active.lock().await;
@@ -262,18 +420,26 @@ async fn start_read<R: Runtime>(
         return Err("subscription_retired".into());
     }
     stop_read(state, &mut active).await;
-    if !active.connected {
-        return Err("not_connected".into());
-    }
-    let client = state
-        .bootstrap
-        .rest_client()
-        .map_err(|error| error.kind().as_str().to_owned())?
-        .ok_or("not_configured")?;
-    let mut read = ReadHost::new(project).map_err(|_| "invalid_read_plan")?;
-    read.replace(project, Some(client))
-        .await
-        .map_err(|_| "read_start_failed")?;
+    let read = match start {
+        ReadStart::Direct(project) => {
+            if !active.connected {
+                return Err("not_connected".into());
+            }
+            let client = state
+                .bootstrap
+                .rest_client()
+                .map_err(|error| error.kind().as_str().to_owned())?
+                .ok_or("not_configured")?;
+            let mut read = ReadHost::new(project).map_err(|_| "invalid_read_plan")?;
+            read.replace(project, Some(client))
+                .await
+                .map_err(|_| "read_start_failed")?;
+            ReadOwner::Direct(read)
+        }
+        ReadStart::Relay(project, opener) => ReadOwner::Relay(
+            RelayReadHost::start(project, opener).map_err(|_| "invalid_read_plan")?,
+        ),
+    };
     let mut receiver = read.state_watch();
     let frame = read.state();
     let mut stream = ReadDisplayStream::new(&frame);
@@ -287,25 +453,29 @@ async fn start_read<R: Runtime>(
     )
     .map_err(|_| "delivery_failed")?;
     let pump_id = subscription_id.clone();
+    // The `watch` keeps only the latest frame: the gate puts the frame
+    // without values between two Hubs here, where it is emitted (#516
+    // owner), so old values are never followed directly by new ones.
+    let mut gate = scada_runtime::HubSwitchGate::new(read.switch_frame(), &frame);
     let pump = tokio::spawn(async move {
-        while receiver.changed().await.is_ok() {
-            let frame = receiver.borrow_and_update().clone();
-            match stream.next(&frame) {
-                Ok(update) => {
-                    if app
-                        .emit(
-                            "scada:read",
-                            ReadPacket {
-                                subscription_id: pump_id.clone(),
-                                update,
-                            },
-                        )
-                        .is_err()
-                    {
-                        break;
-                    }
+        'pump: while receiver.changed().await.is_ok() {
+            let latest = receiver.borrow_and_update().clone();
+            for frame in gate.pass(latest) {
+                let Ok(update) = stream.next(&frame) else {
+                    break 'pump;
+                };
+                if app
+                    .emit(
+                        "scada:read",
+                        ReadPacket {
+                            subscription_id: pump_id.clone(),
+                            update,
+                        },
+                    )
+                    .is_err()
+                {
+                    break 'pump;
                 }
-                Err(_) => break,
             }
         }
     });
@@ -572,6 +742,7 @@ fn main() {
             server::start_events(app.handle().clone());
             app.manage(NativeHost {
                 bootstrap: std::sync::Arc::new(bootstrap),
+                read_keys: scada_host::local_read_keys(),
                 active: Mutex::new(Active::default()),
                 alarm_operation: Mutex::new(()),
                 exiting: AtomicBool::new(false),
@@ -599,6 +770,12 @@ fn main() {
             // server's terminal), or the shared terminal's old key deleted.
             tauri::async_runtime::block_on(operation::start_server_key(
                 &app.state::<operation::OperationState>(),
+                &app.state::<server::ServerHost>(),
+                &app.state::<NativeHost>(),
+            ));
+            // PR-R3: the server's Hub reader from the saved Hub record, in
+            // both modes (inside the runtime: its Hub watch starts there).
+            tauri::async_runtime::block_on(operation::give_server_reader(
                 &app.state::<server::ServerHost>(),
                 &app.state::<NativeHost>(),
             ));

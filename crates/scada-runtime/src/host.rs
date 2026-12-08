@@ -9,8 +9,8 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::{
-    project_view, read_slot_view, BindingPlan, ReadSlotPlan, ReadSlotPlanError, ReadSlotView,
-    RuntimeView,
+    project_view, read_slot_view, BindingPlan, ReadInput, ReadSlotPlan, ReadSlotPlanError,
+    ReadSlotView, RuntimeView,
 };
 
 /// Opaque local identity, independent of Project ID/revision and SDK generation.
@@ -49,6 +49,22 @@ pub struct ReadHostFrame {
     pub catalog_revision: Option<u64>,
     pub text: RuntimeView,
     pub slots: ReadSlotView,
+    /// Which server and Hub the values came from (PR-R3, terminal
+    /// connection design §3.1): set by the server relay only, for every
+    /// frame made from a server snapshot. `None` from the direct SDK read
+    /// and while nothing of the server is held.
+    pub hub: Option<ReadHub>,
+}
+
+/// The server and Hub a relayed frame was read from: the server's start
+/// (`instanceId`), the Hub's `hub_id` and the server's Hub generation
+/// (§7.1 の 3・7). A change of any of them drops the values held before.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadHub {
+    pub instance_id: String,
+    pub hub_id: Option<String>,
+    pub generation: u64,
 }
 
 impl ReadHostFrame {
@@ -70,14 +86,14 @@ pub struct ReadTransition {
     pub previous_error: Option<ErrorKind>,
 }
 
-struct ReadPlan {
+pub(crate) struct ReadPlan {
     text: BindingPlan,
     slots: ReadSlotPlan,
-    requests: Vec<BindingRequest>,
+    pub(crate) requests: Vec<BindingRequest>,
 }
 
 impl ReadPlan {
-    fn new(project: &Project) -> Result<Self, ReadSlotPlanError> {
+    pub(crate) fn new(project: &Project) -> Result<Self, ReadSlotPlanError> {
         let text = BindingPlan::new(project);
         let slots = ReadSlotPlan::from_project(project)?;
         let requests: BTreeMap<_, _> = text
@@ -94,23 +110,50 @@ impl ReadPlan {
     }
 
     fn pending(&self, session: ReadSession, error: Option<ErrorKind>) -> Arc<ReadHostFrame> {
-        let error = error.map(|error| error.as_str().to_owned());
+        self.pending_as(
+            session,
+            "stopped",
+            error.map(|error| error.as_str().to_owned()),
+        )
+    }
+
+    /// A frame without values: `connection` and `error` say why.
+    pub(crate) fn pending_as(
+        &self,
+        session: ReadSession,
+        connection: &str,
+        error: Option<String>,
+    ) -> Arc<ReadHostFrame> {
         Arc::new(ReadHostFrame {
             session,
             sdk_generation: None,
             catalog_revision: None,
-            text: RuntimeView::pending(&self.text, "stopped".into(), error.clone()),
-            slots: ReadSlotView::pending(&self.slots, "stopped".into(), error),
+            text: RuntimeView::pending(&self.text, connection.into(), error.clone()),
+            slots: ReadSlotView::pending(&self.slots, connection.into(), error),
+            hub: None,
         })
     }
 
     fn project(&self, session: ReadSession, state: &TagClientState) -> Arc<ReadHostFrame> {
+        self.project_input(session, ReadInput::from(state), None)
+    }
+
+    /// The frame of `input`; its SDK generation and catalog revision are
+    /// the snapshot's while values may be projected.
+    pub(crate) fn project_input(
+        &self,
+        session: ReadSession,
+        input: ReadInput<'_>,
+        hub: Option<ReadHub>,
+    ) -> Arc<ReadHostFrame> {
+        let snapshot = input.snapshot;
         Arc::new(ReadHostFrame {
             session,
-            sdk_generation: state.snapshot().map(|snapshot| snapshot.generation),
-            catalog_revision: state.snapshot().map(|snapshot| snapshot.catalog.revision),
-            text: project_view(&self.text, state),
-            slots: read_slot_view(&self.slots, state),
+            sdk_generation: snapshot.map(|snapshot| snapshot.generation),
+            catalog_revision: snapshot.map(|snapshot| snapshot.catalog.revision),
+            text: project_view(&self.text, input.clone()),
+            slots: read_slot_view(&self.slots, input),
+            hub,
         })
     }
 }
@@ -248,7 +291,7 @@ impl Drop for Running {
 
 /// reset and publish share the watch slot lock: a completed old projection can
 /// never overwrite the new session, even if its task races with replacement.
-fn publish_if_current(
+pub(crate) fn publish_if_current(
     frames: &watch::Sender<Arc<ReadHostFrame>>,
     next: Arc<ReadHostFrame>,
 ) -> bool {

@@ -562,6 +562,8 @@ const reasonTexts: Record<string, string> = {
   hub_changed: "確認の間に Hub が変わりました",
   // server の値の購読（PR-R2）
   too_many_tags: "求めるタグが多すぎます（1 端末 4096、server 全体 8192 まで）",
+  // server の値の購読で省かれたタグ（PR-R2）と、端末の読取りの中継（PR-R3）
+  frame_too_large: "大きすぎて server から送れないタグがあります",
   // TS だけ（S9b-5c）: server の状態の `writer` から、操作の行を押す前に出す。
   server_no_writer:
     "scada-server に Hub の書き用キーが無いため書けません（server の端末の「書込みの端末設定」で登録します）",

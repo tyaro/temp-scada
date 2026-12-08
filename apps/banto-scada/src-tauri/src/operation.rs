@@ -437,6 +437,38 @@ fn hub_status_client(host: &NativeHost, endpoint: Option<String>) -> scada_serve
     })
 }
 
+/// Gives the embedded core its Hub reader from the saved Hub record of this
+/// computer (PR-R3, terminal connection design §7.1 の 1・5・6): the read
+/// key Editor issued, never a new one. A computer with no record clears
+/// the reader (`hub_no_reader`); nothing on a shared terminal (it runs no
+/// server). Inside the Tokio runtime.
+///
+/// This is where the record is applied to operation (§7.1 の 5, #516
+/// owner): at the start and after Runtime's Hub connection only. Editor's
+/// `hub_connect` tries a Hub and saves its record, but does not call this:
+/// the shared terminals keep reading the Hub applied before until the next
+/// start or Runtime's Hub connection. Disconnecting the Hub in a window
+/// does not call it either: the server keeps reading for every terminal.
+///
+/// The endpoint and the key are copied here ([`scada_host::AppliedHubRead`]) and every
+/// client is made from the copy, never from the saved record read again.
+/// The query client is made once and only cloned at each read: the core
+/// takes it under its lock ([`scada_server::HubReader::pinned`], #514
+/// owner). Each Hub subscription makes its own client (banto's `start`
+/// takes it).
+pub(crate) async fn give_server_reader(server: &ServerHost, host: &NativeHost) {
+    let applied = scada_host::AppliedHubRead::capture(&host.bootstrap, host.read_keys.as_ref());
+    let reader = applied.map(|applied| {
+        let applied = Arc::new(applied);
+        let saved = applied.rest_client().map(Arc::new);
+        let client: scada_server::HubReadClient = Arc::new(move || saved.clone());
+        let feed: scada_server::HubFeedClient = Arc::new(move || applied.rest_client());
+        Arc::new(scada_server::RestHubReader::new(client).with_feed(feed))
+            as Arc<dyn scada_server::HubReader>
+    });
+    server.set_hub_reader(reader).await;
+}
+
 /// At the start of Runtime (S9b-5b): the terminal that runs the server
 /// gives it the registered write key as its Hub writer; a shared terminal
 /// deletes a write key left in its record and keyring from before (it is
