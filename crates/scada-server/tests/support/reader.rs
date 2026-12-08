@@ -272,6 +272,24 @@ impl MockReader {
         feeds.lock().unwrap().values.insert(tag.to_owned(), v);
     }
 
+    /// Every live subscription goes to `connection` with `last_error` and
+    /// no snapshot, as the SDK's worker says when it reconnects or ends.
+    pub fn set_connection(
+        &self,
+        connection: TagClientConnectionState,
+        last_error: Option<banto_tagclient::ErrorKind>,
+    ) {
+        let feeds = self.script().feeds.clone();
+        let feeds = feeds.lock().unwrap();
+        for (_, _, sender) in &feeds.live {
+            sender.send_replace(HubFeedState {
+                connection,
+                snapshot: None,
+                last_error,
+            });
+        }
+    }
+
     /// Every subscription start fails with `error` while it is set.
     pub fn refuse_subscriptions(&self, error: Option<HubReadError>) {
         let feeds = self.script().feeds.clone();

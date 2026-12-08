@@ -44,7 +44,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use banto_tagclient::{
-    CatalogSnapshot, CatalogTag, CollectionMode, TagClientConnectionState, ValueEntry,
+    CatalogSnapshot, CatalogTag, CollectionMode, ErrorKind, TagClientConnectionState, ValueEntry,
     ValuesSnapshot,
 };
 use serde::{Deserialize, Serialize};
@@ -90,6 +90,11 @@ pub const SWITCH_LIMIT: Duration = HUB_QUERY_TIMEOUT;
 /// After a subscription could not start, or the check of an SDK
 /// generation failed, the next try waits this long.
 const RETRY_DELAY: Duration = HUB_WATCH_INTERVAL;
+
+/// The wait before a subscription ended on a key the Hub said is gone for
+/// good (revoked, expired, unknown, bad secret) is started again: only a
+/// key entered anew helps, and each start reads the stored key again.
+const GONE_KEY_RETRY_DELAY: Duration = Duration::from_secs(4 * HUB_WATCH_INTERVAL.as_secs());
 
 // ---- the messages ----
 
@@ -837,6 +842,46 @@ struct Sub {
     // snapshot: that SDK generation (and older) may be the old Hub's, so
     // only a later one is handed out.
     stale_up_to: Option<u64>,
+    // When the SDK's worker was first seen ended (see [`restart_wait`]).
+    ended_at: Option<Instant>,
+}
+
+/// Whether the SDK's worker of a subscription has ended, and so how long
+/// to wait before it is started again with the same tags; `None` while the
+/// worker goes on by itself.
+///
+/// As banto-tagclient (`worker.rs` `run_supervisor`) has it, the worker
+/// returns, and never connects again, only in two states:
+/// - `Unauthorized`: the Hub refused the key (401/403 or close 1008). A
+///   tripped key (`KeyTripped`), an unexplained 1008
+///   (`CredentialRejected`) or a plain refusal (`Unauthorized`) can come
+///   back with the same key once an administrator clears it
+///   (banto-hub-client-bootstrap §10.5): started again after
+///   [`RETRY_DELAY`]. A revoked, expired or unknown key, or a bad secret,
+///   never does: only a new key helps, so after
+///   [`GONE_KEY_RETRY_DELAY`].
+/// - `Stopped` with an error: a terminal, non-retryable error. `Stopped`
+///   without one is the state before the worker starts (§10.5), not an
+///   end.
+///
+/// `Connecting`, `Handshaking`, `Live`, `Unbound`, `Rebinding` and
+/// `Reconnecting` are the worker's own: it reconnects with its backoff and
+/// rebinds from the catalog itself, and starting it again would only fight
+/// that.
+fn restart_wait(state: &HubFeedState) -> Option<Duration> {
+    match state.connection {
+        TagClientConnectionState::Unauthorized => Some(match state.last_error {
+            Some(
+                ErrorKind::KeyRevoked
+                | ErrorKind::KeyExpired
+                | ErrorKind::KeyNotFound
+                | ErrorKind::InvalidSecret,
+            ) => GONE_KEY_RETRY_DELAY,
+            _ => RETRY_DELAY,
+        }),
+        TagClientConnectionState::Stopped if state.last_error.is_some() => Some(RETRY_DELAY),
+        _ => None,
+    }
 }
 
 impl Sub {
@@ -873,6 +918,23 @@ impl Sub {
                 .snapshot
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.values.is_some())
+    }
+
+    /// Whether the SDK's worker has ended: it is started again once
+    /// [`Manager::retry_at`] is over.
+    fn ended(&self) -> bool {
+        self.ended_at.is_some()
+    }
+
+    /// Notes the worker's end the first time it is seen, and the wait
+    /// before the start again.
+    fn note_end(&mut self, now: Instant) -> Option<Instant> {
+        if self.ended_at.is_some() {
+            return None;
+        }
+        let wait = restart_wait(&self.state.borrow())?;
+        self.ended_at = Some(now);
+        Some(now + wait)
     }
 
     fn stop(self) {
@@ -973,20 +1035,32 @@ async fn manage(shared: Weak<Shared>) {
         if m.pending.is_some()
             && m.active
                 .as_ref()
-                .is_some_and(|a| a.tags == desired && a.bound())
+                .is_some_and(|a| a.tags == desired && a.bound() && !a.ended())
         {
             if let Some(pending) = m.pending.take() {
                 pending.stop();
             }
         }
 
+        // The SDK's worker ended (a refused key, a terminal error): the
+        // same tags are subscribed again once the retry wait is over.
+        if let Some(sub) = m.pending.as_mut().or(m.active.as_mut()) {
+            if let Some(at) = sub.note_end(now) {
+                m.retry_at = Some(m.retry_at.map_or(at, |retry| retry.max(at)));
+            }
+        }
+
         // The wanted union moved away from the subscription, or the Hub
-        // did (at once: its values are not handed out meanwhile).
+        // did (at once: its values are not handed out meanwhile), or its
+        // worker ended.
         let target = m.pending.as_ref().or(m.active.as_ref());
         let unbound = target.is_some_and(|s| !s.bound());
-        let in_step = target.map_or(desired.is_empty(), |s| s.tags == desired && s.bound());
+        let ended = target.is_some_and(Sub::ended);
+        let in_step = target.map_or(desired.is_empty(), |s| {
+            s.tags == desired && s.bound() && !s.ended()
+        });
         if !in_step {
-            let since = *m.dirty_since.get_or_insert(if unbound {
+            let since = *m.dirty_since.get_or_insert(if unbound || ended {
                 now.checked_sub(RESUBSCRIBE_DELAY).unwrap_or(now)
             } else {
                 now
@@ -1021,6 +1095,7 @@ async fn manage(shared: Weak<Shared>) {
                                         started: now,
                                         hub_generation: link_now.link.generation,
                                         stale_up_to: None,
+                                        ended_at: None,
                                     };
                                     if m.active.is_none() {
                                         m.active = Some(sub);

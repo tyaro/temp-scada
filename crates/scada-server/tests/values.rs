@@ -8,6 +8,7 @@ mod support;
 use std::sync::Arc;
 use std::time::Duration;
 
+use banto_tagclient::{ErrorKind, TagClientConnectionState};
 use scada_server::{
     ErrorCode, HubLinkState, HubReadError, RestHubReader, ServerConfig, ServerCore, ServerEvent,
     TerminalClient, TerminalValues, ValueStream, ValuesChange, ValuesMessage,
@@ -421,21 +422,97 @@ async fn a_failed_widening_keeps_the_live_subscription_serving() {
     values.want(tags(&["T1", "T2"])).await.expect("want");
     let failed_at = std::time::Instant::now();
     wait_until("the widening is tried", || hub.subscriptions().0 == 2).await;
-    // Until the retry, T1 keeps its value and a change of it comes.
+    // Until the retry, the live subscription goes on: a change of T1
+    // comes, and no snapshot is without T1's value.
     hub.set_value("T1", 4.0);
-    let deadline = failed_at + Duration::from_secs(2);
-    while std::time::Instant::now() < deadline {
-        if let Ok(Ok(Some(ValuesMessage::Snapshot(s)))) =
-            tokio::time::timeout(Duration::from_millis(300), values.next_message()).await
-        {
-            assert!(value(&s, "T1").is_some(), "a snapshot without T1's value");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match next(&mut values).await {
+                ValuesMessage::Snapshot(s) => {
+                    assert!(value(&s, "T1").is_some(), "a snapshot without T1's value");
+                    if value(&s, "T1") == Some(4.0) {
+                        return;
+                    }
+                }
+                ValuesMessage::Values(change) => {
+                    if change
+                        .values
+                        .iter()
+                        .any(|e| e.tag == "T1" && e.v == Some(4.0))
+                    {
+                        return;
+                    }
+                }
+                ValuesMessage::Refused(refused) => panic!("refused: {refused:?}"),
+            }
         }
-    }
+    })
+    .await
+    .expect("T1's change while the widening waits");
+    assert!(
+        failed_at.elapsed() < HUB_WATCH_INTERVAL,
+        "only after the retry"
+    );
+    assert_eq!(hub.subscriptions().0, 2, "not tried again yet");
     hub.refuse_subscriptions(None);
     snapshot_where(&mut values, |s| {
         value(s, "T1").is_some() && value(s, "T2").is_some()
     })
     .await;
+    core.stop();
+}
+
+/// A subscription whose SDK worker ended on a refused key (a tripped key,
+/// which an administrator can clear) is started again with the same tags
+/// once the retry wait is over, and its values come back.
+#[tokio::test]
+async fn an_ended_subscription_is_started_again_after_the_retry_wait() {
+    let profile = TempProfile::new();
+    let (core, client) = start(Way::InProcess, profile.config()).await;
+    let hub = connected(&core).await;
+    let mut values = client.values().await.expect("values");
+    values.want(tags(&["T1"])).await.expect("want");
+    snapshot_where(&mut values, |s| value(s, "T1").is_some()).await;
+
+    hub.set_value_for_new_subscriptions("T1", 7.0);
+    hub.set_connection(
+        TagClientConnectionState::Unauthorized,
+        Some(ErrorKind::KeyTripped),
+    );
+    let ended_at = std::time::Instant::now();
+    snapshot_where(&mut values, |s| value(s, "T1").is_none()).await;
+    tokio::time::sleep(HUB_WATCH_INTERVAL - Duration::from_secs(1)).await;
+    assert_eq!(hub.subscriptions().0, 1, "started again within the wait");
+
+    snapshot_where(&mut values, |s| value(s, "T1") == Some(7.0)).await;
+    assert!(ended_at.elapsed() >= HUB_WATCH_INTERVAL - Duration::from_millis(100));
+    assert_eq!(hub.subscribed(), vec![tags(&["T1"]), tags(&["T1"])]);
+    assert_eq!(hub.subscriptions().1, 1, "the ended one is stopped");
+    core.stop();
+}
+
+/// While the SDK reconnects by itself, the subscription is left to it.
+#[tokio::test]
+async fn a_reconnecting_subscription_is_left_to_the_sdk() {
+    let profile = TempProfile::new();
+    let (core, client) = start(Way::InProcess, profile.config()).await;
+    let hub = connected(&core).await;
+    let mut values = client.values().await.expect("values");
+    values.want(tags(&["T1"])).await.expect("want");
+    snapshot_where(&mut values, |s| value(s, "T1").is_some()).await;
+
+    hub.set_connection(
+        TagClientConnectionState::Reconnecting,
+        Some(ErrorKind::Transport),
+    );
+    snapshot_where(&mut values, |s| value(s, "T1").is_none()).await;
+    tokio::time::sleep(HUB_WATCH_INTERVAL + Duration::from_secs(1)).await;
+    assert_eq!(hub.subscriptions(), (1, 1), "not started again");
+
+    // The SDK reconnects: the same subscription serves again.
+    hub.set_value("T1", 8.0);
+    snapshot_where(&mut values, |s| value(s, "T1") == Some(8.0)).await;
+    assert_eq!(hub.subscriptions(), (1, 1));
     core.stop();
 }
 
