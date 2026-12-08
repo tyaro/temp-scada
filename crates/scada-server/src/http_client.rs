@@ -33,7 +33,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -49,12 +49,12 @@ use tokio_tungstenite::WebSocketStream;
 use url::{Host, Url};
 
 use crate::api::{IdentityResponse, ServerEvent, StatusResponse};
-use crate::client::{EventStream, ServerClient};
+use crate::client::{EventStream, ServerClient, ValueStream};
 use crate::error::{ErrorBody, ErrorCode, ServerError};
 use crate::http::{
     CLOSE_UNKNOWN_TERMINAL, EVENTS_PATH, HUB_CATALOG_PATH, HUB_READ_PATH, IDENTITY_PATH,
-    REGISTER_PATH, STATUS_PATH, TAGOUT_CHECK_PATH, TAGOUT_HISTORY_PATH, TAGOUT_PATH,
-    TAGOUT_PLACE_PATH, TAGOUT_REMOVE_PATH, WRITES_PATH,
+    REGISTER_PATH, SEND_TIMEOUT, STATUS_PATH, TAGOUT_CHECK_PATH, TAGOUT_HISTORY_PATH, TAGOUT_PATH,
+    TAGOUT_PLACE_PATH, TAGOUT_REMOVE_PATH, VALUES_PATH, WRITES_PATH,
 };
 use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
 use crate::ids::ServiceId;
@@ -67,6 +67,7 @@ use crate::terminals::{
 use crate::tls::{
     certificate_mismatch, is_certificate_refusal, pinned_client_config, CertificateFingerprint,
 };
+use crate::values::{ValuesMessage, ValuesRequest};
 
 /// The longest one request may take: status, register, or establishing a
 /// subscription (status and the WebSocket handshake together). After it the
@@ -276,6 +277,7 @@ impl HttpClient {
 
 impl ServerClient for HttpClient {
     type Events = HttpEvents;
+    type Values = HttpValues;
 
     async fn status(&self) -> Result<StatusResponse, ServerError> {
         self.bounded(self.verified_status()).await
@@ -350,6 +352,14 @@ impl ServerClient for HttpClient {
             Some(request),
         )
         .await
+    }
+
+    async fn values(&self) -> Result<HttpValues, ServerError> {
+        let key = self.key.as_ref().ok_or_else(unknown_terminal)?;
+        let stream = self.bounded(self.open_socket(key, VALUES_PATH)).await?;
+        Ok(HttpValues {
+            stream: Some(stream),
+        })
     }
 
     /// The identity is checked first (unsent on failure). After the request
@@ -437,9 +447,22 @@ impl HttpClient {
     }
 
     async fn open_events(&self, key: &TerminalKey) -> Result<HttpEvents, ServerError> {
+        let stream = self.open_socket(key, EVENTS_PATH).await?;
+        Ok(HttpEvents {
+            stream: Some(stream),
+        })
+    }
+
+    /// A WebSocket to `path` with the terminal key, after the `serviceId`
+    /// matched.
+    async fn open_socket(
+        &self,
+        key: &TerminalKey,
+        path: &str,
+    ) -> Result<WebSocketStream<Box<dyn Io>>, ServerError> {
         self.verify_identity().await?;
 
-        let mut url = self.url(EVENTS_PATH);
+        let mut url = self.url(path);
         let scheme = if self.tls.is_some() { "wss" } else { "ws" };
         url.set_scheme(scheme)
             .map_err(|()| ServerError::new(ErrorCode::Internal, "cannot form the ws URL"))?;
@@ -454,9 +477,7 @@ impl HttpClient {
             .insert(tungstenite::http::header::AUTHORIZATION, bearer);
         let stream = self.connect_stream().await?;
         match tokio_tungstenite::client_async(request, stream).await {
-            Ok((stream, _)) => Ok(HttpEvents {
-                stream: Some(stream),
-            }),
+            Ok((stream, _)) => Ok(stream),
             Err(tungstenite::Error::Http(response)) => Err(error_from_body(
                 response.status().as_u16(),
                 response.body().as_deref().unwrap_or_default(),
@@ -520,6 +541,78 @@ impl EventStream for HttpEvents {
                 Message::Text(text) => {
                     return serde_json::from_str(text.as_str()).map(Some).map_err(|e| {
                         ServerError::new(ErrorCode::Internal, format!("bad event: {e}"))
+                    });
+                }
+                Message::Close(frame) => {
+                    self.stream = None;
+                    let revoked =
+                        frame.is_some_and(|f| f.code == CloseCode::from(CLOSE_UNKNOWN_TERMINAL));
+                    return if revoked {
+                        Err(unknown_terminal())
+                    } else {
+                        Ok(None)
+                    };
+                }
+                Message::Binary(_) | Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
+            }
+        }
+    }
+}
+
+/// The values subscription over HTTP (PR-R2).
+#[derive(Debug)]
+pub struct HttpValues {
+    stream: Option<WebSocketStream<Box<dyn Io>>>,
+}
+
+impl ValueStream for HttpValues {
+    async fn want(&mut self, tags: Vec<String>) -> Result<(), ServerError> {
+        let Some(stream) = self.stream.as_mut() else {
+            return Err(ServerError::new(
+                ErrorCode::Unreachable,
+                "the values subscription has ended",
+            ));
+        };
+        let text = serde_json::to_string(&ValuesRequest::Want { tags })
+            .map_err(|e| ServerError::new(ErrorCode::Internal, e.to_string()))?;
+        match tokio::time::timeout(SEND_TIMEOUT, stream.send(Message::Text(text.into()))).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => {
+                self.stream = None;
+                Err(unreachable(e))
+            }
+            Err(_) => {
+                self.stream = None;
+                Err(unreachable(
+                    "the server did not take the wanted tags in time",
+                ))
+            }
+        }
+    }
+
+    async fn next_message(&mut self) -> Result<Option<ValuesMessage>, ServerError> {
+        loop {
+            let Some(stream) = self.stream.as_mut() else {
+                return Ok(None);
+            };
+            let message = match stream.next().await {
+                Some(Ok(message)) => message,
+                Some(Err(e)) => {
+                    self.stream = None;
+                    return Err(unreachable(e));
+                }
+                None => {
+                    self.stream = None;
+                    return Err(ServerError::new(
+                        ErrorCode::Unreachable,
+                        "the values subscription closed without a close frame",
+                    ));
+                }
+            };
+            match message {
+                Message::Text(text) => {
+                    return serde_json::from_str(text.as_str()).map(Some).map_err(|e| {
+                        ServerError::new(ErrorCode::Internal, format!("bad values frame: {e}"))
                     });
                 }
                 Message::Close(frame) => {

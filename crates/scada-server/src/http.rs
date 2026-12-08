@@ -19,6 +19,7 @@
 //! | `POST /api/v1/writes`              | `Authorization: Bearer <key>`  |
 //! | `GET /api/v1/hub/catalog`          | `Authorization: Bearer <key>`  |
 //! | `POST /api/v1/hub/read`            | `Authorization: Bearer <key>`  |
+//! | `GET /api/v1/values` (WebSocket)   | `Authorization: Bearer <key>`  |
 //!
 //! The tag-out routes (#315 T1b) record the terminal by the name the server
 //! registered it with. The key is checked from the request's head before the
@@ -63,6 +64,7 @@ use crate::tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck,
 };
 use crate::terminals::{unknown_terminal, RegisterRequest};
+use crate::values::{self as relay_values, ValuesRequest, ValuesSession};
 use crate::ServerCore;
 
 /// The WebSocket close code sent when the terminal's key is revoked while
@@ -81,6 +83,7 @@ pub const TAGOUT_HISTORY_PATH: &str = "/api/v1/tagout/history";
 pub const WRITES_PATH: &str = "/api/v1/writes";
 pub const HUB_CATALOG_PATH: &str = "/api/v1/hub/catalog";
 pub const HUB_READ_PATH: &str = "/api/v1/hub/read";
+pub const VALUES_PATH: &str = "/api/v1/values";
 /// The rows of the history when the request names no `limit`.
 pub const DEFAULT_TAG_HISTORY_ROWS: u32 = 100;
 
@@ -109,6 +112,7 @@ fn routes(with_status: Router<Arc<Shared>>, core: &ServerCore) -> Router {
         .route(WRITES_PATH, post(write))
         .route(HUB_CATALOG_PATH, get(hub_catalog))
         .route(HUB_READ_PATH, post(hub_read))
+        .route(VALUES_PATH, get(values))
         .with_state(core.shared())
 }
 
@@ -117,7 +121,9 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
     match code {
         ErrorCode::UnknownTerminal => StatusCode::UNAUTHORIZED,
         ErrorCode::EnrollmentRefused => StatusCode::FORBIDDEN,
-        ErrorCode::InvalidRequest | ErrorCode::InvalidSetting => StatusCode::BAD_REQUEST,
+        ErrorCode::InvalidRequest | ErrorCode::InvalidSetting | ErrorCode::TooManyTags => {
+            StatusCode::BAD_REQUEST
+        }
         ErrorCode::AlreadyRegistered
         | ErrorCode::TaggedOut
         | ErrorCode::AlreadyTagged
@@ -217,6 +223,24 @@ async fn events(
     let subscription = shared.subscribe()?;
     let connection = Connection::open(Arc::clone(&shared), terminal);
     Ok(upgrade.on_upgrade(move |socket| forward(socket, subscription, connection, revocations)))
+}
+
+/// The values subscription (PR-R2): as `events`, the key is checked and
+/// the subscription opened before the upgrade, and a revocation watcher is
+/// installed before the key is checked.
+async fn values(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
+) -> Result<Response, ApiError> {
+    let revocations = shared.revocations();
+    let key = bearer(&headers).ok_or_else(unknown_terminal)?;
+    let terminal = shared.authenticate(key)?;
+    let upgrade =
+        upgrade.map_err(|e| ServerError::new(ErrorCode::InvalidRequest, e.body_text()))?;
+    let session = relay_values::open(&shared)?;
+    let connection = Connection::open(Arc::clone(&shared), terminal);
+    Ok(upgrade.on_upgrade(move |socket| relay(socket, session, connection, revocations)))
 }
 
 /// The registered terminal sending the request's key, as an extractor of
@@ -412,6 +436,60 @@ async fn forward(
             }
             incoming = socket.recv() => match incoming {
                 None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
+                Some(Ok(_)) => {}
+            },
+        }
+    }
+}
+
+/// Relays one terminal's values: the session's frames out, its `want`s in.
+/// Ends like [`forward`]: a normal close when the core stops, 4401 when
+/// the terminal is revoked, and a frame not sent within [`SEND_TIMEOUT`]
+/// drops the connection.
+async fn relay(
+    mut socket: WebSocket,
+    mut session: ValuesSession,
+    connection: Connection,
+    mut revocations: watch::Receiver<u64>,
+) {
+    loop {
+        tokio::select! {
+            biased;
+            () = revoked(&mut revocations, &connection) => {
+                close_revoked(&mut socket).await;
+                return;
+            }
+            message = session.next() => {
+                let Some(message) = message else {
+                    send(&mut socket, Message::Close(None)).await;
+                    return;
+                };
+                let Ok(text) = serde_json::to_string(&message) else {
+                    return;
+                };
+                let sent = tokio::select! {
+                    biased;
+                    () = revoked(&mut revocations, &connection) => {
+                        close_revoked(&mut socket).await;
+                        return;
+                    }
+                    sent = send(&mut socket, Message::Text(text.into())) => sent,
+                };
+                if !sent {
+                    return;
+                }
+            }
+            incoming = socket.recv() => match incoming {
+                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
+                Some(Ok(Message::Text(text))) => {
+                    match serde_json::from_str::<ValuesRequest>(text.as_str()) {
+                        Ok(ValuesRequest::Want { tags }) => session.want(tags),
+                        Err(e) => session.refuse(ServerError::new(
+                            ErrorCode::InvalidRequest,
+                            format!("not a values request: {e}"),
+                        )),
+                    }
+                }
                 Some(Ok(_)) => {}
             },
         }

@@ -14,12 +14,14 @@ use crate::relay::{relay_write, WriteRequest, WriteResult};
 use crate::tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck,
 };
+use crate::values::{self, ValuesMessage, ValuesRequest, ValuesSession};
 
 /// What a terminal can ask of the server. Implemented in process
 /// ([`InProcessClient`]) and over HTTP (S9b-3); both pass the same contract
 /// tests.
 pub trait ServerClient: Send + Sync {
     type Events: EventStream;
+    type Values: ValueStream;
 
     /// `GET /api/v1/status`.
     fn status(&self) -> impl Future<Output = Result<StatusResponse, ServerError>> + Send;
@@ -77,6 +79,25 @@ pub trait ServerClient: Send + Sync {
         &self,
         request: &HubReadRequest,
     ) -> impl Future<Output = Result<HubRead, ServerError>> + Send;
+
+    /// `GET /api/v1/values` (WebSocket): the values of the tags this
+    /// terminal wants, a snapshot then changes, relayed from the server's
+    /// one Hub subscription (PR-R2). It starts with a snapshot of no tags.
+    fn values(&self) -> impl Future<Output = Result<Self::Values, ServerError>> + Send;
+}
+
+/// One values subscription.
+pub trait ValueStream: Send {
+    /// Sends the whole set of tags (external names) the terminal wants
+    /// now. A set the server does not take comes back as `refused`.
+    fn want(&mut self, tags: Vec<String>) -> impl Future<Output = Result<(), ServerError>> + Send;
+
+    /// The next frame; `Ok(None)` when the subscription has ended (the
+    /// server stopped or the connection closed). A revoked terminal is
+    /// `unknown_terminal`.
+    fn next_message(
+        &mut self,
+    ) -> impl Future<Output = Result<Option<ValuesMessage>, ServerError>> + Send;
 }
 
 /// The events of one subscription.
@@ -109,6 +130,7 @@ impl InProcessClient {
 
 impl ServerClient for InProcessClient {
     type Events = InProcessEvents;
+    type Values = InProcessValues;
 
     async fn status(&self) -> Result<StatusResponse, ServerError> {
         wire_result(self.shared.status())
@@ -154,6 +176,36 @@ impl ServerClient for InProcessClient {
     async fn hub_read(&self, request: &HubReadRequest) -> Result<HubRead, ServerError> {
         let request = through_wire(request)?;
         wire_result(self.shared.hub_read(&request).await)
+    }
+
+    async fn values(&self) -> Result<InProcessValues, ServerError> {
+        wire_error(values::open(&self.shared)).map(|session| InProcessValues { session })
+    }
+}
+
+/// The in-process [`ValueStream`].
+pub struct InProcessValues {
+    session: ValuesSession,
+}
+
+impl std::fmt::Debug for InProcessValues {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InProcessValues").finish_non_exhaustive()
+    }
+}
+
+impl ValueStream for InProcessValues {
+    async fn want(&mut self, tags: Vec<String>) -> Result<(), ServerError> {
+        let ValuesRequest::Want { tags } = through_wire(&ValuesRequest::Want { tags })?;
+        self.session.want(tags);
+        Ok(())
+    }
+
+    async fn next_message(&mut self) -> Result<Option<ValuesMessage>, ServerError> {
+        match self.session.next().await {
+            Some(message) => through_wire(&message).map(Some),
+            None => Ok(None),
+        }
     }
 }
 

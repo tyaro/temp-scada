@@ -25,6 +25,7 @@ use crate::tagout::{
 };
 use crate::terminals::{EnrollmentCode, RegisterRequest, RegisterResponse, Registry, TerminalInfo};
 use crate::tls::{CertificateFingerprint, ServerIdentity};
+use crate::values::{self, ValuesHub};
 
 /// Changes kept for slow subscribers before they lag (and resnapshot).
 pub const DEFAULT_EVENT_CAPACITY: usize = 256;
@@ -41,6 +42,10 @@ pub struct ServerConfig {
     /// (S9b-5a, design §6-8). The product keeps
     /// [`crate::WRITE_SECTION_BOUND`]; tests shorten it.
     pub write_section_bound: Duration,
+    /// How long a tag no terminal wants stays in the server's Hub
+    /// subscription (PR-R2). The product keeps
+    /// [`crate::UNWANTED_TAG_GRACE`]; tests shorten it.
+    pub values_grace: Duration,
 }
 
 impl ServerConfig {
@@ -49,6 +54,7 @@ impl ServerConfig {
             profile_dir: profile_dir.into(),
             event_capacity: DEFAULT_EVENT_CAPACITY,
             write_section_bound: relay::WRITE_SECTION_BOUND,
+            values_grace: values::UNWANTED_TAG_GRACE,
         }
     }
 }
@@ -94,6 +100,8 @@ pub(crate) struct Shared {
     // The server's Hub reader, its watch and the link (PR-R1). Taken
     // before `live`: a link change is published under its lock.
     hub: HubSide,
+    // The values relay (PR-R2): the wanted tags and the Hub subscription.
+    values: ValuesHub,
     write_section_bound: Duration,
     // Test-only delays standing in for a slow relay record (S9b-5a).
     record_delays: Mutex<RecordDelays>,
@@ -155,6 +163,7 @@ impl ServerCore {
             hub_writer: WriterSlot::default(),
             in_editor: AtomicBool::new(false),
             hub: HubSide::default(),
+            values: ValuesHub::new(config.values_grace, hub_read::initial_link()),
             write_section_bound: config.write_section_bound,
             record_delays: Mutex::new(RecordDelays::default()),
             stopped: Arc::new(AtomicBool::new(false)),
@@ -434,6 +443,7 @@ impl ServerCore {
         self.shared.lock_tagout().close();
         self.shared.lock_relay().close();
         self.shared.hub.close();
+        self.shared.values.close();
         self.shared.lock_lan().closed = true;
         self.lock.take();
     }
@@ -793,6 +803,14 @@ impl Shared {
 
     pub(crate) fn hub_side(&self) -> &HubSide {
         &self.hub
+    }
+
+    pub(crate) fn values(&self) -> &ValuesHub {
+        &self.values
+    }
+
+    pub(crate) fn instance_id(&self) -> InstanceId {
+        self.instance_id
     }
 
     pub(crate) async fn hub_catalog(&self) -> Result<HubCatalog, ServerError> {

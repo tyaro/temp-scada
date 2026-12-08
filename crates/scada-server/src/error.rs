@@ -107,6 +107,9 @@ pub enum ErrorCode {
     /// The server has no Hub reader. Not `hub_unavailable`, which is about
     /// the writer.
     HubNoReader,
+    /// A values subscription asked more tags than one terminal (4096) or
+    /// the whole server (8192) may want (PR-R2, §7.1 の 8).
+    TooManyTags,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -150,6 +153,7 @@ impl ErrorCode {
             Self::HubUnidentified => "hub_unidentified",
             Self::HubChanged => "hub_changed",
             Self::HubNoReader => "hub_no_reader",
+            Self::TooManyTags => "too_many_tags",
             Self::Internal => "internal",
         }
     }
