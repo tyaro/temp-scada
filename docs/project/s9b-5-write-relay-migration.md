@@ -2,6 +2,8 @@
 
 S9b-5（[scada-server core 設計](../design/runtime/scada-server-core.md) §6・§7）で、機器への書込みは scada-server を通るようになった。この文書は、運用者が今までの版（S9b-4 まで）から移るときに見るものである。設計の決めごとは同設計 §6 と §7 の「S9b-5a・5b・5c で決めたこと」を正とする。
 
+本物の Hub と 2 台の端末で、この移行の手順と札掛けを受入として通す手順と記録は [S9b-5・#315 T2 の 2 台の端末での受入](s9b-5-tagout-two-terminal-acceptance.md) にある。
+
 ## 何が変わったか（運用者から見て）
 
 - **書込みは server を通る**: 端末（server の端末も共有の端末も）は Hub へ直接書かない。書込みの依頼を server へ送り、server が自分の Hub の書き用キーで Hub へ送る。server に届かない端末は、どの機器にも書けない。
