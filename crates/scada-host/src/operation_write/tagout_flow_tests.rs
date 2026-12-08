@@ -226,7 +226,8 @@ async fn the_servers_reason_comes_before_the_hubs_in_the_view() {
         view_with(&context).await.blocked,
         Some(reason::SERVER_UNAVAILABLE)
     );
-    // A tagged equipment shows its tag on the row even when the Hub blocks.
+    // Only the reconciliation is done here; a placed tag under the same
+    // Hub block is checked in `tagout_acceptance_tests`.
     fx.server
         .confirm_tagout_reconciled("現場の札と照合した")
         .unwrap();

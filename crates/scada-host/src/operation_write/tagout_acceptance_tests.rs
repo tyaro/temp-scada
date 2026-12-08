@@ -332,6 +332,47 @@ impl Fixture {
     }
 }
 
+/// #511 owner: with the Hub unreadable (`hub_unsupported`) and a tag of
+/// another Project on a common target, the tag still comes first: the slot
+/// keeps its `tagged_out` and shows the tag's reason, and the write is
+/// refused as `tagged_out` (not `hub_unsupported`) with nothing sent to the
+/// Hub or recorded by the server. The order is tag, server, Hub.
+#[tokio::test]
+async fn a_tag_comes_before_the_hubs_reason_when_the_hub_cannot_be_read() {
+    let fx = Fixture::new().await;
+    let lan = Lan::bind(&fx.server).await;
+    let b = lan.terminal(&fx.server, "B 端末").await;
+    let other_project = "0199d300-0000-7000-8000-0000000000ee";
+    let tag = b
+        .place_tag(&tag_of(other_project, "other-pump", &[COMMAND_TAG]))
+        .await
+        .unwrap();
+    let relay: Arc<dyn WriteRelay> = Arc::new(fx.server.client());
+    fx.hub_status(200, BEFORE_CONTRACT);
+
+    let view = fx.view_via(relay.clone()).await;
+    // The Hub's reason stays on the view as a whole ...
+    assert_eq!(view.blocked, Some(reason::HUB_UNSUPPORTED));
+    // ... but the tagged slot keeps the tag and shows the tag's reason.
+    let command = slot_view(&view, "command");
+    assert_eq!(command.blocked, Some(reason::TAGGED_OUT));
+    let shown = command.tagged_out.as_deref().unwrap();
+    assert_eq!(
+        (shown.project_id.as_str(), shown.placed_from.name.as_str()),
+        (other_project, "B 端末")
+    );
+    assert_ne!(
+        slot_view(&view, "speedSp").blocked,
+        Some(reason::TAGGED_OUT)
+    );
+
+    let result = fx.run_via(relay, LONG).await;
+    assert_eq!(result.reason.as_deref(), Some(reason::TAGGED_OUT));
+    assert_eq!(result.tagged_out.as_deref(), Some(&tag));
+    assert!(fx.hub.writes().is_empty());
+    assert!(fx.server.write_records(10).unwrap().is_empty());
+}
+
 /// #505 owner: a tag placed after the backup is lost by the restore. While
 /// reconciliation is pending nothing is sent; the tag can be placed again
 /// then (the server takes tag operations while pending: only an
