@@ -111,6 +111,7 @@ fn unrecordable(request: &OperationWriteBatchRequest, why: &'static str) -> Batc
                 audit_id: None,
                 record_id: None,
                 unrecorded: true,
+                tagged_out: None,
             },
         })
         .collect();

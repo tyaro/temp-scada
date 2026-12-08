@@ -4,6 +4,7 @@
 use std::time::Instant;
 
 use super::super::tests::{OTHER_PUMP, PLACEMENT, SCREEN};
+use super::tagout_flow_tests::{tag_of, TagBeforeSend, UnknownAtSend};
 use super::*;
 
 const OTHER_COMMAND_TAG: &str = "WWT.P102.Command";
@@ -668,4 +669,117 @@ async fn a_cancel_from_another_owner_does_not_reach_the_batch() {
         ]
     );
     assert!(!keeper.cancel_owned("main"), "forgotten once ended");
+}
+
+// #315 T2 (equipment-tagout §5 「一括」): a `tagged_out` row is refused and
+// the batch goes on; `tag_unknown` stops the rest, whether the host's check
+// or the server's relay answered it.
+
+impl Fixture {
+    async fn run_batch_via(
+        &self,
+        relay: Arc<dyn WriteRelay>,
+        request: &OperationWriteBatchRequest,
+    ) -> BatchResult {
+        let mut context = self.context();
+        context.hub.relay = Some(relay);
+        operation_write_batch(&context, request, &BatchControl::new()).await
+    }
+}
+
+#[tokio::test]
+async fn a_tagged_row_is_refused_and_the_batch_goes_on() {
+    let fx = batch_fixture().await;
+    scada_server::ServerClient::place_tag(
+        &fx.server.client(),
+        &tag_of(PROJECT_ID, OTHER_PUMP, &[OTHER_COMMAND_TAG]),
+    )
+    .await
+    .unwrap();
+    let result = fx.run_batch(&batch(0, &[1, 2, 3])).await;
+    assert_eq!(result.stopped_at, None);
+    assert_eq!(
+        outcomes(&result),
+        [
+            (1, Outcome::Ok, None),
+            (2, Outcome::Refused, Some(reason::TAGGED_OUT)),
+            (3, Outcome::Ok, None)
+        ]
+    );
+    // The row's text names the tag.
+    let tag = result.rows[1].result.tagged_out.as_deref().unwrap();
+    assert_eq!(
+        (tag.equipment_id.as_str(), tag.reason.as_str()),
+        (OTHER_PUMP, "点検中")
+    );
+    assert_eq!(
+        paths(&fx),
+        [
+            format!("/api/v1/values/{COMMAND_TAG}"),
+            format!("/api/v1/values/{COMMAND_TAG}"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_row_tagged_after_its_check_is_refused_by_the_relay_and_the_batch_goes_on() {
+    let fx = batch_fixture().await;
+    let relay = Arc::new(TagBeforeSend {
+        inner: fx.relay.clone(),
+        server: fx.server.client(),
+        equipment: OTHER_PUMP,
+        tag: tag_of(PROJECT_ID, OTHER_PUMP, &[OTHER_COMMAND_TAG]),
+    });
+    let result = fx.run_batch_via(relay, &batch(0, &[1, 2, 3])).await;
+    assert_eq!(result.stopped_at, None);
+    assert_eq!(
+        outcomes(&result),
+        [
+            (1, Outcome::Ok, None),
+            (2, Outcome::NotSent, Some(reason::TAGGED_OUT)),
+            (3, Outcome::Ok, None)
+        ]
+    );
+    assert_eq!(fx.hub.writes().len(), 2);
+}
+
+#[tokio::test]
+async fn a_server_that_cannot_check_the_tags_stops_the_rest() {
+    // The host's check: the server cannot be reached.
+    let fx = batch_fixture().await;
+    let unreachable = Arc::new(NoServer(scada_server::ServerError::new(
+        scada_server::ErrorCode::Unreachable,
+        "cannot connect",
+    )));
+    let result = fx.run_batch_via(unreachable, &batch(0, &[1, 2, 3])).await;
+    assert_eq!(
+        outcomes(&result)[0],
+        (1, Outcome::Refused, Some(reason::TAG_UNKNOWN))
+    );
+    assert_stopped_after_first(&result, reason::BATCH_ABORTED);
+    assert!(fx.hub.writes().is_empty());
+
+    // The relay's answer under the gate (the tags became untrusted after
+    // the row's check).
+    let fx = batch_fixture().await;
+    let result = fx
+        .run_batch_via(Arc::new(UnknownAtSend), &batch(0, &[1, 2, 3]))
+        .await;
+    assert_eq!(
+        outcomes(&result)[0],
+        (1, Outcome::NotSent, Some(reason::TAG_UNKNOWN))
+    );
+    assert_stopped_after_first(&result, reason::BATCH_ABORTED);
+    assert!(fx.hub.writes().is_empty());
+
+    // The restore entry on the server: the first row's check stops it.
+    let fx = batch_fixture().await;
+    fx.server.mark_tagout_restore().await.unwrap();
+    let result = fx.run_batch(&batch(0, &[1, 2, 3])).await;
+    assert_eq!(
+        outcomes(&result)[0],
+        (1, Outcome::Refused, Some(reason::TAG_UNKNOWN))
+    );
+    assert_stopped_after_first(&result, reason::BATCH_ABORTED);
+    assert!(fx.hub.writes().is_empty());
 }

@@ -20,7 +20,7 @@ use crate::relay::{
 use crate::relay_log::{RelayLog, RelayRecord};
 use crate::tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, TagTerminal, Tagout,
-    WriteCheck, EMBEDDED_TERMINAL_NAME, MAX_TAG_HISTORY_ROWS, UNAUTHENTICATED_USER,
+    TagoutState, WriteCheck, EMBEDDED_TERMINAL_NAME, MAX_TAG_HISTORY_ROWS, UNAUTHENTICATED_USER,
 };
 use crate::terminals::{EnrollmentCode, RegisterRequest, RegisterResponse, Registry, TerminalInfo};
 use crate::tls::{CertificateFingerprint, ServerIdentity};
@@ -321,6 +321,17 @@ impl ServerCore {
     /// of the server's terminal.
     pub fn confirm_tagout_reconciled(&self, note: &str) -> Result<(), ServerError> {
         self.shared.confirm_tagout_reconciled(note)
+    }
+
+    /// The restore entry (#490 owner): the profile is restored (or about
+    /// to be) from a backup. Writes are answered `tag_unknown` from now on
+    /// and after every restart until [`Self::confirm_tagout_reconciled`].
+    /// An operation of the server's terminal, allowed in any phase. Like a
+    /// tag operation it runs under the write gate (after the write holding
+    /// it is answered, before every waiting write), so once it returns no
+    /// write starts a Hub request (#505 Codex).
+    pub async fn mark_tagout_restore(&self) -> Result<TagoutState, ServerError> {
+        self.shared.mark_tagout_restore().await
     }
 
     /// The newest `limit` rows of the tag history, at most
@@ -710,6 +721,17 @@ impl Shared {
             ));
         }
         self.open_tagout()?.history(limit)
+    }
+
+    async fn mark_tagout_restore(&self) -> Result<TagoutState, ServerError> {
+        let _pass = self.tag_turn().await;
+        let mut tagout = self.open_tagout()?;
+        tagout.mark_restore()?;
+        let state = tagout.state().clone();
+        let _ = self.change(StateChange::Tagout {
+            tagout: state.clone(),
+        });
+        Ok(state)
     }
 
     fn confirm_tagout_reconciled(&self, note: &str) -> Result<(), ServerError> {

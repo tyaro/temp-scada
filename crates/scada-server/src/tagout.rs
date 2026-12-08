@@ -32,9 +32,18 @@
 //! revision always follows the larger of the two, so a reconciliation never
 //! moves the revision back.
 //!
-//! A first install (neither file) starts ready. Restoring the whole profile
-//! directory from an older backup cannot be detected; the restore procedure
-//! must record a reconciliation.
+//! A first install (neither file) starts ready. Restoring `tagout.db` and
+//! `tagout.revision` together from one older backup makes them agree, which
+//! cannot be detected (#490 owner). The restore entry closes that: the
+//! restore marker `tagout.restore` in the profile directory
+//! ([`TAGOUT_RESTORE_MARKER`]) makes the store
+//! [`TagoutState::NeedsReconcile`] (`restored`) whenever it opens, whatever
+//! the two files say, until a reconciliation is recorded, which removes the
+//! marker. The server's terminal writes the marker before the restore
+//! (`ServerCore::mark_tagout_restore`, which also stores the pending state
+//! in the database it has now); a restore that replaced the whole profile
+//! directory, or one without the server, creates the empty file by hand
+//! before the server starts (design §6).
 
 use std::fs;
 use std::io::ErrorKind;
@@ -55,6 +64,11 @@ pub const TAGOUT_DB: &str = "tagout.db";
 /// older than this was restored from a backup.
 pub const TAGOUT_REVISION_FILE: &str = "tagout.revision";
 const TAGOUT_REVISION_TMP: &str = "tagout.revision.tmp";
+/// The restore marker: while it is in the profile directory the tags need
+/// a reconciliation, whatever `tagout.db` and `tagout.revision` say (#490
+/// owner). Its content is not read; an empty file is enough.
+pub const TAGOUT_RESTORE_MARKER: &str = "tagout.restore";
+const TAGOUT_RESTORE_TMP: &str = "tagout.restore.tmp";
 const SCHEMA_VERSION: i64 = 1;
 
 /// The longest reason of a tag or of its removal (design §6).
@@ -266,6 +280,30 @@ impl Tagout {
     }
 
     fn load(&mut self) -> Result<(), ServerError> {
+        self.load_files()?;
+        // The restore marker wins over what the two files say (#490 owner).
+        let marked = self
+            .dir
+            .join(TAGOUT_RESTORE_MARKER)
+            .try_exists()
+            .map_err(|e| ServerError::storage("cannot look for the tag-out restore marker", e))?;
+        if marked {
+            match self.state {
+                TagoutState::Ready => self.mark_needs_reconcile(ReconcileCause::Restored)?,
+                TagoutState::NeedsReconcile {
+                    cause: ReconcileCause::Pending,
+                } => {
+                    self.state = TagoutState::NeedsReconcile {
+                        cause: ReconcileCause::Restored,
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn load_files(&mut self) -> Result<(), ServerError> {
         let stored = read_revision(&self.dir)?;
         let path = self.dir.join(TAGOUT_DB);
         let exists = path
@@ -550,8 +588,54 @@ impl Tagout {
         Ok(tag)
     }
 
+    /// The restore entry (#490 owner): the profile is about to be restored
+    /// from a backup (or was, while the server was stopped). Writes the
+    /// restore marker first, then stores the pending reconciliation in the
+    /// database it has now, so writes answer `tag_unknown` from now on and
+    /// after every restart, whichever `tagout.db` and `tagout.revision` the
+    /// restore brings, until a reconciliation is recorded. Allowed in any
+    /// phase: it only stops writes (the safe side). A marker that cannot be
+    /// written changes nothing (`record_failed`); once it is written, writes
+    /// stop even if the database cannot store its pending state (the
+    /// marker holds), and a database that cannot be used keeps its state.
+    pub(crate) fn mark_restore(&mut self) -> Result<(), ServerError> {
+        if self.closed {
+            return Err(ServerError::stopped());
+        }
+        write_atomically(
+            &self.dir,
+            TAGOUT_RESTORE_TMP,
+            &self.dir.join(TAGOUT_RESTORE_MARKER),
+            b"",
+        )
+        .map_err(|e| {
+            ServerError::new(
+                ErrorCode::RecordFailed,
+                format!(
+                    "the tag-out restore marker could not be written, so nothing was changed: {e}"
+                ),
+            )
+        })?;
+        if let TagoutState::Unavailable { .. } = self.state {
+            return Ok(());
+        }
+        // The marker holds across restarts; the database's pending state is
+        // a second record. Writes stop now even if it cannot be stored.
+        if let Err(error) = self.mark_needs_reconcile(ReconcileCause::Restored) {
+            eprintln!("scada-server: the pending reconciliation could not be stored: {error}");
+            self.state = TagoutState::NeedsReconcile {
+                cause: ReconcileCause::Restored,
+            };
+        }
+        Ok(())
+    }
+
     /// Records that the tags were reconciled with the site; writes are
-    /// checked again from now on.
+    /// checked again from now on. The database's pending state is stored
+    /// first (the restore entry may have fallen back to the marker alone),
+    /// then the restore marker is removed: either failing records nothing
+    /// (`record_failed`), and a record that fails after the removal leaves
+    /// the database pending (the safe side, #505 Codex).
     pub(crate) fn confirm_reconciled(
         &mut self,
         note: &str,
@@ -568,6 +652,31 @@ impl Tagout {
         }
         let note = valid_reason(note)?
             .ok_or_else(|| invalid("a note of the reconciliation is required"))?;
+        // The marker is the only durable evidence when the restore entry
+        // could not store the pending state: store it before removing it.
+        if let TagoutState::NeedsReconcile { cause } = self.state.clone() {
+            self.mark_needs_reconcile(cause).map_err(|e| {
+                ServerError::new(
+                    ErrorCode::RecordFailed,
+                    format!(
+                        "the pending reconciliation could not be stored, so nothing was recorded: {}",
+                        e.message
+                    ),
+                )
+            })?;
+        }
+        match fs::remove_file(self.dir.join(TAGOUT_RESTORE_MARKER)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(ServerError::new(
+                    ErrorCode::RecordFailed,
+                    format!(
+                    "the tag-out restore marker could not be removed, so nothing was recorded: {e}"
+                ),
+                ))
+            }
+        }
         let at_ms = now_ms();
         self.transaction(true, |tx| {
             insert_event(
@@ -1280,6 +1389,173 @@ mod tests {
             tagout.check_write("p", "e3", "X").unwrap_err().code,
             ErrorCode::TagUnknown
         );
+    }
+
+    /// #490 owner: `tagout.db` and `tagout.revision` restored together from
+    /// one older backup agree, so only the restore entry stops writes.
+    #[test]
+    fn a_restored_pair_with_the_restore_entry_stops_writes_across_restarts() {
+        let dir = Dir::new();
+        let backup = Dir::new();
+        {
+            let mut tagout = Tagout::open(&dir.0);
+            tagout
+                .place(&place("p", "e1", &["T1"]), "u", P, &here())
+                .unwrap();
+        }
+        for file in [TAGOUT_DB, TAGOUT_REVISION_FILE] {
+            fs::copy(dir.0.join(file), backup.0.join(file)).unwrap();
+        }
+        {
+            let mut tagout = Tagout::open(&dir.0);
+            tagout
+                .place(&place("p", "e2", &["T2"]), "u", P, &here())
+                .unwrap();
+            // The restore entry on the running server: writes stop now.
+            tagout.mark_restore().unwrap();
+            assert_eq!(
+                tagout.state(),
+                &TagoutState::NeedsReconcile {
+                    cause: ReconcileCause::Restored
+                }
+            );
+            assert_eq!(
+                tagout.check_write("p", "e3", "X").unwrap_err().code,
+                ErrorCode::TagUnknown
+            );
+        }
+        // The older pair is restored: the two files agree.
+        for file in [TAGOUT_DB, TAGOUT_REVISION_FILE] {
+            fs::copy(backup.0.join(file), dir.0.join(file)).unwrap();
+        }
+        // Without the marker the pair would read ready (the case #490 is
+        // about); with it, every restart answers `tag_unknown`.
+        for _ in 0..2 {
+            let tagout = Tagout::open(&dir.0);
+            assert_eq!(
+                tagout.state(),
+                &TagoutState::NeedsReconcile {
+                    cause: ReconcileCause::Restored
+                }
+            );
+            // The tag of e2 placed after the backup is lost: only the
+            // reconciliation can bring it back, so nothing is clear.
+            assert_eq!(
+                tagout.check_write("p", "e2", "T2").unwrap_err().code,
+                ErrorCode::TagUnknown
+            );
+        }
+        let mut tagout = Tagout::open(&dir.0);
+        tagout
+            .confirm_reconciled("現場の札と照合した", "u", P, &here())
+            .unwrap();
+        assert!(!dir.0.join(TAGOUT_RESTORE_MARKER).exists());
+        assert_eq!(tagout.state(), &TagoutState::Ready);
+        drop(tagout);
+        assert_eq!(Tagout::open(&dir.0).state(), &TagoutState::Ready);
+    }
+
+    /// A restore without the server (or one that replaced the folder): the
+    /// procedure creates the empty marker by hand before the server starts.
+    #[test]
+    fn a_marker_made_by_hand_stops_writes_until_reconciled() {
+        let dir = Dir::new();
+        {
+            let mut tagout = Tagout::open(&dir.0);
+            tagout
+                .place(&place("p", "e1", &["T1"]), "u", P, &here())
+                .unwrap();
+        }
+        fs::write(dir.0.join(TAGOUT_RESTORE_MARKER), b"").unwrap();
+        let mut tagout = Tagout::open(&dir.0);
+        assert_eq!(
+            tagout.state(),
+            &TagoutState::NeedsReconcile {
+                cause: ReconcileCause::Restored
+            }
+        );
+        assert_eq!(
+            tagout.check_write("p", "e9", "X").unwrap_err().code,
+            ErrorCode::TagUnknown
+        );
+        // A marker that cannot be removed records nothing.
+        fs::remove_file(dir.0.join(TAGOUT_RESTORE_MARKER)).unwrap();
+        fs::create_dir(dir.0.join(TAGOUT_RESTORE_MARKER)).unwrap();
+        fs::write(dir.0.join(TAGOUT_RESTORE_MARKER).join("x"), b"").unwrap();
+        let error = tagout
+            .confirm_reconciled("照合した", "u", P, &here())
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::RecordFailed);
+        assert!(matches!(tagout.state(), TagoutState::NeedsReconcile { .. }));
+        assert_ne!(
+            kinds(&tagout).last(),
+            Some(&(TagEventKind::Reconciled, None))
+        );
+        fs::remove_dir_all(dir.0.join(TAGOUT_RESTORE_MARKER)).unwrap();
+        tagout
+            .confirm_reconciled("照合した", "u", P, &here())
+            .unwrap();
+        assert_eq!(tagout.state(), &TagoutState::Ready);
+    }
+
+    /// #505 Codex: the restore entry fell back to the marker alone (the
+    /// database still says ready) and the reconciliation's record fails
+    /// after the marker is removed: the pending state stored first keeps
+    /// writes stopped after a restart.
+    #[test]
+    fn a_failed_reconciliation_after_a_marker_only_restore_stays_pending() {
+        let dir = Dir::new();
+        {
+            let mut tagout = Tagout::open(&dir.0);
+            tagout
+                .place(&place("p", "e1", &["T1"]), "u", P, &here())
+                .unwrap();
+        }
+        fs::write(dir.0.join(TAGOUT_RESTORE_MARKER), b"").unwrap();
+        let mut tagout = Tagout::open(&dir.0);
+        assert!(matches!(tagout.state(), TagoutState::NeedsReconcile { .. }));
+        // As if the pending state could not be stored: the database says
+        // ready and only the marker holds.
+        Connection::open(dir.0.join(TAGOUT_DB))
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('state', 'ready')",
+                [],
+            )
+            .unwrap();
+        // The reconciliation's revision cannot be reserved.
+        let blocker = dir.0.join(TAGOUT_REVISION_TMP);
+        fs::create_dir(&blocker).unwrap();
+        fs::write(blocker.join("x"), b"").unwrap();
+        assert!(tagout
+            .confirm_reconciled("照合した", "u", P, &here())
+            .is_err());
+        // The marker is gone: what stops writes after the restart is the
+        // database's pending state stored first.
+        assert!(!dir.0.join(TAGOUT_RESTORE_MARKER).exists());
+        drop(tagout);
+        fs::remove_dir_all(&blocker).unwrap();
+        let tagout = Tagout::open(&dir.0);
+        assert!(matches!(tagout.state(), TagoutState::NeedsReconcile { .. }));
+        assert_eq!(
+            tagout.check_write("p", "e9", "X").unwrap_err().code,
+            ErrorCode::TagUnknown
+        );
+    }
+
+    #[test]
+    fn a_restore_marker_that_cannot_be_written_changes_nothing() {
+        let dir = Dir::new();
+        let mut tagout = Tagout::open(&dir.0);
+        fs::create_dir(dir.0.join(TAGOUT_RESTORE_TMP)).unwrap();
+        fs::write(dir.0.join(TAGOUT_RESTORE_TMP).join("x"), b"").unwrap();
+        assert_eq!(
+            tagout.mark_restore().unwrap_err().code,
+            ErrorCode::RecordFailed
+        );
+        assert_eq!(tagout.state(), &TagoutState::Ready);
+        drop(tagout);
+        assert_eq!(Tagout::open(&dir.0).state(), &TagoutState::Ready);
     }
 
     #[test]

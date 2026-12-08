@@ -44,7 +44,7 @@ use scada_host::operation_write::{NoServer, WriteRelay};
 use scada_server::{
     load_connection_setting, save_connection_setting, CertificateFingerprint, ConnectionMode,
     ConnectionSetting, EmbeddedHost, EnrollmentCode, HostPaths, HubWriter, LanApplied, LanListen,
-    NoServiceHost, ServerError, SharedKeys, TerminalClient, TerminalId, TerminalInfo,
+    NoServiceHost, ServerError, SharedKeys, TagoutState, TerminalClient, TerminalId, TerminalInfo,
     TerminalServerStatus, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
 };
 use serde::Serialize;
@@ -180,6 +180,14 @@ impl ServerHost {
     pub(crate) async fn reconcile(&self, note: &str) -> Result<(), ServerError> {
         match self.host.read().await.as_ref() {
             Some(host) => host.confirm_tagout_reconciled(note),
+            None => Err(self.missing()),
+        }
+    }
+
+    /// The tag-out's restore entry (the server's terminal, #490 owner).
+    pub(crate) async fn mark_restore(&self) -> Result<TagoutState, ServerError> {
+        match self.host.read().await.as_ref() {
+            Some(host) => host.mark_tagout_restore().await,
             None => Err(self.missing()),
         }
     }

@@ -466,6 +466,7 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             tagout::tagout_place,
             tagout::tagout_remove,
             tagout::server_tagout_reconcile,
+            tagout::server_tagout_restore,
             project::project_open,
             project::project_save,
             alarm::alarm_apply,

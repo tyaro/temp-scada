@@ -347,8 +347,14 @@ fn action_value(
     button_value(slot_type, &button["value"])
 }
 
-/// Whether a row's result stops the batch (§6 「止める条件」).
+/// Whether a row's result stops the batch (§6 「止める条件」). A row
+/// `tagged_out` does not (the tag is its equipment's, the batch goes on);
+/// `tag_unknown` does, whether the host's check or the server's relay
+/// answered it (the server cannot be trusted for any row, #315 T2).
 fn stops(result: &WriteResult) -> bool {
+    if result.reason.as_deref() == Some(reason::TAG_UNKNOWN) {
+        return true;
+    }
     match result.outcome {
         Outcome::Uncertain | Outcome::Stopped => true,
         Outcome::Refused => matches!(

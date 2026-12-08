@@ -14,12 +14,19 @@
 //! - `server_tagout_reconcile` (Editor only): records that the tags were
 //!   reconciled with the site, an operation of the server's terminal
 //!   (`not_embedded` on a shared terminal).
+//! - `server_tagout_restore` (Editor only): the restore entry (#490 owner,
+//!   T2). The profile is restored (or about to be) from a backup: the
+//!   server writes its restore marker and answers `tag_unknown` to every
+//!   write, across restarts, until `server_tagout_reconcile`. An operation
+//!   of the server's terminal (`not_embedded` on a shared terminal).
 //!
 //! A placement or removal that ends `unreachable` may still have been
 //! recorded: the window reads the list again before it says the tag holds
 //! or not (#489 owner).
 use scada_host::operation_write::{reason, tag_targets};
-use scada_server::{EquipmentTag, ErrorCode, PlaceTag, RemoveTag, ServerError, TagEvent, TagList};
+use scada_server::{
+    EquipmentTag, ErrorCode, PlaceTag, RemoveTag, ServerError, TagEvent, TagList, TagoutState,
+};
 use serde::Deserialize;
 use tauri::State;
 
@@ -82,6 +89,15 @@ pub async fn server_tagout_reconcile(
 ) -> Result<(), Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
     server.reconcile(&note).await.map_err(Guarded::Inner)
+}
+
+#[tauri::command]
+pub async fn server_tagout_restore(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+) -> Result<TagoutState, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    server.mark_restore().await.map_err(Guarded::Inner)
 }
 
 /// The placement the server records: the equipment's code and targets as
