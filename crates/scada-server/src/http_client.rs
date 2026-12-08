@@ -54,9 +54,11 @@ use crate::error::{ErrorBody, ErrorCode, ServerError};
 use crate::http::{
     CLOSE_UNKNOWN_TERMINAL, EVENTS_PATH, IDENTITY_PATH, REGISTER_PATH, STATUS_PATH,
     TAGOUT_CHECK_PATH, TAGOUT_HISTORY_PATH, TAGOUT_PATH, TAGOUT_PLACE_PATH, TAGOUT_REMOVE_PATH,
+    WRITES_PATH,
 };
 use crate::ids::ServiceId;
 use crate::launch::SharedTarget;
+use crate::relay::{WriteRequest, WriteResult, WRITE_SECTION_BOUND};
 use crate::tagout::{CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck};
 use crate::terminals::{
     unknown_terminal, EnrollmentCode, RegisterRequest, RegisterResponse, TerminalKey,
@@ -71,6 +73,13 @@ use crate::tls::{
 /// holds neither the host nor the reconnection loop (#486 owner, Codex).
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long a relayed write waits for the server's answer (S9b-5a): the
+/// write holding the server's gate ([`WRITE_SECTION_BOUND`]), this write's
+/// own section, and margin for waiting tag operations and the network.
+/// Past it the write is `write_uncertain`, never sent again.
+pub const WRITE_REQUEST_TIMEOUT: Duration =
+    Duration::from_secs(WRITE_SECTION_BOUND.as_secs() * 2 + 6);
+
 /// The client of a server reached over HTTP.
 #[derive(Debug, Clone)]
 pub struct HttpClient {
@@ -83,6 +92,7 @@ pub struct HttpClient {
     key: Option<TerminalKey>,
     http: reqwest::Client,
     timeout: Duration,
+    write_timeout: Duration,
 }
 
 impl HttpClient {
@@ -122,12 +132,19 @@ impl HttpClient {
             key: None,
             http,
             timeout: REQUEST_TIMEOUT,
+            write_timeout: WRITE_REQUEST_TIMEOUT,
         })
     }
 
     /// The same client with another request time limit (tests).
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// The same client with another time limit for a relayed write (tests).
+    pub fn with_write_timeout(mut self, timeout: Duration) -> Self {
+        self.write_timeout = timeout;
         self
     }
 
@@ -292,6 +309,51 @@ impl ServerClient for HttpClient {
         let mut url = self.url(TAGOUT_HISTORY_PATH);
         url.set_query(Some(&format!("limit={limit}")));
         self.keyed(reqwest::Method::GET, url, None::<&()>).await
+    }
+
+    /// The identity is checked first (unsent on failure). After the request
+    /// may have reached the server, a lost connection, a time out or an
+    /// answer that cannot be read is `write_uncertain` (design §6-4).
+    async fn write(&self, request: &WriteRequest) -> Result<WriteResult, ServerError> {
+        let key = self.key.as_ref().ok_or_else(unknown_terminal)?;
+        self.bounded(self.verify_identity()).await?;
+        let sent = async {
+            let response = self
+                .http
+                .post(self.url(WRITES_PATH))
+                .bearer_auth(key.as_str())
+                .json(request)
+                .send()
+                .await
+                .map_err(|e| {
+                    if is_certificate_refusal(&e) {
+                        certificate_mismatch(&self.base)
+                    } else if e.is_connect() {
+                        unreachable(e)
+                    } else {
+                        write_uncertain(e)
+                    }
+                })?;
+            let status = response.status();
+            let body = response.bytes().await.map_err(write_uncertain)?;
+            if status == StatusCode::OK {
+                return serde_json::from_slice(&body).map_err(write_uncertain);
+            }
+            match serde_json::from_slice::<ErrorBody>(&body) {
+                Ok(ErrorBody { error }) => Err(error),
+                Err(_) => Err(write_uncertain(format!(
+                    "HTTP {status} without the server's error envelope"
+                ))),
+            }
+        };
+        tokio::time::timeout(self.write_timeout, sent)
+            .await
+            .unwrap_or_else(|_| {
+                Err(write_uncertain(format!(
+                    "the server at {} did not answer the write in time",
+                    self.base
+                )))
+            })
     }
 }
 
@@ -505,6 +567,13 @@ pub(crate) fn connection_route(
 
 fn invalid(message: impl Into<String>) -> ServerError {
     ServerError::new(ErrorCode::InvalidSetting, message)
+}
+
+fn write_uncertain(e: impl std::fmt::Display) -> ServerError {
+    ServerError::new(
+        ErrorCode::WriteUncertain,
+        format!("the answer to the write was lost; whether the Hub applied it is unknown: {e}"),
+    )
 }
 
 fn unreachable(e: impl std::fmt::Display) -> ServerError {

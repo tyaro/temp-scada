@@ -7,6 +7,7 @@
 use crate::client::{InProcessClient, ServerClient};
 use crate::error::ServerError;
 use crate::http_client::HttpClient;
+use crate::relay::{WriteRequest, WriteResult};
 use crate::tagout::{CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck};
 
 /// The embedded or the shared client, with the same tag-out calls.
@@ -44,6 +45,13 @@ impl TerminalClient {
         match self {
             Self::Embedded(client) => client.check_write(request).await,
             Self::Shared(client) => client.check_write(request).await,
+        }
+    }
+
+    pub async fn write(&self, request: &WriteRequest) -> Result<WriteResult, ServerError> {
+        match self {
+            Self::Embedded(client) => client.write(request).await,
+            Self::Shared(client) => client.write(request).await,
         }
     }
 

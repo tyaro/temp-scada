@@ -332,6 +332,7 @@ async fn both_terminals_hear_of_tag_changes_and_not_of_notices() {
             reason: "点検中".into(),
         },
     )
+    .await
     .unwrap();
     changed(&mut a_tags).await;
     changed(&mut b_tags).await;

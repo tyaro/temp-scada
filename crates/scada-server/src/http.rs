@@ -16,6 +16,7 @@
 //! | `POST /api/v1/tagout/remove`       | `Authorization: Bearer <key>`  |
 //! | `POST /api/v1/tagout/check`        | `Authorization: Bearer <key>`  |
 //! | `GET /api/v1/tagout/history?limit` | `Authorization: Bearer <key>`  |
+//! | `POST /api/v1/writes`              | `Authorization: Bearer <key>`  |
 //!
 //! The tag-out routes (#315 T1b) record the terminal by the name the server
 //! registered it with. The key is checked from the request's head before the
@@ -54,6 +55,7 @@ use tokio::sync::watch;
 use crate::core::{Shared, Subscription};
 use crate::error::{ErrorCode, ServerError};
 use crate::ids::TerminalId;
+use crate::relay::{relay_write, WriteRequest, WriteResult};
 use crate::tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck,
 };
@@ -73,6 +75,7 @@ pub const TAGOUT_PLACE_PATH: &str = "/api/v1/tagout/place";
 pub const TAGOUT_REMOVE_PATH: &str = "/api/v1/tagout/remove";
 pub const TAGOUT_CHECK_PATH: &str = "/api/v1/tagout/check";
 pub const TAGOUT_HISTORY_PATH: &str = "/api/v1/tagout/history";
+pub const WRITES_PATH: &str = "/api/v1/writes";
 /// The rows of the history when the request names no `limit`.
 pub const DEFAULT_TAG_HISTORY_ROWS: u32 = 100;
 
@@ -98,6 +101,7 @@ fn routes(with_status: Router<Arc<Shared>>, core: &ServerCore) -> Router {
         .route(TAGOUT_REMOVE_PATH, post(remove_tag))
         .route(TAGOUT_CHECK_PATH, post(check_write))
         .route(TAGOUT_HISTORY_PATH, get(tag_history))
+        .route(WRITES_PATH, post(write))
         .with_state(core.shared())
 }
 
@@ -111,10 +115,14 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         | ErrorCode::TaggedOut
         | ErrorCode::AlreadyTagged
         | ErrorCode::TagChanged
+        | ErrorCode::AlreadyRelayed
         | ErrorCode::ProjectChanged => StatusCode::CONFLICT,
         ErrorCode::UnknownEquipment => StatusCode::NOT_FOUND,
         ErrorCode::AuthUnavailable => StatusCode::FORBIDDEN,
-        ErrorCode::TagUnknown => StatusCode::SERVICE_UNAVAILABLE,
+        ErrorCode::TagUnknown | ErrorCode::HubUnavailable | ErrorCode::SectionTimeout => {
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+        ErrorCode::WriteUncertain => StatusCode::BAD_GATEWAY,
         ErrorCode::RecordFailed => StatusCode::INTERNAL_SERVER_ERROR,
         ErrorCode::ServerStopped | ErrorCode::Unreachable => StatusCode::SERVICE_UNAVAILABLE,
         ErrorCode::AlreadyRunning
@@ -230,7 +238,7 @@ async fn place_tag(
     body: Result<Json<PlaceTag>, JsonRejection>,
 ) -> Result<Json<EquipmentTag>, ApiError> {
     let caller = Caller::Terminal(terminal);
-    Ok(Json(shared.place_tag(&caller, &json_body(body)?)?))
+    Ok(Json(shared.place_tag(&caller, &json_body(body)?).await?))
 }
 
 async fn remove_tag(
@@ -239,7 +247,7 @@ async fn remove_tag(
     body: Result<Json<RemoveTag>, JsonRejection>,
 ) -> Result<Json<EquipmentTag>, ApiError> {
     let caller = Caller::Terminal(terminal);
-    Ok(Json(shared.remove_tag(&caller, &json_body(body)?)?))
+    Ok(Json(shared.remove_tag(&caller, &json_body(body)?).await?))
 }
 
 async fn check_write(
@@ -248,6 +256,18 @@ async fn check_write(
     body: Result<Json<CheckWrite>, JsonRejection>,
 ) -> Result<Json<WriteCheck>, ApiError> {
     Ok(Json(shared.check_write(&json_body(body)?)?))
+}
+
+/// Relays a write (S9b-5a). The key is checked from the head before the
+/// body is read, as for the tag-out routes.
+async fn write(
+    State(shared): State<Arc<Shared>>,
+    Authenticated(terminal): Authenticated,
+    body: Result<Json<WriteRequest>, JsonRejection>,
+) -> Result<Json<WriteResult>, ApiError> {
+    let caller = Caller::Terminal(terminal);
+    let request = json_body(body)?;
+    Ok(Json(relay_write(shared, &caller, request).await?))
 }
 
 async fn tag_history(

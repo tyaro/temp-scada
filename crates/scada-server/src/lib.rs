@@ -11,7 +11,10 @@
 //! (design §3-6). Other computers reach the server only through the LAN
 //! listener ([`LanListener`], off unless enabled), over TLS with the
 //! server's self-signed certificate, which terminals pin by its SHA-256
-//! fingerprint (design §5.1, S9b-4a).
+//! fingerprint (design §5.1, S9b-4a). Writes go to the Hub through the
+//! server ([`ServerClient::write`], S9b-5a, design §6): under one
+//! server-wide gate with the tag operations, recorded in `relay.db` before
+//! they are sent.
 
 mod api;
 mod client;
@@ -27,6 +30,8 @@ mod launch;
 mod link;
 mod listen;
 mod profile;
+mod relay;
+mod relay_log;
 mod tagout;
 mod terminal_client;
 mod terminals;
@@ -39,8 +44,8 @@ pub use client::{EventStream, InProcessClient, InProcessEvents, ServerClient};
 pub use core::{ServerConfig, ServerCore, Subscription, DEFAULT_EVENT_CAPACITY};
 pub use cursor::{CursorStep, ResnapshotReason, SubscriptionCursor};
 pub use error::{ErrorBody, ErrorCode, ServerError};
-pub use http_client::{HttpClient, HttpEvents, REQUEST_TIMEOUT};
-pub use ids::{InstanceId, ServiceId, TagId, TerminalId};
+pub use http_client::{HttpClient, HttpEvents, REQUEST_TIMEOUT, WRITE_REQUEST_TIMEOUT};
+pub use ids::{InstanceId, RelayId, ServiceId, TagId, TerminalId};
 pub use lan::{LanListen, DEFAULT_LAN_PORT, LAN_LISTEN_FILE};
 pub use launch::{
     load_connection_setting, plan_launch, save_connection_setting, ConnectionMode,
@@ -54,6 +59,12 @@ pub use link::{
 };
 pub use listen::{LanListener, DEFAULT_LOOPBACK_PORT};
 pub use profile::{default_profile_dir, ServerProfile, SERVICE_FILE};
+pub use relay::{
+    on_behalf_of, HubAnswer, HubWrite, HubWriteFuture, HubWriter, RelayOutcome, RestHubWriter,
+    WriteRequest, WriteResult, WriteValue, HUB_WRITE_TIMEOUT, MAX_CORRELATION_ID_CHARS,
+    MAX_ON_BEHALF_OF_CHARS, RELAY_DB_BUSY_TIMEOUT, SECTION_TIMEOUT, WRITE_SECTION_BOUND,
+};
+pub use relay_log::{RelayRecord, INTERRUPTED, MAX_RELAY_RECORD_ROWS, RELAY_DB};
 pub use tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, ReconcileCause, RemoveTag, TagEvent, TagEventKind,
     TagList, TagTerminal, TagoutState, WriteCheck, EMBEDDED_TERMINAL_NAME, MAX_TAG_FIELD_CHARS,

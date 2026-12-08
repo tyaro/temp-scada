@@ -78,3 +78,86 @@ pub async fn serve_lan(core: &ServerCore) -> (LanListener, SharedTarget) {
     };
     (listener, target)
 }
+
+/// A Hub for the relay tests (S9b-5a): it records every write it is sent
+/// and answers `answer`, after a permit of `hold` when holding.
+pub struct MockHub {
+    pub calls: std::sync::Arc<std::sync::Mutex<Vec<scada_server::HubWrite>>>,
+    pub entered: std::sync::Arc<tokio::sync::Notify>,
+    pub hold: Option<std::sync::Arc<tokio::sync::Semaphore>>,
+    pub answer: scada_server::HubAnswer,
+}
+
+impl MockHub {
+    /// Answers at once: accepted with audit id 7.
+    pub fn accepting() -> Self {
+        Self {
+            calls: Default::default(),
+            entered: Default::default(),
+            hold: None,
+            answer: scada_server::HubAnswer::Accepted { audit_id: Some(7) },
+        }
+    }
+
+    /// Answers accepted after each permit added to `hold`.
+    pub fn holding() -> Self {
+        Self {
+            hold: Some(std::sync::Arc::new(tokio::sync::Semaphore::new(0))),
+            ..Self::accepting()
+        }
+    }
+
+    pub fn answering(answer: scada_server::HubAnswer) -> Self {
+        Self {
+            answer,
+            ..Self::accepting()
+        }
+    }
+
+    /// Lets one held write answer.
+    pub fn release(&self) {
+        self.hold.as_ref().expect("a holding hub").add_permits(1);
+    }
+
+    pub fn calls(&self) -> Vec<scada_server::HubWrite> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    /// A writer sharing this hub's record, hold and answer.
+    pub fn writer(&self) -> std::sync::Arc<dyn scada_server::HubWriter> {
+        std::sync::Arc::new(Self {
+            calls: self.calls.clone(),
+            entered: self.entered.clone(),
+            hold: self.hold.clone(),
+            answer: self.answer.clone(),
+        })
+    }
+}
+
+impl scada_server::HubWriter for MockHub {
+    fn write(&self, write: scada_server::HubWrite) -> scada_server::HubWriteFuture {
+        self.calls.lock().unwrap().push(write);
+        self.entered.notify_one();
+        let hold = self.hold.clone();
+        let answer = self.answer.clone();
+        Box::pin(async move {
+            if let Some(hold) = hold {
+                hold.acquire().await.expect("open").forget();
+            }
+            answer
+        })
+    }
+}
+
+/// A write request to `equipment` / `target` with this record id.
+pub fn write_request(equipment: &str, target: &str, id: &str) -> scada_server::WriteRequest {
+    scada_server::WriteRequest {
+        project_id: "project-1".into(),
+        project_digest: "sha256:0".into(),
+        equipment_id: equipment.into(),
+        target: target.into(),
+        value: scada_server::WriteValue::Num(1.5),
+        correlation_id: id.into(),
+        user: "山田".into(),
+    }
+}

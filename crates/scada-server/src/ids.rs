@@ -69,3 +69,8 @@ uuid_id!(
     /// A terminal registered with the server (design §3-6, S9b-3).
     TerminalId
 );
+
+uuid_id!(
+    /// One write relayed by the server (S9b-5a, design §6).
+    RelayId
+);
