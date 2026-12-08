@@ -32,11 +32,27 @@ cargo build --release --locked --features tauri/custom-protocol
 ### 2.2 Hyper-V の VM（B）
 
 1. Hyper-V を有効にする（管理者の PowerShell で `Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`、再起動）。
-2. Hyper-V マネージャーの「クイック作成」で Windows 11 の VM を作る（評価版のイメージでよい）。
+2. Windows 11 の VM を作る。Microsoft の Windows 11 のダウンロードのページから x64 のマルチエディション ISO（日本語）を落とし、ページに載っている SHA-256 と照合してから、管理者の PowerShell で次を実行する（既定: VM 名 `temp-scada-B`、置き場 `D:\Hyper-V`、第 2 世代・セキュアブート・vTPM、メモリ 4GB（動的・上限 6GB）、4 コア、ディスク 80GB（可変）、Default Switch）。
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\s9b-4c-create-vm.ps1 -IsoPath <ISO のパス>
+   ```
+
+   - 同じ名前の VM・ディスクが既にあれば何も変えずに止まる。
+   - **作成の途中で止まったとき**（vTPM・ゲスト サービス・DVD・起動のどこかで誤り）は、VM を消さずに同じ命令に `-Resume` を付けて流し直す。作りかけの VM が第 2 世代で、置き場とディスクがこのスクリプトの既定と同じこと、止まっていることを確かめてから、残りの設定を続ける（どの設定も、何度流しても同じ結果になる）。違えば何も変えずに止まる。動いていれば `Stop-VM -Name temp-scada-B -TurnOff` で止めてから。
+   - スクリプトは最後に VM を起動して vmconnect を開き、ホストから VM のキーボードへ Enter を送り続ける（ISO の「Press any key」は数秒で消え、vmconnect のキーが届かないことが多い。2026-12-08 の構築で確認）。**セットアップに進まず「Virtual Machine Boot Summary」が出たら**、`powershell -ExecutionPolicy Bypass -File scripts\s9b-4c-create-vm.ps1 -BootOnly` で起動し直す（設定は変えず、VM を電源から入れ直して Enter を送る）。
+   - ゲスト サービス（`Copy-VMFile` 用）が見つからない・有効にできないときは、警告を出して続け、最後の案内で exe を拡張セッションのクリップボードか共有フォルダーで写すよう案内する（手順 4）。
+   - セットアップは「プロダクト キーがありません」→ Windows 11 Pro → カスタム。アカウントの画面で `Shift+F10` → `start ms-cxh:localonly` でローカルの利用者を作れる。入れ終えたら DVD を外し、チェックポイント `clean-os` を取る（スクリプトの最後に命令を出す）。
+   - Hyper-V マネージャーの「クイック作成」でもよい（評価版のイメージでよい）。
+
 3. ネットワークのスイッチを選ぶ。
    - **Default Switch**（既定、設定が要らない）: VM は NAT の内側。A は `vEthernet (Default Switch)` のアドレスで VM から見える。**このアドレスはホストの再起動で変わる**ので、変わったら B の接続先の URL を入れ直す。
    - **外部スイッチ**（仮想スイッチ マネージャーで、A の物理の NIC に紐づけて作る）: VM が A と同じ LAN に出る。A の LAN の IP で接続する。アドレスが固定なら入れ直しは要らない。
-4. VM に `banto-scada-desktop.exe` を写す（拡張セッションのクリップボード、または共有フォルダー）。置き場はどこでもよい（例: `C:\temp-scada\banto-scada-desktop.exe`）。
+4. VM に `banto-scada-desktop.exe` を写す。スクリプトがゲスト サービスを「有効」と出したときは、ホストの管理者の PowerShell で `Copy-VMFile -Name temp-scada-B -SourcePath <exe> -DestinationPath C:\temp-scada\banto-scada-desktop.exe -CreateFullPath -FileSource Host`。「使えない」と出たときは、拡張セッションのクリップボードか共有フォルダーで写す。写したらチェックポイント `clean-<コミット>` を取り、試験の後はそこへ戻す。
+   - チェックポイントは動いている VM の状態ごと戻すので、IP も取った時点の割り当てのまま戻る（Default Switch のネットワークが変わっていると A に届かない。2026-12-08 に確認）。戻したら B で `ipconfig /release; ipconfig /renew` を行い、B の IP を調べ直す。
+   - **B の IP が変わったら、疎通を確かめる前に §2.3 の「B の IP が変わったとき」で A の規則の接続元を照合する**（試験の規則は B の IP に絞っているので、古い IP のままでは新しい B から届かない）。
+   - B の Windows は ping に応えるが、A は既定で ping に応えないことがあるので、疎通は ping でなく §2.3 の `Test-NetConnection <A の IP> -Port 8740` で確かめる。
+
 5. VM の Windows 11 には WebView2 が入っている。起動時に `VCRUNTIME140.dll` が無いと出たら、Microsoft の Visual C++ 再頒布可能パッケージ（x64）を入れる。
 
 ### 2.3 A の IP アドレスとファイアウォール
@@ -63,6 +79,20 @@ New-NetFirewallRule -Group $fwGroup -DisplayName "temp-scada server LAN (S9b-4c)
 - 外部スイッチを使うのは、隔離した試験用の LAN（他の機器の無いスイッチ）のときだけにする。会社・家庭の LAN に A の 8740 を出さない。
 - 片付けは**この組の規則だけ**を消す: `Get-NetFirewallRule -Group "temp-scada S9b-4c"` で 1 件だけであることを確かめ、`Remove-NetFirewallRule -Group "temp-scada S9b-4c"`。名前で検索して消さない（既存の運用の規則を巻き込むため、#500 オーナー）。
 - 初めて待ち受けたときに Windows の「アクセスを許可する」の窓が出たら、**許可せずに**閉じる。誤って許可してしまったときは、その旨と時刻を記録に書き、規則は消さずにオーナーに相談する（名前が似ているだけの既存の規則と見分けられないため）。
+
+**B の IP が変わったとき**（チェックポイントへ戻した、`ipconfig /renew` をした、ホストを再起動した）は、疎通を確かめる前に次の 3 つを照合する（#501 オーナー）。物理の LAN へ開いたり、接続元を広げたりはしない。
+
+1. A の今の IP（A で `Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias "vEthernet (Default Switch)"`）と、B の接続の設定の URL（`https://<A の IP>:8740`）が合っている。合わなければ B の Editor で URL を直す。
+2. B の今の IP（B で `Get-NetIPAddress -AddressFamily IPv4`）を調べる。
+3. A の試験の規則の接続元を見て、B の今の IP と違えば、**試験の組の 1 件だけ**を書き換える（A の管理者の PowerShell）:
+
+   ```powershell
+   $fwGroup = "temp-scada S9b-4c"
+   $rules = @(Get-NetFirewallRule -Group $fwGroup)
+   if ($rules.Count -ne 1) { throw "$fwGroup の規則が $($rules.Count) 件です（1 件のはず）" }
+   $rules[0] | Get-NetFirewallAddressFilter | Select-Object RemoteAddress   # 今の接続元
+   $rules[0] | Get-NetFirewallAddressFilter | Set-NetFirewallAddressFilter -RemoteAddress <B の今の IP>
+   ```
 
 疎通の確かめ（B の PowerShell、A の LAN の待ち受けを有効にした後）:
 
@@ -174,31 +204,32 @@ try {
 
 実施日・版（`work` のコミット）・A と B の Windows の版・スイッチの種類（Default Switch／外部）・退避先を書いてから、段ごとに「合格」か、合わなかった内容を書く。**登録の符号・端末の鍵は記録に書かない**（端末の id・指紋・serviceId は書いてよい）。途中で不合格になったら確認はそこで止めてよいが、段 20 の後片付けは必ず行う。
 
-- 実施日:
-- 版:
-- A:
-- B:
-- スイッチ:
-- 退避先:
+- 実施日: 2026-12-08（02:22〜02:48、日本時間）
+- 版: `919e012c`（A・B とも同じ配布版のビルド）
+- A: Windows 11 Pro 26300（ホスト、既存の利用者で退避と復元）
+- B: Windows 11 Pro 26300（Hyper-V の VM `temp-scada-B`、チェックポイント `clean-919e012c` から）
+- スイッチ: Default Switch（A `172.25.0.1`、B `172.25.12.36`）
+- 退避先: `%LOCALAPPDATA%\temp-scada-backup-20261208-021518-s9b4c`（移した項目なし。3 項目とも元から無かった。試験で作ったものは `…-result` へ）
 
-| 段  | 結果 |
-| --- | ---- |
-| 1   |      |
-| 2   |      |
-| 3   |      |
-| 4   |      |
-| 5   |      |
-| 6   |      |
-| 7   |      |
-| 8   |      |
-| 9   |      |
-| 10  |      |
-| 11  |      |
-| 12  |      |
-| 13  |      |
-| 14  |      |
-| 15  |      |
-| 16  |      |
-| 17  |      |
-| 18  |      |
-| 19  |      |
+| 段  | 結果                                                                                                                                                                                |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 合格                                                                                                                                                                                |
+| 2   | 合格（`0.0.0.0:8740` と loopback `127.0.0.1:8731` で待ち受け。Windows の許可の窓は出ず、exe 向けの規則も増えていない）                                                              |
+| 3   | 合格（`TcpTestSucceeded : True`。ping は A が応えないので失敗するが想定どおり）                                                                                                     |
+| 4   | 合格                                                                                                                                                                                |
+| 5   | 合格                                                                                                                                                                                |
+| 6   | 合格（指紋の最後の 1 組を `77` に変えた。気づき: 理由の日本語の下に server の英語の message「register this terminal with a code issued on the server」がそのまま出る）              |
+| 7   | 合格（「接続先の証明書が違います（符号は送っていません）」。A の一覧は増えず、`terminals.json` も作られない）                                                                       |
+| 8   | 合格（端末 id `01a2518f-67d7-72b3-867a-a522bd965f05`、A の一覧は `B-VM` の 1 行で接続中）                                                                                           |
+| 9   | 合格（Runtime は `examples/demo-water.project.json`。上端は「server: 接続中（172.25.0.1:8740）」「札 0」）                                                                          |
+| 10  | 合格（指紋が `C1:AB:…:8F:76` から `62:17:…:D5:19` へ。B は「server: 証明書が違う」「札: 確かめられません」、A の一覧で未接続）                                                      |
+| 11  | 合格（再登録なしで接続中に戻り、A の一覧は 1 行のまま同じ端末 id）                                                                                                                  |
+| 12  | 合格                                                                                                                                                                                |
+| 13  | 合格                                                                                                                                                                                |
+| 14  | 合格                                                                                                                                                                                |
+| 15  | 合格                                                                                                                                                                                |
+| 16  | 合格（終了の後、A のプロセスと 8740・8731 の待ち受けは残らない。B は「server: 未接続」。札は一時的に「札: 確認中」と出てから「札: 確かめられません」になった）                      |
+| 17  | 合格                                                                                                                                                                                |
+| 18  | 合格                                                                                                                                                                                |
+| 19  | 合格（B の窓に失効の理由と再登録の案内。失効の後 30 秒の観察で B からの新しい接続は無い。気づき: 失効の前からの TCP の接続 4 本が使われないまま開いている）                         |
+| 20  | 合格（A は §2.4 の復元で 3 項目を `…-result` へ移し、置き場に残らない。組 `temp-scada S9b-4c` の規則は 0 件、exe 向けの規則も無い。B は `clean-919e012c` へ戻し、登録の鍵も消えた） |
