@@ -101,7 +101,7 @@ S0／S1のDesign Domain・正式Project layout・型／参照整合性・revisio
 
 S9b の続き（2026-12-08 ユーザーの決定、未実装）: [scada-server と端末のつなぎ方](../design/runtime/scada-server-terminal-connection.md) §7 の順に、読取りの中継 → 見つける仕組み → 承認の画面 → ブラウザの端末を小さな PR で進める。
 
-上流スナップショットとの差分（2026-12-02 記録）: 上流 scada-design §11.6・§21 S10 は Alarm Engine の host を SCADA server core としているが、2026-11-24 のオーナー決定（#725）で運転の警報は別の警報サーバーが持つ。2026-12-02 に承認された細部（発生元の値・定義の持ち主・ACK の認可・端末の音・記録計の印）は[影響の洗い出し](../reviews/alarm-server-decision-impact-2026-11-25.md)§4a。スナップショットは編集しない。Design DomainはCore v1、Design APIのREST／OpenAPI公開は後続。現行のローカル読取プレビューを正式Runtimeの完成とはしない。
+上流スナップショットとの差分（2026-12-02 記録）: 上流 scada-design §11.6・§21 S10 は Alarm Engine の host を SCADA server core としているが、2026-11-24 のオーナー決定（#725）で運転の警報は別の警報サーバーが持つ。2026-12-02 に承認された細部（発生元の値・定義の持ち主・ACK の認可・端末の音・記録計の印）は[影響の洗い出し](../reviews/alarm-server-decision-impact-2026-11-25.md)§4a。2026-12-09 のオーナー決定で、長期の履歴の「ChronoGazer の役目」はヒストリアンの部品（`crates/banto-historian`、ChronoGazer と後で SCADA Host が組み込む）の役目と読み替えた（同 §1a）。スナップショットは編集しない。Design DomainはCore v1、Design APIのREST／OpenAPI公開は後続。現行のローカル読取プレビューを正式Runtimeの完成とはしない。
 
 ### Core v1の残り（2026-11-19、上流草案との比較）
 
