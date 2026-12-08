@@ -7,9 +7,9 @@ use std::fs;
 use std::time::Duration;
 
 use scada_server::{
-    Caller, ErrorCode, HttpClient, HubAnswer, PlaceTag, RelayOutcome, ServerClient, ServerConfig,
-    ServerCore, TagoutState, WriteValue, EMBEDDED_TERMINAL_NAME, INTERRUPTED, SECTION_TIMEOUT,
-    TAGOUT_DB,
+    Caller, ErrorCode, HttpClient, HubAnswer, PlaceTag, RelayOutcome, RemoveTag, ServerClient,
+    ServerConfig, ServerCore, TagoutState, WriteValue, EMBEDDED_TERMINAL_NAME, INTERRUPTED,
+    SECTION_TIMEOUT, TAGOUT_DB,
 };
 use support::{serve, target, write_request, MockHub, TempProfile};
 
@@ -380,4 +380,151 @@ async fn an_unreachable_server_gets_no_write() {
         .await
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::Unreachable);
+}
+
+/// Registers a terminal with `core` (served at a loopback URL) and returns
+/// its caller.
+async fn registered_terminal(core: &ServerCore) -> Caller {
+    let url = serve(core).await;
+    let code = core.issue_enrollment_code().unwrap();
+    let registered = HttpClient::new(&target(core, &url))
+        .unwrap()
+        .register(&code, "B 端末")
+        .await
+        .unwrap();
+    Caller::Terminal(registered.terminal_id)
+}
+
+#[tokio::test]
+async fn a_write_whose_terminal_is_revoked_while_waiting_sends_nothing() {
+    let profile = TempProfile::new();
+    let core = std::sync::Arc::new(ServerCore::start(profile.config()).unwrap());
+    let caller = registered_terminal(&core).await;
+    let Caller::Terminal(terminal_id) = caller.clone() else {
+        unreachable!()
+    };
+    let hub = MockHub::holding();
+    core.set_hub_writer(Some(hub.writer()));
+    let first = core.client();
+    let first = tokio::spawn(async move { first.write(&write_request("e9", "T9", "w-0")).await });
+    until_entered(&hub).await;
+
+    let queued = {
+        let core = std::sync::Arc::clone(&core);
+        tokio::spawn(async move { core.write(&caller, write_request("e1", "T1", "b-1")).await })
+    };
+    until_waiting(&core, 0, 1).await;
+    core.revoke_terminal(terminal_id).unwrap();
+    hub.release();
+    first.await.unwrap().expect("first write");
+
+    let error = queued.await.unwrap().unwrap_err();
+    assert_eq!(error.code, ErrorCode::UnknownTerminal);
+    let calls = hub.calls();
+    assert_eq!(calls.len(), 1, "only the first write reached the Hub");
+    assert_eq!(calls[0].correlation_id, "w-0");
+    // Not recorded: the server does not know who asked.
+    assert_eq!(core.write_records(10).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_tag_operation_whose_terminal_is_revoked_while_waiting_changes_no_tag() {
+    let profile = TempProfile::new();
+    let core = std::sync::Arc::new(ServerCore::start(profile.config()).unwrap());
+    let caller = registered_terminal(&core).await;
+    let Caller::Terminal(terminal_id) = caller.clone() else {
+        unreachable!()
+    };
+    let placed = core.place_tag(&caller, &place("e1", &[])).await.unwrap();
+    let hub = MockHub::holding();
+    core.set_hub_writer(Some(hub.writer()));
+    let first = core.client();
+    let first = tokio::spawn(async move { first.write(&write_request("e9", "T9", "w-0")).await });
+    until_entered(&hub).await;
+
+    let place_queued = {
+        let core = std::sync::Arc::clone(&core);
+        let caller = caller.clone();
+        tokio::spawn(async move { core.place_tag(&caller, &place("e2", &[])).await })
+    };
+    let remove_queued = {
+        let core = std::sync::Arc::clone(&core);
+        let remove = RemoveTag {
+            project_id: "project-1".into(),
+            equipment_id: "e1".into(),
+            tag_id: placed.id,
+            reason: None,
+        };
+        tokio::spawn(async move { core.remove_tag(&caller, &remove).await })
+    };
+    until_waiting(&core, 2, 0).await;
+    core.revoke_terminal(terminal_id).unwrap();
+    hub.release();
+    first.await.unwrap().expect("first write");
+
+    let error = place_queued.await.unwrap().unwrap_err();
+    assert_eq!(error.code, ErrorCode::UnknownTerminal);
+    let error = remove_queued.await.unwrap().unwrap_err();
+    assert_eq!(error.code, ErrorCode::UnknownTerminal);
+    let tags = core.tags().unwrap().tags;
+    assert_eq!(tags.len(), 1, "the tag of e1 stays and e2 gets none");
+    assert_eq!(tags[0].id, placed.id);
+    assert_eq!(core.tag_history(10).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_write_whose_record_runs_past_the_bound_is_refused_unsent() {
+    let profile = TempProfile::new();
+    let bound = Duration::from_millis(200);
+    let core = ServerCore::start(short_bound(&profile, bound)).unwrap();
+    let hub = MockHub::accepting();
+    core.set_hub_writer(Some(hub.writer()));
+    // The `pending` row is written slower than the whole bound.
+    core.set_record_delays(bound + Duration::from_millis(100), Duration::ZERO);
+
+    let error = core
+        .client()
+        .write(&write_request("e1", "T1", "a-1"))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::SectionTimeout);
+    assert!(hub.calls().is_empty(), "no Hub request after the bound");
+    let records = core.write_records(10).unwrap();
+    assert_eq!(records[0].outcome, RelayOutcome::Refused);
+    assert_eq!(records[0].reason.as_deref(), Some(SECTION_TIMEOUT));
+}
+
+#[tokio::test]
+async fn the_gate_is_free_while_the_closing_record_is_written() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let hub = MockHub::holding();
+    core.set_hub_writer(Some(hub.writer()));
+    // Finishing the row is slow; the gate must not wait for it.
+    core.set_record_delays(Duration::ZERO, Duration::from_secs(4));
+    let a = core.client();
+    let mut write = tokio::spawn(async move { a.write(&write_request("e1", "T1", "a-1")).await });
+    until_entered(&hub).await;
+    let b = core.client();
+    let tag = tokio::spawn(async move { b.place_tag(&place("e2", &[])).await });
+    until_waiting(&core, 1, 0).await;
+
+    hub.release();
+    tokio::time::timeout(Duration::from_secs(3), tag)
+        .await
+        .expect("the tag was established while the row was being finished")
+        .unwrap()
+        .expect("tag");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(10), &mut write)
+            .await
+            .is_err(),
+        "the answer waits for the closing record"
+    );
+    let result = write.await.unwrap().expect("write");
+    assert_eq!(result.outcome, RelayOutcome::Accepted);
+    assert_eq!(
+        core.write_records(10).unwrap()[0].outcome,
+        RelayOutcome::Accepted
+    );
 }

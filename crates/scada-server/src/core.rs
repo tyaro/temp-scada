@@ -13,7 +13,7 @@ use crate::ids::{InstanceId, ServiceId, TerminalId};
 use crate::lan::{self, LanListen};
 use crate::profile::ServerProfile;
 use crate::relay::{
-    self, GatePass, HubWriter, Turn, WriteGate, WriteRequest, WriteResult, WriterSlot,
+    self, GatePass, HubWriter, RecordDelays, Turn, WriteGate, WriteRequest, WriteResult, WriterSlot,
 };
 use crate::relay_log::{RelayLog, RelayRecord};
 use crate::tagout::{
@@ -86,6 +86,8 @@ pub(crate) struct Shared {
     // The server's Hub writer; none refuses writes with `hub_unavailable`.
     hub_writer: WriterSlot,
     write_section_bound: Duration,
+    // Test-only delays standing in for a slow relay record (S9b-5a).
+    record_delays: Mutex<RecordDelays>,
     // Set before `live` is cleared; subscriptions check it so that a stop
     // also discards the events they have not read yet.
     stopped: Arc<AtomicBool>,
@@ -142,6 +144,7 @@ impl ServerCore {
             relay: Mutex::new(relay),
             hub_writer: WriterSlot::default(),
             write_section_bound: config.write_section_bound,
+            record_delays: Mutex::new(RecordDelays::default()),
             stopped: Arc::new(AtomicBool::new(false)),
         });
         Ok(Self {
@@ -255,6 +258,20 @@ impl ServerCore {
     /// terminal.
     pub fn write_records(&self, limit: u32) -> Result<Vec<RelayRecord>, ServerError> {
         self.shared.lock_relay().records(limit)
+    }
+
+    /// Makes the relay's record steps slow (tests): `before_send` after the
+    /// `pending` row, `before_finish` before the row is finished.
+    #[doc(hidden)]
+    pub fn set_record_delays(&self, before_send: Duration, before_finish: Duration) {
+        *self
+            .shared
+            .record_delays
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = RecordDelays {
+            before_send,
+            before_finish,
+        };
     }
 
     /// Tag operations and writes waiting for the write gate now (tests).
@@ -609,6 +626,10 @@ impl Shared {
         self.write_section_bound
     }
 
+    pub(crate) fn record_delays(&self) -> RecordDelays {
+        *self.record_delays.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub(crate) fn lock_relay(&self) -> MutexGuard<'_, RelayLog> {
         self.relay.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -632,8 +653,12 @@ impl Shared {
         caller: &Caller,
         request: &PlaceTag,
     ) -> Result<EquipmentTag, ServerError> {
-        let terminal = self.tag_terminal(caller)?;
+        self.tag_terminal(caller)?;
         let _pass = self.tag_turn().await;
+        // Checked again under the gate: a terminal revoked (or a core
+        // stopped) while waiting changes no tag.
+        self.running()?;
+        let terminal = self.tag_terminal(caller)?;
         let mut tagout = self.open_tagout()?;
         let tag = tagout.place(request, UNAUTHENTICATED_USER, self.phase(), &terminal)?;
         let _ = self.change(StateChange::TagPlaced { tag: tag.clone() });
@@ -645,8 +670,10 @@ impl Shared {
         caller: &Caller,
         request: &RemoveTag,
     ) -> Result<EquipmentTag, ServerError> {
-        let terminal = self.tag_terminal(caller)?;
+        self.tag_terminal(caller)?;
         let _pass = self.tag_turn().await;
+        self.running()?;
+        let terminal = self.tag_terminal(caller)?;
         let mut tagout = self.open_tagout()?;
         let tag = tagout.remove(request, UNAUTHENTICATED_USER, self.phase(), &terminal)?;
         let _ = self.change(StateChange::TagRemoved { tag_id: tag.id });

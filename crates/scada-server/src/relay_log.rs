@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{ErrorCode, ServerError};
 use crate::ids::RelayId;
-use crate::relay::{RelayOutcome, WriteRequest, WriteValue};
+use crate::relay::{RelayOutcome, WriteRequest, WriteValue, RELAY_DB_BUSY_TIMEOUT};
 use crate::tagout::TagTerminal;
 
 /// The relay record in the profile directory.
@@ -305,6 +305,15 @@ impl StoredRow {
 /// Opens (or creates) the database and finishes the rows a stopped run
 /// left `pending`.
 fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
+    let conn = open_file(dir)?;
+    // A locked record fails well within the section bound (§6-8).
+    conn.busy_timeout(RELAY_DB_BUSY_TIMEOUT)
+        .map_err(|e| record_failed(&e))?;
+    finish_interrupted(&conn)?;
+    Ok(conn)
+}
+
+fn open_file(dir: &Path) -> Result<Connection, ServerError> {
     let path = dir.join(RELAY_DB);
     let exists = path
         .try_exists()
@@ -329,13 +338,18 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
             format!("{RELAY_DB} has an unsupported schema version {version}"),
         ));
     }
+    Ok(conn)
+}
+
+/// Finishes the rows a stopped run left `pending`.
+fn finish_interrupted(conn: &Connection) -> Result<(), ServerError> {
     conn.execute(
         "UPDATE relay_writes SET outcome = 'uncertain', reason = ?1, finished_at_ms = ?2 \
          WHERE outcome = 'pending'",
         params![INTERRUPTED, ms(now_ms())],
     )
     .map_err(|e| record_failed(&e))?;
-    Ok(conn)
+    Ok(())
 }
 
 fn create_schema(conn: &Connection) -> Result<(), ServerError> {

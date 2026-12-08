@@ -119,7 +119,9 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         | ErrorCode::ProjectChanged => StatusCode::CONFLICT,
         ErrorCode::UnknownEquipment => StatusCode::NOT_FOUND,
         ErrorCode::AuthUnavailable => StatusCode::FORBIDDEN,
-        ErrorCode::TagUnknown | ErrorCode::HubUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+        ErrorCode::TagUnknown | ErrorCode::HubUnavailable | ErrorCode::SectionTimeout => {
+            StatusCode::SERVICE_UNAVAILABLE
+        }
         ErrorCode::WriteUncertain => StatusCode::BAD_GATEWAY,
         ErrorCode::RecordFailed => StatusCode::INTERNAL_SERVER_ERROR,
         ErrorCode::ServerStopped | ErrorCode::Unreachable => StatusCode::SERVICE_UNAVAILABLE,

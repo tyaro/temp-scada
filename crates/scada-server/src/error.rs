@@ -82,6 +82,10 @@ pub enum ErrorCode {
     /// The terminal already asked a write with this correlation id; the
     /// server never sends a write twice (S9b-5a).
     AlreadyRelayed,
+    /// The write's section under the gate ran out before the Hub request
+    /// could start (a slow relay record), so the write was not sent
+    /// (S9b-5a, design §6-8).
+    SectionTimeout,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -117,6 +121,7 @@ impl ErrorCode {
             Self::HubUnavailable => "hub_unavailable",
             Self::WriteUncertain => "write_uncertain",
             Self::AlreadyRelayed => "already_relayed",
+            Self::SectionTimeout => "section_timeout",
             Self::Internal => "internal",
         }
     }

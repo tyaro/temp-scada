@@ -13,12 +13,19 @@
 //!    section bound runs out** (§6-2): never released when the request is
 //!    merely queued, created or sent.
 //!
-//! The section (rows 3–4) is bounded by [`WRITE_SECTION_BOUND`] on the
-//! server's monotonic clock; past it the write is closed `uncertain`
-//! (`section_timeout`), as the Hub may still apply it. Once a write holds
-//! the gate it runs in its own task, so a terminal that goes away cannot
-//! cut the section short. A write still waiting for the gate when its
-//! terminal goes away is never sent.
+//! The section is bounded by [`WRITE_SECTION_BOUND`] on the server's
+//! monotonic clock from the gate's entry. No Hub request starts after the
+//! bound: a write whose record ran past it is closed `refused`
+//! (`section_timeout`) unsent. A request in progress at the bound is closed
+//! `uncertain` (`section_timeout`), as the Hub may still apply it. The gate
+//! is released when the Hub answers or the bound runs out, and the closing
+//! record is written outside it; so the gate is held at most the bound plus
+//! one record statement in progress, itself bounded by
+//! [`RELAY_DB_BUSY_TIMEOUT`]. Once a write holds the gate it runs in its
+//! own task, so a terminal that goes away cannot cut the section short. A
+//! write still waiting for the gate when its terminal goes away is never
+//! sent, and the terminal is checked again under the gate: one revoked
+//! (or a core stopped) while waiting sends nothing.
 //!
 //! Tag placements and removals wait only for the write holding the gate,
 //! then go before every waiting write; no write starts while one waits.
@@ -39,7 +46,7 @@ use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
 use crate::ids::RelayId;
 use crate::relay_log::NewRow;
-use crate::tagout::{valid_field, Caller, CheckWrite, TagTerminal, WriteCheck};
+use crate::tagout::{valid_field, Caller, CheckWrite, WriteCheck};
 
 /// The Hub write timeout the server's writer is made with, the same as a
 /// terminal's write today (`scada_host::operation_write::WRITE_TIMEOUT`).
@@ -49,6 +56,19 @@ pub const HUB_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 /// row, the Hub request and its answer. The Hub write timeout plus 2 s for
 /// the record. A write blocks a tag operation for at most this long.
 pub const WRITE_SECTION_BOUND: Duration = Duration::from_secs(12);
+
+/// How long a relay record statement waits for a locked `relay.db` before
+/// it fails (`record_failed`), well below [`WRITE_SECTION_BOUND`]: a blocked
+/// record holds the gate at most this long past the bound.
+pub const RELAY_DB_BUSY_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Test-only delays of the record steps of the relay (see
+/// [`crate::ServerCore::set_record_delays`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct RecordDelays {
+    pub(crate) before_send: Duration,
+    pub(crate) before_finish: Duration,
+}
 
 /// The longest `on_behalf_of` the Hub accepts.
 pub const MAX_ON_BEHALF_OF_CHARS: usize = 128;
@@ -350,11 +370,19 @@ pub(crate) async fn relay_write(
     request: WriteRequest,
 ) -> Result<WriteResult, ServerError> {
     valid_request(&request)?;
-    let terminal = shared.tag_terminal(caller)?;
+    // Refused early, before waiting; checked again under the gate.
+    shared.tag_terminal(caller)?;
     shared.running()?;
     let pass = shared.write_gate().enter(Turn::Write).await;
+    let started = Instant::now();
     // From here the section runs to its end whatever happens to the caller.
-    let section = tokio::spawn(section(Arc::clone(&shared), terminal, request, pass));
+    let section = tokio::spawn(section(
+        Arc::clone(&shared),
+        caller.clone(),
+        request,
+        pass,
+        started,
+    ));
     match section.await {
         Ok(result) => result,
         Err(_) => Err(ServerError::new(
@@ -366,11 +394,15 @@ pub(crate) async fn relay_write(
 
 async fn section(
     shared: Arc<Shared>,
-    terminal: TagTerminal,
+    caller: Caller,
     request: WriteRequest,
-    _pass: GatePass,
+    pass: GatePass,
+    started: Instant,
 ) -> Result<WriteResult, ServerError> {
+    // The terminal is checked again under the gate: one revoked (or a core
+    // stopped) while the write waited sends nothing.
     shared.running()?;
+    let terminal = shared.tag_terminal(&caller)?;
     if shared
         .lock_relay()
         .seen(&terminal, &request.correlation_id)?
@@ -429,7 +461,6 @@ async fn section(
         ));
     };
     // (b) The row before the send, inside the bounded section.
-    let started = Instant::now();
     let on_behalf_of = on_behalf_of(&request.user, &terminal.name);
     shared.lock_relay().insert_pending(&NewRow {
         id,
@@ -437,8 +468,29 @@ async fn section(
         request: &request,
         on_behalf_of: Some(&on_behalf_of),
     })?;
-    // (c) The Hub request, until its answer or the bound.
+    let delays = shared.record_delays();
+    if !delays.before_send.is_zero() {
+        tokio::time::sleep(delays.before_send).await;
+    }
+    // (c) The Hub request, until its answer or the bound. No request starts
+    // once the bound has run out (a slow record): the row is closed unsent.
     let remaining = shared.section_bound().saturating_sub(started.elapsed());
+    if remaining.is_zero() {
+        drop(pass);
+        let closed = shared.lock_relay().finish(
+            id,
+            RelayOutcome::Refused,
+            Some(ErrorCode::SectionTimeout.as_str()),
+            None,
+        );
+        if let Err(error) = closed {
+            eprintln!("scada-server: the refusal of relay {id} could not be recorded: {error}");
+        }
+        return Err(ServerError::new(
+            ErrorCode::SectionTimeout,
+            "the write's section ran out before the Hub request; the write was not sent",
+        ));
+    }
     let send = writer.write(HubWrite {
         target: request.target.clone(),
         value: request.value.clone(),
@@ -458,8 +510,14 @@ async fn section(
         }
         HubAnswer::Uncertain { reason } => (RelayOutcome::Uncertain, Some(reason), None),
     };
-    // The answer stands even if it cannot be stored: the row then stays
-    // `pending` and is finished `uncertain` at the next start.
+    // The gate is freed as soon as the Hub answers or the bound runs out;
+    // the closing record is written outside it. The answer stands even if
+    // it cannot be stored: the row then stays `pending` and is finished
+    // `uncertain` at the next start.
+    drop(pass);
+    if !delays.before_finish.is_zero() {
+        tokio::time::sleep(delays.before_finish).await;
+    }
     if let Err(error) = shared
         .lock_relay()
         .finish(id, outcome, reason.as_deref(), audit_id)
