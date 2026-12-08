@@ -244,6 +244,7 @@ async fn runtime_hub_connect(
     state: State<'_, NativeHost>,
     alarm: State<'_, alarm::AlarmState>,
     server: State<'_, server::ServerHost>,
+    operations: State<'_, operation::OperationState>,
 ) -> Result<HubStatus, app_mode::Guarded<RuntimeHubFailure>> {
     mode.require_runtime()?;
     let status = reconnect(&state, &alarm, |bootstrap| async move {
@@ -254,8 +255,9 @@ async fn runtime_hub_connect(
     })
     .await;
     // Runtime's Hub connection applies the saved record to the server's
-    // reader (PR-R3, §7.1 の 5, #516 owner); Runtime issues no key for it.
-    operation::give_server_reader(&server, &state).await;
+    // reader and writer (PR-R3, PR-E1, §7.1 の 5, #516 owner); Runtime
+    // issues no key for it.
+    operation::apply_hub_record(&operations, &server, &state).await;
     let status =
         status.map_err(|reason| app_mode::Guarded::Inner(RuntimeHubFailure::Failed(reason)))?;
     match status {
@@ -753,29 +755,24 @@ fn main() {
             app.manage(recording_runtime);
             app.manage(recording);
             let mode = app.state::<AppMode>();
-            // S9b-5c: an Editor's server has no writer; its status says so.
-            if mode.require_editor().is_ok() {
-                tauri::async_runtime::block_on(app.state::<server::ServerHost>().note_editor());
-            }
             // Runtime reads its Project once, here (design §6).
             app.manage(runtime::StartupProject::load(&mode));
             app.manage(tauri::async_runtime::block_on(
                 operation::OperationState::open(
-                    &mode,
                     local_data_dir(),
                     scada_host::local_write_key_store(),
                 ),
             ));
-            // S9b-5b: the server's Hub writer from the write key (the
-            // server's terminal), or the shared terminal's old key deleted.
+            // S9b-5b: the shared terminal's old write key deleted.
             tauri::async_runtime::block_on(operation::start_server_key(
                 &app.state::<operation::OperationState>(),
                 &app.state::<server::ServerHost>(),
-                &app.state::<NativeHost>(),
             ));
-            // PR-R3: the server's Hub reader from the saved Hub record, in
-            // both modes (inside the runtime: its Hub watch starts there).
-            tauri::async_runtime::block_on(operation::give_server_reader(
+            // PR-R3, PR-E1: the saved Hub record applied to the server, its
+            // reader and its writer (the write key) from one copy, in both
+            // modes (inside the runtime: its Hub watch starts there).
+            tauri::async_runtime::block_on(operation::apply_hub_record(
+                &app.state::<operation::OperationState>(),
                 &app.state::<server::ServerHost>(),
                 &app.state::<NativeHost>(),
             ));

@@ -209,13 +209,15 @@ fn a_write_without_the_record_is_record_failed_and_unrecorded() {
     assert_eq!(result["recordId"], Value::Null);
 }
 
-/// Editor mode opens no record and refuses the command by mode.
+/// Editor mode opens the record too (PR-E1: its server relays writes with
+/// the write key the record names) and still refuses the command by mode.
 #[test]
-fn editor_mode_opens_no_record() {
+fn editor_mode_opens_the_record_and_refuses_the_command() {
     let dir = TempDir::new();
     let request = startup(&runtime_mode(&dir));
-    let (_app, webview) = app(&dir, AppMode::Editor, "editor");
-    assert!(!dir.0.join(OPERATIONS_DB).exists());
+    let (app, webview) = app(&dir, AppMode::Editor, "editor");
+    assert!(dir.0.join(OPERATIONS_DB).exists());
+    assert!(app.state::<OperationState>().log().is_ok());
     assert_eq!(
         invoke(&webview, "operation_write", json!({"request": request})),
         Err(json!("runtimeOnly"))
@@ -769,11 +771,9 @@ fn save_shared(dir: &TempDir) {
 fn a_shared_terminal_deletes_its_write_key_at_the_start() {
     let dir = TempDir::new();
     save_shared(&dir);
-    let mode = runtime_mode(&dir);
     let store: Arc<dyn scada_host::operation_key::WriteKeyStore> =
         Arc::new(crate::mode_tests::MemoryWriteKeys::default());
     let operations = tauri::async_runtime::block_on(OperationState::open(
-        &mode,
         Ok::<_, ()>(&dir.0),
         Ok(store.clone()),
     ));
@@ -793,11 +793,7 @@ fn a_shared_terminal_deletes_its_write_key_at_the_start() {
         Arc::new(scada_server::MemoryKeyStore::default()),
         0,
     );
-    tauri::async_runtime::block_on(crate::operation::start_server_key(
-        &operations,
-        &server,
-        &crate::mode_tests::native_host(),
-    ));
+    tauri::async_runtime::block_on(crate::operation::start_server_key(&operations, &server));
     assert_eq!(log.key(), None);
     assert_eq!(store.get(&id).unwrap(), None);
     tauri::async_runtime::block_on(server.stop());
@@ -834,11 +830,9 @@ impl scada_host::operation_key::WriteKeyStore for FlakyKeys {
 fn a_shared_terminals_failed_key_removal_is_retried_at_the_next_start() {
     let dir = TempDir::new();
     save_shared(&dir);
-    let mode = runtime_mode(&dir);
     let flaky = Arc::new(FlakyKeys::default());
     let store: Arc<dyn scada_host::operation_key::WriteKeyStore> = flaky.clone();
     let operations = tauri::async_runtime::block_on(OperationState::open(
-        &mode,
         Ok::<_, ()>(&dir.0),
         Ok(store.clone()),
     ));
@@ -857,13 +851,8 @@ fn a_shared_terminals_failed_key_removal_is_retried_at_the_next_start() {
         Arc::new(scada_server::MemoryKeyStore::default()),
         0,
     );
-    let start = || {
-        tauri::async_runtime::block_on(crate::operation::start_server_key(
-            &operations,
-            &server,
-            &crate::mode_tests::native_host(),
-        ))
-    };
+    let start =
+        || tauri::async_runtime::block_on(crate::operation::start_server_key(&operations, &server));
     flaky.fail.store(true, std::sync::atomic::Ordering::SeqCst);
     start();
     assert_eq!(log.key(), None);

@@ -89,10 +89,43 @@ async fn reply(stream: &mut TcpStream, body: &Value) {
         .unwrap();
 }
 
+/// A write the Hub took (PR-E1): its path and the bearer key it came with.
+type HubWrites = Arc<std::sync::Mutex<Vec<(String, String)>>>;
+
+/// A write to the Hub (`POST /api/v1/values/<tag>`): recorded with its key,
+/// answered as accepted.
+async fn take_write(stream: &mut TcpStream, writes: &HubWrites) {
+    let mut bytes = Vec::new();
+    while !bytes.ends_with(b"\r\n\r\n") {
+        bytes.push(stream.read_u8().await.unwrap());
+        assert!(bytes.len() < 16_384);
+    }
+    let head = String::from_utf8(bytes).unwrap();
+    let header = |name: &str| {
+        head.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim()
+                .eq_ignore_ascii_case(name)
+                .then(|| value.trim().to_owned())
+        })
+    };
+    let length: usize = header("content-length").map_or(0, |n| n.parse().unwrap());
+    let mut body = vec![0_u8; length];
+    stream.read_exact(&mut body).await.unwrap();
+    let key = header("authorization")
+        .unwrap_or_default()
+        .trim_start_matches("Bearer ")
+        .to_owned();
+    let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
+    writes.lock().unwrap().push((path, key));
+    reply(stream, &json!({"audit_id": 42})).await;
+}
+
 pub(crate) struct MockHub {
     pub(crate) url: String,
     sockets: mpsc::UnboundedReceiver<WebSocketStream<TcpStream>>,
     task: JoinHandle<()>,
+    writes: HubWrites,
 }
 
 impl MockHub {
@@ -106,11 +139,14 @@ impl MockHub {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let (sender, sockets) = mpsc::unbounded_channel();
         let hub_id = hub_id.to_owned();
+        let writes = HubWrites::default();
+        let taken = Arc::clone(&writes);
         let task = tokio::spawn(async move {
             loop {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let sender = sender.clone();
                 let hub_id = hub_id.clone();
+                let taken = Arc::clone(&taken);
                 tokio::spawn(async move {
                     let mut peek = [0_u8; 1024];
                     let first_line = loop {
@@ -119,7 +155,9 @@ impl MockHub {
                             break String::from_utf8_lossy(&peek[..end]).into_owned();
                         }
                     };
-                    if first_line.starts_with("GET /api/v1/status ") {
+                    if first_line.starts_with("POST /api/v1/values/") {
+                        take_write(&mut stream, &taken).await;
+                    } else if first_line.starts_with("GET /api/v1/status ") {
                         // The server's Hub watch (PR-R3): the write contract
                         // and a `hub_id`, so its link is `connected`.
                         request(&mut stream).await;
@@ -169,7 +207,17 @@ impl MockHub {
                 });
             }
         });
-        Self { url, sockets, task }
+        Self {
+            url,
+            sockets,
+            task,
+            writes,
+        }
+    }
+
+    /// The writes this Hub took so far (path, key).
+    pub(crate) fn writes(&self) -> Vec<(String, String)> {
+        self.writes.lock().unwrap().clone()
     }
 }
 
@@ -790,6 +838,113 @@ fn trying_another_hub_in_editor_keeps_the_server_on_the_applied_hub() {
     assert_eq!(status["server"]["hub"]["hubId"], HUB_ID, "{status}");
 
     drop(values);
+    tauri::async_runtime::block_on(server.stop());
+}
+
+/// The write key of the server's terminal in these tests (PR-E1): another
+/// secret than the read key.
+const WRITE_KEY: &str = "e1-test-only-write-key";
+
+/// The server's status once its Hub link is `connected` to `hub_id`.
+fn connected_to(webview: &tauri::WebviewWindow<tauri::test::MockRuntime>, hub_id: &str) -> Value {
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let status = crate::mode_tests::invoke(webview, "server_status", json!({})).unwrap();
+        let server = &status["server"];
+        if server["hub"]["state"] == "connected" && server["hub"]["hubId"] == hub_id {
+            return server.clone();
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "not connected to {hub_id}: {status}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A write the embedded server relays, confirmed on what `seen` (the
+/// server's status) shows (§7.1 の 7).
+fn relay_write(
+    server: &crate::server::ServerHost,
+    seen: &Value,
+    id: &str,
+) -> Result<scada_server::WriteResult, scada_server::ServerError> {
+    let request = scada_server::WriteRequest {
+        project_id: "project-1".into(),
+        project_digest: "sha256:0".into(),
+        equipment_id: "e1".into(),
+        target: NUMBER.into(),
+        value: scada_server::WriteValue::Num(1.5),
+        correlation_id: id.into(),
+        user: "山田".into(),
+        instance_id: seen["instanceId"].as_str().unwrap().parse().unwrap(),
+        hub_id: seen["hub"]["hubId"].as_str().unwrap().into(),
+        hub_generation: seen["hub"]["generation"].as_u64().unwrap(),
+    };
+    tauri::async_runtime::block_on(async { server.client().await?.write(&request).await })
+}
+
+/// PR-E1 (§7.1 の 5): an Editor's server relays the shared terminals'
+/// writes with the record applied to it, and trying another Hub in Editor
+/// does not move them: the writes keep going to the applied Hub (A) with
+/// the key registered for it, though the saved record is B's now. Applied
+/// again (the next start or Runtime's Hub connection), the key registered
+/// for A is no writer for B: nothing is sent to either Hub.
+#[test]
+fn an_editor_server_relays_writes_to_the_applied_hub_only() {
+    let a = tauri::async_runtime::block_on(MockHub::start_as(HUB_ID, 0.0));
+    let b = tauri::async_runtime::block_on(MockHub::start_as(HUB_B, 42.0));
+    let dir = crate::mode_tests::TempDir::new();
+    let (app, webview) = crate::mode_tests::app(&dir, crate::app_mode::AppMode::Editor, "editor");
+    let host = app.state::<NativeHost>();
+    let operations = app.state::<operation::OperationState>();
+    let server = app.state::<crate::server::ServerHost>();
+    // A's record, and a write key registered for A (in Runtime before).
+    tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&a.url, KEY.to_owned()))
+        .unwrap();
+    let log = operations.log().expect("an Editor opens the record");
+    tauri::async_runtime::block_on(scada_host::operation_key::register(
+        operations.keys_for_test().as_ref(),
+        &log,
+        WRITE_KEY,
+        Some(&a.url),
+        1,
+    ))
+    .unwrap();
+    // The start applies the record: the reader and the writer go to A.
+    tauri::async_runtime::block_on(operation::apply_hub_record(&operations, &server, &host));
+    let seen = connected_to(&webview, HUB_ID);
+    assert_eq!(seen["writer"], "ready", "{seen}");
+    let written = relay_write(&server, &seen, "e1-1").expect("relayed in an Editor");
+    assert_eq!(written.outcome, scada_server::RelayOutcome::Accepted);
+    assert_eq!(written.audit_id, Some(42));
+    let writes = a.writes();
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    assert!(writes[0].0.starts_with("/api/v1/values/"), "{writes:?}");
+    assert_eq!(writes[0].1, WRITE_KEY);
+
+    // Editor tries B: the record and the key saved are B's now.
+    tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&b.url, KEY.to_owned()))
+        .unwrap();
+    crate::mode_tests::invoke(&webview, "hub_connect", json!({"endpoint": b.url})).unwrap();
+    assert_eq!(host.bootstrap.record().unwrap().unwrap().endpoint, b.url);
+    // The writes still go to A, confirmed on A.
+    let still = connected_to(&webview, HUB_ID);
+    assert_eq!(still["writer"], "ready", "{still}");
+    let written = relay_write(&server, &still, "e1-2").expect("still to A");
+    assert_eq!(written.outcome, scada_server::RelayOutcome::Accepted);
+    assert_eq!(a.writes().len(), 2);
+    assert!(b.writes().is_empty(), "B got a write");
+
+    // Applied again: B is read, but the key is A's: no writer, nothing sent.
+    tauri::async_runtime::block_on(operation::apply_hub_record(&operations, &server, &host));
+    let now = connected_to(&webview, HUB_B);
+    assert_eq!(now["writer"], "no_writer", "{now}");
+    let refused = relay_write(&server, &now, "e1-3").unwrap_err();
+    assert_eq!(refused.code, scada_server::ErrorCode::HubUnavailable);
+    assert_eq!(a.writes().len(), 2);
+    assert!(b.writes().is_empty(), "B got a write");
+
     tauri::async_runtime::block_on(server.stop());
 }
 

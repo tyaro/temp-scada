@@ -94,9 +94,6 @@ pub(crate) struct Shared {
     relay: Mutex<RelayLog>,
     // The server's Hub writer; none refuses writes with `hub_unavailable`.
     hub_writer: WriterSlot,
-    // The host runs this server in an Editor, which gives it no writer
-    // (S9b-5b); shown in the status (S9b-5c).
-    in_editor: AtomicBool,
     // The server's Hub reader, its watch and the link (PR-R1). Taken
     // before `live`: a link change is published under its lock.
     hub: HubSide,
@@ -161,7 +158,6 @@ impl ServerCore {
             write_gate: Arc::new(WriteGate::default()),
             relay: Mutex::new(relay),
             hub_writer: WriterSlot::default(),
-            in_editor: AtomicBool::new(false),
             hub: HubSide::default(),
             values: ValuesHub::new(config.values_grace, hub_read::initial_link()),
             write_section_bound: config.write_section_bound,
@@ -269,7 +265,10 @@ impl ServerCore {
     }
 
     /// Sets the server's Hub writer (S9b-5b makes it from the server's
-    /// write key); `None` refuses writes with `hub_unavailable`.
+    /// write key); `None` refuses writes with `hub_unavailable`. The host
+    /// gives it in an Editor as in Runtime (PR-E1, terminal connection
+    /// design §7.1 の 5): the server relays with the writer of the record
+    /// applied to it, whichever window runs.
     pub fn set_hub_writer(&self, writer: Option<Arc<dyn HubWriter>>) {
         self.shared.hub_writer.set(writer);
     }
@@ -278,8 +277,7 @@ impl ServerCore {
     /// stored Hub record of this computer). The Hub generation advances,
     /// and a watch reads the Hub's status every
     /// [`crate::HUB_WATCH_INTERVAL`] on the current Tokio runtime. `None`
-    /// answers the Hub queries `hub_no_reader`. Running in an Editor does
-    /// not stop the reads (§7.1 の 5).
+    /// answers the Hub queries `hub_no_reader`.
     pub fn set_hub_reader(&self, reader: Option<Arc<dyn HubReader>>) {
         hub_read::set_reader(&self.shared, reader);
     }
@@ -292,13 +290,6 @@ impl ServerCore {
     /// `POST /api/v1/hub/read` of the server's terminal.
     pub async fn hub_read(&self, request: &HubReadRequest) -> Result<HubRead, ServerError> {
         self.shared.hub_read(request).await
-    }
-
-    /// Notes that the host runs this server in an Editor (S9b-5c): the
-    /// status then says why there is no writer. It does not refuse more
-    /// than having no writer does.
-    pub fn set_in_editor(&self, in_editor: bool) {
-        self.shared.in_editor.store(in_editor, Ordering::SeqCst);
     }
 
     /// The newest rows of the relay record, at most
@@ -824,8 +815,6 @@ impl Shared {
     fn writer_status(&self) -> WriterStatus {
         if self.hub_writer.get().is_some() {
             WriterStatus::Ready
-        } else if self.in_editor.load(Ordering::SeqCst) {
-            WriterStatus::Editor
         } else {
             WriterStatus::NoWriter
         }

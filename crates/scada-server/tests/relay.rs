@@ -332,13 +332,10 @@ async fn the_status_says_whether_the_server_has_a_writer() {
     let profile = TempProfile::new();
     let core = ServerCore::start(profile.config()).unwrap();
     assert_eq!(core.status().unwrap().writer, WriterStatus::NoWriter);
-    core.set_in_editor(true);
-    assert_eq!(core.status().unwrap().writer, WriterStatus::Editor);
     let hub = MockHub::holding();
     core.set_hub_writer(Some(hub.writer()));
     assert_eq!(core.status().unwrap().writer, WriterStatus::Ready);
     core.set_hub_writer(None);
-    core.set_in_editor(false);
     // Over HTTP the shared terminal reads the same answer.
     let url = serve(&core).await;
     let http = HttpClient::new(&target(&core, &url)).unwrap();

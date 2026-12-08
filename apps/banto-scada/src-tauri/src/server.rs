@@ -41,6 +41,11 @@
 //! and the server's Hub writer is the write key the server's terminal keeps
 //! ([`ServerHost::set_hub_writer`], given by `operation`).
 //!
+//! PR-E1: the server relays writes in an Editor as in Runtime, with the
+//! writer of the record applied to it ([`ServerHost::applied`]): the same
+//! copy as its reader's, replaced only at the start and after Runtime's Hub
+//! connection (`operation::apply_hub_record`).
+//!
 //! PR-R3: the server's Hub reader is the saved Hub record of the server's
 //! terminal ([`ServerHost::set_hub_reader`], given by
 //! `operation::give_server_reader`), and Runtime reads its values through
@@ -69,6 +74,11 @@ pub struct ServerHost {
     /// Whether the embedded core's LAN listener is bound (S9b-4b3): read
     /// without the lock by the window's close request.
     lan_serving: AtomicBool,
+    /// The saved Hub record applied to the server (PR-R3, PR-E1): the copy
+    /// its reader and its writer are made from, so both point at the same
+    /// Hub. Replaced only where the record is applied (the start and
+    /// Runtime's Hub connection); Editor's Hub tries never touch it.
+    applied: std::sync::Mutex<Option<Arc<scada_host::AppliedHubRead>>>,
 }
 
 impl ServerHost {
@@ -102,6 +112,7 @@ impl ServerHost {
                     host: RwLock::new(Some(host)),
                     terminal_dir: Some(dir),
                     unavailable: None,
+                    applied: Default::default(),
                 }
             }
             Err(reason) => Self {
@@ -109,6 +120,7 @@ impl ServerHost {
                 host: RwLock::new(None),
                 unavailable: Some(reason),
                 lan_serving: AtomicBool::new(false),
+                applied: Default::default(),
             },
         }
     }
@@ -181,13 +193,17 @@ impl ServerHost {
         }
     }
 
-    /// Notes that this server runs in an Editor (S9b-5c): its status says
-    /// writes stop for that reason (an Editor's server has no writer,
-    /// S9b-5b). Nothing when this terminal does not run the server.
-    pub(crate) async fn note_editor(&self) {
-        if let Some(core) = self.host.read().await.as_ref().and_then(EmbeddedHost::core) {
-            core.set_in_editor(true);
-        }
+    /// Keeps `applied` as the record applied to the server (PR-E1).
+    pub(crate) fn set_applied(&self, applied: Option<Arc<scada_host::AppliedHubRead>>) {
+        *self.applied.lock().unwrap_or_else(|e| e.into_inner()) = applied;
+    }
+
+    /// The record applied to the server (PR-E1), `None` when none was.
+    pub(crate) fn applied(&self) -> Option<Arc<scada_host::AppliedHubRead>> {
+        self.applied
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Whether this terminal launched as a shared terminal (S9b-5b: it keeps

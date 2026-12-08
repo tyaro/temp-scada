@@ -29,10 +29,10 @@ pub enum WriterStatus {
     /// only when it writes).
     Ready,
     /// No Hub writer: the server's terminal has no write key registered, or
-    /// the key is for another Hub endpoint.
+    /// the key is for another Hub endpoint than the record applied to the
+    /// server (PR-E1). Whether the server runs in an Editor or in Runtime
+    /// does not matter: both relay writes with the applied writer.
     NoWriter,
-    /// The server runs in an Editor: it has no writer (S9b-5b).
-    Editor,
     /// An older server that does not say, or a value this build does not
     /// know.
     #[default]
@@ -229,7 +229,7 @@ mod tests {
             uptime_ms: 12,
             phase: ServerPhase::Commissioning,
             listen: vec![],
-            writer: WriterStatus::Editor,
+            writer: WriterStatus::Ready,
             hub: HubLink {
                 state: HubLinkState::Connected,
                 hub_id: Some("hub-a".into()),
@@ -245,7 +245,7 @@ mod tests {
                 "uptimeMs": 12,
                 "phase": "commissioning",
                 "listen": [],
-                "writer": "editor",
+                "writer": "ready",
                 "hub": { "state": "connected", "hubId": "hub-a", "generation": 2 },
             })
         );
