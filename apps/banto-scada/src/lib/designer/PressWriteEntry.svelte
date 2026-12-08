@@ -191,6 +191,10 @@
   const blocked = $derived(withTagBlock(tag, baseBlocked()));
   function baseBlocked(): string | null {
     if (!row || !equipment) return "この slot は書けません";
+    const slotView =
+      viewState.status === "ready"
+        ? viewState.view.slots.find((item) => item.slot === slotName)
+        : undefined;
     if (notice.disabled) return notice.disabled;
     return rowConditionText(
       row,
@@ -202,9 +206,8 @@
             equipmentContext,
           )
         : null,
-      viewState.status === "ready"
-        ? viewState.view.slots.find((item) => item.slot === slotName)?.blocked
-        : null,
+      slotView?.blocked,
+      slotView?.taggedOut,
     );
   }
   const disabled = $derived(blocked !== null || sending);

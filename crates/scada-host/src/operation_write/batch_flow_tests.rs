@@ -7,7 +7,7 @@ use super::super::tests::{OTHER_PUMP, PLACEMENT, SCREEN};
 use super::tagout_flow_tests::{tag_of, TagBeforeSend, UnknownAtSend};
 use super::*;
 
-const OTHER_COMMAND_TAG: &str = "WWT.P102.Command";
+pub(super) const OTHER_COMMAND_TAG: &str = "WWT.P102.Command";
 const BATCH_TABLE: &str = "0199d301-0000-7000-8000-000000000f41";
 
 /// [`project`] with the other pump's `command` bound, a `gatedRun` slot
@@ -71,7 +71,7 @@ fn batch_project() -> scada_model::Project {
     scada_model::Project::from_json(&doc.to_string()).unwrap()
 }
 
-async fn batch_fixture() -> Fixture {
+pub(super) async fn batch_fixture() -> Fixture {
     batch_fixture_with(LONG).await
 }
 
@@ -96,7 +96,7 @@ fn equipment_of(row: u64) -> &'static str {
 }
 
 /// A confirmed batch of the action `action` over `rows`.
-fn batch(action: u64, rows: &[u64]) -> OperationWriteBatchRequest {
+pub(super) fn batch(action: u64, rows: &[u64]) -> OperationWriteBatchRequest {
     let (slot, value) = match action {
         0 => ("command", json!(true)),
         1 => ("command", json!(false)),
@@ -121,7 +121,7 @@ fn batch(action: u64, rows: &[u64]) -> OperationWriteBatchRequest {
 }
 
 impl Fixture {
-    async fn run_batch(&self, request: &OperationWriteBatchRequest) -> BatchResult {
+    pub(super) async fn run_batch(&self, request: &OperationWriteBatchRequest) -> BatchResult {
         operation_write_batch(&self.context(), request, &BatchControl::new()).await
     }
 
@@ -147,7 +147,7 @@ impl Fixture {
     }
 }
 
-fn outcomes(result: &BatchResult) -> Vec<(u64, Outcome, Option<&str>)> {
+pub(super) fn outcomes(result: &BatchResult) -> Vec<(u64, Outcome, Option<&str>)> {
     result
         .rows
         .iter()
@@ -676,7 +676,7 @@ async fn a_cancel_from_another_owner_does_not_reach_the_batch() {
 // or the server's relay answered it.
 
 impl Fixture {
-    async fn run_batch_via(
+    pub(super) async fn run_batch_via(
         &self,
         relay: Arc<dyn WriteRelay>,
         request: &OperationWriteBatchRequest,

@@ -91,6 +91,11 @@ pub struct MockHub {
     pub hub_id: Option<String>,
     /// The status cannot be read (the writer answers `hub_unavailable`).
     pub status_fails: bool,
+    /// Holds the `hub_id` read, the last step under the gate before the
+    /// Hub request (#315 T2b, scada-server-core §6 (2)), after each permit.
+    pub id_hold: Option<std::sync::Arc<tokio::sync::Semaphore>>,
+    /// Notified when the `hub_id` is read.
+    pub id_entered: std::sync::Arc<tokio::sync::Notify>,
 }
 
 /// The `hub_id` of the Hub the test requests are checked against by default.
@@ -109,7 +114,26 @@ impl MockHub {
             answer: scada_server::HubAnswer::Accepted { audit_id: Some(7) },
             hub_id: Some(HUB_A.into()),
             status_fails: false,
+            id_hold: None,
+            id_entered: Default::default(),
         }
+    }
+
+    /// Answers accepted at once, but holds each `hub_id` read (just before
+    /// the Hub request) until a permit of [`Self::release_id`].
+    pub fn holding_before_the_request() -> Self {
+        Self {
+            id_hold: Some(std::sync::Arc::new(tokio::sync::Semaphore::new(0))),
+            ..Self::accepting()
+        }
+    }
+
+    /// Lets one held `hub_id` read answer.
+    pub fn release_id(&self) {
+        self.id_hold
+            .as_ref()
+            .expect("a hub holding before the request")
+            .add_permits(1);
     }
 
     /// Answers accepted after each permit added to `hold`.
@@ -153,6 +177,8 @@ impl MockHub {
             answer: self.answer.clone(),
             hub_id: self.hub_id.clone(),
             status_fails: self.status_fails,
+            id_hold: self.id_hold.clone(),
+            id_entered: self.id_entered.clone(),
         })
     }
 }
@@ -164,7 +190,14 @@ impl scada_server::HubWriter for MockHub {
         } else {
             Ok(self.hub_id.clone())
         };
-        Box::pin(async move { answer })
+        self.id_entered.notify_one();
+        let hold = self.id_hold.clone();
+        Box::pin(async move {
+            if let Some(hold) = hold {
+                hold.acquire().await.expect("open").forget();
+            }
+            answer
+        })
     }
 
     fn write(&self, write: scada_server::HubWrite) -> scada_server::HubWriteFuture {

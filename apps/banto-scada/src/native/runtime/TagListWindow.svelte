@@ -3,8 +3,6 @@
   import type { Project } from "../../lib/project";
   import TagChangeDialog from "../../lib/designer/TagChangeDialog.svelte";
   import {
-    RUNTIME_TAGOUT_ENFORCED,
-    RUNTIME_TAGOUT_LOCKED_TEXT,
     type Reread,
     type TagoutHost,
     type TagoutSnapshot,
@@ -40,9 +38,6 @@
     onclose: () => void;
     focusFallback?: () => HTMLElement | null | undefined;
   } = $props();
-
-  /** 書込みの検査（T2）の前は掛け外しを送らない（#492 オーナー）。 */
-  const locked = RUNTIME_TAGOUT_ENFORCED ? null : RUNTIME_TAGOUT_LOCKED_TEXT;
 
   const rows = $derived(
     snapshot.kind === "loaded"
@@ -85,17 +80,10 @@
 
 <Modal {open} title="札の一覧" width="1000px" {onclose} {focusFallback}>
   <div class="tag-list" data-tag-list>
-    <!-- 札が書込みを止めない段階では、止めるとは書かない（#492 オーナー）。 -->
+    <!-- §7 の注記（#315 T2b: 書込みの検査がつながったので、すべての端末を止めると書く）。 -->
     <p class="note" data-tag-list-note>
-      {#if RUNTIME_TAGOUT_ENFORCED}
-        札は SCADA
-        からの操作だけを止めます。現場の盤からの操作は止まりません。現場の安全隔離・非常停止の代わりではなく、機器が止まっていることも示しません。
-      {:else}
-        この段階の札は、SCADA
-        からの書込みもまだ止めません（書込みの検査をつなぐまで）。つないだ後も札が止めるのは
-        SCADA
-        からの操作だけで、現場の盤からの操作は止まりません。現場の安全隔離・非常停止の代わりではありません。
-      {/if}
+      札は、すべての端末の SCADA
+      からの操作を止めます。現場の盤からの操作は止まりません。現場の安全隔離・非常停止の代わりではなく、機器が止まっていることも示しません。
     </p>
     {#if unknown !== null}
       <p class="unknown" role="alert" data-tag-list-unknown>
@@ -167,8 +155,10 @@
   {host}
   projectId={project.manifest.projectId}
   {projectDigest}
-  {locked}
+  locked={null}
   {refresh}
+  currentTags={() =>
+    snapshot.kind === "loaded" && snapshot.tracking ? snapshot.list.tags : null}
 />
 
 <style>

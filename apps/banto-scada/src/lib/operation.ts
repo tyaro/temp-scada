@@ -7,7 +7,7 @@
 import type { EquipmentSlot, SlotType } from "./equipment";
 import type { Project } from "./project";
 import type { SlotPresentation } from "./slot-presentation";
-import type { EquipmentTag } from "./tagout";
+import { tagSummary, type EquipmentTag } from "./tagout";
 
 /** 入力の文字列の上限（host `MAX_INPUT_CHARS`）。超えたら `invalid_request`。 */
 export const MAX_INPUT_CHARS = 128;
@@ -616,6 +616,56 @@ export function reasonText(code: string): string {
 }
 
 /**
+ * `tag_unknown` の元の理由（host の `tagUnknownCause`、#315 T2b の 3a）。
+ * server に届かない・答えが無い（`unreachable`・`timeout` など）は今までの文の
+ * まま。それ以外は「接続できません」の代わりに元の理由を出す（表示だけ。符号は
+ * `tag_unknown` のまま）。
+ */
+const tagUnknownCauses: Record<string, string> = {
+  not_registered: "この端末は scada-server に未登録",
+  unknown_terminal: "この端末の登録が失効",
+  tag_unknown:
+    "scada-server の札が現場との照合を待っているか、札の記録を読めない",
+  server_stopped: "scada-server が止まっている",
+  wrong_service: "接続先が登録した scada-server と違う",
+  certificate_mismatch: "scada-server の証明書が登録したものと違う",
+  invalid_request: "札を確かめる要求を作れない",
+};
+/** 接続できない・答えが無い（今までの文で足りる）原因。 */
+const TAG_UNKNOWN_UNREACHABLE = new Set(["unreachable", "timeout"]);
+
+/** `tag_unknown` の文。原因があれば「（理由: …）」で出す。 */
+export function tagUnknownText(cause?: string | null): string {
+  if (!cause || TAG_UNKNOWN_UNREACHABLE.has(cause))
+    return reasonText("tag_unknown");
+  const text = Object.hasOwn(tagUnknownCauses, cause)
+    ? tagUnknownCauses[cause]
+    : cause;
+  return `札を確かめられないため書けません（理由: ${text}）`;
+}
+
+/** 札が掛かっている文（掛けた人・時刻・理由、§5 の `tagged_out`）。 */
+export function taggedOutText(tag: EquipmentTag): string {
+  return `操作禁止の札が掛かっています（${tagSummary(tag)}）`;
+}
+
+/**
+ * 書込みの答え（host の `WriteResult`）の理由の文。`tagged_out` は host の
+ * 検査が添えた札の中身、`tag_unknown` は元の理由を出す（#315 T2b）。中継が
+ * 拒んだ `tagged_out` は札を添えないので、コードの文だけになる。
+ */
+export function writeReasonText(
+  result: Pick<WriteResult, "reason" | "taggedOut" | "tagUnknownCause">,
+): string | null {
+  if (!result.reason) return null;
+  if (result.reason === "tagged_out" && result.taggedOut)
+    return taggedOutText(result.taggedOut);
+  if (result.reason === "tag_unknown")
+    return tagUnknownText(result.tagUnknownCause);
+  return reasonText(result.reason);
+}
+
+/**
  * server が今 Hub へ書けるか（`server_status` の `server.writer`、S9b-5c）。
  * 表示だけに使い、書けるかの正は server の答え（`hub_unavailable`）。
  */
@@ -652,12 +702,19 @@ export interface OperationView {
   projectDigest: string | null;
   /** 操作の行を押せなくする理由のコード。null は押せる。 */
   blocked: string | null;
+  /** `blocked` が `tag_unknown` のときの元の理由（#315 T2b の 3a、表示だけ）。 */
+  tagUnknownCause?: string | null;
   phase: string;
   slots: {
     slot: string;
     latest: OperationLatest | null;
-    /** 行だけを押せなくする理由のコード（`condition_not_met`）。null は押せる。 */
+    /**
+     * 行だけを押せなくする理由のコード（`condition_not_met`、札の
+     * `tagged_out`）。null は押せる。
+     */
     blocked?: string | null;
+    /** `blocked` が `tagged_out` のときの札（確認の小窓の前の検査、#315 T2b）。 */
+    taggedOut?: EquipmentTag | null;
   }[];
 }
 
@@ -676,4 +733,6 @@ export interface WriteResult {
    * #315 T2a）。中継が拒んだときは無い。
    */
   taggedOut?: EquipmentTag;
+  /** `tag_unknown` の元の理由（#315 T2b の 3a、表示だけ）。 */
+  tagUnknownCause?: string;
 }

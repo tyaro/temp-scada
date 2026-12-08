@@ -7,6 +7,7 @@
 import {
   outcomeText,
   reasonText,
+  writeReasonText,
   SENDING_TEXT,
   UNRECORDED_TEXT,
   type WriteResult,
@@ -198,9 +199,9 @@ export function batchRowText(
       const { result } = view.state;
       if (result.unrecorded) return UNRECORDED_TEXT;
       const head = outcomeText(result.outcome);
-      return result.reason && result.outcome !== "ok"
-        ? `${head}: ${reasonText(result.reason)}`
-        : head;
+      // 札の中身・札を確かめられない元の理由も出す（#315 T2b）。
+      const reason = result.outcome !== "ok" ? writeReasonText(result) : null;
+      return reason ? `${head}: ${reason}` : head;
     }
   }
 }

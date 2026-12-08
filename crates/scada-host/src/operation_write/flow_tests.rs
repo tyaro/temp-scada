@@ -1604,6 +1604,10 @@ mod relay_flow_tests;
 #[path = "tagout_flow_tests.rs"]
 mod tagout_flow_tests;
 
+// The owner's acceptance of the tag-out check with two terminals (#315 T2b).
+#[path = "tagout_acceptance_tests.rs"]
+mod tagout_acceptance_tests;
+
 // `write.when` (instrument-faceplate §2, #311 F4a).
 
 impl Fixture {

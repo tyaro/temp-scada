@@ -544,16 +544,6 @@ export function createTagoutMirror(
 }
 
 /**
- * Runtime の札が書込みを止めるか。host の書込みの検査（T2）がつながるまでは
- * `false` で、Runtime の掛け外しは押せない（#492 オーナー: 小窓の表示だけで
- * すべての経路を止めた扱いにしない）。Editor の模擬の札は模擬の書込みを
- * 止めるので掛け外しできる。
- */
-export const RUNTIME_TAGOUT_ENFORCED = false;
-export const RUNTIME_TAGOUT_LOCKED_TEXT =
-  "この段階の札は書込みを止めないため、Runtime では札を掛け外しできません（書込みの検査をつなぐまで）";
-
-/**
  * 掛け外しを送り、server の答えを待つ間の文（scada-server core 設計 §6 の 8、
  * S9b-5c）。server は進行中の書込みの終わりを待ってから札を通すので、答えを
  * 受けるまで成立と見せない（#502 オーナー）。この間は取り消せない（送った
@@ -599,6 +589,78 @@ export async function recheckTagChange(
       : "応答がなく、一覧も読み直せませんでした。記録されたかは分かりません。「状態を再確認」で読み直してください（この小窓からは送り直しません）。",
   };
 }
+
+/**
+ * 応答を失った掛け外しを、小窓を閉じて開き直しても送り直さないための控え
+ * （#492 オーナー、#315 T2b）。同じ機器への掛ける・同じ札の外すを開き直すと
+ * 「状態を再確認」だけを出す。控えは、前の要求がもう効き得ないと一覧で
+ * 分かったときだけ消す（#506 オーナー）。経った時間や一覧を読めたことだけ
+ * では消さない。前の要求が server の待ち行列・記録・通信のどこかに残って
+ * いるかもしれず、今の一覧は前の要求が終わった証拠ではないからである。
+ * 外すは、その札が一覧から消えていれば消す（外れた札は戻らないので、残った
+ * 要求も `tag_changed` で成立しない）。掛けるは窓を閉じるまで消さない。別の
+ * 端末の札が見えても前の要求の終わりは分からず、その札が後で外れると、
+ * 残っていた前の要求と送り直した要求の両方が通り得るからである。消しても
+ * 小窓は閉じるだけで、開き直して初めて送れる。
+ */
+/** 控えの鍵の元。掛けるは機器、外すは札で分ける。 */
+export type TagChangeTarget =
+  | { kind: "place"; projectId: string; equipmentId: string }
+  | { kind: "remove"; tagId: string };
+
+/** 控えの鍵。 */
+export function tagChangeKey(request: TagChangeTarget): string {
+  return request.kind === "place"
+    ? `place\u0000${request.projectId}\u0000${request.equipmentId}`
+    : `remove\u0000${request.tagId}`;
+}
+
+/**
+ * 読み直した一覧（`null` は信じられる一覧が無い）から、応答を失った要求が
+ * もう効き得ないと分かるか。外すはその札が無いとき。掛けるは分からない
+ * （一覧の札は別の端末のものかもしれない）ので常に `false`。
+ */
+export function lostTagChangeSettled(
+  request: TagChangeTarget,
+  tags: readonly EquipmentTag[] | null,
+): boolean {
+  if (tags === null || request.kind === "place") return false;
+  return !tags.some((tag) => tag.id === request.tagId);
+}
+
+export interface LostTagChanges {
+  /** 応答を失ったことを控える。 */
+  mark(key: string): void;
+  lost(key: string): boolean;
+  /**
+   * 「状態を再確認」の後。前の要求がもう効き得なければ（`settled`）消して
+   * `true` を返す。そうでなければ控えたまま `false`。
+   */
+  settle(key: string, settled: boolean): boolean;
+}
+
+export function createLostTagChanges(): LostTagChanges {
+  const marks = new Set<string>();
+  return {
+    mark: (key) => void marks.add(key),
+    lost: (key) => marks.has(key),
+    settle(key, settled) {
+      if (!settled) return false;
+      marks.delete(key);
+      return true;
+    },
+  };
+}
+
+/** 控えのある小窓を開き直したときの文。 */
+export const LOST_TAG_CHANGE_REOPEN_TEXT =
+  "前に送った掛け外しの応答がありませんでした。記録されたかは分かりません。「状態を再確認」で読み直してください（この小窓からは送り直しません）。";
+/** 一覧は読めたが、前の要求の終わりが分からないときの文（#506 オーナー）。 */
+export const LOST_TAG_CHANGE_UNSETTLED_TEXT =
+  "今の一覧を読み直しましたが、前の要求の結果は分かりません。前の要求がまだ処理を待っていることもあるため、この窓では同じ掛け外しを送り直しません。札の欄・札の履歴で今の状態を確かめてください。";
+/** 外す要求の控えを消せた後の文。小窓は閉じ、札の欄で確かめてから開き直す。 */
+export const LOST_TAG_CHANGE_SETTLED_TEXT =
+  "一覧を読み直しました。その札はもう掛かっていません（前の要求で外れたかは分かりません）。札の欄・一覧で確かめてください。";
 
 /**
  * 掛け外しを送り、結果を決める。成立と `tag_changed`・`already_tagged` の後は

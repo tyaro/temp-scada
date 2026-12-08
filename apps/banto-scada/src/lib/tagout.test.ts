@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  createLostTagChanges,
+  LOST_TAG_CHANGE_SETTLED_TEXT,
+  LOST_TAG_CHANGE_UNSETTLED_TEXT,
+  lostTagChangeSettled,
+  tagChangeKey,
   asTagoutError,
   createSimulatedTagoutHost,
   createTagoutHost,
@@ -567,5 +572,66 @@ describe("tagChangePendingText (S9b-5c)", () => {
       "札はまだ成立していません（先に始まった書込みの終わりを待っています）",
     );
     expect(tagChangePendingText("remove")).toContain("まだ外れていません");
+  });
+});
+
+describe("lost tag changes (#492 owner, #315 T2b, #506 owner)", () => {
+  const place = { kind: "place", projectId: "p", equipmentId: "e" } as const;
+  const remove = { kind: "remove", tagId: "t" } as const;
+  const tagOn = (equipmentId: string, id = "t"): EquipmentTag => ({
+    id,
+    projectId: "p",
+    equipmentId,
+    equipmentCode: "P-1",
+    placedBy: "山田",
+    placedAtMs: 0,
+    placedFrom: { id: "a", name: "A" },
+    reason: "点検",
+    targets: [],
+  });
+
+  it("keeps a lost place even when the equipment shows a tag", () => {
+    const lost = createLostTagChanges();
+    const key = tagChangeKey(place);
+    expect(lost.lost(key)).toBe(false);
+    lost.mark(key);
+    expect(lost.lost(key)).toBe(true);
+    expect(lost.lost(tagChangeKey(remove))).toBe(false);
+    // No answer, then the list is read (any time later): the earlier place
+    // may still be waiting, with or without a tag in the list.
+    expect(lost.settle(key, lostTagChangeSettled(place, []))).toBe(false);
+    expect(lost.settle(key, lostTagChangeSettled(place, null))).toBe(false);
+    // Another terminal's tag: if it is removed later, the earlier place
+    // could still be established, so a resend stays stopped (#506 owner).
+    expect(lost.settle(key, lostTagChangeSettled(place, [tagOn("e")]))).toBe(
+      false,
+    );
+    expect(lost.settle(key, lostTagChangeSettled(place, []))).toBe(false);
+    expect(lost.lost(key)).toBe(true);
+  });
+
+  it("settles a lost remove once its tag is gone", () => {
+    const lost = createLostTagChanges();
+    const key = tagChangeKey(remove);
+    lost.mark(key);
+    expect(lost.settle(key, lostTagChangeSettled(remove, null))).toBe(false);
+    expect(
+      lost.settle(key, lostTagChangeSettled(remove, [tagOn("e", "t")])),
+    ).toBe(false);
+    expect(lost.lost(key)).toBe(true);
+    expect(
+      lost.settle(key, lostTagChangeSettled(remove, [tagOn("e", "u")])),
+    ).toBe(true);
+    expect(lost.lost(key)).toBe(false);
+  });
+
+  it("tells an unsettled reread apart from a settled one", () => {
+    expect(LOST_TAG_CHANGE_UNSETTLED_TEXT).toContain(
+      "前の要求の結果は分かりません",
+    );
+    expect(LOST_TAG_CHANGE_UNSETTLED_TEXT).toContain("送り直しません");
+    expect(LOST_TAG_CHANGE_SETTLED_TEXT).toContain(
+      "前の要求で外れたかは分かりません",
+    );
   });
 });

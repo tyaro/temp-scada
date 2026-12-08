@@ -11,8 +11,10 @@ import {
   NO_PLACEMENT_TEXT,
   rowConditionText,
   rowStatus,
+  viewBlockedText,
   type ViewState,
 } from "./operation-faceplate";
+import { formatTagTime, type EquipmentTag } from "./tagout";
 import { slotPresentation, type SlotPresentation } from "./slot-presentation";
 import {
   reasonText,
@@ -335,5 +337,110 @@ describe("rowConditionText", () => {
     expect(rowConditionText({ when: null }, null, "condition_not_met")).toBe(
       "書ける条件を満たしていません",
     );
+  });
+});
+
+describe("the tag of the host's check (#315 T2b)", () => {
+  const tag: EquipmentTag = {
+    id: "tag-1",
+    projectId: "other",
+    equipmentId: "x",
+    equipmentCode: "P-201",
+    placedBy: "山田",
+    placedAtMs: Date.UTC(2026, 11, 8, 1, 2, 3),
+    placedFrom: { id: "t-b", name: "B 端末" },
+    reason: ["点検中", "二行目"].join("\n"),
+    targets: ["T"],
+  };
+  const tagged = `操作禁止の札が掛かっています（山田・${formatTagTime(tag.placedAtMs)}・点検中）`;
+
+  it("shows who placed the tag, when and why, before the row's condition", () => {
+    const when = {
+      slotName: "mode",
+      slotType: "state" as const,
+      values: [2],
+      text: "条件",
+    };
+    expect(rowConditionText({ when }, null, "tagged_out", tag)).toBe(tagged);
+    expect(rowConditionText({ when: null }, null, "tagged_out", null)).toBe(
+      "操作禁止の札が掛かっています",
+    );
+  });
+
+  it("names the tag in a refused write and the cause of tag_unknown", () => {
+    const status = rowStatus(null, {
+      kind: "result",
+      result: result({
+        outcome: "refused",
+        reason: "tagged_out",
+        recordId: "r2",
+        taggedOut: tag,
+      }),
+      atMs: 5,
+    });
+    expect(status?.reason).toBe(tagged);
+    // The recorded row of the same answer has the code only: the answer's
+    // tag is still shown.
+    const recorded = rowStatus(
+      latest({ id: "r2", outcome: "refused", reason: "tagged_out" }),
+      {
+        kind: "result",
+        result: result({
+          outcome: "refused",
+          reason: "tagged_out",
+          recordId: "r2",
+          taggedOut: tag,
+        }),
+        atMs: 5,
+      },
+    );
+    expect(recorded?.reason).toBe(tagged);
+    const unknown = (cause?: string) =>
+      rowStatus(null, {
+        kind: "result",
+        result: result({
+          outcome: "refused",
+          reason: "tag_unknown",
+          recordId: "r2",
+          ...(cause ? { tagUnknownCause: cause } : {}),
+        }),
+        atMs: 5,
+      })?.reason;
+    const base =
+      "札を確かめられないため書けません（scada-server に接続できません）";
+    expect(unknown()).toBe(base);
+    expect(unknown("unreachable")).toBe(base);
+    expect(unknown("timeout")).toBe(base);
+    expect(unknown("not_registered")).toBe(
+      "札を確かめられないため書けません（理由: この端末は scada-server に未登録）",
+    );
+    expect(unknown("unknown_terminal")).toBe(
+      "札を確かめられないため書けません（理由: この端末の登録が失効）",
+    );
+    expect(unknown("something_new")).toBe(
+      "札を確かめられないため書けません（理由: something_new）",
+    );
+  });
+
+  it("blocks the whole faceplate with the cause before the confirmation", () => {
+    expect(
+      viewBlockedText({
+        blocked: "tag_unknown",
+        tagUnknownCause: "tag_unknown",
+      }),
+    ).toBe(
+      "札を確かめられないため書けません（理由: scada-server の札が現場との照合を待っているか、札の記録を読めない）",
+    );
+    expect(
+      faceplateNotice(
+        view({ blocked: "tag_unknown", tagUnknownCause: "not_registered" }),
+        placement,
+        false,
+        runtime,
+      ).disabled,
+    ).toBe(
+      "札を確かめられないため書けません（理由: この端末は scada-server に未登録）",
+    );
+    expect(viewBlockedText({ blocked: "busy" })).toBe(reasonText("busy"));
   });
 });
