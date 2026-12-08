@@ -751,7 +751,7 @@ export function writerText(writer: ServerWriter | undefined): {
 }
 
 const relayOutcomeTexts: Record<RelayRecord["outcome"], string> = {
-  pending: "送信中",
+  pending: "処理中（まだ送っていない場合あり）",
   accepted: "Hub が受理",
   refused: "送らずに拒否",
   rejected: "Hub が拒否",
@@ -761,6 +761,9 @@ const relayOutcomeTexts: Record<RelayRecord["outcome"], string> = {
 /** 中継の記録の結果の文。理由があれば添える。 */
 export function relayOutcomeText(record: RelayRecord): string {
   const text = relayOutcomeTexts[record.outcome] ?? record.outcome;
+  if (record.outcome === "uncertain" && record.reason === "interrupted") {
+    return `${text}（server の再起動で中断。送り直さない。Hub で値を確かめる）`;
+  }
   return record.reason ? `${text}（${record.reason}）` : text;
 }
 

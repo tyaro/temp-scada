@@ -557,6 +557,14 @@ describe("the server's writer and relay record (S9b-5c)", () => {
     expect(
       relayOutcomeText({ ...row, outcome: "uncertain", reason: undefined }),
     ).toBe("結果不明");
+    expect(
+      relayOutcomeText({ ...row, outcome: "pending", reason: undefined }),
+    ).toBe("処理中（まだ送っていない場合あり）");
+    expect(
+      relayOutcomeText({ ...row, outcome: "uncertain", reason: "interrupted" }),
+    ).toBe(
+      "結果不明（server の再起動で中断。送り直さない。Hub で値を確かめる）",
+    );
     expect(relayValueText(true)).toBe("true");
     expect(relayValueText(1.5)).toBe("1.5");
   });
