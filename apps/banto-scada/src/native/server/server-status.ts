@@ -10,6 +10,8 @@
  * 共有の端末の設定の証明書の指紋。
  */
 
+import type { ServerWriter } from "../../lib/operation";
+
 export type Invoke = <T>(
   command: string,
   args?: Record<string, unknown>,
@@ -22,6 +24,8 @@ export interface ServerStatusResponse {
   uptimeMs: number;
   phase: "commissioning" | "operational";
   listen: string[];
+  /** server が今 Hub へ書けるか（S9b-5c）。古い server は送らない。 */
+  writer?: ServerWriter;
 }
 
 export type ConnectionMode = "local" | "shared";
@@ -93,6 +97,29 @@ export interface TerminalInfo {
   connections: number;
 }
 
+/** `server_relay_records` の 1 行（Rust の `RelayRecord`、S9b-5c）。新しい順。 */
+export interface RelayRecord {
+  seq: number;
+  id: string;
+  requestedAtMs: number;
+  terminal: { id?: string; name: string };
+  correlationId: string;
+  user: string;
+  projectId: string;
+  projectDigest: string;
+  equipmentId: string;
+  target: string;
+  value: boolean | number | string;
+  onBehalfOf?: string;
+  outcome: "pending" | "accepted" | "refused" | "rejected" | "uncertain";
+  reason?: string;
+  auditId?: number;
+  finishedAtMs?: number;
+}
+
+/** 状態の窓に出す中継の記録の行数（host の上限も 100）。 */
+export const RELAY_RECORDS_SHOWN = 100;
+
 /** `server_enrollment_code_issue` の答え。 */
 export interface IssuedCode {
   code: string;
@@ -111,6 +138,8 @@ export interface ServerHost {
   status(): Promise<TerminalServerStatus>;
   /** server の端末だけ（共有の端末では `not_embedded`）。 */
   terminals(): Promise<TerminalInfo[]>;
+  /** server の中継の記録の新しい行（server の端末だけ、読むだけ。S9b-5c）。 */
+  relayRecords(limit: number): Promise<RelayRecord[]>;
   /**
    * 共有の接続の状態・登録した端末の一覧が変わったときに呼ぶ（S9b-3b2、#486
    * オーナー: 窓を開かなくても上端が追う）。止める関数を返す。
@@ -141,6 +170,8 @@ export function createServerHost(invoke: Invoke, listen: Listen): ServerHost {
   return {
     status: () => invoke<TerminalServerStatus>("server_status"),
     terminals: () => invoke<TerminalInfo[]>("server_terminals"),
+    relayRecords: (limit) =>
+      invoke<RelayRecord[]>("server_relay_records", { limit }),
     onChange: (handler) => listen(SERVER_STATUS_CHANGED_EVENT, handler),
   };
 }
@@ -685,4 +716,58 @@ export function lanErrorText(
     default:
       return `${operation === "set" ? "LAN の設定を保存" : "証明書を作り直"}できませんでした（${code || String(error)}）。${nothing}`;
   }
+}
+
+/**
+ * server が今書けるかの文（S9b-5c、状態の窓）。共有の端末も server の答えを
+ * そのまま出す（server が Editor で動いている間に書けない理由が分かるように）。
+ */
+export function writerText(writer: ServerWriter | undefined): {
+  text: string;
+  variant: BadgeVariant;
+} {
+  switch (writer) {
+    case "ready":
+      return {
+        text: "書ける（server が Hub の書き用キーを持っています。キーが Hub に認められるかは書込みのときに分かります）",
+        variant: "success",
+      };
+    case "no_writer":
+      return {
+        text: "書けません: server に Hub の書き用キーが無いか、キーが今の Hub の接続先のものではありません（server の端末の「書込みの端末設定」で登録します）",
+        variant: "warning",
+      };
+    case "editor":
+      return {
+        text: "書けません: server が Editor で動いています（Editor の server は Hub へ書きません。server の端末を Runtime で起動すると書けます）",
+        variant: "warning",
+      };
+    default:
+      return {
+        text: "分かりません（この server は書けるかを知らせません）",
+        variant: "neutral",
+      };
+  }
+}
+
+const relayOutcomeTexts: Record<RelayRecord["outcome"], string> = {
+  pending: "処理中（まだ送っていない場合あり）",
+  accepted: "Hub が受理",
+  refused: "送らずに拒否",
+  rejected: "Hub が拒否",
+  uncertain: "結果不明",
+};
+
+/** 中継の記録の結果の文。理由があれば添える。 */
+export function relayOutcomeText(record: RelayRecord): string {
+  const text = relayOutcomeTexts[record.outcome] ?? record.outcome;
+  if (record.outcome === "uncertain" && record.reason === "interrupted") {
+    return `${text}（server の再起動で中断。送り直さない。Hub で値を確かめる）`;
+  }
+  return record.reason ? `${text}（${record.reason}）` : text;
+}
+
+/** 中継の記録の値の文。 */
+export function relayValueText(value: RelayRecord["value"]): string {
+  return typeof value === "string" ? value : String(value);
 }

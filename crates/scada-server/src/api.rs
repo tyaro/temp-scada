@@ -19,6 +19,27 @@ pub enum ServerPhase {
     Operational,
 }
 
+/// Whether the server can relay a write to the Hub now (S9b-5c, design §6-7):
+/// it has a Hub writer (the server's write key) or why not. For display only;
+/// a write is still decided by the server (`hub_unavailable`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WriterStatus {
+    /// The server has a Hub writer (whether the Hub takes the key is known
+    /// only when it writes).
+    Ready,
+    /// No Hub writer: the server's terminal has no write key registered, or
+    /// the key is for another Hub endpoint.
+    NoWriter,
+    /// The server runs in an Editor: it has no writer (S9b-5b).
+    Editor,
+    /// An older server that does not say, or a value this build does not
+    /// know.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
 /// `GET /api/v1/identity` (design §5.1, #496 owner): which server this is,
 /// and nothing more. A terminal reads it before it sends an enrollment code
 /// or its key; it needs neither.
@@ -41,6 +62,10 @@ pub struct StatusResponse {
     pub phase: ServerPhase,
     /// Listening URLs; empty when the host does not listen.
     pub listen: Vec<String>,
+    /// Whether the server can relay writes now (S9b-5c). Absent from an
+    /// older server: [`WriterStatus::Unknown`].
+    #[serde(default)]
+    pub writer: WriterStatus,
 }
 
 /// The state a subscriber mirrors. It is for display only; decisions are
@@ -148,6 +173,7 @@ mod tests {
             uptime_ms: 12,
             phase: ServerPhase::Commissioning,
             listen: vec![],
+            writer: WriterStatus::Editor,
         };
         assert_eq!(
             serde_json::to_value(&status).unwrap(),
@@ -158,8 +184,25 @@ mod tests {
                 "uptimeMs": 12,
                 "phase": "commissioning",
                 "listen": [],
+                "writer": "editor",
             })
         );
+    }
+
+    #[test]
+    fn a_status_without_the_writer_reads_as_unknown() {
+        let status: StatusResponse = serde_json::from_value(json!({
+            "serviceId": "0190a0b0-0000-7000-8000-000000000001",
+            "instanceId": "0190a0b0-0000-7000-8000-000000000002",
+            "version": "0.37.0",
+            "uptimeMs": 12,
+            "phase": "commissioning",
+            "listen": [],
+        }))
+        .unwrap();
+        assert_eq!(status.writer, WriterStatus::Unknown);
+        let later: WriterStatus = serde_json::from_value(json!("later_reason")).unwrap();
+        assert_eq!(later, WriterStatus::Unknown);
     }
 
     #[test]

@@ -554,6 +554,11 @@ const reasonTexts: Record<string, string> = {
   server_unavailable: "scada-server に書込みを頼めません",
   hub_unavailable:
     "scada-server が今は書けません（Hub の書き用キーが無い、書込み先の Hub を確かめられない、または Editor で動いています）",
+  // TS だけ（S9b-5c）: server の状態の `writer` から、操作の行を押す前に出す。
+  server_no_writer:
+    "scada-server に Hub の書き用キーが無いため書けません（server の端末の「書込みの端末設定」で登録します）",
+  server_in_editor:
+    "scada-server が Editor で動いているため書けません（server の端末を Runtime で起動すると書けます）",
   section_timeout: "scada-server の処理が間に合わず送っていません",
   already_relayed: "同じ書込みを scada-server が受け付け済みです",
   unknown_terminal: "scada-server がこの端末を認めていません",
@@ -607,6 +612,24 @@ export function reasonText(code: string): string {
   return Object.hasOwn(reasonTexts, code)
     ? reasonTexts[code]
     : `不明な理由（${code}）`;
+}
+
+/**
+ * server が今 Hub へ書けるか（`server_status` の `server.writer`、S9b-5c）。
+ * 表示だけに使い、書けるかの正は server の答え（`hub_unavailable`）。
+ */
+export type ServerWriter = "ready" | "no_writer" | "editor" | "unknown";
+
+/**
+ * server の書き手の有無から、操作の行を押せなくする理由のコード。分からない
+ * （古い server・読めない）ときは止めない（送れば server が答える）。
+ */
+export function serverWriterBlock(
+  writer: ServerWriter | null | undefined,
+): string | null {
+  if (writer === "no_writer") return "server_no_writer";
+  if (writer === "editor") return "server_in_editor";
+  return null;
 }
 
 /** 記録の最後の 1 件（host の command `operation_view`）。 */

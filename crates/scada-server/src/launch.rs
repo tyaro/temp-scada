@@ -788,6 +788,13 @@ impl EmbeddedHost {
         self.embedded()?.terminals()
     }
 
+    /// The newest rows of the server's relay record, at most
+    /// [`crate::MAX_RELAY_RECORD_ROWS`] (an operation of the server's
+    /// terminal, read-only, S9b-5c). `not_embedded` on a shared terminal.
+    pub fn write_records(&self, limit: u32) -> Result<Vec<crate::RelayRecord>, ServerError> {
+        self.embedded()?.write_records(limit)
+    }
+
     /// Revokes a terminal (an operation of the server's terminal).
     pub fn revoke_terminal(&self, id: TerminalId) -> Result<(), ServerError> {
         self.embedded()?.revoke_terminal(id)

@@ -17,6 +17,9 @@
 //! - `server_enrollment_code_issue` / `server_terminal_revoke` (Editor only)
 //!   and `server_terminals` (both windows): the operations of the server's
 //!   terminal (`not_embedded` on a shared terminal).
+//! - `server_relay_records` (both windows, S9b-5c): the newest rows of the
+//!   server's relay record (`relay.db`), read-only; `not_embedded` on a
+//!   shared terminal.
 //!
 //! S9b-3b2: [`start_events`] tells both windows when the view may have
 //! changed ([`STATUS_CHANGED_EVENT`], no payload): the shared link's state
@@ -155,6 +158,15 @@ impl ServerHost {
                 true
             }
             None => false,
+        }
+    }
+
+    /// Notes that this server runs in an Editor (S9b-5c): its status says
+    /// writes stop for that reason (an Editor's server has no writer,
+    /// S9b-5b). Nothing when this terminal does not run the server.
+    pub(crate) async fn note_editor(&self) {
+        if let Some(core) = self.host.read().await.as_ref().and_then(EmbeddedHost::core) {
+            core.set_in_editor(true);
         }
     }
 
@@ -379,6 +391,22 @@ pub async fn server_terminals(
         )
     })?;
     host.terminals()
+}
+
+/// The most relay rows the status window asks for (S9b-5c).
+const RELAY_RECORDS_SHOWN: u32 = 100;
+
+/// The newest rows of the server's relay record, at most `limit` (capped at
+/// [`RELAY_RECORDS_SHOWN`]), read-only (S9b-5c). `not_embedded` on a shared
+/// terminal: the record is the server's.
+#[tauri::command]
+pub async fn server_relay_records(
+    server: State<'_, ServerHost>,
+    limit: u32,
+) -> Result<Vec<scada_server::RelayRecord>, ServerError> {
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| server.missing())?;
+    host.write_records(limit.min(RELAY_RECORDS_SHOWN))
 }
 
 /// Changes the LAN listener now (S9b-4b1). An error means nothing changed;

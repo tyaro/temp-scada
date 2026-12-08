@@ -553,6 +553,18 @@ export const RUNTIME_TAGOUT_ENFORCED = false;
 export const RUNTIME_TAGOUT_LOCKED_TEXT =
   "この段階の札は書込みを止めないため、Runtime では札を掛け外しできません（書込みの検査をつなぐまで）";
 
+/**
+ * 掛け外しを送り、server の答えを待つ間の文（scada-server core 設計 §6 の 8、
+ * S9b-5c）。server は進行中の書込みの終わりを待ってから札を通すので、答えを
+ * 受けるまで成立と見せない（#502 オーナー）。この間は取り消せない（送った
+ * 要求は server が処理する）。
+ */
+export function tagChangePendingText(kind: "place" | "remove"): string {
+  return kind === "place"
+    ? "札はまだ成立していません（先に始まった書込みの終わりを待っています）"
+    : "札はまだ外れていません（先に始まった書込みの終わりを待っています）";
+}
+
 /** 掛け外しを頼んだ結果（掛ける・外す小窓の表示）。 */
 export type TagChangeOutcome =
   /** 成立した。小窓を閉じる。 */

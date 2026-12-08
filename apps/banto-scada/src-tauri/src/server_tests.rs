@@ -50,6 +50,14 @@ fn a_local_terminal_embeds_the_core_in_both_modes() {
         assert!(!app.state::<ServerHost>().lan_serving(), "{label}");
         assert_eq!(status["server"]["phase"], json!("commissioning"));
         assert!(dir.0.join("server").join("service.json").is_file());
+        // No write key: the server cannot relay writes (S9b-5c). The
+        // Editor's start marks its server so the status says why.
+        assert_eq!(status["server"]["writer"], json!("no_writer"), "{label}");
+        if label == "editor" {
+            tauri::async_runtime::block_on(app.state::<ServerHost>().note_editor());
+            let marked = invoke(&webview, "server_status", json!({})).unwrap();
+            assert_eq!(marked["server"]["writer"], json!("editor"));
+        }
 
         // At exit the core stops and the profile is released.
         tauri::async_runtime::block_on(app.state::<ServerHost>().stop());
@@ -227,6 +235,28 @@ fn a_shared_terminal_registers_with_a_code_from_the_server_terminal() {
     assert_eq!(before["reason"], json!("not_registered"), "{before}");
     let refused = invoke(&b, "server_enrollment_code_issue", json!({})).unwrap_err();
     assert_eq!(refused["code"], json!("not_embedded"));
+    // The relay record is the server's (S9b-5c): read on its terminal only.
+    let refused = invoke(&b, "server_relay_records", json!({"limit": 10})).unwrap_err();
+    assert_eq!(refused["code"], json!("not_embedded"));
+    assert_eq!(
+        invoke(&a, "server_relay_records", json!({"limit": 10})),
+        Ok(json!([]))
+    );
+    let client = tauri::async_runtime::block_on(a_app.state::<ServerHost>().client()).unwrap();
+    let written = tauri::async_runtime::block_on(client.write(&scada_server::WriteRequest {
+        project_id: "project-1".into(),
+        project_digest: "sha256:0".into(),
+        equipment_id: "e1".into(),
+        target: "T1".into(),
+        value: scada_server::WriteValue::Num(1.5),
+        correlation_id: "w-1".into(),
+        user: "山田".into(),
+        hub_id: "hub-a".into(),
+    }));
+    assert!(written.is_err(), "an Editor's server has no writer");
+    let rows = invoke(&a, "server_relay_records", json!({"limit": 10})).unwrap();
+    assert_eq!(rows[0]["outcome"], json!("refused"), "{rows}");
+    assert_eq!(rows[0]["correlationId"], json!("w-1"));
 
     let issued = invoke(&a, "server_enrollment_code_issue", json!({})).unwrap();
     assert_eq!(issued["expiresInSecs"], json!(600));

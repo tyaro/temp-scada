@@ -3,6 +3,7 @@ import {
   changeDoneText,
   createOperationSettingsHost,
   keyPairing,
+  keyRole,
   normalizeSecret,
   parseIntervalSeconds,
   parseRetention,
@@ -14,6 +15,7 @@ import {
   type OperationKeyStatus,
   type WriteState,
 } from "./operation-settings";
+import type { TerminalServerStatus } from "../server/server-status";
 
 const HUB = "http://127.0.0.1:8722";
 
@@ -222,6 +224,62 @@ describe("the record's retention", () => {
     );
     expect(operationSettingsReasonText("invalid_retention")).toContain(
       "1〜3650 日",
+    );
+  });
+});
+
+describe("the server's write key (S9b-5c)", () => {
+  const server = (
+    over: Partial<TerminalServerStatus> = {},
+    writer?: "ready" | "no_writer" | "editor",
+  ): TerminalServerStatus => ({
+    mode: "local",
+    state: "embedded",
+    server: {
+      serviceId: "s",
+      instanceId: "i",
+      version: "0",
+      uptimeMs: 0,
+      phase: "commissioning",
+      listen: [],
+      ...(writer ? { writer } : {}),
+    },
+    ...over,
+  });
+  it("tells the server's terminal from a shared one", () => {
+    expect(keyRole(null)).toBe("unknown");
+    expect(keyRole(server())).toBe("server");
+    expect(keyRole(server({ mode: "shared", state: "connected" }))).toBe(
+      "shared",
+    );
+    expect(keyRole(server({ mode: "local", state: "failed" }))).toBe("unknown");
+  });
+  it("shows a shared terminal's writes by the server's answer, not its own key", () => {
+    const none = { status: status(null) };
+    const shared = (writer?: "ready" | "no_writer" | "editor") =>
+      writeBadge(none, server({ mode: "shared", state: "connected" }, writer));
+    expect(shared("ready").label).toBe("書込み: server 経由");
+    expect(shared("editor").label).toBe("書込み: server が Editor");
+    expect(shared("editor").title).toContain("Editor で動いている");
+    expect(shared("no_writer").label).toBe("書込み: server にキー無し");
+    expect(shared().variant).toBe("neutral");
+    expect(
+      writeBadge(none, server({ mode: "shared", state: "disconnected" })).label,
+    ).toBe("書込み: server 未接続");
+    // The server's terminal keeps the key's badge.
+    expect(writeBadge(none, server()).label).toBe("書込み: キー未登録");
+    // A record that cannot be opened still stops it first.
+    expect(
+      writeBadge(
+        { error: "record_failed" },
+        server({ mode: "shared", state: "connected" }),
+      ).label,
+    ).toBe("書込み: 停止");
+  });
+  it("words not_embedded and the removal as the server's key", () => {
+    expect(operationSettingsReasonText("not_embedded")).toContain("共有の端末");
+    expect(changeDoneText("remove", status(null))).toContain(
+      "Hub の側でもキーを失効",
     );
   });
 });

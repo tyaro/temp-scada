@@ -460,6 +460,7 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             server::server_lan_set,
             server::server_lan_certificate_regenerate,
             server::server_terminals,
+            server::server_relay_records,
             tagout::tagout_list,
             tagout::tagout_history,
             tagout::tagout_place,
@@ -580,6 +581,10 @@ fn main() {
             app.manage(recording_runtime);
             app.manage(recording);
             let mode = app.state::<AppMode>();
+            // S9b-5c: an Editor's server has no writer; its status says so.
+            if mode.require_editor().is_ok() {
+                tauri::async_runtime::block_on(app.state::<server::ServerHost>().note_editor());
+            }
             // Runtime reads its Project once, here (design §6).
             app.manage(runtime::StartupProject::load(&mode));
             app.manage(tauri::async_runtime::block_on(

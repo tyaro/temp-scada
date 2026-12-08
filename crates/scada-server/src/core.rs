@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{broadcast, watch};
 
-use crate::api::{ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse};
+use crate::api::{
+    ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse, WriterStatus,
+};
 use crate::client::InProcessClient;
 use crate::error::{ErrorCode, ServerError};
 use crate::exclusive::ProfileLock;
@@ -85,6 +87,9 @@ pub(crate) struct Shared {
     relay: Mutex<RelayLog>,
     // The server's Hub writer; none refuses writes with `hub_unavailable`.
     hub_writer: WriterSlot,
+    // The host runs this server in an Editor, which gives it no writer
+    // (S9b-5b); shown in the status (S9b-5c).
+    in_editor: AtomicBool,
     write_section_bound: Duration,
     // Test-only delays standing in for a slow relay record (S9b-5a).
     record_delays: Mutex<RecordDelays>,
@@ -143,6 +148,7 @@ impl ServerCore {
             write_gate: Arc::new(WriteGate::default()),
             relay: Mutex::new(relay),
             hub_writer: WriterSlot::default(),
+            in_editor: AtomicBool::new(false),
             write_section_bound: config.write_section_bound,
             record_delays: Mutex::new(RecordDelays::default()),
             stopped: Arc::new(AtomicBool::new(false)),
@@ -251,6 +257,13 @@ impl ServerCore {
     /// write key); `None` refuses writes with `hub_unavailable`.
     pub fn set_hub_writer(&self, writer: Option<Arc<dyn HubWriter>>) {
         self.shared.hub_writer.set(writer);
+    }
+
+    /// Notes that the host runs this server in an Editor (S9b-5c): the
+    /// status then says why there is no writer. It does not refuse more
+    /// than having no writer does.
+    pub fn set_in_editor(&self, in_editor: bool) {
+        self.shared.in_editor.store(in_editor, Ordering::SeqCst);
     }
 
     /// The newest rows of the relay record, at most
@@ -724,7 +737,18 @@ impl Shared {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone(),
+            writer: self.writer_status(),
         })
+    }
+
+    fn writer_status(&self) -> WriterStatus {
+        if self.hub_writer.get().is_some() {
+            WriterStatus::Ready
+        } else if self.in_editor.load(Ordering::SeqCst) {
+            WriterStatus::Editor
+        } else {
+            WriterStatus::NoWriter
+        }
     }
 
     /// The snapshot and the receiver are taken under the same lock as

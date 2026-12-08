@@ -75,6 +75,7 @@
     "allow-server-tagout-reconcile",
     "allow-server-status",
     "allow-server-terminals",
+    "allow-server-relay-records",
     "allow-tagout-list",
     "allow-tagout-history"
   ]

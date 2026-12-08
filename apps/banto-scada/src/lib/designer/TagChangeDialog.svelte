@@ -18,6 +18,7 @@
     normalizeTagReason,
     recheckTagChange,
     requestTagChange,
+    tagChangePendingText,
     MAX_TAG_REASON_CHARS,
     type Reread,
     type TagChangeOutcome,
@@ -61,6 +62,8 @@
   let problem = $state<string | null>(null);
   let error = $state<string | null>(null);
   let busy = $state(false);
+  /** 送った掛け外しの答えを待っている（成立と見せない。S9b-5c）。 */
+  let waiting = $state(false);
   /** 応答を失った掛け外し。送信のボタンを出さず「状態を再確認」だけにする。 */
   let unknown = $state<Extract<TagChangeOutcome, { kind: "unknown" }> | null>(
     null,
@@ -95,10 +98,12 @@
     problem = null;
     error = null;
     busy = true;
+    waiting = true;
     const current = dialog;
     const outcome = await requestTagChange(
+      // 答え（成立・拒否・応答なし）を受けたら待ちの文を消す。読み直しの間は出さない。
       () =>
-        current.kind === "place"
+        (current.kind === "place"
           ? host.place({
               projectId,
               projectDigest,
@@ -112,10 +117,12 @@
               ...(normalized.value === null
                 ? {}
                 : { reason: normalized.value }),
-            }),
+            })
+        ).finally(() => (waiting = false)),
       refresh,
     );
     busy = false;
+    waiting = false;
     if (outcome.kind === "done") dialog = null;
     else if (outcome.kind === "refused") error = outcome.text;
     else unknown = outcome;
@@ -188,6 +195,13 @@
       {#if locked}<p class="locked" role="status" data-tagout-locked>
           {locked}
         </p>{/if}
+      {#if waiting && !host.simulated}<p
+          class="pending"
+          role="status"
+          data-tagout-pending
+        >
+          {tagChangePendingText(dialog.kind)}
+        </p>{/if}
       {#if error}<p class="error" role="alert" data-tagout-error>
           {error}
         </p>{/if}
@@ -201,7 +215,7 @@
         </p>{/if}
       <div class="actions">
         <button type="button" onclick={close} disabled={busy}
-          >{unknown ? "閉じる" : "取消"}</button
+          >{unknown || waiting ? "閉じる" : "取消"}</button
         >{#if unknown}<button
             type="button"
             class="execute"
@@ -255,6 +269,10 @@
   .problem,
   .error {
     color: var(--banto-danger);
+  }
+  .pending {
+    font-size: 12px;
+    font-weight: 600;
   }
   .locked {
     font-size: 12px;

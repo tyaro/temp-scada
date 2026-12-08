@@ -9,7 +9,11 @@
     parseRetention,
     recordSizeText,
     keyPairing,
+    keyRole,
     normalizeSecret,
+    OLD_KEY_CHECKS,
+    OLD_KEY_REVOKE_TEXT,
+    SHARED_NO_KEY_TEXT,
     operationSettingsReasonText,
     settingsErrorCode,
     writeStateText,
@@ -17,12 +21,20 @@
     type OperationRecordSize,
     type OperationSettingsHost,
   } from "./operation-settings";
+  import {
+    writerText,
+    type TerminalServerStatus,
+  } from "../server/server-status";
 
   /**
    * 書込みの端末設定の窓（段階3の操作 設計 §7、O2c-4a）。書き用キーの
    * 登録・削除と「書込みを再開」。権限（運用では Admin）は host が毎回
    * 確かめ、断られたら理由を出す。秘密は入力欄から host へ送るだけで、
    * 窓を閉じたら入力を消す。host からは返らない。
+   *
+   * S9b-5c: 鍵は server の Hub の書き用キー。server の端末では登録の欄と旧鍵の
+   * 失効の案内を出し、共有の端末では欄を出さず、鍵を持たないことと server が
+   * 今書けるかを出す。
    */
   let {
     open,
@@ -30,9 +42,12 @@
     onclose,
     onchanged,
     focusFallback,
+    server = null,
   }: {
     open: boolean;
     host: OperationSettingsHost;
+    /** この端末の `server_status`（server の端末か共有の端末か、S9b-5c）。 */
+    server?: TerminalServerStatus | null;
     onclose: () => void;
     /** 状態が変わった・読めたとき（上端の札を合わせる）。 */
     onchanged: (
@@ -74,6 +89,7 @@
   }
 
   const pairing = $derived(status ? keyPairing(status) : "none");
+  const role = $derived(keyRole(server));
 
   /**
    * 読込みと変更の世代。変更を始めるたび・読むたびに進め、古い読込みの答え
@@ -183,109 +199,152 @@
     </p>
     {#if loadIssue}<p class="notice" role="alert">{loadIssue}</p>{/if}
 
-    <section aria-label="書き用キー">
-      <h3>書き用キー</h3>
-      {#if !status}
-        <p role="status">{loadIssue ? "" : "読込み中…"}</p>
-      {:else}
-        <dl>
-          <dt>Hub の接続先</dt>
-          <dd data-operation-hub-endpoint>
-            {status.hubEndpoint ??
-              "（保存されていません。Editor で Hub に接続してください）"}
-          </dd>
-          <dt>キー</dt>
-          <dd data-operation-key>
-            {#if pairing === "none"}
-              登録されていません
-            {:else}
-              登録済み（{status.keyEndpoint}）
-            {/if}
-          </dd>
-        </dl>
-        {#if pairing === "mismatch"}
-          <p class="notice" role="status" data-operation-key-mismatch>
-            登録したときの接続先と今の Hub
-            の接続先が違うため、書込みしません。登録し直してください。
+    {#if role === "shared"}
+      <section aria-label="書き用キー" data-operation-key-shared>
+        <h3>書き用キー</h3>
+        <p>{SHARED_NO_KEY_TEXT}</p>
+        <p data-operation-server-writer={server?.server?.writer ?? "unknown"}>
+          server の書込み: {server?.state === "connected" && server.server
+            ? writerText(server.server.writer).text
+            : "server に接続できないため、今は書けません"}
+        </p>
+        <p class="hint" data-operation-old-key-revoke>
+          この端末に前の版で登録した書き用キーは消しました。Hub
+          の側では有効なまま残るので、Hub
+          の管理画面で失効させてください（読取りのキーは失効させません）。
+        </p>
+      </section>
+    {:else}
+      <section
+        aria-label="server の Hub の書き用キー"
+        data-operation-key-server
+      >
+        <h3>server の Hub の書き用キー</h3>
+        <p class="hint">
+          この端末は scada-server を動かしています。ここで登録するキーは server
+          の書き用キーで、この端末と共有の端末のすべての書込みを、server
+          がこのキーで Hub へ送ります。
+        </p>
+        {#if !status}
+          <p role="status">{loadIssue ? "" : "読込み中…"}</p>
+        {:else}
+          <dl>
+            <dt>Hub の接続先</dt>
+            <dd data-operation-hub-endpoint>
+              {status.hubEndpoint ??
+                "（保存されていません。Editor で Hub に接続してください）"}
+            </dd>
+            <dt>キー</dt>
+            <dd data-operation-key>
+              {#if pairing === "none"}
+                登録されていません
+              {:else}
+                登録済み（{status.keyEndpoint}）
+              {/if}
+            </dd>
+          </dl>
+          {#if pairing === "mismatch"}
+            <p class="notice" role="status" data-operation-key-mismatch>
+              登録したときの接続先と今の Hub
+              の接続先が違うため、書込みしません。登録し直してください。
+            </p>
+          {/if}
+        {/if}
+
+        {#if server?.server}
+          <p data-operation-server-writer={server.server.writer ?? "unknown"}>
+            server の書込み: {writerText(server.server.writer).text}
           </p>
         {/if}
-      {/if}
 
-      <form class="register" onsubmit={register} data-operation-key-form>
-        <label for="operation-write-key"
-          >{pairing === "none"
-            ? "書き用キーを登録する"
-            : "書き用キーを登録し直す"}</label
-        >
-        <div class="row">
-          <input
-            id="operation-write-key"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            bind:value={secret}
-            oninput={() => (issue = done = null)}
-            disabled={busy || !status}
-          />
-          <button type="submit" disabled={busy || !status}>登録</button>
-        </div>
-        <small
-          >キーの値は画面に戻りません。登録し直すと、前のキーはこの端末から消えます。</small
-        >
-      </form>
+        <form class="register" onsubmit={register} data-operation-key-form>
+          <label for="operation-write-key"
+            >{pairing === "none"
+              ? "書き用キーを登録する"
+              : "書き用キーを登録し直す"}</label
+          >
+          <div class="row">
+            <input
+              id="operation-write-key"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              bind:value={secret}
+              oninput={() => (issue = done = null)}
+              disabled={busy || !status}
+            />
+            <button type="submit" disabled={busy || !status}>登録</button>
+          </div>
+          <small
+            >キーの値は画面に戻りません。登録し直すと、前のキーはこの端末から消えます（Hub
+            の側では失効させるまで有効です）。</small
+          >
+        </form>
 
-      {#if status && pairing !== "none"}
-        <div class="delete">
-          {#if confirmingDelete}
-            <span role="status"
-              >削除すると、この端末からは書込みしません。削除しますか？</span
-            >
-            <button
-              type="button"
-              class="danger"
-              disabled={busy}
-              onclick={() => void change("remove", host.remove)}
-              >削除する</button
-            >
-            <button
-              type="button"
-              disabled={busy}
-              onclick={() => (confirmingDelete = false)}>取消</button
-            >
-          {:else}
-            <button
-              type="button"
-              disabled={busy}
-              onclick={() => {
-                issue = done = null;
-                confirmingDelete = true;
-              }}>キーを削除</button
-            >
-          {/if}
-        </div>
-      {/if}
-    </section>
+        {#if status && pairing !== "none"}
+          <div class="delete">
+            {#if confirmingDelete}
+              <span role="status"
+                >削除すると、この端末からは書込みしません。削除しますか？</span
+              >
+              <button
+                type="button"
+                class="danger"
+                disabled={busy}
+                onclick={() => void change("remove", host.remove)}
+                >削除する</button
+              >
+              <button
+                type="button"
+                disabled={busy}
+                onclick={() => (confirmingDelete = false)}>取消</button
+              >
+            {:else}
+              <button
+                type="button"
+                disabled={busy}
+                onclick={() => {
+                  issue = done = null;
+                  confirmingDelete = true;
+                }}>キーを削除</button
+              >
+            {/if}
+          </div>
+        {/if}
+
+        <details class="revoke" data-operation-old-key-revoke>
+          <summary>前の版の端末の書き用キー（Hub の側での失効）</summary>
+          <p>{OLD_KEY_REVOKE_TEXT}</p>
+          <p>札掛けを供用する前に、次を分けて確かめ、記録してください。</p>
+          <ol>
+            {#each OLD_KEY_CHECKS as check (check)}<li>{check}</li>{/each}
+          </ol>
+        </details>
+      </section>
+    {/if}
 
     {#if status}
-      <section aria-label="書込みの状態">
-        <h3>書込みの状態</h3>
-        <p data-operation-write-state={status.write.state}>
-          {writeStateText(status.write.state)}
-        </p>
-        {#if status.write.changedAtMs !== null}
-          <p class="hint">
-            変わった時刻: {changedAtText(status.write.changedAtMs)}
+      {#if role !== "shared"}
+        <section aria-label="書込みの状態">
+          <h3>書込みの状態</h3>
+          <p data-operation-write-state={status.write.state}>
+            {writeStateText(status.write.state)}
           </p>
-        {/if}
-        {#if status.write.state === "stopped"}
-          <button
-            type="button"
-            disabled={busy}
-            onclick={() => void change("resume", host.resume)}
-            >書込みを再開</button
-          >
-        {/if}
-      </section>
+          {#if status.write.changedAtMs !== null}
+            <p class="hint">
+              変わった時刻: {changedAtText(status.write.changedAtMs)}
+            </p>
+          {/if}
+          {#if status.write.state === "stopped"}
+            <button
+              type="button"
+              disabled={busy}
+              onclick={() => void change("resume", host.resume)}
+              >書込みを再開</button
+            >
+          {/if}
+        </section>
+      {/if}
 
       <section aria-label="書込みの最小間隔">
         <h3>書込みの最小間隔</h3>
@@ -427,6 +486,13 @@
   }
   .notice {
     color: var(--banto-danger, #b42318);
+  }
+  .revoke ol {
+    margin: 4px 0 0;
+    padding-left: 1.5em;
+  }
+  .revoke p {
+    margin-top: 4px;
   }
   input,
   button {
