@@ -68,6 +68,8 @@ await window.__TAURI_INTERNALS__.invoke("server_tagout_reconcile", {
 
 ## 3. 手順
 
+段 18・19 の「見ること」は 2026-12-08 の版（Editor の server は書かない）のもの。PR-E1 から Editor で動く server も適用済みの構成で書込みを中継するので、この版以降で行うときは、段 18 の書込みの文は「書ける」（書き用キーがあるとき）、段 19 の操作の行は押せて Hub に届くことを見る（[端末のつなぎ方](../design/runtime/scada-server-terminal-connection.md) §7.1 の 5）。
+
 各段の「見ること」が合わなければ、そこで止めて記録に書く（画面の文・状態の窓の表示・Hub の監査の行・時刻）。「Hub の監査」は Hub の管理画面の監査の一覧で、段の前後の行の数を控えて比べる。A の「中継の記録」は A の server の状態の窓の「書込みの中継の記録」。
 
 段 6・7 の文は旧 Hub の版で分かれる（段 1 で記録した版で読む）。書込みの契約（`write_contract_v1`）を持たない 0.3.0-alpha.1・alpha.2 では「Hub が書込みに対応していません」（`hub_unsupported`）になり、契約はあるが `hub_id` を返さない alpha.3〜alpha.5 では「Hub を見分けられないため書けません（Hub の更新が必要です）」（`hub_unidentified`）になる。どちらも中継の記録・Hub の監査が増えないこと（送信 0 件）を確かめる点は同じ。分かれ方はコードから読んだもので、実機で出た文を記録に書く。
