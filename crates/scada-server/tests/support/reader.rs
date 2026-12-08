@@ -119,6 +119,12 @@ pub struct FeedScript {
     pub values: std::collections::HashMap<String, f64>,
     /// The SDK generation of the next subscription.
     pub next_generation: u64,
+    /// Every start fails with this while set (still counted in
+    /// `subscribes`).
+    pub refuse: Option<HubReadError>,
+    /// New subscriptions start connecting, without a snapshot, until
+    /// released.
+    pub hold: bool,
 }
 
 impl FeedScript {
@@ -259,6 +265,47 @@ impl MockReader {
         self.0.lock().unwrap()
     }
 
+    /// Another Hub's value of `tag`: only subscriptions started from now
+    /// on have it; the live ones keep theirs.
+    pub fn set_value_for_new_subscriptions(&self, tag: &str, v: f64) {
+        let feeds = self.script().feeds.clone();
+        feeds.lock().unwrap().values.insert(tag.to_owned(), v);
+    }
+
+    /// Every subscription start fails with `error` while it is set.
+    pub fn refuse_subscriptions(&self, error: Option<HubReadError>) {
+        let feeds = self.script().feeds.clone();
+        feeds.lock().unwrap().refuse = error;
+    }
+
+    /// New subscriptions start connecting and stay so while `hold` is
+    /// set; released, the held ones go live in a new SDK generation.
+    pub fn hold_subscriptions(&self, hold: bool) {
+        let catalog = self.script().catalog.clone();
+        let feeds = self.script().feeds.clone();
+        let mut feeds = feeds.lock().unwrap();
+        feeds.hold = hold;
+        if hold {
+            return;
+        }
+        let held: Vec<usize> = feeds
+            .live
+            .iter()
+            .filter(|(_, _, sender)| sender.borrow().snapshot.is_none())
+            .map(|(number, _, _)| *number)
+            .collect();
+        for number in held {
+            feeds.next_generation += 1;
+            let generation = 100 + feeds.next_generation;
+            let (_, tags, sender) = feeds
+                .live
+                .iter()
+                .find(|(n, _, _)| *n == number)
+                .expect("held");
+            sender.send_replace(feeds.state(tags, generation, &catalog));
+        }
+    }
+
     pub fn set_status(&self, status: Result<HubStatus, HubReadError>) {
         self.script().status = status;
     }
@@ -323,10 +370,19 @@ impl HubReader for MockReader {
         };
         let mut script = feeds.lock().unwrap();
         script.subscribes.push(tags.clone());
+        if let Some(error) = &script.refuse {
+            return Err(error.clone());
+        }
         let number = script.subscribes.len();
         script.next_generation += 1;
         let generation = 100 + script.next_generation;
-        let state = if reachable {
+        let state = if script.hold {
+            HubFeedState {
+                connection: TagClientConnectionState::Connecting,
+                snapshot: None,
+                last_error: None,
+            }
+        } else if reachable {
             script.state(&tags, generation, &catalog)
         } else {
             HubFeedState {

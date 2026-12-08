@@ -11,7 +11,7 @@ use std::time::Duration;
 use scada_server::{
     ErrorCode, HubLinkState, HubReadError, RestHubReader, ServerConfig, ServerCore, ServerEvent,
     TerminalClient, TerminalValues, ValueStream, ValuesChange, ValuesMessage,
-    ValuesSnapshotMessage, MAX_TERMINAL_WANTED_TAGS,
+    ValuesSnapshotMessage, HUB_WATCH_INTERVAL, MAX_TERMINAL_WANTED_TAGS,
 };
 use support::reader::{hub_status, MockReader};
 use support::TempProfile;
@@ -302,7 +302,12 @@ async fn a_tag_nobody_wants_leaves_the_hub_subscription_after_the_grace(way: Way
 }
 three_ways!(a_tag_nobody_wants_leaves_the_hub_subscription_after_the_grace);
 
-async fn a_hub_swap_sends_a_snapshot_with_the_new_hub_id_and_generation(way: Way) {
+/// Hub A has `T1` at 1.5, Hub B at 2.5. A's subscription stays live with
+/// its SDK generation after the swap: its 1.5 is never handed out under
+/// B's id or generation; B's value comes from a new subscription.
+async fn a_hub_swap_hands_out_only_the_new_hubs_values_under_its_id(way: Way) {
+    const A_VALUE: f64 = 1.5;
+    const B_VALUE: f64 = 2.5;
     let profile = TempProfile::new();
     let (core, client) = start(way, profile.config()).await;
     let hub = connected(&core).await;
@@ -310,14 +315,64 @@ async fn a_hub_swap_sends_a_snapshot_with_the_new_hub_id_and_generation(way: Way
     values.want(tags(&["T1"])).await.expect("want");
     let before = snapshot_where(&mut values, |s| value(s, "T1").is_some()).await;
     assert_eq!(before.hub_id.as_deref(), Some(support::HUB_A));
+    assert_eq!(value(&before, "T1"), Some(A_VALUE));
+    assert_eq!(hub.subscriptions(), (1, 1));
 
+    // The new subscription stays connecting until released, so A's stays
+    // the live one meanwhile.
+    hub.hold_subscriptions(true);
+    hub.set_value_for_new_subscriptions("T1", B_VALUE);
     hub.set_status(Ok(hub_status(Some(support::HUB_B), true)));
     // A query sees the new Hub at once (the watch would within 5 s).
     let _ = client.hub_catalog().await;
-    let after = snapshot_where(&mut values, |s| {
-        s.hub_id.as_deref() == Some(support::HUB_B) && value(s, "T1").is_some()
-    })
-    .await;
+    // Every frame of the new Hub: never A's value; B's snapshot once it
+    // has B's value.
+    let check = |message: ValuesMessage| -> Option<ValuesSnapshotMessage> {
+        match message {
+            ValuesMessage::Snapshot(snapshot) => {
+                let new_hub = snapshot.hub_id.as_deref() == Some(support::HUB_B)
+                    || snapshot.hub_generation > before.hub_generation;
+                if !new_hub {
+                    return None;
+                }
+                assert_ne!(
+                    value(&snapshot, "T1"),
+                    Some(A_VALUE),
+                    "Hub A's value under Hub B: {snapshot:?}"
+                );
+                (value(&snapshot, "T1") == Some(B_VALUE)).then_some(*snapshot)
+            }
+            ValuesMessage::Values(change) => {
+                if change.hub_generation > before.hub_generation {
+                    assert!(
+                        change.values.iter().all(|e| e.v != Some(A_VALUE)),
+                        "Hub A's value under Hub B: {change:?}"
+                    );
+                }
+                None
+            }
+            ValuesMessage::Refused(refused) => panic!("refused: {refused:?}"),
+        }
+    };
+    let blank = snapshot_where(&mut values, |s| s.hub_id.as_deref() == Some(support::HUB_B)).await;
+    assert!(blank.values.is_none(), "no values yet: {blank:?}");
+    wait_until("a new subscription", || hub.subscriptions().0 == 2).await;
+    // Longer than the check of an SDK generation takes.
+    let watch_until = tokio::time::Instant::now() + Duration::from_secs(1);
+    while let Ok(message) = tokio::time::timeout_at(watch_until, next(&mut values)).await {
+        assert!(
+            check(message).is_none(),
+            "B's value before B's subscription"
+        );
+    }
+    hub.hold_subscriptions(false);
+    let after = loop {
+        if let Some(snapshot) = check(next(&mut values).await) {
+            break snapshot;
+        }
+    };
+    assert_eq!(after.hub_id.as_deref(), Some(support::HUB_B));
+    assert_eq!(hub.subscriptions().0, 2);
     assert!(after.hub_generation > before.hub_generation);
     assert!(after.snapshot_seq > before.snapshot_seq);
     assert_eq!(
@@ -326,7 +381,32 @@ async fn a_hub_swap_sends_a_snapshot_with_the_new_hub_id_and_generation(way: Way
     );
     core.stop();
 }
-three_ways!(a_hub_swap_sends_a_snapshot_with_the_new_hub_id_and_generation);
+three_ways!(a_hub_swap_hands_out_only_the_new_hubs_values_under_its_id);
+
+/// A start that failed is tried again once the retry wait is over, not
+/// during it (the delay before a start and the wait are both kept).
+#[tokio::test]
+async fn a_failed_subscription_start_is_tried_again_after_the_retry_wait() {
+    let profile = TempProfile::new();
+    let (core, client) = start(Way::InProcess, profile.config()).await;
+    let hub = connected(&core).await;
+    hub.refuse_subscriptions(Some(HubReadError::Unreachable("refused".into())));
+    let mut values = client.values().await.expect("values");
+    values.want(tags(&["T1"])).await.expect("want");
+    wait_until("the first start", || hub.subscriptions().0 == 1).await;
+    let failed_at = std::time::Instant::now();
+    let snapshot = snapshot_where(&mut values, |s| s.last_error.is_some()).await;
+    assert!(snapshot.values.is_none());
+
+    // Within the wait, nothing is tried again.
+    tokio::time::sleep(HUB_WATCH_INTERVAL - Duration::from_secs(1)).await;
+    assert_eq!(hub.subscriptions().0, 1);
+    hub.refuse_subscriptions(None);
+    snapshot_where(&mut values, |s| value(s, "T1").is_some()).await;
+    assert!(failed_at.elapsed() >= HUB_WATCH_INTERVAL - Duration::from_millis(100));
+    assert_eq!(hub.subscriptions().0, 2);
+    core.stop();
+}
 
 async fn resubscribing_for_another_terminal_does_not_advance_the_hub_generation(way: Way) {
     let profile = TempProfile::new();

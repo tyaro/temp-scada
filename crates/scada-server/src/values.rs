@@ -20,6 +20,12 @@
 //!   (§7.1 の 3). The values of a new SDK generation are handed out only
 //!   after a status read made after it named the Hub (the check observes
 //!   like a query, so the generation still advances in one place).
+//! - When the link's generation moves on (another Hub, or the Hub back),
+//!   the values the subscription had are not handed out any more: the
+//!   snapshot has none until a new subscription, or an SDK generation
+//!   begun after the move, has the Hub's own; a new subscription starts
+//!   at once.
+//! - Every frame, serialized whole, is at most [`MAX_VALUES_FRAME_BYTES`].
 //! - A change of the link, the subscription, the SDK generation, its
 //!   connection or catalog is a new `snapshot`, never `values`; `values`
 //!   belong to the `snapshotSeq` and `hubGeneration` of the last
@@ -71,16 +77,15 @@ pub const MAX_TERMINAL_WANTED_TAGS: usize = 4096;
 /// The most tags all terminals together may want (§7.1 の 8).
 pub const MAX_SERVER_WANTED_TAGS: usize = 8192;
 
-/// The largest frame the server sends; a larger snapshot or change is
-/// split.
+/// The largest frame the server sends, serialized whole (envelope,
+/// catalog and values); a larger snapshot or change is split, and a tag
+/// too large for a frame on its own is left out (`lastError` says
+/// `frame_too_large`).
 pub const MAX_VALUES_FRAME_BYTES: usize = 1 << 20;
 
 /// How long a new subscription may take to go live before it replaces the
 /// old one anyway, so that no more than two live at once for long.
 pub const SWITCH_LIMIT: Duration = HUB_QUERY_TIMEOUT;
-
-/// Room left in a frame for everything but the rows.
-const FRAME_HEADER_BYTES: usize = 4096;
 
 /// After a subscription could not start, or the check of an SDK
 /// generation failed, the next try waits this long.
@@ -126,7 +131,9 @@ pub struct ValuesSnapshotMessage {
     /// The Hub subscription's connection (banto's state name), `None`
     /// without a subscription.
     pub connection: Option<String>,
-    /// The Hub subscription's last error (banto's `ErrorKind` name).
+    /// The Hub subscription's last error (banto's `ErrorKind` name);
+    /// `frame_too_large` is added when a wanted tag was left out because
+    /// its catalog row and value alone exceed [`MAX_VALUES_FRAME_BYTES`].
     pub last_error: Option<String>,
     /// The catalog rows of the wanted tags; `None` while the Hub is not
     /// reached.
@@ -591,62 +598,49 @@ impl ValuesSession {
         self.hub_generation = feed.link.generation;
         self.sent.clear();
         let current = feed.current.as_deref();
-        let rows: Vec<CatalogTag> = current
-            .map(|c| {
-                self.wanted
-                    .iter()
-                    .filter_map(|tag| c.row(tag))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        let entries: Vec<ValueEntry> = current
-            .map(|c| {
-                self.wanted
-                    .iter()
-                    .filter_map(|tag| c.entry(tag))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        for entry in &entries {
-            self.sent.insert(entry.tag.clone(), entry.clone());
+        let mut tags = Vec::new();
+        if let Some(c) = current {
+            for tag in self.wanted.iter() {
+                let row = c.row(tag).cloned();
+                let entry = c.entry(tag).cloned();
+                if let Some(entry) = &entry {
+                    // Sent, or left out as too large: not a change either way.
+                    self.sent.insert(entry.tag.clone(), entry.clone());
+                }
+                if row.is_some() || entry.is_some() {
+                    tags.push((row, entry));
+                }
+            }
         }
-        let row_parts = split(rows);
-        let entry_parts = split(entries);
-        let parts = row_parts.len().max(entry_parts.len()).max(1);
-        let mut row_parts = row_parts.into_iter();
-        let mut entry_parts = entry_parts.into_iter();
-        for part in 0..parts {
-            let catalog = current.map(|c| ValuesCatalog {
+        let head = ValuesSnapshotMessage {
+            instance_id: self.shared.instance_id(),
+            hub_id: feed.link.hub_id.clone(),
+            hub_generation: feed.link.generation,
+            snapshot_seq: self.snapshot_seq,
+            part: 0,
+            parts: 1,
+            link: feed.link.clone(),
+            connection: feed.connection.map(|c| c.to_string()),
+            last_error: feed.last_error.clone(),
+            catalog: current.map(|c| ValuesCatalog {
                 revision: c.catalog.revision,
                 run_id: c.catalog.run_id,
                 collection_mode: c.catalog.collection_mode.clone(),
-                tags: row_parts.next().unwrap_or_default(),
-            });
-            let values = current
+                tags: Vec::new(),
+            }),
+            values: current
                 .and_then(|c| c.values.as_deref())
                 .map(|v| ValuesSnapshot {
                     revision: v.revision,
                     t: v.t,
                     run_id: v.run_id,
                     collection_mode: v.collection_mode.clone(),
-                    values: entry_parts.next().unwrap_or_default(),
-                });
+                    values: Vec::new(),
+                }),
+        };
+        for part in snapshot_frames(head, tags) {
             self.outbox
-                .push_back(ValuesMessage::Snapshot(Box::new(ValuesSnapshotMessage {
-                    instance_id: self.shared.instance_id(),
-                    hub_id: feed.link.hub_id.clone(),
-                    hub_generation: feed.link.generation,
-                    snapshot_seq: self.snapshot_seq,
-                    part: u32::try_from(part).unwrap_or(u32::MAX),
-                    parts: u32::try_from(parts).unwrap_or(u32::MAX),
-                    link: feed.link.clone(),
-                    connection: feed.connection.map(|c| c.to_string()),
-                    last_error: feed.last_error.clone(),
-                    catalog,
-                    values,
-                })));
+                .push_back(ValuesMessage::Snapshot(Box::new(part)));
         }
     }
 
@@ -654,7 +648,21 @@ impl ValuesSession {
         for entry in &changes {
             self.sent.insert(entry.tag.clone(), entry.clone());
         }
-        for values in split(changes) {
+        let head = ValuesMessage::Values(ValuesChange {
+            instance_id: self.shared.instance_id(),
+            hub_generation: self.hub_generation,
+            snapshot_seq: self.snapshot_seq,
+            values: Vec::new(),
+        });
+        let items = changes
+            .into_iter()
+            .map(|entry| {
+                let size = item_bytes(&entry);
+                (entry, size)
+            })
+            .collect();
+        let (parts, dropped) = pack(items, frame_budget(&head));
+        for values in parts {
             self.outbox.push_back(ValuesMessage::Values(ValuesChange {
                 instance_id: self.shared.instance_id(),
                 hub_generation: self.hub_generation,
@@ -662,28 +670,103 @@ impl ValuesSession {
                 values,
             }));
         }
+        if dropped > 0 {
+            // A value too large for a frame: the next frame is a snapshot,
+            // which says so in `lastError`.
+            self.fresh = true;
+        }
     }
 }
 
-/// Splits rows into frames of at most [`MAX_VALUES_FRAME_BYTES`].
-fn split<T: Serialize>(rows: Vec<T>) -> Vec<Vec<T>> {
-    let budget = MAX_VALUES_FRAME_BYTES - FRAME_HEADER_BYTES;
+/// What `lastError` says when a tag was left out of a snapshot because
+/// its catalog row and value alone exceed [`MAX_VALUES_FRAME_BYTES`].
+const FRAME_TOO_LARGE: &str = "frame_too_large";
+
+/// The frames of one snapshot: `head` (with empty rows) and the wanted
+/// tags' catalog row and value, kept together, each frame serialized
+/// whole (envelope, catalog and values) at most
+/// [`MAX_VALUES_FRAME_BYTES`]. A tag too large for a frame on its own is
+/// left out, and `lastError` says [`FRAME_TOO_LARGE`] in every part.
+fn snapshot_frames(
+    mut head: ValuesSnapshotMessage,
+    tags: Vec<(Option<CatalogTag>, Option<ValueEntry>)>,
+) -> Vec<ValuesSnapshotMessage> {
+    let feed_error = head.last_error.take();
+    let with_notice = Some(match &feed_error {
+        Some(error) => format!("{error}, {FRAME_TOO_LARGE}"),
+        None => FRAME_TOO_LARGE.to_owned(),
+    });
+    // The envelope at its largest: the longer error and part numbers.
+    head.last_error.clone_from(&with_notice);
+    head.part = u32::MAX;
+    head.parts = u32::MAX;
+    let budget = frame_budget(&ValuesMessage::Snapshot(Box::new(head.clone())));
+    let items = tags
+        .into_iter()
+        .map(|(row, entry)| {
+            let size = row.as_ref().map_or(0, item_bytes) + entry.as_ref().map_or(0, item_bytes);
+            ((row, entry), size)
+        })
+        .collect();
+    let (parts, dropped) = pack(items, budget);
+    head.last_error = if dropped > 0 { with_notice } else { feed_error };
+    let count = parts.len().max(1);
+    let total = u32::try_from(count).unwrap_or(u32::MAX);
+    let mut parts = parts.into_iter();
+    (0..count)
+        .map(|i| {
+            let mut frame = head.clone();
+            frame.part = u32::try_from(i).unwrap_or(u32::MAX);
+            frame.parts = total;
+            for (row, entry) in parts.next().unwrap_or_default() {
+                if let (Some(row), Some(catalog)) = (row, frame.catalog.as_mut()) {
+                    catalog.tags.push(row);
+                }
+                if let (Some(entry), Some(values)) = (entry, frame.values.as_mut()) {
+                    values.values.push(entry);
+                }
+            }
+            frame
+        })
+        .collect()
+}
+
+/// The bytes left for rows in a frame whose envelope (with empty rows) is
+/// `head`.
+fn frame_budget(head: &ValuesMessage) -> usize {
+    let envelope = serde_json::to_vec(head).map_or(MAX_VALUES_FRAME_BYTES, |b| b.len());
+    MAX_VALUES_FRAME_BYTES.saturating_sub(envelope)
+}
+
+/// The bytes one row adds to an array: itself and a comma.
+fn item_bytes<T: Serialize>(item: &T) -> usize {
+    serde_json::to_vec(item).map_or(MAX_VALUES_FRAME_BYTES, |b| b.len()) + 1
+}
+
+/// Packs items of the given sizes into parts of at most `budget` bytes, in
+/// order. An item over the budget on its own is left out; returns the parts
+/// and how many were left out.
+fn pack<T>(items: Vec<(T, usize)>, budget: usize) -> (Vec<Vec<T>>, usize) {
     let mut parts = Vec::new();
     let mut part = Vec::new();
     let mut size = 0;
-    for row in rows {
-        let bytes = serde_json::to_vec(&row).map_or(0, |b| b.len()) + 1;
+    let mut dropped = 0;
+    for (item, bytes) in items {
+        if bytes > budget {
+            dropped += 1;
+            continue;
+        }
         if !part.is_empty() && size + bytes > budget {
             parts.push(std::mem::take(&mut part));
             size = 0;
         }
         size += bytes;
-        part.push(row);
+        part.push(item);
     }
     if !part.is_empty() {
         parts.push(part);
     }
-    parts
+    (parts, dropped)
 }
 
 // ---- the Hub subscription ----
@@ -696,9 +779,41 @@ struct Sub {
     feed: Box<dyn HubFeed>,
     state: watch::Receiver<HubFeedState>,
     started: Instant,
+    // The link generation the subscription is bound to.
+    hub_generation: u64,
+    // Set when the link generation moved on while the subscription had a
+    // snapshot: that SDK generation (and older) may be the old Hub's, so
+    // only a later one is handed out.
+    stale_up_to: Option<u64>,
 }
 
 impl Sub {
+    fn sdk_generation(&self) -> Option<u64> {
+        self.state.borrow().snapshot.as_ref().map(|s| s.generation)
+    }
+
+    /// Follows the link's generation: a move unbinds the values the
+    /// subscription has until a later SDK generation comes.
+    fn rebind(&mut self, generation: u64) {
+        let sdk = self.sdk_generation();
+        if self.hub_generation != generation {
+            self.hub_generation = generation;
+            if sdk.is_some() {
+                self.stale_up_to = sdk;
+            }
+        }
+        if let (Some(up_to), Some(sdk)) = (self.stale_up_to, sdk) {
+            if sdk > up_to {
+                self.stale_up_to = None;
+            }
+        }
+    }
+
+    /// Whether its values are of the link's Hub.
+    fn bound(&self) -> bool {
+        self.stale_up_to.is_none()
+    }
+
     fn live(&self) -> bool {
         let state = self.state.borrow();
         state.connection == TagClientConnectionState::Live
@@ -763,6 +878,12 @@ async fn manage(shared: Weak<Shared>) {
         let link_now = link_rx.borrow_and_update().clone();
         let hub = strong.values();
         let (desired, grace_ends) = hub.lock().desired(hub.grace, now);
+        for sub in [m.active.as_mut(), m.pending.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            sub.rebind(link_now.link.generation);
+        }
         if link_now.epoch != m.epoch {
             // Another reader: a failed start is tried again at once.
             m.epoch = link_now.epoch;
@@ -797,17 +918,27 @@ async fn manage(shared: Weak<Shared>) {
 
         // Wanted back as the live subscription has it: the new one is not
         // needed.
-        if m.pending.is_some() && m.active.as_ref().is_some_and(|a| a.tags == desired) {
+        if m.pending.is_some()
+            && m.active
+                .as_ref()
+                .is_some_and(|a| a.tags == desired && a.bound())
+        {
             if let Some(pending) = m.pending.take() {
                 pending.stop();
             }
         }
 
-        // The wanted union moved away from the subscription.
-        let target = m.pending.as_ref().or(m.active.as_ref()).map(|s| &s.tags);
-        let empty = BTreeSet::new();
-        if target.unwrap_or(&empty) != &desired {
-            let since = *m.dirty_since.get_or_insert(now);
+        // The wanted union moved away from the subscription, or the Hub
+        // did (at once: its values are not handed out meanwhile).
+        let target = m.pending.as_ref().or(m.active.as_ref());
+        let unbound = target.is_some_and(|s| !s.bound());
+        let in_step = target.map_or(desired.is_empty(), |s| s.tags == desired && s.bound());
+        if !in_step {
+            let since = *m.dirty_since.get_or_insert(if unbound {
+                now.checked_sub(RESUBSCRIBE_DELAY).unwrap_or(now)
+            } else {
+                now
+            });
             let due = since + RESUBSCRIBE_DELAY <= now && m.retry_at.is_none_or(|at| at <= now);
             if due {
                 m.dirty_since = None;
@@ -836,6 +967,8 @@ async fn manage(shared: Weak<Shared>) {
                                         state: feed.state(),
                                         feed,
                                         started: now,
+                                        hub_generation: link_now.link.generation,
+                                        stale_up_to: None,
                                     };
                                     if m.active.is_none() {
                                         m.active = Some(sub);
@@ -897,17 +1030,7 @@ async fn manage(shared: Weak<Shared>) {
         }
 
         // Wait for the next thing to do.
-        let mut wake_at: Option<Instant> = None;
-        let mut at = |instant: Option<Instant>| {
-            if let Some(instant) = instant {
-                wake_at = Some(wake_at.map_or(instant, |w: Instant| w.min(instant)));
-            }
-        };
-        at(grace_ends);
-        at(m.dirty_since.map(|since| since + RESUBSCRIBE_DELAY));
-        at(m.retry_at);
-        at(m.pending.as_ref().map(|p| p.started + SWITCH_LIMIT));
-        at(m.check_failed.map(|failed| failed.2));
+        let wake_at = wake_at(&m, grace_ends);
         let active_rx = m.active.as_mut().map(|s| &mut s.state);
         let pending_rx = m.pending.as_mut().map(|s| &mut s.state);
         let hub_wake = &hub.wake;
@@ -938,6 +1061,26 @@ async fn manage(shared: Weak<Shared>) {
     }
 }
 
+/// When the manager has something to do by the clock: the grace's end,
+/// the start of a subscription (once both the delay and the retry wait are
+/// over, so the later of the two), the switch's limit and the check's retry.
+fn wake_at(m: &Manager, grace_ends: Option<Instant>) -> Option<Instant> {
+    let start = m.dirty_since.map(|since| {
+        let after_delay = since + RESUBSCRIBE_DELAY;
+        m.retry_at
+            .map_or(after_delay, |retry| retry.max(after_delay))
+    });
+    [
+        grace_ends,
+        start,
+        m.pending.as_ref().map(|p| p.started + SWITCH_LIMIT),
+        m.check_failed.map(|failed| failed.2),
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+}
+
 enum Publish {
     Now(Feed),
     /// The SDK generation must be checked against the Hub first; the feed
@@ -964,6 +1107,10 @@ fn feed_of(active: &Sub, link_now: &hub_read::LinkNow, m: &Manager) -> Publish {
     else {
         return Publish::Now(feed);
     };
+    if !active.bound() {
+        // The values may be the old Hub's: none until the new one's come.
+        return Publish::Now(feed);
+    }
     let checked = Checked {
         sub: active.number,
         sdk_generation: snapshot.generation,
@@ -1053,15 +1200,173 @@ async fn sleep_until(at: Option<Instant>) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_large_set_is_split_under_the_frame_bound() {
-        let rows: Vec<String> = (0..300).map(|i| format!("{i:08}").repeat(500)).collect();
-        let parts = split(rows);
-        assert!(parts.len() > 1);
-        for part in &parts {
-            assert!(serde_json::to_vec(part).unwrap().len() < MAX_VALUES_FRAME_BYTES);
+    fn row(name: &str) -> CatalogTag {
+        serde_json::from_value(serde_json::json!({
+            "external_name": name, "tag_key": format!("c.g.{name}"), "ids": [1, 1, 1],
+            "connection": "c", "group": "g", "name": name, "address": "D100",
+            "data_type": "f32", "unit": null, "decimals": 1, "period_ms": 1000,
+            "enabled": true, "writable": true, "tag_kind": "device", "expression": null,
+            "retain": false, "simulation": false, "configured_simulation": false,
+            "effective_simulation": false, "value_source": "real",
+        }))
+        .expect("a row")
+    }
+
+    fn entry(name: &str) -> ValueEntry {
+        serde_json::from_value(serde_json::json!({
+            "tag": name, "v": 1.5, "q": "good", "t": 1000, "value_source": "real",
+        }))
+        .expect("an entry")
+    }
+
+    fn head(last_error: Option<&str>) -> ValuesSnapshotMessage {
+        let link = HubLink {
+            state: crate::HubLinkState::Connected,
+            hub_id: Some("hub-a".into()),
+            generation: 1,
+        };
+        ValuesSnapshotMessage {
+            instance_id: serde_json::from_value(serde_json::json!(
+                "00000000-0000-4000-8000-000000000000"
+            ))
+            .expect("an instance id"),
+            hub_id: link.hub_id.clone(),
+            hub_generation: 1,
+            snapshot_seq: 1,
+            part: 0,
+            parts: 1,
+            link,
+            connection: Some("live".into()),
+            last_error: last_error.map(str::to_owned),
+            catalog: Some(ValuesCatalog {
+                revision: 3,
+                run_id: Some(1),
+                collection_mode: CollectionMode::Configured,
+                tags: Vec::new(),
+            }),
+            values: Some(ValuesSnapshot {
+                revision: 3,
+                t: 1000,
+                run_id: Some(1),
+                collection_mode: CollectionMode::Configured,
+                values: Vec::new(),
+            }),
         }
-        assert_eq!(parts.iter().map(Vec::len).sum::<usize>(), 300);
+    }
+
+    fn frame_bytes(frame: &ValuesSnapshotMessage) -> usize {
+        serde_json::to_vec(&ValuesMessage::Snapshot(Box::new(frame.clone())))
+            .expect("serialized")
+            .len()
+    }
+
+    /// Long tag names make both the catalog rows and the values large, so
+    /// neither array alone fits the bound, nor do they together.
+    #[test]
+    fn a_snapshot_with_large_catalog_and_values_frames_under_the_bound_whole() {
+        let names: Vec<String> = (0..1000).map(|i| format!("{i:06}").repeat(200)).collect();
+        let tags: Vec<_> = names
+            .iter()
+            .map(|name| (Some(row(name)), Some(entry(name))))
+            .collect();
+        let rows_bytes = serde_json::to_vec(&tags.iter().map(|t| &t.0).collect::<Vec<_>>())
+            .unwrap()
+            .len();
+        let values_bytes = serde_json::to_vec(&tags.iter().map(|t| &t.1).collect::<Vec<_>>())
+            .unwrap()
+            .len();
+        assert!(rows_bytes > MAX_VALUES_FRAME_BYTES && values_bytes > MAX_VALUES_FRAME_BYTES);
+
+        let frames = snapshot_frames(head(None), tags.clone());
+        assert!(frames.len() > 2);
+        for (i, frame) in frames.iter().enumerate() {
+            assert!(frame_bytes(frame) <= MAX_VALUES_FRAME_BYTES);
+            assert_eq!(frame.part as usize, i);
+            assert_eq!(frame.parts as usize, frames.len());
+            assert_eq!(frame.last_error, None);
+        }
+        // Put back together, the frames are the rows and values sent.
+        let rows: Vec<CatalogTag> = frames
+            .iter()
+            .flat_map(|f| f.catalog.as_ref().unwrap().tags.clone())
+            .collect();
+        let values: Vec<ValueEntry> = frames
+            .iter()
+            .flat_map(|f| f.values.as_ref().unwrap().values.clone())
+            .collect();
+        assert_eq!(
+            rows,
+            tags.iter()
+                .map(|t| t.0.clone().unwrap())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            values,
+            tags.iter()
+                .map(|t| t.1.clone().unwrap())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_tag_too_large_for_a_frame_alone_is_left_out_and_said_in_last_error() {
+        let huge = "x".repeat(MAX_VALUES_FRAME_BYTES / 2);
+        let tags = vec![
+            (Some(row("T1")), Some(entry("T1"))),
+            (Some(row(&huge)), Some(entry(&huge))),
+            (Some(row("T3")), Some(entry("T3"))),
+        ];
+        let frames = snapshot_frames(head(Some("transport")), tags);
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
+        assert!(frame_bytes(frame) <= MAX_VALUES_FRAME_BYTES);
+        assert_eq!(
+            frame.last_error.as_deref(),
+            Some("transport, frame_too_large")
+        );
+        let names: Vec<&str> = frame
+            .catalog
+            .as_ref()
+            .unwrap()
+            .tags
+            .iter()
+            .map(|t| t.external_name.as_str())
+            .collect();
+        assert_eq!(names, ["T1", "T3"]);
+        let names: Vec<&str> = frame
+            .values
+            .as_ref()
+            .unwrap()
+            .values
+            .iter()
+            .map(|e| e.tag.as_str())
+            .collect();
+        assert_eq!(names, ["T1", "T3"]);
+    }
+
+    #[test]
+    fn a_failed_start_wakes_the_manager_after_the_retry_wait_not_before() {
+        let now = Instant::now();
+        let m = Manager {
+            dirty_since: Some(now),
+            retry_at: Some(now + RETRY_DELAY),
+            ..Manager::default()
+        };
+        assert_eq!(wake_at(&m, None), Some(now + RETRY_DELAY));
+        // Without a retry wait, the delay alone.
+        let m = Manager {
+            dirty_since: Some(now),
+            ..Manager::default()
+        };
+        assert_eq!(wake_at(&m, None), Some(now + RESUBSCRIBE_DELAY));
+        // The grace's end still comes first.
+        let m = Manager {
+            dirty_since: Some(now),
+            retry_at: Some(now + RETRY_DELAY),
+            ..Manager::default()
+        };
+        let grace = now + Duration::from_secs(1);
+        assert_eq!(wake_at(&m, Some(grace)), Some(grace));
     }
 
     #[test]
