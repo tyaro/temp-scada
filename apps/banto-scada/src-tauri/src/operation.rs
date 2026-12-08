@@ -309,7 +309,6 @@ pub(crate) fn write_context<'a>(
     relay: Arc<dyn WriteRelay>,
     reader: Arc<dyn HubQuery>,
 ) -> OperationWrite<'a> {
-    let endpoint = read_endpoint(host);
     OperationWrite {
         env: Arc::new(HostEnv {
             runtime: matches!(*mode, AppMode::Runtime { .. }),
@@ -318,7 +317,6 @@ pub(crate) fn write_context<'a>(
         log,
         project: startup.applied(),
         hub: HubAccess {
-            endpoint,
             reader,
             subscribed_revision: host.read_revision.get(),
             // The terminal setting, read at the check (O2c-4b).
@@ -341,7 +339,6 @@ pub async fn operation_view(
     startup: State<'_, StartupProject>,
     auth: State<'_, AuthState>,
     operations: State<'_, OperationState>,
-    host: State<'_, NativeHost>,
     server: State<'_, ServerHost>,
     request: OperationViewRequest,
 ) -> Result<OperationView, String> {
@@ -356,7 +353,6 @@ pub async fn operation_view(
         log,
         project: startup.applied(),
         hub: HubAccess {
-            endpoint: read_endpoint(&host),
             reader,
             subscribed_revision: None,
             // The terminal setting, read at the check (O2c-4b).
@@ -548,8 +544,9 @@ async fn key_status(log: &OperationLog, host: &NativeHost) -> OperationKeyStatus
     }
 }
 
-/// The endpoint of the saved read connection: the Hub's identity in the
-/// record and the endpoint the write key is paired with (§7).
+/// The endpoint of the saved read connection: the endpoint the write key
+/// is paired with (§7). Never the record's Hub (#517: the record names the
+/// `hubId` the server checked).
 fn read_endpoint(host: &NativeHost) -> Option<String> {
     host.bootstrap
         .record()

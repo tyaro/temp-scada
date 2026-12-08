@@ -473,7 +473,6 @@ async fn a_shared_terminal_without_a_hub_connection_writes_through_the_server() 
     let (_listener, shared) = fx.shared_terminal().await;
     let shared_context = || {
         let mut context = fx.context();
-        context.hub.endpoint = None;
         context.hub.relay = Some(Arc::new(shared.clone()));
         context.hub.reader = Arc::new(shared.clone());
         context
@@ -492,4 +491,52 @@ async fn a_shared_terminal_without_a_hub_connection_writes_through_the_server() 
     assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
     assert_eq!(fx.hub.writes().len(), 1);
     assert_eq!(fx.relay_records().len(), 1);
+}
+
+/// #517 P2: the record names the Hub the server checked at step 4 and sent
+/// to, never the terminal's own connection setting. A shared terminal with
+/// no Hub setting, and one whose old setting still names Hub A (running,
+/// with the same tag names), write through the same server to Hub B: both
+/// successes name B's `hubId` and generation, and the server's relay
+/// record carries the terminal's record id to match them by. The
+/// terminal's setting is no input of the write (`HubAccess` has no
+/// endpoint), so the two terminals are the same context here.
+#[tokio::test]
+async fn a_shared_terminals_record_names_the_hub_the_server_sent_to() {
+    let fx = Fixture::new().await;
+    let client = Arc::new(fx.hub.client(READ_KEY, LONG));
+    fx.server
+        .set_hub_reader(Some(Arc::new(scada_server::RestHubReader::new(Arc::new(
+            move || Some(client.clone()),
+        )))));
+    let hub_b = fx.hub.state.hub_id.lock().unwrap().clone();
+    let old_a = Hub::new().await;
+    let id_a = old_a.state.hub_id.lock().unwrap().clone();
+    assert_ne!(id_a, hub_b);
+    let (_listener, shared) = fx.shared_terminal().await;
+    let shared_context = || {
+        let mut context = fx.context();
+        context.hub.relay = Some(Arc::new(shared.clone()));
+        context.hub.reader = Arc::new(shared.clone());
+        context
+    };
+    for (case, index, value) in [("no setting", 0, true), ("old setting A", 1, false)] {
+        let request = button("command", index, json!(value));
+        let result = operation_write(&shared_context(), &request).await;
+        assert_eq!(result.outcome, Outcome::Ok, "{case}: {result:?}");
+        let id = result.record_id.clone().unwrap();
+        let (row, _) = fx.latest("command").await.unwrap();
+        assert_eq!(row.id, id, "{case}");
+        assert_eq!(row.request.hub_id, hub_b, "{case}");
+        assert_ne!(row.request.hub_id, id_a, "{case}");
+        assert!(row.request.hub_generation.is_some(), "{case}");
+        assert!(
+            fx.relay_records()
+                .iter()
+                .any(|relay| relay.correlation_id == id && relay.outcome == RelayOutcome::Accepted),
+            "{case}"
+        );
+    }
+    assert_eq!(fx.hub.writes().len(), 2);
+    assert!(old_a.writes().is_empty());
 }

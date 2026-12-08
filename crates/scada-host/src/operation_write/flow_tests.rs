@@ -447,7 +447,6 @@ impl Fixture {
                 project: &self.project,
             }),
             hub: HubAccess {
-                endpoint: Some(self.hub.url.clone()),
                 reader: Arc::new(hub_query::DirectHubQuery(self.read.clone())),
                 subscribed_revision: Some(REVISION),
                 relay: Some(self.relay.clone()),
@@ -541,9 +540,10 @@ async fn a_write_is_recorded_sent_once_and_finished_with_the_audit_id() {
     assert_eq!(row.request.tag.as_deref(), Some(COMMAND_TAG));
     assert_eq!(row.request.equipment_code.as_deref(), Some("P-101"));
     assert_eq!(
-        row.request.hub_endpoint.as_deref(),
-        Some(fx.hub.url.as_str())
+        row.request.hub_id,
+        fx.hub.state.hub_id.lock().unwrap().clone()
     );
+    assert!(row.request.hub_generation.is_some());
     assert_eq!(row.request.value, json!({"button": 0, "value": true}));
     let RecordState::Finished(finish) = state else {
         panic!("{state:?}");

@@ -34,9 +34,12 @@ pub use write_state::{KeyRef, WriteState, WriteStatus};
 /// (`key_endpoint`, `key_id`; O2c-3a), format 4 `terminal_settings` (the
 /// minimum interval; O2c-4b), format 5 its integer CHECK, format 6 the
 /// retention (O4a) and the index the retention deletes by, format 7 the
-/// write key entries still to remove (`write_key_deleting`; S9b-5b); an
-/// older file is brought up to date when opened.
-const FORMAT: i64 = 7;
+/// write key entries still to remove (`write_key_deleting`; S9b-5b),
+/// format 8 the Hub the server checked for the row (`hub_id`,
+/// `hub_generation`; #517) in place of the terminal's own connection
+/// setting (`hub_endpoint`, kept only in older rows); an older file is
+/// brought up to date when opened.
+const FORMAT: i64 = 8;
 /// The stored word of a row whose outcome is not in the record yet.
 pub const PENDING: &str = "pending";
 
@@ -145,7 +148,13 @@ pub struct RequestRecord {
     /// The user name, or 「未ログイン」 in the development / setup phases.
     pub user: String,
     pub phase: String,
-    pub hub_endpoint: Option<String>,
+    /// The `hubId` of the server's catalog at step 4 (§4.1, PR-R4): the Hub
+    /// the write is checked on and sent to. `None` when the request stopped
+    /// before it. Never the terminal's own connection setting (#517).
+    pub hub_id: Option<String>,
+    /// The generation of the server's Hub connection at step 4, with
+    /// [`Self::hub_id`].
+    pub hub_generation: Option<u64>,
     pub project_id: String,
     pub project_digest: String,
     pub screen_id: String,
@@ -225,11 +234,17 @@ where
 const HISTORY_INDEX: &str =
     "CREATE INDEX IF NOT EXISTS operation_project_seq ON operation(project_id, seq);";
 
-/// Bring a format 0 (just created), 1, 2, 3, 4 or 5 file to [`FORMAT`]: the
-/// write state's table (O2c-2) or its write key (O2c-3a), then the
-/// terminal settings (O2c-4b), or their table again with the integer
-/// CHECK (format 4), or their retention columns (format 5), and the indexes
-/// of the retention (O4a) and the history (O4b).
+/// Format 8 (#517): the Hub the server checked. `hub_endpoint` stays for the
+/// rows written before it; a new row leaves it `NULL`.
+const ADD_HUB_ID: &str = "ALTER TABLE operation ADD COLUMN hub_id TEXT;
+     ALTER TABLE operation ADD COLUMN hub_generation INTEGER;";
+
+/// Bring a format 0 (just created), 1, 2, 3, 4, 5, 6 or 7 file to
+/// [`FORMAT`]: the write state's table (O2c-2) or its write key (O2c-3a),
+/// then the terminal settings (O2c-4b), or their table again with the
+/// integer CHECK (format 4), or their retention columns (format 5), the
+/// indexes of the retention (O4a) and the history (O4b), and the checked
+/// Hub's columns (format 8).
 async fn upgrade(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     version: i64,
@@ -270,7 +285,17 @@ async fn upgrade(
     sqlx::raw_sql(write_state::CREATE_DELETING)
         .execute(&mut **tx)
         .await?;
-    sqlx::raw_sql("PRAGMA user_version = 7;")
+    // Format 7 and older have no `hub_id`; asked of the table rather than
+    // the version, so the step is the same on every path here.
+    let has_hub_id: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pragma_table_info('operation') WHERE name = 'hub_id'",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if version <= 7 && has_hub_id == 0 {
+        sqlx::raw_sql(ADD_HUB_ID).execute(&mut **tx).await?;
+    }
+    sqlx::raw_sql("PRAGMA user_version = 8;")
         .execute(&mut **tx)
         .await?;
     Ok(())
@@ -413,7 +438,8 @@ impl OperationDb {
              WHERE seq = (SELECT max(seq) FROM operation
                           WHERE project_id = ? AND equipment_id = ? AND slot = ?)
                AND outcome = 'refused' AND reason IS ?
-               AND user = ? AND phase = ? AND hub_endpoint IS ? AND project_digest = ?
+               AND user = ? AND phase = ? AND hub_endpoint IS NULL
+               AND hub_id IS ? AND hub_generation IS ? AND project_digest = ?
                AND screen_id = ? AND object_id = ? AND equipment_code IS ?
                AND tag IS ? AND value = ?
                AND requested_at_ms <= ? AND ? - requested_at_ms < ?
@@ -427,7 +453,8 @@ impl OperationDb {
         .bind(finish.reason.as_deref())
         .bind(&request.user)
         .bind(&request.phase)
-        .bind(&request.hub_endpoint)
+        .bind(&request.hub_id)
+        .bind(generation(request))
         .bind(&request.project_digest)
         .bind(&request.screen_id)
         .bind(&request.object_id)
@@ -460,15 +487,16 @@ impl OperationDb {
         finish: Option<&Finish>,
     ) -> Result<(), OperationDbError> {
         sqlx::query(
-            "INSERT INTO operation (id, requested_at_ms, finished_at_ms, user, phase, hub_endpoint, project_id, project_digest, screen_id, object_id, equipment_id, equipment_code, slot, tag, value, outcome, reason, audit_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO operation (id, requested_at_ms, finished_at_ms, user, phase, hub_id, hub_generation, project_id, project_digest, screen_id, object_id, equipment_id, equipment_code, slot, tag, value, outcome, reason, audit_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id)
         .bind(request.requested_at_ms)
         .bind(finish.map(|finish| finish.finished_at_ms))
         .bind(&request.user)
         .bind(&request.phase)
-        .bind(&request.hub_endpoint)
+        .bind(&request.hub_id)
+        .bind(generation(request))
         .bind(&request.project_id)
         .bind(&request.project_digest)
         .bind(&request.screen_id)
@@ -605,6 +633,14 @@ fn history_query(
     query
 }
 
+/// [`RequestRecord::hub_generation`] as stored (SQLite's integers are
+/// signed; a generation past `i64::MAX` is never reached).
+fn generation(request: &RequestRecord) -> Option<i64> {
+    request
+        .hub_generation
+        .map(|generation| i64::try_from(generation).unwrap_or(i64::MAX))
+}
+
 fn stored_row(row: &sqlx::sqlite::SqliteRow) -> Result<StoredRow, OperationDbError> {
     let outcome: String = row.try_get("outcome")?;
     let finish = if outcome == PENDING {
@@ -627,7 +663,12 @@ fn stored_row(row: &sqlx::sqlite::SqliteRow) -> Result<StoredRow, OperationDbErr
             requested_at_ms: row.try_get("requested_at_ms")?,
             user: row.try_get("user")?,
             phase: row.try_get("phase")?,
-            hub_endpoint: row.try_get("hub_endpoint")?,
+            hub_id: row.try_get("hub_id")?,
+            hub_generation: row
+                .try_get::<Option<i64>, _>("hub_generation")?
+                .map(u64::try_from)
+                .transpose()
+                .map_err(|_| OperationDbError::InvalidRow)?,
             project_id: row.try_get("project_id")?,
             project_digest: row.try_get("project_digest")?,
             screen_id: row.try_get("screen_id")?,

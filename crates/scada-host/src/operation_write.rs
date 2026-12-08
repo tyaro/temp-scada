@@ -199,8 +199,6 @@ pub trait OperationEnv: Send + Sync + 'static {
 
 /// The Hub as this write sees it (§4-4, §4-5, §4.1).
 pub struct HubAccess {
-    /// The Hub's identity for the record (`hub_endpoint`).
-    pub endpoint: Option<String>,
     /// The terminal's server, asked for the catalog (§4.1) and the
     /// `write.when` values with the Hub's `hubId` and generation (PR-R4).
     /// The terminal never reads the Hub itself; a terminal without its
@@ -385,6 +383,12 @@ async fn write_row(
         Ok(checked) => checked,
         Err(code) => return refuse(context, &record, code).await,
     };
+    // The record names the Hub the server checked here, never the
+    // terminal's own connection setting (#517 P2): a shared terminal may
+    // have none, or an old one for another Hub. Step 8 sends only to this
+    // `hubId` and generation, or not at all.
+    record.hub_id = Some(checked.hub_id.clone());
+    record.hub_generation = Some(checked.hub_generation);
     let value = match check_catalog(
         &checked.catalog,
         context.hub.subscribed_revision,
@@ -486,7 +490,8 @@ fn request_record(context: &OperationWrite<'_>, request: &OperationWriteRequest)
         requested_at_ms: context.env.now_ms(),
         user: NOT_LOGGED_IN.into(),
         phase: PHASE_UNKNOWN.into(),
-        hub_endpoint: context.hub.endpoint.clone(),
+        hub_id: None,
+        hub_generation: None,
         project_id: request.project_id.clone(),
         project_digest: request.project_digest.clone(),
         screen_id: request.screen_id.clone(),

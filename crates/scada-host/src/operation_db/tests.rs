@@ -16,7 +16,8 @@ fn request(slot: &str) -> RequestRecord {
         requested_at_ms: 1_000,
         user: "未ログイン".into(),
         phase: "setup".into(),
-        hub_endpoint: Some("http://127.0.0.1:8722".into()),
+        hub_id: Some("0b9f3c1e-7a2d-4e5f-8a6b-1c2d3e4f5a6b".into()),
+        hub_generation: Some(1),
         project_id: "4f6c1b0e-6d0e-4b8a-9f00-000000000001".into(),
         project_digest: "a".repeat(64),
         screen_id: "main".into(),
@@ -162,7 +163,7 @@ async fn reopening_finishes_rows_an_earlier_process_left_pending() {
 async fn a_file_of_another_format_is_refused_without_changing_it() {
     // A file of a later format, and a foreign SQLite file without our
     // version, both in rollback-journal mode.
-    for setup in ["PRAGMA user_version = 8", "CREATE TABLE foreign_data (x)"] {
+    for setup in ["PRAGMA user_version = 9", "CREATE TABLE foreign_data (x)"] {
         let file = temp_file();
         let mut connection = <sqlx::sqlite::SqliteConnection as sqlx::Connection>::connect_with(
             &SqliteConnectOptions::new()
@@ -535,7 +536,8 @@ async fn a_refusal_that_differs_in_any_field_is_its_own_row() {
     let changes: Vec<(&str, Change)> = vec![
         ("user", |r| r.user = "operator".into()),
         ("phase", |r| r.phase = "operational".into()),
-        ("hub_endpoint", |r| r.hub_endpoint = None),
+        ("hub_id", |r| r.hub_id = None),
+        ("hub_generation", |r| r.hub_generation = Some(2)),
         ("project_digest", |r| r.project_digest = "b".repeat(64)),
         ("screen_id", |r| r.screen_id = "sub".into()),
         ("object_id", |r| r.object_id = "pump2".into()),
@@ -815,7 +817,7 @@ async fn a_format_1_file_gets_the_write_state_and_keeps_its_rows() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
     let log = OperationLog::new(db);
     assert_eq!(log.write_status(), WriteStatus::default());
     assert_eq!(log.key_endpoint(), None);
@@ -1062,7 +1064,7 @@ async fn a_format_3_file_gets_the_terminal_settings_and_keeps_its_key() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
     let log = OperationLog::new(db);
     assert_eq!(log.key(), Some(key_ref("k1")));
     assert_eq!(log.min_interval(), Duration::from_millis(1_000));
@@ -1099,7 +1101,7 @@ async fn a_format_4_file_gets_the_integer_check_and_keeps_a_valid_interval() {
             .fetch_one(&db.pool)
             .await
             .unwrap();
-        assert_eq!(version, 7, "{saved}");
+        assert_eq!(version, 8, "{saved}");
         let log = OperationLog::new(db);
         assert_eq!(log.key(), Some(key_ref("k1")), "{saved}");
         assert_eq!(log.min_interval(), Duration::from_millis(kept), "{saved}");
@@ -1149,7 +1151,7 @@ async fn a_format_5_file_gets_the_retention_and_keeps_its_interval() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
     let index: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index'
            AND name IN ('operation_requested', 'operation_project_seq')",
@@ -1179,6 +1181,58 @@ async fn a_format_5_file_gets_the_retention_and_keeps_its_interval() {
     let log = OperationLog::new(db);
     assert_eq!(log.retention(), saved);
     assert_eq!(log.min_interval(), Duration::from_millis(2_500));
+    log.close().await;
+}
+
+/// Format 7 to 8 (#517): the row's Hub is the `hubId` the server checked,
+/// in columns of its own. An older row keeps its `hub_endpoint` (the
+/// terminal's setting then) and reads with no `hub_id`; a new refusal is
+/// never folded into it, even with every other field the same.
+#[tokio::test]
+async fn a_format_7_file_gets_the_checked_hub_and_keeps_its_old_rows_apart() {
+    const FORMAT_7: &str = "ALTER TABLE operation DROP COLUMN hub_generation;
+         ALTER TABLE operation DROP COLUMN hub_id;
+         INSERT INTO operation (id, requested_at_ms, finished_at_ms, user, phase, hub_endpoint, project_id, project_digest, screen_id, object_id, equipment_id, equipment_code, slot, tag, value, outcome, reason)
+           VALUES ('old', 1000, 1010, '未ログイン', 'setup', 'http://127.0.0.1:8722',
+                   '4f6c1b0e-6d0e-4b8a-9f00-000000000001',
+                   'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                   'main', 'pump1', 'eq-1', 'P-101', 'command', 'Line1.P101.Command', 'true',
+                   'refused', 'too_soon');
+         PRAGMA user_version = 7;";
+    let file = temp_file();
+    let (db, _) = OperationDb::open(&file, 0).await.unwrap();
+    db.execute_for_test(FORMAT_7).await;
+    db.close().await;
+
+    let (db, _) = OperationDb::open(&file, 0).await.unwrap();
+    let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(version, 8);
+    let mut legacy = request("command");
+    legacy.hub_id = None;
+    legacy.hub_generation = None;
+    let old = db
+        .latest(&legacy.project_id, &legacy.equipment_id, "command")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(old.id, "old");
+    assert_eq!(old.request, legacy);
+    let log = keyed(db);
+    let id = log.refuse(&legacy, "too_soon", 1_020).await.unwrap();
+    assert_ne!(id, "old");
+    // A new row's Hub reads back as written.
+    let checked = request("command");
+    let id = log.refuse(&checked, "busy", 1_030).await.unwrap();
+    let (row, _) = log
+        .latest(&checked.project_id, &checked.equipment_id, "command")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.id, id);
+    assert_eq!(row.request, checked);
     log.close().await;
 }
 

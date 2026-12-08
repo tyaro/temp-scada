@@ -185,7 +185,7 @@ O2a の確認（2026-11-19、banto-industrial `v0.3.0-alpha.2` = `c0ac5206`）: 
   - `ready`: 書ける。
   - `stopped`: Hub が 403 `key_tripped` を返した。以後の要求は送らずに `refused`（`write_stopped`）で記録する。購読は止めない。解くのは、Hub の管理画面で trip を解いたあと、端末の画面の「書込みを再開」（運用では Admin）か、キーの再登録。再開の後の 1 回目の書込みで Hub がもう一度確かめる。
   - `key_invalid`: Hub が 401 を返した（キーの失効・削除）。キーの再登録まで送らない。
-- 回数制限による trip を避けるため、host は書込みの間に最小の間隔（既定 1 秒、§11-10）を置き、その内の要求は `too_soon` で拒む。拒否の連打で記録が膨らむのを防ぐため、記録の中身がすべて同じ `refused`（`user`・`phase`・`hub_endpoint`・`project_id`・`project_digest`・`screen_id`・`object_id`・機器・slot・`tag`・`value`（入力の文字列を含む）・`reason`）だけを、最初の行から 60 秒の内は 1 行にまとめ、件数を `repeat_count` に数える（上流 #711 の集約にならう）。どれか 1 つでも違えば別の行にする（例: 停止中に「運転」と「停止」を押したら 2 行）ので、まとめた行から個々の要求の中身をすべて復元できる。
+- 回数制限による trip を避けるため、host は書込みの間に最小の間隔（既定 1 秒、§11-10）を置き、その内の要求は `too_soon` で拒む。拒否の連打で記録が膨らむのを防ぐため、記録の中身がすべて同じ `refused`（`user`・`phase`・`hub_id`・`hub_generation`・`project_id`・`project_digest`・`screen_id`・`object_id`・機器・slot・`tag`・`value`（入力の文字列を含む）・`reason`）だけを、最初の行から 60 秒の内は 1 行にまとめ、件数を `repeat_count` に数える（上流 #711 の集約にならう）。どれか 1 つでも違えば別の行にする（例: 停止中に「運転」と「停止」を押したら 2 行）ので、まとめた行から個々の要求の中身をすべて復元できる。
 - Hub の管理者が書き用キーのスコープを作れるよう、Designer に「書込みタグの一覧」（Project が書く外部名の一覧。機器の割付と `write` から作る）を出し、コピー・CSV で渡せるようにする。スコープの外のタグは Hub が 403 で断り、`not_sent` になる。
 
 ## 8. 表示（小窓）と Editor での確認
@@ -200,20 +200,22 @@ O2a の確認（2026-11-19、banto-industrial `v0.3.0-alpha.2` = `c0ac5206`）: 
 
 host の SQLite（端末に 1 つのファイル `operations.db`。警報 DB と同じ開き方の規則。Project をまたいで残し、行に Project を持つ）に、要求 1 件を 1 行で残す。置き場は端末のデータフォルダーの直下（`alarm-terminal.json` の隣）とする。警報 DB の `alarms` フォルダーは、端末が中の `.db` をすべて警報 DB として世代番号を読むので、そこには置かない（O2b-1 で確定）。
 
-| 列                                       | 中身                                                      |
-| ---------------------------------------- | --------------------------------------------------------- |
-| `id`                                     | UUID v7。Hub への `correlation_id`                        |
-| `requested_at_ms`・`finished_at_ms`      | 受付と結果確定の時刻（未確定の間は NULL）。差が所要時間   |
-| `user`・`phase`                          | 利用者名（「未ログイン」を含む）とフェーズ                |
-| `hub_endpoint`                           | 送り先の Hub の識別                                       |
-| `project_id`・`project_digest`           | 適用中の Project                                          |
-| `screen_id`・`object_id`                 | 押した配置（§4 の 3 で確かめたもの）                      |
-| `equipment_id`・`equipment_code`・`slot` | 対象の機器と slot                                         |
-| `tag`                                    | 解決した外部名（解決前に止めたときは NULL）               |
-| `value`                                  | 書こうとした値（JSON）。入力のときは入力の文字列も        |
-| `outcome`・`reason`                      | §5 の語と理由のコード                                     |
-| `repeat_count`                           | §7 の集約でまとめた件数（既定 1）                         |
-| `audit_id`                               | Hub の監査行の id（成功か、監査の後の失敗で得られたとき） |
+| 列                                       | 中身                                                               |
+| ---------------------------------------- | ------------------------------------------------------------------ |
+| `id`                                     | UUID v7。Hub への `correlation_id`                                 |
+| `requested_at_ms`・`finished_at_ms`      | 受付と結果確定の時刻（未確定の間は NULL）。差が所要時間            |
+| `user`・`phase`                          | 利用者名（「未ログイン」を含む）とフェーズ                         |
+| `hub_id`・`hub_generation`               | 送り先の Hub の識別（§4 の 4 で server が確かめた `hubId` と世代） |
+| `project_id`・`project_digest`           | 適用中の Project                                                   |
+| `screen_id`・`object_id`                 | 押した配置（§4 の 3 で確かめたもの）                               |
+| `equipment_id`・`equipment_code`・`slot` | 対象の機器と slot                                                  |
+| `tag`                                    | 解決した外部名（解決前に止めたときは NULL）                        |
+| `value`                                  | 書こうとした値（JSON）。入力のときは入力の文字列も                 |
+| `outcome`・`reason`                      | §5 の語と理由のコード                                              |
+| `repeat_count`                           | §7 の集約でまとめた件数（既定 1）                                  |
+| `audit_id`                               | Hub の監査行の id（成功か、監査の後の失敗で得られたとき）          |
+
+`hub_id`・`hub_generation` は §4 の 4 より前に止めた行では NULL。端末の手元の接続の設定は送り先として残さない（#517。共有の端末は設定が無くても、旧い設定が残っていても server を通して送るため）。形式 8 で加えた列で、形式 7 までの行は `hub_endpoint`（当時の端末の設定）を持ち `hub_id` は NULL のまま残る。
 
 - 送信の後に結果を記録の行に書けなかったときは、画面には実際の結果と「記録に失敗」を返し、行は `pending` のまま残す。起動時に `pending` の行は `uncertain`（理由 `interrupted`）に直す（送信中に落ちた場合と同じ扱い）。
 - host は、いま送信中の行の id（端末で高々 1 つ）と、送信を終えたが結果を記録できなかった行の id と結果（このプロセスの間だけ）を持つ。記録を読んで返すとき、`pending` の行は、送信中の id なら `sending`、記録できなかった行なら `unrecorded`（結果があれば添える）、どちらでもなければ `unrecorded`（前のプロセスの行）として返す。webview は `pending` を自分で「送信中」と解釈しない。記録できなかった結果は、次に記録へ書けたときにその行へ書き直す（再送はしない）。
