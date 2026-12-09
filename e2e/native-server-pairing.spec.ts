@@ -394,6 +394,12 @@ for (const action of ["confirm", "cancel"] as const) {
        host.pairing = { ...host.pairing, attempt: 2, number: "999999" };
        host.attempts = 2;`,
     );
+    // A read of the new pairing is in flight (it answers after the click).
+    await expect
+      .poll(() =>
+        page.evaluate(() => !!(window as any).__serverHost.held.holdState),
+      )
+      .toBe(true);
     await view
       .locator(
         action === "confirm"
@@ -412,7 +418,7 @@ for (const action of ["confirm", "cancel"] as const) {
     const pairing = await hostValue<any>(page, "pairing");
     expect(pairing).toMatchObject({ attempt: 2, phase: "comparing" });
     // The held read answers late with the new pairing: still not taken over.
-    await page.evaluate(() => (window as any).__serverHost.held.holdState?.());
+    await page.evaluate(() => (window as any).__serverHost.held.holdState());
     await page.waitForTimeout(300);
     await expect(view.locator("[data-pairing-request-number]")).toHaveCount(0);
     await expect(view).toHaveAttribute("data-attempt", "1");
