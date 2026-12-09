@@ -127,6 +127,7 @@ S9b の文書の元の決めごとは消さず、置き換えたことと日付�
   - 規則はアプリの実行ファイルに限り、網の種類は「プライベート」と「ドメイン」に限る。「パブリック」の網では広告も受付もしない（既定の網の種類が「パブリック」の PC では見つからない。画面でそう知らせる）。
 - 端末の PC: mDNS の答えはマルチキャストで返るので、UDP 5353 の受信の許可が要ることがある。broadcast の答えはユニキャストで返り、Windows の防火壁は送った問いへの答えを受けるので、規則が要らないことが多い。どちらも実機で確かめる。
 - 規則の追加は導入の手順（または導入の道具）で行い、アプリが黙って防火壁を変えない。規則の名前に印を付けて、外すときに見つけられるようにする（S9b-4c の後片付けと同じ）。
+- D3（2026-12-09）で、規則の形・名前・画面の案内を §4.5 に決めた。運用者の手順は [防火壁の許可の手順](../../project/firewall-setup.md)。
 
 ### 4.3 D1 で決めたこと（2026-12-09、server の広告）
 
@@ -156,6 +157,34 @@ S9b の文書の元の決めごとは消さず、置き換えたことと日付�
 6. **取り下げ**: goodbye（または期限切れ）で候補を消す。
 7. **手入力の URL は逃げ道として残す**（§4.1）。候補が 0 件のときは「見つかりません。同じ網か、防火壁を確かめるか、URL を手で入れてください」。
 8. **置き場**: 探索と候補の組み立ては `crates/scada-server/src/discover.rs`（`Discovery`・`build_candidates`・`rank_addresses`、mDNS は `mdns_browse_starter` で差し替えられる）。画面は `src/native/server/ServerDiscovery.svelte`・`discovery.ts`。Tauri を起動せずに手で確かめる道具は `examples/mdns_probe.rs` の `discover`。防火壁は変えない（D3）。
+
+### 4.5 D3 で決めたこと（2026-12-09、防火壁の手順）
+
+段階 2 の D3 は、Banto ADR-0021 の**段階 1** の形（2026-12-09 ユーザー決定）。アプリは防火壁を変えない。許可に要る情報と管理者向けの PowerShell を画面に出してコピーでき、規則があるかを**読むだけ**で出す。UAC で規則を作る段階 2（ADR-0021 の helper）は後の PR（per-machine のインストールが前提のため）。
+
+1. **規則は 2 本**。どちらも Inbound・Allow・Program＝このアプリの実行ファイルの絶対パス・Profile＝Private と Domain・RemoteAddress＝LocalSubnet、グループは `<identifier>`（Tauri の bundle identifier、`apps/banto-scada/src-tauri/tauri.conf.json`）。
+
+   | 名前                           | 用途                                                          | Protocol | LocalPort  |
+   | ------------------------------ | ------------------------------------------------------------- | -------- | ---------- |
+   | `<identifier>.lan.tcp.program` | server の LAN の HTTPS の待ち受け                             | TCP      | 指定しない |
+   | `<identifier>.lan.udp.mdns`    | mDNS（server が問いを受けて答える・端末が探索の答えを受ける） | UDP      | 5353       |
+   - TCP は ADR-0021 決定 1 と同じく LocalPort を指定しない（LAN のポートを変えても規則を直さなくてよい）。**代償として、この実行ファイルが待ち受ける全ての TCP ポートを許可する**ので、画面に必ずそう出す。接続元の「ローカル サブネット」が複数のアダプター・VPN のサブネットを含みうることも出す。
+   - **UDP 5353 が要る理由**: OS 標準の「mDNS (UDP 受信)」規則は Program `%SystemRoot%\system32\svchost.exe`・Service `dnscache` だけが対象で、SCADA の実行ファイルが開く UDP 5353 には効かない（2026-12-09 にこの PC で読み取りだけで確かめた）。D0 で見つかったのは同じ PC の 2 プロセスで防火壁を通らなかったためで、別の PC からの mDNS は、この規則が無ければ防火壁で落ちると見込む（別の PC では未確認）。
+
+2. **Profile は Private と Domain**（ADR-0021 は Private だけ）。理由: この設計 §4.2 は広告・受付を「プライベート」と「ドメイン」の網に限ると決めており、D1 の広告・D2 の探索も Private・Domain の口だけを使う。工場の LAN はドメインに参加した PC が多く、Private だけにするとドメインの網で広告と探索が届かない。Public は含めない。
+3. **名前とグループは ADR-0021 決定 5 に揃える**（`<identifier>.lan.tcp.program`・グループ `<identifier>`）。後で段階 2 の helper を入れたとき、同じ名前の規則をそのまま読める。mDNS の規則は Banto に無いので `<identifier>.lan.udp.mdns` とした。
+4. **管理者の命令**: 追加は「同じ名前の規則があれば警告だけを出して何も変えず、無ければ `New-NetFirewallRule -Name …` で作る」1 行（Banto `firewallInfo.ts` の形。既存の規則を上書き・削除しない）。削除は、実行時に同じ名前の規則を 1 件だけ読み、状態の判定と同じ所有の項目（`firewall::OWNERSHIP_FIELDS`: グループ・プログラム＝この exe・向き・動作・プロトコル・ポート・網の種類・接続元・有効に加え、適用範囲の 20 項目 = 待ち受けのアドレス・接続元ポート・インターフェイスの種類と名前・サービス・ICMP の種類・動的ターゲット・エッジ トラバーサル・認証と暗号化・ローカル/接続元のユーザーとマシン・パッケージ・所有者・プラットフォームなど。既定値のままであること）がすべて一致したときだけ `Remove-NetFirewallRule` する。無い・複数・読めない・不一致は警告だけで何も変えない（別のインストール先の規則や管理者が変えた規則を消さない）。画面は、状態が「ある」のときだけ削除の命令を出し、「競合」「確かめられない」は削除を出さず手順書の「競合の解消」へ誘導する（「無い」は削除不要と出す）。実行ファイルのパスが無いと削除の命令も出さない。値はすべて PowerShell の単引用符の文字列に入れ、`'`（と U+2018〜U+201B）を重ねる。制御文字を含むパスは命令を出さない。実行ファイルのパスが分からなければ追加の命令を出さない。命令の組み立ては Rust（`scada_server::firewall`）の 1 か所。
+5. **規則の有無は読むだけ**（`server_firewall_status`、Editor だけ）。固定の読み取りのスクリプトを、システムのフォルダの Windows PowerShell に `-EncodedCommand` で渡す（昇格しない、窓を出さない、30 秒で打ち切る）。状態は 4 つ:
+   - 無い（読めて、その名前の規則が無いと答えた）
+   - ある（名前の規則が、追加の命令が作る値と**すべて**一致）
+   - 競合（同じ名前で、Group・Enabled・Direction・Action・Protocol・LocalPort・Profile・Program・RemoteAddress のどれかが違う、またはそのほかの絞り込みが既定でない: LocalAddress・RemotePort・InterfaceType・InterfaceAlias・Service・IcmpType・DynamicTarget・EdgeTraversalPolicy・LooseSourceMapping・LocalOnlyMapping・Authentication・Encryption・OverrideBlockRules・LocalUser・RemoteUser・RemoteMachine・Package・Owner・Platform・RemoteDynamicKeywordAddresses。比べる項目は Banto ADR-0021 決定 6（tag v11.1.0 の `elev/src/rules.rs` `expected_fields`）に合わせ、大文字小文字・順序・空白は無視する。名前だけでは自分の規則とみなさない。違う項目を出す。項目の 1 つでも読めなければ「確かめられない」で、一致扱いにしない）
+   - 確かめられない（PowerShell が起動しない・時間切れ・読み取りの誤り・答えが読めない。**「無い」とは言わない**）
+
+   規則があることを「つながる」とは出さない（ADR-0021 決定 11）。Banto の段階 1 との違い: 読むのは既定の（PersistentStore の）規則だけで、ActiveStore・EnforcementStatus・ポリシーの出所（GPO など）は読まない（グループ ポリシーが同じ名前の規則で上書きする環境では「ある」でも効いていないことがある。要れば後で足す）。
+
+6. **どこに出すか**: server の端末は「server の状態」の窓の LAN の節に 2 本（LAN が無効でも見られる）。共有の端末は接続の設定の探索の節に UDP 5353 の 1 本だけ（端末は待ち受けないので TCP は要らない）。候補が 0 件のとき「防火壁の許可（UDP 5353）を確かめる」で案内を開く。どちらも開いたときだけ読む（PowerShell を起こすため）。命令は「追加の命令をコピー」「削除の命令をコピー」で写す。
+7. **置き場**: 規則・命令・読み取り・判定は `crates/scada-server/src/firewall.rs`（読み取りは差し替えられる `FirewallReader`）。Tauri は `src-tauri/src/firewall.rs` の `server_firewall_info`・`server_firewall_status`（Editor だけ）。画面は `src/native/server/firewall.ts`・`FirewallPanel.svelte`。Banto の公開パッケージ（`@banto/*`・Cargo の banto の crate）に同じ部品が無いので、手本（Banto `v11.1.0` の `apps/admin-template/src/routes/(app)/settings/firewallInfo.ts`・`apps/admin-template/src-tauri/src/firewall_status.rs`）を写し、出典をコメントに書いた。
+8. **残り**: UAC で規則を足し外しする段階 2（ADR-0021 の helper、per-machine のインストールが前提）、規則を足した後の別の PC からの疎通の確かめ、ActiveStore・ポリシーの読み取り。
 
 ## 5. 照合の番号と承認
 
@@ -286,10 +315,15 @@ S9b の文書の元の決めごとは消さず、置き換えたことと日付�
 
 - 共有の端末の探索と候補（`crates/scada-server/src/discover.rs`、Tauri の `server_discover_*` は `src-tauri/src/discover.rs`、画面は `src/native/server/ServerDiscovery.svelte`・`discovery.ts`）。接続の設定で共有を選んで窓を開いている間だけ、プライベート・ドメインの網の口だけで探し、候補を選ぶと URL の欄だけを埋める。重複・登録済み・URL の変化・対応していない版を示す。手で確かめる道具は `examples/mdns_probe.rs` の `discover`。試験は `discover::tests`（scada-server・src-tauri）、vitest の `discovery.test.ts`、e2e の `native-server-discovery.spec.ts`。
 
+実装済み（段階 2 のうち D3、§4.5）:
+
+- 防火壁の許可に要る情報と規則の有無（`crates/scada-server/src/firewall.rs`、Tauri の `server_firewall_info`・`server_firewall_status` は `src-tauri/src/firewall.rs`、画面は `src/native/server/firewall.ts`・`FirewallPanel.svelte`）。アプリは防火壁を変えず、2 本の規則の値と管理者の PowerShell（追加・削除）を出し、規則の有無（無い・ある・競合・確かめられない）を読むだけで出す。試験は `firewall::tests`（scada-server・src-tauri）、vitest の `firewall.test.ts`、e2e の `native-server-terminals.spec.ts`・`native-server-discovery.spec.ts` の D3 の試験。
+
 未実装（この文書の段階 1〜4）:
 
 - 適用の記録を運転操作の記録や server の監査に残すこと（PR-E2 は標準エラーの記録だけ）。
-- 見つける仕組みのうち、防火壁の手順（D3）（D0＝この PC での mDNS の確かめは済み、[記録](../../project/mdns-probe-d0.md)。D1 の server の広告と D2 の端末の探索・候補は実装済み。別の PC・防火壁・マルチキャストを通さない網での確かめと、server の側で写した VM の重なりに気づく知らせ（§8 の 6）は未）。
+- 見つける仕組みのうち、別の PC・防火壁の規則を足した後・マルチキャストを通さない網での確かめと、server の側で写した VM の重なりに気づく知らせ（§8 の 6）（D0＝この PC での mDNS の確かめは済み、[記録](../../project/mdns-probe-d0.md)。D1 の server の広告、D2 の端末の探索・候補、D3 の防火壁の手順（段階 1 の形）は実装済み）。
+- 防火壁の規則を UAC でアプリから足し外しする段階 2（Banto ADR-0021 の helper、§4.5 の 8）。
 - 照合の番号・承認待ち・承認の画面と記録。
 - ブラウザの端末（小さな認証局・URL と QR・cookie の鍵）。
 

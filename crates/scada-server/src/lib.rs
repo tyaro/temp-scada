@@ -34,6 +34,7 @@ mod cursor;
 mod discover;
 mod error;
 mod exclusive;
+mod firewall;
 pub mod http;
 mod http_client;
 mod hub_read;
@@ -75,6 +76,13 @@ pub use discover::{
     DISCOVERY_IDLE_STOP, DISCOVERY_RECHECK,
 };
 pub use error::{ErrorBody, ErrorCode, ServerError};
+pub use firewall::{
+    add_command, encode_command, evaluate, firewall_rule, firewall_rules, firewall_status,
+    is_valid_identifier, probe_script, quote_powershell_literal, read_firewall, remove_command,
+    FirewallField, FirewallReader, FirewallRule, FirewallRuleKind, FirewallRuleState,
+    FirewallRuleStatus, FirewallUnknownReason, FIREWALL_PROBE_TIMEOUT, FIREWALL_PROFILES,
+    FIREWALL_REMOTE_ADDRESS, MDNS_PORT,
+};
 pub use http_client::{HttpClient, HttpEvents, HttpValues, REQUEST_TIMEOUT, WRITE_REQUEST_TIMEOUT};
 pub use hub_read::{
     HubCatalog, HubFeed, HubFeedClient, HubFeedState, HubRead, HubReadClient, HubReadError,

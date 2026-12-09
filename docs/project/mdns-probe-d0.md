@@ -16,7 +16,7 @@
 | vEthernet (Default Switch) | （無し）   | Hyper-V の仮想スイッチ。`<仮想スイッチの IPv4>`  |
 | ほか                       | （無し）   | VPN 系・Bluetooth・リンクローカルだけの口が複数  |
 
-- 防火壁の 3 つの網の種類は有効。受信の許可の規則に、OS が持つ「mDNS (UDP 受信)」（Private・Domain・Public の 3 つ）と、Edge の mDNS の規則がある。
+- 防火壁の 3 つの網の種類は有効。受信の許可の規則に、OS が持つ「mDNS (UDP 受信)」（Private・Domain・Public の 3 つ）と、Edge の mDNS の規則がある。OS の規則は Program `%SystemRoot%\system32\svchost.exe`・Service `dnscache`（DNS Client）だけが対象で、SCADA の実行ファイルの UDP 5353 には効かない（2026-12-09 の D3 で読み取りだけで確かめて追記）。
 - 道具: `crates/scada-server/examples/mdns_probe.rs`（`mdns-sd` 0.22.1、Apache-2.0 OR MIT、dev-dependency だけ。本体には入れていない）。
 
 ## 手順と結果
@@ -64,7 +64,7 @@ daemon の `Announce` の記録（`DaemonEvent`）:
 
 - 規則は足していない。同じ PC の 2 プロセスの間で、広告も探索も見つかった（上の 2・3）。
 - 同じ PC の通信は防火壁の受信の規則に当たらないことが多いので、**別の PC からの受信に何が要るかはこの結果から言えない（確かめていない）**。
-- 参考: この PC には OS の「mDNS (UDP 受信)」の規則が全部の網の種類で有効にある。ただし、別の PC から実際に届くか、アプリの実行ファイルごとの規則が要るかは未確認。
+- 参考: この PC には OS の「mDNS (UDP 受信)」の規則が全部の網の種類で有効にあるが、対象は DNS Client サービス（svchost・`dnscache`）だけで、SCADA の実行ファイルには効かない（2026-12-09 の D3 で訂正）。ここで広告も探索も見つかったのは、この規則のためではなく、同じ PC の 2 プロセスの通信が防火壁を通らなかったため。別の PC からの mDNS には、実行ファイルの UDP 5353 の規則が要ると見込む（設計 §4.5。別の PC では未確認）。
 
 ### 7. 後片付け
 

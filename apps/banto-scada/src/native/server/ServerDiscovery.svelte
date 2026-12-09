@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
+  import FirewallPanel from "./FirewallPanel.svelte";
   import {
     candidateMarks,
     candidateTitle,
@@ -10,6 +11,7 @@
     type DiscoverySnapshot,
   } from "./discovery";
   import { settingErrorText, type ConnectionSetting } from "./server-status";
+  import type { FirewallHost } from "./firewall";
 
   /**
    * 段階 2 D2（scada-server と端末のつなぎ方 §4.4）: 共有の端末の接続の設定で、LAN に
@@ -19,11 +21,14 @@
    */
   let {
     host,
+    firewall,
     saved,
     disabled,
     onchoose,
   }: {
     host: DiscoveryHost;
+    /** 防火壁の許可（UDP 5353）の案内（段階 2 D3）。無ければ出さない。 */
+    firewall?: FirewallHost;
     /** 保存済みの接続先（登録済みの印と URL の変化の知らせに使う）。 */
     saved: ConnectionSetting | undefined;
     disabled: boolean;
@@ -41,6 +46,14 @@
   let session: number | null = null;
 
   const stateText = $derived(discoveryStateText(snapshot, issue));
+  /** 探していて 0 件: 防火壁の案内へ誘う。 */
+  const noneFound = $derived(
+    !issue &&
+      snapshot?.state === "browsing" &&
+      snapshot.candidates.length === 0,
+  );
+  /** 防火壁の欄を開いているか（開いたときだけ読む）。 */
+  let firewallOpen = $state(false);
 
   async function start() {
     const mine = ++generation;
@@ -117,6 +130,16 @@
       {stateText}
     </p>
   {/if}
+  {#if firewall && noneFound && !firewallOpen}
+    <div class="actions">
+      <button
+        type="button"
+        onclick={() => (firewallOpen = true)}
+        data-server-discovery-firewall-open
+        >防火壁の許可（UDP 5353）を確かめる</button
+      >
+    </div>
+  {/if}
   {#if snapshot && snapshot.candidates.length > 0}
     <ul>
       {#each snapshot.candidates as candidate (candidate.instance)}
@@ -170,6 +193,15 @@
         </li>
       {/each}
     </ul>
+  {/if}
+  {#if firewall}
+    <!-- 段階 2 D3: 端末は待ち受けないので、探索の答えを受ける UDP 5353 の 1 本だけ。 -->
+    <details bind:open={firewallOpen} data-server-discovery-firewall>
+      <summary>Windows の防火壁の許可（mDNS・UDP 5353）</summary>
+      {#if firewallOpen}
+        <FirewallPanel host={firewall} scope="terminal" />
+      {/if}
+    </details>
   {/if}
 </section>
 
@@ -233,5 +265,9 @@
     margin: 0;
     font-size: 0.85rem;
     color: var(--banto-danger, #b91c1c);
+  }
+  .actions {
+    display: flex;
+    gap: 0.5rem;
   }
 </style>

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { FIREWALL_INFO, TCP_ADD, TCP_REMOVE } from "./helpers/firewall";
 
 /**
  * The terminals of the scada-server in the desktop windows (S9b-3b2,
@@ -15,7 +16,7 @@ type Status = Record<string, unknown>;
 
 async function mockHost(page: Page, initial: Status) {
   await page.addInitScript(
-    ({ initial, serviceId }) => {
+    ({ initial, serviceId, firewallInfo }) => {
       const callbacks = new Map<number, (event: unknown) => void>();
       const listeners = new Map<number, { event: string; handler: number }>();
       let nextId = 0;
@@ -27,6 +28,8 @@ async function mockHost(page: Page, initial: Status) {
         registerError: null as unknown,
         lanSetError: null as unknown,
         lanListenError: false,
+        /** 段階 2 D3: the firewall rules' state the read answers. */
+        firewallStatus: [] as Record<string, unknown>[],
         fingerprints: 0,
         fingerprint() {
           host.fingerprints += 1;
@@ -140,6 +143,12 @@ async function mockHost(page: Page, initial: Status) {
                 setTimeout(() => host.emit());
                 return fingerprint;
               }
+              case "server_firewall_info":
+                host.calls.push([command, null]);
+                return firewallInfo;
+              case "server_firewall_status":
+                host.calls.push([command, null]);
+                return structuredClone(host.firewallStatus);
               case "server_register":
                 host.calls.push([command, args]);
                 if (host.registerError) throw host.registerError;
@@ -150,7 +159,7 @@ async function mockHost(page: Page, initial: Status) {
         },
       });
     },
-    { initial, serviceId: SERVICE_ID },
+    { initial, serviceId: SERVICE_ID, firewallInfo: FIREWALL_INFO },
   );
   await page.goto("/");
 }
@@ -639,4 +648,91 @@ test("the server terminal tells whether the LAN listener is advertised over mDNS
   await expect(lan.locator("[data-server-lan-advertise-detail]")).toHaveCount(
     0,
   );
+});
+
+test("the server terminal shows the firewall rules, their commands and whether they are there (段階 2 D3)", async ({
+  page,
+}) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await mockHost(page, embedded);
+  await hostChanges(
+    page,
+    `host.firewallStatus = [
+      { kind: "lanTcp", name: "dev.tyaro.banto-scada.lan.tcp.program", state: "missing" },
+      { kind: "mdns", name: "dev.tyaro.banto-scada.lan.udp.mdns", state: "conflict", mismatches: ["program", "profile"] },
+    ];`,
+  );
+  await page.locator(".app-header [data-server-entry]").click();
+  const lan = page.locator("[data-server-status-window] [data-server-lan]");
+  // LAN disabled, and the guide is still there; read only once opened.
+  await expect(lan.locator("[data-server-lan-state]")).toContainText("無効");
+  const firewall = lan.locator("[data-server-firewall]");
+  await expect(firewall).toBeVisible();
+  const firewallCalls = async () =>
+    (await calls(page)).filter(([c]) => c.startsWith("server_firewall_"));
+  expect(await firewallCalls()).toEqual([]);
+  await firewall.locator("summary").click();
+
+  const panel = firewall.locator('[data-firewall-panel="server"]');
+  await expect(panel.locator("[data-firewall-rule]")).toHaveCount(2);
+  const tcp = panel.locator('[data-firewall-rule="lanTcp"]');
+  await expect(tcp.locator("[data-firewall-rule-port]")).toHaveText(
+    "指定しない（この実行ファイルが待ち受ける全てのポート）",
+  );
+  await expect(tcp.locator("[data-firewall-rule-warning]").first()).toHaveText(
+    "この実行ファイルが待ち受ける全ての TCP ポートを、プライベート・ドメインの網から許可します。",
+  );
+  await expect(tcp.locator("[data-firewall-rule-state]")).toHaveText(
+    "規則がありません。",
+  );
+  await expect(tcp.locator("[data-firewall-add-command]")).toHaveText(TCP_ADD);
+  const mdns = panel.locator('[data-firewall-rule="mdns"]');
+  await expect(mdns.locator("[data-firewall-rule-state]")).toHaveText(
+    "同じ名前の違う規則があります（違う項目: プログラム・網の種類）。このアプリの規則とみなしません。管理者が中身を確かめてください。",
+  );
+
+  // 無い・競合のときは削除の命令をコピーさせず、理由を出す（#525 オーナー）。
+  await expect(tcp.locator("[data-firewall-copy-remove]")).toBeDisabled();
+  await expect(tcp.locator("[data-firewall-remove-blocked]")).toHaveText(
+    "規則がないので、削除は要りません。",
+  );
+  await expect(tcp.locator("[data-firewall-remove-command]")).toHaveCount(0);
+  await expect(mdns.locator("[data-firewall-copy-remove]")).toBeDisabled();
+  await expect(mdns.locator("[data-firewall-remove-blocked]")).toContainText(
+    "「競合の解消」",
+  );
+  await expect(mdns.locator("[data-firewall-remove-command]")).toHaveCount(0);
+
+  // Read again: the rule is there now (never told as "reachable").
+  await hostChanges(
+    page,
+    `host.firewallStatus = [
+      { kind: "lanTcp", name: "dev.tyaro.banto-scada.lan.tcp.program", state: "present" },
+      { kind: "mdns", name: "dev.tyaro.banto-scada.lan.udp.mdns", state: "unknown", reason: "timeout" },
+    ];`,
+  );
+  await panel.locator("[data-firewall-reread]").click();
+  await expect(tcp.locator("[data-firewall-rule-state]")).toHaveText(
+    "規則があります（この PC の防火壁の規則を読んだだけです。別の PC から届くかは別に確かめてください）。",
+  );
+  await expect(mdns.locator("[data-firewall-rule-state]")).toHaveText(
+    "確かめられません（時間内に読めません）。",
+  );
+  // 規則があるときだけ削除の命令をコピーできる。確かめられないときはできない。
+  await expect(mdns.locator("[data-firewall-copy-remove]")).toBeDisabled();
+  await expect(mdns.locator("[data-firewall-remove-blocked]")).toContainText(
+    "確かめられないため",
+  );
+  await tcp.locator("[data-firewall-copy-remove]").click();
+  await expect(tcp.locator("[data-firewall-copied]")).toHaveText(
+    "コピーしました",
+  );
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    TCP_REMOVE,
+  );
+  expect((await firewallCalls()).map(([c]) => c)).toEqual([
+    "server_firewall_info",
+    "server_firewall_status",
+    "server_firewall_status",
+  ]);
 });
