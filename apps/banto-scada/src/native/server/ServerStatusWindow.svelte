@@ -505,7 +505,7 @@
                   <tr class="confirm">
                     <td colspan="4" data-server-revoke-confirm>
                       <p>
-                        「{terminal.name}」を失効させます。この端末の鍵は使えなくなり、新しい符号で登録し直すまで接続できません。取り消せません。
+                        「{terminal.name}」を失効させます。この端末の鍵は使えなくなり、承認で登録し直すまで接続できません。取り消せません。
                       </p>
                       {#if revokeIssue}<p class="notice" role="alert">
                           {revokeIssue}
@@ -688,9 +688,10 @@
           {/if}
           <p class="detail" data-server-shared-note>
             共有の端末は server
-            を自分では起動しません。接続先に届かないときは「未接続」と出します。この版では、機器への書込みはこの端末から
-            Hub へ直接送る今の経路のままで、server
-            の状態とは連動しません（未接続でも書込みは止まりません）。
+            を自分では起動しません。接続先に届かないときは「未接続」と出します。server
+            に登録した端末の機器への書込みは server が Hub
+            へ中継するので、server
+            に届かないときは書けません（札を確かめられないため）。
           </p>
         {/if}
         {#if saveIssue}<p class="notice" role="alert" data-server-save-issue>
