@@ -84,9 +84,15 @@ impl DiscoveryHost {
     /// Stops the last browse and starts a new session's (blocking: it asks
     /// the OS for the networks and starts mDNS).
     pub fn start(&self) -> SessionSnapshot {
-        let session = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
-        // The last browse ends first (outside the lock: it joins a thread).
-        let old = self.lock().browse.take();
+        // The session is handed out and the last browse taken under one
+        // lock: a start that got an older session can no longer take a
+        // newer session's browse (#524 Codex). The taken browse ends
+        // outside the lock (it joins a thread).
+        let (session, old) = {
+            let mut current = self.lock();
+            let session = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
+            (session, current.browse.take())
+        };
         drop(old);
         let discovery = Discovery::start(
             self.kinds.clone(),
