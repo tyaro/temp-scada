@@ -461,7 +461,7 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
 実装済み（S9b-1〜S9b-5、T1・T2）:
 
 - `crates/scada-server` の core・HTTP の口（`identity`・`status`・`terminals/register`・`events`・`tagout`・`writes`）。
-- 登録の符号による端末の登録と端末の鍵、LAN の HTTPS・WSS と自己署名の証明書、端末の側の指紋と `serviceId` の照合（S9b §5.1）。
+- 端末の鍵、LAN の HTTPS・WSS と自己署名の証明書、端末の側の指紋と `serviceId` の照合（S9b §5.1）。登録の符号による登録は段階 3 の A5 で外した（下）。
 - 書込みの中継（server の書き用キー、`hub_mismatch` の照合）。
 - 共有の端末の書込みの前の Hub の確かめ（S9b-5b の `checked_hub_id` は端末自身の Hub の読取りの接続を使い、届かないと `hub_unsupported` だった。R4 で server への問い合わせに替えた。届かないと `hub_unreachable`）。
 
@@ -524,12 +524,21 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
 - 設計と違えたこと: 申し込みの知らせ（イベント）は無いので、知らせではなく一定間隔の読み直しにした。窓を閉じると申し込みを中止する（A2 の `cancel` の「窓を閉じた」に合わせた）。登録の符号・指紋の手入力の欄は A5 まで残す。
 - 試験: vitest は `pairing-request.test.ts`（段階と番号の判定、残りの秒、文、`attempt` の受け渡し、差し替え、古い読み直しの答え、閉じた後の答え）。e2e は `e2e/native-server-pairing.spec.ts`（候補から申し込み・明かし待ちでは番号も一致も出ない・見比べられると番号と問いで既定のフォーカスは中止・一致・登録で設定に端末の id、拒否・時間切れ・`mismatch`・server の差し替え・期限後の登録・保存の失敗と申し込み直しの新しい番号、締め出し・片付け待ち・前回の未完了、中止、差し替わった申し込みへの一致・中止が新しい申し込みを変えない、古い読み直しが一致の答えを上書きしない、閉じる前の一致・中止の答えを開き直した画面に書かない）。
 
+実装済み（段階 3 のうち A5、§5.4.1 の 2・§5.4.10）:
+
+- 登録の符号の口・命令・画面と、指紋・`serviceId` の手入力の欄を外した。共有の端末は承認（`/api/v1/pairings`）だけで登録する。
+- server（`crates/scada-server`）: `EnrollmentCode`・`Registry::issue_code`・`register`・`RegisterRequest`・`RegisterResponse`・`ENROLLMENT_CODE_LIFETIME`・`ENROLLMENT_ATTEMPTS`、`ServerCore::issue_enrollment_code`、`POST /api/v1/terminals/register`（今は 404）、`HttpClient::register`、`SharedLink::register`・`EmbeddedHost::register`・`issue_enrollment_code`、誤りの符号 `enrollment_refused`。
+- Tauri: `server_register`・`server_enrollment_code_issue`（命令の一覧・`capabilities/editor.json`・試験の一覧から外した。命令は 105）。
+- 画面: server の状態の窓の「登録の符号」の節、共有の端末の「この端末を登録する」（符号と名前）の欄、接続の設定の serviceId と証明書の指紋の手入力の欄。接続の設定は、保存した（承認で受けた）serviceId・指紋・端末の id を読むだけで出し（`data-server-setting-pinned`）、手で保存できるのは URL の変更だけ（同じ server の IP が変わったときなど。指紋と `serviceId` は保存したまま）。共有の設定を持たない端末で共有を選んで保存すると「「承認で登録する」で申し込んでください」と止まる。指紋の無い設定（この計算機の server への登録）を `https://` に替える保存も止め、承認で登録し直させる。探索の候補を選ぶと URL だけが埋まる作り（D2）と、#532 の `saved_setting_changed` の照合は残した。上端・状態の窓の未登録・失効・証明書の違いの文と、LAN の欄の案内（別の端末は URL を入れて承認で登録する）を承認の言い方に直した。
+- 残したもの: `terminalId` の無い設定と鍵 `<serviceId>`（A5 より前に符号で登録した端末、§5.4.8）。読み続け、移行は作らない。
+- 試験の登録: scada-server の `tests/support` の `register`（申し込み → 承認 → 一致）、scada-host の 2 つの試験、src-tauri の `ServerHost::pair_for_tests`・`mode_tests::paired_keys`（承認で登録した鍵を持って起動する）。符号の拒否・使い切り・期限の試験は口ごと外した。
+- 試験: `tests/http.rs` の `the_enrollment_route_is_gone`（404 で何も登録しない）、src-tauri の `the_command_list_is_generate_handler_without_gaps_or_duplicates`（外した 2 つが一覧にも handler にも無い）、vitest の `server-status.test.ts`、e2e の `native-server-entry.spec.ts`（符号の節・登録の欄・手入力の欄が無い、未登録の保存は承認へ案内、承認で受けた組の表示と URL だけの保存）・`native-server-terminals.spec.ts`・`native-server-discovery.spec.ts`・`native-server-pairing.spec.ts`。
+
 未実装（この文書の段階 1〜4）:
 
 - 適用の記録を運転操作の記録や server の監査に残すこと（PR-E2 は標準エラーの記録だけ）。
 - 見つける仕組みのうち、別の PC・防火壁の規則を足した後・マルチキャストを通さない網での確かめと、server の側で写した VM の重なりに気づく知らせ（§8 の 6）（D0＝この PC での mDNS の確かめは済み、[記録](../../project/mdns-probe-d0.md)。D1 の server の広告、D2 の端末の探索・候補、D3 の防火壁の手順（段階 1 の形）は実装済み）。
 - 防火壁の規則を UAC でアプリから足し外しする段階 2（Banto ADR-0021 の helper、§4.5 の 8）。
-- 端末の申し込みの画面・符号の口の削除（段階 3 の A4・A5、§5.4.10）。
 - ブラウザの端末（小さな認証局・URL と QR・cookie の鍵）。
 
 ## 11. 関連
