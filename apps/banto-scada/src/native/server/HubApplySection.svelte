@@ -23,8 +23,10 @@
           {WRITE_KEY_MISSING_TEXT}
         </p>
       {/if}
-      <button type="button" disabled={apply.busy} onclick={() => apply.ask()}
-        >運用に適用</button
+      <button
+        type="button"
+        disabled={apply.busy || apply.connecting}
+        onclick={() => apply.ask()}>運用に適用</button
       >
     {:else if view.appliedEndpoint}
       <p class="hub-apply-same" data-hub-apply-same>

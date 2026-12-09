@@ -384,7 +384,7 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         ),
         ("server_connection_get", json!({})),
         ("server_hub_applied", json!({})),
-        ("server_hub_apply", json!({})),
+        ("server_hub_apply", json!({"savedToken": "x"})),
         (
             "server_connection_set",
             json!({"setting": {"mode": "local"}}),

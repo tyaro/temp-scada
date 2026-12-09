@@ -24,6 +24,7 @@ const view = (
   savedEndpoint,
   writeKeyEndpoint,
   savedMatchesApplied,
+  savedToken: savedEndpoint ? `token:${savedEndpoint}` : null,
 });
 
 describe("hub apply (PR-E2)", () => {
@@ -73,11 +74,70 @@ describe("hub apply (PR-E2)", () => {
     const invoke = vi.fn(async () => view(A, B));
     const host = createHubApplyHost(invoke as never);
     await host.applied();
-    await host.apply();
+    await host.apply("tok");
     expect(invoke.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
       "server_hub_applied",
       "server_hub_apply",
     ]);
+    // The stamp of the record the window showed goes with the command.
+    expect((invoke.mock.calls[1] as unknown[])[1]).toEqual({
+      savedToken: "tok",
+    });
+  });
+
+  it("sends the stamp shown when the confirmation opened", async () => {
+    let saved = view(A, B, B);
+    const apply = vi.fn(async (_token: string) => view(B, B, B));
+    const state = new HubApplyState({ applied: async () => saved, apply });
+    await state.refresh();
+    state.ask();
+    // A record saved later is read, but the confirmation keeps its stamp.
+    saved = { ...view(A, B, B), savedToken: "token:newer" };
+    await state.refresh();
+    await state.confirm();
+    expect(apply).toHaveBeenCalledWith(`token:${B}`);
+  });
+
+  it("cannot apply while a Hub connection is tried", async () => {
+    const apply = vi.fn(async (_token: string) => view(B, B, B));
+    const applied = vi.fn(async () => view(A, B, B));
+    const state = new HubApplyState({ applied, apply });
+    await state.refresh();
+    state.ask();
+    expect(state.confirming).toBe(true);
+    // A connection starts: the open confirmation closes without sending.
+    state.beginConnect();
+    expect(state.confirming).toBe(false);
+    await state.confirm();
+    state.ask();
+    expect(state.confirming).toBe(false);
+    expect(apply).not.toHaveBeenCalled();
+    // After the try the record is read again, then it can be applied.
+    await state.endConnect();
+    expect(state.connecting).toBe(false);
+    expect(applied).toHaveBeenCalledTimes(2);
+    state.ask();
+    await state.confirm();
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells that the saved record changed, and reads it again", async () => {
+    expect(hubApplyReasonText("saved_hub_changed")).toBe(
+      "確認の間に保存済みの Hub の記録が替わりました。適用していません。表示を確かめ直してください。",
+    );
+    const applied = vi.fn(async () => view(A, B));
+    const state = new HubApplyState({
+      applied,
+      apply: async () => {
+        throw "saved_hub_changed";
+      },
+    });
+    await state.refresh();
+    state.ask();
+    await state.confirm();
+    expect(state.result?.ok).toBe(false);
+    expect(state.result?.text).toContain("記録が替わりました");
+    expect(applied).toHaveBeenCalledTimes(2);
   });
 
   it("applies once on confirmation and never on cancel", async () => {

@@ -14,29 +14,47 @@ interface Mock {
   refuse?: string;
   /** The saved record differs in its read key only (the endpoint is the same). */
   keyDiffers?: boolean;
+  /** hub_connect waits until `__releaseConnect()` is called. */
+  holdConnect?: boolean;
+  /** The saved record changes just before the apply reaches the server. */
+  changeBeforeApply?: boolean;
 }
 
 async function open(page: Page, mock: Mock) {
   await page.addInitScript((initial: Mock) => {
-    const state = { ...initial };
+    const state = { ...initial, version: 0 };
     const calls: string[] = [];
-    Object.assign(window, { __hubApplyCalls: calls });
+    const args: unknown[] = [];
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    Object.assign(window, {
+      __hubApplyCalls: calls,
+      __hubApplyArgs: args,
+      __releaseConnect: () => release(),
+    });
     const view = () => ({
       appliedEndpoint: state.applied,
       savedEndpoint: state.saved,
       writeKeyEndpoint: state.key,
       savedMatchesApplied: state.applied === state.saved && !state.keyDiffers,
+      savedToken: state.saved ? `stamp-${state.saved}-${state.version}` : null,
     });
     Object.defineProperty(window, "__TAURI_INTERNALS__", {
       value: {
-        invoke: async (command: string) => {
+        invoke: async (command: string, payload?: { savedToken?: string }) => {
           calls.push(command);
           if (command === "hub_saved_endpoint") return state.saved;
-          if (command === "hub_connect")
+          if (command === "hub_connect") {
+            if (state.holdConnect) await held;
             return { state: "offline", cause: "test" };
+          }
           if (command === "hub_disconnect") return null;
           if (command === "server_hub_applied") return view();
           if (command === "server_hub_apply") {
+            args.push(payload);
+            if (state.changeBeforeApply) state.version++;
+            if (payload?.savedToken !== view().savedToken)
+              throw "saved_hub_changed";
             if (state.refuse) throw state.refuse;
             state.applied = state.saved;
             state.keyDiffers = false;
@@ -200,3 +218,52 @@ for (const theme of ["light", "dark"])
       dialog.getByRole("button", { name: "取消", exact: true }),
     ).toBeFocused();
   });
+
+test("the saved record's stamp goes with the apply command", async ({
+  page,
+}) => {
+  await open(page, { applied: A, saved: B, key: B });
+  await applyButton(page).click();
+  const dialog = page.getByRole("alertdialog", { name: "Hub を運用に適用" });
+  await dialog.getByRole("button", { name: "運用に適用", exact: true }).click();
+  await expect(page.locator("[data-hub-apply-result]")).toContainText(
+    `運用に適用しました: ${B}`,
+  );
+  const args = await page.evaluate(
+    () => (window as unknown as { __hubApplyArgs: unknown[] }).__hubApplyArgs,
+  );
+  expect(args).toEqual([{ savedToken: `stamp-${B}-0` }]);
+});
+
+test("a record changed after the confirmation opened is not applied", async ({
+  page,
+}) => {
+  await open(page, { applied: A, saved: B, key: B, changeBeforeApply: true });
+  await applyButton(page).click();
+  const dialog = page.getByRole("alertdialog", { name: "Hub を運用に適用" });
+  await dialog.getByRole("button", { name: "運用に適用", exact: true }).click();
+  await expect(page.locator("[data-hub-apply-result]")).toContainText(
+    "確認の間に保存済みの Hub の記録が替わりました。適用していません。表示を確かめ直してください",
+  );
+  // Nothing was applied: the difference is still shown, and can be asked again.
+  await expect(page.locator("[data-hub-apply-diff]")).toBeVisible();
+  await expect(applyButton(page)).toBeEnabled();
+});
+
+test("the apply button is disabled while a connection is tried", async ({
+  page,
+}) => {
+  await open(page, { applied: A, saved: B, key: B, holdConnect: true });
+  await expect(page.locator("[data-hub-apply-diff]")).toBeVisible();
+  await expect(applyButton(page)).toBeDisabled();
+  expect(await applyCalls(page)).toBe(0);
+  await page.evaluate(() =>
+    (window as unknown as { __releaseConnect: () => void }).__releaseConnect(),
+  );
+  await expect(applyButton(page)).toBeEnabled();
+  // The record was read again after the try, before the button came back.
+  await applyButton(page).click();
+  await expect(
+    page.getByRole("alertdialog", { name: "Hub を運用に適用" }),
+  ).toBeVisible();
+});

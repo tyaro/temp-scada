@@ -19,6 +19,29 @@ pub(crate) const NUMBER: &str = "Demo.Number";
 const BOOL: &str = "Demo.Bool";
 pub(crate) const HUB_ID: &str = "0b7c4f9e-1d2a-4c3b-8e5f-6a7b8c9d0e1f";
 
+/// The view without its stamp (the stamp differs by record).
+fn without_token(view: &Value) -> Value {
+    let mut view = view.clone();
+    view.as_object_mut().unwrap().remove("savedToken");
+    view
+}
+
+/// The saved record's stamp of a `server_hub_applied` view.
+fn token(view: &Value) -> String {
+    view["savedToken"]
+        .as_str()
+        .expect("a saved stamp")
+        .to_owned()
+}
+
+/// `server_hub_apply` with the stamp the window showed.
+fn apply(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    token: &str,
+) -> Result<Value, Value> {
+    crate::mode_tests::invoke(webview, "server_hub_apply", json!({"savedToken": token}))
+}
+
 /// A host without a server (no data directory): `set_hub_reader` sets
 /// nothing.
 fn no_server() -> crate::server::ServerHost {
@@ -1048,10 +1071,11 @@ fn an_editor_applies_the_saved_hub_on_request() {
     .unwrap();
     tauri::async_runtime::block_on(operation::apply_hub_record(&operations, &server, &host));
     assert_eq!(connected_to(&webview, HUB_ID)["writer"], "ready");
-    let view = |what: &str| {
+    let shown = |what: &str| {
         crate::mode_tests::invoke(&webview, "server_hub_applied", json!({}))
             .unwrap_or_else(|error| panic!("{what}: {error}"))
     };
+    let view = |what: &str| without_token(&shown(what));
     assert_eq!(
         view("applied A"),
         json!({"appliedEndpoint": a.url, "savedEndpoint": a.url, "writeKeyEndpoint": a.url, "savedMatchesApplied": true})
@@ -1068,14 +1092,39 @@ fn an_editor_applies_the_saved_hub_on_request() {
     let still = connected_to(&webview, HUB_ID);
     assert_eq!(still["writer"], "ready", "{still}");
 
-    // Applied on request: B is read, and A's key is no writer for B.
-    let applied = crate::mode_tests::invoke(&webview, "server_hub_apply", json!({}));
+    // The window shows B (stamp taken), then a Hub is tried again and a
+    // record saved in between: the application with the shown stamp is
+    // refused, and the reader and the writer stay on A (#521 Codex).
+    let shown_b = token(&shown("shown B"));
+    assert!(
+        !shown_b.contains(KEY) && !shown_b.contains(&b.url),
+        "{shown_b}"
+    );
+    tauri::async_runtime::block_on(
+        host.bootstrap
+            .adopt_manual_key(&b.url, ROTATED_KEY.to_owned()),
+    )
+    .unwrap();
     assert_eq!(
-        applied,
+        apply(&webview, &shown_b),
+        Err(json!("saved_hub_changed")),
+        "an older stamp must not apply"
+    );
+    let kept = connected_to(&webview, HUB_ID);
+    assert_eq!(kept["writer"], "ready", "{kept}");
+    assert_eq!(server.applied().unwrap().endpoint(), a.url);
+    assert_ne!(token(&shown("saved B again")), shown_b);
+
+    // Applied on request with the current stamp: B is read, and A's key is
+    // no writer for B.
+    let applied = apply(&webview, &token(&shown("saved B again")));
+    assert_eq!(
+        applied.as_ref().map(without_token),
         Ok(
             json!({"appliedEndpoint": b.url, "savedEndpoint": b.url, "writeKeyEndpoint": a.url, "savedMatchesApplied": true})
         )
     );
+    assert!(!applied.unwrap().to_string().contains(ROTATED_KEY));
     let now = connected_to(&webview, HUB_B);
     assert_eq!(now["writer"], "no_writer", "{now}");
     let refused = relay_write(&server, &now, "e2-1").unwrap_err();
@@ -1092,7 +1141,7 @@ fn an_editor_applies_the_saved_hub_on_request() {
         2,
     ))
     .unwrap();
-    crate::mode_tests::invoke(&webview, "server_hub_apply", json!({})).unwrap();
+    apply(&webview, &token(&shown("registered B"))).unwrap();
     let ready = connected_to(&webview, HUB_B);
     assert_eq!(ready["writer"], "ready", "{ready}");
     let written = relay_write(&server, &ready, "e2-2").expect("relayed to B");
@@ -1133,7 +1182,7 @@ fn a_read_key_issued_again_for_the_same_endpoint_is_a_difference() {
     assert_eq!(after["savedMatchesApplied"], json!(false));
     let text = after.to_string();
     assert!(!text.contains(KEY) && !text.contains(ROTATED_KEY), "{text}");
-    let applied = crate::mode_tests::invoke(&webview, "server_hub_apply", json!({})).unwrap();
+    let applied = apply(&webview, &token(&after)).unwrap();
     assert_eq!(applied["savedMatchesApplied"], json!(true));
     assert!(!applied.to_string().contains(KEY));
 
@@ -1143,8 +1192,9 @@ fn a_read_key_issued_again_for_the_same_endpoint_is_a_difference() {
             .adopt_manual_key(&a.url, ROTATED_KEY.to_owned()),
     )
     .unwrap();
-    assert_eq!(view()["savedMatchesApplied"], json!(false));
-    let applied = crate::mode_tests::invoke(&webview, "server_hub_apply", json!({})).unwrap();
+    let changed = view();
+    assert_eq!(changed["savedMatchesApplied"], json!(false));
+    let applied = apply(&webview, &token(&changed)).unwrap();
     assert_eq!(applied["savedMatchesApplied"], json!(true));
     assert!(!applied.to_string().contains(ROTATED_KEY));
 
@@ -1162,20 +1212,14 @@ fn the_hub_application_needs_a_saved_record_and_a_server() {
     let host = app.state::<NativeHost>();
     let operations = app.state::<operation::OperationState>();
     let server = app.state::<crate::server::ServerHost>();
-    assert_eq!(
-        crate::mode_tests::invoke(&webview, "server_hub_apply", json!({})),
-        Err(json!("no_saved_hub"))
-    );
+    assert_eq!(apply(&webview, "x"), Err(json!("no_saved_hub")));
     assert!(server.applied().is_none());
 
     give_reader(&app, &a);
     connected_to(&webview, HUB_ID);
     // The record is forgotten: the application is refused, A is kept.
     host.bootstrap.disconnect().unwrap();
-    assert_eq!(
-        crate::mode_tests::invoke(&webview, "server_hub_apply", json!({})),
-        Err(json!("no_saved_hub"))
-    );
+    assert_eq!(apply(&webview, "x"), Err(json!("no_saved_hub")));
     assert_eq!(server.applied().unwrap().endpoint(), a.url);
     connected_to(&webview, HUB_ID);
 
@@ -1184,7 +1228,12 @@ fn the_hub_application_needs_a_saved_record_and_a_server() {
     tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&a.url, KEY.to_owned()))
         .unwrap();
     assert_eq!(
-        tauri::async_runtime::block_on(crate::hub_apply::apply_saved(&none, &host, &operations)),
+        tauri::async_runtime::block_on(crate::hub_apply::apply_saved(
+            &none,
+            &host,
+            &operations,
+            "x"
+        )),
         Err("no_server".to_owned())
     );
     assert!(none.applied().is_none());

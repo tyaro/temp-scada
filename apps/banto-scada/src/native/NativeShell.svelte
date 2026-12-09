@@ -149,6 +149,8 @@
   async function connect() {
     if (busy) return;
     busy = true;
+    // The try saves a record: no application while it runs (#521 Codex).
+    hubApply.beginConnect();
     sources = undefined;
     streamStatus = "";
     connected = false;
@@ -180,7 +182,7 @@
     } finally {
       busy = false;
       // The try saved the record; the server keeps the applied one.
-      void hubApply.refresh();
+      void hubApply.endConnect();
     }
   }
 

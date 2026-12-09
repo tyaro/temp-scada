@@ -24,17 +24,25 @@ export interface HubApplyView {
    * Rust の中で比べ、ここには真偽だけが届く。
    */
   savedMatchesApplied: boolean;
+  /**
+   * 保存済みの記録の不透明な印（接続先と読み用キーから Rust の中で作る。
+   * 鍵は含まず、鍵を推測できない）。無ければ null。適用の命令に添えて、
+   * 確かめた記録のまま適用する。
+   */
+  savedToken: string | null;
 }
 
 export interface HubApplyHost {
   applied(): Promise<HubApplyView>;
-  apply(): Promise<HubApplyView>;
+  /** 確認を開いたときの `savedToken` を渡す（違えば `saved_hub_changed`）。 */
+  apply(savedToken: string): Promise<HubApplyView>;
 }
 
 export function createHubApplyHost(invoke: Invoke): HubApplyHost {
   return {
     applied: () => invoke<HubApplyView>("server_hub_applied"),
-    apply: () => invoke<HubApplyView>("server_hub_apply"),
+    apply: (savedToken) =>
+      invoke<HubApplyView>("server_hub_apply", { savedToken }),
   };
 }
 
@@ -94,6 +102,8 @@ export function hubApplyReasonText(reason: unknown): string {
       return "保存済みの Hub の接続先が無いため、適用しませんでした。";
     case "saved_hub_unreadable":
       return "保存済みの Hub の記録を読めないため、適用しませんでした。";
+    case "saved_hub_changed":
+      return "確認の間に保存済みの Hub の記録が替わりました。適用していません。表示を確かめ直してください。";
     case "editorOnly":
       return "運用への適用は Editor だけで行えます。";
     default:

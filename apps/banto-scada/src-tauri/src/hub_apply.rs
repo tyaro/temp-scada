@@ -38,6 +38,16 @@ pub(crate) const NO_SERVER: &str = "no_server";
 pub(crate) const NO_SAVED_HUB: &str = "no_saved_hub";
 /// The saved Hub record could not be read.
 pub(crate) const SAVED_HUB_UNREADABLE: &str = "saved_hub_unreadable";
+/// The saved record is not the one the window showed (a Hub was tried
+/// since); nothing is applied (#521 Codex).
+pub(crate) const SAVED_HUB_CHANGED: &str = "saved_hub_changed";
+
+/// The secret of the saved record's stamps: random per process, never
+/// leaving it (see [`scada_host::AppliedHubRead::stamp`]).
+pub(crate) fn stamp_secret() -> &'static std::hash::RandomState {
+    static SECRET: std::sync::OnceLock<std::hash::RandomState> = std::sync::OnceLock::new();
+    SECRET.get_or_init(std::hash::RandomState::new)
+}
 
 /// The applied and the saved Hub of the server's terminal. Endpoints and
 /// whether they match; never a key.
@@ -56,6 +66,10 @@ pub struct HubApplyView {
     /// server uses. The key is compared here and never returned: a key
     /// issued again for the same endpoint is a difference too.
     saved_matches_applied: bool,
+    /// An opaque stamp of the saved record (endpoint and read key), `None`
+    /// with none saved. `server_hub_apply` takes it back and applies only
+    /// while the saved record still has it (#521 Codex). Never the key.
+    saved_token: Option<String>,
 }
 
 async fn view(server: &ServerHost, host: &NativeHost, operations: &OperationState) -> HubApplyView {
@@ -73,6 +87,8 @@ async fn view(server: &ServerHost, host: &NativeHost, operations: &OperationStat
         saved_matches_applied: server
             .applied()
             .is_some_and(|applied| applied.matches_saved(&host.bootstrap, host.read_keys.as_ref())),
+        saved_token: scada_host::AppliedHubRead::capture(&host.bootstrap, host.read_keys.as_ref())
+            .map(|saved| saved.stamp(stamp_secret())),
     }
 }
 
@@ -99,16 +115,22 @@ pub async fn server_hub_apply(
     server: State<'_, ServerHost>,
     host: State<'_, NativeHost>,
     operations: State<'_, OperationState>,
+    saved_token: String,
 ) -> Result<HubApplyView, String> {
     mode.require_editor()?;
-    apply_saved(&server, &host, &operations).await
+    apply_saved(&server, &host, &operations, &saved_token).await
 }
 
-/// The body of `server_hub_apply`.
+/// The body of `server_hub_apply`: applies the saved record only while it
+/// still has `saved_token`, the stamp the window showed. The stamp is
+/// compared under the key lock, right after the record is taken (a Hub
+/// tried meanwhile saves another record: `saved_hub_changed`, nothing
+/// applied, the server keeps the Hub it had).
 pub(crate) async fn apply_saved(
     server: &ServerHost,
     host: &NativeHost,
     operations: &OperationState,
+    saved_token: &str,
 ) -> Result<HubApplyView, String> {
     if !server.runs_server().await {
         return Err(NO_SERVER.to_owned());
@@ -118,7 +140,11 @@ pub(crate) async fn apply_saved(
         Ok(None) => return Err(NO_SAVED_HUB.to_owned()),
         Err(_) => return Err(SAVED_HUB_UNREADABLE.to_owned()),
     };
-    operation::apply_hub_record(operations, server, host).await;
+    if !operation::apply_hub_record_checked(operations, server, host, Some(saved_token), async {})
+        .await
+    {
+        return Err(SAVED_HUB_CHANGED.to_owned());
+    }
     let after = view(server, host, operations).await;
     eprintln!(
         "[banto-scada] Editor applied the saved Hub record to the server at {} ms: {}",

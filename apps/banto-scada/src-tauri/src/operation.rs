@@ -462,9 +462,33 @@ pub(crate) async fn apply_hub_record_between(
     host: &NativeHost,
     between: impl std::future::Future<Output = ()>,
 ) {
+    let _ = apply_hub_record_checked(operations, server, host, None, between).await;
+}
+
+/// [`apply_hub_record_between`], applying only when the record taken under
+/// the key lock has the stamp `expect` (the record the window showed,
+/// #521 Codex). A record saved since (Editor's Hub try) applies nothing:
+/// the writer and the reader stay as they were, and `false` is answered.
+pub(crate) async fn apply_hub_record_checked(
+    operations: &OperationState,
+    server: &ServerHost,
+    host: &NativeHost,
+    expect: Option<&str>,
+    between: impl std::future::Future<Output = ()>,
+) -> bool {
     let _keys = operations.key_lock.lock().await;
+    let captured =
+        scada_host::AppliedHubRead::capture(&host.bootstrap, host.read_keys.as_ref()).map(Arc::new);
+    if let Some(expect) = expect {
+        let stamp = captured
+            .as_ref()
+            .map(|c| c.stamp(crate::hub_apply::stamp_secret()));
+        if stamp.as_deref() != Some(expect) {
+            return false;
+        }
+    }
     server.set_hub_writer(None).await;
-    give_server_reader(server, host).await;
+    give_server_reader_from(server, captured).await;
     between.await;
     match operations.log() {
         Ok(log) => give_server_key(operations, server, &log).await,
@@ -472,6 +496,7 @@ pub(crate) async fn apply_hub_record_between(
             server.set_hub_writer(None).await;
         }
     }
+    true
 }
 
 /// Gives the embedded core its Hub reader from the saved Hub record of this
@@ -497,9 +522,18 @@ pub(crate) async fn apply_hub_record_between(
 /// takes it under its lock ([`scada_server::HubReader::pinned`], #514
 /// owner). Each Hub subscription makes its own client (banto's `start`
 /// takes it).
+#[cfg(test)]
 pub(crate) async fn give_server_reader(server: &ServerHost, host: &NativeHost) {
     let applied =
         scada_host::AppliedHubRead::capture(&host.bootstrap, host.read_keys.as_ref()).map(Arc::new);
+    give_server_reader_from(server, applied).await;
+}
+
+/// [`give_server_reader`] from a copy already taken.
+async fn give_server_reader_from(
+    server: &ServerHost,
+    applied: Option<Arc<scada_host::AppliedHubRead>>,
+) {
     server.set_applied(applied.clone());
     let reader = applied.map(|applied| {
         let saved = applied.rest_client().map(Arc::new);

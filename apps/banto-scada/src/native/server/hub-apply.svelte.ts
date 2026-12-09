@@ -17,8 +17,16 @@ export class HubApplyState {
   busy = $state(false);
   /** 直前の適用の結果。 */
   result = $state.raw<{ ok: boolean; text: string } | null>(null);
+  /**
+   * Hub への接続を試している間（試し終えて記録を読み直すまで）。この間は
+   * 適用できない: 試す接続が記録を保存し直すため（#521 Codex）。
+   */
+  connecting = $state(false);
   #host: HubApplyHost;
   #reads = 0;
+  #connects = 0;
+  /** 確認を開いたときの保存済みの記録の印。命令に添える。 */
+  #token: string | null = null;
 
   constructor(host: HubApplyHost) {
     this.#host = host;
@@ -34,9 +42,27 @@ export class HubApplyState {
     }
   }
 
+  /** 接続を試し始める。開いている確認は送らずに閉じる。 */
+  beginConnect(): void {
+    this.#connects++;
+    this.connecting = true;
+    this.confirming = false;
+    this.#token = null;
+  }
+
+  /** 接続を試し終えた。記録を読み直してから適用できるようにする。 */
+  async endConnect(): Promise<void> {
+    try {
+      await this.refresh();
+    } finally {
+      if (--this.#connects <= 0) this.connecting = false;
+    }
+  }
+
   ask(): void {
-    if (this.busy || !this.view) return;
+    if (this.busy || this.connecting || !this.view?.savedToken) return;
     this.result = null;
+    this.#token = this.view.savedToken;
     this.confirming = true;
   }
 
@@ -45,12 +71,13 @@ export class HubApplyState {
   }
 
   async confirm(): Promise<void> {
-    if (!this.confirming || this.busy) return;
+    const token = this.#token;
+    if (!this.confirming || this.busy || this.connecting || !token) return;
     this.confirming = false;
     this.busy = true;
     this.#reads++;
     try {
-      const view = await this.#host.apply();
+      const view = await this.#host.apply(token);
       this.view = view;
       this.result = { ok: true, text: hubAppliedText(view) };
     } catch (reason) {

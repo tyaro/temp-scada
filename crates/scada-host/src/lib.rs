@@ -122,6 +122,24 @@ impl AppliedHubRead {
             && keys.get(&record.keyring_account).ok().flatten() == self.key
     }
 
+    /// An opaque stamp of the copy (endpoint and key), for telling whether
+    /// a record is the one that was shown (PR-E2, #521 Codex). It is two
+    /// SipHash values keyed by `secret` (random per process, never leaving
+    /// it), so the stamp reveals neither the key nor anything to guess it
+    /// from outside; it only compares equal for the same endpoint and key.
+    pub fn stamp(&self, secret: &std::hash::RandomState) -> String {
+        use std::hash::{BuildHasher, Hash, Hasher};
+        let mut out = String::new();
+        for salt in [0u8, 1u8] {
+            let mut hasher = secret.build_hasher();
+            salt.hash(&mut hasher);
+            self.endpoint.hash(&mut hasher);
+            self.key.hash(&mut hasher);
+            out.push_str(&format!("{:016x}", hasher.finish()));
+        }
+        out
+    }
+
     /// A new client of the copied endpoint and key.
     pub fn rest_client(&self) -> Option<banto_tagclient::RestClient> {
         self.frozen.rest_client().ok().flatten()
