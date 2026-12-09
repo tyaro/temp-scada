@@ -34,6 +34,9 @@ async function mockHost(page: Page, initial: Status) {
          */
         revokeError: null as unknown,
         revokeApplies: false,
+        /** #530 owner: hold the next `server_terminals` answer until released. */
+        holdNextTerminals: false,
+        releaseTerminals: null as null | (() => void),
         /** #530 Codex: what `server_pairings` throws instead. */
         pairingsError: null as unknown,
         calls: [] as [string, unknown][],
@@ -93,9 +96,18 @@ async function mockHost(page: Page, initial: Status) {
                         }
                       : { mode: "local" },
                 };
-              case "server_terminals":
+              case "server_terminals": {
                 host.calls.push([command, null]);
-                return structuredClone(host.terminals);
+                const answer = structuredClone(host.terminals);
+                // #530 owner: hold this read's (then current) answer back.
+                if (host.holdNextTerminals) {
+                  host.holdNextTerminals = false;
+                  return new Promise((resolve) => {
+                    host.releaseTerminals = () => resolve(answer);
+                  });
+                }
+                return answer;
+              }
               case "server_relay_records":
                 host.calls.push([command, args]);
                 return structuredClone(host.relayRecords);
@@ -1039,4 +1051,77 @@ test("「状態を読み直す」 reads the pairings again after a failed read (
   await page.locator("[data-server-refresh]").click();
   await expect(section.locator('[data-server-pairing="p1"]')).toBeVisible();
   await expect(section.getByRole("alert")).toHaveCount(0);
+});
+
+test("an unknown revocation is not told from a list older than the one shown (#530 owner)", async ({
+  page,
+}) => {
+  await mockHost(page, embedded);
+  await expect(page.locator(".app-header [data-server-entry]")).toBeVisible();
+  await hostChanges(
+    page,
+    `host.terminals.push({ id: "t-b", name: "B 端末", registeredAtMs: Date.now(), revokedAtMs: null, connections: 1 });
+     host.revokeError = { code: "unreachable", message: "x" }; host.revokeApplies = false;`,
+  );
+  await page.locator(".app-header [data-server-entry]").click();
+  const win = page.locator("[data-server-status-window]");
+  const list = win.locator("[data-server-terminals]");
+  const row = list.locator('[data-server-terminal="t-b"]');
+  const checked = list.locator("[data-server-revoke-checked]");
+
+  // The check's read is held back with the terminal still valid.
+  await page.evaluate(
+    () => ((window as any).__serverHost.holdNextTerminals = true),
+  );
+  await row.locator("[data-server-revoke]").click();
+  await list
+    .locator("[data-server-revoke-confirm] [data-server-revoke-yes]")
+    .click();
+  await expect(checked).toContainText("失効が効いたかは分かりません");
+
+  // Meanwhile the server revokes and says so: the newer list is shown.
+  await hostChanges(page, `host.terminals[0].revokedAtMs = Date.now();`);
+  await expect(row).toHaveAttribute("data-revoked", "true");
+  await expect(checked).toContainText("失効済みです");
+
+  // The old answer comes back late: neither the list nor the text follows it.
+  await page.evaluate(() => (window as any).__serverHost.releaseTerminals());
+  await page.waitForTimeout(200);
+  await expect(row).toHaveAttribute("data-revoked", "true");
+  await expect(checked).toContainText("失効済みです");
+  await expect(checked).not.toContainText("まだ有効");
+});
+
+test("an unknown revocation's late answer shows nothing after the window closed (#530 owner)", async ({
+  page,
+}) => {
+  await mockHost(page, embedded);
+  const entry = page.locator(".app-header [data-server-entry]");
+  await expect(entry).toBeVisible();
+  await hostChanges(
+    page,
+    `host.terminals.push({ id: "t-b", name: "B 端末", registeredAtMs: Date.now(), revokedAtMs: null, connections: 1 });
+     host.revokeError = { code: "unreachable", message: "x" }; host.revokeApplies = false;`,
+  );
+  await entry.click();
+  const win = page.locator("[data-server-status-window]");
+  const list = win.locator("[data-server-terminals]");
+  await page.evaluate(
+    () => ((window as any).__serverHost.holdNextTerminals = true),
+  );
+  await list
+    .locator('[data-server-terminal="t-b"] [data-server-revoke]')
+    .click();
+  await list
+    .locator("[data-server-revoke-confirm] [data-server-revoke-yes]")
+    .click();
+  await expect(list.locator("[data-server-revoke-checked]")).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(win).toHaveCount(0);
+  await page.evaluate(() => (window as any).__serverHost.releaseTerminals());
+  await entry.click();
+  await expect(
+    page.locator("[data-server-status-window] [data-server-revoke-checked]"),
+  ).toHaveCount(0);
 });
