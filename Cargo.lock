@@ -189,8 +189,8 @@ dependencies = [
 
 [[package]]
 name = "banto-admin-services"
-version = "11.1.0"
-source = "git+https://github.com/tyaro/banto.git?rev=8943a02035d4d92d98607eb0367e60cbd56f660f#8943a02035d4d92d98607eb0367e60cbd56f660f"
+version = "11.6.0"
+source = "git+https://github.com/tyaro/banto.git?rev=645bfd7327403d3f852c1eb8bf6afb607fa8010d#645bfd7327403d3f852c1eb8bf6afb607fa8010d"
 dependencies = [
  "argon2",
  "banto-core",
@@ -198,6 +198,7 @@ dependencies = [
  "password-hash",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "sqlx",
  "tokio",
  "uuid",
@@ -205,8 +206,8 @@ dependencies = [
 
 [[package]]
 name = "banto-core"
-version = "11.1.0"
-source = "git+https://github.com/tyaro/banto.git?rev=8943a02035d4d92d98607eb0367e60cbd56f660f#8943a02035d4d92d98607eb0367e60cbd56f660f"
+version = "11.6.0"
+source = "git+https://github.com/tyaro/banto.git?rev=645bfd7327403d3f852c1eb8bf6afb607fa8010d#645bfd7327403d3f852c1eb8bf6afb607fa8010d"
 dependencies = [
  "chrono",
  "serde",
@@ -229,8 +230,8 @@ dependencies = [
 
 [[package]]
 name = "banto-storage"
-version = "11.1.0"
-source = "git+https://github.com/tyaro/banto.git?rev=8943a02035d4d92d98607eb0367e60cbd56f660f#8943a02035d4d92d98607eb0367e60cbd56f660f"
+version = "11.6.0"
+source = "git+https://github.com/tyaro/banto.git?rev=645bfd7327403d3f852c1eb8bf6afb607fa8010d#645bfd7327403d3f852c1eb8bf6afb607fa8010d"
 dependencies = [
  "banto-core",
  "serde_json",
@@ -432,6 +433,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "const-oid"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+
+[[package]]
 name = "core-foundation"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -587,6 +594,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
  "block-buffer 0.12.1",
+ "const-oid",
  "crypto-common 0.2.2",
  "ctutils",
 ]
@@ -1704,7 +1712,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2020,7 +2028,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2359,7 +2367,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -3086,7 +3094,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
