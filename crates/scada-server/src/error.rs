@@ -110,6 +110,20 @@ pub enum ErrorCode {
     /// A values subscription asked more tags than one terminal (4096) or
     /// the whole server (8192) may want (PR-R2, §7.1 の 8).
     TooManyTags,
+    /// The pairing does not exist, its token is missing or wrong, or it
+    /// was dropped (段階 3, design §5.4.6).
+    PairingUnknown,
+    /// The pairing's 2 minutes are over; nothing was changed.
+    PairingExpired,
+    /// The server's operator refused the pairing.
+    PairingRefused,
+    /// This address may not ask for a pairing for a while
+    /// (`retryAfterSecs`, design §5.4.4).
+    PairingLocked,
+    /// The server holds as many open pairings as it takes.
+    PairingBusy,
+    /// The terminal's commitment did not match the server's certificate.
+    PairingMismatch,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -154,6 +168,12 @@ impl ErrorCode {
             Self::HubChanged => "hub_changed",
             Self::HubNoReader => "hub_no_reader",
             Self::TooManyTags => "too_many_tags",
+            Self::PairingUnknown => "pairing_unknown",
+            Self::PairingExpired => "pairing_expired",
+            Self::PairingRefused => "pairing_refused",
+            Self::PairingLocked => "pairing_locked",
+            Self::PairingBusy => "pairing_busy",
+            Self::PairingMismatch => "pairing_mismatch",
             Self::Internal => "internal",
         }
     }
@@ -173,6 +193,14 @@ pub struct ServerError {
         skip_serializing_if = "Option::is_none"
     )]
     pub terminal_id: Option<crate::TerminalId>,
+    /// The seconds until a `pairing_locked` address may ask again (design
+    /// §5.4.4). Absent otherwise.
+    #[serde(
+        default,
+        rename = "retryAfterSecs",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub retry_after_secs: Option<u64>,
 }
 
 impl ServerError {
@@ -181,6 +209,7 @@ impl ServerError {
             code,
             message: message.into(),
             terminal_id: None,
+            retry_after_secs: None,
         }
     }
 

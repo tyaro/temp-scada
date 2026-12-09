@@ -134,7 +134,11 @@ impl LanListener {
             local: bound,
         };
         let serve = tokio::spawn(async move {
-            let _ = axum::serve(incoming, router).await;
+            let _ = axum::serve(
+                incoming,
+                router.into_make_service_with_connect_info::<LanPeer>(),
+            )
+            .await;
         });
         shared.add_listen(&url);
         Ok(Self {
@@ -253,6 +257,19 @@ async fn accept_tls(
                 _ = stop.changed() => {}
             }
         });
+    }
+}
+
+/// The TCP peer of a LAN connection, as the router's `ConnectInfo`: the
+/// pairing limits count by its address (段階 3, design §5.4.6).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LanPeer(pub SocketAddr);
+
+impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, TlsIncoming>>
+    for LanPeer
+{
+    fn connect_info(stream: axum::serve::IncomingStream<'_, TlsIncoming>) -> Self {
+        Self(*stream.remote_addr())
     }
 }
 

@@ -45,11 +45,13 @@ mod link;
 mod listen;
 #[cfg(windows)]
 mod net_kinds_windows;
+mod pairing;
 mod profile;
 mod relay;
 mod relay_log;
 mod tagout;
 mod terminal_client;
+mod terminal_log;
 mod terminals;
 mod tls;
 mod values;
@@ -89,7 +91,7 @@ pub use hub_read::{
     HubReadFuture, HubReadRequest, HubReader, RestHubReader, HUB_QUERY_TIMEOUT, HUB_WATCH_INTERVAL,
     MAX_HUB_READ_TAGS,
 };
-pub use ids::{InstanceId, RelayId, ServiceId, TagId, TerminalId};
+pub use ids::{InstanceId, PairingId, RelayId, ServiceId, TagId, TerminalId};
 pub use lan::{LanListen, DEFAULT_LAN_PORT, LAN_LISTEN_FILE};
 pub use launch::{
     load_connection_setting, plan_launch, save_connection_setting, ConnectionMode,
@@ -102,6 +104,12 @@ pub use link::{
     WindowsTerminalKeys, FIRST_RETRY_DELAY, MAX_RETRY_DELAY, TERMINAL_KEY_SERVICE,
 };
 pub use listen::{LanListener, DEFAULT_LOOPBACK_PORT};
+pub use pairing::{
+    format_pairing_number, pairing_commitment, pairing_number, PairingBytes, PairingReveal,
+    PairingStart, PairingStarted, PairingState, PairingStatus, PairingToken, PendingPairing,
+    LOOPBACK_FINGERPRINT, MAX_OPEN_PAIRINGS, PAIRING_LIFETIME, PAIRING_LOCKOUT,
+    PAIRING_LOCKOUT_FAILURES, PAIRING_LOCKOUT_WINDOW, PAIRING_PROTO, PAIRING_RETENTION,
+};
 pub use profile::{default_profile_dir, ServerProfile, SERVICE_FILE};
 pub use relay::{
     on_behalf_of, same_hub_id, HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter,
@@ -117,6 +125,7 @@ pub use tagout::{
     TAGOUT_REVISION_FILE, UNAUTHENTICATED_USER,
 };
 pub use terminal_client::{TerminalClient, TerminalValues};
+pub use terminal_log::TERMINAL_LOG_DB;
 pub use terminals::{
     EnrollmentCode, RegisterRequest, RegisterResponse, TerminalInfo, TerminalKey,
     ENROLLMENT_ATTEMPTS, ENROLLMENT_CODE_LIFETIME, MAX_TERMINAL_NAME_CHARS, TERMINALS_FILE,

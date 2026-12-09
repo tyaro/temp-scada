@@ -156,6 +156,27 @@ pub(crate) struct Registry {
     // Set by the core's stop under the registry's lock, after any update in
     // progress has been stored; no update starts afterwards (#485 owner).
     closed: bool,
+    // Test-only: every store of `terminals.json` fails (the fake storage
+    // of the pairing log's tests, design §5.4.10 A1).
+    #[cfg(test)]
+    pub(crate) fail_persist: bool,
+}
+
+/// A new terminal's id and key, made before anything is stored: the pairing
+/// log's attempt row names them first (design §5.4.6).
+#[derive(Debug)]
+pub(crate) struct NewKey {
+    pub id: TerminalId,
+    pub key: TerminalKey,
+    /// Lowercase hex SHA-256 of the key, as `terminals.json` keeps it.
+    pub key_hash: String,
+}
+
+/// What the pairing log needs to know of one registered terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Entry<'a> {
+    pub key_hash: &'a str,
+    pub revoked: bool,
 }
 
 impl Registry {
@@ -177,7 +198,61 @@ impl Registry {
             revocations: watch::channel(0).0,
             changes: watch::channel(0).0,
             closed: false,
+            #[cfg(test)]
+            fail_persist: false,
         })
+    }
+
+    /// A fresh terminal id and key from the OS's random source. Nothing is
+    /// stored: [`Self::add`] stores it.
+    pub(crate) fn new_key() -> Result<NewKey, ServerError> {
+        let mut key = [0u8; 32];
+        random(&mut key)?;
+        let key = hex(&key);
+        Ok(NewKey {
+            id: TerminalId::generate(),
+            key_hash: hex(&sha256(key.as_bytes())),
+            key: TerminalKey(key),
+        })
+    }
+
+    /// Adds a terminal by its name and key hash and stores `terminals.json`;
+    /// when storing fails the list is as before (段階 3, shared by the
+    /// pairing; the enrollment code is not checked).
+    pub(crate) fn add(
+        &mut self,
+        id: TerminalId,
+        name: &str,
+        key_hash: &str,
+    ) -> Result<(), ServerError> {
+        self.terminals.push(StoredTerminal {
+            id,
+            name: name.to_owned(),
+            key_hash: key_hash.to_owned(),
+            registered_at_ms: now_ms(),
+            revoked_at_ms: None,
+        });
+        if let Err(e) = self.persist() {
+            self.terminals.pop();
+            return Err(e);
+        }
+        self.changed();
+        Ok(())
+    }
+
+    /// The registered terminal `id`, revoked or not.
+    pub(crate) fn entry(&self, id: TerminalId) -> Option<Entry<'_>> {
+        self.terminals.iter().find(|t| t.id == id).map(|t| Entry {
+            key_hash: &t.key_hash,
+            revoked: t.revoked_at_ms.is_some(),
+        })
+    }
+
+    /// Whether a terminal named `name` (as registered) is active.
+    pub(crate) fn has_active_name(&self, name: &str) -> bool {
+        self.terminals
+            .iter()
+            .any(|t| t.name == name && t.revoked_at_ms.is_none())
     }
 
     /// Refuses every later operation with `server_stopped`.
@@ -346,6 +421,13 @@ impl Registry {
     }
 
     fn persist(&self) -> Result<(), ServerError> {
+        #[cfg(test)]
+        if self.fail_persist {
+            return Err(ServerError::storage(
+                "cannot write the terminal registry",
+                "the test's fake storage fails",
+            ));
+        }
         let body = serde_json::to_vec_pretty(&TerminalsFile {
             format_version: FORMAT_VERSION,
             terminals: self.terminals.clone(),
@@ -398,7 +480,7 @@ fn parse(bytes: &[u8], path: &Path) -> Result<Vec<StoredTerminal>, ServerError> 
     Ok(file.terminals)
 }
 
-fn valid_name(name: &str) -> Result<String, ServerError> {
+pub(crate) fn valid_name(name: &str) -> Result<String, ServerError> {
     let name = name.trim();
     let chars = name.chars().count();
     if chars == 0 || chars > MAX_TERMINAL_NAME_CHARS || name.chars().any(char::is_control) {
@@ -418,20 +500,20 @@ fn normalize_code(code: &str) -> String {
         .collect()
 }
 
-fn random(buf: &mut [u8]) -> Result<(), ServerError> {
+pub(crate) fn random(buf: &mut [u8]) -> Result<(), ServerError> {
     getrandom::fill(buf)
         .map_err(|e| ServerError::new(ErrorCode::Internal, format!("no random source: {e}")))
 }
 
-fn sha256(bytes: &[u8]) -> [u8; 32] {
+pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 

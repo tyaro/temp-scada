@@ -1,3 +1,4 @@
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -12,8 +13,12 @@ use crate::client::InProcessClient;
 use crate::error::{ErrorCode, ServerError};
 use crate::exclusive::ProfileLock;
 use crate::hub_read::{self, HubCatalog, HubRead, HubReadRequest, HubReader, HubSide};
-use crate::ids::{InstanceId, ServiceId, TerminalId};
+use crate::ids::{InstanceId, PairingId, ServiceId, TerminalId};
 use crate::lan::{self, LanListen};
+use crate::pairing::{
+    Desk, PairingBytes, PairingReveal, PairingRoute, PairingStart, PairingStarted, PairingStatus,
+    Peer, PendingPairing, LOOPBACK_FINGERPRINT, PAIRING_LIFETIME,
+};
 use crate::profile::ServerProfile;
 use crate::relay::{
     self, GatePass, HubWriter, RecordDelays, Turn, WriteGate, WriteRequest, WriteResult, WriterSlot,
@@ -23,6 +28,7 @@ use crate::tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, TagTerminal, Tagout,
     TagoutState, WriteCheck, EMBEDDED_TERMINAL_NAME, MAX_TAG_HISTORY_ROWS, UNAUTHENTICATED_USER,
 };
+use crate::terminal_log::TerminalBook;
 use crate::terminals::{EnrollmentCode, RegisterRequest, RegisterResponse, Registry, TerminalInfo};
 use crate::tls::{CertificateFingerprint, ServerIdentity};
 use crate::values::{self, ValuesHub};
@@ -74,6 +80,14 @@ pub(crate) struct Shared {
     started: Instant,
     live: Mutex<Option<Live>>,
     terminals: Mutex<Registry>,
+    // The pairings in memory and the terminal log (段階 3 A1). Taken before
+    // `terminals`.
+    desk: Mutex<Desk>,
+    // Bumped after every change of the pairings, expiries included, so the
+    // server terminal's windows can read them again.
+    pairing_changes: watch::Sender<u64>,
+    // Whether the task that expires the pairings on time is running.
+    sweeping: AtomicBool,
     // Taken before `live` when both are held: a tag change is published
     // under the store's lock, so the subscription sees changes in the
     // order they were stored.
@@ -129,6 +143,11 @@ impl ServerCore {
         let lock = ProfileLock::acquire(&config.profile_dir)?;
         let profile = ServerProfile::open(&config.profile_dir)?;
         let terminals = Registry::open(profile.dir())?;
+        // Settled against the registry before any route is offered
+        // (design §5.4.6). Never fails: a log that cannot be used refuses
+        // approvals and revocations with `record_failed`.
+        let mut book = TerminalBook::open(profile.dir());
+        book.reconcile(&terminals);
         // Never fails: a tag store that cannot be used answers `tag_unknown`.
         let tagout = Tagout::open(profile.dir());
         // Never fails: a record that cannot be used refuses writes.
@@ -150,6 +169,9 @@ impl ServerCore {
                 sender,
             })),
             terminals: Mutex::new(terminals),
+            desk: Mutex::new(Desk::new(book)),
+            pairing_changes: watch::channel(0).0,
+            sweeping: AtomicBool::new(false),
             tagout: Mutex::new(tagout),
             listen: Mutex::new(Vec::new()),
             lan: Mutex::new(LanState::default()),
@@ -212,8 +234,39 @@ impl ServerCore {
     /// Revokes a terminal: its key is refused from now on and its open
     /// subscriptions end with `unknown_terminal`. An operation of the
     /// server's terminal.
+    ///
+    /// The terminal log keeps an attempt row before `terminals.json` is
+    /// stored and a commit (or abort) row after (段階 3 A1, design §5.4.6);
+    /// without the attempt row nothing is revoked (`record_failed`).
     pub fn revoke_terminal(&self, id: TerminalId) -> Result<(), ServerError> {
-        self.shared.open_terminals()?.revoke(id)
+        self.shared.revoke_terminal(id)
+    }
+
+    /// The pairings whose number is shown (revealed, not finished), for the
+    /// server's terminal (段階 3, design §5.4.7). An operation of the
+    /// server's terminal: it is not offered over HTTP.
+    pub fn pairings(&self) -> Result<Vec<PendingPairing>, ServerError> {
+        self.shared.pairings()
+    }
+
+    /// The server's operator saw the same number on both screens. The
+    /// terminal is registered (and its key issued) once its user confirmed
+    /// too; until then the pairing is `approved`. Refused with
+    /// `record_failed`, changing nothing, while the terminal log cannot be
+    /// used; outside commissioning with `auth_unavailable`.
+    pub fn approve_pairing(&self, id: PairingId) -> Result<(), ServerError> {
+        self.shared.approve_pairing(id)
+    }
+
+    /// The server's operator refused the pairing: no key is issued.
+    pub fn refuse_pairing(&self, id: PairingId) -> Result<(), ServerError> {
+        self.shared.refuse_pairing(id)
+    }
+
+    /// Changes with every change of the pairings (requests, decisions,
+    /// expiries). It carries no data: read [`Self::pairings`].
+    pub fn pairing_changes(&self) -> watch::Receiver<u64> {
+        self.shared.pairing_changes.subscribe()
     }
 
     /// Changes with every registration, revocation and subscription opened
@@ -430,6 +483,7 @@ impl ServerCore {
         // Waits for a registry update in progress to be stored, and refuses
         // later ones, before the profile is released for the next start
         // (#485 owner).
+        self.shared.lock_desk().close();
         self.shared.lock_terminals().close();
         self.shared.lock_tagout().close();
         self.shared.lock_relay().close();
@@ -467,6 +521,189 @@ impl Shared {
             return Err(ServerError::stopped());
         }
         Ok(registry)
+    }
+
+    fn lock_desk(&self) -> MutexGuard<'_, Desk> {
+        // A registration or revocation restores the registry when storing
+        // fails; the pairings change by single assignments.
+        self.desk.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn open_desk(&self) -> Result<MutexGuard<'_, Desk>, ServerError> {
+        self.running()?;
+        Ok(self.lock_desk())
+    }
+
+    fn pairing_changed(&self) {
+        self.pairing_changes.send_modify(|n| *n = n.wrapping_add(1));
+    }
+
+    /// Approving and refusing follow the phase like registering and
+    /// revoking (design §5.4.6): commissioning only until authentication
+    /// resumes.
+    fn pairing_phase(&self) -> Result<(), ServerError> {
+        match self.phase() {
+            ServerPhase::Commissioning => Ok(()),
+            ServerPhase::Operational => Err(ServerError::new(
+                ErrorCode::AuthUnavailable,
+                "pairings are approved only during commissioning until authentication resumes",
+            )),
+        }
+    }
+
+    fn revoke_terminal(&self, id: TerminalId) -> Result<(), ServerError> {
+        let mut desk = self.open_desk()?;
+        let mut registry = self.open_terminals()?;
+        desk.book.revoke(&mut registry, id)
+    }
+
+    fn pairings(&self) -> Result<Vec<PendingPairing>, ServerError> {
+        let mut desk = self.open_desk()?;
+        let registry = self.open_terminals()?;
+        let list = desk.pairings.list(Instant::now(), &registry);
+        desk.flush();
+        Ok(list)
+    }
+
+    fn approve_pairing(&self, id: PairingId) -> Result<(), ServerError> {
+        self.pairing_phase()?;
+        let result = {
+            let mut desk = self.open_desk()?;
+            let mut registry = self.open_terminals()?;
+            desk.approve(&mut registry, id, Instant::now())
+        };
+        self.pairing_changed();
+        result
+    }
+
+    fn refuse_pairing(&self, id: PairingId) -> Result<(), ServerError> {
+        self.pairing_phase()?;
+        let result = self.open_desk()?.refuse(id, Instant::now());
+        self.pairing_changed();
+        result
+    }
+
+    /// `POST /api/v1/pairings`. On loopback the peer is this computer and
+    /// the fingerprint is zero (未決 5.4.11 の 7); on the LAN the peer is
+    /// the TCP peer and the fingerprint is the LAN certificate's.
+    pub(crate) fn start_pairing(
+        self: &Arc<Self>,
+        route: PairingRoute,
+        request: &PairingStart,
+    ) -> Result<PairingStarted, ServerError> {
+        let peer = match route {
+            PairingRoute::Loopback => Peer {
+                addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                fingerprint: LOOPBACK_FINGERPRINT,
+            },
+            PairingRoute::Lan(addr) => Peer {
+                addr,
+                fingerprint: *self
+                    .lan_certificate_fingerprint()?
+                    .ok_or_else(|| {
+                        ServerError::new(ErrorCode::Internal, "the LAN listener has no certificate")
+                    })?
+                    .as_bytes(),
+            },
+        };
+        let service_id = self.profile.service_id();
+        let started = self
+            .open_desk()?
+            .start(peer, service_id, request, Instant::now());
+        self.pairing_changed();
+        let started = started?;
+        self.ensure_sweeper();
+        Ok(PairingStarted {
+            pairing_id: started.id,
+            pairing_token: started.token,
+            server_nonce: PairingBytes(started.server_nonce),
+            service_id,
+            server_name: crate::advertise::default_server_name(),
+            expires_in_secs: PAIRING_LIFETIME.as_secs(),
+        })
+    }
+
+    pub(crate) fn reveal_pairing(
+        &self,
+        id: PairingId,
+        token: &str,
+        reveal: &PairingReveal,
+    ) -> Result<PairingStatus, ServerError> {
+        let status = self
+            .open_desk()?
+            .reveal(id, token, &reveal.terminal_nonce.0, Instant::now());
+        self.pairing_changed();
+        status
+    }
+
+    pub(crate) fn pairing_status(
+        &self,
+        id: PairingId,
+        token: &str,
+    ) -> Result<PairingStatus, ServerError> {
+        self.open_desk()?.status(id, token, Instant::now())
+    }
+
+    pub(crate) fn confirm_pairing(
+        &self,
+        id: PairingId,
+        token: &str,
+    ) -> Result<PairingStatus, ServerError> {
+        let status = {
+            let mut desk = self.open_desk()?;
+            let mut registry = self.open_terminals()?;
+            desk.confirm(&mut registry, id, token, Instant::now())
+        };
+        self.pairing_changed();
+        status
+    }
+
+    pub(crate) fn cancel_pairing(
+        &self,
+        id: PairingId,
+        token: &str,
+    ) -> Result<PairingStatus, ServerError> {
+        let status = self.open_desk()?.cancel(id, token, Instant::now());
+        self.pairing_changed();
+        status
+    }
+
+    /// Runs the task that expires the pairings on time and bumps
+    /// `pairing_changes`, until no pairing is left. Outside a Tokio runtime
+    /// the pairings still expire when next read.
+    fn ensure_sweeper(self: &Arc<Self>) {
+        if self.sweeping.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            self.sweeping.store(false, Ordering::SeqCst);
+            return;
+        };
+        let weak = Arc::downgrade(self);
+        runtime.spawn(async move {
+            loop {
+                let next = {
+                    let Some(shared) = weak.upgrade() else { return };
+                    let desk = shared.lock_desk();
+                    match desk.pairings.next_deadline() {
+                        Some(next) => next,
+                        None => {
+                            // Under the desk's lock: a pairing added later
+                            // starts the task again.
+                            shared.sweeping.store(false, Ordering::SeqCst);
+                            return;
+                        }
+                    }
+                };
+                tokio::time::sleep_until(tokio::time::Instant::from_std(next)).await;
+                let Some(shared) = weak.upgrade() else { return };
+                if shared.running().is_err() {
+                    return;
+                }
+                shared.lock_desk().sweep(Instant::now());
+                shared.pairing_changed();
+            }
+        });
     }
 
     pub(crate) fn register(
