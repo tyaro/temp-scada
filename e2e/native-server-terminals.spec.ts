@@ -608,14 +608,14 @@ test("the server terminal tells whether the LAN listener is advertised over mDNS
     `host.status = { ...host.status, lan: ${listening}, advertise: { state: "announcing", interfaces: 1 } } };`,
   );
   await expect(advertise).toHaveText(
-    "広告を始めています（送信を確かめています。1 個の口）",
+    "広告を始めています（送信を確かめています。選んだ口: 1）",
   );
   await hostChanges(
     page,
     `host.status = { ...host.status, lan: ${listening}, advertise: { state: "advertising", interfaces: 1 } } };`,
   );
   await expect(advertise).toHaveText(
-    "広告中（この PC から送信を確認。1 個の口。プライベート・ドメインの網だけ。別の PC から見えるかは確かめていません）",
+    "広告中（この PC から少なくとも 1 つの口で送信を確認。選んだ口: 1。プライベート・ドメインの網だけ。別の PC から見えるかは確かめていません）",
   );
   await hostChanges(
     page,

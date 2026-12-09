@@ -748,11 +748,11 @@ export function lanAdvertiseText(lan: LanStatus): string | null {
   if (!advertise) return null;
   switch (advertise.state) {
     case "announcing":
-      return `広告を始めています（送信を確かめています。${advertise.interfaces ?? 0} 個の口）`;
+      return `広告を始めています（送信を確かめています。選んだ口: ${advertise.interfaces ?? 0}）`;
     case "advertising":
-      return `広告中（この PC から送信を確認。${advertise.interfaces ?? 0} 個の口。プライベート・ドメインの網だけ。別の PC から見えるかは確かめていません）`;
+      return `広告中（この PC から少なくとも 1 つの口で送信を確認。選んだ口: ${advertise.interfaces ?? 0}。プライベート・ドメインの網だけ。別の PC から見えるかは確かめていません）`;
     case "unconfirmed":
-      return `広告を送れていません（${advertise.interfaces ?? 0} 個の口に登録しましたが送信を確かめられません。登録し直して確かめ直します）。別の端末からは見つからないことがあります（手入力の URL ではつなげます）。`;
+      return `広告を送れていません（選んだ口: ${advertise.interfaces ?? 0} に登録しましたが送信を確かめられません。登録し直して確かめ直します）。別の端末からは見つからないことがあります（手入力の URL ではつなげます）。`;
     case "public_only":
       return "広告していません: この計算機の網はパブリックだけです。パブリックの網では広告しないので、別の端末からは見つかりません（手入力の URL ではつなげます）。";
     case "unknown_network":

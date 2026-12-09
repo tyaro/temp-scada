@@ -436,11 +436,12 @@ impl fmt::Debug for AdvertiseSetup {
 pub enum AdvertiseState {
     /// The LAN listener is off or not listening.
     NotListening,
-    /// Registered on `interfaces` interfaces; the daemon has not told yet
-    /// that it sent the announcement.
+    /// Registered on the chosen interfaces (`interfaces` of them); the
+    /// daemon has not told yet that it sent the announcement.
     Announcing,
-    /// The daemon sent the announcement from this computer on `interfaces`
-    /// interfaces. Whether another computer finds it is not checked.
+    /// The daemon sent the announcement from this computer on at least one
+    /// interface (it does not tell which, so not on all `interfaces` chosen
+    /// ones). Whether another computer finds it is not checked.
     Advertising,
     /// Registered, but no send was confirmed within the confirmation time
     /// (`message`); registered again at each check until one is.
@@ -460,8 +461,9 @@ pub enum AdvertiseState {
 #[serde(rename_all = "camelCase")]
 pub struct AdvertiseStatus {
     pub state: AdvertiseState,
-    /// The number of chosen interfaces while announcing, advertising or
-    /// unconfirmed.
+    /// The number of CHOSEN interfaces while announcing, advertising or
+    /// unconfirmed. It is not the number of interfaces a send was confirmed
+    /// on: the daemon's notice means at least one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interfaces: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -931,11 +933,23 @@ pub(crate) mod tests {
     );
 
     fn scripted_setup(interval: Duration, confirm_within: Duration) -> Scripted {
+        scripted_setup_on(
+            vec![iface(1, NetworkCategory::Private, "192.0.2.5")],
+            interval,
+            confirm_within,
+        )
+    }
+
+    fn scripted_setup_on(
+        interfaces: Vec<NetInterface>,
+        interval: Duration,
+        confirm_within: Duration,
+    ) -> Scripted {
         let log = Arc::new(Mutex::new(Vec::new()));
         let told = Arc::new(Mutex::new(AnnounceProgress::Pending));
         let (shared_log, shared_told) = (Arc::clone(&log), Arc::clone(&told));
         let setup = AdvertiseSetup {
-            kinds: FakeKinds::new(vec![iface(1, NetworkCategory::Private, "192.0.2.5")]),
+            kinds: FakeKinds::new(interfaces),
             announcer: Arc::new(move || {
                 Box::new(ScriptedAnnouncer {
                     log: Arc::clone(&shared_log),
@@ -1098,6 +1112,30 @@ pub(crate) mod tests {
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(announces(&log), settled, "confirmed: not registered again");
         assert_eq!(advertiser.status().state, AdvertiseState::Advertising);
+        advertiser.stop();
+    }
+
+    /// One notice means a send on at least one interface, not on every chosen
+    /// one: with two chosen interfaces and one notice, the state is
+    /// advertising and the number stays the chosen 2.
+    #[test]
+    fn one_send_notice_on_two_chosen_interfaces_keeps_the_chosen_count() {
+        let (setup, _log, told) = scripted_setup_on(
+            vec![
+                iface(1, NetworkCategory::Private, "192.0.2.5"),
+                iface(2, NetworkCategory::Domain, "198.51.100.5"),
+            ],
+            Duration::from_millis(20),
+            Duration::from_secs(60),
+        );
+        let record = ServiceRecord::new(ServiceId::generate(), "PC-1", ALL_V4, 8740);
+        let advertiser = Advertiser::start(&setup, record);
+        assert_eq!(advertiser.status().interfaces, Some(2));
+        *told.lock().unwrap() = AnnounceProgress::Sent;
+        wait_until("advertising", || {
+            advertiser.status().state == AdvertiseState::Advertising
+        });
+        assert_eq!(advertiser.status().interfaces, Some(2));
         advertiser.stop();
     }
 

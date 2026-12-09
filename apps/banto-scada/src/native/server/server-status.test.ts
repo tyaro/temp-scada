@@ -439,7 +439,7 @@ describe("the LAN listener of the server terminal (S9b-4b2)", () => {
         lan({ advertise: { state: "advertising", interfaces: 2 } }),
       ),
     ).toBe(
-      "広告中（この PC から送信を確認。2 個の口。プライベート・ドメインの網だけ。別の PC から見えるかは確かめていません）",
+      "広告中（この PC から少なくとも 1 つの口で送信を確認。選んだ口: 2。プライベート・ドメインの網だけ。別の PC から見えるかは確かめていません）",
     );
     const publicOnly = lanAdvertiseText(
       lan({ advertise: { state: "public_only" } }),
@@ -475,7 +475,7 @@ describe("the LAN listener of the server terminal (S9b-4b2)", () => {
       lan({ advertise: { state: "announcing", interfaces: 1 } }),
     );
     expect(announcing).toBe(
-      "広告を始めています（送信を確かめています。1 個の口）",
+      "広告を始めています（送信を確かめています。選んだ口: 1）",
     );
     expect(announcing).not.toContain("広告中");
     const unconfirmed = lanAdvertiseText(
