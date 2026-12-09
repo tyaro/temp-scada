@@ -22,7 +22,7 @@ use crate::error::{ErrorCode, ServerError};
 use crate::http_client::HttpClient;
 use crate::ids::{ServiceId, TerminalId};
 use crate::launch::SharedTarget;
-use crate::terminals::{EnrollmentCode, TerminalKey};
+use crate::terminals::TerminalKey;
 
 /// The first wait before reconnecting; it doubles up to [`MAX_RETRY_DELAY`].
 pub const FIRST_RETRY_DELAY: Duration = Duration::from_secs(1);
@@ -46,8 +46,8 @@ pub struct StoredRegistration {
 /// 「鍵と設定の保存の境界」): the account `<serviceId>/<terminalId>` for a
 /// registration made by pairing, so a new registration with the same server
 /// is kept beside the old one until the setting switches; the account
-/// `<serviceId>` for a setting without a `terminalId` (the enrollment code's
-/// registrations, until A5).
+/// `<serviceId>` for a setting without a `terminalId` (a registration made by
+/// the enrollment code before A5 removed it; such a terminal keeps working).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KeyName {
@@ -301,46 +301,6 @@ impl SharedLink {
     /// LAN's status asks for it, loopback's needs none (S9b-4b1).
     pub(crate) async fn server_status(&self) -> Result<crate::StatusResponse, ServerError> {
         self.keyed.as_ref().unwrap_or(&self.client).status().await
-    }
-
-    /// Registers with a one-time code, keeps the registration, and
-    /// subscribes with the new key. Only a terminal without a registration
-    /// or with a revoked one registers: replacing a key the server still
-    /// accepts would leave a second record of the same terminal on the server
-    /// (`already_registered`, #487 owner).
-    pub(crate) async fn register(
-        &mut self,
-        keys: &dyn TerminalKeyStore,
-        code: &EnrollmentCode,
-        name: &str,
-    ) -> Result<TerminalId, ServerError> {
-        if let Some(id) = self.registration {
-            if self.state() != LinkState::Revoked {
-                return Err(ServerError::new(
-                    ErrorCode::AlreadyRegistered,
-                    format!("this terminal is registered as {id}; revoke it on the server first"),
-                )
-                .with_terminal(id));
-            }
-        }
-        let response = self.client.register(code, name).await?;
-        let registration = StoredRegistration {
-            terminal_id: response.terminal_id,
-            terminal_key: response.terminal_key,
-        };
-        keys.set(&self.key_name, &registration)
-            .map_err(|e| {
-                ServerError::new(
-                    e.code,
-                    format!(
-                        "registered as {} but the key could not be kept ({}); revoke it on the server and register again",
-                        registration.terminal_id, e.message
-                    ),
-                )
-                .with_terminal(registration.terminal_id)
-            })?;
-        self.run(registration);
-        Ok(response.terminal_id)
     }
 
     /// Ends the subscription (at exit).

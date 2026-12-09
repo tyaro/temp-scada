@@ -1,7 +1,8 @@
 //! Terminal registration and keys (design §3-6, S9b-3).
 //!
-//! A terminal of a shared server enters a one-time enrollment code issued on
-//! the server's terminal, and receives a terminal id and key. The server keeps
+//! A terminal of a shared server is registered by a pairing the server's
+//! operator approved and the terminal's user confirmed (段階 3, design
+//! §5.4), and receives a terminal id and key. The server keeps
 //! only the SHA-256 of each key in `terminals.json` of the profile. A revoked
 //! terminal stays in the file (its name is still needed by records) but its
 //! key is refused with `unknown_terminal`.
@@ -13,7 +14,7 @@ use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
@@ -28,17 +29,8 @@ pub const TERMINALS_FILE: &str = "terminals.json";
 const TERMINALS_TMP_FILE: &str = "terminals.json.tmp";
 const FORMAT_VERSION: u64 = 1;
 
-/// How long an enrollment code can be used after it is issued.
-pub const ENROLLMENT_CODE_LIFETIME: Duration = Duration::from_secs(10 * 60);
-/// Wrong codes tolerated before the pending code is dropped.
-pub const ENROLLMENT_ATTEMPTS: u32 = 5;
 /// The longest terminal name, in characters.
 pub const MAX_TERMINAL_NAME_CHARS: usize = 64;
-
-// 32 symbols without 0 / O / 1 / I, so a code read from a screen is typed
-// back correctly. 12 symbols = 60 bits.
-const CODE_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const CODE_SYMBOLS: usize = 12;
 
 macro_rules! secret_string {
     ($(#[$doc:meta])* $name:ident) => {
@@ -81,27 +73,6 @@ secret_string!(
     /// The key a registered terminal sends as `Authorization: Bearer <key>`.
     TerminalKey
 );
-
-secret_string!(
-    /// A one-time code shown on the server's terminal (`XXXX-XXXX-XXXX`).
-    EnrollmentCode
-);
-
-/// `POST /api/v1/terminals/register`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RegisterRequest {
-    pub enrollment_code: EnrollmentCode,
-    pub name: String,
-}
-
-/// The answer to [`RegisterRequest`]. The key is shown only here.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RegisterResponse {
-    pub terminal_id: TerminalId,
-    pub terminal_key: TerminalKey,
-}
 
 /// A registered terminal as the server's terminal lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,17 +133,9 @@ pub struct Revocation {
 }
 
 #[derive(Debug)]
-struct PendingCode {
-    hash: [u8; 32],
-    expires: Instant,
-    failures: u32,
-}
-
-#[derive(Debug)]
 pub(crate) struct Registry {
     dir: PathBuf,
     terminals: Vec<StoredTerminal>,
-    pending: Option<PendingCode>,
     connections: HashMap<TerminalId, u32>,
     // Bumped on every revocation; open subscriptions re-check their key.
     revocations: watch::Sender<u64>,
@@ -225,7 +188,6 @@ impl Registry {
         Ok(Self {
             dir: dir.to_path_buf(),
             terminals,
-            pending: None,
             connections: HashMap::new(),
             revocations: watch::channel(0).0,
             changes: watch::channel(0).0,
@@ -250,7 +212,7 @@ impl Registry {
 
     /// Adds a terminal by its name and key hash and stores `terminals.json`;
     /// when storing fails the list is as before (段階 3, shared by the
-    /// pairing; the enrollment code is not checked).
+    /// pairing).
     pub(crate) fn add(
         &mut self,
         id: TerminalId,
@@ -293,83 +255,10 @@ impl Registry {
     /// Refuses every later operation with `server_stopped`.
     pub(crate) fn close(&mut self) {
         self.closed = true;
-        self.pending = None;
     }
 
     pub(crate) fn is_closed(&self) -> bool {
         self.closed
-    }
-
-    /// Issues a new enrollment code; the previous one stops working.
-    pub(crate) fn issue_code(&mut self, now: Instant) -> Result<EnrollmentCode, ServerError> {
-        let mut bytes = [0u8; CODE_SYMBOLS];
-        random(&mut bytes)?;
-        let mut code = String::with_capacity(CODE_SYMBOLS + 2);
-        for (i, byte) in bytes.iter().enumerate() {
-            if i > 0 && i % 4 == 0 {
-                code.push('-');
-            }
-            code.push(CODE_ALPHABET[usize::from(byte % 32)] as char);
-        }
-        self.pending = Some(PendingCode {
-            hash: sha256(normalize_code(&code).as_bytes()),
-            expires: now + ENROLLMENT_CODE_LIFETIME,
-            failures: 0,
-        });
-        Ok(EnrollmentCode(code))
-    }
-
-    /// Registers a terminal with the pending code. The code is used up only
-    /// by a registration that was stored.
-    pub(crate) fn register(
-        &mut self,
-        request: &RegisterRequest,
-        now: Instant,
-    ) -> Result<RegisterResponse, ServerError> {
-        let refused = || {
-            ServerError::new(
-                ErrorCode::EnrollmentRefused,
-                "the enrollment code is wrong, used or expired; issue a new one on the server",
-            )
-        };
-        let pending = self.pending.as_mut().ok_or_else(refused)?;
-        if now >= pending.expires {
-            self.pending = None;
-            return Err(refused());
-        }
-        let offered = sha256(normalize_code(request.enrollment_code.as_str()).as_bytes());
-        if !constant_time_eq(&offered, &pending.hash) {
-            pending.failures += 1;
-            if pending.failures >= ENROLLMENT_ATTEMPTS {
-                self.pending = None;
-            }
-            return Err(refused());
-        }
-        let name = valid_name(&request.name)?;
-
-        let mut key = [0u8; 32];
-        random(&mut key)?;
-        let key = hex(&key);
-        let terminal = StoredTerminal {
-            id: TerminalId::generate(),
-            name,
-            key_hash: hex(&sha256(key.as_bytes())),
-            registered_at_ms: now_ms(),
-            revoked_at_ms: None,
-            revoke_unlogged: false,
-        };
-        let id = terminal.id;
-        self.terminals.push(terminal);
-        if let Err(e) = self.persist() {
-            self.terminals.pop();
-            return Err(e);
-        }
-        self.pending = None;
-        self.changed();
-        Ok(RegisterResponse {
-            terminal_id: id,
-            terminal_key: TerminalKey(key),
-        })
     }
 
     /// The registered, not revoked terminal holding `key`.
@@ -568,14 +457,6 @@ pub(crate) fn valid_name(name: &str) -> Result<String, ServerError> {
     Ok(name.to_owned())
 }
 
-/// Upper case, without separators: `abcd efgh-JKLM` → `ABCDEFGHJKLM`.
-fn normalize_code(code: &str) -> String {
-    code.chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
-        .flat_map(char::to_uppercase)
-        .collect()
-}
-
 pub(crate) fn random(buf: &mut [u8]) -> Result<(), ServerError> {
     getrandom::fill(buf)
         .map_err(|e| ServerError::new(ErrorCode::Internal, format!("no random source: {e}")))
@@ -623,90 +504,43 @@ mod tests {
         }
     }
 
-    fn request(code: &EnrollmentCode, name: &str) -> RegisterRequest {
-        RegisterRequest {
-            enrollment_code: code.clone(),
-            name: name.into(),
-        }
+    /// Adds a terminal named `name` as a pairing does.
+    fn added(registry: &mut Registry, name: &str) -> (TerminalId, TerminalKey) {
+        let new = Registry::new_key().unwrap();
+        registry
+            .add(new.id, &valid_name(name).unwrap(), &new.key_hash)
+            .unwrap();
+        (new.id, new.key)
     }
 
     #[test]
-    fn a_code_registers_one_terminal_and_is_used_up() {
+    fn an_added_terminal_authenticates_and_is_stored_as_a_hash() {
         let dir = Dir::new();
         let mut registry = Registry::open(&dir.0).unwrap();
-        let now = Instant::now();
-        let code = registry.issue_code(now).unwrap();
-        assert_eq!(code.as_str().len(), 14);
-
-        let response = registry.register(&request(&code, " B 端末 "), now).unwrap();
-        assert_eq!(
-            registry
-                .authenticate(response.terminal_key.as_str())
-                .unwrap(),
-            response.terminal_id
-        );
+        let (id, key) = added(&mut registry, " B 端末 ");
+        assert_eq!(registry.authenticate(key.as_str()).unwrap(), id);
         assert_eq!(registry.list()[0].name, "B 端末");
-        let again = registry.register(&request(&code, "C"), now).unwrap_err();
-        assert_eq!(again.code, ErrorCode::EnrollmentRefused);
+        assert!(registry.has_active_name("B 端末"));
 
         // Stored as a hash only, and read back after a restart.
         let text = fs::read_to_string(dir.0.join(TERMINALS_FILE)).unwrap();
-        assert!(!text.contains(response.terminal_key.as_str()));
+        assert!(!text.contains(key.as_str()));
         let reopened = Registry::open(&dir.0).unwrap();
-        assert_eq!(
-            reopened
-                .authenticate(response.terminal_key.as_str())
-                .unwrap(),
-            response.terminal_id
-        );
+        assert_eq!(reopened.authenticate(key.as_str()).unwrap(), id);
     }
 
     #[test]
-    fn the_code_is_compared_without_case_or_separators() {
-        let dir = Dir::new();
-        let mut registry = Registry::open(&dir.0).unwrap();
-        let now = Instant::now();
-        let code = registry.issue_code(now).unwrap();
-        let typed = EnrollmentCode::new(code.as_str().replace('-', " ").to_lowercase());
-        registry.register(&request(&typed, "B"), now).unwrap();
-    }
-
-    #[test]
-    fn a_code_expires_is_replaced_and_is_dropped_after_wrong_attempts() {
-        let dir = Dir::new();
-        let mut registry = Registry::open(&dir.0).unwrap();
-        let now = Instant::now();
-
-        let old = registry.issue_code(now).unwrap();
-        let new = registry.issue_code(now).unwrap();
-        let replaced = registry.register(&request(&old, "B"), now).unwrap_err();
-        assert_eq!(replaced.code, ErrorCode::EnrollmentRefused);
-
-        let late = now + ENROLLMENT_CODE_LIFETIME;
-        let expired = registry.register(&request(&new, "B"), late).unwrap_err();
-        assert_eq!(expired.code, ErrorCode::EnrollmentRefused);
-
-        let code = registry.issue_code(now).unwrap();
-        let wrong = EnrollmentCode::new("AAAA-AAAA-AAAA");
-        for _ in 0..ENROLLMENT_ATTEMPTS {
-            registry.register(&request(&wrong, "B"), now).unwrap_err();
-        }
-        let dropped = registry.register(&request(&code, "B"), now).unwrap_err();
-        assert_eq!(dropped.code, ErrorCode::EnrollmentRefused);
-        assert!(registry.list().is_empty());
-    }
-
-    #[test]
-    fn an_invalid_name_does_not_use_up_the_code() {
-        let dir = Dir::new();
-        let mut registry = Registry::open(&dir.0).unwrap();
-        let now = Instant::now();
-        let code = registry.issue_code(now).unwrap();
-        for name in ["", "   ", "a\nb", &"x".repeat(MAX_TERMINAL_NAME_CHARS + 1)] {
-            let error = registry.register(&request(&code, name), now).unwrap_err();
+    fn an_invalid_name_is_refused() {
+        for name in [
+            "",
+            "   ",
+            "a
+b",
+            &"x".repeat(MAX_TERMINAL_NAME_CHARS + 1),
+        ] {
+            let error = valid_name(name).unwrap_err();
             assert_eq!(error.code, ErrorCode::InvalidRequest, "{name:?}");
         }
-        registry.register(&request(&code, "B"), now).unwrap();
     }
 
     #[test]
@@ -714,22 +548,7 @@ mod tests {
         let dir = Dir::new();
         let mut registry = Registry::open(&dir.0).unwrap();
         let mut changes = registry.changes();
-        let now = Instant::now();
-        let code = registry.issue_code(now).unwrap();
-        assert!(
-            !changes.has_changed().unwrap(),
-            "issuing a code is not a change"
-        );
-        let _ = registry.register(&request(&code, ""), now).unwrap_err();
-        assert!(
-            !changes.has_changed().unwrap(),
-            "a refused registration is not"
-        );
-
-        let id = registry
-            .register(&request(&code, "B"), now)
-            .unwrap()
-            .terminal_id;
+        let (id, _) = added(&mut registry, "B");
         assert!(changes.has_changed().unwrap(), "registration");
         changes.mark_unchanged();
         registry.connect(id);
@@ -754,25 +573,20 @@ mod tests {
     fn a_revoked_key_is_refused_and_the_terminal_is_kept() {
         let dir = Dir::new();
         let mut registry = Registry::open(&dir.0).unwrap();
-        let now = Instant::now();
-        let code = registry.issue_code(now).unwrap();
-        let response = registry.register(&request(&code, "B"), now).unwrap();
+        let (id, key) = added(&mut registry, "B");
         let revocations = registry.revocations();
 
-        registry.revoke(response.terminal_id).unwrap();
-        registry.revoke(response.terminal_id).unwrap();
+        registry.revoke(id).unwrap();
+        registry.revoke(id).unwrap();
         assert!(revocations.has_changed().unwrap());
-        let error = registry
-            .authenticate(response.terminal_key.as_str())
-            .unwrap_err();
+        let error = registry.authenticate(key.as_str()).unwrap_err();
         assert_eq!(error.code, ErrorCode::UnknownTerminal);
-        assert!(!registry.is_active(response.terminal_id));
+        assert!(!registry.is_active(id));
+        assert!(!registry.has_active_name("B"));
 
         let reopened = Registry::open(&dir.0).unwrap();
         assert!(reopened.list()[0].revoked_at_ms.is_some());
-        assert!(reopened
-            .authenticate(response.terminal_key.as_str())
-            .is_err());
+        assert!(reopened.authenticate(key.as_str()).is_err());
         let unknown = registry.revoke(TerminalId::generate()).unwrap_err();
         assert_eq!(unknown.code, ErrorCode::UnknownTerminal);
     }
@@ -796,28 +610,10 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_registry_drops_its_pending_code() {
-        let dir = Dir::new();
-        let mut registry = Registry::open(&dir.0).unwrap();
-        let now = Instant::now();
-        let code = registry.issue_code(now).unwrap();
-        registry.close();
-        assert!(registry.is_closed());
-        let error = registry.register(&request(&code, "B"), now).unwrap_err();
-        assert_eq!(error.code, ErrorCode::EnrollmentRefused);
-        assert!(!dir.0.join(TERMINALS_FILE).exists());
-    }
-
-    #[test]
     fn connections_are_counted_per_terminal() {
         let dir = Dir::new();
         let mut registry = Registry::open(&dir.0).unwrap();
-        let now = Instant::now();
-        let code = registry.issue_code(now).unwrap();
-        let id = registry
-            .register(&request(&code, "B"), now)
-            .unwrap()
-            .terminal_id;
+        let (id, _) = added(&mut registry, "B");
         registry.connect(id);
         registry.connect(id);
         registry.disconnect(id);
@@ -831,7 +627,5 @@ mod tests {
     fn secrets_are_not_printed_by_debug() {
         let key = TerminalKey::new("secret");
         assert_eq!(format!("{key:?}"), "TerminalKey(..)");
-        let code = EnrollmentCode::new("ABCD-EFGH-JKLM");
-        assert!(!format!("{:?}", request(&code, "B")).contains("ABCD"));
     }
 }

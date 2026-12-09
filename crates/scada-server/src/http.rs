@@ -9,7 +9,6 @@
 //! | `GET /api/v1/identity`             | none                           |
 //! | `GET /api/v1/status`               | none on loopback; on the LAN   |
 //! |                                    | `Authorization: Bearer <key>`  |
-//! | `POST /api/v1/terminals/register`  | the enrollment code            |
 //! | `POST /api/v1/pairings`            | none (limited per address)     |
 //! | `GET /api/v1/pairings/{id}`        | `Authorization: Pairing <tok>` |
 //! | `POST /api/v1/pairings/{id}/reveal`| `Authorization: Pairing <tok>` |
@@ -35,7 +34,7 @@
 //! ([`crate::ServerCore::confirm_tagout_reconciled`]).
 //!
 //! The identity (`{ serviceId }` only) needs no key anywhere: a terminal
-//! reads it before it sends an enrollment code or its key (design §5.1). On
+//! reads it before it sends its key (design §5.1). On
 //! the LAN the status (version, uptime, listening URLs) is for registered
 //! terminals only ([`lan_router`], #496 owner), so an unregistered peer
 //! learns nothing but the `serviceId`. On loopback it stays open as in
@@ -78,7 +77,7 @@ use crate::relay::{relay_write, WriteRequest, WriteResult};
 use crate::tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck,
 };
-use crate::terminals::{unknown_terminal, RegisterRequest};
+use crate::terminals::unknown_terminal;
 use crate::values::{self as relay_values, ValuesRequest, ValuesSession};
 use crate::ServerCore;
 
@@ -88,7 +87,6 @@ pub const CLOSE_UNKNOWN_TERMINAL: u16 = 4401;
 
 pub const IDENTITY_PATH: &str = "/api/v1/identity";
 pub const STATUS_PATH: &str = "/api/v1/status";
-pub const REGISTER_PATH: &str = "/api/v1/terminals/register";
 pub const EVENTS_PATH: &str = "/api/v1/events";
 pub const TAGOUT_PATH: &str = "/api/v1/tagout";
 pub const TAGOUT_PLACE_PATH: &str = "/api/v1/tagout/place";
@@ -133,7 +131,6 @@ enum Listener {
 fn routes(with_status: Router<Arc<Shared>>, core: &ServerCore) -> Router {
     with_status
         .route(IDENTITY_PATH, get(identity))
-        .route(REGISTER_PATH, post(register))
         .route(PAIRINGS_PATH, post(start_pairing))
         .route(PAIRING_PATH, get(pairing_status))
         .route(PAIRING_REVEAL_PATH, post(reveal_pairing))
@@ -156,7 +153,6 @@ fn routes(with_status: Router<Arc<Shared>>, core: &ServerCore) -> Router {
 pub fn status_code(code: ErrorCode) -> StatusCode {
     match code {
         ErrorCode::UnknownTerminal => StatusCode::UNAUTHORIZED,
-        ErrorCode::EnrollmentRefused => StatusCode::FORBIDDEN,
         ErrorCode::InvalidRequest | ErrorCode::InvalidSetting | ErrorCode::TooManyTags => {
             StatusCode::BAD_REQUEST
         }
@@ -237,15 +233,6 @@ async fn keyed_status(
     State(shared): State<Arc<Shared>>,
 ) -> Result<Json<crate::StatusResponse>, ApiError> {
     Ok(Json(shared.status()?))
-}
-
-async fn register(
-    State(shared): State<Arc<Shared>>,
-    body: Result<Json<RegisterRequest>, JsonRejection>,
-) -> Result<Json<crate::RegisterResponse>, ApiError> {
-    let Json(request) =
-        body.map_err(|e| ServerError::new(ErrorCode::InvalidRequest, e.body_text()))?;
-    Ok(Json(shared.register(&request)?))
 }
 
 /// The route a pairing request came in on: loopback, or the LAN with the

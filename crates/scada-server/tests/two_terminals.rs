@@ -72,9 +72,8 @@ async fn terminals(core: &ServerCore, pair: (Kind, Kind)) -> (TerminalClient, Te
         made.push(match kind {
             Kind::Embedded => TerminalClient::Embedded(core.client()),
             Kind::Shared => {
-                let code = core.issue_enrollment_code().unwrap();
                 let client = HttpClient::new(&target(core, &url)).unwrap();
-                let key = client.register(&code, name).await.unwrap().terminal_key;
+                let key = support::register(core, &url, name).await.terminal_key;
                 TerminalClient::Shared(client.with_key(key))
             }
         });

@@ -8,9 +8,8 @@
 //! Public networks only, it does not browse, as no server advertises there.
 //!
 //! What it finds is a candidate only ([`Candidate`]): the address helps
-//! fill the URL, and the registration is still decided by the URL, the
-//! certificate's fingerprint and the enrollment code the operator enters
-//! (S9b §5.1). Nothing found here is trusted: the TXT is shown as it came,
+//! fill the URL, and the registration is still decided by the pairing the
+//! operators approve and confirm on both screens (段階 3, design §5.4). Nothing found here is trusted: the TXT is shown as it came,
 //! an unknown `proto` is marked unsupported, and one `serviceId` seen as
 //! several instances or hosts is marked as a duplicate (a copied VM, §5.3).
 

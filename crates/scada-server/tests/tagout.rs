@@ -98,12 +98,7 @@ async fn a_registered_terminal_is_recorded_by_its_name_and_a_revoked_one_is_refu
     let profile = TempProfile::new();
     let core = ServerCore::start(profile.config()).unwrap();
     let url = serve(&core).await;
-    let code = core.issue_enrollment_code().unwrap();
-    let registered = HttpClient::new(&target(&core, &url))
-        .unwrap()
-        .register(&code, "B 端末")
-        .await
-        .unwrap();
+    let registered = support::register(&core, &url, "B 端末").await;
     let caller = Caller::Terminal(registered.terminal_id);
 
     let tag = core.place_tag(&caller, &place("e1", &[])).await.unwrap();
@@ -206,8 +201,7 @@ async fn the_tagout_routes_need_an_active_key_and_record_nothing_without_one() {
     );
 
     // A revoked key places, removes and reads nothing.
-    let code = core.issue_enrollment_code().unwrap();
-    let registered = client.register(&code, "B 端末").await.unwrap();
+    let registered = support::register(&core, &url, "B 端末").await;
     let b = client.clone().with_key(registered.terminal_key.clone());
     let tag = b.place_tag(&place("e1", &["T1"])).await.unwrap();
     assert_eq!(tag.placed_from.id, Some(registered.terminal_id));
@@ -236,9 +230,7 @@ async fn malformed_tagout_requests_are_refused_and_not_recorded() {
     let profile = TempProfile::new();
     let core = ServerCore::start(profile.config()).unwrap();
     let url = serve(&core).await;
-    let client = HttpClient::new(&target(&core, &url)).unwrap();
-    let code = core.issue_enrollment_code().unwrap();
-    let registered = client.register(&code, "B 端末").await.unwrap();
+    let registered = support::register(&core, &url, "B 端末").await;
     let key = registered.terminal_key.as_str();
 
     for (method, path, body) in [
@@ -291,9 +283,7 @@ async fn a_wrong_service_gets_no_key_for_the_tagout_routes() {
     let a = ServerCore::start(profile_a.config()).unwrap();
     let b = ServerCore::start(profile_b.config()).unwrap();
     let b_url = serve(&b).await;
-    let right = HttpClient::new(&target(&b, &b_url)).unwrap();
-    let code = b.issue_enrollment_code().unwrap();
-    let registered = right.register(&code, "B").await.unwrap();
+    let registered = support::register(&b, &b_url, "B").await;
 
     // Configured for A, but B answers at the URL: nothing reaches B.
     let wrong = HttpClient::new(&SharedTarget {

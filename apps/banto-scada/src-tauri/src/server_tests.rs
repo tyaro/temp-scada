@@ -201,10 +201,12 @@ fn an_invalid_setting_is_refused_and_a_corrupt_one_embeds_nothing() {
     assert_eq!(view["error"]["code"], json!("setting_corrupt"));
 }
 
-/// S9b-3b: a shared terminal registers with a code issued on the server's
-/// terminal, through the IPC of both, and the server lists and revokes it.
+/// S9b-3b: a shared terminal registered with the server's terminal (by a
+/// pairing since 段階 3; the pairing through the IPC of both is
+/// [`a_terminal_pairs_with_the_server_and_connects_at_the_next_start`])
+/// connects at its start, and the server lists and revokes it.
 #[test]
-fn a_shared_terminal_registers_with_a_code_from_the_server_terminal() {
+fn a_registered_shared_terminal_is_listed_and_revoked_by_the_server_terminal() {
     let a_dir = TempDir::new();
     let (a_app, a) = app(&a_dir, AppMode::Editor, "editor");
     let a_events = status_events(&a_app);
@@ -225,12 +227,14 @@ fn a_shared_terminal_registers_with_a_code_from_the_server_terminal() {
         },
     )
     .unwrap();
-    let (b_app, b) = app(&b_dir, AppMode::Editor, "editor");
-    let b_events = status_events(&b_app);
+    let keys: scada_server::SharedKeys =
+        std::sync::Arc::new(scada_server::MemoryKeyStore::default());
+    let (b_app, b) = app_with_keys(&b_dir, AppMode::Editor, "editor", keys.clone());
     let before = status(&b);
     assert_eq!(before["mode"], json!("shared"), "{before}");
     assert_eq!(before["reason"], json!("not_registered"), "{before}");
-    let refused = invoke(&b, "server_enrollment_code_issue", json!({})).unwrap_err();
+    // The pairings to approve are the server's terminal's.
+    let refused = invoke(&b, "server_pairings", json!({})).unwrap_err();
     assert_eq!(refused["code"], json!("not_embedded"));
     // The relay record is the server's (S9b-5c): read on its terminal only.
     let refused = invoke(&b, "server_relay_records", json!({"limit": 10})).unwrap_err();
@@ -257,27 +261,26 @@ fn a_shared_terminal_registers_with_a_code_from_the_server_terminal() {
     assert_eq!(rows[0]["outcome"], json!("refused"), "{rows}");
     assert_eq!(rows[0]["correlationId"], json!("w-1"));
 
-    let issued = invoke(&a, "server_enrollment_code_issue", json!({})).unwrap();
-    assert_eq!(issued["expiresInSecs"], json!(600));
-    let wrong = invoke(
-        &b,
-        "server_register",
-        json!({"code": "AAAA-AAAA-AAAA", "name": "B"}),
-    )
-    .unwrap_err();
-    assert_eq!(wrong["code"], json!("enrollment_refused"));
-    let registered = invoke(
-        &b,
-        "server_register",
-        json!({"code": issued["code"], "name": "B 端末"}),
+    tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
+
+    // Registered by a pairing, approved on the server's terminal; the
+    // shared terminal connects with the key at its next start.
+    let (_, registration) = a_app.state::<ServerHost>().pair_for_tests("B 端末");
+    keys.set(
+        &service_id
+            .as_str()
+            .unwrap()
+            .parse::<scada_server::ServiceId>()
+            .unwrap()
+            .into(),
+        &registration,
     )
     .unwrap();
-    let id = registered["terminalId"].clone();
-    // Both windows hear of it without polling (#486 owner): the shared
-    // terminal's link connects, the server's list gains the terminal and its
-    // subscription.
-    expect_event(&b_events, "the shared link");
+    let id = json!(registration.terminal_id);
+    // The server's window hears of it without polling (#486 owner).
     expect_event(&a_events, "the registration");
+    let (b_app, b) = app_with_keys(&b_dir, AppMode::Editor, "editor", keys);
+    let b_events = status_events(&b_app);
     wait_until(|| status(&b)["state"] == json!("connected"), "connected");
 
     let listed = invoke(&a, "server_terminals", json!({})).unwrap();

@@ -21,8 +21,7 @@
 //! comes before the log): without its rows the terminal is revoked with the
 //! unlogged mark in `terminals.json`, and the start-up check (or the next
 //! logged change) adds its `revoke_committed` row, marked `recovered`, and
-//! clears the mark. Registrations by the enrollment code (removed in A5)
-//! are not logged.
+//! clears the mark.
 
 use std::collections::HashMap;
 use std::fmt;

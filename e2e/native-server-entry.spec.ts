@@ -7,6 +7,18 @@ import { expect, test, type Page } from "@playwright/test";
  * connection setting, saved for the next start.
  */
 const SERVICE_ID = "0190a0b0-0000-7000-8000-000000000001";
+const TERMINAL_ID = "0190a0b0-0000-7000-8000-0000000000aa";
+const FINGERPRINT = Array(32).fill("AB").join(":");
+/** A setting stored by a pairing (段階 3): the pair it received. */
+const PAIRED = {
+  setting: {
+    mode: "shared",
+    url: "https://192.0.2.10:8740",
+    serviceId: SERVICE_ID,
+    certificateFingerprint: FINGERPRINT,
+    terminalId: TERMINAL_ID,
+  },
+};
 
 async function mockHost(
   page: Page,
@@ -94,7 +106,7 @@ async function mockHost(
 const sets = (page: Page) =>
   page.evaluate(() => (window as any).__serverHost.sets as unknown[]);
 
-test("Editor shows this terminal's server and saves a shared setting for the next start", async ({
+test("Editor shows this terminal's server; a shared setting is stored by a pairing, never typed (段階 3 A5)", async ({
   page,
 }) => {
   await mockHost(page);
@@ -104,60 +116,73 @@ test("Editor shows this terminal's server and saves a shared setting for the nex
   await entry.click();
   const win = page.locator("[data-server-status-window]");
   await expect(win.locator("[data-server-service-id]")).toHaveText(SERVICE_ID);
+  // Neither the enrollment code nor its registration (段階 3 A5).
+  await expect(win.locator("[data-server-enrollment]")).toHaveCount(0);
+  await expect(win.locator("[data-server-issue-code]")).toHaveCount(0);
+  await expect(win.locator("[data-server-register]")).toHaveCount(0);
   const form = win.locator("[data-server-setting]");
   await expect(form.locator("[data-server-mode-local]")).toBeChecked();
 
   await form.locator("[data-server-mode-shared]").check();
-  await form.locator("[data-server-url]").fill("https://scada-a/api");
-  await form.locator("[data-server-service-id-input]").fill("not-a-uuid");
+  // No field for the serviceId nor the fingerprint: the pairing receives them.
+  await expect(form.locator("[data-server-url]")).toBeVisible();
+  await expect(form.locator("[data-server-service-id-input]")).toHaveCount(0);
+  await expect(form.locator("[data-server-fingerprint-input]")).toHaveCount(0);
+  await expect(form.locator("[data-server-setting-pinned]")).toHaveCount(0);
+  await expect(form.locator("[data-server-unregistered-note]")).toContainText(
+    "承認で登録する",
+  );
+  await form.locator("[data-server-url]").fill("https://192.0.2.10:8740");
   await form.locator("[data-server-save]").click();
   await expect(form.locator("[data-server-save-issue]")).toContainText(
-    "serviceId",
+    "「承認で登録する」で申し込んでください",
   );
   expect(await sets(page)).toEqual([]);
-
-  // https needs the server's certificate fingerprint (S9b-4b2); its shape
-  // is checked before sending.
-  await form.locator("[data-server-service-id-input]").fill(SERVICE_ID);
-  await form.locator("[data-server-save]").click();
-  await expect(form.locator("[data-server-save-issue]")).toContainText(
-    "証明書の指紋",
-  );
-  const fingerprint = form.locator("[data-server-fingerprint-input]");
-  await fingerprint.fill("AB".repeat(32));
-
-  // The host refuses a URL with a path (and a host name).
-  await form.locator("[data-server-save]").click();
-  await expect(form.locator("[data-server-save-issue]")).toContainText("パス");
-
-  await form.locator("[data-server-url]").fill("https://192.168.0.10:8740");
-  await fingerprint.fill("ab:cd");
-  await form.locator("[data-server-save]").click();
-  await expect(form.locator("[data-server-save-issue]")).toContainText("32 組");
-  expect(await sets(page)).toEqual([]);
-  // Read with or without colons, in either case.
-  await fingerprint.fill("ab".repeat(32));
-  await form.locator("[data-server-save]").click();
-  await expect(form.locator("[data-server-saved]")).toContainText(
-    "次の起動から",
-  );
-  expect(await sets(page)).toEqual([
-    {
-      mode: "shared",
-      url: "https://192.168.0.10:8740",
-      serviceId: SERVICE_ID,
-      certificateFingerprint: Array(32).fill("AB").join(":"),
-    },
-  ]);
-  // Plain http (this computer only) takes no fingerprint.
-  await form.locator("[data-server-url]").fill("http://127.0.0.1:8731");
-  await expect(fingerprint).toHaveCount(0);
   // The running terminal does not switch.
   await expect(entry).toHaveText("server: この端末");
 
   await page.keyboard.press("Escape");
   await expect(win).toHaveCount(0);
   await expect(entry).toBeFocused();
+});
+
+test("a paired setting shows its serviceId and fingerprint read-only and saves a new URL with them (段階 3 A5)", async ({
+  page,
+}) => {
+  await mockHost(page, PAIRED);
+  await page.goto("/");
+  await page.locator(".app-header [data-server-entry]").click();
+  const form = page.locator("[data-server-setting]");
+  await expect(form.locator("[data-server-mode-shared]")).toBeChecked();
+  const pinned = form.locator("[data-server-setting-pinned]");
+  await expect(pinned.locator("[data-server-setting-service-id]")).toHaveText(
+    SERVICE_ID,
+  );
+  await expect(pinned.locator("[data-server-setting-fingerprint]")).toHaveText(
+    FINGERPRINT,
+  );
+  await expect(pinned.locator("[data-server-setting-terminal]")).toHaveText(
+    TERMINAL_ID,
+  );
+  await expect(pinned.locator("input")).toHaveCount(0);
+  await expect(form.locator("[data-server-pinned-note]")).toContainText(
+    "ここでは変えられません",
+  );
+
+  // The host refuses a URL with a path (and a host name).
+  await form.locator("[data-server-url]").fill("https://scada-a/api");
+  await form.locator("[data-server-save]").click();
+  await expect(form.locator("[data-server-save-issue]")).toContainText("パス");
+
+  // The URL changes; the received pair is kept as it is.
+  await form.locator("[data-server-url]").fill("https://192.0.2.11:8740");
+  await form.locator("[data-server-save]").click();
+  await expect(form.locator("[data-server-saved]")).toContainText(
+    "次の起動から",
+  );
+  expect(await sets(page)).toEqual([
+    { ...PAIRED.setting, url: "https://192.0.2.11:8740" },
+  ]);
 });
 
 test("a lost setting is shown and is stored again only after a mode is chosen (#484)", async ({
@@ -223,16 +248,13 @@ test("the setting cannot be changed or saved until the stored one is read (#484)
 test("reopened while a save is in flight, the window reads the saved setting after it (#484)", async ({
   page,
 }) => {
-  await mockHost(page, { setting: { mode: "local" } }, false, true);
+  await mockHost(page, PAIRED, false, true);
   await page.goto("/");
   const entry = page.locator(".app-header [data-server-entry]");
   await entry.click();
   const form = page.locator("[data-server-setting]");
-  await expect(form.locator("[data-server-mode-local]")).toBeChecked();
-  await form.locator("[data-server-mode-shared]").check();
-  await form.locator("[data-server-url]").fill("https://192.168.0.10:8740");
-  await form.locator("[data-server-service-id-input]").fill(SERVICE_ID);
-  await form.locator("[data-server-fingerprint-input]").fill("AB".repeat(32));
+  await expect(form.locator("[data-server-mode-shared]")).toBeChecked();
+  await form.locator("[data-server-url]").fill("https://192.0.2.11:8740");
   await form.locator("[data-server-save]").click();
   await expect(form.locator("[data-server-save]")).toBeDisabled();
 
@@ -249,10 +271,10 @@ test("reopened while a save is in flight, the window reads the saved setting aft
   await expect(form.locator("[data-server-setting-loading]")).toHaveCount(0);
   await expect(form.locator("[data-server-mode-shared]")).toBeChecked();
   await expect(form.locator("[data-server-url]")).toHaveValue(
-    "https://192.168.0.10:8740",
+    "https://192.0.2.11:8740",
   );
-  await expect(form.locator("[data-server-fingerprint-input]")).toHaveValue(
-    Array(32).fill("AB").join(":"),
+  await expect(form.locator("[data-server-setting-fingerprint]")).toHaveText(
+    FINGERPRINT,
   );
   await expect(form.locator("[data-server-save]")).toBeEnabled();
   expect(await page.evaluate(() => (window as any).__serverHost.gets)).toBe(2);

@@ -24,7 +24,7 @@ use crate::lan::LanListen;
 use crate::link::{KeyName, LinkState, SharedKeys, SharedLink};
 use crate::listen::{LanListener, Listener};
 use crate::terminal_client::TerminalClient;
-use crate::terminals::{EnrollmentCode, TerminalInfo};
+use crate::terminals::TerminalInfo;
 use crate::tls::CertificateFingerprint;
 use std::sync::Arc;
 
@@ -56,8 +56,8 @@ pub enum ConnectionSetting {
     /// `terminalId` names the registration's key (design §5.4.5, the account
     /// `<serviceId>/<terminalId>`): a pairing stores it with the rest, and
     /// storing the setting is the one point where the terminal switches to
-    /// the new key. Without it (the enrollment code's registrations, until
-    /// A5) the key is the account `<serviceId>`.
+    /// the new key. Without it (a registration made by the enrollment code
+    /// before A5 removed it) the key is the account `<serviceId>`.
     #[serde(rename_all = "camelCase")]
     Shared {
         url: String,
@@ -898,29 +898,6 @@ impl EmbeddedHost {
         }
     }
 
-    /// Registers this shared terminal with a one-time code shown on the
-    /// server's terminal (design §3-6) and subscribes with the new key.
-    pub async fn register(
-        &mut self,
-        code: &EnrollmentCode,
-        name: &str,
-    ) -> Result<TerminalId, ServerError> {
-        let keys = self.keys.clone();
-        match (&mut self.outcome, keys) {
-            (Outcome::Linked(link), Some(keys)) => link.register(keys.as_ref(), code, name).await,
-            (Outcome::SharedUnusable(_, error), _) => Err(error.clone()),
-            _ => Err(ServerError::new(
-                ErrorCode::InvalidRequest,
-                "this terminal is not set to connect to a shared server",
-            )),
-        }
-    }
-
-    /// Issues an enrollment code (an operation of the server's terminal).
-    pub fn issue_enrollment_code(&self) -> Result<EnrollmentCode, ServerError> {
-        self.embedded()?.issue_enrollment_code()
-    }
-
     /// The registered terminals (an operation of the server's terminal).
     pub fn terminals(&self) -> Result<Vec<TerminalInfo>, ServerError> {
         self.embedded()?.terminals()
@@ -1113,7 +1090,7 @@ async fn linked_status(link: &SharedLink, base: TerminalServerStatus) -> Termina
         },
         LinkState::NotRegistered => disconnected(
             ErrorCode::NotRegistered.as_str(),
-            "register this terminal with a code issued on the server".into(),
+            "register this terminal by a pairing approved on the server".into(),
         ),
         LinkState::Connecting => disconnected(NOT_CONNECTED, "connecting".into()),
         LinkState::Retrying(error) | LinkState::Failed(error) => {

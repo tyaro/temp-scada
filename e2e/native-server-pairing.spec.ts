@@ -283,9 +283,15 @@ test("a found server is asked, the number is compared only once both screens sho
   await expect(win.locator("[data-server-setting-terminal]")).toContainText(
     TERMINAL_ID,
   );
-  await expect(win.locator("[data-server-service-id-input]")).toHaveValue(
+  // 段階 3 A5: the received pair is shown, not typed.
+  await expect(win.locator("[data-server-setting-service-id]")).toHaveText(
     SERVICE_ID,
   );
+  await expect(win.locator("[data-server-setting-fingerprint]")).toHaveText(
+    `${"AB:".repeat(31)}AB`,
+  );
+  await expect(win.locator("[data-server-service-id-input]")).toHaveCount(0);
+  await expect(win.locator("[data-server-fingerprint-input]")).toHaveCount(0);
   await expect(view.locator("[data-pairing-request-cancel]")).toHaveCount(0);
   // An ended pairing is not read again.
   const reads = await hostValue<number>(page, "stateReads");
@@ -326,12 +332,11 @@ test("the setting is not saved by hand while a pairing goes on, and an old draft
   await expect(win.locator("[data-server-mode-local]")).toBeDisabled();
   // Nor is the server changed under the pairing (#532 owner).
   await expect(win.locator("[data-server-url]")).toBeDisabled();
-  await expect(win.locator("[data-server-service-id-input]")).toBeDisabled();
   for (const choose of await win
     .locator("[data-server-candidate-choose]")
     .all())
     await expect(choose).toBeDisabled();
-  await win.locator("[data-server-service-id-input]").press("Enter");
+  await win.locator("[data-server-url]").press("Enter");
   await reveal(page);
   await view.locator("[data-pairing-request-confirm]").click();
   await expect(view).toHaveAttribute("data-stage", "confirmed");
@@ -726,3 +731,20 @@ for (const action of ["confirm", "cancel"] as const) {
     expect(await hostValue<number>(page, "stateReads")).toBe(reads);
   });
 }
+
+test("an https registration is not saved to http://, and the stored setting stays (#533 owner)", async ({
+  page,
+}) => {
+  await mockHost(page);
+  const { win } = await openRequest(page, storedWith(TERMINAL_ID));
+  await win.locator("[data-server-url]").fill("http://127.0.0.1:8731");
+  await win.locator("[data-server-save]").click();
+  await expect(win.locator("[data-server-save-issue]")).toHaveText(
+    "https:// で登録した接続先を http:// には替えられません（証明書の指紋が消え、手では戻せません）。今の設定はそのまま残します。別の接続方式で使うときは「承認で登録する」で登録し直してください。",
+  );
+  await expect(win.locator("[data-server-saved]")).toHaveCount(0);
+  expect(await hostValue(page, "sets")).toEqual([]);
+  const stored = (await hostValue<any>(page, "stored")).setting;
+  expect(stored.url).toBe(URL_A);
+  expect(stored.certificateFingerprint).toBe(FINGERPRINT);
+});

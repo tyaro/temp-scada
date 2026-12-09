@@ -1,6 +1,7 @@
 //! host 1 with the HTTP route (S9b-3b): the embedded server listens on
-//! loopback, a shared terminal registers, stays subscribed, reconnects, and
-//! stops reconnecting once its key is revoked (#485 owner).
+//! loopback, a shared terminal registered by a pairing (段階 3) stays
+//! subscribed, reconnects, and stops reconnecting once its key is revoked
+//! (#485 owner).
 
 mod support;
 
@@ -12,7 +13,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use scada_server::{
     load_connection_setting, save_connection_setting, Caller, CertificateFingerprint,
     ConnectionSetting, EmbeddedHost, ErrorCode, HostPaths, LanApplied, LanListen, LinkState,
-    MemoryKeyStore, NoServiceHost, PlaceTag, ServerError, ServiceId, SharedKeys,
+    MemoryKeyStore, NoServiceHost, PlaceTag, ServiceId, SharedKeys, TerminalId,
     TerminalServerState, CONNECTION_FILE,
 };
 use support::TempProfile;
@@ -67,6 +68,17 @@ async fn pinned_terminal(
     host
 }
 
+/// Registers a terminal named `name` with the server terminal `a` (served
+/// at `url`) by a pairing, and keeps its key in `keys` as a shared
+/// terminal's setting without `terminalId` names it. Start the shared
+/// terminal afterwards: it connects with the kept key.
+async fn paired(a: &EmbeddedHost, url: &str, name: &str, keys: &SharedKeys) -> TerminalId {
+    let core = a.core().unwrap();
+    let registration = support::register(core, url, name).await;
+    keys.set(&core.service_id().into(), &registration).unwrap();
+    registration.terminal_id
+}
+
 async fn wait_for(state: &mut watch::Receiver<LinkState>, wanted: fn(&LinkState) -> bool) {
     tokio::time::timeout(Duration::from_secs(10), state.wait_for(wanted))
         .await
@@ -115,13 +127,11 @@ async fn a_shared_terminal_registers_connects_and_stops_after_revocation() {
     assert_eq!(status.reason.as_deref(), Some("not_registered"));
 
     // Operations of the server's terminal are refused on a shared terminal.
-    assert_eq!(
-        b.issue_enrollment_code().unwrap_err().code,
-        ErrorCode::NotEmbedded
-    );
+    assert_eq!(b.pairings().unwrap_err().code, ErrorCode::NotEmbedded);
 
-    let code = a.issue_enrollment_code().unwrap();
-    let id = b.register(&code, "B").await.expect("register");
+    let id = paired(&a, &url, "B", &keys).await;
+    b.stop();
+    let mut b = shared_terminal(&b_dir, &url, service_id, keys.clone()).await;
     let mut link = b.link_state().unwrap();
     wait_for(&mut link, |s| *s == LinkState::Connected).await;
     let status = b.status().await;
@@ -134,18 +144,6 @@ async fn a_shared_terminal_registers_connects_and_stops_after_revocation() {
     );
     let terminals = a.terminals().unwrap();
     assert_eq!(terminals[0].name, "B");
-
-    // While the key is accepted, registering again is refused before the
-    // code is sent (#487 owner): the server keeps one record per terminal.
-    let spare = a.issue_enrollment_code().unwrap();
-    let refused = b.register(&spare, "B").await.unwrap_err();
-    assert_eq!(refused.code, ErrorCode::AlreadyRegistered);
-    assert_eq!(refused.terminal_id, Some(id));
-    assert_eq!(a.terminals().unwrap().len(), 1);
-    assert_eq!(
-        keys.get(&service_id.into()).unwrap().unwrap().terminal_id,
-        id
-    );
 
     // A restarted shared terminal reconnects with the kept key.
     b.stop();
@@ -163,11 +161,15 @@ async fn a_shared_terminal_registers_connects_and_stops_after_revocation() {
     assert_eq!(*link.borrow(), LinkState::Revoked);
     assert_eq!(a.terminals().unwrap()[0].connections, 0);
 
-    // Registering again replaces the key and connects.
-    let code = a.issue_enrollment_code().unwrap();
-    let new_id = b.register(&code, "B").await.expect("register again");
+    // Registering again (a new pairing) replaces the key and connects at
+    // the next start.
+    let new_id = paired(&a, &url, "B", &keys).await;
     assert_ne!(new_id, id);
+    b.stop();
+    let mut b = shared_terminal(&b_dir, &url, service_id, keys.clone()).await;
+    let mut link = b.link_state().unwrap();
     wait_for(&mut link, |s| *s == LinkState::Connected).await;
+    assert_eq!(b.status().await.terminal_id, Some(new_id));
     b.stop();
 }
 
@@ -178,34 +180,35 @@ async fn a_lost_server_is_retried_and_a_wrong_service_is_not_connected() {
     let url = a.listen_url().unwrap().to_owned();
     let service_id = a.core().unwrap().service_id();
 
-    // Configured for another service: never connected.
-    let c_dir = TempProfile::new();
-    let mut c = shared_terminal(
-        &c_dir,
-        &url,
-        ServiceId::generate(),
-        Arc::new(MemoryKeyStore::default()),
-    )
-    .await;
-    let code = a.issue_enrollment_code().unwrap();
-    assert_eq!(
-        c.register(&code, "C").await.unwrap_err().code,
-        ErrorCode::WrongService
-    );
-
     let b_dir = TempProfile::new();
-    let mut b = shared_terminal(
-        &b_dir,
-        &url,
-        service_id,
-        Arc::new(MemoryKeyStore::default()),
-    )
-    .await;
-    b.register(&code, "B")
-        .await
-        .expect("the code was not used up");
+    let b_keys: SharedKeys = Arc::new(MemoryKeyStore::default());
+    paired(&a, &url, "B", &b_keys).await;
+    let mut b = shared_terminal(&b_dir, &url, service_id, b_keys.clone()).await;
     let mut link = b.link_state().unwrap();
     wait_for(&mut link, |s| *s == LinkState::Connected).await;
+
+    // Configured for another service, even with a key this server knows:
+    // never connected.
+    let c_dir = TempProfile::new();
+    let c_service = ServiceId::generate();
+    let c_keys: SharedKeys = Arc::new(MemoryKeyStore::default());
+    c_keys
+        .set(
+            &c_service.into(),
+            &b_keys.get(&service_id.into()).unwrap().unwrap(),
+        )
+        .unwrap();
+    let mut c = shared_terminal(&c_dir, &url, c_service, c_keys).await;
+    let mut c_link = c.link_state().unwrap();
+    wait_for(&mut c_link, |s| {
+        matches!(s, LinkState::Retrying(e) | LinkState::Failed(e) if e.code == ErrorCode::WrongService)
+    })
+    .await;
+    assert_eq!(
+        a.terminals().unwrap()[0].connections,
+        1,
+        "only B subscribes"
+    );
 
     a.stop();
     wait_for(
@@ -264,54 +267,6 @@ async fn a_shared_url_on_another_computer_waits_for_tls() {
     assert_eq!(status.reason.as_deref(), Some("invalid_setting"));
 }
 
-/// A credential store that reads nothing and refuses to keep a key.
-#[derive(Debug)]
-struct RefusingKeys;
-
-impl scada_server::TerminalKeyStore for RefusingKeys {
-    fn get(
-        &self,
-        _: &scada_server::KeyName,
-    ) -> Result<Option<scada_server::StoredRegistration>, ServerError> {
-        Ok(None)
-    }
-
-    fn set(
-        &self,
-        _: &scada_server::KeyName,
-        _: &scada_server::StoredRegistration,
-    ) -> Result<(), ServerError> {
-        Err(ServerError::new(ErrorCode::StorageFailed, "refused"))
-    }
-
-    fn delete(&self, _: &scada_server::KeyName) -> Result<(), ServerError> {
-        Ok(())
-    }
-}
-
-/// A key that cannot be kept names the terminal the server registered, so
-/// the operator revokes exactly that one (#487 owner).
-#[tokio::test]
-async fn a_key_that_cannot_be_kept_names_the_registered_terminal() {
-    let a_dir = TempProfile::new();
-    let mut a = server_terminal(&a_dir).await;
-    let url = a.listen_url().unwrap().to_owned();
-    let service_id = a.core().unwrap().service_id();
-    let b_dir = TempProfile::new();
-    let mut b = shared_terminal(&b_dir, &url, service_id, Arc::new(RefusingKeys)).await;
-    let code = a.issue_enrollment_code().unwrap();
-    let error = b.register(&code, "B").await.unwrap_err();
-    assert_eq!(error.code, ErrorCode::StorageFailed);
-    let listed = a.terminals().unwrap();
-    assert_eq!(error.terminal_id, Some(listed[0].id));
-    assert_eq!(
-        serde_json::to_value(&error).unwrap()["terminalId"],
-        serde_json::json!(listed[0].id)
-    );
-    b.stop();
-    a.stop();
-}
-
 async fn changed(changes: &mut watch::Receiver<u64>) {
     tokio::time::timeout(Duration::from_secs(10), changes.changed())
         .await
@@ -329,9 +284,8 @@ async fn both_terminals_hear_of_tag_changes_and_not_of_notices() {
 
     let b_dir = TempProfile::new();
     let keys: SharedKeys = Arc::new(MemoryKeyStore::default());
+    paired(&a, &url, "B", &keys).await;
     let mut b = shared_terminal(&b_dir, &url, core.service_id(), keys).await;
-    let code = a.issue_enrollment_code().unwrap();
-    b.register(&code, "B").await.expect("register");
     let mut b_tags = b.tag_changes().expect("the link's changes");
     // The snapshot of the new subscription is a change for the shared one.
     changed(&mut b_tags).await;
@@ -419,6 +373,7 @@ async fn a_pinned_terminal_registers_and_subscribes_over_the_lan() {
     let service_id = a.core().unwrap().service_id();
     let b_dir = TempProfile::new();
     let keys: SharedKeys = Arc::new(MemoryKeyStore::default());
+    let id = paired(&a, &lan_url, "B", &keys).await;
     let mut b = pinned_terminal(&b_dir, &lan_url, service_id, Some(fingerprint), keys).await;
     // A shared terminal has no LAN of its own to change.
     assert_eq!(
@@ -431,8 +386,6 @@ async fn a_pinned_terminal_registers_and_subscribes_over_the_lan() {
     );
     assert!(b.status().await.lan.is_none());
 
-    let code = a.issue_enrollment_code().unwrap();
-    let id = b.register(&code, "B").await.expect("register over TLS");
     let mut link = b.link_state().unwrap();
     wait_for(&mut link, |s| *s == LinkState::Connected).await;
     // The LAN's status asks for the key; the link reads it with the key.
@@ -450,8 +403,7 @@ async fn a_pinned_terminal_registers_and_subscribes_over_the_lan() {
     b.stop();
 }
 
-/// A terminal pinning another certificate sends neither the code nor its
-/// key: registering is refused before anything is written, and its
+/// A terminal pinning another certificate does not send its key: its
 /// reconnecting stays `certificate_mismatch` (not `unreachable`) without
 /// reaching the server.
 #[tokio::test]
@@ -462,26 +414,9 @@ async fn a_terminal_pinning_another_certificate_sends_nothing() {
     let service_id = a.core().unwrap().service_id();
     let wrong: CertificateFingerprint = "00".repeat(32).parse().unwrap();
 
-    let c_dir = TempProfile::new();
-    let mut c = pinned_terminal(
-        &c_dir,
-        &lan_url,
-        service_id,
-        Some(wrong),
-        Arc::new(MemoryKeyStore::default()),
-    )
-    .await;
-    let code = a.issue_enrollment_code().unwrap();
-    assert_eq!(
-        c.register(&code, "C").await.unwrap_err().code,
-        ErrorCode::CertificateMismatch
-    );
-    assert!(a.terminals().unwrap().is_empty());
-
-    // The code was neither used nor counted as wrong: the right terminal
-    // registers with it.
     let b_dir = TempProfile::new();
     let b_keys: SharedKeys = Arc::new(MemoryKeyStore::default());
+    let id = paired(&a, &lan_url, "B", &b_keys).await;
     let mut b = pinned_terminal(
         &b_dir,
         &lan_url,
@@ -490,10 +425,6 @@ async fn a_terminal_pinning_another_certificate_sends_nothing() {
         b_keys.clone(),
     )
     .await;
-    let id = b
-        .register(&code, "B")
-        .await
-        .expect("the code is still good");
     let mut b_link = b.link_state().unwrap();
     wait_for(&mut b_link, |s| *s == LinkState::Connected).await;
 
@@ -520,7 +451,6 @@ async fn a_terminal_pinning_another_certificate_sends_nothing() {
     assert_eq!(terminals[0].id, id);
     assert_eq!(terminals[0].connections, 1, "only B subscribes");
     b.stop();
-    c.stop();
     d.stop();
 }
 
@@ -636,16 +566,9 @@ async fn a_new_certificate_turns_the_pinned_terminal_to_mismatch() {
     let old = applied.certificate_fingerprint.unwrap();
     let service_id = a.core().unwrap().service_id();
     let b_dir = TempProfile::new();
-    let mut b = pinned_terminal(
-        &b_dir,
-        &lan_url,
-        service_id,
-        Some(old),
-        Arc::new(MemoryKeyStore::default()),
-    )
-    .await;
-    let code = a.issue_enrollment_code().unwrap();
-    b.register(&code, "B").await.unwrap();
+    let keys: SharedKeys = Arc::new(MemoryKeyStore::default());
+    paired(&a, &lan_url, "B", &keys).await;
+    let mut b = pinned_terminal(&b_dir, &lan_url, service_id, Some(old), keys).await;
     let mut link = b.link_state().unwrap();
     wait_for(&mut link, |s| *s == LinkState::Connected).await;
 

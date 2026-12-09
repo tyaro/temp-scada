@@ -14,16 +14,12 @@
     savedSettingChanged,
     terminalOf,
     EMPTY_DRAFT,
-    expiryText,
     listenErrorText,
     hubLinkText,
-    MAX_TERMINAL_NAME_CHARS,
     modeText,
-    needsRegistration,
     operationErrorText,
     revokeCheckedText,
     revokeOutcomeUnknown,
-    registrationIssue,
     sortTerminals,
     terminalStateText,
     phaseText,
@@ -34,11 +30,9 @@
     settingErrorText,
     settingFromDraft,
     uptimeText,
-    wantsFingerprint,
     writerText,
     type ConnectionDraft,
     type ConnectionSetting,
-    type IssuedCode,
     type RelayRecord,
     type ServerHost,
     type ServerSettingsHost,
@@ -52,11 +46,15 @@
    * 効き、実行中の端末は切り替えない。
    *
    * S9b-3b2（§3 の 6・12）: server の端末では登録した端末と接続の数を出し、Editor では
-   * 登録の符号を出し、端末を失効させられる。共有の端末（Editor）は未登録・失効のとき
-   * 符号と名前で登録する。
+   * 端末を失効させられる。
    *
    * S9b-4b2（§3 の 5、§5.1）: server の端末では LAN の待ち受けと証明書の指紋の欄
-   * （`ServerLanSection`）。共有の端末の接続の設定に証明書の指紋を入れる。
+   * （`ServerLanSection`）。
+   *
+   * 段階 3（接続の設計 §5.4）: 共有の端末は接続の設定の「承認で登録する」
+   * （`PairingRequestSection`）で登録し、server の端末は承認待ちの一覧
+   * （`PairingApprovalSection`）で承認する。A5 で登録の符号の発行・符号の登録の欄と、
+   * serviceId・証明書の指紋の手入力の欄を外した（申し込みで受けたものを読むだけで出す）。
    *
    * S9b-5c（§6 の 7）: server が今 Hub へ書けるか（共有の端末も server の答え）と、
    * server の端末では中継の記録（`relay.db`）の新しい行を読むだけで出す。
@@ -144,9 +142,6 @@
   let terminals = $state.raw<TerminalInfo[] | null>(null);
   let terminalsIssue = $state<string | null>(null);
   let terminalsGeneration = 0;
-  let issued = $state.raw<{ code: IssuedCode; at: number } | null>(null);
-  let issueIssue = $state<string | null>(null);
-  let issuing = $state(false);
   /** 失効の確かめ中の端末と、失効の送信中・誤り。 */
   let confirming = $state<string | null>(null);
   let revoking = $state(false);
@@ -181,29 +176,6 @@
       : null,
   );
 
-  // 共有の端末の登録の欄。
-  let enrollCode = $state("");
-  let enrollName = $state("");
-  let enrolling = $state(false);
-  let enrollIssue = $state<string | null>(null);
-  let enrolled = $state<string | null>(null);
-  // 登録が済んだら欄を閉じる（成功の文は欄の外に残す。登録済みの端末の
-  // 登録し直しは host も拒む、#487 オーナー）。
-  const showRegistration = $derived(
-    settings !== undefined && enrolled === null && needsRegistration(status),
-  );
-
-  $effect(() => {
-    // 登録した後に失効したら成功の表示をやめ、欄を戻す（再登録の案内に従えるように、
-    // #487 Codex）。接続を始めるまでの間は表示を保ち、二重の送信を防ぐ。
-    if (
-      enrolled !== null &&
-      status?.reason === "unknown_terminal" &&
-      status.terminalId === enrolled
-    )
-      untrack(() => (enrolled = null));
-  });
-
   $effect(() => {
     // 開いている間、server の端末なら一覧を読む。知らせのたびに読み直す。
     void changes;
@@ -226,18 +198,13 @@
 
   $effect(() => {
     if (open) return;
-    // 閉じたら符号・確かめ・入力を捨てる（符号を画面に残さない）。
+    // 閉じたら確かめ・答えの文を捨てる。
     untrack(() => {
       shownWindow += 1;
-      issued = null;
-      issueIssue = null;
       confirming = null;
       revokeIssue = null;
       revokeDone = null;
       revokeChecked = null;
-      enrollCode = "";
-      enrollIssue = null;
-      enrolled = null;
     });
   });
 
@@ -252,20 +219,6 @@
     } catch (error) {
       if (mine !== terminalsGeneration) return;
       terminalsIssue = operationErrorText("list", error);
-    }
-  }
-
-  async function issueCode() {
-    if (!settings || issuing) return;
-    issuing = true;
-    issueIssue = null;
-    try {
-      const code = await settings.issueCode();
-      if (open) issued = { code, at: Date.now() };
-    } catch (error) {
-      issueIssue = operationErrorText("issue", error);
-    } finally {
-      issuing = false;
     }
   }
 
@@ -306,33 +259,6 @@
       }
     } finally {
       revoking = false;
-    }
-  }
-
-  async function register(event: SubmitEvent) {
-    event.preventDefault();
-    if (!settings || enrolling) return;
-    enrolled = null;
-    const issue = registrationIssue(enrollCode, enrollName);
-    if (issue) {
-      enrollIssue = issue;
-      return;
-    }
-    enrolling = true;
-    enrollIssue = null;
-    const attempt = { name: enrollName.trim(), atMs: Date.now() };
-    try {
-      const { terminalId } = await settings.register(
-        enrollCode.trim(),
-        enrollName.trim(),
-      );
-      enrolled = terminalId;
-      enrollCode = "";
-      onrefresh();
-    } catch (error) {
-      enrollIssue = operationErrorText("register", error, attempt);
-    } finally {
-      enrolling = false;
     }
   }
 
@@ -610,33 +536,6 @@
         {/if}
       </section>
 
-      {#if settings}
-        <section class="part" data-server-enrollment>
-          <h3>登録の符号</h3>
-          <p class="detail">
-            共有の端末を登録するときに、その端末の Editor で入れる符号です。1
-            回だけ使え、10 分で切れます。新しく出すと前の符号は使えません。5
-            回誤ると使えなくなります。
-          </p>
-          {#if issueIssue}<p class="notice" role="alert">{issueIssue}</p>{/if}
-          {#if issued}
-            <p class="code" data-server-code>{issued.code.code}</p>
-            <p class="detail" data-server-code-expiry>
-              {expiryText(issued.at, issued.code.expiresInSecs)}
-            </p>
-          {/if}
-          <div class="actions">
-            <button
-              type="button"
-              disabled={issuing}
-              onclick={() => void issueCode()}
-              data-server-issue-code
-              >{issued ? "符号を出し直す" : "登録の符号を出す"}</button
-            >
-          </div>
-        </section>
-      {/if}
-
       <section class="part" data-server-relay-records>
         <h3>書込みの中継の記録</h3>
         <p class="detail">
@@ -686,58 +585,6 @@
           </table>
         {/if}
       </section>
-    {/if}
-
-    {#if enrolled}
-      <p role="status" data-server-registered>
-        登録しました（端末の id {enrolled}）。server へ接続します。
-      </p>
-    {/if}
-    {#if showRegistration}
-      <form class="part" onsubmit={register} data-server-register>
-        <h3>この端末を登録する</h3>
-        <p class="detail">
-          server の端末の「server
-          の状態」の窓で出した登録の符号と、この端末の名前（server
-          の一覧と記録に出ます）を入れます。
-        </p>
-        <label class="banto-field banto-field--stacked"
-          ><span class="banto-field-label">登録の符号</span><input
-            class="banto-field-control id"
-            type="text"
-            spellcheck="false"
-            autocomplete="off"
-            placeholder="ABCD-EFGH-JKLM"
-            bind:value={enrollCode}
-            disabled={enrolling}
-            data-server-register-code
-          /></label
-        >
-        <label class="banto-field banto-field--stacked"
-          ><span class="banto-field-label">この端末の名前</span><input
-            class="banto-field-control"
-            type="text"
-            maxlength={MAX_TERMINAL_NAME_CHARS}
-            placeholder="例: 2 号機の操作端末"
-            bind:value={enrollName}
-            disabled={enrolling}
-            data-server-register-name
-          /></label
-        >
-        {#if enrollIssue}<p
-            class="notice"
-            role="alert"
-            data-server-register-issue
-          >
-            {enrollIssue}
-          </p>{/if}
-
-        <div class="actions">
-          <button type="submit" disabled={enrolling} data-server-register-submit
-            >{enrolling ? "登録しています…" : "登録"}</button
-          >
-        </div>
-      </form>
     {/if}
 
     {#if settings}
@@ -807,42 +654,36 @@
               onholding={(holding) => (pairingHolds = holding)}
             />
           {/if}
-          <label class="banto-field banto-field--stacked"
-            ><span class="banto-field-label">接続先の serviceId</span><input
-              class="banto-field-control id"
-              type="text"
-              spellcheck="false"
-              bind:value={draft.serviceId}
-              disabled={loading || busy || pairingHolds}
-              data-server-service-id-input
-            /></label
-          >
-          {#if draft.terminal}<p class="detail" data-server-setting-terminal>
-              承認で登録した端末の id: <span class="id"
-                >{draft.terminal.terminalId}</span
-              >
-            </p>{/if}
-          {#if wantsFingerprint(draft.url)}
-            <label class="banto-field banto-field--stacked"
-              ><span class="banto-field-label"
-                >接続先の証明書の指紋（SHA-256）</span
-              ><input
-                class="banto-field-control id"
-                type="text"
-                spellcheck="false"
-                autocomplete="off"
-                placeholder="AB:CD:…（32 組）"
-                bind:value={draft.certificateFingerprint}
-                disabled={loading || busy || pairingHolds}
-                data-server-fingerprint-input
-              /></label
-            >
-            <p class="detail" data-server-fingerprint-note>
-              https:// の接続先は、server の計算機の実際の IP
-              アドレスとポート・serviceId・証明書の指紋を入れます。0.0.0.0・::
-              は待ち受けのアドレスなので入れません（server
-              の状態の窓の上部に出ていても、接続先には使えません）。指紋が違う
-              server には何も送りません。
+          {#if draft.serviceId}
+            <dl data-server-setting-pinned>
+              <dt>接続先の serviceId</dt>
+              <dd class="id" data-server-setting-service-id>
+                {draft.serviceId}
+              </dd>
+              {#if draft.certificateFingerprint}
+                <dt>接続先の証明書の指紋（SHA-256）</dt>
+                <dd class="id" data-server-setting-fingerprint>
+                  {draft.certificateFingerprint}
+                </dd>
+              {/if}
+              {#if draft.terminal}
+                <dt>承認で登録した端末の id</dt>
+                <dd class="id" data-server-setting-terminal>
+                  {draft.terminal.terminalId}
+                </dd>
+              {/if}
+            </dl>
+            <p class="detail" data-server-pinned-note>
+              serviceId と証明書の指紋は、承認で登録したときに server
+              から受け取ったものです（ここでは変えられません）。保存できるのは
+              同じ接続方式（https:// か http://）のままの URL
+              の変更だけです。別の server や接続方式へ替えるときや server
+              の証明書が替わったときは、「承認で登録する」で登録し直してください。
+            </p>
+          {:else}
+            <p class="detail" data-server-unregistered-note>
+              この端末はまだ server に登録していません。URL
+              を入れて「承認で登録する」で申し込むと、登録が済んだときに接続の設定（URL・serviceId・証明書の指紋）が保存されます。
             </p>
           {/if}
           <p class="detail" data-server-shared-note>
@@ -952,13 +793,6 @@
   }
   .confirm p {
     margin: 0 0 0.4rem;
-  }
-  .code {
-    margin: 0;
-    font-family: var(--banto-font-mono, monospace);
-    font-size: 1.4rem;
-    letter-spacing: 0.08em;
-    user-select: all;
   }
   .danger {
     color: var(--banto-danger, #b91c1c);

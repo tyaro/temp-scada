@@ -2,12 +2,16 @@
  * host 1 の server の状態と接続の設定（docs/design/runtime/scada-server-core.md
  * §3 の 4・6・12、S9b-2b・S9b-3b2）。Tauri の `server_status`・`server_terminals`
  * （両方の窓）と、`server_connection_get`／`server_connection_set`・
- * `server_register`・`server_enrollment_code_issue`・`server_terminal_revoke`
- * （Editor だけ）の形と、上端の表示・状態の窓の文を決める純関数。
+ * `server_terminal_revoke`（Editor だけ）の形と、上端の表示・状態の窓の文を決める
+ * 純関数。
  *
  * S9b-4b2（§3 の 5・12、§5.1）: server の端末の LAN の待ち受け（`server_status`
- * の `lan`、Editor の `server_lan_set`・`server_lan_certificate_regenerate`）と、
- * 共有の端末の設定の証明書の指紋。
+ * の `lan`、Editor の `server_lan_set`・`server_lan_certificate_regenerate`）。
+ *
+ * 段階 3 A5（scada-server-terminal-connection.md §5.4.1 の 2）: 登録の符号の
+ * 発行と符号の登録（`server_enrollment_code_issue`・`server_register`）と、接続の
+ * 設定の serviceId・証明書の指紋の手入力を外した。共有の端末は承認で登録し、
+ * serviceId と指紋は申し込みで受けたものが保存される（設定の画面では読むだけ）。
  *
  * 段階 3 A2（scada-server-terminal-connection.md §5.4.5）: 番号を見比べる登録の
  * 申し込み（`server_pairing_start`・`_state`・`_confirm`・`_cancel`、Editor だけ）
@@ -126,7 +130,7 @@ export type ConnectionSetting =
       certificateFingerprint?: string;
       /**
        * 承認で登録したときの端末の id（段階 3 A2）。鍵の名前 `<serviceId>/<terminalId>`
-       * を決める。無ければ符号の登録の鍵（`<serviceId>`）を読む。
+       * を決める。無ければ（A5 より前に符号で登録した端末）鍵 `<serviceId>` を読む。
        */
       terminalId?: string;
     };
@@ -186,12 +190,6 @@ export interface RelayRecord {
 /** 状態の窓に出す中継の記録の行数（host の上限も 100）。 */
 export const RELAY_RECORDS_SHOWN = 100;
 
-/** `server_enrollment_code_issue` の答え。 */
-export interface IssuedCode {
-  code: string;
-  expiresInSecs: number;
-}
-
 /** host が送る「server の見え方が変わったかもしれない」の知らせ（中身は無い）。 */
 export const SERVER_STATUS_CHANGED_EVENT = "server_status_changed";
 
@@ -218,7 +216,7 @@ export interface ServerHost {
   onChange(handler: () => void): Promise<() => void>;
 }
 
-/** Editor だけの操作（接続の設定・登録・符号の発行・失効）。 */
+/** Editor だけの操作（接続の設定・失効・承認・LAN・申し込み）。 */
 export interface ServerSettingsHost {
   get(): Promise<ConnectionSettingView>;
   /**
@@ -227,10 +225,6 @@ export interface ServerSettingsHost {
    * 登録が保存した）、host は `saved_setting_changed` で断り何も書かない（#532 Codex）。
    */
   set(setting: ConnectionSetting, readFrom: string | null): Promise<void>;
-  /** この（共有の）端末を、server の端末で出した符号で登録する。 */
-  register(code: string, name: string): Promise<{ terminalId: string }>;
-  /** 登録の符号を出す（server の端末）。前の符号は使えなくなる。 */
-  issueCode(): Promise<IssuedCode>;
   /**
    * 登録した端末を失効させる（server の端末）。記録（`terminal-log.db`）が
    * 使えなくても失効は効き、`logged: false` で答える（#527 オーナー。
@@ -381,9 +375,6 @@ export function createServerSettingsHost(invoke: Invoke): ServerSettingsHost {
         expectedTerminalId: readFrom,
       });
     },
-    register: (code, name) =>
-      invoke<{ terminalId: string }>("server_register", { code, name }),
-    issueCode: () => invoke<IssuedCode>("server_enrollment_code_issue"),
     revoke: (id) => invoke<Revocation>("server_terminal_revoke", { id }),
     approvePairing: async (pairingId) => {
       await invoke("server_pairing_approve", { pairingId });
@@ -475,16 +466,16 @@ const REASONS: Record<string, string> = {
   not_connected:
     "server へ接続しています（接続を始めた直後か、切れて接続し直すところです）。",
   not_registered:
-    "この端末は server に登録されていません。server の端末で出した登録の符号を、Editor の「server」の窓で入れて登録してください。",
+    "この端末は server に登録されていません。Editor の「server」の窓の「承認で登録する」で申し込み、server の端末で承認してもらってください。",
   unknown_terminal:
-    "server がこの端末の鍵を受け付けません（失効）。server の端末で新しい登録の符号を出し、Editor の「server」の窓で登録し直してください。",
+    "server がこの端末の鍵を受け付けません（失効）。Editor の「server」の窓の「承認で登録する」で申し込み直してください。",
   wrong_service:
     "接続先の server が設定の serviceId と違います。接続の設定を確かめてください。",
   unreachable: "server に届きません。届くようになれば自動で接続し直します。",
   invalid_setting:
-    "この接続先の設定では接続できません（URL は IP アドレスで、別の計算機の server へは https:// と証明書の指紋が要ります）。Editor の「server」で接続の設定を確かめてください。",
+    "この接続先の設定では接続できません（URL は IP アドレスで、別の計算機の server へは https:// で承認の登録が要ります）。Editor の「server」で接続の設定を確かめてください。",
   certificate_mismatch:
-    "接続先の証明書が違います（何も送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。指紋を保存したら、アプリを起動し直すと新しい設定でつながります。",
+    "接続先の証明書が違います（何も送っていません）。server の証明書が替わったときは、Editor の「server」の窓の「承認で登録する」で登録をやり直してください。",
   setting_missing:
     "server の接続の設定がありません。Editor の「server」で設定し直すまで、この端末は server を起動しません。",
   setting_unreadable:
@@ -547,8 +538,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export interface ConnectionDraft {
   mode: ConnectionMode | null;
   url: string;
+  /**
+   * 保存した設定の serviceId と証明書の指紋（`https://` のとき）。承認の申し込みで
+   * 受けたもので、画面では読むだけ（段階 3 A5: 手入力の欄は無い）。共有の設定を
+   * 読んでいなければ空で、手では保存できない（承認で登録すると保存される）。
+   */
   serviceId: string;
-  /** 接続先の証明書の指紋（`https://` のとき）。 */
   certificateFingerprint: string;
   /**
    * 保存した設定の `terminalId`（承認の登録、段階 3 A2）と、その登録の
@@ -601,21 +596,11 @@ export function draftOf(view: ConnectionSettingView): ConnectionDraft {
 }
 
 /**
- * 指紋の欄を出すか: 平文の `http://`（この計算機の server だけ）では出さず、送らない。
- * それ以外（`https://`・入れる途中）では出す。
+ * 接続先が指紋を要るか: 平文の `http://`（この計算機の server だけ）では要らず、
+ * 送らない。それ以外（`https://`・入れる途中）では要る。
  */
 export function wantsFingerprint(url: string): boolean {
   return !/^http:\/\//i.test(url.trim());
-}
-
-/**
- * 指紋の入力を正規の形（大文字 16 進を `:` で区切った 32 組）にする。`:`・空白の
- * 有無と大小文字は問わない（host と同じ）。形が違えば null。
- */
-export function normalizeFingerprint(text: string): string | null {
-  const hex = text.replace(/[:\s]/g, "");
-  if (!/^[0-9a-f]{64}$/i.test(hex)) return null;
-  return hex.toUpperCase().match(/../g)!.join(":");
 }
 
 /** URL のホストが全インターフェースの待ち受けのアドレス（`0.0.0.0`・`::`）か。 */
@@ -628,9 +613,11 @@ export function isBindAddressUrl(url: string): boolean {
 
 /**
  * 下書きから保存する設定を作る。host も同じ規則で検査する（URL は host の解析が正）。
- * ここでは空欄と serviceId・指紋の形だけを先に示す（形が違うと host の引数の
- * 読込みで落ち、理由の文が出せないため）。URL の規則（IP アドレスだけ、平文は
- * loopback だけ）は host の `invalid_setting` に任せる。
+ * 共有の設定は、保存した（承認で登録した）設定の serviceId・指紋を保ったまま URL
+ * だけを変えて保存できる（段階 3 A5: serviceId と指紋は手で入れない）。共有の設定を
+ * 読んでいない下書きは保存せず、承認の申し込みへ案内する。接続方式（https:// と
+ * http://）は変えられない（どちらの向きも、今の設定を残して登録し直させる）。URL の規則（IP アドレス
+ * だけ、平文は loopback だけ）は host の `invalid_setting` に任せる。
  */
 export function settingFromDraft(
   draft: ConnectionDraft,
@@ -649,11 +636,7 @@ export function settingFromDraft(
       issue:
         "URL のアドレスは待ち受けのアドレスです。server の計算機の実際の IP アドレスを入れてください（0.0.0.0・:: は入れません）。",
     };
-  if (!UUID.test(serviceId))
-    return {
-      issue:
-        "serviceId は接続先の server の状態の窓に出る UUID（例: 0190a0b0-0000-7000-8000-000000000001）を入れてください。",
-    };
+  if (!UUID.test(serviceId)) return { issue: PAIR_FIRST_TEXT };
   const setting: ConnectionSetting = {
     mode: "shared",
     url,
@@ -663,21 +646,26 @@ export function settingFromDraft(
       ? { terminalId: draft.terminal.terminalId }
       : {}),
   };
-  if (!wantsFingerprint(url)) return { setting };
-  const typed = draft.certificateFingerprint.trim();
-  if (!typed)
-    return {
-      issue:
-        "https:// の接続先には、接続先の server の状態の窓に出る証明書の指紋（SHA-256）を入れてください。",
-    };
-  const fingerprint = normalizeFingerprint(typed);
-  if (!fingerprint)
-    return {
-      issue:
-        "証明書の指紋は 16 進 2 桁を 32 組（例: AB:CD:…、`:` は省いてもよい）で入れてください。",
-    };
+  const fingerprint = draft.certificateFingerprint.trim();
+  // 指紋を受けた https:// の登録を平文へ替えると指紋が消え、手では戻せない
+  // （#533 オーナー）。方式の変更は保存せず、今の設定を残して登録し直させる。
+  if (!wantsFingerprint(url))
+    return fingerprint ? { issue: KEEP_TLS_TEXT } : { setting };
+  if (!fingerprint) return { issue: PAIR_FOR_TLS_TEXT };
   return { setting: { ...setting, certificateFingerprint: fingerprint } };
 }
+
+/** 共有の設定を読んでいない（未登録の）下書きを保存しようとした。 */
+export const PAIR_FIRST_TEXT =
+  "共有の server へは、「承認で登録する」で申し込んでください。登録が済むと、接続の設定（URL・serviceId・証明書の指紋）がこの端末に保存されます。";
+
+/** 指紋の無い設定（この計算機の server の登録）を https:// に替えて保存しようとした。 */
+export const PAIR_FOR_TLS_TEXT =
+  "https:// の接続先へは、「承認で登録する」で登録し直してください（証明書の指紋は申し込みのときに受け取ります）。";
+
+/** 指紋を受けた https:// の設定を http:// に替えて保存しようとした（#533 オーナー）。 */
+export const KEEP_TLS_TEXT =
+  "https:// で登録した接続先を http:// には替えられません（証明書の指紋が消え、手では戻せません）。今の設定はそのまま残します。別の接続方式で使うときは「承認で登録する」で登録し直してください。";
 
 /** 手での保存を host が断った（読んだ後に承認の登録が設定を保存した。#532 Codex）。 */
 export const SAVED_SETTING_CHANGED_TEXT =
@@ -693,7 +681,7 @@ export function settingErrorText(error: unknown): string {
   const code = errorCode(error);
   switch (code) {
     case "invalid_setting":
-      return "接続先の URL は https://<IP アドレス>:<ポート> と、その server の証明書の指紋で入れてください（ホスト名・パス・利用者名は使えません）。平文の http:// は、この計算機の server（127.0.0.1 など）にだけ使え、指紋は入れません。";
+      return "接続先の URL は https://<IP アドレス>:<ポート> で入れてください（ホスト名・パス・利用者名は使えません。証明書の指紋は承認の登録で受け取ります）。平文の http:// は、この計算機の server（127.0.0.1 など）にだけ使えます。";
     case "setting_missing":
       return "接続の設定がありません（一度設定した端末で消えています）。設定し直して保存してください。";
     case "setting_corrupt":
@@ -709,30 +697,8 @@ export function settingErrorText(error: unknown): string {
   }
 }
 
-/** 共有の端末で登録の欄を出すか（未登録・失効のとき）。 */
-export function needsRegistration(
-  status: TerminalServerStatus | null,
-): boolean {
-  return (
-    status?.mode === "shared" &&
-    status.state === "disconnected" &&
-    (status.reason === "not_registered" || status.reason === "unknown_terminal")
-  );
-}
-
 /** 端末の名前の上限（server の `MAX_TERMINAL_NAME_CHARS`）。 */
 export const MAX_TERMINAL_NAME_CHARS = 64;
-
-/** 登録の欄の入力の検査。host も同じ規則で検査する。 */
-export function registrationIssue(code: string, name: string): string | null {
-  if (!code.trim()) return "server の端末に出た登録の符号を入れてください。";
-  const trimmed = name.trim();
-  if (!trimmed)
-    return "この端末の名前を入れてください（server の一覧と記録に出ます）。";
-  if ([...trimmed].length > MAX_TERMINAL_NAME_CHARS)
-    return `端末の名前は ${MAX_TERMINAL_NAME_CHARS} 文字までにしてください。`;
-  return null;
-}
 
 function errorCode(error: unknown): string {
   if (typeof error === "object" && error && "code" in error)
@@ -740,61 +706,20 @@ function errorCode(error: unknown): string {
   return typeof error === "string" ? error : "";
 }
 
-function errorTerminal(error: unknown): string | null {
-  if (typeof error === "object" && error && "terminalId" in error) {
-    const id = (error as { terminalId: unknown }).terminalId;
-    return typeof id === "string" ? id : null;
-  }
-  return null;
-}
-
-/** 登録の試みの文脈（時間切れの案内に、名前と試みた時刻を出す）。 */
-export interface RegisterAttempt {
-  name: string;
-  atMs: number;
-}
-
 /**
- * 登録・符号の発行・失効・一覧の誤りの文。
- *
- * 登録の `unreachable` は、server の側で登録が確定して応答だけ失われた場合が
- * あるので「登録されなかった」と断定しない（#486 オーナー）。結果が分からない
- * ときは、この画面の情報（名前・分までの時刻・接続の無さ）を失効の根拠にさせず、
- * 失効させずに登録し直させる（同じ名前・同じ頃の正規の端末がありうる、#487
- * オーナー）。鍵を保存できなかったときは host が端末の id を返すので、その id の
- * 失効を案内する（こちらは server が返した id で断定できる）。
+ * 失効・一覧の誤りの文。共有の端末の登録は承認の申し込みで行い、その文は
+ * `pairing-request.ts` が決める（段階 3 A5 で符号の登録を外した）。
  */
 export function operationErrorText(
-  operation: "register" | "issue" | "revoke" | "list",
+  operation: "revoke" | "list",
   error: unknown,
-  attempt?: RegisterAttempt,
 ): string {
   const code = errorCode(error);
-  const terminal = errorTerminal(error);
   switch (code) {
     case "unreachable":
-      if (operation !== "register") return "server に届きませんでした。";
-      return [
-        "server から応答がありませんでした。server の側では登録が済み、応答だけが失われた場合があります。",
-        "この画面の情報だけでは、どの登録が残ったかを決められません。失効させずに、新しい符号で登録してください（残った登録の鍵はどこにも保存されていないので、使われません）。",
-        attempt
-          ? `server の端末の「登録した端末」に、名前「${attempt.name}」で ${dateTimeText(attempt.atMs)} 頃（この端末の時計）の登録が見えても、同じ名前で同じ頃に登録した別の端末の場合があります（時刻は分まで、時計は端末ごと）。照会の参考に留め、それだけで失効させないでください。`
-          : "",
-      ].join("");
-    case "already_registered":
-      return `この端末はすでに登録されています${terminal ? `（端末の id ${terminal}）` : ""}。登録し直すときは、先に server の端末でこの端末を失効させてください。`;
-    case "enrollment_refused":
-      return "登録の符号が違うか、使用済み・期限切れ・出し直し・誤りの回数超えで使えません。server の端末で新しい符号を出してください。";
-    case "invalid_request":
-      return `端末の名前は 1〜${MAX_TERMINAL_NAME_CHARS} 文字で、改行などの制御文字を含めないでください。`;
-    case "wrong_service":
-      return "接続先の server が設定の serviceId と違います。符号は送っていません。接続の設定を確かめてください。";
-    case "invalid_setting":
-      return "この接続先の設定では接続できません（符号は送っていません）。接続の設定を確かめてください。";
-    case "certificate_mismatch":
-      return "接続先の証明書が違います（符号は送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。指紋を保存したら、アプリを起動し直すと新しい設定でつながります。";
+      return "server に届きませんでした。";
     case "not_embedded":
-      return "この端末は server を動かしていません。登録の符号の発行・端末の一覧・失効は server の端末で行います。";
+      return "この端末は server を動かしていません。端末の一覧・承認・失効は server の端末で行います。";
     case "unknown_terminal":
       return "その端末は server の一覧にありません。";
     case "storage_failed":
@@ -803,11 +728,7 @@ export function operationErrorText(
       // #530 オーナー）。
       if (operation === "revoke")
         return "失効できませんでした。端末は有効のままです（server の置き場に端末の一覧を保存できませんでした）。すぐ遮断するときは、アプリを閉じて server を止めてください（LAN の待ち受けとすべての接続が閉じます）。server の置き場の書込み権限・空き容量を確かめて書けるように直し、起動し直してから失効させ直してください。";
-      if (operation !== "register")
-        return "server の置き場を読み書きできませんでした。";
-      return terminal
-        ? `server には端末の id ${terminal} で登録されましたが、この端末の鍵を保存できませんでした。server の端末で、この id の端末を失効させてから登録し直してください。`
-        : "この端末の鍵を保存できませんでした。server に登録が残ったかは分かりません。断定できないときは失効させず、新しい符号で登録してください。";
+      return "server の置き場を読み書きできませんでした。";
     case "server_stopped":
       return "server は停止しました。";
     case "editorOnly":
@@ -880,14 +801,6 @@ export function dateTimeText(ms: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** 符号の期限（「14:05 まで（10 分）」）。 */
-export function expiryText(issuedAtMs: number, expiresInSecs: number): string {
-  const until = new Date(issuedAtMs + expiresInSecs * 1000);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const minutes = Math.round(expiresInSecs / 60);
-  return `${pad(until.getHours())}:${pad(until.getMinutes())} まで（${minutes} 分）`;
-}
-
 // ---- LAN の待ち受け（S9b-4b2、設計 §3 の 5・§5.1） ----
 
 /** LAN の欄の下書き（ポートは入力のまま）。 */
@@ -951,11 +864,15 @@ export function lanConnectUrl(lan: LanStatus): string | null {
   return lan.url;
 }
 
-/** 別の端末に入れるものの案内。 */
+/**
+ * 別の端末の登録の案内（段階 3 A5: serviceId と指紋は手で入れず、申し込みで受ける）。
+ */
 export function lanGuideText(lan: LanStatus): string {
+  const pair =
+    "「承認で登録する」で申し込み、この窓の承認待ちで両方の画面の番号を見比べて承認します（serviceId と証明書の指紋は申し込みで受け取ります）。";
   return isAllInterfaces(lan.address)
-    ? `上の待ち受けは、この計算機のすべてのアドレスで待つという意味で、別の端末に入れる接続先ではありません。別の端末の Editor の「server」には、この計算機の IP アドレスとポート ${lan.port} の https://<IP アドレス>:${lan.port}、この窓の serviceId、証明書の指紋を入れます。`
-    : "別の端末の Editor の「server」には、この接続先の URL、この窓の serviceId、証明書の指紋を入れます。";
+    ? `上の待ち受けは、この計算機のすべてのアドレスで待つという意味で、別の端末に入れる接続先ではありません。別の端末の Editor の「server」で、この計算機の IP アドレスとポート ${lan.port} の https://<IP アドレス>:${lan.port} を入れて${pair}`
+    : `別の端末の Editor の「server」で、この接続先の URL を入れて${pair}`;
 }
 
 /** 保存したが待ち受けていないとき（この端末は使える）。 */
@@ -972,7 +889,7 @@ export function lanCertificateUnreadable(lan: LanStatus): boolean {
  * 作り直しの後の状態で示す（必ず戻るとは言わない、#498 オーナー）。
  */
 export const LAN_CERTIFICATE_UNREADABLE =
-  "証明書のファイルを読めません。証明書を作り直すと、新しい証明書で待ち受けを試し直します（待ち受けたかは作り直しの後の表示で確かめてください。各端末は新しい指紋を入れ直すまで接続しません）。";
+  "証明書のファイルを読めません。証明書を作り直すと、新しい証明書で待ち受けを試し直します（待ち受けたかは作り直しの後の表示で確かめてください。各端末は承認で登録し直すまで接続しません）。";
 
 /**
  * LAN の設定のファイル（`lan-listen.json`）を読めないとき。host は無効として

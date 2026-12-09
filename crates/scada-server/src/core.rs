@@ -29,7 +29,7 @@ use crate::tagout::{
     TagoutState, WriteCheck, EMBEDDED_TERMINAL_NAME, MAX_TAG_HISTORY_ROWS, UNAUTHENTICATED_USER,
 };
 use crate::terminal_log::TerminalBook;
-use crate::terminals::{EnrollmentCode, RegisterRequest, RegisterResponse, Registry, TerminalInfo};
+use crate::terminals::{Registry, TerminalInfo};
 use crate::tls::{CertificateFingerprint, ServerIdentity};
 use crate::values::{self, ValuesHub};
 
@@ -217,13 +217,6 @@ impl ServerCore {
     /// `seq`.
     pub fn post_notice(&self, text: Option<String>) -> Result<u64, ServerError> {
         self.shared.change(StateChange::Notice { text })
-    }
-
-    /// Issues a one-time enrollment code for a shared terminal (design
-    /// §3-6). The previous code stops working. An operation of the server's
-    /// terminal: it is not offered over HTTP.
-    pub fn issue_enrollment_code(&self) -> Result<EnrollmentCode, ServerError> {
-        self.shared.open_terminals()?.issue_code(Instant::now())
     }
 
     /// The registered terminals, revoked ones included, with the number of
@@ -709,13 +702,6 @@ impl Shared {
                 shared.pairing_changed();
             }
         });
-    }
-
-    pub(crate) fn register(
-        &self,
-        request: &RegisterRequest,
-    ) -> Result<RegisterResponse, ServerError> {
-        self.open_terminals()?.register(request, Instant::now())
     }
 
     pub(crate) fn authenticate(&self, key: &str) -> Result<TerminalId, ServerError> {

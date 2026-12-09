@@ -289,8 +289,15 @@ impl Fixture {
             certificate_fingerprint: Some(fingerprint),
         };
         let client = scada_server::HttpClient::new(&target).unwrap();
-        let code = self.server.issue_enrollment_code().unwrap();
-        let registered = client.register(&code, "shared").await.unwrap();
+        // Registered by a pairing (段階 3): approved on the server, confirmed
+        // on the terminal.
+        let clock: scada_server::PairingClock = Arc::new(std::time::Instant::now);
+        let mut pairing = scada_server::TerminalPairing::start(&target.url, "shared", clock())
+            .await
+            .unwrap();
+        let shown = self.server.pairings().unwrap();
+        self.server.approve_pairing(shown[0].pairing_id).unwrap();
+        let registered = pairing.confirm(&clock).await.expect("registered");
         let client = client.with_key(registered.terminal_key);
         (listener, scada_server::TerminalClient::Shared(client))
     }

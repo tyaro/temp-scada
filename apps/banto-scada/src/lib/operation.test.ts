@@ -376,7 +376,6 @@ it("has a text for every host reason code and names an unknown code", async () =
   const notOfAWrite = [
     "already_running",
     "profile_corrupt",
-    "enrollment_refused",
     "listen_failed",
     "already_registered",
     "already_tagged",

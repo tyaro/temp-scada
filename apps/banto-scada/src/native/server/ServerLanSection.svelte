@@ -238,7 +238,7 @@
       {#if confirming}
         <div class="confirm" data-server-lan-regenerate-confirm>
           <p>
-            作り直すと、今つながっている他の端末はすべて切れ、各端末で新しい指紋を入れ直すまで接続しません。取り消せません。
+            作り直すと、今つながっている他の端末はすべて切れ、各端末で承認で登録し直すまで接続しません。取り消せません。
           </p>
           {#if regenerateIssue}<p class="notice" role="alert">
               {regenerateIssue}

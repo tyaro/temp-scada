@@ -926,21 +926,20 @@ fn a_shared_terminal_checks_its_writes_through_the_server_without_a_hub_record()
     .unwrap();
     let mode = runtime_mode(&b_dir);
     let request = startup(&mode);
-    let (b_app, b) = app(&b_dir, mode, "runtime");
+    // Registered by a pairing (段階 3) before it starts.
+    let keys = crate::mode_tests::paired_keys(&a_app, "B");
+    let (b_app, b) = crate::mode_tests::app_with_keys(&b_dir, mode, "runtime", keys);
     assert!(b_app
         .state::<crate::NativeHost>()
         .bootstrap
         .record()
         .unwrap()
         .is_none());
-    let code = a_app
-        .state::<crate::server::ServerHost>()
-        .issue_code_for_tests()
-        .unwrap();
-    b_app
-        .state::<crate::server::ServerHost>()
-        .register_for_tests(&code)
-        .unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while invoke(&b, "server_status", json!({})).unwrap()["state"] != json!("connected") {
+        assert!(std::time::Instant::now() < until, "not connected");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 
     let view = invoke(
         &b,

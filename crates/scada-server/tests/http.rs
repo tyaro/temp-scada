@@ -1,13 +1,15 @@
 //! The HTTP route of the server (S9b-3, design §3-6, §3-10, §5): terminal
-//! keys, enrollment codes, the `serviceId` check and the loopback-only rule.
+//! keys, the `serviceId` check and the loopback-only rule. Terminals are
+//! registered by a pairing (`support::register`); the enrollment code's
+//! route was removed in 段階 3 A5 and is not found.
 
 mod support;
 
 use std::time::Duration;
 
 use scada_server::{
-    http, EnrollmentCode, ErrorCode, EventStream, HttpClient, ServerClient, ServerCore,
-    ServerError, ServerEvent, SharedTarget, TerminalKey,
+    http, ErrorCode, EventStream, HttpClient, ServerClient, ServerCore, ServerError, ServerEvent,
+    SharedTarget, TerminalKey,
 };
 use support::{serve, target, TempProfile};
 
@@ -20,8 +22,7 @@ fn refused<T>(result: Result<T, ServerError>, what: &str) -> ServerError {
 
 async fn registered(core: &ServerCore, url: &str, name: &str) -> HttpClient {
     let client = HttpClient::new(&target(core, url)).unwrap();
-    let code = core.issue_enrollment_code().unwrap();
-    let response = client.register(&code, name).await.expect("register");
+    let response = support::register(core, url, name).await;
     client.with_key(response.terminal_key)
 }
 
@@ -121,12 +122,7 @@ async fn registered_terminals_survive_a_restart() {
     let profile = TempProfile::new();
     let core = ServerCore::start(profile.config()).unwrap();
     let url = serve(&core).await;
-    let code = core.issue_enrollment_code().unwrap();
-    let response = HttpClient::new(&target(&core, &url))
-        .unwrap()
-        .register(&code, "B")
-        .await
-        .unwrap();
+    let response = support::register(&core, &url, "B").await;
     core.stop();
 
     let core = ServerCore::start(profile.config()).unwrap();
@@ -142,7 +138,7 @@ async fn registered_terminals_survive_a_restart() {
 }
 
 #[tokio::test]
-async fn a_wrong_service_gets_neither_the_code_nor_the_key() {
+async fn a_wrong_service_gets_no_key() {
     let profile_a = TempProfile::new();
     let profile_b = TempProfile::new();
     let a = ServerCore::start(profile_a.config()).unwrap();
@@ -156,15 +152,10 @@ async fn a_wrong_service_gets_neither_the_code_nor_the_key() {
         certificate_fingerprint: None,
     })
     .unwrap();
-    let code = b.issue_enrollment_code().unwrap();
-    let error = refused(wrong.register(&code, "X").await, "register");
-    assert_eq!(error.code, ErrorCode::WrongService);
     let error = refused(wrong.status().await, "status");
     assert_eq!(error.code, ErrorCode::WrongService);
 
-    // B's code was not used up, so it was not accepted by B.
-    let right = HttpClient::new(&target(&b, &b_url)).unwrap();
-    let registered = right.register(&code, "B").await.expect("code still valid");
+    let registered = support::register(&b, &b_url, "B").await;
 
     // Even with a key B knows, the wrong client does not subscribe.
     let wrong = wrong.with_key(registered.terminal_key);
@@ -173,40 +164,23 @@ async fn a_wrong_service_gets_neither_the_code_nor_the_key() {
     assert_eq!(b.terminals().unwrap()[0].connections, 0);
 }
 
+/// The enrollment code's route is gone (段階 3 A5): `POST
+/// /api/v1/terminals/register` is not found, and nothing is registered.
 #[tokio::test]
-async fn enrollment_refusals_over_http() {
+async fn the_enrollment_route_is_gone() {
     let profile = TempProfile::new();
     let core = ServerCore::start(profile.config()).unwrap();
     let url = serve(&core).await;
     let client = HttpClient::new(&target(&core, &url)).unwrap();
-
-    // No code issued yet.
-    let error = refused(
-        client
-            .register(&EnrollmentCode::new("AAAA-AAAA-AAAA"), "B")
-            .await,
-        "no code",
-    );
-    assert_eq!(error.code, ErrorCode::EnrollmentRefused);
-
-    let code = core.issue_enrollment_code().unwrap();
-    let error = refused(client.register(&code, "").await, "empty name");
-    assert_eq!(error.code, ErrorCode::InvalidRequest);
-    client.register(&code, "B").await.expect("register");
-    let error = refused(client.register(&code, "C").await, "used code");
-    assert_eq!(error.code, ErrorCode::EnrollmentRefused);
-
-    // A body that is not a register request.
     let response = reqwest::Client::new()
-        .post(format!("{url}{}", http::REGISTER_PATH))
+        .post(format!("{url}/api/v1/terminals/register"))
         .header("content-type", "application/json")
-        .body(r#"{ "code": 1 }"#)
+        .body(r#"{ "enrollmentCode": "ABCD-EFGH-JKLM", "name": "B" }"#)
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 400);
-    let body: serde_json::Value = response.json().await.unwrap();
-    assert_eq!(body["error"]["code"], "invalid_request");
+    assert_eq!(response.status(), 404);
+    assert!(core.terminals().unwrap().is_empty());
 
     core.stop();
     let error = refused(client.status().await, "stopped");
@@ -264,22 +238,22 @@ fn plain_http_to_a_loopback_address_or_pinned_https_to_an_address_is_accepted() 
     }
 }
 
-/// A redirect is not followed, so the code never reaches an unchecked
+/// A redirect is not followed, so the key never reaches an unchecked
 /// destination (#485 Codex).
 #[tokio::test]
-async fn a_redirect_does_not_carry_the_code_elsewhere() {
+async fn a_redirect_does_not_carry_the_key_elsewhere() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
     use axum::http::{header, StatusCode};
-    use axum::routing::{get, post};
+    use axum::routing::get;
     use axum::Router;
 
     let profile = TempProfile::new();
     let core = ServerCore::start(profile.config()).unwrap();
     let real_url = serve(&core).await;
 
-    // Where a redirect would send the code.
+    // Where a redirect would send the key.
     let hits = Arc::new(AtomicUsize::new(0));
     let sink_hits = Arc::clone(&hits);
     let sink = Router::new().fallback(move || {
@@ -292,9 +266,10 @@ async fn a_redirect_does_not_carry_the_code_elsewhere() {
         let _ = axum::serve(listener, sink).await;
     });
 
-    // Answers the identity of the real server, then redirects the register.
+    // Answers the identity of the real server, then redirects the status
+    // asked with the key.
     let status_url = format!("{real_url}{}", http::IDENTITY_PATH);
-    let location = format!("{sink_url}{}", http::REGISTER_PATH);
+    let location = format!("{sink_url}{}", http::STATUS_PATH);
     let front = Router::new()
         .route(
             http::IDENTITY_PATH,
@@ -312,8 +287,8 @@ async fn a_redirect_does_not_carry_the_code_elsewhere() {
             }),
         )
         .route(
-            http::REGISTER_PATH,
-            post(move || {
+            http::STATUS_PATH,
+            get(move || {
                 let location = location.clone();
                 async move {
                     (
@@ -329,14 +304,15 @@ async fn a_redirect_does_not_carry_the_code_elsewhere() {
         let _ = axum::serve(listener, front).await;
     });
 
-    let client = HttpClient::new(&target(&core, &front_url)).unwrap();
-    let code = core.issue_enrollment_code().unwrap();
-    refused(client.register(&code, "B").await, "redirected register");
+    let client = HttpClient::new(&target(&core, &front_url))
+        .unwrap()
+        .with_key(TerminalKey::new("0".repeat(64)));
+    refused(client.status().await, "redirected status");
     assert_eq!(hits.load(Ordering::SeqCst), 0);
 }
 
 /// A server that accepts but never answers does not hold the client: the
-/// status, the registration and the subscription (status answered, the
+/// status and the subscription (status answered, the
 /// handshake never) end as `unreachable` (#486 owner, Codex).
 #[tokio::test]
 async fn an_unanswering_server_is_unreachable_within_the_time_limit() {
@@ -364,11 +340,6 @@ async fn an_unanswering_server_is_unreachable_within_the_time_limit() {
     let started = std::time::Instant::now();
     assert_eq!(
         refused(client.status().await, "status").code,
-        ErrorCode::Unreachable
-    );
-    let code = core.issue_enrollment_code().unwrap();
-    assert_eq!(
-        refused(client.register(&code, "B").await, "register").code,
         ErrorCode::Unreachable
     );
     assert!(started.elapsed() < Duration::from_secs(5));
@@ -424,13 +395,7 @@ async fn a_write_body_without_the_hub_binding_is_invalid_request() {
     let hub = support::MockHub::accepting();
     core.set_hub_writer(Some(hub.writer()));
     let url = serve(&core).await;
-    let client = HttpClient::new(&target(&core, &url)).unwrap();
-    let code = core.issue_enrollment_code().unwrap();
-    let key = client
-        .register(&code, "端末 B")
-        .await
-        .expect("register")
-        .terminal_key;
+    let key = support::register(&core, &url, "端末 B").await.terminal_key;
     let response = reqwest::Client::new()
         .post(format!("{url}{}", http::WRITES_PATH))
         .bearer_auth(key.as_str())

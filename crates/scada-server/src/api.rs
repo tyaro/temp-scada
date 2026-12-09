@@ -85,8 +85,8 @@ pub struct HubLink {
 }
 
 /// `GET /api/v1/identity` (design §5.1, #496 owner): which server this is,
-/// and nothing more. A terminal reads it before it sends an enrollment code
-/// or its key; it needs neither.
+/// and nothing more. A terminal reads it before it sends its key; it needs
+/// none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IdentityResponse {
@@ -329,7 +329,6 @@ mod tests {
             InvalidSetting,
             UnknownTerminal,
             WrongService,
-            EnrollmentRefused,
             InvalidRequest,
             Unreachable,
             ListenFailed,

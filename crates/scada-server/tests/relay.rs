@@ -558,8 +558,7 @@ async fn an_http_write_without_an_answer_in_time_is_uncertain() {
     core.set_hub_writer(Some(hub.writer()));
     let url = serve(&core).await;
     let client = HttpClient::new(&target(&core, &url)).unwrap();
-    let code = core.issue_enrollment_code().unwrap();
-    let key = client.register(&code, "A").await.unwrap().terminal_key;
+    let key = support::register(&core, &url, "A").await.terminal_key;
     let client = client
         .with_key(key)
         .with_write_timeout(Duration::from_millis(300));
@@ -594,8 +593,7 @@ async fn an_http_tag_operation_waits_for_the_write_past_the_request_limit() {
     core.set_hub_writer(Some(hub.writer()));
     let url = serve(&core).await;
     let client = HttpClient::new(&target(&core, &url)).unwrap();
-    let code = core.issue_enrollment_code().unwrap();
-    let key = client.register(&code, "B").await.unwrap().terminal_key;
+    let key = support::register(&core, &url, "B").await.terminal_key;
     let client = client
         .with_key(key)
         .with_timeout(Duration::from_millis(200))
@@ -636,12 +634,7 @@ async fn an_unreachable_server_gets_no_write() {
 /// its caller.
 async fn registered_terminal(core: &ServerCore) -> Caller {
     let url = serve(core).await;
-    let code = core.issue_enrollment_code().unwrap();
-    let registered = HttpClient::new(&target(core, &url))
-        .unwrap()
-        .register(&code, "B 端末")
-        .await
-        .unwrap();
+    let registered = support::register(core, &url, "B 端末").await;
     Caller::Terminal(registered.terminal_id)
 }
 

@@ -1,6 +1,6 @@
 //! The LAN route (S9b-4a, design §3-5, §5.1): the listener is off unless
 //! enabled, serves HTTPS and WSS with the server's self-signed certificate,
-//! and a terminal sends nothing (no enrollment code, no terminal key, no
+//! and a terminal sends nothing (no pairing request, no terminal key, no
 //! subscription, no tag request) to a server whose certificate is not the
 //! pinned one, nor to a plain HTTP server on another computer.
 
@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use scada_server::{
-    CertificateFingerprint, CheckWrite, EnrollmentCode, ErrorCode, EventStream, HttpClient,
-    LanListen, LanListener, ServerClient, ServerCore, ServerError, SharedTarget, TerminalKey,
-    DEFAULT_LAN_PORT, LAN_CERTIFICATE_FILE, LAN_LISTEN_FILE,
+    CertificateFingerprint, CheckWrite, ErrorCode, EventStream, HttpClient, LanListen, LanListener,
+    ServerClient, ServerCore, ServerError, SharedTarget, TerminalKey, DEFAULT_LAN_PORT,
+    LAN_CERTIFICATE_FILE, LAN_LISTEN_FILE,
 };
 use support::{serve_lan, TempProfile};
 use tokio::io::AsyncReadExt;
@@ -36,9 +36,6 @@ fn check() -> CheckWrite {
 
 /// Every call a terminal can make, each expected to fail with `code`.
 async fn every_call_fails(client: &HttpClient, code: ErrorCode) {
-    let enrollment = EnrollmentCode::new("ABCD-EFGH-JKLM");
-    let error = refused(client.register(&enrollment, "b").await, "register");
-    assert_eq!(error.code, code, "register");
     let error = refused(client.status().await, "status");
     assert_eq!(error.code, code, "status");
     let error = refused(client.subscribe().await, "subscribe");
@@ -156,8 +153,9 @@ async fn the_lan_url_is_https_in_the_status_while_bound() {
     let client = HttpClient::new(&target).unwrap();
     let error = refused(client.status().await, "status without a key");
     assert_eq!(error.code, ErrorCode::UnknownTerminal);
-    let code = core.issue_enrollment_code().unwrap();
-    let key = client.register(&code, "b").await.unwrap().terminal_key;
+    let key = support::register(&core, &target.url, "b")
+        .await
+        .terminal_key;
     let status = client
         .with_key(key)
         .status()
@@ -170,7 +168,7 @@ async fn the_lan_url_is_https_in_the_status_while_bound() {
 }
 
 #[tokio::test]
-async fn a_wrong_fingerprint_sends_neither_code_nor_key() {
+async fn a_wrong_fingerprint_sends_no_key() {
     let profile = TempProfile::new();
     let core = ServerCore::start(profile.config()).unwrap();
     let (_listener, target) = serve_lan(&core).await;
@@ -180,8 +178,7 @@ async fn a_wrong_fingerprint_sends_neither_code_nor_key() {
     };
     let client = HttpClient::new(&wrong).unwrap();
 
-    let code = core.issue_enrollment_code().unwrap();
-    let error = refused(client.register(&code, "b").await, "register");
+    let error = refused(client.clone().with_key(some_key()).status().await, "status");
     assert_eq!(error.code, ErrorCode::CertificateMismatch);
     assert!(
         error.message.contains("nothing was sent"),
@@ -194,14 +191,8 @@ async fn a_wrong_fingerprint_sends_neither_code_nor_key() {
     )
     .await;
 
-    // The server saw no registration: the code is still unused and no
-    // terminal exists.
+    // The server saw no terminal.
     assert!(core.terminals().unwrap().is_empty());
-    let right = HttpClient::new(&target).unwrap();
-    right
-        .register(&code, "b")
-        .await
-        .expect("the code is unused");
 }
 
 /// The decrypted bytes a fake TLS server received, over all connections.
@@ -346,8 +337,9 @@ async fn a_new_certificate_cuts_the_lan_and_needs_the_new_fingerprint() {
     let core = ServerCore::start(profile.config()).unwrap();
     let (_listener, target) = serve_lan(&core).await;
     let client = HttpClient::new(&target).unwrap();
-    let code = core.issue_enrollment_code().unwrap();
-    let key = client.register(&code, "b").await.unwrap().terminal_key;
+    let key = support::register(&core, &target.url, "b")
+        .await
+        .terminal_key;
     let client = client.with_key(key.clone());
     let mut events = client.subscribe().await.expect("subscribe");
     events
@@ -393,8 +385,9 @@ async fn dropping_the_lan_listener_ends_its_subscriptions() {
     let core = ServerCore::start(profile.config()).unwrap();
     let (listener, target) = serve_lan(&core).await;
     let client = HttpClient::new(&target).unwrap();
-    let code = core.issue_enrollment_code().unwrap();
-    let key = client.register(&code, "b").await.unwrap().terminal_key;
+    let key = support::register(&core, &target.url, "b")
+        .await
+        .terminal_key;
     let client = client.with_key(key).with_timeout(Duration::from_secs(2));
     let mut events = client.subscribe().await.expect("subscribe");
     events

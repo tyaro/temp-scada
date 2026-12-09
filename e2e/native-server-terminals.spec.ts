@@ -42,7 +42,6 @@ async function mockHost(page: Page, initial: Status) {
         /** #530 Codex: what `server_pairings` throws instead. */
         pairingsError: null as unknown,
         calls: [] as [string, unknown][],
-        registerError: null as unknown,
         lanSetError: null as unknown,
         lanListenError: false,
         /** 段階 2 D3: the firewall rules' state the read answers. */
@@ -113,9 +112,6 @@ async function mockHost(page: Page, initial: Status) {
               case "server_relay_records":
                 host.calls.push([command, args]);
                 return structuredClone(host.relayRecords);
-              case "server_enrollment_code_issue":
-                host.calls.push([command, null]);
-                return { code: "ABCD-EFGH-JKLM", expiresInSecs: 600 };
               case "server_terminal_revoke": {
                 host.calls.push([command, args]);
                 const t = host.terminals.find((t) => t.id === args!.id);
@@ -205,10 +201,6 @@ async function mockHost(page: Page, initial: Status) {
               case "server_firewall_status":
                 host.calls.push([command, null]);
                 return structuredClone(host.firewallStatus);
-              case "server_register":
-                host.calls.push([command, args]);
-                if (host.registerError) throw host.registerError;
-                return { terminalId: "0190a0b0-0000-7000-8000-0000000000bb" };
             }
             throw new Error(`Unexpected command: ${command}`);
           },
@@ -256,7 +248,7 @@ async function hostChanges(page: Page, change: string) {
 const calls = (page: Page) =>
   page.evaluate(() => (window as any).__serverHost.calls as [string, any][]);
 
-test("the server terminal lists terminals, issues a code and revokes after confirming", async ({
+test("the server terminal lists terminals and revokes after confirming, with no enrollment code (段階 3 A5)", async ({
   page,
 }) => {
   await mockHost(page, embedded);
@@ -275,17 +267,9 @@ test("the server terminal lists terminals, issues a code and revokes after confi
     "接続中",
   );
 
-  const enrollment = win.locator("[data-server-enrollment]");
-  await enrollment.locator("[data-server-issue-code]").click();
-  await expect(enrollment.locator("[data-server-code]")).toHaveText(
-    "ABCD-EFGH-JKLM",
-  );
-  await expect(enrollment.locator("[data-server-code-expiry]")).toContainText(
-    "10 分",
-  );
-  await expect(enrollment.locator("[data-server-issue-code]")).toHaveText(
-    "符号を出し直す",
-  );
+  // Terminals register by a pairing only: no code is issued here.
+  await expect(win.locator("[data-server-enrollment]")).toHaveCount(0);
+  await expect(win.locator("[data-server-issue-code]")).toHaveCount(0);
 
   await row.locator("[data-server-revoke]").click();
   const confirm = list.locator("[data-server-revoke-confirm]");
@@ -306,11 +290,9 @@ test("the server terminal lists terminals, issues a code and revokes after confi
   await expect(list.locator("[data-server-revoke-done]")).toHaveText(
     "「B 端末」を失効しました。",
   );
-
-  // The code is not kept on screen once the window is closed.
-  await page.keyboard.press("Escape");
-  await page.locator(".app-header [data-server-entry]").click();
-  await expect(win.locator("[data-server-code]")).toHaveCount(0);
+  expect((await calls(page)).map(([c]) => c)).not.toContain(
+    "server_enrollment_code_issue",
+  );
 });
 
 test("the server terminal says whether its server can write and lists the relay record (S9b-5c)", async ({
@@ -400,7 +382,7 @@ test("a shared terminal shows the server's writer and no relay record (S9b-5c)",
   );
 });
 
-test("a shared terminal registers, and the header follows the link without the window open (#486 owner)", async ({
+test("an unregistered shared terminal is pointed to the pairing, and the header follows the link without the window open (#486 owner)", async ({
   page,
 }) => {
   await mockHost(page, shared("not_registered"));
@@ -410,57 +392,13 @@ test("a shared terminal registers, and the header follows the link without the w
   const win = page.locator("[data-server-status-window]");
   // A shared terminal has no list of its own.
   await expect(win.locator("[data-server-terminals]")).toHaveCount(0);
-  const form = win.locator("[data-server-register]");
-
-  await form.locator("[data-server-register-code]").fill("abcd efgh jklm");
-  await form.locator("[data-server-register-submit]").click();
-  await expect(form.locator("[data-server-register-issue]")).toContainText(
-    "名前",
+  // 段階 3 A5: no enrollment code is asked for; the reason names the pairing.
+  await expect(win.locator("[data-server-register]")).toHaveCount(0);
+  await expect(win.locator("[data-server-register-code]")).toHaveCount(0);
+  await expect(win.locator("[data-server-reason]")).toContainText(
+    "「承認で登録する」で申し込み",
   );
-  expect(await calls(page)).toEqual([]);
-
-  // A timed-out request is not reported as "not registered" (#486 owner).
-  await page.evaluate(() => {
-    (window as any).__serverHost.registerError = {
-      code: "unreachable",
-      message: "timed out",
-    };
-  });
-  await form.locator("[data-server-register-name]").fill("B 端末");
-  await form.locator("[data-server-register-submit]").click();
-  await expect(form.locator("[data-server-register-issue]")).toContainText(
-    "登録が済み",
-  );
-  // Not by the name alone (#487 owner).
-  await expect(form.locator("[data-server-register-issue]")).toContainText(
-    "それだけで失効させないでください",
-  );
-
-  await page.evaluate(() => {
-    (window as any).__serverHost.registerError = null;
-  });
-  await form.locator("[data-server-register-submit]").click();
-  await expect(win.locator("[data-server-registered]")).toContainText(
-    "登録しました",
-  );
-  // The form closes once registered (#487 owner).
-  await expect(form).toHaveCount(0);
-  // Revoked while the window is still open: the success is dropped and the
-  // form comes back (#487 Codex).
-  await hostChanges(
-    page,
-    `host.status = { ...${JSON.stringify(shared("unknown_terminal"))}, terminalId: "0190a0b0-0000-7000-8000-0000000000bb" };`,
-  );
-  await expect(win.locator("[data-server-registered]")).toHaveCount(0);
-  await expect(form).toBeVisible();
-  await hostChanges(
-    page,
-    `host.status = ${JSON.stringify(shared("not_registered"))};`,
-  );
-  expect(await calls(page)).toContainEqual([
-    "server_register",
-    { code: "abcd efgh jklm", name: "B 端末" },
-  ]);
+  await expect(win.locator("[data-server-reason]")).not.toContainText("符号");
   await page.keyboard.press("Escape");
 
   // Connected, revoked: the header follows each change while closed.
@@ -476,7 +414,11 @@ test("a shared terminal registers, and the header follows the link without the w
   await expect(entry).toHaveText("server: 未接続");
   await entry.click();
   await expect(win.locator("[data-server-reason]")).toContainText("失効");
-  await expect(win.locator("[data-server-register]")).toBeVisible();
+  await expect(win.locator("[data-server-reason]")).toContainText(
+    "「承認で登録する」で申し込み直してください",
+  );
+  await expect(win.locator("[data-server-register]")).toHaveCount(0);
+  expect((await calls(page)).map(([c]) => c)).not.toContain("server_register");
 });
 
 const fingerprintOf = (n: number) =>
@@ -531,7 +473,7 @@ test("the server terminal listens on the LAN, shows the fingerprint and regenera
   await lan.locator("[data-server-lan-regenerate]").click();
   const confirm = lan.locator("[data-server-lan-regenerate-confirm]");
   await expect(confirm).toContainText(
-    "今つながっている他の端末はすべて切れ、各端末で新しい指紋を入れ直すまで接続しません",
+    "今つながっている他の端末はすべて切れ、各端末で承認で登録し直すまで接続しません",
   );
   expect((await calls(page)).map(([c]) => c)).not.toContain(
     "server_lan_certificate_regenerate",
@@ -603,7 +545,7 @@ test("an unreadable certificate can be regenerated from the screen after confirm
     "証明書のファイルを読めません",
   );
   await expect(lan.locator("[data-server-lan-listen-issue]")).toContainText(
-    "新しい指紋を入れ直すまで接続しません",
+    "承認で登録し直すまで接続しません",
   );
   await lan.locator("[data-server-lan-regenerate]").click();
   await lan.locator("[data-server-lan-regenerate-yes]").click();
@@ -620,22 +562,7 @@ test("a shared terminal refused for a wrong certificate says so everywhere (S9b-
 }) => {
   await mockHost(page, shared("not_registered"));
   const entry = page.locator(".app-header [data-server-entry]");
-  await entry.click();
   const win = page.locator("[data-server-status-window]");
-  const form = win.locator("[data-server-register]");
-  await page.evaluate(() => {
-    (window as any).__serverHost.registerError = {
-      code: "certificate_mismatch",
-      message: "the certificate differs",
-    };
-  });
-  await form.locator("[data-server-register-code]").fill("ABCD-EFGH-JKLM");
-  await form.locator("[data-server-register-name]").fill("B 端末");
-  await form.locator("[data-server-register-submit]").click();
-  await expect(form.locator("[data-server-register-issue]")).toContainText(
-    "接続先の証明書が違います（符号は送っていません）",
-  );
-  await page.keyboard.press("Escape");
 
   await hostChanges(
     page,
@@ -645,7 +572,7 @@ test("a shared terminal refused for a wrong certificate says so everywhere (S9b-
   await expect(entry).toHaveAttribute("title", /接続先の証明書が違います/);
   await entry.click();
   await expect(win.locator("[data-server-reason]")).toHaveText(
-    "接続先の証明書が違います（何も送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。指紋を保存したら、アプリを起動し直すと新しい設定でつながります。",
+    "接続先の証明書が違います（何も送っていません）。server の証明書が替わったときは、Editor の「server」の窓の「承認で登録する」で登録をやり直してください。",
   );
   // A shared terminal has no LAN listener of its own.
   await expect(win.locator("[data-server-lan]")).toHaveCount(0);

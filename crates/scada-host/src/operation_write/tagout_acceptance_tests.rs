@@ -50,11 +50,22 @@ impl Lan {
         }
     }
 
-    /// A shared terminal registered as `name`, holding its key.
+    /// A shared terminal registered as `name` by a pairing (段階 3:
+    /// approved on the server, confirmed on the terminal), holding its key.
     async fn terminal(&self, server: &ServerCore, name: &str) -> TerminalClient {
-        let code = server.issue_enrollment_code().unwrap();
+        let clock: scada_server::PairingClock = std::sync::Arc::new(std::time::Instant::now);
+        let mut pairing = scada_server::TerminalPairing::start(&self.target.url, name, clock())
+            .await
+            .unwrap();
+        let shown = server.pairings().unwrap();
+        let request = shown.iter().find(|p| p.terminal_name == name).unwrap();
+        server.approve_pairing(request.pairing_id).unwrap();
+        let key = pairing
+            .confirm(&clock)
+            .await
+            .expect("registered")
+            .terminal_key;
         let client = HttpClient::new(&self.target).unwrap();
-        let key = client.register(&code, name).await.unwrap().terminal_key;
         TerminalClient::Shared(client.with_key(key))
     }
 }

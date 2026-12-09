@@ -98,32 +98,37 @@ fn a_shared_terminal_reads_the_tags_of_its_server_with_its_key() {
         .unwrap()
         .parse()
         .unwrap();
-    let code = a_app
-        .state::<ServerHost>()
-        .issue_code_for_tests()
-        .expect("a code on the server's terminal");
+    let shared = |dir: &TempDir| {
+        scada_server::save_connection_setting(
+            &dir.0,
+            &scada_server::ConnectionSetting::Shared {
+                url: url.clone(),
+                service_id,
+                certificate_fingerprint: None,
+                terminal_id: None,
+            },
+        )
+        .unwrap();
+    };
 
-    let b_dir = TempDir::new();
-    scada_server::save_connection_setting(
-        &b_dir.0,
-        &scada_server::ConnectionSetting::Shared {
-            url,
-            service_id,
-            certificate_fingerprint: None,
-            terminal_id: None,
-        },
-    )
-    .unwrap();
-    let (b_app, b) = app(&b_dir, AppMode::Editor, "editor");
-    // Not registered yet: nothing is sent, the reason is told.
-    let refused = invoke(&b, "tagout_list", json!({})).unwrap_err();
+    // Not registered: nothing is sent, the reason is told.
+    let c_dir = TempDir::new();
+    shared(&c_dir);
+    let (c_app, c) = app(&c_dir, AppMode::Editor, "editor");
+    let refused = invoke(&c, "tagout_list", json!({})).unwrap_err();
     assert_eq!(refused["code"], json!("not_registered"));
-    invoke(
-        &b,
-        "server_register",
-        json!({"code": code, "name": "B 端末"}),
-    )
-    .unwrap();
+    tauri::async_runtime::block_on(c_app.state::<ServerHost>().stop());
+
+    // Registered by a pairing (段階 3) before it starts.
+    let b_dir = TempDir::new();
+    shared(&b_dir);
+    let keys = crate::mode_tests::paired_keys(&a_app, "B 端末");
+    let (b_app, b) = crate::mode_tests::app_with_keys(&b_dir, AppMode::Editor, "editor", keys);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while invoke(&b, "server_status", json!({})).unwrap()["state"] != json!("connected") {
+        assert!(std::time::Instant::now() < until, "not connected");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 
     let list = invoke(&b, "tagout_list", json!({})).unwrap();
     assert_eq!(list["tags"], json!([tag]));
