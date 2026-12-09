@@ -80,6 +80,22 @@ export interface LanStatus extends LanListen {
   certificateFingerprint?: string;
   /** 保存したが待ち受けられなかった理由（この端末は使える）。 */
   listenError?: { code: string; message: string };
+  /** mDNS の広告（段階 2 D1）。host が広告しないときは無い。 */
+  advertise?: LanAdvertise;
+}
+
+/** mDNS の広告の状態（Rust の `AdvertiseStatus`、段階 2 D1）。 */
+export interface LanAdvertise {
+  state:
+    | "not_listening"
+    | "advertising"
+    | "public_only"
+    | "unknown_network"
+    | "failed";
+  /** 広告している口の数（`advertising` のとき）。 */
+  interfaces?: number;
+  /** mDNS を始められなかった理由（`failed` のとき）。 */
+  message?: string;
 }
 
 /** `server_lan_set` の答え（Rust の `LanApplied`）。 */
@@ -714,6 +730,30 @@ export function lanListenIssueText(lan: LanStatus): string {
   if (lan.listenError?.code === "profile_corrupt")
     return LAN_SETTING_UNREADABLE;
   return LAN_NOT_LISTENING;
+}
+
+/**
+ * mDNS の広告の状態の文（段階 2 D1、端末の接続の設計 §4.2）。広告するのは
+ * プライベートとドメインの網の口だけで、パブリックの網では別の端末から見つから
+ * ないことを知らせる。host が広告しない（`advertise` が無い）ときは null。
+ */
+export function lanAdvertiseText(lan: LanStatus): string | null {
+  const advertise = lan.advertise;
+  if (!advertise) return null;
+  switch (advertise.state) {
+    case "advertising":
+      return `広告中（${advertise.interfaces ?? 0} 個の口。プライベート・ドメインの網だけ）`;
+    case "public_only":
+      return "広告していません: この計算機の網はパブリックだけです。パブリックの網では広告しないので、別の端末からは見つかりません（手入力の URL ではつなげます）。";
+    case "unknown_network":
+      return "広告していません: 網の種類が分かりません（プライベートかドメインと確かめられた口がありません）。別の端末からは見つかりません（手入力の URL ではつなげます）。";
+    case "failed":
+      return "広告していません: mDNS を始められません。別の端末からは見つかりません（手入力の URL ではつなげます）。";
+    case "not_listening":
+      return lan.enabled
+        ? "広告していません（LAN で待ち受けていません）"
+        : "広告していません（LAN の待ち受けが無効）";
+  }
 }
 
 /** `server_lan_set` の成功の分類。 */

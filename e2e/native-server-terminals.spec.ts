@@ -581,3 +581,46 @@ test("a shared terminal refused for a wrong certificate says so everywhere (S9b-
   // A shared terminal has no LAN listener of its own.
   await expect(win.locator("[data-server-lan]")).toHaveCount(0);
 });
+
+test("the server terminal tells whether the LAN listener is advertised over mDNS (段階 2 D1)", async ({
+  page,
+}) => {
+  await mockHost(page, {
+    ...embedded,
+    lan: {
+      enabled: false,
+      address: "0.0.0.0",
+      port: 8740,
+      advertise: { state: "not_listening" },
+    },
+  });
+  await page.locator(".app-header [data-server-entry]").click();
+  const lan = page.locator("[data-server-status-window] [data-server-lan]");
+  const advertise = lan.locator("[data-server-lan-advertise]");
+  await expect(advertise).toHaveText(
+    "広告していません（LAN の待ち受けが無効）",
+  );
+
+  const listening = `{ enabled: true, address: "0.0.0.0", port: 8740, url: "https://0.0.0.0:8740", certificateFingerprint: "${fingerprintOf(1)}"`;
+  await hostChanges(
+    page,
+    `host.status = { ...host.status, lan: ${listening}, advertise: { state: "advertising", interfaces: 1 } } };`,
+  );
+  await expect(advertise).toHaveText(
+    "広告中（1 個の口。プライベート・ドメインの網だけ）",
+  );
+  await hostChanges(
+    page,
+    `host.status = { ...host.status, lan: ${listening}, advertise: { state: "public_only" } } };`,
+  );
+  await expect(advertise).toContainText("パブリックだけです");
+  await expect(advertise).toContainText("別の端末からは見つかりません");
+  await hostChanges(
+    page,
+    `host.status = { ...host.status, lan: ${listening}, advertise: { state: "unknown_network" } } };`,
+  );
+  await expect(advertise).toContainText("網の種類が分かりません");
+  await expect(lan.locator("[data-server-lan-advertise-detail]")).toHaveCount(
+    0,
+  );
+});

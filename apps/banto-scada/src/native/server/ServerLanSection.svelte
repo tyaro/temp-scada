@@ -4,6 +4,7 @@
     LAN_OPERATIONAL,
     lanCertificateUnreadable,
     lanConnectUrl,
+    lanAdvertiseText,
     lanDraftOf,
     lanErrorText,
     lanFromDraft,
@@ -54,6 +55,7 @@
   const connectUrl = $derived(lanConnectUrl(lan));
   const listening = $derived(lan.enabled && !!lan.url);
   const unreadable = $derived(lanCertificateUnreadable(lan));
+  const advertiseText = $derived(lanAdvertiseText(lan));
 
   $effect(() => {
     if (open) {
@@ -123,6 +125,12 @@
           : "有効（待ち受けていない）"
         : "無効（この端末と loopback だけ）"}
     </dd>
+    {#if advertiseText}
+      <dt>mDNS の広告</dt>
+      <dd data-server-lan-advertise data-state={lan.advertise?.state}>
+        {advertiseText}
+      </dd>
+    {/if}
     {#if lan.url}
       <dt>待ち受け</dt>
       <dd class="id" data-server-lan-listen>{lan.url}</dd>
@@ -143,6 +151,11 @@
       {lanListenIssueText(lan)}
     </p>
     <p class="detail">{lan.listenError.message}</p>
+  {/if}
+  {#if lan.advertise?.message}
+    <p class="detail" data-server-lan-advertise-detail>
+      {lan.advertise.message}
+    </p>
   {/if}
   {#if listening}
     <p class="detail" data-server-lan-guide>{lanGuideText(lan)}</p>

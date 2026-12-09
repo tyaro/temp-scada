@@ -32,6 +32,7 @@ import {
   LAN_SETTING_UNREADABLE,
   isBindAddressUrl,
   lanFromDraft,
+  lanAdvertiseText,
   lanGuideText,
   lanOutcome,
   lanOutcomeText,
@@ -429,6 +430,42 @@ describe("the LAN listener of the server terminal (S9b-4b2)", () => {
       expect(lanFromDraft({ enabled: true, address: "0.0.0.0", port })).toEqual(
         { issue: expect.stringContaining("ポート") },
       );
+  });
+
+  it("words the mDNS advertisement in its four states (段階 2 D1)", () => {
+    expect(lanAdvertiseText(lan({}))).toBeNull();
+    expect(
+      lanAdvertiseText(
+        lan({ advertise: { state: "advertising", interfaces: 2 } }),
+      ),
+    ).toBe("広告中（2 個の口。プライベート・ドメインの網だけ）");
+    const publicOnly = lanAdvertiseText(
+      lan({ advertise: { state: "public_only" } }),
+    );
+    expect(publicOnly).toContain("パブリックだけです");
+    expect(publicOnly).toContain("別の端末からは見つかりません");
+    expect(
+      lanAdvertiseText(lan({ advertise: { state: "unknown_network" } })),
+    ).toContain("網の種類が分かりません");
+    expect(
+      lanAdvertiseText(
+        lan({
+          enabled: false,
+          url: undefined,
+          advertise: { state: "not_listening" },
+        }),
+      ),
+    ).toBe("広告していません（LAN の待ち受けが無効）");
+    expect(
+      lanAdvertiseText(
+        lan({ url: undefined, advertise: { state: "not_listening" } }),
+      ),
+    ).toBe("広告していません（LAN で待ち受けていません）");
+    expect(
+      lanAdvertiseText(
+        lan({ advertise: { state: "failed", message: "port 5353" } }),
+      ),
+    ).toContain("mDNS を始められません");
   });
 
   it("does not offer the all-interfaces URL as the address to connect to (#497 owner)", () => {

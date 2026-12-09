@@ -52,10 +52,11 @@
 //! the server's values relay (`runtime_read_start`).
 use scada_host::operation_write::{HubQuery, NoServer, WriteRelay};
 use scada_server::{
-    load_connection_setting, save_connection_setting, CertificateFingerprint, ConnectionMode,
-    ConnectionSetting, EmbeddedHost, EnrollmentCode, HostPaths, HubReader, HubWriter, LanApplied,
-    LanListen, NoServiceHost, ServerError, SharedKeys, TagoutState, TerminalClient, TerminalId,
-    TerminalInfo, TerminalServerStatus, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
+    load_connection_setting, save_connection_setting, AdvertiseSetup, CertificateFingerprint,
+    ConnectionMode, ConnectionSetting, EmbeddedHost, EnrollmentCode, HostPaths, HubReader,
+    HubWriter, LanApplied, LanListen, NoServiceHost, ServerError, SharedKeys, TagoutState,
+    TerminalClient, TerminalId, TerminalInfo, TerminalServerStatus, WindowsTerminalKeys,
+    DEFAULT_LOOPBACK_PORT,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -85,20 +86,33 @@ pub struct ServerHost {
 impl ServerHost {
     /// Launches host 1 from the terminal's data directory. Never fails: an
     /// outcome that is not a running server is reported by `server_status`.
+    /// The LAN listener is advertised over mDNS on the Private and Domain
+    /// networks while it listens (段階 2 D1).
     pub fn launch(terminal_dir: Result<PathBuf, &'static str>) -> Self {
-        Self::launch_with(
+        Self::launch_advertising(
             terminal_dir,
             Arc::new(WindowsTerminalKeys),
             DEFAULT_LOOPBACK_PORT,
+            Some(AdvertiseSetup::platform()),
         )
     }
 
     /// [`Self::launch`] with the key store and the loopback port (`0` picks
-    /// a free one): tests use memory and a free port.
+    /// a free one): tests use memory and a free port, and advertise nothing.
+    #[cfg(test)]
     pub fn launch_with(
         terminal_dir: Result<PathBuf, &'static str>,
         keys: SharedKeys,
         port: u16,
+    ) -> Self {
+        Self::launch_advertising(terminal_dir, keys, port, None)
+    }
+
+    fn launch_advertising(
+        terminal_dir: Result<PathBuf, &'static str>,
+        keys: SharedKeys,
+        port: u16,
+        advertise: Option<AdvertiseSetup>,
     ) -> Self {
         match terminal_dir {
             Ok(dir) => {
@@ -107,6 +121,9 @@ impl ServerHost {
                     terminal_dir: dir.clone(),
                 };
                 let mut host = EmbeddedHost::launch(&paths, &NoServiceHost);
+                if let Some(setup) = advertise {
+                    host.set_advertise(setup);
+                }
                 tauri::async_runtime::block_on(host.start_services(keys, port));
                 Self {
                     lan_serving: AtomicBool::new(host.lan_url().is_some()),
