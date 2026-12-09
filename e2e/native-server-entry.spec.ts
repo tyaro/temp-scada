@@ -238,9 +238,9 @@ test("the setting cannot be changed or saved until the stored one is read (#484)
     "https://scada-a.local:8740",
   );
   await expect(form.locator("[data-server-save]")).toBeEnabled();
-  // The note does not promise that writes stop (#484 owner P1).
+  // Writes of a registered terminal go through the server (relay).
   await expect(form.locator("[data-server-shared-note]")).toContainText(
-    "書込みは止まりません",
+    "server に届かないときは書けません",
   );
   expect(await sets(page)).toEqual([]);
 });
