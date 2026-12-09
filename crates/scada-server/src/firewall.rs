@@ -209,13 +209,84 @@ pub fn add_command(rule: &FirewallRule) -> Option<String> {
     ))
 }
 
-/// The administrator command that removes `rule`: only the rule of its name
-/// AND its group (this app's own), never by display name or a pattern.
+/// The fields that decide whether a rule on this PC is ours. One list for
+/// both the state ([`compare`]) and the remove command ([`remove_command`]),
+/// so the two cannot drift apart.
+pub const OWNERSHIP_FIELDS: [FirewallField; 9] = [
+    FirewallField::Group,
+    FirewallField::Enabled,
+    FirewallField::Direction,
+    FirewallField::Action,
+    FirewallField::Protocol,
+    FirewallField::LocalPort,
+    FirewallField::Profile,
+    FirewallField::Program,
+    FirewallField::RemoteAddress,
+];
+
+/// The PowerShell condition that is true when `field` of the rule read into
+/// `$r` (with `$app`, `$pf`, `$af` its filters) does NOT match `rule`. The same
+/// comparisons as [`compare`]: the group exactly, the rest ignoring case, the
+/// profile as a set, the port and address as exactly one value. `None` when a
+/// value cannot be quoted or `rule` has no program path.
+fn ownership_mismatch(field: FirewallField, rule: &FirewallRule) -> Option<String> {
+    let q = |value: &str| quote_powershell_literal(value);
+    Some(match field {
+        FirewallField::Group => format!("$r.Group -cne {}", q(&rule.group)?),
+        FirewallField::Enabled => "[string]$r.Enabled -ne 'True'".to_owned(),
+        FirewallField::Direction => format!("[string]$r.Direction -ne {}", q(rule.direction)?),
+        FirewallField::Action => format!("[string]$r.Action -ne {}", q(rule.action)?),
+        FirewallField::Protocol => format!("[string]$pf.Protocol -ne {}", q(rule.protocol)?),
+        FirewallField::LocalPort => {
+            let port = rule
+                .local_port
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| ANY.to_owned());
+            format!(
+                "@($pf.LocalPort).Count -ne 1 -or [string]@($pf.LocalPort)[0] -ne {}",
+                q(&port)?
+            )
+        }
+        FirewallField::Profile => {
+            let mut want: Vec<String> = rule.profiles.iter().map(|p| (*p).to_owned()).collect();
+            want.sort_by_key(|p| p.to_ascii_lowercase());
+            format!(
+                "(@(([string]$r.Profile -split ',') | ForEach-Object {{ $_.Trim() }} | Where-Object {{ $_ }} | Sort-Object) -join ',') -ne {}",
+                q(&want.join(","))?
+            )
+        }
+        FirewallField::Program => {
+            format!("[string]$app.Program -ne {}", q(rule.program.as_deref()?)?)
+        }
+        FirewallField::RemoteAddress => format!(
+            "@($af.RemoteAddress).Count -ne 1 -or [string]@($af.RemoteAddress)[0] -ne {}",
+            q(rule.remote_address)?
+        ),
+    })
+}
+
+/// The administrator command that removes `rule`. It reads the rule of this
+/// name at run time and removes it ONLY when exactly one exists and every
+/// field of [`OWNERSHIP_FIELDS`] (group, program = this executable,
+/// direction, action, protocol, port, profile, remote address, enabled)
+/// matches what the add command creates; otherwise it warns and changes
+/// nothing (a rule of another install, or one an administrator changed, is not
+/// ours to remove). One line. `None` without the executable's path (ownership
+/// cannot be told).
 pub fn remove_command(rule: &FirewallRule) -> Option<String> {
     let name = quote_powershell_literal(&rule.name)?;
-    let group = quote_powershell_literal(&rule.group)?;
+    let checks = OWNERSHIP_FIELDS
+        .iter()
+        .map(|field| {
+            let label = serde_json::to_value(field).ok()?;
+            let label = quote_powershell_literal(label.as_str()?)?;
+            let cond = ownership_mismatch(*field, rule)?;
+            Some(format!("if ({cond}) {{ $bad += {label} }}"))
+        })
+        .collect::<Option<Vec<_>>>()?
+        .join("; ");
     Some(format!(
-        "Get-NetFirewallRule -Name {name} -ErrorAction SilentlyContinue | Where-Object {{ $_.Group -eq {group} }} | Remove-NetFirewallRule"
+        "& {{ $ErrorActionPreference = 'Stop'; $n = {name}; try {{ $found = @(Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue); if ($found.Count -eq 0) {{ Write-Warning 'No such rule, so nothing was removed.'; return }}; if ($found.Count -ne 1) {{ Write-Warning 'More than one rule has this name, so nothing was removed.'; return }}; $r = $found[0]; $app = $r | Get-NetFirewallApplicationFilter; $pf = $r | Get-NetFirewallPortFilter; $af = $r | Get-NetFirewallAddressFilter }} catch {{ Write-Warning ('Could not read the rule, so nothing was removed: ' + $_.Exception.Message); return }}; $bad = @(); {checks}; if ($bad.Count -gt 0) {{ Write-Warning ('The rule differs from the one this app creates (' + ($bad -join ', ') + '), so nothing was removed. Check it by hand first.'); return }}; Remove-NetFirewallRule -Name $n }}"
     ))
 }
 
@@ -682,15 +753,70 @@ mod tests {
     }
 
     #[test]
-    fn the_remove_command_removes_only_our_name_in_our_group() {
+    fn the_remove_command_checks_ownership_at_run_time() {
         let [tcp, _] = <[FirewallRule; 2]>::try_from(rules()).unwrap();
-        assert_eq!(
-            remove_command(&tcp).unwrap(),
-            "Get-NetFirewallRule -Name 'dev.tyaro.banto-scada.lan.tcp.program' -ErrorAction SilentlyContinue | Where-Object { $_.Group -eq 'dev.tyaro.banto-scada' } | Remove-NetFirewallRule"
+        let command = remove_command(&tcp).unwrap();
+        assert!(!command.contains('\n'));
+        // Reads the rule of the name, refuses none / several / unreadable.
+        assert!(command.contains("Get-NetFirewallRule -Name $n"));
+        assert!(command.contains("'dev.tyaro.banto-scada.lan.tcp.program'"));
+        assert!(command.contains("$found.Count -ne 1"));
+        assert!(command.contains("catch"));
+        // Every ownership field is checked, with the path quoted.
+        assert!(command
+            .contains(r"[string]$app.Program -ne 'C:\Program Files\Banto SCADA\banto-scada.exe'"));
+        assert!(command.contains("$r.Group -cne 'dev.tyaro.banto-scada'"));
+        assert!(command.contains("[string]$r.Direction -ne 'Inbound'"));
+        assert!(command.contains("[string]$r.Action -ne 'Allow'"));
+        assert!(command.contains("[string]$pf.Protocol -ne 'TCP'"));
+        assert!(command.contains("[string]@($pf.LocalPort)[0] -ne 'Any'"));
+        assert!(command.contains("-ne 'Domain,Private'"));
+        assert!(command.contains("[string]@($af.RemoteAddress)[0] -ne 'LocalSubnet'"));
+        assert!(command.contains("[string]$r.Enabled -ne 'True'"));
+        // It removes by name only after the checks, and only once.
+        assert_eq!(command.matches("Remove-NetFirewallRule").count(), 1);
+        assert!(
+            command.find("$bad.Count -gt 0").unwrap()
+                < command.find("Remove-NetFirewallRule").unwrap()
         );
-        // Removing needs no path.
+        // A path with a quote is doubled; without a path ownership is unknown.
+        let quoted = firewall_rule(ID, Some(r"C:\it's\a.exe"), FirewallRuleKind::LanTcp).unwrap();
+        assert!(remove_command(&quoted)
+            .unwrap()
+            .contains(r"-ne 'C:\it''s\a.exe'"));
         let no_path = firewall_rule(ID, None, FirewallRuleKind::LanTcp).unwrap();
-        assert!(remove_command(&no_path).is_some());
+        assert_eq!(remove_command(&no_path), None);
+    }
+
+    #[test]
+    fn the_remove_command_checks_the_fields_the_status_compares() {
+        // The one list: each field has a check in the command, labelled by its
+        // code, and the status comparison reports exactly these fields.
+        for rule in rules() {
+            let command = remove_command(&rule).unwrap();
+            for field in OWNERSHIP_FIELDS {
+                let label = serde_json::to_value(field).unwrap();
+                assert!(
+                    command.contains(&format!("$bad += '{}'", label.as_str().unwrap())),
+                    "{field:?}"
+                );
+            }
+            let mut all_wrong = present(&rule);
+            all_wrong["group"] = json!("x");
+            all_wrong["enabled"] = json!("False");
+            all_wrong["direction"] = json!("Outbound");
+            all_wrong["action"] = json!("Block");
+            all_wrong["protocol"] = json!("ICMPv4");
+            all_wrong["localPort"] = json!(["1"]);
+            all_wrong["profile"] = json!("Public");
+            all_wrong["program"] = json!(r"D:\other.exe");
+            all_wrong["remoteAddress"] = json!(["Any"]);
+            let mut reported = compare(&rule, &all_wrong).unwrap();
+            let mut listed = OWNERSHIP_FIELDS.to_vec();
+            reported.sort();
+            listed.sort();
+            assert_eq!(reported, listed);
+        }
     }
 
     #[test]

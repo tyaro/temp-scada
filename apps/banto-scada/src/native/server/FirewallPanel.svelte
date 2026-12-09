@@ -7,6 +7,7 @@
     firewallRulePurpose,
     firewallRulesFor,
     firewallRuleTitle,
+    firewallRemoveGuard,
     firewallRuleWarnings,
     firewallStatusText,
     type FirewallHost,
@@ -81,7 +82,7 @@
   <p class="detail">
     アプリは防火壁を変えません。許可するときは、下の命令を「管理者として実行」した
     PowerShell
-    に貼り付けて実行してください。消すときも同じです（このアプリの名前とグループの規則だけを消します）。
+    に貼り付けて実行してください。消すときも同じです（削除の命令は実行時に規則の中身を読み、このアプリが作った規則と全項目が一致したときだけ消します。競合・読めないときは画面から出しません）。
   </p>
   {#if infoIssue}<p class="notice" role="alert" data-firewall-info-issue>
       {infoIssue}
@@ -151,17 +152,24 @@
         </div>
       {/if}
       {#if rule.removeCommand}
+        {@const guard = firewallRemoveGuard(status, statusIssue !== null)}
         <div class="command">
           <span class="label">削除（管理者の PowerShell）</span>
-          <pre
-            class="id"
-            data-firewall-remove-command>{rule.removeCommand}</pre>
+          {#if guard.allowed}
+            <pre
+              class="id"
+              data-firewall-remove-command>{rule.removeCommand}</pre>
+          {/if}
           <button
             type="button"
+            disabled={!guard.allowed}
             onclick={() =>
               void copy(`${rule.kind}:remove`, rule.removeCommand!)}
             data-firewall-copy-remove>削除の命令をコピー</button
           >
+          {#if guard.reason}<p class="detail" data-firewall-remove-blocked>
+              {guard.reason}
+            </p>{/if}
           {#if copied === `${rule.kind}:remove`}<span
               role="status"
               data-firewall-copied>コピーしました</span

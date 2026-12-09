@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createFirewallHost,
   firewallPortText,
+  firewallRemoveGuard,
   firewallProfilesText,
   firewallRemoteText,
   firewallRulesFor,
@@ -94,6 +95,37 @@ describe("firewall rule values", () => {
     // The mDNS rule names its port: only the LocalSubnet note.
     expect(firewallRuleWarnings(mdns)).toHaveLength(1);
     expect(firewallRuleWarnings(mdns)[0]).toContain("ローカル サブネット");
+  });
+});
+
+describe("firewall remove guard", () => {
+  const base = { kind: "mdns" as const, name: mdns.name };
+
+  it("allows the remove command only for a rule read as ours", () => {
+    expect(firewallRemoveGuard({ ...base, state: "present" }, false)).toEqual({
+      allowed: true,
+      reason: null,
+    });
+  });
+
+  it.each([
+    [{ ...base, state: "missing" as const }, false, "削除は要りません"],
+    [
+      { ...base, state: "conflict" as const, mismatches: ["program" as const] },
+      false,
+      "「競合の解消」",
+    ],
+    [
+      { ...base, state: "unknown" as const, reason: "timeout" as const },
+      false,
+      "確かめられないため",
+    ],
+    [null, false, "確かめています"],
+    [{ ...base, state: "present" as const }, true, "読めていない"],
+  ])("refuses with a reason (%#)", (status, failed, reason) => {
+    const guard = firewallRemoveGuard(status, failed);
+    expect(guard.allowed).toBe(false);
+    expect(guard.reason).toContain(reason);
   });
 });
 

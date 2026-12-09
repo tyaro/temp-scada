@@ -346,6 +346,11 @@ test("with no server found, the setting leads to the mDNS firewall rule (段階 
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     MDNS_ADD,
   );
+  // 規則が無いので削除は要らない: コピーできず理由が出る。
+  await expect(rule.locator("[data-firewall-copy-remove]")).toBeDisabled();
+  await expect(rule.locator("[data-firewall-remove-blocked]")).toHaveText(
+    "規則がないので、削除は要りません。",
+  );
   expect(await firewallCalls()).toEqual([
     "server_firewall_info",
     "server_firewall_status",

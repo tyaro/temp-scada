@@ -151,15 +151,15 @@ mod tests {
         assert!(rules[1]["removeCommand"]
             .as_str()
             .unwrap()
-            .ends_with("| Remove-NetFirewallRule"));
+            .contains("Remove-NetFirewallRule -Name $n"));
     }
 
     #[test]
-    fn without_the_path_there_is_no_add_command() {
+    fn without_the_path_there_is_no_add_or_remove_command() {
         let host = FirewallHost::with(Arc::new(|_: &str| unreachable!()), None);
         let info = host.info("dev.tyaro.banto-scada");
         assert!(info.rules.iter().all(|r| r.add_command.is_none()));
-        assert!(info.rules.iter().all(|r| r.remove_command.is_some()));
+        assert!(info.rules.iter().all(|r| r.remove_command.is_none()));
     }
 
     #[test]

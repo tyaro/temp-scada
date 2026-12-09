@@ -691,13 +691,17 @@ test("the server terminal shows the firewall rules, their commands and whether t
     "同じ名前の違う規則があります（違う項目: プログラム・網の種類）。このアプリの規則とみなしません。管理者が中身を確かめてください。",
   );
 
-  await tcp.locator("[data-firewall-copy-remove]").click();
-  await expect(tcp.locator("[data-firewall-copied]")).toHaveText(
-    "コピーしました",
+  // 無い・競合のときは削除の命令をコピーさせず、理由を出す（#525 オーナー）。
+  await expect(tcp.locator("[data-firewall-copy-remove]")).toBeDisabled();
+  await expect(tcp.locator("[data-firewall-remove-blocked]")).toHaveText(
+    "規則がないので、削除は要りません。",
   );
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-    TCP_REMOVE,
+  await expect(tcp.locator("[data-firewall-remove-command]")).toHaveCount(0);
+  await expect(mdns.locator("[data-firewall-copy-remove]")).toBeDisabled();
+  await expect(mdns.locator("[data-firewall-remove-blocked]")).toContainText(
+    "「競合の解消」",
   );
+  await expect(mdns.locator("[data-firewall-remove-command]")).toHaveCount(0);
 
   // Read again: the rule is there now (never told as "reachable").
   await hostChanges(
@@ -713,6 +717,18 @@ test("the server terminal shows the firewall rules, their commands and whether t
   );
   await expect(mdns.locator("[data-firewall-rule-state]")).toHaveText(
     "確かめられません（時間内に読めません）。",
+  );
+  // 規則があるときだけ削除の命令をコピーできる。確かめられないときはできない。
+  await expect(mdns.locator("[data-firewall-copy-remove]")).toBeDisabled();
+  await expect(mdns.locator("[data-firewall-remove-blocked]")).toContainText(
+    "確かめられないため",
+  );
+  await tcp.locator("[data-firewall-copy-remove]").click();
+  await expect(tcp.locator("[data-firewall-copied]")).toHaveText(
+    "コピーしました",
+  );
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    TCP_REMOVE,
   );
   expect((await firewallCalls()).map(([c]) => c)).toEqual([
     "server_firewall_info",

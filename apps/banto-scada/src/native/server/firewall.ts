@@ -179,3 +179,43 @@ export function firewallStatusText(status: FirewallRuleStatus | null): string {
       return `確かめられません（${REASON_NAMES[status.reason] ?? status.reason}）。`;
   }
 }
+
+/**
+ * 削除の命令を出してよいか。命令は実行時にも所有を確かめるが、画面でも「このアプリの規則を
+ * 読めた」ときだけ出す。競合・確かめられない・無い・読み取り中は出さず、理由を返す
+ * （競合は手順書の「競合の解消」へ誘導する）。
+ */
+export function firewallRemoveGuard(
+  status: FirewallRuleStatus | null,
+  statusFailed: boolean,
+): { allowed: boolean; reason: string | null } {
+  if (statusFailed)
+    return {
+      allowed: false,
+      reason:
+        "規則を読めていないため、削除の命令は出しません。確かめ直してください。",
+    };
+  if (!status)
+    return {
+      allowed: false,
+      reason: "規則を確かめています。しばらくお待ちください。",
+    };
+  switch (status.state) {
+    case "present":
+      return { allowed: true, reason: null };
+    case "missing":
+      return { allowed: false, reason: "規則がないので、削除は要りません。" };
+    case "conflict":
+      return {
+        allowed: false,
+        reason:
+          "同じ名前の違う規則があるため、削除の命令は出しません（別のインストール先の規則や、管理者が変えた規則を消さないため）。管理者が中身を確かめて手で直します。手順は防火壁の手順書の「競合の解消」を見てください。",
+      };
+    case "unknown":
+      return {
+        allowed: false,
+        reason:
+          "規則を確かめられないため、削除の命令は出しません。確かめ直すか、手順書の「競合の解消」のとおり管理者が中身を確かめてください。",
+      };
+  }
+}
