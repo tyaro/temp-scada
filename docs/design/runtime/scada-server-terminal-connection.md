@@ -316,6 +316,7 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
    - **設定の保存（3）の失敗**: 新しい鍵を消し、控えを消す。旧い組のまま。同じく端末の id を添えて失効を促す。新しい鍵が消せなければ控えを残し、次の起動で片付ける。
    - **途中で止まったとき**（2 の前後、3 の前後、4 の前）: 起動時に、接続を決める前に控えを読み、設定が指している鍵の名前でない方を消して控えを消す（3 の前なら新しい鍵、3 の後なら旧い鍵）。消せなければ控えを残して次の起動で再び試み、接続は設定が指す組で進める。3 の前に止まった登録は server の一覧には居るので、画面に「前回の登録は完了していません。server で端末 `<terminalId の短い形>` を失効してください」を 1 度出す（控えに端末の id があるので特定できる）。
    - 端末の id の短い形は server の状態の窓の端末の一覧にも出し、運用者が今回の登録だけを特定して失効できるようにする。
+   - **手での設定の保存と古い下書き**（#532 Codex）: 錠は書込みを順に並べるだけなので、登録の保存の前に読んだ下書きを後から保存すると、新しい設定を上書きし、消した旧い鍵を指したままになる。そこで手での保存（`server_connection_set`）は下書きを作った元の `terminalId`（無ければ無し）を添え、錠の中で今の保存と違えば `saved_setting_changed` で断り何も書かない（「設定が別の操作で変わりました。読み直してから保存してください」と読み直しの導線）。画面も申し込みの間（始めた〜終わり）は保存と server の選択を止め、登録できた後は読み直した設定で下書きを作り直す。
 
 7. 端末の側の時間切れは、server の `expiresInSecs` を信じず、端末の時計で申し込みから 2 分とする（偽の server が待ちを延ばせないように）。
 8. 成立の後に接続を始めるのは、**次の起動から**（今の「起動時に 1 回だけ決め、実行中に切り替えない」、S9b §3 の 4）。画面は「登録しました。アプリを起動し直すと接続します」と出す（未決 5.4.11 の 3）。
@@ -338,7 +339,7 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
   - **起動時の照合**: server の core は、承認・失効の口を開ける前に、確定（`*_committed`）も不成立（`*_aborted`）も無い試みの行を `terminals.json` と照らす。登録の試みは、同じ端末の id と鍵の要約の端末が一覧に居れば成立の行を、居なければ不成立の行を、復旧の印を付けて補う。失効の試みは、その端末の `revokedAtMs` があり未記録の印が無ければ成立、それ以外は不成立を補う。続けて未記録の印を補う（上）。照合の行が書けなければ、承認を `record_failed` で拒む（`terminal-log.db` を開けないときと同じ）。失効は拒まず、印つきで効かせる。
   - **失効が効かないときの復旧**: 記録が使えないことでは失効は止まらないので、「失効の失敗を明示し、共有の接続を止めて端末を遮断する」手順は記録の失敗には要らない。残るのは `terminals.json` の保存の失敗（`storage_failed`、置き場が書けない）だけで、そのときは server を止める（アプリを閉じると LAN の待ち受けとすべての接続が閉じる）→ 置き場を書けるように直す → 起動し直して失効し直す。開発・初期設定のフェーズなら LAN の待ち受けを無効にする設定（`server_lan_set`、`lan-listen.json`）もあるが、同じ置き場への保存なので、置き場が書けないときは効かないことがある。
   - こうすると、試みの行を書いた直後の保存の失敗・中断（一覧に居ない → 不成立）と、保存の後・成立の行の前の停止（一覧に居る → 成立）のどちらでも、記録が一覧と食い違ったまま残らない。符号の口（A5 で消す）の登録は記録しない。
-- **誤りの符号**（足すもの）: `pairing_unknown`（無い・token が違う・消えた）、`pairing_expired`、`pairing_refused`、`pairing_locked`、`pairing_busy`、`pairing_mismatch`、端末の側の `pairing_protocol`・`pairing_cleanup_pending`。
+- **誤りの符号**（足すもの）: `pairing_unknown`（無い・token が違う・消えた）、`pairing_expired`、`pairing_refused`、`pairing_locked`、`pairing_busy`、`pairing_mismatch`、端末の側の `pairing_protocol`・`pairing_cleanup_pending`・`saved_setting_changed`（手での設定の保存、§5.4.5）。
 
 #### 5.4.7 画面
 
@@ -499,7 +500,7 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
 実装済み（段階 3 のうち A2、§5.4.5）:
 
 - 端末の側の申し込み（`crates/scada-server/src/pairing_client.rs` の `TerminalPairing`・`TerminalPairings`）。最初の接続は TLS の握手だけ（どの証明書も受け、署名は確かめ、指紋を記録して要求を送らずに閉じる）で、申し込みの `POST` を含む以後の口はすべて受けた指紋に固定した接続で送る（保持する接続を使わず、要求ごとに握手して指紋を確かめる）。別の証明書が出たら `certificate_mismatch` で捨てる。約束と番号は A1 の関数。一致の前の答えに鍵・端末の id・`registered` があれば `pairing_protocol` で捨てる。時間切れは端末の時計で 2 分（server の `expiresInSecs` は使わない）、期限で server に中止を送る。読み取りの `unreachable` は 2 分の間は続ける。同じ server に鍵が受け付けられて接続中なら申し込まない（`already_registered`、§5.4.8。走っている接続の `serviceId` と申し込みの答えの `serviceId` で見る）。
-- 鍵と設定の保存の境界（`crates/scada-server/src/pairing_keys.rs` の `PairingStorage`）。`TerminalKeyStore` を `KeyName`（`serviceId`・端末の id、アカウント `<serviceId>/<terminalId>`、id が無ければ `<serviceId>`）で引き、`delete` を足した。接続の設定の `shared` に `terminalId`。控え `server-connection.keys.json` → 新しい鍵 → 設定（切り替え）→ 旧い鍵の削除 → 控えの削除。失敗の文と `terminalId` の欄に端末の id（末尾 8 桁の短い形は `short_id`）。起動時（`EmbeddedHost::start_services`、接続を決める前）に控えを片付け、切り替わらなかった登録を `unfinished_registration` で返す。片付けられない控えがあれば申し込みも保存も `pairing_cleanup_pending` で止め、控えを上書きしない。保存の手順と手入力の設定の保存（`server_connection_set`）は 1 つの錠の下。
+- 鍵と設定の保存の境界（`crates/scada-server/src/pairing_keys.rs` の `PairingStorage`）。`TerminalKeyStore` を `KeyName`（`serviceId`・端末の id、アカウント `<serviceId>/<terminalId>`、id が無ければ `<serviceId>`）で引き、`delete` を足した。接続の設定の `shared` に `terminalId`。控え `server-connection.keys.json` → 新しい鍵 → 設定（切り替え）→ 旧い鍵の削除 → 控えの削除。失敗の文と `terminalId` の欄に端末の id（末尾 8 桁の短い形は `short_id`）。起動時（`EmbeddedHost::start_services`、接続を決める前）に控えを片付け、切り替わらなかった登録を `unfinished_registration` で返す。片付けられない控えがあれば申し込みも保存も `pairing_cleanup_pending` で止め、控えを上書きしない。保存の手順と手入力の設定の保存（`server_connection_set`）は 1 つの錠の下。手入力の保存は下書きの元の `terminalId`（`expectedTerminalId`）を今の保存と照らし、違えば `saved_setting_changed` で断る（`PairingStorage::save_setting`、試験は `pairing_keys::tests` と src-tauri の `server_tests`、#532 Codex）。画面は申し込みの間は保存を止める（`pairing-request.ts` の `requestHoldsSave`、e2e は `native-server-pairing.spec.ts`）。
 - Tauri の命令 `server_pairing_start`・`server_pairing_state`（申し込みと `unfinished`）・`server_pairing_confirm`・`server_pairing_cancel`（Editor だけ、`require_editor`）と TS の型と呼び出し（`server-status.ts` の `createPairingHost`・`formatPairingNumber`・`shortId`）。画面は A4。
 - 試験: `pairing_client::tests`（本物の core との往復と次の起動での接続、LAN の指紋の保存、すぐ承認して鍵を先に返す偽の server に対して何も保存せず申し込みの口しか送らない、途中で証明書が替わると捨てる、端末の時計の 2 分、旧い登録がある状態からの鍵の保存の失敗・設定の保存の失敗・鍵と設定の間の停止・設定の後の停止・未処理の控えの間の申し込み）、`pairing_keys::tests`（控えを上書きしない、保存の手順を 2 つのスレッドで同時に始めても控えが失われない）、src-tauri の `server_tests::a_terminal_pairs_with_the_server_and_connects_at_the_next_start`、vitest の `server-status.test.ts`。
 

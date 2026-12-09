@@ -128,9 +128,36 @@ impl PairingStorage {
 
     /// Stores a setting typed by hand (`server_connection_set`), under the
     /// same lock, so it never falls between a pairing's steps.
-    pub async fn save_setting(&self, setting: &ConnectionSetting) -> Result<(), ServerError> {
+    ///
+    /// `read_from` is the `terminalId` of the stored setting the screen's
+    /// draft was made from (none for a local setting, one without a
+    /// `terminalId`, or one that could not be read). When the stored setting
+    /// now names another terminal, a pairing stored a new key and setting
+    /// since the draft was read: `saved_setting_changed`, nothing written, so
+    /// an old draft never overwrites the new setting nor points at the key
+    /// the pairing removed (design §5.4.5, #532 Codex).
+    pub async fn save_setting(
+        &self,
+        setting: &ConnectionSetting,
+        read_from: Option<TerminalId>,
+    ) -> Result<(), ServerError> {
         let _guard = self.lock.lock().await;
+        if stored_terminal(&self.dir) != read_from {
+            return Err(ServerError::new(
+                ErrorCode::SavedSettingChanged,
+                "the stored connection setting changed since it was read (a pairing stored a new one); read it again before saving",
+            ));
+        }
         save_connection_setting(&self.dir, setting)
+    }
+}
+
+/// The `terminalId` of the stored setting; none for a local setting, a
+/// first start, or a setting that cannot be read.
+fn stored_terminal(dir: &Path) -> Option<TerminalId> {
+    match read_connection_setting(dir).ok().flatten() {
+        Some(ConnectionSetting::Shared { terminal_id, .. }) => terminal_id,
+        _ => None,
     }
 }
 

@@ -221,7 +221,12 @@ export interface ServerHost {
 /** Editor だけの操作（接続の設定・登録・符号の発行・失効）。 */
 export interface ServerSettingsHost {
   get(): Promise<ConnectionSettingView>;
-  set(setting: ConnectionSetting): Promise<void>;
+  /**
+   * 手で入れた設定を保存する。`readFrom` は下書きを作った元（読んだ時点の保存の
+   * `terminalId`、無ければ null）。今の保存が別の端末の id を指していれば（承認の
+   * 登録が保存した）、host は `saved_setting_changed` で断り何も書かない（#532 Codex）。
+   */
+  set(setting: ConnectionSetting, readFrom: string | null): Promise<void>;
   /** この（共有の）端末を、server の端末で出した符号で登録する。 */
   register(code: string, name: string): Promise<{ terminalId: string }>;
   /** 登録の符号を出す（server の端末）。前の符号は使えなくなる。 */
@@ -370,8 +375,11 @@ export function createServerHost(invoke: Invoke, listen: Listen): ServerHost {
 export function createServerSettingsHost(invoke: Invoke): ServerSettingsHost {
   return {
     get: () => invoke<ConnectionSettingView>("server_connection_get"),
-    set: async (setting) => {
-      await invoke("server_connection_set", { setting });
+    set: async (setting, readFrom) => {
+      await invoke("server_connection_set", {
+        setting,
+        expectedTerminalId: readFrom,
+      });
     },
     register: (code, name) =>
       invoke<{ terminalId: string }>("server_register", { code, name }),
@@ -558,23 +566,36 @@ export const EMPTY_DRAFT: ConnectionDraft = {
   certificateFingerprint: "",
 };
 
+/** 保存した（保存できた）設定の、承認で登録した端末（下書きの `terminal`）。 */
+export function terminalOf(
+  setting: ConnectionSetting | undefined,
+): ConnectionDraft["terminal"] {
+  return setting?.mode === "shared" && setting.terminalId
+    ? { serviceId: setting.serviceId, terminalId: setting.terminalId }
+    : undefined;
+}
+
+/**
+ * 下書きを作った元（読んだ・保存できた設定の `terminalId`、無ければ null）。手での
+ * 保存に添え、host が今の保存と照らす（承認の登録が後から保存した設定を、古い
+ * 下書きで上書きしない。#532 Codex）。
+ */
+export function draftReadFrom(draft: ConnectionDraft): string | null {
+  return draft.terminal?.terminalId ?? null;
+}
+
 export function draftOf(view: ConnectionSettingView): ConnectionDraft {
   const setting = view.setting;
-  if (setting?.mode === "shared")
+  if (setting?.mode === "shared") {
+    const terminal = terminalOf(setting);
     return {
       mode: "shared",
       url: setting.url,
       serviceId: setting.serviceId,
       certificateFingerprint: setting.certificateFingerprint ?? "",
-      ...(setting.terminalId
-        ? {
-            terminal: {
-              serviceId: setting.serviceId,
-              terminalId: setting.terminalId,
-            },
-          }
-        : {}),
+      ...(terminal ? { terminal } : {}),
     };
+  }
   if (setting?.mode === "local") return { ...EMPTY_DRAFT, mode: "local" };
   return { ...EMPTY_DRAFT };
 }
@@ -658,6 +679,15 @@ export function settingFromDraft(
   return { setting: { ...setting, certificateFingerprint: fingerprint } };
 }
 
+/** 手での保存を host が断った（読んだ後に承認の登録が設定を保存した。#532 Codex）。 */
+export const SAVED_SETTING_CHANGED_TEXT =
+  "接続の設定が別の操作（承認の登録）で変わったため、保存しませんでした。保存した設定を読み直してから、入れ直して保存してください。";
+
+/** 手での保存の誤りが `saved_setting_changed` か（読み直しの導線を出す）。 */
+export function savedSettingChanged(error: unknown): boolean {
+  return errorCode(error) === "saved_setting_changed";
+}
+
 /** `server_connection_set`・`server_connection_get` の誤りの文。 */
 export function settingErrorText(error: unknown): string {
   const code = errorCode(error);
@@ -670,6 +700,8 @@ export function settingErrorText(error: unknown): string {
       return "接続の設定のファイルを読めません。設定し直して保存すると置き換えます。";
     case "storage_failed":
       return "接続の設定を保存できませんでした。";
+    case "saved_setting_changed":
+      return SAVED_SETTING_CHANGED_TEXT;
     case "editorOnly":
       return "接続の設定は Editor でだけ変えられます。";
     default:

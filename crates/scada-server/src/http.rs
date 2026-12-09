@@ -172,7 +172,9 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         ErrorCode::PairingExpired => StatusCode::GONE,
         ErrorCode::PairingRefused | ErrorCode::PairingMismatch => StatusCode::CONFLICT,
         // The terminal's own codes; the server never answers them.
-        ErrorCode::PairingProtocol | ErrorCode::PairingCleanupPending => StatusCode::CONFLICT,
+        ErrorCode::PairingProtocol
+        | ErrorCode::PairingCleanupPending
+        | ErrorCode::SavedSettingChanged => StatusCode::CONFLICT,
         ErrorCode::PairingLocked => StatusCode::TOO_MANY_REQUESTS,
         ErrorCode::PairingBusy => StatusCode::SERVICE_UNAVAILABLE,
         ErrorCode::AuthUnavailable => StatusCode::FORBIDDEN,

@@ -496,6 +496,28 @@ fn a_terminal_pairs_with_the_server_and_connects_at_the_next_start() {
         let stored = invoke(&b, "server_connection_get", json!({})).unwrap();
         assert_eq!(stored["setting"]["mode"], json!("shared"));
         assert_eq!(stored["setting"]["terminalId"], id);
+        // #532 Codex: a draft read before the pairing (local, no terminal)
+        // is refused; the stored setting stays (the next start connects
+        // with it). One read from the stored setting is saved.
+        let refused = invoke(
+            &b,
+            "server_connection_set",
+            json!({"setting": {"mode": "local"}}),
+        )
+        .unwrap_err();
+        assert_eq!(refused["code"], json!("saved_setting_changed"), "{refused}");
+        assert_eq!(
+            invoke(&b, "server_connection_get", json!({})).unwrap(),
+            stored
+        );
+        assert_eq!(
+            invoke(
+                &b,
+                "server_connection_set",
+                json!({"setting": stored["setting"], "expectedTerminalId": id}),
+            ),
+            Ok(Value::Null)
+        );
         // Still local until the next start (S9b §3 の 4).
         assert_eq!(status(&b)["mode"], json!("local"));
         tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());

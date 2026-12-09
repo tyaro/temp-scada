@@ -131,6 +131,10 @@ pub enum ErrorCode {
     /// The terminal side (design §5.4.5): the clean-up of an earlier
     /// registration's keys is not done, so a new one is not started.
     PairingCleanupPending,
+    /// The terminal side (design §5.4.5, #532 Codex): the stored connection
+    /// setting is not the one a setting typed by hand was read from (a
+    /// pairing stored a new one meanwhile). Nothing was written.
+    SavedSettingChanged,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -183,6 +187,7 @@ impl ErrorCode {
             Self::PairingMismatch => "pairing_mismatch",
             Self::PairingProtocol => "pairing_protocol",
             Self::PairingCleanupPending => "pairing_cleanup_pending",
+            Self::SavedSettingChanged => "saved_setting_changed",
             Self::Internal => "internal",
         }
     }

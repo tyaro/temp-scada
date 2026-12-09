@@ -4,7 +4,9 @@ import {
   PairingRequest,
   registeredText,
   requestErrorText,
+  requestHoldsSave,
   requestLeftText,
+  SAVE_HELD_TEXT,
   requestNumberShown,
   requestSecondsLeft,
   requestStage,
@@ -401,5 +403,51 @@ describe("the pairing request's operations (段階 3 A4)", () => {
     await request.poll();
     await settle();
     expect(h.calls.filter(([c]) => c === "state").length).toBe(2);
+  });
+
+  it("holds a manual save of the setting while the pairing goes on (#532 Codex)", async () => {
+    expect(requestHoldsSave(null)).toBe(false);
+    const h = heldHost();
+    const request = new PairingRequest(h.host, () => {});
+    expect(requestHoldsSave(request.state)).toBe(false);
+    const starting = request.start("https://192.0.2.7:8740", "B");
+    expect(requestHoldsSave(request.state)).toBe(true);
+    h.take("start").resolve(view({ attempt: 3 }));
+    await starting;
+    expect(requestHoldsSave(request.state)).toBe(true);
+    const confirming = request.confirm();
+    expect(requestHoldsSave(request.state)).toBe(true);
+    h.take("confirm").resolve(view({ attempt: 3, phase: "confirmed" }));
+    await confirming;
+    // Confirmed: the host may store the key and setting at any read.
+    expect(requestHoldsSave(request.state)).toBe(true);
+    const polling = request.poll();
+    h.take("state").resolve({
+      pairing: view({
+        attempt: 3,
+        phase: "registered",
+        terminalId: TERMINAL_ID,
+      }),
+    });
+    await polling;
+    // Registered: the window reads the stored setting again (it holds the save).
+    expect(requestHoldsSave(request.state)).toBe(false);
+
+    // Failed, cancelled and replaced ends hold nothing.
+    const again = request.start("https://192.0.2.7:8740", "B");
+    h.take("start").resolve(view({ attempt: 4 }));
+    await again;
+    const read = request.poll();
+    h.take("state").resolve({ pairing: view({ attempt: 5 }) });
+    await read;
+    expect(request.state.replaced).toBe(true);
+    expect(requestHoldsSave(request.state)).toBe(false);
+    const third = request.start("https://192.0.2.7:8740", "B");
+    h.take("start").resolve(view({ attempt: 6, phase: "failed" }));
+    await third;
+    expect(requestHoldsSave(request.state)).toBe(false);
+    expect(SAVE_HELD_TEXT).toBe(
+      "承認の申し込みの間は保存できません。登録できるか、中止してから保存してください。",
+    );
   });
 });

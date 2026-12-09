@@ -27,6 +27,7 @@ async function mockHost(page: Page) {
         confirms: [] as number[],
         cancels: [] as number[],
         stateReads: 0,
+        sets: [] as any[],
         /** Hold the next read / confirm / cancel until released. */
         holdState: false,
         holdConfirm: false,
@@ -91,6 +92,16 @@ async function mockHost(page: Page) {
                 };
               case "server_connection_get":
                 return host.stored;
+              case "server_connection_set": {
+                // `PairingStorage::save_setting`: refused when the stored
+                // setting is not the one the draft was read from (#532 Codex).
+                host.sets.push(args);
+                const now = host.stored.setting?.terminalId ?? null;
+                if ((args?.expectedTerminalId ?? null) !== now)
+                  throw { code: "saved_setting_changed", message: "changed" };
+                host.stored = { setting: args?.setting };
+                return null;
+              }
               case "server_discover_start":
               case "server_discover_list":
                 return {
@@ -283,6 +294,100 @@ test("a found server is asked, the number is compared only once both screens sho
   await expect(request.locator("[data-pairing-request-start]")).toHaveText(
     "申し込み直す",
   );
+});
+
+const OLD_TERMINAL_ID = "0190a0b0-0000-7000-8000-0000000000aa";
+const FINGERPRINT = `${"AB:".repeat(31)}AB`;
+const storedWith = (terminalId: string) =>
+  `host.stored = { setting: { mode: "shared", url: "${URL_A}", serviceId: "${SERVICE_ID}", certificateFingerprint: "${FINGERPRINT}", terminalId: "${terminalId}" } };`;
+
+test("the setting is not saved by hand while a pairing goes on, and an old draft never overwrites the registration (#532 Codex)", async ({
+  page,
+}) => {
+  await mockHost(page);
+  // Registered once already: the draft is read from the old terminal.
+  const { win, request } = await openRequest(page, storedWith(OLD_TERMINAL_ID));
+  const save = win.locator("[data-server-save]");
+  await expect(win.locator("[data-server-setting-terminal]")).toContainText(
+    OLD_TERMINAL_ID,
+  );
+  await expect(save).toBeEnabled();
+  await expect(win.locator("[data-server-save-held]")).toHaveCount(0);
+
+  await request.locator("[data-pairing-request-name]").fill("2 号機");
+  await request.locator("[data-pairing-request-start]").click();
+  const view = request.locator("[data-pairing-request-view]");
+  await expect(view).toBeVisible();
+  // While the pairing goes on: no save (nor Enter in a field), with the reason.
+  await expect(save).toBeDisabled();
+  await expect(win.locator("[data-server-save-held]")).toHaveText(
+    "承認の申し込みの間は保存できません。登録できるか、中止してから保存してください。",
+  );
+  await expect(win.locator("[data-server-mode-local]")).toBeDisabled();
+  await win.locator("[data-server-service-id-input]").press("Enter");
+  await reveal(page);
+  await view.locator("[data-pairing-request-confirm]").click();
+  await expect(view).toHaveAttribute("data-stage", "confirmed");
+  await expect(save).toBeDisabled();
+  expect(await hostValue(page, "sets")).toEqual([]);
+
+  // The host stores the new pair (the old key is removed).
+  await onHost(
+    page,
+    `${storedWith(TERMINAL_ID)}
+     Object.assign(host.pairing, { phase: "registered", serverState: "registered", secondsLeft: 0, terminalId: "${TERMINAL_ID}" });`,
+  );
+  await expect(view).toHaveAttribute("data-stage", "registered");
+  // The draft is made again from the stored setting.
+  await expect(win.locator("[data-server-setting-terminal]")).toContainText(
+    TERMINAL_ID,
+  );
+  await expect(win.locator("[data-server-save-held]")).toHaveCount(0);
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(win.locator("[data-server-saved]")).toBeVisible();
+  const sets = await hostValue<any[]>(page, "sets");
+  expect(sets).toHaveLength(1);
+  expect(sets[0].expectedTerminalId).toBe(TERMINAL_ID);
+  expect(sets[0].setting.terminalId).toBe(TERMINAL_ID);
+  expect((await hostValue<any>(page, "stored")).setting.terminalId).toBe(
+    TERMINAL_ID,
+  );
+});
+
+test("a save from a draft read before another registration is refused, and reading again lets it save (#532 Codex)", async ({
+  page,
+}) => {
+  await mockHost(page);
+  const { win } = await openRequest(page, storedWith(OLD_TERMINAL_ID));
+  await expect(win.locator("[data-server-setting-terminal]")).toContainText(
+    OLD_TERMINAL_ID,
+  );
+  // Stored meanwhile without telling the window (as a registration that
+  // was not seen on this screen).
+  await onHost(page, storedWith(TERMINAL_ID));
+  await win.locator("[data-server-save]").click();
+  await expect(win.locator("[data-server-save-issue]")).toHaveText(
+    "接続の設定が別の操作（承認の登録）で変わったため、保存しませんでした。保存した設定を読み直してから、入れ直して保存してください。",
+  );
+  expect((await hostValue<any>(page, "stored")).setting.terminalId).toBe(
+    TERMINAL_ID,
+  );
+  await expect(win.locator("[data-server-saved]")).toHaveCount(0);
+
+  await win.locator("[data-server-setting-reload]").click();
+  await expect(win.locator("[data-server-setting-terminal]")).toContainText(
+    TERMINAL_ID,
+  );
+  await expect(win.locator("[data-server-save-issue]")).toHaveCount(0);
+  await expect(win.locator("[data-server-setting-reload]")).toHaveCount(0);
+  await win.locator("[data-server-save]").click();
+  await expect(win.locator("[data-server-saved]")).toBeVisible();
+  const sets = await hostValue<any[]>(page, "sets");
+  expect(sets.map((s) => s.expectedTerminalId)).toEqual([
+    OLD_TERMINAL_ID,
+    TERMINAL_ID,
+  ]);
 });
 
 for (const [label, end, text] of [

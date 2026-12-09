@@ -11,6 +11,7 @@
     REQUEST_QUESTION,
     requestHiccupText,
     requestLeftText,
+    requestHoldsSave,
     requestNumberShown,
     requestSecondsLeft,
     requestStage,
@@ -33,6 +34,7 @@
     url,
     disabled = false,
     onregistered,
+    onholding,
   }: {
     open: boolean;
     host: PairingHost;
@@ -41,6 +43,8 @@
     disabled?: boolean;
     /** 登録（鍵と設定の保存）が済んだ。設定を読み直す。 */
     onregistered: () => void;
+    /** 手での保存を止めるか（申し込みの間。#532 Codex）が変わった。 */
+    onholding: (holding: boolean) => void;
   } = $props();
 
   let name = $state("");
@@ -72,7 +76,16 @@
     else untrack(() => request.close());
   });
 
-  onDestroy(() => request.close());
+  onDestroy(() => {
+    request.close();
+    onholding(false);
+  });
+
+  const holding = $derived(requestHoldsSave(current));
+  $effect(() => {
+    const held = holding;
+    untrack(() => onholding(held));
+  });
 
   $effect(() => {
     if (!open) return;

@@ -304,6 +304,20 @@ export function needsPolling(state: RequestState): boolean {
 }
 
 /**
+ * 接続の設定の手での保存を止めるか（#532 Codex）: 申し込み・一致・中止の途中と、
+ * 画面の申し込みが続いている間。登録（鍵と設定の保存）はこの間に host で起きるので、
+ * 読んだ時点の下書きを保存させない。登録できた後は、親が設定を読み直す間
+ * （読込み中）に止める。
+ */
+export function requestHoldsSave(state: RequestState | null): boolean {
+  if (!state) return false;
+  return state.starting || state.acting || needsPolling(state);
+}
+
+export const SAVE_HELD_TEXT =
+  "承認の申し込みの間は保存できません。登録できるか、中止してから保存してください。";
+
+/**
  * 申し込みの操作と、答えの書き戻しの守り。画面（Svelte）はこれの状態を写すだけ。
  */
 export class PairingRequest {

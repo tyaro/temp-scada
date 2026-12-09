@@ -449,17 +449,22 @@ pub fn server_connection_get(
 
 /// Stores the setting under the pairing's storing lock, so a setting typed
 /// by hand never falls between a pairing's steps (design §5.4.5).
+/// `expected_terminal_id` is the `terminalId` of the stored setting the
+/// draft was read from (absent when it had none); when the stored setting
+/// names another terminal now (a pairing stored one meanwhile), the save is
+/// refused with `saved_setting_changed` and nothing is written (#532 Codex).
 #[tauri::command]
 pub async fn server_connection_set(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
     setting: ConnectionSetting,
+    expected_terminal_id: Option<TerminalId>,
 ) -> Result<(), Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
     server
         .pairings()?
         .storage()
-        .save_setting(&setting)
+        .save_setting(&setting, expected_terminal_id)
         .await
         .map_err(Guarded::Inner)
 }
