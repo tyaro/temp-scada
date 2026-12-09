@@ -137,8 +137,16 @@ export interface TerminalInfo {
 
 /** `server_terminal_revoke` の答え（Rust の `Revocation`）。 */
 export interface Revocation {
-  /** 失効を端末の記録に残せたか。`false` でも失効は効いている。 */
+  /**
+   * 端末の記録がこの失効の確定の行を持つか。`false` でも失効は効いている
+   * （#527 オーナー）。
+   */
   logged: boolean;
+  /**
+   * `logged: false` のとき、記録に試みの行があり起動時の照合が確定の行を
+   * 補うなら `true`。`false` なら `terminals.json` の未記録の印から補う。
+   */
+  settlesAtStart: boolean;
 }
 
 /** `server_relay_records` の 1 行（Rust の `RelayRecord`、S9b-5c）。新しい順。 */

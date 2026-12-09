@@ -145,12 +145,17 @@ fn is_false(value: &bool) -> bool {
 }
 
 /// What a revocation answers (#527 owner): the terminal is revoked either
-/// way; `logged` is `false` when the terminal log could not keep it, and
-/// the row is added once the log can be written.
+/// way. `logged` is `true` only when the terminal log holds the
+/// revocation's `revoke_committed` row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Revocation {
     pub logged: bool,
+    /// With `logged: false`: the log holds the revocation's attempt row,
+    /// and the start-up check adds the committed row. `false` otherwise:
+    /// `terminals.json` keeps the unlogged mark, and the row is added at
+    /// the next start or before the next logged change.
+    pub settles_at_start: bool,
 }
 
 #[derive(Debug)]
@@ -196,6 +201,9 @@ pub(crate) struct NewKey {
 pub(crate) struct Entry<'a> {
     pub key_hash: &'a str,
     pub revoked: bool,
+    /// `revokedAtMs`: with the terminal's id, names the revocation in the
+    /// terminal log (#527 owner).
+    pub revoked_at_ms: Option<u64>,
     /// Revoked without a row of the terminal log (#527 owner).
     pub revoke_unlogged: bool,
 }
@@ -267,6 +275,7 @@ impl Registry {
         self.terminals.iter().find(|t| t.id == id).map(|t| Entry {
             key_hash: &t.key_hash,
             revoked: t.revoked_at_ms.is_some(),
+            revoked_at_ms: t.revoked_at_ms,
             revoke_unlogged: t.revoke_unlogged,
         })
     }

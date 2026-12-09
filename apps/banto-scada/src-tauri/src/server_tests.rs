@@ -284,7 +284,8 @@ fn a_shared_terminal_registers_with_a_code_from_the_server_terminal() {
     assert_eq!(listed[0]["name"], json!("B 端末"));
     assert_eq!(
         invoke(&a, "server_terminal_revoke", json!({"id": id})),
-        Ok(Value::Null)
+        // The terminal log keeps the revocation's committed row (#527).
+        Ok(json!({"logged": true, "settlesAtStart": false}))
     );
     let listed = invoke(&a, "server_terminals", json!({})).unwrap();
     assert!(listed[0]["revokedAtMs"].is_u64());
