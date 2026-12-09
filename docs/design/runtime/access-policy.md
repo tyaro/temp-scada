@@ -62,7 +62,7 @@ Banto の認証・ユーザー管理・セッション管理の既存 API と ba
 
 Hub の最初の管理者は `create-admin` で作る（`BANTO_ALLOW_SETUP`・`POST /api/auth/setup` は 2026-11-25 に撤去）。ローカル管理モードは `POST /api/auth/grant/localAdmin`・`GET /api/local-admin/status` で、旧 URL（`/api/commissioning/status`・`/api/auth/grant/commissioning`）の別名は無い。Hub 運用ガイドの写しが古い件は[開発計画](../../project/development-plan.md)に記録した。
 
-未決（#480 の P6b で決める）:
+未決（#480 の P6b で決める。推奨案は[警報サーバーとのつなぎ方](alarm-server-connection.md)§9 の Q2・Q4・Q5・Q10・Q11、回答待ち）:
 
 - ログインの小窓に Banto の共通部品を使えるか。
 - Hub への書込みを将来人ごとにするか（今は host で権限を確かめ、名前を自己申告で渡す方向）。
