@@ -6,6 +6,9 @@ import {
   type RelayRecord,
   createServerHost,
   createServerSettingsHost,
+  createPairingHost,
+  formatPairingNumber,
+  shortId,
   expiryText,
   needsRegistration,
   operationErrorText,
@@ -265,6 +268,59 @@ describe("the connection setting form", () => {
       ["server_lan_set", { setting: lan }],
       ["server_lan_certificate_regenerate", undefined],
     ]);
+  });
+});
+
+describe("the pairing (段階 3 A2)", () => {
+  it("calls the four commands with their argument names", async () => {
+    const calls: unknown[] = [];
+    const view = {
+      phase: "comparing",
+      number: "012345",
+      serverName: "server-1",
+      serviceShort: "00000001",
+      serverState: "awaiting_approval",
+      secondsLeft: 120,
+    };
+    const pairing = createPairingHost(
+      async <T>(command: string, args?: Record<string, unknown>) => {
+        calls.push([command, args]);
+        return (
+          command === "server_pairing_state" ? { pairing: view } : view
+        ) as T;
+      },
+    );
+    expect(await pairing.start("https://192.168.0.10:8740", "B")).toEqual(view);
+    expect(await pairing.state()).toEqual({ pairing: view });
+    expect(await pairing.confirm()).toEqual(view);
+    await pairing.cancel();
+    expect(calls).toEqual([
+      ["server_pairing_start", { url: "https://192.168.0.10:8740", name: "B" }],
+      ["server_pairing_state", undefined],
+      ["server_pairing_confirm", undefined],
+      ["server_pairing_cancel", undefined],
+    ]);
+    expect(
+      createServerSettingsHost(async <T>() => null as T).pairing,
+    ).toBeDefined();
+  });
+
+  it("shows the number in two groups and ids by their last 8 digits", () => {
+    expect(formatPairingNumber("012345")).toBe("012 345");
+    expect(formatPairingNumber("12")).toBe("12");
+    expect(shortId(SERVICE_ID)).toBe(SERVICE_ID.slice(-8));
+  });
+
+  it("keeps the terminalId of a paired setting when it is stored again", () => {
+    const paired = {
+      mode: "shared",
+      url: "http://127.0.0.1:8731",
+      serviceId: SERVICE_ID,
+      terminalId: "0190a0b0-0000-7000-8000-0000000000aa",
+    } as const;
+    const draft = draftOf({ setting: paired });
+    expect(draft.terminalId).toBe(paired.terminalId);
+    expect(settingFromDraft(draft)).toEqual({ setting: paired });
   });
 });
 

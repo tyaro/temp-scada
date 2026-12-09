@@ -21,6 +21,14 @@
 //!   server's relay record (`relay.db`), read-only; `not_embedded` on a
 //!   shared terminal.
 //!
+//! 段階 3 A2: this terminal pairs with a server by comparing numbers
+//! (`server_pairing_start` / `_state` / `_confirm` / `_cancel`, Editor
+//! only, [`scada_server::TerminalPairings`]). The webview sees the number,
+//! the server's name, the short `serviceId`, the states and the seconds
+//! left; never the nonces, the token, the key or the fingerprint. The key
+//! and the setting are stored only after the user's confirmation, and the
+//! connection uses them from the next start.
+//!
 //! S9b-3b2: [`start_events`] tells both windows when the view may have
 //! changed ([`STATUS_CHANGED_EVENT`], no payload): the shared link's state
 //! (connected, disconnected, revoked) and the embedded core's terminal list.
@@ -52,11 +60,11 @@
 //! the server's values relay (`runtime_read_start`).
 use scada_host::operation_write::{HubQuery, NoServer, WriteRelay};
 use scada_server::{
-    load_connection_setting, save_connection_setting, AdvertiseSetup, CertificateFingerprint,
-    ConnectionMode, ConnectionSetting, EmbeddedHost, EnrollmentCode, HostPaths, HubReader,
-    HubWriter, LanApplied, LanListen, NoServiceHost, ServerError, SharedKeys, TagoutState,
-    TerminalClient, TerminalId, TerminalInfo, TerminalServerStatus, WindowsTerminalKeys,
-    DEFAULT_LOOPBACK_PORT,
+    load_connection_setting, AdvertiseSetup, CertificateFingerprint, ConnectionMode,
+    ConnectionSetting, EmbeddedHost, EnrollmentCode, HostPaths, HubReader, HubWriter, LanApplied,
+    LanListen, NoServiceHost, PairingView, ServerError, ServiceId, SharedKeys, TagoutState,
+    TerminalClient, TerminalId, TerminalInfo, TerminalPairings, TerminalServerState,
+    TerminalServerStatus, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -81,6 +89,9 @@ pub struct ServerHost {
     /// Runtime's Hub connection and Editor's explicit application, PR-E2);
     /// Editor's Hub tries never touch it.
     applied: std::sync::Mutex<Option<Arc<scada_host::AppliedHubRead>>>,
+    /// This terminal's pairing and the storing of its key and setting
+    /// (段階 3 A2); `None` without a data directory.
+    pairings: Option<TerminalPairings>,
 }
 
 impl ServerHost {
@@ -124,6 +135,7 @@ impl ServerHost {
                 if let Some(setup) = advertise {
                     host.set_advertise(setup);
                 }
+                let pairings = TerminalPairings::new(dir.clone(), keys.clone());
                 tauri::async_runtime::block_on(host.start_services(keys, port));
                 Self {
                     lan_serving: AtomicBool::new(host.lan_url().is_some()),
@@ -131,6 +143,7 @@ impl ServerHost {
                     terminal_dir: Some(dir),
                     unavailable: None,
                     applied: Default::default(),
+                    pairings: Some(pairings),
                 }
             }
             Err(reason) => Self {
@@ -139,6 +152,7 @@ impl ServerHost {
                 unavailable: Some(reason),
                 lan_serving: AtomicBool::new(false),
                 applied: Default::default(),
+                pairings: None,
             },
         }
     }
@@ -275,6 +289,34 @@ impl ServerHost {
         tauri::async_runtime::block_on(host.register(&EnrollmentCode::new(code), "test"))
     }
 
+    /// Approves the server's first pairing, as its operator would (A3
+    /// makes the command), for the tests.
+    #[cfg(test)]
+    pub(crate) fn approve_first_pairing_for_tests(&self) {
+        let host = tauri::async_runtime::block_on(self.host.read());
+        let core = host.as_ref().and_then(EmbeddedHost::core).unwrap();
+        let first = core.pairings().unwrap()[0].pairing_id;
+        core.approve_pairing(first).unwrap();
+    }
+
+    fn pairings(&self) -> Result<&TerminalPairings, Guarded<ServerError>> {
+        self.pairings
+            .as_ref()
+            .ok_or_else(|| guarded_host_error(self))
+    }
+
+    /// The `serviceId` of the server this terminal is connected to with an
+    /// accepted key (design §5.4.8: no pairing with it again).
+    async fn connected_service(&self) -> Option<ServiceId> {
+        let host = self.host.read().await;
+        let status = host.as_ref()?.status().await;
+        if status.state == TerminalServerState::Connected {
+            status.target.map(|t| t.service_id)
+        } else {
+            None
+        }
+    }
+
     fn missing(&self) -> ServerError {
         ServerError::new(
             scada_server::ErrorCode::StorageFailed,
@@ -387,20 +429,92 @@ pub fn server_connection_get(
     })
 }
 
+/// Stores the setting under the pairing's storing lock, so a setting typed
+/// by hand never falls between a pairing's steps (design §5.4.5).
 #[tauri::command]
-pub fn server_connection_set(
+pub async fn server_connection_set(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
     setting: ConnectionSetting,
 ) -> Result<(), Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
-    let dir = server.dir().map_err(|reason| {
-        Guarded::Inner(ServerError::new(
-            scada_server::ErrorCode::StorageFailed,
-            reason,
-        ))
-    })?;
-    save_connection_setting(dir, &setting).map_err(Guarded::Inner)
+    server
+        .pairings()?
+        .storage()
+        .save_setting(&setting)
+        .await
+        .map_err(Guarded::Inner)
+}
+
+/// Asks the server at `url` for a pairing as `name` (段階 3 A2). Not while
+/// the last registration's clean-up is pending (`pairing_cleanup_pending`)
+/// or while connected to that server with an accepted key
+/// (`already_registered`).
+#[tauri::command]
+pub async fn server_pairing_start(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+    url: String,
+    name: String,
+) -> Result<PairingView, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let connected = server.connected_service().await;
+    server
+        .pairings()?
+        .start(&url, &name, connected)
+        .await
+        .map_err(Guarded::Inner)
+}
+
+/// The pairing read from the server, and a registration an earlier start
+/// left unfinished (to revoke on the server, design §5.4.5).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingSnapshot {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pairing: Option<PairingView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unfinished: Option<TerminalId>,
+}
+
+#[tauri::command]
+pub async fn server_pairing_state(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+) -> Result<PairingSnapshot, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let pairing = server.pairings()?.state().await;
+    let unfinished = server
+        .host
+        .read()
+        .await
+        .as_ref()
+        .and_then(EmbeddedHost::unfinished_registration);
+    Ok(PairingSnapshot {
+        pairing,
+        unfinished,
+    })
+}
+
+/// The user saw the same number on both screens.
+#[tauri::command]
+pub async fn server_pairing_confirm(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+) -> Result<PairingView, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    server.pairings()?.confirm().await.map_err(Guarded::Inner)
+}
+
+/// The user cancelled, or the window closed.
+#[tauri::command]
+pub async fn server_pairing_cancel(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+) -> Result<(), Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    server.pairings()?.cancel().await;
+    Ok(())
 }
 
 fn guarded_host_error(server: &ServerHost) -> Guarded<ServerError> {

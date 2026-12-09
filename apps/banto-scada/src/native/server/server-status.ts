@@ -8,6 +8,11 @@
  * S9b-4b2（§3 の 5・12、§5.1）: server の端末の LAN の待ち受け（`server_status`
  * の `lan`、Editor の `server_lan_set`・`server_lan_certificate_regenerate`）と、
  * 共有の端末の設定の証明書の指紋。
+ *
+ * 段階 3 A2（scada-server-terminal-connection.md §5.4.5）: 番号を見比べる登録の
+ * 申し込み（`server_pairing_start`・`_state`・`_confirm`・`_cancel`、Editor だけ）
+ * の形と呼び出し。画面は A4。webview には番号・server の名前・`serviceId` の
+ * 短い形・状態・残りの秒だけが来る（乱数・token・鍵・指紋は来ない）。
  */
 
 import { reasonText, type ServerWriter } from "../../lib/operation";
@@ -117,6 +122,11 @@ export type ConnectionSetting =
       serviceId: string;
       /** `https://` のとき必須、`http://`（loopback だけ）のときは無し（S9b-4b1）。 */
       certificateFingerprint?: string;
+      /**
+       * 承認で登録したときの端末の id（段階 3 A2）。鍵の名前 `<serviceId>/<terminalId>`
+       * を決める。無ければ符号の登録の鍵（`<serviceId>`）を読む。
+       */
+      terminalId?: string;
     };
 
 /** `server_connection_get` の答え。読めないときは `error` だけ。 */
@@ -226,6 +236,92 @@ export interface ServerSettingsHost {
   discovery?: DiscoveryHost;
   /** 防火壁の許可に要る情報と規則の有無（段階 2 D3、読むだけ）。無ければ出さない。 */
   firewall?: FirewallHost;
+  /** 番号を見比べる登録の申し込み（段階 3 A2）。無ければ出さない。 */
+  pairing?: PairingHost;
+}
+
+/** 端末の側の申し込みの段階（Rust の `PairingPhase`）。 */
+export type PairingPhase = "comparing" | "confirmed" | "registered" | "failed";
+
+/** server の側の申し込みの状態（Rust の `PairingState`、設計 §5.4.3）。 */
+export type PairingServerState =
+  | "awaiting_reveal"
+  | "awaiting_approval"
+  | "approved"
+  | "registered"
+  | "refused"
+  | "expired"
+  | "cancelled"
+  | "mismatch"
+  | "superseded"
+  | "failed";
+
+/** `server_pairing_start`・`_state`・`_confirm` の申し込み（Rust の `PairingView`）。 */
+export interface PairingView {
+  phase: PairingPhase;
+  /** 0 を前に補った 6 桁。画面は {@link formatPairingNumber} で 3 桁ずつ。 */
+  number: string;
+  serverName: string;
+  /** server の `serviceId` の末尾 8 桁。 */
+  serviceShort: string;
+  /** server の状態（画面は小さく出すだけ、§5.4.7）。 */
+  serverState: PairingServerState;
+  /** 端末の時計で数えた残りの秒（終わったら 0）。 */
+  secondsLeft: number;
+  /**
+   * 終わった理由（`pairing_refused`・`pairing_expired`・`pairing_mismatch`・
+   * `pairing_protocol`・`certificate_mismatch`・`storage_failed` など）、または
+   * 続いている間の直前の読み取りの誤り（`unreachable`）。
+   */
+  error?: { code: string; message: string; terminalId?: string };
+  /** 登録された端末の id（登録の後に保存できなかったときは失効する端末）。 */
+  terminalId?: string;
+}
+
+/** `server_pairing_state` の答え。 */
+export interface PairingSnapshot {
+  /** 申し込みが無ければ無い。 */
+  pairing?: PairingView;
+  /**
+   * 前回の起動で保存の途中で止まった登録の端末の id（server で失効する、§5.4.5）。
+   */
+  unfinished?: string;
+}
+
+/** 申し込みの命令（Editor だけ）。 */
+export interface PairingHost {
+  /** `url` の server に `name` で申し込む。開いている申し込みは先に中止する。 */
+  start(url: string, name: string): Promise<PairingView>;
+  /** server の状態を読む（1 秒ごと）。 */
+  state(): Promise<PairingSnapshot>;
+  /** 利用者が「server の画面と一致」を押した。 */
+  confirm(): Promise<PairingView>;
+  /** 中止・窓を閉じた。 */
+  cancel(): Promise<void>;
+}
+
+export function createPairingHost(invoke: Invoke): PairingHost {
+  return {
+    start: (url, name) =>
+      invoke<PairingView>("server_pairing_start", { url, name }),
+    state: () => invoke<PairingSnapshot>("server_pairing_state"),
+    confirm: () => invoke<PairingView>("server_pairing_confirm"),
+    cancel: async () => {
+      await invoke("server_pairing_cancel");
+    },
+  };
+}
+
+/** 6 桁の番号を 3 桁ずつに分ける（「123 456」）。 */
+export function formatPairingNumber(number: string): string {
+  return number.length === 6
+    ? `${number.slice(0, 3)} ${number.slice(3)}`
+    : number;
+}
+
+/** id（`serviceId`・`terminalId`）の末尾 8 桁（Rust の `short_id`）。 */
+export function shortId(id: string): string {
+  return id.slice(-8);
 }
 
 export function createServerHost(invoke: Invoke, listen: Listen): ServerHost {
@@ -253,6 +349,7 @@ export function createServerSettingsHost(invoke: Invoke): ServerSettingsHost {
       invoke<string>("server_lan_certificate_regenerate"),
     discovery: createDiscoveryHost(invoke),
     firewall: createFirewallHost(invoke),
+    pairing: createPairingHost(invoke),
   };
 }
 
@@ -406,6 +503,8 @@ export interface ConnectionDraft {
   serviceId: string;
   /** 接続先の証明書の指紋（`https://` のとき）。 */
   certificateFingerprint: string;
+  /** 保存した設定の `terminalId`（承認の登録、段階 3 A2）。保存し直しても保つ。 */
+  terminalId?: string;
 }
 
 export const EMPTY_DRAFT: ConnectionDraft = {
@@ -423,6 +522,7 @@ export function draftOf(view: ConnectionSettingView): ConnectionDraft {
       url: setting.url,
       serviceId: setting.serviceId,
       certificateFingerprint: setting.certificateFingerprint ?? "",
+      ...(setting.terminalId ? { terminalId: setting.terminalId } : {}),
     };
   if (setting?.mode === "local") return { ...EMPTY_DRAFT, mode: "local" };
   return { ...EMPTY_DRAFT };
@@ -486,6 +586,7 @@ export function settingFromDraft(
     mode: "shared",
     url,
     serviceId: serviceId.toLowerCase(),
+    ...(draft.terminalId ? { terminalId: draft.terminalId } : {}),
   };
   if (!wantsFingerprint(url)) return { setting };
   const typed = draft.certificateFingerprint.trim();
