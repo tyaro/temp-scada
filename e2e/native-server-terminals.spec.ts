@@ -36,6 +36,8 @@ async function mockHost(page: Page, initial: Status) {
         revokeApplies: false,
         /** #530 owner: hold the next `server_terminals` answer until released. */
         holdNextTerminals: false,
+        holdRevoke: false,
+        releaseRevoke: null as null | (() => void),
         releaseTerminals: null as null | (() => void),
         /** #530 Codex: what `server_pairings` throws instead. */
         pairingsError: null as unknown,
@@ -120,6 +122,16 @@ async function mockHost(page: Page, initial: Status) {
                 if (t && (!host.revokeError || host.revokeApplies)) {
                   t.revokedAtMs = Date.now();
                   t.connections = 0;
+                }
+                // #530 owner: hold the revocation's answer until released.
+                if (host.holdRevoke) {
+                  host.holdRevoke = false;
+                  return new Promise((resolve, reject) => {
+                    host.releaseRevoke = () =>
+                      host.revokeError
+                        ? reject(host.revokeError)
+                        : resolve(host.revocation);
+                  });
                 }
                 if (host.revokeError) throw host.revokeError;
                 return host.revocation;
@@ -1125,3 +1137,50 @@ test("an unknown revocation's late answer shows nothing after the window closed 
     page.locator("[data-server-status-window] [data-server-revoke-checked]"),
   ).toHaveCount(0);
 });
+
+for (const [label, setup] of [
+  [
+    "an unknown answer",
+    `host.revokeError = { code: "unreachable", message: "x" }; host.revokeApplies = true;`,
+  ],
+  [
+    "a known failure",
+    `host.revokeError = { code: "storage_failed", message: "x" };`,
+  ],
+  ["a success", ``],
+] as const) {
+  test(`a revocation's late ${label} shows nothing after the window closed (#530 owner)`, async ({
+    page,
+  }) => {
+    await mockHost(page, embedded);
+    const entry = page.locator(".app-header [data-server-entry]");
+    await expect(entry).toBeVisible();
+    await hostChanges(
+      page,
+      `host.terminals.push({ id: "t-b", name: "B 端末", registeredAtMs: Date.now(), revokedAtMs: null, connections: 1 }); ${setup}`,
+    );
+    await entry.click();
+    const win = page.locator("[data-server-status-window]");
+    const list = win.locator("[data-server-terminals]");
+    await page.evaluate(() => ((window as any).__serverHost.holdRevoke = true));
+    await list
+      .locator('[data-server-terminal="t-b"] [data-server-revoke]')
+      .click();
+    await list
+      .locator("[data-server-revoke-confirm] [data-server-revoke-yes]")
+      .click();
+
+    await page.keyboard.press("Escape");
+    await expect(win).toHaveCount(0);
+    await entry.click();
+    await expect(win).toBeVisible();
+    await page.evaluate(() => (window as any).__serverHost.releaseRevoke());
+    await page.waitForTimeout(200);
+    for (const mark of [
+      "[data-server-revoke-checked]",
+      "[data-server-revoke-done]",
+      "[data-server-revoke-confirm]",
+    ])
+      await expect(list.locator(mark)).toHaveCount(0);
+  });
+}

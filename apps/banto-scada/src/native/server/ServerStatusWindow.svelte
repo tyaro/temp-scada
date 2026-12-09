@@ -206,10 +206,17 @@
     });
   });
 
+  /**
+   * 窓を閉じるたびに進む世代（#530 オーナー）。閉じる前に始めた操作の答えは
+   * 開き直した画面に書き戻さない（操作そのものは取り消さない）。
+   */
+  let shownWindow = 0;
+
   $effect(() => {
     if (open) return;
     // 閉じたら符号・確かめ・入力を捨てる（符号を画面に残さない）。
     untrack(() => {
+      shownWindow += 1;
       issued = null;
       issueIssue = null;
       confirming = null;
@@ -257,12 +264,16 @@
     revokeDone = null;
     revokeChecked = null;
     const name = terminals?.find((t) => t.id === id)?.name ?? id;
+    const asked = shownWindow;
     try {
       const answer = await settings.revoke(id);
+      // 閉じた後の答えは出さない。開き直した画面は今の一覧を読み直している。
+      if (asked !== shownWindow) return;
       revokeDone = { id, name, text: revocationText(answer) };
       confirming = null;
       void loadTerminals();
     } catch (error) {
+      if (asked !== shownWindow) return;
       if (!revokeOutcomeUnknown(error)) {
         revokeIssue = operationErrorText("revoke", error);
         return;
