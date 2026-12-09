@@ -640,3 +640,100 @@ async fn a_new_certificate_turns_the_pinned_terminal_to_mismatch() {
     assert_eq!(a.terminals().unwrap()[0].connections, 0);
     b.stop();
 }
+
+/// Interfaces of the test: one Private network holding the listener's
+/// loopback address (the listener of the tests binds 127.0.0.1).
+#[derive(Debug)]
+struct OnePrivateNetwork;
+
+impl scada_server::NetworkKinds for OnePrivateNetwork {
+    fn interfaces(&self) -> Result<Vec<scada_server::NetInterface>, String> {
+        Ok(vec![scada_server::NetInterface {
+            index: 7,
+            name: "LAN".into(),
+            category: scada_server::NetworkCategory::Private,
+            loopback: false,
+            virtual_adapter: false,
+            addrs: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        }])
+    }
+}
+
+#[derive(Debug)]
+struct LoggingAnnouncer(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl scada_server::Announcer for LoggingAnnouncer {
+    fn announce(
+        &mut self,
+        record: &scada_server::ServiceRecord,
+        interfaces: &[scada_server::NetInterface],
+    ) -> Result<(), String> {
+        let txt: Vec<String> = record.txt.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        self.0.lock().unwrap().push(format!(
+            "announce port={} on={} {}",
+            record.port,
+            interfaces.len(),
+            txt.join(" ")
+        ));
+        Ok(())
+    }
+    fn withdraw(&mut self) {
+        self.0.lock().unwrap().push("withdraw".into());
+    }
+}
+
+/// 段階 2 D1: the server's terminal advertises the LAN listener only while
+/// it listens, with the bound port, and withdraws it when the LAN is turned
+/// off; the status window's `lan.advertise` follows.
+#[tokio::test]
+async fn the_lan_listener_is_advertised_only_while_it_listens() {
+    use scada_server::{AdvertiseSetup, AdvertiseState};
+    let dir = TempProfile::new();
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let shared = Arc::clone(&log);
+    let mut host = EmbeddedHost::launch(&paths(&dir), &NoServiceHost);
+    host.set_advertise(AdvertiseSetup {
+        kinds: Arc::new(OnePrivateNetwork),
+        announcer: Arc::new(move || Box::new(LoggingAnnouncer(Arc::clone(&shared)))),
+        name: "PC-1".into(),
+        interval: Duration::from_secs(60),
+    });
+    host.start_services(Arc::new(MemoryKeyStore::default()), 0)
+        .await;
+    let advertise = |status: &scada_server::TerminalServerStatus| {
+        status.lan.as_ref().unwrap().advertise.clone().unwrap()
+    };
+    assert_eq!(
+        advertise(&host.status().await).state,
+        AdvertiseState::NotListening
+    );
+    assert!(log.lock().unwrap().is_empty());
+
+    let applied = host.set_lan_listen(LAN_ON).await.expect("enable the LAN");
+    let port = applied.url.unwrap().rsplit(':').next().unwrap().to_owned();
+    let service_id = host.core().unwrap().service_id();
+    let on = advertise(&host.status().await);
+    assert_eq!(on.state, AdvertiseState::Advertising);
+    assert_eq!(on.interfaces, Some(1));
+    assert_eq!(
+        *log.lock().unwrap(),
+        [format!(
+            "announce port={port} on=1 serviceId={service_id} name=PC-1 version={} proto=1",
+            env!("CARGO_PKG_VERSION")
+        )]
+    );
+
+    host.set_lan_listen(LanListen {
+        enabled: false,
+        ..LAN_ON
+    })
+    .await
+    .expect("disable the LAN");
+    assert_eq!(log.lock().unwrap().last().unwrap(), "withdraw");
+    assert_eq!(
+        advertise(&host.status().await).state,
+        AdvertiseState::NotListening
+    );
+    host.stop();
+    assert_eq!(log.lock().unwrap().len(), 2, "withdrawn once");
+}

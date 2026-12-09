@@ -21,8 +21,12 @@
 //! [`ServerClient::hub_read`]), each answer tied to the Hub's `hub_id`.
 //! The tags terminals want are gathered into one Hub subscription of the
 //! server and handed out as a snapshot then changes
-//! ([`ServerClient::values`], `GET /api/v1/values`, PR-R2).
+//! ([`ServerClient::values`], `GET /api/v1/values`, PR-R2). While the LAN
+//! listener listens, the server's terminal advertises it over mDNS on the
+//! interfaces of Private and Domain networks only ([`AdvertiseSetup`],
+//! 段階 2 D1).
 
+mod advertise;
 mod api;
 mod client;
 mod core;
@@ -37,6 +41,8 @@ mod lan;
 mod launch;
 mod link;
 mod listen;
+#[cfg(windows)]
+mod net_kinds_windows;
 mod profile;
 mod relay;
 mod relay_log;
@@ -46,6 +52,12 @@ mod terminals;
 mod tls;
 mod values;
 
+pub use advertise::{
+    default_server_name, platform_network_kinds, select_interfaces, AdvertiseSetup, AdvertiseState,
+    AdvertiseStatus, Advertiser, Announcer, AnnouncerFactory, MdnsAnnouncer, NetInterface,
+    NetworkCategory, NetworkKinds, Selection, ServiceRecord, UnknownNetworkKinds,
+    ADVERTISE_CHECK_INTERVAL, ADVERTISE_PROTOCOL, SERVICE_TYPE,
+};
 pub use api::{
     HubLink, HubLinkState, IdentityResponse, ServerEvent, ServerPhase, ServerState, StateChange,
     StatusResponse, WriterStatus,
