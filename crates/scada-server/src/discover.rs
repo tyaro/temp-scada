@@ -27,7 +27,7 @@ use serde::Serialize;
 
 use crate::advertise::{
     is_link_local, select_browse_interfaces, NetInterface, NetworkKinds, Selection,
-    ADVERTISE_PROTOCOL, SERVICE_TYPE,
+    ADVERTISE_CHECK_INTERVAL, ADVERTISE_PROTOCOL, SERVICE_TYPE,
 };
 
 /// A browse no one asked about for this long stops by itself (the form was
@@ -327,57 +327,114 @@ pub struct Discovery {
     thread: Option<JoinHandle<()>>,
 }
 
+/// How often a running browse reads the kinds of the networks again. The
+/// same as the advertisement's check ([`ADVERTISE_CHECK_INTERVAL`]): a
+/// server stops advertising on an interface that turned Public within that
+/// time, so the terminal stops asking there within the same time.
+pub const DISCOVERY_RECHECK: Duration = ADVERTISE_CHECK_INTERVAL;
+
+/// What the kinds of the networks say to do now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Plan {
+    state: DiscoveryState,
+    message: Option<String>,
+    /// The interfaces to browse on (only with [`DiscoveryState::Browsing`]).
+    chosen: Vec<NetInterface>,
+}
+
+fn plan(kinds: &dyn NetworkKinds) -> Plan {
+    let mut plan = Plan {
+        state: DiscoveryState::UnknownNetwork,
+        message: None,
+        chosen: Vec::new(),
+    };
+    match kinds
+        .interfaces()
+        .map(|list| select_browse_interfaces(&list))
+    {
+        Err(e) => plan.message = Some(e),
+        Ok(Selection::Unknown) => {}
+        Ok(Selection::PublicOnly) => plan.state = DiscoveryState::PublicOnly,
+        Ok(Selection::Advertise(chosen)) => {
+            plan.state = DiscoveryState::Browsing;
+            plan.chosen = chosen;
+        }
+    }
+    plan
+}
+
+/// Puts `plan` in `shared` (forgetting what was found) and starts the
+/// browse it asks for, if any.
+fn apply(plan: &Plan, starter: &BrowseStarter, shared: &Mutex<Shared>) -> Option<BrowseHandle> {
+    let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
+    shared.found.clear();
+    shared.state = plan.state;
+    shared.message = plan.message.clone();
+    shared.interfaces = None;
+    shared.local = Vec::new();
+    if plan.state != DiscoveryState::Browsing {
+        return None;
+    }
+    match starter(&plan.chosen) {
+        Ok(handle) => {
+            shared.interfaces = Some(plan.chosen.len());
+            shared.local = plan.chosen.clone();
+            Some(handle)
+        }
+        Err(e) => {
+            shared.state = DiscoveryState::Failed;
+            shared.message = Some(e);
+            None
+        }
+    }
+}
+
 impl Discovery {
     /// Chooses the interfaces from `kinds` and browses on them through
-    /// `starter`; with none to browse on, says why and starts nothing.
+    /// `starter`; with none to browse on, says why and starts no browse.
+    /// Reads `kinds` again every `recheck` while it runs: when the chosen
+    /// interfaces change the browse is made again (what was found is
+    /// forgotten, the new browse finds it again), and when none is left it
+    /// stops asking and says why; it browses again when one comes back.
     /// Stops by itself when [`Self::snapshot`] is not asked for `idle_stop`.
-    pub fn start(kinds: &dyn NetworkKinds, starter: &BrowseStarter, idle_stop: Duration) -> Self {
-        let mut shared = Shared {
+    pub fn start(
+        kinds: Arc<dyn NetworkKinds>,
+        starter: &BrowseStarter,
+        idle_stop: Duration,
+        recheck: Duration,
+    ) -> Self {
+        let shared = Arc::new(Mutex::new(Shared {
             state: DiscoveryState::UnknownNetwork,
             interfaces: None,
             message: None,
             found: BTreeMap::new(),
             local: Vec::new(),
             touched: Instant::now(),
-        };
+        }));
         let stop = Arc::new(AtomicBool::new(false));
-        let selection = kinds
-            .interfaces()
-            .map(|list| select_browse_interfaces(&list));
-        let handle = match selection {
-            Err(e) => {
-                shared.message = Some(e);
-                None
-            }
-            Ok(Selection::Unknown) => None,
-            Ok(Selection::PublicOnly) => {
-                shared.state = DiscoveryState::PublicOnly;
-                None
-            }
-            Ok(Selection::Advertise(chosen)) => match starter(&chosen) {
-                Ok(handle) => {
-                    shared.state = DiscoveryState::Browsing;
-                    shared.interfaces = Some(chosen.len());
-                    shared.local = chosen;
-                    Some(handle)
-                }
-                Err(e) => {
-                    shared.state = DiscoveryState::Failed;
-                    shared.message = Some(e);
-                    None
-                }
-            },
+        let first = plan(kinds.as_ref());
+        let handle = apply(&first, starter, &shared);
+        let thread = {
+            let (shared, stop, starter) = (shared.clone(), stop.clone(), starter.clone());
+            std::thread::spawn(move || {
+                browse_loop(
+                    Loop {
+                        kinds,
+                        starter,
+                        idle_stop,
+                        recheck,
+                    },
+                    first,
+                    handle,
+                    &shared,
+                    &stop,
+                )
+            })
         };
-        let shared = Arc::new(Mutex::new(shared));
-        let thread = handle.map(|handle| {
-            let shared = shared.clone();
-            let stop = stop.clone();
-            std::thread::spawn(move || browse_loop(handle, &shared, &stop, idle_stop))
-        });
         Self {
             shared,
             stop,
-            thread,
+            thread: Some(thread),
         }
     }
 
@@ -413,38 +470,75 @@ impl Drop for Discovery {
     }
 }
 
+struct Loop {
+    kinds: Arc<dyn NetworkKinds>,
+    starter: BrowseStarter,
+    idle_stop: Duration,
+    recheck: Duration,
+}
+
 fn browse_loop(
-    handle: BrowseHandle,
+    cfg: Loop,
+    mut applied: Plan,
+    mut handle: Option<BrowseHandle>,
     shared: &Mutex<Shared>,
     stop: &AtomicBool,
-    idle_stop: Duration,
 ) {
     let lock = || shared.lock().unwrap_or_else(|e| e.into_inner());
-    let (end, message) = loop {
+    let mut next_check = Instant::now() + cfg.recheck;
+    loop {
         if stop.load(Ordering::SeqCst) {
-            break (DiscoveryState::Stopped, None);
+            break;
         }
-        match handle.events.recv_timeout(EVENT_POLL) {
-            Ok(BrowseEvent::Resolved(found)) => {
-                lock().found.insert(found.fullname.clone(), found);
-            }
-            Ok(BrowseEvent::Removed(fullname)) => {
-                lock().found.remove(&fullname);
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => {
-                break (DiscoveryState::Failed, Some("mDNS stopped".to_owned()));
+        match &handle {
+            Some(h) => match h.events.recv_timeout(EVENT_POLL) {
+                Ok(BrowseEvent::Resolved(found)) => {
+                    lock().found.insert(found.fullname.clone(), found);
+                }
+                Ok(BrowseEvent::Removed(fullname)) => {
+                    lock().found.remove(&fullname);
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    // Browse again at the next check.
+                    if let Some(h) = handle.take() {
+                        (h.stop)();
+                    }
+                    let mut shared = lock();
+                    shared.state = DiscoveryState::Failed;
+                    shared.message = Some("mDNS stopped".to_owned());
+                    shared.interfaces = None;
+                    shared.found.clear();
+                    applied.state = DiscoveryState::Failed;
+                }
+            },
+            None => std::thread::sleep(EVENT_POLL),
+        }
+        if lock().touched.elapsed() >= cfg.idle_stop {
+            break;
+        }
+        if Instant::now() >= next_check {
+            next_check = Instant::now() + cfg.recheck;
+            let now = plan(cfg.kinds.as_ref());
+            // A browse that failed is tried again; otherwise only a change
+            // of the chosen interfaces (or of why there are none) acts.
+            let failed = lock().state == DiscoveryState::Failed;
+            if now != applied || (failed && now.state == DiscoveryState::Browsing) {
+                if let Some(h) = handle.take() {
+                    (h.stop)();
+                }
+                handle = apply(&now, &cfg.starter, shared);
+                applied = now;
             }
         }
-        if lock().touched.elapsed() >= idle_stop {
-            break (DiscoveryState::Stopped, None);
-        }
-    };
-    (handle.stop)();
+    }
+    if let Some(h) = handle {
+        (h.stop)();
+    }
     let mut shared = lock();
-    shared.state = end;
+    shared.state = DiscoveryState::Stopped;
     shared.interfaces = None;
-    shared.message = message;
+    shared.message = None;
     shared.found.clear();
 }
 
@@ -669,6 +763,16 @@ mod tests {
         }
     }
 
+    /// Kinds the test changes while the browse runs.
+    #[derive(Debug, Default)]
+    struct Switch(Mutex<Vec<NetInterface>>);
+
+    impl NetworkKinds for Switch {
+        fn interfaces(&self) -> Result<Vec<NetInterface>, String> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+    }
+
     /// A starter that records its calls and the stop, and hands the test the
     /// sending end.
     fn fake_starter(
@@ -704,7 +808,12 @@ mod tests {
             iface(3, NetworkCategory::Public, "192.0.2.4", 24),
             iface(4, NetworkCategory::Public, "2001:db8::4", 64),
         ]));
-        let discovery = Discovery::start(&kinds, &starter, DISCOVERY_IDLE_STOP);
+        let discovery = Discovery::start(
+            Arc::new(kinds),
+            &starter,
+            DISCOVERY_IDLE_STOP,
+            DISCOVERY_RECHECK,
+        );
         let snapshot = discovery.snapshot();
         assert_eq!(snapshot.state, DiscoveryState::PublicOnly);
         assert!(snapshot.candidates.is_empty());
@@ -715,7 +824,12 @@ mod tests {
     fn unknown_kinds_do_not_browse() {
         let calls = Arc::new(AtomicUsize::new(0));
         let starter = fake_starter(calls.clone(), Arc::default(), Arc::default());
-        let unreadable = Discovery::start(&Kinds(Err("no".into())), &starter, DISCOVERY_IDLE_STOP);
+        let unreadable = Discovery::start(
+            Arc::new(Kinds(Err("no".into()))),
+            &starter,
+            DISCOVERY_IDLE_STOP,
+            DISCOVERY_RECHECK,
+        );
         assert_eq!(unreadable.snapshot().state, DiscoveryState::UnknownNetwork);
         assert_eq!(unreadable.snapshot().message.as_deref(), Some("no"));
         let unknown = Kinds(Ok(vec![iface(
@@ -724,7 +838,12 @@ mod tests {
             "192.0.2.4",
             24,
         )]));
-        let discovery = Discovery::start(&unknown, &starter, DISCOVERY_IDLE_STOP);
+        let discovery = Discovery::start(
+            Arc::new(unknown),
+            &starter,
+            DISCOVERY_IDLE_STOP,
+            DISCOVERY_RECHECK,
+        );
         assert_eq!(discovery.snapshot().state, DiscoveryState::UnknownNetwork);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
@@ -739,7 +858,12 @@ mod tests {
             iface(3, NetworkCategory::Private, "198.51.100.20", 24),
             iface(4, NetworkCategory::Public, "192.0.2.4", 24),
         ]));
-        let discovery = Discovery::start(&kinds, &starter, DISCOVERY_IDLE_STOP);
+        let discovery = Discovery::start(
+            Arc::new(kinds),
+            &starter,
+            DISCOVERY_IDLE_STOP,
+            DISCOVERY_RECHECK,
+        );
         let first = discovery.snapshot();
         assert_eq!(first.state, DiscoveryState::Browsing);
         assert_eq!(first.interfaces, Some(1));
@@ -778,7 +902,12 @@ mod tests {
             "198.51.100.20",
             24,
         )]));
-        let discovery = Discovery::start(&kinds, &starter, Duration::from_millis(100));
+        let discovery = Discovery::start(
+            Arc::new(kinds),
+            &starter,
+            Duration::from_millis(100),
+            DISCOVERY_RECHECK,
+        );
         let tx = sender.lock().unwrap().clone().unwrap();
         tx.send(BrowseEvent::Resolved(found(
             "a._scada-server._tcp.local.",
@@ -803,8 +932,84 @@ mod tests {
             "198.51.100.20",
             24,
         )]));
-        let snapshot = Discovery::start(&kinds, &starter, DISCOVERY_IDLE_STOP).snapshot();
+        let snapshot = Discovery::start(
+            Arc::new(kinds),
+            &starter,
+            DISCOVERY_IDLE_STOP,
+            DISCOVERY_RECHECK,
+        )
+        .snapshot();
         assert_eq!(snapshot.state, DiscoveryState::Failed);
         assert_eq!(snapshot.message.as_deref(), Some("5353 busy"));
+    }
+
+    #[test]
+    fn a_browse_stops_when_its_network_turns_public_or_unknown_and_browses_again_when_private() {
+        for (away, expected) in [
+            (NetworkCategory::Public, DiscoveryState::PublicOnly),
+            (NetworkCategory::Unknown, DiscoveryState::UnknownNetwork),
+        ] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let stopped = Arc::new(AtomicBool::new(false));
+            let sender = Arc::new(Mutex::new(None));
+            let starter = fake_starter(calls.clone(), stopped.clone(), sender.clone());
+            let kinds = Arc::new(Switch::default());
+            let set = |category| {
+                *kinds.0.lock().unwrap() = vec![iface(3, category, "198.51.100.20", 24)];
+            };
+            set(NetworkCategory::Private);
+            let discovery = Discovery::start(
+                kinds.clone(),
+                &starter,
+                DISCOVERY_IDLE_STOP,
+                Duration::from_millis(30),
+            );
+            assert_eq!(discovery.snapshot().state, DiscoveryState::Browsing);
+            let tx = sender.lock().unwrap().clone().unwrap();
+            tx.send(BrowseEvent::Resolved(found(
+                "a._scada-server._tcp.local.",
+                "scada-a.local.",
+                "id-a",
+                Some("1"),
+                &["198.51.100.9"],
+            )))
+            .unwrap();
+            wait_for(|| discovery.snapshot().candidates.len() == 1);
+            // Private -> away: the browse stops, what was found on the
+            // interface goes, the state says why.
+            set(away);
+            wait_for(|| discovery.snapshot().state == expected);
+            assert!(stopped.load(Ordering::SeqCst));
+            assert!(discovery.snapshot().candidates.is_empty());
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            // Back to Private: it browses again.
+            set(NetworkCategory::Private);
+            wait_for(|| discovery.snapshot().state == DiscoveryState::Browsing);
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+            discovery.stop();
+        }
+    }
+
+    #[test]
+    fn a_change_of_the_chosen_interfaces_makes_the_browse_again() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let starter = fake_starter(calls.clone(), Arc::default(), Arc::default());
+        let kinds = Arc::new(Switch::default());
+        *kinds.0.lock().unwrap() = vec![iface(3, NetworkCategory::Private, "198.51.100.20", 24)];
+        let discovery = Discovery::start(
+            kinds.clone(),
+            &starter,
+            DISCOVERY_IDLE_STOP,
+            Duration::from_millis(30),
+        );
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "unchanged: no new browse");
+        kinds
+            .0
+            .lock()
+            .unwrap()
+            .push(iface(4, NetworkCategory::Domain, "198.51.100.30", 24));
+        wait_for(|| calls.load(Ordering::SeqCst) == 2);
+        assert_eq!(discovery.snapshot().interfaces, Some(2));
     }
 }

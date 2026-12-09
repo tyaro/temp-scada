@@ -201,9 +201,15 @@ fn resolve(daemon: &ServiceDaemon, host: &str, deadline: Instant) {
 fn discover(deadline: Instant) {
     use scada_server::{
         mdns_browse_starter, platform_network_kinds, Discovery, DISCOVERY_IDLE_STOP,
+        DISCOVERY_RECHECK,
     };
     let kinds = platform_network_kinds();
-    let discovery = Discovery::start(kinds.as_ref(), &mdns_browse_starter(), DISCOVERY_IDLE_STOP);
+    let discovery = Discovery::start(
+        kinds,
+        &mdns_browse_starter(),
+        DISCOVERY_IDLE_STOP,
+        DISCOVERY_RECHECK,
+    );
     let mut last = None;
     while Instant::now() < deadline {
         let snapshot = discovery.snapshot();

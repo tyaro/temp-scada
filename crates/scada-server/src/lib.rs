@@ -72,7 +72,7 @@ pub use cursor::{CursorStep, ResnapshotReason, SubscriptionCursor};
 pub use discover::{
     build_candidates, mdns_browse_starter, rank_addresses, BrowseEvent, BrowseHandle,
     BrowseStarter, Candidate, Discovery, DiscoverySnapshot, DiscoveryState, FoundService,
-    DISCOVERY_IDLE_STOP,
+    DISCOVERY_IDLE_STOP, DISCOVERY_RECHECK,
 };
 pub use error::{ErrorBody, ErrorCode, ServerError};
 pub use http_client::{HttpClient, HttpEvents, HttpValues, REQUEST_TIMEOUT, WRITE_REQUEST_TIMEOUT};
