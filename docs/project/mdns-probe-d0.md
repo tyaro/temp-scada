@@ -13,7 +13,7 @@
 | -------------------------- | ---------- | ------------------------------------------------ |
 | Wi-Fi                      | Private    | `<SSID>`。IPv4 は `192.168.10.x`、インターネット |
 | イーサネット 2             | **Public** | 「識別されていないネットワーク」。`192.168.11.x` |
-| vEthernet (Default Switch) | （無し）   | Hyper-V の仮想スイッチ。`172.31.0.1`             |
+| vEthernet (Default Switch) | （無し）   | Hyper-V の仮想スイッチ。`<仮想スイッチの IPv4>`             |
 | ほか                       | （無し）   | VPN 系・Bluetooth・リンクローカルだけの口が複数  |
 
 - 防火壁の 3 つの網の種類は有効。受信の許可の規則に、OS が持つ「mDNS (UDP 受信)」（Private・Domain・Public の 3 つ）と、Edge の mDNS の規則がある。
@@ -36,7 +36,7 @@
 
 ### 3. OS の側から見えるか
 
-- `Resolve-DnsName scada-probe.local -Type A` は引けた（`192.168.10.5`、Wi-Fi の IPv4。OS は 1 つだけ返した）。`-Type AAAA` も引け、リンクローカルの IPv6 が 3 つ返った。`ping -4 scada-probe.local` は `172.31.0.1`（仮想スイッチ側）に当たった。**OS が使う答えは口によって違う**ので、サービスの TXT と SRV のアドレスのうち、端末が到達できるものを選ぶ必要がある。
+- `Resolve-DnsName scada-probe.local -Type A` は引けた（`<Wi-Fi の IPv4>`、Wi-Fi の IPv4。OS は 1 つだけ返した）。`-Type AAAA` も引け、リンクローカルの IPv6 が 3 つ返った。`ping -4 scada-probe.local` は `<仮想スイッチの IPv4>`（仮想スイッチ側）に当たった。**OS が使う答えは口によって違う**ので、サービスの TXT と SRV のアドレスのうち、端末が到達できるものを選ぶ必要がある。
 - `Resolve-DnsName _scada-server._tcp.local -Type PTR` は「存在しない」で、**OS のコマンドからはサービスの探索（DNS-SD の PTR）はできない**。ホスト名の A/AAAA だけ。
 - 逆向き: `mdns_probe resolve <PC>.local.` で OS 側の PC 名を問うと、数秒で A が返った（Wi-Fi・Ethernet 2・仮想スイッチ・リンクローカルのアドレス）。答えたのが Dnscache か別のアプリかは**切り分けていない**。
 
