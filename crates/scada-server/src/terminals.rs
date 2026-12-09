@@ -132,6 +132,25 @@ struct StoredTerminal {
     key_hash: String,
     registered_at_ms: u64,
     revoked_at_ms: Option<u64>,
+    /// Revoked while the terminal log could not keep the revocation
+    /// (#527 owner): the start-up check (or the next logged change) adds
+    /// the `revoke_committed` row and clears the mark.
+    #[serde(default, skip_serializing_if = "is_false")]
+    revoke_unlogged: bool,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// What a revocation answers (#527 owner): the terminal is revoked either
+/// way; `logged` is `false` when the terminal log could not keep it, and
+/// the row is added once the log can be written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Revocation {
+    pub logged: bool,
 }
 
 #[derive(Debug)]
@@ -177,6 +196,8 @@ pub(crate) struct NewKey {
 pub(crate) struct Entry<'a> {
     pub key_hash: &'a str,
     pub revoked: bool,
+    /// Revoked without a row of the terminal log (#527 owner).
+    pub revoke_unlogged: bool,
 }
 
 impl Registry {
@@ -231,6 +252,7 @@ impl Registry {
             key_hash: key_hash.to_owned(),
             registered_at_ms: now_ms(),
             revoked_at_ms: None,
+            revoke_unlogged: false,
         });
         if let Err(e) = self.persist() {
             self.terminals.pop();
@@ -245,6 +267,7 @@ impl Registry {
         self.terminals.iter().find(|t| t.id == id).map(|t| Entry {
             key_hash: &t.key_hash,
             revoked: t.revoked_at_ms.is_some(),
+            revoke_unlogged: t.revoke_unlogged,
         })
     }
 
@@ -321,6 +344,7 @@ impl Registry {
             key_hash: hex(&sha256(key.as_bytes())),
             registered_at_ms: now_ms(),
             revoked_at_ms: None,
+            revoke_unlogged: false,
         };
         let id = terminal.id;
         self.terminals.push(terminal);
@@ -360,6 +384,44 @@ impl Registry {
 
     /// Revokes a terminal. Revoking a revoked terminal again changes nothing.
     pub(crate) fn revoke(&mut self, id: TerminalId) -> Result<(), ServerError> {
+        self.revoke_marked(id, false)
+    }
+
+    /// Revokes a terminal whose revocation the terminal log cannot keep,
+    /// storing the mark with `revokedAtMs` (#527 owner). When storing fails
+    /// nothing is revoked (`storage_failed`).
+    pub(crate) fn revoke_unlogged(&mut self, id: TerminalId) -> Result<(), ServerError> {
+        self.revoke_marked(id, true)
+    }
+
+    /// The terminals revoked without a row of the terminal log.
+    pub(crate) fn unlogged_revocations(&self) -> Vec<TerminalId> {
+        self.terminals
+            .iter()
+            .filter(|t| t.revoke_unlogged)
+            .map(|t| t.id)
+            .collect()
+    }
+
+    /// Clears the mark of a revocation the terminal log now keeps. When
+    /// storing fails the mark stays.
+    pub(crate) fn clear_unlogged(&mut self, id: TerminalId) -> Result<(), ServerError> {
+        let Some(index) = self.terminals.iter().position(|t| t.id == id) else {
+            return Ok(());
+        };
+        if !self.terminals[index].revoke_unlogged {
+            return Ok(());
+        }
+        self.terminals[index].revoke_unlogged = false;
+        if let Err(e) = self.persist() {
+            self.terminals[index].revoke_unlogged = true;
+            return Err(e);
+        }
+        self.changed();
+        Ok(())
+    }
+
+    fn revoke_marked(&mut self, id: TerminalId, unlogged: bool) -> Result<(), ServerError> {
         let index = self
             .terminals
             .iter()
@@ -371,8 +433,10 @@ impl Registry {
             return Ok(());
         }
         self.terminals[index].revoked_at_ms = Some(now_ms());
+        self.terminals[index].revoke_unlogged = unlogged;
         if let Err(e) = self.persist() {
             self.terminals[index].revoked_at_ms = None;
+            self.terminals[index].revoke_unlogged = false;
             return Err(e);
         }
         self.revocations.send_modify(|n| *n += 1);

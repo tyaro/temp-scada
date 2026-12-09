@@ -463,7 +463,7 @@ pub async fn server_terminal_revoke(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
     id: TerminalId,
-) -> Result<(), Guarded<ServerError>> {
+) -> Result<scada_server::Revocation, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;

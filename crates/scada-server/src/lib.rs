@@ -127,7 +127,7 @@ pub use tagout::{
 pub use terminal_client::{TerminalClient, TerminalValues};
 pub use terminal_log::TERMINAL_LOG_DB;
 pub use terminals::{
-    EnrollmentCode, RegisterRequest, RegisterResponse, TerminalInfo, TerminalKey,
+    EnrollmentCode, RegisterRequest, RegisterResponse, Revocation, TerminalInfo, TerminalKey,
     ENROLLMENT_ATTEMPTS, ENROLLMENT_CODE_LIFETIME, MAX_TERMINAL_NAME_CHARS, TERMINALS_FILE,
 };
 pub use tls::{CertificateFingerprint, LAN_CERTIFICATE_FILE};

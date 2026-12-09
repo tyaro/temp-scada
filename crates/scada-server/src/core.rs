@@ -142,12 +142,13 @@ impl ServerCore {
     pub fn start(config: ServerConfig) -> Result<Self, ServerError> {
         let lock = ProfileLock::acquire(&config.profile_dir)?;
         let profile = ServerProfile::open(&config.profile_dir)?;
-        let terminals = Registry::open(profile.dir())?;
+        let mut terminals = Registry::open(profile.dir())?;
         // Settled against the registry before any route is offered
         // (design §5.4.6). Never fails: a log that cannot be used refuses
-        // approvals and revocations with `record_failed`.
+        // approvals with `record_failed`; revocations still take effect,
+        // marked as unlogged (#527 owner).
         let mut book = TerminalBook::open(profile.dir());
-        book.reconcile(&terminals);
+        book.reconcile(&mut terminals);
         // Never fails: a tag store that cannot be used answers `tag_unknown`.
         let tagout = Tagout::open(profile.dir());
         // Never fails: a record that cannot be used refuses writes.
@@ -236,9 +237,13 @@ impl ServerCore {
     /// server's terminal.
     ///
     /// The terminal log keeps an attempt row before `terminals.json` is
-    /// stored and a commit (or abort) row after (段階 3 A1, design §5.4.6);
-    /// without the attempt row nothing is revoked (`record_failed`).
-    pub fn revoke_terminal(&self, id: TerminalId) -> Result<(), ServerError> {
+    /// stored and a commit (or abort) row after (段階 3 A1, design §5.4.6).
+    /// A revocation the log cannot keep still takes effect (#527 owner):
+    /// `terminals.json` keeps it with a mark, the answer's `logged` is
+    /// `false`, and the row is added at the next start (or before the next
+    /// logged change). Only a failure to store `terminals.json` revokes
+    /// nothing (`storage_failed`).
+    pub fn revoke_terminal(&self, id: TerminalId) -> Result<crate::Revocation, ServerError> {
         self.shared.revoke_terminal(id)
     }
 
@@ -551,7 +556,7 @@ impl Shared {
         }
     }
 
-    fn revoke_terminal(&self, id: TerminalId) -> Result<(), ServerError> {
+    fn revoke_terminal(&self, id: TerminalId) -> Result<crate::Revocation, ServerError> {
         let mut desk = self.open_desk()?;
         let mut registry = self.open_terminals()?;
         desk.book.revoke(&mut registry, id)

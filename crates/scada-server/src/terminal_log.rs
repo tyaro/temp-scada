@@ -17,10 +17,14 @@
 //!
 //! A log that cannot be opened, whose schema is not this version, or whose
 //! settling rows cannot be written is left untouched and refuses approvals
-//! and revocations with `record_failed`. Registrations by the enrollment
-//! code (removed in A5) are not logged.
+//! with `record_failed`. A revocation is not refused (#527 owner: closing
+//! comes before the log): without its rows the terminal is revoked with the
+//! unlogged mark in `terminals.json`, and the start-up check (or the next
+//! logged change) adds its `revoke_committed` row, marked `recovered`, and
+//! clears the mark. Registrations by the enrollment code (removed in A5)
+//! are not logged.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -30,7 +34,7 @@ use rusqlite::{params, Connection, OpenFlags};
 use crate::error::{ErrorCode, ServerError};
 use crate::ids::{PairingId, TerminalId};
 use crate::tagout::UNAUTHENTICATED_USER;
-use crate::terminals::{Registry, TerminalKey};
+use crate::terminals::{Registry, Revocation, TerminalKey};
 
 /// The terminal log in the profile directory (未決 5.4.11 の 2: a new file,
 /// apart from the write record).
@@ -175,6 +179,9 @@ pub(crate) struct TerminalBook {
     /// terminal (#526 Codex): settled before the next revocation of the
     /// same terminal.
     unsettled_revokes: HashMap<TerminalId, (i64, LogRow)>,
+    /// Unlogged revocations whose row is written but whose mark could not
+    /// be cleared in this run (#527 owner): the row is not written again.
+    logged_marks: HashSet<TerminalId>,
     #[cfg(test)]
     pub(crate) halt: Option<Halt>,
 }
@@ -189,6 +196,7 @@ impl TerminalBook {
                 store: None,
                 unusable: Some(error.message),
                 unsettled_revokes: HashMap::new(),
+                logged_marks: HashSet::new(),
                 #[cfg(test)]
                 halt: None,
             },
@@ -200,6 +208,7 @@ impl TerminalBook {
             store: Some(store),
             unusable: None,
             unsettled_revokes: HashMap::new(),
+            logged_marks: HashSet::new(),
             #[cfg(test)]
             halt: None,
         }
@@ -243,10 +252,17 @@ impl TerminalBook {
         }
     }
 
-    /// Settles the attempt rows a stopped run left (design §5.4.6). Runs
+    /// Settles the attempt rows a stopped run left, then the revocations
+    /// `terminals.json` marks as unlogged (design §5.4.6, #527 owner). Runs
     /// before the pairing and the revocation are offered.
-    pub(crate) fn reconcile(&mut self, registry: &Registry) {
-        if let Err(error) = self.try_reconcile(registry) {
+    pub(crate) fn reconcile(&mut self, registry: &mut Registry) {
+        if self.usable().is_err() {
+            return;
+        }
+        if let Err(error) = self
+            .try_reconcile(registry)
+            .and_then(|()| self.settle_unlogged(registry))
+        {
             self.unusable = Some(format!(
                 "the terminal log could not be checked against the terminal registry: {}",
                 error.message
@@ -264,9 +280,12 @@ impl TerminalBook {
                         .as_deref()
                         .is_some_and(|digest| entry.key_hash.starts_with(digest))
                 }),
-                (LogKind::RevokeAttempt, Some(id)) => {
-                    registry.entry(id).is_some_and(|entry| entry.revoked)
-                }
+                // A terminal is revoked once. When `terminals.json` marks
+                // its revocation as unlogged, that revocation is not this
+                // attempt's: this attempt failed (#527 owner, #526 Codex).
+                (LogKind::RevokeAttempt, Some(id)) => registry
+                    .entry(id)
+                    .is_some_and(|entry| entry.revoked && !entry.revoke_unlogged),
                 _ => false,
             };
             let kind = match (attempt.kind(), committed) {
@@ -280,6 +299,57 @@ impl TerminalBook {
         Ok(())
     }
 
+    /// Adds the `revoke_committed` row (marked `recovered`) of each
+    /// revocation `terminals.json` marks as unlogged, then clears the mark
+    /// (#527 owner). A previous attempt on the same terminal whose abort
+    /// row is still owed is aborted first: the revocation was not its. A
+    /// mark that cannot be cleared stays; its row is not added again in
+    /// this run.
+    fn settle_unlogged(&mut self, registry: &mut Registry) -> Result<(), ServerError> {
+        for id in registry.unlogged_revocations() {
+            if !self.logged_marks.contains(&id) {
+                if let Some((seq, previous)) = self.unsettled_revokes.get(&id).cloned() {
+                    self.append(&previous.settle(seq, LogKind::RevokeAborted, false))?;
+                    self.unsettled_revokes.remove(&id);
+                }
+                let key_digest = registry
+                    .entry(id)
+                    .map(|entry| key_digest(entry.key_hash))
+                    .unwrap_or_default();
+                self.append(&LogRow {
+                    kind: Some(LogKind::RevokeCommitted),
+                    terminal_id: Some(id),
+                    key_digest: Some(key_digest),
+                    recovered: true,
+                    ..LogRow::default()
+                })?;
+                self.logged_marks.insert(id);
+            }
+            match registry.clear_unlogged(id) {
+                Ok(()) => {
+                    self.logged_marks.remove(&id);
+                }
+                Err(error) => eprintln!(
+                    "scada-server: the revocation of terminal {id} is logged, but its mark in the terminal registry stays: {error}"
+                ),
+            }
+        }
+        Ok(())
+    }
+
+    /// Before a logged change: settles the unlogged revocations once the
+    /// log can be written again. A failure leaves the marks for later.
+    fn settle_unlogged_now(&mut self, registry: &mut Registry) {
+        if self.usable().is_err() {
+            return;
+        }
+        if let Err(error) = self.settle_unlogged(registry) {
+            eprintln!(
+                "scada-server: the terminal log still cannot keep an unlogged revocation: {error}"
+            );
+        }
+    }
+
     /// Registers the terminal of a pairing both sides accepted: attempt row
     /// → `terminals.json` → commit row (design §5.4.6). Nothing is listed
     /// when the attempt row or the store fails.
@@ -289,6 +359,7 @@ impl TerminalBook {
         registration: &Registration,
     ) -> Result<(TerminalId, TerminalKey), ServerError> {
         self.usable()?;
+        self.settle_unlogged_now(registry);
         let new = Registry::new_key()?;
         let attempt = LogRow {
             kind: Some(LogKind::RegisterAttempt),
@@ -331,31 +402,43 @@ impl TerminalBook {
     /// Revokes a terminal: attempt row → `revokedAtMs` → commit row. A
     /// revoked terminal is revoked again without a row. A previous attempt
     /// on the same terminal whose abort row could not be written is settled
-    /// first; while it cannot be, the revocation is refused (#526 Codex).
+    /// first (#526 Codex).
+    ///
+    /// Closing comes before the log (#527 owner): when the log cannot be
+    /// used, the previous attempt cannot be settled or the attempt row
+    /// cannot be written, no row is written and the terminal is revoked
+    /// with the unlogged mark in `terminals.json` (`logged: false`). Only a
+    /// failure to store `terminals.json` revokes nothing.
     pub(crate) fn revoke(
         &mut self,
         registry: &mut Registry,
         id: TerminalId,
-    ) -> Result<(), ServerError> {
-        self.usable()?;
+    ) -> Result<Revocation, ServerError> {
+        self.settle_unlogged_now(registry);
         let entry = registry.entry(id).ok_or_else(|| {
             ServerError::new(ErrorCode::UnknownTerminal, format!("no terminal {id}"))
         })?;
         if entry.revoked {
-            return Ok(());
-        }
-        let key_digest = entry.key_hash[..KEY_DIGEST_CHARS.min(entry.key_hash.len())].to_owned();
-        if let Some((seq, previous)) = self.unsettled_revokes.get(&id).cloned() {
-            self.append(&previous.settle(seq, LogKind::RevokeAborted, false))?;
-            self.unsettled_revokes.remove(&id);
+            return Ok(Revocation {
+                logged: !entry.revoke_unlogged,
+            });
         }
         let attempt = LogRow {
             kind: Some(LogKind::RevokeAttempt),
             terminal_id: Some(id),
-            key_digest: Some(key_digest),
+            key_digest: Some(key_digest(entry.key_hash)),
             ..LogRow::default()
         };
-        let seq = self.append(&attempt)?;
+        let seq = match self.revoke_attempt(id, &attempt) {
+            Ok(seq) => seq,
+            Err(log) => {
+                registry.revoke_unlogged(id)?;
+                eprintln!(
+                    "scada-server: terminal {id} is revoked, but the terminal log did not keep it (added later): {log}"
+                );
+                return Ok(Revocation { logged: false });
+            }
+        };
         #[cfg(test)]
         if self.halt == Some(Halt::AfterAttempt) {
             return Err(halted());
@@ -376,13 +459,29 @@ impl TerminalBook {
         if let Err(log) = self.append(&attempt.settle(seq, LogKind::RevokeCommitted, false)) {
             eprintln!("scada-server: the terminal log did not keep a revoke_committed row: {log}");
         }
-        Ok(())
+        Ok(Revocation { logged: true })
+    }
+
+    /// Settles a previous attempt on `id` still owed its abort row, then
+    /// writes the attempt row. Nothing else is written on failure.
+    fn revoke_attempt(&mut self, id: TerminalId, attempt: &LogRow) -> Result<i64, ServerError> {
+        self.usable()?;
+        if let Some((seq, previous)) = self.unsettled_revokes.get(&id).cloned() {
+            self.append(&previous.settle(seq, LogKind::RevokeAborted, false))?;
+            self.unsettled_revokes.remove(&id);
+        }
+        self.append(attempt)
     }
 }
 
 #[cfg(test)]
 fn halted() -> ServerError {
     ServerError::new(ErrorCode::Internal, "the test stopped the sequence here")
+}
+
+/// The first hex digits of a key hash a row keeps.
+fn key_digest(key_hash: &str) -> String {
+    key_hash[..KEY_DIGEST_CHARS.min(key_hash.len())].to_owned()
 }
 
 pub(crate) fn record_failed(detail: &str) -> ServerError {
@@ -719,9 +818,9 @@ mod tests {
             book.register(&mut registry, &registration()).unwrap_err();
         }
         // The next start.
-        let registry = Registry::open(&dir.0).unwrap();
+        let mut registry = Registry::open(&dir.0).unwrap();
         let mut book = book(&log);
-        book.reconcile(&registry);
+        book.reconcile(&mut registry);
         book.usable().unwrap();
         assert!(registry.list().is_empty());
         assert_eq!(
@@ -740,9 +839,9 @@ mod tests {
             book.halt = Some(Halt::AfterSave);
             book.register(&mut registry, &registration()).unwrap_err();
         }
-        let registry = Registry::open(&dir.0).unwrap();
+        let mut registry = Registry::open(&dir.0).unwrap();
         let mut book = book(&log);
-        book.reconcile(&registry);
+        book.reconcile(&mut registry);
         assert_eq!(registry.list().len(), 1);
         assert_eq!(
             log.kinds(),
@@ -750,7 +849,7 @@ mod tests {
         );
         // Settled once: another start adds nothing.
         let mut again = TerminalBook::with_store(Box::new(log.clone()));
-        again.reconcile(&registry);
+        again.reconcile(&mut registry);
         assert_eq!(log.kinds().len(), 2);
     }
 
@@ -765,8 +864,8 @@ mod tests {
         assert_eq!(log.kinds(), vec![(RegisterAttempt, false)]);
         log.heal();
         drop(registry);
-        let registry = Registry::open(&dir.0).unwrap();
-        book(&log).reconcile(&registry);
+        let mut registry = Registry::open(&dir.0).unwrap();
+        book(&log).reconcile(&mut registry);
         assert_eq!(
             log.kinds(),
             vec![(RegisterAttempt, false), (RegisterCommitted, true)]
@@ -796,15 +895,195 @@ mod tests {
         );
     }
 
+    fn registered_with_key(dir: &Dir) -> (Registry, TerminalId, TerminalKey) {
+        let mut registry = Registry::open(&dir.0).unwrap();
+        let new = Registry::new_key().unwrap();
+        registry.add(new.id, "panel-1", &new.key_hash).unwrap();
+        (registry, new.id, new.key)
+    }
+
+    /// The mark as `terminals.json` keeps it, read from the file.
+    fn stored_mark(dir: &Dir, id: TerminalId) -> bool {
+        Registry::open(&dir.0)
+            .unwrap()
+            .entry(id)
+            .unwrap()
+            .revoke_unlogged
+    }
+
+    fn a_log_of_another_version(dir: &Dir) {
+        let conn = Connection::open(dir.0.join(TERMINAL_LOG_DB)).unwrap();
+        conn.execute_batch("PRAGMA user_version = 99;").unwrap();
+    }
+
+    /// #527 owner: closing comes before the log. Without its attempt row
+    /// (a log that cannot be opened, or a row that cannot be written) the
+    /// terminal is still revoked, its key refused, with the mark in
+    /// `terminals.json` and `logged: false` in the answer.
     #[test]
-    fn no_attempt_row_no_revocation() {
+    fn a_revocation_the_log_cannot_keep_still_takes_effect() {
+        for broken_file in [false, true] {
+            let dir = Dir::new();
+            let (mut registry, id, key) = registered_with_key(&dir);
+            let log = FakeLog::default();
+            let mut book = if broken_file {
+                a_log_of_another_version(&dir);
+                TerminalBook::open(&dir.0)
+            } else {
+                log.fail(RevokeAttempt);
+                book(&log)
+            };
+            let answer = book.revoke(&mut registry, id).unwrap();
+            assert_eq!(answer, Revocation { logged: false });
+            assert!(registry.entry(id).unwrap().revoked);
+            let error = registry.authenticate(key.as_str()).unwrap_err();
+            assert_eq!(error.code, ErrorCode::UnknownTerminal);
+            assert!(stored_mark(&dir, id));
+            let body = fs::read_to_string(dir.0.join(crate::TERMINALS_FILE)).unwrap();
+            assert!(body.contains("\"revokeUnlogged\": true"), "{body}");
+            assert!(log.kinds().is_empty());
+            // Asked again: revoked; unlogged while the log cannot be used,
+            // logged once a row can be written (only attempt rows fail).
+            let again = book.revoke(&mut registry, id).unwrap();
+            assert_eq!(
+                again,
+                Revocation {
+                    logged: !broken_file
+                }
+            );
+            if !broken_file {
+                assert_eq!(log.kinds(), vec![(RevokeCommitted, true)]);
+                assert!(!stored_mark(&dir, id));
+            }
+        }
+    }
+
+    #[test]
+    fn an_unlogged_revocation_is_logged_at_the_next_start() {
         let dir = Dir::new();
         let (mut registry, id) = registered(&dir);
         let log = FakeLog::default();
         log.fail(RevokeAttempt);
+        book(&log).revoke(&mut registry, id).unwrap();
+        drop(registry);
+
+        // A start whose log still cannot keep the row: the mark stays, and
+        // approvals are refused.
+        log.heal();
+        log.fail(RevokeCommitted);
+        let mut registry = Registry::open(&dir.0).unwrap();
+        let mut restarted = book(&log);
+        restarted.reconcile(&mut registry);
+        assert_eq!(
+            restarted.usable().unwrap_err().code,
+            ErrorCode::RecordFailed
+        );
+        assert!(stored_mark(&dir, id));
+        assert!(log.kinds().is_empty());
+        drop(registry);
+
+        // The next start that can: the row, marked recovered; the mark goes.
+        log.heal();
+        let mut registry = Registry::open(&dir.0).unwrap();
+        book(&log).reconcile(&mut registry);
+        assert_eq!(log.kinds(), vec![(RevokeCommitted, true)]);
+        let row = log.inner().rows[0].1.clone();
+        assert_eq!(row.terminal_id, Some(id));
+        assert_eq!(row.attempt_seq, None);
+        assert!(registry
+            .entry(id)
+            .unwrap()
+            .key_hash
+            .starts_with(row.key_digest.as_deref().unwrap()));
+        assert!(!stored_mark(&dir, id));
+        assert!(registry.entry(id).unwrap().revoked);
+        // Settled once.
+        book(&log).reconcile(&mut registry);
+        assert_eq!(log.kinds().len(), 1);
+    }
+
+    #[test]
+    fn an_unlogged_revocation_with_the_real_log_is_logged_once_it_opens() {
+        let dir = Dir::new();
+        let (mut registry, id) = registered(&dir);
+        a_log_of_another_version(&dir);
+        let mut book = TerminalBook::open(&dir.0);
+        book.revoke(&mut registry, id).unwrap();
+        drop(registry);
+        // Still the other version: left untouched, the mark stays.
+        let mut registry = Registry::open(&dir.0).unwrap();
+        TerminalBook::open(&dir.0).reconcile(&mut registry);
+        assert!(stored_mark(&dir, id));
+        // The operator set the old log aside: a new one gets the row.
+        fs::remove_file(dir.0.join(TERMINAL_LOG_DB)).unwrap();
+        TerminalBook::open(&dir.0).reconcile(&mut registry);
+        assert!(!stored_mark(&dir, id));
+        let log = SqliteLog::open(&dir.0).unwrap();
+        let kinds: Vec<(String, bool)> = log
+            .conn
+            .prepare("SELECT kind, recovered FROM terminal_events ORDER BY seq")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(kinds, vec![("revoke_committed".to_owned(), true)]);
+    }
+
+    /// Once the log can be written again in the same run, the next logged
+    /// change first adds the unlogged revocation's row. A mark that cannot
+    /// be cleared stays without a second row.
+    #[test]
+    fn an_unlogged_revocation_is_logged_before_the_next_logged_change() {
+        let dir = Dir::new();
+        let (mut registry, first) = registered(&dir);
+        let second = {
+            let new = Registry::new_key().unwrap();
+            registry.add(new.id, "panel-2", &new.key_hash).unwrap();
+            new.id
+        };
+        let log = FakeLog::default();
+        let mut book = book(&log);
+        log.fail(RevokeAttempt);
+        book.revoke(&mut registry, first).unwrap();
+        log.heal();
+
+        registry.fail_persist = true;
+        book.register(&mut registry, &registration()).unwrap_err();
+        assert_eq!(log.kinds()[0], (RevokeCommitted, true));
+        assert!(registry.entry(first).unwrap().revoke_unlogged);
+        registry.fail_persist = false;
+
+        let answer = book.revoke(&mut registry, second).unwrap();
+        assert_eq!(answer, Revocation { logged: true });
+        assert!(!stored_mark(&dir, first));
+        assert_eq!(
+            log.kinds(),
+            vec![
+                (RevokeCommitted, true),
+                (RegisterAttempt, false),
+                (RegisterAborted, false),
+                (RevokeAttempt, false),
+                (RevokeCommitted, false),
+            ]
+        );
+    }
+
+    /// Storing `terminals.json` is what revokes: when it fails nothing is
+    /// revoked or marked, logged or not.
+    #[test]
+    fn a_failed_store_of_an_unlogged_revocation_revokes_nothing() {
+        let dir = Dir::new();
+        let (mut registry, id, key) = registered_with_key(&dir);
+        registry.fail_persist = true;
+        let log = FakeLog::default();
+        log.fail(RevokeAttempt);
         let error = book(&log).revoke(&mut registry, id).unwrap_err();
-        assert_eq!(error.code, ErrorCode::RecordFailed);
-        assert!(!registry.entry(id).unwrap().revoked);
+        assert_eq!(error.code, ErrorCode::StorageFailed);
+        let entry = registry.entry(id).unwrap();
+        assert!(!entry.revoked && !entry.revoke_unlogged);
+        assert_eq!(registry.authenticate(key.as_str()).unwrap(), id);
+        assert!(log.kinds().is_empty());
     }
 
     #[test]
@@ -837,8 +1116,8 @@ mod tests {
                 book.revoke(&mut registry, id).unwrap_err();
                 id
             };
-            let registry = Registry::open(&dir.0).unwrap();
-            book(&log).reconcile(&registry);
+            let mut registry = Registry::open(&dir.0).unwrap();
+            book(&log).reconcile(&mut registry);
             assert_eq!(
                 registry.entry(id).unwrap().revoked,
                 settled == RevokeCommitted
@@ -861,8 +1140,8 @@ mod tests {
         assert!(registry.entry(id).unwrap().revoked);
         log.heal();
         drop(registry);
-        let registry = Registry::open(&dir.0).unwrap();
-        book(&log).reconcile(&registry);
+        let mut registry = Registry::open(&dir.0).unwrap();
+        book(&log).reconcile(&mut registry);
         assert_eq!(
             log.kinds(),
             vec![(RevokeAttempt, false), (RevokeCommitted, true)]
@@ -870,9 +1149,9 @@ mod tests {
     }
 
     /// #526 Codex: after both the store and the abort row failed, the next
-    /// revocation of the same terminal settles that attempt first, or is
-    /// refused; a later success never makes the start-up check take the
-    /// failed attempt for committed.
+    /// revocation of the same terminal settles that attempt first; a later
+    /// success never makes the start-up check take the failed attempt for
+    /// committed.
     #[test]
     fn an_unsettled_revocation_is_settled_before_the_next_one() {
         let dir = Dir::new();
@@ -884,14 +1163,9 @@ mod tests {
         book.revoke(&mut registry, id).unwrap_err();
         assert_eq!(log.kinds(), vec![(RevokeAttempt, false)]);
 
-        // The abort row still cannot be written: refused, no new attempt.
+        // Once the abort row can be written: the old attempt is aborted,
+        // then the new one runs.
         registry.fail_persist = false;
-        let error = book.revoke(&mut registry, id).unwrap_err();
-        assert_eq!(error.code, ErrorCode::RecordFailed);
-        assert!(!registry.entry(id).unwrap().revoked);
-        assert_eq!(log.kinds(), vec![(RevokeAttempt, false)]);
-
-        // Once it can be: the old attempt is aborted, then the new one runs.
         log.heal();
         book.revoke(&mut registry, id).unwrap();
         assert!(registry.entry(id).unwrap().revoked);
@@ -910,13 +1184,71 @@ mod tests {
 
         // The next start finds nothing unsettled.
         drop(registry);
-        let registry = Registry::open(&dir.0).unwrap();
-        TerminalBook::with_store(Box::new(log.clone())).reconcile(&registry);
+        let mut registry = Registry::open(&dir.0).unwrap();
+        TerminalBook::with_store(Box::new(log.clone())).reconcile(&mut registry);
         assert_eq!(log.kinds().len(), 4);
     }
 
+    /// #527 owner with #526 Codex: while the old attempt's abort row still
+    /// cannot be written, the revocation takes effect with the mark and no
+    /// new attempt row. The old attempt is never taken for the revocation:
+    /// it is aborted, and the mark becomes its own committed row — at the
+    /// next start, or before the next logged change of this run.
     #[test]
-    fn a_settling_row_that_cannot_be_written_refuses_approvals_and_revocations() {
+    fn an_unsettled_attempt_does_not_take_an_unlogged_revocation_for_its_own() {
+        for restart in [true, false] {
+            let dir = Dir::new();
+            let (mut registry, id, key) = registered_with_key(&dir);
+            let log = FakeLog::default();
+            let mut book = book(&log);
+            registry.fail_persist = true;
+            log.fail(RevokeAborted);
+            book.revoke(&mut registry, id).unwrap_err();
+            registry.fail_persist = false;
+
+            let answer = book.revoke(&mut registry, id).unwrap();
+            assert_eq!(answer, Revocation { logged: false });
+            assert_eq!(
+                registry.authenticate(key.as_str()).unwrap_err().code,
+                ErrorCode::UnknownTerminal
+            );
+            assert!(stored_mark(&dir, id));
+            assert_eq!(log.kinds(), vec![(RevokeAttempt, false)]);
+
+            log.heal();
+            let recovered = if restart {
+                drop(book);
+                drop(registry);
+                registry = Registry::open(&dir.0).unwrap();
+                TerminalBook::with_store(Box::new(log.clone())).reconcile(&mut registry);
+                true
+            } else {
+                book.register(&mut registry, &registration()).unwrap();
+                false
+            };
+            let kinds = log.kinds();
+            assert_eq!(
+                kinds[..3],
+                [
+                    (RevokeAttempt, false),
+                    (RevokeAborted, recovered),
+                    (RevokeCommitted, true),
+                ],
+                "restart {restart}"
+            );
+            let rows = log.inner().rows.clone();
+            assert_eq!(rows[1].1.attempt_seq, Some(rows[0].0));
+            assert_eq!(rows[2].1.attempt_seq, None);
+            assert!(!stored_mark(&dir, id));
+            // Nothing is left to settle.
+            let before = log.kinds().len();
+            TerminalBook::with_store(Box::new(log.clone())).reconcile(&mut registry);
+            assert_eq!(log.kinds().len(), before);
+        }
+    }
+
+    #[test]
+    fn a_settling_row_that_cannot_be_written_refuses_approvals_not_revocations() {
         let dir = Dir::new();
         let log = FakeLog::default();
         {
@@ -928,12 +1260,13 @@ mod tests {
         let mut registry = Registry::open(&dir.0).unwrap();
         log.fail(RegisterCommitted);
         let mut book = book(&log);
-        book.reconcile(&registry);
+        book.reconcile(&mut registry);
         assert_eq!(book.usable().unwrap_err().code, ErrorCode::RecordFailed);
         let id = registry.list()[0].id;
-        let error = book.revoke(&mut registry, id).unwrap_err();
-        assert_eq!(error.code, ErrorCode::RecordFailed);
-        assert!(!registry.entry(id).unwrap().revoked);
+        let answer = book.revoke(&mut registry, id).unwrap();
+        assert_eq!(answer, Revocation { logged: false });
+        assert!(registry.entry(id).unwrap().revoked);
+        assert!(stored_mark(&dir, id));
         let error = book.register(&mut registry, &registration()).unwrap_err();
         assert_eq!(error.code, ErrorCode::RecordFailed);
         assert_eq!(registry.list().len(), 1);
