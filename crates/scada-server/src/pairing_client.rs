@@ -264,6 +264,11 @@ pub struct TerminalPairing {
     /// while it has not, a read sends the confirmation again.
     server_confirmed: bool,
     server_state: PairingState,
+    /// This terminal's nonce, kept only until the server has taken it (its
+    /// state moved past `AwaitingReveal`) or the pairing ended; a reveal that
+    /// did not arrive is sent again by a read with it (the same nonce, so the
+    /// same number).
+    nonce: Option<[u8; 32]>,
     /// The last poll's error while the pairing goes on (`unreachable`).
     hiccup: Option<ServerError>,
     end: Option<End>,
@@ -322,23 +327,34 @@ impl TerminalPairing {
             confirmed: false,
             server_confirmed: false,
             server_state: PairingState::AwaitingReveal,
+            nonce: Some(nonce),
             hiccup: None,
             end: None,
         };
-        let revealed = pairing
-            .http
+        let revealed = pairing.reveal().await;
+        // A key cannot be kept before the confirmation.
+        let _ = pairing.take_answer(revealed);
+        Ok(pairing)
+    }
+
+    /// Reveals the kept nonce (the server accepts it only while it awaits it).
+    async fn reveal(&self) -> Result<PairingStatus, ServerError> {
+        let Some(nonce) = self.nonce else {
+            return Err(ServerError::new(
+                ErrorCode::Internal,
+                "the nonce was already given up",
+            ));
+        };
+        self.http
             .post(
-                pairing.pairing_id,
-                &pairing.token,
+                self.pairing_id,
+                &self.token,
                 "reveal",
                 Some(&PairingReveal {
                     terminal_nonce: PairingBytes(nonce),
                 }),
             )
-            .await;
-        // A key cannot be kept before the confirmation.
-        let _ = pairing.take_answer(revealed);
-        Ok(pairing)
+            .await
     }
 
     pub fn service_id(&self) -> ServiceId {
@@ -359,6 +375,16 @@ impl TerminalPairing {
         let answer = self.http.status(self.pairing_id, &self.token).await;
         if let Some(registration) = self.answered(answer, clock).await {
             return Some(registration);
+        }
+        // A reveal that never arrived: the server still awaits it.
+        if self.is_open()
+            && self.server_state == PairingState::AwaitingReveal
+            && self.nonce.is_some()
+        {
+            let answer = self.reveal().await;
+            if let Some(registration) = self.answered(answer, clock).await {
+                return Some(registration);
+            }
         }
         let waiting = matches!(
             self.server_state,
@@ -407,6 +433,7 @@ impl TerminalPairing {
     /// The user cancelled (or the window closed): tells the server, best
     /// effort, and ends the pairing.
     pub async fn cancel(&mut self) {
+        self.nonce = None;
         if self.is_open() {
             self.end = Some(End::Failed(ServerError::new(
                 ErrorCode::PairingUnknown,
@@ -421,10 +448,12 @@ impl TerminalPairing {
 
     /// The stored registration (after [`TerminalPairings`] kept it).
     fn registered(&mut self, terminal: TerminalId) {
+        self.nonce = None;
         self.end = Some(End::Registered(terminal));
     }
 
     fn fail(&mut self, error: ServerError) {
+        self.nonce = None;
         self.end = Some(End::Failed(error));
     }
 
@@ -496,6 +525,9 @@ impl TerminalPairing {
             return None;
         }
         self.server_state = status.state;
+        if status.state != PairingState::AwaitingReveal {
+            self.nonce = None;
+        }
         self.server_confirmed = status.terminal_confirmed;
         let ended = |code, message: &str| ServerError::new(code, message);
         match status.state {

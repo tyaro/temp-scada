@@ -405,6 +405,12 @@ struct Stateful {
     approved: AtomicBool,
     confirmed: AtomicBool,
     lose_next_confirm: AtomicBool,
+    /// The server has this terminal's nonce (true from the start unless a
+    /// test turns it off).
+    revealed: AtomicBool,
+    lose_next_reveal: AtomicBool,
+    /// The bodies of the reveals that arrived.
+    reveals: Mutex<Vec<String>>,
     /// Runs when a read or a confirmation arrives (time passes in it).
     hook: Mutex<Option<Hook>>,
 }
@@ -422,6 +428,9 @@ impl Stateful {
             approved: AtomicBool::new(false),
             confirmed: AtomicBool::new(false),
             lose_next_confirm: AtomicBool::new(false),
+            revealed: AtomicBool::new(true),
+            lose_next_reveal: AtomicBool::new(false),
+            reveals: Mutex::new(Vec::new()),
             hook: Mutex::new(None),
         })
     }
@@ -432,6 +441,7 @@ impl Stateful {
         let registered = approved && confirmed;
         PairingStatus {
             state: match (approved, registered) {
+                _ if !self.revealed.load(Ordering::SeqCst) => PairingState::AwaitingReveal,
                 (_, true) => PairingState::Registered,
                 (true, false) => PairingState::Approved,
                 _ => PairingState::AwaitingApproval,
@@ -455,7 +465,12 @@ impl Stateful {
     }
 }
 
-async fn stateful(State(fake): State<Arc<Stateful>>, method: Method, uri: Uri) -> Response {
+async fn stateful(
+    State(fake): State<Arc<Stateful>>,
+    method: Method,
+    uri: Uri,
+    body: String,
+) -> Response {
     let path = uri.path().to_owned();
     fake.paths.lock().unwrap().push(format!("{method} {path}"));
     let pairing = format!("{PAIRINGS_PATH}/{}", fake.started.pairing_id);
@@ -463,6 +478,14 @@ async fn stateful(State(fake): State<Arc<Stateful>>, method: Method, uri: Uri) -
     if method == Method::POST && path == PAIRINGS_PATH {
         Json(fake.started.clone()).into_response()
     } else if path == format!("{pairing}/reveal") {
+        fake.reveals.lock().unwrap().push(body);
+        if fake.lose_next_reveal.swap(false, Ordering::SeqCst) {
+            let broken = futures_util::stream::once(async {
+                Err::<axum::body::Bytes, io::Error>(io::Error::other("lost"))
+            });
+            return Response::new(axum::body::Body::from_stream(broken));
+        }
+        fake.revealed.store(true, Ordering::SeqCst);
         Json(fake.answer()).into_response()
     } else if path == format!("{pairing}/cancel") {
         Json(status(PairingState::Cancelled, false)).into_response()
@@ -610,6 +633,50 @@ async fn a_confirmation_the_server_has_is_not_sent_again() {
         assert_eq!(waiting.phase, PairingPhase::Confirmed);
     }
     assert_eq!(fake.count("/confirm"), 1);
+}
+
+#[tokio::test]
+async fn a_lost_reveal_is_sent_again_by_the_next_read() {
+    let fake = Stateful::new();
+    fake.revealed.store(false, Ordering::SeqCst);
+    fake.lose_next_reveal.store(true, Ordering::SeqCst);
+    fake.approved.store(true, Ordering::SeqCst);
+    let url = serve_stateful(&fake).await;
+    let dir = TempDir::new("pairing-lost-reveal");
+    let keys = Arc::new(FakeKeys::default());
+    let pairings = terminal(&dir.0, &keys);
+    let first = pairings.start(&url, "panel-1", None).await.unwrap();
+    assert_eq!(fake.count("/reveal"), 1);
+    assert!(!fake.revealed.load(Ordering::SeqCst));
+    let read = pairings.state().await.unwrap();
+    assert_eq!(fake.count("/reveal"), 2);
+    assert_eq!(read.number, first.number);
+    assert_eq!(read.phase, PairingPhase::Comparing);
+    {
+        let bodies = fake.reveals.lock().unwrap();
+        assert_eq!(bodies[0], bodies[1], "the same nonce");
+    }
+    let confirmed = pairings.confirm().await.unwrap();
+    assert_eq!(confirmed.number, first.number);
+    let done = pairings.state().await.unwrap();
+    assert_eq!(done.phase, PairingPhase::Registered);
+    // Revealed once the server has it: nothing more is sent.
+    assert_eq!(fake.count("/reveal"), 2);
+    assert_eq!(keys.names().len(), 1);
+}
+
+#[tokio::test]
+async fn a_reveal_the_server_has_is_not_sent_again() {
+    let fake = Stateful::new();
+    let url = serve_stateful(&fake).await;
+    let dir = TempDir::new("pairing-reveal-once");
+    let keys = Arc::new(FakeKeys::default());
+    let pairings = terminal(&dir.0, &keys);
+    pairings.start(&url, "panel-1", None).await.unwrap();
+    for _ in 0..3 {
+        pairings.state().await.unwrap();
+    }
+    assert_eq!(fake.count("/reveal"), 1);
 }
 
 /// A TLS listener whose certificate the test replaces.
