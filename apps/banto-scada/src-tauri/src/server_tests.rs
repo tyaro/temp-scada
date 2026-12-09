@@ -221,6 +221,7 @@ fn a_shared_terminal_registers_with_a_code_from_the_server_terminal() {
             url: url.clone(),
             service_id: service_id.as_str().unwrap().parse().unwrap(),
             certificate_fingerprint: None,
+            terminal_id: None,
         },
     )
     .unwrap();
@@ -364,6 +365,7 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
             url: "http://127.0.0.1:1".into(),
             service_id: SERVICE_ID.parse().unwrap(),
             certificate_fingerprint: None,
+            terminal_id: None,
         },
     )
     .unwrap();

@@ -388,6 +388,9 @@ it("has a text for every host reason code and names an unknown code", async () =
     "pairing_locked",
     "pairing_busy",
     "pairing_mismatch",
+    // 段階 3 A2 の端末の側だけの符号（申し込みの守りと鍵の片付け）。
+    "pairing_protocol",
+    "pairing_cleanup_pending",
   ];
   expect(serverCodes).toContain("hub_mismatch");
   for (const code of serverCodes.filter((c) => !notOfAWrite.includes(c)))

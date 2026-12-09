@@ -58,6 +58,7 @@ async fn pinned_terminal(
             url: url.into(),
             service_id,
             certificate_fingerprint,
+            terminal_id: None,
         },
     )
     .unwrap();
@@ -127,7 +128,10 @@ async fn a_shared_terminal_registers_connects_and_stops_after_revocation() {
     assert_eq!(status.state, TerminalServerState::Connected);
     assert_eq!(status.terminal_id, Some(id));
     assert_eq!(status.server.unwrap().service_id, service_id);
-    assert_eq!(keys.get(service_id).unwrap().unwrap().terminal_id, id);
+    assert_eq!(
+        keys.get(&service_id.into()).unwrap().unwrap().terminal_id,
+        id
+    );
     let terminals = a.terminals().unwrap();
     assert_eq!(terminals[0].name, "B");
 
@@ -138,7 +142,10 @@ async fn a_shared_terminal_registers_connects_and_stops_after_revocation() {
     assert_eq!(refused.code, ErrorCode::AlreadyRegistered);
     assert_eq!(refused.terminal_id, Some(id));
     assert_eq!(a.terminals().unwrap().len(), 1);
-    assert_eq!(keys.get(service_id).unwrap().unwrap().terminal_id, id);
+    assert_eq!(
+        keys.get(&service_id.into()).unwrap().unwrap().terminal_id,
+        id
+    );
 
     // A restarted shared terminal reconnects with the kept key.
     b.stop();
@@ -232,6 +239,7 @@ async fn a_shared_url_on_another_computer_waits_for_tls() {
                 url: url.into(),
                 service_id: ServiceId::generate(),
                 certificate_fingerprint: pin,
+                terminal_id: None,
             },
         )
         .unwrap_err();
@@ -261,12 +269,23 @@ async fn a_shared_url_on_another_computer_waits_for_tls() {
 struct RefusingKeys;
 
 impl scada_server::TerminalKeyStore for RefusingKeys {
-    fn get(&self, _: ServiceId) -> Result<Option<scada_server::StoredRegistration>, ServerError> {
+    fn get(
+        &self,
+        _: &scada_server::KeyName,
+    ) -> Result<Option<scada_server::StoredRegistration>, ServerError> {
         Ok(None)
     }
 
-    fn set(&self, _: ServiceId, _: &scada_server::StoredRegistration) -> Result<(), ServerError> {
+    fn set(
+        &self,
+        _: &scada_server::KeyName,
+        _: &scada_server::StoredRegistration,
+    ) -> Result<(), ServerError> {
         Err(ServerError::new(ErrorCode::StorageFailed, "refused"))
+    }
+
+    fn delete(&self, _: &scada_server::KeyName) -> Result<(), ServerError> {
+        Ok(())
     }
 }
 
@@ -349,6 +368,7 @@ async fn a_terminal_without_a_server_has_no_tag_changes() {
             url: "http://127.0.0.1:1".into(),
             service_id: ServiceId::generate(),
             certificate_fingerprint: None,
+            terminal_id: None,
         },
     )
     .unwrap();
@@ -481,7 +501,10 @@ async fn a_terminal_pinning_another_certificate_sends_nothing() {
     // retrying without ever subscribing with it.
     let d_keys: SharedKeys = Arc::new(MemoryKeyStore::default());
     d_keys
-        .set(service_id, &b_keys.get(service_id).unwrap().unwrap())
+        .set(
+            &service_id.into(),
+            &b_keys.get(&service_id.into()).unwrap().unwrap(),
+        )
         .unwrap();
     let d_dir = TempProfile::new();
     let mut d = pinned_terminal(&d_dir, &lan_url, service_id, Some(wrong), d_keys).await;

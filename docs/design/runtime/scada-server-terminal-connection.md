@@ -494,14 +494,21 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
 
 - server の承認の口・状態・制限・記録（`crates/scada-server/src/pairing.rs`・`terminal_log.rs`）。`POST /api/v1/pairings` と `…/{pairingId}`（状態）・`/reveal`・`/confirm`・`/cancel` を loopback（指紋 0、接続元は `127.0.0.1`）と LAN（LAN の証明書の指紋、接続元は `ConnectInfo` の TCP の相手）の両方に置く。core の `pairings()`・`approve_pairing`・`refuse_pairing`・`pairing_changes()`。承認と端末の一致の両方で `Registry::add` が端末を足す（鍵の作り方は `Registry::new_key` を共有）。`terminal-log.db`（表 `terminal_events`）に試み → `terminals.json` → 確定の順で残し、起動時の照合・同じ端末の失効の試みを重ねない形（#526）も入れた。`revoke_terminal` も同じ記録を通る。未決 5.4.11 は推奨どおり（1 の (a)・2 の (a)・5 の値・7 は許す）。値は `pairing.rs` の定数。
 - 設計に足したもの: 確定・不成立の行が試みの行を指す列 `attempt_seq`、`pairing_locked` の残りの秒 `retryAfterSecs`（`ServerError` の任意の欄）、`failed` の理由 `reason`。明かし・一致・中止の答えは `{ state }` を含む状態の形（`GET` と同じ）。
-- 端末の側（A2）・Tauri の命令と画面（A3・A4）はまだ。`pairing_protocol`・`pairing_cleanup_pending` は A2 で足す。
+- Tauri の承認の命令と画面（A3・A4）はまだ。
+
+実装済み（段階 3 のうち A2、§5.4.5）:
+
+- 端末の側の申し込み（`crates/scada-server/src/pairing_client.rs` の `TerminalPairing`・`TerminalPairings`）。最初の接続は TLS の握手だけ（どの証明書も受け、署名は確かめ、指紋を記録して要求を送らずに閉じる）で、申し込みの `POST` を含む以後の口はすべて受けた指紋に固定した接続で送る（保持する接続を使わず、要求ごとに握手して指紋を確かめる）。別の証明書が出たら `certificate_mismatch` で捨てる。約束と番号は A1 の関数。一致の前の答えに鍵・端末の id・`registered` があれば `pairing_protocol` で捨てる。時間切れは端末の時計で 2 分（server の `expiresInSecs` は使わない）、期限で server に中止を送る。読み取りの `unreachable` は 2 分の間は続ける。同じ server に鍵が受け付けられて接続中なら申し込まない（`already_registered`、§5.4.8。走っている接続の `serviceId` と申し込みの答えの `serviceId` で見る）。
+- 鍵と設定の保存の境界（`crates/scada-server/src/pairing_keys.rs` の `PairingStorage`）。`TerminalKeyStore` を `KeyName`（`serviceId`・端末の id、アカウント `<serviceId>/<terminalId>`、id が無ければ `<serviceId>`）で引き、`delete` を足した。接続の設定の `shared` に `terminalId`。控え `server-connection.keys.json` → 新しい鍵 → 設定（切り替え）→ 旧い鍵の削除 → 控えの削除。失敗の文と `terminalId` の欄に端末の id（末尾 8 桁の短い形は `short_id`）。起動時（`EmbeddedHost::start_services`、接続を決める前）に控えを片付け、切り替わらなかった登録を `unfinished_registration` で返す。片付けられない控えがあれば申し込みも保存も `pairing_cleanup_pending` で止め、控えを上書きしない。保存の手順は 1 つの錠の下（`PairingStorage::save_setting` は手入力の設定の保存を同じ錠に通す口で、`server_connection_set` から使うのは後半の PR）。
+- Tauri の命令（`server_pairing_start`・`server_pairing_state`・`server_pairing_confirm`・`server_pairing_cancel`、Editor だけ）と TS の型は、A2 を 2 つの PR に分けた後半で足す（この PR は `crates/scada-server` だけ）。
+- 試験: `pairing_client::tests`（本物の core との往復と次の起動での接続、LAN の指紋の保存、すぐ承認して鍵を先に返す偽の server に対して何も保存せず申し込みの口しか送らない、途中で証明書が替わると捨てる、端末の時計の 2 分、旧い登録がある状態からの鍵の保存の失敗・設定の保存の失敗・鍵と設定の間の停止・設定の後の停止・未処理の控えの間の申し込み）、`pairing_keys::tests`（控えを上書きしない、保存の手順を 2 つのスレッドで同時に始めても控えが失われない）。
 
 未実装（この文書の段階 1〜4）:
 
 - 適用の記録を運転操作の記録や server の監査に残すこと（PR-E2 は標準エラーの記録だけ）。
 - 見つける仕組みのうち、別の PC・防火壁の規則を足した後・マルチキャストを通さない網での確かめと、server の側で写した VM の重なりに気づく知らせ（§8 の 6）（D0＝この PC での mDNS の確かめは済み、[記録](../../project/mdns-probe-d0.md)。D1 の server の広告、D2 の端末の探索・候補、D3 の防火壁の手順（段階 1 の形）は実装済み）。
 - 防火壁の規則を UAC でアプリから足し外しする段階 2（Banto ADR-0021 の helper、§4.5 の 8）。
-- 照合の番号の端末の側・承認待ちと承認の画面・符号の口の削除（段階 3 の A2〜A5、§5.4.10）。
+- 承認待ちと承認の画面・端末の申し込みの画面・符号の口の削除（段階 3 の A3〜A5、§5.4.10）。
 - ブラウザの端末（小さな認証局・URL と QR・cookie の鍵）。
 
 ## 11. 関連

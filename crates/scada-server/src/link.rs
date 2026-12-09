@@ -42,54 +42,108 @@ pub struct StoredRegistration {
     pub terminal_key: TerminalKey,
 }
 
-/// Where the registrations are kept, one per `serviceId`.
+/// The name of one registration in a [`TerminalKeyStore`] (design §5.4.5,
+/// 「鍵と設定の保存の境界」): the account `<serviceId>/<terminalId>` for a
+/// registration made by pairing, so a new registration with the same server
+/// is kept beside the old one until the setting switches; the account
+/// `<serviceId>` for a setting without a `terminalId` (the enrollment code's
+/// registrations, until A5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KeyName {
+    pub service_id: ServiceId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_id: Option<TerminalId>,
+}
+
+impl KeyName {
+    /// The name of a pairing's registration.
+    pub fn new(service_id: ServiceId, terminal_id: TerminalId) -> Self {
+        Self {
+            service_id,
+            terminal_id: Some(terminal_id),
+        }
+    }
+
+    /// The credential store's account.
+    pub fn account(&self) -> String {
+        match self.terminal_id {
+            Some(terminal) => format!("{}/{terminal}", self.service_id),
+            None => self.service_id.to_string(),
+        }
+    }
+}
+
+impl From<ServiceId> for KeyName {
+    fn from(service_id: ServiceId) -> Self {
+        Self {
+            service_id,
+            terminal_id: None,
+        }
+    }
+}
+
+/// Where the registrations are kept, one per [`KeyName`]. The store cannot
+/// be listed (the Windows credential store), so whoever writes a name keeps
+/// track of it (`server-connection.keys.json`, design §5.4.5).
 pub trait TerminalKeyStore: Send + Sync + std::fmt::Debug {
-    fn get(&self, service: ServiceId) -> Result<Option<StoredRegistration>, ServerError>;
-    fn set(&self, service: ServiceId, registration: &StoredRegistration)
-        -> Result<(), ServerError>;
+    fn get(&self, name: &KeyName) -> Result<Option<StoredRegistration>, ServerError>;
+    fn set(&self, name: &KeyName, registration: &StoredRegistration) -> Result<(), ServerError>;
+    /// Removes the entry; a missing one is not an error.
+    fn delete(&self, name: &KeyName) -> Result<(), ServerError>;
 }
 
 /// A store in memory, for tests and terminals without a credential store.
 #[derive(Debug, Default)]
-pub struct MemoryKeyStore(Mutex<Vec<(ServiceId, StoredRegistration)>>);
+pub struct MemoryKeyStore(Mutex<Vec<(KeyName, StoredRegistration)>>);
+
+impl MemoryKeyStore {
+    /// The names held, for tests.
+    pub fn names(&self) -> Vec<KeyName> {
+        let entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        entries.iter().map(|(n, _)| *n).collect()
+    }
+}
 
 impl TerminalKeyStore for MemoryKeyStore {
-    fn get(&self, service: ServiceId) -> Result<Option<StoredRegistration>, ServerError> {
+    fn get(&self, name: &KeyName) -> Result<Option<StoredRegistration>, ServerError> {
         let entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
         Ok(entries
             .iter()
-            .find(|(s, _)| *s == service)
+            .find(|(n, _)| n == name)
             .map(|(_, r)| r.clone()))
     }
 
-    fn set(
-        &self,
-        service: ServiceId,
-        registration: &StoredRegistration,
-    ) -> Result<(), ServerError> {
+    fn set(&self, name: &KeyName, registration: &StoredRegistration) -> Result<(), ServerError> {
         let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        entries.retain(|(s, _)| *s != service);
-        entries.push((service, registration.clone()));
+        entries.retain(|(n, _)| n != name);
+        entries.push((*name, registration.clone()));
+        Ok(())
+    }
+
+    fn delete(&self, name: &KeyName) -> Result<(), ServerError> {
+        let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        entries.retain(|(n, _)| n != name);
         Ok(())
     }
 }
 
 /// The Windows credential store (service [`TERMINAL_KEY_SERVICE`], account
-/// = the `serviceId`). Refuses every call on other platforms.
+/// [`KeyName::account`]). Refuses every call on other platforms.
 #[derive(Debug, Default)]
 pub struct WindowsTerminalKeys;
 
 #[cfg(windows)]
 impl WindowsTerminalKeys {
-    fn entry(service: ServiceId) -> Result<keyring::Entry, ServerError> {
-        keyring::Entry::new(TERMINAL_KEY_SERVICE, &service.to_string()).map_err(key_store)
+    fn entry(name: &KeyName) -> Result<keyring::Entry, ServerError> {
+        keyring::Entry::new(TERMINAL_KEY_SERVICE, &name.account()).map_err(key_store)
     }
 }
 
 #[cfg(windows)]
 impl TerminalKeyStore for WindowsTerminalKeys {
-    fn get(&self, service: ServiceId) -> Result<Option<StoredRegistration>, ServerError> {
-        match Self::entry(service)?.get_password() {
+    fn get(&self, name: &KeyName) -> Result<Option<StoredRegistration>, ServerError> {
+        match Self::entry(name)?.get_password() {
             Ok(text) => serde_json::from_str(&text).map(Some).map_err(|e| {
                 ServerError::new(
                     ErrorCode::SettingCorrupt,
@@ -101,23 +155,30 @@ impl TerminalKeyStore for WindowsTerminalKeys {
         }
     }
 
-    fn set(
-        &self,
-        service: ServiceId,
-        registration: &StoredRegistration,
-    ) -> Result<(), ServerError> {
+    fn set(&self, name: &KeyName, registration: &StoredRegistration) -> Result<(), ServerError> {
         let text = serde_json::to_string(registration).map_err(key_store)?;
-        Self::entry(service)?.set_password(&text).map_err(key_store)
+        Self::entry(name)?.set_password(&text).map_err(key_store)
+    }
+
+    fn delete(&self, name: &KeyName) -> Result<(), ServerError> {
+        match Self::entry(name)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(key_store(e)),
+        }
     }
 }
 
 #[cfg(not(windows))]
 impl TerminalKeyStore for WindowsTerminalKeys {
-    fn get(&self, _: ServiceId) -> Result<Option<StoredRegistration>, ServerError> {
+    fn get(&self, _: &KeyName) -> Result<Option<StoredRegistration>, ServerError> {
         Err(key_store("no credential store on this platform"))
     }
 
-    fn set(&self, _: ServiceId, _: &StoredRegistration) -> Result<(), ServerError> {
+    fn set(&self, _: &KeyName, _: &StoredRegistration) -> Result<(), ServerError> {
+        Err(key_store("no credential store on this platform"))
+    }
+
+    fn delete(&self, _: &KeyName) -> Result<(), ServerError> {
         Err(key_store("no credential store on this platform"))
     }
 }
@@ -151,6 +212,9 @@ pub enum LinkState {
 #[derive(Debug)]
 pub(crate) struct SharedLink {
     target: SharedTarget,
+    /// The name of this terminal's registration in the key store: the
+    /// setting's `serviceId` with its `terminalId` (design §5.4.5).
+    key_name: KeyName,
     client: HttpClient,
     registration: Option<TerminalId>,
     /// The client with the registration's key, for requests beside the
@@ -168,12 +232,14 @@ impl SharedLink {
     /// Must run inside a Tokio runtime.
     pub(crate) fn start(
         target: SharedTarget,
+        key_name: KeyName,
         keys: &dyn TerminalKeyStore,
     ) -> Result<Self, ServerError> {
         let client = HttpClient::new(&target)?;
         let (state, _) = watch::channel(LinkState::NotRegistered);
         let mut link = Self {
             target,
+            key_name,
             client,
             registration: None,
             keyed: None,
@@ -181,7 +247,7 @@ impl SharedLink {
             tags: watch::channel(0).0,
             task: Mutex::new(None),
         };
-        match keys.get(link.target.service_id) {
+        match keys.get(&link.key_name) {
             Ok(Some(registration)) => link.run(registration),
             Ok(None) => {}
             Err(error) => {
@@ -262,7 +328,7 @@ impl SharedLink {
             terminal_id: response.terminal_id,
             terminal_key: response.terminal_key,
         };
-        keys.set(self.target.service_id, &registration)
+        keys.set(&self.key_name, &registration)
             .map_err(|e| {
                 ServerError::new(
                     e.code,

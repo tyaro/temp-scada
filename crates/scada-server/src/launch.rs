@@ -21,7 +21,7 @@ use crate::core::{ServerConfig, ServerCore};
 use crate::error::{ErrorCode, ServerError};
 use crate::ids::{ServiceId, TerminalId};
 use crate::lan::LanListen;
-use crate::link::{LinkState, SharedKeys, SharedLink};
+use crate::link::{KeyName, LinkState, SharedKeys, SharedLink};
 use crate::listen::{LanListener, Listener};
 use crate::terminal_client::TerminalClient;
 use crate::terminals::{EnrollmentCode, TerminalInfo};
@@ -52,13 +52,38 @@ pub enum ConnectionSetting {
     /// An `https://` URL needs the fingerprint of the server's LAN
     /// certificate (design §5.1, S9b-4b1); an `http://` one (loopback only)
     /// takes none.
+    ///
+    /// `terminalId` names the registration's key (design §5.4.5, the account
+    /// `<serviceId>/<terminalId>`): a pairing stores it with the rest, and
+    /// storing the setting is the one point where the terminal switches to
+    /// the new key. Without it (the enrollment code's registrations, until
+    /// A5) the key is the account `<serviceId>`.
     #[serde(rename_all = "camelCase")]
     Shared {
         url: String,
         service_id: ServiceId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         certificate_fingerprint: Option<CertificateFingerprint>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        terminal_id: Option<TerminalId>,
     },
+}
+
+impl ConnectionSetting {
+    /// The key-store name of a shared setting's registration.
+    pub fn key_name(&self) -> Option<KeyName> {
+        match self {
+            Self::Local => None,
+            Self::Shared {
+                service_id,
+                terminal_id,
+                ..
+            } => Some(KeyName {
+                service_id: *service_id,
+                terminal_id: *terminal_id,
+            }),
+        }
+    }
 }
 
 impl ConnectionSetting {
@@ -93,7 +118,7 @@ impl ConnectionSetting {
 /// host, an optional port, and nothing else (no user, path, query or
 /// fragment). Parsed, not pattern-matched, so `https://:8740` is refused
 /// (#483 owner).
-fn validate_url(text: &str) -> Result<(), ServerError> {
+pub(crate) fn validate_url(text: &str) -> Result<(), ServerError> {
     // The parser forgives extra slashes (`https:///x`) and trims blanks; the
     // stored text must already be the plain form.
     let authority = text
@@ -142,21 +167,25 @@ struct ConnectionFile {
     service_id: Option<ServiceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     certificate_fingerprint: Option<CertificateFingerprint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    terminal_id: Option<TerminalId>,
 }
 
 impl ConnectionFile {
     fn new(setting: &ConnectionSetting) -> Self {
-        let (mode, url, service_id, certificate_fingerprint) = match setting {
-            ConnectionSetting::Local => (ConnectionMode::Local, None, None, None),
+        let (mode, url, service_id, certificate_fingerprint, terminal_id) = match setting {
+            ConnectionSetting::Local => (ConnectionMode::Local, None, None, None, None),
             ConnectionSetting::Shared {
                 url,
                 service_id,
                 certificate_fingerprint,
+                terminal_id,
             } => (
                 ConnectionMode::Shared,
                 Some(url.clone()),
                 Some(*service_id),
                 *certificate_fingerprint,
+                *terminal_id,
             ),
         };
         Self {
@@ -165,6 +194,7 @@ impl ConnectionFile {
             url,
             service_id,
             certificate_fingerprint,
+            terminal_id,
         }
     }
 
@@ -174,18 +204,24 @@ impl ConnectionFile {
             self.url,
             self.service_id,
             self.certificate_fingerprint,
+            self.terminal_id,
         ) {
-            (ConnectionMode::Local, None, None, None) => Ok(ConnectionSetting::Local),
-            (ConnectionMode::Shared, Some(url), Some(service_id), certificate_fingerprint) => {
-                Ok(ConnectionSetting::Shared {
-                    url,
-                    service_id,
-                    certificate_fingerprint,
-                })
-            }
-            (ConnectionMode::Local, ..) => {
-                Err("local mode takes no url, serviceId or certificateFingerprint".into())
-            }
+            (ConnectionMode::Local, None, None, None, None) => Ok(ConnectionSetting::Local),
+            (
+                ConnectionMode::Shared,
+                Some(url),
+                Some(service_id),
+                certificate_fingerprint,
+                terminal_id,
+            ) => Ok(ConnectionSetting::Shared {
+                url,
+                service_id,
+                certificate_fingerprint,
+                terminal_id,
+            }),
+            (ConnectionMode::Local, ..) => Err(
+                "local mode takes no url, serviceId, certificateFingerprint or terminalId".into(),
+            ),
             (ConnectionMode::Shared, ..) => Err("shared mode needs url and serviceId".into()),
         }
     }
@@ -204,7 +240,9 @@ pub fn load_connection_setting(dir: &Path) -> Result<ConnectionSetting, ServerEr
 }
 
 /// Like [`load_connection_setting`], with `None` for a first start.
-fn read_connection_setting(dir: &Path) -> Result<Option<ConnectionSetting>, ServerError> {
+pub(crate) fn read_connection_setting(
+    dir: &Path,
+) -> Result<Option<ConnectionSetting>, ServerError> {
     let path = dir.join(CONNECTION_FILE);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
@@ -332,6 +370,8 @@ pub enum LaunchPlan {
         url: String,
         service_id: ServiceId,
         certificate_fingerprint: Option<CertificateFingerprint>,
+        /// The registration's key name (design §5.4.5).
+        terminal_id: Option<TerminalId>,
     },
     /// Start nothing and show the terminal as not connected.
     Hold(HoldReason),
@@ -365,10 +405,12 @@ pub fn plan_launch(
             url,
             service_id,
             certificate_fingerprint,
+            terminal_id,
         }) => LaunchPlan::Connect {
             url: url.clone(),
             service_id: *service_id,
             certificate_fingerprint: *certificate_fingerprint,
+            terminal_id: *terminal_id,
         },
         Ok(ConnectionSetting::Local) => match probe.probe() {
             ServiceState::NotInstalled | ServiceState::Stopped => LaunchPlan::Embed,
@@ -512,6 +554,10 @@ pub struct EmbeddedHost {
     /// advertiser, so a watcher survives the LAN listener's rebinds.
     advertise_changes: Arc<tokio::sync::watch::Sender<u64>>,
     keys: Option<SharedKeys>,
+    /// The terminal's data directory (the setting and the key note).
+    terminal_dir: Option<PathBuf>,
+    /// See [`Self::unfinished_registration`].
+    unfinished: Option<TerminalId>,
 }
 
 #[derive(Debug)]
@@ -521,7 +567,7 @@ enum Outcome {
     Held(HoldReason, String),
     LocalService,
     /// Set to a shared server; linked by [`EmbeddedHost::start_services`].
-    Shared(SharedTarget),
+    Shared(SharedTarget, KeyName),
     Linked(Box<SharedLink>),
     /// The shared URL cannot be used (`HttpClient::new` refused it, e.g. an
     /// `https://` URL naming a host instead of an IP address).
@@ -561,11 +607,18 @@ impl EmbeddedHost {
                 url,
                 service_id,
                 certificate_fingerprint,
-            } => Outcome::Shared(SharedTarget {
-                url,
-                service_id,
-                certificate_fingerprint,
-            }),
+                terminal_id,
+            } => Outcome::Shared(
+                SharedTarget {
+                    url,
+                    service_id,
+                    certificate_fingerprint,
+                },
+                KeyName {
+                    service_id,
+                    terminal_id,
+                },
+            ),
             LaunchPlan::Hold(reason) => {
                 let message = match (&setting, reason) {
                     (Err(error), _) => error.message.clone(),
@@ -574,7 +627,9 @@ impl EmbeddedHost {
                 Outcome::Held(reason, message)
             }
         };
-        Self::new(mode, outcome)
+        let mut host = Self::new(mode, outcome);
+        host.terminal_dir = Some(paths.terminal_dir.clone());
+        host
     }
 
     fn new(mode: Option<ConnectionMode>, outcome: Outcome) -> Self {
@@ -589,7 +644,16 @@ impl EmbeddedHost {
             advertiser: None,
             advertise_changes: Arc::new(tokio::sync::watch::channel(0).0),
             keys: None,
+            terminal_dir: None,
+            unfinished: None,
         }
+    }
+
+    /// A registration a pairing made but did not finish storing before the
+    /// terminal stopped (design §5.4.5, 「途中で止まったとき」): the
+    /// terminal to revoke on the server. Found by [`Self::start_services`].
+    pub fn unfinished_registration(&self) -> Option<TerminalId> {
+        self.unfinished
     }
 
     /// Advertises the LAN listener over mDNS while it listens (段階 2 D1).
@@ -639,6 +703,15 @@ impl EmbeddedHost {
     /// `listenError`.
     pub async fn start_services(&mut self, keys: SharedKeys, port: u16) {
         self.keys = Some(keys.clone());
+        // Before the connection is decided: the keys a pairing left behind
+        // (design §5.4.5). What cannot be cleaned now stays noted for the
+        // next start; the connection follows the stored setting either way.
+        if let Some(dir) = &self.terminal_dir {
+            match crate::pairing_keys::settle_pending_keys(dir, keys.as_ref()) {
+                Ok(unfinished) => self.unfinished = unfinished,
+                Err(error) => eprintln!("the pairing's key note could not be settled: {error}"),
+            }
+        }
         match &self.outcome {
             Outcome::Embedded(core) => {
                 match Listener::bind(core, port).await {
@@ -651,9 +724,9 @@ impl EmbeddedHost {
                     Err(error) => self.lan_error = Some(error),
                 }
             }
-            Outcome::Shared(target) => {
-                let target = target.clone();
-                self.outcome = match SharedLink::start(target.clone(), keys.as_ref()) {
+            Outcome::Shared(target, key_name) => {
+                let (target, key_name) = (target.clone(), *key_name);
+                self.outcome = match SharedLink::start(target.clone(), key_name, keys.as_ref()) {
                     Ok(link) => Outcome::Linked(Box::new(link)),
                     Err(error) => Outcome::SharedUnusable(target, error),
                 };
@@ -874,7 +947,7 @@ impl EmbeddedHost {
             Outcome::Held(_, message) => {
                 Err(ServerError::new(ErrorCode::Unreachable, message.clone()))
             }
-            Outcome::LocalService | Outcome::Shared(_) => Err(ServerError::new(
+            Outcome::LocalService | Outcome::Shared(..) => Err(ServerError::new(
                 ErrorCode::Unreachable,
                 "this terminal is not connected to a server",
             )),
@@ -951,7 +1024,7 @@ impl EmbeddedHost {
                 message: Some("connecting to the local server service is not supported yet".into()),
                 ..base
             },
-            Outcome::Shared(target) => TerminalServerStatus {
+            Outcome::Shared(target, _) => TerminalServerStatus {
                 reason: Some(NOT_CONNECTED.into()),
                 message: Some("the connection has not been started".into()),
                 target: Some(target.clone()),
@@ -1100,6 +1173,7 @@ mod tests {
             url: "https://192.168.1.10:8740".into(),
             service_id: "0190a0b0-0000-7000-8000-000000000001".parse().unwrap(),
             certificate_fingerprint: Some(fingerprint()),
+            terminal_id: None,
         }
     }
 
@@ -1165,6 +1239,7 @@ mod tests {
                 url: "https://192.168.1.10:8740".into(),
                 service_id: "0190a0b0-0000-7000-8000-000000000001".parse().unwrap(),
                 certificate_fingerprint: Some(fingerprint()),
+                terminal_id: None,
             }
         );
     }
@@ -1181,6 +1256,7 @@ mod tests {
                 url: url.into(),
                 service_id,
                 certificate_fingerprint,
+                terminal_id: None,
             };
             let error = save_connection_setting(&temp.0, &setting).unwrap_err();
             assert_eq!(error.code, ErrorCode::InvalidSetting, "{url}");
@@ -1193,6 +1269,7 @@ mod tests {
             url: "http://127.0.0.1:8731".into(),
             service_id,
             certificate_fingerprint: None,
+            terminal_id: None,
         };
         save_connection_setting(&temp.0, &plain).unwrap();
         let stored = fs::read_to_string(temp.0.join(CONNECTION_FILE)).unwrap();
@@ -1225,6 +1302,7 @@ mod tests {
                 url: "https://192.168.1.10:8740".into(),
                 service_id,
                 certificate_fingerprint: Some(fingerprint()),
+                terminal_id: None,
             }
         );
     }
@@ -1263,6 +1341,7 @@ mod tests {
                 url: url.into(),
                 service_id: crate::ids::ServiceId::generate(),
                 certificate_fingerprint: url.starts_with("https").then(fingerprint),
+                terminal_id: None,
             };
             assert!(setting.validate().is_ok(), "{url}");
         }
@@ -1288,6 +1367,7 @@ mod tests {
                 url: url.into(),
                 service_id: crate::ids::ServiceId::generate(),
                 certificate_fingerprint: Some(fingerprint()),
+                terminal_id: None,
             };
             let error = save_connection_setting(&temp.0, &setting).unwrap_err();
             assert_eq!(error.code, ErrorCode::InvalidSetting, "{url}");

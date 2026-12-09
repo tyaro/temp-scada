@@ -124,6 +124,13 @@ pub enum ErrorCode {
     PairingBusy,
     /// The terminal's commitment did not match the server's certificate.
     PairingMismatch,
+    /// The terminal side (段階 3 A2, design §5.4.5): the server's answers
+    /// did not follow the pairing (e.g. a key before the terminal's user
+    /// confirmed the number). The pairing was dropped and nothing was kept.
+    PairingProtocol,
+    /// The terminal side (design §5.4.5): the clean-up of an earlier
+    /// registration's keys is not done, so a new one is not started.
+    PairingCleanupPending,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -174,6 +181,8 @@ impl ErrorCode {
             Self::PairingLocked => "pairing_locked",
             Self::PairingBusy => "pairing_busy",
             Self::PairingMismatch => "pairing_mismatch",
+            Self::PairingProtocol => "pairing_protocol",
+            Self::PairingCleanupPending => "pairing_cleanup_pending",
             Self::Internal => "internal",
         }
     }

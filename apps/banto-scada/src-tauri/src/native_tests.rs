@@ -749,6 +749,7 @@ fn a_shared_runtime_reads_without_a_hub_record() {
             url,
             service_id: service_id.parse().unwrap(),
             certificate_fingerprint: None,
+            terminal_id: None,
         },
     )
     .unwrap();

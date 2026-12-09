@@ -46,6 +46,8 @@ mod listen;
 #[cfg(windows)]
 mod net_kinds_windows;
 mod pairing;
+mod pairing_client;
+mod pairing_keys;
 mod profile;
 mod relay;
 mod relay_log;
@@ -100,7 +102,7 @@ pub use launch::{
     TerminalServerStatus, CONFIGURED_MARKER, CONNECTION_FILE, NOT_CONNECTED,
 };
 pub use link::{
-    LinkState, MemoryKeyStore, SharedKeys, StoredRegistration, TerminalKeyStore,
+    KeyName, LinkState, MemoryKeyStore, SharedKeys, StoredRegistration, TerminalKeyStore,
     WindowsTerminalKeys, FIRST_RETRY_DELAY, MAX_RETRY_DELAY, TERMINAL_KEY_SERVICE,
 };
 pub use listen::{LanListener, DEFAULT_LOOPBACK_PORT};
@@ -110,6 +112,10 @@ pub use pairing::{
     LOOPBACK_FINGERPRINT, MAX_OPEN_PAIRINGS, PAIRING_LIFETIME, PAIRING_LOCKOUT,
     PAIRING_LOCKOUT_FAILURES, PAIRING_LOCKOUT_WINDOW, PAIRING_PROTO, PAIRING_RETENTION,
 };
+pub use pairing_client::{
+    PairingClock, PairingPhase, PairingView, TerminalPairing, TerminalPairings,
+};
+pub use pairing_keys::{short_id, NewRegistration, PairingStorage, KEY_NOTE_FILE};
 pub use profile::{default_profile_dir, ServerProfile, SERVICE_FILE};
 pub use relay::{
     on_behalf_of, same_hub_id, HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter,
