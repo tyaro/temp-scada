@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::advertise::{AdvertiseSetup, AdvertiseStatus, Advertiser, ServiceRecord};
 use crate::api::StatusResponse;
 use crate::client::ServerClient;
 use crate::core::{ServerConfig, ServerCore};
@@ -25,6 +26,7 @@ use crate::listen::{LanListener, Listener};
 use crate::terminal_client::TerminalClient;
 use crate::terminals::{EnrollmentCode, TerminalInfo};
 use crate::tls::CertificateFingerprint;
+use std::sync::Arc;
 
 /// File name of the connection setting inside the terminal's data directory.
 pub const CONNECTION_FILE: &str = "server-connection.json";
@@ -439,6 +441,10 @@ pub struct LanStatus {
     /// loopback's `listenError`: the server keeps serving this terminal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub listen_error: Option<ServerError>,
+    /// The mDNS advertisement (段階 2 D1), when the host advertises
+    /// ([`EmbeddedHost::set_advertise`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advertise: Option<AdvertiseStatus>,
 }
 
 /// What a change of the LAN setting did ([`EmbeddedHost::set_lan_listen`]).
@@ -499,6 +505,12 @@ pub struct EmbeddedHost {
     listen_error: Option<ServerError>,
     lan_listener: Option<LanListener>,
     lan_error: Option<ServerError>,
+    advertise: Option<AdvertiseSetup>,
+    /// Advertises the LAN listener while it listens.
+    advertiser: Option<Advertiser>,
+    /// Counted up when the advertisement's status changes; outlives each
+    /// advertiser, so a watcher survives the LAN listener's rebinds.
+    advertise_changes: Arc<tokio::sync::watch::Sender<u64>>,
     keys: Option<SharedKeys>,
 }
 
@@ -573,7 +585,47 @@ impl EmbeddedHost {
             listen_error: None,
             lan_listener: None,
             lan_error: None,
+            advertise: None,
+            advertiser: None,
+            advertise_changes: Arc::new(tokio::sync::watch::channel(0).0),
             keys: None,
+        }
+    }
+
+    /// Advertises the LAN listener over mDNS while it listens (段階 2 D1).
+    /// Set before [`Self::start_services`]; without it nothing is
+    /// advertised and the status has no `advertise`.
+    pub fn set_advertise(&mut self, setup: AdvertiseSetup) {
+        self.advertise = Some(setup);
+    }
+
+    /// Starts advertising the bound LAN listener, when the host advertises.
+    fn start_advertiser(&mut self) {
+        let (Outcome::Embedded(core), Some(listener), Some(setup)) =
+            (&self.outcome, &self.lan_listener, &self.advertise)
+        else {
+            return;
+        };
+        let bound = listener.local_addr();
+        let record = ServiceRecord::new(core.service_id(), &setup.name, bound.ip(), bound.port());
+        self.advertiser = Some(Advertiser::start_notifying(
+            setup,
+            record,
+            Arc::clone(&self.advertise_changes),
+        ));
+    }
+
+    /// Withdraws the advertisement and stops the LAN listener.
+    async fn close_lan(&mut self) -> bool {
+        if let Some(advertiser) = self.advertiser.take() {
+            let _ = tokio::task::spawn_blocking(move || advertiser.stop()).await;
+        }
+        match self.lan_listener.take() {
+            Some(old) => {
+                old.close().await;
+                true
+            }
+            None => false,
         }
     }
 
@@ -624,6 +676,7 @@ impl EmbeddedHost {
                 Ok(listener) => {
                     self.lan_listener = Some(listener);
                     self.lan_error = None;
+                    self.start_advertiser();
                     return;
                 }
                 Err(error) if error.code == ErrorCode::ListenFailed && tries > 0 => {
@@ -654,13 +707,7 @@ impl EmbeddedHost {
             // Wait for the old socket to be released before binding again,
             // also when it is disabled now and enabled by a later call
             // (#497 Codex). The retries stay for what the OS may still hold.
-            let rebinding = match self.lan_listener.take() {
-                Some(old) => {
-                    old.close().await;
-                    true
-                }
-                None => false,
-            };
+            let rebinding = self.close_lan().await;
             self.lan_error = None;
             if setting.enabled {
                 self.bind_lan(rebinding).await;
@@ -714,6 +761,12 @@ impl EmbeddedHost {
             url: self.lan_listener.as_ref().map(|l| l.url().to_owned()),
             certificate_fingerprint,
             listen_error,
+            advertise: self.advertise.as_ref().map(|_| {
+                self.advertiser
+                    .as_ref()
+                    .map(Advertiser::status)
+                    .unwrap_or_else(AdvertiseStatus::not_listening)
+            }),
         }
     }
 
@@ -746,6 +799,12 @@ impl EmbeddedHost {
     /// revocations, subscriptions), for the host's status events.
     pub fn terminal_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         self.core().map(ServerCore::terminal_changes)
+    }
+
+    /// Changes of the mDNS advertisement's status (network kind changes,
+    /// withdrawals, resumptions), for the host's status events.
+    pub fn advertise_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.advertise_changes.subscribe()
     }
 
     /// Changes of the tags this terminal's server holds (#315 T3a): the
@@ -919,7 +978,11 @@ impl EmbeddedHost {
                 core.stop();
             }
         }
-        // After the core: its subscriptions have ended.
+        // After the core: its subscriptions have ended. The advertisement is
+        // withdrawn first, so terminals stop finding a server that has gone.
+        if let Some(advertiser) = self.advertiser.take() {
+            advertiser.stop();
+        }
         self.listener = None;
         self.lan_listener = None;
     }

@@ -85,6 +85,7 @@ impl Drop for Listener {
 #[derive(Debug)]
 pub struct LanListener {
     url: String,
+    bound: SocketAddr,
     shared: Arc<Shared>,
     accept: JoinHandle<()>,
     serve: JoinHandle<()>,
@@ -138,6 +139,7 @@ impl LanListener {
         shared.add_listen(&url);
         Ok(Self {
             url,
+            bound,
             shared,
             accept,
             serve,
@@ -160,6 +162,11 @@ impl LanListener {
 
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// The address and port as bound.
+    pub fn local_addr(&self) -> SocketAddr {
+        self.bound
     }
 }
 

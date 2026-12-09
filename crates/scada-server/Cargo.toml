@@ -14,6 +14,9 @@ banto-tagclient.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.3"
+# 段階 2 D1: the LAN advertisement over mDNS／DNS-SD (`advertise.rs`; D0 tried
+# the same version in examples/mdns_probe.rs).
+mdns-sd = "0.22"
 rusqlite = { version = "=0.42.0", default-features = false, features = ["bundled"] }
 # S9b-4a: the `rustls` feature selects the aws-lc-rs provider already used by
 # the workspace (banto-tagclient); the LAN route hands reqwest a preconfigured
@@ -34,9 +37,10 @@ uuid = { version = "1", features = ["v7"] }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_Threading"] }
+# 段階 2 D1: the network category of each interface from the Network List
+# Manager (COM; `net_kinds_windows.rs`). The version src-tauri already locks.
+windows = { version = "0.62", features = ["Win32_Networking_NetworkListManager", "Win32_System_Com"] }
 
 [dev-dependencies]
 tokio.workspace = true
-# 段階 2 D0: examples/mdns_probe.rs だけが使う。本体には入れない（D1 で入れる）。
-mdns-sd = "0.22"

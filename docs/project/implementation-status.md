@@ -66,7 +66,9 @@ scada-server の LAN の待ち受け（S9b-4a、2026-12-07、同設計 §3 の 5
 
 書込みの中継の画面（S9b-5c、2026-12-08、[設計](../design/runtime/scada-server-core.md) §6 の 7・8、§7）: server の状態に書き手の有無（`writer`）を足し、server の端末の書き用キーの欄を「server の Hub の書き用キー」と旧鍵の失効の案内に、共有の端末は鍵の欄の代わりに server の答えを出す。操作の行は server が書けないとき理由（鍵が無い。PR-E1 から Editor で動いていても適用済みの構成で書く。PR-E2 から Editor の Hub の接続の窓で保存済みの Hub を明示に運用へ適用できる）で止め、札の小窓は答えまで「札はまだ成立していません」と出す。server の端末の状態の窓に中継の記録（`server_relay_records`）を出す。移行の手順と 3 つの確認は [S9b-5 書込みの中継への移行](s9b-5-write-relay-migration.md)。未確認: 2 台の端末での受入、実 Hub（手順と記録は [S9b-5・#315 T2 の 2 台の端末での受入](s9b-5-tagout-two-terminal-acceptance.md)）。
 
-scada-server と端末のつなぎ方（2026-12-08 ユーザーの決定、[設計](../design/runtime/scada-server-terminal-connection.md)）: **未実装の設計**。読取りの server の中継（案 A）・LAN の server を見つける仕組み・照合の番号による承認・ブラウザの端末。今の共有の端末は、読取りを自分で Hub から行い、登録は URL・指紋・登録の符号の手入力のまま。
+scada-server と端末のつなぎ方（2026-12-08 ユーザーの決定、[設計](../design/runtime/scada-server-terminal-connection.md)）: **一部実装**。段階 1（読取りの server の中継、PR-R1〜R5）と Editor の間の書込み（PR-E1・E2）は済み。段階 2（見つける仕組み）は D0（この PC での確かめ）と D1（server の mDNS の広告）まで。端末の探索（D2）・防火壁の手順（D3）・照合の番号による承認（段階 3）・ブラウザの端末（段階 4）は未実装で、共有の端末の登録は URL・指紋・登録の符号の手入力のまま。
+
+server の mDNS の広告（段階 2 D1、2026-12-09、[設計](../design/runtime/scada-server-terminal-connection.md) §4.3）: LAN の待ち受けの間だけ、`_scada-server._tcp.local.` を TXT（`serviceId`・`name`・`version`・`proto`、指紋と鍵は載せない）付きで、プライベート・ドメインの網の口だけに広告する（Windows は Network List Manager で網の種類を見分ける。分からない・Windows 以外は広告しない）。10 秒ごとに選び直し、待ち受けを止めると取り下げる。server の端末の状態の窓に広告の状態を出す。この PC で、Private の Wi-Fi だけに広告され、Public の口・仮想の口・Loopback には出ず、止めると探索の側で消えることを確かめた。未確認: 別の PC からの探索・防火壁・マルチキャストを通さない網。端末の探索と候補の画面、写した VM の重複の知らせは未実装。
 
 札掛けの書込みの検査 T2a（#315、2026-12-08、[設計](../design/runtime/equipment-tagout.md) §10 の「T2a で決めたこと」）: server の復元の入口（置き場の印 `tagout.restore`、Editor の `server_tagout_restore`。印がある間は再起動しても照合済みまで `tag_unknown`、#490）、端末の host が機器と書込先を解決した後に server の `tagout/check` へ問い合わせ、`tagged_out`（札を添える）・`tag_unknown`（届かない・時間切れ）で送らずに拒む検査、一括の `tagged_out` は次の行へ・`tag_unknown` は残りを止める規則を足した（Rust だけ）。`RUNTIME_TAGOUT_ENFORCED` は `false` のままで、Runtime の掛け外し・小窓の文・オーナーの受入の試験と e2e は T2b。
 

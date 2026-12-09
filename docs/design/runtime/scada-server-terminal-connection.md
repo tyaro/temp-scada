@@ -128,6 +128,22 @@ S9b の文書の元の決めごとは消さず、置き換えたことと日付�
 - 端末の PC: mDNS の答えはマルチキャストで返るので、UDP 5353 の受信の許可が要ることがある。broadcast の答えはユニキャストで返り、Windows の防火壁は送った問いへの答えを受けるので、規則が要らないことが多い。どちらも実機で確かめる。
 - 規則の追加は導入の手順（または導入の道具）で行い、アプリが黙って防火壁を変えない。規則の名前に印を付けて、外すときに見つけられるようにする（S9b-4c の後片付けと同じ）。
 
+### 4.3 D1 で決めたこと（2026-12-09、server の広告）
+
+段階 2 の D1 は server の側の広告だけ。端末の探索・候補の画面・防火壁の手順（D3）は後の PR。
+
+1. **広告の中身**: DNS-SD の型は `_scada-server._tcp.local.`、ポートは LAN の HTTPS の待ち受けの bind したポート。TXT は `serviceId`・`name`（server の表示名。今の status と identity に名前が無いので、計算機の名前 `COMPUTERNAME`、無ければ `scada-server`）・`version`（`scada-server` の crate の版）・`proto=1` の 4 つだけ。**証明書の指紋や鍵は載せない**（信用は §5 の承認と、今は端末の設定の指紋の照合で決める。見つけた答えは信じない）。インスタンスの名前と mDNS のホスト名は `scada-server-<serviceId の末尾 8 桁>`・`scada-<同>.local.`（UUID v7 の先頭は作った時刻なので、同じ頃に作った server でも分かれる末尾を使う。計算機の名前の `.local` は OS が答えるので別にする）。
+2. **広告する間**: LAN の待ち受けが有効で、**実際に bind できている間だけ**。止める（無効にする・設定を変えて bind し直す・アプリを終える）と、先に広告を取り下げてから（goodbye）待ち受けを閉じる。証明書の作り直しでは待ち受けが続くので広告も続く（TXT に指紋が無いので出し直さない）。
+3. **口を選ぶ**: プライベートとドメインの網の口だけ。パブリック・種類が分からない・Loopback・仮想の口（コネクタの無い口: Hyper-V の vEthernet・VPN・トンネル）・リンクローカルのアドレスだけの口は外す。待ち受けのアドレスの族（IPv4／IPv6）の口だけで、特定のアドレスで待ち受けるときはそのアドレスを持つ口だけ（`0.0.0.0` の待ち受けは IPv4 だけなので、IPv6 では広告しない）。全部外れたら広告しない。`mdns-sd` の `disable_interface(All)` の後に選んだ口の番号（`IndexV4`／`IndexV6`）だけを `enable_interface` する（外した口では問いにも答えない）。
+4. **網の種類の見分け**: trait（`NetworkKinds`）で差し替えられる形にし、`crates/scada-server` の本体は OS に依存しない。Windows の実装は `crates/scada-server` の `cfg(windows)` の小さなモジュール（`net_kinds_windows.rs`）に置いた。理由: 端末の鍵の保存（`WindowsTerminalKeys`）と同じ置き方で、Tauri を起動しなくても example（`mdns_probe server`）で同じ実装を手で確かめられるため。口の一覧は IP Helper（`GetIfTable2`・`GetUnicastIpAddressTable`、既にある `windows-sys`）、網の種類は Network List Manager の COM（`windows` crate、src-tauri が既に持つ 0.62）。読むだけで、網の種類・防火壁は変えない。読めない・Windows 以外は「分からない＝広告しない」。
+5. **口の変化への追従**: 10 秒ごとに選び直し、選んだ口が変われば取り下げて広告し直す（Network List Manager はミリ秒で答えるので負荷は小さく、網の種類をパブリックに変えた・Wi-Fi を替えたことが 10 秒ほどで状態の窓に出る。選んだ口のアドレスの変化は `mdns-sd` 自身が追う）。周期の確かめは専用のスレッドで行う（COM と goodbye の待ちが止まるため）。
+6. **状態の窓**: server の端末の LAN の欄に「mDNS の広告」を出す。広告を始めている（送信を確かめている）／広告中（この PC から少なくとも 1 つの口で送信を確認、数は選んだ口）／広告を送れていない（確かめ直す）／パブリックの網だけなので広告しない（別の端末から見つからない、手入力の URL ではつなげる）／網の種類が分からないので広告しない／LAN の待ち受けが無効（または待ち受けていない）。mDNS を始められないときもそう出す。
+7. **残課題**: 写した VM の server（同じ `serviceId` の広告が別に見えたら知らせる、§8 の 6）はこの PR では作らない。外部の仮想スイッチ（Hyper-V の External）で LAN につなぐ PC は、その口が仮想の口として外れるので広告しない（要るなら見直す）。端末の探索と候補の画面、防火壁の手順（D3）、別の PC・マルチキャストを通さない網での確かめは後。
+8. **広告の状態の変化の通知**: 広告の状態が変わったときだけ（同じ状態の 10 秒ごとの確かめでは出さない）、host が `server_status_changed` を出し（`start_events` が `EmbeddedHost::advertise_changes` の watch を購読する）、開いている状態の窓が読み直す（周期では読まないため）。
+9. **送信の確認と確かめ直し**（#523 オーナー）: `mdns-sd` の `register` は登録の命令をデーモンの待ち行列に入れるだけで、成功しても送ったことにはならない。デーモンは選んだ口から実際に送れたときだけ `monitor()` に `DaemonEvent::Announce` を出す（マルチキャストに参加できないなど送り先が無ければ出ない）。そこで登録の前に `monitor()` を取り、状態を分ける: 登録した・送信を未確認は `announcing`、`Announce` が届いたら `advertising`（送信を確認したのは少なくとも 1 つの口で、どの口かは分からない。数は選んだ口の数）、登録から 10 秒（`ADVERTISE_CONFIRM_WITHIN`。デーモンは命令を受けてすぐ送るので数ミリ秒で届く。遅い起動にも余裕を持たせ、10 秒ごとの確かめに合わせて次の確かめで登録し直す）届かなければ `unconfirmed` とし、確かめのたびに（同じ口でも）デーモンを作り直して登録し直す。`DaemonEvent::Error` や通知の口が切れた（デーモンの終了）ときは `failed`（理由）とし、取り下げて次の確かめで作り直す。未確認の間は通知を 200 ms ごとに読み、届いたらすぐ広告中にする。どの変化も §4.3 の 8 の通知で窓に出す。**送信の確認は、この PC から送ったことだけを示し、別の PC から見えることを意味しない**（窓の文にもそう出す）。別の PC での発見は別に確かめる（§7 の受入の残り）。
+10. **受入の残り**（#523 オーナー、ブラウザの対応のとき）: 別の `serviceId`・別の証明書の server 2 台で、広告のホスト名・QR／手入力の URL・証明書の DNS 名が一致し、IP が変わった後も一致することを確かめる。
+11. **受入の残り**（#523 オーナー）: 同じアダプターの網の種類がプライベートからパブリックに替わったとき、広告を取り下げ、別の PC から見えなくなるまでを別の PC で確かめる。
+
 ## 5. 照合の番号と承認
 
 ### 5.1 流れ
@@ -220,7 +236,7 @@ S9b の文書の元の決めごとは消さず、置き換えたことと日付�
 3. **登録の符号の入力を残すか**: 見つける仕組みが使えない網のために、手入力の URL ＋ 承認だけで足りるか、符号の入力も残すか。
 4. **（決定済み、§7.1 の 1）埋め込みの端末（server を動かす PC）と Editor の読取り**: 埋め込みの端末も server の中継を通すか、今の直接の読取りを続けるか。Editor（Tag Browser・catalog）を別の PC で使うときに server を通すか。
 5. （決定済み、§7.1 の 8）値の購読の口の名前と、間引きの上限・送りの間隔。
-6. 写した VM の server（同じ `serviceId`・同じ証明書）の見つけ方と知らせ方（§5.3）。
+6. 写した VM の server（同じ `serviceId`・同じ証明書）の見つけ方と知らせ方（§5.3）。D1（§4.3）の広告には入れていない（残課題）。
 7. ブラウザの端末の鍵（cookie）の有効期限と、失効の後の扱い。小さな認証局の証明書の有効期限と作り直しの手順。
 8. 照合の番号の桁数（6 桁を推奨）と、承認待ちの時間（2 分を推奨）の値。
 9. **（決定済み、§7.1 の 2: 残さない）Hub が LAN にあるときに、共有の端末の直接の読取りを残すか**（上流 #1470 の後）: 案 A の実装の後も、server に届かないときの逃げ道として、端末が Hub を直接読む経路を残すか。残すと、端末ごとのキーと、表示と確認の Hub のずれ（§3.1）の扱いが戻ってくる。推奨は残さない。
@@ -249,10 +265,14 @@ S9b の文書の元の決めごとは消さず、置き換えたことと日付�
 - PR-E1: Editor で動く server も書込みを中継する（§7.1 の 5 の「E1 で決めたこと」）。server を動かす端末は Editor でも `operations.db` を開き、起動と `runtime_hub_connect` の後に `apply_hub_record` が読み手と書き手を同じ適用済みの写しから渡す。server の状態の `writer` の `editor` を外し、画面の「server が Editor で動いています」の文を除いた。受入の「Editor で別の Hub へつなぎ替えても共有の端末の書込みの先が変わらない」は src-tauri の `an_editor_server_relays_writes_to_the_applied_hub_only` で満たした（Project の編集とプレビューの読取りは記録を適用する経路を持たない）。実 Hub・Windows の配布版での確かめは別。
 - PR-E2: Editor から Hub の記録を運用に適用する操作（§7.1 の 5 の「E2 で決めたこと」）。Tauri の `server_hub_applied`・`server_hub_apply`（Editor だけ、`src-tauri/src/hub_apply.rs`）と、Hub の接続の窓の差の表示・確認の小窓（`src/native/server/HubApplySection.svelte`・`HubApplyConfirm.svelte`・`hub-apply.ts`）。試験は src-tauri の `an_editor_applies_the_saved_hub_on_request`・`the_hub_application_needs_a_saved_record_and_a_server`、vitest の `hub-apply.test.ts`、e2e の `native-hub-apply.spec.ts`。実 Hub・Windows の配布版・別 PC の共有の端末での確かめは別。
 
+実装済み（段階 2 のうち D1、§4.3）:
+
+- server の mDNS の広告（`crates/scada-server/src/advertise.rs`、Windows の網の種類は `net_kinds_windows.rs`）。LAN の待ち受けの間だけ、プライベート・ドメインの網の口だけで広告し、状態の窓に広告の状態を出す。手で確かめる道具は `examples/mdns_probe.rs` の `server`。
+
 未実装（この文書の段階 1〜4）:
 
 - 適用の記録を運転操作の記録や server の監査に残すこと（PR-E2 は標準エラーの記録だけ）。
-- 見つける仕組み（mDNS など）と防火壁の手順（D0＝この PC での mDNS の確かめは済み、[記録](../../project/mdns-probe-d0.md)。D1 の実装と、別の PC での確かめは未）。
+- 見つける仕組みのうち、端末の探索と候補の画面・防火壁の手順（D0＝この PC での mDNS の確かめは済み、[記録](../../project/mdns-probe-d0.md)。D1 の server の広告は実装済み。別の PC での確かめと、写した VM の重複の知らせ（§8 の 6）は未）。
 - 照合の番号・承認待ち・承認の画面と記録。
 - ブラウザの端末（小さな認証局・URL と QR・cookie の鍵）。
 

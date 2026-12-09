@@ -1,7 +1,9 @@
-//! 段階 2 D0: mDNS の広告と探索をこの PC で試す使い捨ての example。
+//! 段階 2 D0: mDNS の広告と探索をこの PC で試す example（D1 で `server` を足した）。
 //!
-//! 本体には入れない（D1 で入れる）。使い方:
-//!   mdns_probe advertise [--seconds N] [--host NAME]   `_scada-server._tcp.local.` を広告する
+//! 使い方:
+//!   mdns_probe server [--seconds N] [--port P]         D1 の本体の広告（網の種類で口を選ぶ）を、
+//!                                                      TCP を待ち受けずに動かす。口の一覧と選んだ結果を出す
+//!   mdns_probe advertise [--seconds N] [--host NAME]   `_scada-server._tcp.local.` を全部の口に広告する（D0）
 //!   mdns_probe browse [--seconds N]                    候補を 1 行ずつ出す
 //!   mdns_probe resolve <ホスト名.local.> [--seconds N]  名前から A/AAAA を問う（OS 側の広告の確認用）
 //! 結果は docs/project/mdns-probe-d0.md。
@@ -22,6 +24,11 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let seconds: Option<u64> = flag(&args, "--seconds").and_then(|s| s.parse().ok());
     let deadline = seconds.map(|s| Instant::now() + Duration::from_secs(s));
+    if args.first().map(String::as_str) == Some("server") {
+        // 本体の広告は自分の daemon を作る（口を選んで）。全部の口の daemon は作らない。
+        server(&args, deadline);
+        return;
+    }
     let daemon = ServiceDaemon::new().expect("mDNS の daemon を起動できない（5353 を開けない？）");
     match args.first().map(String::as_str) {
         Some("advertise") => advertise(&daemon, &args, deadline),
@@ -38,11 +45,63 @@ fn main() {
             );
         }
         _ => {
-            eprintln!("使い方: mdns_probe advertise|browse|resolve [--seconds N]");
+            eprintln!("使い方: mdns_probe server|advertise|browse|resolve [--seconds N]");
             std::process::exit(2);
         }
     }
     let _ = daemon.shutdown();
+}
+
+/// D1 の本体の広告（`Advertiser`）を、この PC の網の種類の見分けと mDNS で動かす。
+/// TCP は待ち受けない（防火壁の受信の許可を問われないように）。`0.0.0.0` で待ち受ける
+/// server として広告し、口の一覧・選んだ結果・広告の状態を出す。
+fn server(args: &[String], deadline: Option<Instant>) {
+    use scada_server::{select_interfaces, AdvertiseSetup, Advertiser, ServiceId, ServiceRecord};
+    use std::net::{IpAddr, Ipv4Addr};
+    let port: u16 = flag(args, "--port")
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(PORT);
+    let mut setup = AdvertiseSetup::platform();
+    setup.interval = Duration::from_secs(2);
+    let listen = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+    match setup.kinds.interfaces() {
+        Ok(list) => {
+            for i in &list {
+                println!(
+                    "interface: index={} category={:?} loopback={} virtual={} addrs={}",
+                    i.index,
+                    i.category,
+                    i.loopback,
+                    i.virtual_adapter,
+                    i.addrs.len()
+                );
+            }
+            let chosen = match select_interfaces(&list, listen) {
+                scada_server::Selection::Advertise(c) => {
+                    format!("{:?}", c.iter().map(|i| i.index).collect::<Vec<_>>())
+                }
+                other => format!("{other:?}"),
+            };
+            println!("selection: {chosen}");
+        }
+        Err(e) => println!("interfaces: unknown ({e})"),
+    }
+    let service_id = ServiceId::generate();
+    let record = ServiceRecord::new(service_id, &setup.name, listen, port);
+    println!("server: serviceId={service_id} port={port}");
+    let advertiser = Advertiser::start(&setup, record);
+    let mut last = None;
+    let end = deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(30));
+    while Instant::now() < end {
+        let status = advertiser.status();
+        if last.as_ref() != Some(&status) {
+            println!("status: {status:?}");
+            last = Some(status);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    advertiser.stop();
+    println!("stopped (withdrawn)");
 }
 
 fn advertise(daemon: &ServiceDaemon, args: &[String], deadline: Option<Instant>) {
