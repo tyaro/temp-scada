@@ -315,7 +315,7 @@ export function requestHoldsSave(state: RequestState | null): boolean {
 }
 
 export const SAVE_HELD_TEXT =
-  "承認の申し込みの間は保存できません。登録できるか、中止してから保存してください。";
+  "承認の申し込みの間は、接続先の変更と保存はできません。登録できるか、中止してからにしてください。";
 
 /**
  * 申し込みの操作と、答えの書き戻しの守り。画面（Svelte）はこれの状態を写すだけ。

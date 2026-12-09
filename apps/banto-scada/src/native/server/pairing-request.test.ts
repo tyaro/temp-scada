@@ -447,7 +447,7 @@ describe("the pairing request's operations (段階 3 A4)", () => {
     await third;
     expect(requestHoldsSave(request.state)).toBe(false);
     expect(SAVE_HELD_TEXT).toBe(
-      "承認の申し込みの間は保存できません。登録できるか、中止してから保存してください。",
+      "承認の申し込みの間は、接続先の変更と保存はできません。登録できるか、中止してからにしてください。",
     );
   });
 });

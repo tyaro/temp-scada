@@ -321,9 +321,16 @@ test("the setting is not saved by hand while a pairing goes on, and an old draft
   // While the pairing goes on: no save (nor Enter in a field), with the reason.
   await expect(save).toBeDisabled();
   await expect(win.locator("[data-server-save-held]")).toHaveText(
-    "承認の申し込みの間は保存できません。登録できるか、中止してから保存してください。",
+    "承認の申し込みの間は、接続先の変更と保存はできません。登録できるか、中止してからにしてください。",
   );
   await expect(win.locator("[data-server-mode-local]")).toBeDisabled();
+  // Nor is the server changed under the pairing (#532 owner).
+  await expect(win.locator("[data-server-url]")).toBeDisabled();
+  await expect(win.locator("[data-server-service-id-input]")).toBeDisabled();
+  for (const choose of await win
+    .locator("[data-server-candidate-choose]")
+    .all())
+    await expect(choose).toBeDisabled();
   await win.locator("[data-server-service-id-input]").press("Enter");
   await reveal(page);
   await view.locator("[data-pairing-request-confirm]").click();

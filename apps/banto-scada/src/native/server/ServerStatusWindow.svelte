@@ -776,7 +776,7 @@
               host={settings.discovery}
               firewall={settings.firewall}
               saved={stored}
-              disabled={loading || busy}
+              disabled={loading || busy || pairingHolds}
               onchoose={(url) => {
                 draft.url = url;
                 saved = false;
@@ -790,7 +790,7 @@
               spellcheck="false"
               placeholder="https://192.168.0.10:8740"
               bind:value={draft.url}
-              disabled={loading || busy}
+              disabled={loading || busy || pairingHolds}
               data-server-url
             /></label
           >
@@ -813,7 +813,7 @@
               type="text"
               spellcheck="false"
               bind:value={draft.serviceId}
-              disabled={loading || busy}
+              disabled={loading || busy || pairingHolds}
               data-server-service-id-input
             /></label
           >
@@ -833,7 +833,7 @@
                 autocomplete="off"
                 placeholder="AB:CD:…（32 組）"
                 bind:value={draft.certificateFingerprint}
-                disabled={loading || busy}
+                disabled={loading || busy || pairingHolds}
                 data-server-fingerprint-input
               /></label
             >
