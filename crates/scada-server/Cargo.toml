@@ -38,3 +38,5 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 
 [dev-dependencies]
 tokio.workspace = true
+# 段階 2 D0: examples/mdns_probe.rs だけが使う。本体には入れない（D1 で入れる）。
+mdns-sd = "0.22"
