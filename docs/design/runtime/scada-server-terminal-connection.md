@@ -494,7 +494,7 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
 
 - server の承認の口・状態・制限・記録（`crates/scada-server/src/pairing.rs`・`terminal_log.rs`）。`POST /api/v1/pairings` と `…/{pairingId}`（状態）・`/reveal`・`/confirm`・`/cancel` を loopback（指紋 0、接続元は `127.0.0.1`）と LAN（LAN の証明書の指紋、接続元は `ConnectInfo` の TCP の相手）の両方に置く。core の `pairings()`・`approve_pairing`・`refuse_pairing`・`pairing_changes()`。承認と端末の一致の両方で `Registry::add` が端末を足す（鍵の作り方は `Registry::new_key` を共有）。`terminal-log.db`（表 `terminal_events`）に試み → `terminals.json` → 確定の順で残し、起動時の照合・同じ端末の失効の試みを重ねない形（#526）も入れた。`revoke_terminal` も同じ記録を通る。未決 5.4.11 は推奨どおり（1 の (a)・2 の (a)・5 の値・7 は許す）。値は `pairing.rs` の定数。
 - 設計に足したもの: 確定・不成立の行が試みの行を指す列 `attempt_seq`、`pairing_locked` の残りの秒 `retryAfterSecs`（`ServerError` の任意の欄）、`failed` の理由 `reason`。明かし・一致・中止の答えは `{ state }` を含む状態の形（`GET` と同じ）。
-- Tauri の承認の命令と画面（A3・A4）はまだ。
+- Tauri の承認の命令と画面は A3（下）。端末の申し込みの画面（A4）はまだ。
 
 実装済み（段階 3 のうち A2、§5.4.5）:
 
@@ -503,12 +503,20 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
 - Tauri の命令 `server_pairing_start`・`server_pairing_state`（申し込みと `unfinished`）・`server_pairing_confirm`・`server_pairing_cancel`（Editor だけ、`require_editor`）と TS の型と呼び出し（`server-status.ts` の `createPairingHost`・`formatPairingNumber`・`shortId`）。画面は A4。
 - 試験: `pairing_client::tests`（本物の core との往復と次の起動での接続、LAN の指紋の保存、すぐ承認して鍵を先に返す偽の server に対して何も保存せず申し込みの口しか送らない、途中で証明書が替わると捨てる、端末の時計の 2 分、旧い登録がある状態からの鍵の保存の失敗・設定の保存の失敗・鍵と設定の間の停止・設定の後の停止・未処理の控えの間の申し込み）、`pairing_keys::tests`（控えを上書きしない、保存の手順を 2 つのスレッドで同時に始めても控えが失われない）、src-tauri の `server_tests::a_terminal_pairs_with_the_server_and_connects_at_the_next_start`、vitest の `server-status.test.ts`。
 
+実装済み（段階 3 のうち A3、§5.4.7）:
+
+- Tauri の命令 `server_pairings`（両方の窓。上端の「承認待ち n 件」を Runtime でも出すため）・`server_pairing_approve`・`server_pairing_refuse`（Editor だけ、`require_editor`。運用のフェーズは core が `auth_unavailable`）。承認・拒否は画面に出した申し込みの `pairingId` を受け、core はその申し込みだけに効かせる（終わった・差し替わった申し込みは `pairing_unknown` などで何も変えない。#529 の端末の側と同じ考え方）。core の `pairing_changes()` を `server_status_changed` につなぎ、開いている窓と上端が読み直す。
+- 画面（`apps/banto-scada/src/native/server/PairingApprovalSection.svelte`・`pairing-approval.ts`）: server の状態の窓の「登録した端末」の上に承認待ちの一覧（端末の名前・接続元・残り・状態・同じ名前の登録済みの注意）。Editor では「確かめる」で承認の小窓（Banto の `Modal`・`Button`）を開き、番号を大きく（「123 456」）、「端末の画面の番号と同じですか」、拒否・承認。既定のフォーカスは拒否。残りの秒は読んだ時刻から画面の時計で数え、0 になると「時間切れです」に替えて承認・拒否を押せなくする。小窓は開いたときの `pairingId` を持ち続け、一覧から消えたら（中止・申し込み直し）「この申し込みはもうありません」にして別の申し込みに付け替えない。明かし待ち（番号が無い）は番号を出さず承認できない。上端の server の表示に「承認待ち n 件」（承認待ちの状態だけを数える。Runtime では「Editor で承認してください」を添える）。
+- 失効の答え（#527）の表示: `logged: true` は「失効しました。」、`logged: false` は「失効しました。記録には残せていません」に `settlesAtStart` で「（次の起動で補います）」「（補えるか確かめられません）」を添える。
+- 設計に足したもの: 運用のフェーズの拒否を確かめるため、`scada-server` の試験だけで使う `OPERATIONAL_FOR_TESTS`（`#[cfg(test)]` のスレッドの印、`core.rs`）。server の設定がフェーズを持つまで、製品の経路では運用のフェーズに入らないので、Tauri の命令の境界では確かめていない。
+- 試験: Rust は `server_tests` の `the_server_terminal_lists_approves_and_refuses_the_pairings_it_shows`・`an_old_screen_neither_approves_nor_refuses_the_pairing_that_replaced_it`・`the_runtime_window_reads_the_pairings_but_does_not_decide_them`、`pairing::http_tests::the_operational_phase_neither_approves_nor_refuses`。vitest は `pairing-approval.test.ts`。e2e は `e2e/native-server-terminals.spec.ts` の段階 3 A3 の 3 件（承認待ちと上端の件数、既定のフォーカスが拒否、承認・拒否の後の一覧、時間切れ・差し替えで承認できない、明かし待ち、失効の文）。
+
 未実装（この文書の段階 1〜4）:
 
 - 適用の記録を運転操作の記録や server の監査に残すこと（PR-E2 は標準エラーの記録だけ）。
 - 見つける仕組みのうち、別の PC・防火壁の規則を足した後・マルチキャストを通さない網での確かめと、server の側で写した VM の重なりに気づく知らせ（§8 の 6）（D0＝この PC での mDNS の確かめは済み、[記録](../../project/mdns-probe-d0.md)。D1 の server の広告、D2 の端末の探索・候補、D3 の防火壁の手順（段階 1 の形）は実装済み）。
 - 防火壁の規則を UAC でアプリから足し外しする段階 2（Banto ADR-0021 の helper、§4.5 の 8）。
-- 承認待ちと承認の画面・端末の申し込みの画面・符号の口の削除（段階 3 の A3〜A5、§5.4.10）。
+- 端末の申し込みの画面・符号の口の削除（段階 3 の A4・A5、§5.4.10）。
 - ブラウザの端末（小さな認証局・URL と QR・cookie の鍵）。
 
 ## 11. 関連
