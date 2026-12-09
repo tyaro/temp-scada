@@ -34,6 +34,8 @@ async function mockHost(page: Page, initial: Status) {
          */
         revokeError: null as unknown,
         revokeApplies: false,
+        /** #530 Codex: what `server_pairings` throws instead. */
+        pairingsError: null as unknown,
         calls: [] as [string, unknown][],
         registerError: null as unknown,
         lanSetError: null as unknown,
@@ -112,6 +114,7 @@ async function mockHost(page: Page, initial: Status) {
               }
               case "server_pairings":
                 host.calls.push([command, null]);
+                if (host.pairingsError) throw host.pairingsError;
                 return structuredClone(host.pairings);
               case "server_pairing_approve":
               case "server_pairing_refuse": {
@@ -1010,4 +1013,30 @@ test("a revocation that failed says the terminal stays valid, and an unknown ans
   await expect(checked).toContainText("「C 端末」");
   await expect(checked).toContainText("まだ有効で、失効は効いていません");
   await expect(rowC).toHaveAttribute("data-revoked", "false");
+});
+
+test("「状態を読み直す」 reads the pairings again after a failed read (#530 Codex)", async ({
+  page,
+}) => {
+  await mockHost(page, embedded);
+  await page.evaluate(() => {
+    const host = (window as any).__serverHost;
+    host.pairingsError = { code: "server_stopped", message: "stopped" };
+  });
+  await page.locator(".app-header [data-server-entry]").click();
+  const section = page.locator(
+    "[data-server-status-window] [data-server-pairings]",
+  );
+  await expect(section.getByRole("alert")).toBeVisible();
+
+  // The read recovers, but no server event comes: only the button reads again.
+  await page.evaluate(
+    (change) => {
+      new Function("host", change)((window as any).__serverHost);
+    },
+    `host.pairingsError = null; host.pairings.push(${pairingRow("p1")});`,
+  );
+  await page.locator("[data-server-refresh]").click();
+  await expect(section.locator('[data-server-pairing="p1"]')).toBeVisible();
+  await expect(section.getByRole("alert")).toHaveCount(0);
 });

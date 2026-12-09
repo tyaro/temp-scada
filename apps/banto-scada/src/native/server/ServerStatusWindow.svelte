@@ -80,6 +80,8 @@
     focusFallback?: () => HTMLElement | null | undefined;
   } = $props();
 
+  /** Bumped by 「状態を読み直す」 so the pairing section reads its list again (#530 Codex). */
+  let pairingReloads = $state(0);
   let draft = $state<ConnectionDraft>({ ...EMPTY_DRAFT });
   /** 保存済みの接続先（読めた・保存できたもの）。候補の「登録済み」の印に使う。 */
   let stored = $state.raw<ConnectionSetting | undefined>(undefined);
@@ -437,6 +439,7 @@
           if (embedded) {
             void loadTerminals();
             void loadRelayRecords();
+            pairingReloads += 1;
           }
         }}
         data-server-refresh>状態を読み直す</button
@@ -454,7 +457,12 @@
     {/if}
 
     {#if embedded}
-      <PairingApprovalSection {open} {host} {settings} {changes} />
+      <PairingApprovalSection
+        {open}
+        {host}
+        {settings}
+        changes={changes + pairingReloads}
+      />
 
       <section class="part" data-server-terminals>
         <h3>登録した端末</h3>
