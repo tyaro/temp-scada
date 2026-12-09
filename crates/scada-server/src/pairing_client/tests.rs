@@ -94,7 +94,7 @@ async fn pair(pairings: &TerminalPairings, server: &Server, name: &str) -> Pairi
     let waiting = pairings.state().await.unwrap();
     assert_eq!(waiting.phase, PairingPhase::Comparing);
     assert_eq!(waiting.server_state, PairingState::Approved);
-    pairings.confirm().await.unwrap()
+    pairings.confirm(view.attempt).await.unwrap()
 }
 
 /// Starts the terminal again from `dir` and `keys`: the registration its
@@ -190,6 +190,38 @@ async fn a_pairing_with_the_core_stores_the_pair_and_the_next_start_connects() {
     assert!(!dir.0.join(KEY_NOTE_FILE).exists());
     let (_host, connected) = next_start(&dir.0, &keys).await;
     assert_eq!(connected, Some(id));
+}
+
+#[tokio::test]
+async fn a_replaced_pairing_is_neither_confirmed_nor_cancelled_by_its_old_screen() {
+    let server = loopback_server().await;
+    let dir = TempDir::new("pairing-replaced");
+    let keys = Arc::new(FakeKeys::default());
+    let pairings = terminal(&dir.0, &keys);
+    let a = pairings.start(&server.url, "panel-1", None).await.unwrap();
+    let b = pairings.start(&server.url, "panel-1", None).await.unwrap();
+    assert_ne!(a.attempt, b.attempt, "a new generation for every start");
+    let shown = server.core.pairings().unwrap();
+    assert_eq!(shown.len(), 1, "A ended when B was asked for");
+    server.core.approve_pairing(shown[0].pairing_id).unwrap();
+
+    let error = pairings.confirm(a.attempt).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::PairingUnknown);
+    let error = pairings.cancel(a.attempt).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::PairingUnknown);
+    // B is as it was: not confirmed, not ended, still on the server.
+    let read = pairings.state().await.unwrap();
+    assert_eq!(read.attempt, b.attempt);
+    assert_eq!(read.phase, PairingPhase::Comparing);
+    assert_eq!(read.number, b.number);
+    assert_eq!(server.core.pairings().unwrap().len(), 1);
+    assert!(server.core.terminals().unwrap().is_empty());
+
+    let done = pairings.confirm(b.attempt).await.unwrap();
+    assert_eq!(done.attempt, b.attempt);
+    assert_eq!(done.phase, PairingPhase::Registered, "{done:?}");
+    pairings.cancel(b.attempt).await.unwrap();
+    assert!(pairings.state().await.is_none());
 }
 
 #[tokio::test]
@@ -341,7 +373,7 @@ async fn a_key_with_the_reveal_drops_the_pairing() {
     assert_eq!(view.phase, PairingPhase::Failed);
     assert_eq!(view.error.unwrap().code, ErrorCode::PairingProtocol);
     // Ended: confirming afterwards sends nothing and keeps nothing.
-    let after = pairings.confirm().await.unwrap();
+    let after = pairings.confirm(view.attempt).await.unwrap();
     assert_eq!(after.phase, PairingPhase::Failed);
     nothing_kept(&dir.0, &keys, &fake);
 }
@@ -549,8 +581,8 @@ async fn a_read_answered_after_the_2_minutes_keeps_nothing() {
     let dir = TempDir::new("pairing-late-read");
     let keys = Arc::new(FakeKeys::default());
     let (pairings, now) = clocked(&dir.0, &keys);
-    pairings.start(&url, "panel-1", None).await.unwrap();
-    let confirmed = pairings.confirm().await.unwrap();
+    let view = pairings.start(&url, "panel-1", None).await.unwrap();
+    let confirmed = pairings.confirm(view.attempt).await.unwrap();
     assert_eq!(confirmed.phase, PairingPhase::Confirmed);
     fake.approved.store(true, Ordering::SeqCst);
     // The read starts inside the 2 minutes; its answer comes after them.
@@ -577,9 +609,9 @@ async fn a_confirmation_answered_after_the_2_minutes_keeps_nothing() {
     let dir = TempDir::new("pairing-late-confirm");
     let keys = Arc::new(FakeKeys::default());
     let (pairings, now) = clocked(&dir.0, &keys);
-    pairings.start(&url, "panel-1", None).await.unwrap();
+    let view = pairings.start(&url, "panel-1", None).await.unwrap();
     *fake.hook.lock().unwrap() = Some(after_2_minutes(&now));
-    let over = pairings.confirm().await.unwrap();
+    let over = pairings.confirm(view.attempt).await.unwrap();
     assert_eq!(over.phase, PairingPhase::Failed);
     let error = over.error.clone().unwrap();
     assert_eq!(error.code, ErrorCode::PairingExpired);
@@ -602,8 +634,8 @@ async fn a_lost_confirmation_is_sent_again_by_the_next_read() {
     let dir = TempDir::new("pairing-lost-confirm");
     let keys = Arc::new(FakeKeys::default());
     let pairings = terminal(&dir.0, &keys);
-    pairings.start(&url, "panel-1", None).await.unwrap();
-    let lost = pairings.confirm().await.unwrap();
+    let view = pairings.start(&url, "panel-1", None).await.unwrap();
+    let lost = pairings.confirm(view.attempt).await.unwrap();
     assert_eq!(lost.phase, PairingPhase::Confirmed);
     assert_eq!(lost.error.unwrap().code, ErrorCode::Unreachable);
     assert_eq!(fake.count("/confirm"), 1);
@@ -626,8 +658,8 @@ async fn a_confirmation_the_server_has_is_not_sent_again() {
     let dir = TempDir::new("pairing-confirm-once");
     let keys = Arc::new(FakeKeys::default());
     let pairings = terminal(&dir.0, &keys);
-    pairings.start(&url, "panel-1", None).await.unwrap();
-    pairings.confirm().await.unwrap();
+    let view = pairings.start(&url, "panel-1", None).await.unwrap();
+    pairings.confirm(view.attempt).await.unwrap();
     for _ in 0..3 {
         let waiting = pairings.state().await.unwrap();
         assert_eq!(waiting.phase, PairingPhase::Confirmed);
@@ -656,7 +688,7 @@ async fn a_lost_reveal_is_sent_again_by_the_next_read() {
         let bodies = fake.reveals.lock().unwrap();
         assert_eq!(bodies[0], bodies[1], "the same nonce");
     }
-    let confirmed = pairings.confirm().await.unwrap();
+    let confirmed = pairings.confirm(first.attempt).await.unwrap();
     assert_eq!(confirmed.number, first.number);
     let done = pairings.state().await.unwrap();
     assert_eq!(done.phase, PairingPhase::Registered);
@@ -745,7 +777,7 @@ async fn another_certificate_mid_way_drops_the_pairing() {
     assert_eq!(read.error.unwrap().code, ErrorCode::CertificateMismatch);
     // Ended: the user's confirmation is not sent to the new certificate.
     let sent = fake.paths().len();
-    let after = pairings.confirm().await.unwrap();
+    let after = pairings.confirm(view.attempt).await.unwrap();
     assert_eq!(after.phase, PairingPhase::Failed);
     assert_eq!(fake.paths().len(), sent);
     nothing_kept(&dir.0, &keys, &fake);

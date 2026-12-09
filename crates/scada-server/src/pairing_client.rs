@@ -71,6 +71,11 @@ pub enum PairingPhase {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PairingView {
+    /// This terminal's own generation of the pairing: a new one for every
+    /// start (never sent to the server). Confirming and cancelling name it,
+    /// so a screen left over from an earlier pairing never acts on the one
+    /// that replaced it (design §5.4.5).
+    pub attempt: u64,
     pub phase: PairingPhase,
     /// 6 digits ([`format_pairing_number`]).
     pub number: String,
@@ -272,6 +277,8 @@ pub struct TerminalPairing {
     /// The last poll's error while the pairing goes on (`unreachable`).
     hiccup: Option<ServerError>,
     end: Option<End>,
+    /// Set by [`TerminalPairings`] (0 for a pairing started on its own).
+    attempt: u64,
 }
 
 impl fmt::Debug for TerminalPairing {
@@ -330,6 +337,7 @@ impl TerminalPairing {
             nonce: Some(nonce),
             hiccup: None,
             end: None,
+            attempt: 0,
         };
         let revealed = pairing.reveal().await;
         // A key cannot be kept before the confirmation.
@@ -590,6 +598,7 @@ impl TerminalPairing {
             }
         };
         PairingView {
+            attempt: self.attempt,
             phase,
             number: self.number.clone(),
             server_name: self.server_name.clone(),
@@ -611,6 +620,9 @@ impl TerminalPairing {
 pub struct TerminalPairings {
     storage: PairingStorage,
     current: tokio::sync::Mutex<Option<TerminalPairing>>,
+    /// The last [`PairingView::attempt`] given (counted under `current`'s
+    /// lock).
+    attempts: std::sync::atomic::AtomicU64,
     clock: PairingClock,
 }
 
@@ -631,6 +643,7 @@ impl TerminalPairings {
         Self {
             storage,
             current: tokio::sync::Mutex::new(None),
+            attempts: std::sync::atomic::AtomicU64::new(0),
             clock: Arc::new(Instant::now),
         }
     }
@@ -671,6 +684,10 @@ impl TerminalPairings {
                 "this terminal is registered with this server and its key is accepted; revoke it on the server first",
             ));
         }
+        pairing.attempt = self
+            .attempts
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
         let view = pairing.view((self.clock)());
         *current = Some(pairing);
         Ok(view)
@@ -686,23 +703,36 @@ impl TerminalPairings {
         Some(pairing.view((self.clock)()))
     }
 
-    /// The terminal's user confirmed the number.
-    pub async fn confirm(&self) -> Result<PairingView, ServerError> {
+    /// The terminal's user confirmed the number of the pairing `attempt`
+    /// (its [`PairingView::attempt`]). Compared under the lock: another
+    /// pairing (the one shown was replaced) is left as it is
+    /// (`pairing_unknown`).
+    pub async fn confirm(&self, attempt: u64) -> Result<PairingView, ServerError> {
         let mut current = self.current.lock().await;
         let pairing = current.as_mut().ok_or_else(no_pairing)?;
+        if pairing.attempt != attempt {
+            return Err(replaced());
+        }
         if let Some(registration) = pairing.confirm(&self.clock).await {
             self.keep(pairing, registration).await;
         }
         Ok(pairing.view((self.clock)()))
     }
 
-    /// Ends the pairing (the user cancelled or closed the window).
-    pub async fn cancel(&self) {
+    /// Ends the pairing `attempt` (the user cancelled or closed the window).
+    /// Without a pairing nothing is to end; another pairing (the one shown
+    /// was replaced) is left as it is (`pairing_unknown`).
+    pub async fn cancel(&self, attempt: u64) -> Result<(), ServerError> {
         let mut current = self.current.lock().await;
-        if let Some(pairing) = current.as_mut() {
-            pairing.cancel().await;
+        let Some(pairing) = current.as_mut() else {
+            return Ok(());
+        };
+        if pairing.attempt != attempt {
+            return Err(replaced());
         }
+        pairing.cancel().await;
         *current = None;
+        Ok(())
     }
 
     async fn keep(&self, pairing: &mut TerminalPairing, registration: StoredRegistration) {
@@ -724,6 +754,13 @@ fn no_pairing() -> ServerError {
     ServerError::new(
         ErrorCode::PairingUnknown,
         "this terminal has no pairing; ask for one",
+    )
+}
+
+fn replaced() -> ServerError {
+    ServerError::new(
+        ErrorCode::PairingUnknown,
+        "this pairing was replaced by another; read the pairing again",
     )
 }
 

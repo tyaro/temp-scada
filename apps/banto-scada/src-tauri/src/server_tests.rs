@@ -3,7 +3,7 @@
 //! terminal embeds nothing and is not connected, and a saved setting takes
 //! effect only at the next start.
 use crate::app_mode::AppMode;
-use crate::mode_tests::{app, invoke, runtime_mode, TempDir};
+use crate::mode_tests::{app, app_with_keys, invoke, runtime_mode, TempDir};
 use crate::server::ServerHost;
 use serde_json::{json, Value};
 use std::sync::mpsc;
@@ -433,4 +433,144 @@ fn the_server_reader_follows_the_saved_hub_record() {
     );
     assert!(link()["generation"].as_u64().unwrap() > generation);
     tauri::async_runtime::block_on(server.stop());
+}
+
+/// 段階 3 A2: a local terminal pairs with the server's terminal through the
+/// IPC. Nothing is stored before the user's confirmation; the setting and
+/// the key are stored after it, and the next start connects with them.
+#[test]
+fn a_terminal_pairs_with_the_server_and_connects_at_the_next_start() {
+    let a_dir = TempDir::new();
+    let (a_app, a) = app(&a_dir, AppMode::Editor, "editor");
+    let a_status = status(&a);
+    let url = a_status["server"]["listen"][0].as_str().unwrap().to_owned();
+    let service_id = a_status["server"]["serviceId"].as_str().unwrap().to_owned();
+
+    let b_dir = TempDir::new();
+    let keys: scada_server::SharedKeys =
+        std::sync::Arc::new(scada_server::MemoryKeyStore::default());
+    {
+        let (b_app, b) = app_with_keys(&b_dir, AppMode::Editor, "editor", keys.clone());
+        let setting_before = std::fs::read(b_dir.0.join(scada_server::CONNECTION_FILE)).unwrap();
+        let started = invoke(
+            &b,
+            "server_pairing_start",
+            json!({"url": url, "name": "B 端末"}),
+        )
+        .unwrap();
+        assert_eq!(started["phase"], json!("comparing"), "{started}");
+        assert_eq!(started["number"].as_str().unwrap().len(), 6);
+        assert_eq!(
+            started["serviceShort"],
+            json!(&service_id[service_id.len() - 8..])
+        );
+        // Neither the token, the nonces, the key nor the fingerprint.
+        for secret in [
+            "pairingToken",
+            "terminalKey",
+            "serverNonce",
+            "certificateFingerprint",
+        ] {
+            assert!(started.get(secret).is_none(), "{secret} in {started}");
+        }
+        a_app
+            .state::<ServerHost>()
+            .approve_first_pairing_for_tests();
+        let read = invoke(&b, "server_pairing_state", json!({})).unwrap();
+        assert_eq!(read["pairing"]["phase"], json!("comparing"), "{read}");
+        assert_eq!(read["pairing"]["serverState"], json!("approved"));
+        // Approved on the server, not confirmed here: nothing stored.
+        assert_eq!(
+            std::fs::read(b_dir.0.join(scada_server::CONNECTION_FILE)).unwrap(),
+            setting_before
+        );
+
+        let done = invoke(
+            &b,
+            "server_pairing_confirm",
+            json!({"attempt": started["attempt"]}),
+        )
+        .unwrap();
+        assert_eq!(done["phase"], json!("registered"), "{done}");
+        let id = done["terminalId"].clone();
+        let stored = invoke(&b, "server_connection_get", json!({})).unwrap();
+        assert_eq!(stored["setting"]["mode"], json!("shared"));
+        assert_eq!(stored["setting"]["terminalId"], id);
+        // Still local until the next start (S9b §3 の 4).
+        assert_eq!(status(&b)["mode"], json!("local"));
+        tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
+    }
+    let (b_app, b) = app_with_keys(&b_dir, AppMode::Editor, "editor", keys);
+    wait_until(|| status(&b)["state"] == json!("connected"), "connected");
+    let listed = invoke(&a, "server_terminals", json!({})).unwrap();
+    assert_eq!(status(&b)["terminalId"], listed[0]["id"]);
+    assert_eq!(listed[0]["name"], json!("B 端末"));
+    tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
+    tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
+}
+
+/// #529: confirming and cancelling name the pairing the screen shows. After
+/// it was replaced (cancelled and asked again), the old screen's `attempt`
+/// changes nothing on the new pairing; the new one's does.
+#[test]
+fn an_old_screen_neither_confirms_nor_cancels_the_pairing_that_replaced_it() {
+    let a_dir = TempDir::new();
+    let (a_app, a) = app(&a_dir, AppMode::Editor, "editor");
+    let url = status(&a)["server"]["listen"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let b_dir = TempDir::new();
+    let (b_app, b) = app(&b_dir, AppMode::Editor, "editor");
+    let start = || {
+        invoke(
+            &b,
+            "server_pairing_start",
+            json!({"url": url, "name": "B 端末"}),
+        )
+        .unwrap()
+    };
+    let first = start();
+    invoke(
+        &b,
+        "server_pairing_cancel",
+        json!({"attempt": first["attempt"]}),
+    )
+    .unwrap();
+    let second = start();
+    assert_ne!(first["attempt"], second["attempt"], "{first} {second}");
+    a_app
+        .state::<ServerHost>()
+        .approve_first_pairing_for_tests();
+    let read = || invoke(&b, "server_pairing_state", json!({})).unwrap()["pairing"].clone();
+    let before = read();
+    assert_eq!(before["phase"], json!("comparing"), "{before}");
+    assert_eq!(before["serverState"], json!("approved"));
+
+    let old = json!({"attempt": first["attempt"]});
+    let refused = invoke(&b, "server_pairing_confirm", old.clone()).unwrap_err();
+    assert_eq!(refused["code"], json!("pairing_unknown"), "{refused}");
+    assert_eq!(read(), before, "not confirmed");
+    let refused = invoke(&b, "server_pairing_cancel", old).unwrap_err();
+    assert_eq!(refused["code"], json!("pairing_unknown"), "{refused}");
+    assert_eq!(read(), before, "not cancelled");
+    assert_eq!(before["attempt"], second["attempt"]);
+    assert_eq!(before["number"], second["number"]);
+
+    let done = invoke(
+        &b,
+        "server_pairing_confirm",
+        json!({"attempt": second["attempt"]}),
+    )
+    .unwrap();
+    assert_eq!(done["phase"], json!("registered"), "{done}");
+    invoke(
+        &b,
+        "server_pairing_cancel",
+        json!({"attempt": second["attempt"]}),
+    )
+    .unwrap();
+    assert!(invoke(&b, "server_pairing_state", json!({})).unwrap()["pairing"].is_null());
+    tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
+    tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
 }

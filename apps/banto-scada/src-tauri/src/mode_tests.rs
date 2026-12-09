@@ -117,8 +117,9 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // and the LAN discovery's 3 (`server_discover_start`,
     // `server_discover_list`, `server_discover_stop`, 段階 2 D2), and the
     // firewall's 2 (`server_firewall_info`, `server_firewall_status`, 段階 2
-    // D3).
-    assert_eq!(listed.len(), 100);
+    // D3), and the pairing's 4 (`server_pairing_start`, `server_pairing_state`,
+    // `server_pairing_confirm`, `server_pairing_cancel`, 段階 3 A2).
+    assert_eq!(listed.len(), 104);
 }
 
 #[test]
@@ -254,6 +255,21 @@ pub(crate) fn app(
     mode: AppMode,
     label: &str,
 ) -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
+    app_with_keys(
+        dir,
+        mode,
+        label,
+        std::sync::Arc::new(scada_server::MemoryKeyStore::default()),
+    )
+}
+
+/// [`app`] with the terminal key store, kept by a test across starts.
+pub(crate) fn app_with_keys(
+    dir: &TempDir,
+    mode: AppMode,
+    label: &str,
+    keys: scada_server::SharedKeys,
+) -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
     let (auth, recording) =
         tauri::async_runtime::block_on(AuthState::start(&dir.0, "no_recording_run"));
     let alarm = tauri::async_runtime::block_on(alarm::AlarmState::open(Ok::<_, ()>(&dir.0)));
@@ -271,7 +287,7 @@ pub(crate) fn app(
         .manage(RecordingRuntime::start(&dir.0, "deployment-a"))
         .manage(crate::server::ServerHost::launch_with(
             Ok(dir.0.clone()),
-            std::sync::Arc::new(scada_server::MemoryKeyStore::default()),
+            keys,
             0,
         ))
         .manage(native_host())
@@ -425,6 +441,13 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         ("server_discover_stop", json!({"session": 1})),
         ("server_firewall_info", json!({})),
         ("server_firewall_status", json!({})),
+        (
+            "server_pairing_start",
+            json!({"url": "http://127.0.0.1:1", "name": "B"}),
+        ),
+        ("server_pairing_state", json!({})),
+        ("server_pairing_confirm", json!({"attempt": 1})),
+        ("server_pairing_cancel", json!({"attempt": 1})),
     ];
     let named: BTreeSet<&str> = calls.iter().map(|(name, _)| *name).collect();
     assert_eq!(named, EDITOR_ONLY.iter().copied().collect());

@@ -298,7 +298,7 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
 
 #### 5.4.5 端末の「一致」の確定
 
-端末の host（`crates/scada-server` の申し込みの型と、`src-tauri` の命令）が守る。webview には番号・server の名前・`serviceId` の短い形・状態・残りの秒だけを渡し、乱数・token・鍵・指紋は渡さない。
+端末の host（`crates/scada-server` の申し込みの型と、`src-tauri` の命令）が守る。webview には番号・server の名前・`serviceId` の短い形・状態・残りの秒だけを渡し、乱数・token・鍵・指紋は渡さない。申し込みには端末の中だけの世代（`attempt`、申し込みごとに新しい）を付けて画面に渡し、一致と中止はその世代を受けて申し込みの錠の中で今の申し込みと比べ、差し替わっていれば何も変えず `pairing_unknown` で返す（古い画面の操作が別の申し込みに効かない、#529）。
 
 1. 確定まで、端末は**何も保存しない**: 接続の設定（`server-connection.json`）、`TerminalKeyStore`、指紋・`serviceId` のどれも。
 2. 確定まで、端末は**鍵の要る口を何も送らない**: `events`・`values`・`hub/*`・`tagout/*`・`writes`。申し込みの接続には端末の鍵を付けない（そもそも持っていない）。
@@ -499,9 +499,9 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
 実装済み（段階 3 のうち A2、§5.4.5）:
 
 - 端末の側の申し込み（`crates/scada-server/src/pairing_client.rs` の `TerminalPairing`・`TerminalPairings`）。最初の接続は TLS の握手だけ（どの証明書も受け、署名は確かめ、指紋を記録して要求を送らずに閉じる）で、申し込みの `POST` を含む以後の口はすべて受けた指紋に固定した接続で送る（保持する接続を使わず、要求ごとに握手して指紋を確かめる）。別の証明書が出たら `certificate_mismatch` で捨てる。約束と番号は A1 の関数。一致の前の答えに鍵・端末の id・`registered` があれば `pairing_protocol` で捨てる。時間切れは端末の時計で 2 分（server の `expiresInSecs` は使わない）、期限で server に中止を送る。読み取りの `unreachable` は 2 分の間は続ける。同じ server に鍵が受け付けられて接続中なら申し込まない（`already_registered`、§5.4.8。走っている接続の `serviceId` と申し込みの答えの `serviceId` で見る）。
-- 鍵と設定の保存の境界（`crates/scada-server/src/pairing_keys.rs` の `PairingStorage`）。`TerminalKeyStore` を `KeyName`（`serviceId`・端末の id、アカウント `<serviceId>/<terminalId>`、id が無ければ `<serviceId>`）で引き、`delete` を足した。接続の設定の `shared` に `terminalId`。控え `server-connection.keys.json` → 新しい鍵 → 設定（切り替え）→ 旧い鍵の削除 → 控えの削除。失敗の文と `terminalId` の欄に端末の id（末尾 8 桁の短い形は `short_id`）。起動時（`EmbeddedHost::start_services`、接続を決める前）に控えを片付け、切り替わらなかった登録を `unfinished_registration` で返す。片付けられない控えがあれば申し込みも保存も `pairing_cleanup_pending` で止め、控えを上書きしない。保存の手順は 1 つの錠の下（`PairingStorage::save_setting` は手入力の設定の保存を同じ錠に通す口で、`server_connection_set` から使うのは後半の PR）。
-- Tauri の命令（`server_pairing_start`・`server_pairing_state`・`server_pairing_confirm`・`server_pairing_cancel`、Editor だけ）と TS の型は、A2 を 2 つの PR に分けた後半で足す（この PR は `crates/scada-server` だけ）。
-- 試験: `pairing_client::tests`（本物の core との往復と次の起動での接続、LAN の指紋の保存、すぐ承認して鍵を先に返す偽の server に対して何も保存せず申し込みの口しか送らない、途中で証明書が替わると捨てる、端末の時計の 2 分、旧い登録がある状態からの鍵の保存の失敗・設定の保存の失敗・鍵と設定の間の停止・設定の後の停止・未処理の控えの間の申し込み）、`pairing_keys::tests`（控えを上書きしない、保存の手順を 2 つのスレッドで同時に始めても控えが失われない）。
+- 鍵と設定の保存の境界（`crates/scada-server/src/pairing_keys.rs` の `PairingStorage`）。`TerminalKeyStore` を `KeyName`（`serviceId`・端末の id、アカウント `<serviceId>/<terminalId>`、id が無ければ `<serviceId>`）で引き、`delete` を足した。接続の設定の `shared` に `terminalId`。控え `server-connection.keys.json` → 新しい鍵 → 設定（切り替え）→ 旧い鍵の削除 → 控えの削除。失敗の文と `terminalId` の欄に端末の id（末尾 8 桁の短い形は `short_id`）。起動時（`EmbeddedHost::start_services`、接続を決める前）に控えを片付け、切り替わらなかった登録を `unfinished_registration` で返す。片付けられない控えがあれば申し込みも保存も `pairing_cleanup_pending` で止め、控えを上書きしない。保存の手順と手入力の設定の保存（`server_connection_set`）は 1 つの錠の下。
+- Tauri の命令 `server_pairing_start`・`server_pairing_state`（申し込みと `unfinished`）・`server_pairing_confirm`・`server_pairing_cancel`（Editor だけ、`require_editor`）と TS の型と呼び出し（`server-status.ts` の `createPairingHost`・`formatPairingNumber`・`shortId`）。画面は A4。
+- 試験: `pairing_client::tests`（本物の core との往復と次の起動での接続、LAN の指紋の保存、すぐ承認して鍵を先に返す偽の server に対して何も保存せず申し込みの口しか送らない、途中で証明書が替わると捨てる、端末の時計の 2 分、旧い登録がある状態からの鍵の保存の失敗・設定の保存の失敗・鍵と設定の間の停止・設定の後の停止・未処理の控えの間の申し込み）、`pairing_keys::tests`（控えを上書きしない、保存の手順を 2 つのスレッドで同時に始めても控えが失われない）、src-tauri の `server_tests::a_terminal_pairs_with_the_server_and_connects_at_the_next_start`、vitest の `server-status.test.ts`。
 
 未実装（この文書の段階 1〜4）:
 
