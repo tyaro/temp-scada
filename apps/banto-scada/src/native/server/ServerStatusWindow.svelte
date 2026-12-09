@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { Modal } from "@banto/ui";
   import ServerLanSection from "./ServerLanSection.svelte";
+  import ServerDiscovery from "./ServerDiscovery.svelte";
   import {
     dateTimeText,
     draftOf,
@@ -27,6 +28,7 @@
     wantsFingerprint,
     writerText,
     type ConnectionDraft,
+    type ConnectionSetting,
     type IssuedCode,
     type RelayRecord,
     type ServerHost,
@@ -75,6 +77,8 @@
   } = $props();
 
   let draft = $state<ConnectionDraft>({ ...EMPTY_DRAFT });
+  /** 保存済みの接続先（読めた・保存できたもの）。候補の「登録済み」の印に使う。 */
+  let stored = $state.raw<ConnectionSetting | undefined>(undefined);
   /**
    * 保存した設定の読込み（#484 オーナー）: 読み終えるまで欄も保存も使えない
    * （古い下書き・既定のまま保存して、共有の設定をローカルで上書きしないため）。
@@ -284,10 +288,12 @@
       const view = await settings.get();
       if (mine !== generation) return;
       draft = draftOf(view);
+      stored = view.setting;
       loadIssue = view.error ? settingErrorText(view.error) : null;
     } catch (error) {
       if (mine !== generation) return;
       draft = { ...EMPTY_DRAFT };
+      stored = undefined;
       loadIssue = settingErrorText(error);
     } finally {
       if (mine === generation) loading = false;
@@ -316,6 +322,7 @@
       // read shows the stored setting instead.
       if (opened !== generation) return;
       saved = true;
+      stored = built.setting;
       loadIssue = null;
     } catch (error) {
       if (opened !== generation) return;
@@ -657,6 +664,17 @@
           >
         </fieldset>
         {#if draft.mode === "shared"}
+          {#if open && settings.discovery}
+            <ServerDiscovery
+              host={settings.discovery}
+              saved={stored}
+              disabled={loading || busy}
+              onchoose={(url) => {
+                draft.url = url;
+                saved = false;
+              }}
+            />
+          {/if}
           <label class="banto-field banto-field--stacked"
             ><span class="banto-field-label">接続先の URL</span><input
               class="banto-field-control"

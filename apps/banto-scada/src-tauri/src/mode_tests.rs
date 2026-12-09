@@ -113,8 +113,10 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // `server_tagout_reconcile`), the tag-out's restore entry
     // (`server_tagout_restore`, #315 T2), and the LAN listener's 2
     // (`server_lan_set`, `server_lan_certificate_regenerate`), and the
-    // Hub application's 2 (`server_hub_applied`, `server_hub_apply`, PR-E2).
-    assert_eq!(listed.len(), 95);
+    // Hub application's 2 (`server_hub_applied`, `server_hub_apply`, PR-E2),
+    // and the LAN discovery's 3 (`server_discover_start`,
+    // `server_discover_list`, `server_discover_stop`, 段階 2 D2).
+    assert_eq!(listed.len(), 98);
 }
 
 #[test]
@@ -271,6 +273,13 @@ pub(crate) fn app(
             0,
         ))
         .manage(native_host())
+        .manage(crate::discover::DiscoveryHost::with(
+            std::sync::Arc::new(scada_server::UnknownNetworkKinds),
+            std::sync::Arc::new(|_: &[scada_server::NetInterface]| {
+                Err("no mDNS in the tests".to_owned())
+            }),
+            scada_server::DISCOVERY_IDLE_STOP,
+        ))
         .build(mock_context(noop_assets()))
         .unwrap();
     let webview = WebviewWindowBuilder::new(&app, label, Default::default())
@@ -405,6 +414,9 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         ("server_lan_certificate_regenerate", json!({})),
         ("server_tagout_reconcile", json!({"note": "照合した"})),
         ("server_tagout_restore", json!({})),
+        ("server_discover_start", json!({})),
+        ("server_discover_list", json!({"session": 1})),
+        ("server_discover_stop", json!({"session": 1})),
     ];
     let named: BTreeSet<&str> = calls.iter().map(|(name, _)| *name).collect();
     assert_eq!(named, EDITOR_ONLY.iter().copied().collect());

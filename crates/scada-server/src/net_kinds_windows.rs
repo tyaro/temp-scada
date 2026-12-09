@@ -108,7 +108,7 @@ fn network_categories() -> Result<HashMap<u128, NetworkCategory>, String> {
 }
 
 /// The unicast addresses of each interface (by its index).
-fn unicast_addresses() -> Result<HashMap<u32, Vec<IpAddr>>, String> {
+fn unicast_addresses() -> Result<HashMap<u32, Vec<(IpAddr, u8)>>, String> {
     let mut table: *mut MIB_UNICASTIPADDRESS_TABLE = std::ptr::null_mut();
     // SAFETY: the table is read within its `NumEntries` and freed once.
     unsafe {
@@ -118,7 +118,7 @@ fn unicast_addresses() -> Result<HashMap<u32, Vec<IpAddr>>, String> {
         }
         let rows =
             std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
-        let mut out: HashMap<u32, Vec<IpAddr>> = HashMap::new();
+        let mut out: HashMap<u32, Vec<(IpAddr, u8)>> = HashMap::new();
         for row in rows {
             let family = row.Address.si_family;
             let ip = if family == AF_INET {
@@ -132,7 +132,9 @@ fn unicast_addresses() -> Result<HashMap<u32, Vec<IpAddr>>, String> {
                 None
             };
             if let Some(ip) = ip {
-                out.entry(row.InterfaceIndex).or_default().push(ip);
+                out.entry(row.InterfaceIndex)
+                    .or_default()
+                    .push((ip, row.OnLinkPrefixLength));
             }
         }
         FreeMibTable(table as *const _);
@@ -143,7 +145,7 @@ fn unicast_addresses() -> Result<HashMap<u32, Vec<IpAddr>>, String> {
 /// The interfaces that are up, with their category and addresses.
 fn interface_rows(
     categories: &HashMap<u128, NetworkCategory>,
-    addrs: &HashMap<u32, Vec<IpAddr>>,
+    addrs: &HashMap<u32, Vec<(IpAddr, u8)>>,
 ) -> Result<Vec<NetInterface>, String> {
     let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
     // SAFETY: as in `unicast_addresses`.
@@ -174,7 +176,8 @@ fn interface_rows(
                 category,
                 loopback: row.Type == IF_TYPE_SOFTWARE_LOOPBACK,
                 virtual_adapter: row.InterfaceAndOperStatusFlags._bitfield & CONNECTOR_PRESENT == 0,
-                addrs: list.clone(),
+                addrs: list.iter().map(|(ip, _)| *ip).collect(),
+                prefix_lens: list.iter().map(|(_, len)| *len).collect(),
             });
         }
         FreeMibTable(table as *const _);

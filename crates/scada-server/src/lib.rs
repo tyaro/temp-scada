@@ -31,6 +31,7 @@ mod api;
 mod client;
 mod core;
 mod cursor;
+mod discover;
 mod error;
 mod exclusive;
 pub mod http;
@@ -53,10 +54,11 @@ mod tls;
 mod values;
 
 pub use advertise::{
-    default_server_name, platform_network_kinds, select_interfaces, AdvertiseSetup, AdvertiseState,
-    AdvertiseStatus, Advertiser, AnnounceProgress, Announcer, AnnouncerFactory, MdnsAnnouncer,
-    NetInterface, NetworkCategory, NetworkKinds, Selection, ServiceRecord, UnknownNetworkKinds,
-    ADVERTISE_CHECK_INTERVAL, ADVERTISE_CONFIRM_WITHIN, ADVERTISE_PROTOCOL, SERVICE_TYPE,
+    default_server_name, platform_network_kinds, select_browse_interfaces, select_interfaces,
+    AdvertiseSetup, AdvertiseState, AdvertiseStatus, Advertiser, AnnounceProgress, Announcer,
+    AnnouncerFactory, MdnsAnnouncer, NetInterface, NetworkCategory, NetworkKinds, Selection,
+    ServiceRecord, UnknownNetworkKinds, ADVERTISE_CHECK_INTERVAL, ADVERTISE_CONFIRM_WITHIN,
+    ADVERTISE_PROTOCOL, SERVICE_TYPE,
 };
 pub use api::{
     HubLink, HubLinkState, IdentityResponse, ServerEvent, ServerPhase, ServerState, StateChange,
@@ -67,6 +69,11 @@ pub use client::{
 };
 pub use core::{ServerConfig, ServerCore, Subscription, DEFAULT_EVENT_CAPACITY};
 pub use cursor::{CursorStep, ResnapshotReason, SubscriptionCursor};
+pub use discover::{
+    build_candidates, mdns_browse_starter, rank_addresses, BrowseEvent, BrowseHandle,
+    BrowseStarter, Candidate, Discovery, DiscoverySnapshot, DiscoveryState, FoundService,
+    DISCOVERY_IDLE_STOP, DISCOVERY_RECHECK,
+};
 pub use error::{ErrorBody, ErrorCode, ServerError};
 pub use http_client::{HttpClient, HttpEvents, HttpValues, REQUEST_TIMEOUT, WRITE_REQUEST_TIMEOUT};
 pub use hub_read::{
