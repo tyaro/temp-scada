@@ -551,9 +551,9 @@ pub(crate) mod tests {
         let mut link_local_only = iface(7, NetworkCategory::Private, "169.254.3.4");
         link_local_only.addrs.push("fe80::1".parse().unwrap());
         let list = vec![
-            iface(1, NetworkCategory::Private, "192.168.10.5"),
+            iface(1, NetworkCategory::Private, "192.0.2.5"),
             iface(2, NetworkCategory::Domain, "10.0.0.5"),
-            iface(3, NetworkCategory::Public, "192.168.11.5"),
+            iface(3, NetworkCategory::Public, "198.51.100.5"),
             iface(4, NetworkCategory::Unknown, "192.168.12.5"),
             loopback,
             virtual_switch,
@@ -565,12 +565,12 @@ pub(crate) mod tests {
     #[test]
     fn nothing_is_advertised_when_every_interface_is_left_out() {
         let public = vec![
-            iface(1, NetworkCategory::Public, "192.168.11.5"),
+            iface(1, NetworkCategory::Public, "198.51.100.5"),
             iface(2, NetworkCategory::Public, "10.1.0.5"),
         ];
         assert_eq!(select_interfaces(&public, ALL_V4), Selection::PublicOnly);
         let unknown = vec![
-            iface(1, NetworkCategory::Public, "192.168.11.5"),
+            iface(1, NetworkCategory::Public, "198.51.100.5"),
             iface(2, NetworkCategory::Unknown, "10.1.0.5"),
         ];
         assert_eq!(select_interfaces(&unknown, ALL_V4), Selection::Unknown);
@@ -583,7 +583,7 @@ pub(crate) mod tests {
     #[test]
     fn the_listener_address_and_family_narrow_the_choice() {
         let list = vec![
-            iface(1, NetworkCategory::Private, "192.168.10.5"),
+            iface(1, NetworkCategory::Private, "192.0.2.5"),
             iface(2, NetworkCategory::Private, "10.0.0.5"),
             iface(3, NetworkCategory::Private, "fd00::5"),
         ];
@@ -686,7 +686,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_advertisement_follows_the_networks_and_is_withdrawn_at_stop() {
-        let kinds = FakeKinds::new(vec![iface(1, NetworkCategory::Private, "192.168.10.5")]);
+        let kinds = FakeKinds::new(vec![iface(1, NetworkCategory::Private, "192.0.2.5")]);
         let (setup, log) = fake_setup(Arc::clone(&kinds), Duration::from_millis(20));
         let record = ServiceRecord::new(ServiceId::generate(), "PC-1", ALL_V4, 8740);
         let advertiser = Advertiser::start(&setup, record);
@@ -701,13 +701,13 @@ pub(crate) mod tests {
         assert_eq!(*log.lock().unwrap(), ["announce 8740 1"]);
 
         // The network is switched to Public: withdrawn, and the status says so.
-        kinds.set(vec![iface(1, NetworkCategory::Public, "192.168.10.5")]);
+        kinds.set(vec![iface(1, NetworkCategory::Public, "192.0.2.5")]);
         wait_until("public only", || {
             advertiser.status().state == AdvertiseState::PublicOnly
         });
         // A second Private network comes up: advertised again on both.
         kinds.set(vec![
-            iface(1, NetworkCategory::Private, "192.168.10.5"),
+            iface(1, NetworkCategory::Private, "192.0.2.5"),
             iface(2, NetworkCategory::Domain, "10.0.0.5"),
         ]);
         wait_until("two interfaces", || {
