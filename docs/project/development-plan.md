@@ -138,6 +138,8 @@ S9b の続き（2026-12-08 ユーザーの決定、未実装）: [scada-server �
 
 SCADA 側の追従は済んでいる（段階3の操作 O2b・O2c と #316。書込みは `operation_write.rs` が `WriteOptions` に実行記録の id と操作者を渡し `audit_id` を記録に残す、`WriteUncertain` は「結果不明」で再送しない、`KeyTripped` は端末の書込みを `stopped` にして購読は続ける、書き用キーは keyring の別項目、`write_contract_v1` が無ければ `hub_unsupported`）。上流の書込みの記述を引くときは写しでなく上の rev の上流を読む。
 
+上流との差分（2026-12-09、#480）: スナップショットの[Hub運用ガイド](../upstream/industrial/banto-hub-operations.md)は認証まわりが古い。写しは編集せず、ここに記録する。上流 main（`docs/hub/banto-hub-operations.md` §1・§3・§19）では、(1) 同じ PC のローカル管理モードは旧「試運転モード」の改名（2026-12-03、上流 #1389）で、`POST /api/auth/grant/localAdmin`・`GET /api/local-admin/status` を使い、旧 URL `/api/commissioning/status`・`/api/auth/grant/commissioning` の別名は無い。(2) `BANTO_ALLOW_SETUP`・`POST /api/auth/setup` は 2026-11-25 に撤去され、最初の管理者は `create-admin` で作る。temp-scada のコードは旧 URL を呼んでいない（`apps`・`crates` の `.rs`・`.ts`・`.svelte` を `commissioning` で検索すると、scada-server 自身のフェーズ名 `commissioning` だけで、上流の URL・環境変数は無い）。`docs/project/real-hub-c0.md` など日付付きの記録は書き換えない。警報サーバーとの認証の比較は[アクセス方針](../design/runtime/access-policy.md)。
+
 `docs/upstream/industrial`は出典付きの参照スナップショットであり編集しない。上流の「実装済み」はIndustrial側の状態。monorepoへ戻す配置方針を維持し、独立開発を一時的な例外とする。
 
 ## 外部の参考実装の取り扱い
