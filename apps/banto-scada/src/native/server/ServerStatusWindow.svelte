@@ -3,6 +3,8 @@
   import { Modal } from "@banto/ui";
   import ServerLanSection from "./ServerLanSection.svelte";
   import ServerDiscovery from "./ServerDiscovery.svelte";
+  import PairingApprovalSection from "./PairingApprovalSection.svelte";
+  import { revocationText } from "./pairing-approval";
   import {
     dateTimeText,
     draftOf,
@@ -133,6 +135,13 @@
   let confirming = $state<string | null>(null);
   let revoking = $state(false);
   let revokeIssue = $state<string | null>(null);
+  /**
+   * 直前の失効の答えの文（#527 オーナー: 記録に残せたか、残せなかったなら起動時に
+   * 補えると確かめられたか。段階 3 A3）。
+   */
+  let revokeDone = $state<{ id: string; name: string; text: string } | null>(
+    null,
+  );
 
   // 共有の端末の登録の欄。
   let enrollCode = $state("");
@@ -179,6 +188,7 @@
       issueIssue = null;
       confirming = null;
       revokeIssue = null;
+      revokeDone = null;
       enrollCode = "";
       enrollIssue = null;
       enrolled = null;
@@ -216,8 +226,11 @@
     if (!settings || revoking) return;
     revoking = true;
     revokeIssue = null;
+    revokeDone = null;
     try {
-      await settings.revoke(id);
+      const answer = await settings.revoke(id);
+      const name = terminals?.find((t) => t.id === id)?.name ?? id;
+      revokeDone = { id, name, text: revocationText(answer) };
       confirming = null;
       void loadTerminals();
     } catch (error) {
@@ -415,8 +428,13 @@
     {/if}
 
     {#if embedded}
+      <PairingApprovalSection {open} {host} {settings} {changes} />
+
       <section class="part" data-server-terminals>
         <h3>登録した端末</h3>
+        {#if revokeDone}<p class="notice" role="status" data-server-revoke-done>
+            「{revokeDone.name}」を{revokeDone.text}
+          </p>{/if}
         {#if terminalsIssue}<p class="notice" role="alert">
             {terminalsIssue}
           </p>{/if}

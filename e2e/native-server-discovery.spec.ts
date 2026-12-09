@@ -53,6 +53,7 @@ async function mockHost(
               case "plugin:event|unlisten":
                 return null;
               case "server_terminals":
+              case "server_pairings":
                 return [];
               case "server_status":
                 // A shared terminal not registered yet: both the setting and

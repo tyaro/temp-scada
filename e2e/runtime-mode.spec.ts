@@ -686,6 +686,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
               }
               case "server_status":
                 return options.server;
+              case "server_pairings":
+                return [];
               case "server_terminals":
                 return [
                   {

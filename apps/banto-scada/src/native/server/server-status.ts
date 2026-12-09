@@ -19,6 +19,8 @@ import { reasonText, type ServerWriter } from "../../lib/operation";
 import { createDiscoveryHost, type DiscoveryHost } from "./discovery";
 import { createFirewallHost, type FirewallHost } from "./firewall";
 
+import type { PendingPairing } from "./pairing-approval";
+
 export type Invoke = <T>(
   command: string,
   args?: Record<string, unknown>,
@@ -205,6 +207,11 @@ export interface ServerHost {
   /** server の中継の記録の新しい行（server の端末だけ、読むだけ。S9b-5c）。 */
   relayRecords(limit: number): Promise<RelayRecord[]>;
   /**
+   * 承認待ちの申し込み（server の端末だけ、両方の窓。段階 3 A3）。共有の端末では
+   * `not_embedded`。
+   */
+  pairings(): Promise<PendingPairing[]>;
+  /**
    * 共有の接続の状態・登録した端末の一覧が変わったときに呼ぶ（S9b-3b2、#486
    * オーナー: 窓を開かなくても上端が追う）。止める関数を返す。
    */
@@ -222,9 +229,16 @@ export interface ServerSettingsHost {
   /**
    * 登録した端末を失効させる（server の端末）。記録（`terminal-log.db`）が
    * 使えなくても失効は効き、`logged: false` で答える（#527 オーナー。
-   * 記録は次の起動で補う。画面の表示は A3）。
+   * 画面は `revocationText` で記録の有無を出す、段階 3 A3）。
    */
   revoke(id: string): Promise<Revocation>;
+  /**
+   * 画面に出した申し込み（`pairingId`）を承認する（server の端末、段階 3 A3）。
+   * 終わった・差し替わった申し込みなら何も変えず誤り（`pairing_unknown` など）。
+   */
+  approvePairing(pairingId: string): Promise<void>;
+  /** 画面に出した申し込み（`pairingId`）を拒否する。同上。 */
+  refusePairing(pairingId: string): Promise<void>;
   /**
    * LAN の待ち受けを変える（server の端末、すぐ効く）。保存できなければ誤り、
    * 保存したが待ち受けられなければ成功の中の `listenError`。
@@ -339,6 +353,7 @@ export function createServerHost(invoke: Invoke, listen: Listen): ServerHost {
     terminals: () => invoke<TerminalInfo[]>("server_terminals"),
     relayRecords: (limit) =>
       invoke<RelayRecord[]>("server_relay_records", { limit }),
+    pairings: () => invoke<PendingPairing[]>("server_pairings"),
     onChange: (handler) => listen(SERVER_STATUS_CHANGED_EVENT, handler),
   };
 }
@@ -353,6 +368,12 @@ export function createServerSettingsHost(invoke: Invoke): ServerSettingsHost {
       invoke<{ terminalId: string }>("server_register", { code, name }),
     issueCode: () => invoke<IssuedCode>("server_enrollment_code_issue"),
     revoke: (id) => invoke<Revocation>("server_terminal_revoke", { id }),
+    approvePairing: async (pairingId) => {
+      await invoke("server_pairing_approve", { pairingId });
+    },
+    refusePairing: async (pairingId) => {
+      await invoke("server_pairing_refuse", { pairingId });
+    },
     setLan: (setting) => invoke<LanApplied>("server_lan_set", { setting }),
     regenerateCertificate: () =>
       invoke<string>("server_lan_certificate_regenerate"),
