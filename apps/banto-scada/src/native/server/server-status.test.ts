@@ -14,6 +14,7 @@ import {
   revokeOutcomeUnknown,
   PAIR_FIRST_TEXT,
   PAIR_FOR_TLS_TEXT,
+  KEEP_TLS_TEXT,
   SERVER_STATUS_CHANGED_EVENT,
   sortTerminals,
   terminalStateText,
@@ -232,19 +233,35 @@ describe("the connection setting form", () => {
     expect(wantsFingerprint("http://127.0.0.1:8731")).toBe(false);
     expect(wantsFingerprint("HTTP://127.0.0.1")).toBe(false);
     expect(wantsFingerprint("")).toBe(true);
-    expect(
-      settingFromDraft({
-        ...base,
-        url: "http://127.0.0.1:8731",
-        certificateFingerprint: "left over",
-      }),
-    ).toEqual({
-      setting: {
-        mode: "shared",
-        url: "http://127.0.0.1:8731",
-        serviceId: SERVICE_ID,
+    expect(settingFromDraft({ ...base, url: "http://127.0.0.1:8731" })).toEqual(
+      {
+        setting: {
+          mode: "shared",
+          url: "http://127.0.0.1:8731",
+          serviceId: SERVICE_ID,
+        },
       },
-    });
+    );
+  });
+
+  it("keeps an https registration's fingerprint: no save to http:// (#533 owner)", () => {
+    const stored = {
+      mode: "shared",
+      url: "https://192.0.2.10:8740",
+      serviceId: SERVICE_ID,
+      certificateFingerprint: FINGERPRINT,
+      terminalId: "0190a0b0-0000-7000-8000-0000000000aa",
+    } as const;
+    const draft = draftOf({ setting: stored });
+    // The address or port of the same scheme may change; the fingerprint stays.
+    expect(
+      settingFromDraft({ ...draft, url: "https://192.0.2.11:8741" }),
+    ).toEqual({ setting: { ...stored, url: "https://192.0.2.11:8741" } });
+    // To plain http the fingerprint would be lost for good: refused, the
+    // stored setting is left as it is.
+    expect(
+      settingFromDraft({ ...draft, url: "http://127.0.0.1:8731" }),
+    ).toEqual({ issue: KEEP_TLS_TEXT });
   });
 
   it("words the host's errors", () => {

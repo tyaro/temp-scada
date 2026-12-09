@@ -676,7 +676,8 @@
             <p class="detail" data-server-pinned-note>
               serviceId と証明書の指紋は、承認で登録したときに server
               から受け取ったものです（ここでは変えられません）。保存できるのは
-              URL の変更だけです。別の server へ替えるときや server
+              同じ接続方式（https:// か http://）のままの URL
+              の変更だけです。別の server や接続方式へ替えるときや server
               の証明書が替わったときは、「承認で登録する」で登録し直してください。
             </p>
           {:else}

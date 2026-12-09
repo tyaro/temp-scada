@@ -615,7 +615,8 @@ export function isBindAddressUrl(url: string): boolean {
  * 下書きから保存する設定を作る。host も同じ規則で検査する（URL は host の解析が正）。
  * 共有の設定は、保存した（承認で登録した）設定の serviceId・指紋を保ったまま URL
  * だけを変えて保存できる（段階 3 A5: serviceId と指紋は手で入れない）。共有の設定を
- * 読んでいない下書きは保存せず、承認の申し込みへ案内する。URL の規則（IP アドレス
+ * 読んでいない下書きは保存せず、承認の申し込みへ案内する。接続方式（https:// と
+ * http://）は変えられない（どちらの向きも、今の設定を残して登録し直させる）。URL の規則（IP アドレス
  * だけ、平文は loopback だけ）は host の `invalid_setting` に任せる。
  */
 export function settingFromDraft(
@@ -645,8 +646,11 @@ export function settingFromDraft(
       ? { terminalId: draft.terminal.terminalId }
       : {}),
   };
-  if (!wantsFingerprint(url)) return { setting };
   const fingerprint = draft.certificateFingerprint.trim();
+  // 指紋を受けた https:// の登録を平文へ替えると指紋が消え、手では戻せない
+  // （#533 オーナー）。方式の変更は保存せず、今の設定を残して登録し直させる。
+  if (!wantsFingerprint(url))
+    return fingerprint ? { issue: KEEP_TLS_TEXT } : { setting };
   if (!fingerprint) return { issue: PAIR_FOR_TLS_TEXT };
   return { setting: { ...setting, certificateFingerprint: fingerprint } };
 }
@@ -658,6 +662,10 @@ export const PAIR_FIRST_TEXT =
 /** 指紋の無い設定（この計算機の server の登録）を https:// に替えて保存しようとした。 */
 export const PAIR_FOR_TLS_TEXT =
   "https:// の接続先へは、「承認で登録する」で登録し直してください（証明書の指紋は申し込みのときに受け取ります）。";
+
+/** 指紋を受けた https:// の設定を http:// に替えて保存しようとした（#533 オーナー）。 */
+export const KEEP_TLS_TEXT =
+  "https:// で登録した接続先を http:// には替えられません（証明書の指紋が消え、手では戻せません）。今の設定はそのまま残します。別の接続方式で使うときは「承認で登録する」で登録し直してください。";
 
 /** 手での保存を host が断った（読んだ後に承認の登録が設定を保存した。#532 Codex）。 */
 export const SAVED_SETTING_CHANGED_TEXT =
