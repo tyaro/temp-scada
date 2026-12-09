@@ -74,3 +74,9 @@ uuid_id!(
     /// One write relayed by the server (S9b-5a, design §6).
     RelayId
 );
+
+uuid_id!(
+    /// One pairing request of a terminal (段階 3, design §5.4.3). Not a
+    /// secret: the server's terminal shows it and the log records it.
+    PairingId
+);

@@ -135,6 +135,22 @@ export interface TerminalInfo {
   connections: number;
 }
 
+/** `server_terminal_revoke` の答え（Rust の `Revocation`）。 */
+export interface Revocation {
+  /**
+   * 端末の記録がこの失効の確定の行を持つか。`false` でも失効は効いている
+   * （#527 オーナー）。
+   */
+  logged: boolean;
+  /**
+   * `logged: false` のとき、記録にその端末の未確定の試みの行があると実際に
+   * 確かめられ、起動時の照合が確定の行を補うなら `true`。`false` なら
+   * `terminals.json` の未記録の印から補う、または補われる予定を確かめられない
+   * （A1 より前の版の失効・記録を照会できない）。
+   */
+  settlesAtStart: boolean;
+}
+
 /** `server_relay_records` の 1 行（Rust の `RelayRecord`、S9b-5c）。新しい順。 */
 export interface RelayRecord {
   seq: number;
@@ -193,8 +209,12 @@ export interface ServerSettingsHost {
   register(code: string, name: string): Promise<{ terminalId: string }>;
   /** 登録の符号を出す（server の端末）。前の符号は使えなくなる。 */
   issueCode(): Promise<IssuedCode>;
-  /** 登録した端末を失効させる（server の端末）。 */
-  revoke(id: string): Promise<void>;
+  /**
+   * 登録した端末を失効させる（server の端末）。記録（`terminal-log.db`）が
+   * 使えなくても失効は効き、`logged: false` で答える（#527 オーナー。
+   * 記録は次の起動で補う。画面の表示は A3）。
+   */
+  revoke(id: string): Promise<Revocation>;
   /**
    * LAN の待ち受けを変える（server の端末、すぐ効く）。保存できなければ誤り、
    * 保存したが待ち受けられなければ成功の中の `listenError`。
@@ -227,9 +247,7 @@ export function createServerSettingsHost(invoke: Invoke): ServerSettingsHost {
     register: (code, name) =>
       invoke<{ terminalId: string }>("server_register", { code, name }),
     issueCode: () => invoke<IssuedCode>("server_enrollment_code_issue"),
-    revoke: async (id) => {
-      await invoke("server_terminal_revoke", { id });
-    },
+    revoke: (id) => invoke<Revocation>("server_terminal_revoke", { id }),
     setLan: (setting) => invoke<LanApplied>("server_lan_set", { setting }),
     regenerateCertificate: () =>
       invoke<string>("server_lan_certificate_regenerate"),

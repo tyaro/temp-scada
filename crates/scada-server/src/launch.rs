@@ -854,8 +854,9 @@ impl EmbeddedHost {
         self.embedded()?.write_records(limit)
     }
 
-    /// Revokes a terminal (an operation of the server's terminal).
-    pub fn revoke_terminal(&self, id: TerminalId) -> Result<(), ServerError> {
+    /// Revokes a terminal (an operation of the server's terminal). The
+    /// answer's `logged` is `false` when the terminal log could not keep it.
+    pub fn revoke_terminal(&self, id: TerminalId) -> Result<crate::Revocation, ServerError> {
         self.embedded()?.revoke_terminal(id)
     }
 

@@ -10,6 +10,11 @@
 //! | `GET /api/v1/status`               | none on loopback; on the LAN   |
 //! |                                    | `Authorization: Bearer <key>`  |
 //! | `POST /api/v1/terminals/register`  | the enrollment code            |
+//! | `POST /api/v1/pairings`            | none (limited per address)     |
+//! | `GET /api/v1/pairings/{id}`        | `Authorization: Pairing <tok>` |
+//! | `POST /api/v1/pairings/{id}/reveal`| `Authorization: Pairing <tok>` |
+//! | `POST /api/v1/pairings/{id}/confirm`| `Authorization: Pairing <tok>`|
+//! | `POST /api/v1/pairings/{id}/cancel`| `Authorization: Pairing <tok>` |
 //! | `GET /api/v1/events` (WebSocket)   | `Authorization: Bearer <key>`  |
 //! | `GET /api/v1/tagout`               | `Authorization: Bearer <key>`  |
 //! | `POST /api/v1/tagout/place`        | `Authorization: Bearer <key>`  |
@@ -37,6 +42,13 @@
 //! S9b-3: the loopback port serves this computer only, and the host's own
 //! status display reads it without a key.
 //!
+//! The pairing routes (段階 3 A1, [`crate::pairing`]) need no key: they are
+//! how a terminal gets one. On loopback the peer is this computer and the
+//! fingerprint in the number is 0; on the LAN the peer is the TCP peer
+//! (`ConnectInfo`) and the fingerprint is the LAN certificate's. Approving,
+//! refusing and listing the pairings are operations of the server's
+//! terminal ([`crate::ServerCore::approve_pairing`]), not routes.
+//!
 //! Listing and revoking terminals are operations of the server's terminal
 //! ([`crate::ServerCore::terminals`], [`crate::ServerCore::revoke_terminal`])
 //! and are not offered over HTTP: until authentication resumes there is no
@@ -47,18 +59,21 @@ use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{FromRequestParts, RawQuery, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Path, RawQuery, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use axum::Extension;
 use axum::{Json, Router};
 use tokio::sync::watch;
 
 use crate::core::{Shared, Subscription};
 use crate::error::{ErrorCode, ServerError};
 use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
-use crate::ids::TerminalId;
+use crate::ids::{PairingId, TerminalId};
+use crate::listen::LanPeer;
+use crate::pairing::{PairingReveal, PairingRoute, PairingStart, PairingStarted, PairingStatus};
 use crate::relay::{relay_write, WriteRequest, WriteResult};
 use crate::tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck,
@@ -84,25 +99,46 @@ pub const WRITES_PATH: &str = "/api/v1/writes";
 pub const HUB_CATALOG_PATH: &str = "/api/v1/hub/catalog";
 pub const HUB_READ_PATH: &str = "/api/v1/hub/read";
 pub const VALUES_PATH: &str = "/api/v1/values";
+/// 段階 3 (design §5.4.3): `POST` asks for a pairing.
+pub const PAIRINGS_PATH: &str = "/api/v1/pairings";
+const PAIRING_PATH: &str = "/api/v1/pairings/{pairing_id}";
+const PAIRING_REVEAL_PATH: &str = "/api/v1/pairings/{pairing_id}/reveal";
+const PAIRING_CONFIRM_PATH: &str = "/api/v1/pairings/{pairing_id}/confirm";
+const PAIRING_CANCEL_PATH: &str = "/api/v1/pairings/{pairing_id}/cancel";
 /// The rows of the history when the request names no `limit`.
 pub const DEFAULT_TAG_HISTORY_ROWS: u32 = 100;
 
 /// The API of `core` as a router to be bound by the host on loopback: the
 /// status needs no key.
 pub fn router(core: &ServerCore) -> Router {
-    routes(Router::new().route(STATUS_PATH, get(status)), core)
+    routes(Router::new().route(STATUS_PATH, get(status)), core).layer(Extension(Listener::Loopback))
 }
 
 /// The API of `core` for the LAN listener: as [`router`], but the status
-/// needs a registered terminal's key (#496 owner).
+/// needs a registered terminal's key (#496 owner). Served with the TCP
+/// peer's address (`ConnectInfo`), which the pairing limits count by.
 pub(crate) fn lan_router(core: &ServerCore) -> Router {
     routes(Router::new().route(STATUS_PATH, get(keyed_status)), core)
+        .layer(Extension(Listener::Lan))
+}
+
+/// Which listener serves the router: the pairing takes its peer and
+/// fingerprint from it.
+#[derive(Debug, Clone, Copy)]
+enum Listener {
+    Loopback,
+    Lan,
 }
 
 fn routes(with_status: Router<Arc<Shared>>, core: &ServerCore) -> Router {
     with_status
         .route(IDENTITY_PATH, get(identity))
         .route(REGISTER_PATH, post(register))
+        .route(PAIRINGS_PATH, post(start_pairing))
+        .route(PAIRING_PATH, get(pairing_status))
+        .route(PAIRING_REVEAL_PATH, post(reveal_pairing))
+        .route(PAIRING_CONFIRM_PATH, post(confirm_pairing))
+        .route(PAIRING_CANCEL_PATH, post(cancel_pairing))
         .route(EVENTS_PATH, get(events))
         .route(TAGOUT_PATH, get(tag_list))
         .route(TAGOUT_PLACE_PATH, post(place_tag))
@@ -132,7 +168,11 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         | ErrorCode::HubMismatch
         | ErrorCode::HubChanged
         | ErrorCode::ProjectChanged => StatusCode::CONFLICT,
-        ErrorCode::UnknownEquipment => StatusCode::NOT_FOUND,
+        ErrorCode::UnknownEquipment | ErrorCode::PairingUnknown => StatusCode::NOT_FOUND,
+        ErrorCode::PairingExpired => StatusCode::GONE,
+        ErrorCode::PairingRefused | ErrorCode::PairingMismatch => StatusCode::CONFLICT,
+        ErrorCode::PairingLocked => StatusCode::TOO_MANY_REQUESTS,
+        ErrorCode::PairingBusy => StatusCode::SERVICE_UNAVAILABLE,
         ErrorCode::AuthUnavailable => StatusCode::FORBIDDEN,
         ErrorCode::TagUnknown
         | ErrorCode::HubUnavailable
@@ -202,6 +242,108 @@ async fn register(
     let Json(request) =
         body.map_err(|e| ServerError::new(ErrorCode::InvalidRequest, e.body_text()))?;
     Ok(Json(shared.register(&request)?))
+}
+
+/// The route a pairing request came in on: loopback, or the LAN with the
+/// TCP peer's address.
+struct PairingFrom(PairingRoute);
+
+impl FromRequestParts<Arc<Shared>> for PairingFrom {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &Arc<Shared>) -> Result<Self, ApiError> {
+        let internal = |what: &str| ServerError::new(ErrorCode::Internal, what.to_owned());
+        match parts.extensions.get::<Listener>() {
+            Some(Listener::Loopback) => Ok(Self(PairingRoute::Loopback)),
+            Some(Listener::Lan) => {
+                let ConnectInfo(peer) = parts
+                    .extensions
+                    .get::<ConnectInfo<LanPeer>>()
+                    .ok_or_else(|| internal("the LAN listener gave no peer address"))?;
+                Ok(Self(PairingRoute::Lan(peer.0.ip())))
+            }
+            None => Err(internal("the router was served without its listener").into()),
+        }
+    }
+}
+
+/// `{pairingId}` of the path and `Authorization: Pairing <token>`. A
+/// missing or malformed one is `pairing_unknown`, as a wrong one is.
+struct PairingAuth {
+    id: PairingId,
+    token: String,
+}
+
+impl FromRequestParts<Arc<Shared>> for PairingAuth {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, shared: &Arc<Shared>) -> Result<Self, ApiError> {
+        let unknown = || {
+            ServerError::new(
+                ErrorCode::PairingUnknown,
+                "no such pairing, or its token is missing; ask for a pairing again",
+            )
+        };
+        let Path(id) = Path::<String>::from_request_parts(parts, shared)
+            .await
+            .map_err(|_| unknown())?;
+        let id = id.parse::<PairingId>().map_err(|_| unknown())?;
+        let token = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| {
+                let (scheme, token) = value.split_once(' ')?;
+                scheme.eq_ignore_ascii_case("Pairing").then(|| token.trim())
+            })
+            .filter(|token| !token.is_empty())
+            .ok_or_else(unknown)?;
+        Ok(Self {
+            id,
+            token: token.to_owned(),
+        })
+    }
+}
+
+async fn start_pairing(
+    State(shared): State<Arc<Shared>>,
+    PairingFrom(route): PairingFrom,
+    body: Result<Json<PairingStart>, JsonRejection>,
+) -> Result<Json<PairingStarted>, ApiError> {
+    Ok(Json(shared.start_pairing(route, &json_body(body)?)?))
+}
+
+async fn reveal_pairing(
+    State(shared): State<Arc<Shared>>,
+    auth: PairingAuth,
+    body: Result<Json<PairingReveal>, JsonRejection>,
+) -> Result<Json<PairingStatus>, ApiError> {
+    Ok(Json(shared.reveal_pairing(
+        auth.id,
+        &auth.token,
+        &json_body(body)?,
+    )?))
+}
+
+async fn pairing_status(
+    State(shared): State<Arc<Shared>>,
+    auth: PairingAuth,
+) -> Result<Json<PairingStatus>, ApiError> {
+    Ok(Json(shared.pairing_status(auth.id, &auth.token)?))
+}
+
+async fn confirm_pairing(
+    State(shared): State<Arc<Shared>>,
+    auth: PairingAuth,
+) -> Result<Json<PairingStatus>, ApiError> {
+    Ok(Json(shared.confirm_pairing(auth.id, &auth.token)?))
+}
+
+async fn cancel_pairing(
+    State(shared): State<Arc<Shared>>,
+    auth: PairingAuth,
+) -> Result<Json<PairingStatus>, ApiError> {
+    Ok(Json(shared.cancel_pairing(auth.id, &auth.token)?))
 }
 
 /// The key is checked and the subscription taken before the upgrade, so a
