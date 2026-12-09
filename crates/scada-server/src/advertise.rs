@@ -79,6 +79,10 @@ pub struct NetInterface {
     /// A virtual adapter: a virtual switch, a VPN or a tunnel.
     pub virtual_adapter: bool,
     pub addrs: Vec<IpAddr>,
+    /// The on-link prefix length of each of `addrs`, in the same order
+    /// (the subnet, for choosing a found server's address, D2). Empty or
+    /// shorter when unknown: those addresses match no subnet.
+    pub prefix_lens: Vec<u8>,
 }
 
 /// Lists the interfaces that are up, with the kind of their network. An
@@ -132,7 +136,7 @@ pub enum Selection {
     Unknown,
 }
 
-fn is_link_local(ip: &IpAddr) -> bool {
+pub(crate) fn is_link_local(ip: &IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4.is_link_local(),
         IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
@@ -145,16 +149,27 @@ fn is_link_local(ip: &IpAddr) -> bool {
 /// specific `listen` address, only the interface holding it. Of the usable
 /// ones, those on Private and Domain networks are chosen.
 pub fn select_interfaces(interfaces: &[NetInterface], listen: IpAddr) -> Selection {
+    select_by(interfaces, |a| {
+        a.is_ipv4() == listen.is_ipv4() && (listen.is_unspecified() || *a == listen)
+    })
+}
+
+/// Chooses the interfaces a terminal browses on (D2): the same rule as
+/// [`select_interfaces`] with an address of either family. A terminal on
+/// Public networks only does not browse, as a server there does not
+/// advertise.
+pub fn select_browse_interfaces(interfaces: &[NetInterface]) -> Selection {
+    select_by(interfaces, |_| true)
+}
+
+/// Usable: not loopback, not virtual, with a non-link-local address that
+/// `address_ok` accepts. Of the usable ones, those on Private and Domain
+/// networks are chosen.
+fn select_by(interfaces: &[NetInterface], address_ok: impl Fn(&IpAddr) -> bool) -> Selection {
     let usable: Vec<&NetInterface> = interfaces
         .iter()
         .filter(|i| !i.loopback && !i.virtual_adapter)
-        .filter(|i| {
-            i.addrs.iter().any(|a| {
-                a.is_ipv4() == listen.is_ipv4()
-                    && !is_link_local(a)
-                    && (listen.is_unspecified() || *a == listen)
-            })
-        })
+        .filter(|i| i.addrs.iter().any(|a| !is_link_local(a) && address_ok(a)))
         .collect();
     let chosen: Vec<NetInterface> = usable
         .iter()
@@ -766,6 +781,7 @@ pub(crate) mod tests {
             loopback: false,
             virtual_adapter: false,
             addrs: vec![addr.parse().unwrap()],
+            prefix_lens: vec![],
         }
     }
 

@@ -5,6 +5,8 @@
 //!                                                      TCP を待ち受けずに動かす。口の一覧と選んだ結果を出す
 //!   mdns_probe advertise [--seconds N] [--host NAME]   `_scada-server._tcp.local.` を全部の口に広告する（D0）
 //!   mdns_probe browse [--seconds N]                    候補を 1 行ずつ出す
+//!   mdns_probe discover [--seconds N]                  D2 の端末の探索（網の種類で口を選び、候補の
+//!                                                      アドレスを選んで URL を作る）。変わるたびに候補を出す
 //!   mdns_probe resolve <ホスト名.local.> [--seconds N]  名前から A/AAAA を問う（OS 側の広告の確認用）
 //! 結果は docs/project/mdns-probe-d0.md。
 
@@ -29,6 +31,11 @@ fn main() {
         server(&args, deadline);
         return;
     }
+    if args.first().map(String::as_str) == Some("discover") {
+        // 本体の探索も自分の daemon を作る（口を選んで）。
+        discover(deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(10)));
+        return;
+    }
     let daemon = ServiceDaemon::new().expect("mDNS の daemon を起動できない（5353 を開けない？）");
     match args.first().map(String::as_str) {
         Some("advertise") => advertise(&daemon, &args, deadline),
@@ -45,7 +52,7 @@ fn main() {
             );
         }
         _ => {
-            eprintln!("使い方: mdns_probe server|advertise|browse|resolve [--seconds N]");
+            eprintln!("使い方: mdns_probe server|discover|advertise|browse|resolve [--seconds N]");
             std::process::exit(2);
         }
     }
@@ -187,4 +194,45 @@ fn resolve(daemon: &ServiceDaemon, host: &str, deadline: Instant) {
             Err(_) => break,
         }
     }
+}
+
+/// D2 の端末の探索（`Discovery`）を、この PC の網の種類の見分けと mDNS で動かす。
+/// 選んだ口の数・状態と、候補（TXT・選んだ順のアドレス・URL・印）が変わるたびに出す。
+fn discover(deadline: Instant) {
+    use scada_server::{
+        mdns_browse_starter, platform_network_kinds, Discovery, DISCOVERY_IDLE_STOP,
+    };
+    let kinds = platform_network_kinds();
+    let discovery = Discovery::start(kinds.as_ref(), &mdns_browse_starter(), DISCOVERY_IDLE_STOP);
+    let mut last = None;
+    while Instant::now() < deadline {
+        let snapshot = discovery.snapshot();
+        if last.as_ref() != Some(&snapshot) {
+            println!(
+                "state={:?} interfaces={:?} message={:?} candidates={}",
+                snapshot.state,
+                snapshot.interfaces,
+                snapshot.message,
+                snapshot.candidates.len()
+            );
+            for c in &snapshot.candidates {
+                let addrs: Vec<String> = c.addresses.iter().map(|a| a.to_string()).collect();
+                println!(
+                    "  candidate: name={:?} serviceId={:?} version={:?} proto={:?} supported={} duplicate={} port={} url={:?} addrs=[{}]",
+                    c.name,
+                    c.service_id,
+                    c.version,
+                    c.proto,
+                    c.supported,
+                    c.duplicate,
+                    c.port,
+                    c.url,
+                    addrs.join(", ")
+                );
+            }
+            last = Some(snapshot);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    discovery.stop();
 }

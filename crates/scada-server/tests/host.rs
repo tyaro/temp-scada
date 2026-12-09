@@ -655,6 +655,7 @@ impl scada_server::NetworkKinds for OnePrivateNetwork {
             loopback: false,
             virtual_adapter: false,
             addrs: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            prefix_lens: vec![8],
         }])
     }
 }
@@ -756,6 +757,7 @@ impl scada_server::NetworkKinds for SwitchableNetwork {
             loopback: false,
             virtual_adapter: false,
             addrs: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            prefix_lens: vec![8],
         }])
     }
 }
