@@ -677,6 +677,10 @@ impl scada_server::Announcer for LoggingAnnouncer {
         ));
         Ok(())
     }
+    /// The send is confirmed at once (the status is checked right after).
+    fn progress(&mut self) -> scada_server::AnnounceProgress {
+        scada_server::AnnounceProgress::Sent
+    }
     fn withdraw(&mut self) {
         self.0.lock().unwrap().push("withdraw".into());
     }
@@ -697,6 +701,7 @@ async fn the_lan_listener_is_advertised_only_while_it_listens() {
         announcer: Arc::new(move || Box::new(LoggingAnnouncer(Arc::clone(&shared)))),
         name: "PC-1".into(),
         interval: Duration::from_secs(60),
+        confirm_within: Duration::from_secs(60),
     });
     host.start_services(Arc::new(MemoryKeyStore::default()), 0)
         .await;
@@ -772,6 +777,7 @@ async fn a_change_of_the_advertisement_is_told_once_per_change() {
         announcer: Arc::new(move || Box::new(LoggingAnnouncer(Arc::clone(&log)))),
         name: "PC-1".into(),
         interval: Duration::from_millis(20),
+        confirm_within: Duration::from_secs(60),
     });
     host.start_services(Arc::new(MemoryKeyStore::default()), 0)
         .await;

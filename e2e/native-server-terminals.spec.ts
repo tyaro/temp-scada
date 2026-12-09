@@ -602,12 +602,28 @@ test("the server terminal tells whether the LAN listener is advertised over mDNS
   );
 
   const listening = `{ enabled: true, address: "0.0.0.0", port: 8740, url: "https://0.0.0.0:8740", certificateFingerprint: "${fingerprintOf(1)}"`;
+  // 登録しただけでは「広告中」としない（#523 オーナー）。
+  await hostChanges(
+    page,
+    `host.status = { ...host.status, lan: ${listening}, advertise: { state: "announcing", interfaces: 1 } } };`,
+  );
+  await expect(advertise).toHaveText(
+    "広告を始めています（送信を確かめています。1 個の口）",
+  );
   await hostChanges(
     page,
     `host.status = { ...host.status, lan: ${listening}, advertise: { state: "advertising", interfaces: 1 } } };`,
   );
   await expect(advertise).toHaveText(
-    "広告中（1 個の口。プライベート・ドメインの網だけ）",
+    "広告中（この PC から送信を確認。1 個の口。プライベート・ドメインの網だけ。別の PC から見えるかは確かめていません）",
+  );
+  await hostChanges(
+    page,
+    `host.status = { ...host.status, lan: ${listening}, advertise: { state: "unconfirmed", interfaces: 1, message: "registering again" } } };`,
+  );
+  await expect(advertise).toContainText("広告を送れていません");
+  await expect(lan.locator("[data-server-lan-advertise-detail]")).toHaveText(
+    "registering again",
   );
   await hostChanges(
     page,

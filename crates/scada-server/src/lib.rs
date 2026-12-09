@@ -54,9 +54,9 @@ mod values;
 
 pub use advertise::{
     default_server_name, platform_network_kinds, select_interfaces, AdvertiseSetup, AdvertiseState,
-    AdvertiseStatus, Advertiser, Announcer, AnnouncerFactory, MdnsAnnouncer, NetInterface,
-    NetworkCategory, NetworkKinds, Selection, ServiceRecord, UnknownNetworkKinds,
-    ADVERTISE_CHECK_INTERVAL, ADVERTISE_PROTOCOL, SERVICE_TYPE,
+    AdvertiseStatus, Advertiser, AnnounceProgress, Announcer, AnnouncerFactory, MdnsAnnouncer,
+    NetInterface, NetworkCategory, NetworkKinds, Selection, ServiceRecord, UnknownNetworkKinds,
+    ADVERTISE_CHECK_INTERVAL, ADVERTISE_CONFIRM_WITHIN, ADVERTISE_PROTOCOL, SERVICE_TYPE,
 };
 pub use api::{
     HubLink, HubLinkState, IdentityResponse, ServerEvent, ServerPhase, ServerState, StateChange,

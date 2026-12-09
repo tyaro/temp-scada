@@ -22,7 +22,7 @@ use std::net::IpAddr;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,19 @@ pub const ADVERTISE_PROTOCOL: &str = "1";
 /// OS continuously. A change of addresses on a chosen interface is followed
 /// by the mDNS daemon itself.
 pub const ADVERTISE_CHECK_INTERVAL: Duration = Duration::from_secs(10);
+/// How long a registration may stay without the daemon telling that it sent
+/// the announcement before the status says so and the next check registers
+/// again. `mdns-sd`'s `register` only queues the command; the daemon sends
+/// the unsolicited response as soon as it handles it (milliseconds) and
+/// tells `DaemonEvent::Announce` only when some chosen interface could send
+/// it (none when, say, it could not join the multicast group there). Ten
+/// seconds leaves a slow start of the daemon thread plenty of room, and
+/// matches [`ADVERTISE_CHECK_INTERVAL`], so the first check after the
+/// registration is the one that registers again.
+pub const ADVERTISE_CONFIRM_WITHIN: Duration = Duration::from_secs(10);
+/// How often the daemon's notices are read while a registration waits for
+/// its confirmation, so "advertising" shows soon after the send.
+const CONFIRM_POLL: Duration = Duration::from_millis(200);
 /// How long a withdrawal waits for the daemon to send its goodbye.
 const WITHDRAW_WAIT: Duration = Duration::from_millis(500);
 
@@ -211,21 +224,49 @@ pub trait Announcer: Send + fmt::Debug {
         record: &ServiceRecord,
         interfaces: &[NetInterface],
     ) -> Result<(), String>;
+    /// What became of the last [`Self::announce`] since the last call:
+    /// whether the daemon told that it sent the announcement, failed or
+    /// stopped. Never blocks.
+    fn progress(&mut self) -> AnnounceProgress;
     /// Withdraws the advertisement (the goodbye); nothing when none.
     fn withdraw(&mut self);
+}
+
+/// What the announcer heard since it was last asked ([`Announcer::progress`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnnounceProgress {
+    /// Nothing new: the send is not confirmed (yet).
+    Pending,
+    /// The daemon sent the announcement from at least one interface of this
+    /// computer. This is not that another computer found it.
+    Sent,
+    /// The daemon reported an error or stopped; the advertisement is made
+    /// again at the next check.
+    Failed(String),
 }
 
 /// The advertisement through `mdns-sd`: one daemon per advertisement,
 /// limited to the chosen interfaces and the listener's address family.
 #[derive(Default)]
 pub struct MdnsAnnouncer {
-    running: Option<(mdns_sd::ServiceDaemon, String)>,
+    running: Option<Running>,
+}
+
+struct Running {
+    daemon: mdns_sd::ServiceDaemon,
+    fullname: String,
+    /// The daemon's notices (`monitor`, asked before `register` so the
+    /// announcement's notice is not missed).
+    events: mdns_sd::Receiver<mdns_sd::DaemonEvent>,
 }
 
 impl fmt::Debug for MdnsAnnouncer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MdnsAnnouncer")
-            .field("advertised", &self.running.as_ref().map(|(_, name)| name))
+            .field(
+                "advertised",
+                &self.running.as_ref().map(|running| &running.fullname),
+            )
             .finish()
     }
 }
@@ -281,12 +322,19 @@ impl Announcer for MdnsAnnouncer {
             }
             .map_err(|e| e.to_string())?;
             let fullname = info.get_fullname().to_owned();
+            let events = daemon.monitor().map_err(|e| e.to_string())?;
+            // Only queues the registration: whether it was sent is told by
+            // `DaemonEvent::Announce` ([`Announcer::progress`]).
             daemon.register(info).map_err(|e| e.to_string())?;
-            Ok::<_, String>(fullname)
+            Ok::<_, String>((fullname, events))
         })();
         match started {
-            Ok(fullname) => {
-                self.running = Some((daemon, fullname));
+            Ok((fullname, events)) => {
+                self.running = Some(Running {
+                    daemon,
+                    fullname,
+                    events,
+                });
                 Ok(())
             }
             Err(error) => {
@@ -296,8 +344,34 @@ impl Announcer for MdnsAnnouncer {
         }
     }
 
+    fn progress(&mut self) -> AnnounceProgress {
+        use mdns_sd::{DaemonEvent, TryRecvError};
+        let Some(running) = &self.running else {
+            return AnnounceProgress::Pending;
+        };
+        let mut progress = AnnounceProgress::Pending;
+        loop {
+            match running.events.try_recv() {
+                // The daemon holds this one service only, so any
+                // announcement is of it (a renamed one after a conflict too).
+                Ok(DaemonEvent::Announce(..)) => progress = AnnounceProgress::Sent,
+                Ok(DaemonEvent::Error(error)) => {
+                    return AnnounceProgress::Failed(format!("mDNS error: {error}"))
+                }
+                Ok(_) => {}
+                Err(TryRecvError::Empty) => return progress,
+                Err(TryRecvError::Disconnected) => {
+                    return AnnounceProgress::Failed("the mDNS daemon stopped".into())
+                }
+            }
+        }
+    }
+
     fn withdraw(&mut self) {
-        if let Some((daemon, fullname)) = self.running.take() {
+        if let Some(Running {
+            daemon, fullname, ..
+        }) = self.running.take()
+        {
             if let Ok(done) = daemon.unregister(&fullname) {
                 let _ = done.recv_timeout(WITHDRAW_WAIT);
             }
@@ -326,6 +400,9 @@ pub struct AdvertiseSetup {
     /// The server's name in the TXT.
     pub name: String,
     pub interval: Duration,
+    /// How long a registration may wait for the daemon's confirmation of the
+    /// send ([`ADVERTISE_CONFIRM_WITHIN`]).
+    pub confirm_within: Duration,
 }
 
 impl AdvertiseSetup {
@@ -337,6 +414,7 @@ impl AdvertiseSetup {
             announcer: Arc::new(|| Box::new(MdnsAnnouncer::default())),
             name: default_server_name(),
             interval: ADVERTISE_CHECK_INTERVAL,
+            confirm_within: ADVERTISE_CONFIRM_WITHIN,
         }
     }
 }
@@ -347,6 +425,7 @@ impl fmt::Debug for AdvertiseSetup {
             .field("kinds", &self.kinds)
             .field("name", &self.name)
             .field("interval", &self.interval)
+            .field("confirm_within", &self.confirm_within)
             .finish_non_exhaustive()
     }
 }
@@ -357,14 +436,22 @@ impl fmt::Debug for AdvertiseSetup {
 pub enum AdvertiseState {
     /// The LAN listener is off or not listening.
     NotListening,
-    /// Advertised on `interfaces` interfaces.
+    /// Registered on `interfaces` interfaces; the daemon has not told yet
+    /// that it sent the announcement.
+    Announcing,
+    /// The daemon sent the announcement from this computer on `interfaces`
+    /// interfaces. Whether another computer finds it is not checked.
     Advertising,
+    /// Registered, but no send was confirmed within the confirmation time
+    /// (`message`); registered again at each check until one is.
+    Unconfirmed,
     /// Not advertised: the usable interfaces are all on Public networks.
     PublicOnly,
     /// Not advertised: the kind of the networks is unknown (or no usable
     /// interface).
     UnknownNetwork,
-    /// Not advertised: mDNS could not be started (`message`).
+    /// Not advertised: mDNS could not be started, reported an error or
+    /// stopped (`message`); made again at the next check.
     Failed,
 }
 
@@ -373,7 +460,8 @@ pub enum AdvertiseState {
 #[serde(rename_all = "camelCase")]
 pub struct AdvertiseStatus {
     pub state: AdvertiseState,
-    /// The number of interfaces while advertising.
+    /// The number of chosen interfaces while announcing, advertising or
+    /// unconfirmed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interfaces: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -394,19 +482,36 @@ impl AdvertiseStatus {
     }
 }
 
+/// The registration advertised now.
+struct Current {
+    /// The indexes of the chosen interfaces.
+    indexes: Vec<u32>,
+    /// When it was registered (last).
+    since: Instant,
+    /// The daemon told it sent the announcement.
+    sent: bool,
+    /// A registration before it went unconfirmed.
+    unconfirmed: bool,
+}
+
 /// One check: chooses the interfaces and makes the advertisement follow.
 struct Follower {
     kinds: Arc<dyn NetworkKinds>,
     announcer: Box<dyn Announcer>,
     record: ServiceRecord,
-    /// The indexes advertised on now.
-    current: Option<Vec<u32>>,
+    confirm_within: Duration,
+    current: Option<Current>,
     status: Arc<Mutex<AdvertiseStatus>>,
     /// Counted up when the status changes (never for the same status).
     changes: Arc<watch::Sender<u64>>,
 }
 
 impl Follower {
+    /// Whether a registration waits for the confirmation of its send.
+    fn awaiting(&self) -> bool {
+        self.current.as_ref().is_some_and(|current| !current.sent)
+    }
+
     fn check(&mut self) {
         let selection = match self.kinds.interfaces() {
             Ok(list) => select_interfaces(&list, self.record.listen),
@@ -417,23 +522,14 @@ impl Follower {
                 let mut indexes: Vec<u32> = chosen.iter().map(|i| i.index).collect();
                 indexes.sort_unstable();
                 indexes.dedup();
-                if self.current.as_ref() == Some(&indexes) {
-                    return;
-                }
-                self.current = None;
-                match self.announcer.announce(&self.record, &chosen) {
-                    Ok(()) => {
-                        let count = indexes.len();
-                        self.current = Some(indexes);
-                        AdvertiseStatus {
-                            interfaces: Some(count),
-                            ..AdvertiseStatus::of(AdvertiseState::Advertising)
-                        }
-                    }
-                    Err(message) => AdvertiseStatus {
-                        message: Some(message),
-                        ..AdvertiseStatus::of(AdvertiseState::Failed)
-                    },
+                let same = self
+                    .current
+                    .as_ref()
+                    .is_some_and(|current| current.indexes == indexes);
+                if same {
+                    self.observe(Some(&chosen))
+                } else {
+                    self.register(&chosen, indexes, false)
                 }
             }
             other => {
@@ -447,6 +543,89 @@ impl Follower {
                 })
             }
         };
+        self.publish(status);
+    }
+
+    /// Between checks: reads the daemon's notices while a registration
+    /// waits for its confirmation.
+    fn poll(&mut self) {
+        if self.awaiting() {
+            let status = self.observe(None);
+            self.publish(status);
+        }
+    }
+
+    /// Registers `chosen` (again), replacing what was advertised.
+    fn register(
+        &mut self,
+        chosen: &[NetInterface],
+        indexes: Vec<u32>,
+        unconfirmed: bool,
+    ) -> AdvertiseStatus {
+        self.current = None;
+        match self.announcer.announce(&self.record, chosen) {
+            Ok(()) => {
+                self.current = Some(Current {
+                    indexes,
+                    since: Instant::now(),
+                    sent: false,
+                    unconfirmed,
+                });
+                self.observe(None)
+            }
+            Err(message) => AdvertiseStatus {
+                message: Some(message),
+                ..AdvertiseStatus::of(AdvertiseState::Failed)
+            },
+        }
+    }
+
+    /// The status of the current registration from the daemon's notices.
+    /// At a check (`chosen`), a registration unconfirmed for
+    /// `confirm_within` is registered again.
+    fn observe(&mut self, chosen: Option<&[NetInterface]>) -> AdvertiseStatus {
+        let progress = self.announcer.progress();
+        let Some(current) = self.current.as_mut() else {
+            return AdvertiseStatus::of(AdvertiseState::UnknownNetwork);
+        };
+        let count = current.indexes.len();
+        let on = |state| AdvertiseStatus {
+            interfaces: Some(count),
+            ..AdvertiseStatus::of(state)
+        };
+        match progress {
+            AnnounceProgress::Failed(message) => {
+                // The daemon is gone or broken: made anew at the next check.
+                self.current = None;
+                self.announcer.withdraw();
+                AdvertiseStatus {
+                    message: Some(message),
+                    ..AdvertiseStatus::of(AdvertiseState::Failed)
+                }
+            }
+            AnnounceProgress::Sent => {
+                current.sent = true;
+                on(AdvertiseState::Advertising)
+            }
+            AnnounceProgress::Pending if current.sent => on(AdvertiseState::Advertising),
+            AnnounceProgress::Pending => {
+                let late = current.since.elapsed() >= self.confirm_within;
+                match chosen {
+                    Some(chosen) if late => {
+                        // Registered again with a new daemon: unconfirmed
+                        // until that one tells it sent.
+                        let indexes = current.indexes.clone();
+                        self.register(chosen, indexes, true)
+                    }
+                    _ if current.unconfirmed => on(AdvertiseState::Unconfirmed),
+                    _ => on(AdvertiseState::Announcing),
+                }
+            }
+        }
+        .with_unconfirmed_message(self.confirm_within)
+    }
+
+    fn publish(&mut self, status: AdvertiseStatus) {
         let changed = {
             let mut held = self.status.lock().unwrap_or_else(|e| e.into_inner());
             let changed = *held != status;
@@ -456,6 +635,19 @@ impl Follower {
         if changed {
             self.changes.send_modify(|n| *n += 1);
         }
+    }
+}
+
+impl AdvertiseStatus {
+    /// Says why an unconfirmed status is so.
+    fn with_unconfirmed_message(mut self, within: Duration) -> Self {
+        if self.state == AdvertiseState::Unconfirmed && self.message.is_none() {
+            self.message = Some(format!(
+                "the mDNS daemon did not tell it sent the announcement within {} s; registering again",
+                within.as_secs_f32()
+            ));
+        }
+        self
     }
 }
 
@@ -491,6 +683,7 @@ impl Advertiser {
             kinds: Arc::clone(&setup.kinds),
             announcer: (setup.announcer)(),
             record,
+            confirm_within: setup.confirm_within,
             current: None,
             status: Arc::clone(&status),
             changes,
@@ -502,8 +695,26 @@ impl Advertiser {
         let thread = std::thread::Builder::new()
             .name("scada-mdns-advertise".into())
             .spawn(move || {
-                while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(interval) {
-                    follower.check();
+                let mut next = Instant::now() + interval;
+                loop {
+                    let left = next.saturating_duration_since(Instant::now());
+                    // While a send waits for its confirmation, the daemon's
+                    // notices are read often; otherwise only at the checks.
+                    let wait = if follower.awaiting() {
+                        left.min(CONFIRM_POLL)
+                    } else {
+                        left
+                    };
+                    match stopped.recv_timeout(wait) {
+                        Err(RecvTimeoutError::Timeout) => {}
+                        _ => break,
+                    }
+                    if Instant::now() >= next {
+                        follower.check();
+                        next = Instant::now() + interval;
+                    } else {
+                        follower.poll();
+                    }
                 }
                 if follower.current.take().is_some() {
                     follower.announcer.withdraw();
@@ -679,9 +890,71 @@ pub(crate) mod tests {
                 .push(format!("announce {} {}", record.port, ids.join(",")));
             Ok(())
         }
+        fn progress(&mut self) -> AnnounceProgress {
+            AnnounceProgress::Sent
+        }
         fn withdraw(&mut self) {
             self.0.lock().unwrap().push("withdraw".into());
         }
+    }
+
+    /// Registers like [`FakeAnnouncer`]; what the daemon tells is set by the
+    /// test (a failure is told once, then nothing).
+    #[derive(Debug)]
+    struct ScriptedAnnouncer {
+        log: Arc<Mutex<Vec<String>>>,
+        told: Arc<Mutex<AnnounceProgress>>,
+    }
+
+    impl Announcer for ScriptedAnnouncer {
+        fn announce(&mut self, _: &ServiceRecord, _: &[NetInterface]) -> Result<(), String> {
+            self.log.lock().unwrap().push("announce".into());
+            Ok(())
+        }
+        fn progress(&mut self) -> AnnounceProgress {
+            let mut told = self.told.lock().unwrap();
+            let now = told.clone();
+            if matches!(now, AnnounceProgress::Failed(_)) {
+                *told = AnnounceProgress::Pending;
+            }
+            now
+        }
+        fn withdraw(&mut self) {
+            self.log.lock().unwrap().push("withdraw".into());
+        }
+    }
+
+    type Scripted = (
+        AdvertiseSetup,
+        Arc<Mutex<Vec<String>>>,
+        Arc<Mutex<AnnounceProgress>>,
+    );
+
+    fn scripted_setup(interval: Duration, confirm_within: Duration) -> Scripted {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let told = Arc::new(Mutex::new(AnnounceProgress::Pending));
+        let (shared_log, shared_told) = (Arc::clone(&log), Arc::clone(&told));
+        let setup = AdvertiseSetup {
+            kinds: FakeKinds::new(vec![iface(1, NetworkCategory::Private, "192.0.2.5")]),
+            announcer: Arc::new(move || {
+                Box::new(ScriptedAnnouncer {
+                    log: Arc::clone(&shared_log),
+                    told: Arc::clone(&shared_told),
+                })
+            }),
+            name: "PC-1".into(),
+            interval,
+            confirm_within,
+        };
+        (setup, log, told)
+    }
+
+    fn announces(log: &Mutex<Vec<String>>) -> usize {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|l| *l == "announce")
+            .count()
     }
 
     pub(crate) fn fake_setup(
@@ -695,6 +968,7 @@ pub(crate) mod tests {
             announcer: Arc::new(move || Box::new(FakeAnnouncer(Arc::clone(&shared)))),
             name: "PC-1".into(),
             interval,
+            confirm_within: Duration::from_secs(60),
         };
         (setup, log)
     }
@@ -785,5 +1059,73 @@ pub(crate) mod tests {
                 "withdraw"
             ]
         );
+    }
+
+    /// #523 オーナー: `register` succeeding only queues the registration.
+    /// Without the daemon's notice of the send the status says "announcing",
+    /// then "unconfirmed" after `confirm_within`, and every check registers
+    /// again (the same interfaces too); the notice makes it "advertising",
+    /// and the registrations stop.
+    #[test]
+    fn a_registration_whose_send_is_never_told_is_unconfirmed_and_made_again() {
+        let (setup, log, told) =
+            scripted_setup(Duration::from_millis(20), Duration::from_millis(60));
+        let record = ServiceRecord::new(ServiceId::generate(), "PC-1", ALL_V4, 8740);
+        let advertiser = Advertiser::start(&setup, record);
+        assert_eq!(
+            advertiser.status(),
+            AdvertiseStatus {
+                state: AdvertiseState::Announcing,
+                interfaces: Some(1),
+                message: None
+            }
+        );
+        wait_until("unconfirmed", || {
+            advertiser.status().state == AdvertiseState::Unconfirmed
+        });
+        let unconfirmed = advertiser.status();
+        assert_eq!(unconfirmed.interfaces, Some(1));
+        assert!(unconfirmed.message.unwrap().contains("registering again"));
+        wait_until("registered again more than once", || announces(&log) >= 3);
+
+        *told.lock().unwrap() = AnnounceProgress::Sent;
+        wait_until("advertising", || {
+            advertiser.status().state == AdvertiseState::Advertising
+        });
+        assert_eq!(advertiser.status().interfaces, Some(1));
+        *told.lock().unwrap() = AnnounceProgress::Pending;
+        let settled = announces(&log);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(announces(&log), settled, "confirmed: not registered again");
+        assert_eq!(advertiser.status().state, AdvertiseState::Advertising);
+        advertiser.stop();
+    }
+
+    /// An error or the end of the daemon fails the advertisement (with the
+    /// reason), withdraws it, and the next check makes it anew.
+    #[test]
+    fn an_error_or_the_end_of_the_daemon_fails_and_the_advertisement_is_made_anew() {
+        let (setup, log, told) =
+            scripted_setup(Duration::from_millis(300), Duration::from_secs(60));
+        *told.lock().unwrap() = AnnounceProgress::Sent;
+        let record = ServiceRecord::new(ServiceId::generate(), "PC-1", ALL_V4, 8740);
+        let changes = Arc::new(watch::channel(0u64).0);
+        let advertiser = Advertiser::start_notifying(&setup, record, Arc::clone(&changes));
+        assert_eq!(advertiser.status().state, AdvertiseState::Advertising);
+        let base = *changes.borrow();
+
+        *told.lock().unwrap() = AnnounceProgress::Failed("the mDNS daemon stopped".into());
+        wait_until("failed is told", || *changes.borrow() > base);
+        let failed = advertiser.status();
+        assert_eq!(failed.state, AdvertiseState::Failed);
+        assert_eq!(failed.message.as_deref(), Some("the mDNS daemon stopped"));
+        assert_eq!(log.lock().unwrap()[..2], ["announce", "withdraw"]);
+
+        *told.lock().unwrap() = AnnounceProgress::Sent;
+        wait_until("made anew", || {
+            advertiser.status().state == AdvertiseState::Advertising
+        });
+        assert_eq!(announces(&log), 2);
+        advertiser.stop();
     }
 }

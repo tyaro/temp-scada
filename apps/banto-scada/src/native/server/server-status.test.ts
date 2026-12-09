@@ -432,13 +432,15 @@ describe("the LAN listener of the server terminal (S9b-4b2)", () => {
       );
   });
 
-  it("words the mDNS advertisement in its four states (段階 2 D1)", () => {
+  it("words the mDNS advertisement in its states (段階 2 D1)", () => {
     expect(lanAdvertiseText(lan({}))).toBeNull();
     expect(
       lanAdvertiseText(
         lan({ advertise: { state: "advertising", interfaces: 2 } }),
       ),
-    ).toBe("広告中（2 個の口。プライベート・ドメインの網だけ）");
+    ).toBe(
+      "広告中（この PC から送信を確認。2 個の口。プライベート・ドメインの網だけ。別の PC から見えるかは確かめていません）",
+    );
     const publicOnly = lanAdvertiseText(
       lan({ advertise: { state: "public_only" } }),
     );
@@ -465,7 +467,29 @@ describe("the LAN listener of the server terminal (S9b-4b2)", () => {
       lanAdvertiseText(
         lan({ advertise: { state: "failed", message: "port 5353" } }),
       ),
-    ).toContain("mDNS を始められません");
+    ).toContain("mDNS を始められないか、誤り・停止がありました");
+  });
+
+  it("does not call a registration without a confirmed send advertising (#523 オーナー)", () => {
+    const announcing = lanAdvertiseText(
+      lan({ advertise: { state: "announcing", interfaces: 1 } }),
+    );
+    expect(announcing).toBe(
+      "広告を始めています（送信を確かめています。1 個の口）",
+    );
+    expect(announcing).not.toContain("広告中");
+    const unconfirmed = lanAdvertiseText(
+      lan({
+        advertise: {
+          state: "unconfirmed",
+          interfaces: 1,
+          message: "registering again",
+        },
+      }),
+    );
+    expect(unconfirmed).toContain("広告を送れていません");
+    expect(unconfirmed).toContain("確かめ直します");
+    expect(unconfirmed).not.toContain("広告中");
   });
 
   it("does not offer the all-interfaces URL as the address to connect to (#497 owner)", () => {
