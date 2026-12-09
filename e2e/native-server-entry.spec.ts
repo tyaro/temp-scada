@@ -44,6 +44,7 @@ async function mockHost(
               case "plugin:event|unlisten":
                 return null;
               case "server_terminals":
+              case "server_pairings":
                 return [];
               // The LAN browse of the shared setting (段階 2 D2).
               case "server_discover_start":

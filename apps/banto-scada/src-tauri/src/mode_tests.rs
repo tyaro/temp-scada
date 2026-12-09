@@ -118,8 +118,10 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // `server_discover_list`, `server_discover_stop`, 段階 2 D2), and the
     // firewall's 2 (`server_firewall_info`, `server_firewall_status`, 段階 2
     // D3), and the pairing's 4 (`server_pairing_start`, `server_pairing_state`,
-    // `server_pairing_confirm`, `server_pairing_cancel`, 段階 3 A2).
-    assert_eq!(listed.len(), 104);
+    // `server_pairing_confirm`, `server_pairing_cancel`, 段階 3 A2), and the
+    // server's side of the pairing's 3 (`server_pairings`,
+    // `server_pairing_approve`, `server_pairing_refuse`, 段階 3 A3).
+    assert_eq!(listed.len(), 107);
 }
 
 #[test]
@@ -448,6 +450,14 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         ("server_pairing_state", json!({})),
         ("server_pairing_confirm", json!({"attempt": 1})),
         ("server_pairing_cancel", json!({"attempt": 1})),
+        (
+            "server_pairing_approve",
+            json!({"pairingId": "0190a0b0-0000-7000-8000-000000000001"}),
+        ),
+        (
+            "server_pairing_refuse",
+            json!({"pairingId": "0190a0b0-0000-7000-8000-000000000001"}),
+        ),
     ];
     let named: BTreeSet<&str> = calls.iter().map(|(name, _)| *name).collect();
     assert_eq!(named, EDITOR_ONLY.iter().copied().collect());

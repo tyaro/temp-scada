@@ -3,6 +3,8 @@
   import { Modal } from "@banto/ui";
   import ServerLanSection from "./ServerLanSection.svelte";
   import ServerDiscovery from "./ServerDiscovery.svelte";
+  import PairingApprovalSection from "./PairingApprovalSection.svelte";
+  import { revocationText } from "./pairing-approval";
   import {
     dateTimeText,
     draftOf,
@@ -14,6 +16,8 @@
     modeText,
     needsRegistration,
     operationErrorText,
+    revokeCheckedText,
+    revokeOutcomeUnknown,
     registrationIssue,
     sortTerminals,
     terminalStateText,
@@ -76,6 +80,8 @@
     focusFallback?: () => HTMLElement | null | undefined;
   } = $props();
 
+  /** Bumped by 「状態を読み直す」 so the pairing section reads its list again (#530 Codex). */
+  let pairingReloads = $state(0);
   let draft = $state<ConnectionDraft>({ ...EMPTY_DRAFT });
   /** 保存済みの接続先（読めた・保存できたもの）。候補の「登録済み」の印に使う。 */
   let stored = $state.raw<ConnectionSetting | undefined>(undefined);
@@ -133,6 +139,35 @@
   let confirming = $state<string | null>(null);
   let revoking = $state(false);
   let revokeIssue = $state<string | null>(null);
+  /**
+   * 直前の失効の答えの文（#527 オーナー: 記録に残せたか、残せなかったなら起動時に
+   * 補えると確かめられたか。段階 3 A3）。
+   */
+  let revokeDone = $state<{ id: string; name: string; text: string } | null>(
+    null,
+  );
+  /**
+   * 失効の答えを確かめられなかったとき、読み直した一覧で見た状態の文
+   * （#530 オーナー: 成否を断定せず、もう一度の失効も促さない）。文は、失効を
+   * 試みた後に読んで画面に出した一覧から作り、古い読みの答えでは断定しない。
+   */
+  let revokeChecked = $state<{
+    id: string;
+    name: string;
+    /** この世代以降の一覧を出したときだけ、その一覧で状態を言う。 */
+    after: number;
+  } | null>(null);
+  /** 画面に出している一覧を読んだ世代。 */
+  let terminalsShownGeneration = $state(0);
+  const revokeCheckedShown = $derived(
+    revokeChecked
+      ? revokeCheckedText(
+          revokeChecked.name,
+          revokeChecked.id,
+          terminalsShownGeneration >= revokeChecked.after ? terminals : null,
+        )
+      : null,
+  );
 
   // 共有の端末の登録の欄。
   let enrollCode = $state("");
@@ -171,14 +206,23 @@
     });
   });
 
+  /**
+   * 窓を閉じるたびに進む世代（#530 オーナー）。閉じる前に始めた操作の答えは
+   * 開き直した画面に書き戻さない（操作そのものは取り消さない）。
+   */
+  let shownWindow = 0;
+
   $effect(() => {
     if (open) return;
     // 閉じたら符号・確かめ・入力を捨てる（符号を画面に残さない）。
     untrack(() => {
+      shownWindow += 1;
       issued = null;
       issueIssue = null;
       confirming = null;
       revokeIssue = null;
+      revokeDone = null;
+      revokeChecked = null;
       enrollCode = "";
       enrollIssue = null;
       enrolled = null;
@@ -191,6 +235,7 @@
       const list = await host.terminals();
       if (mine !== terminalsGeneration) return;
       terminals = sortTerminals(list);
+      terminalsShownGeneration = mine;
       terminalsIssue = null;
     } catch (error) {
       if (mine !== terminalsGeneration) return;
@@ -216,12 +261,37 @@
     if (!settings || revoking) return;
     revoking = true;
     revokeIssue = null;
+    revokeDone = null;
+    revokeChecked = null;
+    const name = terminals?.find((t) => t.id === id)?.name ?? id;
+    const asked = shownWindow;
     try {
-      await settings.revoke(id);
+      const answer = await settings.revoke(id);
+      // 閉じた後の答えは出さない。開き直した画面は今の一覧を読み直している。
+      if (asked !== shownWindow) return;
+      revokeDone = { id, name, text: revocationText(answer) };
       confirming = null;
       void loadTerminals();
     } catch (error) {
-      revokeIssue = operationErrorText("revoke", error);
+      if (asked !== shownWindow) return;
+      if (!revokeOutcomeUnknown(error)) {
+        revokeIssue = operationErrorText("revoke", error);
+        return;
+      }
+      // 答えを確かめられない: 一覧を読み直して、この端末の状態を出す。
+      confirming = null;
+      const mine = ++terminalsGeneration;
+      revokeChecked = { id, name, after: mine };
+      try {
+        const list = await host.terminals();
+        if (mine === terminalsGeneration) {
+          terminals = sortTerminals(list);
+          terminalsShownGeneration = mine;
+          terminalsIssue = null;
+        }
+      } catch {
+        // 読めなければ、後から出る新しい一覧で言う。それまでは断定しない。
+      }
     } finally {
       revoking = false;
     }
@@ -398,6 +468,7 @@
           if (embedded) {
             void loadTerminals();
             void loadRelayRecords();
+            pairingReloads += 1;
           }
         }}
         data-server-refresh>状態を読み直す</button
@@ -415,8 +486,25 @@
     {/if}
 
     {#if embedded}
+      <PairingApprovalSection
+        {open}
+        {host}
+        {settings}
+        changes={changes + pairingReloads}
+      />
+
       <section class="part" data-server-terminals>
         <h3>登録した端末</h3>
+        {#if revokeDone}<p class="notice" role="status" data-server-revoke-done>
+            「{revokeDone.name}」を{revokeDone.text}
+          </p>{/if}
+        {#if revokeChecked}<p
+            class="notice"
+            role="status"
+            data-server-revoke-checked
+          >
+            {revokeCheckedShown}
+          </p>{/if}
         {#if terminalsIssue}<p class="notice" role="alert">
             {terminalsIssue}
           </p>{/if}

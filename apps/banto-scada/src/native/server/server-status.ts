@@ -19,6 +19,8 @@ import { reasonText, type ServerWriter } from "../../lib/operation";
 import { createDiscoveryHost, type DiscoveryHost } from "./discovery";
 import { createFirewallHost, type FirewallHost } from "./firewall";
 
+import type { PendingPairing } from "./pairing-approval";
+
 export type Invoke = <T>(
   command: string,
   args?: Record<string, unknown>,
@@ -205,6 +207,11 @@ export interface ServerHost {
   /** server の中継の記録の新しい行（server の端末だけ、読むだけ。S9b-5c）。 */
   relayRecords(limit: number): Promise<RelayRecord[]>;
   /**
+   * 承認待ちの申し込み（server の端末だけ、両方の窓。段階 3 A3）。共有の端末では
+   * `not_embedded`。
+   */
+  pairings(): Promise<PendingPairing[]>;
+  /**
    * 共有の接続の状態・登録した端末の一覧が変わったときに呼ぶ（S9b-3b2、#486
    * オーナー: 窓を開かなくても上端が追う）。止める関数を返す。
    */
@@ -222,9 +229,16 @@ export interface ServerSettingsHost {
   /**
    * 登録した端末を失効させる（server の端末）。記録（`terminal-log.db`）が
    * 使えなくても失効は効き、`logged: false` で答える（#527 オーナー。
-   * 記録は次の起動で補う。画面の表示は A3）。
+   * 画面は `revocationText` で記録の有無を出す、段階 3 A3）。
    */
   revoke(id: string): Promise<Revocation>;
+  /**
+   * 画面に出した申し込み（`pairingId`）を承認する（server の端末、段階 3 A3）。
+   * 終わった・差し替わった申し込みなら何も変えず誤り（`pairing_unknown` など）。
+   */
+  approvePairing(pairingId: string): Promise<void>;
+  /** 画面に出した申し込み（`pairingId`）を拒否する。同上。 */
+  refusePairing(pairingId: string): Promise<void>;
   /**
    * LAN の待ち受けを変える（server の端末、すぐ効く）。保存できなければ誤り、
    * 保存したが待ち受けられなければ成功の中の `listenError`。
@@ -339,6 +353,7 @@ export function createServerHost(invoke: Invoke, listen: Listen): ServerHost {
     terminals: () => invoke<TerminalInfo[]>("server_terminals"),
     relayRecords: (limit) =>
       invoke<RelayRecord[]>("server_relay_records", { limit }),
+    pairings: () => invoke<PendingPairing[]>("server_pairings"),
     onChange: (handler) => listen(SERVER_STATUS_CHANGED_EVENT, handler),
   };
 }
@@ -353,6 +368,12 @@ export function createServerSettingsHost(invoke: Invoke): ServerSettingsHost {
       invoke<{ terminalId: string }>("server_register", { code, name }),
     issueCode: () => invoke<IssuedCode>("server_enrollment_code_issue"),
     revoke: (id) => invoke<Revocation>("server_terminal_revoke", { id }),
+    approvePairing: async (pairingId) => {
+      await invoke("server_pairing_approve", { pairingId });
+    },
+    refusePairing: async (pairingId) => {
+      await invoke("server_pairing_refuse", { pairingId });
+    },
     setLan: (setting) => invoke<LanApplied>("server_lan_set", { setting }),
     regenerateCertificate: () =>
       invoke<string>("server_lan_certificate_regenerate"),
@@ -736,6 +757,11 @@ export function operationErrorText(
     case "unknown_terminal":
       return "その端末は server の一覧にありません。";
     case "storage_failed":
+      // 失効の `storage_failed` は `terminals.json` の保存の失敗で、失効は
+      // 効いていない（メモリも戻る。設計 §5.4.6「失効が効かないときの復旧」、
+      // #530 オーナー）。
+      if (operation === "revoke")
+        return "失効できませんでした。端末は有効のままです（server の置き場に端末の一覧を保存できませんでした）。すぐ遮断するときは、アプリを閉じて server を止めてください（LAN の待ち受けとすべての接続が閉じます）。server の置き場の書込み権限・空き容量を確かめて書けるように直し、起動し直してから失効させ直してください。";
       if (operation !== "register")
         return "server の置き場を読み書きできませんでした。";
       return terminal
@@ -748,6 +774,47 @@ export function operationErrorText(
     default:
       return `操作できませんでした（${code || String(error)}）。`;
   }
+}
+
+/**
+ * 失効の誤りのうち、失効が効いていないと断定できる符号（#530 オーナー）。
+ * どれも `revokedAtMs` を保存する前に止まるか（`unknown_terminal`・
+ * `not_embedded`・`server_stopped`・`editorOnly`）、保存に失敗してメモリも
+ * 戻す（`storage_failed`）。これ以外（符号の無い誤り・`unreachable`・知らない
+ * 符号）は答えを確かめられないので、成否を断定せず一覧を読み直して確かめる。
+ */
+const REVOKE_NOT_APPLIED = new Set([
+  "storage_failed",
+  "unknown_terminal",
+  "not_embedded",
+  "server_stopped",
+  "editorOnly",
+]);
+
+/** 失効の誤りから、失効が効いたかが分からないか（一覧で確かめる）。 */
+export function revokeOutcomeUnknown(error: unknown): boolean {
+  return !REVOKE_NOT_APPLIED.has(errorCode(error));
+}
+
+/**
+ * 失効の答えを確かめられなかった後に、読み直した一覧で見た端末の状態の文
+ * （#530 オーナー）。`list` が `null` なら一覧も読めなかった。成否を断定
+ * できないときは、もう一度の失効を促さない。
+ */
+export function revokeCheckedText(
+  name: string,
+  id: string,
+  list: TerminalInfo[] | null,
+): string {
+  const head = `「${name}」の失効の答えを確かめられませんでした。`;
+  if (list === null)
+    return `${head}端末の一覧も読めないため、失効が効いたかは分かりません。一覧を読めるようになってから、この端末の状態を確かめてください。`;
+  const t = list.find((t) => t.id === id);
+  if (!t)
+    return `${head}端末の一覧にこの端末は見当たりません。失効が効いたかは分かりません。`;
+  if (t.revokedAtMs != null)
+    return `${head}端末の一覧では失効済みです（${dateTimeText(t.revokedAtMs)}）。監査記録は確認できません。`;
+  return `${head}端末の一覧ではまだ有効で、失効は効いていません。`;
 }
 
 /** 一覧の並び: 接続中、未接続、失効の順。同じ中は登録の順。 */

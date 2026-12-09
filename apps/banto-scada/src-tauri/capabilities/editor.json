@@ -84,9 +84,12 @@
     "allow-server-pairing-state",
     "allow-server-pairing-confirm",
     "allow-server-pairing-cancel",
+    "allow-server-pairing-approve",
+    "allow-server-pairing-refuse",
     "allow-server-hub-apply",
     "allow-server-status",
     "allow-server-terminals",
+    "allow-server-pairings",
     "allow-server-relay-records",
     "allow-tagout-list",
     "allow-tagout-history"

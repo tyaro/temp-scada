@@ -574,3 +574,175 @@ fn an_old_screen_neither_confirms_nor_cancels_the_pairing_that_replaced_it() {
     tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
     tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
 }
+
+/// 段階 3 A3: the server's terminal lists the pairing a terminal asked for
+/// (its name, address, number, state and seconds left), tells the windows
+/// of the change, and approves and refuses the pairing its screen names.
+#[test]
+fn the_server_terminal_lists_approves_and_refuses_the_pairings_it_shows() {
+    let a_dir = TempDir::new();
+    let (a_app, a) = app(&a_dir, AppMode::Editor, "editor");
+    let events = status_events(&a_app);
+    let url = status(&a)["server"]["listen"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(invoke(&a, "server_pairings", json!({})).unwrap(), json!([]));
+
+    let b_dir = TempDir::new();
+    let (b_app, b) = app(&b_dir, AppMode::Editor, "editor");
+    let first = invoke(
+        &b,
+        "server_pairing_start",
+        json!({"url": url, "name": "B 端末"}),
+    )
+    .unwrap();
+    expect_event(&events, "the pairing");
+    let listed = invoke(&a, "server_pairings", json!({})).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+    let shown = &listed[0];
+    assert_eq!(shown["terminalName"], json!("B 端末"));
+    assert_eq!(shown["peer"], json!("127.0.0.1"));
+    assert_eq!(shown["number"], first["number"]);
+    assert_eq!(shown["state"], json!("awaiting_approval"));
+    assert_eq!(shown["terminalConfirmed"], json!(false));
+    assert_eq!(shown["nameRegistered"], json!(false));
+    let left = shown["secondsLeft"].as_u64().unwrap();
+    assert!((100..=120).contains(&left), "{left}");
+
+    invoke(
+        &a,
+        "server_pairing_approve",
+        json!({"pairingId": shown["pairingId"]}),
+    )
+    .unwrap();
+    expect_event(&events, "the approval");
+    let approved = invoke(&a, "server_pairings", json!({})).unwrap();
+    assert_eq!(approved[0]["state"], json!("approved"), "{approved}");
+    let read = invoke(&b, "server_pairing_state", json!({})).unwrap();
+    assert_eq!(read["pairing"]["serverState"], json!("approved"), "{read}");
+
+    // Refused: off the list, and the terminal is told so.
+    invoke(
+        &a,
+        "server_pairing_refuse",
+        json!({"pairingId": shown["pairingId"]}),
+    )
+    .unwrap();
+    expect_event(&events, "the refusal");
+    assert_eq!(invoke(&a, "server_pairings", json!({})).unwrap(), json!([]));
+    let read = invoke(&b, "server_pairing_state", json!({})).unwrap();
+    assert_eq!(read["pairing"]["serverState"], json!("refused"), "{read}");
+    assert!(invoke(&a, "server_terminals", json!({}))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .is_empty());
+    tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
+    tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
+}
+
+/// 段階 3 A3 (as #529 for the terminal's side): approving and refusing name
+/// the pairing the server's screen showed. After the terminal asked again,
+/// the old screen's `pairingId` changes nothing on the new pairing.
+#[test]
+fn an_old_screen_neither_approves_nor_refuses_the_pairing_that_replaced_it() {
+    let a_dir = TempDir::new();
+    let (a_app, a) = app(&a_dir, AppMode::Editor, "editor");
+    let url = status(&a)["server"]["listen"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let b_dir = TempDir::new();
+    let (b_app, b) = app(&b_dir, AppMode::Editor, "editor");
+    let start = || {
+        invoke(
+            &b,
+            "server_pairing_start",
+            json!({"url": url, "name": "B 端末"}),
+        )
+        .unwrap()
+    };
+    let first = start();
+    let old = invoke(&a, "server_pairings", json!({})).unwrap()[0]["pairingId"].clone();
+    invoke(
+        &b,
+        "server_pairing_cancel",
+        json!({"attempt": first["attempt"]}),
+    )
+    .unwrap();
+    let second = start();
+    let now = invoke(&a, "server_pairings", json!({})).unwrap();
+    assert_eq!(now.as_array().unwrap().len(), 1, "{now}");
+    assert_ne!(now[0]["pairingId"], old);
+    assert_eq!(now[0]["number"], second["number"]);
+
+    for command in ["server_pairing_approve", "server_pairing_refuse"] {
+        let refused = invoke(&a, command, json!({"pairingId": old})).unwrap_err();
+        assert_eq!(
+            refused["code"],
+            json!("pairing_unknown"),
+            "{command} {refused}"
+        );
+        let after = invoke(&a, "server_pairings", json!({})).unwrap();
+        assert_eq!(after[0]["pairingId"], now[0]["pairingId"], "{command}");
+        assert_eq!(
+            after[0]["state"],
+            json!("awaiting_approval"),
+            "{command} changed the new pairing"
+        );
+    }
+    let read = invoke(&b, "server_pairing_state", json!({})).unwrap();
+    assert_eq!(
+        read["pairing"]["serverState"],
+        json!("awaiting_approval"),
+        "{read}"
+    );
+
+    invoke(
+        &a,
+        "server_pairing_approve",
+        json!({"pairingId": now[0]["pairingId"]}),
+    )
+    .unwrap();
+    assert_eq!(
+        invoke(&a, "server_pairings", json!({})).unwrap()[0]["state"],
+        json!("approved")
+    );
+    tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
+    tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
+}
+
+/// 段階 3 A3: the Runtime window counts the pairings (its header says
+/// "承認待ち n 件") but does not decide them (Editor only).
+#[test]
+fn the_runtime_window_reads_the_pairings_but_does_not_decide_them() {
+    let a_dir = TempDir::new();
+    let (a_app, a) = app(&a_dir, runtime_mode(&a_dir), "runtime");
+    let url = status(&a)["server"]["listen"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let b_dir = TempDir::new();
+    let (b_app, b) = app(&b_dir, AppMode::Editor, "editor");
+    invoke(
+        &b,
+        "server_pairing_start",
+        json!({"url": url, "name": "B 端末"}),
+    )
+    .unwrap();
+    let listed = invoke(&a, "server_pairings", json!({})).unwrap();
+    assert_eq!(listed[0]["state"], json!("awaiting_approval"), "{listed}");
+    let id = json!({"pairingId": listed[0]["pairingId"]});
+    for command in ["server_pairing_approve", "server_pairing_refuse"] {
+        assert_eq!(
+            invoke(&a, command, id.clone()),
+            Err(json!("editorOnly")),
+            "{command}"
+        );
+    }
+    let after = invoke(&a, "server_pairings", json!({})).unwrap();
+    assert_eq!(after[0]["state"], json!("awaiting_approval"), "{after}");
+    tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
+    tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
+}

@@ -332,7 +332,7 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
   3. **成立の行**（`register_committed`）を書く。書けなくても一覧には居るので `registered` にして鍵を出し、標準エラーに残す（行は次の起動で補う）。
   - **失効**: `revoke_attempt`（端末の id）を書く → `revokedAtMs` を保存する（失敗したらメモリを戻し、`revoke_aborted`）→ `revoke_committed`（端末の id と `revokedAtMs`）。既に失効した端末の失効は行を書かない。**同じ端末の失効の試みは、前の試みが確定するまで重ねない**（#526 Codex）: `revokedAtMs` の保存にも `revoke_aborted` の行にも失敗すると、確定の無い `revoke_attempt` が残ったまま端末は有効なので、その後の失効のやり直しが成功すると、起動時の照合が前の失敗した試みまで成立と取り違える。そこで core は確定の無い試み（不成立の行を書けなかったもの）をメモリに持ち、同じ端末の次の失効の前に、その試みの不成立の行を書き直して確定させる。起動時の照合は口を開ける前に終わるので、照合と新しい試みは重ならない。登録の試みは申し込みごとに端末の id が新しいので、やり直しと取り違えない。
   - **失効は記録より優先する**（#527 オーナー、2026-12-09）: 閉じる方向の操作を記録の都合で止めない。記録が使えない（`terminal-log.db` を開けない・版が違う・照合の行が書けなかった・試みの行が書けない・前の試みの不成立の行が書けない）ときも、行を書かずに `terminals.json` に `revokedAtMs` と**未記録の印**（端末の項の `revokeUnlogged: true`）を一緒に保存して失効させる。失効の事実の正は `terminals.json` に残る。答えは `{ logged: false, settlesAtStart: false }` で、標準エラーにも残す。
-  - **答えの `logged`**（#527 オーナー）: `logged: true` は、記録がその失効の確定の行（通常の `revoke_committed`、または補った行）を持つときだけ。試みの行は書けたが確定の行だけが書けなかったときは `{ logged: false, settlesAtStart: true }`（失効は効いており、試みの行を起動時の照合が成立で補う）。印つきの失効は `{ logged: false, settlesAtStart: false }`（印を次の起動か次の記録つきの変更の前に補う）。既に失効した端末をもう一度失効したときも、行は書かずに、記録に (端末の id, `revokedAtMs`) の確定の行があれば `logged: true`、無ければ `logged: false`（印が無ければ `settlesAtStart: true`）。記録が使えず確かめられないときも `logged: false`。`settlesAtStart: true` は、その端末の未確定の試みの行（確定も不成立も無い `revoke_attempt`）を記録で実際に確かめられたときだけで、A1 より前の版で失効した端末（`revokedAtMs` だけで試みの行も印も無い）や記録を照会できないときは `settlesAtStart: false`（補われる予定を確かめられない）。Tauri の `server_terminal_revoke` も同じ形で返し、画面の表示（2 つの `false` を分けるか）は A3。その鍵は保存の直後から `unknown_terminal` で拒まれ、開いている購読も今までどおり終わる。`revokedAtMs` の保存そのものが失敗したときだけ、今までどおり失効は成立せず `storage_failed`（メモリを戻し、印も残さない）。
+  - **答えの `logged`**（#527 オーナー）: `logged: true` は、記録がその失効の確定の行（通常の `revoke_committed`、または補った行）を持つときだけ。試みの行は書けたが確定の行だけが書けなかったときは `{ logged: false, settlesAtStart: true }`（失効は効いており、試みの行を起動時の照合が成立で補う）。印つきの失効は `{ logged: false, settlesAtStart: false }`（印を次の起動か次の記録つきの変更の前に補う）。既に失効した端末をもう一度失効したときも、行は書かずに、記録に (端末の id, `revokedAtMs`) の確定の行があれば `logged: true`、無ければ `logged: false`。そのときの `settlesAtStart` は、印が無く、かつその端末の未確定の試みの行を記録で実際に確かめられたときだけ `true`（`terminal_log.rs` の `!logged && !revokeUnlogged && 未確定の試みの行がある`。印が無いだけでは補記を約束しない、#530 オーナー）。記録が使えず確かめられないときも `logged: false`。`settlesAtStart: true` は、その端末の未確定の試みの行（確定も不成立も無い `revoke_attempt`）を記録で実際に確かめられたときだけで、A1 より前の版で失効した端末（`revokedAtMs` だけで試みの行も印も無い）や記録を照会できないときは `settlesAtStart: false`（補われる予定を確かめられない）。Tauri の `server_terminal_revoke` も同じ形で返し、画面の表示（2 つの `false` を分けるか）は A3。その鍵は保存の直後から `unknown_terminal` で拒まれ、開いている購読も今までどおり終わる。`revokedAtMs` の保存そのものが失敗したときだけ、今までどおり失効は成立せず `storage_failed`（メモリを戻し、印も残さない）。
   - **未記録の印を補う**: 起動時の照合（下）の後と、記録が書けるようになった後の次の記録つきの変更（登録・失効）の前に、印のある端末ごとに `revoke_committed` の行（端末の id・鍵の要約・`revokedAtMs`、試みの行は無いので `attempt_seq` は空）を**復旧の印**つきで書き、印を消して `terminals.json` を保存する。行が書けなければ印を残して次に試す（起動時なら承認は `record_failed` のまま）。**同じ失効は記録の側で見分ける**（#527 オーナー）: 行を書く前に、その (端末の id, `revokedAtMs`) の `revoke_committed` の行が記録に既にあるかを確かめ、あれば行を書かずに印を消す保存だけをやり直す。行を書いた後・印を消す前に止まっても、印を消す保存が何度失敗しても、起動を何回挟んでも、その失効の行は 1 つのまま。
   - **#526 の決まりとの関係**: 印つきの失効は試みの行を書かないので、試みは重ならない。前の試み（保存も不成立の行も失敗したもの）が残ったまま印つきで失効したときは、端末は 1 度しか失効しないので、`revokedAtMs` はその試みのものではない。照合は印のある端末の確定の無い失効の試みを**不成立**で補い（同じ起動の中で補うときもメモリの試みを先に不成立で確定させ）、その後で印の `revoke_committed` を書く。前の試みを成立と取り違えない。
   - **起動時の照合**: server の core は、承認・失効の口を開ける前に、確定（`*_committed`）も不成立（`*_aborted`）も無い試みの行を `terminals.json` と照らす。登録の試みは、同じ端末の id と鍵の要約の端末が一覧に居れば成立の行を、居なければ不成立の行を、復旧の印を付けて補う。失効の試みは、その端末の `revokedAtMs` があり未記録の印が無ければ成立、それ以外は不成立を補う。続けて未記録の印を補う（上）。照合の行が書けなければ、承認を `record_failed` で拒む（`terminal-log.db` を開けないときと同じ）。失効は拒まず、印つきで効かせる。
@@ -494,7 +494,7 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
 
 - server の承認の口・状態・制限・記録（`crates/scada-server/src/pairing.rs`・`terminal_log.rs`）。`POST /api/v1/pairings` と `…/{pairingId}`（状態）・`/reveal`・`/confirm`・`/cancel` を loopback（指紋 0、接続元は `127.0.0.1`）と LAN（LAN の証明書の指紋、接続元は `ConnectInfo` の TCP の相手）の両方に置く。core の `pairings()`・`approve_pairing`・`refuse_pairing`・`pairing_changes()`。承認と端末の一致の両方で `Registry::add` が端末を足す（鍵の作り方は `Registry::new_key` を共有）。`terminal-log.db`（表 `terminal_events`）に試み → `terminals.json` → 確定の順で残し、起動時の照合・同じ端末の失効の試みを重ねない形（#526）も入れた。`revoke_terminal` も同じ記録を通る。未決 5.4.11 は推奨どおり（1 の (a)・2 の (a)・5 の値・7 は許す）。値は `pairing.rs` の定数。
 - 設計に足したもの: 確定・不成立の行が試みの行を指す列 `attempt_seq`、`pairing_locked` の残りの秒 `retryAfterSecs`（`ServerError` の任意の欄）、`failed` の理由 `reason`。明かし・一致・中止の答えは `{ state }` を含む状態の形（`GET` と同じ）。
-- Tauri の承認の命令と画面（A3・A4）はまだ。
+- Tauri の承認の命令と画面は A3（下）。端末の申し込みの画面（A4）はまだ。
 
 実装済み（段階 3 のうち A2、§5.4.5）:
 
@@ -503,12 +503,21 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
 - Tauri の命令 `server_pairing_start`・`server_pairing_state`（申し込みと `unfinished`）・`server_pairing_confirm`・`server_pairing_cancel`（Editor だけ、`require_editor`）と TS の型と呼び出し（`server-status.ts` の `createPairingHost`・`formatPairingNumber`・`shortId`）。画面は A4。
 - 試験: `pairing_client::tests`（本物の core との往復と次の起動での接続、LAN の指紋の保存、すぐ承認して鍵を先に返す偽の server に対して何も保存せず申し込みの口しか送らない、途中で証明書が替わると捨てる、端末の時計の 2 分、旧い登録がある状態からの鍵の保存の失敗・設定の保存の失敗・鍵と設定の間の停止・設定の後の停止・未処理の控えの間の申し込み）、`pairing_keys::tests`（控えを上書きしない、保存の手順を 2 つのスレッドで同時に始めても控えが失われない）、src-tauri の `server_tests::a_terminal_pairs_with_the_server_and_connects_at_the_next_start`、vitest の `server-status.test.ts`。
 
+実装済み（段階 3 のうち A3、§5.4.7）:
+
+- Tauri の命令 `server_pairings`（両方の窓。上端の「承認待ち n 件」を Runtime でも出すため）・`server_pairing_approve`・`server_pairing_refuse`（Editor だけ、`require_editor`。運用のフェーズは core が `auth_unavailable`）。承認・拒否は画面に出した申し込みの `pairingId` を受け、core はその申し込みだけに効かせる（終わった・差し替わった申し込みは `pairing_unknown` などで何も変えない。#529 の端末の側と同じ考え方）。core の `pairing_changes()` を `server_status_changed` につなぎ、開いている窓と上端が読み直す。
+- 画面（`apps/banto-scada/src/native/server/PairingApprovalSection.svelte`・`pairing-approval.ts`）: server の状態の窓の「登録した端末」の上に承認待ちの一覧（端末の名前・接続元・残り・状態・同じ名前の登録済みの注意）。Editor では「確かめる」で承認の小窓（Banto の `Modal`・`Button`）を開き、番号を大きく（「123 456」）、「端末の画面の番号と同じですか」、拒否・承認。既定のフォーカスは拒否。残りの秒は読んだ時刻から画面の時計で数え、0 になると「時間切れです」に替えて承認・拒否を押せなくする。小窓は開いたときの `pairingId` を持ち続け、一覧から消えたら（中止・申し込み直し）「この申し込みはもうありません」にして別の申し込みに付け替えない。明かし待ち（番号が無い）は番号を出さず承認できない。上端の server の表示に「承認待ち n 件」（承認待ちの状態だけを数える。Runtime では「Editor で承認してください」を添える）。
+- 失効の答え（#527・#530 オーナー）の表示: `logged: true` は「失効しました。」。`logged: false` で `settlesAtStart: true` は「失効しました。監査記録は次の起動で照合します。」（次の起動の照合の対象であることだけを言い、照合の成功は保証しない）。`logged: false` で `settlesAtStart: false` は「失効しました。監査記録は確認できません。」（未記録の印つき・A1 より前の版での失効・記録を照会できないを答えだけでは見分けられないので、「記録に残せていない」と断定しない）。
+- 失効の誤りの表示（#530 オーナー）: `storage_failed`（`terminals.json` の保存の失敗）は失効が効いていないので「失効できませんでした。端末は有効のままです」と明示し、§5.4.6「失効が効かないときの復旧」の手順（server を止めて遮断 → 置き場の書込み権限・空き容量を確かめて直す → 起動し直して失効し直す）を案内する。`unknown_terminal`・`not_embedded`・`server_stopped`・`editorOnly` も保存の前に止まるので失効していない。それ以外（符号の無い誤り・`unreachable`・知らない符号）は答えを確かめられないので成否を断定せず、端末の一覧を読み直して、その端末が失効済みか・まだ有効か（一覧に無い・一覧も読めないときは分からない）を表示する。分からないまま失効のやり直しを促さない。
+- 設計に足したもの: 運用のフェーズの拒否を確かめるため、`scada-server` の試験だけで使う `OPERATIONAL_FOR_TESTS`（`#[cfg(test)]` のスレッドの印、`core.rs`）。server の設定がフェーズを持つまで、製品の経路では運用のフェーズに入らないので、Tauri の命令の境界では確かめていない。
+- 試験: Rust は `server_tests` の `the_server_terminal_lists_approves_and_refuses_the_pairings_it_shows`・`an_old_screen_neither_approves_nor_refuses_the_pairing_that_replaced_it`・`the_runtime_window_reads_the_pairings_but_does_not_decide_them`、`pairing::http_tests::the_operational_phase_neither_approves_nor_refuses`。vitest は `pairing-approval.test.ts`。e2e は `e2e/native-server-terminals.spec.ts` の段階 3 A3 の 3 件（承認待ちと上端の件数、既定のフォーカスが拒否、承認・拒否の後の一覧、時間切れ・差し替えで承認できない、明かし待ち、失効の文）。
+
 未実装（この文書の段階 1〜4）:
 
 - 適用の記録を運転操作の記録や server の監査に残すこと（PR-E2 は標準エラーの記録だけ）。
 - 見つける仕組みのうち、別の PC・防火壁の規則を足した後・マルチキャストを通さない網での確かめと、server の側で写した VM の重なりに気づく知らせ（§8 の 6）（D0＝この PC での mDNS の確かめは済み、[記録](../../project/mdns-probe-d0.md)。D1 の server の広告、D2 の端末の探索・候補、D3 の防火壁の手順（段階 1 の形）は実装済み）。
 - 防火壁の規則を UAC でアプリから足し外しする段階 2（Banto ADR-0021 の helper、§4.5 の 8）。
-- 承認待ちと承認の画面・端末の申し込みの画面・符号の口の削除（段階 3 の A3〜A5、§5.4.10）。
+- 端末の申し込みの画面・符号の口の削除（段階 3 の A4・A5、§5.4.10）。
 - ブラウザの端末（小さな認証局・URL と QR・cookie の鍵）。
 
 ## 11. 関連
