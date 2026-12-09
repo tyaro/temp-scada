@@ -623,6 +623,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
 /// A Runtime window of `dir` whose startup Project reads the two demo tags.
 fn relay_runtime(
     dir: &crate::mode_tests::TempDir,
+    keys: Option<scada_server::SharedKeys>,
 ) -> (
     tauri::App<tauri::test::MockRuntime>,
     tauri::WebviewWindow<tauri::test::MockRuntime>,
@@ -636,7 +637,10 @@ fn relay_runtime(
         include_str!("../../../../examples/read-presentation.project.json"),
     )
     .unwrap();
-    crate::mode_tests::app(dir, mode, "runtime")
+    match keys {
+        Some(keys) => crate::mode_tests::app_with_keys(dir, mode, "runtime", keys),
+        None => crate::mode_tests::app(dir, mode, "runtime"),
+    }
 }
 
 /// The `scada:read` packets of `app`.
@@ -692,7 +696,7 @@ pub(crate) fn give_reader(app: &tauri::App<tauri::test::MockRuntime>, hub: &Mock
 fn runtime_reads_through_the_embedded_server() {
     let hub = tauri::async_runtime::block_on(MockHub::start());
     let dir = crate::mode_tests::TempDir::new();
-    let (app, webview) = relay_runtime(&dir);
+    let (app, webview) = relay_runtime(&dir, None);
     give_reader(&app, &hub);
     let packets = read_packets(&app);
     assert_eq!(
@@ -742,18 +746,48 @@ fn a_shared_runtime_reads_without_a_hub_record() {
     let url = a_status["server"]["listen"][0].as_str().unwrap().to_owned();
     let service_id = a_status["server"]["serviceId"].as_str().unwrap().to_owned();
 
+    let shared = |dir: &crate::mode_tests::TempDir| {
+        scada_server::save_connection_setting(
+            &dir.0,
+            &scada_server::ConnectionSetting::Shared {
+                url: url.clone(),
+                service_id: service_id.parse().unwrap(),
+                certificate_fingerprint: None,
+                terminal_id: None,
+            },
+        )
+        .unwrap();
+    };
+
+    // Not registered: the frames say why.
+    let unregistered_dir = crate::mode_tests::TempDir::new();
+    shared(&unregistered_dir);
+    let (c_app, c) = relay_runtime(&unregistered_dir, None);
+    assert!(c_app
+        .state::<NativeHost>()
+        .bootstrap
+        .record()
+        .unwrap()
+        .is_none());
+    let packets = read_packets(&c_app);
+    assert_eq!(
+        crate::mode_tests::invoke(&c, "runtime_read_start", json!({"subscriptionId": "c"})),
+        Ok(Value::Null)
+    );
+    let refused = wait_packet(&packets, "not registered yet", |packet| {
+        packet["update"]["text"]["lastError"] == "not_registered"
+    });
+    assert_eq!(
+        refused["update"]["text"]["readings"][NUMBER]["state"],
+        "disconnected"
+    );
+    tauri::async_runtime::block_on(c_app.state::<crate::server::ServerHost>().stop());
+
+    // Registered by a pairing (段階 3): started with its key, it reads live.
     let b_dir = crate::mode_tests::TempDir::new();
-    scada_server::save_connection_setting(
-        &b_dir.0,
-        &scada_server::ConnectionSetting::Shared {
-            url,
-            service_id: service_id.parse().unwrap(),
-            certificate_fingerprint: None,
-            terminal_id: None,
-        },
-    )
-    .unwrap();
-    let (b_app, b) = relay_runtime(&b_dir);
+    shared(&b_dir);
+    let keys = crate::mode_tests::paired_keys(&a_app, "B");
+    let (b_app, b) = relay_runtime(&b_dir, Some(keys));
     assert!(b_app
         .state::<NativeHost>()
         .bootstrap
@@ -765,22 +799,6 @@ fn a_shared_runtime_reads_without_a_hub_record() {
         crate::mode_tests::invoke(&b, "runtime_read_start", json!({"subscriptionId": "b"})),
         Ok(Value::Null)
     );
-    let refused = wait_packet(&packets, "not registered yet", |packet| {
-        packet["update"]["text"]["lastError"] == "not_registered"
-    });
-    assert_eq!(
-        refused["update"]["text"]["readings"][NUMBER]["state"],
-        "disconnected"
-    );
-
-    let code = a_app
-        .state::<crate::server::ServerHost>()
-        .issue_code_for_tests()
-        .unwrap();
-    b_app
-        .state::<crate::server::ServerHost>()
-        .register_for_tests(&code)
-        .unwrap();
     let live = wait_packet(&packets, "live through the shared server", live_with_values);
     assert_eq!(live["update"]["hub"]["hubId"], HUB_ID);
 
@@ -1296,7 +1314,7 @@ fn whole_snapshot(hub_id: &str, generation: u64, number: f64) -> RelayMessage {
 #[test]
 fn a_hub_switch_in_one_snapshot_emits_no_values_between() {
     let dir = crate::mode_tests::TempDir::new();
-    let (app, _webview) = relay_runtime(&dir);
+    let (app, _webview) = relay_runtime(&dir, None);
     let packets = read_packets(&app);
     let (feed, fed) = mpsc::unbounded_channel();
     let opener = Arc::new(FedRelay(std::sync::Mutex::new(Some(fed))));

@@ -283,9 +283,15 @@ test("a found server is asked, the number is compared only once both screens sho
   await expect(win.locator("[data-server-setting-terminal]")).toContainText(
     TERMINAL_ID,
   );
-  await expect(win.locator("[data-server-service-id-input]")).toHaveValue(
+  // 段階 3 A5: the received pair is shown, not typed.
+  await expect(win.locator("[data-server-setting-service-id]")).toHaveText(
     SERVICE_ID,
   );
+  await expect(win.locator("[data-server-setting-fingerprint]")).toHaveText(
+    `${"AB:".repeat(31)}AB`,
+  );
+  await expect(win.locator("[data-server-service-id-input]")).toHaveCount(0);
+  await expect(win.locator("[data-server-fingerprint-input]")).toHaveCount(0);
   await expect(view.locator("[data-pairing-request-cancel]")).toHaveCount(0);
   // An ended pairing is not read again.
   const reads = await hostValue<number>(page, "stateReads");
@@ -326,12 +332,11 @@ test("the setting is not saved by hand while a pairing goes on, and an old draft
   await expect(win.locator("[data-server-mode-local]")).toBeDisabled();
   // Nor is the server changed under the pairing (#532 owner).
   await expect(win.locator("[data-server-url]")).toBeDisabled();
-  await expect(win.locator("[data-server-service-id-input]")).toBeDisabled();
   for (const choose of await win
     .locator("[data-server-candidate-choose]")
     .all())
     await expect(choose).toBeDisabled();
-  await win.locator("[data-server-service-id-input]").press("Enter");
+  await win.locator("[data-server-url]").press("Enter");
   await reveal(page);
   await view.locator("[data-pairing-request-confirm]").click();
   await expect(view).toHaveAttribute("data-stage", "confirmed");

@@ -632,8 +632,6 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             hub_apply::server_hub_apply,
             server::server_connection_get,
             server::server_connection_set,
-            server::server_register,
-            server::server_enrollment_code_issue,
             server::server_terminal_revoke,
             server::server_lan_set,
             server::server_lan_certificate_regenerate,

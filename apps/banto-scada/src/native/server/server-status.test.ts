@@ -9,12 +9,11 @@ import {
   createPairingHost,
   formatPairingNumber,
   shortId,
-  expiryText,
-  needsRegistration,
   operationErrorText,
   revokeCheckedText,
   revokeOutcomeUnknown,
-  registrationIssue,
+  PAIR_FIRST_TEXT,
+  PAIR_FOR_TLS_TEXT,
   SERVER_STATUS_CHANGED_EVENT,
   sortTerminals,
   terminalStateText,
@@ -44,7 +43,6 @@ import {
   lanGuideText,
   lanOutcome,
   lanOutcomeText,
-  normalizeFingerprint,
   wantsFingerprint,
   type ConnectionDraft,
   type LanStatus,
@@ -131,8 +129,18 @@ describe("serverReasonText", () => {
         reason: "certificate_mismatch",
       }),
     ).toBe(
-      "接続先の証明書が違います（何も送っていません）。server の端末の状態の窓で指紋を確かめ、接続の設定の指紋を入れ直してください。指紋を保存したら、アプリを起動し直すと新しい設定でつながります。",
+      "接続先の証明書が違います（何も送っていません）。server の証明書が替わったときは、Editor の「server」の窓の「承認で登録する」で登録をやり直してください。",
     );
+    // 段階 3 A5: registration is asked for by a pairing, never by a code.
+    for (const reason of ["not_registered", "unknown_terminal"]) {
+      const text = serverReasonText({
+        mode: "shared",
+        state: "disconnected",
+        reason,
+      });
+      expect(text).toContain("承認で登録する");
+      expect(text).not.toContain("符号");
+    }
     expect(serverReasonText({ state: "failed", reason: "odd" })).toBe(
       "server を使えません（odd）。",
     );
@@ -173,7 +181,7 @@ describe("the connection setting form", () => {
     });
   });
 
-  it("builds the setting and refuses blanks and a malformed serviceId", () => {
+  it("builds the setting from the stored serviceId and fingerprint, changing the URL only (段階 3 A5)", () => {
     const draft = (d: Partial<ConnectionDraft>): ConnectionDraft => ({
       mode: "shared",
       url: "",
@@ -185,42 +193,42 @@ describe("the connection setting form", () => {
     expect(
       settingFromDraft(draft({ mode: "local", url: "x", serviceId: "y" })),
     ).toEqual({ setting: { mode: "local" } });
+    // The stored pair is kept as it was received; the URL may change.
     expect(
       settingFromDraft(
         draft({
-          url: " https://192.168.0.10:8740 ",
+          url: " https://192.168.0.11:8740 ",
           serviceId: SERVICE_ID.toUpperCase(),
-          certificateFingerprint: ` ${FINGERPRINT.toLowerCase().replaceAll(":", "")} `,
+          certificateFingerprint: FINGERPRINT,
         }),
       ),
     ).toEqual({
       setting: {
         mode: "shared",
-        url: "https://192.168.0.10:8740",
+        url: "https://192.168.0.11:8740",
         serviceId: SERVICE_ID,
         certificateFingerprint: FINGERPRINT,
       },
     });
     expect(settingFromDraft(draft({ url: "" }))).toHaveProperty("issue");
+    // No stored shared setting (nothing registered): no manual save, the
+    // pairing is asked for.
     expect(
-      settingFromDraft(draft({ url: "https://a", serviceId: "x" })),
-    ).toHaveProperty("issue");
+      settingFromDraft(
+        draft({ url: "https://192.0.2.10:8740", serviceId: "" }),
+      ),
+    ).toEqual({ issue: PAIR_FIRST_TEXT });
   });
 
-  it("asks for the fingerprint of an https server only (S9b-4b2)", () => {
+  it("needs a pairing for an https server without a stored fingerprint (段階 3 A5)", () => {
     const base: ConnectionDraft = {
       mode: "shared",
       url: "https://192.168.0.10:8740",
       serviceId: SERVICE_ID,
       certificateFingerprint: "",
     };
-    expect(settingFromDraft(base)).toEqual({
-      issue: expect.stringContaining("証明書の指紋"),
-    });
-    expect(
-      settingFromDraft({ ...base, certificateFingerprint: "AB:CD" }),
-    ).toEqual({ issue: expect.stringContaining("32 組") });
-    // Plain http (this computer only) neither shows nor sends one.
+    expect(settingFromDraft(base)).toEqual({ issue: PAIR_FOR_TLS_TEXT });
+    // Plain http (this computer only) neither needs nor sends one.
     expect(wantsFingerprint("http://127.0.0.1:8731")).toBe(false);
     expect(wantsFingerprint("HTTP://127.0.0.1")).toBe(false);
     expect(wantsFingerprint("")).toBe(true);
@@ -237,15 +245,6 @@ describe("the connection setting form", () => {
         serviceId: SERVICE_ID,
       },
     });
-  });
-
-  it("reads a fingerprint with or without colons and blanks, in either case", () => {
-    expect(normalizeFingerprint(FINGERPRINT)).toBe(FINGERPRINT);
-    expect(
-      normalizeFingerprint(FINGERPRINT.toLowerCase().replaceAll(":", " ")),
-    ).toBe(FINGERPRINT);
-    expect(normalizeFingerprint(FINGERPRINT.slice(3))).toBeNull();
-    expect(normalizeFingerprint(FINGERPRINT.replace("0A", "0G"))).toBeNull();
   });
 
   it("words the host's errors", () => {
@@ -407,7 +406,7 @@ describe("the terminals of the server (S9b-3b2)", () => {
     const calls: [string, unknown][] = [];
     const invoke = async <T>(command: string, args?: unknown) => {
       calls.push([command, args]);
-      return (command === "server_register" ? { terminalId: "t" } : null) as T;
+      return null as T;
     };
     const heard: string[] = [];
     const host = createServerHost(invoke, async (event, handler) => {
@@ -422,75 +421,28 @@ describe("the terminals of the server (S9b-3b2)", () => {
     await host.terminals();
     await host.relayRecords(100);
     const editor = createServerSettingsHost(invoke);
-    expect(await editor.register("ABCD", "B")).toEqual({ terminalId: "t" });
-    await editor.issueCode();
     await editor.revoke("id-1");
     expect(calls).toEqual([
       ["server_terminals", undefined],
       ["server_relay_records", { limit: 100 }],
-      ["server_register", { code: "ABCD", name: "B" }],
-      ["server_enrollment_code_issue", undefined],
       ["server_terminal_revoke", { id: "id-1" }],
     ]);
+    // 段階 3 A5: no command of the enrollment code is offered.
+    expect(editor).not.toHaveProperty("register");
+    expect(editor).not.toHaveProperty("issueCode");
   });
 
-  it("offers registration only to a shared terminal without a usable key", () => {
-    const shared = (reason: string) =>
-      ({ mode: "shared", state: "disconnected", reason }) as const;
-    expect(needsRegistration(shared("not_registered"))).toBe(true);
-    expect(needsRegistration(shared("unknown_terminal"))).toBe(true);
-    expect(needsRegistration(shared("unreachable"))).toBe(false);
-    expect(needsRegistration({ mode: "local", state: "embedded" })).toBe(false);
-    expect(needsRegistration(null)).toBe(false);
-  });
-
-  it("checks the code and the name before sending", () => {
-    expect(registrationIssue(" ", "B")).toContain("符号");
-    expect(registrationIssue("ABCD", "  ")).toContain("名前");
-    expect(registrationIssue("ABCD", "x".repeat(65))).toContain("64");
-    expect(registrationIssue("ABCD", "端".repeat(64))).toBeNull();
-  });
-
-  it("does not claim a timed-out registration failed (#486 owner)", () => {
-    const at = new Date(2026, 11, 7, 9, 5).getTime();
-    const text = operationErrorText(
-      "register",
-      { code: "unreachable", message: "timed out" },
-      { name: "B 端末", atMs: at },
+  it("words the errors of the list and the revocation", () => {
+    expect(operationErrorText("list", { code: "unreachable" })).toBe(
+      "server に届きませんでした。",
     );
-    expect(text).toContain("登録が済み");
-    expect(text).toContain("登録した端末");
-    // An unknown outcome never grounds a revocation on what this window shows
-    // (#487 owner): name and time are only a reference.
-    expect(text).toContain("失効させずに、新しい符号で登録");
-    expect(text).toContain("「B 端末」");
-    expect(text).toContain("2026-12-07 09:05");
-    expect(text).toContain("それだけで失効させないでください");
-    expect(text).not.toContain("残った登録と見られます");
-    // A key that could not be kept names the terminal to revoke.
-    expect(
-      operationErrorText("register", {
-        code: "storage_failed",
-        message: "x",
-        terminalId: "0190a0b0-0000-7000-8000-0000000000bb",
-      }),
-    ).toContain("端末の id 0190a0b0-0000-7000-8000-0000000000bb");
-    expect(
-      operationErrorText("register", { code: "storage_failed", message: "x" }),
-    ).toContain("断定できないときは失効させず");
-    expect(
-      operationErrorText("register", {
-        code: "already_registered",
-        terminalId: "t-1",
-      }),
-    ).toContain("先に server の端末でこの端末を失効");
-    expect(operationErrorText("list", { code: "unreachable" })).not.toContain(
-      "登録が済み",
+    expect(operationErrorText("list", { code: "not_embedded" })).toContain(
+      "server の端末で行います",
     );
+    expect(operationErrorText("revoke", "editorOnly")).toContain("Editor");
     expect(
-      operationErrorText("register", { code: "enrollment_refused" }),
-    ).toContain("新しい符号");
-    expect(operationErrorText("issue", "editorOnly")).toContain("Editor");
+      operationErrorText("list", { code: "storage_failed", message: "x" }),
+    ).toBe("server の置き場を読み書きできませんでした。");
   });
 
   it("a revocation that could not store the list says the terminal stays valid (#530 owner)", () => {
@@ -571,11 +523,6 @@ describe("the terminals of the server (S9b-3b2)", () => {
     expect(terminalStateText(t("a", 1, 0, Date.UTC(2026, 0, 1)))).toMatch(
       /^失効（2026-01-0[12] \d\d:\d\d）$/,
     );
-  });
-
-  it("words when a code expires", () => {
-    const at = new Date(2026, 11, 7, 13, 55).getTime();
-    expect(expiryText(at, 600)).toBe("14:05 まで（10 分）");
   });
 });
 
@@ -673,6 +620,9 @@ describe("the LAN listener of the server terminal (S9b-4b2)", () => {
     expect(lanConnectUrl(lan({}))).toBeNull();
     expect(lanGuideText(lan({}))).toContain("https://<IP アドレス>:8740");
     expect(lanGuideText(lan({}))).toContain("接続先ではありません");
+    // 段階 3 A5: the other terminal pairs; it types no serviceId nor fingerprint.
+    expect(lanGuideText(lan({}))).toContain("承認で登録する");
+    expect(lanGuideText(lan({}))).not.toContain("指紋を入れ");
     const specific = lan({
       address: "192.168.0.10",
       url: "https://192.168.0.10:8740",
@@ -739,14 +689,14 @@ describe("the LAN listener of the server terminal (S9b-4b2)", () => {
     expect(lanListenIssueText(settingBroken)).toBe(LAN_SETTING_UNREADABLE);
     expect(LAN_CERTIFICATE_UNREADABLE).not.toContain("待ち受けます");
     expect(lanErrorText("set", { code: "profile_corrupt" })).toContain(
-      "新しい指紋を入れ直すまで接続しません",
+      "承認で登録し直すまで接続しません",
     );
     expect(
       lanErrorText("regenerate", { code: "storage_failed" }),
     ).not.toContain("証明書のファイルを読めません");
   });
 
-  it("refuses a bind address as a shared URL and says to restart after a fingerprint fix (#498)", () => {
+  it("refuses a bind address as a shared URL (#498)", () => {
     for (const url of [
       "https://0.0.0.0:8740",
       "https://[::]:8740",
@@ -763,15 +713,6 @@ describe("the LAN listener of the server terminal (S9b-4b2)", () => {
     });
     expect(built).toHaveProperty("issue");
     expect((built as { issue: string }).issue).toContain("実際の IP アドレス");
-    expect(
-      operationErrorText("register", { code: "certificate_mismatch" }),
-    ).toContain("起動し直す");
-  });
-
-  it("words a wrong certificate where registration fails", () => {
-    expect(
-      operationErrorText("register", { code: "certificate_mismatch" }),
-    ).toContain("符号は送っていません");
   });
 });
 

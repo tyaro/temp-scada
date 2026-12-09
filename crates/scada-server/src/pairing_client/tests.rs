@@ -17,11 +17,10 @@ use tokio_rustls::TlsAcceptor;
 
 use super::*;
 use crate::core::{ServerConfig, ServerCore};
-use crate::http_client::HttpClient;
 use crate::lan::LanListen;
 use crate::launch::{
     load_connection_setting, save_connection_setting, ConnectionSetting, EmbeddedHost, HostPaths,
-    NoServiceHost, SharedTarget, TerminalServerState, CONNECTION_FILE,
+    NoServiceHost, TerminalServerState, CONNECTION_FILE,
 };
 use crate::link::{KeyName, LinkState, TerminalKeyStore};
 use crate::listen::{LanListener, Listener};
@@ -128,25 +127,23 @@ fn stored_key_name(dir: &Path) -> Option<KeyName> {
     load_connection_setting(dir).unwrap().key_name()
 }
 
-/// A terminal registered before with an enrollment code: the setting
-/// without `terminalId` and the key under the account `<serviceId>`.
+/// A terminal registered before A5 with an enrollment code (removed): the
+/// setting without `terminalId` and the key under the account `<serviceId>`.
+/// Made here by a pairing whose registration is stored in that old form.
 async fn legacy_registration(server: &Server, dir: &Path, keys: &FakeKeys) -> TerminalId {
-    let target = SharedTarget {
-        url: server.url.clone(),
-        service_id: server.core.service_id(),
-        certificate_fingerprint: None,
-    };
-    let code = server.core.issue_enrollment_code().unwrap();
-    let answer = HttpClient::new(&target)
-        .unwrap()
-        .register(&code, "old")
+    let clock: PairingClock = Arc::new(Instant::now);
+    let mut pairing = TerminalPairing::start(&server.url, "old", clock())
         .await
         .unwrap();
+    let shown = server.core.pairings().unwrap();
+    let old = shown.iter().find(|p| p.terminal_name == "old").unwrap();
+    server.core.approve_pairing(old.pairing_id).unwrap();
+    let answer = pairing.confirm(&clock).await.expect("registered");
     keys.set(
         &KeyName::from(server.core.service_id()),
         &StoredRegistration {
             terminal_id: answer.terminal_id,
-            terminal_key: answer.terminal_key,
+            terminal_key: answer.terminal_key.clone(),
         },
     )
     .unwrap();

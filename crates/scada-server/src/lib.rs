@@ -7,8 +7,8 @@
 //! [`ServerClient`], implemented in process ([`InProcessClient`]) and over
 //! HTTP ([`HttpClient`], S9b-3); both pass the contract tests in
 //! `tests/contract.rs`. The HTTP API is [`http::router`], bound by the host.
-//! Shared terminals register with a one-time code and send a terminal key
-//! (design §3-6). Other computers reach the server only through the LAN
+//! Shared terminals register by a pairing both screens confirm (段階 3,
+//! design §5.4) and send a terminal key (design §3-6). Other computers reach the server only through the LAN
 //! listener ([`LanListener`], off unless enabled), over TLS with the
 //! server's self-signed certificate, which terminals pin by its SHA-256
 //! fingerprint (design §5.1, S9b-4a). Writes go to the Hub through the
@@ -133,8 +133,7 @@ pub use tagout::{
 pub use terminal_client::{TerminalClient, TerminalValues};
 pub use terminal_log::TERMINAL_LOG_DB;
 pub use terminals::{
-    EnrollmentCode, RegisterRequest, RegisterResponse, Revocation, TerminalInfo, TerminalKey,
-    ENROLLMENT_ATTEMPTS, ENROLLMENT_CODE_LIFETIME, MAX_TERMINAL_NAME_CHARS, TERMINALS_FILE,
+    Revocation, TerminalInfo, TerminalKey, MAX_TERMINAL_NAME_CHARS, TERMINALS_FILE,
 };
 pub use tls::{CertificateFingerprint, LAN_CERTIFICATE_FILE};
 pub use values::{

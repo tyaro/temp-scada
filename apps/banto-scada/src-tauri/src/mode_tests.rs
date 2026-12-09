@@ -105,9 +105,10 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // `history_live_stop`), and the batch write's 2
     // (`operation_write_batch`, `operation_write_batch_cancel`), and the
     // scada-server host's 3 (`server_status`, `server_connection_get`,
-    // `server_connection_set`), and its terminal operations' 4
-    // (`server_register`, `server_enrollment_code_issue`,
-    // `server_terminal_revoke`, `server_terminals`), and the relay record
+    // `server_connection_set`), and its terminal operations' 2
+    // (`server_terminal_revoke`, `server_terminals`; the enrollment code's
+    // `server_register` and `server_enrollment_code_issue` went in 段階 3
+    // A5), and the relay record
     // (`server_relay_records`, S9b-5c), and the tag-out's 5
     // (`tagout_list`, `tagout_history`, `tagout_place`, `tagout_remove`,
     // `server_tagout_reconcile`), the tag-out's restore entry
@@ -121,7 +122,13 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // `server_pairing_confirm`, `server_pairing_cancel`, 段階 3 A2), and the
     // server's side of the pairing's 3 (`server_pairings`,
     // `server_pairing_approve`, `server_pairing_refuse`, 段階 3 A3).
-    assert_eq!(listed.len(), 107);
+    assert_eq!(listed.len(), 105);
+    // 段階 3 A5: the enrollment code's commands are neither listed nor
+    // handled; a shared terminal registers by a pairing only.
+    for gone in ["server_register", "server_enrollment_code_issue"] {
+        assert!(!unique.contains(gone), "{gone} is listed");
+        assert!(!registered.contains(gone), "{gone} is handled");
+    }
 }
 
 #[test]
@@ -263,6 +270,21 @@ pub(crate) fn app(
         label,
         std::sync::Arc::new(scada_server::MemoryKeyStore::default()),
     )
+}
+
+/// The terminal key store of a shared terminal registered with the server's
+/// terminal `server` as `name` by a pairing (段階 3, approved there as its
+/// operator would): the key under the account of a setting without
+/// `terminalId`, for [`app_with_keys`].
+pub(crate) fn paired_keys(server: &App<MockRuntime>, name: &str) -> scada_server::SharedKeys {
+    use tauri::Manager;
+    let (service_id, registration) = server
+        .state::<crate::server::ServerHost>()
+        .pair_for_tests(name);
+    let keys: scada_server::SharedKeys =
+        std::sync::Arc::new(scada_server::MemoryKeyStore::default());
+    keys.set(&service_id.into(), &registration).unwrap();
+    keys
 }
 
 /// [`app`] with the terminal key store, kept by a test across starts.
@@ -422,11 +444,6 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
             "server_connection_set",
             json!({"setting": {"mode": "local"}}),
         ),
-        (
-            "server_register",
-            json!({"code": "AAAA-AAAA-AAAA", "name": "B"}),
-        ),
-        ("server_enrollment_code_issue", json!({})),
         (
             "server_terminal_revoke",
             json!({"id": "0190a0b0-0000-7000-8000-000000000001"}),

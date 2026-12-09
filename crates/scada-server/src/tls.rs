@@ -4,9 +4,8 @@
 //! enabled and keeps it in the profile ([`LAN_CERTIFICATE_FILE`]). A
 //! terminal does not ask a CA: it pins the SHA-256 of the certificate's DER
 //! ([`CertificateFingerprint`]) and refuses any other certificate during the
-//! handshake, before a byte of HTTP is sent, so a wrong server never sees an
-//! enrollment code, a terminal key, a subscription or a write
-//! (`certificate_mismatch`).
+//! handshake, before a byte of HTTP is sent, so a wrong server never sees a
+//! terminal key, a subscription or a write (`certificate_mismatch`).
 //!
 //! Every TLS config here uses the aws-lc-rs provider explicitly: the
 //! workspace builds rustls with both aws-lc-rs and ring, so no process

@@ -5,8 +5,9 @@ import { FIREWALL_INFO, MDNS_ADD, missingStatus } from "./helpers/firewall";
  * 段階 2 D2 (terminal connection design §4.4): a shared terminal's
  * connection setting lists the servers found on the LAN while it is open,
  * against a mock host with the wire shapes of `discover.rs`. Choosing a
- * candidate fills the URL only; the serviceId, the fingerprint and the
- * enrollment code stay as they were (nothing found is trusted).
+ * candidate fills the URL only; the serviceId and the fingerprint stay as
+ * they were stored (nothing found is trusted; 段階 3 A5: neither is typed,
+ * the pairing receives them).
  */
 const SERVICE_ID = "0190a0b0-0000-7000-8000-000000000001";
 const OTHER_ID = "0190a0b0-0000-7000-8000-0000000000aa";
@@ -186,10 +187,12 @@ test("a found server fills the URL only, and a duplicate or unsupported one is m
   await expect(form.locator("[data-server-url]")).toHaveValue(
     "https://198.51.100.9:8740",
   );
-  // Nothing else is filled from the answer.
-  await expect(form.locator("[data-server-service-id-input]")).toHaveValue("");
-  await expect(form.locator("[data-server-fingerprint-input]")).toHaveValue("");
-  await expect(win.locator("[data-server-register-code]")).toHaveValue("");
+  // Nothing else is taken from the answer: no serviceId nor fingerprint is
+  // shown for this unregistered terminal, and no field takes one.
+  await expect(form.locator("[data-server-setting-pinned]")).toHaveCount(0);
+  await expect(form.locator("[data-server-service-id-input]")).toHaveCount(0);
+  await expect(form.locator("[data-server-fingerprint-input]")).toHaveCount(0);
+  await expect(win.locator("[data-server-register-code]")).toHaveCount(0);
 
   // A goodbye takes the candidate away.
   await setSnapshot(page, {
@@ -270,11 +273,11 @@ test("the saved server is marked registered and a changed URL is told, not writt
   await expect(form.locator("[data-server-url]")).toHaveValue(
     "https://198.51.100.9:8740",
   );
-  // The saved serviceId and fingerprint stay as they were.
-  await expect(form.locator("[data-server-service-id-input]")).toHaveValue(
+  // The saved serviceId and fingerprint stay as they were (read-only).
+  await expect(form.locator("[data-server-setting-service-id]")).toHaveText(
     SERVICE_ID,
   );
-  await expect(form.locator("[data-server-fingerprint-input]")).toHaveValue(
+  await expect(form.locator("[data-server-setting-fingerprint]")).toHaveText(
     Array(32).fill("AB").join(":"),
   );
 });

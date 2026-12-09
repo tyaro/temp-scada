@@ -1032,7 +1032,7 @@ test("a shared terminal that cannot connect shows not connected and why (S9b-2b)
     "https://scada-a.local:8740",
   );
   await expect(win.locator("[data-server-reason]")).toContainText(
-    "証明書の指紋",
+    "承認の登録",
   );
   await expect(win.locator("[data-server-service-id]")).toHaveCount(0);
 });

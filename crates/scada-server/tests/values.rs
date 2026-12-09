@@ -44,8 +44,7 @@ async fn start(way: Way, config: ServerConfig) -> (ServerCore, TerminalClient) {
         }
     };
     let client = scada_server::HttpClient::new(&target).expect("client");
-    let code = core.issue_enrollment_code().expect("code");
-    let registered = client.register(&code, "values").await.expect("register");
+    let registered = support::register(&core, &target.url, "values").await;
     (
         core,
         TerminalClient::Shared(client.with_key(registered.terminal_key)),
@@ -796,8 +795,7 @@ async fn the_values_port_needs_the_key_and_closes_on_revoke(
     let error = keyless.values().await.expect_err("no key");
     assert_eq!(error.code, ErrorCode::UnknownTerminal);
 
-    let code = core.issue_enrollment_code().expect("code");
-    let registered = keyless.register(&code, "values").await.expect("register");
+    let registered = support::register(core, &target.url, "values").await;
     let client = keyless.with_key(registered.terminal_key);
     let mut values = TerminalValues::Shared(client.values().await.expect("values"));
     values.want(tags(&["T1"])).await.expect("want");

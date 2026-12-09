@@ -61,7 +61,7 @@ impl Fixture for InProcessFixture {
     }
 }
 
-/// A terminal registered over HTTP with a one-time code, holding its key.
+/// A terminal registered over HTTP by a pairing, holding its key.
 struct HttpFixture;
 
 impl Fixture for HttpFixture {
@@ -75,8 +75,7 @@ impl Fixture for HttpFixture {
         let core = ServerCore::start(config)?;
         let url = support::serve(&core).await;
         let client = HttpClient::new(&support::target(&core, &url))?;
-        let code = core.issue_enrollment_code()?;
-        let registered = client.register(&code, "contract").await?;
+        let registered = support::register(&core, &url, "contract").await;
         let client = client.with_key(registered.terminal_key);
         Ok(Running { core, client })
     }
@@ -99,8 +98,7 @@ impl Fixture for TlsFixture {
         // Serves for the rest of the test, like the loopback router.
         std::mem::forget(listener);
         let client = HttpClient::new(&target)?;
-        let code = core.issue_enrollment_code()?;
-        let registered = client.register(&code, "contract").await?;
+        let registered = support::register(&core, &target.url, "contract").await;
         let client = client.with_key(registered.terminal_key);
         Ok(Running { core, client })
     }
@@ -1154,8 +1152,7 @@ async fn hub_queries_need_the_terminal_key(core: &ServerCore, target: &scada_ser
     let error = refused(keyless.hub_read(&read_request(&["T1"])).await, "no key");
     assert_eq!(error.code, ErrorCode::UnknownTerminal);
 
-    let code = core.issue_enrollment_code().expect("code");
-    let registered = keyless.register(&code, "reader").await.expect("register");
+    let registered = support::register(core, &target.url, "reader").await;
     let client = keyless.with_key(registered.terminal_key);
     client.hub_catalog().await.expect("with the key");
     core.revoke_terminal(registered.terminal_id)

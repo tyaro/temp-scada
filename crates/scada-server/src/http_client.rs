@@ -1,7 +1,7 @@
 //! The HTTP [`ServerClient`] of a shared terminal (design §3-6, §3-10;
 //! S9b-3).
 //!
-//! Before it sends an enrollment code or its terminal key, the client asks
+//! Before it sends its terminal key, the client asks
 //! the server's identity (`GET /api/v1/identity`, which needs neither) and
 //! refuses with `wrong_service` when the `serviceId` is not the configured
 //! one. The status itself is then asked with the key when the client has
@@ -23,7 +23,7 @@
 //!   fingerprint in the target. The TLS handshake accepts only that
 //!   certificate; any other ends the connection before a request is written,
 //!   as `certificate_mismatch`, so a wrong server never receives an
-//!   enrollment code, a terminal key, a subscription or a write. The
+//!   terminal key, a subscription or a write. The
 //!   `serviceId` is checked after the fingerprint, as on loopback.
 //!
 //! Anything else (plain HTTP to another computer, a host name, HTTPS without
@@ -53,7 +53,7 @@ use crate::client::{EventStream, ServerClient, ValueStream};
 use crate::error::{ErrorBody, ErrorCode, ServerError};
 use crate::http::{
     CLOSE_UNKNOWN_TERMINAL, EVENTS_PATH, HUB_CATALOG_PATH, HUB_READ_PATH, IDENTITY_PATH,
-    REGISTER_PATH, SEND_TIMEOUT, STATUS_PATH, TAGOUT_CHECK_PATH, TAGOUT_HISTORY_PATH, TAGOUT_PATH,
+    SEND_TIMEOUT, STATUS_PATH, TAGOUT_CHECK_PATH, TAGOUT_HISTORY_PATH, TAGOUT_PATH,
     TAGOUT_PLACE_PATH, TAGOUT_REMOVE_PATH, VALUES_PATH, WRITES_PATH,
 };
 use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
@@ -61,9 +61,7 @@ use crate::ids::ServiceId;
 use crate::launch::SharedTarget;
 use crate::relay::{WriteRequest, WriteResult, WRITE_SECTION_BOUND};
 use crate::tagout::{CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck};
-use crate::terminals::{
-    unknown_terminal, EnrollmentCode, RegisterRequest, RegisterResponse, TerminalKey,
-};
+use crate::terminals::{unknown_terminal, TerminalKey};
 use crate::tls::{
     certificate_mismatch, is_certificate_refusal, pinned_client_config, CertificateFingerprint,
 };
@@ -161,31 +159,6 @@ impl HttpClient {
 
     pub fn service_id(&self) -> ServiceId {
         self.service_id
-    }
-
-    /// Registers this terminal with a one-time enrollment code. The code is
-    /// sent only after the server's `serviceId` matched.
-    pub async fn register(
-        &self,
-        code: &EnrollmentCode,
-        name: &str,
-    ) -> Result<RegisterResponse, ServerError> {
-        self.bounded(async {
-            self.verify_identity().await?;
-            let request = RegisterRequest {
-                enrollment_code: code.clone(),
-                name: name.to_owned(),
-            };
-            let response = self
-                .http
-                .post(self.url(REGISTER_PATH))
-                .json(&request)
-                .send()
-                .await
-                .map_err(|e| self.send_error(e))?;
-            read_json(response).await
-        })
-        .await
     }
 
     /// Runs `request` within the time limit; past it, `unreachable`.

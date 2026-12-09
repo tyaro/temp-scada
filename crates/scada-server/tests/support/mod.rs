@@ -6,8 +6,12 @@ pub mod reader;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use std::sync::Arc;
+use std::time::Instant;
+
 use scada_server::{
-    http, InstanceId, LanListen, LanListener, ServerConfig, ServerCore, SharedTarget,
+    http, InstanceId, LanListen, LanListener, PairingClock, ServerConfig, ServerCore, SharedTarget,
+    StoredRegistration, TerminalPairing,
 };
 
 /// A profile directory removed after the test.
@@ -56,6 +60,24 @@ pub fn target(core: &ServerCore, url: &str) -> SharedTarget {
         service_id: core.service_id(),
         certificate_fingerprint: None,
     }
+}
+
+/// Registers a terminal named `name` with `core` served at `url` by a
+/// pairing (段階 3, design §5.4): the server's operator approves the
+/// request and the terminal's user confirms the number. The registration
+/// is returned, not stored.
+pub async fn register(core: &ServerCore, url: &str, name: &str) -> StoredRegistration {
+    let clock: PairingClock = Arc::new(Instant::now);
+    let mut pairing = TerminalPairing::start(url, name, clock())
+        .await
+        .expect("pairing request");
+    let shown = core.pairings().expect("pairings");
+    let request = shown
+        .iter()
+        .find(|p| p.terminal_name == name.trim())
+        .expect("the request is shown on the server");
+    core.approve_pairing(request.pairing_id).expect("approve");
+    pairing.confirm(&clock).await.expect("registered")
 }
 
 /// Enables the LAN listener of `core` on a free loopback port, binds it, and

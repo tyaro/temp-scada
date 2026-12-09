@@ -29,14 +29,12 @@ pub enum ErrorCode {
     /// The terminal key is missing, unknown or revoked (S9b-3, design §3-6).
     UnknownTerminal,
     /// The server answering is not the configured `serviceId` (S9b-3,
-    /// design §3-10). Produced by the client before it sends any code or key.
+    /// design §3-10). Produced by the client before it sends its key.
     WrongService,
     /// The server's TLS certificate is not the one whose fingerprint the
     /// terminal was configured with (S9b-4a, design §5.1). Produced by the
     /// client during the TLS handshake, before it sends any request.
     CertificateMismatch,
-    /// The enrollment code is wrong, used, replaced or expired (S9b-3).
-    EnrollmentRefused,
     /// A request body or parameter is not valid (S9b-3).
     InvalidRequest,
     /// The client cannot reach the server (S9b-3). Produced by the client.
@@ -152,7 +150,6 @@ impl ErrorCode {
             Self::UnknownTerminal => "unknown_terminal",
             Self::WrongService => "wrong_service",
             Self::CertificateMismatch => "certificate_mismatch",
-            Self::EnrollmentRefused => "enrollment_refused",
             Self::InvalidRequest => "invalid_request",
             Self::Unreachable => "unreachable",
             Self::ListenFailed => "listen_failed",

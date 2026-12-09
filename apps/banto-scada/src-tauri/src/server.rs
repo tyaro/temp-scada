@@ -12,11 +12,10 @@
 //! keeps its registration in the Windows credential store and stays
 //! subscribed to its server.
 //!
-//! - `server_register` (Editor only): registers this shared terminal with a
-//!   one-time code shown on the server's terminal.
-//! - `server_enrollment_code_issue` / `server_terminal_revoke` (Editor only)
-//!   and `server_terminals` (both windows): the operations of the server's
-//!   terminal (`not_embedded` on a shared terminal).
+//! - `server_terminal_revoke` (Editor only) and `server_terminals` (both
+//!   windows): the operations of the server's terminal (`not_embedded` on a
+//!   shared terminal). A shared terminal registers by a pairing (段階 3,
+//!   below); the enrollment code and its commands were removed in A5.
 //! - `server_relay_records` (both windows, S9b-5c): the newest rows of the
 //!   server's relay record (`relay.db`), read-only; `not_embedded` on a
 //!   shared terminal.
@@ -70,9 +69,9 @@
 use scada_host::operation_write::{HubQuery, NoServer, WriteRelay};
 use scada_server::{
     load_connection_setting, AdvertiseSetup, CertificateFingerprint, ConnectionMode,
-    ConnectionSetting, EmbeddedHost, EnrollmentCode, HostPaths, HubReader, HubWriter, LanApplied,
-    LanListen, NoServiceHost, PairingCancel, PairingId, PairingView, PendingPairing, ServerError,
-    ServiceId, SharedKeys, TagoutState, TerminalClient, TerminalId, TerminalInfo, TerminalPairings,
+    ConnectionSetting, EmbeddedHost, HostPaths, HubReader, HubWriter, LanApplied, LanListen,
+    NoServiceHost, PairingCancel, PairingId, PairingView, PendingPairing, ServerError, ServiceId,
+    SharedKeys, TagoutState, TerminalClient, TerminalId, TerminalInfo, TerminalPairings,
     TerminalServerState, TerminalServerStatus, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
 };
 use serde::Serialize;
@@ -280,22 +279,30 @@ impl ServerHost {
         }
     }
 
-    /// An enrollment code of the embedded core, for tests whose server's
-    /// terminal is a Runtime window (the command is the Editor's).
+    /// Registers a terminal named `name` with this (the server's) terminal by
+    /// a pairing over its loopback listener, approved here as its operator
+    /// would: the `serviceId` and the registration, for tests whose shared
+    /// terminal starts afterwards with the key.
     #[cfg(test)]
-    pub(crate) fn issue_code_for_tests(&self) -> Option<String> {
+    pub(crate) fn pair_for_tests(
+        &self,
+        name: &str,
+    ) -> (ServiceId, scada_server::StoredRegistration) {
         let host = tauri::async_runtime::block_on(self.host.read());
-        let code = host.as_ref()?.issue_enrollment_code().ok()?;
-        Some(code.as_str().to_owned())
-    }
-
-    /// Registers this shared terminal with `code` without the Editor's
-    /// command, for a Runtime window in the tests.
-    #[cfg(test)]
-    pub(crate) fn register_for_tests(&self, code: &str) -> Result<TerminalId, ServerError> {
-        let mut host = tauri::async_runtime::block_on(self.host.write());
-        let host = host.as_mut().ok_or_else(|| self.missing())?;
-        tauri::async_runtime::block_on(host.register(&EnrollmentCode::new(code), "test"))
+        let host = host.as_ref().expect("a host");
+        let url = host.listen_url().expect("listening").to_owned();
+        let core = host.core().expect("the server's terminal");
+        let registration = tauri::async_runtime::block_on(async {
+            let clock: scada_server::PairingClock = Arc::new(std::time::Instant::now);
+            let mut pairing = scada_server::TerminalPairing::start(&url, name, clock())
+                .await
+                .expect("pairing request");
+            let shown = core.pairings().unwrap();
+            let request = shown.iter().find(|p| p.terminal_name == name).unwrap();
+            core.approve_pairing(request.pairing_id).unwrap();
+            pairing.confirm(&clock).await.expect("registered")
+        });
+        (core.service_id(), registration)
     }
 
     /// Approves the server's first pairing, as its operator would, for the
@@ -559,54 +566,6 @@ fn guarded_host_error(server: &ServerHost) -> Guarded<ServerError> {
         scada_server::ErrorCode::StorageFailed,
         server.dir().err().unwrap_or_default(),
     ))
-}
-
-/// The registered terminal id; the key stays in the host.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Registered {
-    terminal_id: TerminalId,
-}
-
-#[tauri::command]
-pub async fn server_register(
-    mode: State<'_, AppMode>,
-    server: State<'_, ServerHost>,
-    code: String,
-    name: String,
-) -> Result<Registered, Guarded<ServerError>> {
-    mode.require_editor().map_err(Guarded::Mode)?;
-    let mut host = server.host.write().await;
-    let host = host.as_mut().ok_or_else(|| guarded_host_error(&server))?;
-    host.register(&EnrollmentCode::new(code), &name)
-        .await
-        .map(|terminal_id| Registered { terminal_id })
-        .map_err(Guarded::Inner)
-}
-
-/// A one-time code to show on this (the server's) terminal.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IssuedCode {
-    code: String,
-    /// Seconds the code can be used.
-    expires_in_secs: u64,
-}
-
-#[tauri::command]
-pub async fn server_enrollment_code_issue(
-    mode: State<'_, AppMode>,
-    server: State<'_, ServerHost>,
-) -> Result<IssuedCode, Guarded<ServerError>> {
-    mode.require_editor().map_err(Guarded::Mode)?;
-    let host = server.host.read().await;
-    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
-    host.issue_enrollment_code()
-        .map(|code| IssuedCode {
-            code: code.as_str().to_owned(),
-            expires_in_secs: scada_server::ENROLLMENT_CODE_LIFETIME.as_secs(),
-        })
-        .map_err(Guarded::Inner)
 }
 
 #[tauri::command]
