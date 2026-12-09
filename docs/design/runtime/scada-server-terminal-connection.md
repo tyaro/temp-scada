@@ -223,7 +223,7 @@ S9b の文書の元の決めごとは消さず、置き換えたことと日付�
 
 ### 5.4 段階 3 で決めたこと（A0、2026-12-09）
 
-段階 3（承認の画面）に入る前の詳細設計。今のコード（`crates/scada-server` の `terminals.rs`・`tls.rs`・`http.rs`・`http_client.rs`・`link.rs`・`launch.rs`、`apps/banto-scada/src-tauri/src/server.rs`、`src/native/server/ServerStatusWindow.svelte`）に乗る形で決める。実装はまだ無い（§10）。
+段階 3（承認の画面）に入る前の詳細設計。今のコード（`crates/scada-server` の `terminals.rs`・`tls.rs`・`http.rs`・`http_client.rs`・`link.rs`・`launch.rs`、`apps/banto-scada/src-tauri/src/server.rs`、`src/native/server/ServerStatusWindow.svelte`）に乗る形で決める。実装は A1（server の側）まで（§10）。
 
 #### 5.4.1 2026-12-09 ユーザーの決定
 
@@ -287,6 +287,7 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
 - 約束に `fp` を入れるので、server は明かしの時点で「端末が自分の証明書を受けた」ことを確かめられる。間に別の機器が入ると、端末の受けた指紋が違うので約束が合わず `mismatch` になる（番号を見比べる前に止まる。見比べは守りの本体として残る）。
 - 偏り: 2^64 を 10^6 で割った余りの分だけ、小さい番号がわずかに出やすい。差は 1 つの番号あたり約 5×10^-14 で、6 桁の推測の見込み（10^-6）に比べて無視できるので、引き直しはしない。
 - 端末が明かす前に server の乱数（`serverNonce`）を受け、server は約束を受けた後に乱数を返すので、どちらも相手の乱数を見てから自分の値を選べない（§5.2）。
+- **試験ベクトル**（A1、`pairing.rs` の試験で固定。別の実装で Python の `hashlib` でも同じ値を確かめた）: `fp` = 0x11 の 32 バイト、`Nt` = 0x22 の 32 バイト、`Ns` = 0x33 の 32 バイト、`serviceId` = `0190a0b0-0000-7000-8000-000000000001`、`pairingId` = `0190a0b0-0000-7000-8000-000000000002`、`name` = `panel-1` のとき、`commitment` = `ab0d879eda0a9c531710fea995525c0f242080a74775103e41fdcdf8ee1be886`、番号 = `825349`。loopback（`fp` = 32 バイトの 0）では `commitment` = `91c28e07a91380068b2bda31e86777969aaa5d2f43a7f893ad0a58c1c0fbf37b`、番号 = `405848`。
 
 #### 5.4.4 申し込みの制限
 
@@ -484,12 +485,18 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
 
 - 承認の手順の詳細設計。ユーザーの決定（承認なしの設定は作らない・符号と指紋の手入力の欄は段階 3 の後に外す・番号は 10 進 6 桁で承認待ちは 2 分）、通信の形（`/api/v1/pairings` の申し込み・明かし・状態・一致・中止、`pairingId` と `pairingToken`、約束に指紋を入れる形、番号の式）、端末の一致の確定の守り、server の承認待ち・制限・記録（`terminal-log.db` の案）、画面、PR の分け方（A1〜A5）と受入。コードはまだ無い。
 
+実装済み（段階 3 のうち A1、§5.4）:
+
+- server の承認の口・状態・制限・記録（`crates/scada-server/src/pairing.rs`・`terminal_log.rs`）。`POST /api/v1/pairings` と `…/{pairingId}`（状態）・`/reveal`・`/confirm`・`/cancel` を loopback（指紋 0、接続元は `127.0.0.1`）と LAN（LAN の証明書の指紋、接続元は `ConnectInfo` の TCP の相手）の両方に置く。core の `pairings()`・`approve_pairing`・`refuse_pairing`・`pairing_changes()`。承認と端末の一致の両方で `Registry::add` が端末を足す（鍵の作り方は `Registry::new_key` を共有）。`terminal-log.db`（表 `terminal_events`）に試み → `terminals.json` → 確定の順で残し、起動時の照合・同じ端末の失効の試みを重ねない形（#526）も入れた。`revoke_terminal` も同じ記録を通る。未決 5.4.11 は推奨どおり（1 の (a)・2 の (a)・5 の値・7 は許す）。値は `pairing.rs` の定数。
+- 設計に足したもの: 確定・不成立の行が試みの行を指す列 `attempt_seq`、`pairing_locked` の残りの秒 `retryAfterSecs`（`ServerError` の任意の欄）、`failed` の理由 `reason`。明かし・一致・中止の答えは `{ state }` を含む状態の形（`GET` と同じ）。
+- 端末の側（A2）・Tauri の命令と画面（A3・A4）はまだ。`pairing_protocol`・`pairing_cleanup_pending` は A2 で足す。
+
 未実装（この文書の段階 1〜4）:
 
 - 適用の記録を運転操作の記録や server の監査に残すこと（PR-E2 は標準エラーの記録だけ）。
 - 見つける仕組みのうち、別の PC・防火壁の規則を足した後・マルチキャストを通さない網での確かめと、server の側で写した VM の重なりに気づく知らせ（§8 の 6）（D0＝この PC での mDNS の確かめは済み、[記録](../../project/mdns-probe-d0.md)。D1 の server の広告、D2 の端末の探索・候補、D3 の防火壁の手順（段階 1 の形）は実装済み）。
 - 防火壁の規則を UAC でアプリから足し外しする段階 2（Banto ADR-0021 の helper、§4.5 の 8）。
-- 照合の番号・承認待ち・承認の画面と記録（段階 3 の A1〜A5、§5.4.10）。
+- 照合の番号の端末の側・承認待ちと承認の画面・符号の口の削除（段階 3 の A2〜A5、§5.4.10）。
 - ブラウザの端末（小さな認証局・URL と QR・cookie の鍵）。
 
 ## 11. 関連
