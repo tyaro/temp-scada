@@ -415,8 +415,8 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         ("server_tagout_reconcile", json!({"note": "照合した"})),
         ("server_tagout_restore", json!({})),
         ("server_discover_start", json!({})),
-        ("server_discover_list", json!({})),
-        ("server_discover_stop", json!({})),
+        ("server_discover_list", json!({"session": 1})),
+        ("server_discover_stop", json!({"session": 1})),
     ];
     let named: BTreeSet<&str> = calls.iter().map(|(name, _)| *name).collect();
     assert_eq!(named, EDITOR_ONLY.iter().copied().collect());

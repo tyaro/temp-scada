@@ -34,12 +34,15 @@ async function mockHost(
       const host = {
         snapshot,
         calls: [] as string[],
+        /** The session each start handed out, and the session of each list/stop. */
+        started: [] as number[],
+        asked: [] as { command: string; session: number }[],
       };
       Object.assign(window, { __serverHost: host });
       Object.defineProperty(window, "__TAURI_INTERNALS__", {
         value: {
           transformCallback: () => 0,
-          invoke: async (command: string) => {
+          invoke: async (command: string, args?: Record<string, any>) => {
             switch (command) {
               case "hub_saved_endpoint":
               case "plugin:event|listen":
@@ -63,11 +66,16 @@ async function mockHost(
               case "server_connection_get":
                 return stored;
               case "server_discover_start":
+                host.calls.push(command);
+                host.started.push(host.started.length + 1);
+                return { session: host.started.length, ...host.snapshot };
               case "server_discover_list":
                 host.calls.push(command);
-                return host.snapshot;
+                host.asked.push({ command, session: args?.session });
+                return { session: args?.session, ...host.snapshot };
               case "server_discover_stop":
                 host.calls.push(command);
+                host.asked.push({ command, session: args?.session });
                 return null;
             }
             throw new Error(`Unexpected command: ${command}`);
@@ -196,6 +204,20 @@ test("a found server fills the URL only, and a duplicate or unsupported one is m
         (await calls(page)).filter((c) => c === "server_discover_stop").length,
     )
     .toBe(before + 1);
+  // Every list and stop carries the session the last start answered.
+  const { started, asked } = await page.evaluate(() => {
+    const host = (window as any).__serverHost;
+    return { started: host.started as number[], asked: host.asked as any[] };
+  });
+  expect(started.length).toBeGreaterThan(1);
+  expect(asked.length).toBeGreaterThan(0);
+  for (const a of asked) {
+    expect(started).toContain(a.session);
+  }
+  expect(asked[asked.length - 1]).toEqual({
+    command: "server_discover_stop",
+    session: started[started.length - 1],
+  });
   const after = (await calls(page)).length;
   await page.waitForTimeout(1500);
   expect((await calls(page)).length).toBe(after);

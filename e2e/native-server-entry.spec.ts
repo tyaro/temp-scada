@@ -48,7 +48,7 @@ async function mockHost(
               // The LAN browse of the shared setting (段階 2 D2).
               case "server_discover_start":
               case "server_discover_list":
-                return { state: "public_only", candidates: [] };
+                return { session: 1, state: "public_only", candidates: [] };
               case "server_discover_stop":
                 return null;
               case "server_status":

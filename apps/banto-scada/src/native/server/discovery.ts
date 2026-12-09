@@ -34,6 +34,8 @@ export type DiscoveryState =
   "browsing" | "public_only" | "unknown_network" | "failed" | "stopped";
 
 export interface DiscoverySnapshot {
+  /** 探索の番号。開始のたびに host が新しく振り、一覧・停止はこの番号で結ぶ。 */
+  session: number;
   state: DiscoveryState;
   interfaces?: number;
   message?: string;
@@ -42,19 +44,21 @@ export interface DiscoverySnapshot {
 
 /** 探索の窓口（Editor だけ）。 */
 export interface DiscoveryHost {
-  /** 探し始める（探し直す）。最初の答えを返す。 */
+  /** 探し始める（探し直す）。新しい番号と最初の答えを返す。 */
   start(): Promise<DiscoverySnapshot>;
-  /** 今の状態と候補。尋ねるのが止まると探索は自分で止まる。 */
-  list(): Promise<DiscoverySnapshot>;
-  stop(): Promise<void>;
+  /** 番号の探索の今の状態と候補（古い番号は止まった答え）。尋ねるのが止まると探索は自分で止まる。 */
+  list(session: number): Promise<DiscoverySnapshot>;
+  /** 番号の探索を止める。新しい番号の探索は止めない。 */
+  stop(session: number): Promise<void>;
 }
 
 export function createDiscoveryHost(invoke: Invoke): DiscoveryHost {
   return {
     start: () => invoke<DiscoverySnapshot>("server_discover_start"),
-    list: () => invoke<DiscoverySnapshot>("server_discover_list"),
-    stop: async () => {
-      await invoke("server_discover_stop");
+    list: (session) =>
+      invoke<DiscoverySnapshot>("server_discover_list", { session }),
+    stop: async (session) => {
+      await invoke("server_discover_stop", { session });
     },
   };
 }

@@ -29,6 +29,7 @@ const candidate = (
 });
 
 const browsing = (candidates: DiscoveryCandidate[]): DiscoverySnapshot => ({
+  session: 7,
   state: "browsing",
   interfaces: 1,
   candidates,
@@ -37,15 +38,27 @@ const browsing = (candidates: DiscoveryCandidate[]): DiscoverySnapshot => ({
 describe("discovery (段階 2 D2)", () => {
   it("calls the three Editor commands, also through the settings host", async () => {
     const calls: string[] = [];
-    const invoke = async <T>(command: string): Promise<T> => {
+    const args: unknown[] = [];
+    const invoke = async <T>(
+      command: string,
+      arg?: Record<string, unknown>,
+    ): Promise<T> => {
       calls.push(command);
+      args.push(arg);
       return browsing([]) as T;
     };
     const host = createDiscoveryHost(invoke);
-    await host.start();
-    await host.list();
-    await host.stop();
-    await createServerSettingsHost(invoke).discovery!.list();
+    const started = await host.start();
+    // 一覧・停止は、開始の答えの番号を渡す。
+    await host.list(started.session);
+    await host.stop(started.session);
+    await createServerSettingsHost(invoke).discovery!.list(8);
+    expect(args).toEqual([
+      undefined,
+      { session: 7 },
+      { session: 7 },
+      { session: 8 },
+    ]);
     expect(calls).toEqual([
       "server_discover_start",
       "server_discover_list",
@@ -60,14 +73,20 @@ describe("discovery (段階 2 D2)", () => {
     );
     expect(discoveryStateText(browsing([candidate()]), null)).toBeNull();
     expect(
-      discoveryStateText({ state: "public_only", candidates: [] }, null),
+      discoveryStateText(
+        { session: 1, state: "public_only", candidates: [] },
+        null,
+      ),
     ).toBe("パブリックの網では探しません。URL を手で入れてください。");
     expect(
-      discoveryStateText({ state: "unknown_network", candidates: [] }, null),
+      discoveryStateText(
+        { session: 1, state: "unknown_network", candidates: [] },
+        null,
+      ),
     ).toContain("網の種類が分からない");
     expect(
       discoveryStateText(
-        { state: "failed", message: "5353", candidates: [] },
+        { session: 1, state: "failed", message: "5353", candidates: [] },
         null,
       ),
     ).toBe("探せません（5353）。URL を手で入れてください。");

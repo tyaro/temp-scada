@@ -37,6 +37,8 @@
   let alive = true;
   /** 読みの世代。探し直すと進め、古い答えは採らない。 */
   let generation = 0;
+  /** host が振った、今の探索の番号（開始の答えで分かる）。 */
+  let session: number | null = null;
 
   const stateText = $derived(discoveryStateText(snapshot, issue));
 
@@ -46,7 +48,13 @@
     issue = null;
     try {
       const first = await host.start();
-      if (!alive || mine !== generation) return;
+      if (!alive) {
+        // 開始の答えを待つ間に窓が閉じた: 答えの番号で止める。
+        void host.stop(first.session).catch(() => {});
+        return;
+      }
+      if (mine !== generation) return;
+      session = first.session;
       snapshot = first;
     } catch (error) {
       if (!alive || mine !== generation) return;
@@ -57,10 +65,10 @@
   }
 
   async function poll() {
-    if (starting || issue) return;
+    if (starting || issue || session === null) return;
     const mine = generation;
     try {
-      const next = await host.list();
+      const next = await host.list(session);
       if (!alive || mine !== generation) return;
       snapshot = next;
     } catch (error) {
@@ -77,8 +85,9 @@
   onDestroy(() => {
     alive = false;
     if (timer !== undefined) clearInterval(timer);
-    // 窓を閉じた・ローカルに戻した: 探索を止める（失敗しても host が自分で止まる）。
-    void host.stop().catch(() => {});
+    // 窓を閉じた・ローカルに戻した: 今の番号の探索を止める（失敗しても host が自分で止まる）。
+    // 開始の答えがまだなら、答えが来たとき（start の中）にその番号で止める。
+    if (session !== null) void host.stop(session).catch(() => {});
   });
 </script>
 
