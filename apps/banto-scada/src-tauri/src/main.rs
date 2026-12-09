@@ -5,6 +5,7 @@ mod auth;
 mod buzzer;
 mod close;
 mod control;
+mod discover;
 mod history;
 mod hub_apply;
 mod operation;
@@ -637,6 +638,9 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             server::server_lan_certificate_regenerate,
             server::server_terminals,
             server::server_relay_records,
+            discover::server_discover_start,
+            discover::server_discover_list,
+            discover::server_discover_stop,
             tagout::tagout_list,
             tagout::tagout_history,
             tagout::tagout_place,
@@ -746,6 +750,9 @@ fn main() {
             // host 1 of the scada-server, in both modes (S9b-2, design §3-3).
             app.manage(server::ServerHost::launch(local_data_dir()));
             server::start_events(app.handle().clone());
+            // The LAN browse of the shared setting (段階 2 D2); the IPC tests
+            // manage a fake one instead, never the real mDNS.
+            app.manage(discover::DiscoveryHost::platform());
             app.manage(NativeHost {
                 bootstrap: std::sync::Arc::new(bootstrap),
                 read_keys: scada_host::local_read_keys(),

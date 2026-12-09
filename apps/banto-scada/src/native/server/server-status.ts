@@ -11,6 +11,7 @@
  */
 
 import { reasonText, type ServerWriter } from "../../lib/operation";
+import { createDiscoveryHost, type DiscoveryHost } from "./discovery";
 
 export type Invoke = <T>(
   command: string,
@@ -200,6 +201,8 @@ export interface ServerSettingsHost {
   setLan(setting: LanListen): Promise<LanApplied>;
   /** LAN の証明書を作り直し、新しい指紋を返す（server の端末）。 */
   regenerateCertificate(): Promise<string>;
+  /** LAN の server の探索（共有の端末の接続の設定、段階 2 D2）。無ければ探さない。 */
+  discovery?: DiscoveryHost;
 }
 
 export function createServerHost(invoke: Invoke, listen: Listen): ServerHost {
@@ -227,6 +230,7 @@ export function createServerSettingsHost(invoke: Invoke): ServerSettingsHost {
     setLan: (setting) => invoke<LanApplied>("server_lan_set", { setting }),
     regenerateCertificate: () =>
       invoke<string>("server_lan_certificate_regenerate"),
+    discovery: createDiscoveryHost(invoke),
   };
 }
 
