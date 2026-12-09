@@ -456,6 +456,40 @@ test("closing after a read stored the registration shows the stored setting in t
   expect(await hostValue(page, "cancels")).toEqual([1]);
 });
 
+test("closing while 中止 waits shares its answer and shows the stored setting in the reopened window (#532 owner)", async ({
+  page,
+}) => {
+  await mockHost(page);
+  const { win, view } = await startFromCandidate(page);
+  await reveal(page);
+  await view.locator("[data-pairing-request-confirm]").click();
+  await expect(view).toHaveAttribute("data-stage", "confirmed");
+  // 中止 is pressed and its answer held; a read stores the registration first.
+  await onHost(page, `host.holdCancel = true; ${STORE_BEFORE_CANCEL}`);
+  await view.locator("[data-pairing-request-cancel]").click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => !!(window as any).__serverHost.held.holdCancel),
+    )
+    .toBe(true);
+  // The window closes before 中止 answers: no second 中止 is sent.
+  await page.keyboard.press("Escape");
+  await expect(win).toHaveCount(0);
+  await page.locator(".app-header [data-server-entry]").click();
+  const request = win.locator("[data-pairing-request]");
+  await expect(request).toBeVisible();
+  await expect(win.locator("[data-server-setting-terminal]")).toHaveCount(0);
+  await page.evaluate(() => (window as any).__serverHost.held.holdCancel());
+  await expect(win.locator("[data-server-setting-terminal]")).toContainText(
+    TERMINAL_ID,
+  );
+  await expect(request.locator("[data-pairing-request-view]")).toHaveCount(0);
+  await expect(request.locator("[data-pairing-request-cancelled]")).toHaveCount(
+    0,
+  );
+  expect(await hostValue(page, "cancels")).toEqual([1]);
+});
+
 for (const action of ["confirm", "cancel"] as const) {
   test(`a ${action} of a replaced pairing changes nothing of the new one (段階 3 A4)`, async ({
     page,

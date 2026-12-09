@@ -16,6 +16,7 @@ import {
   formatPairingNumber,
   MAX_TERMINAL_NAME_CHARS,
   shortId,
+  type PairingCancelOutcome,
   type PairingHost,
   type PairingServerState,
   type PairingView,
@@ -315,6 +316,12 @@ export class PairingRequest {
   #polling = false;
   /** 登録を知らせた申し込み（1 回だけ知らせる）。 */
   #reported = 0;
+  /**
+   * 答えを待っている画面の中止がある（#532 オーナー）。閉じるときは同じ中止を
+   * もう一度送らない（2 回目は登録済みを取りこぼす）。その答えは中止の側が扱う。
+   * 値は中止している申し込みの `attempt`。
+   */
+  #cancelling: number | null = null;
 
   constructor(
     private readonly host: PairingHost,
@@ -354,7 +361,12 @@ export class PairingRequest {
     const shown = this.#state.shown;
     this.#window += 1;
     this.#applied = ++this.#seq;
-    if (shown && !this.#state.replaced && canCancelRequest(shown.view))
+    if (
+      shown &&
+      this.#cancelling !== shown.view.attempt &&
+      !this.#state.replaced &&
+      canCancelRequest(shown.view)
+    )
       this.host
         .cancel(shown.view.attempt)
         .then((ended) => {
@@ -452,8 +464,9 @@ export class PairingRequest {
     if (!shown || this.#state.acting || this.#state.replaced) return;
     if (!canCompare(shown.view, requestSecondsLeft(shown, this.clock())))
       return;
-    await this.#act(shown.view.attempt, async (seq) => {
+    await this.#act(shown.view.attempt, async (seq, late) => {
       const view = await this.host.confirm(shown.view.attempt);
+      late.registered = view.phase === "registered";
       return () => this.#apply(view, seq, false);
     });
   }
@@ -463,8 +476,15 @@ export class PairingRequest {
     const shown = this.#state.shown;
     if (!shown || this.#state.acting || this.#state.replaced) return;
     if (!canCancelRequest(shown.view)) return;
-    await this.#act(shown.view.attempt, async (seq) => {
-      const ended = await this.host.cancel(shown.view.attempt);
+    await this.#act(shown.view.attempt, async (seq, late) => {
+      let ended: PairingCancelOutcome;
+      this.#cancelling = shown.view.attempt;
+      try {
+        ended = await this.host.cancel(shown.view.attempt);
+      } finally {
+        if (this.#cancelling === shown.view.attempt) this.#cancelling = null;
+      }
+      late.registered = ended.outcome === "registered";
       if (ended.outcome === "registered") {
         // 先に走っていた読み直しが登録を保存していた: 中止ではなく登録済み。
         const { outcome: _, ...view } = ended;
@@ -480,14 +500,20 @@ export class PairingRequest {
 
   async #act(
     attempt: number,
-    run: (seq: number) => Promise<() => void>,
+    run: (seq: number, late: { registered: boolean }) => Promise<() => void>,
   ): Promise<void> {
+    const late = { registered: false };
     const win = this.#window;
     const seq = ++this.#seq;
     this.#set({ acting: true, issue: null });
     try {
-      const done = await run(seq);
-      if (win !== this.#window) return;
+      const done = await run(seq, late);
+      if (win !== this.#window) {
+        // 閉じた後の答え: 画面には書かない。登録が保存されていたなら、保存した
+        // 設定だけを読み直させる（開き直した画面の設定の読みが保存より先でも）。
+        if (late.registered) this.onregistered();
+        return;
+      }
       done();
     } catch (error) {
       if (win !== this.#window || seq < this.#applied) return;

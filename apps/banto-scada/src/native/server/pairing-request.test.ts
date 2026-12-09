@@ -302,6 +302,43 @@ describe("the pairing request's operations (段階 3 A4)", () => {
     expect(t.state().cancelled).toBe(false);
   });
 
+  it("closing during a 中止 shares its answer and reads the stored setting when it answers registered (#532 owner)", async () => {
+    const t = await started(9);
+    const confirming = t.request.confirm();
+    t.take("confirm").resolve(view({ attempt: 9, phase: "confirmed" }));
+    await confirming;
+    // A read is held; 中止 is pressed while it runs.
+    const polling = t.request.poll();
+    const cancelling = t.request.cancel();
+    expect(t.calls.filter(([c]) => c === "cancel")).toHaveLength(1);
+    // The window closes before 中止 answers: no second 中止 is sent.
+    t.request.close();
+    expect(t.calls.filter(([c]) => c === "cancel")).toHaveLength(1);
+    const opening = t.request.open();
+    // The held read (taken first) stores the registration after the reopened
+    // window read its state; its answer is not written to the new window.
+    t.take("state").resolve({
+      pairing: view({
+        attempt: 9,
+        phase: "registered",
+        terminalId: TERMINAL_ID,
+      }),
+    });
+    await polling;
+    t.take("state").resolve({}); // the reopened window's read
+    await opening;
+    // 中止 then answers registered.
+    t.take("cancel").resolve({
+      outcome: "registered",
+      ...view({ attempt: 9, phase: "registered", terminalId: TERMINAL_ID }),
+    });
+    await cancelling;
+    await settle();
+    expect(t.registered()).toBe(1);
+    expect(t.state().shown).toBeNull();
+    expect(t.state().cancelled).toBe(false);
+  });
+
   it("writes nothing back to a reopened window from before it closed, and cancels the open pairing", async () => {
     const t = await started(4);
     const confirming = t.request.confirm();
@@ -314,7 +351,8 @@ describe("the pairing request's operations (段階 3 A4)", () => {
     await confirming;
     expect(t.state().shown).toBeNull();
     expect(t.state().acting).toBe(false);
-    expect(t.registered()).toBe(0);
+    // Not written back, but the stored setting is read again (#532 owner).
+    expect(t.registered()).toBe(1);
 
     // A start answered after the window closed is cancelled, not shown.
     const starting = t.request.start("https://192.0.2.7:8740", "B");
