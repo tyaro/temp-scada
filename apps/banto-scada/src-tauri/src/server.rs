@@ -71,8 +71,8 @@ use scada_host::operation_write::{HubQuery, NoServer, WriteRelay};
 use scada_server::{
     load_connection_setting, AdvertiseSetup, CertificateFingerprint, ConnectionMode,
     ConnectionSetting, EmbeddedHost, EnrollmentCode, HostPaths, HubReader, HubWriter, LanApplied,
-    LanListen, NoServiceHost, PairingId, PairingView, PendingPairing, ServerError, ServiceId,
-    SharedKeys, TagoutState, TerminalClient, TerminalId, TerminalInfo, TerminalPairings,
+    LanListen, NoServiceHost, PairingCancel, PairingId, PairingView, PendingPairing, ServerError,
+    ServiceId, SharedKeys, TagoutState, TerminalClient, TerminalId, TerminalInfo, TerminalPairings,
     TerminalServerState, TerminalServerStatus, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
 };
 use serde::Serialize;
@@ -449,17 +449,22 @@ pub fn server_connection_get(
 
 /// Stores the setting under the pairing's storing lock, so a setting typed
 /// by hand never falls between a pairing's steps (design §5.4.5).
+/// `expected_terminal_id` is the `terminalId` of the stored setting the
+/// draft was read from (absent when it had none); when the stored setting
+/// names another terminal now (a pairing stored one meanwhile), the save is
+/// refused with `saved_setting_changed` and nothing is written (#532 Codex).
 #[tauri::command]
 pub async fn server_connection_set(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
     setting: ConnectionSetting,
+    expected_terminal_id: Option<TerminalId>,
 ) -> Result<(), Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
     server
         .pairings()?
         .storage()
-        .save_setting(&setting)
+        .save_setting(&setting, expected_terminal_id)
         .await
         .map_err(Guarded::Inner)
 }
@@ -532,13 +537,15 @@ pub async fn server_pairing_confirm(
 }
 
 /// The user cancelled the pairing `attempt`, or the window closed. Another
-/// pairing is left as it is (`pairing_unknown`).
+/// pairing is left as it is (`pairing_unknown`). `registered` when a read
+/// that came first had already stored the registration (nothing is taken
+/// back; the screen shows it as registered, design §5.4.5).
 #[tauri::command]
 pub async fn server_pairing_cancel(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
     attempt: u64,
-) -> Result<(), Guarded<ServerError>> {
+) -> Result<PairingCancel, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
     server
         .pairings()?

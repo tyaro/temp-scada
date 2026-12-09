@@ -4,10 +4,15 @@
   import ServerLanSection from "./ServerLanSection.svelte";
   import ServerDiscovery from "./ServerDiscovery.svelte";
   import PairingApprovalSection from "./PairingApprovalSection.svelte";
+  import PairingRequestSection from "./PairingRequestSection.svelte";
   import { revocationText } from "./pairing-approval";
+  import { SAVE_HELD_TEXT } from "./pairing-request";
   import {
     dateTimeText,
     draftOf,
+    draftReadFrom,
+    savedSettingChanged,
+    terminalOf,
     EMPTY_DRAFT,
     expiryText,
     listenErrorText,
@@ -95,6 +100,13 @@
   let saveIssue = $state<string | null>(null);
   let saved = $state(false);
   let busy = $state(false);
+  /**
+   * 承認の申し込みが続いている（#532 Codex）: 手での保存と、申し込みを終わらせる
+   * 切り替え（server の選択）を止める。登録できた後は読み直し（`loading`）が止める。
+   */
+  let pairingHolds = $state(false);
+  /** 手での保存を host が `saved_setting_changed` で断った: 読み直しの導線を出す。 */
+  let staleSave = $state(false);
   /** 読込みの世代。閉じる・開き直す・保存の開始で進め、古い読込みの応答は採らない。 */
   let generation = 0;
   /**
@@ -351,6 +363,7 @@
         : undefined;
       if (mine !== generation) return;
       saved = false;
+      staleSave = false;
       saveIssue =
         before === undefined || before === null
           ? null
@@ -373,7 +386,10 @@
   async function save(event: SubmitEvent) {
     event.preventDefault();
     if (!settings || busy || loading) return;
+    // Enter in a field submits too; the reason is shown by the button.
+    if (pairingHolds) return;
     saved = false;
+    staleSave = false;
     const built = settingFromDraft(draft);
     if ("issue" in built) {
       saveIssue = built.issue;
@@ -384,7 +400,7 @@
     const opened = generation;
     busy = true;
     saveIssue = null;
-    const request = settings.set(built.setting);
+    const request = settings.set(built.setting, draftReadFrom(draft));
     pendingSave = request;
     try {
       await request;
@@ -393,10 +409,13 @@
       if (opened !== generation) return;
       saved = true;
       stored = built.setting;
+      // The draft is now made from what was saved (the next save names it).
+      draft.terminal = terminalOf(built.setting);
       loadIssue = null;
     } catch (error) {
       if (opened !== generation) return;
       saveIssue = settingErrorText(error);
+      staleSave = savedSettingChanged(error);
     } finally {
       if (pendingSave === request) pendingSave = null;
       busy = false;
@@ -730,7 +749,7 @@
         {#if loading}<p role="status" data-server-setting-loading>
             保存した設定を読んでいます…
           </p>{/if}
-        <fieldset disabled={loading || busy}>
+        <fieldset disabled={loading || busy || pairingHolds}>
           <legend>server</legend>
           <label
             ><input
@@ -757,7 +776,7 @@
               host={settings.discovery}
               firewall={settings.firewall}
               saved={stored}
-              disabled={loading || busy}
+              disabled={loading || busy || pairingHolds}
               onchoose={(url) => {
                 draft.url = url;
                 saved = false;
@@ -771,20 +790,38 @@
               spellcheck="false"
               placeholder="https://192.168.0.10:8740"
               bind:value={draft.url}
-              disabled={loading || busy}
+              disabled={loading || busy || pairingHolds}
               data-server-url
             /></label
           >
+          {#if open && settings.pairing}
+            <PairingRequestSection
+              {open}
+              host={settings.pairing}
+              url={draft.url}
+              disabled={loading || busy}
+              onregistered={() => {
+                onrefresh();
+                void loadSetting();
+              }}
+              onholding={(holding) => (pairingHolds = holding)}
+            />
+          {/if}
           <label class="banto-field banto-field--stacked"
             ><span class="banto-field-label">接続先の serviceId</span><input
               class="banto-field-control id"
               type="text"
               spellcheck="false"
               bind:value={draft.serviceId}
-              disabled={loading || busy}
+              disabled={loading || busy || pairingHolds}
               data-server-service-id-input
             /></label
           >
+          {#if draft.terminal}<p class="detail" data-server-setting-terminal>
+              承認で登録した端末の id: <span class="id"
+                >{draft.terminal.terminalId}</span
+              >
+            </p>{/if}
           {#if wantsFingerprint(draft.url)}
             <label class="banto-field banto-field--stacked"
               ><span class="banto-field-label"
@@ -796,7 +833,7 @@
                 autocomplete="off"
                 placeholder="AB:CD:…（32 組）"
                 bind:value={draft.certificateFingerprint}
-                disabled={loading || busy}
+                disabled={loading || busy || pairingHolds}
                 data-server-fingerprint-input
               /></label
             >
@@ -818,13 +855,24 @@
         {#if saveIssue}<p class="notice" role="alert" data-server-save-issue>
             {saveIssue}
           </p>{/if}
+        {#if staleSave}<div class="actions">
+            <button
+              type="button"
+              disabled={busy || loading}
+              onclick={() => void loadSetting()}
+              data-server-setting-reload>保存した設定を読み直す</button
+            >
+          </div>{/if}
+        {#if pairingHolds}<p class="detail" data-server-save-held>
+            {SAVE_HELD_TEXT}
+          </p>{/if}
         {#if saved}<p role="status" data-server-saved>
             保存しました。次の起動から使います（今の端末は切り替えません）。
           </p>{/if}
         <div class="actions">
           <button
             type="submit"
-            disabled={busy || loading || draft.mode === null}
+            disabled={busy || loading || pairingHolds || draft.mode === null}
             data-server-save>保存</button
           >
         </div>

@@ -391,6 +391,8 @@ it("has a text for every host reason code and names an unknown code", async () =
     // 段階 3 A2 の端末の側だけの符号（申し込みの守りと鍵の片付け）。
     "pairing_protocol",
     "pairing_cleanup_pending",
+    // 接続の設定の手での保存だけの符号（#532 Codex）。書込みの答えには来ない。
+    "saved_setting_changed",
   ];
   expect(serverCodes).toContain("hub_mismatch");
   for (const code of serverCodes.filter((c) => !notOfAWrite.includes(c)))

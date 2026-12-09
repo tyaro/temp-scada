@@ -20,6 +20,9 @@ import {
   terminalStateText,
   type TerminalInfo,
   draftOf,
+  draftReadFrom,
+  savedSettingChanged,
+  terminalOf,
   serverBadge,
   serverReasonText,
   hubLinkText,
@@ -261,12 +264,23 @@ describe("the connection setting form", () => {
         return undefined as T;
       },
     );
-    await host.set({ mode: "local" });
+    await host.set({ mode: "local" }, null);
+    await host.set({ mode: "local" }, "0190a0b0-0000-7000-8000-0000000000aa");
     const lan = { enabled: true, address: "0.0.0.0", port: 8740 };
     await host.setLan(lan);
     await host.regenerateCertificate();
     expect(calls).toEqual([
-      ["server_connection_set", { setting: { mode: "local" } }],
+      [
+        "server_connection_set",
+        { setting: { mode: "local" }, expectedTerminalId: null },
+      ],
+      [
+        "server_connection_set",
+        {
+          setting: { mode: "local" },
+          expectedTerminalId: "0190a0b0-0000-7000-8000-0000000000aa",
+        },
+      ],
       ["server_lan_set", { setting: lan }],
       ["server_lan_certificate_regenerate", undefined],
     ]);
@@ -345,6 +359,39 @@ describe("the pairing (段階 3 A2)", () => {
     expect(moved).toEqual({
       setting: { mode: "shared", url: paired.url, serviceId: other },
     });
+    // The draft still names what it was read from (the host compares it).
+    expect(
+      draftReadFrom({ ...draftOf({ setting: paired }), mode: "local" }),
+    ).toBe(paired.terminalId);
+  });
+
+  it("names the stored setting a draft was read from (#532 Codex)", () => {
+    const paired = {
+      mode: "shared",
+      url: "http://127.0.0.1:8731",
+      serviceId: SERVICE_ID,
+      terminalId: "0190a0b0-0000-7000-8000-0000000000aa",
+    } as const;
+    expect(draftReadFrom(draftOf({ setting: paired }))).toBe(paired.terminalId);
+    const { terminalId: _, ...unpaired } = paired;
+    expect(draftReadFrom(draftOf({ setting: unpaired }))).toBeNull();
+    expect(draftReadFrom(draftOf({ setting: { mode: "local" } }))).toBeNull();
+    expect(
+      draftReadFrom(
+        draftOf({ error: { code: "setting_corrupt", message: "m" } }),
+      ),
+    ).toBeNull();
+    expect(terminalOf(paired)).toEqual({
+      serviceId: SERVICE_ID,
+      terminalId: paired.terminalId,
+    });
+    expect(terminalOf({ mode: "local" })).toBeUndefined();
+    const refused = { code: "saved_setting_changed", message: "m" };
+    expect(savedSettingChanged(refused)).toBe(true);
+    expect(savedSettingChanged({ code: "storage_failed" })).toBe(false);
+    expect(settingErrorText(refused)).toBe(
+      "接続の設定が別の操作（承認の登録）で変わったため、保存しませんでした。保存した設定を読み直してから、入れ直して保存してください。",
+    );
   });
 });
 

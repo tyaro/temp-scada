@@ -95,6 +95,17 @@ pub struct PairingView {
     pub terminal_id: Option<TerminalId>,
 }
 
+/// What ending a pairing did (design §5.4.5): it was cancelled, or a read
+/// that came first had already stored its registration (the key and the
+/// setting stay; cancelling took nothing back). Never the key or the token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum PairingCancel {
+    Cancelled,
+    /// The registered pairing's view (`phase` `registered`, `terminal_id`).
+    Registered(PairingView),
+}
+
 /// The time source of the terminal's 2 minutes (a fake one in tests).
 pub type PairingClock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
@@ -721,18 +732,26 @@ impl TerminalPairings {
 
     /// Ends the pairing `attempt` (the user cancelled or closed the window).
     /// Without a pairing nothing is to end; another pairing (the one shown
-    /// was replaced) is left as it is (`pairing_unknown`).
-    pub async fn cancel(&self, attempt: u64) -> Result<(), ServerError> {
+    /// was replaced) is left as it is (`pairing_unknown`). When a read that
+    /// took the lock first already stored the registration, nothing is taken
+    /// back and the answer says so ([`PairingCancel::Registered`]), so the
+    /// screen never shows a kept registration as cancelled.
+    pub async fn cancel(&self, attempt: u64) -> Result<PairingCancel, ServerError> {
         let mut current = self.current.lock().await;
         let Some(pairing) = current.as_mut() else {
-            return Ok(());
+            return Ok(PairingCancel::Cancelled);
         };
         if pairing.attempt != attempt {
             return Err(replaced());
         }
-        pairing.cancel().await;
+        let outcome = if matches!(pairing.end, Some(End::Registered(_))) {
+            PairingCancel::Registered(pairing.view((self.clock)()))
+        } else {
+            pairing.cancel().await;
+            PairingCancel::Cancelled
+        };
         *current = None;
-        Ok(())
+        Ok(outcome)
     }
 
     async fn keep(&self, pairing: &mut TerminalPairing, registration: StoredRegistration) {

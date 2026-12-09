@@ -195,3 +195,53 @@ fn an_unreadable_note_is_kept_and_stops_the_storing() {
     assert_eq!(fs::read(dir.0.join(KEY_NOTE_FILE)).unwrap(), b"{");
     assert!(keys.names().is_empty());
 }
+
+/// #532 Codex: a setting typed by hand from a draft read before a pairing
+/// stored its key and setting is refused, and the stored pair stays. One
+/// read from the setting stored now is saved.
+#[test]
+fn a_hand_setting_read_before_a_pairing_is_refused() {
+    let dir = TempDir::new("keys-stale");
+    let keys = Arc::new(FakeKeys::default());
+    let service = ServiceId::generate();
+    let storage = PairingStorage::new(dir.0.clone(), keys.clone());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let file = dir.0.join(crate::launch::CONNECTION_FILE);
+    // A first registration; the draft is read from it.
+    let first = registration(service);
+    store_until(&dir.0, keys.as_ref(), &first, None).unwrap();
+    // A pairing stores a new pair meanwhile (the first key is removed).
+    let second = registration(service);
+    store_until(&dir.0, keys.as_ref(), &second, None).unwrap();
+    let stored = fs::read(&file).unwrap();
+
+    for old_draft in [first.setting(), ConnectionSetting::Local] {
+        for read_from in [Some(first.registration.terminal_id), None] {
+            let error = runtime
+                .block_on(storage.save_setting(&old_draft, read_from))
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::SavedSettingChanged);
+            assert_eq!(fs::read(&file).unwrap(), stored);
+        }
+    }
+    assert_eq!(keys.names(), vec![second.key_name()]);
+
+    // Read again from the stored setting: saved.
+    let again = Some(second.registration.terminal_id);
+    runtime
+        .block_on(storage.save_setting(&second.setting(), again))
+        .unwrap();
+    runtime
+        .block_on(storage.save_setting(&ConnectionSetting::Local, again))
+        .unwrap();
+    // Local now: a draft read from it (no terminal) is saved.
+    runtime
+        .block_on(storage.save_setting(&second.setting(), None))
+        .unwrap();
+    assert_eq!(
+        read_connection_setting(&dir.0).unwrap(),
+        Some(second.setting())
+    );
+}
