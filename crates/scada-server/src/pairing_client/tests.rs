@@ -4,7 +4,7 @@
 
 use std::io;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -392,6 +392,224 @@ async fn the_terminals_clock_ends_the_pairing_after_2_minutes() {
     let cancel = format!("POST {PAIRINGS_PATH}/{}/cancel", fake.started.pairing_id);
     assert!(fake.paths().contains(&cancel));
     nothing_kept(&dir.0, &keys, &fake);
+}
+
+// ---- a server with a state, a lost confirmation and slow answers ----
+
+type Hook = Arc<dyn Fn(&str) + Send + Sync>;
+
+struct Stateful {
+    paths: Mutex<Vec<String>>,
+    started: PairingStarted,
+    terminal_id: TerminalId,
+    approved: AtomicBool,
+    confirmed: AtomicBool,
+    lose_next_confirm: AtomicBool,
+    /// Runs when a read or a confirmation arrives (time passes in it).
+    hook: Mutex<Option<Hook>>,
+}
+
+impl Stateful {
+    fn new() -> Arc<Self> {
+        let fake = Fake::new(
+            status(PairingState::AwaitingApproval, false),
+            status(PairingState::AwaitingApproval, false),
+        );
+        Arc::new(Self {
+            paths: Mutex::new(Vec::new()),
+            started: fake.started.clone(),
+            terminal_id: TerminalId::generate(),
+            approved: AtomicBool::new(false),
+            confirmed: AtomicBool::new(false),
+            lose_next_confirm: AtomicBool::new(false),
+            hook: Mutex::new(None),
+        })
+    }
+
+    fn answer(&self) -> PairingStatus {
+        let approved = self.approved.load(Ordering::SeqCst);
+        let confirmed = self.confirmed.load(Ordering::SeqCst);
+        let registered = approved && confirmed;
+        PairingStatus {
+            state: match (approved, registered) {
+                (_, true) => PairingState::Registered,
+                (true, false) => PairingState::Approved,
+                _ => PairingState::AwaitingApproval,
+            },
+            terminal_confirmed: confirmed,
+            seconds_left: 9_999,
+            reason: None,
+            terminal_id: registered.then_some(self.terminal_id),
+            terminal_key: registered.then(|| TerminalKey::new("stateful-key")),
+        }
+    }
+
+    fn count(&self, route: &str) -> usize {
+        let suffix = format!("{}{route}", self.started.pairing_id);
+        self.paths
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.ends_with(&suffix))
+            .count()
+    }
+}
+
+async fn stateful(State(fake): State<Arc<Stateful>>, method: Method, uri: Uri) -> Response {
+    let path = uri.path().to_owned();
+    fake.paths.lock().unwrap().push(format!("{method} {path}"));
+    let pairing = format!("{PAIRINGS_PATH}/{}", fake.started.pairing_id);
+    let hook = fake.hook.lock().unwrap().clone();
+    if method == Method::POST && path == PAIRINGS_PATH {
+        Json(fake.started.clone()).into_response()
+    } else if path == format!("{pairing}/reveal") {
+        Json(fake.answer()).into_response()
+    } else if path == format!("{pairing}/cancel") {
+        Json(status(PairingState::Cancelled, false)).into_response()
+    } else if path == format!("{pairing}/confirm") {
+        if let Some(hook) = hook {
+            hook("confirm");
+        }
+        if fake.lose_next_confirm.swap(false, Ordering::SeqCst) {
+            // The body breaks off: the terminal never sees an answer, and
+            // this server did not take the confirmation.
+            let broken = futures_util::stream::once(async {
+                Err::<axum::body::Bytes, io::Error>(io::Error::other("lost"))
+            });
+            return Response::new(axum::body::Body::from_stream(broken));
+        }
+        fake.confirmed.store(true, Ordering::SeqCst);
+        Json(fake.answer()).into_response()
+    } else if path == pairing {
+        if let Some(hook) = hook {
+            hook("read");
+        }
+        Json(fake.answer()).into_response()
+    } else {
+        StatusCode::NOT_FOUND.into_response()
+    }
+}
+
+async fn serve_stateful(fake: &Arc<Stateful>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new().fallback(stateful).with_state(fake.clone());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    url
+}
+
+/// A terminal whose clock the test moves.
+fn clocked(dir: &Path, keys: &Arc<FakeKeys>) -> (TerminalPairings, Arc<Mutex<Instant>>) {
+    let now = Arc::new(Mutex::new(Instant::now()));
+    let clock = now.clone();
+    let pairings = terminal(dir, keys).with_clock(Arc::new(move || *clock.lock().unwrap()));
+    (pairings, now)
+}
+
+fn nothing_stored(dir: &Path, keys: &FakeKeys) {
+    assert!(!dir.join(CONNECTION_FILE).exists());
+    assert!(!dir.join(KEY_NOTE_FILE).exists());
+    assert!(keys.names().is_empty());
+}
+
+fn after_2_minutes(now: &Arc<Mutex<Instant>>) -> Hook {
+    let now = now.clone();
+    Arc::new(move |_| *now.lock().unwrap() += PAIRING_LIFETIME + Duration::from_secs(1))
+}
+
+#[tokio::test]
+async fn a_read_answered_after_the_2_minutes_keeps_nothing() {
+    let fake = Stateful::new();
+    let url = serve_stateful(&fake).await;
+    let dir = TempDir::new("pairing-late-read");
+    let keys = Arc::new(FakeKeys::default());
+    let (pairings, now) = clocked(&dir.0, &keys);
+    pairings.start(&url, "panel-1", None).await.unwrap();
+    let confirmed = pairings.confirm().await.unwrap();
+    assert_eq!(confirmed.phase, PairingPhase::Confirmed);
+    fake.approved.store(true, Ordering::SeqCst);
+    // The read starts inside the 2 minutes; its answer comes after them.
+    *fake.hook.lock().unwrap() = Some(after_2_minutes(&now));
+    let over = pairings.state().await.unwrap();
+    assert_eq!(over.phase, PairingPhase::Failed);
+    let error = over.error.clone().unwrap();
+    assert_eq!(error.code, ErrorCode::PairingExpired);
+    assert_eq!(over.terminal_id, Some(fake.terminal_id));
+    assert!(
+        error.message.contains(&short_id(&fake.terminal_id)),
+        "{}",
+        error.message
+    );
+    assert_eq!(fake.count("/cancel"), 1);
+    nothing_stored(&dir.0, &keys);
+}
+
+#[tokio::test]
+async fn a_confirmation_answered_after_the_2_minutes_keeps_nothing() {
+    let fake = Stateful::new();
+    fake.approved.store(true, Ordering::SeqCst);
+    let url = serve_stateful(&fake).await;
+    let dir = TempDir::new("pairing-late-confirm");
+    let keys = Arc::new(FakeKeys::default());
+    let (pairings, now) = clocked(&dir.0, &keys);
+    pairings.start(&url, "panel-1", None).await.unwrap();
+    *fake.hook.lock().unwrap() = Some(after_2_minutes(&now));
+    let over = pairings.confirm().await.unwrap();
+    assert_eq!(over.phase, PairingPhase::Failed);
+    let error = over.error.clone().unwrap();
+    assert_eq!(error.code, ErrorCode::PairingExpired);
+    assert_eq!(over.terminal_id, Some(fake.terminal_id));
+    assert!(
+        error.message.contains(&short_id(&fake.terminal_id)),
+        "{}",
+        error.message
+    );
+    assert_eq!(fake.count("/cancel"), 1);
+    nothing_stored(&dir.0, &keys);
+}
+
+#[tokio::test]
+async fn a_lost_confirmation_is_sent_again_by_the_next_read() {
+    let fake = Stateful::new();
+    fake.approved.store(true, Ordering::SeqCst);
+    fake.lose_next_confirm.store(true, Ordering::SeqCst);
+    let url = serve_stateful(&fake).await;
+    let dir = TempDir::new("pairing-lost-confirm");
+    let keys = Arc::new(FakeKeys::default());
+    let pairings = terminal(&dir.0, &keys);
+    pairings.start(&url, "panel-1", None).await.unwrap();
+    let lost = pairings.confirm().await.unwrap();
+    assert_eq!(lost.phase, PairingPhase::Confirmed);
+    assert_eq!(lost.error.unwrap().code, ErrorCode::Unreachable);
+    assert_eq!(fake.count("/confirm"), 1);
+    assert!(!fake.confirmed.load(Ordering::SeqCst));
+    let done = pairings.state().await.unwrap();
+    assert_eq!(done.phase, PairingPhase::Registered);
+    assert_eq!(fake.count("/confirm"), 2);
+    // Registered: later reads send nothing more and register nothing more.
+    let again = pairings.state().await.unwrap();
+    assert_eq!(again.phase, PairingPhase::Registered);
+    assert_eq!(again.terminal_id, done.terminal_id);
+    assert_eq!(fake.count("/confirm"), 2);
+    assert_eq!(keys.names().len(), 1);
+}
+
+#[tokio::test]
+async fn a_confirmation_the_server_has_is_not_sent_again() {
+    let fake = Stateful::new();
+    let url = serve_stateful(&fake).await;
+    let dir = TempDir::new("pairing-confirm-once");
+    let keys = Arc::new(FakeKeys::default());
+    let pairings = terminal(&dir.0, &keys);
+    pairings.start(&url, "panel-1", None).await.unwrap();
+    pairings.confirm().await.unwrap();
+    for _ in 0..3 {
+        let waiting = pairings.state().await.unwrap();
+        assert_eq!(waiting.phase, PairingPhase::Confirmed);
+    }
+    assert_eq!(fake.count("/confirm"), 1);
 }
 
 /// A TLS listener whose certificate the test replaces.

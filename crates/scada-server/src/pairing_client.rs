@@ -260,6 +260,9 @@ pub struct TerminalPairing {
     /// The terminal's user pressed "matches the server's screen" (the
     /// terminal's own confirmation, never set by the server's answers).
     confirmed: bool,
+    /// The server's last answer said it has this terminal's confirmation;
+    /// while it has not, a read sends the confirmation again.
+    server_confirmed: bool,
     server_state: PairingState,
     /// The last poll's error while the pairing goes on (`unreachable`).
     hiccup: Option<ServerError>,
@@ -317,6 +320,7 @@ impl TerminalPairing {
             number: format_pairing_number(number),
             began: now,
             confirmed: false,
+            server_confirmed: false,
             server_state: PairingState::AwaitingReveal,
             hiccup: None,
             end: None,
@@ -346,19 +350,34 @@ impl TerminalPairing {
     }
 
     /// Reads the server's state. A registration (only after the
-    /// confirmation) is returned to be stored.
-    pub async fn poll(&mut self, now: Instant) -> Option<StoredRegistration> {
-        if !self.is_open() || self.time_out(now).await {
+    /// confirmation) is returned to be stored. A confirmation the server
+    /// has not received (its POST was lost) is sent again.
+    pub async fn poll(&mut self, clock: &PairingClock) -> Option<StoredRegistration> {
+        if !self.is_open() || self.time_out(clock()).await {
             return None;
         }
         let answer = self.http.status(self.pairing_id, &self.token).await;
-        self.take_answer(answer)
+        if let Some(registration) = self.answered(answer, clock).await {
+            return Some(registration);
+        }
+        let waiting = matches!(
+            self.server_state,
+            PairingState::AwaitingApproval | PairingState::Approved
+        );
+        if self.is_open() && self.confirmed && !self.server_confirmed && waiting {
+            let answer = self
+                .http
+                .post::<()>(self.pairing_id, &self.token, "confirm", None)
+                .await;
+            return self.answered(answer, clock).await;
+        }
+        None
     }
 
     /// The terminal's user saw the same number on both screens: sets the
     /// terminal's confirmation and tells the server.
-    pub async fn confirm(&mut self, now: Instant) -> Option<StoredRegistration> {
-        if !self.is_open() || self.time_out(now).await {
+    pub async fn confirm(&mut self, clock: &PairingClock) -> Option<StoredRegistration> {
+        if !self.is_open() || self.time_out(clock()).await {
             return None;
         }
         self.confirmed = true;
@@ -366,6 +385,22 @@ impl TerminalPairing {
             .http
             .post::<()>(self.pairing_id, &self.token, "confirm", None)
             .await;
+        self.answered(answer, clock).await
+    }
+
+    /// Takes the answer of a round trip unless the terminal's 2 minutes
+    /// ended while it was under way (then it is dropped unused).
+    async fn answered(
+        &mut self,
+        answer: Result<PairingStatus, ServerError>,
+        clock: &PairingClock,
+    ) -> Option<StoredRegistration> {
+        // A registration that came after the 2 minutes is not kept; when
+        // the server made it, the terminal to revoke is named.
+        let made = answer.as_ref().ok().and_then(|status| status.terminal_id);
+        if self.time_out_with(clock(), made).await {
+            return None;
+        }
         self.take_answer(answer)
     }
 
@@ -396,14 +431,31 @@ impl TerminalPairing {
     /// Past the terminal's 2 minutes: ends the pairing and tells the server
     /// (best effort).
     async fn time_out(&mut self, now: Instant) -> bool {
+        self.time_out_with(now, None).await
+    }
+
+    /// The same, naming the terminal the server registered meanwhile.
+    async fn time_out_with(&mut self, now: Instant, made: Option<TerminalId>) -> bool {
         if now.saturating_duration_since(self.began) < PAIRING_LIFETIME {
             return false;
         }
         self.cancel().await;
-        self.fail(ServerError::new(
-            ErrorCode::PairingExpired,
-            "the 2 minutes of the pairing are over on this terminal; ask for a pairing again",
-        ));
+        self.fail(match made {
+            Some(id) => {
+                let short = short_id(&id);
+                ServerError::new(
+                    ErrorCode::PairingExpired,
+                    format!(
+                        "the 2 minutes of the pairing were over on this terminal, so the registration that arrived late was not kept; revoke terminal {short} on the server and pair again"
+                    ),
+                )
+                .with_terminal(id)
+            }
+            None => ServerError::new(
+                ErrorCode::PairingExpired,
+                "the 2 minutes of the pairing are over on this terminal; ask for a pairing again",
+            ),
+        });
         true
     }
 
@@ -444,6 +496,7 @@ impl TerminalPairing {
             return None;
         }
         self.server_state = status.state;
+        self.server_confirmed = status.terminal_confirmed;
         let ended = |code, message: &str| ServerError::new(code, message);
         match status.state {
             PairingState::AwaitingReveal
@@ -595,7 +648,7 @@ impl TerminalPairings {
     pub async fn state(&self) -> Option<PairingView> {
         let mut current = self.current.lock().await;
         let pairing = current.as_mut()?;
-        if let Some(registration) = pairing.poll((self.clock)()).await {
+        if let Some(registration) = pairing.poll(&self.clock).await {
             self.keep(pairing, registration).await;
         }
         Some(pairing.view((self.clock)()))
@@ -605,7 +658,7 @@ impl TerminalPairings {
     pub async fn confirm(&self) -> Result<PairingView, ServerError> {
         let mut current = self.current.lock().await;
         let pairing = current.as_mut().ok_or_else(no_pairing)?;
-        if let Some(registration) = pairing.confirm((self.clock)()).await {
+        if let Some(registration) = pairing.confirm(&self.clock).await {
             self.keep(pairing, registration).await;
         }
         Ok(pairing.view((self.clock)()))
