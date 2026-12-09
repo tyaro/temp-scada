@@ -32,6 +32,8 @@ async function mockHost(page: Page) {
         holdConfirm: false,
         holdCancel: false,
         held: {} as Record<string, () => void>,
+        /** Runs when the next cancel is handled, before its answer. */
+        beforeCancel: null as null | (() => void),
       };
       const copy = () => (host.pairing ? { ...host.pairing } : undefined);
       const hold = (key: string, answer: () => unknown) =>
@@ -54,8 +56,18 @@ async function mockHost(page: Page) {
       const cancel = (attempt: number) => {
         if (host.pairing && host.pairing.attempt !== attempt)
           throw { code: "pairing_unknown", message: "replaced" };
+        // A read under way that stores the registration takes the lock
+        // first (`TerminalPairings::state` before `cancel`, #532 P2).
+        if (host.beforeCancel) {
+          host.beforeCancel();
+          host.beforeCancel = null;
+        }
+        const ended =
+          host.pairing?.phase === "registered"
+            ? { outcome: "registered", ...host.pairing }
+            : { outcome: "cancelled" };
         host.pairing = null;
-        return null;
+        return ended;
       };
       Object.assign(window, { __serverHost: host });
       Object.defineProperty(window, "__TAURI_INTERNALS__", {
@@ -374,6 +386,74 @@ test("中止 ends the pairing shown, by its attempt (段階 3 A4)", async ({
   await expect(view).toHaveCount(0);
   expect(await hostValue(page, "cancels")).toEqual([1]);
   expect(await hostValue(page, "confirms")).toEqual([]);
+});
+
+/** The read under way stores the registration before the cancel (#532 P2). */
+const STORE_BEFORE_CANCEL = `host.beforeCancel = () => {
+  host.stored = { setting: { mode: "shared", url: "${URL_A}", serviceId: "${SERVICE_ID}", terminalId: "${TERMINAL_ID}" } };
+  Object.assign(host.pairing, { phase: "registered", serverState: "registered", secondsLeft: 0, terminalId: "${TERMINAL_ID}" });
+};`;
+
+test("中止 after a read stored the registration shows it registered and reads the setting again (#532 P2)", async ({
+  page,
+}) => {
+  await mockHost(page);
+  const { win, request, view } = await startFromCandidate(page);
+  await reveal(page);
+  await view.locator("[data-pairing-request-confirm]").click();
+  await expect(view).toHaveAttribute("data-stage", "confirmed");
+  // A read is under way (held) when 中止 is pressed; it stores first.
+  await onHost(page, `host.holdState = true; ${STORE_BEFORE_CANCEL}`);
+  await expect
+    .poll(() =>
+      page.evaluate(() => !!(window as any).__serverHost.held.holdState),
+    )
+    .toBe(true);
+  await view.locator("[data-pairing-request-cancel]").click();
+  await expect(view).toHaveAttribute("data-stage", "registered");
+  await expect(view.locator("[data-pairing-request-state]")).toHaveText(
+    "登録しました（端末の id 000012ef）。アプリを起動し直すと接続します。",
+  );
+  await expect(request.locator("[data-pairing-request-cancelled]")).toHaveCount(
+    0,
+  );
+  await expect(win.locator("[data-server-setting-terminal]")).toContainText(
+    TERMINAL_ID,
+  );
+  expect(await hostValue(page, "cancels")).toEqual([1]);
+  // The held read answers late with what it read before: not taken over.
+  await page.evaluate(() => (window as any).__serverHost.held.holdState());
+  await page.waitForTimeout(300);
+  await expect(view).toHaveAttribute("data-stage", "registered");
+});
+
+test("closing after a read stored the registration shows the stored setting in the reopened window (#532 P2)", async ({
+  page,
+}) => {
+  await mockHost(page);
+  const { win, view } = await startFromCandidate(page);
+  await reveal(page);
+  await view.locator("[data-pairing-request-confirm]").click();
+  await expect(view).toHaveAttribute("data-stage", "confirmed");
+  // The cancel of closing is handled after the reopened window read the
+  // setting; the read before it stored the registration.
+  await onHost(page, `host.holdCancel = true; ${STORE_BEFORE_CANCEL}`);
+  await page.keyboard.press("Escape");
+  await expect(win).toHaveCount(0);
+  await page.locator(".app-header [data-server-entry]").click();
+  const request = win.locator("[data-pairing-request]");
+  await expect(request).toBeVisible();
+  await expect(win.locator("[data-server-setting-terminal]")).toHaveCount(0);
+  await page.evaluate(() => (window as any).__serverHost.held.holdCancel());
+  await expect(win.locator("[data-server-setting-terminal]")).toContainText(
+    TERMINAL_ID,
+  );
+  // The answer from before closing is not written on the reopened screen.
+  await expect(request.locator("[data-pairing-request-view]")).toHaveCount(0);
+  await expect(request.locator("[data-pairing-request-cancelled]")).toHaveCount(
+    0,
+  );
+  expect(await hostValue(page, "cancels")).toEqual([1]);
 });
 
 for (const action of ["confirm", "cancel"] as const) {

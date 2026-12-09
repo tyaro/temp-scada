@@ -564,13 +564,79 @@ fn an_old_screen_neither_confirms_nor_cancels_the_pairing_that_replaced_it() {
     )
     .unwrap();
     assert_eq!(done["phase"], json!("registered"), "{done}");
-    invoke(
+    let ended = invoke(
         &b,
         "server_pairing_cancel",
         json!({"attempt": second["attempt"]}),
     )
     .unwrap();
+    assert_eq!(ended["outcome"], json!("registered"), "{ended}");
     assert!(invoke(&b, "server_pairing_state", json!({})).unwrap()["pairing"].is_null());
+    tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
+    tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
+}
+
+/// #532 P2: the read that came before the cancel stored the registration;
+/// the cancel takes nothing back, answers `registered` with the terminal,
+/// and the stored setting names it. A cancel before that answers
+/// `cancelled`. Neither answer carries the key.
+#[test]
+fn a_cancel_after_the_registration_was_stored_answers_registered() {
+    let a_dir = TempDir::new();
+    let (a_app, a) = app(&a_dir, AppMode::Editor, "editor");
+    let url = status(&a)["server"]["listen"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let b_dir = TempDir::new();
+    let (b_app, b) = app(&b_dir, AppMode::Editor, "editor");
+    let start = || {
+        invoke(
+            &b,
+            "server_pairing_start",
+            json!({"url": url, "name": "B 端末"}),
+        )
+        .unwrap()
+    };
+    let first = start();
+    let ended = invoke(
+        &b,
+        "server_pairing_cancel",
+        json!({"attempt": first["attempt"]}),
+    )
+    .unwrap();
+    assert_eq!(ended, json!({"outcome": "cancelled"}));
+
+    let second = start();
+    let confirmed = invoke(
+        &b,
+        "server_pairing_confirm",
+        json!({"attempt": second["attempt"]}),
+    )
+    .unwrap();
+    assert_eq!(confirmed["phase"], json!("confirmed"), "{confirmed}");
+    a_app
+        .state::<ServerHost>()
+        .approve_first_pairing_for_tests();
+    // The read (the screen's poll) stores the registration first.
+    let read = invoke(&b, "server_pairing_state", json!({})).unwrap();
+    assert_eq!(read["pairing"]["phase"], json!("registered"), "{read}");
+    let ended = invoke(
+        &b,
+        "server_pairing_cancel",
+        json!({"attempt": second["attempt"]}),
+    )
+    .unwrap();
+    assert_eq!(ended["outcome"], json!("registered"), "{ended}");
+    assert_eq!(ended["phase"], json!("registered"));
+    let id = ended["terminalId"].clone();
+    assert!(id.is_string(), "{ended}");
+    assert!(ended.get("terminalKey").is_none(), "{ended}");
+    let stored = invoke(&b, "server_connection_get", json!({})).unwrap();
+    assert_eq!(stored["setting"]["mode"], json!("shared"), "{stored}");
+    assert_eq!(stored["setting"]["terminalId"], id);
+    let listed = invoke(&a, "server_terminals", json!({})).unwrap();
+    assert_eq!(listed[0]["id"], id, "not revoked");
     tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
     tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
 }

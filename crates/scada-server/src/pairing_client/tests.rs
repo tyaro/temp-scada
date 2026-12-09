@@ -220,7 +220,8 @@ async fn a_replaced_pairing_is_neither_confirmed_nor_cancelled_by_its_old_screen
     let done = pairings.confirm(b.attempt).await.unwrap();
     assert_eq!(done.attempt, b.attempt);
     assert_eq!(done.phase, PairingPhase::Registered, "{done:?}");
-    pairings.cancel(b.attempt).await.unwrap();
+    let ended = pairings.cancel(b.attempt).await.unwrap();
+    assert_eq!(ended, PairingCancel::Registered(done));
     assert!(pairings.state().await.is_none());
 }
 
@@ -649,6 +650,73 @@ async fn a_lost_confirmation_is_sent_again_by_the_next_read() {
     assert_eq!(again.terminal_id, done.terminal_id);
     assert_eq!(fake.count("/confirm"), 2);
     assert_eq!(keys.names().len(), 1);
+}
+
+/// #532 P2: a read already under way when the user cancels takes the lock
+/// first and stores the registration; the cancel that follows takes
+/// nothing back and says the pairing is registered (not cancelled), and
+/// the key and the setting stay.
+#[tokio::test]
+async fn a_cancel_after_a_read_that_stored_the_registration_answers_registered() {
+    let fake = Stateful::new();
+    let url = serve_stateful(&fake).await;
+    let dir = TempDir::new("pairing-cancel-after-store");
+    let keys = Arc::new(FakeKeys::default());
+    let pairings = Arc::new(terminal(&dir.0, &keys));
+    let view = pairings.start(&url, "panel-1", None).await.unwrap();
+    let confirmed = pairings.confirm(view.attempt).await.unwrap();
+    assert_eq!(confirmed.phase, PairingPhase::Confirmed);
+    fake.approved.store(true, Ordering::SeqCst);
+    // The cancel is asked for once the read is inside the server, holding
+    // the lock: it is handled after the read stored the registration.
+    let reached = Arc::new(AtomicBool::new(false));
+    let seen = reached.clone();
+    *fake.hook.lock().unwrap() = Some(Arc::new(move |route| {
+        if route == "read" {
+            seen.store(true, Ordering::SeqCst);
+        }
+    }));
+    let reader = {
+        let pairings = pairings.clone();
+        tokio::spawn(async move { pairings.state().await })
+    };
+    while !reached.load(Ordering::SeqCst) {
+        tokio::task::yield_now().await;
+    }
+    let canceller = {
+        let pairings = pairings.clone();
+        tokio::spawn(async move { pairings.cancel(view.attempt).await })
+    };
+    let read = reader.await.unwrap().unwrap();
+    assert_eq!(read.phase, PairingPhase::Registered);
+    let outcome = canceller.await.unwrap().unwrap();
+    let PairingCancel::Registered(done) = outcome else {
+        panic!("a stored registration answered as cancelled: {outcome:?}");
+    };
+    assert_eq!(done.phase, PairingPhase::Registered);
+    assert_eq!(done.terminal_id, Some(fake.terminal_id));
+    assert_eq!(fake.count("/cancel"), 0, "nothing told to the server");
+    assert_eq!(
+        load_connection_setting(&dir.0).unwrap().key_name(),
+        Some(KeyName::new(fake.started.service_id, fake.terminal_id))
+    );
+    assert_eq!(keys.names().len(), 1, "the key stays");
+    assert!(pairings.state().await.is_none());
+}
+
+#[tokio::test]
+async fn a_cancel_before_the_registration_answers_cancelled() {
+    let fake = Stateful::new();
+    let url = serve_stateful(&fake).await;
+    let dir = TempDir::new("pairing-cancel-before-store");
+    let keys = Arc::new(FakeKeys::default());
+    let pairings = terminal(&dir.0, &keys);
+    let view = pairings.start(&url, "panel-1", None).await.unwrap();
+    pairings.confirm(view.attempt).await.unwrap();
+    let outcome = pairings.cancel(view.attempt).await.unwrap();
+    assert_eq!(outcome, PairingCancel::Cancelled);
+    assert_eq!(fake.count("/cancel"), 1);
+    nothing_stored(&dir.0, &keys);
 }
 
 #[tokio::test]

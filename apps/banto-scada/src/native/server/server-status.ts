@@ -318,9 +318,19 @@ export interface PairingHost {
    * 申し込みが差し替わっていれば何も変えず `pairing_unknown`。
    */
   confirm(attempt: number): Promise<PairingView>;
-  /** 画面の申し込み（`attempt`）の中止・窓を閉じた。差し替わっていれば同上。 */
-  cancel(attempt: number): Promise<void>;
+  /**
+   * 画面の申し込み（`attempt`）の中止・窓を閉じた。差し替わっていれば同上。
+   * 先に走っていた読み直しが登録を保存済みなら、何も取り消さず `registered`。
+   */
+  cancel(attempt: number): Promise<PairingCancelOutcome>;
 }
+
+/**
+ * `server_pairing_cancel` の答え（Rust の `PairingCancel`）。`registered` は
+ * 中止の前に登録が保存されていた（鍵と設定は残る）。鍵・token は含まない。
+ */
+export type PairingCancelOutcome =
+  { outcome: "cancelled" } | ({ outcome: "registered" } & PairingView);
 
 export function createPairingHost(invoke: Invoke): PairingHost {
   return {
@@ -329,9 +339,8 @@ export function createPairingHost(invoke: Invoke): PairingHost {
     state: () => invoke<PairingSnapshot>("server_pairing_state"),
     confirm: (attempt) =>
       invoke<PairingView>("server_pairing_confirm", { attempt }),
-    cancel: async (attempt) => {
-      await invoke("server_pairing_cancel", { attempt });
-    },
+    cancel: (attempt) =>
+      invoke<PairingCancelOutcome>("server_pairing_cancel", { attempt }),
   };
 }
 

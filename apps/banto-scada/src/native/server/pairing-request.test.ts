@@ -195,7 +195,7 @@ describe("the pairing request's operations (段階 3 A4)", () => {
     expect(t.state().shown?.view.phase).toBe("confirmed");
     const cancelling = t.request.cancel();
     expect(t.calls.at(-1)).toEqual(["cancel", 7]);
-    t.take("cancel").resolve(undefined);
+    t.take("cancel").resolve({ outcome: "cancelled" });
     await cancelling;
     expect(t.state().shown).toBeNull();
     expect(t.state().cancelled).toBe(true);
@@ -257,8 +257,49 @@ describe("the pairing request's operations (段階 3 A4)", () => {
     const cancelling = t.request.cancel();
     await t.request.poll();
     expect(t.calls.filter(([c]) => c === "state").length).toBe(2);
-    t.take("cancel").resolve(undefined);
+    t.take("cancel").resolve({ outcome: "cancelled" });
     await cancelling;
+  });
+
+  it("shows a cancel answered registered as registered, not cancelled (#532 P2)", async () => {
+    const t = await started(6);
+    const confirming = t.request.confirm();
+    t.take("confirm").resolve(view({ attempt: 6, phase: "confirmed" }));
+    await confirming;
+    // A read already under way stored the registration before the cancel.
+    const cancelling = t.request.cancel();
+    t.take("cancel").resolve({
+      outcome: "registered",
+      ...view({ attempt: 6, phase: "registered", terminalId: TERMINAL_ID }),
+    });
+    await cancelling;
+    expect(t.state().cancelled).toBe(false);
+    expect(t.state().issue).toBeNull();
+    expect(t.state().shown?.view.phase).toBe("registered");
+    expect(t.state().shown?.view.terminalId).toBe(TERMINAL_ID);
+    expect(t.state().shown?.view).not.toHaveProperty("outcome");
+    expect(t.registered()).toBe(1);
+  });
+
+  it("reads the stored setting again when a closing window's cancel answers registered", async () => {
+    const t = await started(8);
+    const confirming = t.request.confirm();
+    t.take("confirm").resolve(view({ attempt: 8, phase: "confirmed" }));
+    await confirming;
+    t.request.close();
+    expect(t.calls.at(-1)).toEqual(["cancel", 8]);
+    const opening = t.request.open();
+    t.take("state").resolve({});
+    await opening;
+    t.take("cancel").resolve({
+      outcome: "registered",
+      ...view({ attempt: 8, phase: "registered", terminalId: TERMINAL_ID }),
+    });
+    await settle();
+    // The setting is read again; the answer is not written on the screen.
+    expect(t.registered()).toBe(1);
+    expect(t.state().shown).toBeNull();
+    expect(t.state().cancelled).toBe(false);
   });
 
   it("writes nothing back to a reopened window from before it closed, and cancels the open pairing", async () => {

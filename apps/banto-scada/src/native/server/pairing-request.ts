@@ -355,7 +355,14 @@ export class PairingRequest {
     this.#window += 1;
     this.#applied = ++this.#seq;
     if (shown && !this.#state.replaced && canCancelRequest(shown.view))
-      this.host.cancel(shown.view.attempt).catch(() => {});
+      this.host
+        .cancel(shown.view.attempt)
+        .then((ended) => {
+          // 閉じる前に登録が保存されていた: 答えは画面に書かず、保存した設定を
+          // 読み直させる（開き直した画面が保存済みを示す）。
+          if (ended.outcome === "registered") this.onregistered();
+        })
+        .catch(() => {});
     this.#state = { ...EMPTY };
     this.#polling = false;
     this.changed(this.#state);
@@ -457,7 +464,12 @@ export class PairingRequest {
     if (!shown || this.#state.acting || this.#state.replaced) return;
     if (!canCancelRequest(shown.view)) return;
     await this.#act(shown.view.attempt, async (seq) => {
-      await this.host.cancel(shown.view.attempt);
+      const ended = await this.host.cancel(shown.view.attempt);
+      if (ended.outcome === "registered") {
+        // 先に走っていた読み直しが登録を保存していた: 中止ではなく登録済み。
+        const { outcome: _, ...view } = ended;
+        return () => this.#apply(view, seq, false);
+      }
       return () => {
         if (seq < this.#applied) return;
         this.#applied = seq;
