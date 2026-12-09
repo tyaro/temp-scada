@@ -1031,9 +1031,7 @@ test("a shared terminal that cannot connect shows not connected and why (S9b-2b)
   await expect(win.locator("[data-server-target]")).toHaveText(
     "https://scada-a.local:8740",
   );
-  await expect(win.locator("[data-server-reason]")).toContainText(
-    "承認の登録",
-  );
+  await expect(win.locator("[data-server-reason]")).toContainText("承認の登録");
   await expect(win.locator("[data-server-service-id]")).toHaveCount(0);
 });
 
