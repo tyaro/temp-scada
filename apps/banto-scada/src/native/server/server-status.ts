@@ -757,6 +757,11 @@ export function operationErrorText(
     case "unknown_terminal":
       return "その端末は server の一覧にありません。";
     case "storage_failed":
+      // 失効の `storage_failed` は `terminals.json` の保存の失敗で、失効は
+      // 効いていない（メモリも戻る。設計 §5.4.6「失効が効かないときの復旧」、
+      // #530 オーナー）。
+      if (operation === "revoke")
+        return "失効できませんでした。端末は有効のままです（server の置き場に端末の一覧を保存できませんでした）。すぐ遮断するときは、アプリを閉じて server を止めてください（LAN の待ち受けとすべての接続が閉じます）。server の置き場の書込み権限・空き容量を確かめて書けるように直し、起動し直してから失効させ直してください。";
       if (operation !== "register")
         return "server の置き場を読み書きできませんでした。";
       return terminal
@@ -769,6 +774,47 @@ export function operationErrorText(
     default:
       return `操作できませんでした（${code || String(error)}）。`;
   }
+}
+
+/**
+ * 失効の誤りのうち、失効が効いていないと断定できる符号（#530 オーナー）。
+ * どれも `revokedAtMs` を保存する前に止まるか（`unknown_terminal`・
+ * `not_embedded`・`server_stopped`・`editorOnly`）、保存に失敗してメモリも
+ * 戻す（`storage_failed`）。これ以外（符号の無い誤り・`unreachable`・知らない
+ * 符号）は答えを確かめられないので、成否を断定せず一覧を読み直して確かめる。
+ */
+const REVOKE_NOT_APPLIED = new Set([
+  "storage_failed",
+  "unknown_terminal",
+  "not_embedded",
+  "server_stopped",
+  "editorOnly",
+]);
+
+/** 失効の誤りから、失効が効いたかが分からないか（一覧で確かめる）。 */
+export function revokeOutcomeUnknown(error: unknown): boolean {
+  return !REVOKE_NOT_APPLIED.has(errorCode(error));
+}
+
+/**
+ * 失効の答えを確かめられなかった後に、読み直した一覧で見た端末の状態の文
+ * （#530 オーナー）。`list` が `null` なら一覧も読めなかった。成否を断定
+ * できないときは、もう一度の失効を促さない。
+ */
+export function revokeCheckedText(
+  name: string,
+  id: string,
+  list: TerminalInfo[] | null,
+): string {
+  const head = `「${name}」の失効の答えを確かめられませんでした。`;
+  if (list === null)
+    return `${head}端末の一覧も読めないため、失効が効いたかは分かりません。一覧を読めるようになってから、この端末の状態を確かめてください。`;
+  const t = list.find((t) => t.id === id);
+  if (!t)
+    return `${head}端末の一覧にこの端末は見当たりません。失効が効いたかは分かりません。`;
+  if (t.revokedAtMs != null)
+    return `${head}端末の一覧では失効済みです（${dateTimeText(t.revokedAtMs)}）。監査記録は確認できません。`;
+  return `${head}端末の一覧ではまだ有効で、失効は効いていません。`;
 }
 
 /** 一覧の並び: 接続中、未接続、失効の順。同じ中は登録の順。 */

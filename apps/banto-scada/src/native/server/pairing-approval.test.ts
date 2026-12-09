@@ -89,15 +89,15 @@ describe("承認待ちの表示（段階 3 A3）", () => {
     expect(pairingsWaitingText(0, true)).toBeNull();
   });
 
-  it("失効の答えの文は 3 通り（#527 オーナー）", () => {
+  it("失効の答えの文は 3 通りで、照会できないときに未記録と断定しない（#527・#530 オーナー）", () => {
     expect(revocationText({ logged: true, settlesAtStart: false })).toBe(
       "失効しました。",
     );
     expect(revocationText({ logged: false, settlesAtStart: true })).toBe(
-      "失効しました。記録には残せていません（次の起動で補います）。",
+      "失効しました。監査記録は次の起動で照合します。",
     );
     expect(revocationText({ logged: false, settlesAtStart: false })).toBe(
-      "失効しました。記録には残せていません（補えるか確かめられません）。",
+      "失効しました。監査記録は確認できません。",
     );
   });
 

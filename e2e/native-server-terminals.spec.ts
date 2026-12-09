@@ -28,6 +28,12 @@ async function mockHost(page: Page, initial: Status) {
         pairings: [] as Record<string, unknown>[],
         /** What `server_terminal_revoke` answers (#527 owner). */
         revocation: { logged: true, settlesAtStart: false } as unknown,
+        /**
+         * #530 owner: what `server_terminal_revoke` throws instead, and
+         * whether the server revoked before the answer was lost.
+         */
+        revokeError: null as unknown,
+        revokeApplies: false,
         calls: [] as [string, unknown][],
         registerError: null as unknown,
         lanSetError: null as unknown,
@@ -97,10 +103,11 @@ async function mockHost(page: Page, initial: Status) {
               case "server_terminal_revoke": {
                 host.calls.push([command, args]);
                 const t = host.terminals.find((t) => t.id === args!.id);
-                if (t) {
+                if (t && (!host.revokeError || host.revokeApplies)) {
                   t.revokedAtMs = Date.now();
                   t.connections = 0;
                 }
+                if (host.revokeError) throw host.revokeError;
                 return host.revocation;
               }
               case "server_pairings":
@@ -927,7 +934,7 @@ test("a pairing waiting for its number cannot be approved, and an unlogged revoc
     .click();
   await list.locator("[data-server-revoke-yes]").click();
   await expect(list.locator("[data-server-revoke-done]")).toHaveText(
-    "「B 端末」を失効しました。記録には残せていません（次の起動で補います）。",
+    "「B 端末」を失効しました。監査記録は次の起動で照合します。",
   );
   await hostChanges(
     page,
@@ -939,6 +946,68 @@ test("a pairing waiting for its number cannot be approved, and an unlogged revoc
     .click();
   await list.locator("[data-server-revoke-yes]").click();
   await expect(list.locator("[data-server-revoke-done]")).toHaveText(
-    "「C 端末」を失効しました。記録には残せていません（補えるか確かめられません）。",
+    "「C 端末」を失効しました。監査記録は確認できません。",
   );
+});
+
+test("a revocation that failed says the terminal stays valid, and an unknown answer is checked against the list (#530 owner)", async ({
+  page,
+}) => {
+  await mockHost(page, embedded);
+  await expect(page.locator(".app-header [data-server-entry]")).toBeVisible();
+  await hostChanges(
+    page,
+    `host.terminals.push({ id: "t-b", name: "B 端末", registeredAtMs: Date.now(), revokedAtMs: null, connections: 1 });
+     host.revokeError = { code: "storage_failed", message: "cannot write the terminal registry" };`,
+  );
+  await page.locator(".app-header [data-server-entry]").click();
+  const win = page.locator("[data-server-status-window]");
+  const list = win.locator("[data-server-terminals]");
+  const row = list.locator('[data-server-terminal="t-b"]');
+
+  // terminals.json could not be stored: nothing revoked, said so plainly.
+  await row.locator("[data-server-revoke]").click();
+  const confirm = list.locator("[data-server-revoke-confirm]");
+  await confirm.locator("[data-server-revoke-yes]").click();
+  await expect(confirm.locator('[role="alert"]')).toContainText(
+    "失効できませんでした。端末は有効のままです",
+  );
+  await expect(confirm.locator('[role="alert"]')).toContainText(
+    "書込み権限・空き容量",
+  );
+  await expect(list.locator("[data-server-revoke-done]")).toHaveCount(0);
+  await expect(row).toHaveAttribute("data-revoked", "false");
+  await confirm.getByRole("button", { name: "やめる" }).click();
+
+  // The answer was lost after the server revoked: the list says revoked.
+  await hostChanges(
+    page,
+    `host.revokeError = "IPC connection lost"; host.revokeApplies = true;`,
+  );
+  const listsBefore = (await calls(page)).filter(
+    ([c]) => c === "server_terminals",
+  ).length;
+  await row.locator("[data-server-revoke]").click();
+  await confirm.locator("[data-server-revoke-yes]").click();
+  const checked = list.locator("[data-server-revoke-checked]");
+  await expect(checked).toContainText("答えを確かめられませんでした");
+  await expect(checked).toContainText("失効済みです");
+  await expect(row).toHaveAttribute("data-revoked", "true");
+  expect(
+    (await calls(page)).filter(([c]) => c === "server_terminals").length,
+  ).toBeGreaterThan(listsBefore);
+  await expect(list.locator("[data-server-revoke-done]")).toHaveCount(0);
+
+  // Lost before the server revoked: the list says still valid.
+  await hostChanges(
+    page,
+    `host.terminals.push({ id: "t-c", name: "C 端末", registeredAtMs: Date.now(), revokedAtMs: null, connections: 0 });
+     host.revokeError = { code: "unreachable", message: "x" }; host.revokeApplies = false;`,
+  );
+  const rowC = list.locator('[data-server-terminal="t-c"]');
+  await rowC.locator("[data-server-revoke]").click();
+  await confirm.locator("[data-server-revoke-yes]").click();
+  await expect(checked).toContainText("「C 端末」");
+  await expect(checked).toContainText("まだ有効で、失効は効いていません");
+  await expect(rowC).toHaveAttribute("data-revoked", "false");
 });

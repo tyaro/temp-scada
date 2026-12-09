@@ -16,6 +16,8 @@
     modeText,
     needsRegistration,
     operationErrorText,
+    revokeCheckedText,
+    revokeOutcomeUnknown,
     registrationIssue,
     sortTerminals,
     terminalStateText,
@@ -142,6 +144,11 @@
   let revokeDone = $state<{ id: string; name: string; text: string } | null>(
     null,
   );
+  /**
+   * 失効の答えを確かめられなかったとき、読み直した一覧で見た状態の文
+   * （#530 オーナー: 成否を断定せず、もう一度の失効も促さない）。
+   */
+  let revokeChecked = $state<string | null>(null);
 
   // 共有の端末の登録の欄。
   let enrollCode = $state("");
@@ -189,6 +196,7 @@
       confirming = null;
       revokeIssue = null;
       revokeDone = null;
+      revokeChecked = null;
       enrollCode = "";
       enrollIssue = null;
       enrolled = null;
@@ -227,14 +235,32 @@
     revoking = true;
     revokeIssue = null;
     revokeDone = null;
+    revokeChecked = null;
+    const name = terminals?.find((t) => t.id === id)?.name ?? id;
     try {
       const answer = await settings.revoke(id);
-      const name = terminals?.find((t) => t.id === id)?.name ?? id;
       revokeDone = { id, name, text: revocationText(answer) };
       confirming = null;
       void loadTerminals();
     } catch (error) {
-      revokeIssue = operationErrorText("revoke", error);
+      if (!revokeOutcomeUnknown(error)) {
+        revokeIssue = operationErrorText("revoke", error);
+        return;
+      }
+      // 答えを確かめられない: 一覧を読み直して、この端末の状態を出す。
+      confirming = null;
+      const mine = ++terminalsGeneration;
+      let list: TerminalInfo[] | null = null;
+      try {
+        list = await host.terminals();
+      } catch {
+        list = null;
+      }
+      if (mine === terminalsGeneration && list) {
+        terminals = sortTerminals(list);
+        terminalsIssue = null;
+      }
+      revokeChecked = revokeCheckedText(name, id, list);
     } finally {
       revoking = false;
     }
@@ -434,6 +460,13 @@
         <h3>登録した端末</h3>
         {#if revokeDone}<p class="notice" role="status" data-server-revoke-done>
             「{revokeDone.name}」を{revokeDone.text}
+          </p>{/if}
+        {#if revokeChecked}<p
+            class="notice"
+            role="status"
+            data-server-revoke-checked
+          >
+            {revokeChecked}
           </p>{/if}
         {#if terminalsIssue}<p class="notice" role="alert">
             {terminalsIssue}

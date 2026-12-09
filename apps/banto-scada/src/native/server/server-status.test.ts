@@ -12,6 +12,8 @@ import {
   expiryText,
   needsRegistration,
   operationErrorText,
+  revokeCheckedText,
+  revokeOutcomeUnknown,
   registrationIssue,
   SERVER_STATUS_CHANGED_EVENT,
   sortTerminals,
@@ -442,6 +444,53 @@ describe("the terminals of the server (S9b-3b2)", () => {
       operationErrorText("register", { code: "enrollment_refused" }),
     ).toContain("新しい符号");
     expect(operationErrorText("issue", "editorOnly")).toContain("Editor");
+  });
+
+  it("a revocation that could not store the list says the terminal stays valid (#530 owner)", () => {
+    const text = operationErrorText("revoke", {
+      code: "storage_failed",
+      message: "x",
+    });
+    expect(text).toContain("失効できませんでした。端末は有効のままです");
+    expect(text).toContain("書込み権限・空き容量");
+    expect(text).toContain("失効させ直して");
+    expect(revokeOutcomeUnknown({ code: "storage_failed" })).toBe(false);
+  });
+
+  it("a revocation whose answer is unknown is checked against the list, not asserted (#530 owner)", () => {
+    for (const known of [
+      "unknown_terminal",
+      "not_embedded",
+      "server_stopped",
+      "editorOnly",
+    ])
+      expect(revokeOutcomeUnknown({ code: known }), known).toBe(false);
+    expect(revokeOutcomeUnknown({ code: "unreachable" })).toBe(true);
+    expect(revokeOutcomeUnknown("IPC connection lost")).toBe(true);
+    expect(revokeOutcomeUnknown(new Error("x"))).toBe(true);
+    expect(revokeOutcomeUnknown({ code: "from_the_future" })).toBe(true);
+
+    const row = (revokedAtMs: number | null) => ({
+      id: "t-b",
+      name: "B 端末",
+      registeredAtMs: 0,
+      revokedAtMs,
+      connections: 0,
+    });
+    const active = revokeCheckedText("B 端末", "t-b", [row(null)]);
+    expect(active).toContain("答えを確かめられませんでした");
+    expect(active).toContain("まだ有効で、失効は効いていません");
+    const revoked = revokeCheckedText("B 端末", "t-b", [row(Date.now())]);
+    expect(revoked).toContain("失効済みです");
+    expect(revoked).not.toContain("有効");
+    for (const text of [
+      revokeCheckedText("B 端末", "t-b", null),
+      revokeCheckedText("B 端末", "t-b", []),
+    ]) {
+      expect(text).toContain("失効が効いたかは分かりません");
+      // 成否が分からないまま、もう一度の失効を促さない。
+      expect(text).not.toMatch(/失効させ(直|て)/);
+    }
   });
 
   it("lists connected, then idle, then revoked terminals", () => {
