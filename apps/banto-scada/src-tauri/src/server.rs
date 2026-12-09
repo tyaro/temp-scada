@@ -496,25 +496,37 @@ pub async fn server_pairing_state(
     })
 }
 
-/// The user saw the same number on both screens.
+/// The user saw the same number on both screens of the pairing `attempt`
+/// (the `attempt` of the view the screen shows). Another pairing (the one
+/// shown was replaced) is left as it is: `pairing_unknown`.
 #[tauri::command]
 pub async fn server_pairing_confirm(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    attempt: u64,
 ) -> Result<PairingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
-    server.pairings()?.confirm().await.map_err(Guarded::Inner)
+    server
+        .pairings()?
+        .confirm(attempt)
+        .await
+        .map_err(Guarded::Inner)
 }
 
-/// The user cancelled, or the window closed.
+/// The user cancelled the pairing `attempt`, or the window closed. Another
+/// pairing is left as it is (`pairing_unknown`).
 #[tauri::command]
 pub async fn server_pairing_cancel(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    attempt: u64,
 ) -> Result<(), Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
-    server.pairings()?.cancel().await;
-    Ok(())
+    server
+        .pairings()?
+        .cancel(attempt)
+        .await
+        .map_err(Guarded::Inner)
 }
 
 fn guarded_host_error(server: &ServerHost) -> Guarded<ServerError> {

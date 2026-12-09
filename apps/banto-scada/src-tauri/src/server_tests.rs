@@ -485,7 +485,12 @@ fn a_terminal_pairs_with_the_server_and_connects_at_the_next_start() {
             setting_before
         );
 
-        let done = invoke(&b, "server_pairing_confirm", json!({})).unwrap();
+        let done = invoke(
+            &b,
+            "server_pairing_confirm",
+            json!({"attempt": started["attempt"]}),
+        )
+        .unwrap();
         assert_eq!(done["phase"], json!("registered"), "{done}");
         let id = done["terminalId"].clone();
         let stored = invoke(&b, "server_connection_get", json!({})).unwrap();
@@ -500,6 +505,72 @@ fn a_terminal_pairs_with_the_server_and_connects_at_the_next_start() {
     let listed = invoke(&a, "server_terminals", json!({})).unwrap();
     assert_eq!(status(&b)["terminalId"], listed[0]["id"]);
     assert_eq!(listed[0]["name"], json!("B 端末"));
+    tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
+    tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
+}
+
+/// #529: confirming and cancelling name the pairing the screen shows. After
+/// it was replaced (cancelled and asked again), the old screen's `attempt`
+/// changes nothing on the new pairing; the new one's does.
+#[test]
+fn an_old_screen_neither_confirms_nor_cancels_the_pairing_that_replaced_it() {
+    let a_dir = TempDir::new();
+    let (a_app, a) = app(&a_dir, AppMode::Editor, "editor");
+    let url = status(&a)["server"]["listen"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let b_dir = TempDir::new();
+    let (b_app, b) = app(&b_dir, AppMode::Editor, "editor");
+    let start = || {
+        invoke(
+            &b,
+            "server_pairing_start",
+            json!({"url": url, "name": "B 端末"}),
+        )
+        .unwrap()
+    };
+    let first = start();
+    invoke(
+        &b,
+        "server_pairing_cancel",
+        json!({"attempt": first["attempt"]}),
+    )
+    .unwrap();
+    let second = start();
+    assert_ne!(first["attempt"], second["attempt"], "{first} {second}");
+    a_app
+        .state::<ServerHost>()
+        .approve_first_pairing_for_tests();
+    let read = || invoke(&b, "server_pairing_state", json!({})).unwrap()["pairing"].clone();
+    let before = read();
+    assert_eq!(before["phase"], json!("comparing"), "{before}");
+    assert_eq!(before["serverState"], json!("approved"));
+
+    let old = json!({"attempt": first["attempt"]});
+    let refused = invoke(&b, "server_pairing_confirm", old.clone()).unwrap_err();
+    assert_eq!(refused["code"], json!("pairing_unknown"), "{refused}");
+    assert_eq!(read(), before, "not confirmed");
+    let refused = invoke(&b, "server_pairing_cancel", old).unwrap_err();
+    assert_eq!(refused["code"], json!("pairing_unknown"), "{refused}");
+    assert_eq!(read(), before, "not cancelled");
+    assert_eq!(before["attempt"], second["attempt"]);
+    assert_eq!(before["number"], second["number"]);
+
+    let done = invoke(
+        &b,
+        "server_pairing_confirm",
+        json!({"attempt": second["attempt"]}),
+    )
+    .unwrap();
+    assert_eq!(done["phase"], json!("registered"), "{done}");
+    invoke(
+        &b,
+        "server_pairing_cancel",
+        json!({"attempt": second["attempt"]}),
+    )
+    .unwrap();
+    assert!(invoke(&b, "server_pairing_state", json!({})).unwrap()["pairing"].is_null());
     tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
     tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
 }

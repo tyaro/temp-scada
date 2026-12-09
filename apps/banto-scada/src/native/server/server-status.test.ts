@@ -275,6 +275,7 @@ describe("the pairing (段階 3 A2)", () => {
   it("calls the four commands with their argument names", async () => {
     const calls: unknown[] = [];
     const view = {
+      attempt: 7,
       phase: "comparing",
       number: "012345",
       serverName: "server-1",
@@ -292,13 +293,13 @@ describe("the pairing (段階 3 A2)", () => {
     );
     expect(await pairing.start("https://192.168.0.10:8740", "B")).toEqual(view);
     expect(await pairing.state()).toEqual({ pairing: view });
-    expect(await pairing.confirm()).toEqual(view);
-    await pairing.cancel();
+    expect(await pairing.confirm(view.attempt)).toEqual(view);
+    await pairing.cancel(view.attempt);
     expect(calls).toEqual([
       ["server_pairing_start", { url: "https://192.168.0.10:8740", name: "B" }],
       ["server_pairing_state", undefined],
-      ["server_pairing_confirm", undefined],
-      ["server_pairing_cancel", undefined],
+      ["server_pairing_confirm", { attempt: 7 }],
+      ["server_pairing_cancel", { attempt: 7 }],
     ]);
     expect(
       createServerSettingsHost(async <T>() => null as T).pairing,

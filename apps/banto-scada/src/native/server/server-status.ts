@@ -258,6 +258,11 @@ export type PairingServerState =
 
 /** `server_pairing_start`・`_state`・`_confirm` の申し込み（Rust の `PairingView`）。 */
 export interface PairingView {
+  /**
+   * 端末の中だけの申し込みの世代（申し込みごとに新しい。server へは送らない）。
+   * 一致と中止はこれを渡し、差し替わった申し込みには効かない（`pairing_unknown`）。
+   */
+  attempt: number;
   phase: PairingPhase;
   /** 0 を前に補った 6 桁。画面は {@link formatPairingNumber} で 3 桁ずつ。 */
   number: string;
@@ -294,10 +299,13 @@ export interface PairingHost {
   start(url: string, name: string): Promise<PairingView>;
   /** server の状態を読む（1 秒ごと）。 */
   state(): Promise<PairingSnapshot>;
-  /** 利用者が「server の画面と一致」を押した。 */
-  confirm(): Promise<PairingView>;
-  /** 中止・窓を閉じた。 */
-  cancel(): Promise<void>;
+  /**
+   * 利用者が画面の申し込み（`attempt`）で「server の画面と一致」を押した。
+   * 申し込みが差し替わっていれば何も変えず `pairing_unknown`。
+   */
+  confirm(attempt: number): Promise<PairingView>;
+  /** 画面の申し込み（`attempt`）の中止・窓を閉じた。差し替わっていれば同上。 */
+  cancel(attempt: number): Promise<void>;
 }
 
 export function createPairingHost(invoke: Invoke): PairingHost {
@@ -305,9 +313,10 @@ export function createPairingHost(invoke: Invoke): PairingHost {
     start: (url, name) =>
       invoke<PairingView>("server_pairing_start", { url, name }),
     state: () => invoke<PairingSnapshot>("server_pairing_state"),
-    confirm: () => invoke<PairingView>("server_pairing_confirm"),
-    cancel: async () => {
-      await invoke("server_pairing_cancel");
+    confirm: (attempt) =>
+      invoke<PairingView>("server_pairing_confirm", { attempt }),
+    cancel: async (attempt) => {
+      await invoke("server_pairing_cancel", { attempt });
     },
   };
 }

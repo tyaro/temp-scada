@@ -446,8 +446,8 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
             json!({"url": "http://127.0.0.1:1", "name": "B"}),
         ),
         ("server_pairing_state", json!({})),
-        ("server_pairing_confirm", json!({})),
-        ("server_pairing_cancel", json!({})),
+        ("server_pairing_confirm", json!({"attempt": 1})),
+        ("server_pairing_cancel", json!({"attempt": 1})),
     ];
     let named: BTreeSet<&str> = calls.iter().map(|(name, _)| *name).collect();
     assert_eq!(named, EDITOR_ONLY.iter().copied().collect());
