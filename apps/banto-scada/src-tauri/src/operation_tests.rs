@@ -759,6 +759,7 @@ fn save_shared(dir: &TempDir) {
             url: "http://127.0.0.1:9".into(),
             service_id: scada_server::ServiceId::generate(),
             certificate_fingerprint: None,
+            terminal_id: None,
         },
     )
     .unwrap();
@@ -919,6 +920,7 @@ fn a_shared_terminal_checks_its_writes_through_the_server_without_a_hub_record()
             url,
             service_id: service_id.parse().unwrap(),
             certificate_fingerprint: None,
+            terminal_id: None,
         },
     )
     .unwrap();

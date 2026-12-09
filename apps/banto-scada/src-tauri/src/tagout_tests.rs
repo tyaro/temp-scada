@@ -110,6 +110,7 @@ fn a_shared_terminal_reads_the_tags_of_its_server_with_its_key() {
             url,
             service_id,
             certificate_fingerprint: None,
+            terminal_id: None,
         },
     )
     .unwrap();

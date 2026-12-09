@@ -631,7 +631,9 @@ impl ValueStream for HttpValues {
     }
 }
 
-async fn read_json<T: DeserializeOwned>(response: reqwest::Response) -> Result<T, ServerError> {
+pub(crate) async fn read_json<T: DeserializeOwned>(
+    response: reqwest::Response,
+) -> Result<T, ServerError> {
     let status = response.status();
     let body = response.bytes().await.map_err(unreachable)?;
     if status == StatusCode::OK {
@@ -721,6 +723,6 @@ fn write_uncertain(e: impl std::fmt::Display) -> ServerError {
     )
 }
 
-fn unreachable(e: impl std::fmt::Display) -> ServerError {
+pub(crate) fn unreachable(e: impl std::fmt::Display) -> ServerError {
     ServerError::new(ErrorCode::Unreachable, e.to_string())
 }

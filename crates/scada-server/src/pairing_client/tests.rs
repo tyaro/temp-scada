@@ -1,0 +1,598 @@
+//! The terminal's side of a pairing (段階 3 A2, design §5.4.10 の A2 の受入):
+//! with the real core, with a fake server that approves at once and hands
+//! the key before the confirmation, and with keys and settings that fail.
+
+use std::io;
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::http::{Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
+use tokio::net::TcpListener;
+use tokio_rustls::TlsAcceptor;
+
+use super::*;
+use crate::core::{ServerConfig, ServerCore};
+use crate::http_client::HttpClient;
+use crate::lan::LanListen;
+use crate::launch::{
+    load_connection_setting, save_connection_setting, ConnectionSetting, EmbeddedHost, HostPaths,
+    NoServiceHost, SharedTarget, TerminalServerState, CONNECTION_FILE,
+};
+use crate::link::{KeyName, LinkState, TerminalKeyStore};
+use crate::listen::{LanListener, Listener};
+use crate::pairing_keys::tests::{FakeKeys, TempDir};
+use crate::pairing_keys::{StopAt, KEY_NOTE_FILE};
+use crate::terminals::TerminalKey;
+use crate::tls::ServerIdentity;
+
+// ---- the real core ----
+
+struct Server {
+    core: ServerCore,
+    url: String,
+    _listener: Option<Listener>,
+    _lan: Option<LanListener>,
+    _profile: TempDir,
+}
+
+async fn loopback_server() -> Server {
+    let profile = TempDir::new("pairing-core");
+    let core = ServerCore::start(ServerConfig::new(&profile.0)).unwrap();
+    let listener = Listener::bind(&core, 0).await.unwrap();
+    Server {
+        url: listener.url().to_owned(),
+        core,
+        _listener: Some(listener),
+        _lan: None,
+        _profile: profile,
+    }
+}
+
+async fn lan_server() -> (Server, CertificateFingerprint) {
+    let profile = TempDir::new("pairing-lan");
+    let core = ServerCore::start(ServerConfig::new(&profile.0)).unwrap();
+    let fingerprint = core
+        .set_lan_listen(LanListen {
+            enabled: true,
+            address: std::net::Ipv4Addr::LOCALHOST.into(),
+            port: 0,
+        })
+        .unwrap()
+        .unwrap();
+    let lan = LanListener::bind(&core).await.unwrap();
+    let server = Server {
+        url: lan.url().to_owned(),
+        core,
+        _listener: None,
+        _lan: Some(lan),
+        _profile: profile,
+    };
+    (server, fingerprint)
+}
+
+/// The terminal's pairings over `dir` and `keys`, on the real clock.
+fn terminal(dir: &Path, keys: &Arc<FakeKeys>) -> TerminalPairings {
+    TerminalPairings::new(dir.to_path_buf(), keys.clone())
+}
+
+/// Pairs with the real core: the numbers match, the server's operator
+/// approves, the terminal's user confirms.
+async fn pair(pairings: &TerminalPairings, server: &Server, name: &str) -> PairingView {
+    let view = pairings.start(&server.url, name, None).await.unwrap();
+    assert_eq!(view.phase, PairingPhase::Comparing);
+    let shown = server.core.pairings().unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].number, view.number, "both screens show one number");
+    assert_eq!(view.service_short, short_id(&server.core.service_id()));
+    server.core.approve_pairing(shown[0].pairing_id).unwrap();
+    // The server's approval alone does not register.
+    let waiting = pairings.state().await.unwrap();
+    assert_eq!(waiting.phase, PairingPhase::Comparing);
+    assert_eq!(waiting.server_state, PairingState::Approved);
+    pairings.confirm().await.unwrap()
+}
+
+/// Starts the terminal again from `dir` and `keys`: the registration its
+/// link reads, once connected (or `None` when it does not connect).
+async fn next_start(dir: &Path, keys: &Arc<FakeKeys>) -> (EmbeddedHost, Option<TerminalId>) {
+    let paths = HostPaths {
+        terminal_dir: dir.to_path_buf(),
+        profile_dir: dir.join("server"),
+    };
+    let mut host = EmbeddedHost::launch(&paths, &NoServiceHost);
+    host.start_services(keys.clone(), 0).await;
+    let mut link = host.link_state().expect("a shared terminal");
+    let connected = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if *link.borrow_and_update() == LinkState::Connected {
+                return;
+            }
+            link.changed().await.unwrap();
+        }
+    })
+    .await;
+    let status = host.status().await;
+    let id = connected
+        .ok()
+        .filter(|_| status.state == TerminalServerState::Connected)
+        .and(status.terminal_id);
+    (host, id)
+}
+
+fn stored_key_name(dir: &Path) -> Option<KeyName> {
+    load_connection_setting(dir).unwrap().key_name()
+}
+
+/// A terminal registered before with an enrollment code: the setting
+/// without `terminalId` and the key under the account `<serviceId>`.
+async fn legacy_registration(server: &Server, dir: &Path, keys: &FakeKeys) -> TerminalId {
+    let target = SharedTarget {
+        url: server.url.clone(),
+        service_id: server.core.service_id(),
+        certificate_fingerprint: None,
+    };
+    let code = server.core.issue_enrollment_code().unwrap();
+    let answer = HttpClient::new(&target)
+        .unwrap()
+        .register(&code, "old")
+        .await
+        .unwrap();
+    keys.set(
+        &KeyName::from(server.core.service_id()),
+        &StoredRegistration {
+            terminal_id: answer.terminal_id,
+            terminal_key: answer.terminal_key,
+        },
+    )
+    .unwrap();
+    save_connection_setting(
+        dir,
+        &ConnectionSetting::Shared {
+            url: server.url.clone(),
+            service_id: server.core.service_id(),
+            certificate_fingerprint: None,
+            terminal_id: None,
+        },
+    )
+    .unwrap();
+    answer.terminal_id
+}
+
+#[tokio::test]
+async fn a_pairing_with_the_core_stores_the_pair_and_the_next_start_connects() {
+    let server = loopback_server().await;
+    let dir = TempDir::new("pairing-ok");
+    let keys = Arc::new(FakeKeys::default());
+    let pairings = terminal(&dir.0, &keys);
+    let done = pair(&pairings, &server, "panel-1").await;
+    assert_eq!(done.phase, PairingPhase::Registered, "{done:?}");
+    let id = done.terminal_id.unwrap();
+    assert_eq!(server.core.terminals().unwrap()[0].id, id);
+    let setting = load_connection_setting(&dir.0).unwrap();
+    assert_eq!(
+        setting,
+        ConnectionSetting::Shared {
+            url: server.url.clone(),
+            service_id: server.core.service_id(),
+            certificate_fingerprint: None,
+            terminal_id: Some(id),
+        }
+    );
+    assert_eq!(
+        keys.names(),
+        vec![KeyName::new(server.core.service_id(), id)]
+    );
+    assert!(!dir.0.join(KEY_NOTE_FILE).exists());
+    let (_host, connected) = next_start(&dir.0, &keys).await;
+    assert_eq!(connected, Some(id));
+}
+
+#[tokio::test]
+async fn a_lan_pairing_keeps_the_received_fingerprint() {
+    let (server, fingerprint) = lan_server().await;
+    let dir = TempDir::new("pairing-lan-ok");
+    let keys = Arc::new(FakeKeys::default());
+    let pairings = terminal(&dir.0, &keys);
+    let done = pair(&pairings, &server, "panel-2").await;
+    assert_eq!(done.phase, PairingPhase::Registered, "{done:?}");
+    match load_connection_setting(&dir.0).unwrap() {
+        ConnectionSetting::Shared {
+            certificate_fingerprint,
+            terminal_id,
+            ..
+        } => {
+            assert_eq!(certificate_fingerprint, Some(fingerprint));
+            assert_eq!(terminal_id, done.terminal_id);
+        }
+        other => panic!("{other:?}"),
+    }
+    let (_host, connected) = next_start(&dir.0, &keys).await;
+    assert_eq!(connected, done.terminal_id);
+}
+
+#[tokio::test]
+async fn a_terminal_connected_to_the_same_server_does_not_pair() {
+    let server = loopback_server().await;
+    let dir = TempDir::new("pairing-already");
+    let keys = Arc::new(FakeKeys::default());
+    let error = terminal(&dir.0, &keys)
+        .start(&server.url, "panel-1", Some(server.core.service_id()))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::AlreadyRegistered);
+    assert!(server.core.pairings().unwrap().is_empty());
+    assert!(!dir.0.join(CONNECTION_FILE).exists());
+}
+
+// ---- a fake server ----
+
+/// A server that approves at once and answers `answer` to every read of
+/// the pairing, recording every request it receives.
+struct Fake {
+    paths: Mutex<Vec<String>>,
+    started: PairingStarted,
+    reveal: PairingStatus,
+    answer: PairingStatus,
+}
+
+fn status(state: PairingState, key: bool) -> PairingStatus {
+    PairingStatus {
+        state,
+        terminal_confirmed: false,
+        seconds_left: 9_999,
+        reason: None,
+        terminal_id: key.then(TerminalId::generate),
+        terminal_key: key.then(|| TerminalKey::new("early-key")),
+    }
+}
+
+impl Fake {
+    fn new(reveal: PairingStatus, answer: PairingStatus) -> Arc<Self> {
+        Arc::new(Self {
+            paths: Mutex::new(Vec::new()),
+            started: PairingStarted {
+                pairing_id: PairingId::generate(),
+                pairing_token: PairingToken::new("t".repeat(64)),
+                server_nonce: PairingBytes([7; 32]),
+                service_id: ServiceId::generate(),
+                server_name: "fake".into(),
+                // Longer than the terminal's 2 minutes: not believed.
+                expires_in_secs: 3_600,
+            },
+            reveal,
+            answer,
+        })
+    }
+
+    fn paths(&self) -> Vec<String> {
+        self.paths.lock().unwrap().clone()
+    }
+
+    fn router(self: &Arc<Self>) -> Router {
+        Router::new().fallback(fake).with_state(self.clone())
+    }
+}
+
+async fn fake(State(fake): State<Arc<Fake>>, method: Method, uri: Uri) -> Response {
+    let path = uri.path().to_owned();
+    fake.paths.lock().unwrap().push(format!("{method} {path}"));
+    let pairing = format!("{PAIRINGS_PATH}/{}", fake.started.pairing_id);
+    if method == Method::POST && path == PAIRINGS_PATH {
+        Json(fake.started.clone()).into_response()
+    } else if path == format!("{pairing}/reveal") {
+        Json(fake.reveal.clone()).into_response()
+    } else if path == format!("{pairing}/cancel") {
+        Json(status(PairingState::Cancelled, false)).into_response()
+    } else if path == pairing || path == format!("{pairing}/confirm") {
+        Json(fake.answer.clone()).into_response()
+    } else {
+        StatusCode::NOT_FOUND.into_response()
+    }
+}
+
+async fn serve_fake(fake: &Arc<Fake>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let router = fake.router();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    url
+}
+
+/// Nothing was stored, and the server received only the pairing's routes.
+fn nothing_kept(dir: &Path, keys: &FakeKeys, fake: &Fake) {
+    assert!(!dir.join(CONNECTION_FILE).exists());
+    assert!(!dir.join(KEY_NOTE_FILE).exists());
+    assert!(keys.names().is_empty());
+    let paths = fake.paths();
+    assert!(!paths.is_empty());
+    for path in &paths {
+        let route = path.split_once(' ').unwrap().1;
+        assert!(
+            route.starts_with(PAIRINGS_PATH),
+            "{route} was sent before the confirmation"
+        );
+    }
+    for keyed in ["events", "values", "writes", "hub", "tagout", "status"] {
+        assert!(
+            !paths.iter().any(|p| p.contains(keyed)),
+            "{keyed} was sent: {paths:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_key_with_the_reveal_drops_the_pairing() {
+    let fake = Fake::new(
+        status(PairingState::Approved, true),
+        status(PairingState::Registered, true),
+    );
+    let url = serve_fake(&fake).await;
+    let dir = TempDir::new("pairing-early");
+    let keys = Arc::new(FakeKeys::default());
+    let pairings = terminal(&dir.0, &keys);
+    let view = pairings.start(&url, "panel-1", None).await.unwrap();
+    assert_eq!(view.phase, PairingPhase::Failed);
+    assert_eq!(view.error.unwrap().code, ErrorCode::PairingProtocol);
+    // Ended: confirming afterwards sends nothing and keeps nothing.
+    let after = pairings.confirm().await.unwrap();
+    assert_eq!(after.phase, PairingPhase::Failed);
+    nothing_kept(&dir.0, &keys, &fake);
+}
+
+#[tokio::test]
+async fn a_registered_answer_before_the_confirmation_drops_the_pairing() {
+    let fake = Fake::new(
+        status(PairingState::Approved, false),
+        status(PairingState::Registered, true),
+    );
+    let url = serve_fake(&fake).await;
+    let dir = TempDir::new("pairing-early-read");
+    let keys = Arc::new(FakeKeys::default());
+    let pairings = terminal(&dir.0, &keys);
+    let view = pairings.start(&url, "panel-1", None).await.unwrap();
+    assert_eq!(view.phase, PairingPhase::Comparing);
+    assert_eq!(view.server_state, PairingState::Approved);
+    let read = pairings.state().await.unwrap();
+    assert_eq!(read.phase, PairingPhase::Failed);
+    assert_eq!(read.error.unwrap().code, ErrorCode::PairingProtocol);
+    nothing_kept(&dir.0, &keys, &fake);
+}
+
+#[tokio::test]
+async fn the_terminals_clock_ends_the_pairing_after_2_minutes() {
+    let fake = Fake::new(
+        status(PairingState::AwaitingApproval, false),
+        status(PairingState::AwaitingApproval, false),
+    );
+    let url = serve_fake(&fake).await;
+    let dir = TempDir::new("pairing-clock");
+    let keys = Arc::new(FakeKeys::default());
+    let start = Instant::now();
+    let now = Arc::new(Mutex::new(start));
+    let clock = now.clone();
+    let pairings = terminal(&dir.0, &keys).with_clock(Arc::new(move || *clock.lock().unwrap()));
+    let view = pairings.start(&url, "panel-1", None).await.unwrap();
+    assert_eq!(view.seconds_left, 120);
+    *now.lock().unwrap() = start + Duration::from_secs(119);
+    let open = pairings.state().await.unwrap();
+    assert_eq!(open.phase, PairingPhase::Comparing);
+    assert_eq!(open.seconds_left, 1);
+    *now.lock().unwrap() = start + PAIRING_LIFETIME;
+    let over = pairings.state().await.unwrap();
+    assert_eq!(over.phase, PairingPhase::Failed);
+    assert_eq!(over.error.unwrap().code, ErrorCode::PairingExpired);
+    assert_eq!(over.seconds_left, 0);
+    let cancel = format!("POST {PAIRINGS_PATH}/{}/cancel", fake.started.pairing_id);
+    assert!(fake.paths().contains(&cancel));
+    nothing_kept(&dir.0, &keys, &fake);
+}
+
+/// A TLS listener whose certificate the test replaces.
+struct SwapTls {
+    tcp: TcpListener,
+    config: Arc<Mutex<Arc<rustls::ServerConfig>>>,
+}
+
+impl axum::serve::Listener for SwapTls {
+    type Io = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
+    type Addr = std::net::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            let Ok((tcp, addr)) = self.tcp.accept().await else {
+                continue;
+            };
+            let config = self.config.lock().unwrap().clone();
+            if let Ok(tls) = TlsAcceptor::from(config).accept(tcp).await {
+                return (tls, addr);
+            }
+        }
+    }
+
+    fn local_addr(&self) -> io::Result<Self::Addr> {
+        self.tcp.local_addr()
+    }
+}
+
+#[tokio::test]
+async fn another_certificate_mid_way_drops_the_pairing() {
+    let (first, second) = (TempDir::new("cert-a"), TempDir::new("cert-b"));
+    let a = ServerIdentity::replace(&first.0).unwrap();
+    let b = ServerIdentity::replace(&second.0).unwrap();
+    let config = Arc::new(Mutex::new(a.server_config().unwrap()));
+    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}", tcp.local_addr().unwrap());
+    let fake = Fake::new(
+        status(PairingState::AwaitingApproval, false),
+        status(PairingState::Approved, false),
+    );
+    let router = fake.router();
+    let listener = SwapTls {
+        tcp,
+        config: config.clone(),
+    };
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let dir = TempDir::new("pairing-cert");
+    let keys = Arc::new(FakeKeys::default());
+    let pairings = terminal(&dir.0, &keys);
+    let view = pairings.start(&url, "panel-1", None).await.unwrap();
+    assert_eq!(view.phase, PairingPhase::Comparing);
+    assert_eq!(view.number.len(), 6);
+    assert_eq!(view.server_name, "fake");
+    assert_eq!(
+        pairings.state().await.unwrap().phase,
+        PairingPhase::Comparing
+    );
+
+    *config.lock().unwrap() = b.server_config().unwrap();
+    let read = pairings.state().await.unwrap();
+    assert_eq!(read.phase, PairingPhase::Failed);
+    assert_eq!(read.error.unwrap().code, ErrorCode::CertificateMismatch);
+    // Ended: the user's confirmation is not sent to the new certificate.
+    let sent = fake.paths().len();
+    let after = pairings.confirm().await.unwrap();
+    assert_eq!(after.phase, PairingPhase::Failed);
+    assert_eq!(fake.paths().len(), sent);
+    nothing_kept(&dir.0, &keys, &fake);
+}
+
+// ---- the key and the setting with an old registration ----
+
+#[tokio::test]
+async fn a_key_that_cannot_be_kept_leaves_the_old_pair() {
+    let server = loopback_server().await;
+    let dir = TempDir::new("pairing-set-fails");
+    let keys = Arc::new(FakeKeys::default());
+    let old = legacy_registration(&server, &dir.0, &keys).await;
+    keys.refuse_set.store(true, Ordering::SeqCst);
+    let done = pair(&terminal(&dir.0, &keys), &server, "panel-1").await;
+    assert_eq!(done.phase, PairingPhase::Failed);
+    let error = done.error.unwrap();
+    assert_eq!(error.code, ErrorCode::StorageFailed);
+    let new = error.terminal_id.unwrap();
+    assert!(error.message.contains(&short_id(&new)), "{}", error.message);
+    assert_eq!(done.terminal_id, Some(new));
+    assert_eq!(keys.names(), vec![KeyName::from(server.core.service_id())]);
+    assert_eq!(
+        stored_key_name(&dir.0),
+        Some(KeyName::from(server.core.service_id()))
+    );
+    assert!(!dir.0.join(KEY_NOTE_FILE).exists());
+    let (host, connected) = next_start(&dir.0, &keys).await;
+    assert_eq!(connected, Some(old));
+    assert_eq!(host.unfinished_registration(), None);
+}
+
+#[tokio::test]
+async fn a_setting_that_cannot_be_saved_removes_the_new_key() {
+    let server = loopback_server().await;
+    let dir = TempDir::new("pairing-save-fails");
+    let keys = Arc::new(FakeKeys::default());
+    let old = legacy_registration(&server, &dir.0, &keys).await;
+    // The setting's temporary file cannot be written.
+    std::fs::create_dir_all(dir.0.join("server-connection.json.tmp")).unwrap();
+    let done = pair(&terminal(&dir.0, &keys), &server, "panel-1").await;
+    assert_eq!(done.phase, PairingPhase::Failed);
+    let error = done.error.unwrap();
+    assert_eq!(error.code, ErrorCode::StorageFailed);
+    assert!(error
+        .message
+        .contains(&short_id(&error.terminal_id.unwrap())));
+    assert_eq!(keys.names(), vec![KeyName::from(server.core.service_id())]);
+    assert!(!dir.0.join(KEY_NOTE_FILE).exists());
+    std::fs::remove_dir(dir.0.join("server-connection.json.tmp")).unwrap();
+    let (_host, connected) = next_start(&dir.0, &keys).await;
+    assert_eq!(connected, Some(old));
+}
+
+#[tokio::test]
+async fn a_stop_between_the_key_and_the_setting_keeps_the_old_pair() {
+    let server = loopback_server().await;
+    let dir = TempDir::new("pairing-stop-key");
+    let keys = Arc::new(FakeKeys::default());
+    let old = legacy_registration(&server, &dir.0, &keys).await;
+    let storage = PairingStorage::new(dir.0.clone(), keys.clone()).stopping_at(StopAt::AfterKey);
+    let pairings = TerminalPairings::with_storage(storage);
+    let done = pair(&pairings, &server, "panel-1").await;
+    let new = done.terminal_id.unwrap();
+    assert_eq!(keys.names().len(), 2);
+    assert!(dir.0.join(KEY_NOTE_FILE).exists());
+
+    let (host, connected) = next_start(&dir.0, &keys).await;
+    assert_eq!(connected, Some(old));
+    assert_eq!(keys.names(), vec![KeyName::from(server.core.service_id())]);
+    assert!(!dir.0.join(KEY_NOTE_FILE).exists());
+    // The registration the server holds is named once, to be revoked.
+    assert_eq!(host.unfinished_registration(), Some(new));
+}
+
+#[tokio::test]
+async fn a_stop_after_the_setting_keeps_the_new_pair() {
+    let server = loopback_server().await;
+    let dir = TempDir::new("pairing-stop-setting");
+    let keys = Arc::new(FakeKeys::default());
+    legacy_registration(&server, &dir.0, &keys).await;
+    let storage =
+        PairingStorage::new(dir.0.clone(), keys.clone()).stopping_at(StopAt::AfterSetting);
+    let done = pair(&TerminalPairings::with_storage(storage), &server, "panel-1").await;
+    let new = done.terminal_id.unwrap();
+    assert_eq!(keys.names().len(), 2);
+
+    let (host, connected) = next_start(&dir.0, &keys).await;
+    assert_eq!(connected, Some(new));
+    assert_eq!(
+        keys.names(),
+        vec![KeyName::new(server.core.service_id(), new)]
+    );
+    assert!(!dir.0.join(KEY_NOTE_FILE).exists());
+    assert_eq!(host.unfinished_registration(), None);
+}
+
+#[tokio::test]
+async fn a_pending_clean_up_stops_the_next_pairing_until_it_is_done() {
+    let server = loopback_server().await;
+    let dir = TempDir::new("pairing-pending");
+    let keys = Arc::new(FakeKeys::default());
+    let old = legacy_registration(&server, &dir.0, &keys).await;
+    keys.refuse_delete.store(true, Ordering::SeqCst);
+    let pairings = terminal(&dir.0, &keys);
+    let second = pair(&pairings, &server, "panel-1").await;
+    // Registered and switched; the old key could not be removed.
+    assert_eq!(second.phase, PairingPhase::Registered);
+    let note = std::fs::read(dir.0.join(KEY_NOTE_FILE)).unwrap();
+
+    let error = pairings
+        .start(&server.url, "panel-1", None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PairingCleanupPending);
+    assert_eq!(std::fs::read(dir.0.join(KEY_NOTE_FILE)).unwrap(), note);
+    // Not asked: the server shows no pairing.
+    assert!(server.core.pairings().unwrap().is_empty());
+    assert_eq!(keys.names().len(), 2);
+
+    keys.refuse_delete.store(false, Ordering::SeqCst);
+    let third = pair(&pairings, &server, "panel-1").await;
+    assert_eq!(third.phase, PairingPhase::Registered, "{third:?}");
+    let id = third.terminal_id.unwrap();
+    assert_eq!(
+        keys.names(),
+        vec![KeyName::new(server.core.service_id(), id)]
+    );
+    assert!(!keys
+        .names()
+        .contains(&KeyName::from(server.core.service_id())));
+    assert_ne!(Some(old), third.terminal_id);
+    let (_host, connected) = next_start(&dir.0, &keys).await;
+    assert_eq!(connected, Some(id));
+}

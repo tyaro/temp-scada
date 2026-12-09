@@ -171,6 +171,8 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         ErrorCode::UnknownEquipment | ErrorCode::PairingUnknown => StatusCode::NOT_FOUND,
         ErrorCode::PairingExpired => StatusCode::GONE,
         ErrorCode::PairingRefused | ErrorCode::PairingMismatch => StatusCode::CONFLICT,
+        // The terminal's own codes; the server never answers them.
+        ErrorCode::PairingProtocol | ErrorCode::PairingCleanupPending => StatusCode::CONFLICT,
         ErrorCode::PairingLocked => StatusCode::TOO_MANY_REQUESTS,
         ErrorCode::PairingBusy => StatusCode::SERVICE_UNAVAILABLE,
         ErrorCode::AuthUnavailable => StatusCode::FORBIDDEN,

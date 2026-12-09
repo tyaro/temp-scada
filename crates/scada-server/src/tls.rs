@@ -259,6 +259,20 @@ impl ServerIdentity {
 pub(crate) fn pinned_client_config(
     pin: CertificateFingerprint,
 ) -> Result<Arc<rustls::ClientConfig>, ServerError> {
+    client_config(Some(pin))
+}
+
+/// The TLS config of a pairing's first contact (段階 3 A2, design §5.4.3):
+/// any certificate is accepted (the handshake signature is still verified)
+/// and the caller records its fingerprint. No request is sent over it; every
+/// request after it is pinned to the recorded fingerprint.
+pub(crate) fn first_contact_client_config() -> Result<Arc<rustls::ClientConfig>, ServerError> {
+    client_config(None)
+}
+
+fn client_config(
+    pin: Option<CertificateFingerprint>,
+) -> Result<Arc<rustls::ClientConfig>, ServerError> {
     let provider = provider();
     let verifier = Arc::new(PinnedCertificate {
         pin,
@@ -277,10 +291,11 @@ pub(crate) fn pinned_client_config(
 /// Accepts the server's certificate when its fingerprint is the pinned one,
 /// whatever its name, issuer or dates: the pin is the trust (design §5.1).
 /// The handshake signature is still verified, so the server must hold the
-/// certificate's key.
+/// certificate's key. Without a pin (a pairing's first contact) every
+/// certificate is accepted.
 #[derive(Debug)]
 struct PinnedCertificate {
-    pin: CertificateFingerprint,
+    pin: Option<CertificateFingerprint>,
     provider: Arc<CryptoProvider>,
 }
 
@@ -293,7 +308,10 @@ impl ServerCertVerifier for PinnedCertificate {
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        if CertificateFingerprint::of(end_entity) == self.pin {
+        if self
+            .pin
+            .is_none_or(|pin| CertificateFingerprint::of(end_entity) == pin)
+        {
             Ok(ServerCertVerified::assertion())
         } else {
             Err(rustls::Error::InvalidCertificate(
