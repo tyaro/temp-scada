@@ -381,6 +381,13 @@ it("has a text for every host reason code and names an unknown code", async () =
     "already_registered",
     "already_tagged",
     "tag_changed",
+    // 段階 3 の承認の口（端末の申し込み）だけの符号。書込みの答えには来ない。
+    "pairing_unknown",
+    "pairing_expired",
+    "pairing_refused",
+    "pairing_locked",
+    "pairing_busy",
+    "pairing_mismatch",
   ];
   expect(serverCodes).toContain("hub_mismatch");
   for (const code of serverCodes.filter((c) => !notOfAWrite.includes(c)))
