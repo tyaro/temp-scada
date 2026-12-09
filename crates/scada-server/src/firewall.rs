@@ -211,8 +211,12 @@ pub fn add_command(rule: &FirewallRule) -> Option<String> {
 
 /// The fields that decide whether a rule on this PC is ours. One list for
 /// both the state ([`compare`]) and the remove command ([`remove_command`]),
-/// so the two cannot drift apart.
-pub const OWNERSHIP_FIELDS: [FirewallField; 9] = [
+/// so the two cannot drift apart. The first nine are the values the add
+/// command sets; the rest are the scope an administrator can narrow or widen
+/// (listening address, remote port, interface, service, users, ...) and must
+/// be at the default New-NetFirewallRule leaves. The list follows Banto
+/// ADR-0021 decision 6 (`elev/src/rules.rs` `expected_fields`, tag v11.1.0).
+pub const OWNERSHIP_FIELDS: [FirewallField; 29] = [
     FirewallField::Group,
     FirewallField::Enabled,
     FirewallField::Direction,
@@ -222,7 +226,147 @@ pub const OWNERSHIP_FIELDS: [FirewallField; 9] = [
     FirewallField::Profile,
     FirewallField::Program,
     FirewallField::RemoteAddress,
+    FirewallField::EdgeTraversalPolicy,
+    FirewallField::LooseSourceMapping,
+    FirewallField::LocalOnlyMapping,
+    FirewallField::Owner,
+    FirewallField::Platform,
+    FirewallField::RemoteDynamicKeywordAddresses,
+    FirewallField::Package,
+    FirewallField::RemotePort,
+    FirewallField::IcmpType,
+    FirewallField::DynamicTarget,
+    FirewallField::LocalAddress,
+    FirewallField::InterfaceType,
+    FirewallField::InterfaceAlias,
+    FirewallField::Service,
+    FirewallField::Authentication,
+    FirewallField::Encryption,
+    FirewallField::OverrideBlockRules,
+    FirewallField::LocalUser,
+    FirewallField::RemoteUser,
+    FirewallField::RemoteMachine,
 ];
+
+/// A scope field: read from the object `source` of the rule (`$r` the rule,
+/// `$pf` port, `$af` address, `$app` application, `$tf` interface type, `$nf`
+/// interface, `$sf` service, `$xf` security filter) as `source.property`, and
+/// expected to be `expected` as a set (empty = unset), as `New-NetFirewallRule`
+/// leaves it. Case, order and blanks carry no meaning.
+struct ScopeField {
+    field: FirewallField,
+    source: &'static str,
+    property: &'static str,
+    expected: &'static [&'static str],
+}
+
+const fn scope(
+    field: FirewallField,
+    source: &'static str,
+    property: &'static str,
+    expected: &'static [&'static str],
+) -> ScopeField {
+    ScopeField {
+        field,
+        source,
+        property,
+        expected,
+    }
+}
+
+const SCOPE_FIELDS: [ScopeField; 20] = [
+    scope(
+        FirewallField::EdgeTraversalPolicy,
+        "$r",
+        "EdgeTraversalPolicy",
+        &["Block"],
+    ),
+    scope(
+        FirewallField::LooseSourceMapping,
+        "$r",
+        "LooseSourceMapping",
+        &["False"],
+    ),
+    scope(
+        FirewallField::LocalOnlyMapping,
+        "$r",
+        "LocalOnlyMapping",
+        &["False"],
+    ),
+    scope(FirewallField::Owner, "$r", "Owner", &[]),
+    scope(FirewallField::Platform, "$r", "Platform", &[]),
+    // Newer Windows only: a missing property reads as empty, the same as unset.
+    scope(
+        FirewallField::RemoteDynamicKeywordAddresses,
+        "$r",
+        "RemoteDynamicKeywordAddresses",
+        &[],
+    ),
+    scope(FirewallField::Package, "$app", "Package", &[]),
+    scope(FirewallField::RemotePort, "$pf", "RemotePort", &[ANY]),
+    scope(FirewallField::IcmpType, "$pf", "IcmpType", &[ANY]),
+    scope(FirewallField::DynamicTarget, "$pf", "DynamicTarget", &[ANY]),
+    scope(FirewallField::LocalAddress, "$af", "LocalAddress", &[ANY]),
+    scope(FirewallField::InterfaceType, "$tf", "InterfaceType", &[ANY]),
+    scope(
+        FirewallField::InterfaceAlias,
+        "$nf",
+        "InterfaceAlias",
+        &[ANY],
+    ),
+    scope(FirewallField::Service, "$sf", "Service", &[ANY]),
+    scope(
+        FirewallField::Authentication,
+        "$xf",
+        "Authentication",
+        &["NotRequired"],
+    ),
+    scope(
+        FirewallField::Encryption,
+        "$xf",
+        "Encryption",
+        &["NotRequired"],
+    ),
+    scope(
+        FirewallField::OverrideBlockRules,
+        "$xf",
+        "OverrideBlockRules",
+        &["False"],
+    ),
+    scope(FirewallField::LocalUser, "$xf", "LocalUser", &[ANY]),
+    scope(FirewallField::RemoteUser, "$xf", "RemoteUser", &[ANY]),
+    scope(FirewallField::RemoteMachine, "$xf", "RemoteMachine", &[ANY]),
+];
+
+impl ScopeField {
+    /// The key of this field in the probe script's JSON (the field's code).
+    fn key(&self) -> String {
+        serde_json::to_value(self.field)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    /// The PowerShell expression of the normalized value list as one string:
+    /// trimmed, blanks dropped, lower-cased, sorted, joined with commas. No
+    /// expected value contains a comma, so equality is set equality.
+    fn normalized_value(&self) -> String {
+        format!(
+            "((@(@({}.{}) | Where-Object {{ $null -ne $_ }} | ForEach-Object {{ ([string]$_).Trim().ToLowerInvariant() }} | Where-Object {{ $_ }}) | Sort-Object) -join ',')",
+            self.source, self.property
+        )
+    }
+
+    fn expected_normalized(&self) -> String {
+        let mut want: Vec<String> = self.expected.iter().map(|v| v.to_lowercase()).collect();
+        want.sort();
+        want.join(",")
+    }
+}
+
+fn scope_field(field: FirewallField) -> Option<&'static ScopeField> {
+    SCOPE_FIELDS.iter().find(|s| s.field == field)
+}
 
 /// The PowerShell condition that is true when `field` of the rule read into
 /// `$r` (with `$app`, `$pf`, `$af` its filters) does NOT match `rule`. The same
@@ -262,13 +406,22 @@ fn ownership_mismatch(field: FirewallField, rule: &FirewallRule) -> Option<Strin
             "@($af.RemoteAddress).Count -ne 1 -or [string]@($af.RemoteAddress)[0] -ne {}",
             q(rule.remote_address)?
         ),
+        scope_only => {
+            let scope = scope_field(scope_only)?;
+            format!(
+                "{} -ne {}",
+                scope.normalized_value(),
+                q(&scope.expected_normalized())?
+            )
+        }
     })
 }
 
 /// The administrator command that removes `rule`. It reads the rule of this
 /// name at run time and removes it ONLY when exactly one exists and every
 /// field of [`OWNERSHIP_FIELDS`] (group, program = this executable,
-/// direction, action, protocol, port, profile, remote address, enabled)
+/// direction, action, protocol, port, profile, remote address, enabled, and the
+/// scope fields such as local address, remote port, interface, service, users)
 /// matches what the add command creates; otherwise it warns and changes
 /// nothing (a rule of another install, or one an administrator changed, is not
 /// ours to remove). One line. `None` without the executable's path (ownership
@@ -286,7 +439,7 @@ pub fn remove_command(rule: &FirewallRule) -> Option<String> {
         .collect::<Option<Vec<_>>>()?
         .join("; ");
     Some(format!(
-        "& {{ $ErrorActionPreference = 'Stop'; $n = {name}; try {{ $found = @(Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue); if ($found.Count -eq 0) {{ Write-Warning 'No such rule, so nothing was removed.'; return }}; if ($found.Count -ne 1) {{ Write-Warning 'More than one rule has this name, so nothing was removed.'; return }}; $r = $found[0]; $app = $r | Get-NetFirewallApplicationFilter; $pf = $r | Get-NetFirewallPortFilter; $af = $r | Get-NetFirewallAddressFilter }} catch {{ Write-Warning ('Could not read the rule, so nothing was removed: ' + $_.Exception.Message); return }}; $bad = @(); {checks}; if ($bad.Count -gt 0) {{ Write-Warning ('The rule differs from the one this app creates (' + ($bad -join ', ') + '), so nothing was removed. Check it by hand first.'); return }}; Remove-NetFirewallRule -Name $n }}"
+        "& {{ $ErrorActionPreference = 'Stop'; $n = {name}; try {{ $found = @(Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue); if ($found.Count -eq 0) {{ Write-Warning 'No such rule, so nothing was removed.'; return }}; if ($found.Count -ne 1) {{ Write-Warning 'More than one rule has this name, so nothing was removed.'; return }}; $r = $found[0]; $app = $r | Get-NetFirewallApplicationFilter; $pf = $r | Get-NetFirewallPortFilter; $af = $r | Get-NetFirewallAddressFilter; $tf = $r | Get-NetFirewallInterfaceTypeFilter; $nf = $r | Get-NetFirewallInterfaceFilter; $sf = $r | Get-NetFirewallServiceFilter; $xf = $r | Get-NetFirewallSecurityFilter }} catch {{ Write-Warning ('Could not read the rule, so nothing was removed: ' + $_.Exception.Message); return }}; $bad = @(); {checks}; if ($bad.Count -gt 0) {{ Write-Warning ('The rule differs from the one this app creates (' + ($bad -join ', ') + '), so nothing was removed. Check it by hand first.'); return }}; Remove-NetFirewallRule -Name $n }}"
     ))
 }
 
@@ -299,8 +452,9 @@ pub fn remove_command(rule: &FirewallRule) -> Option<String> {
 /// cannot mangle a path. Reads the default (PersistentStore) store only.
 const PROBE_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-try { $null = Get-Command -Name Get-NetFirewallRule, Get-NetFirewallApplicationFilter, Get-NetFirewallPortFilter, Get-NetFirewallAddressFilter -ErrorAction Stop } catch { exit 3 }
+try { $null = Get-Command -Name Get-NetFirewallRule, Get-NetFirewallApplicationFilter, Get-NetFirewallPortFilter, Get-NetFirewallAddressFilter, Get-NetFirewallInterfaceTypeFilter, Get-NetFirewallInterfaceFilter, Get-NetFirewallServiceFilter, Get-NetFirewallSecurityFilter -ErrorAction Stop } catch { exit 3 }
 function Test-ScadaNotFound($e) { ([string]$e.Exception.GetType().FullName -eq 'Microsoft.PowerShell.Cmdletization.Cim.CimJobException') -and ($e.CategoryInfo.Category -eq [System.Management.Automation.ErrorCategory]::ObjectNotFound) -and ([string]$e.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound_*,Get-NetFirewallRule') }
+function S($v) { $a = @(foreach ($x in @($v)) { if ($null -ne $x) { [string]$x } }); return ,$a }
 function Read-ScadaRule([string]$name) {
   try { $found = @(Get-NetFirewallRule -Name $name -ErrorAction Stop) }
   catch { if (Test-ScadaNotFound $_) { return @{ s = 'missing' } }; return @{ s = 'error' } }
@@ -310,8 +464,12 @@ function Read-ScadaRule([string]$name) {
     $app = $r | Get-NetFirewallApplicationFilter -ErrorAction Stop
     $pf = $r | Get-NetFirewallPortFilter -ErrorAction Stop
     $af = $r | Get-NetFirewallAddressFilter -ErrorAction Stop
+    $tf = $r | Get-NetFirewallInterfaceTypeFilter -ErrorAction Stop
+    $nf = $r | Get-NetFirewallInterfaceFilter -ErrorAction Stop
+    $sf = $r | Get-NetFirewallServiceFilter -ErrorAction Stop
+    $xf = $r | Get-NetFirewallSecurityFilter -ErrorAction Stop
   } catch { return @{ s = 'error' } }
-  return @{ s = 'present'; group = [string]$r.Group; enabled = [string]$r.Enabled; direction = [string]$r.Direction; action = [string]$r.Action; profile = [string]$r.Profile; program = [string]$app.Program; protocol = [string]$pf.Protocol; localPort = @($pf.LocalPort | ForEach-Object { [string]$_ }); remoteAddress = @($af.RemoteAddress | ForEach-Object { [string]$_ }) }
+  return @{ s = 'present'; group = [string]$r.Group; enabled = [string]$r.Enabled; direction = [string]$r.Direction; action = [string]$r.Action; profile = [string]$r.Profile; program = [string]$app.Program; protocol = [string]$pf.Protocol; localPort = @($pf.LocalPort | ForEach-Object { [string]$_ }); remoteAddress = @($af.RemoteAddress | ForEach-Object { [string]$_ }); {SCOPE} }
 }
 $out = @{}
 foreach ($n in @({NAMES})) { $out[$n] = Read-ScadaRule $n }
@@ -328,7 +486,16 @@ pub fn probe_script(rules: &[FirewallRule]) -> Option<String> {
         .iter()
         .map(|rule| quote_powershell_literal(&rule.name))
         .collect::<Option<Vec<_>>>()?;
-    Some(PROBE_SCRIPT.replace("{NAMES}", &names.join(", ")))
+    let scope = SCOPE_FIELDS
+        .iter()
+        .map(|s| format!("{} = (S {}.{})", s.key(), s.source, s.property))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Some(
+        PROBE_SCRIPT
+            .replace("{NAMES}", &names.join(", "))
+            .replace("{SCOPE}", &scope),
+    )
 }
 
 /// Why a rule's state could not be told.
@@ -362,6 +529,26 @@ pub enum FirewallField {
     Profile,
     Program,
     RemoteAddress,
+    EdgeTraversalPolicy,
+    LooseSourceMapping,
+    LocalOnlyMapping,
+    Owner,
+    Platform,
+    RemoteDynamicKeywordAddresses,
+    Package,
+    RemotePort,
+    IcmpType,
+    DynamicTarget,
+    LocalAddress,
+    InterfaceType,
+    InterfaceAlias,
+    Service,
+    Authentication,
+    Encryption,
+    OverrideBlockRules,
+    LocalUser,
+    RemoteUser,
+    RemoteMachine,
 }
 
 /// The state of one rule. Having the rule is not "reachable" (Banto ADR-0021
@@ -459,6 +646,17 @@ fn string_list(value: &Value) -> Option<Vec<String>> {
     }
 }
 
+/// Trimmed, blanks dropped, lower-cased, sorted (Banto's comparison).
+fn normalized_set(values: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = values
+        .iter()
+        .map(|v| v.trim().to_lowercase())
+        .filter(|v| !v.is_empty())
+        .collect();
+    out.sort();
+    out
+}
+
 fn is_only(list: &[String], expected: &str) -> bool {
     matches!(list, [only] if only.eq_ignore_ascii_case(expected))
 }
@@ -477,6 +675,12 @@ fn compare(rule: &FirewallRule, value: &Value) -> Option<Vec<FirewallField>> {
     let program = text("program")?;
     let local_ports = string_list(value.get("localPort")?)?;
     let remote = string_list(value.get("remoteAddress")?)?;
+    // Every scope field must be in the output: one that cannot be read is not
+    // verified, so the whole state is unknown, never "ours".
+    let scope_values = SCOPE_FIELDS
+        .iter()
+        .map(|s| Some((s, string_list(value.get(s.key())?)?)))
+        .collect::<Option<Vec<_>>>()?;
 
     let mut mismatches = Vec::new();
     let mut expect = |field, ok: bool| {
@@ -528,6 +732,10 @@ fn compare(rule: &FirewallRule, value: &Value) -> Option<Vec<FirewallField>> {
         FirewallField::RemoteAddress,
         is_only(&remote, rule.remote_address),
     );
+    for (scope, have) in scope_values {
+        let want: Vec<String> = scope.expected.iter().map(|v| (*v).to_owned()).collect();
+        expect(scope.field, normalized_set(&have) == normalized_set(&want));
+    }
     mismatches.sort();
     Some(mismatches)
 }
@@ -663,7 +871,16 @@ mod tests {
         firewall_rules(ID, Some(EXE)).unwrap()
     }
 
+    /// What the probe reports for a rule exactly as the add command creates it.
     fn present(rule: &FirewallRule) -> Value {
+        let mut value = present_core(rule);
+        for scope in &SCOPE_FIELDS {
+            value[scope.key()] = json!(scope.expected);
+        }
+        value
+    }
+
+    fn present_core(rule: &FirewallRule) -> Value {
         json!({
             "s": "present",
             "group": rule.group,
@@ -811,12 +1028,113 @@ mod tests {
             all_wrong["profile"] = json!("Public");
             all_wrong["program"] = json!(r"D:\other.exe");
             all_wrong["remoteAddress"] = json!(["Any"]);
+            for scope in &SCOPE_FIELDS {
+                all_wrong[scope.key()] = json!(["something-else"]);
+            }
             let mut reported = compare(&rule, &all_wrong).unwrap();
             let mut listed = OWNERSHIP_FIELDS.to_vec();
             reported.sort();
             listed.sort();
             assert_eq!(reported, listed);
         }
+    }
+
+    #[test]
+    fn the_scope_fields_follow_the_values_the_add_command_sets() {
+        let scope: Vec<FirewallField> = SCOPE_FIELDS.iter().map(|s| s.field).collect();
+        assert_eq!(&OWNERSHIP_FIELDS[9..], scope.as_slice());
+        for field in [
+            FirewallField::LocalAddress,
+            FirewallField::RemotePort,
+            FirewallField::InterfaceType,
+            FirewallField::Service,
+        ] {
+            assert!(scope.contains(&field), "{field:?}");
+        }
+    }
+
+    #[test]
+    fn a_scope_field_off_its_default_is_a_conflict_naming_it() {
+        // An administrator who changes only one scope field (the listening
+        // address, a service, ...) still makes the rule not ours.
+        for scope in &SCOPE_FIELDS {
+            for rule in rules() {
+                let mut value = present(&rule);
+                value[scope.key()] = json!(["192.0.2.10", "Spooler"]);
+                assert_eq!(
+                    compare(&rule, &value),
+                    Some(vec![scope.field]),
+                    "{:?}",
+                    scope.field
+                );
+                // Blanks, case and order carry no meaning (Banto's rule).
+                let mut same = present(&rule);
+                same[scope.key()] = json!(scope
+                    .expected
+                    .iter()
+                    .rev()
+                    .map(|v| format!(" {} ", v.to_uppercase()))
+                    .chain([String::new()])
+                    .collect::<Vec<_>>());
+                assert_eq!(compare(&rule, &same), Some(vec![]), "{:?}", scope.field);
+            }
+        }
+    }
+
+    #[test]
+    fn a_scope_field_that_cannot_be_read_is_unknown_never_ours() {
+        let [tcp, mdns] = <[FirewallRule; 2]>::try_from(rules()).unwrap();
+        for scope in &SCOPE_FIELDS {
+            let mut t = present(&tcp);
+            t.as_object_mut().unwrap().remove(&scope.key());
+            let mut m = present(&mdns);
+            m[scope.key()] = json!(5);
+            let unknown = FirewallRuleState::Unknown {
+                reason: FirewallUnknownReason::UnreadableOutput,
+            };
+            assert_eq!(
+                status_of(json!({ tcp.name.clone(): t, mdns.name.clone(): m })),
+                [unknown.clone(), unknown],
+                "{:?}",
+                scope.field
+            );
+        }
+    }
+
+    #[test]
+    fn the_remove_command_checks_every_scope_field_against_its_default() {
+        let [tcp, _] = <[FirewallRule; 2]>::try_from(rules()).unwrap();
+        let command = remove_command(&tcp).unwrap();
+        // The filters those fields live in are read inside the guarded try.
+        for filter in [
+            "Get-NetFirewallInterfaceTypeFilter",
+            "Get-NetFirewallInterfaceFilter",
+            "Get-NetFirewallServiceFilter",
+            "Get-NetFirewallSecurityFilter",
+        ] {
+            assert!(
+                command.find(filter).unwrap() < command.find("$bad = @()").unwrap(),
+                "{filter}"
+            );
+        }
+        for scope in &SCOPE_FIELDS {
+            let label = format!("$bad += '{}'", scope.key());
+            let check = command
+                .split("; if (")
+                .find(|part| part.contains(&label))
+                .unwrap_or_else(|| panic!("{:?}", scope.field));
+            assert!(
+                check.contains(&format!("{}.{}", scope.source, scope.property)),
+                "{check}"
+            );
+            assert!(
+                check.contains(&format!("-ne '{}')", scope.expected_normalized())),
+                "{check}"
+            );
+        }
+        // The headline case: a changed listening address blocks the removal.
+        assert!(command.contains("$af.LocalAddress"));
+        assert!(command.contains("$bad += 'localAddress'"));
     }
 
     #[test]
@@ -833,6 +1151,20 @@ mod tests {
             "Disable-",
         ] {
             assert!(!script.contains(verb), "{verb}");
+        }
+        // Every scope field is read, from the filter it lives in.
+        assert!(!script.contains("{SCOPE}"));
+        for scope in &SCOPE_FIELDS {
+            assert!(
+                script.contains(&format!(
+                    "{} = (S {}.{})",
+                    scope.key(),
+                    scope.source,
+                    scope.property
+                )),
+                "{:?}",
+                scope.field
+            );
         }
     }
 

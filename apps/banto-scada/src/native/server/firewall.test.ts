@@ -151,6 +151,16 @@ describe("firewall status text", () => {
     ).toBe(
       "同じ名前の違う規則があります（違う項目: プログラム・網の種類）。このアプリの規則とみなしません。管理者が中身を確かめてください。",
     );
+    // The scope an administrator narrowed (listening address, port, service...).
+    expect(
+      firewallStatusText({
+        ...base,
+        state: "conflict",
+        mismatches: ["localAddress", "remotePort", "interfaceType", "service"],
+      }),
+    ).toBe(
+      "同じ名前の違う規則があります（違う項目: 待ち受けのアドレス・接続元ポート・インターフェイスの種類・サービス）。このアプリの規則とみなしません。管理者が中身を確かめてください。",
+    );
     expect(
       firewallStatusText({ ...base, state: "unknown", reason: "timeout" }),
     ).toBe("確かめられません（時間内に読めません）。");

@@ -50,7 +50,27 @@ export type FirewallField =
   | "localPort"
   | "profile"
   | "program"
-  | "remoteAddress";
+  | "remoteAddress"
+  | "edgeTraversalPolicy"
+  | "looseSourceMapping"
+  | "localOnlyMapping"
+  | "owner"
+  | "platform"
+  | "remoteDynamicKeywordAddresses"
+  | "package"
+  | "remotePort"
+  | "icmpType"
+  | "dynamicTarget"
+  | "localAddress"
+  | "interfaceType"
+  | "interfaceAlias"
+  | "service"
+  | "authentication"
+  | "encryption"
+  | "overrideBlockRules"
+  | "localUser"
+  | "remoteUser"
+  | "remoteMachine";
 
 export type FirewallUnknownReason =
   | "notWindows"
@@ -154,6 +174,26 @@ const FIELD_NAMES: Record<FirewallField, string> = {
   profile: "網の種類",
   program: "プログラム",
   remoteAddress: "接続元",
+  edgeTraversalPolicy: "エッジ トラバーサル",
+  looseSourceMapping: "緩いソース マッピング",
+  localOnlyMapping: "ローカル限定マッピング",
+  owner: "所有者",
+  platform: "プラットフォーム",
+  remoteDynamicKeywordAddresses: "接続元の動的キーワード",
+  package: "パッケージ（アプリ）",
+  remotePort: "接続元ポート",
+  icmpType: "ICMP の種類",
+  dynamicTarget: "動的ターゲット",
+  localAddress: "待ち受けのアドレス",
+  interfaceType: "インターフェイスの種類",
+  interfaceAlias: "インターフェイス",
+  service: "サービス",
+  authentication: "認証",
+  encryption: "暗号化",
+  overrideBlockRules: "ブロック規則の上書き",
+  localUser: "ローカル ユーザー",
+  remoteUser: "接続元ユーザー",
+  remoteMachine: "接続元マシン",
 };
 
 const REASON_NAMES: Record<FirewallUnknownReason, string> = {
