@@ -26,6 +26,7 @@ use crate::listen::{LanListener, Listener};
 use crate::terminal_client::TerminalClient;
 use crate::terminals::{EnrollmentCode, TerminalInfo};
 use crate::tls::CertificateFingerprint;
+use std::sync::Arc;
 
 /// File name of the connection setting inside the terminal's data directory.
 pub const CONNECTION_FILE: &str = "server-connection.json";
@@ -507,6 +508,9 @@ pub struct EmbeddedHost {
     advertise: Option<AdvertiseSetup>,
     /// Advertises the LAN listener while it listens.
     advertiser: Option<Advertiser>,
+    /// Counted up when the advertisement's status changes; outlives each
+    /// advertiser, so a watcher survives the LAN listener's rebinds.
+    advertise_changes: Arc<tokio::sync::watch::Sender<u64>>,
     keys: Option<SharedKeys>,
 }
 
@@ -583,6 +587,7 @@ impl EmbeddedHost {
             lan_error: None,
             advertise: None,
             advertiser: None,
+            advertise_changes: Arc::new(tokio::sync::watch::channel(0).0),
             keys: None,
         }
     }
@@ -603,7 +608,11 @@ impl EmbeddedHost {
         };
         let bound = listener.local_addr();
         let record = ServiceRecord::new(core.service_id(), &setup.name, bound.ip(), bound.port());
-        self.advertiser = Some(Advertiser::start(setup, record));
+        self.advertiser = Some(Advertiser::start_notifying(
+            setup,
+            record,
+            Arc::clone(&self.advertise_changes),
+        ));
     }
 
     /// Withdraws the advertisement and stops the LAN listener.
@@ -790,6 +799,12 @@ impl EmbeddedHost {
     /// revocations, subscriptions), for the host's status events.
     pub fn terminal_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         self.core().map(ServerCore::terminal_changes)
+    }
+
+    /// Changes of the mDNS advertisement's status (network kind changes,
+    /// withdrawals, resumptions), for the host's status events.
+    pub fn advertise_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.advertise_changes.subscribe()
     }
 
     /// Changes of the tags this terminal's server holds (#315 T3a): the

@@ -304,7 +304,7 @@ pub const TAGOUT_CHANGED_EVENT: &str = "tagout_changed";
 /// [`TAGOUT_CHANGED_EVENT`]. The watches end with the host (its senders are
 /// dropped at stop), and so do these tasks.
 pub fn start_events<R: Runtime>(app: AppHandle<R>) {
-    let (link, terminals, tags) = {
+    let (link, terminals, tags, advertise) = {
         let server = app.state::<ServerHost>();
         let host = tauri::async_runtime::block_on(server.host.read());
         match host.as_ref() {
@@ -312,8 +312,9 @@ pub fn start_events<R: Runtime>(app: AppHandle<R>) {
                 host.link_state(),
                 host.terminal_changes(),
                 host.tag_changes(),
+                Some(host.advertise_changes()),
             ),
-            None => (None, None, None),
+            None => (None, None, None, None),
         }
     };
     if let Some(mut tags) = tags {
@@ -328,6 +329,14 @@ pub fn start_events<R: Runtime>(app: AppHandle<R>) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             while link.changed().await.is_ok() {
+                let _ = app.emit(STATUS_CHANGED_EVENT, ());
+            }
+        });
+    }
+    if let Some(mut advertise) = advertise {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while advertise.changed().await.is_ok() {
                 let _ = app.emit(STATUS_CHANGED_EVENT, ());
             }
         });

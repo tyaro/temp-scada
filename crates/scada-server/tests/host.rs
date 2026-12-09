@@ -737,3 +737,65 @@ async fn the_lan_listener_is_advertised_only_while_it_listens() {
     host.stop();
     assert_eq!(log.lock().unwrap().len(), 2, "withdrawn once");
 }
+
+/// One network whose category the test changes.
+#[derive(Debug)]
+struct SwitchableNetwork(std::sync::Mutex<scada_server::NetworkCategory>);
+
+impl scada_server::NetworkKinds for SwitchableNetwork {
+    fn interfaces(&self) -> Result<Vec<scada_server::NetInterface>, String> {
+        Ok(vec![scada_server::NetInterface {
+            index: 7,
+            name: "LAN".into(),
+            category: *self.0.lock().unwrap(),
+            loopback: false,
+            virtual_adapter: false,
+            addrs: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        }])
+    }
+}
+
+/// 段階 2 D1 (#523 Codex): the host tells a change of the advertisement
+/// (Private -> Public -> Private) once each, and a check with the same status
+/// tells nothing, so the app can emit `server_status_changed`.
+#[tokio::test]
+async fn a_change_of_the_advertisement_is_told_once_per_change() {
+    use scada_server::{AdvertiseSetup, AdvertiseState, NetworkCategory};
+    let dir = TempProfile::new();
+    let network = Arc::new(SwitchableNetwork(std::sync::Mutex::new(
+        NetworkCategory::Private,
+    )));
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut host = EmbeddedHost::launch(&paths(&dir), &NoServiceHost);
+    host.set_advertise(AdvertiseSetup {
+        kinds: network.clone(),
+        announcer: Arc::new(move || Box::new(LoggingAnnouncer(Arc::clone(&log)))),
+        name: "PC-1".into(),
+        interval: Duration::from_millis(20),
+    });
+    host.start_services(Arc::new(MemoryKeyStore::default()), 0)
+        .await;
+    let mut changes = host.advertise_changes();
+    host.set_lan_listen(LAN_ON).await.expect("enable the LAN");
+    changes.borrow_and_update();
+
+    // The same status, checked many times: nothing is told.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(!changes.has_changed().unwrap(), "same status tells nothing");
+
+    for (category, state) in [
+        (NetworkCategory::Public, AdvertiseState::PublicOnly),
+        (NetworkCategory::Private, AdvertiseState::Advertising),
+    ] {
+        *network.0.lock().unwrap() = category;
+        tokio::time::timeout(Duration::from_secs(5), changes.changed())
+            .await
+            .expect("told in time")
+            .expect("the host is alive");
+        let status = host.status().await;
+        assert_eq!(status.lan.unwrap().advertise.unwrap().state, state);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!changes.has_changed().unwrap(), "told once per change");
+    }
+    host.stop();
+}

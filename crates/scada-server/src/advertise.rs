@@ -23,6 +23,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
+use tokio::sync::watch;
 
 use serde::{Deserialize, Serialize};
 
@@ -401,6 +402,8 @@ struct Follower {
     /// The indexes advertised on now.
     current: Option<Vec<u32>>,
     status: Arc<Mutex<AdvertiseStatus>>,
+    /// Counted up when the status changes (never for the same status).
+    changes: Arc<watch::Sender<u64>>,
 }
 
 impl Follower {
@@ -444,7 +447,15 @@ impl Follower {
                 })
             }
         };
-        *self.status.lock().unwrap_or_else(|e| e.into_inner()) = status;
+        let changed = {
+            let mut held = self.status.lock().unwrap_or_else(|e| e.into_inner());
+            let changed = *held != status;
+            *held = status;
+            changed
+        };
+        if changed {
+            self.changes.send_modify(|n| *n += 1);
+        }
     }
 }
 
@@ -462,6 +473,17 @@ pub struct Advertiser {
 impl Advertiser {
     /// Starts advertising `record` as `setup` says.
     pub fn start(setup: &AdvertiseSetup, record: ServiceRecord) -> Self {
+        Self::start_notifying(setup, record, Arc::new(watch::channel(0).0))
+    }
+
+    /// Like [`Self::start`]; `changes` is counted up each time the status
+    /// changes (a check with the same status does not), so the host's
+    /// status events can follow the advertisement.
+    pub fn start_notifying(
+        setup: &AdvertiseSetup,
+        record: ServiceRecord,
+        changes: Arc<watch::Sender<u64>>,
+    ) -> Self {
         let status = Arc::new(Mutex::new(AdvertiseStatus::of(
             AdvertiseState::UnknownNetwork,
         )));
@@ -471,6 +493,7 @@ impl Advertiser {
             record,
             current: None,
             status: Arc::clone(&status),
+            changes,
         };
         // The first check before returning, so the status tells at once.
         follower.check();
@@ -682,6 +705,34 @@ pub(crate) mod tests {
             assert!(std::time::Instant::now() < deadline, "{what}");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// A change of the status is told once; a check with the same status
+    /// tells nothing (the screen reads the status again on each).
+    #[test]
+    fn a_status_change_is_told_once_and_the_same_status_is_not() {
+        let kinds = FakeKinds::new(vec![iface(1, NetworkCategory::Private, "192.0.2.5")]);
+        let (setup, _log) = fake_setup(Arc::clone(&kinds), Duration::from_millis(10));
+        let record = ServiceRecord::new(ServiceId::generate(), "PC-1", ALL_V4, 8740);
+        let changes = Arc::new(watch::channel(0u64).0);
+        let advertiser = Advertiser::start_notifying(&setup, record, Arc::clone(&changes));
+        let base = *changes.borrow();
+        // Many checks, the same status.
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(*changes.borrow(), base, "same status, no change");
+
+        kinds.set(vec![iface(1, NetworkCategory::Public, "192.0.2.5")]);
+        wait_until("public tells", || *changes.borrow() == base + 1);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(*changes.borrow(), base + 1, "told once");
+        assert_eq!(advertiser.status().state, AdvertiseState::PublicOnly);
+
+        kinds.set(vec![iface(1, NetworkCategory::Private, "192.0.2.5")]);
+        wait_until("private tells", || *changes.borrow() == base + 2);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(*changes.borrow(), base + 2, "told once");
+        assert_eq!(advertiser.status().state, AdvertiseState::Advertising);
+        advertiser.stop();
     }
 
     #[test]
