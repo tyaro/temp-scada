@@ -319,8 +319,29 @@ describe("the pairing (段階 3 A2)", () => {
       terminalId: "0190a0b0-0000-7000-8000-0000000000aa",
     } as const;
     const draft = draftOf({ setting: paired });
-    expect(draft.terminalId).toBe(paired.terminalId);
+    expect(draft.terminal?.terminalId).toBe(paired.terminalId);
     expect(settingFromDraft(draft)).toEqual({ setting: paired });
+    // The same server typed in capitals is still the same registration.
+    expect(
+      settingFromDraft({ ...draft, serviceId: SERVICE_ID.toUpperCase() }),
+    ).toEqual({ setting: paired });
+  });
+
+  it("drops the terminalId when the setting is pointed at another server", () => {
+    const paired = {
+      mode: "shared",
+      url: "http://127.0.0.1:8731",
+      serviceId: SERVICE_ID,
+      terminalId: "0190a0b0-0000-7000-8000-0000000000aa",
+    } as const;
+    const other = "0190a0b0-0000-7000-8000-0000000000cc";
+    const moved = settingFromDraft({
+      ...draftOf({ setting: paired }),
+      serviceId: other,
+    });
+    expect(moved).toEqual({
+      setting: { mode: "shared", url: paired.url, serviceId: other },
+    });
   });
 });
 

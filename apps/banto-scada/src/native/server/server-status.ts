@@ -503,8 +503,13 @@ export interface ConnectionDraft {
   serviceId: string;
   /** 接続先の証明書の指紋（`https://` のとき）。 */
   certificateFingerprint: string;
-  /** 保存した設定の `terminalId`（承認の登録、段階 3 A2）。保存し直しても保つ。 */
-  terminalId?: string;
+  /**
+   * 保存した設定の `terminalId`（承認の登録、段階 3 A2）と、その登録の
+   * `serviceId`。同じ server の設定を保存し直すときだけ保ち、`serviceId` を
+   * 別の server に変えたら落とす（鍵の名前 `<serviceId>/<terminalId>` が別の
+   * server の鍵を指さないように。#529 Codex）。
+   */
+  terminal?: { serviceId: string; terminalId: string };
 }
 
 export const EMPTY_DRAFT: ConnectionDraft = {
@@ -522,7 +527,14 @@ export function draftOf(view: ConnectionSettingView): ConnectionDraft {
       url: setting.url,
       serviceId: setting.serviceId,
       certificateFingerprint: setting.certificateFingerprint ?? "",
-      ...(setting.terminalId ? { terminalId: setting.terminalId } : {}),
+      ...(setting.terminalId
+        ? {
+            terminal: {
+              serviceId: setting.serviceId,
+              terminalId: setting.terminalId,
+            },
+          }
+        : {}),
     };
   if (setting?.mode === "local") return { ...EMPTY_DRAFT, mode: "local" };
   return { ...EMPTY_DRAFT };
@@ -586,7 +598,10 @@ export function settingFromDraft(
     mode: "shared",
     url,
     serviceId: serviceId.toLowerCase(),
-    ...(draft.terminalId ? { terminalId: draft.terminalId } : {}),
+    ...(draft.terminal &&
+    draft.terminal.serviceId.toLowerCase() === serviceId.toLowerCase()
+      ? { terminalId: draft.terminal.terminalId }
+      : {}),
   };
   if (!wantsFingerprint(url)) return { setting };
   const typed = draft.certificateFingerprint.trim();
