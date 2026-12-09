@@ -151,10 +151,13 @@ fn is_false(value: &bool) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct Revocation {
     pub logged: bool,
-    /// With `logged: false`: the log holds the revocation's attempt row,
-    /// and the start-up check adds the committed row. `false` otherwise:
-    /// `terminals.json` keeps the unlogged mark, and the row is added at
-    /// the next start or before the next logged change.
+    /// With `logged: false`: `true` only when the log was asked and holds
+    /// the terminal's unsettled attempt row, which the start-up check
+    /// settles with the committed row. `false` otherwise:
+    /// `terminals.json` keeps the unlogged mark (the row is added at the
+    /// next start or before the next logged change), or nothing is known
+    /// to add the row (revoked before the log existed, or the log cannot
+    /// be asked).
     pub settles_at_start: bool,
 }
 

@@ -157,6 +157,9 @@ pub(crate) trait LogStore: Send + fmt::Debug {
     /// Whether a `revoke_committed` row keeps the revocation of `id` at
     /// `revoked_at_ms`.
     fn has_revocation(&self, id: TerminalId, revoked_at_ms: u64) -> Result<bool, ServerError>;
+    /// Whether a `revoke_attempt` row of `id` is settled by no commit or
+    /// abort row, so the start-up check will settle it.
+    fn has_unsettled_revoke_attempt(&self, id: TerminalId) -> Result<bool, ServerError>;
 }
 
 /// The registration a pairing completes.
@@ -441,7 +444,12 @@ impl TerminalBook {
                 .is_some_and(|at| self.holds_revocation(id, at));
             return Ok(Revocation {
                 logged,
-                settles_at_start: !logged && !revoke_unlogged,
+                // Only an attempt row the log actually holds is settled at
+                // start; a revocation from before the log (no row, no mark)
+                // or an unreadable log is not promised (#527 owner).
+                settles_at_start: !logged
+                    && !revoke_unlogged
+                    && self.holds_unsettled_revoke_attempt(id),
             });
         }
         let attempt = LogRow {
@@ -503,6 +511,14 @@ impl TerminalBook {
     fn holds_revocation(&mut self, id: TerminalId, revoked_at_ms: u64) -> bool {
         self.store()
             .and_then(|store| store.has_revocation(id, revoked_at_ms))
+            .unwrap_or(false)
+    }
+
+    /// Whether the log holds an unsettled `revoke_attempt` row of `id`;
+    /// `false` when it cannot be read.
+    fn holds_unsettled_revoke_attempt(&mut self, id: TerminalId) -> bool {
+        self.store()
+            .and_then(|store| store.has_unsettled_revoke_attempt(id))
             .unwrap_or(false)
     }
 
@@ -648,6 +664,16 @@ impl LogStore for SqliteLog {
             )
             .map_err(|e| record_failed(&e.to_string()))
     }
+
+    fn has_unsettled_revoke_attempt(&self, id: TerminalId) -> Result<bool, ServerError> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM terminal_events a                  WHERE kind = 'revoke_attempt' AND terminal_id = ?1                  AND NOT EXISTS (SELECT 1 FROM terminal_events b WHERE b.attempt_seq = a.seq))",
+                params![id.to_string()],
+                |row| row.get(0),
+            )
+            .map_err(|e| record_failed(&e.to_string()))
+    }
 }
 
 fn sql_ms(ms: u64) -> i64 {
@@ -788,6 +814,18 @@ pub(crate) mod fake {
                 row.kind == Some(LogKind::RevokeCommitted)
                     && row.terminal_id == Some(id)
                     && row.revoked_at_ms == Some(revoked_at_ms)
+            }))
+        }
+
+        fn has_unsettled_revoke_attempt(&self, id: TerminalId) -> Result<bool, ServerError> {
+            if self.inner().broken {
+                return Err(ServerError::new(
+                    ErrorCode::RecordFailed,
+                    "the test's fake log fails",
+                ));
+            }
+            Ok(self.unsettled()?.iter().any(|(_, row)| {
+                row.kind == Some(LogKind::RevokeAttempt) && row.terminal_id == Some(id)
             }))
         }
     }
@@ -1259,6 +1297,52 @@ mod tests {
         );
         assert_eq!(restarted.revoke(&mut registry, id).unwrap(), LOGGED);
         assert_eq!(log.kinds().len(), 2);
+    }
+
+    /// #527 owner (P3): a terminal revoked before the log existed has only
+    /// `revokedAtMs` in `terminals.json`: no attempt row, no mark. Nothing
+    /// adds its row at start, so revoking it again says so.
+    #[test]
+    fn a_revocation_from_before_the_log_is_not_promised_at_start() {
+        let dir = Dir::new();
+        let (mut registry, id) = registered(&dir);
+        registry.revoke(id).unwrap();
+        drop(registry);
+
+        let log = FakeLog::default();
+        let expected = Revocation {
+            logged: false,
+            settles_at_start: false,
+        };
+        for _ in 0..2 {
+            let mut registry = Registry::open(&dir.0).unwrap();
+            let entry = registry.entry(id).unwrap();
+            assert!(entry.revoked && !entry.revoke_unlogged);
+            let mut restarted = book(&log);
+            restarted.reconcile(&mut registry);
+            assert_eq!(restarted.revoke(&mut registry, id).unwrap(), expected);
+            assert!(log.kinds().is_empty());
+        }
+    }
+
+    /// #527 owner (P3): when the log cannot be asked, the start-up check is
+    /// not promised even though an attempt row may exist.
+    #[test]
+    fn revoking_again_with_an_unreadable_log_does_not_promise_the_start() {
+        let dir = Dir::new();
+        let (mut registry, id) = registered(&dir);
+        let log = FakeLog::default();
+        log.fail(RevokeCommitted);
+        let mut book = book(&log);
+        assert_eq!(book.revoke(&mut registry, id).unwrap(), AT_START);
+        log.inner().broken = true;
+        assert_eq!(
+            book.revoke(&mut registry, id).unwrap(),
+            Revocation {
+                logged: false,
+                settles_at_start: false,
+            }
+        );
     }
 
     /// Storing `terminals.json` is what revokes: when it fails nothing is

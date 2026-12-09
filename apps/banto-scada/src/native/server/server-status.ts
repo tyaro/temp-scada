@@ -143,8 +143,10 @@ export interface Revocation {
    */
   logged: boolean;
   /**
-   * `logged: false` のとき、記録に試みの行があり起動時の照合が確定の行を
-   * 補うなら `true`。`false` なら `terminals.json` の未記録の印から補う。
+   * `logged: false` のとき、記録にその端末の未確定の試みの行があると実際に
+   * 確かめられ、起動時の照合が確定の行を補うなら `true`。`false` なら
+   * `terminals.json` の未記録の印から補う、または補われる予定を確かめられない
+   * （A1 より前の版の失効・記録を照会できない）。
    */
   settlesAtStart: boolean;
 }
