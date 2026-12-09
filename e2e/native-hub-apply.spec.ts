@@ -1,0 +1,304 @@
+import { expect, test, type Page } from "@playwright/test";
+import { chooseTheme } from "./helpers/designer";
+
+// PR-E2: Editor applies the saved Hub record to operation (the server) only
+// on request, after a confirmation whose default is Cancel.
+
+const A = "http://hub-a:8722";
+const B = "http://hub-b:8722";
+
+interface Mock {
+  applied: string | null;
+  saved: string | null;
+  key: string | null;
+  refuse?: string;
+  /** The saved record differs in its read key only (the endpoint is the same). */
+  keyDiffers?: boolean;
+  /** hub_connect waits until `__releaseConnect()` is called. */
+  holdConnect?: boolean;
+  /** The saved record changes just before the apply reaches the server. */
+  changeBeforeApply?: boolean;
+}
+
+async function open(page: Page, mock: Mock) {
+  await page.addInitScript((initial: Mock) => {
+    const state = { ...initial, version: 0 };
+    const calls: string[] = [];
+    const args: unknown[] = [];
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    Object.assign(window, {
+      __hubApplyCalls: calls,
+      __hubApplyArgs: args,
+      __releaseConnect: () => release(),
+      /** Saves another record, as a Hub tried elsewhere would. */
+      __saveOther: (endpoint: string) => {
+        state.saved = endpoint;
+        state.version++;
+      },
+    });
+    const view = () => ({
+      appliedEndpoint: state.applied,
+      savedEndpoint: state.saved,
+      writeKeyEndpoint: state.key,
+      savedMatchesApplied: state.applied === state.saved && !state.keyDiffers,
+      savedToken: state.saved ? `stamp-${state.saved}-${state.version}` : null,
+    });
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      value: {
+        invoke: async (command: string, payload?: { savedToken?: string }) => {
+          calls.push(command);
+          if (command === "hub_saved_endpoint") return state.saved;
+          if (command === "hub_connect") {
+            if (state.holdConnect) await held;
+            return { state: "offline", cause: "test" };
+          }
+          if (command === "hub_disconnect") return null;
+          if (command === "server_hub_applied") return view();
+          if (command === "server_hub_apply") {
+            args.push(payload);
+            if (state.changeBeforeApply) state.version++;
+            if (payload?.savedToken !== view().savedToken)
+              throw "saved_hub_changed";
+            if (state.refuse) throw state.refuse;
+            state.applied = state.saved;
+            state.keyDiffers = false;
+            return view();
+          }
+          throw new Error(`Unexpected command: ${command}`);
+        },
+      },
+    });
+  }, mock);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("/");
+  await page.locator(".app-header .hub-connection summary").click();
+  await expect(page.getByLabel("Hub 接続先")).toBeVisible();
+}
+
+const applyCalls = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        window as unknown as { __hubApplyCalls: string[] }
+      ).__hubApplyCalls.filter((command) => command === "server_hub_apply")
+        .length,
+  );
+
+const applyButton = (page: Page) =>
+  page
+    .locator("[data-hub-apply]")
+    .getByRole("button", { name: "運用に適用", exact: true });
+
+test("no apply button while the saved Hub is the applied one", async ({
+  page,
+}) => {
+  await open(page, { applied: A, saved: A, key: A });
+  await expect(page.locator("[data-hub-apply-same]")).toContainText(
+    `運用に適用済み: ${A}`,
+  );
+  await expect(applyButton(page)).toHaveCount(0);
+});
+
+test("a read key issued again for the same endpoint can be applied", async ({
+  page,
+}) => {
+  await open(page, { applied: A, saved: A, key: A, keyDiffers: true });
+  await expect(page.locator("[data-hub-apply-same]")).toHaveCount(0);
+  await expect(page.locator("[data-hub-apply-diff]")).toContainText(
+    "保存済みの記録（読み用キー）が運用に適用済みのものと違います",
+  );
+  await applyButton(page).click();
+  const dialog = page.getByRole("alertdialog", { name: "Hub を運用に適用" });
+  await expect(dialog).toContainText(
+    "server の読取りと書込みの先は同じ Hub のまま、新しい記録で読み直します",
+  );
+  await expect(dialog).not.toContainText("の先が");
+  await dialog.getByRole("button", { name: "運用に適用", exact: true }).click();
+  await expect(page.locator("[data-hub-apply-result]")).toContainText(
+    `運用に適用しました: ${A}`,
+  );
+  await expect(applyButton(page)).toHaveCount(0);
+  await expect(page.locator("[data-hub-apply-same]")).toBeVisible();
+  expect(await applyCalls(page)).toBe(1);
+});
+
+test("the apply is confirmed with Cancel first and called once", async ({
+  page,
+}) => {
+  await open(page, { applied: A, saved: B, key: A });
+  await expect(page.locator("[data-hub-apply-diff]")).toContainText(
+    `運用（server）は ${A} を使っています`,
+  );
+  await expect(page.locator("[data-hub-apply-warning]")).toContainText(
+    "書き用キーが登録されていません",
+  );
+
+  // Cancel: nothing applied.
+  await applyButton(page).click();
+  const dialog = page.getByRole("alertdialog", { name: "Hub を運用に適用" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(
+    `server の読取りと書込みの先が ${B} に替わります`,
+  );
+  await expect(dialog).toContainText(
+    "共有の端末の表示と書込みもこの Hub に替わります",
+  );
+  await expect(dialog).toContainText("確かめ中の書込みの確認は閉じます（R5）");
+  await expect(dialog).toContainText("no_writer");
+  const cancel = dialog.getByRole("button", { name: "取消", exact: true });
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  expect(await applyCalls(page)).toBe(0);
+  await expect(applyButton(page)).toBeVisible();
+
+  // Escape cancels too.
+  await applyButton(page).click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  expect(await applyCalls(page)).toBe(0);
+
+  // Apply: once, and the result is shown in the popover.
+  await applyButton(page).click();
+  await dialog.getByRole("button", { name: "運用に適用", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("[data-hub-apply-result]")).toContainText(
+    `運用に適用しました: ${B}`,
+  );
+  await expect(page.locator("[data-hub-apply-result]")).toContainText(
+    "書込みはできません",
+  );
+  await expect(applyButton(page)).toHaveCount(0);
+  expect(await applyCalls(page)).toBe(1);
+});
+
+test("a refused apply shows why", async ({ page }) => {
+  await open(page, { applied: A, saved: B, key: B, refuse: "no_saved_hub" });
+  await expect(page.locator("[data-hub-apply-warning]")).toHaveCount(0);
+  await applyButton(page).click();
+  const dialog = page.getByRole("alertdialog", { name: "Hub を運用に適用" });
+  await expect(dialog).not.toContainText("no_writer");
+  await dialog.getByRole("button", { name: "運用に適用", exact: true }).click();
+  await expect(page.locator("[data-hub-apply-result]")).toContainText(
+    "保存済みの Hub の接続先が無い",
+  );
+  expect(await applyCalls(page)).toBe(1);
+});
+
+for (const theme of ["light", "dark"])
+  test(`the apply confirmation stays readable in ${theme}`, async ({
+    page,
+  }) => {
+    await open(page, { applied: A, saved: B, key: A });
+    await page.keyboard.press("Escape");
+    await chooseTheme(page, theme);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await page.locator(".app-header .hub-connection summary").click();
+    await applyButton(page).click();
+    const dialog = page.getByRole("alertdialog", { name: "Hub を運用に適用" });
+    await expect(dialog).toBeVisible();
+    const message = dialog.locator("p").first();
+    const [color, background] = await message.evaluate((element) => {
+      let node: Element | null = element;
+      let background = "rgba(0, 0, 0, 0)";
+      while (node && background === "rgba(0, 0, 0, 0)") {
+        background = getComputedStyle(node).backgroundColor;
+        node = node.parentElement;
+      }
+      return [getComputedStyle(element).color, background];
+    });
+    expect(color).not.toBe(background);
+    // The dialog is on top of the header and the page (nothing covers it).
+    const box = await dialog.boundingBox();
+    expect(box).not.toBeNull();
+    const onTop = await page.evaluate(
+      ({ x, y }) =>
+        !!document.elementFromPoint(x, y)?.closest('[role="alertdialog"]'),
+      { x: box!.x + box!.width / 2, y: box!.y + 8 },
+    );
+    expect(onTop).toBe(true);
+    await expect(
+      dialog.getByRole("button", { name: "取消", exact: true }),
+    ).toBeFocused();
+  });
+
+test("the saved record's stamp goes with the apply command", async ({
+  page,
+}) => {
+  await open(page, { applied: A, saved: B, key: B });
+  await applyButton(page).click();
+  const dialog = page.getByRole("alertdialog", { name: "Hub を運用に適用" });
+  await dialog.getByRole("button", { name: "運用に適用", exact: true }).click();
+  await expect(page.locator("[data-hub-apply-result]")).toContainText(
+    `運用に適用しました: ${B}`,
+  );
+  const args = await page.evaluate(
+    () => (window as unknown as { __hubApplyArgs: unknown[] }).__hubApplyArgs,
+  );
+  expect(args).toEqual([{ savedToken: `stamp-${B}-0` }]);
+});
+
+test("a record changed after the confirmation opened is not applied", async ({
+  page,
+}) => {
+  await open(page, { applied: A, saved: B, key: B, changeBeforeApply: true });
+  await applyButton(page).click();
+  const dialog = page.getByRole("alertdialog", { name: "Hub を運用に適用" });
+  await dialog.getByRole("button", { name: "運用に適用", exact: true }).click();
+  await expect(page.locator("[data-hub-apply-result]")).toContainText(
+    "確認の間に保存済みの Hub の記録が替わりました。適用していません。表示を確かめ直してください",
+  );
+  // Nothing was applied: the difference is still shown, and can be asked again.
+  await expect(page.locator("[data-hub-apply-diff]")).toBeVisible();
+  await expect(applyButton(page)).toBeEnabled();
+});
+
+test("the apply button is disabled while a connection is tried", async ({
+  page,
+}) => {
+  await open(page, { applied: A, saved: B, key: B, holdConnect: true });
+  await expect(page.locator("[data-hub-apply-diff]")).toBeVisible();
+  await expect(applyButton(page)).toBeDisabled();
+  expect(await applyCalls(page)).toBe(0);
+  await page.evaluate(() =>
+    (window as unknown as { __releaseConnect: () => void }).__releaseConnect(),
+  );
+  await expect(applyButton(page)).toBeEnabled();
+  // The record was read again after the try, before the button came back.
+  await applyButton(page).click();
+  await expect(
+    page.getByRole("alertdialog", { name: "Hub を運用に適用" }),
+  ).toBeVisible();
+});
+
+test("a read again while the confirmation is open does not change it", async ({
+  page,
+}) => {
+  const C = "http://hub-c:8722";
+  await open(page, { applied: A, saved: B, key: B });
+  await applyButton(page).click();
+  const dialog = page.getByRole("alertdialog", { name: "Hub を運用に適用" });
+  await expect(dialog).toContainText(B);
+  // Another record is saved and the window reads the state again.
+  await page.evaluate((endpoint) => {
+    const w = window as unknown as { __saveOther: (e: string) => void };
+    w.__saveOther(endpoint);
+    document
+      .querySelector(".hub-connection")!
+      .dispatchEvent(new Event("toggle"));
+  }, C);
+  await expect(page.locator("[data-hub-apply-diff]")).toContainText(C);
+  await expect(dialog).toContainText(B);
+  await expect(dialog).not.toContainText(C);
+  await dialog.getByRole("button", { name: "運用に適用", exact: true }).click();
+  // The stamp is the one shown with the text; the changed record is refused.
+  await expect(page.locator("[data-hub-apply-result]")).toContainText(
+    "確認の間に保存済みの Hub の記録が替わりました",
+  );
+  const args = await page.evaluate(
+    () => (window as unknown as { __hubApplyArgs: unknown[] }).__hubApplyArgs,
+  );
+  expect(args).toEqual([{ savedToken: `stamp-${B}-0` }]);
+});

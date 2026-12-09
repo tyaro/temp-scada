@@ -74,6 +74,8 @@
     "allow-server-lan-certificate-regenerate",
     "allow-server-tagout-reconcile",
     "allow-server-tagout-restore",
+    "allow-server-hub-applied",
+    "allow-server-hub-apply",
     "allow-server-status",
     "allow-server-terminals",
     "allow-server-relay-records",

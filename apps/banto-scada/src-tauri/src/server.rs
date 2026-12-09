@@ -76,8 +76,9 @@ pub struct ServerHost {
     lan_serving: AtomicBool,
     /// The saved Hub record applied to the server (PR-R3, PR-E1): the copy
     /// its reader and its writer are made from, so both point at the same
-    /// Hub. Replaced only where the record is applied (the start and
-    /// Runtime's Hub connection); Editor's Hub tries never touch it.
+    /// Hub. Replaced only where the record is applied (the start,
+    /// Runtime's Hub connection and Editor's explicit application, PR-E2);
+    /// Editor's Hub tries never touch it.
     applied: std::sync::Mutex<Option<Arc<scada_host::AppliedHubRead>>>,
 }
 
@@ -204,6 +205,17 @@ impl ServerHost {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// Whether this terminal runs the server (the embedded core): `false` on
+    /// a shared terminal and when the server did not launch (PR-E2).
+    pub(crate) async fn runs_server(&self) -> bool {
+        self.host
+            .read()
+            .await
+            .as_ref()
+            .and_then(EmbeddedHost::core)
+            .is_some()
     }
 
     /// Whether this terminal launched as a shared terminal (S9b-5b: it keeps

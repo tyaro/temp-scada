@@ -72,6 +72,9 @@ pub fn local_read_keys() -> Arc<dyn KeyStore> {
 /// applied again (Runtime's Hub connection or the next start).
 pub struct AppliedHubRead {
     endpoint: String,
+    /// The read key copied with the record; `None` when it was missing or
+    /// invalid. Compared by [`Self::matches_saved`], never returned.
+    key: Option<String>,
     frozen: Bootstrapper,
 }
 
@@ -83,13 +86,15 @@ impl AppliedHubRead {
         use banto_hub_bootstrap::state::memory::{MemoryKeyStore, MemoryState};
         let record = bootstrap.record().ok().flatten()?;
         let frozen_keys = MemoryKeyStore::new();
-        if let Ok(Some(key)) = keys.get(&record.keyring_account) {
-            frozen_keys.set(&record.keyring_account, &key).ok()?;
+        let key = keys.get(&record.keyring_account).ok().flatten();
+        if let Some(key) = &key {
+            frozen_keys.set(&record.keyring_account, key).ok()?;
         }
         let state = MemoryState::new();
         state.save(&record).ok()?;
         Some(Self {
             endpoint: record.endpoint,
+            key,
             // The same construction as `local_bootstrap` (plain HTTP, no
             // pin): only `rest_client` is called on it.
             frozen: Bootstrapper::new(
@@ -103,6 +108,44 @@ impl AppliedHubRead {
 
     pub fn endpoint(&self) -> &str {
         &self.endpoint
+    }
+
+    /// Whether the saved record of `bootstrap` and the key `keys` holds for
+    /// it now are the copy: the same endpoint and the same read key (both
+    /// missing counts as the same, a key given later or changed does not).
+    /// `false` with no readable record. The key is compared here only.
+    pub fn matches_saved(&self, bootstrap: &Bootstrapper, keys: &dyn KeyStore) -> bool {
+        let Some(record) = bootstrap.record().ok().flatten() else {
+            return false;
+        };
+        record.endpoint == self.endpoint
+            && keys.get(&record.keyring_account).ok().flatten() == self.key
+    }
+
+    /// Whether `other` (a copy taken from the saved record) is this copy:
+    /// the same endpoint and read key. The key is compared here only.
+    /// Unlike [`Self::matches_saved`] it reads nothing, so a view can be made
+    /// from one saved copy (#521 owner).
+    pub fn same_as(&self, other: &AppliedHubRead) -> bool {
+        self.endpoint == other.endpoint && self.key == other.key
+    }
+
+    /// An opaque stamp of the copy (endpoint and key), for telling whether
+    /// a record is the one that was shown (PR-E2, #521 Codex). It is two
+    /// SipHash values keyed by `secret` (random per process, never leaving
+    /// it), so the stamp reveals neither the key nor anything to guess it
+    /// from outside; it only compares equal for the same endpoint and key.
+    pub fn stamp(&self, secret: &std::hash::RandomState) -> String {
+        use std::hash::{BuildHasher, Hash, Hasher};
+        let mut out = String::new();
+        for salt in [0u8, 1u8] {
+            let mut hasher = secret.build_hasher();
+            salt.hash(&mut hasher);
+            self.endpoint.hash(&mut hasher);
+            self.key.hash(&mut hasher);
+            out.push_str(&format!("{:016x}", hasher.finish()));
+        }
+        out
     }
 
     /// A new client of the copied endpoint and key.
