@@ -31,6 +31,11 @@ async function open(page: Page, mock: Mock) {
       __hubApplyCalls: calls,
       __hubApplyArgs: args,
       __releaseConnect: () => release(),
+      /** Saves another record, as a Hub tried elsewhere would. */
+      __saveOther: (endpoint: string) => {
+        state.saved = endpoint;
+        state.version++;
+      },
     });
     const view = () => ({
       appliedEndpoint: state.applied,
@@ -266,4 +271,34 @@ test("the apply button is disabled while a connection is tried", async ({
   await expect(
     page.getByRole("alertdialog", { name: "Hub を運用に適用" }),
   ).toBeVisible();
+});
+
+test("a read again while the confirmation is open does not change it", async ({
+  page,
+}) => {
+  const C = "http://hub-c:8722";
+  await open(page, { applied: A, saved: B, key: B });
+  await applyButton(page).click();
+  const dialog = page.getByRole("alertdialog", { name: "Hub を運用に適用" });
+  await expect(dialog).toContainText(B);
+  // Another record is saved and the window reads the state again.
+  await page.evaluate((endpoint) => {
+    const w = window as unknown as { __saveOther: (e: string) => void };
+    w.__saveOther(endpoint);
+    document
+      .querySelector(".hub-connection")!
+      .dispatchEvent(new Event("toggle"));
+  }, C);
+  await expect(page.locator("[data-hub-apply-diff]")).toContainText(C);
+  await expect(dialog).toContainText(B);
+  await expect(dialog).not.toContainText(C);
+  await dialog.getByRole("button", { name: "運用に適用", exact: true }).click();
+  // The stamp is the one shown with the text; the changed record is refused.
+  await expect(page.locator("[data-hub-apply-result]")).toContainText(
+    "確認の間に保存済みの Hub の記録が替わりました",
+  );
+  const args = await page.evaluate(
+    () => (window as unknown as { __hubApplyArgs: unknown[] }).__hubApplyArgs,
+  );
+  expect(args).toEqual([{ savedToken: `stamp-${B}-0` }]);
 });

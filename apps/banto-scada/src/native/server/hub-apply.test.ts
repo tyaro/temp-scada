@@ -98,6 +98,25 @@ describe("hub apply (PR-E2)", () => {
     expect(apply).toHaveBeenCalledWith(`token:${B}`);
   });
 
+  it("keeps the confirmation's text and stamp as they were when it opened", async () => {
+    const C = "http://hub-c:8722";
+    let saved = view(A, B, B);
+    const apply = vi.fn(async (_token: string) => view(B, B, B));
+    const state = new HubApplyState({ applied: async () => saved, apply });
+    await state.refresh();
+    state.ask();
+    const text = hubApplyConfirmText(state.pinned!);
+    expect(text).toContain(B);
+    // Another Hub is saved and read while the confirmation is open.
+    saved = view(A, C, C);
+    await state.refresh();
+    expect(state.view?.savedEndpoint).toBe(C);
+    expect(state.pinned?.savedEndpoint).toBe(B);
+    expect(hubApplyConfirmText(state.pinned!)).toBe(text);
+    await state.confirm();
+    expect(apply).toHaveBeenCalledWith(`token:${B}`);
+  });
+
   it("cannot apply while a Hub connection is tried", async () => {
     const apply = vi.fn(async (_token: string) => view(B, B, B));
     const applied = vi.fn(async () => view(A, B, B));

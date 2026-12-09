@@ -25,8 +25,12 @@ export class HubApplyState {
   #host: HubApplyHost;
   #reads = 0;
   #connects = 0;
-  /** 確認を開いたときの保存済みの記録の印。命令に添える。 */
-  #token: string | null = null;
+  /**
+   * 確認を開いた時点の表示。小窓の本文と、命令に添える印（savedToken）は
+   * この 1 つの値から出す。開いている間に view が読み直されても替えない
+   * （#521 オーナー）。
+   */
+  pinned = $state.raw<HubApplyView | null>(null);
 
   constructor(host: HubApplyHost) {
     this.#host = host;
@@ -47,7 +51,7 @@ export class HubApplyState {
     this.#connects++;
     this.connecting = true;
     this.confirming = false;
-    this.#token = null;
+    this.pinned = null;
   }
 
   /** 接続を試し終えた。記録を読み直してから適用できるようにする。 */
@@ -62,7 +66,7 @@ export class HubApplyState {
   ask(): void {
     if (this.busy || this.connecting || !this.view?.savedToken) return;
     this.result = null;
-    this.#token = this.view.savedToken;
+    this.pinned = this.view;
     this.confirming = true;
   }
 
@@ -71,7 +75,7 @@ export class HubApplyState {
   }
 
   async confirm(): Promise<void> {
-    const token = this.#token;
+    const token = this.pinned?.savedToken;
     if (!this.confirming || this.busy || this.connecting || !token) return;
     this.confirming = false;
     this.busy = true;

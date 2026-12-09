@@ -72,24 +72,32 @@ pub struct HubApplyView {
     saved_token: Option<String>,
 }
 
-async fn view(server: &ServerHost, host: &NativeHost, operations: &OperationState) -> HubApplyView {
+/// The view from one copy of the saved record: the endpoint shown, the
+/// match with the applied copy and the stamp all come from `saved`, so the
+/// stamp is always of what the window shows (#521 owner).
+fn view_from(
+    applied: Option<&scada_host::AppliedHubRead>,
+    saved: Option<&scada_host::AppliedHubRead>,
+    write_key_endpoint: Option<String>,
+) -> HubApplyView {
     HubApplyView {
-        applied_endpoint: server
-            .applied()
-            .map(|applied| applied.endpoint().to_owned()),
-        saved_endpoint: host
-            .bootstrap
-            .record()
-            .ok()
-            .flatten()
-            .map(|record| record.endpoint),
-        write_key_endpoint: operations.log().ok().and_then(|log| log.key_endpoint()),
-        saved_matches_applied: server
-            .applied()
-            .is_some_and(|applied| applied.matches_saved(&host.bootstrap, host.read_keys.as_ref())),
-        saved_token: scada_host::AppliedHubRead::capture(&host.bootstrap, host.read_keys.as_ref())
-            .map(|saved| saved.stamp(stamp_secret())),
+        applied_endpoint: applied.map(|applied| applied.endpoint().to_owned()),
+        saved_endpoint: saved.map(|saved| saved.endpoint().to_owned()),
+        write_key_endpoint,
+        saved_matches_applied: matches!((applied, saved), (Some(a), Some(s)) if a.same_as(s)),
+        saved_token: saved.map(|saved| saved.stamp(stamp_secret())),
     }
+}
+
+async fn view(server: &ServerHost, host: &NativeHost, operations: &OperationState) -> HubApplyView {
+    // The saved record is read once; the applied copy is taken once.
+    let saved = scada_host::AppliedHubRead::capture(&host.bootstrap, host.read_keys.as_ref());
+    let applied = server.applied();
+    view_from(
+        applied.as_deref(),
+        saved.as_ref(),
+        operations.log().ok().and_then(|log| log.key_endpoint()),
+    )
 }
 
 /// `server_hub_applied`: the applied and the saved Hub (Editor only).
@@ -152,4 +160,53 @@ pub(crate) async fn apply_saved(
         after.applied_endpoint.as_deref().unwrap_or(&saved)
     );
     Ok(after)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use banto_hub_bootstrap::state::memory::{MemoryKeyStore, MemoryState};
+    use banto_hub_bootstrap::Bootstrapper;
+    use std::sync::Arc;
+
+    /// A copy of the record saved for `endpoint` with `key`, as `capture`
+    /// takes it.
+    fn copy_of(endpoint: &str, key: &str) -> scada_host::AppliedHubRead {
+        use banto_hub_bootstrap::state::{BootstrapState, HubRecord, KeyStore};
+        let keys = Arc::new(MemoryKeyStore::new());
+        let state = Arc::new(MemoryState::new());
+        let record = HubRecord {
+            endpoint: endpoint.to_owned(),
+            installation_id: "t".to_owned(),
+            keyring_account: format!("hub:{endpoint}:t"),
+            ..HubRecord::default()
+        };
+        keys.set(&record.keyring_account, key).unwrap();
+        state.save(&record).unwrap();
+        let bootstrap = Bootstrapper::new("temp-scada", "t", keys.clone(), state);
+        scada_host::AppliedHubRead::capture(&bootstrap, keys.as_ref()).unwrap()
+    }
+
+    /// The shown endpoint, the match and the stamp are all made from the one
+    /// saved copy: the stamp is the copy's, whatever else was saved (#521
+    /// owner).
+    #[test]
+    fn the_view_is_made_from_one_saved_copy() {
+        let applied = copy_of("http://a:1", "k1");
+        let saved_b = copy_of("http://b:1", "k2");
+        let view = view_from(Some(&applied), Some(&saved_b), None);
+        assert_eq!(view.saved_endpoint.as_deref(), Some("http://b:1"));
+        assert_eq!(view.saved_token, Some(saved_b.stamp(stamp_secret())));
+        assert!(!view.saved_matches_applied);
+        let same = copy_of("http://a:1", "k1");
+        let view = view_from(Some(&applied), Some(&same), None);
+        assert!(view.saved_matches_applied);
+        assert_eq!(view.saved_token, Some(applied.stamp(stamp_secret())));
+        // Another key for the same endpoint is a difference, with another stamp.
+        let rekeyed = copy_of("http://a:1", "k3");
+        let view = view_from(Some(&applied), Some(&rekeyed), None);
+        assert!(!view.saved_matches_applied);
+        assert_ne!(view.saved_token, Some(applied.stamp(stamp_secret())));
+        assert_eq!(view_from(Some(&applied), None, None).saved_token, None);
+    }
 }

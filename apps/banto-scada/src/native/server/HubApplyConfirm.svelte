@@ -8,9 +8,9 @@
 </script>
 
 <ConfirmDialog
-  open={apply.confirming && !!apply.view}
+  open={apply.confirming && !!apply.pinned}
   title="Hub を運用に適用"
-  message={apply.view ? hubApplyConfirmText(apply.view) : ""}
+  message={apply.pinned ? hubApplyConfirmText(apply.pinned) : ""}
   confirmLabel="運用に適用"
   cancelLabel="取消"
   onconfirm={() => void apply.confirm()}

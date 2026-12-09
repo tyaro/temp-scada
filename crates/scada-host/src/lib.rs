@@ -122,6 +122,14 @@ impl AppliedHubRead {
             && keys.get(&record.keyring_account).ok().flatten() == self.key
     }
 
+    /// Whether `other` (a copy taken from the saved record) is this copy:
+    /// the same endpoint and read key. The key is compared here only.
+    /// Unlike [`Self::matches_saved`] it reads nothing, so a view can be made
+    /// from one saved copy (#521 owner).
+    pub fn same_as(&self, other: &AppliedHubRead) -> bool {
+        self.endpoint == other.endpoint && self.key == other.key
+    }
+
     /// An opaque stamp of the copy (endpoint and key), for telling whether
     /// a record is the one that was shown (PR-E2, #521 Codex). It is two
     /// SipHash values keyed by `secret` (random per process, never leaving
