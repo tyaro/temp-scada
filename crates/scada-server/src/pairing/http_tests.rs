@@ -297,3 +297,33 @@ async fn the_servers_terminal_acts_on_known_pairings_only() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     core.stop();
 }
+
+/// 段階 3 A3 (design §5.4.6): outside commissioning the server's terminal
+/// neither approves nor refuses (`auth_unavailable`, until authentication
+/// resumes), and the pairing waits as it was.
+#[tokio::test]
+async fn the_operational_phase_neither_approves_nor_refuses() {
+    let profile = Profile::new();
+    let core = ServerCore::start(ServerConfig::new(&profile.0)).unwrap();
+    let base = serve_loopback(&core).await;
+    let client = plain();
+    let started = start(&client, &base, &LOOPBACK_FINGERPRINT).await;
+    let token = Some(started.pairing_token.as_str());
+    let (code, _) = call(&client, &base, &started, "/reveal", token).await;
+    assert_eq!(code, StatusCode::OK);
+    let before = core.pairings().unwrap();
+
+    crate::core::OPERATIONAL_FOR_TESTS.with(|phase| phase.set(true));
+    let approve = core.approve_pairing(started.pairing_id).unwrap_err();
+    let refuse = core.refuse_pairing(started.pairing_id).unwrap_err();
+    crate::core::OPERATIONAL_FOR_TESTS.with(|phase| phase.set(false));
+    assert_eq!(approve.code, ErrorCode::AuthUnavailable);
+    assert_eq!(refuse.code, ErrorCode::AuthUnavailable);
+    let after = core.pairings().unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].state, PairingState::AwaitingApproval);
+    assert_eq!(after[0].pairing_id, before[0].pairing_id);
+    core.approve_pairing(started.pairing_id).unwrap();
+    assert_eq!(core.pairings().unwrap()[0].state, PairingState::Approved);
+    core.stop();
+}

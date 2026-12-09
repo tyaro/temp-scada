@@ -58,6 +58,7 @@
     "allow-recording-slot",
     "allow-server-status",
     "allow-server-terminals",
+    "allow-server-pairings",
     "allow-server-relay-records",
     "allow-tagout-list",
     "allow-tagout-history",

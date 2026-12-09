@@ -29,6 +29,15 @@
 //! and the setting are stored only after the user's confirmation, and the
 //! connection uses them from the next start.
 //!
+//! 段階 3 A3: the server's terminal approves pairings after its operator
+//! compared the numbers: `server_pairings` (both windows: the header's
+//! "承認待ち n 件") and `server_pairing_approve` / `server_pairing_refuse`
+//! (Editor only, the core refuses them outside commissioning with
+//! `auth_unavailable`). Both name the pairing the screen shows
+//! (`pairingId`); the core acts on that pairing only, so an old screen's
+//! decision never lands on another pairing. The pairings' changes are
+//! [`STATUS_CHANGED_EVENT`] too.
+//!
 //! S9b-3b2: [`start_events`] tells both windows when the view may have
 //! changed ([`STATUS_CHANGED_EVENT`], no payload): the shared link's state
 //! (connected, disconnected, revoked) and the embedded core's terminal list.
@@ -62,9 +71,9 @@ use scada_host::operation_write::{HubQuery, NoServer, WriteRelay};
 use scada_server::{
     load_connection_setting, AdvertiseSetup, CertificateFingerprint, ConnectionMode,
     ConnectionSetting, EmbeddedHost, EnrollmentCode, HostPaths, HubReader, HubWriter, LanApplied,
-    LanListen, NoServiceHost, PairingView, ServerError, ServiceId, SharedKeys, TagoutState,
-    TerminalClient, TerminalId, TerminalInfo, TerminalPairings, TerminalServerState,
-    TerminalServerStatus, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
+    LanListen, NoServiceHost, PairingId, PairingView, PendingPairing, ServerError, ServiceId,
+    SharedKeys, TagoutState, TerminalClient, TerminalId, TerminalInfo, TerminalPairings,
+    TerminalServerState, TerminalServerStatus, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -289,8 +298,8 @@ impl ServerHost {
         tauri::async_runtime::block_on(host.register(&EnrollmentCode::new(code), "test"))
     }
 
-    /// Approves the server's first pairing, as its operator would (A3
-    /// makes the command), for the tests.
+    /// Approves the server's first pairing, as its operator would, for the
+    /// tests of the terminal's side.
     #[cfg(test)]
     pub(crate) fn approve_first_pairing_for_tests(&self) {
         let host = tauri::async_runtime::block_on(self.host.read());
@@ -346,19 +355,28 @@ pub const TAGOUT_CHANGED_EVENT: &str = "tagout_changed";
 /// [`TAGOUT_CHANGED_EVENT`]. The watches end with the host (its senders are
 /// dropped at stop), and so do these tasks.
 pub fn start_events<R: Runtime>(app: AppHandle<R>) {
-    let (link, terminals, tags, advertise) = {
+    let (link, terminals, pairings, tags, advertise) = {
         let server = app.state::<ServerHost>();
         let host = tauri::async_runtime::block_on(server.host.read());
         match host.as_ref() {
             Some(host) => (
                 host.link_state(),
                 host.terminal_changes(),
+                host.pairing_changes(),
                 host.tag_changes(),
                 Some(host.advertise_changes()),
             ),
-            None => (None, None, None, None),
+            None => (None, None, None, None, None),
         }
     };
+    if let Some(mut pairings) = pairings {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while pairings.changed().await.is_ok() {
+                let _ = app.emit(STATUS_CHANGED_EVENT, ());
+            }
+        });
+    }
     if let Some(mut tags) = tags {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -608,6 +626,49 @@ pub async fn server_terminals(
         )
     })?;
     host.terminals()
+}
+
+/// The pairings waiting for this (the server's) terminal's operator
+/// (段階 3 A3). Both windows: the header counts them in Runtime too.
+#[tauri::command]
+pub async fn server_pairings(
+    server: State<'_, ServerHost>,
+) -> Result<Vec<PendingPairing>, ServerError> {
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| {
+        ServerError::new(
+            scada_server::ErrorCode::StorageFailed,
+            server.dir().err().unwrap_or_default(),
+        )
+    })?;
+    host.pairings()
+}
+
+/// The operator saw the same number on both screens: approves the pairing
+/// the screen shows (`pairingId`), and no other.
+#[tauri::command]
+pub async fn server_pairing_approve(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+    pairing_id: PairingId,
+) -> Result<(), Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+    host.approve_pairing(pairing_id).map_err(Guarded::Inner)
+}
+
+/// Refuses the pairing the screen shows (`pairingId`), and no other.
+#[tauri::command]
+pub async fn server_pairing_refuse(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+    pairing_id: PairingId,
+) -> Result<(), Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+    host.refuse_pairing(pairing_id).map_err(Guarded::Inner)
 }
 
 /// The most relay rows the status window asks for (S9b-5c).

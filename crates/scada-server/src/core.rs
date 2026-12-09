@@ -741,6 +741,10 @@ impl Shared {
     /// The server's phase. Until the server's settings hold one, it is
     /// always commissioning (design §3-7).
     fn phase(&self) -> ServerPhase {
+        #[cfg(test)]
+        if OPERATIONAL_FOR_TESTS.with(std::cell::Cell::get) {
+            return ServerPhase::Operational;
+        }
         ServerPhase::Commissioning
     }
 
@@ -1132,6 +1136,15 @@ impl Subscription {
             }
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The tests' operational phase, on this thread only: the server's
+    /// settings hold no phase yet (design §3-7), so nothing else reaches
+    /// the refusals of the operational phase.
+    pub(crate) static OPERATIONAL_FOR_TESTS: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]

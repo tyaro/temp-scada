@@ -19,7 +19,7 @@ use crate::api::StatusResponse;
 use crate::client::ServerClient;
 use crate::core::{ServerConfig, ServerCore};
 use crate::error::{ErrorCode, ServerError};
-use crate::ids::{ServiceId, TerminalId};
+use crate::ids::{PairingId, ServiceId, TerminalId};
 use crate::lan::LanListen;
 use crate::link::{KeyName, LinkState, SharedKeys, SharedLink};
 use crate::listen::{LanListener, Listener};
@@ -874,6 +874,12 @@ impl EmbeddedHost {
         self.core().map(ServerCore::terminal_changes)
     }
 
+    /// Changes of the embedded core's pairings (requests, decisions,
+    /// expiries, 段階 3 A3), for the host's status events.
+    pub fn pairing_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.core().map(ServerCore::pairing_changes)
+    }
+
     /// Changes of the mDNS advertisement's status (network kind changes,
     /// withdrawals, resumptions), for the host's status events.
     pub fn advertise_changes(&self) -> tokio::sync::watch::Receiver<u64> {
@@ -925,6 +931,25 @@ impl EmbeddedHost {
     /// terminal, read-only, S9b-5c). `not_embedded` on a shared terminal.
     pub fn write_records(&self, limit: u32) -> Result<Vec<crate::RelayRecord>, ServerError> {
         self.embedded()?.write_records(limit)
+    }
+
+    /// The pairings waiting for the server's operator (an operation of the
+    /// server's terminal, 段階 3 A3). `not_embedded` on a shared terminal.
+    pub fn pairings(&self) -> Result<Vec<crate::PendingPairing>, ServerError> {
+        self.embedded()?.pairings()
+    }
+
+    /// Approves the pairing `id` the server's screen shows. The core acts
+    /// on that pairing only: one that ended or was replaced is refused
+    /// (`pairing_unknown`, `pairing_expired`, ...) and changes no other.
+    pub fn approve_pairing(&self, id: PairingId) -> Result<(), ServerError> {
+        self.embedded()?.approve_pairing(id)
+    }
+
+    /// Refuses the pairing `id` the server's screen shows (as
+    /// [`Self::approve_pairing`]).
+    pub fn refuse_pairing(&self, id: PairingId) -> Result<(), ServerError> {
+        self.embedded()?.refuse_pairing(id)
     }
 
     /// Revokes a terminal (an operation of the server's terminal). The

@@ -55,6 +55,8 @@ pub const EDITOR_ONLY: &[&str] = &[
     "server_pairing_state",
     "server_pairing_confirm",
     "server_pairing_cancel",
+    "server_pairing_approve",
+    "server_pairing_refuse",
 ];
 
 /// Commands both windows may call.
@@ -91,6 +93,7 @@ pub const BOTH: &[&str] = &[
     "recording_slot",
     "server_status",
     "server_terminals",
+    "server_pairings",
     "server_relay_records",
     "tagout_list",
     "tagout_history",
