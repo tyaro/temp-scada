@@ -49,6 +49,8 @@ pub const EDITOR_ONLY: &[&str] = &[
     "server_discover_start",
     "server_discover_list",
     "server_discover_stop",
+    "server_firewall_info",
+    "server_firewall_status",
 ];
 
 /// Commands both windows may call.

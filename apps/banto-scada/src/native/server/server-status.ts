@@ -12,6 +12,7 @@
 
 import { reasonText, type ServerWriter } from "../../lib/operation";
 import { createDiscoveryHost, type DiscoveryHost } from "./discovery";
+import { createFirewallHost, type FirewallHost } from "./firewall";
 
 export type Invoke = <T>(
   command: string,
@@ -203,6 +204,8 @@ export interface ServerSettingsHost {
   regenerateCertificate(): Promise<string>;
   /** LAN の server の探索（共有の端末の接続の設定、段階 2 D2）。無ければ探さない。 */
   discovery?: DiscoveryHost;
+  /** 防火壁の許可に要る情報と規則の有無（段階 2 D3、読むだけ）。無ければ出さない。 */
+  firewall?: FirewallHost;
 }
 
 export function createServerHost(invoke: Invoke, listen: Listen): ServerHost {
@@ -231,6 +234,7 @@ export function createServerSettingsHost(invoke: Invoke): ServerSettingsHost {
     regenerateCertificate: () =>
       invoke<string>("server_lan_certificate_regenerate"),
     discovery: createDiscoveryHost(invoke),
+    firewall: createFirewallHost(invoke),
   };
 }
 

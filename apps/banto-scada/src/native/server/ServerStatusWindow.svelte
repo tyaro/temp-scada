@@ -667,6 +667,7 @@
           {#if open && settings.discovery}
             <ServerDiscovery
               host={settings.discovery}
+              firewall={settings.firewall}
               saved={stored}
               disabled={loading || busy}
               onchoose={(url) => {

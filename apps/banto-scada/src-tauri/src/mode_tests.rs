@@ -115,8 +115,10 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // (`server_lan_set`, `server_lan_certificate_regenerate`), and the
     // Hub application's 2 (`server_hub_applied`, `server_hub_apply`, PR-E2),
     // and the LAN discovery's 3 (`server_discover_start`,
-    // `server_discover_list`, `server_discover_stop`, 段階 2 D2).
-    assert_eq!(listed.len(), 98);
+    // `server_discover_list`, `server_discover_stop`, 段階 2 D2), and the
+    // firewall's 2 (`server_firewall_info`, `server_firewall_status`, 段階 2
+    // D3).
+    assert_eq!(listed.len(), 100);
 }
 
 #[test]
@@ -280,6 +282,10 @@ pub(crate) fn app(
             }),
             scada_server::DISCOVERY_IDLE_STOP,
         ))
+        .manage(crate::firewall::FirewallHost::with(
+            std::sync::Arc::new(|_: &str| Err(scada_server::FirewallUnknownReason::NotWindows)),
+            None,
+        ))
         .build(mock_context(noop_assets()))
         .unwrap();
     let webview = WebviewWindowBuilder::new(&app, label, Default::default())
@@ -417,6 +423,8 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         ("server_discover_start", json!({})),
         ("server_discover_list", json!({"session": 1})),
         ("server_discover_stop", json!({"session": 1})),
+        ("server_firewall_info", json!({})),
+        ("server_firewall_status", json!({})),
     ];
     let named: BTreeSet<&str> = calls.iter().map(|(name, _)| *name).collect();
     assert_eq!(named, EDITOR_ONLY.iter().copied().collect());

@@ -984,6 +984,8 @@ test("shows the server of this terminal and its status window, read only (S9b-2b
   );
   await expect(lan.locator("[data-server-lan-form]")).toHaveCount(0);
   await expect(lan.locator("[data-server-lan-regenerate]")).toHaveCount(0);
+  // The firewall guide (段階 2 D3) is the Editor's: no rule is read here.
+  await expect(lan.locator("[data-server-firewall]")).toHaveCount(0);
   // It lists the registered terminals without the Editor's operations
   // (S9b-3b2).
   await expect(

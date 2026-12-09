@@ -78,6 +78,8 @@
     "allow-server-discover-start",
     "allow-server-discover-list",
     "allow-server-discover-stop",
+    "allow-server-firewall-info",
+    "allow-server-firewall-status",
     "allow-server-hub-apply",
     "allow-server-status",
     "allow-server-terminals",

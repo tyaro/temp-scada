@@ -6,6 +6,7 @@ mod buzzer;
 mod close;
 mod control;
 mod discover;
+mod firewall;
 mod history;
 mod hub_apply;
 mod operation;
@@ -641,6 +642,8 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             discover::server_discover_start,
             discover::server_discover_list,
             discover::server_discover_stop,
+            firewall::server_firewall_info,
+            firewall::server_firewall_status,
             tagout::tagout_list,
             tagout::tagout_history,
             tagout::tagout_place,
@@ -753,6 +756,9 @@ fn main() {
             // The LAN browse of the shared setting (段階 2 D2); the IPC tests
             // manage a fake one instead, never the real mDNS.
             app.manage(discover::DiscoveryHost::platform());
+            // The firewall rules' information and read-only state (段階 2 D3);
+            // the IPC tests manage a fake reader, never PowerShell.
+            app.manage(firewall::FirewallHost::platform());
             app.manage(NativeHost {
                 bootstrap: std::sync::Arc::new(bootstrap),
                 read_keys: scada_host::local_read_keys(),

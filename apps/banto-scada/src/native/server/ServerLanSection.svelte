@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import FirewallPanel from "./FirewallPanel.svelte";
   import {
     LAN_OPERATIONAL,
     lanCertificateUnreadable,
@@ -50,6 +51,8 @@
   let regenerating = $state(false);
   let regenerateIssue = $state<string | null>(null);
   let regenerated = $state<string | null>(null);
+  /** 防火壁の欄を開いているか（開いたときだけ読む）。 */
+  let firewallOpen = $state(false);
 
   const operational = $derived(phase === "operational");
   const connectUrl = $derived(lanConnectUrl(lan));
@@ -69,6 +72,7 @@
       confirming = false;
       regenerateIssue = null;
       regenerated = null;
+      firewallOpen = false;
     });
   });
 
@@ -270,6 +274,16 @@
         </div>
       {/if}
     {/if}
+  {/if}
+
+  {#if settings?.firewall}
+    <!-- 段階 2 D3: LAN が無効でも見られる。開いたときだけ読む。 -->
+    <details bind:open={firewallOpen} data-server-firewall>
+      <summary>Windows の防火壁の許可（TCP の待ち受けと mDNS）</summary>
+      {#if firewallOpen}
+        <FirewallPanel host={settings.firewall} scope="server" />
+      {/if}
+    </details>
   {/if}
 </section>
 

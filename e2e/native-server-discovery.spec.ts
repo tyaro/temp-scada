@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { FIREWALL_INFO, MDNS_ADD, missingStatus } from "./helpers/firewall";
 
 /**
  * 段階 2 D2 (terminal connection design §4.4): a shared terminal's
@@ -30,9 +31,12 @@ async function mockHost(
   snapshot: Record<string, unknown>,
 ) {
   await page.addInitScript(
-    ({ stored, snapshot }) => {
+    ({ stored, snapshot, firewall }) => {
       const host = {
         snapshot,
+        firewall,
+        /** The firewall reads (段階 2 D3), apart from the browse's calls. */
+        firewallCalls: [] as string[],
         calls: [] as string[],
         /** The session each start handed out, and the session of each list/stop. */
         started: [] as number[],
@@ -77,13 +81,23 @@ async function mockHost(
                 host.calls.push(command);
                 host.asked.push({ command, session: args?.session });
                 return null;
+              case "server_firewall_info":
+                host.firewallCalls.push(command);
+                return host.firewall.info;
+              case "server_firewall_status":
+                host.firewallCalls.push(command);
+                return host.firewall.status;
             }
             throw new Error(`Unexpected command: ${command}`);
           },
         },
       });
     },
-    { stored, snapshot },
+    {
+      stored,
+      snapshot,
+      firewall: { info: FIREWALL_INFO, status: missingStatus() },
+    },
   );
 }
 
@@ -284,4 +298,60 @@ test("on Public networks only it does not browse and asks for the URL", async ({
   await expect(form.locator("[data-server-url]")).toHaveValue(
     "https://192.0.2.10:8740",
   );
+});
+
+test("with no server found, the setting leads to the mDNS firewall rule (段階 2 D3)", async ({
+  page,
+}) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await mockHost(
+    page,
+    { setting: { mode: "local" } },
+    { state: "browsing", interfaces: 1, candidates: [] },
+  );
+  const win = await openSetting(page);
+  const form = win.locator("[data-server-setting]");
+  await form.locator("[data-server-mode-shared]").check();
+  await expect(form.locator("[data-server-discovery-state]")).toHaveText(
+    "見つかりません。同じ網か、防火壁を確かめるか、URL を手で入れてください。",
+  );
+  // Nothing is read until the guide is opened.
+  const firewallCalls = () =>
+    page.evaluate(() => (window as any).__serverHost.firewallCalls as string[]);
+  expect(await firewallCalls()).toEqual([]);
+
+  await form.locator("[data-server-discovery-firewall-open]").click();
+  const panel = form.locator('[data-firewall-panel="terminal"]');
+  await expect(panel).toBeVisible();
+  // A terminal does not listen: the mDNS rule only.
+  await expect(panel.locator("[data-firewall-rule]")).toHaveCount(1);
+  const rule = panel.locator('[data-firewall-rule="mdns"]');
+  await expect(rule.locator("[data-firewall-rule-name]")).toHaveText(
+    "dev.tyaro.banto-scada.lan.udp.mdns",
+  );
+  await expect(rule.locator("[data-firewall-rule-port]")).toHaveText("5353");
+  await expect(rule.locator("[data-firewall-rule-profiles]")).toHaveText(
+    "プライベート・ドメイン（パブリックは含めない）",
+  );
+  await expect(rule.locator("[data-firewall-rule-state]")).toHaveText(
+    "規則がありません。",
+  );
+  await expect(rule.locator("[data-firewall-add-command]")).toHaveText(
+    MDNS_ADD,
+  );
+  await rule.locator("[data-firewall-copy-add]").click();
+  await expect(rule.locator("[data-firewall-copied]")).toHaveText(
+    "コピーしました",
+  );
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    MDNS_ADD,
+  );
+  expect(await firewallCalls()).toEqual([
+    "server_firewall_info",
+    "server_firewall_status",
+  ]);
+  // The lead goes away while the guide is open.
+  await expect(
+    form.locator("[data-server-discovery-firewall-open]"),
+  ).toHaveCount(0);
 });
