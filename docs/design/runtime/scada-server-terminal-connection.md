@@ -298,7 +298,7 @@ number     = u64be( h[0..8] ) mod 1_000_000      → 0 を前に補った 6 桁�
 
 #### 5.4.5 端末の「一致」の確定
 
-端末の host（`crates/scada-server` の申し込みの型と、`src-tauri` の命令）が守る。webview には番号・server の名前・`serviceId` の短い形・状態・残りの秒だけを渡し、乱数・token・鍵・指紋は渡さない。
+端末の host（`crates/scada-server` の申し込みの型と、`src-tauri` の命令）が守る。webview には番号・server の名前・`serviceId` の短い形・状態・残りの秒だけを渡し、乱数・token・鍵・指紋は渡さない。申し込みには端末の中だけの世代（`attempt`、申し込みごとに新しい）を付けて画面に渡し、一致と中止はその世代を受けて申し込みの錠の中で今の申し込みと比べ、差し替わっていれば何も変えず `pairing_unknown` で返す（古い画面の操作が別の申し込みに効かない、#529）。
 
 1. 確定まで、端末は**何も保存しない**: 接続の設定（`server-connection.json`）、`TerminalKeyStore`、指紋・`serviceId` のどれも。
 2. 確定まで、端末は**鍵の要る口を何も送らない**: `events`・`values`・`hub/*`・`tagout/*`・`writes`。申し込みの接続には端末の鍵を付けない（そもそも持っていない）。
