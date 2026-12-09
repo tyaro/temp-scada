@@ -4,6 +4,7 @@
   import ServerLanSection from "./ServerLanSection.svelte";
   import ServerDiscovery from "./ServerDiscovery.svelte";
   import PairingApprovalSection from "./PairingApprovalSection.svelte";
+  import PairingRequestSection from "./PairingRequestSection.svelte";
   import { revocationText } from "./pairing-approval";
   import {
     dateTimeText,
@@ -775,6 +776,18 @@
               data-server-url
             /></label
           >
+          {#if open && settings.pairing}
+            <PairingRequestSection
+              {open}
+              host={settings.pairing}
+              url={draft.url}
+              disabled={loading || busy}
+              onregistered={() => {
+                onrefresh();
+                void loadSetting();
+              }}
+            />
+          {/if}
           <label class="banto-field banto-field--stacked"
             ><span class="banto-field-label">接続先の serviceId</span><input
               class="banto-field-control id"
@@ -785,6 +798,11 @@
               data-server-service-id-input
             /></label
           >
+          {#if draft.terminal}<p class="detail" data-server-setting-terminal>
+              承認で登録した端末の id: <span class="id"
+                >{draft.terminal.terminalId}</span
+              >
+            </p>{/if}
           {#if wantsFingerprint(draft.url)}
             <label class="banto-field banto-field--stacked"
               ><span class="banto-field-label"
