@@ -2,14 +2,16 @@
 //! `banto-alarm-server`, #480 P6b, design
 //! `docs/design/runtime/alarm-server-connection.md`).
 //!
-//! P6b-1a holds the pure part only, without HTTP, WebSocket or tasks:
+//! P6b-1a holds the pure part, without tasks:
 //! the wire types read from upstream ([`wire`]), the order rules of the
 //! stream ([`order`]), the canonical JSON and hash of a definitions list
 //! ([`jcs`]), the list sent to the alarm server ([`sending`]) and the
-//! catch-up cursor of `/events` ([`catchup`]). The connection that uses
-//! them comes in later stages.
+//! catch-up cursor of `/events` ([`catchup`]), and the read-key client
+//! over HTTP and WebSocket ([`client`]). The task that keeps the stream and
+//! the server's copy comes in later stages.
 
 pub(crate) mod catchup;
+pub(crate) mod client;
 pub(crate) mod jcs;
 pub(crate) mod order;
 pub(crate) mod sending;
