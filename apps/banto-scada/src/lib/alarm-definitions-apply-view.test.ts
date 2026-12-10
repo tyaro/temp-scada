@@ -212,6 +212,33 @@ describe("alarmApplyOutcomeMessage", () => {
         sentTo,
       ).text,
     ).toContain("未適用です");
+    // 同じ接続・同じ Hub の id でも、上流がその Hub を知らないなら結果不明。
+    expect(
+      alarmApplyOutcomeMessage(
+        {
+          status: "notAppliedWithoutAnswer",
+          definitions: {
+            connectionId: "c1",
+            hubId: "hub-1",
+            state: { kind: "unknown_hub" },
+          },
+        },
+        sentTo,
+      ).text,
+    ).toContain("結果不明");
+    expect(
+      alarmApplyOutcomeMessage(
+        {
+          status: "notAppliedWithoutAnswer",
+          definitions: {
+            connectionId: "c1",
+            hubId: "hub-1",
+            state: { kind: "not_applied" },
+          },
+        },
+        sentTo,
+      ).text,
+    ).toContain("未適用です");
     expect(
       alarmApplyOutcomeMessage({ status: "refused", reason: "noDefinitions" })
         .text,

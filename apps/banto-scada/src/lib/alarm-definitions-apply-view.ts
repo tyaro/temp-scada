@@ -144,7 +144,9 @@ export interface AlarmApplyTarget {
 
 /**
  * 応答の無い適用の読み直しが、送った先の版か。読み直せなかった・別の接続か Hub の版なら
- * 送った先の結果は分からない（#550 オーナー）。
+ * 送った先の結果は分からない。Hub の id は問い合わせに使った中継側の id なので、
+ * 上流がその Hub を知らない（`unknown_hub`）ときも分からない。適用済みの版か明示的な
+ * 未適用を読めたときだけ「未適用」と言える（#550 オーナー）。
  */
 function readFromTarget(
   definitions: AlarmDefinitions | null,
@@ -154,7 +156,9 @@ function readFromTarget(
     !!definitions &&
     !!sentTo &&
     definitions.connectionId === sentTo.connectionId &&
-    definitions.hubId.toLowerCase() === sentTo.hubId.toLowerCase()
+    definitions.hubId.toLowerCase() === sentTo.hubId.toLowerCase() &&
+    (definitions.state.kind === "applied" ||
+      definitions.state.kind === "not_applied")
   );
 }
 

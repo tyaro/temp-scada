@@ -530,7 +530,7 @@ test("an unanswered apply whose re-read is not of the target is 'result unknown'
     w.__alarmApply.state.noAnswer = {
       connectionId: w.__alarmApply.state.connection,
       hubId: "hub-other",
-      state: { kind: "notApplied" },
+      state: { kind: "not_applied" },
     };
   });
   await applyButton(page).click();
