@@ -230,7 +230,9 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         | ErrorCode::HubNoReader => StatusCode::SERVICE_UNAVAILABLE,
         ErrorCode::AlarmConnectionChanged
         | ErrorCode::AlarmSessionChanged
-        | ErrorCode::AlarmSourceProvisional => StatusCode::CONFLICT,
+        | ErrorCode::AlarmSourceProvisional
+        | ErrorCode::ProvisionalUnackedRemain
+        | ErrorCode::ProvisionalRevertUnconfirmed => StatusCode::CONFLICT,
         ErrorCode::AlarmKeyInvalid
         | ErrorCode::AlarmNotConfigured
         | ErrorCode::AlarmUnreachable

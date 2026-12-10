@@ -279,6 +279,9 @@ pub struct AlarmService {
     /// the player), so an earlier change cannot reinstall its sound after a
     /// later one.
     sound_change: Mutex<()>,
+    /// Why the Engine is held stopped for the alarm server (#480 P6b-5a,
+    /// [`hold`]): no start while it is set, whatever asks for one.
+    held: std::sync::Mutex<Option<String>>,
 }
 
 impl AlarmService {
@@ -331,6 +334,7 @@ impl AlarmService {
             route,
             buzzer_sound: std::sync::Mutex::new(BuzzerSound::from(&sound)),
             sound_change: Mutex::new(()),
+            held: std::sync::Mutex::new(None),
         };
         if service.recover_switch().await.is_err() {
             service.active.lock().await.reason = "switchRecoveryFailed".into();
@@ -433,6 +437,10 @@ impl AlarmService {
         endpoint: Option<&str>,
         client: Option<HubClients>,
     ) -> Result<(), AlarmServiceError> {
+        if let Some(reason) = self.held() {
+            active.reason = reason;
+            return Ok(());
+        }
         let Some(monitored) = self.terminal.monitored()? else {
             active.project_id = None;
             active.applied = None;
@@ -1359,6 +1367,8 @@ fn all_unacked(
     result.sort();
     Ok(result)
 }
+
+mod hold;
 
 #[cfg(test)]
 mod tests {
