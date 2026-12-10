@@ -469,7 +469,7 @@ impl ServerCore {
     pub fn alarm_setting(&self) -> Result<AlarmSettingView, ServerError> {
         let store = self.shared.open_alarm_store()?;
         let setting = alarm_setting::load(self.shared.profile.dir())?;
-        view_of(&store, setting)
+        Ok(view_of(&store, setting))
     }
 
     /// Saves the alarm server's connection (#480 P6b-2a, alarm design
@@ -513,7 +513,13 @@ impl ServerCore {
             // uses any more; it is never read again.
             let _ = keys.delete(old.connection_id);
         }
-        view_of(&store, setting)
+        // From here the setting is committed: the answer is what was written
+        // (the key was stored just above), never a re-read that could fail.
+        Ok(AlarmSettingView {
+            alarm_source: setting.source,
+            server: setting.server,
+            key_stored: Some(true),
+        })
     }
 
     /// Removes the alarm server's connection and its read key; the mirror
@@ -531,7 +537,11 @@ impl ServerCore {
         if let (Some(old), Some(keys)) = (old.server, store.keys.as_ref()) {
             let _ = keys.delete(old.connection_id);
         }
-        view_of(&store, setting)
+        Ok(AlarmSettingView {
+            alarm_source: setting.source,
+            server: None,
+            key_stored: Some(false),
+        })
     }
 
     /// Stores the alarm source (design §7). The connection, its id and its
@@ -543,7 +553,9 @@ impl ServerCore {
         let mut setting = alarm_setting::load(dir)?;
         setting.source = source;
         alarm_setting::save(dir, &setting)?;
-        view_of(&store, setting)
+        // Committed: a key store that cannot be read now makes the key's
+        // state unknown (`keyStored: null`), not the call a failure.
+        Ok(view_of(&store, setting))
     }
 
     /// Relays one request of a person's alarm server session under the
@@ -732,16 +744,19 @@ fn store_keys(store: &AlarmStore) -> Result<&Arc<dyn AlarmKeyStore>, ServerError
     })
 }
 
-fn view_of(store: &AlarmStore, setting: AlarmSetting) -> Result<AlarmSettingView, ServerError> {
+/// The view of a stored setting. A key store that cannot be read makes the
+/// key's state unknown (`None`) rather than the view an error: the setting
+/// itself was read (or written) already.
+fn view_of(store: &AlarmStore, setting: AlarmSetting) -> AlarmSettingView {
     let key_stored = match (&setting.server, store.keys.as_ref()) {
-        (Some(server), Some(keys)) => keys.get(server.connection_id)?.is_some(),
-        _ => false,
+        (Some(server), Some(keys)) => keys.get(server.connection_id).ok().map(|k| k.is_some()),
+        _ => Some(false),
     };
-    Ok(AlarmSettingView {
+    AlarmSettingView {
         alarm_source: setting.source,
         server: setting.server,
         key_stored,
-    })
+    }
 }
 
 impl Drop for ServerCore {

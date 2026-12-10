@@ -5,13 +5,14 @@
 
 mod support;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use scada_server::{
     AlarmConnectionId, AlarmEvents, AlarmKeyStore, AlarmSource, CertificateFingerprint, ErrorCode,
-    MemoryAlarmKeys, MirrorEvent, MirrorState, ServerClient, ServerCore, StoredReadKey,
-    TerminalClient, ALARM_SETTING_FILE,
+    MemoryAlarmKeys, MirrorEvent, MirrorState, ServerClient, ServerCore, ServerError,
+    StoredReadKey, TerminalClient, ALARM_SETTING_FILE,
 };
 use support::alarm::{snapshot, FakeAlarmServer, Step, READ_KEY};
 use support::reader::MockReader;
@@ -65,7 +66,7 @@ async fn each_save_takes_a_new_id_moves_the_key_and_switches_the_mirror() {
         .save_alarm_server(&alarm_url, None, READ_KEY)
         .expect("save");
     let first_id = first.server.as_ref().expect("server").connection_id;
-    assert!(first.key_stored);
+    assert_eq!(first.key_stored, Some(true));
     assert_eq!(first.alarm_source, AlarmSource::Provisional);
     assert_eq!(keys.ids(), vec![first_id]);
     assert_eq!(
@@ -113,7 +114,7 @@ async fn a_restart_applies_the_saved_setting_and_key() {
     assert_eq!(view.server.as_ref().unwrap().connection_id, id);
     assert_eq!(view.server.as_ref().unwrap().url, url);
     assert_eq!(view.alarm_source, AlarmSource::AlarmServer);
-    assert!(view.key_stored);
+    assert_eq!(view.key_stored, Some(true));
     let state = mirror_of(&core, Some(id)).await;
     assert_ne!(state, MirrorState::AlarmKeyMissing);
 }
@@ -128,7 +129,7 @@ async fn a_saved_setting_without_its_key_is_alarm_key_missing() {
         view.server.unwrap().connection_id
     };
     let core = started(&profile, &Arc::new(MemoryAlarmKeys::default()));
-    assert!(!core.alarm_setting().unwrap().key_stored);
+    assert_eq!(core.alarm_setting().unwrap().key_stored, Some(false));
     assert_eq!(
         mirror_of(&core, Some(id)).await,
         MirrorState::AlarmKeyMissing
@@ -184,7 +185,7 @@ async fn removing_deletes_the_key_and_the_connection_but_keeps_the_source() {
     core.save_alarm_server(&url, None, SECRET).expect("save");
     let view = core.remove_alarm_server().expect("remove");
     assert_eq!(view.server, None);
-    assert!(!view.key_stored);
+    assert_eq!(view.key_stored, Some(false));
     assert_eq!(view.alarm_source, AlarmSource::AlarmServer);
     assert!(keys.ids().is_empty());
     assert_eq!(mirror_of(&core, None).await, MirrorState::NotConfigured);
@@ -206,7 +207,7 @@ async fn the_source_defaults_to_provisional_and_keeps_the_connection() {
     let switched = core.set_alarm_source(AlarmSource::AlarmServer).unwrap();
     assert_eq!(switched.alarm_source, AlarmSource::AlarmServer);
     assert_eq!(switched.server, saved.server, "the id and URL stay");
-    assert!(switched.key_stored);
+    assert_eq!(switched.key_stored, Some(true));
     let back = core.set_alarm_source(AlarmSource::Provisional).unwrap();
     assert_eq!(back.alarm_source, AlarmSource::Provisional);
     let text = serde_json::to_string(&switched).unwrap();
@@ -240,4 +241,88 @@ async fn without_a_key_store_a_save_is_refused() {
         .expect_err("no store");
     assert_eq!(error.code, ErrorCode::StorageFailed);
     assert!(!profile.path().join(ALARM_SETTING_FILE).exists());
+}
+
+/// A key store whose reads fail once a write has succeeded: the key is
+/// stored, but asking for it afterwards is refused (#480 P6b-2a review).
+#[derive(Debug, Default)]
+struct ReadsFailAfterWrite {
+    inner: MemoryAlarmKeys,
+    written: AtomicBool,
+}
+
+impl AlarmKeyStore for ReadsFailAfterWrite {
+    fn get(&self, id: AlarmConnectionId) -> Result<Option<StoredReadKey>, ServerError> {
+        if self.written.load(Ordering::SeqCst) {
+            return Err(ServerError::new(
+                ErrorCode::StorageFailed,
+                "the credential store refused the read",
+            ));
+        }
+        self.inner.get(id)
+    }
+
+    fn set(&self, id: AlarmConnectionId, key: &StoredReadKey) -> Result<(), ServerError> {
+        self.inner.set(id, key)?;
+        self.written.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn delete(&self, id: AlarmConnectionId) -> Result<(), ServerError> {
+        self.inner.delete(id)
+    }
+}
+
+#[tokio::test]
+async fn a_save_succeeds_once_written_even_if_the_key_cannot_be_read_back() {
+    let url = dead_url().await;
+    let profile = TempProfile::new();
+    let keys = Arc::new(ReadsFailAfterWrite::default());
+    let core = ServerCore::start(profile.config()).expect("start");
+    core.use_alarm_keys(keys.clone()).expect("alarm keys");
+
+    let first = core.save_alarm_server(&url, None, SECRET).expect("save");
+    let first_id = first.server.as_ref().expect("server").connection_id;
+    let second = core
+        .save_alarm_server(&url, None, SECRET)
+        .expect("a committed save is a success, whatever a later read says");
+    let second_id = second.server.as_ref().expect("server").connection_id;
+    assert_ne!(second_id, first_id);
+    assert_eq!(second.key_stored, Some(true), "the key write succeeded");
+    assert_eq!(keys.inner.ids(), vec![second_id]);
+    mirror_of(&core, Some(second_id)).await;
+    drop(core);
+    let core = ServerCore::start(profile.config()).expect("restart");
+    core.use_alarm_keys(Arc::new(MemoryAlarmKeys::default()))
+        .expect("alarm keys");
+    let view = core.alarm_setting().expect("view");
+    assert_eq!(view.server.expect("server").connection_id, second_id);
+}
+
+#[tokio::test]
+async fn a_source_change_succeeds_once_written_and_says_the_key_is_unknown() {
+    let url = dead_url().await;
+    let profile = TempProfile::new();
+    let keys = Arc::new(ReadsFailAfterWrite::default());
+    let core = ServerCore::start(profile.config()).expect("start");
+    core.use_alarm_keys(keys.clone()).expect("alarm keys");
+    let saved = core.save_alarm_server(&url, None, SECRET).expect("save");
+
+    let switched = core
+        .set_alarm_source(AlarmSource::AlarmServer)
+        .expect("a committed source change is a success");
+    assert_eq!(switched.alarm_source, AlarmSource::AlarmServer);
+    assert_eq!(switched.server, saved.server, "the connection stays");
+    assert_eq!(switched.key_stored, None, "the key's state is unknown");
+    let text = serde_json::to_string(&switched).unwrap();
+    assert!(text.contains("\"keyStored\":null"), "{text}");
+    drop(core);
+    let core = ServerCore::start(profile.config()).expect("restart");
+    core.use_alarm_keys(Arc::new(MemoryAlarmKeys::default()))
+        .expect("alarm keys");
+    assert_eq!(
+        core.alarm_setting().unwrap().alarm_source,
+        AlarmSource::AlarmServer,
+        "the new source is in effect"
+    );
 }

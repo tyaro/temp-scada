@@ -67,8 +67,10 @@ pub struct AlarmSettingView {
     pub alarm_source: AlarmSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<AlarmServerSetting>,
-    /// A read key is stored under the connection id (false without one).
-    pub key_stored: bool,
+    /// A read key is stored under the connection id (false without one);
+    /// `None` (`null`): the setting is in effect but the key store could
+    /// not be read, so whether the key is there is unknown.
+    pub key_stored: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize)]
