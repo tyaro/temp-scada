@@ -239,8 +239,17 @@ pub fn plan_takeover(
 
 /// Whether the definitions read after an unanswered apply are the version
 /// sent (same Project, revision and hash).
-pub fn is_sent(read: &AlarmDefinitions, project_id: &str, revision: u64, hash: &str) -> bool {
-    matches!(&read.state, AlarmDefinitionsState::Applied(v)
+pub fn is_sent(
+    read: &AlarmDefinitions,
+    connection_id: AlarmConnectionId,
+    project_id: &str,
+    revision: u64,
+    hash: &str,
+) -> bool {
+    // Read under the connection the request went to: a server configured
+    // since then says nothing of it (#549 Codex).
+    read.connection_id == connection_id
+        && matches!(&read.state, AlarmDefinitionsState::Applied(v)
         if v.project_id == project_id && v.revision == revision && v.hash == hash)
 }
 
@@ -448,11 +457,16 @@ async fn apply<R: Runtime>(
     let (answer, sent) = match &request {
         Request::Put(put) => (
             client.alarm_definitions_put(put, &token).await,
-            (&put.project_id, put.revision, &put.hash),
+            (put.connection_id, &put.project_id, put.revision, &put.hash),
         ),
         Request::Takeover(over) => (
             client.alarm_definitions_takeover(over, &token).await,
-            (&over.project_id, over.revision, &over.hash),
+            (
+                over.connection_id,
+                &over.project_id,
+                over.revision,
+                &over.hash,
+            ),
         ),
     };
     match answer {
@@ -461,7 +475,7 @@ async fn apply<R: Runtime>(
             // Never sent again: read what is applied now.
             let read = client.alarm_definitions().await.ok();
             Ok(match read {
-                Some(read) if is_sent(&read, sent.0, sent.1, sent.2) => {
+                Some(read) if is_sent(&read, sent.0, sent.1, sent.2, sent.3) => {
                     ApplyOutcome::AppliedWithoutAnswer { definitions: read }
                 }
                 read => ApplyOutcome::NotAppliedWithoutAnswer { definitions: read },

@@ -250,13 +250,15 @@ fn a_saved_project_changed_since_the_confirmation_is_not_sent() {
 #[test]
 fn an_unanswered_apply_counts_only_when_the_sent_version_is_read_back() {
     let read = applied("p1", 3, "h");
-    assert!(is_sent(&read, "p1", 3, "h"));
-    assert!(!is_sent(&read, "p1", 2, "h"));
-    assert!(!is_sent(&read, "p1", 3, "other"));
-    assert!(!is_sent(&read, "p2", 3, "h"));
+    assert!(is_sent(&read, id(1), "p1", 3, "h"));
+    assert!(!is_sent(&read, id(1), "p1", 2, "h"));
+    assert!(!is_sent(&read, id(1), "p1", 3, "other"));
+    assert!(!is_sent(&read, id(1), "p2", 3, "h"));
     let mut none = read.clone();
     none.state = AlarmDefinitionsState::NotApplied;
-    assert!(!is_sent(&none, "p1", 3, "h"));
+    assert!(!is_sent(&none, id(1), "p1", 3, "h"));
+    // Read from another connection than the request's (#549 Codex).
+    assert!(!is_sent(&read, id(2), "p1", 3, "h"));
 }
 
 fn login(connection: AlarmConnectionId, can_define: bool) -> AlarmLogin {
