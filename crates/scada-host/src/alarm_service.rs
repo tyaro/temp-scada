@@ -443,6 +443,11 @@ impl AlarmService {
         client: Option<HubClients>,
     ) -> Result<(), AlarmServiceError> {
         if let Some(reason) = self.held() {
+            // Only the start is held: the applied cache is dropped so the
+            // snapshot and a later apply read the stored definitions, not
+            // the ones from before the hold (#551).
+            active.project_id = None;
+            active.applied = None;
             active.reason = reason;
             return Ok(());
         }

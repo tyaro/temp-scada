@@ -195,6 +195,27 @@ mod tests {
         assert!(held.engine.is_none());
         assert_eq!(service.held().as_deref(), Some("alarmServer"));
 
+        // An apply while held stores the new definitions and the snapshot
+        // shows them, though nothing starts (#551).
+        let before = service.snapshot().await.unwrap().applied.unwrap();
+        let mut changed = project(&id);
+        changed["alarms"]["definitions"][0]["message"] = json!("changed");
+        std::fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        service
+            .apply(
+                &path,
+                &hub.url,
+                hub.clients(),
+                "未ログイン",
+                &[],
+                ApplyMode::Saved,
+            )
+            .await
+            .unwrap();
+        let after = service.snapshot().await.unwrap();
+        assert!(after.engine.is_none());
+        assert_ne!(after.applied.unwrap().applied_at_ms, before.applied_at_ms);
+
         // Nothing starts while held: a resume keeps the hold's status.
         let resumed = service
             .resume(Some(&hub.url), Some(hub.clients()))
