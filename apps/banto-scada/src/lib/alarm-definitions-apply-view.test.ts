@@ -176,12 +176,42 @@ describe("alarmApplyOutcomeMessage", () => {
         definitions: applied("p1", []),
       }).tone,
     ).toBe("success");
+    // 応答なし: 送った先の版を読めたときだけ「未適用」、ほかは「結果不明」（#550 オーナー）。
+    const sentTo = { connectionId: "c1", hubId: "hub-1" };
+    const read = applied("p1", []);
     expect(
-      alarmApplyOutcomeMessage({
-        status: "notAppliedWithoutAnswer",
-        definitions: null,
-      }).text,
-    ).toContain("未適用");
+      alarmApplyOutcomeMessage(
+        { status: "notAppliedWithoutAnswer", definitions: null },
+        sentTo,
+      ).text,
+    ).toContain("結果不明");
+    expect(
+      alarmApplyOutcomeMessage(
+        {
+          status: "notAppliedWithoutAnswer",
+          definitions: { ...read, connectionId: "c1", hubId: "hub-2" },
+        },
+        sentTo,
+      ).text,
+    ).toContain("結果不明");
+    expect(
+      alarmApplyOutcomeMessage(
+        {
+          status: "notAppliedWithoutAnswer",
+          definitions: { ...read, connectionId: "c2", hubId: "hub-1" },
+        },
+        sentTo,
+      ).text,
+    ).toContain("結果不明");
+    expect(
+      alarmApplyOutcomeMessage(
+        {
+          status: "notAppliedWithoutAnswer",
+          definitions: { ...read, connectionId: "c1", hubId: "HUB-1" },
+        },
+        sentTo,
+      ).text,
+    ).toContain("未適用です");
     expect(
       alarmApplyOutcomeMessage({ status: "refused", reason: "noDefinitions" })
         .text,

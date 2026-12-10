@@ -215,6 +215,8 @@
         (status.definitions.connectionId === shown.connectionId &&
           status.definitions.hubId === shown.hubId));
     applying = true;
+    // 送ったときの保存の世代。待つ間に保存し直したら、行の印は古い版のものになる。
+    const savesAtSend = saves;
     onproblems(new Map());
     const request = {
       fileId: pending.file,
@@ -228,7 +230,10 @@
       const outcome: AlarmApplyOutcome = pending.takeover
         ? await port.takeover(request)
         : await port.apply(request);
-      next = alarmApplyOutcomeMessage(outcome);
+      next = alarmApplyOutcomeMessage(outcome, {
+        connectionId: shown.connectionId,
+        hubId: shown.hubId,
+      });
     } catch (error) {
       next = alarmApplyErrorMessage(error, sending);
       const code = alarmErrorCode(error);
@@ -237,8 +242,18 @@
       applying = false;
     }
     if (stillShown()) {
-      message = next;
-      onproblems(next.problems);
+      if (saves !== savesAtSend && next.problems.size) {
+        // 保存し直した後の古い答え: 印は付けず、送った版の誤りと分けて出す（#550 オーナー）。
+        message = {
+          ...next,
+          text: `${next.text}（送った後に保存し直したため、行の印は付けません。もう一度確かめてください）`,
+          problems: new Map(),
+        };
+        onproblems(new Map());
+      } else {
+        message = next;
+        onproblems(next.problems);
+      }
     }
     // どの結果の後も読み直す（自動で送り直さない）。
     void read();

@@ -69,9 +69,19 @@ async function applyEntry(page: Page) {
           throw { code: "alarm_session_changed", message: "x" };
         if (args.connectionId !== state.connection)
           throw { code: "alarm_connection_changed", message: "x" };
+        if (state.noAnswer !== undefined) {
+          // 応答が無く、host の読み直しが送った先の版と違った（または読めなかった）。
+          const definitions = state.noAnswer;
+          state.noAnswer = undefined;
+          return { status: "notAppliedWithoutAnswer", definitions };
+        }
         if (state.applyError) {
           const error = state.applyError;
           state.applyError = null;
+          if (state.holdApply) {
+            state.holdApply = false;
+            return new Promise((_, reject) => { state.releaseApply = () => reject(error); });
+          }
           throw error;
         }
         const revision = takeover || !state.applied ? 1 : state.applied.revision + 1;
@@ -494,4 +504,89 @@ test("a server's problem marks the same definition after an unsaved row deletion
     "data-alarm-problem",
     "",
   );
+});
+
+test("an unanswered apply whose re-read is not of the target is 'result unknown', not 'not applied' (#550)", async ({
+  page,
+}) => {
+  await open(page);
+  await applyButton(page).click();
+  await login(page);
+  const message = section(page).locator("[data-alarm-apply-message]");
+  // 読み直せなかった。
+  await page.evaluate(() => {
+    const w = window as unknown as { __alarmApply: { state: any } };
+    w.__alarmApply.state.noAnswer = null;
+  });
+  await applyButton(page).click();
+  await confirmDialog(page)
+    .getByRole("button", { name: "適用", exact: true })
+    .click();
+  await expect(message).toContainText("結果不明");
+  await expect(message).not.toContainText("未適用です");
+  // 読み直しは別の Hub の版だった。
+  await page.evaluate(() => {
+    const w = window as unknown as { __alarmApply: { state: any } };
+    w.__alarmApply.state.noAnswer = {
+      connectionId: w.__alarmApply.state.connection,
+      hubId: "hub-other",
+      state: { kind: "notApplied" },
+    };
+  });
+  await applyButton(page).click();
+  await confirmDialog(page)
+    .getByRole("button", { name: "適用", exact: true })
+    .click();
+  await expect(message).toContainText("結果不明");
+  await expect(message).not.toContainText("未適用です");
+});
+
+test("a rejection answered after the same file was saved again marks no row (#550)", async ({
+  page,
+}) => {
+  await open(page);
+  await applyButton(page).click();
+  await login(page);
+  await page.evaluate(() => {
+    const w = window as unknown as { __alarmApply: { state: any } };
+    w.__alarmApply.state.holdApply = true;
+    w.__alarmApply.state.applyError = {
+      code: "alarm_rejected",
+      upstream: {
+        status: 400,
+        body: {
+          kind: "invalid_definitions",
+          problems: [
+            {
+              index: 0,
+              field: "name",
+              code: "too_long",
+              message: "長すぎます",
+            },
+          ],
+        },
+      },
+    };
+  });
+  await applyButton(page).click();
+  await confirmDialog(page)
+    .getByRole("button", { name: "適用", exact: true })
+    .click();
+  await expect
+    .poll(() => mock<unknown[]>(page, "state.applies").then((a) => a.length))
+    .toBe(1);
+  // 答えを待つ間に同じファイルへ保存し直した。
+  await page.keyboard.press("Control+s");
+  await expect(page.getByTestId("project-status")).toContainText("保存");
+  await page.evaluate(() =>
+    (
+      window as unknown as { __alarmApply: { release(): void } }
+    ).__alarmApply.release(),
+  );
+  const message = section(page).locator("[data-alarm-apply-message]");
+  await expect(message).toContainText("行の印は付けません");
+  const table = page.getByRole("table", { name: "警報の定義", exact: true });
+  await expect(
+    table.locator(`tr[data-alarm-id="${PUMP.id}"]`),
+  ).not.toHaveAttribute("data-alarm-problem", "");
 });

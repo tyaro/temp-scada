@@ -9,6 +9,7 @@ import {
   type AlarmApplyOutcome,
   type AlarmApplyRefusal,
   type AlarmApplyStatus,
+  type AlarmDefinitions,
   type AlarmSending,
 } from "./alarm-definitions-apply";
 import { alarmErrorCode } from "./alarm-server-session";
@@ -135,9 +136,32 @@ export interface AlarmApplyMessage {
 
 const none: ReadonlyMap<string, readonly string[]> = new Map();
 
-/** 適用・引き継ぎの答え（§4 の応答の読み分け）。 */
+/** 適用・引き継ぎを送った先（画面が確かめた GET の接続と Hub）。 */
+export interface AlarmApplyTarget {
+  readonly connectionId: string;
+  readonly hubId: string;
+}
+
+/**
+ * 応答の無い適用の読み直しが、送った先の版か。読み直せなかった・別の接続か Hub の版なら
+ * 送った先の結果は分からない（#550 オーナー）。
+ */
+function readFromTarget(
+  definitions: AlarmDefinitions | null,
+  sentTo: AlarmApplyTarget | null,
+): boolean {
+  return (
+    !!definitions &&
+    !!sentTo &&
+    definitions.connectionId === sentTo.connectionId &&
+    definitions.hubId.toLowerCase() === sentTo.hubId.toLowerCase()
+  );
+}
+
+/** 適用・引き継ぎの答え（§4 の応答の読み分け）。`sentTo` は送った先。 */
 export function alarmApplyOutcomeMessage(
   outcome: AlarmApplyOutcome,
+  sentTo: AlarmApplyTarget | null = null,
 ): AlarmApplyMessage {
   switch (outcome.status) {
     case "applied": {
@@ -159,6 +183,12 @@ export function alarmApplyOutcomeMessage(
         problems: none,
       };
     case "notAppliedWithoutAnswer":
+      if (!readFromTarget(outcome.definitions, sentTo))
+        return {
+          tone: "error",
+          text: "警報サーバーから応答がありませんでした。送った先の警報サーバーの版を読み直せなかったため、適用されたかは分かりません（結果不明）。もう一度押す前に、「読み直す」で送った先の警報サーバーの版を確かめてください。",
+          problems: none,
+        };
       return {
         tone: "error",
         text: "警報サーバーから応答がありませんでした。読み直した版は送ったものと違うため、未適用です。表示を確かめてから、もう一度押してください。",
