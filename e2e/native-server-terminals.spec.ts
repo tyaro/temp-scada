@@ -44,6 +44,22 @@ async function mockHost(page: Page, initial: Status) {
         calls: [] as [string, unknown][],
         lanSetError: null as unknown,
         lanListenError: false,
+        /** #480 P6b-2a: the alarm server setting and the mirror's state. */
+        alarmSetting: {
+          alarmSource: "provisional",
+          keyStored: false,
+        } as Record<string, unknown>,
+        alarmState: "not_configured",
+        alarmSaves: 0,
+        /** #480 P6b-2a review: the TLS the detail says, a status read that
+         * fails, and status reads held (answered later as they were). */
+        alarmTls: null as unknown,
+        alarmStatusError: null as unknown,
+        holdAlarmStatus: false,
+        releaseAlarmStatus: [] as (() => void)[],
+        /** #480 P6b-2a review: the re-apply's error, and the state after it. */
+        alarmReapplyError: null as unknown,
+        alarmStateAfterReapply: "live",
         /** 段階 2 D3: the firewall rules' state the read answers. */
         firewallStatus: [] as Record<string, unknown>[],
         fingerprints: 0,
@@ -194,6 +210,71 @@ async function mockHost(page: Page, initial: Status) {
                 };
                 setTimeout(() => host.emit());
                 return fingerprint;
+              }
+              case "server_alarm_setting_get":
+                return structuredClone(host.alarmSetting);
+              case "server_alarm_server_save": {
+                host.calls.push([command, args]);
+                if (!String(args!.url).startsWith("http://127.0.0.1"))
+                  throw { code: "invalid_setting", message: "refused" };
+                host.alarmSaves += 1;
+                host.alarmSetting = {
+                  alarmSource: host.alarmSetting.alarmSource,
+                  server: {
+                    url: args!.url,
+                    connectionId: `0190a0b0-0000-7000-8000-00000000c00${host.alarmSaves}`,
+                  },
+                  keyStored: true,
+                };
+                host.alarmState = "awaiting_snapshot";
+                return structuredClone(host.alarmSetting);
+              }
+              case "server_alarm_server_remove":
+                host.calls.push([command, null]);
+                host.alarmSetting = {
+                  alarmSource: host.alarmSetting.alarmSource,
+                  keyStored: false,
+                };
+                host.alarmState = "not_configured";
+                return structuredClone(host.alarmSetting);
+              case "server_alarm_server_reapply":
+                host.calls.push([command, null]);
+                if (host.alarmReapplyError) throw host.alarmReapplyError;
+                host.alarmState = host.alarmStateAfterReapply;
+                return null;
+              case "server_alarm_source_set":
+                host.calls.push([command, args]);
+                host.alarmSetting = {
+                  ...host.alarmSetting,
+                  alarmSource: args!.source,
+                };
+                return structuredClone(host.alarmSetting);
+              case "server_alarm_status": {
+                const server = host.alarmSetting.server as
+                  { connectionId: string } | undefined;
+                const answer = {
+                  mirror: {
+                    instanceId: "0190a0b0-0000-7000-8000-000000000002",
+                    mirrorGeneration: 0,
+                    connectionId: server?.connectionId ?? null,
+                    state: host.alarmState,
+                    hasMirror: false,
+                    current: false,
+                    lastReceivedMs: null,
+                    reason: null,
+                  },
+                  detail: host.alarmTls
+                    ? { version: "1", hubId: null, tls: host.alarmTls }
+                    : null,
+                  detailError: null,
+                  connectionId: server?.connectionId ?? null,
+                };
+                if (host.holdAlarmStatus)
+                  return new Promise((resolve) =>
+                    host.releaseAlarmStatus.push(() => resolve(answer)),
+                  );
+                if (host.alarmStatusError) throw host.alarmStatusError;
+                return answer;
               }
               case "server_firewall_info":
                 host.calls.push([command, null]);
@@ -1111,3 +1192,252 @@ for (const [label, setup] of [
       await expect(list.locator(mark)).toHaveCount(0);
   });
 }
+
+test("the server terminal saves the alarm server's connection and the alarm source (#480 P6b-2a)", async ({
+  page,
+}) => {
+  await mockHost(page, embedded);
+  await page.locator(".app-header [data-server-entry]").click();
+  const section = page.locator(
+    "[data-server-status-window] [data-alarm-server]",
+  );
+  await expect(section.locator("[data-alarm-server-state]")).toHaveText(
+    "未設定",
+  );
+  await expect(section.locator("[data-alarm-server-key-stored]")).toHaveCount(
+    0,
+  );
+
+  // https needs the fingerprint the alarm server's admin reads out.
+  await section
+    .locator("[data-alarm-server-url]")
+    .fill("https://192.0.2.10:8725");
+  await expect(
+    section.locator("[data-alarm-server-fingerprint-hint]"),
+  ).toContainText("banto-alarm-server tls-fingerprint");
+  await section.locator("[data-alarm-server-key]").fill("al_e2e_read_key");
+  await section.locator("[data-alarm-server-save]").click();
+  await expect(section.locator("[data-alarm-server-save-issue]")).toContainText(
+    "指紋",
+  );
+  expect((await calls(page)).map(([c]) => c)).not.toContain(
+    "server_alarm_server_save",
+  );
+
+  // Plain http to another computer is refused by the host.
+  await section
+    .locator("[data-alarm-server-url]")
+    .fill("http://192.0.2.10:8725");
+  await expect(section.locator("[data-alarm-server-fingerprint]")).toHaveCount(
+    0,
+  );
+  await section.locator("[data-alarm-server-save]").click();
+  await expect(section.locator("[data-alarm-server-save-issue]")).toContainText(
+    "http://127.0.0.1",
+  );
+
+  await section
+    .locator("[data-alarm-server-url]")
+    .fill("http://127.0.0.1:8725");
+  await section.locator("[data-alarm-server-key]").fill("al_e2e_read_key");
+  await section.locator("[data-alarm-server-save]").click();
+  await expect(section.locator("[data-alarm-server-saved]")).toContainText(
+    "保存しました",
+  );
+  await expect(section.locator("[data-alarm-server-key-stored]")).toHaveText(
+    "（保存済み）",
+  );
+  await expect(section.locator("[data-alarm-server-key]")).toHaveValue("");
+  await expect(section.locator("[data-alarm-server-state]")).toHaveText(
+    "最初の snapshot 待ち",
+  );
+  await expect(
+    section.locator("[data-alarm-server-connection-id]"),
+  ).toContainText("c001");
+  const saves = (await calls(page)).filter(
+    ([c]) => c === "server_alarm_server_save",
+  );
+  expect(saves.at(-1)![1]).toEqual({
+    url: "http://127.0.0.1:8725",
+    certificateFingerprint: null,
+    readKey: "al_e2e_read_key",
+  });
+
+  // The alarm source is stored on its own, without the key.
+  await expect(section.locator("[data-alarm-source-save]")).toBeDisabled();
+  await section.locator('[data-alarm-source="alarmServer"]').check();
+  await section.locator("[data-alarm-source-save]").click();
+  await expect(section.locator("[data-alarm-server-saved]")).toContainText(
+    "警報の元を保存しました",
+  );
+  expect(await calls(page)).toContainEqual([
+    "server_alarm_source_set",
+    { source: "alarmServer" },
+  ]);
+  await expect(section.locator("[data-alarm-server-key-stored]")).toHaveCount(
+    1,
+  );
+
+  await section.locator("[data-alarm-server-remove]").click();
+  await section.locator("[data-alarm-server-remove-yes]").click();
+  await expect(section.locator("[data-alarm-server-state]")).toHaveText(
+    "未設定",
+  );
+  await expect(section.locator("[data-alarm-server-key-stored]")).toHaveCount(
+    0,
+  );
+  await expect(
+    section.locator('[data-alarm-source="alarmServer"]'),
+  ).toBeChecked();
+});
+
+test("a shared terminal has no alarm server section (#480 P6b-2a)", async ({
+  page,
+}) => {
+  await mockHost(page, shared("unreachable"));
+  await page.locator(".app-header [data-server-entry]").click();
+  await expect(page.locator("[data-server-status-window]")).toBeVisible();
+  await expect(page.locator("[data-alarm-server]")).toHaveCount(0);
+});
+
+test("a saved connection never shows the previous one's state or certificate expiry (#480 P6b-2a review)", async ({
+  page,
+}) => {
+  await mockHost(page, embedded);
+  await page.evaluate(() => {
+    const host = (window as any).__serverHost;
+    host.alarmSetting = {
+      alarmSource: "provisional",
+      server: {
+        url: "http://127.0.0.1:8725",
+        connectionId: "0190a0b0-0000-7000-8000-00000000c00a",
+      },
+      keyStored: true,
+    };
+    host.alarmState = "live";
+    host.alarmTls = { notAfterMs: 1, expiresSoon: true, expired: false };
+  });
+  await page.locator(".app-header [data-server-entry]").click();
+  const section = page.locator(
+    "[data-server-status-window] [data-alarm-server]",
+  );
+  await expect(section.locator("[data-alarm-server-state]")).toHaveText(
+    "受信中",
+  );
+  await expect(section.locator("[data-alarm-server-tls]")).toContainText(
+    "期限が近づいています",
+  );
+
+  // A's answer is held; then B is saved and B's status read fails.
+  await page.evaluate(() => {
+    (window as any).__serverHost.holdAlarmStatus = true;
+  });
+  await section.locator("[data-alarm-server-refresh]").click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as any).__serverHost.releaseAlarmStatus.length,
+      ),
+    )
+    .toBe(1);
+  await page.evaluate(() => {
+    const host = (window as any).__serverHost;
+    host.holdAlarmStatus = false;
+    host.alarmStatusError = { code: "server_stopped", message: "stopped" };
+  });
+  await section
+    .locator("[data-alarm-server-url]")
+    .fill("http://127.0.0.1:8726");
+  await section.locator("[data-alarm-server-key]").fill("al_e2e_read_key");
+  await section.locator("[data-alarm-server-save]").click();
+  await expect(
+    section.locator("[data-alarm-server-connection-id]"),
+  ).toContainText("c001");
+  await expect(
+    section.locator("[data-alarm-server-state-issue]"),
+  ).toContainText("server は停止しました");
+
+  // A's late answer arrives: it is dropped.
+  await page.evaluate(() => {
+    for (const release of (window as any).__serverHost.releaseAlarmStatus)
+      release();
+  });
+  await page.waitForTimeout(100);
+  await expect(section.locator("[data-alarm-server-state]")).toHaveCount(0);
+  await expect(section.locator("[data-alarm-server-tls]")).toHaveCount(0);
+  await expect(
+    section.locator("[data-alarm-server-state-issue]"),
+  ).toContainText("server は停止しました");
+});
+
+test("a key unreadable at startup is read again and re-applied under the same id (#480 P6b-2a review)", async ({
+  page,
+}) => {
+  await mockHost(page, embedded);
+  await page.evaluate(() => {
+    const host = (window as any).__serverHost;
+    host.alarmSetting = {
+      alarmSource: "provisional",
+      server: {
+        url: "http://127.0.0.1:8725",
+        connectionId: "0190a0b0-0000-7000-8000-00000000c00b",
+      },
+      keyStored: true,
+    };
+    host.alarmState = "alarm_key_unreadable";
+    host.alarmReapplyError = { code: "storage_failed", message: "refused" };
+  });
+  await page.locator(".app-header [data-server-entry]").click();
+  const section = page.locator(
+    "[data-server-status-window] [data-alarm-server]",
+  );
+  await expect(section.locator("[data-alarm-server-state]")).toHaveAttribute(
+    "data-alarm-server-state",
+    "alarm_key_unreadable",
+  );
+  await expect(
+    section.locator("[data-alarm-server-key-unreadable]"),
+  ).toContainText("鍵を読み直して当て直す");
+  await expect(section.locator("[data-alarm-server-state-issue]")).toHaveCount(
+    0,
+  );
+
+  // The store is still away: the same state, and the reason why.
+  await section.locator("[data-alarm-server-reapply]").click();
+  await expect(
+    section.locator("[data-alarm-server-reapply-issue]"),
+  ).toContainText("まだ読む鍵を資格情報ストアから読めません");
+  await expect(section.locator("[data-alarm-server-state]")).toHaveAttribute(
+    "data-alarm-server-state",
+    "alarm_key_unreadable",
+  );
+
+  // The store is back: the mirror runs the same id.
+  await page.evaluate(() => {
+    (window as any).__serverHost.alarmReapplyError = null;
+  });
+  await section.locator("[data-alarm-server-reapply]").click();
+  await expect(section.locator("[data-alarm-server-state]")).toHaveText(
+    "受信中",
+  );
+  await expect(section.locator("[data-alarm-server-reapply]")).toHaveCount(0);
+  await expect(
+    section.locator("[data-alarm-server-key-unreadable]"),
+  ).toHaveCount(0);
+  await expect(
+    section.locator("[data-alarm-server-reapply-issue]"),
+  ).toHaveCount(0);
+  await expect(
+    section.locator("[data-alarm-server-connection-id]"),
+  ).toContainText("c00b");
+  const calls = await page.evaluate(() =>
+    (window as any).__serverHost.calls.filter(
+      ([c]: [string]) =>
+        c === "server_alarm_server_reapply" || c === "server_alarm_server_save",
+    ),
+  );
+  expect(calls).toEqual([
+    ["server_alarm_server_reapply", null],
+    ["server_alarm_server_reapply", null],
+  ]);
+});

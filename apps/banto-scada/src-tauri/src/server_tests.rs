@@ -837,3 +837,87 @@ fn the_runtime_window_reads_the_pairings_but_does_not_decide_them() {
     tauri::async_runtime::block_on(b_app.state::<ServerHost>().stop());
     tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
 }
+
+/// #480 P6b-2a: the server's terminal saves the alarm server's connection
+/// and the alarm source through the IPC; the read key goes in once and
+/// never comes back. A shared terminal has none to change.
+#[test]
+fn the_server_terminal_keeps_the_alarm_server_setting() {
+    const KEY: &str = "al_ipc_read_key_never_returned";
+    let dir = TempDir::new();
+    let (a_app, webview) = app(&dir, AppMode::Editor, "editor");
+    assert_eq!(
+        invoke(&webview, "server_alarm_setting_get", json!({})),
+        Ok(json!({"alarmSource": "provisional", "keyStored": false}))
+    );
+
+    let refused = invoke(
+        &webview,
+        "server_alarm_server_save",
+        json!({"url": "http://192.0.2.10:8725", "readKey": KEY}),
+    )
+    .unwrap_err();
+    assert_eq!(refused["code"], json!("invalid_setting"));
+    assert!(!refused.to_string().contains(KEY));
+
+    let saved = invoke(
+        &webview,
+        "server_alarm_server_save",
+        json!({"url": "http://127.0.0.1:1", "certificateFingerprint": null, "readKey": KEY}),
+    )
+    .unwrap();
+    assert!(!saved.to_string().contains(KEY), "{saved}");
+    assert_eq!(saved["keyStored"], json!(true));
+    assert_eq!(saved["server"]["url"], json!("http://127.0.0.1:1"));
+    let id = saved["server"]["connectionId"].clone();
+    assert!(id.is_string(), "{saved}");
+
+    let switched = invoke(
+        &webview,
+        "server_alarm_source_set",
+        json!({"source": "alarmServer"}),
+    )
+    .unwrap();
+    assert_eq!(switched["alarmSource"], json!("alarmServer"));
+    assert_eq!(
+        switched["server"]["connectionId"], id,
+        "the source keeps the id"
+    );
+
+    let status = invoke(&webview, "server_alarm_status", json!({})).unwrap();
+    assert_eq!(status["connectionId"], id, "{status}");
+    assert!(!status.to_string().contains(KEY));
+
+    // Re-applying reads the saved key again under the same id: no new id,
+    // no key in the answer.
+    assert_eq!(
+        invoke(&webview, "server_alarm_server_reapply", json!({})),
+        Ok(json!(null))
+    );
+    let again = invoke(&webview, "server_alarm_setting_get", json!({})).unwrap();
+    assert_eq!(again["server"]["connectionId"], id, "{again}");
+
+    let removed = invoke(&webview, "server_alarm_server_remove", json!({})).unwrap();
+    assert_eq!(
+        removed,
+        json!({"alarmSource": "alarmServer", "keyStored": false})
+    );
+    tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
+
+    let shared_dir = TempDir::new();
+    scada_server::save_connection_setting(
+        &shared_dir.0,
+        &scada_server::ConnectionSetting::Shared {
+            url: "http://127.0.0.1:1".into(),
+            service_id: SERVICE_ID.parse().unwrap(),
+            certificate_fingerprint: None,
+            terminal_id: None,
+        },
+    )
+    .unwrap();
+    let (_app, shared) = app(&shared_dir, AppMode::Editor, "editor");
+    let refused = invoke(&shared, "server_alarm_setting_get", json!({})).unwrap_err();
+    assert_eq!(refused["code"], json!("not_embedded"));
+    let refused = invoke(&shared, "server_alarm_server_reapply", json!({})).unwrap_err();
+    assert_eq!(refused["code"], json!("not_embedded"));
+}

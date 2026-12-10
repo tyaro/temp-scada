@@ -31,6 +31,7 @@ mod advertise;
 // definitions relay come later.
 #[allow(dead_code)]
 mod alarm_server;
+mod alarm_setting;
 mod api;
 mod client;
 mod core;
@@ -89,6 +90,10 @@ pub use alarm_server::wire::{
     EngineStatus as AlarmEngineStatus, EngineUnavailableReason as AlarmEngineUnavailableReason,
     EventRow as AlarmEventRow, OrderKey as AlarmOrderKey, Severity as AlarmSeverity,
     UnavailableConditions as AlarmUnavailableConditions,
+};
+pub use alarm_setting::{
+    AlarmKeyStore, AlarmServerSetting, AlarmSettingView, AlarmSource, MemoryAlarmKeys,
+    StoredReadKey, WindowsAlarmKeys, ALARM_READ_KEY_SERVICE, ALARM_SETTING_FILE,
 };
 pub use api::{
     HubLink, HubLinkState, IdentityResponse, ServerEvent, ServerPhase, ServerState, StateChange,

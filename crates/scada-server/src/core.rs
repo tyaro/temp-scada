@@ -10,6 +10,10 @@ use crate::alarm_server::client::{AlarmRelayed, AlarmServerTarget, AlarmSessionT
 use crate::alarm_server::mirror::{
     AlarmConnection, AlarmMirror, MirrorStatus, MirrorSubscription, MirrorTiming,
 };
+use crate::alarm_setting::{
+    self, AlarmKeyStore, AlarmServerSetting, AlarmSetting, AlarmSettingView, AlarmSource,
+    StoredReadKey,
+};
 use crate::api::{
     ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse, WriterStatus,
 };
@@ -121,6 +125,9 @@ pub(crate) struct Shared {
     // the mirror that follows it and the link's `hub_id` (#480 P6b-1b).
     alarm_setting: watch::Sender<Option<AlarmConnection>>,
     alarms: Mutex<AlarmSlot>,
+    // The stored alarm setting's key store; its file and keys are changed
+    // under this lock, and not after the stop (#480 P6b-2a).
+    alarm_store: Mutex<AlarmStore>,
     write_section_bound: Duration,
     // Test-only delays standing in for a slow relay record (S9b-5a).
     record_delays: Mutex<RecordDelays>,
@@ -142,6 +149,13 @@ struct AlarmSlot {
     // How long a new `GET /api/v1/alarms/stream` waits before it forwards
     // anything (tests: a terminal that does not read).
     forward_hold: Duration,
+}
+
+/// The key store of the alarm setting (none until the host gives one).
+#[derive(Debug, Default)]
+struct AlarmStore {
+    keys: Option<Arc<dyn AlarmKeyStore>>,
+    closed: bool,
 }
 
 #[derive(Debug, Default)]
@@ -208,6 +222,7 @@ impl ServerCore {
             values: ValuesHub::new(config.values_grace, hub_read::initial_link()),
             alarm_setting: watch::channel(None).0,
             alarms: Mutex::default(),
+            alarm_store: Mutex::default(),
             write_section_bound: config.write_section_bound,
             record_delays: Mutex::new(RecordDelays::default()),
             stopped: Arc::new(AtomicBool::new(false)),
@@ -392,8 +407,8 @@ impl ServerCore {
     }
 
     /// Points the alarm mirror at an alarm server under a new connection id
-    /// (tests, and the host until P6b-2 stores the setting). Nothing is
-    /// stored: a restart is `not_configured` again.
+    /// (tests; the host stores the setting with [`Self::save_alarm_server`]).
+    /// Nothing is stored: a restart applies the stored setting again.
     #[doc(hidden)]
     pub fn set_alarm_server(
         &self,
@@ -420,6 +435,166 @@ impl ServerCore {
 
     pub(crate) fn set_alarm_connection(&self, connection: Option<AlarmConnection>) {
         self.shared.set_alarm_connection(connection);
+    }
+
+    /// Gives the core the store of the alarm server's read key and applies
+    /// the stored alarm setting (#480 P6b-2a): the mirror follows the saved
+    /// connection under its connection id. A saved connection whose key is
+    /// not in the store runs as `alarm_key_missing` (nothing is sent). A
+    /// store that cannot be read runs it as `alarm_key_unreadable` under the
+    /// saved id (nothing is sent) and is the error; [`Self::reapply_alarm_server`]
+    /// reads the key again. An unreadable file leaves the mirror
+    /// `not_configured`. The key store is kept either way.
+    pub fn use_alarm_keys(&self, keys: Arc<dyn AlarmKeyStore>) -> Result<(), ServerError> {
+        let mut store = self.shared.open_alarm_store()?;
+        store.keys = Some(keys.clone());
+        self.apply_saved_alarm_server(keys.as_ref(), false)
+    }
+
+    /// Reads the saved alarm setting and its read key again and applies
+    /// them under the saved connection id (#480 P6b-2a review): for a key
+    /// that could not be read at startup, once the credential store is
+    /// back. Takes no new id and writes nothing. A mirror already running
+    /// the saved id with its key is left as it is. A key still unreadable
+    /// keeps `alarm_key_unreadable` and is the error; one not stored is
+    /// `alarm_key_missing`.
+    pub fn reapply_alarm_server(&self) -> Result<(), ServerError> {
+        let store = self.shared.open_alarm_store()?;
+        let keys = store_keys(&store)?.clone();
+        self.apply_saved_alarm_server(keys.as_ref(), true)
+    }
+
+    /// Applies the saved connection with its key (the caller holds the
+    /// alarm store). `keep_running`: leave a mirror that already runs the
+    /// saved id with a key.
+    fn apply_saved_alarm_server(
+        &self,
+        keys: &dyn AlarmKeyStore,
+        keep_running: bool,
+    ) -> Result<(), ServerError> {
+        let setting = alarm_setting::load(self.shared.profile.dir())?;
+        let Some(server) = setting.server else {
+            return Ok(());
+        };
+        if keep_running {
+            if let Some(now) = self.shared.alarm_connection() {
+                if now.id == server.connection_id && now.target.read_key_absent().is_none() {
+                    return Ok(());
+                }
+            }
+        }
+        let (key, unreadable) = match keys.get(server.connection_id) {
+            Ok(Some(key)) => (
+                ReadKey::new(key.expose()).map_err(alarm_setting_invalid)?,
+                None,
+            ),
+            Ok(None) => (ReadKey::missing(), None),
+            Err(error) => (ReadKey::unreadable(), Some(error)),
+        };
+        let target = AlarmServerTarget::new(&server.url, server.certificate_fingerprint, key)
+            .map_err(alarm_setting_invalid)?;
+        self.set_alarm_connection(Some(AlarmConnection {
+            id: server.connection_id,
+            target,
+        }));
+        match unreadable {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    /// The stored alarm setting and whether its read key is stored; never
+    /// the key (#480 P6b-2a).
+    pub fn alarm_setting(&self) -> Result<AlarmSettingView, ServerError> {
+        let store = self.shared.open_alarm_store()?;
+        let setting = alarm_setting::load(self.shared.profile.dir())?;
+        Ok(view_of(&store, setting))
+    }
+
+    /// Saves the alarm server's connection (#480 P6b-2a, alarm design
+    /// §3.3, §3.4) and switches the mirror to it at once. The URL follows
+    /// the route rules (`http` to a loopback address only; `https` with
+    /// the certificate's fingerprint; an IP address, not a name). The read
+    /// key is required on every save: the save takes a new connection id,
+    /// and the key is stored under it before the file names it; the old
+    /// id's key is deleted after. Nothing changes on an error.
+    pub fn save_alarm_server(
+        &self,
+        url: &str,
+        fingerprint: Option<CertificateFingerprint>,
+        read_key: &str,
+    ) -> Result<AlarmSettingView, ServerError> {
+        let store = self.shared.open_alarm_store()?;
+        let keys = store_keys(&store)?;
+        let url = url.trim();
+        let key = ReadKey::new(read_key).map_err(alarm_setting_invalid)?;
+        let target =
+            AlarmServerTarget::new(url, fingerprint, key).map_err(alarm_setting_invalid)?;
+        let dir = self.shared.profile.dir();
+        let old = alarm_setting::load(dir)?;
+        let id = AlarmConnectionId::generate();
+        keys.set(id, &StoredReadKey::new(read_key))?;
+        let setting = AlarmSetting {
+            source: old.source,
+            server: Some(AlarmServerSetting {
+                url: url.to_owned(),
+                certificate_fingerprint: target.fingerprint(),
+                connection_id: id,
+            }),
+        };
+        if let Err(error) = alarm_setting::save(dir, &setting) {
+            let _ = keys.delete(id);
+            return Err(error);
+        }
+        self.set_alarm_connection(Some(AlarmConnection { id, target }));
+        if let Some(old) = old.server {
+            // A key left behind (the store refused) names an id no setting
+            // uses any more; it is never read again.
+            let _ = keys.delete(old.connection_id);
+        }
+        // From here the setting is committed: the answer is what was written
+        // (the key was stored just above), never a re-read that could fail.
+        Ok(AlarmSettingView {
+            alarm_source: setting.source,
+            server: setting.server,
+            key_stored: Some(true),
+        })
+    }
+
+    /// Removes the alarm server's connection and its read key; the mirror
+    /// becomes `not_configured`. The alarm source is kept.
+    pub fn remove_alarm_server(&self) -> Result<AlarmSettingView, ServerError> {
+        let store = self.shared.open_alarm_store()?;
+        let dir = self.shared.profile.dir();
+        let old = alarm_setting::load(dir)?;
+        let setting = AlarmSetting {
+            source: old.source,
+            server: None,
+        };
+        alarm_setting::save(dir, &setting)?;
+        self.set_alarm_connection(None);
+        if let (Some(old), Some(keys)) = (old.server, store.keys.as_ref()) {
+            let _ = keys.delete(old.connection_id);
+        }
+        Ok(AlarmSettingView {
+            alarm_source: setting.source,
+            server: None,
+            key_stored: Some(false),
+        })
+    }
+
+    /// Stores the alarm source (design §7). The connection, its id and its
+    /// key are kept. P6b-2a only stores and reports it; the provisional
+    /// Engine follows it from P6b-5.
+    pub fn set_alarm_source(&self, source: AlarmSource) -> Result<AlarmSettingView, ServerError> {
+        let store = self.shared.open_alarm_store()?;
+        let dir = self.shared.profile.dir();
+        let mut setting = alarm_setting::load(dir)?;
+        setting.source = source;
+        alarm_setting::save(dir, &setting)?;
+        // Committed: a key store that cannot be read now makes the key's
+        // state unknown (`keyStored: null`), not the call a failure.
+        Ok(view_of(&store, setting))
     }
 
     /// Relays one request of a person's alarm server session under the
@@ -589,8 +764,37 @@ impl ServerCore {
         self.shared.hub.close();
         self.shared.values.close();
         self.shared.close_alarms();
+        self.shared.lock_alarm_store().closed = true;
         self.shared.lock_lan().closed = true;
         self.lock.take();
+    }
+}
+
+fn alarm_setting_invalid(e: crate::alarm_server::client::AlarmClientError) -> ServerError {
+    ServerError::new(ErrorCode::InvalidSetting, e.to_string())
+}
+
+fn store_keys(store: &AlarmStore) -> Result<&Arc<dyn AlarmKeyStore>, ServerError> {
+    store.keys.as_ref().ok_or_else(|| {
+        ServerError::new(
+            ErrorCode::StorageFailed,
+            "no credential store for the alarm server's read key",
+        )
+    })
+}
+
+/// The view of a stored setting. A key store that cannot be read makes the
+/// key's state unknown (`None`) rather than the view an error: the setting
+/// itself was read (or written) already.
+fn view_of(store: &AlarmStore, setting: AlarmSetting) -> AlarmSettingView {
+    let key_stored = match (&setting.server, store.keys.as_ref()) {
+        (Some(server), Some(keys)) => keys.get(server.connection_id).ok().map(|k| k.is_some()),
+        _ => Some(false),
+    };
+    AlarmSettingView {
+        alarm_source: setting.source,
+        server: setting.server,
+        key_stored,
     }
 }
 
@@ -1136,6 +1340,20 @@ impl Shared {
 
     pub(crate) fn instance_id(&self) -> InstanceId {
         self.instance_id
+    }
+
+    fn lock_alarm_store(&self) -> MutexGuard<'_, AlarmStore> {
+        self.alarm_store.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The alarm setting's lock, or `server_stopped` after the stop.
+    fn open_alarm_store(&self) -> Result<MutexGuard<'_, AlarmStore>, ServerError> {
+        let store = self.lock_alarm_store();
+        if store.closed {
+            return Err(ServerError::stopped());
+        }
+        self.running()?;
+        Ok(store)
     }
 
     fn lock_alarms(&self) -> MutexGuard<'_, AlarmSlot> {

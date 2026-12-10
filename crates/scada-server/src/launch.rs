@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::advertise::{AdvertiseSetup, AdvertiseStatus, Advertiser, ServiceRecord};
+use crate::alarm_server::relay::AlarmServerStatus;
+use crate::alarm_setting::{AlarmKeyStore, AlarmSettingView, AlarmSource};
 use crate::api::StatusResponse;
 use crate::client::ServerClient;
 use crate::core::{ServerConfig, ServerCore};
@@ -967,6 +969,53 @@ impl EmbeddedHost {
     /// reconciliation, across restarts.
     pub async fn mark_tagout_restore(&self) -> Result<crate::TagoutState, ServerError> {
         self.embedded()?.mark_tagout_restore().await
+    }
+
+    /// Gives the embedded core the store of the alarm server's read key and
+    /// applies the stored alarm setting (#480 P6b-2a). Nothing on a shared
+    /// terminal (`not_embedded`).
+    pub fn use_alarm_keys(&self, keys: Arc<dyn AlarmKeyStore>) -> Result<(), ServerError> {
+        self.embedded()?.use_alarm_keys(keys)
+    }
+
+    /// Reads the saved alarm setting's key again and applies it under the
+    /// saved connection id (#480 P6b-2a review). Nothing on a shared
+    /// terminal (`not_embedded`).
+    pub fn reapply_alarm_server(&self) -> Result<(), ServerError> {
+        self.embedded()?.reapply_alarm_server()
+    }
+
+    /// The stored alarm setting (an operation of the server's terminal).
+    pub fn alarm_setting(&self) -> Result<AlarmSettingView, ServerError> {
+        self.embedded()?.alarm_setting()
+    }
+
+    /// Saves the alarm server's connection with its read key (see
+    /// [`ServerCore::save_alarm_server`]).
+    pub fn save_alarm_server(
+        &self,
+        url: &str,
+        fingerprint: Option<CertificateFingerprint>,
+        read_key: &str,
+    ) -> Result<AlarmSettingView, ServerError> {
+        self.embedded()?
+            .save_alarm_server(url, fingerprint, read_key)
+    }
+
+    /// Removes the alarm server's connection and its read key.
+    pub fn remove_alarm_server(&self) -> Result<AlarmSettingView, ServerError> {
+        self.embedded()?.remove_alarm_server()
+    }
+
+    /// Stores the alarm source (design §7).
+    pub fn set_alarm_source(&self, source: AlarmSource) -> Result<AlarmSettingView, ServerError> {
+        self.embedded()?.set_alarm_source(source)
+    }
+
+    /// The alarm server as the embedded core sees it (mirror state and
+    /// `status/detail`).
+    pub async fn alarm_status(&self) -> Result<AlarmServerStatus, ServerError> {
+        self.embedded()?.client().alarm_status().await
     }
 
     fn embedded(&self) -> Result<&ServerCore, ServerError> {
