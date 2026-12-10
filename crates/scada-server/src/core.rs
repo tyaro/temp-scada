@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, watch};
 
 use crate::alarm_server::client::{AlarmServerTarget, ReadKey};
-use crate::alarm_server::mirror::{AlarmConnection, AlarmMirror, MirrorSubscription};
+use crate::alarm_server::mirror::{AlarmConnection, AlarmMirror, MirrorSubscription, MirrorTiming};
 use crate::api::{
     ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse, WriterStatus,
 };
@@ -134,6 +134,12 @@ pub(crate) struct Shared {
 struct AlarmSlot {
     mirror: Option<AlarmMirror>,
     closed: bool,
+    // Events kept for a subscriber; `None` is `MIRROR_BUFFER` (tests
+    // shorten it to make a terminal fall behind).
+    buffer: Option<usize>,
+    // How long a new `GET /api/v1/alarms/stream` waits before it forwards
+    // anything (tests: a terminal that does not read).
+    forward_hold: Duration,
 }
 
 #[derive(Debug, Default)]
@@ -412,6 +418,22 @@ impl ServerCore {
 
     pub(crate) fn set_alarm_connection(&self, connection: Option<AlarmConnection>) {
         self.shared.set_alarm_connection(connection);
+    }
+
+    /// Restarts the alarm mirror keeping `events` events per subscriber
+    /// (tests: a short buffer makes a terminal fall behind). Ends the
+    /// alarm subscriptions of now; call it before subscribing.
+    #[doc(hidden)]
+    pub fn set_alarm_buffer(&self, events: usize) {
+        self.shared.set_alarm_buffer(events);
+    }
+
+    /// Makes each alarm stream opened over HTTP from now wait `hold` before
+    /// it forwards its first frame (tests: a terminal that does not read;
+    /// `Duration::ZERO` for none).
+    #[doc(hidden)]
+    pub fn set_alarm_forward_hold(&self, hold: Duration) {
+        self.shared.lock_alarms().forward_hold = hold;
     }
 
     /// Tag operations and writes waiting for the write gate now (tests).
@@ -1103,10 +1125,15 @@ impl Shared {
             tokio::runtime::Handle::try_current().map_err(|_| {
                 ServerError::new(ErrorCode::Internal, "no Tokio runtime for the alarm mirror")
             })?;
-            slot.mirror = Some(AlarmMirror::start(
+            let mut timing = MirrorTiming::default();
+            if let Some(buffer) = slot.buffer {
+                timing.buffer = buffer;
+            }
+            slot.mirror = Some(AlarmMirror::start_with(
                 self.instance_id,
                 self.alarm_setting.subscribe(),
                 self.hub.hub_id_watch(),
+                timing,
             ));
         }
         Ok(slot)
@@ -1130,6 +1157,20 @@ impl Shared {
         }
         self.alarm_setting.send_replace(connection);
         // Without a runtime, the mirror reads the setting when it starts.
+        drop(self.alarm_mirror());
+    }
+
+    pub(crate) fn alarm_forward_hold(&self) -> Duration {
+        self.lock_alarms().forward_hold
+    }
+
+    fn set_alarm_buffer(&self, events: usize) {
+        let old = {
+            let mut slot = self.lock_alarms();
+            slot.buffer = Some(events);
+            slot.mirror.take()
+        };
+        drop(old);
         drop(self.alarm_mirror());
     }
 

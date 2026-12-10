@@ -22,8 +22,9 @@
 //! - Any frame (a Ping included) shows the stream alive; none for the stale
 //!   limit ([`STALE_LIMIT`]) is a lost connection. A lost stream keeps the
 //!   last mirror, marked not current, with the last-received time.
-//! - A subscriber that falls behind gets the state and a fresh snapshot,
-//!   never a skipped `change` or `status`.
+//! - A subscriber that falls behind gets a `resync` (`lagged`, to it
+//!   alone), then the state and a fresh snapshot; never a skipped `change`
+//!   or `status` without that `resync` first.
 //! - 401/403 and close 1008 stop until the setting changes. Everything else
 //!   reconnects after [`ReconnectDelay`] (reset by a published snapshot); a
 //!   certificate mismatch too, since nothing reaches a wrong certificate.
@@ -202,6 +203,29 @@ pub struct MirrorEngineStatus {
     pub engine: EngineStatus,
 }
 
+/// Why a subscriber takes the mirror again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResyncReason {
+    /// The subscriber fell behind the server's buffer: events it did not
+    /// read (`change` and `status` alike) were dropped.
+    Lagged,
+}
+
+/// Sent to one subscriber only, before the state and the fresh snapshot
+/// it takes the mirror again from: the events in between were never
+/// delivered (#543 owner). A terminal drops what it held, does not sound
+/// for what the fresh snapshot shows, and may check the history for what
+/// it missed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorResync {
+    pub instance_id: InstanceId,
+    pub mirror_generation: u64,
+    pub connection_id: Option<AlarmConnectionId>,
+    pub reason: ResyncReason,
+}
+
 /// What a subscriber receives, in order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -210,6 +234,8 @@ pub enum MirrorEvent {
     Snapshot(Box<MirrorSnapshot>),
     Change(Box<MirrorChange>),
     Status(MirrorEngineStatus),
+    /// This subscriber missed events; the state and the mirror follow.
+    Resync(MirrorResync),
 }
 
 /// The running mirror; dropping it stops the task and ends subscriptions.
@@ -266,7 +292,7 @@ impl AlarmMirror {
 
     /// The state and the mirror now, then every later event.
     pub(crate) fn subscribe(&self) -> MirrorSubscription {
-        let (rx, pending) = self.shared.catch_up();
+        let (rx, pending) = self.shared.catch_up(None);
         MirrorSubscription {
             shared: self.shared.clone(),
             rx,
@@ -292,8 +318,8 @@ pub(crate) struct MirrorSubscription {
 
 impl MirrorSubscription {
     /// The next event; `None` once the mirror stopped. A subscriber that
-    /// fell behind gets the state and the mirror again instead of the
-    /// events it missed.
+    /// fell behind gets a `resync` (`lagged`), then the state and the
+    /// mirror again, instead of the events it missed.
     pub(crate) async fn next(&mut self) -> Option<MirrorEvent> {
         loop {
             if let Some(event) = self.pending.pop_front() {
@@ -302,7 +328,7 @@ impl MirrorSubscription {
             match self.rx.as_mut()?.recv().await {
                 Ok(event) => return Some(event),
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    (self.rx, self.pending) = self.shared.catch_up();
+                    (self.rx, self.pending) = self.shared.catch_up(Some(ResyncReason::Lagged));
                 }
                 Err(broadcast::error::RecvError::Closed) => return None,
             }
@@ -342,15 +368,27 @@ impl Shared {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// A new receiver with what it starts from: a `resync` when the
+    /// subscriber takes the mirror again (`resync`), the state, the mirror.
     fn catch_up(
         &self,
+        resync: Option<ResyncReason>,
     ) -> (
         Option<broadcast::Receiver<MirrorEvent>>,
         VecDeque<MirrorEvent>,
     ) {
         let inner = self.lock();
         let rx = inner.tx.as_ref().map(broadcast::Sender::subscribe);
-        let mut pending = VecDeque::from([MirrorEvent::State(inner.status.clone())]);
+        let mut pending = VecDeque::new();
+        if let Some(reason) = resync {
+            pending.push_back(MirrorEvent::Resync(MirrorResync {
+                instance_id: inner.status.instance_id,
+                mirror_generation: inner.status.mirror_generation,
+                connection_id: inner.status.connection_id,
+                reason,
+            }));
+        }
+        pending.push_back(MirrorEvent::State(inner.status.clone()));
         if let Some(mirror) = &inner.mirror {
             pending.push_back(MirrorEvent::Snapshot(Box::new(mirror.clone())));
         }

@@ -357,8 +357,11 @@ pub(crate) struct HubSide {
     // change, for the values relay (PR-R2).
     link_now: watch::Sender<LinkNow>,
     // The last `hub_id` the link named, for the alarm mirror's check
-    // (#480 P6b-1b): a link that is lost keeps it, so a short Hub outage
-    // does not drop the alarms; another Hub replaces it.
+    // (#480 P6b-1b): a link of the same reader that is lost keeps it, so a
+    // short Hub outage does not drop the alarms; another Hub named
+    // replaces it. A new reader ([`set_reader`]: the Hub removed, or its
+    // connection setting changed) clears it to `None` (#543 owner): the
+    // mirror then serves nothing until the new link names its `hub_id`.
     hub_id_now: watch::Sender<Option<String>>,
 }
 
@@ -503,7 +506,8 @@ impl HubSide {
 
 /// Replaces the reader: the generation advances, and a watch starts for a
 /// new reader on the current Tokio runtime (none without a runtime; the
-/// queries still keep the link).
+/// queries still keep the link). The alarm mirror's `hub_id` is cleared
+/// until the new link names one.
 pub(crate) fn set_reader(shared: &Arc<Shared>, reader: Option<Arc<dyn HubReader>>) {
     if shared.running().is_err() {
         return;
@@ -525,6 +529,8 @@ pub(crate) fn set_reader(shared: &Arc<Shared>, reader: Option<Arc<dyn HubReader>
         generation: slot.link.generation + 1,
     };
     slot.reader = reader;
+    // Another setting (or none): the Hub named before is not this one's.
+    side.hub_id_now.send_if_modified(|now| now.take().is_some());
     side.publish(&slot);
     let _ = shared.change(StateChange::Hub {
         hub: slot.link.clone(),

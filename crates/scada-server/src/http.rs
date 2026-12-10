@@ -398,8 +398,14 @@ async fn alarms(
     let upgrade =
         upgrade.map_err(|e| ServerError::new(ErrorCode::InvalidRequest, e.body_text()))?;
     let subscription = shared.subscribe_alarms()?;
+    let hold = shared.alarm_forward_hold();
     let connection = Connection::open(Arc::clone(&shared), terminal);
-    Ok(upgrade.on_upgrade(move |socket| forward(socket, subscription, connection, revocations)))
+    Ok(upgrade.on_upgrade(move |socket| async move {
+        if !hold.is_zero() {
+            tokio::time::sleep(hold).await;
+        }
+        forward(socket, subscription, connection, revocations).await;
+    }))
 }
 
 /// The registered terminal sending the request's key, as an extractor of

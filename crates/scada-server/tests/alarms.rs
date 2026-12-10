@@ -11,8 +11,8 @@ mod support;
 use std::time::Duration;
 
 use scada_server::{
-    AlarmEvents, ErrorCode, HubLinkState, MirrorEvent, MirrorSnapshot, MirrorState, MirrorStatus,
-    ServerClient, ServerCore, TerminalAlarms, TerminalClient,
+    AlarmEvents, ErrorCode, HubLinkState, HubReadError, MirrorEvent, MirrorSnapshot, MirrorState,
+    MirrorStatus, ResyncReason, ServerClient, ServerCore, TerminalAlarms, TerminalClient,
 };
 use serde_json::json;
 use support::alarm::{change, resync, snapshot, FakeAlarmServer, Step, READ_KEY};
@@ -321,6 +321,182 @@ async fn without_a_setting_the_state_is_not_configured(way: Way) {
     })
     .await;
     assert!(rest.is_err());
+}
+
+two_ways!(a_terminal_that_fell_behind_gets_resync_then_the_latest_snapshot);
+async fn a_terminal_that_fell_behind_gets_resync_then_the_latest_snapshot(way: Way) {
+    let fake = FakeAlarmServer::default();
+    let mut steps = vec![snapshot(HUB_A, 7, "s1", 40, 12), Step::Wait(300)];
+    for seq in 41..=60 {
+        steps.push(change(7, "s1", seq, seq - 28));
+        steps.push(Step::Wait(15));
+    }
+    fake.connection(steps);
+    let alarm_url = fake.serve().await;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    core.set_alarm_buffer(8);
+    let _hub = connected(&core).await;
+    // Over HTTP the server sends nothing to the slow terminal for a while;
+    // in process it simply does not read.
+    core.set_alarm_forward_hold(Duration::from_secs(4));
+    let slow_client = terminal(way, &core).await;
+    let mut slow = slow_client.alarms().await.expect("alarms");
+    core.set_alarm_forward_hold(Duration::ZERO);
+    let fast_client = terminal(way, &core).await;
+    let mut fast = fast_client.alarms().await.expect("alarms");
+    let connection = core
+        .set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set");
+
+    let seen = until(
+        &mut fast,
+        |e| matches!(e, MirrorEvent::Change(c) if c.seq == 60),
+    )
+    .await;
+    assert!(
+        !seen.iter().any(|e| matches!(e, MirrorEvent::Resync(_))),
+        "the terminal that reads never gets resync: {seen:?}"
+    );
+    let changes = seen
+        .iter()
+        .filter(|e| matches!(e, MirrorEvent::Change(_)))
+        .count();
+    assert_eq!(changes, 20, "every change reaches the terminal that reads");
+
+    let seen = until(&mut slow, is_snapshot).await;
+    let at = seen
+        .iter()
+        .position(|e| matches!(e, MirrorEvent::Resync(_)))
+        .unwrap_or_else(|| panic!("no resync: {seen:?}"));
+    let MirrorEvent::Resync(resync) = &seen[at] else {
+        unreachable!()
+    };
+    assert_eq!(resync.reason, ResyncReason::Lagged);
+    assert_eq!(resync.instance_id, core.instance_id());
+    assert_eq!(resync.connection_id, Some(connection));
+    // The state, then the mirror of now, right after the resync.
+    assert_eq!(seen.len(), at + 3, "{seen:?}");
+    assert!(is_state(MirrorState::Live)(&seen[at + 1]), "{seen:?}");
+    let snap = last_snapshot(&seen);
+    assert_eq!((snap.seq, snap.version), (60, 32), "the latest seq");
+    assert_eq!(snap.mirror_generation, resync.mirror_generation);
+    assert!(
+        !seen[..at]
+            .iter()
+            .any(|e| matches!(e, MirrorEvent::Change(_) | MirrorEvent::Status(_))),
+        "no event of the gap before the resync: {seen:?}"
+    );
+}
+
+/// An upstream stream of Hub A: a snapshot, then a change every 100 ms.
+fn steady_stream_of_hub_a() -> Vec<Step> {
+    let mut steps = vec![snapshot(HUB_A, 1, "s1", 1, 1)];
+    for seq in 2..300 {
+        steps.push(Step::Wait(100));
+        steps.push(change(1, "s1", seq, seq));
+    }
+    steps
+}
+
+async fn link_state(core: &ServerCore, done: impl Fn(HubLinkState) -> bool) {
+    tokio::time::timeout(WAIT, async {
+        while !done(core.status().expect("status").hub.state) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the link state in time");
+}
+
+two_ways!(a_short_loss_of_the_same_hub_keeps_the_alarms);
+async fn a_short_loss_of_the_same_hub_keeps_the_alarms(way: Way) {
+    let fake = FakeAlarmServer::default();
+    fake.connection(steady_stream_of_hub_a());
+    let alarm_url = fake.serve().await;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let hub = connected(&core).await;
+    let client = terminal(way, &core).await;
+    let mut alarms = client.alarms().await.expect("alarms");
+    core.set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set");
+    let seen = until(&mut alarms, is_snapshot).await;
+    let mirror_generation = last_snapshot(&seen).mirror_generation;
+
+    // The same reader loses the Hub, then reaches Hub A again.
+    hub.set_status(Err(HubReadError::Unreachable("transport".into())));
+    link_state(&core, |s| s != HubLinkState::Connected).await;
+    hub.set_status(Ok(support::reader::hub_status(Some(HUB_A), true)));
+    link_state(&core, |s| s == HubLinkState::Connected).await;
+
+    let seen = until(&mut alarms, |e| matches!(e, MirrorEvent::Change(_))).await;
+    assert!(
+        !seen.iter().any(|e| matches!(e, MirrorEvent::State(s)
+            if s.state == MirrorState::AlarmHubMismatch || !s.has_mirror)),
+        "the mirror stays: {seen:?}"
+    );
+    let Some(MirrorEvent::Change(change)) = seen.last() else {
+        unreachable!()
+    };
+    assert_eq!(change.mirror_generation, mirror_generation);
+}
+
+/// After the Hub link is replaced by `replace`, nothing of Hub A's alarm
+/// server is served: the terminal is told `alarm_hub_mismatch` and gets
+/// no snapshot or change of it, nor does one subscribing now.
+async fn no_alarms_of_hub_a_after(way: Way, replace: impl FnOnce(&ServerCore)) {
+    let fake = FakeAlarmServer::default();
+    fake.connection(steady_stream_of_hub_a());
+    let alarm_url = fake.serve().await;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let _hub = connected(&core).await;
+    let client = terminal(way, &core).await;
+    let mut alarms = client.alarms().await.expect("alarms");
+    core.set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set");
+    until(&mut alarms, |e| matches!(e, MirrorEvent::Change(_))).await;
+
+    replace(&core);
+    let seen = until(&mut alarms, is_state(MirrorState::AlarmHubMismatch)).await;
+    let MirrorEvent::State(status) = seen.last().unwrap() else {
+        unreachable!()
+    };
+    assert!(!status.has_mirror && !status.current, "{status:?}");
+    let mut late = client.alarms().await.expect("alarms");
+    let first = next(&mut late).await;
+    assert!(!first_state(&first).has_mirror);
+    let served = |event: &MirrorEvent| {
+        matches!(
+            event,
+            MirrorEvent::Snapshot(_) | MirrorEvent::Change(_) | MirrorEvent::Status(_)
+        )
+    };
+    let watched = tokio::time::timeout(Duration::from_millis(1500), async {
+        loop {
+            tokio::select! {
+                event = next(&mut alarms) => assert!(!served(&event), "{event:?}"),
+                event = next(&mut late) => assert!(!served(&event), "{event:?}"),
+            }
+        }
+    })
+    .await;
+    assert!(watched.is_err());
+}
+
+two_ways!(a_removed_hub_stops_its_alarms);
+async fn a_removed_hub_stops_its_alarms(way: Way) {
+    no_alarms_of_hub_a_after(way, |core| core.set_hub_reader(None)).await;
+}
+
+two_ways!(another_hub_not_reached_yet_serves_no_alarms_of_the_old_one);
+async fn another_hub_not_reached_yet_serves_no_alarms_of_the_old_one(way: Way) {
+    no_alarms_of_hub_a_after(way, |core| {
+        let hub_b = MockReader::answering(Err(HubReadError::Unreachable("transport".into())));
+        core.set_hub_reader(Some(hub_b.reader()));
+    })
+    .await;
 }
 
 // ---- the key (HTTP; the embedded terminal has no key) ----

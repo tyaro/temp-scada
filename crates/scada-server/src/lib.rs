@@ -70,8 +70,8 @@ pub use advertise::{
     ADVERTISE_PROTOCOL, SERVICE_TYPE,
 };
 pub use alarm_server::mirror::{
-    MirrorChange, MirrorCondition, MirrorEngineStatus, MirrorEvent, MirrorSnapshot, MirrorState,
-    MirrorStatus,
+    MirrorChange, MirrorCondition, MirrorEngineStatus, MirrorEvent, MirrorResync, MirrorSnapshot,
+    MirrorState, MirrorStatus, ResyncReason,
 };
 /// The alarm server's own shapes, carried in [`MirrorEvent`] as they came
 /// (snake_case, #480 P6b-1b).
