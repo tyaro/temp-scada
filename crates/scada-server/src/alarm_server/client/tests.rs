@@ -606,3 +606,36 @@ async fn a_wrong_pin_fails_before_any_request_reaches_the_server() {
     assert_eq!(seen.len(), 3);
     assert_eq!(seen[1].auth, bearer());
 }
+
+// ---- the time limit ----
+
+/// The headers come, then the body stalls: the read must still end at the
+/// time limit (#541 Codex).
+#[tokio::test]
+async fn a_stalled_body_ends_at_the_time_limit() {
+    use axum::body::Body;
+    use futures_util::stream;
+
+    async fn stalled() -> Response {
+        let head = stream::once(async {
+            Ok::<_, io::Error>(axum::body::Bytes::from_static(b"{\"generation\":"))
+        });
+        let body = Body::from_stream(futures_util::StreamExt::chain(head, stream::pending()));
+        (AxumStatus::OK, [("content-type", "application/json")], body).into_response()
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new().route(SNAPSHOT_PATH, get(stalled));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    let client = client(&url, None).with_timeout(Duration::from_millis(300));
+
+    let outcome = tokio::time::timeout(Duration::from_secs(5), client.snapshot())
+        .await
+        .expect("the read must not outlive the time limit");
+    assert!(
+        matches!(outcome, Err(AlarmClientError::Unreachable(_))),
+        "{outcome:?}"
+    );
+}

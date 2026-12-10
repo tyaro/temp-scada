@@ -443,8 +443,13 @@ impl AlarmServerClient {
     /// One `GET`, with the key when `keyed`, within the time limit. 401 and
     /// 403 are [`AlarmClientError::KeyInvalid`]; other statuses are left to
     /// the caller.
+    ///
+    /// The limit is reqwest's per-request timeout, which stays in force until
+    /// the body has been read: a server that sends the headers and then
+    /// stalls the body cannot hold [`read_json`] past it (#541 Codex). The
+    /// outer `tokio` timeout only bounds the wait for the headers.
     async fn send(&self, url: Url, keyed: bool) -> Result<reqwest::Response, AlarmClientError> {
-        let mut request = self.http.get(url);
+        let mut request = self.http.get(url).timeout(self.timeout);
         if keyed {
             request = request.header(
                 reqwest::header::AUTHORIZATION,
@@ -485,17 +490,24 @@ async fn read_json<T: DeserializeOwned>(
     if status != StatusCode::OK {
         return Err(read_error(status, response).await);
     }
-    let body = response
-        .bytes()
-        .await
-        .map_err(|e| AlarmClientError::Unreachable(e.to_string()))?;
+    let body = response.bytes().await.map_err(body_error)?;
     serde_json::from_slice(&body).map_err(|e| AlarmClientError::Malformed(e.to_string()))
 }
 
 async fn read_error(status: StatusCode, response: reqwest::Response) -> AlarmClientError {
     match response.bytes().await {
         Ok(body) => error_from_status(status.as_u16(), &body),
-        Err(e) => AlarmClientError::Unreachable(e.to_string()),
+        Err(e) => body_error(e),
+    }
+}
+
+/// A body that could not be read: the time limit ran out while reading it,
+/// or the connection broke.
+fn body_error(e: reqwest::Error) -> AlarmClientError {
+    if e.is_timeout() {
+        AlarmClientError::Unreachable("the alarm server did not finish its answer in time".into())
+    } else {
+        AlarmClientError::Unreachable(e.to_string())
     }
 }
 
