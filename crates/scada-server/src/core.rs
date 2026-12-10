@@ -6,8 +6,10 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{broadcast, watch};
 
-use crate::alarm_server::client::{AlarmServerTarget, ReadKey};
-use crate::alarm_server::mirror::{AlarmConnection, AlarmMirror, MirrorSubscription, MirrorTiming};
+use crate::alarm_server::client::{AlarmRelayed, AlarmServerTarget, AlarmSessionToken, ReadKey};
+use crate::alarm_server::mirror::{
+    AlarmConnection, AlarmMirror, MirrorStatus, MirrorSubscription, MirrorTiming,
+};
 use crate::api::{
     ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse, WriterStatus,
 };
@@ -418,6 +420,33 @@ impl ServerCore {
 
     pub(crate) fn set_alarm_connection(&self, connection: Option<AlarmConnection>) {
         self.shared.set_alarm_connection(connection);
+    }
+
+    /// Relays one request of a person's alarm server session under the
+    /// alarm connection `connection_id` (#480 P6b-1b-2b, alarm design
+    /// §3.3): `alarm_connection_changed` before anything is sent when it is
+    /// not the current one. The ACK, definitions `PUT`, takeover and logout
+    /// relays (P6b-3/4) go through it; until then, tests call it.
+    #[doc(hidden)]
+    pub async fn relay_alarm_session(
+        &self,
+        connection_id: AlarmConnectionId,
+        method: &str,
+        path: &str,
+        token: &AlarmSessionToken,
+        body: Option<Vec<u8>>,
+    ) -> Result<AlarmRelayed, ServerError> {
+        let method = reqwest::Method::from_bytes(method.as_bytes())
+            .map_err(|_| ServerError::new(ErrorCode::InvalidRequest, "not an HTTP method"))?;
+        crate::alarm_server::relay::relay_with_session(
+            &self.shared,
+            connection_id,
+            method,
+            path,
+            token,
+            body,
+        )
+        .await
     }
 
     /// Restarts the alarm mirror keeping `events` events per subscriber
@@ -1158,6 +1187,67 @@ impl Shared {
         self.alarm_setting.send_replace(connection);
         // Without a runtime, the mirror reads the setting when it starts.
         drop(self.alarm_mirror());
+    }
+
+    /// The alarm server's connection setting now (id and target).
+    pub(crate) fn alarm_connection(&self) -> Option<AlarmConnection> {
+        self.alarm_setting.borrow().clone()
+    }
+
+    /// The guard every relay that acts for a terminal (ACK, definitions
+    /// `PUT`, takeover, logout) goes through first (alarm design §3.3):
+    /// the setting of `id`, compared and taken under the setting's lock,
+    /// or `alarm_connection_changed`. The request then goes to the target
+    /// read here, never to a later setting's.
+    pub(crate) fn alarm_connection_of(
+        &self,
+        id: AlarmConnectionId,
+    ) -> Result<AlarmConnection, ServerError> {
+        self.running()?;
+        let setting = self.alarm_setting.borrow();
+        match setting.as_ref() {
+            Some(connection) if connection.id == id => Ok(connection.clone()),
+            Some(_) => Err(ServerError::new(
+                ErrorCode::AlarmConnectionChanged,
+                "the alarm server connection changed since this was read; nothing was sent",
+            )),
+            None => Err(ServerError::new(
+                ErrorCode::AlarmConnectionChanged,
+                "the alarm server connection was removed since this was read; nothing was sent",
+            )),
+        }
+    }
+
+    /// A relay's read-key `GET` read under `id` got 401/403 (alarm design
+    /// §5.1): when `id` is still the current setting, the mirror drops to
+    /// `alarm_key_invalid` and halts until the setting changes. A late
+    /// answer of an older setting changes nothing; the mirror checks the id
+    /// against the setting it runs as well, so a switch in between is safe.
+    pub(crate) fn report_alarm_key_refused(&self, id: AlarmConnectionId, reason: String) {
+        if self.alarm_connection_of(id).is_err() {
+            return;
+        }
+        if let Ok(slot) = self.alarm_mirror() {
+            if let Some(mirror) = slot.mirror.as_ref() {
+                mirror.key_refused(id, reason);
+            }
+        }
+    }
+
+    /// The mirror's state now (#480 P6b-1b-2b).
+    pub(crate) fn alarm_mirror_status(&self) -> Result<MirrorStatus, ServerError> {
+        self.running()?;
+        let slot = self.alarm_mirror()?;
+        Ok(slot
+            .mirror
+            .as_ref()
+            .expect("started by alarm_mirror")
+            .status())
+    }
+
+    /// The Hub id the server relays now (none yet: unknown).
+    pub(crate) fn relayed_hub_id(&self) -> Option<String> {
+        self.hub.hub_id_watch().borrow().clone()
     }
 
     pub(crate) fn alarm_forward_hold(&self) -> Duration {

@@ -4,11 +4,13 @@
 //! [`crate::EmbeddedHost::server_client`] and asks it outside the host's
 //! lock.
 
+use crate::alarm_server::client::HistoryQuery as AlarmHistoryQuery;
 use crate::alarm_server::mirror::MirrorEvent;
+use crate::alarm_server::relay::{AlarmDefinitions, AlarmHistory, AlarmServerStatus};
 use crate::client::{
     AlarmEvents, InProcessAlarms, InProcessClient, InProcessValues, ServerClient, ValueStream,
 };
-use crate::error::ServerError;
+use crate::error::{ErrorCode, ServerError};
 use crate::http_client::{HttpAlarms, HttpClient, HttpValues};
 use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
 use crate::relay::{WriteRequest, WriteResult};
@@ -79,6 +81,38 @@ impl TerminalClient {
         match self {
             Self::Embedded(client) => client.values().await.map(TerminalValues::Embedded),
             Self::Shared(client) => client.values().await.map(TerminalValues::Shared),
+        }
+    }
+
+    /// One page of the alarm server's history (#480 P6b-1b-2b).
+    pub async fn alarm_history(
+        &self,
+        query: &AlarmHistoryQuery,
+    ) -> Result<AlarmHistory, ServerError> {
+        match self {
+            Self::Embedded(client) => client.alarm_history(query).await,
+            Self::Shared(client) => client.alarm_history(query).await,
+        }
+    }
+
+    /// The mirror's state and the alarm server's detail (#480 P6b-1b-2b).
+    pub async fn alarm_status(&self) -> Result<AlarmServerStatus, ServerError> {
+        match self {
+            Self::Embedded(client) => client.alarm_status().await,
+            Self::Shared(client) => client.alarm_status().await,
+        }
+    }
+
+    /// The alarm definitions applied for the server's Hub (the Editor's,
+    /// alarm design §3.1): embedded only; a shared terminal gets
+    /// `not_embedded` without asking anything.
+    pub async fn alarm_definitions(&self) -> Result<AlarmDefinitions, ServerError> {
+        match self {
+            Self::Embedded(client) => client.alarm_definitions().await,
+            Self::Shared(_) => Err(ServerError::new(
+                ErrorCode::NotEmbedded,
+                "the alarm definitions are read by the Editor of the server's computer only",
+            )),
         }
     }
 

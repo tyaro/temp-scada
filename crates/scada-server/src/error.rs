@@ -133,6 +133,25 @@ pub enum ErrorCode {
     /// setting is not the one a setting typed by hand was read from (a
     /// pairing stored a new one meanwhile). Nothing was written.
     SavedSettingChanged,
+    /// The alarm server's connection setting changed since the terminal
+    /// read what it acts on (the `connectionId` it sent is not the current
+    /// one); nothing was sent to the alarm server (#480, alarm design
+    /// §3.3).
+    AlarmConnectionChanged,
+    /// The alarm server refused the server's read key (401 / 403, close
+    /// 1008) (alarm design §5.1).
+    AlarmKeyInvalid,
+    /// No alarm server is configured.
+    AlarmNotConfigured,
+    /// The alarm server did not answer, not in time, or not in its shape.
+    AlarmUnreachable,
+    /// The alarm server's certificate is not the configured fingerprint;
+    /// nothing was sent.
+    AlarmCertificateMismatch,
+    /// The alarm server refused the request (its 4xx / 5xx other than
+    /// 401 / 403). Its status and error body come back unchanged in
+    /// [`ServerError::upstream`] (alarm design §3.3, §5.3).
+    AlarmRejected,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -185,6 +204,12 @@ impl ErrorCode {
             Self::PairingProtocol => "pairing_protocol",
             Self::PairingCleanupPending => "pairing_cleanup_pending",
             Self::SavedSettingChanged => "saved_setting_changed",
+            Self::AlarmConnectionChanged => "alarm_connection_changed",
+            Self::AlarmKeyInvalid => "alarm_key_invalid",
+            Self::AlarmNotConfigured => "alarm_not_configured",
+            Self::AlarmUnreachable => "alarm_unreachable",
+            Self::AlarmCertificateMismatch => "alarm_certificate_mismatch",
+            Self::AlarmRejected => "alarm_rejected",
             Self::Internal => "internal",
         }
     }
@@ -212,6 +237,18 @@ pub struct ServerError {
         skip_serializing_if = "Option::is_none"
     )]
     pub retry_after_secs: Option<u64>,
+    /// The alarm server's own error answer of an `alarm_rejected` (its
+    /// status and body, unchanged). Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<Box<AlarmUpstreamError>>,
+}
+
+/// The alarm server's error answer, passed through as it came: the HTTP
+/// status and the body `{ "kind", "message", … }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlarmUpstreamError {
+    pub status: u16,
+    pub body: serde_json::Value,
 }
 
 impl ServerError {
@@ -221,6 +258,7 @@ impl ServerError {
             message: message.into(),
             terminal_id: None,
             retry_after_secs: None,
+            upstream: None,
         }
     }
 

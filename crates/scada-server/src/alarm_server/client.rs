@@ -16,8 +16,11 @@
 //! in the `Authorization` header only, never in a URL, an error or a
 //! `Debug` output.
 //!
-//! The errors stay module-local ([`AlarmClientError`]); mapping them to the
-//! server's `ErrorCode` (`alarm_key_invalid` and others) is P6b-1b.
+//! The errors stay module-local ([`AlarmClientError`]); they become the
+//! server's `ErrorCode` (`alarm_key_invalid` and others) in
+//! [`super::relay::alarm_error`] only. A person's session request
+//! ([`AlarmServerClient::send_session`], P6b-1b-2b) carries the session
+//! token instead of the key, with the same care.
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -28,6 +31,8 @@ use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, ETAG};
 use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::{self, Message};
@@ -89,6 +94,55 @@ impl fmt::Debug for ReadKey {
     }
 }
 
+/// The CSRF marker banto asks of every session request (design §2).
+const BANTO_CLIENT_HEADER: &str = "x-banto-client";
+const BANTO_CLIENT: &str = "banto";
+
+/// A person's banto login session token for the alarm server, relayed per
+/// request and never kept (design §3.3). `Debug` does not show it, no
+/// error carries it, and it is only written into the `Authorization`
+/// header (marked sensitive).
+#[derive(Clone, PartialEq, Eq)]
+pub struct AlarmSessionToken(String);
+
+impl AlarmSessionToken {
+    /// A token that can be sent as `Bearer <token>`: not empty, visible
+    /// ASCII only. The refusal does not repeat the token.
+    pub fn new(token: impl Into<String>) -> Result<Self, ServerError> {
+        let token = token.into();
+        if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(ServerError::new(
+                ErrorCode::InvalidRequest,
+                "the alarm session token must be non-empty visible ASCII",
+            ));
+        }
+        Ok(Self(token))
+    }
+
+    fn bearer(&self) -> Result<HeaderValue, AlarmClientError> {
+        let mut value = HeaderValue::from_str(&format!("Bearer {}", self.0)).map_err(|_| {
+            AlarmClientError::InvalidSetting("the session token is not a valid header value".into())
+        })?;
+        value.set_sensitive(true);
+        Ok(value)
+    }
+}
+
+impl fmt::Debug for AlarmSessionToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("AlarmSessionToken(<redacted>)")
+    }
+}
+
+/// The alarm server's answer to a relayed session request, as it came: the
+/// server neither reads nor changes the body (design §3.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlarmRelayed {
+    pub status: u16,
+    pub etag: Option<String>,
+    pub body: Vec<u8>,
+}
+
 /// Where the alarm server is and how it is read: checked with the route
 /// rules before any connection.
 #[derive(Debug, Clone)]
@@ -148,11 +202,13 @@ pub(crate) enum AlarmClientError {
         reason: String,
         retry: bool,
     },
-    /// An error answer of the alarm server, kept as it came.
+    /// An error answer of the alarm server, kept as it came (`extra`: the
+    /// body's other fields, such as `current_etag`).
     Upstream {
         status: u16,
         kind: String,
         message: Option<String>,
+        extra: Map<String, Value>,
     },
     /// A body that does not parse as the expected shape.
     Malformed(String),
@@ -175,6 +231,7 @@ impl fmt::Display for AlarmClientError {
                 status,
                 kind,
                 message,
+                ..
             } => match message {
                 Some(message) => write!(f, "the alarm server answered {status} {kind}: {message}"),
                 None => write!(f, "the alarm server answered {status} {kind}"),
@@ -207,23 +264,67 @@ impl AlarmClientError {
 }
 
 /// The filters of `GET /api/v1/alarms/history`: only the fields upstream
-/// accepts (an unknown field is a 400 there).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct HistoryQuery {
+/// accepts (an unknown field is a 400 there). The server's own route
+/// (`/api/v1/alarms/history`, #480 P6b-1b-2b) takes the same names.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryQuery {
     /// At or after, UNIX milliseconds.
-    pub(crate) from: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<i64>,
     /// Before, UNIX milliseconds.
-    pub(crate) to: Option<i64>,
-    pub(crate) kind: Option<String>,
-    pub(crate) alarm: Option<String>,
-    pub(crate) project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alarm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     /// Older than this serial number (the cursor of the next page).
-    pub(crate) before: Option<i64>,
-    pub(crate) limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
 }
 
 impl HistoryQuery {
-    fn pairs(&self) -> Vec<(&'static str, String)> {
+    /// Reads a URL query (`from=…&limit=…`). An unknown, repeated or
+    /// unparsable field is refused with a message (the range rules, such
+    /// as `limit` 0, are left to the alarm server's 400).
+    pub(crate) fn parse(query: &str) -> Result<Self, String> {
+        let mut out = Self::default();
+        fn set<T: std::str::FromStr>(
+            slot: &mut Option<T>,
+            name: &str,
+            value: &str,
+        ) -> Result<(), String> {
+            if slot.is_some() {
+                return Err(format!("{name} is given twice"));
+            }
+            *slot = Some(
+                value
+                    .parse()
+                    .map_err(|_| format!("{name} {value:?} is not valid"))?,
+            );
+            Ok(())
+        }
+        for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
+            match name.as_ref() {
+                "from" => set(&mut out.from, &name, &value)?,
+                "to" => set(&mut out.to, &name, &value)?,
+                "kind" => set(&mut out.kind, &name, &value)?,
+                "alarm" => set(&mut out.alarm, &name, &value)?,
+                "project" => set(&mut out.project, &name, &value)?,
+                "before" => set(&mut out.before, &name, &value)?,
+                "limit" => set(&mut out.limit, &name, &value)?,
+                other => return Err(format!("unknown query parameter {other:?}")),
+            }
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn pairs(&self) -> Vec<(&'static str, String)> {
         let mut pairs = Vec::new();
         let mut put = |name, value: Option<String>| {
             if let Some(value) = value {
@@ -386,6 +487,42 @@ impl AlarmServerClient {
         }
     }
 
+    /// One request with a person's session token and `X-Banto-Client`
+    /// instead of the read key (design §3.3). Every status comes back as
+    /// it came (401/403 included: the session's, not the key's); only no
+    /// answer is an error.
+    pub(crate) async fn send_session(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        token: &AlarmSessionToken,
+        body: Option<Vec<u8>>,
+    ) -> Result<AlarmRelayed, AlarmClientError> {
+        let mut request = self
+            .http
+            .request(method, self.url(path))
+            .timeout(self.timeout)
+            .header(reqwest::header::AUTHORIZATION, token.bearer()?)
+            .header(BANTO_CLIENT_HEADER, BANTO_CLIENT);
+        if let Some(body) = body {
+            request = request
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body);
+        }
+        let response = tokio::time::timeout(self.timeout, request.send())
+            .await
+            .map_err(|_| self.late())?
+            .map_err(|e| self.send_error(e))?;
+        let status = response.status().as_u16();
+        let etag = response
+            .headers()
+            .get(ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let body = response.bytes().await.map_err(body_error)?.to_vec();
+        Ok(AlarmRelayed { status, etag, body })
+    }
+
     /// Opens WebSocket `/api/v1/alarms/stream` with the key. A refused
     /// certificate fails before the upgrade request is written; 401 and 403
     /// on the upgrade are [`AlarmClientError::KeyInvalid`].
@@ -459,16 +596,20 @@ impl AlarmServerClient {
         let response = tokio::time::timeout(self.timeout, request.send())
             .await
             .map_err(|_| self.late())?
-            .map_err(|e| {
-                if is_certificate_refusal(&e) {
-                    AlarmClientError::from_route(certificate_mismatch(&self.target.base))
-                } else {
-                    AlarmClientError::Unreachable(e.to_string())
-                }
-            })?;
+            .map_err(|e| self.send_error(e))?;
         match response.status() {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(AlarmClientError::KeyInvalid),
             _ => Ok(response),
+        }
+    }
+}
+
+impl AlarmServerClient {
+    fn send_error(&self, e: reqwest::Error) -> AlarmClientError {
+        if is_certificate_refusal(&e) {
+            AlarmClientError::from_route(certificate_mismatch(&self.target.base))
+        } else {
+            AlarmClientError::Unreachable(e.to_string())
         }
     }
 }
@@ -518,10 +659,15 @@ fn error_from_status(status: u16, body: &[u8]) -> AlarmClientError {
         return AlarmClientError::KeyInvalid;
     }
     match serde_json::from_slice::<ErrorBody>(body) {
-        Ok(ErrorBody { kind, message, .. }) => AlarmClientError::Upstream {
+        Ok(ErrorBody {
+            kind,
+            message,
+            extra,
+        }) => AlarmClientError::Upstream {
             status,
             kind,
             message,
+            extra,
         },
         Err(_) => AlarmClientError::Malformed(format!(
             "HTTP {status} without the alarm server's error body"

@@ -6,7 +6,11 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
+use crate::alarm_server::client::HistoryQuery as AlarmHistoryQuery;
 use crate::alarm_server::mirror::{MirrorEvent, MirrorSubscription};
+use crate::alarm_server::relay::{
+    self as alarm_relay, AlarmDefinitions, AlarmHistory, AlarmServerStatus,
+};
 use crate::api::{ServerEvent, StatusResponse};
 use crate::core::{Shared, Subscription};
 use crate::error::{ErrorBody, ErrorCode, ServerError};
@@ -92,6 +96,20 @@ pub trait ServerClient: Send + Sync {
     /// and states. A terminal that falls behind gets a fresh state and
     /// snapshot, never a gap. Server to terminal only.
     fn alarms(&self) -> impl Future<Output = Result<Self::Alarms, ServerError>> + Send;
+
+    /// `GET /api/v1/alarms/history` (#480 P6b-1b-2b, alarm design §5.3):
+    /// one page of the alarm server's history read with the server's read
+    /// key, under the connection it names. The alarm server's 400 comes
+    /// back as `alarm_rejected` with its status and body unchanged.
+    fn alarm_history(
+        &self,
+        query: &AlarmHistoryQuery,
+    ) -> impl Future<Output = Result<AlarmHistory, ServerError>> + Send;
+
+    /// `GET /api/v1/alarms/status`: the mirror's state, and the alarm
+    /// server's `status/detail` when it can be read (its absence is
+    /// explained, not an error).
+    fn alarm_status(&self) -> impl Future<Output = Result<AlarmServerStatus, ServerError>> + Send;
 }
 
 /// One terminal's alarm subscription ([`ServerClient::alarms`]).
@@ -202,6 +220,25 @@ impl ServerClient for InProcessClient {
 
     async fn alarms(&self) -> Result<InProcessAlarms, ServerError> {
         wire_error(self.shared.subscribe_alarms()).map(|inner| InProcessAlarms { inner })
+    }
+
+    async fn alarm_history(&self, query: &AlarmHistoryQuery) -> Result<AlarmHistory, ServerError> {
+        let query = through_wire(query)?;
+        wire_result(alarm_relay::history(&self.shared, &query).await)
+    }
+
+    async fn alarm_status(&self) -> Result<AlarmServerStatus, ServerError> {
+        wire_result(alarm_relay::status(&self.shared).await)
+    }
+}
+
+impl InProcessClient {
+    /// The alarm definitions applied for the server's Hub, with their
+    /// `ETag` and the connection id (#480 P6b-1b-2b). For the Editor only,
+    /// so in process only: not a [`ServerClient`] call and not a route, a
+    /// shared terminal has no way to it (alarm design §3.1).
+    pub async fn alarm_definitions(&self) -> Result<AlarmDefinitions, ServerError> {
+        wire_result(alarm_relay::definitions(&self.shared).await)
     }
 }
 
