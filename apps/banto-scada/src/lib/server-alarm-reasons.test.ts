@@ -286,45 +286,19 @@ describe("missed notifications on this terminal", () => {
     expect(missed.snapshot(2, [gap(2, 10, 20)])).toBeNull();
     // 取り直し中（host の間に終わりが無い）。
     expect(missed.snapshot(3, [gap(2, 10, 20), gap(3, 150, null)])).toBeNull();
-    expect(missed.snapshot(3, [gap(2, 10, 20), gap(3, 150, 300)])).toEqual({
-      id: 1,
-      fromMs: 150,
-      toMs: 300,
-    });
-    // 同じ回数のままなら同じ間（新しい案内にしない）。
-    expect(missed.snapshot(3, [gap(3, 150, 300)])).toEqual({
-      id: 1,
-      fromMs: 150,
-      toMs: 300,
-    });
-    // 続けて二つ見たら、最初の始めから最後の終わりまで。
+    expect(missed.snapshot(3, [gap(2, 10, 20), gap(3, 150, 300)])).toEqual([
+      { id: 3, fromMs: 150, toMs: 300 },
+    ]);
     expect(
       missed.snapshot(5, [
         gap(3, 150, 300),
         gap(4, 400, 450),
-        gap(5, 470, 500),
+        gap(5, 470, null),
       ]),
-    ).toEqual({ id: 2, fromMs: 400, toMs: 500 });
-  });
-
-  it("keeps a recovered gap not yet shown when another one follows by changes", () => {
-    // #547 Codex: 二つの回復が snapshot の前に change で届いても、最初の間を捨てない。
-    const missed = new MissedNotifications();
-    expect(missed.snapshot(0, [])).toBeNull();
-    missed.change(1, [gap(1, 100, 200)]);
-    missed.change(2, [gap(1, 100, 200), gap(2, 300, 400)]);
-    expect(missed.snapshot(2, [gap(1, 100, 200), gap(2, 300, 400)])).toEqual({
-      id: 2,
-      fromMs: 100,
-      toMs: 400,
-    });
-    // 渡した後の新しい間は、それだけ。
-    missed.change(3, [gap(2, 300, 400), gap(3, 500, 600)]);
-    expect(missed.snapshot(3, [gap(3, 500, 600)])).toEqual({
-      id: 3,
-      fromMs: 500,
-      toMs: 600,
-    });
+    ).toEqual([
+      { id: 3, fromMs: 150, toMs: 300 },
+      { id: 4, fromMs: 400, toMs: 450 },
+    ]);
   });
 
   it("uses the host's start even when the screen handles an old change late", () => {
@@ -334,28 +308,53 @@ describe("missed notifications on this terminal", () => {
     expect(missed.snapshot(0, [])).toBeNull();
     missed.change(0, []);
     missed.change(1, [gap(1, 50, 70)]);
-    expect(missed.snapshot(1, [gap(1, 50, 70)])).toEqual({
-      id: 1,
-      fromMs: 50,
-      toMs: 70,
-    });
+    expect(missed.snapshot(1, [gap(1, 50, 70)])).toEqual([
+      { id: 1, fromMs: 50, toMs: 70 },
+    ]);
+  });
+
+  it("does not lose a gap when its snapshot is not taken by the screen", () => {
+    // #547 Codex: 二つの回復が change で届き、間の snapshot が画面に採られなくても、
+    // 次に採られた snapshot から両方の間を案内する。
+    const missed = new MissedNotifications();
+    let notice = nextAlarmMissedNotice(
+      { seenId: 0, shown: null },
+      missed.snapshot(0, []),
+    );
+    missed.change(1, [gap(1, 100, 200)]);
+    missed.snapshot(1, [gap(1, 100, 200)]); // 画面に採られなかった
+    missed.change(2, [gap(1, 100, 200), gap(2, 300, 400)]);
+    notice = nextAlarmMissedNotice(
+      notice,
+      missed.snapshot(2, [gap(2, 300, 400)]),
+    );
+    expect(notice.shown).toEqual({ fromMs: 100, toMs: 400 });
+    // 案内済みの後の新しい間は、案内に足す。
+    missed.change(3, [gap(3, 500, 600)]);
+    notice = nextAlarmMissedNotice(
+      notice,
+      missed.snapshot(3, [gap(3, 500, 600)]),
+    );
+    expect(notice).toEqual({ seenId: 3, shown: { fromMs: 100, toMs: 600 } });
   });
 
   it("keeps the notice until dismissed and widens it for a later gap", () => {
-    let notice = nextAlarmMissedNotice(
-      { seenId: 0, shown: null },
+    let notice = nextAlarmMissedNotice({ seenId: 0, shown: null }, [
       { id: 1, fromMs: 10, toMs: 20 },
-    );
+    ]);
     expect(notice.shown).toEqual({ fromMs: 10, toMs: 20 });
-    expect(nextAlarmMissedNotice(notice, { id: 1, fromMs: 10, toMs: 20 })).toBe(
-      notice,
-    );
-    notice = nextAlarmMissedNotice(notice, { id: 2, fromMs: 30, toMs: 40 });
+    expect(
+      nextAlarmMissedNotice(notice, [{ id: 1, fromMs: 10, toMs: 20 }]),
+    ).toBe(notice);
+    notice = nextAlarmMissedNotice(notice, [
+      { id: 1, fromMs: 10, toMs: 20 },
+      { id: 2, fromMs: 30, toMs: 40 },
+    ]);
     expect(notice.shown).toEqual({ fromMs: 10, toMs: 40 });
     // 消した後の同じ id は出し直さない。
     const dismissed = { ...notice, shown: null };
     expect(
-      nextAlarmMissedNotice(dismissed, { id: 2, fromMs: 30, toMs: 40 }).shown,
+      nextAlarmMissedNotice(dismissed, [{ id: 2, fromMs: 30, toMs: 40 }]).shown,
     ).toBeNull();
     expect(
       alarmMissedText({

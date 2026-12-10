@@ -4,6 +4,7 @@ import type {
   AlarmChange,
   AlarmConditionDisplay,
   AlarmConditionState,
+  AlarmMissedGap,
   AlarmSnapshot,
   ServerAlarmEngineInfo,
   ServerAlarmInfo,
@@ -347,25 +348,24 @@ function serverEngineOf(engine: ServerEngineStatus): ServerAlarmEngineInfo {
 
 /**
  * この端末の取りこぼし（P6b-2c、オーナーの依頼）。host の `missed` の回数が増え、その
- * 取りこぼしが回復した（host の間に終わりがある）ら知らせる。間は host が決めた時刻を
- * 使う（画面が change を遅れて処理しても、間の始めが後ろへずれない。#547 オーナー）。
- * 二つ以上を続けて見たときは、最初の始めから最後の終わりまで。最初に見た回数は基準に
- * する（開く前の取りこぼしは知らせない）。
+ * 取りこぼしが回復した（host の間に終わりがある）ものを、回数を `id` にして持つ。間は
+ * host が決めた時刻を使う（画面が change を遅れて処理しても、間の始めが後ろへずれない。
+ * #547 オーナー）。snapshot は回復済みの間をすべて返し、どれを案内済みかは窓の側が
+ * `id` で覚える（画面に採られなかった snapshot があっても間を失わない。#547 Codex）。
+ * 最初に見た回数は基準にする（開く前の取りこぼしは知らせない）。
  */
 export class MissedNotifications {
   private seen: number | null = null;
-  private last: ServerAlarmInfo["missed"] = null;
-  /** `last` をまだ snapshot で渡していない（次の間はこれに足す。#547 Codex）。 */
-  private unreported = false;
+  private readonly recovered = new Map<number, AlarmMissedGap>();
 
-  /** snapshot を受けた。返すのは最後の回復した間（無ければ null）。 */
+  /** snapshot を受けた。返すのは回復済みの間（古い順、無ければ null）。 */
   snapshot(
     missed: number | undefined,
     gaps: readonly ServerMissedGap[] | undefined,
   ): ServerAlarmInfo["missed"] {
     this.see(missed, gaps);
-    this.unreported = false;
-    return this.last;
+    if (this.recovered.size === 0) return null;
+    return [...this.recovered.values()].sort((a, b) => a.id - b.id);
   }
 
   /** change を受けた（snapshot の応答より先に届くことがある）。 */
@@ -386,26 +386,22 @@ export class MissedNotifications {
       return;
     }
     const seen = this.seen;
-    const fresh = (gaps ?? []).filter((gap) => gap.count > seen);
-    if (fresh.length === 0) {
-      // 間を持たない古い host: 回数だけ合わせる。
-      this.seen = Math.max(seen, missed);
-      return;
+    for (const gap of gaps ?? []) {
+      if (gap.count <= seen || gap.toMs === null) continue;
+      this.recovered.set(gap.count, {
+        id: gap.count,
+        fromMs: gap.fromMs,
+        toMs: gap.toMs,
+      });
     }
-    // 回復していない取りこぼしがあれば、回復を待つ。
-    if (fresh.some((gap) => gap.toMs === null)) return;
-    let fromMs = Math.min(...fresh.map((gap) => gap.fromMs));
-    let toMs = Math.max(...fresh.map((gap) => gap.toMs as number));
-    // まだ画面へ渡していない間があれば、捨てずに一つにまとめる。
-    if (this.unreported && this.last) {
-      fromMs = Math.min(fromMs, this.last.fromMs);
-      toMs = Math.max(toMs, this.last.toMs);
+    // 古いものから捨てる（host も最近の 16 件だけを持つ）。
+    while (this.recovered.size > MISSED_GAPS_KEPT) {
+      this.recovered.delete(Math.min(...this.recovered.keys()));
     }
-    this.last = { id: (this.last?.id ?? 0) + 1, fromMs, toMs };
-    this.unreported = true;
-    this.seen = Math.max(...fresh.map((gap) => gap.count));
   }
 }
+
+const MISSED_GAPS_KEPT = 32;
 
 /**
  * 適用された change を今の change へ。`events` の `detail.changedWhileUnavailable`

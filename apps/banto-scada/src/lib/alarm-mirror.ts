@@ -91,14 +91,19 @@ export interface ServerAlarmInfo {
   /** server が警報サーバーから最後に受けた時刻（Unix ms）。 */
   readonly lastReceivedMs: number | null;
   /**
-   * この端末が知らせを取りこぼし、取り直しで回復した間（最後のもの）。`id` は回復ごとに
-   * 進む。窓は消されるまで案内を出す（端末だけの表示）。
+   * この端末が知らせを取りこぼし、取り直しで回復した間（最近のもの、古い順）。`id` は
+   * 取りこぼしごとに進む。どの snapshot も回復済みの間をすべて持つので、画面に採られ
+   * なかった snapshot があっても間を失わない（#547 Codex）。窓はまだ見ていない `id` の
+   * 間を消されるまで案内する（端末だけの表示）。
    */
-  readonly missed: {
-    readonly id: number;
-    readonly fromMs: number;
-    readonly toMs: number;
-  } | null;
+  readonly missed: readonly AlarmMissedGap[] | null;
+}
+
+/** この端末の取りこぼしの、回復した一つの間（[`ServerAlarmInfo`] の `missed`）。 */
+export interface AlarmMissedGap {
+  readonly id: number;
+  readonly fromMs: number;
+  readonly toMs: number;
 }
 
 /** `ringing`: an unacked occurrence sounds; `silenced`: stopped on this

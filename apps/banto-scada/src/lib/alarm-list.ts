@@ -503,19 +503,27 @@ export interface AlarmMissedNotice {
 export function nextAlarmMissedNotice(
   notice: AlarmMissedNotice,
   missed:
-    | { readonly id: number; readonly fromMs: number; readonly toMs: number }
+    | readonly {
+        readonly id: number;
+        readonly fromMs: number;
+        readonly toMs: number;
+      }[]
     | null
     | undefined,
 ): AlarmMissedNotice {
-  if (!missed || missed.id === notice.seenId) return notice;
+  // まだ見ていない間（`id` が進んだもの）をすべて足す。
+  const fresh = (missed ?? []).filter((gap) => gap.id > notice.seenId);
+  if (fresh.length === 0) return notice;
+  const fromMs = Math.min(...fresh.map((gap) => gap.fromMs));
+  const toMs = Math.max(...fresh.map((gap) => gap.toMs));
   return {
-    seenId: missed.id,
+    seenId: Math.max(...fresh.map((gap) => gap.id)),
     shown: notice.shown
       ? {
-          fromMs: Math.min(notice.shown.fromMs, missed.fromMs),
-          toMs: Math.max(notice.shown.toMs, missed.toMs),
+          fromMs: Math.min(notice.shown.fromMs, fromMs),
+          toMs: Math.max(notice.shown.toMs, toMs),
         }
-      : { fromMs: missed.fromMs, toMs: missed.toMs },
+      : { fromMs, toMs },
   };
 }
 
