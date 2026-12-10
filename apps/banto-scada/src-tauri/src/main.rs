@@ -16,6 +16,7 @@ mod recording;
 mod runtime;
 mod server;
 mod server_alarm;
+mod server_alarm_apply;
 mod server_alarm_feed;
 mod server_alarm_session;
 mod tagout;
@@ -686,6 +687,9 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             server_alarm_session::server_alarm_ack,
             server_alarm_session::server_alarm_session_watch,
             server_alarm_session::server_alarm_session_unwatch,
+            server_alarm_apply::server_alarm_definitions_status,
+            server_alarm_apply::server_alarm_definitions_apply,
+            server_alarm_apply::server_alarm_definitions_takeover,
             alarm::alarm_history,
             alarm::alarm_settings_get,
             alarm::alarm_settings_set,

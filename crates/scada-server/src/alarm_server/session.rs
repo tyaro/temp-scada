@@ -164,7 +164,7 @@ fn permission_denied() -> ServerError {
     )
 }
 
-fn uncertain(what: &str) -> ServerError {
+pub(crate) fn uncertain(what: &str) -> ServerError {
     ServerError::new(
         ErrorCode::AlarmUncertain,
         format!("no answer came from the alarm server to the {what}; its result is unknown and it is not sent again"),
@@ -172,7 +172,7 @@ fn uncertain(what: &str) -> ServerError {
 }
 
 /// A 401/403 of the person's token, or the alarm server's own error.
-fn session_refusal(status: u16, body: &[u8]) -> ServerError {
+pub(crate) fn session_refusal(status: u16, body: &[u8]) -> ServerError {
     match status {
         401 => session_expired(),
         403 => permission_denied(),
@@ -183,7 +183,7 @@ fn session_refusal(status: u16, body: &[u8]) -> ServerError {
 /// A session request that got no answer: the result is unknown. One the
 /// server refused before sending (a stale connection, a certificate) stays
 /// as it is.
-fn unknown_result(error: ServerError, what: &str) -> ServerError {
+pub(crate) fn unknown_result(error: ServerError, what: &str) -> ServerError {
     if error.code == ErrorCode::AlarmUnreachable {
         uncertain(what)
     } else {
@@ -221,7 +221,7 @@ pub(crate) async fn login(
     })
     .map_err(|e| ServerError::new(ErrorCode::Internal, e.to_string()))?;
     let answer = client
-        .send_banto(reqwest::Method::POST, LOGIN_PATH, None, Some(body))
+        .send_banto(reqwest::Method::POST, LOGIN_PATH, None, &[], Some(body))
         .await
         .map_err(alarm_error)?;
     let token = match answer.status {

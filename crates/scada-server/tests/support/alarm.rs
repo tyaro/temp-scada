@@ -16,7 +16,9 @@
 //! `/api/auth/login` ([`SESSION_TOKEN`] by default), `/api/auth/identity`
 //! (`alarm.ack` by default), `/api/auth/logout` and `/api/v1/alarms/ack`
 //! (`{"results": []}` by default) with what [`FakeAlarmServer::answer`]
-//! set, after [`FakeAlarmServer::delay`] if one is set.
+//! set, after [`FakeAlarmServer::delay`] if one is set. The definitions
+//! `PUT` and takeover (#480 P6b-4a) are recorded the same way, with their
+//! `If-Match` / `If-None-Match`.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -54,6 +56,8 @@ pub struct Relayed {
     pub path: String,
     pub authorization: Option<String>,
     pub banto_client: Option<String>,
+    pub if_match: Option<String>,
+    pub if_none_match: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -68,6 +72,8 @@ struct Inner {
     hold: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
     answers: Mutex<std::collections::HashMap<String, (u16, Value)>>,
     delays: Mutex<std::collections::HashMap<String, Duration>>,
+    /// `hub_id` of `status/detail` when set ([`FakeAlarmServer::set_detail_hub`]).
+    detail_hub: Mutex<Option<Option<String>>>,
 }
 
 /// The token the fake's login hands out by default.
@@ -131,6 +137,11 @@ impl FakeAlarmServer {
             .insert(path.to_owned(), (status, body));
     }
 
+    /// Makes `status/detail` name `hub_id` (`hub-x` until set).
+    pub fn set_detail_hub(&self, hub_id: Option<&str>) {
+        *self.0.detail_hub.lock().unwrap() = Some(hub_id.map(str::to_owned));
+    }
+
     /// Makes the fallback wait `delay` before it answers `path`.
     pub fn delay(&self, path: &str, delay: Duration) {
         self.0.delays.lock().unwrap().insert(path.to_owned(), delay);
@@ -160,7 +171,7 @@ impl FakeAlarmServer {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let router = Router::new()
             .route("/api/v1/alarms/stream", get(stream))
-            .route("/api/v1/definitions/{hub_id}", get(definitions))
+            .route("/api/v1/definitions/{hub_id}", get(definitions).put(record))
             .route("/api/v1/alarms/history", get(history))
             .route("/api/v1/status/detail", get(status_detail))
             .fallback(record)
@@ -241,8 +252,15 @@ async fn status_detail(State(fake): State<FakeAlarmServer>, headers: HeaderMap) 
     if let Some(refused) = refused(&fake).or_else(|| read_key_refused(&headers)) {
         return refused;
     }
+    let hub_id = fake
+        .0
+        .detail_hub
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap_or_else(|| Some("hub-x".into()));
     Json(json!({
-        "version": "0.1.0", "hub_id": "hub-x", "history_id": HISTORY_ID,
+        "version": "0.1.0", "hub_id": hub_id, "history_id": HISTORY_ID,
         "session": { "id": "s1", "generation": 1 },
         "engine": { "state": "running" },
         "hub": { "connection": "connected", "observed_hub_id": "hub-x",
@@ -272,6 +290,8 @@ async fn record(State(fake): State<FakeAlarmServer>, request: Request) -> Respon
         path: path.clone(),
         authorization: header("authorization"),
         banto_client: header("x-banto-client"),
+        if_match: header("if-match"),
+        if_none_match: header("if-none-match"),
         body,
     });
     let delay = fake.0.delays.lock().unwrap().get(&path).copied();

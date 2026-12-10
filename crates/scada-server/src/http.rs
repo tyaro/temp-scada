@@ -31,9 +31,12 @@
 //! | `POST /api/v1/alarms/logout`       | key + `X-Alarm-Session: <tok>` |
 //! | `POST /api/v1/alarms/ack`          | key + `X-Alarm-Session: <tok>` |
 //!
-//! The alarm definitions are not a route: only the Editor reads them, in
-//! process ([`crate::InProcessClient::alarm_definitions`], alarm design
-//! §3.1).
+//! The alarm definitions are not a route: only the Editor reads and
+//! applies them, in process ([`crate::InProcessClient::alarm_definitions`],
+//! `alarm_definitions_put`, `alarm_definitions_takeover`; alarm design
+//! §3.1). Unlike the ACK, the `PUT` and the takeover (#480 P6b-4a) have no
+//! LAN or loopback route: their `connectionId` comes from that in-process
+//! `GET`, and a shared terminal gets `not_embedded`.
 //!
 //! The tag-out routes (#315 T1b) record the terminal by the name the server
 //! registered it with. The key is checked from the request's head before the
@@ -225,7 +228,9 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         | ErrorCode::HubUnsupported
         | ErrorCode::HubUnidentified
         | ErrorCode::HubNoReader => StatusCode::SERVICE_UNAVAILABLE,
-        ErrorCode::AlarmConnectionChanged | ErrorCode::AlarmSessionChanged => StatusCode::CONFLICT,
+        ErrorCode::AlarmConnectionChanged
+        | ErrorCode::AlarmSessionChanged
+        | ErrorCode::AlarmSourceProvisional => StatusCode::CONFLICT,
         ErrorCode::AlarmKeyInvalid
         | ErrorCode::AlarmNotConfigured
         | ErrorCode::AlarmUnreachable

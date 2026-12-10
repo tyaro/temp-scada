@@ -24,9 +24,9 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 /// A number the canonical form cannot hold exactly.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CanonicalError {
+pub struct CanonicalError {
     /// The number as serde_json wrote it.
-    pub(crate) number: String,
+    pub number: String,
 }
 
 impl std::fmt::Display for CanonicalError {
@@ -45,7 +45,7 @@ pub(crate) fn canonical_json(value: &Value) -> Result<String, CanonicalError> {
 }
 
 /// The hash of a definitions list (the JSON array of the definitions).
-pub(crate) fn definitions_hash(definitions: &[Value]) -> Result<String, CanonicalError> {
+pub fn definitions_hash(definitions: &[Value]) -> Result<String, CanonicalError> {
     let mut out = String::new();
     write_array(definitions, &mut out)?;
     Ok(sha256_hex(out.as_bytes()))

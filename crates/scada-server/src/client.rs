@@ -6,6 +6,9 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
+use crate::alarm_server::apply::{
+    self as alarm_apply, AlarmDefinitionsApplied, AlarmDefinitionsPut, AlarmDefinitionsTakeover,
+};
 use crate::alarm_server::client::AlarmSessionToken;
 use crate::alarm_server::client::HistoryQuery as AlarmHistoryQuery;
 use crate::alarm_server::mirror::{MirrorEvent, MirrorSubscription};
@@ -292,6 +295,29 @@ impl InProcessClient {
     /// shared terminal has no way to it (alarm design §3.1).
     pub async fn alarm_definitions(&self) -> Result<AlarmDefinitions, ServerError> {
         wire_result(alarm_relay::definitions(&self.shared).await)
+    }
+
+    /// Applies the definitions (`PUT`) with a person's session (#480
+    /// P6b-4a): in process only, like the `GET` (alarm design §3.1). Sent
+    /// once; the alarm server's refusal comes back as `alarm_rejected`
+    /// with its status and body unchanged.
+    pub async fn alarm_definitions_put(
+        &self,
+        request: &AlarmDefinitionsPut,
+        token: &AlarmSessionToken,
+    ) -> Result<AlarmDefinitionsApplied, ServerError> {
+        let request = through_wire(request)?;
+        wire_result(alarm_apply::put(&self.shared, token, &request).await)
+    }
+
+    /// The takeover to another Project, like [`Self::alarm_definitions_put`].
+    pub async fn alarm_definitions_takeover(
+        &self,
+        request: &AlarmDefinitionsTakeover,
+        token: &AlarmSessionToken,
+    ) -> Result<AlarmDefinitionsApplied, ServerError> {
+        let request = through_wire(request)?;
+        wire_result(alarm_apply::takeover(&self.shared, token, &request).await)
     }
 }
 
