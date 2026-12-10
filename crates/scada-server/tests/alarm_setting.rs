@@ -326,3 +326,159 @@ async fn a_source_change_succeeds_once_written_and_says_the_key_is_unknown() {
         "the new source is in effect"
     );
 }
+
+/// A key store whose reads fail while `failing` is set: the credential
+/// store is away at startup and comes back later (#480 P6b-2a review).
+#[derive(Debug, Default)]
+struct ReadsFailWhileAway {
+    inner: MemoryAlarmKeys,
+    failing: AtomicBool,
+}
+
+impl AlarmKeyStore for ReadsFailWhileAway {
+    fn get(&self, id: AlarmConnectionId) -> Result<Option<StoredReadKey>, ServerError> {
+        if self.failing.load(Ordering::SeqCst) {
+            return Err(ServerError::new(
+                ErrorCode::StorageFailed,
+                "the credential store refused the read",
+            ));
+        }
+        self.inner.get(id)
+    }
+
+    fn set(&self, id: AlarmConnectionId, key: &StoredReadKey) -> Result<(), ServerError> {
+        self.inner.set(id, key)
+    }
+
+    fn delete(&self, id: AlarmConnectionId) -> Result<(), ServerError> {
+        self.inner.delete(id)
+    }
+}
+
+/// The mirror's state once it names `id` and is `state`.
+async fn mirror_reaches(core: &ServerCore, id: AlarmConnectionId, state: MirrorState) {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let status = core.client().alarm_status().await.expect("status");
+            if status.mirror.connection_id == Some(id) && status.mirror.state == state {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the mirror reaches {state:?}"));
+}
+
+#[tokio::test]
+async fn a_key_unreadable_at_startup_is_tied_to_the_saved_id_and_reapplied_once_back() {
+    let fake = FakeAlarmServer::default();
+    // The first run may open one stream before it stops.
+    for _ in 0..2 {
+        fake.connection(vec![snapshot(HUB_A, 7, "s1", 40, 12), Step::Wait(60_000)]);
+    }
+    let alarm_url = fake.serve().await;
+    let profile = TempProfile::new();
+    let keys = Arc::new(ReadsFailWhileAway::default());
+    let id = {
+        let core = ServerCore::start(profile.config()).expect("start");
+        core.use_alarm_keys(keys.clone()).expect("alarm keys");
+        let view = core
+            .save_alarm_server(&alarm_url, None, READ_KEY)
+            .expect("save");
+        view.server.unwrap().connection_id
+    };
+    let file = profile.path().join(ALARM_SETTING_FILE);
+    let saved = std::fs::read(&file).expect("setting file");
+    let upgrades_before = fake.upgrades();
+
+    keys.failing.store(true, Ordering::SeqCst);
+    let core = ServerCore::start(profile.config()).expect("restart");
+    let hub = MockReader::connected();
+    core.set_hub_reader(Some(hub.reader()));
+    let error = core
+        .use_alarm_keys(keys.clone())
+        .expect_err("the unreadable key is the error");
+    assert_eq!(error.code, ErrorCode::StorageFailed);
+    assert!(!error.message.contains(READ_KEY));
+    assert_eq!(
+        mirror_of(&core, Some(id)).await,
+        MirrorState::AlarmKeyUnreadable,
+        "the status names the saved id"
+    );
+    let status = core.client().alarm_status().await.expect("status");
+    assert!(status.mirror.reason.is_some());
+    assert_eq!(
+        status.detail_error.expect("no detail").code,
+        ErrorCode::StorageFailed
+    );
+    assert_eq!(fake.upgrades(), upgrades_before, "nothing is sent");
+
+    let still = core.reapply_alarm_server().expect_err("still unreadable");
+    assert_eq!(still.code, ErrorCode::StorageFailed);
+    assert_eq!(
+        mirror_of(&core, Some(id)).await,
+        MirrorState::AlarmKeyUnreadable
+    );
+
+    keys.failing.store(false, Ordering::SeqCst);
+    core.reapply_alarm_server().expect("reapply");
+    mirror_reaches(&core, id, MirrorState::Live).await;
+    let view = core.alarm_setting().expect("view");
+    assert_eq!(view.server.expect("server").connection_id, id, "no new id");
+    assert_eq!(view.key_stored, Some(true));
+    assert_eq!(keys.inner.ids(), vec![id]);
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        saved,
+        "the file is untouched"
+    );
+
+    let generation = core
+        .client()
+        .alarm_status()
+        .await
+        .unwrap()
+        .mirror
+        .mirror_generation;
+    core.reapply_alarm_server()
+        .expect("reapply a running mirror");
+    let status = core.client().alarm_status().await.unwrap();
+    assert_eq!(status.mirror.connection_id, Some(id));
+    assert_eq!(
+        status.mirror.mirror_generation, generation,
+        "a running mirror is left as it is"
+    );
+}
+
+#[tokio::test]
+async fn reapply_follows_the_current_saved_setting_without_a_new_id() {
+    let url = dead_url().await;
+    let profile = TempProfile::new();
+    let keys = Arc::new(MemoryAlarmKeys::default());
+    let core = started(&profile, &keys);
+    core.reapply_alarm_server()
+        .expect("nothing saved is nothing to do");
+    assert_eq!(mirror_of(&core, None).await, MirrorState::NotConfigured);
+
+    core.save_alarm_server(&url, None, SECRET).expect("save B");
+    let c = core
+        .save_alarm_server(&url, None, SECRET)
+        .expect("save C")
+        .server
+        .unwrap()
+        .connection_id;
+    core.reapply_alarm_server().expect("reapply");
+    mirror_of(&core, Some(c)).await;
+    assert_eq!(
+        core.alarm_setting().unwrap().server.unwrap().connection_id,
+        c
+    );
+    assert_eq!(keys.ids(), vec![c], "no key is minted");
+
+    core.remove_alarm_server().expect("remove");
+    let other = TempProfile::new();
+    let refused = ServerCore::start(other.config()).expect("start");
+    let error = refused.reapply_alarm_server().expect_err("no key store");
+    assert_eq!(error.code, ErrorCode::StorageFailed);
+}

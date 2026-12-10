@@ -122,10 +122,11 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // `server_pairing_confirm`, `server_pairing_cancel`, 段階 3 A2), and the
     // server's side of the pairing's 3 (`server_pairings`,
     // `server_pairing_approve`, `server_pairing_refuse`, 段階 3 A3), and the
-    // alarm server setting's 5 (`server_alarm_setting_get`,
+    // alarm server setting's 6 (`server_alarm_setting_get`,
     // `server_alarm_server_save`, `server_alarm_server_remove`,
-    // `server_alarm_source_set`, `server_alarm_status`, #480 P6b-2a).
-    assert_eq!(listed.len(), 110);
+    // `server_alarm_source_set`, `server_alarm_server_reapply`,
+    // `server_alarm_status`, #480 P6b-2a).
+    assert_eq!(listed.len(), 111);
     // 段階 3 A5: the enrollment code's commands are neither listed nor
     // handled; a shared terminal registers by a pairing only.
     for gone in ["server_register", "server_enrollment_code_issue"] {
@@ -463,6 +464,7 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         ),
         ("server_alarm_server_remove", json!({})),
         ("server_alarm_source_set", json!({"source": "alarmServer"})),
+        ("server_alarm_server_reapply", json!({})),
         ("server_alarm_status", json!({})),
         ("server_tagout_reconcile", json!({"note": "照合した"})),
         ("server_tagout_restore", json!({})),

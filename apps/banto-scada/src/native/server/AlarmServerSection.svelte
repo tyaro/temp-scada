@@ -1,7 +1,9 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import {
+    ALARM_KEY_REAPPLY_TEXT,
     ALARM_SOURCE_TEXT,
+    alarmKeyReapplyErrorText,
     alarmMirrorStateText,
     alarmMirrorTone,
     alarmServerDraftOf,
@@ -10,6 +12,7 @@
     alarmTlsText,
     createAlarmStatusReader,
     needsFingerprint,
+    offersAlarmKeyReapply,
     type AlarmServerDraft,
     type AlarmServerSettingHost,
     type AlarmServerStatusView,
@@ -35,6 +38,7 @@
   let statusIssue = $state<string | null>(null);
   let saveIssue = $state<string | null>(null);
   let savedText = $state<string | null>(null);
+  let reapplyIssue = $state<string | null>(null);
   let busy = $state(false);
   let confirmingRemove = $state(false);
   let generation = 0;
@@ -86,6 +90,7 @@
       loadIssue = null;
       saveIssue = null;
       savedText = null;
+      reapplyIssue = null;
       confirmingRemove = false;
     });
   });
@@ -123,6 +128,22 @@
       () => host.save(built.url, built.certificateFingerprint, built.readKey),
       "保存しました。新しい接続で警報サーバーを読み始めます。",
     );
+  }
+
+  // 起動のときに読めなかった鍵を読み直し、同じ接続の id で当て直す（新しい id は
+  // 取らず、設定も書かない）。結果は状態を読み直して出す。
+  async function reapply() {
+    if (busy) return;
+    busy = true;
+    reapplyIssue = null;
+    try {
+      await host.reapply();
+    } catch (error) {
+      reapplyIssue = alarmKeyReapplyErrorText(error);
+    } finally {
+      busy = false;
+      await loadStatus();
+    }
   }
 
   function saveSource(event: SubmitEvent) {
@@ -166,6 +187,20 @@
   {#if tlsText}<p class="notice" role="status" data-alarm-server-tls>
       {tlsText}
     </p>{/if}
+  {#if status?.mirror.state === "alarm_key_unreadable"}<p
+      class="notice"
+      role="status"
+      data-alarm-server-key-unreadable
+    >
+      {ALARM_KEY_REAPPLY_TEXT}
+    </p>{/if}
+  {#if reapplyIssue}<p
+      class="notice"
+      role="alert"
+      data-alarm-server-reapply-issue
+    >
+      {reapplyIssue}
+    </p>{/if}
   <div class="actions">
     <button
       type="button"
@@ -173,6 +208,14 @@
       onclick={() => void loadStatus()}
       data-alarm-server-refresh>状態を読み直す</button
     >
+    {#if status && offersAlarmKeyReapply(status.mirror.state)}
+      <button
+        type="button"
+        disabled={busy}
+        onclick={() => void reapply()}
+        data-alarm-server-reapply>鍵を読み直して当て直す</button
+      >
+    {/if}
   </div>
 
   {#if draft && view}

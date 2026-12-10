@@ -126,6 +126,11 @@ pub enum MirrorState {
     /// The setting is saved but its read key is not in the credential
     /// store (#480 P6b-2a); waits for the setting to be saved again.
     AlarmKeyMissing,
+    /// The setting is saved but its read key could not be read from the
+    /// credential store (#480 P6b-2a review); nothing is sent. Waits for
+    /// the key to be read again (`reapply_alarm_server`, a restart or a
+    /// new save).
+    AlarmKeyUnreadable,
     /// The alarm server is for another Hub than the one the server relays
     /// (or the server has no Hub id yet).
     AlarmHubMismatch,
@@ -722,11 +727,12 @@ async fn connect(
     connection: &AlarmConnection,
     hub: &mut watch::Receiver<Option<String>>,
 ) {
-    if connection.target.read_key_missing() {
-        return shared.set(
-            MirrorState::AlarmKeyMissing,
-            Some(AlarmClientError::KeyMissing.to_string()),
-        );
+    if let Some(absent) = connection.target.read_key_absent() {
+        let state = match absent {
+            AlarmClientError::KeyUnreadable => MirrorState::AlarmKeyUnreadable,
+            _ => MirrorState::AlarmKeyMissing,
+        };
+        return shared.set(state, Some(absent.to_string()));
     }
     let client = match AlarmServerClient::new(connection.target.clone()) {
         Ok(client) => client.with_timeout(timing.request_timeout),
@@ -908,6 +914,7 @@ fn failed(shared: &Shared, error: &AlarmClientError, otherwise: MirrorState) -> 
     let (state, next) = match error {
         AlarmClientError::KeyInvalid => (MirrorState::AlarmKeyInvalid, Next::Halt),
         AlarmClientError::KeyMissing => (MirrorState::AlarmKeyMissing, Next::Halt),
+        AlarmClientError::KeyUnreadable => (MirrorState::AlarmKeyUnreadable, Next::Halt),
         AlarmClientError::InvalidSetting(_) => (MirrorState::InvalidSetting, Next::Halt),
         AlarmClientError::CertificateMismatch => (MirrorState::CertificateMismatch, Next::Retry),
         AlarmClientError::Unreachable(_) => (MirrorState::Unreachable, Next::Retry),

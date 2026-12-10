@@ -179,6 +179,9 @@ pub(crate) fn alarm_error(error: AlarmClientError) -> ServerError {
         AlarmClientError::KeyInvalid | AlarmClientError::KeyMissing => {
             ServerError::new(ErrorCode::AlarmKeyInvalid, message)
         }
+        // The key may be stored, but the store could not be read: nothing
+        // was sent.
+        AlarmClientError::KeyUnreadable => ServerError::new(ErrorCode::StorageFailed, message),
         AlarmClientError::CertificateMismatch => {
             ServerError::new(ErrorCode::AlarmCertificateMismatch, message)
         }

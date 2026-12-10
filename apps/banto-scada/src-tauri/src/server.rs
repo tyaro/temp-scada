@@ -66,7 +66,7 @@
 //! embedded core's setting (alarm server connection design §3.4, §7):
 //! `server_alarm_setting_get` / `server_alarm_server_save` /
 //! `server_alarm_server_remove` / `server_alarm_source_set` /
-//! `server_alarm_status` (Editor only, `not_embedded` on a shared
+//! `server_alarm_server_reapply` / `server_alarm_status` (Editor only, `not_embedded` on a shared
 //! terminal). The read key is passed once as the save's argument and kept
 //! in the Windows credential store (`temp-scada-alarm-read`, account = the
 //! connection id); no command returns or logs it.
@@ -178,6 +178,10 @@ impl ServerHost {
                     // runs no server and has none.
                     if host.core().is_some() {
                         if let Err(error) = host.use_alarm_keys(alarm_keys) {
+                            // Never the key: the error names the store's
+                            // refusal only. An unreadable key leaves the
+                            // mirror `alarm_key_unreadable` under the saved
+                            // id; the Editor re-applies it.
                             eprintln!("the alarm server setting was not applied: {error}");
                         }
                     }
@@ -775,6 +779,20 @@ pub async fn server_alarm_server_remove(
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
     host.remove_alarm_server().map_err(Guarded::Inner)
+}
+
+/// Reads the saved connection's read key again and applies it under the
+/// saved connection id (a key the credential store could not give at
+/// startup, `alarm_key_unreadable`). Takes no new id and writes nothing.
+#[tauri::command]
+pub async fn server_alarm_server_reapply(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+) -> Result<(), Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+    host.reapply_alarm_server().map_err(Guarded::Inner)
 }
 
 /// Stores the alarm source (`provisional` / `alarmServer`); the connection

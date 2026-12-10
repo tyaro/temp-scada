@@ -44,6 +44,7 @@ pub const EDITOR_ONLY: &[&str] = &[
     "server_alarm_server_save",
     "server_alarm_server_remove",
     "server_alarm_source_set",
+    "server_alarm_server_reapply",
     "server_alarm_status",
     "server_tagout_reconcile",
     "server_tagout_restore",

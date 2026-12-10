@@ -888,6 +888,15 @@ fn the_server_terminal_keeps_the_alarm_server_setting() {
     assert_eq!(status["connectionId"], id, "{status}");
     assert!(!status.to_string().contains(KEY));
 
+    // Re-applying reads the saved key again under the same id: no new id,
+    // no key in the answer.
+    assert_eq!(
+        invoke(&webview, "server_alarm_server_reapply", json!({})),
+        Ok(json!(null))
+    );
+    let again = invoke(&webview, "server_alarm_setting_get", json!({})).unwrap();
+    assert_eq!(again["server"]["connectionId"], id, "{again}");
+
     let removed = invoke(&webview, "server_alarm_server_remove", json!({})).unwrap();
     assert_eq!(
         removed,
@@ -908,5 +917,7 @@ fn the_server_terminal_keeps_the_alarm_server_setting() {
     .unwrap();
     let (_app, shared) = app(&shared_dir, AppMode::Editor, "editor");
     let refused = invoke(&shared, "server_alarm_setting_get", json!({})).unwrap_err();
+    assert_eq!(refused["code"], json!("not_embedded"));
+    let refused = invoke(&shared, "server_alarm_server_reapply", json!({})).unwrap_err();
     assert_eq!(refused["code"], json!("not_embedded"));
 }

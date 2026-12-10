@@ -2,7 +2,7 @@
  * server の設定の「警報サーバー」の節（#480 P6b-2a、
  * docs/design/runtime/alarm-server-connection.md §3.4・§7）。Tauri の
  * `server_alarm_setting_get`・`server_alarm_server_save`・`server_alarm_server_remove`・
- * `server_alarm_source_set`・`server_alarm_status`（Editor だけ、server の端末だけ）の
+ * `server_alarm_source_set`・`server_alarm_server_reapply`・`server_alarm_status`（Editor だけ、server の端末だけ）の
  * 形と、画面の文を決める純関数。
  *
  * 読む鍵は保存の引数で一度だけ host へ渡し、webview へは戻らない（`keyStored` だけ）。
@@ -44,6 +44,7 @@ export type AlarmMirrorState =
   | "certificate_mismatch"
   | "alarm_key_invalid"
   | "alarm_key_missing"
+  | "alarm_key_unreadable"
   | "alarm_hub_mismatch";
 
 export interface AlarmMirrorStatus {
@@ -85,6 +86,11 @@ export interface AlarmServerSettingHost {
   remove(): Promise<AlarmSettingView>;
   /** 警報の元だけを保存する（接続の id・鍵はそのまま）。 */
   setSource(source: AlarmSource): Promise<AlarmSettingView>;
+  /**
+   * 保存した接続の読む鍵を読み直し、同じ接続の id で当て直す（新しい id は取らず、
+   * 設定のファイルも書かない）。起動のときに資格情報ストアを読めなかったとき用。
+   */
+  reapply(): Promise<void>;
   status(): Promise<AlarmServerStatusView>;
 }
 
@@ -102,6 +108,7 @@ export function createAlarmServerSettingHost(
     remove: () => invoke<AlarmSettingView>("server_alarm_server_remove"),
     setSource: (source) =>
       invoke<AlarmSettingView>("server_alarm_source_set", { source }),
+    reapply: () => invoke<void>("server_alarm_server_reapply"),
     status: () => invoke<AlarmServerStatusView>("server_alarm_status"),
   };
 }
@@ -140,6 +147,8 @@ export function alarmMirrorStateText(state: AlarmMirrorState): string {
       return "読む鍵が無効です。警報サーバーの管理者に鍵を確かめ、入れ直して保存してください";
     case "alarm_key_missing":
       return "読む鍵が保存されていません。鍵を入れて保存し直してください";
+    case "alarm_key_unreadable":
+      return "読む鍵を資格情報ストアから読めませんでした（何も送っていません）";
     case "alarm_hub_mismatch":
       return "別の設備（Hub）用の警報サーバーです";
     default:
@@ -181,6 +190,14 @@ export function alarmTlsText(status: AlarmServerStatusView): string | null {
 export interface AlarmStatusShown {
   status: AlarmServerStatusView | null;
   issue: string | null;
+}
+
+export const ALARM_KEY_REAPPLY_TEXT =
+  "起動のときに読む鍵を読めませんでした。資格情報ストアが直ったら「鍵を読み直して当て直す」を押してください（server の再起動か、設定の保存し直しでも直ります）。";
+
+/** 「鍵を読み直して当て直す」を出す状態か（鍵を読めなかった・無かった）。 */
+export function offersAlarmKeyReapply(state: AlarmMirrorState): boolean {
+  return state === "alarm_key_unreadable" || state === "alarm_key_missing";
 }
 
 export const ALARM_STATUS_OTHER_CONNECTION_TEXT =
@@ -292,6 +309,13 @@ function errorCode(error: unknown): string {
   if (typeof error === "object" && error && "code" in error)
     return String((error as { code: unknown }).code);
   return typeof error === "string" ? error : "";
+}
+
+/** 「鍵を読み直して当て直す」の誤りの文（設定は変えていない）。 */
+export function alarmKeyReapplyErrorText(error: unknown): string {
+  if (errorCode(error) === "storage_failed")
+    return "まだ読む鍵を資格情報ストアから読めません。ストアが直ってからもう一度押してください。設定は変えていません。";
+  return alarmSettingErrorText(error);
 }
 
 /** 警報サーバーの設定の操作の誤りの文（どれも何も変えていない）。 */

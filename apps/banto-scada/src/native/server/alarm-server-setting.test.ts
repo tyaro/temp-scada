@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  ALARM_KEY_REAPPLY_TEXT,
+  alarmKeyReapplyErrorText,
   alarmMirrorStateText,
   alarmMirrorTone,
   alarmServerDraftOf,
@@ -9,6 +11,7 @@ import {
   ALARM_STATUS_OTHER_CONNECTION_TEXT,
   createAlarmServerSettingHost,
   createAlarmStatusReader,
+  offersAlarmKeyReapply,
   type AlarmStatusShown,
   type AlarmMirrorState,
   type AlarmServerStatusView,
@@ -32,6 +35,7 @@ describe("alarm server setting (#480 P6b-2a)", () => {
     await host.save("http://127.0.0.1:8725", null, "al_key");
     await host.setSource("alarmServer");
     await host.remove();
+    await host.reapply();
     await host.status();
     expect(calls).toEqual([
       ["server_alarm_setting_get", undefined],
@@ -53,6 +57,7 @@ describe("alarm server setting (#480 P6b-2a)", () => {
       ],
       ["server_alarm_source_set", { source: "alarmServer" }],
       ["server_alarm_server_remove", undefined],
+      ["server_alarm_server_reapply", undefined],
       ["server_alarm_status", undefined],
     ]);
     expect(
@@ -69,6 +74,7 @@ describe("alarm server setting (#480 P6b-2a)", () => {
       ["unreachable", "届きません"],
       ["alarm_key_invalid", "鍵が無効"],
       ["alarm_key_missing", "鍵が保存されていません"],
+      ["alarm_key_unreadable", "資格情報ストアから読めませんでした"],
       ["alarm_hub_mismatch", "別の設備（Hub）用"],
       ["certificate_mismatch", "証明書が変わりました"],
       ["stale", "途絶えて"],
@@ -79,6 +85,27 @@ describe("alarm server setting (#480 P6b-2a)", () => {
     expect(alarmMirrorTone("not_configured")).toBe("neutral");
     expect(alarmMirrorTone("awaiting_snapshot")).toBe("warning");
     expect(alarmMirrorTone("alarm_key_invalid")).toBe("danger");
+  });
+
+  it("offers re-reading the key when it could not be read (#480 P6b-2a review)", () => {
+    expect(offersAlarmKeyReapply("alarm_key_unreadable")).toBe(true);
+    expect(offersAlarmKeyReapply("alarm_key_missing")).toBe(true);
+    for (const state of [
+      "live",
+      "not_configured",
+      "alarm_key_invalid",
+      "unreachable",
+    ] as AlarmMirrorState[])
+      expect(offersAlarmKeyReapply(state)).toBe(false);
+    expect(alarmMirrorTone("alarm_key_unreadable")).toBe("danger");
+    expect(ALARM_KEY_REAPPLY_TEXT).toContain("鍵を読み直して当て直す");
+    expect(ALARM_KEY_REAPPLY_TEXT).toContain("server の再起動");
+    expect(
+      alarmKeyReapplyErrorText({ code: "storage_failed", message: "x" }),
+    ).toContain("まだ読む鍵を資格情報ストアから読めません");
+    expect(alarmKeyReapplyErrorText({ code: "not_embedded" })).toContain(
+      "server を動かしていません",
+    );
   });
 
   it("starts the draft from the saved setting, never with a key", () => {

@@ -639,6 +639,7 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             server::server_alarm_server_save,
             server::server_alarm_server_remove,
             server::server_alarm_source_set,
+            server::server_alarm_server_reapply,
             server::server_alarm_status,
             server::server_terminals,
             server::server_relay_records,

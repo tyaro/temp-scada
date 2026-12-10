@@ -74,6 +74,7 @@
     "allow-server-alarm-server-save",
     "allow-server-alarm-server-remove",
     "allow-server-alarm-source-set",
+    "allow-server-alarm-server-reapply",
     "allow-server-alarm-status",
     "allow-server-tagout-reconcile",
     "allow-server-tagout-restore",

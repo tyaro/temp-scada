@@ -978,6 +978,13 @@ impl EmbeddedHost {
         self.embedded()?.use_alarm_keys(keys)
     }
 
+    /// Reads the saved alarm setting's key again and applies it under the
+    /// saved connection id (#480 P6b-2a review). Nothing on a shared
+    /// terminal (`not_embedded`).
+    pub fn reapply_alarm_server(&self) -> Result<(), ServerError> {
+        self.embedded()?.reapply_alarm_server()
+    }
+
     /// The stored alarm setting (an operation of the server's terminal).
     pub fn alarm_setting(&self) -> Result<AlarmSettingView, ServerError> {
         self.embedded()?.alarm_setting()
