@@ -51,6 +51,12 @@ async function mockHost(page: Page, initial: Status) {
         } as Record<string, unknown>,
         alarmState: "not_configured",
         alarmSaves: 0,
+        /** #480 P6b-2a review: the TLS the detail says, a status read that
+         * fails, and status reads held (answered later as they were). */
+        alarmTls: null as unknown,
+        alarmStatusError: null as unknown,
+        holdAlarmStatus: false,
+        releaseAlarmStatus: [] as (() => void)[],
         /** 段階 2 D3: the firewall rules' state the read answers. */
         firewallStatus: [] as Record<string, unknown>[],
         fingerprints: 0,
@@ -238,7 +244,7 @@ async function mockHost(page: Page, initial: Status) {
               case "server_alarm_status": {
                 const server = host.alarmSetting.server as
                   { connectionId: string } | undefined;
-                return {
+                const answer = {
                   mirror: {
                     instanceId: "0190a0b0-0000-7000-8000-000000000002",
                     mirrorGeneration: 0,
@@ -249,10 +255,18 @@ async function mockHost(page: Page, initial: Status) {
                     lastReceivedMs: null,
                     reason: null,
                   },
-                  detail: null,
+                  detail: host.alarmTls
+                    ? { version: "1", hubId: null, tls: host.alarmTls }
+                    : null,
                   detailError: null,
                   connectionId: server?.connectionId ?? null,
                 };
+                if (host.holdAlarmStatus)
+                  return new Promise((resolve) =>
+                    host.releaseAlarmStatus.push(() => resolve(answer)),
+                  );
+                if (host.alarmStatusError) throw host.alarmStatusError;
+                return answer;
               }
               case "server_firewall_info":
                 host.calls.push([command, null]);
@@ -1276,4 +1290,74 @@ test("a shared terminal has no alarm server section (#480 P6b-2a)", async ({
   await page.locator(".app-header [data-server-entry]").click();
   await expect(page.locator("[data-server-status-window]")).toBeVisible();
   await expect(page.locator("[data-alarm-server]")).toHaveCount(0);
+});
+
+test("a saved connection never shows the previous one's state or certificate expiry (#480 P6b-2a review)", async ({
+  page,
+}) => {
+  await mockHost(page, embedded);
+  await page.evaluate(() => {
+    const host = (window as any).__serverHost;
+    host.alarmSetting = {
+      alarmSource: "provisional",
+      server: {
+        url: "http://127.0.0.1:8725",
+        connectionId: "0190a0b0-0000-7000-8000-00000000c00a",
+      },
+      keyStored: true,
+    };
+    host.alarmState = "live";
+    host.alarmTls = { notAfterMs: 1, expiresSoon: true, expired: false };
+  });
+  await page.locator(".app-header [data-server-entry]").click();
+  const section = page.locator(
+    "[data-server-status-window] [data-alarm-server]",
+  );
+  await expect(section.locator("[data-alarm-server-state]")).toHaveText(
+    "受信中",
+  );
+  await expect(section.locator("[data-alarm-server-tls]")).toContainText(
+    "期限が近づいています",
+  );
+
+  // A's answer is held; then B is saved and B's status read fails.
+  await page.evaluate(() => {
+    (window as any).__serverHost.holdAlarmStatus = true;
+  });
+  await section.locator("[data-alarm-server-refresh]").click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as any).__serverHost.releaseAlarmStatus.length,
+      ),
+    )
+    .toBe(1);
+  await page.evaluate(() => {
+    const host = (window as any).__serverHost;
+    host.holdAlarmStatus = false;
+    host.alarmStatusError = { code: "server_stopped", message: "stopped" };
+  });
+  await section
+    .locator("[data-alarm-server-url]")
+    .fill("http://127.0.0.1:8726");
+  await section.locator("[data-alarm-server-key]").fill("al_e2e_read_key");
+  await section.locator("[data-alarm-server-save]").click();
+  await expect(
+    section.locator("[data-alarm-server-connection-id]"),
+  ).toContainText("c001");
+  await expect(
+    section.locator("[data-alarm-server-state-issue]"),
+  ).toContainText("server は停止しました");
+
+  // A's late answer arrives: it is dropped.
+  await page.evaluate(() => {
+    for (const release of (window as any).__serverHost.releaseAlarmStatus)
+      release();
+  });
+  await page.waitForTimeout(100);
+  await expect(section.locator("[data-alarm-server-state]")).toHaveCount(0);
+  await expect(section.locator("[data-alarm-server-tls]")).toHaveCount(0);
+  await expect(
+    section.locator("[data-alarm-server-state-issue]"),
+  ).toContainText("server は停止しました");
 });

@@ -6,7 +6,10 @@ import {
   alarmServerFromDraft,
   alarmSettingErrorText,
   alarmTlsText,
+  ALARM_STATUS_OTHER_CONNECTION_TEXT,
   createAlarmServerSettingHost,
+  createAlarmStatusReader,
+  type AlarmStatusShown,
   type AlarmMirrorState,
   type AlarmServerStatusView,
 } from "./alarm-server-setting";
@@ -176,5 +179,97 @@ describe("alarm server setting (#480 P6b-2a)", () => {
     expect(
       alarmTlsText(status({ notAfterMs: 0, expiresSoon: true, expired: true })),
     ).toContain("切れて");
+  });
+});
+
+describe("alarm server status reader (#480 P6b-2a review)", () => {
+  const A = "0190a0b0-0000-7000-8000-00000000000a";
+  const B = "0190a0b0-0000-7000-8000-00000000000b";
+  const liveOf = (id: string): AlarmServerStatusView => ({
+    mirror: { connectionId: id, state: "live", hasMirror: true, current: true },
+    detail: {
+      version: "1",
+      tls: { notAfterMs: 1, expiresSoon: true, expired: false },
+    },
+    connectionId: id,
+  });
+  function pending() {
+    const reads: {
+      resolve: (v: AlarmServerStatusView) => void;
+      reject: (e: unknown) => void;
+    }[] = [];
+    const read = () =>
+      new Promise<AlarmServerStatusView>((resolve, reject) =>
+        reads.push({ resolve, reject }),
+      );
+    return { reads, read };
+  }
+
+  it("never shows A's live state or TLS expiry under B", async () => {
+    const { reads, read } = pending();
+    const shown: AlarmStatusShown[] = [];
+    const reader = createAlarmStatusReader(read, (s) => shown.push(s));
+    reader.setConnection(A);
+    const first = reader.read();
+    reads[0].resolve(liveOf(A));
+    await first;
+    expect(shown.at(-1)?.status?.mirror.state).toBe("live");
+
+    const aLate = reader.read(); // A の答えが遅れる
+    reader.setConnection(B); // B を保存した
+    expect(shown.at(-1)).toEqual({ status: null, issue: null });
+    const bRead = reader.read();
+    reads[2].reject({ code: "server_stopped" });
+    await bRead;
+    reads[1].resolve(liveOf(A));
+    await aLate;
+    const last = shown.at(-1)!;
+    expect(last.status).toBeNull();
+    expect(last.issue).toBe(alarmSettingErrorText({ code: "server_stopped" }));
+    expect(shown.slice(2).some((s) => s.status?.connectionId === A)).toBe(
+      false,
+    );
+  });
+
+  it("drops a superseded read and an answer for another connection", async () => {
+    const { reads, read } = pending();
+    const shown: AlarmStatusShown[] = [];
+    const reader = createAlarmStatusReader(read, (s) => shown.push(s));
+    reader.setConnection(B);
+    const older = reader.read();
+    const newer = reader.read();
+    reads[1].resolve(liveOf(B));
+    await newer;
+    reads[0].reject({ code: "storage_failed" });
+    await older;
+    expect(shown.at(-1)?.status?.connectionId).toBe(B);
+
+    const again = reader.read();
+    reads[2].resolve(liveOf(A)); // 写しはまだ A を名乗っている
+    await again;
+    expect(shown.at(-1)).toEqual({
+      status: null,
+      issue: ALARM_STATUS_OTHER_CONNECTION_TEXT,
+    });
+  });
+
+  it("a removed connection accepts only a not-configured answer", async () => {
+    const { reads, read } = pending();
+    const shown: AlarmStatusShown[] = [];
+    const reader = createAlarmStatusReader(read, (s) => shown.push(s));
+    reader.setConnection(A);
+    reader.setConnection(null);
+    const done = reader.read();
+    reads[0].resolve({
+      mirror: {
+        connectionId: null,
+        state: "not_configured",
+        hasMirror: false,
+        current: false,
+      },
+      connectionId: null,
+    });
+    await done;
+    expect(shown.at(-1)?.status?.mirror.state).toBe("not_configured");
   });
 });

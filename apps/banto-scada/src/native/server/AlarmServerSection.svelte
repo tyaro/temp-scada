@@ -8,6 +8,7 @@
     alarmServerFromDraft,
     alarmSettingErrorText,
     alarmTlsText,
+    createAlarmStatusReader,
     needsFingerprint,
     type AlarmServerDraft,
     type AlarmServerSettingHost,
@@ -41,21 +42,19 @@
   const https = $derived(draft ? needsFingerprint(draft.url) : false);
   const tlsText = $derived(status ? alarmTlsText(status) : null);
 
-  async function loadStatus() {
-    const mine = generation;
-    try {
-      const next = await host.status();
-      if (mine !== generation) return;
-      status = next;
-      statusIssue = null;
-    } catch (error) {
-      if (mine !== generation) return;
-      statusIssue = alarmSettingErrorText(error);
-    }
-  }
+  // 出している接続の id と違う接続の状態は出さない（alarm-server-setting.ts）。
+  const statusReader = createAlarmStatusReader(
+    () => host.status(),
+    (shown) => {
+      status = shown.status;
+      statusIssue = shown.issue;
+    },
+  );
+  const loadStatus = () => statusReader.read();
 
   function take(next: AlarmSettingView) {
     view = next;
+    statusReader.setConnection(next.server?.connectionId ?? null);
     draft = alarmServerDraftOf(next);
     source = next.alarmSource;
   }
@@ -81,11 +80,10 @@
     }
     untrack(() => {
       generation += 1;
+      statusReader.reset();
       view = null;
       draft = null;
-      status = null;
       loadIssue = null;
-      statusIssue = null;
       saveIssue = null;
       savedText = null;
       confirmingRemove = false;
@@ -220,6 +218,10 @@
             >読む鍵{#if view.keyStored}<span
                 class="stored"
                 data-alarm-server-key-stored>（保存済み）</span
+              >{:else if view.keyStored === null && view.server}<span
+                class="stored"
+                data-alarm-server-key-unknown
+                >（資格情報ストアを読めず、保存済みか分かりません）</span
               >{/if}</span
           ><input
             class="banto-field-control id"

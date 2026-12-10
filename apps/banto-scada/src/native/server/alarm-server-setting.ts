@@ -25,7 +25,8 @@ export interface AlarmServerSetting {
 export interface AlarmSettingView {
   alarmSource: AlarmSource;
   server?: AlarmServerSetting;
-  keyStored: boolean;
+  /** null: 設定は効いているが、資格情報ストアを読めず鍵の有無が分からない。 */
+  keyStored: boolean | null;
 }
 
 /** server の写しの状態（Rust の `MirrorState`）。 */
@@ -174,6 +175,68 @@ export function alarmTlsText(status: AlarmServerStatusView): string | null {
   if (tls.expiresSoon)
     return "警報サーバーの証明書の期限が近づいています。管理者に更新を頼んでください。";
   return null;
+}
+
+/** 状態の欄に出すもの（どちらも null なら「読んでいます…」）。 */
+export interface AlarmStatusShown {
+  status: AlarmServerStatusView | null;
+  issue: string | null;
+}
+
+export const ALARM_STATUS_OTHER_CONNECTION_TEXT =
+  "読んだ状態は今の接続のものではありませんでした。「状態を読み直す」を押してください。";
+
+/**
+ * 警報サーバーの状態の読み取り（#480 P6b-2a）。出している接続の id と違う接続の
+ * 状態（前の接続の「受信中」や証明書の期限）を出さないため、
+ * - 接続が変わったら（保存・消す）出している状態を消し、読みかけの答えを捨てる。
+ * - 答えは最後に頼んだ読み取りのもので、かつ `connectionId`（と写しの接続の id）が
+ *   出している接続の id と同じときだけ出す。
+ * - 読めなかったときは誤りを出す（前の状態を残さない）。
+ */
+export function createAlarmStatusReader(
+  read: () => Promise<AlarmServerStatusView>,
+  show: (shown: AlarmStatusShown) => void,
+) {
+  let request = 0;
+  // undefined: 設定をまだ読めていない（比べる id が無い）。
+  let connectionId: string | null | undefined;
+  const clear = () => show({ status: null, issue: null });
+  return {
+    /** 出している接続の id を伝える。変わったら状態を消す。 */
+    setConnection(id: string | null) {
+      if (id === connectionId) return;
+      connectionId = id;
+      request += 1;
+      clear();
+    },
+    /** 節を閉じたとき。読みかけの答えも捨てる。 */
+    reset() {
+      connectionId = undefined;
+      request += 1;
+      clear();
+    },
+    async read(): Promise<void> {
+      const mine = ++request;
+      const expected = connectionId;
+      try {
+        const next = await read();
+        if (mine !== request) return;
+        if (
+          expected !== undefined &&
+          ((next.connectionId ?? null) !== expected ||
+            (next.mirror.connectionId ?? null) !== expected)
+        ) {
+          show({ status: null, issue: ALARM_STATUS_OTHER_CONNECTION_TEXT });
+          return;
+        }
+        show({ status: next, issue: null });
+      } catch (error) {
+        if (mine !== request) return;
+        show({ status: null, issue: alarmSettingErrorText(error) });
+      }
+    },
+  };
 }
 
 export interface AlarmServerDraft {
