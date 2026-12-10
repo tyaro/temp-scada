@@ -1,0 +1,426 @@
+//! The person's alarm server session of this terminal host (#480 P6b-3,
+//! design `docs/design/runtime/alarm-server-connection.md` §3.3, §6).
+//!
+//! One session per host, shared by the Editor and the embedded Runtime.
+//! The token lives only here, in memory: the webview gets the user name and
+//! what the session may do ([`SessionView`]), never the token, and nothing
+//! writes it to disk or a log (`AlarmSessionToken`'s `Debug` is redacted).
+//! temp-scada's own login stays deferred: this is the alarm server's only.
+//!
+//! - Login, logout and ACK are sent once, never again; an ACK is never sent
+//!   on the back of a login (the operator presses again).
+//! - The session is dropped on `alarm_session_expired`, on
+//!   `alarm_connection_changed`, when the alarm connection the mirror runs
+//!   changes, and after 1 hour unused or 8 hours since the login (the alarm
+//!   server's rules, so the screen does not show a lapsed login).
+//! - The logout drops the token first, then sends once with a short wait.
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use scada_server::{
+    AlarmAckAnswer, AlarmAckRequest, AlarmConnectionId, AlarmLogin, AlarmLoginRequest,
+    AlarmLogoutRequest, AlarmPassword, AlarmSessionToken, ErrorCode, ServerError,
+};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+
+use crate::server::ServerHost;
+
+/// Told to the webview when the session appears, changes or goes.
+pub const SESSION_EVENT: &str = "server_alarm_session";
+
+/// The display lapses after this long unused (the alarm server's idle
+/// limit).
+pub const IDLE_LIMIT: Duration = Duration::from_secs(60 * 60);
+/// … and this long after the login (the alarm server's session limit).
+pub const SESSION_LIMIT: Duration = Duration::from_secs(8 * 60 * 60);
+/// The logout's one wait.
+const LOGOUT_WAIT: Duration = Duration::from_secs(3);
+
+/// The session as the webview sees it: never the token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionView {
+    pub username: String,
+    pub can_ack: bool,
+    pub can_define: bool,
+    pub connection_id: AlarmConnectionId,
+}
+
+/// The session held in memory. Not `Serialize`: the token never leaves.
+#[derive(Debug)]
+struct Session {
+    token: AlarmSessionToken,
+    view: SessionView,
+    logged_in: Instant,
+    used: Instant,
+}
+
+impl Session {
+    fn lapsed(&self, now: Instant) -> bool {
+        now.duration_since(self.used) >= IDLE_LIMIT
+            || now.duration_since(self.logged_in) >= SESSION_LIMIT
+    }
+}
+
+/// The one session of this host.
+#[derive(Debug, Default)]
+pub struct SessionHolder(Option<Session>);
+
+impl SessionHolder {
+    /// Keeps a new login (replacing any older one, which is returned to be
+    /// logged out).
+    pub fn set(
+        &mut self,
+        login: AlarmLogin,
+        now: Instant,
+    ) -> Option<(AlarmSessionToken, AlarmConnectionId)> {
+        let old = self.take();
+        self.0 = Some(Session {
+            token: login.token,
+            view: SessionView {
+                username: login.username,
+                can_ack: login.can_ack,
+                can_define: login.can_define,
+                connection_id: login.connection_id,
+            },
+            logged_in: now,
+            used: now,
+        });
+        old
+    }
+
+    /// The session's view; a lapsed one is dropped.
+    pub fn view(&mut self, now: Instant) -> Option<SessionView> {
+        self.drop_lapsed(now);
+        self.0.as_ref().map(|s| s.view.clone())
+    }
+
+    /// The token to send under `connection_id`, marking the session used.
+    /// None without a (live) session; a session of another connection is
+    /// dropped and refused as `alarm_connection_changed`.
+    pub fn for_use(
+        &mut self,
+        connection_id: AlarmConnectionId,
+        now: Instant,
+    ) -> Result<AlarmSessionToken, ServerError> {
+        self.drop_lapsed(now);
+        let session = self.0.as_mut().ok_or_else(no_session)?;
+        if session.view.connection_id != connection_id {
+            self.0 = None;
+            return Err(ServerError::new(
+                ErrorCode::AlarmConnectionChanged,
+                "the alarm server connection changed since the login; log in again",
+            ));
+        }
+        session.used = now;
+        Ok(session.token.clone())
+    }
+
+    /// Drops the session if it is still the one of `token` (a late answer
+    /// of an older session leaves a newer login alone). `true` when
+    /// dropped.
+    pub fn drop_if(&mut self, token: &AlarmSessionToken) -> bool {
+        if self.0.as_ref().is_some_and(|s| &s.token == token) {
+            self.0 = None;
+            return true;
+        }
+        false
+    }
+
+    /// Drops a session of another connection than `current`. `true` when
+    /// dropped.
+    pub fn follow_connection(&mut self, current: Option<AlarmConnectionId>) -> bool {
+        if self
+            .0
+            .as_ref()
+            .is_some_and(|s| Some(s.view.connection_id) != current)
+        {
+            self.0 = None;
+            return true;
+        }
+        false
+    }
+
+    /// Takes the session out (the logout).
+    pub fn take(&mut self) -> Option<(AlarmSessionToken, AlarmConnectionId)> {
+        self.0.take().map(|s| (s.token, s.view.connection_id))
+    }
+
+    fn drop_lapsed(&mut self, now: Instant) {
+        if self.0.as_ref().is_some_and(|s| s.lapsed(now)) {
+            self.0 = None;
+        }
+    }
+}
+
+fn no_session() -> ServerError {
+    ServerError::new(
+        ErrorCode::AlarmSessionExpired,
+        "no one is logged in to the alarm server on this terminal",
+    )
+}
+
+/// The host's session, managed by Tauri.
+#[derive(Debug, Default)]
+pub struct ServerAlarmSessionState(Mutex<SessionHolder>);
+
+impl ServerAlarmSessionState {
+    fn lock(&self) -> MutexGuard<'_, SessionHolder> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Drops a session of another connection than the mirror's (called by
+    /// the feed on each state). `true` when dropped.
+    pub fn follow_connection(&self, current: Option<AlarmConnectionId>) -> bool {
+        self.lock().follow_connection(current)
+    }
+
+    /// Takes the session out, for the logout at exit.
+    pub fn take(&self) -> Option<(AlarmSessionToken, AlarmConnectionId)> {
+        self.lock().take()
+    }
+}
+
+/// What the login needs the user to be allowed to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Need {
+    Ack,
+    Define,
+}
+
+/// Sends one logout of `token`, waiting at most [`LOGOUT_WAIT`]; the
+/// answer does not matter (the alarm server ends an idle session itself).
+pub async fn send_logout(server: &ServerHost, token: AlarmSessionToken, id: AlarmConnectionId) {
+    let Ok(client) = server.client().await else {
+        return;
+    };
+    let request = AlarmLogoutRequest { connection_id: id };
+    let _ = tokio::time::timeout(LOGOUT_WAIT, client.alarm_logout(&request, &token)).await;
+}
+
+fn changed<R: Runtime>(app: &AppHandle<R>, session: &ServerAlarmSessionState) {
+    let view = session.lock().view(Instant::now());
+    let _ = app.emit(SESSION_EVENT, view);
+}
+
+/// Logs in to the alarm server through the server. Without the
+/// permission `need` names, the new session is logged out at once and the
+/// login is `alarm_permission_denied`. Never sends an ACK.
+#[tauri::command]
+pub async fn server_alarm_login<R: Runtime>(
+    app: AppHandle<R>,
+    server: State<'_, ServerHost>,
+    session: State<'_, ServerAlarmSessionState>,
+    username: String,
+    password: String,
+    need: Option<Need>,
+) -> Result<SessionView, ServerError> {
+    let request = AlarmLoginRequest {
+        username,
+        password: AlarmPassword::new(password),
+    };
+    let login = server.client().await?.alarm_login(&request).await?;
+    drop(request);
+    let allowed = match need {
+        Some(Need::Ack) => login.can_ack,
+        Some(Need::Define) => login.can_define,
+        None => true,
+    };
+    if !allowed {
+        send_logout(&server, login.token, login.connection_id).await;
+        return Err(ServerError::new(
+            ErrorCode::AlarmPermissionDenied,
+            "this user lacks the permission; logged out again",
+        ));
+    }
+    let old = session.lock().set(login, Instant::now());
+    if let Some((token, id)) = old {
+        send_logout(&server, token, id).await;
+    }
+    changed(&app, &session);
+    session.lock().view(Instant::now()).ok_or_else(no_session)
+}
+
+/// Drops the session, then sends one logout with a short wait. Succeeds
+/// whatever the alarm server answers.
+#[tauri::command]
+pub async fn server_alarm_logout<R: Runtime>(
+    app: AppHandle<R>,
+    server: State<'_, ServerHost>,
+    session: State<'_, ServerAlarmSessionState>,
+) -> Result<(), ServerError> {
+    let taken = session.lock().take();
+    changed(&app, &session);
+    if let Some((token, id)) = taken {
+        send_logout(&server, token, id).await;
+    }
+    Ok(())
+}
+
+/// The session's view, or none.
+#[tauri::command]
+pub fn server_alarm_session(session: State<'_, ServerAlarmSessionState>) -> Option<SessionView> {
+    session.lock().view(Instant::now())
+}
+
+/// One ACK of the occurrences shown, under the snapshot's connection, with
+/// the session. Sent once. `alarm_session_expired` and
+/// `alarm_connection_changed` drop the session.
+#[tauri::command]
+pub async fn server_alarm_ack<R: Runtime>(
+    app: AppHandle<R>,
+    server: State<'_, ServerHost>,
+    session: State<'_, ServerAlarmSessionState>,
+    request: AlarmAckRequest,
+) -> Result<AlarmAckAnswer, ServerError> {
+    let token = session
+        .lock()
+        .for_use(request.connection_id, Instant::now());
+    let token = match token {
+        Ok(token) => token,
+        Err(error) => {
+            changed(&app, &session);
+            return Err(error);
+        }
+    };
+    let answer = server.client().await?.alarm_ack(&request, &token).await;
+    if let Err(error) = &answer {
+        if matches!(
+            error.code,
+            ErrorCode::AlarmSessionExpired | ErrorCode::AlarmConnectionChanged
+        ) && session.lock().drop_if(&token)
+        {
+            changed(&app, &session);
+        }
+    }
+    answer
+}
+
+/// The logout at the app's exit (§6.1, Q3): once, short.
+pub async fn logout_on_exit<R: Runtime>(app: &AppHandle<R>) {
+    let taken = app.state::<ServerAlarmSessionState>().take();
+    if let Some((token, id)) = taken {
+        send_logout(&app.state::<ServerHost>(), token, id).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOKEN: &str = "session_token_secret_77";
+
+    fn id(n: u128) -> AlarmConnectionId {
+        serde_json::from_value(serde_json::json!(uuid_of(n))).expect("id")
+    }
+
+    fn uuid_of(n: u128) -> String {
+        format!("0190a0b0-0000-7000-8000-{n:012x}")
+    }
+
+    fn login(connection: AlarmConnectionId, token: &str) -> AlarmLogin {
+        AlarmLogin {
+            connection_id: connection,
+            token: AlarmSessionToken::new(token).unwrap(),
+            username: "op".into(),
+            can_ack: true,
+            can_define: false,
+        }
+    }
+
+    #[test]
+    fn the_view_and_the_debug_never_carry_the_token() {
+        let mut holder = SessionHolder::default();
+        let now = Instant::now();
+        holder.set(login(id(1), TOKEN), now);
+        let view = holder.view(now).expect("session");
+        assert_eq!(view.username, "op");
+        assert!(view.can_ack && !view.can_define);
+        let json = serde_json::to_string(&view).unwrap();
+        assert!(!json.contains(TOKEN), "{json}");
+        assert!(!format!("{holder:?}").contains(TOKEN));
+        let state = ServerAlarmSessionState::default();
+        *state.lock() = holder;
+        assert!(!format!("{state:?}").contains(TOKEN));
+    }
+
+    #[test]
+    fn use_marks_it_used_and_another_connection_drops_it() {
+        let mut holder = SessionHolder::default();
+        let now = Instant::now();
+        holder.set(login(id(1), TOKEN), now);
+        let token = holder.for_use(id(1), now).expect("token");
+        assert_eq!(token, AlarmSessionToken::new(TOKEN).unwrap());
+
+        let error = holder.for_use(id(2), now).expect_err("other connection");
+        assert_eq!(error.code, ErrorCode::AlarmConnectionChanged);
+        assert!(holder.view(now).is_none(), "dropped");
+        let error = holder.for_use(id(1), now).expect_err("none");
+        assert_eq!(error.code, ErrorCode::AlarmSessionExpired);
+    }
+
+    #[test]
+    fn a_change_of_the_mirror_connection_drops_it() {
+        let mut holder = SessionHolder::default();
+        let now = Instant::now();
+        holder.set(login(id(1), TOKEN), now);
+        assert!(!holder.follow_connection(Some(id(1))));
+        assert!(holder.view(now).is_some());
+        assert!(holder.follow_connection(Some(id(2))));
+        assert!(holder.view(now).is_none());
+
+        holder.set(login(id(1), TOKEN), now);
+        assert!(holder.follow_connection(None), "the setting was removed");
+    }
+
+    #[test]
+    fn an_expiry_drops_only_the_session_it_was_sent_with() {
+        let mut holder = SessionHolder::default();
+        let now = Instant::now();
+        holder.set(login(id(1), TOKEN), now);
+        let old = holder.for_use(id(1), now).unwrap();
+        // A new login meanwhile: the old one is handed back for its logout.
+        let replaced = holder.set(login(id(1), "newer_token"), now);
+        assert_eq!(replaced.map(|(t, _)| t), Some(old.clone()));
+        assert!(!holder.drop_if(&old), "a late 401 of the old token");
+        assert!(holder.view(now).is_some());
+        let newer = holder.for_use(id(1), now).unwrap();
+        assert!(holder.drop_if(&newer));
+        assert!(holder.view(now).is_none());
+    }
+
+    #[test]
+    fn it_lapses_an_hour_unused_or_eight_hours_after_the_login() {
+        let mut holder = SessionHolder::default();
+        let start = Instant::now();
+        holder.set(login(id(1), TOKEN), start);
+        let almost = start + IDLE_LIMIT - Duration::from_secs(1);
+        holder.for_use(id(1), almost).expect("still");
+        assert!(holder.view(almost + IDLE_LIMIT / 2).is_some(), "used again");
+        assert!(holder.view(almost + IDLE_LIMIT).is_none(), "idle");
+
+        holder.set(login(id(1), TOKEN), start);
+        let mut now = start;
+        while now < start + SESSION_LIMIT - IDLE_LIMIT {
+            now += IDLE_LIMIT / 2;
+            holder.for_use(id(1), now).expect("in use");
+        }
+        assert!(holder.view(start + SESSION_LIMIT).is_none(), "8 hours");
+    }
+
+    #[test]
+    fn the_logout_takes_the_token_out_whatever_follows() {
+        let mut holder = SessionHolder::default();
+        let now = Instant::now();
+        holder.set(login(id(1), TOKEN), now);
+        let (token, connection) = holder.take().expect("taken");
+        assert_eq!(connection, id(1));
+        assert_eq!(token, AlarmSessionToken::new(TOKEN).unwrap());
+        assert!(holder.view(now).is_none());
+        assert!(holder.take().is_none());
+    }
+}

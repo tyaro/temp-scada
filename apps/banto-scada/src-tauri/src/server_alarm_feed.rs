@@ -26,6 +26,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use crate::alarm::AlarmState;
 use crate::server::ServerHost;
 use crate::server_alarm::{Awaiting, BuzzerStep, Outcome, ServerAlarmFeed, ViewMirror};
+use crate::server_alarm_session::{ServerAlarmSessionState, SESSION_EVENT};
 
 pub const CHANGED_EVENT: &str = "server_alarm_changed";
 pub const LAGGED_EVENT: &str = "server_alarm_lagged";
@@ -212,6 +213,14 @@ fn handle<R: Runtime>(
     buzzer: Option<&mut Buzzer>,
     event: MirrorEvent,
 ) -> bool {
+    // A person's session belongs to one alarm connection (§3.3): another
+    // one in the mirror's state drops it.
+    if let MirrorEvent::State(status) = &event {
+        let session = app.state::<ServerAlarmSessionState>();
+        if session.follow_connection(status.connection_id) {
+            let _ = app.emit(SESSION_EVENT, None::<()>);
+        }
+    }
     let outcome = lock(inner).feed.on_event(event);
     let resubscribe = outcome.resubscribe;
     deliver(app, outcome, inner, service, buzzer);
