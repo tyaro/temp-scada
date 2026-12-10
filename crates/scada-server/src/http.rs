@@ -24,6 +24,7 @@
 //! | `GET /api/v1/hub/catalog`          | `Authorization: Bearer <key>`  |
 //! | `POST /api/v1/hub/read`            | `Authorization: Bearer <key>`  |
 //! | `GET /api/v1/values` (WebSocket)   | `Authorization: Bearer <key>`  |
+//! | `GET /api/v1/alarms/stream` (WS)   | `Authorization: Bearer <key>`  |
 //!
 //! The tag-out routes (#315 T1b) record the terminal by the name the server
 //! registered it with. The key is checked from the request's head before the
@@ -67,6 +68,7 @@ use axum::Extension;
 use axum::{Json, Router};
 use tokio::sync::watch;
 
+use crate::alarm_server::mirror::{MirrorEvent, MirrorSubscription};
 use crate::core::{Shared, Subscription};
 use crate::error::{ErrorCode, ServerError};
 use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
@@ -97,6 +99,10 @@ pub const WRITES_PATH: &str = "/api/v1/writes";
 pub const HUB_CATALOG_PATH: &str = "/api/v1/hub/catalog";
 pub const HUB_READ_PATH: &str = "/api/v1/hub/read";
 pub const VALUES_PATH: &str = "/api/v1/values";
+/// The server's alarm mirror (#480 P6b-1b, alarm design §5.1): a
+/// WebSocket of its own, so its lag rule (a fresh snapshot) does not
+/// depend on the values' or the events'.
+pub const ALARMS_STREAM_PATH: &str = "/api/v1/alarms/stream";
 /// 段階 3 (design §5.4.3): `POST` asks for a pairing.
 pub const PAIRINGS_PATH: &str = "/api/v1/pairings";
 const PAIRING_PATH: &str = "/api/v1/pairings/{pairing_id}";
@@ -146,6 +152,7 @@ fn routes(with_status: Router<Arc<Shared>>, core: &ServerCore) -> Router {
         .route(HUB_CATALOG_PATH, get(hub_catalog))
         .route(HUB_READ_PATH, post(hub_read))
         .route(VALUES_PATH, get(values))
+        .route(ALARMS_STREAM_PATH, get(alarms))
         .with_state(core.shared())
 }
 
@@ -376,6 +383,25 @@ async fn values(
     Ok(upgrade.on_upgrade(move |socket| relay(socket, session, connection, revocations)))
 }
 
+/// The alarm mirror (#480 P6b-1b): as `events`, the key is checked and the
+/// subscription taken before the upgrade, and a revocation watcher is
+/// installed before the key is checked. Server to terminal only: what the
+/// terminal sends is ignored, as on `events`, except a close.
+async fn alarms(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
+) -> Result<Response, ApiError> {
+    let revocations = shared.revocations();
+    let key = bearer(&headers).ok_or_else(unknown_terminal)?;
+    let terminal = shared.authenticate(key)?;
+    let upgrade =
+        upgrade.map_err(|e| ServerError::new(ErrorCode::InvalidRequest, e.body_text()))?;
+    let subscription = shared.subscribe_alarms()?;
+    let connection = Connection::open(Arc::clone(&shared), terminal);
+    Ok(upgrade.on_upgrade(move |socket| forward(socket, subscription, connection, revocations)))
+}
+
 /// The registered terminal sending the request's key, as an extractor of
 /// the request's head. Axum runs it before the body extractor, so a
 /// request without an active key is answered `unknown_terminal` without
@@ -530,9 +556,9 @@ pub const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 /// the core stops, and with [`CLOSE_UNKNOWN_TERMINAL`] when the terminal is
 /// revoked. The watcher was installed before the key was checked, so a
 /// revocation since then is seen before the first frame.
-async fn forward(
+async fn forward<F: Feed>(
     mut socket: WebSocket,
-    mut subscription: Subscription,
+    mut subscription: F,
     connection: Connection,
     mut revocations: watch::Receiver<u64>,
 ) {
@@ -572,6 +598,30 @@ async fn forward(
                 Some(Ok(_)) => {}
             },
         }
+    }
+}
+
+/// A server-to-terminal subscription [`forward`] sends: the events, or the
+/// alarm mirror (whose own lag rule sends a fresh state and snapshot).
+trait Feed: Send {
+    type Item: serde::Serialize;
+
+    fn next(&mut self) -> impl std::future::Future<Output = Option<Self::Item>> + Send;
+}
+
+impl Feed for Subscription {
+    type Item = crate::api::ServerEvent;
+
+    async fn next(&mut self) -> Option<Self::Item> {
+        Subscription::next(self).await
+    }
+}
+
+impl Feed for MirrorSubscription {
+    type Item = MirrorEvent;
+
+    async fn next(&mut self) -> Option<MirrorEvent> {
+        MirrorSubscription::next(self).await
     }
 }
 

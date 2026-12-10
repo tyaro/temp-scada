@@ -27,7 +27,8 @@
 //! 段階 2 D1).
 
 mod advertise;
-// P6b-1a: the pure part only; the connection that calls it comes later.
+// P6b-1b: the mirror is served to terminals; ACK, history and the
+// definitions relay come later.
 #[allow(dead_code)]
 mod alarm_server;
 mod api;
@@ -68,12 +69,27 @@ pub use advertise::{
     ServiceRecord, UnknownNetworkKinds, ADVERTISE_CHECK_INTERVAL, ADVERTISE_CONFIRM_WITHIN,
     ADVERTISE_PROTOCOL, SERVICE_TYPE,
 };
+pub use alarm_server::mirror::{
+    MirrorChange, MirrorCondition, MirrorEngineStatus, MirrorEvent, MirrorSnapshot, MirrorState,
+    MirrorStatus,
+};
+/// The alarm server's own shapes, carried in [`MirrorEvent`] as they came
+/// (snake_case, #480 P6b-1b).
+pub use alarm_server::wire::{
+    AppliedDefinitions as AlarmAppliedDefinitions, Condition as AlarmCondition,
+    ConditionDisplay as AlarmConditionDisplay, ConditionUnavailable as AlarmConditionUnavailable,
+    DelayKind as AlarmDelayKind, EngineState as AlarmEngineState,
+    EngineStatus as AlarmEngineStatus, EngineUnavailableReason as AlarmEngineUnavailableReason,
+    EventRow as AlarmEventRow, OrderKey as AlarmOrderKey, Severity as AlarmSeverity,
+    UnavailableConditions as AlarmUnavailableConditions,
+};
 pub use api::{
     HubLink, HubLinkState, IdentityResponse, ServerEvent, ServerPhase, ServerState, StateChange,
     StatusResponse, WriterStatus,
 };
 pub use client::{
-    EventStream, InProcessClient, InProcessEvents, InProcessValues, ServerClient, ValueStream,
+    AlarmEvents, EventStream, InProcessAlarms, InProcessClient, InProcessEvents, InProcessValues,
+    ServerClient, ValueStream,
 };
 pub use core::{ServerConfig, ServerCore, Subscription, DEFAULT_EVENT_CAPACITY};
 pub use cursor::{CursorStep, ResnapshotReason, SubscriptionCursor};
@@ -90,7 +106,9 @@ pub use firewall::{
     FirewallRuleStatus, FirewallUnknownReason, FIREWALL_PROBE_TIMEOUT, FIREWALL_PROFILES,
     FIREWALL_REMOTE_ADDRESS, MDNS_PORT,
 };
-pub use http_client::{HttpClient, HttpEvents, HttpValues, REQUEST_TIMEOUT, WRITE_REQUEST_TIMEOUT};
+pub use http_client::{
+    HttpAlarms, HttpClient, HttpEvents, HttpValues, REQUEST_TIMEOUT, WRITE_REQUEST_TIMEOUT,
+};
 pub use hub_read::{
     HubCatalog, HubFeed, HubFeedClient, HubFeedState, HubRead, HubReadClient, HubReadError,
     HubReadFuture, HubReadRequest, HubReader, RestHubReader, HUB_QUERY_TIMEOUT, HUB_WATCH_INTERVAL,
@@ -133,7 +151,7 @@ pub use tagout::{
     MAX_TAG_HISTORY_ROWS, MAX_TAG_REASON_CHARS, MAX_TAG_TARGETS, TAGOUT_DB, TAGOUT_RESTORE_MARKER,
     TAGOUT_REVISION_FILE, UNAUTHENTICATED_USER,
 };
-pub use terminal_client::{TerminalClient, TerminalValues};
+pub use terminal_client::{TerminalAlarms, TerminalClient, TerminalValues};
 pub use terminal_log::TERMINAL_LOG_DB;
 pub use terminals::{
     Revocation, TerminalInfo, TerminalKey, MAX_TERMINAL_NAME_CHARS, TERMINALS_FILE,

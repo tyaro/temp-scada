@@ -356,6 +356,10 @@ pub(crate) struct HubSide {
     // The link and the reader's epoch, sent under the slot's lock at every
     // change, for the values relay (PR-R2).
     link_now: watch::Sender<LinkNow>,
+    // The last `hub_id` the link named, for the alarm mirror's check
+    // (#480 P6b-1b): a link that is lost keeps it, so a short Hub outage
+    // does not drop the alarms; another Hub replaces it.
+    hub_id_now: watch::Sender<Option<String>>,
 }
 
 impl Default for HubSide {
@@ -367,6 +371,7 @@ impl Default for HubSide {
                 epoch: 0,
             })
             .0,
+            hub_id_now: watch::channel(None).0,
         }
     }
 }
@@ -446,6 +451,11 @@ impl HubSide {
         self.link_now.subscribe()
     }
 
+    /// Follows the last `hub_id` the link named (the alarm mirror's check).
+    pub(crate) fn hub_id_watch(&self) -> watch::Receiver<Option<String>> {
+        self.hub_id_now.subscribe()
+    }
+
     /// The reader of now and its epoch, unpinned: a subscription follows
     /// the stored record like the reader does.
     pub(crate) fn reader(&self) -> Option<(Arc<dyn HubReader>, u64)> {
@@ -458,6 +468,15 @@ impl HubSide {
             link: slot.link.clone(),
             epoch: slot.epoch,
         });
+        if let Some(id) = &slot.link.hub_id {
+            self.hub_id_now.send_if_modified(|now| {
+                let changed = now.as_deref() != Some(id.as_str());
+                if changed {
+                    *now = Some(id.clone());
+                }
+                changed
+            });
+        }
     }
 
     /// Starts one read (a watch's status read or a whole query): the

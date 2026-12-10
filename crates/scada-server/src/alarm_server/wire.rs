@@ -31,7 +31,7 @@ pub(crate) const DEFINITIONS_PATH_PREFIX: &str = "/api/v1/definitions/";
 /// `engine.state`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum EngineState {
+pub enum EngineState {
     /// No definitions applied (not judging).
     NotApplied,
     /// Judging the first values of the tags after a start or an outage
@@ -47,7 +47,7 @@ pub(crate) enum EngineState {
 /// `engine.reason` (only with `unavailable`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum EngineUnavailableReason {
+pub enum EngineUnavailableReason {
     Disconnected,
     ReceiveLost,
     /// The Hub it reached reported another `hub_id`.
@@ -60,35 +60,35 @@ pub(crate) enum EngineUnavailableReason {
 /// reason.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub(crate) struct UnavailableConditions {
-    pub(crate) initial_value: u64,
-    pub(crate) stale: u64,
-    pub(crate) bad: u64,
-    pub(crate) unresolved: u64,
-    pub(crate) no_value: u64,
-    pub(crate) type_mismatch: u64,
-    pub(crate) non_finite: u64,
+pub struct UnavailableConditions {
+    pub initial_value: u64,
+    pub stale: u64,
+    pub bad: u64,
+    pub unresolved: u64,
+    pub no_value: u64,
+    pub type_mismatch: u64,
+    pub non_finite: u64,
 }
 
 /// `engine` of the snapshot, the stream and `status/detail`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct EngineStatus {
-    pub(crate) state: EngineState,
+pub struct EngineStatus {
+    pub state: EngineState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) reason: Option<EngineUnavailableReason>,
+    pub reason: Option<EngineUnavailableReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) pending_reconcile: Option<u64>,
+    pub pending_reconcile: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) unavailable_conditions: Option<UnavailableConditions>,
+    pub unavailable_conditions: Option<UnavailableConditions>,
     /// Why the last result could not be stored ("履歴に書けません").
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) store_error: Option<String>,
+    pub store_error: Option<String>,
 }
 
 /// A condition's `display`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ConditionDisplay {
+pub enum ConditionDisplay {
     Normal,
     /// Waiting for the on-delay.
     Pending,
@@ -102,7 +102,7 @@ pub(crate) enum ConditionDisplay {
 /// A condition's running `delay`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum DelayKind {
+pub enum DelayKind {
     OnDelay,
     OffDelay,
     #[serde(other)]
@@ -112,7 +112,7 @@ pub(crate) enum DelayKind {
 /// A condition's `unavailable` reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ConditionUnavailable {
+pub enum ConditionUnavailable {
     InitialValue,
     Stale,
     Bad,
@@ -127,7 +127,7 @@ pub(crate) enum ConditionUnavailable {
 /// `severity` (the Project's `AlarmSeverity`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Severity {
+pub enum Severity {
     High,
     Medium,
     Low,
@@ -137,40 +137,40 @@ pub(crate) enum Severity {
 
 /// `order_key`: the order of occurrences (session generation, Engine seq).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub(crate) struct OrderKey {
-    pub(crate) generation: u64,
-    pub(crate) seq: u64,
+pub struct OrderKey {
+    pub generation: u64,
+    pub seq: u64,
 }
 
 /// One condition of the snapshot or a `change` (upstream `ConditionView`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Condition {
+pub struct Condition {
     /// The alarm's id.
-    pub(crate) id: String,
-    pub(crate) display: ConditionDisplay,
-    pub(crate) active: bool,
-    pub(crate) acked: bool,
+    pub id: String,
+    pub display: ConditionDisplay,
+    pub active: bool,
+    pub acked: bool,
     /// The current occurrence (UUID v7); null if it never occurred.
     #[serde(default)]
-    pub(crate) occurrence: Option<String>,
+    pub occurrence: Option<String>,
     #[serde(default)]
-    pub(crate) recurrence: u32,
+    pub recurrence: u32,
     #[serde(default)]
-    pub(crate) delay: Option<DelayKind>,
+    pub delay: Option<DelayKind>,
     #[serde(default)]
-    pub(crate) awaiting_reoccurrence: bool,
+    pub awaiting_reoccurrence: bool,
     #[serde(default)]
-    pub(crate) unavailable: Option<ConditionUnavailable>,
+    pub unavailable: Option<ConditionUnavailable>,
     #[serde(default)]
-    pub(crate) order_key: Option<OrderKey>,
+    pub order_key: Option<OrderKey>,
     #[serde(default)]
-    pub(crate) occurred_at_ms: Option<i64>,
+    pub occurred_at_ms: Option<i64>,
     #[serde(default)]
-    pub(crate) name: Option<String>,
+    pub name: Option<String>,
     #[serde(default)]
-    pub(crate) message: Option<String>,
+    pub message: Option<String>,
     #[serde(default)]
-    pub(crate) severity: Option<Severity>,
+    pub severity: Option<Severity>,
 }
 
 /// `applied` of the snapshot and a `change`: the applied version.
@@ -178,16 +178,16 @@ pub(crate) struct Condition {
 /// Unlike the `GET /api/v1/definitions/{hubId}` body ([`AppliedVersion`])
 /// it carries no `apply_generation`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct AppliedDefinitions {
-    pub(crate) project_id: String,
-    pub(crate) revision: u64,
-    pub(crate) hash: String,
-    pub(crate) applied_at_ms: i64,
+pub struct AppliedDefinitions {
+    pub project_id: String,
+    pub revision: u64,
+    pub hash: String,
+    pub applied_at_ms: i64,
     #[serde(default)]
-    pub(crate) applied_by: Option<String>,
+    pub applied_by: Option<String>,
     /// The number of enabled definitions being judged.
     #[serde(default)]
-    pub(crate) alarms: u64,
+    pub alarms: u64,
 }
 
 /// `GET /api/v1/alarms/snapshot`, and the first `snapshot` of the stream.
@@ -335,51 +335,51 @@ pub(crate) struct StatusDetail {
 /// the history shows names it does not know. `source` and `hub_id` come
 /// with the history and catch-up rows only.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct EventRow {
+pub struct EventRow {
     /// The history's serial number (the catch-up cursor's `seq`).
-    pub(crate) seq: i64,
+    pub seq: i64,
     /// UUID v7, for removing duplicates.
-    pub(crate) event_id: String,
-    pub(crate) wall_time_ms: i64,
+    pub event_id: String,
+    pub wall_time_ms: i64,
     #[serde(default)]
-    pub(crate) observed_time_ms: Option<i64>,
+    pub observed_time_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) source: Option<String>,
+    pub source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) hub_id: Option<String>,
-    pub(crate) kind: String,
+    pub hub_id: Option<String>,
+    pub kind: String,
     #[serde(default)]
-    pub(crate) alarm_id: Option<String>,
+    pub alarm_id: Option<String>,
     #[serde(default)]
-    pub(crate) occurrence: Option<String>,
+    pub occurrence: Option<String>,
     #[serde(default)]
-    pub(crate) recurrence: Option<i64>,
+    pub recurrence: Option<i64>,
     #[serde(default)]
-    pub(crate) value: Option<Value>,
+    pub value: Option<Value>,
     #[serde(default)]
-    pub(crate) quality: Option<String>,
+    pub quality: Option<String>,
     /// The verified user name of an ACK.
     #[serde(default)]
-    pub(crate) actor: Option<String>,
+    pub actor: Option<String>,
     #[serde(default)]
-    pub(crate) actor_account_id: Option<i64>,
+    pub actor_account_id: Option<i64>,
     #[serde(default)]
-    pub(crate) actor_account_uid: Option<String>,
+    pub actor_account_uid: Option<String>,
     /// The Project the event belongs to; null is none or unknown, never the
     /// current Project.
     #[serde(default)]
-    pub(crate) project_id: Option<String>,
+    pub project_id: Option<String>,
     #[serde(default)]
-    pub(crate) project_revision: Option<i64>,
+    pub project_revision: Option<i64>,
     #[serde(default)]
-    pub(crate) detail: Value,
+    pub detail: Value,
 }
 
 impl EventRow {
     /// Whether the occurrence, reoccurrence or return happened while the
     /// value could not be evaluated (`detail.changedWhileUnavailable`; the
     /// exact time is unknown).
-    pub(crate) fn changed_while_unavailable(&self) -> bool {
+    pub fn changed_while_unavailable(&self) -> bool {
         self.detail.get("changedWhileUnavailable") == Some(&Value::Bool(true))
     }
 }

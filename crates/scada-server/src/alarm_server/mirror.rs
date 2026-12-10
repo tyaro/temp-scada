@@ -91,7 +91,7 @@ impl Default for MirrorTiming {
 /// told (`alarm_key_invalid`, `alarm_hub_mismatch` and the rest).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum MirrorState {
+pub enum MirrorState {
     /// No alarm server is configured.
     NotConfigured,
     /// The setting cannot form a client; waits for another setting.
@@ -127,85 +127,85 @@ pub(crate) enum MirrorState {
 /// The mirror's state as subscribers see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct MirrorStatus {
-    pub(crate) instance_id: InstanceId,
-    pub(crate) mirror_generation: u64,
-    pub(crate) connection_id: Option<AlarmConnectionId>,
-    pub(crate) state: MirrorState,
+pub struct MirrorStatus {
+    pub instance_id: InstanceId,
+    pub mirror_generation: u64,
+    pub connection_id: Option<AlarmConnectionId>,
+    pub state: MirrorState,
     /// A mirror of this generation exists (it was published).
-    pub(crate) has_mirror: bool,
+    pub has_mirror: bool,
     /// The mirror is the alarm server's state now (`state` is `live`).
-    pub(crate) current: bool,
+    pub current: bool,
     /// The last frame of any kind, in Unix ms.
-    pub(crate) last_received_ms: Option<u64>,
+    pub last_received_ms: Option<u64>,
     /// Why, when not live (never carries the key).
-    pub(crate) reason: Option<String>,
+    pub reason: Option<String>,
 }
 
 /// A condition with the `ackMode` of its definition, as the definition has
 /// it (`manual` when absent).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct MirrorCondition {
+pub struct MirrorCondition {
     #[serde(flatten)]
-    pub(crate) condition: Condition,
-    pub(crate) ack_mode: Value,
+    pub condition: Condition,
+    pub ack_mode: Value,
 }
 
 /// The whole mirror. A subscriber drops what it held and starts from it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct MirrorSnapshot {
-    pub(crate) instance_id: InstanceId,
-    pub(crate) mirror_generation: u64,
-    pub(crate) connection_id: AlarmConnectionId,
-    pub(crate) generation: u64,
-    pub(crate) session_id: String,
-    pub(crate) seq: u64,
-    pub(crate) version: u64,
-    pub(crate) hub_id: Option<String>,
-    pub(crate) engine: EngineStatus,
-    pub(crate) applied: Option<AppliedDefinitions>,
-    pub(crate) conditions: Vec<MirrorCondition>,
+pub struct MirrorSnapshot {
+    pub instance_id: InstanceId,
+    pub mirror_generation: u64,
+    pub connection_id: AlarmConnectionId,
+    pub generation: u64,
+    pub session_id: String,
+    pub seq: u64,
+    pub version: u64,
+    pub hub_id: Option<String>,
+    pub engine: EngineStatus,
+    pub applied: Option<AppliedDefinitions>,
+    pub conditions: Vec<MirrorCondition>,
 }
 
 /// One upstream `change`, with `ackMode` added to its conditions.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct MirrorChange {
-    pub(crate) instance_id: InstanceId,
-    pub(crate) mirror_generation: u64,
-    pub(crate) connection_id: AlarmConnectionId,
-    pub(crate) generation: u64,
-    pub(crate) session_id: String,
-    pub(crate) seq: u64,
-    pub(crate) version: u64,
-    pub(crate) engine: EngineStatus,
-    pub(crate) conditions: Vec<MirrorCondition>,
-    pub(crate) removed: Vec<String>,
-    pub(crate) events: Vec<EventRow>,
+pub struct MirrorChange {
+    pub instance_id: InstanceId,
+    pub mirror_generation: u64,
+    pub connection_id: AlarmConnectionId,
+    pub generation: u64,
+    pub session_id: String,
+    pub seq: u64,
+    pub version: u64,
+    pub engine: EngineStatus,
+    pub conditions: Vec<MirrorCondition>,
+    pub removed: Vec<String>,
+    pub events: Vec<EventRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) applied: Option<AppliedDefinitions>,
+    pub applied: Option<AppliedDefinitions>,
 }
 
 /// One upstream `status` (the Engine state; `seq` does not move).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct MirrorEngineStatus {
-    pub(crate) instance_id: InstanceId,
-    pub(crate) mirror_generation: u64,
-    pub(crate) connection_id: AlarmConnectionId,
-    pub(crate) generation: u64,
-    pub(crate) session_id: String,
-    pub(crate) seq: u64,
-    pub(crate) version: u64,
-    pub(crate) engine: EngineStatus,
+pub struct MirrorEngineStatus {
+    pub instance_id: InstanceId,
+    pub mirror_generation: u64,
+    pub connection_id: AlarmConnectionId,
+    pub generation: u64,
+    pub session_id: String,
+    pub seq: u64,
+    pub version: u64,
+    pub engine: EngineStatus,
 }
 
 /// What a subscriber receives, in order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub(crate) enum MirrorEvent {
+pub enum MirrorEvent {
     State(MirrorStatus),
     Snapshot(Box<MirrorSnapshot>),
     Change(Box<MirrorChange>),

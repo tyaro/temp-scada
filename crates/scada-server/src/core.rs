@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{broadcast, watch};
 
+use crate::alarm_server::client::{AlarmServerTarget, ReadKey};
+use crate::alarm_server::mirror::{AlarmConnection, AlarmMirror, MirrorSubscription};
 use crate::api::{
     ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse, WriterStatus,
 };
@@ -13,7 +15,7 @@ use crate::client::InProcessClient;
 use crate::error::{ErrorCode, ServerError};
 use crate::exclusive::ProfileLock;
 use crate::hub_read::{self, HubCatalog, HubRead, HubReadRequest, HubReader, HubSide};
-use crate::ids::{InstanceId, PairingId, ServiceId, TerminalId};
+use crate::ids::{AlarmConnectionId, InstanceId, PairingId, ServiceId, TerminalId};
 use crate::lan::{self, LanListen};
 use crate::pairing::{
     Desk, PairingBytes, PairingReveal, PairingRoute, PairingStart, PairingStarted, PairingStatus,
@@ -113,12 +115,25 @@ pub(crate) struct Shared {
     hub: HubSide,
     // The values relay (PR-R2): the wanted tags and the Hub subscription.
     values: ValuesHub,
+    // The alarm server's connection setting (none: `not_configured`) and
+    // the mirror that follows it and the link's `hub_id` (#480 P6b-1b).
+    alarm_setting: watch::Sender<Option<AlarmConnection>>,
+    alarms: Mutex<AlarmSlot>,
     write_section_bound: Duration,
     // Test-only delays standing in for a slow relay record (S9b-5a).
     record_delays: Mutex<RecordDelays>,
     // Set before `live` is cleared; subscriptions check it so that a stop
     // also discards the events they have not read yet.
     stopped: Arc<AtomicBool>,
+}
+
+/// The alarm mirror, started on a Tokio runtime (at the core's start, or
+/// at the first use when the core was started without one) and dropped,
+/// its task aborted and its subscriptions ended, when the core stops.
+#[derive(Debug, Default)]
+struct AlarmSlot {
+    mirror: Option<AlarmMirror>,
+    closed: bool,
 }
 
 #[derive(Debug, Default)]
@@ -183,10 +198,14 @@ impl ServerCore {
             hub_writer: WriterSlot::default(),
             hub: HubSide::default(),
             values: ValuesHub::new(config.values_grace, hub_read::initial_link()),
+            alarm_setting: watch::channel(None).0,
+            alarms: Mutex::default(),
             write_section_bound: config.write_section_bound,
             record_delays: Mutex::new(RecordDelays::default()),
             stopped: Arc::new(AtomicBool::new(false)),
         });
+        // Without a runtime here, the mirror starts at its first use.
+        drop(shared.alarm_mirror());
         Ok(Self {
             shared,
             lock: Some(lock),
@@ -364,6 +383,37 @@ impl ServerCore {
         };
     }
 
+    /// Points the alarm mirror at an alarm server under a new connection id
+    /// (tests, and the host until P6b-2 stores the setting). Nothing is
+    /// stored: a restart is `not_configured` again.
+    #[doc(hidden)]
+    pub fn set_alarm_server(
+        &self,
+        url: &str,
+        fingerprint: Option<CertificateFingerprint>,
+        read_key: &str,
+    ) -> Result<AlarmConnectionId, ServerError> {
+        let invalid = |e: crate::alarm_server::client::AlarmClientError| {
+            ServerError::new(ErrorCode::InvalidRequest, e.to_string())
+        };
+        let target =
+            AlarmServerTarget::new(url, fingerprint, ReadKey::new(read_key).map_err(invalid)?)
+                .map_err(invalid)?;
+        let id = AlarmConnectionId::generate();
+        self.set_alarm_connection(Some(AlarmConnection { id, target }));
+        Ok(id)
+    }
+
+    /// Leaves the alarm server unset (`not_configured`).
+    #[doc(hidden)]
+    pub fn clear_alarm_server(&self) {
+        self.set_alarm_connection(None);
+    }
+
+    pub(crate) fn set_alarm_connection(&self, connection: Option<AlarmConnection>) {
+        self.shared.set_alarm_connection(connection);
+    }
+
     /// Tag operations and writes waiting for the write gate now (tests).
     #[doc(hidden)]
     pub fn write_gate_waiting(&self) -> (usize, usize) {
@@ -487,6 +537,7 @@ impl ServerCore {
         self.shared.lock_relay().close();
         self.shared.hub.close();
         self.shared.values.close();
+        self.shared.close_alarms();
         self.shared.lock_lan().closed = true;
         self.lock.take();
     }
@@ -1034,6 +1085,62 @@ impl Shared {
 
     pub(crate) fn instance_id(&self) -> InstanceId {
         self.instance_id
+    }
+
+    fn lock_alarms(&self) -> MutexGuard<'_, AlarmSlot> {
+        // Every update is a single assignment.
+        self.alarms.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The alarm mirror, started on the current Tokio runtime the first
+    /// time; `server_stopped` once the core stopped.
+    fn alarm_mirror(&self) -> Result<MutexGuard<'_, AlarmSlot>, ServerError> {
+        let mut slot = self.lock_alarms();
+        if slot.closed || self.stopped.load(Ordering::SeqCst) {
+            return Err(ServerError::stopped());
+        }
+        if slot.mirror.is_none() {
+            tokio::runtime::Handle::try_current().map_err(|_| {
+                ServerError::new(ErrorCode::Internal, "no Tokio runtime for the alarm mirror")
+            })?;
+            slot.mirror = Some(AlarmMirror::start(
+                self.instance_id,
+                self.alarm_setting.subscribe(),
+                self.hub.hub_id_watch(),
+            ));
+        }
+        Ok(slot)
+    }
+
+    /// One terminal's alarm subscription: the mirror's state first, then
+    /// its snapshot if it has one (#480 P6b-1b, design §5.1).
+    pub(crate) fn subscribe_alarms(&self) -> Result<MirrorSubscription, ServerError> {
+        self.running()?;
+        let slot = self.alarm_mirror()?;
+        Ok(slot
+            .mirror
+            .as_ref()
+            .expect("started by alarm_mirror")
+            .subscribe())
+    }
+
+    pub(crate) fn set_alarm_connection(&self, connection: Option<AlarmConnection>) {
+        if self.running().is_err() {
+            return;
+        }
+        self.alarm_setting.send_replace(connection);
+        // Without a runtime, the mirror reads the setting when it starts.
+        drop(self.alarm_mirror());
+    }
+
+    /// Stops the mirror's task and ends the alarm subscriptions.
+    fn close_alarms(&self) {
+        let mirror = {
+            let mut slot = self.lock_alarms();
+            slot.closed = true;
+            slot.mirror.take()
+        };
+        drop(mirror);
     }
 
     pub(crate) async fn hub_catalog(&self) -> Result<HubCatalog, ServerError> {
