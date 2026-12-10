@@ -28,6 +28,7 @@ async function serverFeedEntry(page: Page) {
                     awaiting: "connecting", error: null,
                     mirror: null, buzzer: "quiet", buzzerSound: null },
         history: [],
+        historyId: "h",
         queries: [],
       };
       const fire = (name, payload) => {
@@ -37,7 +38,12 @@ async function serverFeedEntry(page: Page) {
         if (command === "server_alarm_snapshot") return state.snapshot;
         if (command === "server_alarm_history") {
           state.queries.push(args.query);
-          return { connectionId: "c", historyId: "h", events: state.history, nextBefore: null };
+          const before = args.query.before;
+          const events = before == null
+            ? state.history
+            : state.history.filter((row) => row.seq < before);
+          return { connectionId: "c", historyId: state.historyId,
+                   events: events.slice(0, 100), nextBefore: null };
         }
         if (command === "server_alarm_buzzer_silence") return "quiet";
         throw new Error("unexpected " + command);
@@ -51,7 +57,7 @@ async function serverFeedEntry(page: Page) {
       window.__serverAlarm = {
         setSnapshot(snapshot) { state.snapshot = snapshot; fire("server_alarm_lagged", null); },
         emit(change) { fire("server_alarm_changed", change); },
-        setHistory(rows) { state.history = rows; },
+        setHistory(rows, historyId) { state.history = rows; if (historyId) state.historyId = historyId; },
         queries: () => state.queries,
       };
       mount(App, {target: document.getElementById("app"), props: {alarmFeed: serverAlarmFeed(invoke, listen)}});`;
@@ -217,4 +223,65 @@ test("the list shows the server's mirror, follows its changes and offers no ACK"
   expect(
     await page.evaluate(() => (window as any).__serverAlarm.queries()),
   ).toEqual([expect.objectContaining({ limit: expect.any(Number) })]);
+});
+
+test("a history recreated while paging is read again from the top and says so", async ({
+  page,
+}) => {
+  await serverFeedEntry(page);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  await openProject(page, {
+    name: "process.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(project())),
+  });
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  await page.evaluate(
+    (value) => (window as any).__serverAlarm.setSnapshot(value),
+    snapshot([condition(PUMP, "active_acked", "P-01 server", 1)]),
+  );
+  const event = (seq: number, id: string) => ({
+    seq,
+    event_id: `${id}${seq}`,
+    wall_time_ms: Date.UTC(2026, 11, 10, 0, 0, 0) + seq * 1000,
+    kind: "definitionsApplied",
+    alarm_id: null,
+    project_id: PROJECT,
+    detail: {},
+  });
+  // 先頭の頁は 100 行で「続きを読む」が出る。
+  const old = Array.from({ length: 150 }, (_, i) => event(300 - i, "old"));
+  await page.evaluate(
+    (rows) => (window as any).__serverAlarm.setHistory(rows, "h1"),
+    old,
+  );
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  await dialog(page).getByRole("tab", { name: "履歴" }).click();
+  const history = dialog(page).getByRole("table", { name: "警報の履歴" });
+  await expect(history.locator("[data-alarm-event]")).toHaveCount(100);
+
+  // 続きを読む前に、警報サーバーの履歴が作り直された（復元など）。
+  const fresh = Array.from({ length: 3 }, (_, i) => event(30 - i, "new"));
+  await page.evaluate(
+    (rows) => (window as any).__serverAlarm.setHistory(rows, "h2"),
+    fresh,
+  );
+  await dialog(page).getByRole("button", { name: "続きを読む" }).click();
+
+  // 古い行は残らず、新しい履歴を先頭から出し、案内が残る。
+  await expect(history.locator("[data-alarm-event]")).toHaveCount(3);
+  await expect(history.locator('[data-alarm-event="300"]')).toHaveCount(0);
+  await expect(dialog(page).locator("[data-history-replaced]")).toContainText(
+    "警報サーバーの履歴が作り直されました",
+  );
+  const queries = await page.evaluate(() =>
+    (window as any).__serverAlarm.queries(),
+  );
+  expect(queries.at(-2)).toEqual(expect.objectContaining({ before: 201 }));
+  expect(queries.at(-1)).not.toHaveProperty("before");
+  expect(queries.at(-1).kind).toEqual(queries[0].kind);
 });
