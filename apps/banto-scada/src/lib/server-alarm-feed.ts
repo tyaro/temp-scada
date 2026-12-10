@@ -355,6 +355,8 @@ function serverEngineOf(engine: ServerEngineStatus): ServerAlarmEngineInfo {
 export class MissedNotifications {
   private seen: number | null = null;
   private last: ServerAlarmInfo["missed"] = null;
+  /** `last` をまだ snapshot で渡していない（次の間はこれに足す。#547 Codex）。 */
+  private unreported = false;
 
   /** snapshot を受けた。返すのは最後の回復した間（無ければ null）。 */
   snapshot(
@@ -362,6 +364,7 @@ export class MissedNotifications {
     gaps: readonly ServerMissedGap[] | undefined,
   ): ServerAlarmInfo["missed"] {
     this.see(missed, gaps);
+    this.unreported = false;
     return this.last;
   }
 
@@ -391,11 +394,15 @@ export class MissedNotifications {
     }
     // 回復していない取りこぼしがあれば、回復を待つ。
     if (fresh.some((gap) => gap.toMs === null)) return;
-    this.last = {
-      id: (this.last?.id ?? 0) + 1,
-      fromMs: Math.min(...fresh.map((gap) => gap.fromMs)),
-      toMs: Math.max(...fresh.map((gap) => gap.toMs as number)),
-    };
+    let fromMs = Math.min(...fresh.map((gap) => gap.fromMs));
+    let toMs = Math.max(...fresh.map((gap) => gap.toMs as number));
+    // まだ画面へ渡していない間があれば、捨てずに一つにまとめる。
+    if (this.unreported && this.last) {
+      fromMs = Math.min(fromMs, this.last.fromMs);
+      toMs = Math.max(toMs, this.last.toMs);
+    }
+    this.last = { id: (this.last?.id ?? 0) + 1, fromMs, toMs };
+    this.unreported = true;
     this.seen = Math.max(...fresh.map((gap) => gap.count));
   }
 }

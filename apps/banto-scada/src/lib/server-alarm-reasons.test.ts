@@ -307,6 +307,26 @@ describe("missed notifications on this terminal", () => {
     ).toEqual({ id: 2, fromMs: 400, toMs: 500 });
   });
 
+  it("keeps a recovered gap not yet shown when another one follows by changes", () => {
+    // #547 Codex: 二つの回復が snapshot の前に change で届いても、最初の間を捨てない。
+    const missed = new MissedNotifications();
+    expect(missed.snapshot(0, [])).toBeNull();
+    missed.change(1, [gap(1, 100, 200)]);
+    missed.change(2, [gap(1, 100, 200), gap(2, 300, 400)]);
+    expect(missed.snapshot(2, [gap(1, 100, 200), gap(2, 300, 400)])).toEqual({
+      id: 2,
+      fromMs: 100,
+      toMs: 400,
+    });
+    // 渡した後の新しい間は、それだけ。
+    missed.change(3, [gap(2, 300, 400), gap(3, 500, 600)]);
+    expect(missed.snapshot(3, [gap(3, 500, 600)])).toEqual({
+      id: 3,
+      fromMs: 500,
+      toMs: 600,
+    });
+  });
+
   it("uses the host's start even when the screen handles an old change late", () => {
     // #547 オーナー: host が 50 に出した missed=0 の change を、画面は取りこぼし（55）の
     // 後の 65 に処理する。間の始めは host の時刻（50）で、画面の処理の時刻ではない。
