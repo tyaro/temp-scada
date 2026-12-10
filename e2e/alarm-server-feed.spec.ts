@@ -930,3 +930,65 @@ test("an ACK answer that comes after a connection switch is not shown (#548 Code
   await expect(dialog(page).locator("[data-alarm-ack-results]")).toHaveCount(0);
   await expect(dialog(page)).not.toContainText("既に確認済みです");
 });
+
+test("an ACK refusal of the old connection is not shown after a switch (#548)", async ({
+  page,
+}) => {
+  const rows = [condition(PUMP, "active_unacked", "P-01 server", 1)];
+  await openServerList(page, rows);
+  await logIn(page);
+  const harness = (name: string, arg?: unknown) =>
+    page.evaluate(([n, a]) => (window as any).__serverAlarm[n as string](a), [
+      name,
+      arg,
+    ] as const);
+  const toC2 = async () => {
+    await harness("setConnection", "c2");
+    await page.evaluate(
+      (value) => (window as any).__serverAlarm.setSnapshot(value),
+      snapshot(rows, "c2"),
+    );
+  };
+  const refusal = "ログインしている人が変わりました";
+
+  // 表示中の誤りは、接続が替わると消える。
+  await harness("switchUserQuietly", "boss");
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await expect(dialog(page)).toContainText(refusal);
+  await toC2();
+  await expect(dialog(page)).not.toContainText(refusal);
+});
+
+test("an ACK refusal whose session read outlives a switch is not shown (#548)", async ({
+  page,
+}) => {
+  const rows = [condition(PUMP, "active_unacked", "P-01 server", 1)];
+  await openServerList(page, rows);
+  await logIn(page);
+  const harness = (name: string, arg?: unknown) =>
+    page.evaluate(([n, a]) => (window as any).__serverAlarm[n as string](a), [
+      name,
+      arg,
+    ] as const);
+  // A で ACK が断られ（別の人のログイン）、読み直しを止めたまま B（c2）へ替わる。
+  await harness("switchUserQuietly", "boss");
+  await harness("holdNextRead");
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await expect
+    .poll(() => harness("acks").then((a: unknown[]) => a.length))
+    .toBe(1);
+  await harness("setConnection", "c2");
+  await page.evaluate(
+    (value) => (window as any).__serverAlarm.setSnapshot(value),
+    snapshot(rows, "c2"),
+  );
+  await harness("releaseRead");
+  await page.waitForTimeout(200);
+  await expect(dialog(page)).not.toContainText(
+    "ログインしている人が変わりました",
+  );
+});

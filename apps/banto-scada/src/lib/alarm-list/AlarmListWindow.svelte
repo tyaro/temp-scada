@@ -304,6 +304,8 @@
     selectedConnection = id;
     selected = new Map();
     results = new Map();
+    // 古い接続への ACK の誤りも、新しい接続の画面に残さない（#548 オーナー）。
+    ackIssue = null;
     untrack(() => {
       if (!loginOpen || loginConnection === id) return;
       loginOpen = false;
@@ -396,6 +398,8 @@
           // 画面の知らないログインに替わっていた。選択を捨て、今のログインを読み直す。
           selected = new Map();
           await readSession(sessionPort);
+          // 読み直しを待つ間に接続が替わったら、古い接続の誤りを出さない。
+          if (!stillShown()) return;
         }
         ackIssue = alarmServerAckRefusalText(code);
       } else ackIssue = alarmAckRefusalText(reasonOf(error));
