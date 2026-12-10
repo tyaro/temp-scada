@@ -171,10 +171,13 @@ async fn stop_read(state: &NativeHost, active: &mut Active) {
 
 /// Stops the read, reconnects with `connect` and resumes the alarm Engine
 /// with the saved Hub: the one path of `hub_connect` and
-/// `runtime_hub_connect`, which differ only in how they reach the Hub.
+/// `runtime_hub_connect`, which differ only in how they reach the Hub. The
+/// Engine stays held until the gate checks the Hub it reads now
+/// (`alarm_gate`, #551).
 async fn reconnect<F, Fut>(
     state: &NativeHost,
     alarm: &alarm::AlarmState,
+    gate: &alarm_gate::ProvisionalGateState,
     connect: F,
 ) -> Result<HubStatus, String>
 where
@@ -191,6 +194,9 @@ where
     let result = connect(state.bootstrap.clone()).await;
     active.connected = result.as_ref().is_ok_and(HubStatus::is_connected);
     drop(active);
+    // After the record changed, before the Engine restarts on it: a check
+    // that began before (and read the old Hub) cannot release it.
+    gate.hub_changed(alarm).await;
     if !state.exiting.load(Ordering::SeqCst) {
         alarm::after_hub_connect(state, alarm).await;
     }
@@ -202,6 +208,7 @@ async fn hub_connect(
     mode: State<'_, AppMode>,
     state: State<'_, NativeHost>,
     alarm: State<'_, alarm::AlarmState>,
+    gate: State<'_, alarm_gate::ProvisionalGateState>,
     endpoint: String,
 ) -> Result<HubStatus, String> {
     mode.require_editor()?;
@@ -209,7 +216,7 @@ async fn hub_connect(
     // the shared terminals keep the Hub applied before (§7.1 の 5, #516
     // owner). It is applied at the next start, Runtime's Hub connection or
     // Editor's explicit application (`server_hub_apply`, PR-E2).
-    reconnect(&state, &alarm, |bootstrap| async move {
+    reconnect(&state, &alarm, &gate, |bootstrap| async move {
         bootstrap
             .connect(&endpoint)
             .await
@@ -252,11 +259,12 @@ async fn runtime_hub_connect(
     mode: State<'_, AppMode>,
     state: State<'_, NativeHost>,
     alarm: State<'_, alarm::AlarmState>,
+    gate: State<'_, alarm_gate::ProvisionalGateState>,
     server: State<'_, server::ServerHost>,
     operations: State<'_, operation::OperationState>,
 ) -> Result<HubStatus, app_mode::Guarded<RuntimeHubFailure>> {
     mode.require_runtime()?;
-    let status = reconnect(&state, &alarm, |bootstrap| async move {
+    let status = reconnect(&state, &alarm, &gate, |bootstrap| async move {
         bootstrap
             .status()
             .await

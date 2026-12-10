@@ -9,6 +9,13 @@ fn id() -> AlarmConnectionId {
     serde_json::from_value(json!("00000000-0000-0000-0000-000000000001")).unwrap()
 }
 
+fn other_id() -> AlarmConnectionId {
+    serde_json::from_value(json!("00000000-0000-0000-0000-000000000002")).unwrap()
+}
+
+/// The Hub the Engine reads (the one the `GET`s below answer for).
+const HUB: Option<&str> = Some("hub-1");
+
 fn definitions(state: AlarmDefinitionsState) -> Result<AlarmDefinitions, ServerError> {
     Ok(AlarmDefinitions {
         connection_id: id(),
@@ -41,7 +48,7 @@ fn failed(code: ErrorCode) -> Result<AlarmDefinitions, ServerError> {
 fn stored(source: AlarmSource) -> Setting {
     Setting::Stored {
         source,
-        configured: true,
+        connection: Some(id()),
     }
 }
 
@@ -81,8 +88,30 @@ fn the_definitions_get_decides_whether_the_provisional_engine_runs() {
         (failed(ErrorCode::AlarmNotConfigured), NotConfigured, None),
     ];
     for (read, gate, reason) in rows {
-        assert_eq!(judge(&read), (gate, reason.map(str::to_owned)), "{read:?}");
+        assert_eq!(
+            judge(&read, HUB),
+            (gate, reason.map(str::to_owned)),
+            "{read:?}"
+        );
     }
+}
+
+#[test]
+fn not_applied_releases_only_for_the_hub_the_engine_reads() {
+    use ProvisionalGate::*;
+    // Hub ids compare as the server does (case, spaces).
+    assert_eq!(judge(&not_applied(), Some(" HUB-1 ")), (Running, None));
+    // Old Hub A not applied says nothing of the Engine's new Hub B (#551).
+    assert_eq!(
+        judge(&not_applied(), Some("hub-2")),
+        (PendingUnverified, Some("hub_mismatch".into()))
+    );
+    assert_eq!(
+        judge(&not_applied(), None),
+        (PendingUnverified, Some("engine_hub_unknown".into()))
+    );
+    // Applied for another Hub still holds it.
+    assert_eq!(judge(&applied("p"), Some("hub-2")).0, AlarmServerJudging);
 }
 
 #[test]
@@ -91,12 +120,12 @@ fn without_a_configured_alarm_server_the_engine_runs_as_before() {
         Setting::NoServer,
         Setting::Stored {
             source: AlarmSource::Provisional,
-            configured: false,
+            connection: None,
         },
     ] {
         let mut gate = Gate::default();
         // Not held at launch: nothing to release either.
-        assert_eq!(gate.check(&setting, None, None), GateAction::Keep);
+        assert_eq!(gate.check(&setting, None, None, HUB), GateAction::Keep);
         assert_eq!(gate.status().gate, ProvisionalGate::NotConfigured);
         assert!(!setting.reads());
     }
@@ -108,42 +137,59 @@ fn a_configured_alarm_server_holds_the_engine_until_checked_and_releases_it_once
     let mut gate = Gate::default();
     // Launch: held before any read.
     assert_eq!(
-        gate.check(&setting, None, None),
+        gate.check(&setting, None, None, HUB),
         GateAction::Hold("pendingUnverified")
     );
     assert_eq!(gate.status().reason.as_deref(), Some("unchecked"));
     let unreachable = failed(ErrorCode::AlarmUnreachable);
     assert_eq!(
-        gate.check(&setting, Some(&unreachable), None),
+        gate.check(&setting, Some(&unreachable), None, HUB),
         GateAction::Keep
     );
     let none = not_applied();
-    assert_eq!(gate.check(&setting, Some(&none), None), GateAction::Release);
+    assert_eq!(
+        gate.check(&setting, Some(&none), None, HUB),
+        GateAction::Release
+    );
     // Re-checks never start a second Engine.
     for _ in 0..3 {
-        assert_eq!(gate.check(&setting, Some(&none), None), GateAction::Keep);
+        assert_eq!(
+            gate.check(&setting, Some(&none), None, HUB),
+            GateAction::Keep
+        );
     }
     assert_eq!(gate.status().gate, ProvisionalGate::Running);
     // Applied elsewhere while it runs: stopped.
     let other = applied("p");
     assert_eq!(
-        gate.check(&setting, Some(&other), None),
+        gate.check(&setting, Some(&other), None, HUB),
         GateAction::Hold("alarmServerJudging")
     );
-    assert_eq!(gate.check(&setting, Some(&other), None), GateAction::Keep);
+    assert_eq!(
+        gate.check(&setting, Some(&other), None, HUB),
+        GateAction::Keep
+    );
     // Unconfirmed after that: still held, under the other status.
     assert_eq!(
-        gate.check(&setting, Some(&unreachable), None),
+        gate.check(&setting, Some(&unreachable), None, HUB),
         GateAction::Hold("pendingUnverified")
     );
-    assert_eq!(gate.check(&setting, Some(&none), None), GateAction::Release);
+    assert_eq!(
+        gate.check(&setting, Some(&none), None, HUB),
+        GateAction::Release
+    );
 }
 
 #[test]
 fn an_unreadable_setting_holds_the_engine() {
     let mut gate = Gate::default();
     assert_eq!(
-        gate.check(&Setting::Unreadable("storage_failed".into()), None, None),
+        gate.check(
+            &Setting::Unreadable("storage_failed".into()),
+            None,
+            None,
+            HUB
+        ),
         GateAction::Hold("pendingUnverified")
     );
     assert_eq!(gate.status().reason.as_deref(), Some("storage_failed"));
@@ -154,25 +200,25 @@ fn the_alarm_server_source_stays_pending_until_the_monitored_project_is_read_app
     let setting = stored(AlarmSource::AlarmServer);
     let mut gate = Gate::default();
     assert_eq!(
-        gate.check(&setting, None, Some("p")),
+        gate.check(&setting, None, Some("p"), HUB),
         GateAction::Hold(SWITCH_PENDING)
     );
     assert!(gate.status().switch_pending);
     let other = applied("q");
     assert_eq!(
-        gate.check(&setting, Some(&other), Some("p")),
+        gate.check(&setting, Some(&other), Some("p"), HUB),
         GateAction::Keep
     );
     assert!(gate.status().switch_pending);
     let none = not_applied();
     assert_eq!(
-        gate.check(&setting, Some(&none), Some("p")),
+        gate.check(&setting, Some(&none), Some("p"), HUB),
         GateAction::Keep
     );
     assert!(gate.status().switch_pending);
     let mine = applied("p");
     assert_eq!(
-        gate.check(&setting, Some(&mine), Some("p")),
+        gate.check(&setting, Some(&mine), Some("p"), HUB),
         GateAction::Hold("alarmServer")
     );
     assert_eq!(
@@ -185,7 +231,7 @@ fn the_alarm_server_source_stays_pending_until_the_monitored_project_is_read_app
     );
     // Confirmed once, it does not come back by itself.
     assert_eq!(
-        gate.check(&setting, Some(&none), Some("p")),
+        gate.check(&setting, Some(&none), Some("p"), HUB),
         GateAction::Keep
     );
     assert!(!gate.status().switch_pending);
@@ -224,6 +270,11 @@ struct Fake {
     read: StdMutex<Result<AlarmDefinitions, ServerError>>,
     unacked: Result<Option<usize>, String>,
     calls: StdMutex<Vec<String>>,
+    engine_hub: Option<String>,
+    /// The connection the setting names (changed by `read` when set).
+    connection: StdMutex<Option<AlarmConnectionId>>,
+    /// Changes the setting's connection while the `GET` is out.
+    reconnect_during_read: Option<AlarmConnectionId>,
 }
 
 impl Fake {
@@ -233,6 +284,9 @@ impl Fake {
             read: StdMutex::new(read),
             unacked: Ok(Some(0)),
             calls: StdMutex::new(Vec::new()),
+            engine_hub: HUB.map(str::to_owned),
+            connection: StdMutex::new(Some(id())),
+            reconnect_during_read: None,
         }
     }
 
@@ -247,12 +301,26 @@ impl Fake {
 
 impl Ports for Fake {
     async fn setting(&self) -> Setting {
-        stored(self.source())
+        Setting::Stored {
+            source: self.source(),
+            connection: *self.connection.lock().unwrap(),
+        }
     }
 
     async fn read(&self) -> Result<AlarmDefinitions, ServerError> {
         self.calls.lock().unwrap().push("read".into());
+        if let Some(next) = self.reconnect_during_read {
+            *self.connection.lock().unwrap() = Some(next);
+        }
         self.read.lock().unwrap().clone()
+    }
+
+    async fn engine_hub(&self) -> Option<String> {
+        self.engine_hub.clone()
+    }
+
+    fn hub_epoch(&self) -> u64 {
+        0
     }
 
     async fn set_source(&self, source: AlarmSource) -> Result<AlarmSettingView, ServerError> {
@@ -440,4 +508,83 @@ async fn other_source_changes_are_stored_and_checked_without_counting() {
         .await
         .unwrap();
     assert_eq!(fake.calls(), ["source Provisional", "read"]);
+}
+
+#[tokio::test]
+async fn an_engine_on_another_hub_than_the_get_asked_about_stays_held() {
+    // Old Hub A (`hub-1`) is not applied; the Engine reads Hub B.
+    let mut fake = Fake::new(AlarmSource::Provisional, not_applied());
+    fake.engine_hub = Some("hub-2".into());
+    let mut gate = Gate::default();
+    check(&mut gate, &fake).await;
+    assert_eq!(
+        gate.status(),
+        GateStatus {
+            gate: ProvisionalGate::PendingUnverified,
+            switch_pending: false,
+            reason: Some("hub_mismatch".into()),
+        }
+    );
+    assert_eq!(fake.calls(), ["read", "hold pendingUnverified"]);
+    // Not determinable: held too.
+    fake.engine_hub = None;
+    check(&mut gate, &fake).await;
+    assert_eq!(gate.status().reason.as_deref(), Some("engine_hub_unknown"));
+    assert_eq!(fake.calls(), ["read"]);
+    // The same Hub: released.
+    fake.engine_hub = Some("hub-1".into());
+    check(&mut gate, &fake).await;
+    assert_eq!(gate.status().gate, ProvisionalGate::Running);
+    assert_eq!(fake.calls(), ["read", "release"]);
+}
+
+#[tokio::test]
+async fn an_answer_from_a_connection_changed_meanwhile_does_not_release() {
+    let mut fake = Fake::new(AlarmSource::Provisional, not_applied());
+    fake.reconnect_during_read = Some(other_id());
+    let mut gate = Gate::default();
+    check(&mut gate, &fake).await;
+    // Not read: held until the check the change asked for.
+    assert_eq!(gate.status().gate, ProvisionalGate::PendingUnverified);
+    assert_eq!(gate.status().reason.as_deref(), Some("unchecked"));
+    assert_eq!(fake.calls(), ["read", "hold pendingUnverified"]);
+}
+
+#[tokio::test]
+async fn a_hub_change_makes_the_next_check_tell_the_engine_again() {
+    let fake = Fake::new(AlarmSource::Provisional, not_applied());
+    let mut gate = running(&fake).await;
+    // `hub_changed` held it: the next check releases it again.
+    gate.saw_hub(1);
+    check(&mut gate, &fake).await;
+    assert_eq!(fake.calls(), ["read", "release"]);
+}
+
+#[tokio::test]
+async fn an_engine_held_unconfirmed_after_judging_is_counted_and_the_switch_refused() {
+    // It judged, then was held because the alarm server was unreachable:
+    // the host still counts its unacked (#551 P2).
+    let mut fake = Fake::new(AlarmSource::Provisional, not_applied());
+    let mut gate = running(&fake).await;
+    *fake.read.lock().unwrap() = failed(ErrorCode::AlarmUnreachable);
+    check(&mut gate, &fake).await;
+    assert_eq!(fake.calls(), ["read", "hold pendingUnverified"]);
+    fake.unacked = Ok(Some(1));
+    let error = switch(&mut gate, &fake, AlarmSource::AlarmServer)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::ProvisionalUnackedRemain);
+    assert_eq!(error.unacked_count, Some(1));
+    assert_eq!(fake.source(), AlarmSource::Provisional);
+    assert_eq!(
+        fake.calls(),
+        [
+            "source AlarmServer",
+            "hold and count switchPending",
+            "source Provisional",
+            "read",
+            "hold pendingUnverified",
+        ]
+    );
+    assert_eq!(gate.status().gate, ProvisionalGate::PendingUnverified);
 }

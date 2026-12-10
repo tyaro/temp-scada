@@ -285,6 +285,7 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
     let app = tauri::test::mock_builder()
         .manage(crate::app_mode::AppMode::Editor)
         .manage(no_server())
+        .manage(crate::alarm_gate::ProvisionalGateState::default())
         .manage(alarm::AlarmState::unavailable())
         .manage(NativeHost {
             bootstrap: std::sync::Arc::new(bootstrap),
@@ -302,9 +303,15 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
             .send(serde_json::from_str(event.payload()).unwrap())
             .unwrap();
     });
-    let status = hub_connect(app.state(), app.state(), app.state(), hub.url.clone())
-        .await
-        .unwrap();
+    let status = hub_connect(
+        app.state(),
+        app.state(),
+        app.state(),
+        app.state(),
+        hub.url.clone(),
+    )
+    .await
+    .unwrap();
     assert!(status.is_connected());
     let project = include_str!("../../../../examples/read-presentation.project.json").to_owned();
     let catalog = hub_catalog(app.state(), app.state(), project.clone())
@@ -391,6 +398,7 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
     let restarted = tauri::test::mock_builder()
         .manage(crate::app_mode::AppMode::Editor)
         .manage(no_server())
+        .manage(crate::alarm_gate::ProvisionalGateState::default())
         .manage(alarm::AlarmState::unavailable())
         .manage(NativeHost {
             bootstrap: std::sync::Arc::new(Bootstrapper::new(
@@ -414,6 +422,7 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
             .unwrap();
     });
     assert!(hub_connect(
+        restarted.state(),
         restarted.state(),
         restarted.state(),
         restarted.state(),
@@ -484,6 +493,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
     let app = tauri::test::mock_builder()
         .manage(crate::app_mode::AppMode::Editor)
         .manage(no_server())
+        .manage(crate::alarm_gate::ProvisionalGateState::default())
         .manage(alarm::AlarmState::open(Ok::<_, ()>(&dir)).await)
         .manage(NativeHost {
             bootstrap: std::sync::Arc::new(bootstrap),
@@ -495,12 +505,16 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         })
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
-    assert!(
-        hub_connect(app.state(), app.state(), app.state(), hub.url.clone())
-            .await
-            .unwrap()
-            .is_connected()
-    );
+    assert!(hub_connect(
+        app.state(),
+        app.state(),
+        app.state(),
+        app.state(),
+        hub.url.clone()
+    )
+    .await
+    .unwrap()
+    .is_connected());
 
     let mut project: Value = serde_json::from_str(include_str!(
         "../../../../examples/read-presentation.project.json"
@@ -542,12 +556,16 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
     ));
     let first = service.snapshot().await.unwrap().engine.unwrap().session;
 
-    assert!(
-        hub_connect(app.state(), app.state(), app.state(), hub.url.clone())
-            .await
-            .unwrap()
-            .is_connected()
-    );
+    assert!(hub_connect(
+        app.state(),
+        app.state(),
+        app.state(),
+        app.state(),
+        hub.url.clone()
+    )
+    .await
+    .unwrap()
+    .is_connected());
     assert_eq!(
         service.snapshot().await.unwrap().engine.unwrap().session,
         first
@@ -560,12 +578,16 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         .unwrap()
         .status
         .is_connected());
-    assert!(
-        hub_connect(app.state(), app.state(), app.state(), hub.url.clone())
-            .await
-            .unwrap()
-            .is_connected()
-    );
+    assert!(hub_connect(
+        app.state(),
+        app.state(),
+        app.state(),
+        app.state(),
+        hub.url.clone()
+    )
+    .await
+    .unwrap()
+    .is_connected());
     let rotated = service.snapshot().await.unwrap().engine.unwrap().session;
     assert_ne!(rotated.id, first.id);
     assert!(rotated.generation > first.generation);
@@ -576,24 +598,33 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
     let previous_record = record.clone();
     record.endpoint = "http://127.0.0.1:1".into();
     saved_state.save(&record).unwrap();
-    assert!(
-        !hub_connect(app.state(), app.state(), app.state(), record.endpoint)
-            .await
-            .unwrap()
-            .is_connected()
-    );
+    assert!(!hub_connect(
+        app.state(),
+        app.state(),
+        app.state(),
+        app.state(),
+        record.endpoint
+    )
+    .await
+    .unwrap()
+    .is_connected());
     assert!(service.snapshot().await.unwrap().engine.is_none());
 
     saved_state.save(&previous_record).unwrap();
-    assert!(
-        hub_connect(app.state(), app.state(), app.state(), hub.url.clone())
-            .await
-            .unwrap()
-            .is_connected()
-    );
+    assert!(hub_connect(
+        app.state(),
+        app.state(),
+        app.state(),
+        app.state(),
+        hub.url.clone()
+    )
+    .await
+    .unwrap()
+    .is_connected());
     assert!(service.snapshot().await.unwrap().engine.is_some());
     saved_state.clear().unwrap();
     assert!(!hub_connect(
+        app.state(),
         app.state(),
         app.state(),
         app.state(),

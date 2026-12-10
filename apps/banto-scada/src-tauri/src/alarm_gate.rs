@@ -8,21 +8,29 @@
 //!
 //! - source `provisional` with an alarm server configured: the definitions
 //!   `GET` for the relayed Hub decides. 200 → held (`alarmServerJudging`),
-//!   404 `not_applied` → runs, anything unconfirmed (`unknown_hub`, the
-//!   read key refused, unreachable, no Hub id) → held (`pendingUnverified`).
+//!   404 `not_applied` → runs only when the Hub it answered for is the
+//!   Hub the Engine reads (the terminal's saved Hub record, which Editor's
+//!   `hub_connect` changes before the server relays it), anything
+//!   unconfirmed (`unknown_hub`, another or an unknown Hub, the read key
+//!   refused, unreachable, no Hub id, an answer under a connection changed
+//!   since) → held (`pendingUnverified`).
 //!   No alarm server configured or no embedded server → runs as before.
 //! - source `alarmServer`: held. Switched until a `GET` reads the monitored
 //!   Project applied, `switchPending` stays set (§7 ① to ③).
 //!
 //! Checked at start-up (held until then when anything could judge beside
 //! it), when the server's mirror reaches the alarm server, when its applied
-//! version changes, after an apply and on the screen's re-check. The
+//! version changes, after an apply, on the screen's re-check and after the
+//! terminal's Hub reconnects (held until then, [`ProvisionalGateState::
+//! hub_changed`]). The
 //! switch to `alarmServer` counts the Engine's unacked after it stopped
 //! (§7 ②); the way back is allowed only on a confirmed `not_applied` (③).
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex as StdMutex;
 
 use scada_server::{
-    AlarmDefinitions, AlarmDefinitionsState, AlarmSettingView, AlarmSource, ErrorCode, ServerError,
+    AlarmConnectionId, AlarmDefinitions, AlarmDefinitionsState, AlarmSettingView, AlarmSource,
+    ErrorCode, ServerError,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
@@ -32,6 +40,7 @@ use crate::alarm::{self, AlarmState};
 use crate::app_mode::{AppMode, Guarded};
 use crate::server::ServerHost;
 use crate::NativeHost;
+use scada_host::alarm_service::HELD_ALARM_SERVER_JUDGING;
 
 /// Sent to every window with the [`GateStatus`] when it changes.
 pub const GATE_EVENT: &str = "server_alarm_gate";
@@ -93,7 +102,8 @@ pub enum Setting {
     Unreadable(String),
     Stored {
         source: AlarmSource,
-        configured: bool,
+        /// The configured alarm server's connection (`None`: none).
+        connection: Option<AlarmConnectionId>,
     },
 }
 
@@ -104,20 +114,21 @@ impl Setting {
             Some(Err(error)) => Self::Unreadable(error.code.as_str().to_owned()),
             Some(Ok(view)) => Self::Stored {
                 source: view.alarm_source,
-                configured: view.server.is_some(),
+                connection: view.server.map(|server| server.connection_id),
             },
         }
     }
 
     /// The definitions `GET` tells something for this setting.
     fn reads(&self) -> bool {
-        matches!(
-            self,
-            Self::Stored {
-                configured: true,
-                ..
-            }
-        )
+        self.connection().is_some()
+    }
+
+    fn connection(&self) -> Option<AlarmConnectionId> {
+        match self {
+            Self::Stored { connection, .. } => *connection,
+            _ => None,
+        }
     }
 }
 
@@ -132,11 +143,28 @@ pub enum GateAction {
 }
 
 /// The definitions `GET` → the gate of a `provisional` source (§7).
-pub fn judge(read: &Result<AlarmDefinitions, ServerError>) -> (ProvisionalGate, Option<String>) {
+/// `engine_hub` is the Hub id the Engine reads (`None`: not known): a
+/// `not_applied` lets it run only for that Hub (#551, owner).
+pub fn judge(
+    read: &Result<AlarmDefinitions, ServerError>,
+    engine_hub: Option<&str>,
+) -> (ProvisionalGate, Option<String>) {
     match read {
         Ok(read) => match read.state {
             AlarmDefinitionsState::Applied(_) => (ProvisionalGate::AlarmServerJudging, None),
-            AlarmDefinitionsState::NotApplied => (ProvisionalGate::Running, None),
+            AlarmDefinitionsState::NotApplied => match engine_hub {
+                Some(hub) if scada_server::same_hub_id(hub, &read.hub_id) => {
+                    (ProvisionalGate::Running, None)
+                }
+                Some(_) => (
+                    ProvisionalGate::PendingUnverified,
+                    Some("hub_mismatch".into()),
+                ),
+                None => (
+                    ProvisionalGate::PendingUnverified,
+                    Some("engine_hub_unknown".into()),
+                ),
+            },
             AlarmDefinitionsState::UnknownHub => (
                 ProvisionalGate::PendingUnverified,
                 Some("unknown_hub".into()),
@@ -172,6 +200,8 @@ pub struct Gate {
     released: bool,
     held_as: Option<&'static str>,
     checked: bool,
+    /// The [`ProvisionalGateState::hub_changed`] count this gate last saw.
+    hub_epoch: u64,
 }
 
 impl Default for Gate {
@@ -181,6 +211,7 @@ impl Default for Gate {
             released: true,
             held_as: None,
             checked: false,
+            hub_epoch: 0,
         }
     }
 }
@@ -191,13 +222,15 @@ impl Gate {
     }
 
     /// One check: `read` is the definitions `GET` (`None`: not read, at
-    /// start-up or without a connection), `project` the Engine's monitored
-    /// Project.
+    /// start-up, without a connection or when the answer went stale),
+    /// `project` the Engine's monitored Project, `engine_hub` the Hub id it
+    /// reads.
     pub fn check(
         &mut self,
         setting: &Setting,
         read: Option<&Result<AlarmDefinitions, ServerError>>,
         project: Option<&str>,
+        engine_hub: Option<&str>,
     ) -> GateAction {
         let (gate, reason) = match setting {
             Setting::NoServer => (ProvisionalGate::NotConfigured, None),
@@ -207,10 +240,10 @@ impl Gate {
                 ..
             } => (ProvisionalGate::AlarmServer, None),
             Setting::Stored {
-                configured: false, ..
+                connection: None, ..
             } => (ProvisionalGate::NotConfigured, None),
             Setting::Stored { .. } => match read {
-                Some(read) => judge(read),
+                Some(read) => judge(read, engine_hub),
                 None => (ProvisionalGate::PendingUnverified, Some("unchecked".into())),
             },
         };
@@ -239,6 +272,17 @@ impl Gate {
         self.held_as = Some(SWITCH_PENDING);
     }
 
+    /// The terminal's Hub changed `epoch` times: the Engine was held for it
+    /// ([`ProvisionalGateState::hub_changed`]), so the next decision is
+    /// told again whatever was told before.
+    fn saw_hub(&mut self, epoch: u64) {
+        if self.hub_epoch != epoch {
+            self.hub_epoch = epoch;
+            self.released = false;
+            self.held_as = None;
+        }
+    }
+
     fn decide(&mut self) -> GateAction {
         if self.status.gate.runs() {
             self.held_as = None;
@@ -261,14 +305,16 @@ impl Gate {
 
 /// The Engine's status while the switch is pending.
 pub const SWITCH_PENDING: &str = "switchPending";
+/// The Engine's status while held unconfirmed.
+pub const PENDING_UNVERIFIED: &str = "pendingUnverified";
 
 /// The provisional Engine's `status` while held.
 fn hold_reason(status: &GateStatus) -> &'static str {
     match status.gate {
-        ProvisionalGate::AlarmServerJudging => "alarmServerJudging",
+        ProvisionalGate::AlarmServerJudging => HELD_ALARM_SERVER_JUDGING,
         ProvisionalGate::AlarmServer if status.switch_pending => SWITCH_PENDING,
         ProvisionalGate::AlarmServer => "alarmServer",
-        _ => "pendingUnverified",
+        _ => PENDING_UNVERIFIED,
     }
 }
 
@@ -277,9 +323,15 @@ fn hold_reason(status: &GateStatus) -> &'static str {
 pub(crate) trait Ports {
     async fn setting(&self) -> Setting;
     async fn read(&self) -> Result<AlarmDefinitions, ServerError>;
+    /// The Hub id the Engine reads (its saved Hub record's `status`).
+    async fn engine_hub(&self) -> Option<String>;
+    /// The [`ProvisionalGateState::hub_changed`] count when this check
+    /// began; a `Release` is not acted on once it moved.
+    fn hub_epoch(&self) -> u64;
     async fn set_source(&self, source: AlarmSource) -> Result<AlarmSettingView, ServerError>;
     /// Holds the Engine, then counts its unacked (after the stop).
-    /// `None` when the Engine was not running until this hold.
+    /// `None` when it has not judged since the alarm server was confirmed
+    /// judging (held as `alarmServerJudging`) or never ran.
     async fn hold_and_count(&self, reason: &str) -> Result<Option<usize>, String>;
     async fn act(&self, action: GateAction);
     fn project(&self) -> Option<String>;
@@ -287,13 +339,37 @@ pub(crate) trait Ports {
 
 /// One check (see [`Gate::check`]), acted on.
 pub(crate) async fn check(gate: &mut Gate, ports: &impl Ports) -> GateStatus {
+    gate.saw_hub(ports.hub_epoch());
     let setting = ports.setting().await;
-    let read = if setting.reads() {
+    let mut read = if setting.reads() {
         Some(ports.read().await)
     } else {
         None
     };
-    let action = gate.check(&setting, read.as_ref(), ports.project().as_deref());
+    let engine_hub = match &read {
+        Some(Ok(AlarmDefinitions {
+            state: AlarmDefinitionsState::NotApplied,
+            ..
+        })) => ports.engine_hub().await,
+        _ => None,
+    };
+    // The connection changed while the `GET` was out: its answer tells
+    // nothing of the alarm server now (#551). Not read; the check the
+    // change asked for decides.
+    let now = ports.setting().await;
+    let answered = match &read {
+        Some(Ok(read)) => Some(read.connection_id),
+        _ => setting.connection(),
+    };
+    if read.is_some() && answered != now.connection() {
+        read = None;
+    }
+    let action = gate.check(
+        &now,
+        read.as_ref(),
+        ports.project().as_deref(),
+        engine_hub.as_deref(),
+    );
     ports.act(action).await;
     gate.status()
 }
@@ -301,9 +377,9 @@ pub(crate) async fn check(gate: &mut Gate, ports: &impl Ports) -> GateStatus {
 /// Stores the alarm source. To `alarmServer` from `provisional` (§7 ①②):
 /// stored, the Engine held and stopped, then its unacked counted; any left
 /// (or not countable) puts `provisional` back and refuses with
-/// `provisional_unacked_remain`. Counted only when the Engine was running
-/// until the switch: a held one (the alarm server judges) is not counted
-/// (#551, owner's decision).
+/// `provisional_unacked_remain`. Not counted when the Engine was held as
+/// the alarm server judging since it last ran (#551, owner's decision); an
+/// Engine held only unconfirmed (`pendingUnverified`) after judging is.
 pub(crate) async fn switch(
     gate: &mut Gate,
     ports: &impl Ports,
@@ -380,9 +456,29 @@ pub struct ProvisionalGateState {
     /// The last status, for synchronous reads.
     status: StdMutex<GateStatus>,
     wake: Notify,
+    /// Counts [`Self::hub_changed`].
+    hub_epoch: AtomicU64,
 }
 
 impl ProvisionalGateState {
+    /// The terminal's Hub reconnected (Editor's `hub_connect`, Runtime's
+    /// Hub connection), under `host.alarm_operation` before the Engine
+    /// restarts on the saved record: the Engine
+    /// may restart on another Hub than the one the alarm server was asked
+    /// about, so it is held (unless nothing judges beside it) until a check
+    /// confirms the new Hub, and a check already out cannot release it.
+    pub(crate) async fn hub_changed(&self, alarm: &AlarmState) {
+        self.hub_epoch.fetch_add(1, Ordering::SeqCst);
+        if self.status().gate != ProvisionalGate::NotConfigured {
+            if let Ok(service) = alarm.get() {
+                if let Err(error) = service.hold(PENDING_UNVERIFIED).await {
+                    eprintln!("the provisional alarm Engine did not stop cleanly: {error:?}");
+                }
+            }
+        }
+        self.wake.notify_one();
+    }
+
     pub fn status(&self) -> GateStatus {
         self.status
             .lock()
@@ -394,6 +490,17 @@ impl ProvisionalGateState {
 /// The app's states behind [`Ports`].
 struct AppPorts<'a, R: Runtime> {
     app: &'a AppHandle<R>,
+    hub_epoch: u64,
+}
+
+impl<'a, R: Runtime> AppPorts<'a, R> {
+    fn new(app: &'a AppHandle<R>) -> Self {
+        let hub_epoch = app
+            .state::<ProvisionalGateState>()
+            .hub_epoch
+            .load(Ordering::SeqCst);
+        Self { app, hub_epoch }
+    }
 }
 
 impl<R: Runtime> Ports for AppPorts<'_, R> {
@@ -413,6 +520,22 @@ impl<R: Runtime> Ports for AppPorts<'_, R> {
             .await?
             .alarm_definitions()
             .await
+    }
+
+    async fn engine_hub(&self) -> Option<String> {
+        // The record the Engine's clients are made from (`alarm::hub_context`).
+        let client = self
+            .app
+            .state::<NativeHost>()
+            .bootstrap
+            .rest_client()
+            .ok()??;
+        let status = client.fetch_status().await.ok()?;
+        status.hub_id.filter(|id| !id.trim().is_empty())
+    }
+
+    fn hub_epoch(&self) -> u64 {
+        self.hub_epoch
     }
 
     async fn set_source(&self, source: AlarmSource) -> Result<AlarmSettingView, ServerError> {
@@ -444,6 +567,16 @@ impl<R: Runtime> Ports for AppPorts<'_, R> {
         let _alarm_operation = host.alarm_operation.lock().await;
         match action {
             GateAction::Release => {
+                // The Hub reconnected since the check began: it stays held
+                // for the check that asked for (`hub_changed`).
+                let now = self
+                    .app
+                    .state::<ProvisionalGateState>()
+                    .hub_epoch
+                    .load(Ordering::SeqCst);
+                if now != self.hub_epoch {
+                    return;
+                }
                 service.release();
                 if !host.exiting.load(std::sync::atomic::Ordering::SeqCst) {
                     alarm::after_hub_connect(&host, &alarm).await;
@@ -481,12 +614,12 @@ fn publish<R: Runtime>(app: &AppHandle<R>, status: GateStatus) {
 /// At launch, before the provisional Engine's first resume: holds it when
 /// anything could judge beside it, until the first check (from [`start`]).
 pub fn hold_at_launch<R: Runtime>(app: &AppHandle<R>) {
-    let ports = AppPorts { app };
+    let ports = AppPorts::new(app);
     let state = app.state::<ProvisionalGateState>();
     let status = tauri::async_runtime::block_on(async {
         let setting = ports.setting().await;
         let mut gate = state.gate.lock().await;
-        let action = gate.check(&setting, None, None);
+        let action = gate.check(&setting, None, None, None);
         if let (GateAction::Hold(reason), Ok(service)) = (action, app.state::<AlarmState>().get()) {
             // Nothing runs yet: the hold only keeps the first resume off.
             let _ = service.hold(reason).await;
@@ -504,7 +637,7 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
             let status = {
                 let state = app.state::<ProvisionalGateState>();
                 let mut gate = state.gate.lock().await;
-                check(&mut gate, &AppPorts { app: &app }).await
+                check(&mut gate, &AppPorts::new(&app)).await
             };
             publish(&app, status);
             app.state::<ProvisionalGateState>().wake.notified().await;
@@ -528,7 +661,7 @@ pub async fn server_alarm_gate_recheck<R: Runtime>(
 ) -> Result<GateStatus, String> {
     let status = {
         let mut gate = state.gate.lock().await;
-        check(&mut gate, &AppPorts { app: &app }).await
+        check(&mut gate, &AppPorts::new(&app)).await
     };
     publish(&app, status.clone());
     Ok(status)
@@ -541,7 +674,7 @@ pub async fn set_source<R: Runtime>(
 ) -> Result<AlarmSettingView, ServerError> {
     let state = app.state::<ProvisionalGateState>();
     let mut gate = state.gate.lock().await;
-    let answer = switch(&mut gate, &AppPorts { app }, source).await;
+    let answer = switch(&mut gate, &AppPorts::new(app), source).await;
     publish(app, gate.status());
     answer
 }
@@ -556,7 +689,7 @@ pub async fn server_alarm_source_revert<R: Runtime>(
 ) -> Result<AlarmSettingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
     let mut gate = state.gate.lock().await;
-    let answer = revert(&mut gate, &AppPorts { app: &app }).await;
+    let answer = revert(&mut gate, &AppPorts::new(&app)).await;
     publish(&app, gate.status());
     answer.map_err(Guarded::Inner)
 }
