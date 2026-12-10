@@ -50,6 +50,7 @@ use super::wire::{
     AppliedDefinitions, Change, Condition, EngineStatus, EventRow, Snapshot, StatusUpdate,
     StreamMessage,
 };
+use crate::alarm_setting::AlarmSource;
 use crate::http_client::REQUEST_TIMEOUT;
 use crate::ids::{AlarmConnectionId, InstanceId};
 use crate::relay::same_hub_id;
@@ -152,6 +153,10 @@ pub struct MirrorStatus {
     pub last_received_ms: Option<u64>,
     /// Why, when not live (never carries the key).
     pub reason: Option<String>,
+    /// The server's stored alarm source (#480 P6b-2b, design §7): a
+    /// terminal shows the server's mirror only under `alarmServer`. A
+    /// change is published as a new state (same mirror generation).
+    pub alarm_source: AlarmSource,
 }
 
 /// A condition with the `ackMode` of its definition, as the definition has
@@ -292,6 +297,7 @@ impl AlarmMirror {
                 current: false,
                 last_received_ms: None,
                 reason: None,
+                alarm_source: AlarmSource::default(),
             },
             mirror: None,
             tx: Some(tx),
@@ -320,6 +326,16 @@ impl AlarmMirror {
 
     pub(crate) fn status(&self) -> MirrorStatus {
         self.shared.lock().status.clone()
+    }
+
+    /// The server's stored alarm source; a change goes to every subscriber
+    /// as a new state (the mirror and its generation stay).
+    pub(crate) fn set_source(&self, source: AlarmSource) {
+        let mut inner = self.shared.lock();
+        if inner.status.alarm_source != source {
+            inner.status.alarm_source = source;
+            inner.send_status();
+        }
     }
 
     /// The last published mirror of this generation (current or not).
