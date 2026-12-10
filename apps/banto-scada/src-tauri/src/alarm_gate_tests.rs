@@ -222,7 +222,7 @@ fn the_status_keeps_the_wire_shape_the_webview_reads() {
 struct Fake {
     source: StdMutex<AlarmSource>,
     read: StdMutex<Result<AlarmDefinitions, ServerError>>,
-    unacked: Result<usize, String>,
+    unacked: Result<Option<usize>, String>,
     calls: StdMutex<Vec<String>>,
 }
 
@@ -231,7 +231,7 @@ impl Fake {
         Self {
             source: StdMutex::new(source),
             read: StdMutex::new(read),
-            unacked: Ok(0),
+            unacked: Ok(Some(0)),
             calls: StdMutex::new(Vec::new()),
         }
     }
@@ -268,7 +268,7 @@ impl Ports for Fake {
         })
     }
 
-    async fn hold_and_count(&self, reason: &str) -> Result<usize, String> {
+    async fn hold_and_count(&self, reason: &str) -> Result<Option<usize>, String> {
         self.calls
             .lock()
             .unwrap()
@@ -332,7 +332,7 @@ async fn the_switch_counts_the_unacked_only_after_the_stop_and_goes_through_with
 #[tokio::test]
 async fn unacked_left_after_the_stop_put_the_provisional_source_back_and_refuse() {
     let mut fake = Fake::new(AlarmSource::Provisional, not_applied());
-    fake.unacked = Ok(2);
+    fake.unacked = Ok(Some(2));
     let mut gate = running(&fake).await;
     let error = switch(&mut gate, &fake, AlarmSource::AlarmServer)
         .await
@@ -362,6 +362,26 @@ async fn unacked_left_after_the_stop_put_the_provisional_source_back_and_refuse(
     assert_eq!(error.code, ErrorCode::ProvisionalUnackedRemain);
     assert_eq!(error.unacked_count, None);
     assert_eq!(fake.source(), AlarmSource::Provisional);
+}
+
+#[tokio::test]
+async fn a_held_engine_is_not_counted_and_the_switch_goes_through() {
+    // The alarm server judged, so the Engine was held: its old unacked
+    // cannot be acknowledged and does not block the switch (#551).
+    let mut fake = Fake::new(AlarmSource::Provisional, applied("p"));
+    fake.unacked = Ok(None);
+    let mut gate = Gate::default();
+    check(&mut gate, &fake).await;
+    assert_eq!(gate.status().gate, ProvisionalGate::AlarmServerJudging);
+    fake.calls();
+    switch(&mut gate, &fake, AlarmSource::AlarmServer)
+        .await
+        .unwrap();
+    assert_eq!(fake.source(), AlarmSource::AlarmServer);
+    assert_eq!(
+        fake.calls(),
+        ["source AlarmServer", "hold and count switchPending"]
+    );
 }
 
 #[tokio::test]

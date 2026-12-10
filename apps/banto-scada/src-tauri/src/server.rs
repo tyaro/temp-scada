@@ -787,7 +787,8 @@ pub async fn server_alarm_setting_get(
 /// alarm source is [`server_alarm_source_set`], which keeps the key. The
 /// key is never returned, logged or put in an error.
 #[tauri::command]
-pub async fn server_alarm_server_save(
+pub async fn server_alarm_server_save<R: Runtime>(
+    app: AppHandle<R>,
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
     url: String,
@@ -797,34 +798,49 @@ pub async fn server_alarm_server_save(
     mode.require_editor().map_err(Guarded::Mode)?;
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
-    host.save_alarm_server(&url, certificate_fingerprint, &read_key)
-        .map_err(Guarded::Inner)
+    let saved = host
+        .save_alarm_server(&url, certificate_fingerprint, &read_key)
+        .map_err(Guarded::Inner)?;
+    // The provisional Engine follows the new connection (or its removal) at
+    // once, not only once the mirror reaches it (#551).
+    crate::alarm_gate::request_check(&app);
+    Ok(saved)
 }
 
 /// Removes the alarm server's connection and its read key.
 #[tauri::command]
-pub async fn server_alarm_server_remove(
+pub async fn server_alarm_server_remove<R: Runtime>(
+    app: AppHandle<R>,
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
 ) -> Result<AlarmSettingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
-    host.remove_alarm_server().map_err(Guarded::Inner)
+    let saved = host.remove_alarm_server().map_err(Guarded::Inner)?;
+    // The provisional Engine follows the new connection (or its removal) at
+    // once, not only once the mirror reaches it (#551).
+    crate::alarm_gate::request_check(&app);
+    Ok(saved)
 }
 
 /// Reads the saved connection's read key again and applies it under the
 /// saved connection id (a key the credential store could not give at
 /// startup, `alarm_key_unreadable`). Takes no new id and writes nothing.
 #[tauri::command]
-pub async fn server_alarm_server_reapply(
+pub async fn server_alarm_server_reapply<R: Runtime>(
+    app: AppHandle<R>,
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
 ) -> Result<(), Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
-    host.reapply_alarm_server().map_err(Guarded::Inner)
+    host.reapply_alarm_server().map_err(Guarded::Inner)?;
+    // The provisional Engine follows the new connection (or its removal) at
+    // once, not only once the mirror reaches it (#551).
+    crate::alarm_gate::request_check(&app);
+    Ok(())
 }
 
 /// Stores the alarm source (`provisional` / `alarmServer`); the connection

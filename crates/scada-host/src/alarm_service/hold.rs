@@ -52,12 +52,20 @@ impl AlarmService {
     /// counts the unacked occurrences its store keeps for the monitored
     /// Project: the switch to the alarm server is refused while any is left
     /// (design §7 ②). Counted only after the stop, so an occurrence raised
-    /// while stopping is counted too.
-    pub async fn hold_and_count_unacked(&self, reason: &str) -> Result<usize, AlarmServiceError> {
+    /// while stopping is counted too. Counted only when the Engine was
+    /// running until this hold (`None` otherwise): a held or never-started
+    /// Engine cannot acknowledge, and the alarm server already judges then
+    /// (#551, owner's decision).
+    pub async fn hold_and_count_unacked(
+        &self,
+        reason: &str,
+    ) -> Result<Option<usize>, AlarmServiceError> {
         let mut active = self.active.lock().await;
+        let was_running = active.runtime.is_some();
         let held = self.hold_locked(&mut active, reason).await;
         let counted = match held {
-            Ok(()) => self.unacked_locked().await,
+            Ok(()) if was_running => self.unacked_locked().await.map(Some),
+            Ok(()) => Ok(None),
             Err(error) => Err(error),
         };
         let _ = self.lagged.send(());
@@ -134,9 +142,10 @@ mod tests {
         let id = uuid::Uuid::now_v7().to_string();
         std::fs::write(&path, serde_json::to_vec(&project(&id)).unwrap()).unwrap();
         let service = AlarmService::open(&dir).await.unwrap();
+        // Never started: nothing is counted.
         assert_eq!(
             service.hold_and_count_unacked("alarmServer").await.unwrap(),
-            0
+            None
         );
         service.release();
         assert!(matches!(
@@ -159,7 +168,12 @@ mod tests {
         // Stopped first, then counted: the raised occurrence is unacked.
         assert_eq!(
             service.hold_and_count_unacked("alarmServer").await.unwrap(),
-            1
+            Some(1)
+        );
+        // Already held (it cannot acknowledge): not counted again (#551).
+        assert_eq!(
+            service.hold_and_count_unacked("alarmServer").await.unwrap(),
+            None
         );
         let held = service.snapshot().await.unwrap();
         assert_eq!(held.status, "alarmServer");

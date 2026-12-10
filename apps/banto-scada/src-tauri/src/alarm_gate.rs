@@ -279,7 +279,8 @@ pub(crate) trait Ports {
     async fn read(&self) -> Result<AlarmDefinitions, ServerError>;
     async fn set_source(&self, source: AlarmSource) -> Result<AlarmSettingView, ServerError>;
     /// Holds the Engine, then counts its unacked (after the stop).
-    async fn hold_and_count(&self, reason: &str) -> Result<usize, String>;
+    /// `None` when the Engine was not running until this hold.
+    async fn hold_and_count(&self, reason: &str) -> Result<Option<usize>, String>;
     async fn act(&self, action: GateAction);
     fn project(&self) -> Option<String>;
 }
@@ -300,7 +301,9 @@ pub(crate) async fn check(gate: &mut Gate, ports: &impl Ports) -> GateStatus {
 /// Stores the alarm source. To `alarmServer` from `provisional` (§7 ①②):
 /// stored, the Engine held and stopped, then its unacked counted; any left
 /// (or not countable) puts `provisional` back and refuses with
-/// `provisional_unacked_remain`.
+/// `provisional_unacked_remain`. Counted only when the Engine was running
+/// until the switch: a held one (the alarm server judges) is not counted
+/// (#551, owner's decision).
 pub(crate) async fn switch(
     gate: &mut Gate,
     ports: &impl Ports,
@@ -318,8 +321,8 @@ pub(crate) async fn switch(
     let counted = ports.hold_and_count(SWITCH_PENDING).await;
     gate.switched();
     let left = match counted {
-        Ok(0) => return Ok(view),
-        Ok(count) => Some(count as u64),
+        Ok(None | Some(0)) => return Ok(view),
+        Ok(Some(count)) => Some(count as u64),
         Err(_) => None,
     };
     let back = ports.set_source(AlarmSource::Provisional).await;
@@ -419,10 +422,10 @@ impl<R: Runtime> Ports for AppPorts<'_, R> {
             .await
     }
 
-    async fn hold_and_count(&self, reason: &str) -> Result<usize, String> {
+    async fn hold_and_count(&self, reason: &str) -> Result<Option<usize>, String> {
         let Ok(service) = self.app.state::<AlarmState>().get().cloned() else {
             // No provisional Engine on this terminal: nothing is left.
-            return Ok(0);
+            return Ok(None);
         };
         let host = self.app.state::<NativeHost>();
         let _alarm_operation = host.alarm_operation.lock().await;
