@@ -62,17 +62,27 @@
 //! copy as its reader's, replaced only at the start and after Runtime's Hub
 //! connection (`operation::apply_hub_record`).
 //!
+//! #480 P6b-2a: the alarm server's connection and the alarm source are the
+//! embedded core's setting (alarm server connection design §3.4, §7):
+//! `server_alarm_setting_get` / `server_alarm_server_save` /
+//! `server_alarm_server_remove` / `server_alarm_source_set` /
+//! `server_alarm_status` (Editor only, `not_embedded` on a shared
+//! terminal). The read key is passed once as the save's argument and kept
+//! in the Windows credential store (`temp-scada-alarm-read`, account = the
+//! connection id); no command returns or logs it.
+//!
 //! PR-R3: the server's Hub reader is the saved Hub record of the server's
 //! terminal ([`ServerHost::set_hub_reader`], given by
 //! `operation::give_server_reader`), and Runtime reads its values through
 //! the server's values relay (`runtime_read_start`).
 use scada_host::operation_write::{HubQuery, NoServer, WriteRelay};
 use scada_server::{
-    load_connection_setting, AdvertiseSetup, CertificateFingerprint, ConnectionMode,
-    ConnectionSetting, EmbeddedHost, HostPaths, HubReader, HubWriter, LanApplied, LanListen,
-    NoServiceHost, PairingCancel, PairingId, PairingView, PendingPairing, ServerError, ServiceId,
-    SharedKeys, TagoutState, TerminalClient, TerminalId, TerminalInfo, TerminalPairings,
-    TerminalServerState, TerminalServerStatus, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
+    load_connection_setting, AdvertiseSetup, AlarmKeyStore, AlarmServerStatus, AlarmSettingView,
+    AlarmSource, CertificateFingerprint, ConnectionMode, ConnectionSetting, EmbeddedHost,
+    HostPaths, HubReader, HubWriter, LanApplied, LanListen, NoServiceHost, PairingCancel,
+    PairingId, PairingView, PendingPairing, ServerError, ServiceId, SharedKeys, TagoutState,
+    TerminalClient, TerminalId, TerminalInfo, TerminalPairings, TerminalServerState,
+    TerminalServerStatus, WindowsAlarmKeys, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -111,6 +121,7 @@ impl ServerHost {
         Self::launch_advertising(
             terminal_dir,
             Arc::new(WindowsTerminalKeys),
+            Arc::new(WindowsAlarmKeys),
             DEFAULT_LOOPBACK_PORT,
             Some(AdvertiseSetup::platform()),
         )
@@ -124,12 +135,29 @@ impl ServerHost {
         keys: SharedKeys,
         port: u16,
     ) -> Self {
-        Self::launch_advertising(terminal_dir, keys, port, None)
+        Self::launch_with_alarm_keys(
+            terminal_dir,
+            keys,
+            Arc::new(scada_server::MemoryAlarmKeys::default()),
+            port,
+        )
+    }
+
+    /// [`Self::launch_with`] with the alarm server's key store (tests).
+    #[cfg(test)]
+    pub fn launch_with_alarm_keys(
+        terminal_dir: Result<PathBuf, &'static str>,
+        keys: SharedKeys,
+        alarm_keys: Arc<dyn AlarmKeyStore>,
+        port: u16,
+    ) -> Self {
+        Self::launch_advertising(terminal_dir, keys, alarm_keys, port, None)
     }
 
     fn launch_advertising(
         terminal_dir: Result<PathBuf, &'static str>,
         keys: SharedKeys,
+        alarm_keys: Arc<dyn AlarmKeyStore>,
         port: u16,
         advertise: Option<AdvertiseSetup>,
     ) -> Self {
@@ -144,7 +172,16 @@ impl ServerHost {
                     host.set_advertise(setup);
                 }
                 let pairings = TerminalPairings::new(dir.clone(), keys.clone());
-                tauri::async_runtime::block_on(host.start_services(keys, port));
+                tauri::async_runtime::block_on(async {
+                    host.start_services(keys, port).await;
+                    // The saved alarm setting (#480 P6b-2a); a shared terminal
+                    // runs no server and has none.
+                    if host.core().is_some() {
+                        if let Err(error) = host.use_alarm_keys(alarm_keys) {
+                            eprintln!("the alarm server setting was not applied: {error}");
+                        }
+                    }
+                });
                 Self {
                     lan_serving: AtomicBool::new(host.lan_url().is_some()),
                     host: RwLock::new(Some(host)),
@@ -693,4 +730,76 @@ pub async fn server_lan_certificate_regenerate<R: Runtime>(
     };
     let _ = app.emit(STATUS_CHANGED_EVENT, ());
     Ok(fingerprint)
+}
+
+/// The alarm server's connection setting and the alarm source of the
+/// embedded core (#480 P6b-2a). Never the read key: `keyStored` only.
+#[tauri::command]
+pub async fn server_alarm_setting_get(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+) -> Result<AlarmSettingView, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+    host.alarm_setting().map_err(Guarded::Inner)
+}
+
+/// Saves the alarm server's URL, fingerprint (https only) and read key
+/// under a new connection id; the mirror switches at once. The key is
+/// required on every save (a new id needs its key); changing only the
+/// alarm source is [`server_alarm_source_set`], which keeps the key. The
+/// key is never returned, logged or put in an error.
+#[tauri::command]
+pub async fn server_alarm_server_save(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+    url: String,
+    certificate_fingerprint: Option<CertificateFingerprint>,
+    read_key: String,
+) -> Result<AlarmSettingView, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+    host.save_alarm_server(&url, certificate_fingerprint, &read_key)
+        .map_err(Guarded::Inner)
+}
+
+/// Removes the alarm server's connection and its read key.
+#[tauri::command]
+pub async fn server_alarm_server_remove(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+) -> Result<AlarmSettingView, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+    host.remove_alarm_server().map_err(Guarded::Inner)
+}
+
+/// Stores the alarm source (`provisional` / `alarmServer`); the connection
+/// and its key are kept. Only stored and shown until P6b-5.
+#[tauri::command]
+pub async fn server_alarm_source_set(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+    source: AlarmSource,
+) -> Result<AlarmSettingView, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+    host.set_alarm_source(source).map_err(Guarded::Inner)
+}
+
+/// The mirror's state and the alarm server's `status/detail`, as the
+/// embedded core sees them.
+#[tauri::command]
+pub async fn server_alarm_status(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+) -> Result<AlarmServerStatus, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+    host.alarm_status().await.map_err(Guarded::Inner)
 }

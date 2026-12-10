@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { Modal } from "@banto/ui";
   import ServerLanSection from "./ServerLanSection.svelte";
+  import AlarmServerSection from "./AlarmServerSection.svelte";
   import ServerDiscovery from "./ServerDiscovery.svelte";
   import PairingApprovalSection from "./PairingApprovalSection.svelte";
   import PairingRequestSection from "./PairingRequestSection.svelte";
@@ -55,6 +56,9 @@
    * （`PairingRequestSection`）で登録し、server の端末は承認待ちの一覧
    * （`PairingApprovalSection`）で承認する。A5 で登録の符号の発行・符号の登録の欄と、
    * serviceId・証明書の指紋の手入力の欄を外した（申し込みで受けたものを読むだけで出す）。
+   *
+   * #480 P6b-2a: server の端末の Editor では警報サーバーの接続と警報の元の欄
+   * （`AlarmServerSection`）。共有の端末には出さない。
    *
    * S9b-5c（§6 の 7）: server が今 Hub へ書けるか（共有の端末も server の答え）と、
    * server の端末では中継の記録（`relay.db`）の新しい行を読むだけで出す。
@@ -428,6 +432,10 @@
         {settings}
         {onrefresh}
       />
+    {/if}
+
+    {#if embedded && settings?.alarmServer}
+      <AlarmServerSection {open} host={settings.alarmServer} />
     {/if}
 
     {#if embedded}

@@ -20,6 +20,10 @@
  */
 
 import { reasonText, type ServerWriter } from "../../lib/operation";
+import {
+  createAlarmServerSettingHost,
+  type AlarmServerSettingHost,
+} from "./alarm-server-setting";
 import { createDiscoveryHost, type DiscoveryHost } from "./discovery";
 import { createFirewallHost, type FirewallHost } from "./firewall";
 
@@ -251,6 +255,8 @@ export interface ServerSettingsHost {
   firewall?: FirewallHost;
   /** 番号を見比べる登録の申し込み（段階 3 A2）。無ければ出さない。 */
   pairing?: PairingHost;
+  /** 警報サーバーの接続と警報の元（server の端末、#480 P6b-2a）。無ければ出さない。 */
+  alarmServer?: AlarmServerSettingHost;
 }
 
 /** 端末の側の申し込みの段階（Rust の `PairingPhase`）。 */
@@ -388,6 +394,7 @@ export function createServerSettingsHost(invoke: Invoke): ServerSettingsHost {
     discovery: createDiscoveryHost(invoke),
     firewall: createFirewallHost(invoke),
     pairing: createPairingHost(invoke),
+    alarmServer: createAlarmServerSettingHost(invoke),
   };
 }
 
