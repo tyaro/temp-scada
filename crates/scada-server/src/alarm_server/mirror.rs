@@ -123,6 +123,9 @@ pub enum MirrorState {
     /// The read key was refused (401/403, close 1008); waits for another
     /// setting.
     AlarmKeyInvalid,
+    /// The setting is saved but its read key is not in the credential
+    /// store (#480 P6b-2a); waits for the setting to be saved again.
+    AlarmKeyMissing,
     /// The alarm server is for another Hub than the one the server relays
     /// (or the server has no Hub id yet).
     AlarmHubMismatch,
@@ -719,6 +722,12 @@ async fn connect(
     connection: &AlarmConnection,
     hub: &mut watch::Receiver<Option<String>>,
 ) {
+    if connection.target.read_key_missing() {
+        return shared.set(
+            MirrorState::AlarmKeyMissing,
+            Some(AlarmClientError::KeyMissing.to_string()),
+        );
+    }
     let client = match AlarmServerClient::new(connection.target.clone()) {
         Ok(client) => client.with_timeout(timing.request_timeout),
         Err(e) => return shared.set(MirrorState::InvalidSetting, Some(e.to_string())),
@@ -898,6 +907,7 @@ async fn session(
 fn failed(shared: &Shared, error: &AlarmClientError, otherwise: MirrorState) -> Next {
     let (state, next) = match error {
         AlarmClientError::KeyInvalid => (MirrorState::AlarmKeyInvalid, Next::Halt),
+        AlarmClientError::KeyMissing => (MirrorState::AlarmKeyMissing, Next::Halt),
         AlarmClientError::InvalidSetting(_) => (MirrorState::InvalidSetting, Next::Halt),
         AlarmClientError::CertificateMismatch => (MirrorState::CertificateMismatch, Next::Retry),
         AlarmClientError::Unreachable(_) => (MirrorState::Unreachable, Next::Retry),

@@ -174,7 +174,11 @@ pub struct AlarmAppliedVersion {
 pub(crate) fn alarm_error(error: AlarmClientError) -> ServerError {
     let message = error.to_string();
     match error {
-        AlarmClientError::KeyInvalid => ServerError::new(ErrorCode::AlarmKeyInvalid, message),
+        // A saved setting without its stored key is told as the key's
+        // refusal: the remedy is the same (save the key again).
+        AlarmClientError::KeyInvalid | AlarmClientError::KeyMissing => {
+            ServerError::new(ErrorCode::AlarmKeyInvalid, message)
+        }
         AlarmClientError::CertificateMismatch => {
             ServerError::new(ErrorCode::AlarmCertificateMismatch, message)
         }

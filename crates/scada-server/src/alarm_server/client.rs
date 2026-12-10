@@ -62,9 +62,11 @@ pub(crate) const RECONNECT_MAX: Duration = Duration::from_secs(30);
 const CLOSE_POLICY_VIOLATION: u16 = 1008;
 
 /// The read key `al_…` (scope `alarm.read`). `Debug` does not show it, and
-/// it is only ever written into the `Authorization` header.
+/// it is only ever written into the `Authorization` header. A saved setting
+/// whose key is not in the credential store holds [`ReadKey::missing`]: no
+/// read-key request is sent ([`AlarmClientError::KeyMissing`]).
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct ReadKey(String);
+pub(crate) struct ReadKey(Option<String>);
 
 impl ReadKey {
     /// A key that can be sent as `Bearer <key>`: not empty, visible ASCII
@@ -76,11 +78,21 @@ impl ReadKey {
                 "the alarm server read key must be non-empty visible ASCII".into(),
             ));
         }
-        Ok(Self(key))
+        Ok(Self(Some(key)))
+    }
+
+    /// No key is stored for the saved setting (#480 P6b-2a).
+    pub(crate) fn missing() -> Self {
+        Self(None)
+    }
+
+    pub(crate) fn is_missing(&self) -> bool {
+        self.0.is_none()
     }
 
     fn bearer(&self) -> Result<HeaderValue, AlarmClientError> {
-        let mut value = HeaderValue::from_str(&format!("Bearer {}", self.0)).map_err(|_| {
+        let key = self.0.as_deref().ok_or(AlarmClientError::KeyMissing)?;
+        let mut value = HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| {
             AlarmClientError::InvalidSetting("the read key is not a valid header value".into())
         })?;
         value.set_sensitive(true);
@@ -180,6 +192,11 @@ impl AlarmServerTarget {
     pub(crate) fn fingerprint(&self) -> Option<CertificateFingerprint> {
         self.fingerprint
     }
+
+    /// No read key is stored for this setting.
+    pub(crate) fn read_key_missing(&self) -> bool {
+        self.read_key.is_missing()
+    }
 }
 
 /// Why a read of the alarm server failed. No variant carries the key.
@@ -191,6 +208,10 @@ pub(crate) enum AlarmClientError {
     /// the stream closed with 1008: the key is revoked or lost
     /// `alarm.read`. Not retried until the setting is saved again.
     KeyInvalid,
+    /// The setting is saved but its read key is not in the credential
+    /// store (#480 P6b-2a); nothing was sent. Waits for the setting to be
+    /// saved again.
+    KeyMissing,
     /// The TLS pin refused the certificate; nothing was sent.
     CertificateMismatch,
     /// No connection, or no answer in time.
@@ -219,6 +240,9 @@ impl fmt::Display for AlarmClientError {
         match self {
             Self::InvalidSetting(message) => write!(f, "invalid alarm server setting: {message}"),
             Self::KeyInvalid => f.write_str("the alarm server refused the read key"),
+            Self::KeyMissing => f.write_str(
+                "no read key is stored for the alarm server setting; save the setting with its key again",
+            ),
             Self::CertificateMismatch => f.write_str(
                 "the alarm server presented another certificate than the configured fingerprint; nothing was sent",
             ),
@@ -251,7 +275,10 @@ impl AlarmClientError {
         match self {
             Self::Closed { retry, .. } => *retry,
             Self::Unreachable(_) | Self::Malformed(_) | Self::Upstream { .. } => true,
-            Self::InvalidSetting(_) | Self::KeyInvalid | Self::CertificateMismatch => false,
+            Self::InvalidSetting(_)
+            | Self::KeyInvalid
+            | Self::KeyMissing
+            | Self::CertificateMismatch => false,
         }
     }
 
