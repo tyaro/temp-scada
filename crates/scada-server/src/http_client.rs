@@ -48,12 +48,13 @@ use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::WebSocketStream;
 use url::{Host, Url};
 
+use crate::alarm_server::mirror::MirrorEvent;
 use crate::api::{IdentityResponse, ServerEvent, StatusResponse};
-use crate::client::{EventStream, ServerClient, ValueStream};
+use crate::client::{AlarmEvents, EventStream, ServerClient, ValueStream};
 use crate::error::{ErrorBody, ErrorCode, ServerError};
 use crate::http::{
-    CLOSE_UNKNOWN_TERMINAL, EVENTS_PATH, HUB_CATALOG_PATH, HUB_READ_PATH, IDENTITY_PATH,
-    SEND_TIMEOUT, STATUS_PATH, TAGOUT_CHECK_PATH, TAGOUT_HISTORY_PATH, TAGOUT_PATH,
+    ALARMS_STREAM_PATH, CLOSE_UNKNOWN_TERMINAL, EVENTS_PATH, HUB_CATALOG_PATH, HUB_READ_PATH,
+    IDENTITY_PATH, SEND_TIMEOUT, STATUS_PATH, TAGOUT_CHECK_PATH, TAGOUT_HISTORY_PATH, TAGOUT_PATH,
     TAGOUT_PLACE_PATH, TAGOUT_REMOVE_PATH, VALUES_PATH, WRITES_PATH,
 };
 use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
@@ -240,6 +241,7 @@ impl HttpClient {
 impl ServerClient for HttpClient {
     type Events = HttpEvents;
     type Values = HttpValues;
+    type Alarms = HttpAlarms;
 
     async fn status(&self) -> Result<StatusResponse, ServerError> {
         self.bounded(self.verified_status()).await
@@ -320,6 +322,16 @@ impl ServerClient for HttpClient {
         let key = self.key.as_ref().ok_or_else(unknown_terminal)?;
         let stream = self.bounded(self.open_socket(key, VALUES_PATH)).await?;
         Ok(HttpValues {
+            stream: Some(stream),
+        })
+    }
+
+    async fn alarms(&self) -> Result<HttpAlarms, ServerError> {
+        let key = self.key.as_ref().ok_or_else(unknown_terminal)?;
+        let stream = self
+            .bounded(self.open_socket(key, ALARMS_STREAM_PATH))
+            .await?;
+        Ok(HttpAlarms {
             stream: Some(stream),
         })
     }
@@ -534,6 +546,55 @@ impl EventStream for HttpEvents {
                 Message::Text(text) => {
                     return serde_json::from_str(text.as_str()).map(Some).map_err(|e| {
                         ServerError::new(ErrorCode::Internal, format!("bad event: {e}"))
+                    });
+                }
+                Message::Close(frame) => {
+                    self.stream = None;
+                    let revoked =
+                        frame.is_some_and(|f| f.code == CloseCode::from(CLOSE_UNKNOWN_TERMINAL));
+                    return if revoked {
+                        Err(unknown_terminal())
+                    } else {
+                        Ok(None)
+                    };
+                }
+                Message::Binary(_) | Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
+            }
+        }
+    }
+}
+
+/// The alarm subscription over HTTP (#480 P6b-1b). Ends like the events:
+/// `None` at a normal close, `unknown_terminal` at close 4401.
+#[derive(Debug)]
+pub struct HttpAlarms {
+    stream: Option<WebSocketStream<Box<dyn Io>>>,
+}
+
+impl AlarmEvents for HttpAlarms {
+    async fn next_event(&mut self) -> Result<Option<MirrorEvent>, ServerError> {
+        loop {
+            let Some(stream) = self.stream.as_mut() else {
+                return Ok(None);
+            };
+            let message = match stream.next().await {
+                Some(Ok(message)) => message,
+                Some(Err(e)) => {
+                    self.stream = None;
+                    return Err(unreachable(e));
+                }
+                None => {
+                    self.stream = None;
+                    return Err(ServerError::new(
+                        ErrorCode::Unreachable,
+                        "the alarm subscription closed without a close frame",
+                    ));
+                }
+            };
+            match message {
+                Message::Text(text) => {
+                    return serde_json::from_str(text.as_str()).map(Some).map_err(|e| {
+                        ServerError::new(ErrorCode::Internal, format!("bad alarm frame: {e}"))
                     });
                 }
                 Message::Close(frame) => {

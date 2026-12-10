@@ -6,6 +6,7 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
+use crate::alarm_server::mirror::{MirrorEvent, MirrorSubscription};
 use crate::api::{ServerEvent, StatusResponse};
 use crate::core::{Shared, Subscription};
 use crate::error::{ErrorBody, ErrorCode, ServerError};
@@ -22,6 +23,7 @@ use crate::values::{self, ValuesMessage, ValuesRequest, ValuesSession};
 pub trait ServerClient: Send + Sync {
     type Events: EventStream;
     type Values: ValueStream;
+    type Alarms: AlarmEvents;
 
     /// `GET /api/v1/status`.
     fn status(&self) -> impl Future<Output = Result<StatusResponse, ServerError>> + Send;
@@ -84,6 +86,21 @@ pub trait ServerClient: Send + Sync {
     /// terminal wants, a snapshot then changes, relayed from the server's
     /// one Hub subscription (PR-R2). It starts with a snapshot of no tags.
     fn values(&self) -> impl Future<Output = Result<Self::Values, ServerError>> + Send;
+
+    /// The server's alarm mirror (#480 P6b-1b, design §5.1): the state
+    /// first, then the snapshot if there is one, then changes, statuses
+    /// and states. A terminal that falls behind gets a fresh state and
+    /// snapshot, never a gap. Server to terminal only.
+    fn alarms(&self) -> impl Future<Output = Result<Self::Alarms, ServerError>> + Send;
+}
+
+/// One terminal's alarm subscription ([`ServerClient::alarms`]).
+pub trait AlarmEvents: Send {
+    /// The next frame; `None` when the server ended the subscription (it
+    /// stopped).
+    fn next_event(
+        &mut self,
+    ) -> impl Future<Output = Result<Option<MirrorEvent>, ServerError>> + Send;
 }
 
 /// One values subscription.
@@ -131,6 +148,7 @@ impl InProcessClient {
 impl ServerClient for InProcessClient {
     type Events = InProcessEvents;
     type Values = InProcessValues;
+    type Alarms = InProcessAlarms;
 
     async fn status(&self) -> Result<StatusResponse, ServerError> {
         wire_result(self.shared.status())
@@ -180,6 +198,26 @@ impl ServerClient for InProcessClient {
 
     async fn values(&self) -> Result<InProcessValues, ServerError> {
         wire_error(values::open(&self.shared)).map(|session| InProcessValues { session })
+    }
+
+    async fn alarms(&self) -> Result<InProcessAlarms, ServerError> {
+        wire_error(self.shared.subscribe_alarms()).map(|inner| InProcessAlarms { inner })
+    }
+}
+
+/// The alarm subscription in process: every frame passes through its JSON
+/// form, like over HTTP.
+#[derive(Debug)]
+pub struct InProcessAlarms {
+    inner: MirrorSubscription,
+}
+
+impl AlarmEvents for InProcessAlarms {
+    async fn next_event(&mut self) -> Result<Option<MirrorEvent>, ServerError> {
+        match self.inner.next().await {
+            Some(event) => through_wire(&event).map(Some),
+            None => Ok(None),
+        }
     }
 }
 

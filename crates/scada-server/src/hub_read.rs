@@ -356,6 +356,13 @@ pub(crate) struct HubSide {
     // The link and the reader's epoch, sent under the slot's lock at every
     // change, for the values relay (PR-R2).
     link_now: watch::Sender<LinkNow>,
+    // The last `hub_id` the link named, for the alarm mirror's check
+    // (#480 P6b-1b): a link of the same reader that is lost keeps it, so a
+    // short Hub outage does not drop the alarms; another Hub named
+    // replaces it. A new reader ([`set_reader`]: the Hub removed, or its
+    // connection setting changed) clears it to `None` (#543 owner): the
+    // mirror then serves nothing until the new link names its `hub_id`.
+    hub_id_now: watch::Sender<Option<String>>,
 }
 
 impl Default for HubSide {
@@ -367,6 +374,7 @@ impl Default for HubSide {
                 epoch: 0,
             })
             .0,
+            hub_id_now: watch::channel(None).0,
         }
     }
 }
@@ -446,6 +454,11 @@ impl HubSide {
         self.link_now.subscribe()
     }
 
+    /// Follows the last `hub_id` the link named (the alarm mirror's check).
+    pub(crate) fn hub_id_watch(&self) -> watch::Receiver<Option<String>> {
+        self.hub_id_now.subscribe()
+    }
+
     /// The reader of now and its epoch, unpinned: a subscription follows
     /// the stored record like the reader does.
     pub(crate) fn reader(&self) -> Option<(Arc<dyn HubReader>, u64)> {
@@ -458,6 +471,15 @@ impl HubSide {
             link: slot.link.clone(),
             epoch: slot.epoch,
         });
+        if let Some(id) = &slot.link.hub_id {
+            self.hub_id_now.send_if_modified(|now| {
+                let changed = now.as_deref() != Some(id.as_str());
+                if changed {
+                    *now = Some(id.clone());
+                }
+                changed
+            });
+        }
     }
 
     /// Starts one read (a watch's status read or a whole query): the
@@ -484,7 +506,8 @@ impl HubSide {
 
 /// Replaces the reader: the generation advances, and a watch starts for a
 /// new reader on the current Tokio runtime (none without a runtime; the
-/// queries still keep the link).
+/// queries still keep the link). The alarm mirror's `hub_id` is cleared
+/// until the new link names one.
 pub(crate) fn set_reader(shared: &Arc<Shared>, reader: Option<Arc<dyn HubReader>>) {
     if shared.running().is_err() {
         return;
@@ -506,6 +529,8 @@ pub(crate) fn set_reader(shared: &Arc<Shared>, reader: Option<Arc<dyn HubReader>
         generation: slot.link.generation + 1,
     };
     slot.reader = reader;
+    // Another setting (or none): the Hub named before is not this one's.
+    side.hub_id_now.send_if_modified(|now| now.take().is_some());
     side.publish(&slot);
     let _ = shared.change(StateChange::Hub {
         hub: slot.link.clone(),

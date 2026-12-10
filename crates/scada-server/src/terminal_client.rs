@@ -4,9 +4,12 @@
 //! [`crate::EmbeddedHost::server_client`] and asks it outside the host's
 //! lock.
 
-use crate::client::{InProcessClient, InProcessValues, ServerClient, ValueStream};
+use crate::alarm_server::mirror::MirrorEvent;
+use crate::client::{
+    AlarmEvents, InProcessAlarms, InProcessClient, InProcessValues, ServerClient, ValueStream,
+};
 use crate::error::ServerError;
-use crate::http_client::{HttpClient, HttpValues};
+use crate::http_client::{HttpAlarms, HttpClient, HttpValues};
 use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
 use crate::relay::{WriteRequest, WriteResult};
 use crate::tagout::{CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck};
@@ -79,10 +82,37 @@ impl TerminalClient {
         }
     }
 
+    /// The alarm mirror (#480 P6b-1b), in process or over WebSocket.
+    pub async fn alarms(&self) -> Result<TerminalAlarms, ServerError> {
+        match self {
+            Self::Embedded(client) => client.alarms().await.map(TerminalAlarms::Embedded),
+            Self::Shared(client) => client
+                .alarms()
+                .await
+                .map(|alarms| TerminalAlarms::Shared(Box::new(alarms))),
+        }
+    }
+
     pub async fn tag_history(&self, limit: u32) -> Result<Vec<TagEvent>, ServerError> {
         match self {
             Self::Embedded(client) => client.tag_history(limit).await,
             Self::Shared(client) => client.tag_history(limit).await,
+        }
+    }
+}
+
+/// The alarm subscription of [`TerminalClient`].
+#[derive(Debug)]
+pub enum TerminalAlarms {
+    Embedded(InProcessAlarms),
+    Shared(Box<HttpAlarms>),
+}
+
+impl AlarmEvents for TerminalAlarms {
+    async fn next_event(&mut self) -> Result<Option<MirrorEvent>, ServerError> {
+        match self {
+            Self::Embedded(alarms) => alarms.next_event().await,
+            Self::Shared(alarms) => alarms.next_event().await,
         }
     }
 }
