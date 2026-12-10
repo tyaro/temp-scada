@@ -479,12 +479,14 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         (
             "server_alarm_definitions_apply",
             json!({"fileId": 1, "connectionId": "0190a0b0-0000-7000-8000-000000000001",
-                   "applied": null, "hash": "h", "generation": 1}),
+                   "hubId": "hub-1", "applied": null, "projectId": "p1", "hash": "h",
+                   "generation": 1}),
         ),
         (
             "server_alarm_definitions_takeover",
             json!({"fileId": 1, "connectionId": "0190a0b0-0000-7000-8000-000000000001",
-                   "applied": null, "hash": "h", "generation": 1}),
+                   "hubId": "hub-1", "applied": null, "projectId": "p1", "hash": "h",
+                   "generation": 1}),
         ),
         ("server_tagout_reconcile", json!({"note": "照合した"})),
         ("server_tagout_restore", json!({})),

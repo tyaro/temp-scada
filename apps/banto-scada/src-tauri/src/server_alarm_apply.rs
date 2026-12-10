@@ -222,10 +222,12 @@ pub fn plan_takeover(
     sending: &Sending,
     applied: Option<&AppliedBasis>,
     connection_id: AlarmConnectionId,
+    hub_id: &str,
 ) -> Result<AlarmDefinitionsTakeover, ApplyRefusal> {
     match applied {
         Some(basis) if basis.project_id != sending.project_id => Ok(AlarmDefinitionsTakeover {
             connection_id,
+            hub_id: hub_id.to_owned(),
             from_project_id: basis.project_id.clone(),
             project_id: sending.project_id.clone(),
             revision: 1,
@@ -242,6 +244,7 @@ pub fn plan_takeover(
 pub fn is_sent(
     read: &AlarmDefinitions,
     connection_id: AlarmConnectionId,
+    hub_id: &str,
     project_id: &str,
     revision: u64,
     hash: &str,
@@ -249,6 +252,7 @@ pub fn is_sent(
     // Read under the connection the request went to: a server configured
     // since then says nothing of it (#549 Codex).
     read.connection_id == connection_id
+        && scada_server::same_hub_id(&read.hub_id, hub_id)
         && matches!(&read.state, AlarmDefinitionsState::Applied(v)
         if v.project_id == project_id && v.revision == revision && v.hash == hash)
 }
@@ -384,6 +388,7 @@ fn request_of(
     project_id: &str,
     hash: &str,
     connection_id: AlarmConnectionId,
+    hub_id: &str,
     applied: Option<&AppliedBasis>,
     takeover: bool,
 ) -> Result<Request, Skip> {
@@ -393,7 +398,7 @@ fn request_of(
         return Err(refused(ApplyRefusal::ProjectChanged));
     }
     if takeover {
-        return plan_takeover(&sending, applied, connection_id)
+        return plan_takeover(&sending, applied, connection_id, hub_id)
             .map(Request::Takeover)
             .map_err(refused);
     }
@@ -403,6 +408,7 @@ fn request_of(
             precondition,
         } => Ok(Request::Put(AlarmDefinitionsPut {
             connection_id,
+            hub_id: hub_id.to_owned(),
             project_id: sending.project_id,
             revision,
             hash: sending.hash,
@@ -424,6 +430,7 @@ async fn apply<R: Runtime>(
     session: State<'_, ServerAlarmSessionState>,
     file_id: u64,
     connection_id: AlarmConnectionId,
+    hub_id: String,
     applied: Option<AppliedBasis>,
     project_id: String,
     hash: String,
@@ -444,6 +451,7 @@ async fn apply<R: Runtime>(
         &project_id,
         &hash,
         connection_id,
+        &hub_id,
         applied.as_ref(),
         takeover,
     ) {
@@ -467,12 +475,19 @@ async fn apply<R: Runtime>(
     let (answer, sent) = match &request {
         Request::Put(put) => (
             client.alarm_definitions_put(put, &token).await,
-            (put.connection_id, &put.project_id, put.revision, &put.hash),
+            (
+                put.connection_id,
+                &put.hub_id,
+                &put.project_id,
+                put.revision,
+                &put.hash,
+            ),
         ),
         Request::Takeover(over) => (
             client.alarm_definitions_takeover(over, &token).await,
             (
                 over.connection_id,
+                &over.hub_id,
                 &over.project_id,
                 over.revision,
                 &over.hash,
@@ -485,7 +500,7 @@ async fn apply<R: Runtime>(
             // Never sent again: read what is applied now.
             let read = client.alarm_definitions().await.ok();
             Ok(match read {
-                Some(read) if is_sent(&read, sent.0, sent.1, sent.2, sent.3) => {
+                Some(read) if is_sent(&read, sent.0, sent.1, sent.2, sent.3, sent.4) => {
                     ApplyOutcome::AppliedWithoutAnswer { definitions: read }
                 }
                 read => ApplyOutcome::NotAppliedWithoutAnswer { definitions: read },
@@ -518,6 +533,7 @@ pub async fn server_alarm_definitions_apply<R: Runtime>(
     session: State<'_, ServerAlarmSessionState>,
     file_id: u64,
     connection_id: AlarmConnectionId,
+    hub_id: String,
     applied: Option<AppliedBasis>,
     project_id: String,
     hash: String,
@@ -531,6 +547,7 @@ pub async fn server_alarm_definitions_apply<R: Runtime>(
         session,
         file_id,
         connection_id,
+        hub_id,
         applied,
         project_id,
         hash,
@@ -553,6 +570,7 @@ pub async fn server_alarm_definitions_takeover<R: Runtime>(
     session: State<'_, ServerAlarmSessionState>,
     file_id: u64,
     connection_id: AlarmConnectionId,
+    hub_id: String,
     applied: Option<AppliedBasis>,
     project_id: String,
     hash: String,
@@ -566,6 +584,7 @@ pub async fn server_alarm_definitions_takeover<R: Runtime>(
         session,
         file_id,
         connection_id,
+        hub_id,
         applied,
         project_id,
         hash,

@@ -212,6 +212,8 @@ function applyArgs(request: AlarmApplyRequest): Record<string, unknown> {
   return {
     fileId: request.fileId,
     connectionId: request.definitions.connectionId,
+    // 確かめた Hub。同じ接続のまま Hub が替わったら送らない（#549 オーナー）。
+    hubId: request.definitions.hubId,
     applied: appliedBasisOf(request.definitions),
     projectId: request.projectId,
     hash: request.hash,

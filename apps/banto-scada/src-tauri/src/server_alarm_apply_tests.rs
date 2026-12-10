@@ -148,7 +148,7 @@ fn the_revision_follows_the_applied_version() {
         plan_put(&sending, Some(&other)),
         PutPlan::Refused(ApplyRefusal::OtherProject)
     );
-    let takeover = plan_takeover(&sending, Some(&other), id(1)).unwrap();
+    let takeover = plan_takeover(&sending, Some(&other), id(1), "hub-1").unwrap();
     assert_eq!(
         (
             takeover.revision,
@@ -159,11 +159,11 @@ fn the_revision_follows_the_applied_version() {
         "another Project: the takeover from it, with 1"
     );
     assert_eq!(
-        plan_takeover(&sending, Some(&basis(&sending, 4, "x")), id(1)),
+        plan_takeover(&sending, Some(&basis(&sending, 4, "x")), id(1), "hub-1"),
         Err(ApplyRefusal::NotOtherProject)
     );
     assert_eq!(
-        plan_takeover(&sending, None, id(1)),
+        plan_takeover(&sending, None, id(1), "hub-1"),
         Err(ApplyRefusal::NotOtherProject)
     );
 }
@@ -233,7 +233,7 @@ fn a_saved_project_changed_since_the_confirmation_is_not_sent() {
     let picked = pick(&project());
     let pid = picked.sending.as_ref().unwrap().project_id.clone();
     let hash = picked.sending.as_ref().unwrap().hash.clone();
-    let outcome = request_of(picked, &pid, "the-hash-shown", id(1), None, false);
+    let outcome = request_of(picked, &pid, "the-hash-shown", id(1), "hub-1", None, false);
     assert!(matches!(
         outcome,
         Err(Skip::Refused(ApplyRefusal::ProjectChanged))
@@ -241,14 +241,22 @@ fn a_saved_project_changed_since_the_confirmation_is_not_sent() {
     // Another Project with the same definitions (#549 Codex): the hash
     // alone does not tell it, the confirmed Project id does.
     for takeover in [false, true] {
-        let outcome = request_of(pick(&project()), "another", &hash, id(1), None, takeover);
+        let outcome = request_of(
+            pick(&project()),
+            "another",
+            &hash,
+            id(1),
+            "hub-1",
+            None,
+            takeover,
+        );
         assert!(matches!(
             outcome,
             Err(Skip::Refused(ApplyRefusal::ProjectChanged))
         ));
     }
     let picked = pick(&project());
-    match request_of(picked, &pid, &hash, id(1), None, false) {
+    match request_of(picked, &pid, &hash, id(1), "hub-1", None, false) {
         Ok(Request::Put(put)) => {
             assert_eq!((put.revision, put.connection_id), (1, id(1)));
             assert_eq!(put.definitions.len(), 2);
@@ -260,15 +268,17 @@ fn a_saved_project_changed_since_the_confirmation_is_not_sent() {
 #[test]
 fn an_unanswered_apply_counts_only_when_the_sent_version_is_read_back() {
     let read = applied("p1", 3, "h");
-    assert!(is_sent(&read, id(1), "p1", 3, "h"));
-    assert!(!is_sent(&read, id(1), "p1", 2, "h"));
-    assert!(!is_sent(&read, id(1), "p1", 3, "other"));
-    assert!(!is_sent(&read, id(1), "p2", 3, "h"));
+    assert!(is_sent(&read, id(1), "hub-1", "p1", 3, "h"));
+    assert!(!is_sent(&read, id(1), "hub-1", "p1", 2, "h"));
+    assert!(!is_sent(&read, id(1), "hub-1", "p1", 3, "other"));
+    assert!(!is_sent(&read, id(1), "hub-1", "p2", 3, "h"));
     let mut none = read.clone();
     none.state = AlarmDefinitionsState::NotApplied;
-    assert!(!is_sent(&none, id(1), "p1", 3, "h"));
+    assert!(!is_sent(&none, id(1), "hub-1", "p1", 3, "h"));
     // Read from another connection than the request's (#549 Codex).
-    assert!(!is_sent(&read, id(2), "p1", 3, "h"));
+    assert!(!is_sent(&read, id(2), "hub-1", "p1", 3, "h"));
+    // Read from another Hub under the same connection (#549 owner).
+    assert!(!is_sent(&read, id(1), "hub-2", "p1", 3, "h"));
 }
 
 fn login(connection: AlarmConnectionId, can_define: bool) -> AlarmLogin {

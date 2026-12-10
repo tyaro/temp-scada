@@ -44,6 +44,7 @@ describe("alarmDefinitionsApplyPort", () => {
     const args = {
       fileId: 7,
       connectionId: "c1",
+      hubId: APPLIED.hubId,
       applied: {
         etag: '"h-3-ab"',
         projectId: "p0",

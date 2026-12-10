@@ -51,6 +51,9 @@ pub enum AlarmApplyPrecondition {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AlarmDefinitionsPut {
     pub connection_id: AlarmConnectionId,
+    /// The Hub id of the `GET` the screen showed: sent only while the
+    /// server still relays that Hub (#549 owner).
+    pub hub_id: String,
     pub project_id: String,
     pub revision: u64,
     /// The hash of `definitions` the terminal computed (passed through).
@@ -65,6 +68,8 @@ pub struct AlarmDefinitionsPut {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AlarmDefinitionsTakeover {
     pub connection_id: AlarmConnectionId,
+    /// As [`AlarmDefinitionsPut::hub_id`].
+    pub hub_id: String,
     pub from_project_id: String,
     pub project_id: String,
     pub revision: u64,
@@ -296,10 +301,21 @@ fn definitions_path(hub_id: &str, takeover: bool) -> Result<String, ServerError>
 async fn checked(
     shared: &Shared,
     connection_id: AlarmConnectionId,
+    confirmed_hub: &str,
 ) -> Result<(super::mirror::AlarmConnection, String), ServerError> {
     let connection = shared.alarm_connection_of(connection_id)?;
     source_is_alarm_server(shared)?;
     let hub_id = relayed_hub(shared)?;
+    // The Hub the screen confirmed (the `GET`): another Hub under the same
+    // connection is not the one the person checked (#549 owner).
+    if !same_hub_id(&hub_id, confirmed_hub) {
+        return Err(ServerError::new(
+            ErrorCode::HubMismatch,
+            format!(
+                "the server relays the Hub {hub_id}, the screen confirmed {confirmed_hub}; nothing was sent"
+            ),
+        ));
+    }
     let detail = AlarmServerClient::new(connection.target.clone())
         .map_err(alarm_error)?
         .with_timeout(SESSION_UPSTREAM_TIMEOUT)
@@ -359,12 +375,13 @@ fn relayed_hub(shared: &Shared) -> Result<String, ServerError> {
 async fn send(
     shared: &Shared,
     connection_id: AlarmConnectionId,
+    confirmed_hub: &str,
     token: &AlarmSessionToken,
     takeover: bool,
     headers: Vec<(reqwest::header::HeaderName, String)>,
     body: Vec<u8>,
 ) -> Result<AlarmDefinitionsApplied, ServerError> {
-    let (connection, hub_id) = checked(shared, connection_id).await?;
+    let (connection, hub_id) = checked(shared, connection_id, confirmed_hub).await?;
     let path = definitions_path(&hub_id, takeover)?;
     let method = if takeover {
         reqwest::Method::POST
@@ -436,6 +453,7 @@ pub(crate) async fn put(
     send(
         shared,
         request.connection_id,
+        &request.hub_id,
         token,
         false,
         vec![header],
@@ -464,6 +482,7 @@ pub(crate) async fn takeover(
     send(
         shared,
         request.connection_id,
+        &request.hub_id,
         token,
         true,
         vec![(reqwest::header::IF_MATCH, request.if_match.clone())],

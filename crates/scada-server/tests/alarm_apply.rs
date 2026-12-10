@@ -79,6 +79,7 @@ fn put_of(
 ) -> AlarmDefinitionsPut {
     AlarmDefinitionsPut {
         connection_id,
+        hub_id: HUB_A.into(),
         project_id: "p1".into(),
         revision: 2,
         hash: "hash-from-the-host".into(),
@@ -94,6 +95,7 @@ fn if_match(etag: &str) -> AlarmApplyPrecondition {
 fn takeover_of(connection_id: AlarmConnectionId) -> AlarmDefinitionsTakeover {
     AlarmDefinitionsTakeover {
         connection_id,
+        hub_id: HUB_A.into(),
         from_project_id: "p0".into(),
         project_id: "p1".into(),
         revision: 1,
@@ -430,6 +432,30 @@ async fn another_hub_on_the_alarm_server_sends_nothing() {
         .alarm_definitions_put(&put_of(connection, if_match("\"e\"")), &token())
         .await
         .expect("applied");
+}
+
+#[tokio::test]
+async fn a_hub_other_than_the_one_the_screen_confirmed_sends_nothing() {
+    // #549 owner: the same connection, the relayed Hub (and the alarm
+    // server's) changed since the screen's `GET`.
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, _hub, connection) = configured(&fake).await;
+    let client = TerminalClient::Embedded(core.client());
+    let mut put = put_of(connection, AlarmApplyPrecondition::NoneApplied);
+    put.hub_id = "hub-confirmed-before".into();
+    let error = client
+        .alarm_definitions_put(&put, &token())
+        .await
+        .expect_err("another Hub");
+    assert_eq!(error.code, ErrorCode::HubMismatch);
+    let mut over = takeover_of(connection);
+    over.hub_id = "hub-confirmed-before".into();
+    let error = client
+        .alarm_definitions_takeover(&over, &token())
+        .await
+        .expect_err("another Hub");
+    assert_eq!(error.code, ErrorCode::HubMismatch);
+    assert!(fake.relayed().is_empty(), "nothing sent");
 }
 
 #[tokio::test]
