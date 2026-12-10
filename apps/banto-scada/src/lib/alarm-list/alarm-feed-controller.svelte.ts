@@ -10,6 +10,7 @@ import type { AlarmFeed } from "../project-file-service";
  * Editor（App）と Runtime の窓が同じものを使う（警報設計 §5.2・Runtime モード設計 §6-4）。
  *
  * - feed が変わるたびに購読し直す。change は mirror に当て、追えないときは取り直す。
+ *   mirror は feed ごとに新しくする（暫定 Engine と server の写しで位置の数え方が違う、#480 P6b-2b）。
  * - 購読に失敗したら `subscribeError` を持ち、間隔を延ばしながら張り直す。`refresh()` でもすぐ試す。
  *   その間も snapshot は取る（一覧・帯は出す）が、張り直せるまで上端は「変化を受け取れません」のまま。
  * - 張れた（張り直せた）後は、その後に取り始めた snapshot を受け取るまで「再同期中」にする
@@ -28,7 +29,6 @@ export function createAlarmFeedController(options: {
   /** ブザー停止の失敗など、利用者へ知らせる文。 */
   onerror: (message: string) => void;
 }) {
-  const mirror = new AlarmMirror();
   let queue: AlarmRefreshQueue<AlarmSnapshot> | null = null;
   let snapshot = $state<AlarmSnapshot | null>(null);
   let readError = $state<string | null>(null);
@@ -68,6 +68,7 @@ export function createAlarmFeedController(options: {
   $effect(() => {
     const feed = options.feed();
     if (!feed) return;
+    const mirror = new AlarmMirror();
     /**
      * 購読が張れた時点で始まっていた読取の数。これより後に始まった読取の結果を
      * 受け取ったら同期できた（張れるまでは無限大で、どの結果でも終わらない）。

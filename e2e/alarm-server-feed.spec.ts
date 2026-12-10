@@ -1,0 +1,217 @@
+import { test, expect, type Page } from "@playwright/test";
+import sample from "../examples/process.project.json" with { type: "json" };
+import { openProject } from "./helpers/project-files";
+
+// scada-server の警報の写しを一覧に出す（#480 P6b-2b、警報サーバー接続の設計 §5.1）。
+// 端末の host の代わりに、テスト用のエントリーで `server_alarm_*` の invoke と event を
+// 偽物にし、製品の `serverAlarmFeed` を App の `alarmFeed` に渡す。
+test.use({ timezoneId: "Asia/Tokyo" });
+
+const PROJECT = sample.manifest.projectId;
+const TEMP = sample.alarms.definitions[0].id;
+const PUMP = sample.alarms.definitions[1].id;
+const START = sample.operatorFrame.startScreenId;
+const ALARM_BUTTON = "0199f6ab-0000-7000-8000-000000000991";
+
+async function serverFeedEntry(page: Page) {
+  await page.route("**/src/main.ts*", async (route) => {
+    const response = await route.fetch();
+    const original = await response.text();
+    const mount =
+      /mount\(App,\s*\{\s*target:\s*document\.getElementById\("app"\)\s*\}\);/;
+    expect(original).toMatch(mount);
+    const injected = `
+      const { serverAlarmFeed } = await import("/src/lib/server-alarm-feed.ts");
+      const handlers = new Map();
+      const state = {
+        snapshot: { source: "alarmServer", status: null, connected: false, error: null,
+                    mirror: null, buzzer: "quiet", buzzerSound: null },
+        history: [],
+        queries: [],
+      };
+      const fire = (name, payload) => {
+        for (const handler of handlers.get(name) ?? []) handler({ payload });
+      };
+      const invoke = async (command, args) => {
+        if (command === "server_alarm_snapshot") return state.snapshot;
+        if (command === "server_alarm_history") {
+          state.queries.push(args.query);
+          return { connectionId: "c", historyId: "h", events: state.history, nextBefore: null };
+        }
+        if (command === "server_alarm_buzzer_silence") return "quiet";
+        throw new Error("unexpected " + command);
+      };
+      const listen = async (name, handler) => {
+        const set = handlers.get(name) ?? new Set();
+        set.add(handler);
+        handlers.set(name, set);
+        return () => set.delete(handler);
+      };
+      window.__serverAlarm = {
+        setSnapshot(snapshot) { state.snapshot = snapshot; fire("server_alarm_lagged", null); },
+        emit(change) { fire("server_alarm_changed", change); },
+        setHistory(rows) { state.history = rows; },
+        queries: () => state.queries,
+      };
+      mount(App, {target: document.getElementById("app"), props: {alarmFeed: serverAlarmFeed(invoke, listen)}});`;
+    await route.fulfill({ response, body: original.replace(mount, injected) });
+  });
+}
+
+function project() {
+  const value = structuredClone(sample) as any;
+  value.screens
+    .find((screen: { id: string }) => screen.id === START)
+    .objects.push({
+      id: ALARM_BUTTON,
+      order: 991,
+      x: 700,
+      y: 480,
+      width: 140,
+      height: 40,
+      rotation: 0,
+      shape: {
+        type: "navButton",
+        target: { kind: "alarmList" },
+        label: "警報一覧",
+        fontSize: 16,
+        fill: "#334155",
+        textColor: "#f8fafc",
+      },
+    });
+  return value;
+}
+
+function condition(id: string, display: string, name: string, seq: number) {
+  return {
+    id,
+    display,
+    active: display.startsWith("active"),
+    acked: display !== "active_unacked" && display !== "returned_unacked",
+    occurrence: `occ-${seq}`,
+    recurrence: 0,
+    delay: null,
+    unavailable: null,
+    order_key: { generation: 1, seq },
+    occurred_at_ms: Date.UTC(2026, 11, 10, 0, 0, seq),
+    name,
+    message: `${name} の文`,
+    severity: "high",
+    ackMode: "manual",
+  };
+}
+
+function snapshot(conditions: unknown[]) {
+  return {
+    source: "alarmServer",
+    status: {
+      instanceId: "i",
+      mirrorGeneration: 1,
+      connectionId: "c",
+      state: "live",
+      hasMirror: true,
+      current: true,
+      lastReceivedMs: 1,
+      reason: null,
+      alarmSource: "alarmServer",
+    },
+    connected: true,
+    error: null,
+    mirror: {
+      session: { id: "server", generation: 1 },
+      seq: 0,
+      hubId: "hub",
+      engine: { state: "running" },
+      applied: {
+        project_id: PROJECT,
+        revision: sample.manifest.projectRevision,
+        hash: "h",
+        applied_at_ms: 1,
+        alarms: 2,
+      },
+      conditions,
+    },
+    buzzer: "ringing",
+    buzzerSound: { kind: "default", fallback: null },
+  };
+}
+
+const dialog = (page: Page) =>
+  page.getByRole("dialog", { name: "アラーム一覧" });
+const row = (page: Page, id: string) =>
+  dialog(page).locator(`[data-alarm-row="${id}"]`);
+
+test("the list shows the server's mirror, follows its changes and offers no ACK", async ({
+  page,
+}) => {
+  await serverFeedEntry(page);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  await openProject(page, {
+    name: "process.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(project())),
+  });
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  await page.evaluate(
+    (value) => (window as any).__serverAlarm.setSnapshot(value),
+    snapshot([
+      condition(PUMP, "active_unacked", "P-01 server", 1),
+      condition(TEMP, "active_acked", "T-01 server", 2),
+    ]),
+  );
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+
+  const rows = dialog(page).locator("[data-alarm-row]");
+  await expect(rows).toHaveCount(2);
+  await expect(row(page, PUMP)).toContainText("未確認（発生中）");
+  await expect(row(page, PUMP)).toContainText("P-01 server");
+  await expect(row(page, TEMP)).toContainText("発生中");
+  // ACK は P6b-3 まで無い。
+  await expect(row(page, PUMP).getByRole("checkbox")).toBeDisabled();
+  await expect(
+    dialog(page).getByRole("button", { name: "選んだ警報を ACK", exact: true }),
+  ).toBeDisabled();
+
+  // host が順序を当てた change: 次の連番で当たる。
+  await page.evaluate((change) => (window as any).__serverAlarm.emit(change), {
+    session: { id: "server", generation: 1 },
+    seq: 1,
+    conditions: {
+      [PUMP]: condition(PUMP, "returned_unacked", "P-01 server", 1),
+      [TEMP]: null,
+    },
+    engine: { state: "running" },
+    events: [],
+  });
+  await expect(rows).toHaveCount(1);
+  await expect(row(page, PUMP)).toContainText("復帰・未確認");
+
+  // 履歴は server 経由。新しい種類は kind のまま（名前の表は P6b-2c）。
+  await page.evaluate(
+    (rows) => (window as any).__serverAlarm.setHistory(rows),
+    [
+      {
+        seq: 8,
+        event_id: "e8",
+        wall_time_ms: Date.UTC(2026, 11, 10, 0, 1, 0),
+        kind: "definitionsApplied",
+        alarm_id: null,
+        project_id: PROJECT,
+        detail: {},
+      },
+    ],
+  );
+  await dialog(page).getByRole("tab", { name: "履歴" }).click();
+  const history = dialog(page).getByRole("table", { name: "警報の履歴" });
+  await expect(history.locator("[data-alarm-event]")).toHaveCount(1);
+  await expect(history.locator('[data-alarm-event="8"]')).toContainText(
+    "definitionsApplied",
+  );
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.queries()),
+  ).toEqual([expect.objectContaining({ limit: expect.any(Number) })]);
+});

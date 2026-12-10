@@ -72,6 +72,10 @@ export interface ProjectFileService {
     confirmedSwitchFrom?: string,
   ): Promise<AlarmApplyResult>;
   alarmFeed?: AlarmFeed;
+  /** scada-server の警報の写しの feed（#480 P6b-2b）。警報の元が `alarmServer` のとき使う。 */
+  serverAlarmFeed?: AlarmFeed;
+  /** server の警報の元（`provisional` / `alarmServer`）の見張り。 */
+  alarmSource?: import("./server-alarm-feed").AlarmSourceWatch;
 }
 
 /** The alarm host's snapshot and change events (alarm design §5.5). */
@@ -128,6 +132,8 @@ export interface AlarmHistoryQuery {
   readonly toMs: number | null;
   readonly kind: string | null;
   readonly limit: number;
+  /** 警報の id で絞る（server の写しの履歴だけ、§5.3。窓の欄は P6b-2c）。 */
+  readonly alarm?: string | null;
 }
 
 /** One alarm event (`scada_host::alarm_db::EventRead`). */

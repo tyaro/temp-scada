@@ -20,6 +20,9 @@ export interface AlarmConditionState {
   } | null;
   readonly occurredAtMs: number | null;
   readonly observation: unknown;
+  /** scada-server の写し（#480 P6b-2b）: この change の events が評価不能の間に変わった
+   * 印を付けた（`detail.changedWhileUnavailable`）。表示は P6b-2c。 */
+  readonly changedWhileUnavailable?: boolean;
 }
 
 /** Display information of an applied condition (`alarm_db::ConditionDisplay`). */
