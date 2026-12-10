@@ -82,6 +82,9 @@ pub struct ServerAlarmSnapshot {
     pub mirror: Option<ViewMirror>,
     pub buzzer: BuzzerStatus,
     pub buzzer_sound: Option<BuzzerSound>,
+    /// How often this terminal missed events with a kept mirror (#480
+    /// P6b-2c); the screen shows the gap once it is current again.
+    pub missed: u64,
 }
 
 /// The buzzer of the mirror and its pump's token.
@@ -255,6 +258,7 @@ pub fn server_alarm_snapshot(
         mirror: state.feed.view(),
         buzzer: service.map_or(BuzzerStatus::Quiet, |s| s.server_buzzer().status()),
         buzzer_sound: service.map(|s| s.buzzer_sound_now()),
+        missed: state.feed.missed(),
     }
 }
 

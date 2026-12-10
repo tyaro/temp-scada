@@ -332,11 +332,14 @@ fn a_reconnect_keeps_the_old_mirror_not_current_until_its_snapshot() {
     ));
     assert_eq!(terminal.feed.awaiting(), None);
     assert!(terminal.sounds().is_empty(), "the same ring set: nothing");
+    assert_eq!(terminal.feed.missed(), 0, "a reconnect is not a miss");
     // A lost order is this terminal's gap: resyncing, also after the end.
     terminal.on(change(47, vec![], vec![], vec![]));
     assert_eq!(terminal.feed.awaiting(), Some(Awaiting::Resyncing));
+    assert_eq!(terminal.feed.missed(), 1);
     terminal.feed.disconnected();
     assert_eq!(terminal.feed.awaiting(), Some(Awaiting::Resyncing));
+    assert_eq!(terminal.feed.missed(), 1, "one miss until the snapshot");
 }
 
 #[test]

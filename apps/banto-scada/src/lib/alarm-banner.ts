@@ -2,6 +2,10 @@ import type { AlarmSnapshot } from "./alarm-mirror";
 import type { AlarmSeverity } from "./alarms";
 import { conditionDisplay } from "./alarm-view";
 import type { AlarmBannerShape } from "./project";
+import {
+  isServerAlarmReason,
+  serverAlarmReasonText,
+} from "./server-alarm-reasons";
 
 /**
  * 最新の警報の帯の表示の導出（純関数）。仕様: docs/design/graphics/alarm-banner.md、
@@ -70,7 +74,28 @@ export const ALARM_STATUS_LABELS: Readonly<Record<string, string>> = {
 
 /** Engine 単位の評価不能の日本語ラベル。 */
 export const ALARM_ENGINE_UNAVAILABLE_LABELS: Readonly<Record<string, string>> =
-  { disconnected: "未接続", receiveLost: "受信の途絶" };
+  {
+    disconnected: "未接続",
+    receiveLost: "受信の途絶",
+    hubMismatch: "別の Hub",
+  };
+
+/**
+ * Engine 単位の評価不能の理由の文。scada-server の写しの理由（`terminal.*` など）は
+ * 2 段の文（`server-alarm-reasons.ts`）、ほかは今のラベル。
+ */
+export function engineUnavailableText(
+  snapshot: AlarmSnapshot | null,
+  key: string,
+): string {
+  return isServerAlarmReason(key)
+    ? serverAlarmReasonText(key, snapshot?.server?.lastReceivedMs ?? null)
+    : labelOf(ALARM_ENGINE_UNAVAILABLE_LABELS, key);
+}
+
+/** 写しが無い・Engine が動いていない理由が、scada-server の写しの理由か。 */
+export const serverUnmonitored = (snapshot: AlarmSnapshot): boolean =>
+  isServerAlarmReason(snapshot.status);
 
 /** condition 単位の評価不能の理由（§4.5 の enum 順。同数のときの主な理由の順）。 */
 export const ALARM_UNAVAILABLE_REASONS = [
@@ -177,6 +202,12 @@ export function alarmBannerView(
   });
   if (!snapshot)
     return fixed("stopped", "警報 停止中（警報の状態を受け取っていません）");
+  // scada-server の写しが届かない・取り直し中: 止まったのではなく見えていない（§5.1）。
+  if (serverUnmonitored(snapshot))
+    return fixed(
+      "unmonitored",
+      `警報 監視できていません（${engineUnavailableText(snapshot, snapshot.status)}）`,
+    );
   if (snapshot.status !== "running" || !snapshot.engine)
     return fixed(
       "stopped",
@@ -186,7 +217,7 @@ export function alarmBannerView(
   if (engine.unavailable)
     return fixed(
       "unmonitored",
-      `警報 監視できていません（${labelOf(ALARM_ENGINE_UNAVAILABLE_LABELS, engine.unavailable)}）`,
+      `警報 監視できていません（${engineUnavailableText(snapshot, engine.unavailable)}）`,
     );
   if (
     snapshot.monitored?.projectId !== projectId ||

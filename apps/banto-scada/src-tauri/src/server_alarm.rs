@@ -179,6 +179,9 @@ pub struct ServerAlarmFeed {
     view_seq: u64,
     /// The buzzer's own sequence (each step is the next one).
     buzzer_seq: u64,
+    /// How often this terminal missed events with a kept mirror (#480
+    /// P6b-2c): the screen tells the user to check the history.
+    missed: u64,
 }
 
 impl Default for ServerAlarmFeed {
@@ -190,6 +193,7 @@ impl Default for ServerAlarmFeed {
             view_generation: 0,
             view_seq: 0,
             buzzer_seq: 0,
+            missed: 0,
         }
     }
 }
@@ -219,6 +223,12 @@ impl ServerAlarmFeed {
     /// snapshot was applied).
     pub fn awaiting(&self) -> Option<Awaiting> {
         self.awaiting
+    }
+
+    /// How often this terminal missed events while it kept a mirror (a
+    /// `resync` or a lost order; once until the next snapshot).
+    pub fn missed(&self) -> u64 {
+        self.missed
     }
 
     /// The kept mirror at the screen's position (none before a snapshot);
@@ -312,6 +322,12 @@ impl ServerAlarmFeed {
 
     /// The kept mirror is no longer current until the next snapshot.
     fn await_again(&mut self, reason: Awaiting) {
+        if reason == Awaiting::Resyncing
+            && self.mirror.is_some()
+            && self.awaiting != Some(Awaiting::Resyncing)
+        {
+            self.missed += 1;
+        }
         self.awaiting = Some(if self.mirror.is_some() {
             reason
         } else {

@@ -7,6 +7,8 @@ import {
   ALARM_UNAVAILABLE_LABELS,
   SEVERITY_RANK,
   alarmOrderOf,
+  engineUnavailableText,
+  serverUnmonitored,
   formatAlarmBannerTime,
   labelOf,
   newerFirst,
@@ -52,6 +54,8 @@ export interface AlarmListRow {
   /** condition 単位の評価不能の理由（§4.5）。無ければ null。 */
   unavailable: string | null;
   unavailableText: string;
+  /** scada-server の写し: 評価不能の間に変わった（§5.1、change の events の印）。 */
+  changedWhileUnavailable: boolean;
 }
 
 export interface AlarmListCurrent {
@@ -94,12 +98,16 @@ export function alarmListCurrent(
   if (context.readError)
     return stopped(`警報の状態を取得できません（${context.readError}）`);
   if (!snapshot) return stopped("警報の状態を受け取っていません");
+  if (serverUnmonitored(snapshot))
+    return stopped(
+      `監視できていません（${engineUnavailableText(snapshot, snapshot.status)}）`,
+    );
   if (snapshot.status !== "running" || !snapshot.engine)
     return stopped(
       `警報の Engine が動いていません（${labelOf(ALARM_STATUS_LABELS, snapshot.status)}）`,
     );
 
-  const notices: string[] = [];
+  const notices: string[] = [...serverEngineNotices(snapshot)];
   if (snapshot.historyWriteFailure)
     notices.push(
       `履歴に書けません（未記録 ${snapshot.historyWriteFailure.unrecordedEvents} 件）。書けるようになるまで ACK できません。`,
@@ -121,7 +129,7 @@ export function alarmListCurrent(
 
   const engine = snapshot.engine;
   const engineRow = engine.unavailable
-    ? `監視できていません（${labelOf(ALARM_ENGINE_UNAVAILABLE_LABELS, engine.unavailable)}）`
+    ? `監視できていません（${engineUnavailableText(snapshot, engine.unavailable)}）`
     : null;
   const displays = snapshot.applied?.displays ?? {};
   const rows: (AlarmListRow & { order: ReturnType<typeof alarmOrderOf> })[] =
@@ -153,6 +161,7 @@ export function alarmListCurrent(
         condition.unavailable === null
           ? ""
           : labelOf(ALARM_UNAVAILABLE_LABELS, condition.unavailable),
+      changedWhileUnavailable: condition.changedWhileUnavailable === true,
       order: alarmOrderOf(id, condition),
     });
   }
@@ -169,6 +178,33 @@ export function alarmListCurrent(
     rows: rows.map(({ order: _order, ...row }) => row),
     canAck: !snapshot.historyWriteFailure,
   };
+}
+
+/** 評価不能の間に変わった行の印（§5.1）と、その説明（title）。 */
+export const CHANGED_WHILE_UNAVAILABLE = {
+  mark: "監視できない間に変化",
+  title:
+    "評価できない間に状態が変わりました。その間の値の動きは確かめられていません。",
+} as const;
+
+/**
+ * 警報サーバーの Engine の状態の案内（scada-server の写しだけ、§5.1）。行は残す。
+ * - `reconciling`: 再起動などの後、初期値を照らし合わせている。
+ * - `store_error`: 警報サーバーが履歴に書けない。
+ */
+export function serverEngineNotices(snapshot: AlarmSnapshot): string[] {
+  const engine = snapshot.server?.engine;
+  if (!engine) return [];
+  const notices: string[] = [];
+  if (engine.state === "reconciling")
+    notices.push(
+      `警報サーバー: 初期値の照合中${engine.pendingReconcile !== null ? `（残り ${engine.pendingReconcile} 件）` : ""}。照合が終わるまで表示が変わることがあります。`,
+    );
+  if (engine.storeError !== null)
+    notices.push(
+      `警報サーバー: 履歴に書けません（${engine.storeError}）。書けるようになるまで記録が残りません。`,
+    );
+  return notices;
 }
 
 /** 選んだ行の回（condition id ごと）。選んだ時の回を持つ。 */
@@ -282,6 +318,7 @@ export const ALARM_EVENT_KINDS: readonly [string, string][] = [
   ["engineUnavailableStarted", "監視不能の開始"],
   ["engineUnavailableEnded", "監視不能の終了"],
   ["ended", "終了"],
+  ["definitionsApplied", "定義の適用"],
   ["engineStarted", "Engine 開始"],
   ["engineStopped", "Engine 停止"],
   ["projectSwitched", "Project の切替"],
@@ -319,6 +356,24 @@ export interface AlarmHistoryRow {
   sourceTime: string;
   /** 確認者・理由など。 */
   note: string;
+  /** 行の警報の id（無ければ空）。 */
+  alarmId: string;
+  /** scada-server の履歴で、行の Project が今の適用と違う・不明（§5.3）。 */
+  otherProject: boolean;
+}
+
+/** §5.3 の「別の Project／不明」。 */
+export const OTHER_PROJECT_TEXT = "別の Project／不明";
+
+/**
+ * 履歴の行を出す文脈（scada-server の履歴だけ）。今の適用の Project と、その表示の情報
+ * （行に表示の情報が無いので、同じ Project の行は今の名前で引く）。
+ */
+export interface AlarmHistoryContext {
+  readonly projectId: string | null;
+  readonly displays?: Readonly<
+    Record<string, import("./alarm-mirror").AlarmConditionDisplay>
+  >;
 }
 
 function formatValue(value: unknown): string {
@@ -329,8 +384,25 @@ function formatValue(value: unknown): string {
 }
 
 /** 履歴の 1 件の行。 */
-export function alarmHistoryRow(read: AlarmEventRead): AlarmHistoryRow {
-  const { event, display } = read;
+export function alarmHistoryRow(
+  read: AlarmEventRead,
+  context: AlarmHistoryContext | null = null,
+): AlarmHistoryRow {
+  const { event } = read;
+  // scada-server の行（projectId を持つ）: Project が今の適用と同じときだけ今の名前で引く。
+  // 警報の行は Project が不明（null）でも印を付ける。警報の id の無い行（適用・Engine の
+  // 監視不能など）は、別の Project と分かるときだけ。
+  const serverRow = read.projectId !== undefined;
+  const otherProject =
+    serverRow &&
+    (read.projectId === null
+      ? event.conditionId !== null
+      : read.projectId !== (context?.projectId ?? null));
+  const display =
+    read.display ??
+    (serverRow && !otherProject && event.conditionId !== null
+      ? (context?.displays?.[event.conditionId] ?? null)
+      : null);
   const detail = (event.detail ?? {}) as Record<string, unknown>;
   const judgement =
     detail.judgement && typeof detail.judgement === "object"
@@ -350,6 +422,7 @@ export function alarmHistoryRow(read: AlarmEventRead): AlarmHistoryRow {
             : labelOf(ALARM_STATUS_LABELS, reason),
     );
   if (detail.unacked === true) notes.push("未確認のまま");
+  if (otherProject) notes.push(OTHER_PROJECT_TEXT);
   const source =
     typeof judgement.sourceTimestampMs === "number"
       ? formatAlarmBannerTime(judgement.sourceTimestampMs)
@@ -366,6 +439,8 @@ export function alarmHistoryRow(read: AlarmEventRead): AlarmHistoryRow {
     value: formatValue(judgement.value),
     sourceTime: source,
     note: notes.join("・"),
+    alarmId: event.conditionId ?? "",
+    otherProject,
   };
 }
 
@@ -400,4 +475,60 @@ export function alarmHistoryQuery(
       limit: ALARM_HISTORY_PAGE,
     },
   };
+}
+
+/**
+ * 続きをたどる間に警報サーバーの履歴が作り直された案内（§5.3）。`reading` は先頭から
+ * 読み直している（失敗したら失敗の文は別に出す）、`reread` は読み直せた。
+ */
+export type AlarmHistoryReplaced = "reading" | "reread" | null;
+
+export function alarmHistoryReplacedText(
+  state: AlarmHistoryReplaced,
+): string | null {
+  if (!state) return null;
+  const base = "警報サーバーの履歴が作り直されました（復元など）。";
+  return state === "reread" ? `${base}先頭から読み直しました。` : base;
+}
+
+/** `datetime-local`（秒まで）の値。`up` は秒に切り上げる（終了は未満なので）。 */
+export function localDateTimeInput(ms: number, up = false): string {
+  const date = new Date(up ? Math.ceil(ms / 1000) * 1000 : ms);
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
+}
+
+/**
+ * この端末の取りこぼしの案内（オーナーの依頼、P6b-2c）。消すか履歴を開くまで残す。
+ * 新しい取りこぼし（`id` が進んだ）は、出している案内の間に足す（始まりは早い方）。
+ */
+export interface AlarmMissedNotice {
+  readonly seenId: number;
+  readonly shown: { readonly fromMs: number; readonly toMs: number } | null;
+}
+
+export function nextAlarmMissedNotice(
+  notice: AlarmMissedNotice,
+  missed:
+    | { readonly id: number; readonly fromMs: number; readonly toMs: number }
+    | null
+    | undefined,
+): AlarmMissedNotice {
+  if (!missed || missed.id === notice.seenId) return notice;
+  return {
+    seenId: missed.id,
+    shown: notice.shown
+      ? {
+          fromMs: Math.min(notice.shown.fromMs, missed.fromMs),
+          toMs: Math.max(notice.shown.toMs, missed.toMs),
+        }
+      : { fromMs: missed.fromMs, toMs: missed.toMs },
+  };
+}
+
+export function alarmMissedText(shown: {
+  readonly fromMs: number;
+  readonly toMs: number;
+}): string {
+  return `この端末で警報の知らせを取りこぼしました（${formatAlarmBannerTime(shown.fromMs)}〜${formatAlarmBannerTime(shown.toMs)}）。取りこぼした間の発生・復帰は履歴で確かめてください。`;
 }

@@ -158,12 +158,12 @@ describe("snapshotOf", () => {
       ...kept,
       status: { ...kept.status!, state: "disconnected", current: false },
     });
-    expect(stale.engine?.unavailable).toBe("disconnected");
+    expect(stale.engine?.unavailable).toBe("server.disconnected");
     expect(alarmConditionView(stale, PROJECT, "a1").reason).toBe(
       "engineUnavailable",
     );
     expect(snapshotOf({ ...kept, connected: false }).engine?.unavailable).toBe(
-      "serverUnreachable",
+      "terminal.serverUnreachable",
     );
   });
 
@@ -171,7 +171,7 @@ describe("snapshotOf", () => {
     const kept = raw([condition("a1", "active_unacked")]);
     for (const awaiting of ["reconnecting", "resyncing"] as const) {
       const waiting = snapshotOf({ ...kept, current: false, awaiting });
-      expect(waiting.engine?.unavailable).toBe(awaiting);
+      expect(waiting.engine?.unavailable).toBe(`terminal.${awaiting}`);
       expect(Object.keys(waiting.engine?.conditions ?? {})).toEqual(["a1"]);
       expect(alarmConditionView(waiting, PROJECT, "a1").reason).toBe(
         "engineUnavailable",
@@ -181,13 +181,13 @@ describe("snapshotOf", () => {
     expect(
       snapshotOf({ ...kept, current: false, awaiting: null }).engine
         ?.unavailable,
-    ).toBe("resyncing");
+    ).toBe("terminal.resyncing");
     // The first connection has no old mirror: only "not yet".
     const first = snapshotOf(
       raw([], { mirror: null, current: false, awaiting: "connecting" }),
     );
     expect(first.engine).toBeNull();
-    expect(first.status).toBe("connecting");
+    expect(first.status).toBe("terminal.connecting");
   });
 
   it("has no Engine without a mirror and names why", () => {
@@ -199,9 +199,9 @@ describe("snapshotOf", () => {
           status: { ...raw([]).status!, state: "not_configured" },
         }),
       ).status,
-    ).toBe("notConfigured");
+    ).toBe("server.notConfigured");
     expect(snapshotOf(raw([], { mirror: null, connected: false })).status).toBe(
-      "serverUnreachable",
+      "terminal.serverUnreachable",
     );
   });
 
@@ -220,7 +220,7 @@ describe("snapshotOf", () => {
         engine: { state: "unavailable", reason: "receive_lost" },
       },
     });
-    expect(lost.engine?.unavailable).toBe("receiveLost");
+    expect(lost.engine?.unavailable).toBe("engine.receiveLost");
   });
 });
 
@@ -328,6 +328,7 @@ describe("history", () => {
         detail: { reason: "disconnected", user: "op" },
       },
       display: null,
+      projectId: null,
     });
   });
 

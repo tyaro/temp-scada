@@ -199,7 +199,7 @@ test("the list shows the server's mirror, follows its changes and offers no ACK"
   await expect(rows).toHaveCount(1);
   await expect(row(page, PUMP)).toContainText("復帰・未確認");
 
-  // 履歴は server 経由。新しい種類は kind のまま（名前の表は P6b-2c）。
+  // 履歴は server 経由。新しい種類は表の名前で出す（P6b-2c）。
   await page.evaluate(
     (rows) => (window as any).__serverAlarm.setHistory(rows),
     [
@@ -218,7 +218,7 @@ test("the list shows the server's mirror, follows its changes and offers no ACK"
   const history = dialog(page).getByRole("table", { name: "警報の履歴" });
   await expect(history.locator("[data-alarm-event]")).toHaveCount(1);
   await expect(history.locator('[data-alarm-event="8"]')).toContainText(
-    "definitionsApplied",
+    "定義の適用",
   );
   expect(
     await page.evaluate(() => (window as any).__serverAlarm.queries()),
@@ -275,8 +275,8 @@ test("a history recreated while paging is read again from the top and says so", 
   // 古い行は残らず、新しい履歴を先頭から出し、案内が残る。
   await expect(history.locator("[data-alarm-event]")).toHaveCount(3);
   await expect(history.locator('[data-alarm-event="300"]')).toHaveCount(0);
-  await expect(dialog(page).locator("[data-history-replaced]")).toContainText(
-    "警報サーバーの履歴が作り直されました",
+  await expect(dialog(page).locator("[data-history-replaced]")).toHaveText(
+    "警報サーバーの履歴が作り直されました（復元など）。先頭から読み直しました。",
   );
   const queries = await page.evaluate(() =>
     (window as any).__serverAlarm.queries(),
@@ -284,4 +284,132 @@ test("a history recreated while paging is read again from the top and says so", 
   expect(queries.at(-2)).toEqual(expect.objectContaining({ before: 201 }));
   expect(queries.at(-1)).not.toHaveProperty("before");
   expect(queries.at(-1).kind).toEqual(queries[0].kind);
+});
+
+async function openPreview(page: Page) {
+  await serverFeedEntry(page);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  await openProject(page, {
+    name: "process.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(project())),
+  });
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+}
+
+const setSnapshot = (page: Page, value: unknown) =>
+  page.evaluate((v) => (window as any).__serverAlarm.setSnapshot(v), value);
+
+test("the reasons the mirror is not current are shown in two levels (P6b-2c)", async ({
+  page,
+}) => {
+  await openPreview(page);
+  const live = snapshot([condition(PUMP, "active_unacked", "P-01 server", 1)]);
+  await setSnapshot(page, {
+    ...live,
+    status: { ...live.status, state: "alarm_key_invalid", current: false },
+  });
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  const engineRow = dialog(page).locator("[data-alarm-engine-row]");
+  await expect(engineRow).toContainText(
+    "scada-server から警報サーバーに届きません（最終受信",
+  );
+  await expect(engineRow).toContainText("警報サーバーの読む鍵が無効です");
+  // 前の写しは残す（今の状態のようには見せない）。
+  await expect(row(page, PUMP)).toContainText("P-01 server");
+
+  // この端末の取り直し中。
+  await setSnapshot(page, { ...live, current: false, awaiting: "resyncing" });
+  await expect(engineRow).toContainText(
+    "この端末で警報の写しを取り直しています",
+  );
+
+  // 端末が scada-server に届かない。
+  await setSnapshot(page, { ...live, connected: false, current: false });
+  await expect(engineRow).toContainText("scada-server に接続できません");
+});
+
+test("a miss on this terminal is noticed until the history is opened (P6b-2c)", async ({
+  page,
+}) => {
+  await openPreview(page);
+  const live = {
+    ...snapshot([condition(PUMP, "active_unacked", "P-01 server", 1)]),
+    missed: 0,
+  };
+  await setSnapshot(page, live);
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(row(page, PUMP)).toBeVisible();
+  const notice = dialog(page).locator("[data-alarm-missed]");
+  await expect(notice).toHaveCount(0);
+
+  // 取りこぼして取り直し中: まだ案内しない（理由は Engine の行）。
+  await setSnapshot(page, {
+    ...live,
+    missed: 1,
+    current: false,
+    awaiting: "resyncing",
+  });
+  await expect(dialog(page).locator("[data-alarm-engine-row]")).toBeVisible();
+  // 回復した: 案内が残る。
+  await setSnapshot(page, { ...live, missed: 1 });
+  await expect(notice).toContainText(
+    "この端末で警報の知らせを取りこぼしました",
+  );
+  await expect(dialog(page).locator("[data-alarm-engine-row]")).toHaveCount(0);
+
+  // 窓を閉じて開き直しても残る（消すか履歴を開くまで）。
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(notice).toBeVisible();
+  await notice
+    .getByRole("button", { name: "取りこぼした間の履歴を見る" })
+    .click();
+  await expect(notice).toHaveCount(0);
+  await expect(dialog(page).getByRole("tab", { name: "履歴" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const query = (
+    await page.evaluate(() => (window as any).__serverAlarm.queries())
+  ).at(-1);
+  expect(query.from).toEqual(expect.any(Number));
+  expect(query.to).toBeGreaterThan(query.from);
+});
+
+test("a row changed while unavailable is marked (P6b-2c)", async ({ page }) => {
+  await openPreview(page);
+  await setSnapshot(
+    page,
+    snapshot([condition(PUMP, "normal", "P-01 server", 1)]),
+  );
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  await page.evaluate((change) => (window as any).__serverAlarm.emit(change), {
+    session: { id: "server", generation: 1 },
+    seq: 1,
+    conditions: { [PUMP]: condition(PUMP, "active_unacked", "P-01 server", 2) },
+    engine: { state: "running" },
+    events: [
+      {
+        seq: 3,
+        event_id: "e3",
+        wall_time_ms: Date.UTC(2026, 11, 10, 0, 0, 2),
+        kind: "occurred",
+        alarm_id: PUMP,
+        detail: { kind: "occurred", changedWhileUnavailable: true },
+      },
+    ],
+  });
+  const mark = row(page, PUMP).locator("[data-changed-while-unavailable]");
+  await expect(mark).toHaveText("監視できない間に変化");
+  await expect(mark).toHaveAttribute(
+    "title",
+    /評価できない間に状態が変わりました/,
+  );
 });

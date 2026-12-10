@@ -5,6 +5,8 @@ import type {
   AlarmConditionDisplay,
   AlarmConditionState,
   AlarmSnapshot,
+  ServerAlarmEngineInfo,
+  ServerAlarmInfo,
 } from "./alarm-mirror";
 import type {
   AlarmEventRead,
@@ -22,7 +24,8 @@ import type {
  * - host が順序を当て、画面の位置（generation・seq）を付けて渡すので、`AlarmMirror` の
  *   規則はそのまま使える。
  * - ACK は無い（P6b-3）。ブザー停止は端末だけの操作。音の設定は今の host のまま。
- * - 新しい種類の履歴は kind のまま出す（名前の表は P6b-2c）。
+ * - 今の状態でない理由は段の接頭辞つきの名前（`terminal.*`・`server.*`・`engine.*`）で
+ *   載せ、文は `server-alarm-reasons.ts` の表で出す（P6b-2c）。
  */
 
 export type AlarmSourceName = "provisional" | "alarmServer";
@@ -126,6 +129,11 @@ export interface ServerAlarmSnapshot {
   } | null;
   readonly buzzer: AlarmBuzzerStatus;
   readonly buzzerSound: AlarmBuzzerSound | null;
+  /**
+   * この端末が知らせを取りこぼして取り直しに入った回数（前の写しを残したまま
+   * `resyncing` になった回数、P6b-2c）。古い host には無い。
+   */
+  readonly missed?: number;
 }
 
 /** `server_alarm_changed`。 */
@@ -234,17 +242,28 @@ function appliedOf(
 }
 
 /**
- * 写しを今の snapshot へ。動いていない理由の名前は上流・server の値のまま
- * （文言の表は P6b-2c）。
- * - 写しが無い: Engine は無し。status は server に届かない（`serverUnreachable`）か
- *   写しの状態（`notConfigured` など）。
+ * 写しを今の snapshot へ。動いていない理由は段の接頭辞つきの名前（文は
+ * `server-alarm-reasons.ts`）。
+ * - 写しが無い: Engine は無し。status は server に届かない（`terminal.serverUnreachable`）か
+ *   写しの状態（`server.notConfigured` など）。
  * - 写しがある: `not_applied` は `notApplied`、ほかは `running`。Engine 単位の評価不能
  *   （`unavailable` の理由）と、写しが今の状態でない間（切断・`stale`・鍵の無効など、
  *   最後に受けた写しを残す）は Engine の `unavailable` に載せる（「監視できていません」）。
  * - 開いただけの購読は今の状態ではない: 張り直し・取り直しで snapshot を待つ間は、
- *   前の写しを残して待つ理由（`reconnecting` / `resyncing`）を `unavailable` に載せる。
+ *   前の写しを残して待つ理由（`terminal.reconnecting` / `terminal.resyncing`）を
+ *   `unavailable` に載せる。
+ * - `server` に Engine の状態（`reconciling`・`store_error`）と最終受信の時刻を添える。
+ *   取りこぼしの間（`missed`）は feed が足す。
  */
-export function snapshotOf(raw: ServerAlarmSnapshot): AlarmSnapshot {
+export function snapshotOf(
+  raw: ServerAlarmSnapshot,
+  missed: ServerAlarmInfo["missed"] = null,
+): AlarmSnapshot {
+  const server: ServerAlarmInfo = {
+    engine: raw.mirror ? serverEngineOf(raw.mirror.engine) : null,
+    lastReceivedMs: raw.status?.lastReceivedMs ?? null,
+    missed,
+  };
   const base = {
     pendingConditionChanges: false,
     pendingDisplayChanges: false,
@@ -253,6 +272,7 @@ export function snapshotOf(raw: ServerAlarmSnapshot): AlarmSnapshot {
     rereadFailure: null,
     buzzer: raw.buzzer,
     ...(raw.buzzerSound ? { buzzerSound: raw.buzzerSound } : {}),
+    server,
   };
   const mirror = raw.mirror;
   if (!mirror)
@@ -262,17 +282,19 @@ export function snapshotOf(raw: ServerAlarmSnapshot): AlarmSnapshot {
       applied: null,
       engine: null,
       status: !raw.connected
-        ? "serverUnreachable"
+        ? "terminal.serverUnreachable"
         : raw.awaiting && raw.status?.hasMirror !== false
-          ? camelOf(raw.awaiting)
-          : camelOf(raw.status?.state ?? "connecting"),
+          ? `terminal.${camelOf(raw.awaiting)}`
+          : raw.status
+            ? `server.${camelOf(raw.status.state)}`
+            : "terminal.connecting",
     };
   const notCurrent = !raw.connected
-    ? "serverUnreachable"
+    ? "terminal.serverUnreachable"
     : !raw.current
-      ? camelOf(raw.awaiting ?? "resyncing")
+      ? `terminal.${camelOf(raw.awaiting ?? "resyncing")}`
       : raw.status && !raw.status.current
-        ? camelOf(raw.status.state)
+        ? `server.${camelOf(raw.status.state)}`
         : null;
   return {
     ...base,
@@ -294,8 +316,58 @@ export function snapshotOf(raw: ServerAlarmSnapshot): AlarmSnapshot {
 
 function engineUnavailableOf(engine: ServerEngineStatus): string | null {
   return engine.state === "unavailable"
-    ? camelOf(engine.reason ?? "unknown")
+    ? `engine.${camelOf(engine.reason ?? "unknown")}`
     : null;
+}
+
+function serverEngineOf(engine: ServerEngineStatus): ServerAlarmEngineInfo {
+  return {
+    state: engine.state,
+    pendingReconcile: engine.pending_reconcile ?? null,
+    storeError: engine.store_error ?? null,
+  };
+}
+
+/**
+ * この端末の取りこぼし（P6b-2c、オーナーの依頼）。host の `missed` の回数が増えたら
+ * 取りこぼしが起き、その後に今の状態の snapshot を受けたら回復した。間は、最後に今の
+ * 状態を見た時刻から回復を見た時刻まで（履歴の窓で確かめる期間）。最初に見た回数は
+ * 基準にする（開く前の取りこぼしは知らせない）。
+ */
+export class MissedNotifications {
+  private seen: number | null = null;
+  private lastCurrentMs: number | null = null;
+  private pendingFromMs: number | null = null;
+  private last: ServerAlarmInfo["missed"] = null;
+
+  /** snapshot を受けた。返すのは最後の回復した間（無ければ null）。 */
+  snapshot(
+    missed: number | undefined,
+    current: boolean,
+    nowMs: number,
+  ): ServerAlarmInfo["missed"] {
+    const count = missed ?? 0;
+    if (this.seen !== null && count > this.seen)
+      this.pendingFromMs ??= this.lastCurrentMs ?? nowMs;
+    this.seen = count;
+    if (current) {
+      if (this.pendingFromMs !== null) {
+        this.last = {
+          id: (this.last?.id ?? 0) + 1,
+          fromMs: this.pendingFromMs,
+          toMs: nowMs,
+        };
+        this.pendingFromMs = null;
+      }
+      this.lastCurrentMs = nowMs;
+    }
+    return this.last;
+  }
+
+  /** 順に当たる change を受けた（今の状態を見た）。 */
+  change(nowMs: number): void {
+    if (this.pendingFromMs === null) this.lastCurrentMs = nowMs;
+  }
 }
 
 /**
@@ -327,6 +399,7 @@ export function changeOf(raw: ServerAlarmChange): AlarmChange {
     seq: raw.seq,
     conditions,
     engineUnavailable: engineUnavailableOf(raw.engine),
+    serverEngine: serverEngineOf(raw.engine),
     // 定義が変わった change: 画面は snapshot から取り直す（表示の情報を揃える）。
     ...(raw.applied
       ? {
@@ -361,7 +434,10 @@ export function serverHistoryQuery(
   return out;
 }
 
-/** 履歴の 1 行を今の行へ。表示の情報は行に無い（P6b-2c）。 */
+/**
+ * 履歴の 1 行を今の行へ。表示の情報は行に無い（窓が今の適用の名前で引く）。
+ * `projectId` は行の Project（null は不明、§5.3「別の Project／不明」）。
+ */
 export function eventReadOf(row: ServerEventRow): AlarmEventRead {
   const detail =
     row.detail && typeof row.detail === "object"
@@ -388,6 +464,7 @@ export function eventReadOf(row: ServerEventRow): AlarmEventRead {
       detail: { ...detail, ...extra },
     },
     display: null,
+    projectId: row.project_id ?? null,
   };
 }
 
@@ -484,18 +561,24 @@ export function serverAlarmFeed(
   let appliedProject: string | null = null;
   /** 履歴の最初の頁の identity（connectionId / historyId）。続きはこれと同じときだけ。 */
   let historyIdentity: string | null = null;
+  const missed = new MissedNotifications();
   return {
     async snapshot() {
       const raw = (await invoke(
         "server_alarm_snapshot",
       )) as ServerAlarmSnapshot;
       appliedProject = raw.mirror?.applied?.project_id ?? null;
-      return snapshotOf(raw);
+      // この端末の取り直しが済んだか（server と警報サーバーの間は別の理由で出す）。
+      const current = raw.connected && raw.current;
+      return snapshotOf(raw, missed.snapshot(raw.missed, current, Date.now()));
     },
     async subscribe(change, lagged) {
       const offChange = await listen<ServerAlarmChange>(
         "server_alarm_changed",
-        (event) => change(changeOf(event.payload)),
+        (event) => {
+          missed.change(Date.now());
+          change(changeOf(event.payload));
+        },
       );
       try {
         const offLagged = await listen("server_alarm_lagged", () => lagged());
