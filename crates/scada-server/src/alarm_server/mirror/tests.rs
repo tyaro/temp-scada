@@ -586,6 +586,34 @@ async fn a_hub_change_drops_a_kept_mirror_while_halted() {
     assert_eq!(h.fake.upgrades(), 1, "still halted");
 }
 
+#[tokio::test]
+async fn an_old_hub_frame_raced_by_a_hub_change_is_not_published() {
+    let fake = Fake::default();
+    fake.script(|s| {
+        s.connections.push_back(vec![
+            snap(1, "s1", 5, None),
+            Step::Wait(400),
+            change(1, 6, 1, None),
+        ])
+    });
+    let h = Harness::start(fake, timing(), Some(HUB)).await;
+    let mut sub = h.mirror.subscribe();
+    h.configure();
+    until(&mut sub, is_snapshot).await;
+    // The Hub moves without waking any watcher: as if the `select!` took
+    // the socket's frame first.
+    h.hub.send_if_modified(|hub| {
+        *hub = Some("hub-2".into());
+        false
+    });
+    let seen = until(&mut sub, is_state(MirrorState::AlarmHubMismatch)).await;
+    assert!(
+        !seen.iter().any(|e| matches!(e, MirrorEvent::Change(_))),
+        "{seen:#?}"
+    );
+    assert!(h.mirror.snapshot().is_none());
+}
+
 // ---- the key ----
 
 #[tokio::test]
@@ -734,4 +762,42 @@ async fn pings_keep_the_mirror_live_and_silence_makes_it_stale() {
     assert_eq!(h.fake.upgrades(), 2, "a stale stream is opened again");
     let status = h.mirror.status();
     assert!(status.has_mirror && !status.current);
+}
+
+#[tokio::test]
+async fn pings_without_a_snapshot_do_not_hold_the_socket_open() {
+    let fake = Fake::default();
+    // Pings every 300 ms, never a snapshot.
+    let steps: Vec<Step> = (0..20)
+        .flat_map(|_| [Step::Wait(300), Step::Ping])
+        .collect();
+    fake.script(|s| s.connections.push_back(steps));
+    let h = Harness::start(
+        fake,
+        MirrorTiming {
+            stale_limit: Duration::from_secs(1),
+            ..timing()
+        },
+        Some(HUB),
+    )
+    .await;
+    let mut sub = h.mirror.subscribe();
+    h.configure();
+    let opened = Instant::now();
+    let seen = until(&mut sub, is_state(MirrorState::Stale)).await;
+    assert!(
+        opened.elapsed() < Duration::from_millis(2500),
+        "the first snapshot's deadline is not moved by Pings"
+    );
+    assert!(!seen.iter().any(is_snapshot));
+    let MirrorEvent::State(stale) = seen.last().unwrap() else {
+        unreachable!()
+    };
+    assert!(stale
+        .reason
+        .as_deref()
+        .unwrap_or("")
+        .contains("no snapshot"));
+    until(&mut sub, is_state(MirrorState::AwaitingSnapshot)).await;
+    assert!(h.fake.upgrades() >= 2, "opened again");
 }

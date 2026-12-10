@@ -651,9 +651,18 @@ async fn session(
     let mut order = StreamOrder::new();
     let mut live: Option<Live> = None;
     let mut hub_open = true;
+    // The first snapshot has a deadline of its own that Pings do not move:
+    // an open socket that only pings is not a live mirror.
+    let snapshot_deadline = tokio::time::Instant::now() + timing.stale_limit;
     loop {
+        let quiet_until = tokio::time::Instant::now() + timing.stale_limit;
+        let until = if live.is_some() {
+            quiet_until
+        } else {
+            quiet_until.min(snapshot_deadline)
+        };
         let frame = tokio::select! {
-            frame = tokio::time::timeout(timing.stale_limit, stream.next_frame()) => frame,
+            frame = tokio::time::timeout_at(until, stream.next_frame()) => frame,
             changed = hub.changed(), if hub_open => {
                 if changed.is_err() {
                     hub_open = false;
@@ -671,7 +680,12 @@ async fn session(
         };
         let frame = match frame {
             Err(_) => {
-                let reason = format!("no frame for {} s", timing.stale_limit.as_secs_f32());
+                let limit = timing.stale_limit.as_secs_f32();
+                let reason = if live.is_some() {
+                    format!("no frame for {limit} s")
+                } else {
+                    format!("no snapshot within {limit} s of opening")
+                };
                 shared.set(MirrorState::Stale, Some(reason));
                 return Next::Retry;
             }
@@ -683,6 +697,16 @@ async fn session(
             StreamFrame::Heartbeat => continue,
             StreamFrame::Message(message) => message,
         };
+        // Every frame of a live mirror is checked against the relayed Hub
+        // before it goes out: a Hub change not yet seen by the `select!`
+        // above must not let one more frame of the old Hub through.
+        if let Some(reason) = live
+            .as_ref()
+            .and_then(|live| mirror_hub_mismatch(live.hub_id.as_deref(), hub))
+        {
+            shared.drop_mirror(MirrorState::AlarmHubMismatch, reason);
+            return Next::AfterHubChange;
+        }
         let step = match message {
             StreamMessage::Snapshot(snapshot) => {
                 if let Some(reason) = snapshot_hub_mismatch(&snapshot, hub) {
