@@ -1,0 +1,828 @@
+//! The server's mirror of the alarm server (#480 P6b-1b, design
+//! `docs/design/runtime/alarm-server-connection.md` §3.3, §5.1).
+//!
+//! One task keeps one read-key stream for the configured connection and
+//! hands the mirror to subscribers ([`AlarmMirror::subscribe`]).
+//!
+//! Invariants:
+//! - Everything published carries the server's `instanceId`, the mirror
+//!   generation and the connection id it came from. A new setting (a new
+//!   [`AlarmConnectionId`]) drops the old stream and mirror first; nothing
+//!   read under one id is published under another.
+//! - The mirror generation advances whenever the mirror is rebuilt or
+//!   dropped: every published snapshot (a reconnect, `resync`, another
+//!   session, an older upstream generation, a definitions re-read), a
+//!   setting change and a Hub mismatch. Upstream `generation`, `session_id`,
+//!   `seq`, `version` and `events` pass unchanged; the server neither judges
+//!   nor reorders alarms (the order rules are [`StreamOrder`]'s).
+//! - Nothing is published unless the snapshot's `hub_id` names the Hub the
+//!   server relays (no Hub id yet counts as a mismatch), and only once each
+//!   condition's `ackMode` was read from the very version the mirror names
+//!   (`applied` equals the definitions `GET`, or both are "not applied").
+//! - Any frame (a Ping included) shows the stream alive; none for the stale
+//!   limit ([`STALE_LIMIT`]) is a lost connection. A lost stream keeps the
+//!   last mirror, marked not current, with the last-received time.
+//! - A subscriber that falls behind gets the state and a fresh snapshot,
+//!   never a skipped `change` or `status`.
+//! - 401/403 and close 1008 stop until the setting changes. Everything else
+//!   reconnects after [`ReconnectDelay`] (reset by a published snapshot); a
+//!   certificate mismatch too, since nothing reaches a wrong certificate.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::sync::{broadcast, watch};
+use tokio::task::JoinHandle;
+
+use super::client::{
+    AlarmClientError, AlarmServerClient, AlarmServerTarget, DefinitionsRead, ReconnectDelay,
+    StreamFrame, RECONNECT_FIRST, RECONNECT_MAX,
+};
+use super::order::{StreamOrder, StreamStep};
+use super::wire::{
+    AppliedDefinitions, Change, Condition, EngineStatus, EventRow, Snapshot, StatusUpdate,
+    StreamMessage,
+};
+use crate::http_client::REQUEST_TIMEOUT;
+use crate::ids::{AlarmConnectionId, InstanceId};
+use crate::relay::same_hub_id;
+
+/// No frame at all (the upstream pings every 30 s) for this long is a lost
+/// connection.
+pub(crate) const STALE_LIMIT: Duration = Duration::from_secs(75);
+/// Events kept for a subscriber before it counts as fallen behind.
+pub(crate) const MIRROR_BUFFER: usize = 1024;
+/// `ackMode` of a definition without one.
+const DEFAULT_ACK_MODE: &str = "manual";
+
+/// The saved connection setting with its id.
+#[derive(Debug, Clone)]
+pub(crate) struct AlarmConnection {
+    pub(crate) id: AlarmConnectionId,
+    pub(crate) target: AlarmServerTarget,
+}
+
+/// The times and sizes of the mirror (tests shorten them).
+#[derive(Debug, Clone)]
+pub(crate) struct MirrorTiming {
+    pub(crate) stale_limit: Duration,
+    pub(crate) reconnect_first: Duration,
+    pub(crate) reconnect_max: Duration,
+    pub(crate) request_timeout: Duration,
+    pub(crate) buffer: usize,
+}
+
+impl Default for MirrorTiming {
+    fn default() -> Self {
+        Self {
+            stale_limit: STALE_LIMIT,
+            reconnect_first: RECONNECT_FIRST,
+            reconnect_max: RECONNECT_MAX,
+            request_timeout: REQUEST_TIMEOUT,
+            buffer: MIRROR_BUFFER,
+        }
+    }
+}
+
+/// Where the mirror's connection is. The names are what a terminal is
+/// told (`alarm_key_invalid`, `alarm_hub_mismatch` and the rest).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MirrorState {
+    /// No alarm server is configured.
+    NotConfigured,
+    /// The setting cannot form a client; waits for another setting.
+    InvalidSetting,
+    /// Opening the WebSocket.
+    Connecting,
+    /// The WebSocket is open; no snapshot published yet (it has not come,
+    /// or its `hub_id` / `ackMode` are still being checked).
+    AwaitingSnapshot,
+    /// The mirror is current.
+    Live,
+    /// No frame for the stale limit; reconnecting.
+    Stale,
+    /// The stream ended or broke; reconnecting.
+    Disconnected,
+    /// `resync`, a skipped `seq`, another session or generation; reconnecting.
+    Resyncing,
+    /// The alarm server did not answer; reconnecting.
+    Unreachable,
+    /// `applied` and the definitions `GET` named other versions; taking the
+    /// snapshot again.
+    DefinitionsMismatch,
+    /// The certificate is not the configured fingerprint; nothing was sent.
+    CertificateMismatch,
+    /// The read key was refused (401/403, close 1008); waits for another
+    /// setting.
+    AlarmKeyInvalid,
+    /// The alarm server is for another Hub than the one the server relays
+    /// (or the server has no Hub id yet).
+    AlarmHubMismatch,
+}
+
+/// The mirror's state as subscribers see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MirrorStatus {
+    pub(crate) instance_id: InstanceId,
+    pub(crate) mirror_generation: u64,
+    pub(crate) connection_id: Option<AlarmConnectionId>,
+    pub(crate) state: MirrorState,
+    /// A mirror of this generation exists (it was published).
+    pub(crate) has_mirror: bool,
+    /// The mirror is the alarm server's state now (`state` is `live`).
+    pub(crate) current: bool,
+    /// The last frame of any kind, in Unix ms.
+    pub(crate) last_received_ms: Option<u64>,
+    /// Why, when not live (never carries the key).
+    pub(crate) reason: Option<String>,
+}
+
+/// A condition with the `ackMode` of its definition, as the definition has
+/// it (`manual` when absent).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MirrorCondition {
+    #[serde(flatten)]
+    pub(crate) condition: Condition,
+    pub(crate) ack_mode: Value,
+}
+
+/// The whole mirror. A subscriber drops what it held and starts from it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MirrorSnapshot {
+    pub(crate) instance_id: InstanceId,
+    pub(crate) mirror_generation: u64,
+    pub(crate) connection_id: AlarmConnectionId,
+    pub(crate) generation: u64,
+    pub(crate) session_id: String,
+    pub(crate) seq: u64,
+    pub(crate) version: u64,
+    pub(crate) hub_id: Option<String>,
+    pub(crate) engine: EngineStatus,
+    pub(crate) applied: Option<AppliedDefinitions>,
+    pub(crate) conditions: Vec<MirrorCondition>,
+}
+
+/// One upstream `change`, with `ackMode` added to its conditions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MirrorChange {
+    pub(crate) instance_id: InstanceId,
+    pub(crate) mirror_generation: u64,
+    pub(crate) connection_id: AlarmConnectionId,
+    pub(crate) generation: u64,
+    pub(crate) session_id: String,
+    pub(crate) seq: u64,
+    pub(crate) version: u64,
+    pub(crate) engine: EngineStatus,
+    pub(crate) conditions: Vec<MirrorCondition>,
+    pub(crate) removed: Vec<String>,
+    pub(crate) events: Vec<EventRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) applied: Option<AppliedDefinitions>,
+}
+
+/// One upstream `status` (the Engine state; `seq` does not move).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MirrorEngineStatus {
+    pub(crate) instance_id: InstanceId,
+    pub(crate) mirror_generation: u64,
+    pub(crate) connection_id: AlarmConnectionId,
+    pub(crate) generation: u64,
+    pub(crate) session_id: String,
+    pub(crate) seq: u64,
+    pub(crate) version: u64,
+    pub(crate) engine: EngineStatus,
+}
+
+/// What a subscriber receives, in order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum MirrorEvent {
+    State(MirrorStatus),
+    Snapshot(Box<MirrorSnapshot>),
+    Change(Box<MirrorChange>),
+    Status(MirrorEngineStatus),
+}
+
+/// The running mirror; dropping it stops the task and ends subscriptions.
+#[derive(Debug)]
+pub(crate) struct AlarmMirror {
+    shared: Shared,
+    task: JoinHandle<()>,
+}
+
+impl AlarmMirror {
+    /// Starts the mirror. `config` is the saved setting (`None`: not
+    /// configured); `hub_id` is the `hub_id` of the Hub the server relays.
+    pub(crate) fn start(
+        instance_id: InstanceId,
+        config: watch::Receiver<Option<AlarmConnection>>,
+        hub_id: watch::Receiver<Option<String>>,
+    ) -> Self {
+        Self::start_with(instance_id, config, hub_id, MirrorTiming::default())
+    }
+
+    pub(crate) fn start_with(
+        instance_id: InstanceId,
+        config: watch::Receiver<Option<AlarmConnection>>,
+        hub_id: watch::Receiver<Option<String>>,
+        timing: MirrorTiming,
+    ) -> Self {
+        let (tx, _) = broadcast::channel(timing.buffer.max(1));
+        let shared = Shared(Arc::new(Mutex::new(Inner {
+            status: MirrorStatus {
+                instance_id,
+                mirror_generation: 0,
+                connection_id: None,
+                state: MirrorState::NotConfigured,
+                has_mirror: false,
+                current: false,
+                last_received_ms: None,
+                reason: None,
+            },
+            mirror: None,
+            tx: Some(tx),
+        })));
+        let task = tokio::spawn(run(shared.clone(), timing, config, hub_id));
+        Self { shared, task }
+    }
+
+    pub(crate) fn status(&self) -> MirrorStatus {
+        self.shared.lock().status.clone()
+    }
+
+    /// The last published mirror of this generation (current or not).
+    pub(crate) fn snapshot(&self) -> Option<MirrorSnapshot> {
+        self.shared.lock().mirror.clone()
+    }
+
+    /// The state and the mirror now, then every later event.
+    pub(crate) fn subscribe(&self) -> MirrorSubscription {
+        let (rx, pending) = self.shared.catch_up();
+        MirrorSubscription {
+            shared: self.shared.clone(),
+            rx,
+            pending,
+        }
+    }
+}
+
+impl Drop for AlarmMirror {
+    fn drop(&mut self) {
+        self.task.abort();
+        self.shared.lock().tx = None;
+    }
+}
+
+/// One subscriber's events.
+#[derive(Debug)]
+pub(crate) struct MirrorSubscription {
+    shared: Shared,
+    rx: Option<broadcast::Receiver<MirrorEvent>>,
+    pending: VecDeque<MirrorEvent>,
+}
+
+impl MirrorSubscription {
+    /// The next event; `None` once the mirror stopped. A subscriber that
+    /// fell behind gets the state and the mirror again instead of the
+    /// events it missed.
+    pub(crate) async fn next(&mut self) -> Option<MirrorEvent> {
+        loop {
+            if let Some(event) = self.pending.pop_front() {
+                return Some(event);
+            }
+            match self.rx.as_mut()?.recv().await {
+                Ok(event) => return Some(event),
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    (self.rx, self.pending) = self.shared.catch_up();
+                }
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Inner {
+    status: MirrorStatus,
+    mirror: Option<MirrorSnapshot>,
+    /// `None` once the mirror stopped.
+    tx: Option<broadcast::Sender<MirrorEvent>>,
+}
+
+impl Inner {
+    fn send(&self, event: MirrorEvent) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(event);
+        }
+    }
+
+    fn send_status(&mut self) {
+        self.status.has_mirror = self.mirror.is_some();
+        self.status.current = self.status.has_mirror && self.status.state == MirrorState::Live;
+        self.send(MirrorEvent::State(self.status.clone()));
+    }
+}
+
+/// The state and mirror; every publish happens under the lock, so a new
+/// receiver and the state it starts from agree.
+#[derive(Debug, Clone)]
+struct Shared(Arc<Mutex<Inner>>);
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn catch_up(
+        &self,
+    ) -> (
+        Option<broadcast::Receiver<MirrorEvent>>,
+        VecDeque<MirrorEvent>,
+    ) {
+        let inner = self.lock();
+        let rx = inner.tx.as_ref().map(broadcast::Sender::subscribe);
+        let mut pending = VecDeque::from([MirrorEvent::State(inner.status.clone())]);
+        if let Some(mirror) = &inner.mirror {
+            pending.push_back(MirrorEvent::Snapshot(Box::new(mirror.clone())));
+        }
+        (rx, pending)
+    }
+
+    /// A new setting (or none): the old mirror is gone.
+    fn reset(&self, connection_id: Option<AlarmConnectionId>, state: MirrorState) {
+        let mut inner = self.lock();
+        inner.mirror = None;
+        inner.status.mirror_generation += 1;
+        inner.status.connection_id = connection_id;
+        inner.status.state = state;
+        inner.status.reason = None;
+        inner.status.last_received_ms = None;
+        inner.send_status();
+    }
+
+    /// The connection's state; the mirror stays (not current unless live).
+    fn set(&self, state: MirrorState, reason: Option<String>) {
+        let mut inner = self.lock();
+        if inner.status.state == state && inner.status.reason == reason {
+            return;
+        }
+        inner.status.state = state;
+        inner.status.reason = reason;
+        inner.send_status();
+    }
+
+    /// The mirror belongs to another Hub: drop it.
+    fn drop_mirror(&self, state: MirrorState, reason: String) {
+        let mut inner = self.lock();
+        let dropped = inner.mirror.take().is_some();
+        let reason = Some(reason);
+        if !dropped && inner.status.state == state && inner.status.reason == reason {
+            return;
+        }
+        if dropped {
+            inner.status.mirror_generation += 1;
+        }
+        inner.status.state = state;
+        inner.status.reason = reason;
+        inner.send_status();
+    }
+
+    /// A frame came (not published: the time goes out with the next state).
+    fn touch(&self) {
+        self.lock().status.last_received_ms = Some(now_ms());
+    }
+
+    fn publish_snapshot(&self, id: AlarmConnectionId, snapshot: Snapshot, acks: &AckModes) {
+        let mut inner = self.lock();
+        inner.status.mirror_generation += 1;
+        let mirror = MirrorSnapshot {
+            instance_id: inner.status.instance_id,
+            mirror_generation: inner.status.mirror_generation,
+            connection_id: id,
+            generation: snapshot.generation,
+            session_id: snapshot.session_id,
+            seq: snapshot.seq,
+            version: snapshot.version,
+            hub_id: snapshot.hub_id,
+            engine: snapshot.engine,
+            applied: snapshot.applied,
+            conditions: acks.attach(snapshot.conditions),
+        };
+        inner.mirror = Some(mirror.clone());
+        inner.send(MirrorEvent::Snapshot(Box::new(mirror)));
+        inner.status.state = MirrorState::Live;
+        inner.status.reason = None;
+        inner.send_status();
+    }
+
+    fn publish_change(&self, id: AlarmConnectionId, change: Change, acks: &AckModes) {
+        let mut inner = self.lock();
+        let Some(mirror) = inner.mirror.as_mut() else {
+            return;
+        };
+        let conditions = acks.attach(change.conditions);
+        mirror.seq = change.seq;
+        mirror.version = mirror.version.max(change.version);
+        mirror.engine = change.engine.clone();
+        if change.applied.is_some() {
+            mirror.applied = change.applied.clone();
+        }
+        mirror
+            .conditions
+            .retain(|c| !change.removed.contains(&c.condition.id));
+        for condition in &conditions {
+            match mirror
+                .conditions
+                .iter_mut()
+                .find(|c| c.condition.id == condition.condition.id)
+            {
+                Some(slot) => *slot = condition.clone(),
+                None => mirror.conditions.push(condition.clone()),
+            }
+        }
+        if change.applied.is_some() {
+            // Another version: every condition's ackMode is read again.
+            for condition in &mut mirror.conditions {
+                condition.ack_mode = acks.of(&condition.condition.id);
+            }
+        }
+        let event = MirrorChange {
+            instance_id: inner.status.instance_id,
+            mirror_generation: inner.status.mirror_generation,
+            connection_id: id,
+            generation: change.generation,
+            session_id: change.session_id,
+            seq: change.seq,
+            version: change.version,
+            engine: change.engine,
+            conditions,
+            removed: change.removed,
+            events: change.events,
+            applied: change.applied,
+        };
+        inner.send(MirrorEvent::Change(Box::new(event)));
+    }
+
+    fn publish_status(&self, id: AlarmConnectionId, status: StatusUpdate) {
+        let mut inner = self.lock();
+        let Some(mirror) = inner.mirror.as_mut() else {
+            return;
+        };
+        mirror.version = mirror.version.max(status.version);
+        mirror.engine = status.engine.clone();
+        let event = MirrorEngineStatus {
+            instance_id: inner.status.instance_id,
+            mirror_generation: inner.status.mirror_generation,
+            connection_id: id,
+            generation: status.generation,
+            session_id: status.session_id,
+            seq: status.seq,
+            version: status.version,
+            engine: status.engine,
+        };
+        inner.send(MirrorEvent::Status(event));
+    }
+}
+
+/// `ackMode` by alarm id, from one applied version's definitions.
+#[derive(Debug, Clone, Default)]
+struct AckModes(HashMap<String, Value>);
+
+impl AckModes {
+    fn of_definitions(definitions: &[Value]) -> Self {
+        Self(
+            definitions
+                .iter()
+                .filter_map(|d| {
+                    let id = d.get("id")?.as_str()?.to_owned();
+                    let mode = d
+                        .get("ackMode")
+                        .filter(|m| !m.is_null())
+                        .cloned()
+                        .unwrap_or_else(|| Value::from(DEFAULT_ACK_MODE));
+                    Some((id, mode))
+                })
+                .collect(),
+        )
+    }
+
+    fn of(&self, id: &str) -> Value {
+        self.0
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| Value::from(DEFAULT_ACK_MODE))
+    }
+
+    fn attach(&self, conditions: Vec<Condition>) -> Vec<MirrorCondition> {
+        conditions
+            .into_iter()
+            .map(|condition| MirrorCondition {
+                ack_mode: self.of(&condition.id),
+                condition,
+            })
+            .collect()
+    }
+}
+
+/// What the connection does after a session ends.
+enum Next {
+    /// Wait for [`ReconnectDelay`], then open the stream again.
+    Retry,
+    /// Wait for the Hub's id to change (or the delay), then open again.
+    AfterHubChange,
+    /// Do nothing until the setting changes.
+    Halt,
+}
+
+/// The applied version the published mirror names, and its `ackMode`s.
+struct Live {
+    applied: Option<AppliedDefinitions>,
+    acks: AckModes,
+}
+
+async fn run(
+    shared: Shared,
+    timing: MirrorTiming,
+    mut config: watch::Receiver<Option<AlarmConnection>>,
+    mut hub: watch::Receiver<Option<String>>,
+) {
+    loop {
+        let setting = config.borrow_and_update().clone();
+        let work = async {
+            match setting {
+                None => shared.reset(None, MirrorState::NotConfigured),
+                Some(connection) => {
+                    shared.reset(Some(connection.id), MirrorState::Connecting);
+                    connect(&shared, &timing, &connection, &mut hub).await;
+                }
+            }
+            std::future::pending::<()>().await;
+        };
+        tokio::select! {
+            changed = config.changed() => if changed.is_err() { return },
+            () = work => {}
+        }
+    }
+}
+
+/// Keeps one setting's stream until it halts (the caller drops it on a new
+/// setting).
+async fn connect(
+    shared: &Shared,
+    timing: &MirrorTiming,
+    connection: &AlarmConnection,
+    hub: &mut watch::Receiver<Option<String>>,
+) {
+    let client = match AlarmServerClient::new(connection.target.clone()) {
+        Ok(client) => client.with_timeout(timing.request_timeout),
+        Err(e) => return shared.set(MirrorState::InvalidSetting, Some(e.to_string())),
+    };
+    let mut delay = ReconnectDelay::with_bounds(timing.reconnect_first, timing.reconnect_max);
+    loop {
+        match session(shared, timing, &client, connection.id, hub, &mut delay).await {
+            Next::Halt => return,
+            Next::Retry => tokio::time::sleep(delay.next_delay()).await,
+            Next::AfterHubChange => {
+                let wait = delay.next_delay();
+                tokio::select! {
+                    changed = hub.changed() => if changed.is_err() {
+                        tokio::time::sleep(wait).await;
+                    },
+                    () = tokio::time::sleep(wait) => {}
+                }
+            }
+        }
+    }
+}
+
+/// One WebSocket: from opening it to the reason it ended.
+async fn session(
+    shared: &Shared,
+    timing: &MirrorTiming,
+    client: &AlarmServerClient,
+    id: AlarmConnectionId,
+    hub: &mut watch::Receiver<Option<String>>,
+    delay: &mut ReconnectDelay,
+) -> Next {
+    shared.set(MirrorState::Connecting, None);
+    let mut stream = match client.open_stream().await {
+        Ok(stream) => stream,
+        Err(e) => return failed(shared, &e, MirrorState::Unreachable),
+    };
+    shared.set(MirrorState::AwaitingSnapshot, None);
+    let mut order = StreamOrder::new();
+    let mut live: Option<Live> = None;
+    let mut hub_open = true;
+    loop {
+        let frame = tokio::select! {
+            frame = tokio::time::timeout(timing.stale_limit, stream.next_frame()) => frame,
+            changed = hub.changed(), if hub_open => {
+                if changed.is_err() {
+                    hub_open = false;
+                    continue;
+                }
+                if let Some(reason) = live.as_ref().and_then(|_| hub_mismatch(shared, hub)) {
+                    shared.drop_mirror(MirrorState::AlarmHubMismatch, reason);
+                    return Next::AfterHubChange;
+                }
+                continue;
+            }
+        };
+        let frame = match frame {
+            Err(_) => {
+                let reason = format!("no frame for {} s", timing.stale_limit.as_secs_f32());
+                shared.set(MirrorState::Stale, Some(reason));
+                return Next::Retry;
+            }
+            Ok(Err(e)) => return failed(shared, &e, MirrorState::Disconnected),
+            Ok(Ok(frame)) => frame,
+        };
+        shared.touch();
+        let message = match frame {
+            StreamFrame::Heartbeat => continue,
+            StreamFrame::Message(message) => message,
+        };
+        let step = match message {
+            StreamMessage::Snapshot(snapshot) => {
+                if let Some(reason) = snapshot_hub_mismatch(&snapshot, hub) {
+                    shared.drop_mirror(MirrorState::AlarmHubMismatch, reason);
+                    return Next::AfterHubChange;
+                }
+                let hub_id = snapshot.hub_id.clone().unwrap_or_default();
+                let acks = match read_acks(shared, client, &hub_id, snapshot.applied.as_ref()).await
+                {
+                    Ok(acks) => acks,
+                    Err(next) => return next,
+                };
+                order.snapshot(&snapshot);
+                let applied = snapshot.applied.clone();
+                shared.publish_snapshot(id, *snapshot, &acks);
+                live = Some(Live { applied, acks });
+                delay.reset();
+                continue;
+            }
+            StreamMessage::Change(change) => match order.change(&change) {
+                StreamStep::Apply => {
+                    let Some(now) = live.as_mut() else {
+                        shared.set(MirrorState::Resyncing, Some("no snapshot".into()));
+                        return Next::Retry;
+                    };
+                    if let Some(applied) = change.applied.as_ref() {
+                        if !now
+                            .applied
+                            .as_ref()
+                            .is_some_and(|a| same_version(a, applied))
+                        {
+                            let hub_id =
+                                shared.lock().mirror.as_ref().and_then(|m| m.hub_id.clone());
+                            match read_acks(
+                                shared,
+                                client,
+                                &hub_id.unwrap_or_default(),
+                                Some(applied),
+                            )
+                            .await
+                            {
+                                Ok(acks) => {
+                                    now.acks = acks;
+                                    now.applied = Some(applied.clone());
+                                }
+                                Err(next) => return next,
+                            }
+                        }
+                    }
+                    shared.publish_change(id, *change, &now.acks);
+                    continue;
+                }
+                step => step,
+            },
+            StreamMessage::Status(status) => match order.status(&status) {
+                StreamStep::Apply => {
+                    shared.publish_status(id, status);
+                    continue;
+                }
+                step => step,
+            },
+            StreamMessage::Resync { reason } => order.resync(reason),
+            StreamMessage::Unknown => continue,
+        };
+        if let StreamStep::Refetch(reason) = step {
+            shared.set(MirrorState::Resyncing, Some(format!("{reason:?}")));
+            return Next::Retry;
+        }
+    }
+}
+
+/// The state and what follows for a failed open, read or `GET`.
+fn failed(shared: &Shared, error: &AlarmClientError, otherwise: MirrorState) -> Next {
+    let (state, next) = match error {
+        AlarmClientError::KeyInvalid => (MirrorState::AlarmKeyInvalid, Next::Halt),
+        AlarmClientError::InvalidSetting(_) => (MirrorState::InvalidSetting, Next::Halt),
+        AlarmClientError::CertificateMismatch => (MirrorState::CertificateMismatch, Next::Retry),
+        AlarmClientError::Unreachable(_) => (MirrorState::Unreachable, Next::Retry),
+        _ => (otherwise, Next::Retry),
+    };
+    shared.set(state, Some(error.to_string()));
+    next
+}
+
+/// Reads the applied definitions; `Ok` only when they are the version
+/// `applied` names (or both are "not applied").
+async fn read_acks(
+    shared: &Shared,
+    client: &AlarmServerClient,
+    hub_id: &str,
+    applied: Option<&AppliedDefinitions>,
+) -> Result<AckModes, Next> {
+    let read = client
+        .definitions(hub_id)
+        .await
+        .map_err(|e| failed(shared, &e, MirrorState::Unreachable))?;
+    let mismatch = match (read, applied) {
+        (DefinitionsRead::Applied { version, .. }, Some(applied)) if version.is(applied) => {
+            return Ok(AckModes::of_definitions(&version.definitions));
+        }
+        (DefinitionsRead::NotApplied, None) => return Ok(AckModes::default()),
+        (DefinitionsRead::UnknownHub, _) => {
+            shared.drop_mirror(
+                MirrorState::AlarmHubMismatch,
+                format!("the alarm server does not know the Hub {hub_id}"),
+            );
+            return Err(Next::AfterHubChange);
+        }
+        (DefinitionsRead::Applied { version, .. }, applied) => format!(
+            "the definitions are {}@{}, the stream names {}",
+            version.project_id,
+            version.revision,
+            describe(applied)
+        ),
+        (DefinitionsRead::NotApplied, applied) => format!(
+            "the definitions are not applied, the stream names {}",
+            describe(applied)
+        ),
+    };
+    shared.set(MirrorState::DefinitionsMismatch, Some(mismatch));
+    Err(Next::Retry)
+}
+
+fn describe(applied: Option<&AppliedDefinitions>) -> String {
+    match applied {
+        Some(a) => format!("{}@{}", a.project_id, a.revision),
+        None => "none".into(),
+    }
+}
+
+fn same_version(a: &AppliedDefinitions, b: &AppliedDefinitions) -> bool {
+    a.project_id == b.project_id && a.revision == b.revision && a.hash == b.hash
+}
+
+fn snapshot_hub_mismatch(
+    snapshot: &Snapshot,
+    hub: &watch::Receiver<Option<String>>,
+) -> Option<String> {
+    let relayed = hub.borrow().clone();
+    match (snapshot.hub_id.as_deref(), relayed.as_deref()) {
+        (Some(alarm), Some(relayed)) if same_hub_id(alarm, relayed) => None,
+        (alarm, None) => Some(format!(
+            "the server has no Hub id yet (the alarm server is for {})",
+            alarm.unwrap_or("no Hub")
+        )),
+        (alarm, Some(relayed)) => Some(format!(
+            "the alarm server is for {}, the server relays {relayed}",
+            alarm.unwrap_or("no Hub")
+        )),
+    }
+}
+
+/// After the Hub's id changed: whether the published mirror still matches.
+fn hub_mismatch(shared: &Shared, hub: &watch::Receiver<Option<String>>) -> Option<String> {
+    let mirror_hub = shared.lock().mirror.as_ref()?.hub_id.clone();
+    let relayed = hub.borrow().clone();
+    match (mirror_hub.as_deref(), relayed.as_deref()) {
+        (Some(a), Some(b)) if same_hub_id(a, b) => None,
+        (alarm, relayed) => Some(format!(
+            "the Hub changed: the alarm server is for {}, the server relays {}",
+            alarm.unwrap_or("no Hub"),
+            relayed.unwrap_or("no Hub")
+        )),
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests;

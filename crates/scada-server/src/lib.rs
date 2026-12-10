@@ -96,7 +96,7 @@ pub use hub_read::{
     HubReadFuture, HubReadRequest, HubReader, RestHubReader, HUB_QUERY_TIMEOUT, HUB_WATCH_INTERVAL,
     MAX_HUB_READ_TAGS,
 };
-pub use ids::{InstanceId, PairingId, RelayId, ServiceId, TagId, TerminalId};
+pub use ids::{AlarmConnectionId, InstanceId, PairingId, RelayId, ServiceId, TagId, TerminalId};
 pub use lan::{LanListen, DEFAULT_LAN_PORT, LAN_LISTEN_FILE};
 pub use launch::{
     load_connection_setting, plan_launch, save_connection_setting, ConnectionMode,

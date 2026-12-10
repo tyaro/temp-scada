@@ -7,12 +7,13 @@
 //! stream ([`order`]), the canonical JSON and hash of a definitions list
 //! ([`jcs`]), the list sent to the alarm server ([`sending`]) and the
 //! catch-up cursor of `/events` ([`catchup`]), and the read-key client
-//! over HTTP and WebSocket ([`client`]). The task that keeps the stream and
-//! the server's copy comes in later stages.
+//! over HTTP and WebSocket ([`client`]). P6b-1b adds the task that keeps
+//! the stream and the server's copy ([`mirror`]).
 
 pub(crate) mod catchup;
 pub(crate) mod client;
 pub(crate) mod jcs;
+pub(crate) mod mirror;
 pub(crate) mod order;
 pub(crate) mod sending;
 pub(crate) mod wire;
