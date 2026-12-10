@@ -232,6 +232,10 @@ struct Active {
     pump: Option<JoinHandle<()>>,
     reason: String,
     buzzer: Arc<BuzzerDriver>,
+    /// The Engine ran since the last confirmed handover (#480 P6b-5a,
+    /// [`hold`]): its store may keep unacked it judged, so the switch to
+    /// the alarm server counts them even when it is held by then.
+    unhanded: bool,
 }
 
 struct PendingCache {
@@ -324,6 +328,7 @@ impl AlarmService {
                 pump: None,
                 reason: "notApplied".into(),
                 buzzer: buzzer.clone(),
+                unhanded: false,
             }),
             pending_cache: Mutex::new(None),
             changes,
@@ -558,6 +563,7 @@ impl AlarmService {
             }
         }));
         active.runtime = Some(runtime);
+        active.unhanded = true;
         active.db = Some(db);
         active.project_id = Some(project_id);
         active.reason = "running".into();
@@ -1369,6 +1375,7 @@ fn all_unacked(
 }
 
 mod hold;
+pub use hold::HELD_ALARM_SERVER_JUDGING;
 
 #[cfg(test)]
 mod tests {

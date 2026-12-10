@@ -8,6 +8,11 @@
 //! the alarm server.
 use super::*;
 
+/// The hold's reason when the alarm server was confirmed judging the Hub
+/// (its definitions `GET` answered a version applied): the handover is
+/// confirmed, so the Engine's old unacked no longer block the switch.
+pub const HELD_ALARM_SERVER_JUDGING: &str = "alarmServerJudging";
+
 impl AlarmService {
     /// Why the Engine is held, if it is.
     pub fn held(&self) -> Option<String> {
@@ -45,6 +50,9 @@ impl AlarmService {
             Ok(())
         };
         active.reason = reason.into();
+        if reason == HELD_ALARM_SERVER_JUDGING {
+            active.unhanded = false;
+        }
         result
     }
 
@@ -52,22 +60,28 @@ impl AlarmService {
     /// counts the unacked occurrences its store keeps for the monitored
     /// Project: the switch to the alarm server is refused while any is left
     /// (design §7 ②). Counted only after the stop, so an occurrence raised
-    /// while stopping is counted too. Counted only when the Engine was
-    /// running until this hold (`None` otherwise): a held or never-started
-    /// Engine cannot acknowledge, and the alarm server already judges then
-    /// (#551, owner's decision).
+    /// while stopping is counted too. Counted when the Engine ran since the
+    /// last confirmed handover: running until this hold, or held since for
+    /// an unconfirmed reason (unreachable alarm server and the like), whose
+    /// unacked would otherwise be lost. `None` when it never ran or was
+    /// held as [`HELD_ALARM_SERVER_JUDGING`] since: the alarm server already
+    /// judges then (#551, owner's decision). A count of 0 confirms the
+    /// handover.
     pub async fn hold_and_count_unacked(
         &self,
         reason: &str,
     ) -> Result<Option<usize>, AlarmServiceError> {
         let mut active = self.active.lock().await;
-        let was_running = active.runtime.is_some();
+        let ran = active.runtime.is_some() || active.unhanded;
         let held = self.hold_locked(&mut active, reason).await;
         let counted = match held {
-            Ok(()) if was_running => self.unacked_locked().await.map(Some),
+            Ok(()) if ran => self.unacked_locked().await.map(Some),
             Ok(()) => Ok(None),
             Err(error) => Err(error),
         };
+        if let Ok(Some(0)) = counted {
+            active.unhanded = false;
+        }
         let _ = self.lagged.send(());
         counted
     }
@@ -170,10 +184,11 @@ mod tests {
             service.hold_and_count_unacked("alarmServer").await.unwrap(),
             Some(1)
         );
-        // Already held (it cannot acknowledge): not counted again (#551).
+        // Held for a reason other than the alarm server judging: still
+        // counted, so its unacked are not lost (#551).
         assert_eq!(
             service.hold_and_count_unacked("alarmServer").await.unwrap(),
-            None
+            Some(1)
         );
         let held = service.snapshot().await.unwrap();
         assert_eq!(held.status, "alarmServer");
@@ -206,6 +221,57 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(again.engine.unwrap().session, session);
+        service.stop().await.unwrap();
+        drop(service);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_engine_held_unconfirmed_keeps_its_unacked_counted_until_the_alarm_server_judges() {
+        let hub = Hub::new(&[("PLANT.FLAG", "bit")]).await;
+        let dir = std::env::temp_dir().join(format!("alarm-hold-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.json");
+        let id = uuid::Uuid::now_v7().to_string();
+        std::fs::write(&path, serde_json::to_vec(&project(&id)).unwrap()).unwrap();
+        let service = AlarmService::open(&dir).await.unwrap();
+        assert!(matches!(
+            service
+                .apply(
+                    &path,
+                    &hub.url,
+                    hub.clients(),
+                    "未ログイン",
+                    &[],
+                    ApplyMode::Saved
+                )
+                .await
+                .unwrap(),
+            ApplyResult::Applied { .. }
+        ));
+        running(&service).await;
+
+        // Ran, then held unconfirmed (the alarm server unreachable): the
+        // switch still counts what it judged.
+        service.hold("pendingUnverified").await.unwrap();
+        assert!(service.snapshot().await.unwrap().engine.is_none());
+        assert_eq!(
+            service
+                .hold_and_count_unacked("switchPending")
+                .await
+                .unwrap(),
+            Some(1)
+        );
+
+        // Held as the alarm server judging: the handover is confirmed.
+        service.hold(HELD_ALARM_SERVER_JUDGING).await.unwrap();
+        assert_eq!(
+            service
+                .hold_and_count_unacked("switchPending")
+                .await
+                .unwrap(),
+            None
+        );
         service.stop().await.unwrap();
         drop(service);
         std::fs::remove_dir_all(dir).unwrap();
