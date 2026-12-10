@@ -20,6 +20,7 @@
     drafts,
     disabled,
     tagNames = [],
+    problemRows = new Map(),
     oncommand,
     onsubmit,
   }: {
@@ -29,6 +30,8 @@
     disabled: boolean;
     /** 入力候補（タグ一覧の外部名）。 */
     tagNames?: readonly string[];
+    /** 警報サーバーが受け付けなかった保存済みの Project の行（0 始まり）と、その文（§4）。 */
+    problemRows?: ReadonlyMap<number, readonly string[]>;
     oncommand: (command: EditCommand) => boolean;
     onsubmit: (event: SubmitEvent) => void;
   } = $props();
@@ -152,9 +155,13 @@
             ></thead
           >
           <tbody>
-            {#each definitions as row (row.id)}
+            {#each definitions as row, index (row.id)}
+              {@const problems = problemRows.get(index)}
               <tr
                 data-alarm-id={row.id}
+                data-alarm-problem={problems ? "" : undefined}
+                title={problems?.join("\n")}
+                class:problem={!!problems}
                 class:selected={row.id === selectedId}
                 aria-selected={row.id === selectedId}
               >
@@ -175,7 +182,11 @@
                     onclick={() => choose(row.id)}>{row.name}</button
                   ></th
                 >
-                <td>{kindLabel(row)}</td>
+                <td
+                  >{kindLabel(row)}{#if problems}<span class="problem-mark"
+                      >警報サーバーが受け付けません: {problems.join("、")}</span
+                    >{/if}</td
+                >
               </tr>
             {/each}
           </tbody>
@@ -388,6 +399,13 @@
     background: var(--banto-primary-tint);
     outline: 2px solid var(--banto-primary);
     outline-offset: -2px;
+  }
+  tr.problem {
+    background: var(--banto-danger-tint, #fee2e2);
+  }
+  .problem-mark {
+    display: block;
+    color: var(--banto-danger, #b91c1c);
   }
   .name {
     all: unset;

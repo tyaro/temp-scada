@@ -57,6 +57,8 @@ export function createProjectFilesController(host: ProjectFilesHost) {
   const native = !!host.fileService;
   /** The host's file of the current Project (desktop), set on adoption. */
   let fileId = $state<number | null>(null);
+  /** 保存・読込のたびに進む（同じファイルへ保存し直したときも、警報サーバーの節が読み直す）。 */
+  let fileSaves = $state(0);
   let adoptingFileId: number | null = null;
   let projectChanged = $derived(projectContent(host.project) !== baseline);
   // A pending file candidate is replaced as a unit; keep its Project unproxied
@@ -484,6 +486,7 @@ export function createProjectFilesController(host: ProjectFilesHost) {
         }
         if (generation === host.generation) {
           fileId = saved.fileId;
+          fileSaves += 1;
           baseline = projectContent(snapshot);
           baselineSource = "saved";
           lastExport = new Date().toLocaleTimeString("ja-JP");
@@ -540,6 +543,14 @@ export function createProjectFilesController(host: ProjectFilesHost) {
     get alarmApplying() {
       return alarmApplying;
     },
+    /** 今の Project の host のファイル（デスクトップで保存・読込したもの）。 */
+    get fileId() {
+      return fileId;
+    },
+    /** 保存・読込のたびに進む。 */
+    get fileSaves() {
+      return fileSaves;
+    },
     /** Whether saves go to the desktop's file host (else a download). */
     native,
     adopted(next: Project, source: ProjectSource) {
@@ -547,6 +558,7 @@ export function createProjectFilesController(host: ProjectFilesHost) {
       baselineSource = source;
       lastExport = null;
       fileId = adoptingFileId;
+      fileSaves += 1;
       host.alarmRefresh?.();
     },
     requestReplacement,

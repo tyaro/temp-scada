@@ -74,6 +74,8 @@ export interface ProjectFileService {
   alarmFeed?: AlarmFeed;
   /** scada-server の警報の写しの feed（#480 P6b-2b）。警報の元が `alarmServer` のとき使う。 */
   serverAlarmFeed?: AlarmFeed;
+  /** 警報の定義を警報サーバーへ適用する host の口（#480 P6b-4、server のある Editor）。 */
+  alarmDefinitions?: import("./alarm-definitions-apply").AlarmDefinitionsApplyPort;
   /** server の警報の元（`provisional` / `alarmServer`）の見張り。 */
   alarmSource?: import("./server-alarm-feed").AlarmSourceWatch;
 }
