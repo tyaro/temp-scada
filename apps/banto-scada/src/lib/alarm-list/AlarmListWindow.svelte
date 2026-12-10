@@ -1,6 +1,8 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { Modal } from "@banto/ui";
+  import AlarmServerLogin from "./AlarmServerLogin.svelte";
+  import { trackAlarmSession } from "./alarm-session-view.svelte";
   import type { AlarmSnapshot } from "../alarm-mirror";
   import {
     ALARM_EVENT_KINDS,
@@ -34,10 +36,8 @@
   import {
     alarmAckStep,
     alarmErrorCode,
-    alarmLoginErrorText,
     alarmServerAckRefusalText,
     alarmSessionText,
-    type AlarmServerSession,
   } from "../alarm-server-session";
 
   /**
@@ -94,67 +94,18 @@
 
   // 警報サーバーへのログイン（#480 P6b-3、§6）。server の写しの feed にだけある。
   const sessionPort = $derived(feed?.alarmSession);
-  let session = $state<AlarmServerSession | null>(null);
-  /**
-   * host からのセッションの知らせを受けた数。読み直し・ログアウトの応答は、待つ間に
-   * 新しい知らせが来ていれば捨てる（遅れた応答で、知らせ済みの状態を戻さない。#548
-   * オーナー）。
-   */
-  let sessionNotices = 0;
-  /**
-   * 一覧を開いて購読するたびに進む。閉じる前に始めた読み直しの応答は、開き直した
-   * 一覧に採らない（閉じている間の知らせは受けていないため。#548 オーナー）。
-   */
-  let sessionWatch = 0;
-  /** 今のセッションを読み直す。待つ間に知らせが来たか、一覧を開き直したら捨てる。 */
-  async function readSession(port: NonNullable<typeof sessionPort>) {
-    const at = sessionNotices;
-    const watch = sessionWatch;
-    const now = await port.current().catch(() => null);
-    if (sessionNotices === at && sessionWatch === watch) session = now;
-  }
+  // 見せている間は host に数えてもらい、遅れた応答を捨てる（共通の部品）。
+  const sessionView = trackAlarmSession(
+    () => sessionPort,
+    () => open,
+  );
+  const session = $derived(sessionView.session);
   let loginOpen = $state(false);
-  let loginUser = $state("");
-  let loginPassword = $state("");
-  let loginBusy = $state(false);
-  let loginIssue = $state<string | null>(null);
   /**
    * ログインの小窓を開いたときの写しの接続。パスワードはこの接続の警報サーバーにだけ
    * 送る（接続が変われば小窓を閉じる。#548 Codex）。
    */
-  let loginConnection: string | null = null;
-  let logoutBusy = $state(false);
-  $effect(() => {
-    const port = sessionPort;
-    sessionWatch += 1;
-    if (!open || !port) {
-      session = null;
-      return;
-    }
-    let disposed = false;
-    let off: (() => void) | undefined;
-    // 開いている間はログインを見せる窓として数えてもらう（最後の窓が閉じたらログアウト）。
-    const watching = port.watch().catch(() => null);
-    void port
-      .subscribe((next) => {
-        if (disposed) return;
-        sessionNotices += 1;
-        session = next;
-      })
-      .then(
-        async (unlisten) => {
-          if (disposed) return unlisten();
-          off = unlisten;
-          if (!disposed) await readSession(port);
-        },
-        () => {},
-      );
-    return () => {
-      disposed = true;
-      off?.();
-      void watching.then((release) => release?.());
-    };
-  });
+  let loginConnection = $state<string | null>(null);
   const ackStep = $derived(alarmAckStep(sessionPort, session));
 
   function openLogin() {
@@ -164,9 +115,6 @@
       return;
     }
     loginConnection = shownConnection;
-    loginUser = session?.username ?? loginUser;
-    loginPassword = "";
-    loginIssue = null;
     loginOpen = true;
   }
 
@@ -174,48 +122,9 @@
   function closeLogin() {
     loginOpen = false;
     loginConnection = null;
-    loginPassword = "";
-    loginIssue = null;
     onrefresh();
   }
 
-  async function submitLogin(event: SubmitEvent) {
-    event.preventDefault();
-    if (!sessionPort || loginBusy) return;
-    const connection = loginConnection;
-    if (!connection) {
-      loginIssue = alarmLoginErrorText("alarm_not_configured");
-      return;
-    }
-    loginBusy = true;
-    loginIssue = null;
-    try {
-      await sessionPort.login(loginUser.trim(), loginPassword, connection);
-      // 応答の値は使わず、今のセッションを読み直す（応答を待つ間に別の窓のログアウト・
-      // 別のログインが先に知らされていれば、古い応答で上書きしない。#548 オーナー）。
-      await readSession(sessionPort);
-      closeLogin();
-    } catch (error) {
-      loginIssue = alarmLoginErrorText(alarmErrorCode(error));
-    } finally {
-      loginPassword = "";
-      loginBusy = false;
-    }
-  }
-
-  async function logout() {
-    if (!sessionPort || logoutBusy) return;
-    logoutBusy = true;
-    const at = sessionNotices;
-    const watch = sessionWatch;
-    try {
-      await sessionPort.logout();
-    } finally {
-      // host の知らせ（無し、または待つ間に別の窓でログインした人）が先なら、それを残す。
-      if (sessionNotices === at && sessionWatch === watch) session = null;
-      logoutBusy = false;
-    }
-  }
   let buzzerIssue = $state<string | null>(null);
 
   let historyFrom = $state(""),
@@ -310,8 +219,6 @@
       if (!loginOpen || loginConnection === id) return;
       loginOpen = false;
       loginConnection = null;
-      loginPassword = "";
-      loginIssue = null;
     });
   });
 
@@ -345,8 +252,7 @@
       current.rows.map((row) => [row.conditionId, row.name] as const),
     );
     acking = true;
-    const noticesAtAck = sessionNotices;
-    const watchAtAck = sessionWatch;
+    const sessionAtAck = sessionView.ticket();
     // 送ったときの表示中の接続。応答を待つ間に替わったら、結果も誤りも出さない
     // （条件 ID だけの結果を、別の警報サーバーの行の横に出さない。#548 Codex）。
     const connectionAtAck = shownConnection;
@@ -391,13 +297,12 @@
           code === "alarm_connection_changed"
         ) {
           // 待つ間に新しいログインが知らされていれば、それを残す。
-          if (sessionNotices === noticesAtAck && sessionWatch === watchAtAck)
-            session = null;
+          sessionView.clearAt(sessionAtAck);
         }
         if (code === "alarm_session_changed") {
           // 画面の知らないログインに替わっていた。選択を捨て、今のログインを読み直す。
           selected = new Map();
-          await readSession(sessionPort);
+          await sessionView.read();
           // 読み直しを待つ間に接続が替わったら、古い接続の誤りを出さない。
           if (!stillShown()) return;
         }
@@ -544,8 +449,10 @@
     {#if sessionPort && session}
       <div class="toolbar session" data-alarm-session>
         <span role="status">{alarmSessionText(session)}</span>
-        <button type="button" disabled={logoutBusy} onclick={logout}
-          >ログアウト</button
+        <button
+          type="button"
+          disabled={sessionView.logoutBusy}
+          onclick={() => sessionView.logout()}>ログアウト</button
         >
       </div>
     {/if}
@@ -815,48 +722,18 @@
   </div>
 </Modal>
 
-<Modal
+<AlarmServerLogin
   open={loginOpen}
-  title="警報サーバーへのログイン"
-  width="420px"
+  port={sessionPort}
+  connectionId={loginConnection}
+  need="ack"
+  user={session?.username ?? ""}
+  onlogin={() => sessionView.read()}
   onclose={closeLogin}
 >
-  <form class="alarm-login" data-alarm-login onsubmit={submitLogin}>
-    <p>
-      ACK
-      は警報サーバーにログインした人の名前で記録します。ログインの後、もう一度
-      ACK を押してください。
-    </p>
-    <label class="banto-field"
-      ><span class="banto-field-label">利用者名</span><input
-        class="banto-field-control"
-        autocomplete="username"
-        bind:value={loginUser}
-        disabled={loginBusy}
-      /></label
-    >
-    <label class="banto-field"
-      ><span class="banto-field-label">パスワード</span><input
-        class="banto-field-control"
-        type="password"
-        autocomplete="current-password"
-        bind:value={loginPassword}
-        disabled={loginBusy}
-      /></label
-    >
-    {#if loginIssue}<p class="notice" role="alert">{loginIssue}</p>{/if}
-    <div class="toolbar">
-      <button
-        type="submit"
-        disabled={loginBusy || !loginUser.trim() || !loginPassword}
-        >ログイン</button
-      >
-      <button type="button" disabled={loginBusy} onclick={closeLogin}
-        >キャンセル</button
-      >
-    </div>
-  </form>
-</Modal>
+  ACK は警報サーバーにログインした人の名前で記録します。ログインの後、もう一度
+  ACK を押してください。
+</AlarmServerLogin>
 
 <style>
   .alarm-list {
@@ -900,10 +777,6 @@
   .settings-reason {
     font-size: 0.85em;
     color: var(--banto-text-muted, inherit);
-  }
-  .alarm-login {
-    display: grid;
-    gap: 0.75rem;
   }
   .toolbar.buzzer {
     align-items: center;
