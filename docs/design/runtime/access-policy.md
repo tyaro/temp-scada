@@ -62,7 +62,7 @@ Banto の認証・ユーザー管理・セッション管理の既存 API と ba
 
 Hub の最初の管理者は `create-admin` で作る（`BANTO_ALLOW_SETUP`・`POST /api/auth/setup` は 2026-11-25 に撤去）。ローカル管理モードは `POST /api/auth/grant/localAdmin`・`GET /api/local-admin/status` で、旧 URL（`/api/commissioning/status`・`/api/auth/grant/commissioning`）の別名は無い。Hub 運用ガイドの写しが古い件は[開発計画](../../project/development-plan.md)に記録した。
 
-未決（#480 の P6b で決める）:
+P6b で決めたもの（2026-12-10 ユーザー、推奨どおり。中身は[警報サーバーとのつなぎ方](alarm-server-connection.md)§9 の Q2・Q4・Q5・Q10・Q11）: 小窓は Banto の `Modal` で作る、Hub への書込みは P6b で変えない、ACK の名前は検証済み・運転操作の名前は自己申告として区別する、鍵は資格情報ストアに用途ごとのサービス名で揃える、指紋（警報サーバー）と PEM（Hub）は揃えない。当時の問い:
 
 - ログインの小窓に Banto の共通部品を使えるか。
 - Hub への書込みを将来人ごとにするか（今は host で権限を確かめ、名前を自己申告で渡す方向）。
