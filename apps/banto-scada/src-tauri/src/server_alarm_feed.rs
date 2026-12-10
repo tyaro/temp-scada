@@ -1,0 +1,273 @@
+//! The terminal host's feed of the scada-server's alarm mirror (#480
+//! P6b-2b, design `docs/design/runtime/alarm-server-connection.md` §5.1,
+//! §5.2, §5.3).
+//!
+//! One task per terminal subscribes the server's alarms
+//! (`TerminalClient::alarms`, embedded or shared), keeps the copy
+//! ([`ServerAlarmFeed`]), drives the mirror's buzzer and tells the webview:
+//! [`CHANGED_EVENT`] for an applied change, [`LAGGED_EVENT`] when it must
+//! read [`server_alarm_snapshot`] again, [`SOURCE_EVENT`] when the server's
+//! alarm source changes. The stream is opened again after an end or a
+//! failure, waiting 1 s doubling to 30 s (reset by a frame). The sound
+//! output follows the source (`alarmServer`: this buzzer; else the
+//! provisional Engine's, as before). Silencing is this terminal's only.
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use scada_host::alarm_buzzer::{BuzzerDriver, BuzzerStatus};
+use scada_host::alarm_service::{AlarmService, BuzzerSound};
+use scada_server::{
+    AlarmEvents, AlarmHistory, AlarmHistoryQuery, AlarmSource, MirrorEvent, MirrorStatus,
+    ServerError,
+};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+
+use crate::alarm::AlarmState;
+use crate::server::ServerHost;
+use crate::server_alarm::{BuzzerStep, Outcome, ServerAlarmFeed, ViewMirror};
+
+pub const CHANGED_EVENT: &str = "server_alarm_changed";
+pub const LAGGED_EVENT: &str = "server_alarm_lagged";
+pub const SOURCE_EVENT: &str = "server_alarm_source";
+
+const RETRY_FIRST: Duration = Duration::from_secs(1);
+const RETRY_MAX: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Default)]
+struct Inner {
+    feed: ServerAlarmFeed,
+    /// The subscription is open.
+    connected: bool,
+    /// Why it is not (the server's error code), or why it ended.
+    error: Option<String>,
+}
+
+/// The host's copy of the server's alarm mirror.
+#[derive(Debug, Default)]
+pub struct ServerAlarmState(Arc<Mutex<Inner>>);
+
+impl ServerAlarmState {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        lock(&self.0)
+    }
+}
+
+fn lock(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
+    inner
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// What the webview reads (`server_alarm_snapshot`).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerAlarmSnapshot {
+    /// The server's alarm source; none before its first state.
+    pub source: Option<AlarmSource>,
+    /// The server's last state of its mirror.
+    pub status: Option<MirrorStatus>,
+    /// This terminal's subscription is open.
+    pub connected: bool,
+    pub error: Option<String>,
+    /// The kept mirror (also while not current), at the screen's position.
+    pub mirror: Option<ViewMirror>,
+    pub buzzer: BuzzerStatus,
+    pub buzzer_sound: Option<BuzzerSound>,
+}
+
+/// The buzzer of the mirror and its pump's token.
+struct Buzzer {
+    driver: Arc<BuzzerDriver>,
+    token: u64,
+}
+
+impl Buzzer {
+    fn run(&mut self, step: BuzzerStep, inner: &Mutex<Inner>) {
+        match step {
+            BuzzerStep::Sync { session, seq, rows } => {
+                self.driver.sync_rows(self.token, &session, seq, rows);
+            }
+            BuzzerStep::Apply {
+                session,
+                seq,
+                rows,
+                once,
+            } => {
+                if !self
+                    .driver
+                    .apply_rows(self.token, &session, seq, rows, once)
+                {
+                    let again = lock(inner).feed.buzzer_sync();
+                    self.run(again, inner);
+                }
+            }
+            BuzzerStep::Stop => self.token = self.driver.begin(),
+        }
+    }
+}
+
+/// Starts the task (once, after `ServerHost` and `AlarmState` are managed).
+pub fn start<R: Runtime>(app: AppHandle<R>) {
+    let inner = app.state::<ServerAlarmState>().0.clone();
+    let service = app.state::<AlarmState>().get().ok().cloned();
+    if let Some(service) = &service {
+        let mut changes = service.server_buzzer_changes();
+        let events = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while let Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) =
+                changes.recv().await
+            {
+                let _ = events.emit(LAGGED_EVENT, ());
+            }
+        });
+    }
+    tauri::async_runtime::spawn(run(app, inner, service));
+}
+
+async fn run<R: Runtime>(
+    app: AppHandle<R>,
+    inner: Arc<Mutex<Inner>>,
+    service: Option<Arc<AlarmService>>,
+) {
+    let mut buzzer = service.as_ref().map(|service| {
+        let driver = service.server_buzzer();
+        Buzzer {
+            token: driver.begin(),
+            driver,
+        }
+    });
+    let mut delay = RETRY_FIRST;
+    loop {
+        let opened = match app.state::<ServerHost>().client().await {
+            Ok(client) => client.alarms().await,
+            Err(error) => Err(error),
+        };
+        let mut again_now = false;
+        match opened {
+            Err(error) => {
+                let mut state = lock(&inner);
+                state.connected = false;
+                state.error = Some(error.code.as_str().to_owned());
+            }
+            Ok(mut alarms) => {
+                {
+                    let mut state = lock(&inner);
+                    state.connected = true;
+                    state.error = None;
+                }
+                let _ = app.emit(LAGGED_EVENT, ());
+                loop {
+                    let event = match alarms.next_event().await {
+                        Ok(Some(event)) => event,
+                        Ok(None) => {
+                            lock(&inner).error = Some("ended".into());
+                            break;
+                        }
+                        Err(error) => {
+                            lock(&inner).error = Some(error.code.as_str().to_owned());
+                            break;
+                        }
+                    };
+                    delay = RETRY_FIRST;
+                    if handle(&app, &inner, service.as_deref(), buzzer.as_mut(), event) {
+                        again_now = true;
+                        break;
+                    }
+                }
+                let outcome = {
+                    let mut state = lock(&inner);
+                    state.connected = false;
+                    state.feed.disconnected()
+                };
+                deliver(&app, outcome, &inner, service.as_deref(), buzzer.as_mut());
+            }
+        }
+        let _ = app.emit(LAGGED_EVENT, ());
+        if !again_now {
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(RETRY_MAX);
+        }
+    }
+}
+
+/// Applies one frame; `true`: subscribe again now.
+fn handle<R: Runtime>(
+    app: &AppHandle<R>,
+    inner: &Mutex<Inner>,
+    service: Option<&AlarmService>,
+    buzzer: Option<&mut Buzzer>,
+    event: MirrorEvent,
+) -> bool {
+    let outcome = lock(inner).feed.on_event(event);
+    let resubscribe = outcome.resubscribe;
+    deliver(app, outcome, inner, service, buzzer);
+    resubscribe
+}
+
+fn deliver<R: Runtime>(
+    app: &AppHandle<R>,
+    outcome: Outcome,
+    inner: &Mutex<Inner>,
+    service: Option<&AlarmService>,
+    buzzer: Option<&mut Buzzer>,
+) {
+    if let Some(source) = outcome.source {
+        if let Some(service) = service {
+            service.route_buzzer_to_server(source == AlarmSource::AlarmServer);
+        }
+        let _ = app.emit(SOURCE_EVENT, source);
+    }
+    if let (Some(step), Some(buzzer)) = (outcome.buzzer, buzzer) {
+        buzzer.run(step, inner);
+    }
+    if let Some(change) = outcome.change {
+        let _ = app.emit(CHANGED_EVENT, change);
+    }
+    if outcome.refetch {
+        let _ = app.emit(LAGGED_EVENT, ());
+    }
+}
+
+/// The host's copy of the server's mirror with this terminal's buzzer.
+#[tauri::command]
+pub fn server_alarm_snapshot(
+    feed: State<'_, ServerAlarmState>,
+    alarm: State<'_, AlarmState>,
+) -> ServerAlarmSnapshot {
+    let service = alarm.get().ok();
+    let state = feed.lock();
+    ServerAlarmSnapshot {
+        source: state.feed.source(),
+        status: state.feed.status().cloned(),
+        connected: state.connected,
+        error: state.error.clone(),
+        mirror: state.feed.view(),
+        buzzer: service.map_or(BuzzerStatus::Quiet, |s| s.server_buzzer().status()),
+        buzzer_sound: service.map(|s| s.buzzer_sound_now()),
+    }
+}
+
+/// The server's alarm source as this terminal last heard it (none before
+/// the first state).
+#[tauri::command]
+pub fn server_alarm_source(feed: State<'_, ServerAlarmState>) -> Option<AlarmSource> {
+    feed.lock().feed.source()
+}
+
+/// One page of the alarm server's history through the server (§5.3): the
+/// query passes as it is; the alarm server's 400 comes back unchanged.
+#[tauri::command]
+pub async fn server_alarm_history(
+    server: State<'_, ServerHost>,
+    query: AlarmHistoryQuery,
+) -> Result<AlarmHistory, ServerError> {
+    server.client().await?.alarm_history(&query).await
+}
+
+/// Silences this terminal's buzzer of the mirror (§5.2): nothing is sent to
+/// the server or the alarm server.
+#[tauri::command]
+pub fn server_alarm_buzzer_silence(alarm: State<'_, AlarmState>) -> Result<BuzzerStatus, String> {
+    Ok(alarm.get()?.server_buzzer().silence())
+}
