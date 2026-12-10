@@ -111,7 +111,17 @@ fn not_applied_releases_only_for_the_hub_the_engine_reads() {
         (PendingUnverified, Some("engine_hub_unknown".into()))
     );
     // Applied for another Hub still holds it.
-    assert_eq!(judge(&applied("p"), Some("hub-2")).0, AlarmServerJudging);
+    // An applied version of another or an unknown Hub confirms no handover
+    // (its unacked stay counted): held unverified (#551).
+    assert_eq!(
+        judge(&applied("p"), Some("hub-2")),
+        (PendingUnverified, Some("hub_mismatch".into()))
+    );
+    assert_eq!(
+        judge(&applied("p"), None),
+        (PendingUnverified, Some("engine_hub_unknown".into()))
+    );
+    assert_eq!(judge(&applied("p"), Some("HUB-1")).0, AlarmServerJudging);
 }
 
 #[test]
@@ -450,6 +460,22 @@ async fn a_held_engine_is_not_counted_and_the_switch_goes_through() {
         fake.calls(),
         ["source AlarmServer", "hold and count switchPending"]
     );
+}
+
+#[tokio::test]
+async fn an_applied_version_of_another_hub_holds_the_engine_unverified() {
+    // The Engine moved to Hub B while the server relays Hub A, applied:
+    // no handover of B is confirmed, so it is held unverified and its
+    // unacked stay counted by the switch (#551).
+    let mut fake = Fake::new(AlarmSource::Provisional, applied("p"));
+    fake.engine_hub = Some("hub-2".into());
+    let mut gate = Gate::default();
+    check(&mut gate, &fake).await;
+    assert_eq!(gate.status().gate, ProvisionalGate::PendingUnverified);
+    assert!(fake
+        .calls()
+        .iter()
+        .any(|call| call == "hold pendingUnverified"));
 }
 
 #[tokio::test]

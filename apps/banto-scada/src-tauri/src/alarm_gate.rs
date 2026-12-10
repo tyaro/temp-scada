@@ -144,27 +144,34 @@ pub enum GateAction {
 
 /// The definitions `GET` → the gate of a `provisional` source (§7).
 /// `engine_hub` is the Hub id the Engine reads (`None`: not known): a
-/// `not_applied` lets it run only for that Hub (#551, owner).
+/// `not_applied` lets it run, and an applied version confirms the handover
+/// (which ends counting its unacked), only for that Hub (#551). Another or
+/// an unknown Hub keeps it held unverified.
 pub fn judge(
     read: &Result<AlarmDefinitions, ServerError>,
     engine_hub: Option<&str>,
 ) -> (ProvisionalGate, Option<String>) {
     match read {
         Ok(read) => match read.state {
-            AlarmDefinitionsState::Applied(_) => (ProvisionalGate::AlarmServerJudging, None),
-            AlarmDefinitionsState::NotApplied => match engine_hub {
-                Some(hub) if scada_server::same_hub_id(hub, &read.hub_id) => {
-                    (ProvisionalGate::Running, None)
+            AlarmDefinitionsState::Applied(_) | AlarmDefinitionsState::NotApplied => {
+                match engine_hub {
+                    Some(hub) if scada_server::same_hub_id(hub, &read.hub_id) => {
+                        if matches!(read.state, AlarmDefinitionsState::NotApplied) {
+                            (ProvisionalGate::Running, None)
+                        } else {
+                            (ProvisionalGate::AlarmServerJudging, None)
+                        }
+                    }
+                    Some(_) => (
+                        ProvisionalGate::PendingUnverified,
+                        Some("hub_mismatch".into()),
+                    ),
+                    None => (
+                        ProvisionalGate::PendingUnverified,
+                        Some("engine_hub_unknown".into()),
+                    ),
                 }
-                Some(_) => (
-                    ProvisionalGate::PendingUnverified,
-                    Some("hub_mismatch".into()),
-                ),
-                None => (
-                    ProvisionalGate::PendingUnverified,
-                    Some("engine_hub_unknown".into()),
-                ),
-            },
+            }
             AlarmDefinitionsState::UnknownHub => (
                 ProvisionalGate::PendingUnverified,
                 Some("unknown_hub".into()),
@@ -348,7 +355,7 @@ pub(crate) async fn check(gate: &mut Gate, ports: &impl Ports) -> GateStatus {
     };
     let engine_hub = match &read {
         Some(Ok(AlarmDefinitions {
-            state: AlarmDefinitionsState::NotApplied,
+            state: AlarmDefinitionsState::NotApplied | AlarmDefinitionsState::Applied(_),
             ..
         })) => ports.engine_hub().await,
         _ => None,
