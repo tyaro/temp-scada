@@ -598,11 +598,12 @@ mod tests {
     #[test]
     fn the_requests_read_their_wire_form() {
         let put: AlarmDefinitionsPut = serde_json::from_value(json!({
-            "connectionId": "00000000-0000-0000-0000-000000000001",
+            "connectionId": "00000000-0000-0000-0000-000000000001", "hubId": "hub-1",
             "projectId": "p1", "revision": 2, "hash": "ab", "definitions": [{ "id": "a1" }],
             "precondition": { "kind": "ifMatch", "etag": "\"e\"" }
         }))
         .unwrap();
+        assert_eq!(put.hub_id, "hub-1");
         assert_eq!(
             put.precondition,
             AlarmApplyPrecondition::IfMatch {
