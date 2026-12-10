@@ -298,18 +298,8 @@ async fn checked(
     connection_id: AlarmConnectionId,
 ) -> Result<(super::mirror::AlarmConnection, String), ServerError> {
     let connection = shared.alarm_connection_of(connection_id)?;
-    if shared.alarm_mirror_status()?.alarm_source != AlarmSource::AlarmServer {
-        return Err(ServerError::new(
-            ErrorCode::AlarmSourceProvisional,
-            "the alarm source is the provisional Engine; switch it to the alarm server before applying; nothing was sent",
-        ));
-    }
-    let hub_id = shared.relayed_hub_id().ok_or_else(|| {
-        ServerError::new(
-            ErrorCode::HubUnidentified,
-            "the server has no Hub id yet, so the alarm definitions cannot be applied; nothing was sent",
-        )
-    })?;
+    source_is_alarm_server(shared)?;
+    let hub_id = relayed_hub(shared)?;
     let detail = AlarmServerClient::new(connection.target.clone())
         .map_err(alarm_error)?
         .with_timeout(SESSION_UPSTREAM_TIMEOUT)
@@ -330,9 +320,39 @@ async fn checked(
         }
     }
     // The setting may have changed while the detail was read: the apply
-    // goes only to the connection the screen read.
+    // goes only to the connection the screen read, while the source is
+    // still the alarm server (switching the source keeps the connection's
+    // id, #549 Codex) and the server still relays the Hub just compared.
     let connection = shared.alarm_connection_of(connection_id)?;
+    source_is_alarm_server(shared)?;
+    if relayed_hub(shared)? != hub_id {
+        return Err(ServerError::new(
+            ErrorCode::HubMismatch,
+            "the relayed Hub changed while the alarm server was read; nothing was sent",
+        ));
+    }
     Ok((connection, hub_id))
+}
+
+/// `alarm_source_provisional` unless the alarm source is the alarm server.
+fn source_is_alarm_server(shared: &Shared) -> Result<(), ServerError> {
+    if shared.alarm_mirror_status()?.alarm_source != AlarmSource::AlarmServer {
+        return Err(ServerError::new(
+            ErrorCode::AlarmSourceProvisional,
+            "the alarm source is the provisional Engine; switch it to the alarm server before applying; nothing was sent",
+        ));
+    }
+    Ok(())
+}
+
+/// The Hub id the server relays, or `hub_unidentified`.
+fn relayed_hub(shared: &Shared) -> Result<String, ServerError> {
+    shared.relayed_hub_id().ok_or_else(|| {
+        ServerError::new(
+            ErrorCode::HubUnidentified,
+            "the server has no Hub id yet, so the alarm definitions cannot be applied; nothing was sent",
+        )
+    })
 }
 
 /// Sends the checked request once and reads its 200.

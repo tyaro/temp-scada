@@ -449,6 +449,33 @@ async fn the_provisional_source_sends_nothing() {
 }
 
 #[tokio::test]
+async fn a_switch_to_provisional_while_the_detail_is_read_sends_nothing() {
+    // #549 Codex: switching the source keeps the connection's id, so the
+    // source is checked again after the `status/detail` read.
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, _hub, connection) = configured(&fake).await;
+    let client = TerminalClient::Embedded(core.client());
+    let mut held = fake.hold_next_read();
+    let put = put_of(connection, if_match("\"e\""));
+    let token = token();
+    let sending = client.alarm_definitions_put(&put, &token);
+    tokio::pin!(sending);
+    tokio::select! {
+        _ = &mut sending => panic!("answered before the detail was read"),
+        () = held.arrived() => {}
+    }
+    core.set_alarm_source(AlarmSource::Provisional)
+        .expect("source");
+    held.release();
+    let error = sending.await.expect_err("provisional");
+    assert_eq!(error.code, ErrorCode::AlarmSourceProvisional);
+    assert!(
+        fake.relayed_to(&definitions_path()).is_empty(),
+        "no PUT was sent"
+    );
+}
+
+#[tokio::test]
 async fn a_shared_terminal_cannot_apply() {
     let fake = FakeAlarmServer::default();
     let (_profile, core, _hub, connection) = configured(&fake).await;
