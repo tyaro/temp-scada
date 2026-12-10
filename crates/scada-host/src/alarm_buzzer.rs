@@ -14,7 +14,6 @@
 //! - 未確認の回が無くなったら停止の状態も消す。Engine の停止・未適用では鳴らさず、停止の
 //!   状態も消す。新しい session は停止されていない状態から始める（引き継いだ未確認は鳴る）。
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use scada_alarm::{ConditionState, Engine, Event, EventKind, Sound};
@@ -440,17 +439,22 @@ impl BuzzerDriver {
 
 /// 一つの音の出口を、暫定 Engine のブザーと scada-server の写しのブザー（#480 P6b-2b）で
 /// 分ける。いま選ばれている側の再生だけを通す（音の差し替えはどちらからでも通す）。
+///
+/// 選ばれている側の確かめと出口への再生・停止は、切替と同じ錠の中で行う。確かめた
+/// 後・出口へ届く前に切替が挟まると、古い側の停止が新しい側の鳴り続けを止めたり、
+/// 古い側の再生が切替の後に鳴ったりするため（#546 Codex）。錠の順は、ブザーの
+/// 状態の錠 → この錠（切替はこの錠だけを取る）。
 #[derive(Clone)]
 pub struct BuzzerRoute {
     player: Arc<dyn BuzzerPlayer>,
-    server: Arc<AtomicBool>,
+    server: Arc<Mutex<bool>>,
 }
 
 impl BuzzerRoute {
     pub fn new(player: Arc<dyn BuzzerPlayer>) -> Self {
         Self {
             player,
-            server: Arc::new(AtomicBool::new(false)),
+            server: Arc::new(Mutex::new(false)),
         }
     }
 
@@ -463,16 +467,33 @@ impl BuzzerRoute {
     }
 
     pub fn server(&self) -> bool {
-        self.server.load(Ordering::SeqCst)
+        *self.selected()
     }
 
     /// 出口を切り替える。変わったら今の音を止める（新しい側の鳴らし直しは呼び出し側）。
+    /// 停止は錠の中で出すので、この後に古い側の指示が出口へ届くことはない。
     pub fn select(&self, server: bool) -> bool {
-        let changed = self.server.swap(server, Ordering::SeqCst) != server;
+        let mut selected = self.selected();
+        let changed = *selected != server;
         if changed {
+            *selected = server;
             self.player.stop();
         }
         changed
+    }
+
+    fn selected(&self) -> std::sync::MutexGuard<'_, bool> {
+        self.server
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// `server` の側が選ばれていれば、錠を持ったまま出口へ `act` を出す。
+    fn through(&self, server: bool, act: impl FnOnce(&dyn BuzzerPlayer)) {
+        let selected = self.selected();
+        if *selected == server {
+            act(self.player.as_ref());
+        }
     }
 }
 
@@ -481,27 +502,15 @@ struct RoutedPlayer {
     server: bool,
 }
 
-impl RoutedPlayer {
-    fn open(&self) -> bool {
-        self.route.server() == self.server
-    }
-}
-
 impl BuzzerPlayer for RoutedPlayer {
     fn play_loop(&self) {
-        if self.open() {
-            self.route.player.play_loop();
-        }
+        self.route.through(self.server, |p| p.play_loop());
     }
     fn play_once(&self) {
-        if self.open() {
-            self.route.player.play_once();
-        }
+        self.route.through(self.server, |p| p.play_once());
     }
     fn stop(&self) {
-        if self.open() {
-            self.route.player.stop();
-        }
+        self.route.through(self.server, |p| p.stop());
     }
     fn set_sound(&self, wav: Option<Arc<[u8]>>) {
         self.route.player.set_sound(wav);
@@ -889,5 +898,70 @@ mod tests {
         assert!(route.select(false));
         provisional.resume();
         assert_eq!(recorder.take(), vec!["stop"]);
+    }
+
+    /// A player whose first `stop` waits at a gate (the old side's stop that
+    /// passed the route check and is on its way to the output).
+    struct GatedStop {
+        log: Mutex<Vec<&'static str>>,
+        gate: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+    }
+    impl BuzzerPlayer for GatedStop {
+        fn set_sound(&self, _: Option<Arc<[u8]>>) {}
+        fn play_loop(&self) {
+            self.log.lock().unwrap().push("loop");
+        }
+        fn play_once(&self) {
+            self.log.lock().unwrap().push("once");
+        }
+        fn stop(&self) {
+            let gate = self.gate.lock().unwrap().take();
+            if let Some((entered, release)) = gate {
+                entered.send(()).unwrap();
+                release.recv().unwrap();
+            }
+            self.log.lock().unwrap().push("stop");
+        }
+    }
+
+    #[test]
+    fn an_old_side_stop_in_flight_does_not_silence_the_side_just_selected() {
+        let (entered_tx, entered) = std::sync::mpsc::channel();
+        let (release, release_rx) = std::sync::mpsc::channel();
+        let player = Arc::new(GatedStop {
+            log: Mutex::new(Vec::new()),
+            gate: Mutex::new(Some((entered_tx, release_rx))),
+        });
+        let route = BuzzerRoute::new(player.clone());
+        let (notify, _) = broadcast::channel(16);
+        let old_side = route.side(false);
+        let server = Arc::new(BuzzerDriver::new(route.side(true), notify));
+        let token = server.begin();
+        server.sync_rows(token, "s", 0, [("a".into(), row("o1", 0))]);
+        assert!(server.looping());
+
+        // The provisional side's stop is inside the output when the source
+        // switches to the server.
+        let stopping = std::thread::spawn(move || old_side.stop());
+        entered.recv().unwrap();
+        let switching = {
+            let route = route.clone();
+            let server = server.clone();
+            std::thread::spawn(move || {
+                if route.select(true) {
+                    server.resume();
+                }
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        release.send(()).unwrap();
+        stopping.join().unwrap();
+        switching.join().unwrap();
+        let log = player.log.lock().unwrap().clone();
+        assert_eq!(
+            log.last(),
+            Some(&"loop"),
+            "the selected side rings last: {log:?}"
+        );
     }
 }
