@@ -15,8 +15,8 @@ mod support;
 use std::time::Duration;
 
 use scada_server::{
-    AlarmDefinitionsState, AlarmEvents, AlarmHistoryQuery, AlarmSessionToken, ErrorCode,
-    HubLinkState, HubReadError, MirrorEvent, MirrorSnapshot, MirrorState, MirrorStatus,
+    AlarmConnectionId, AlarmDefinitionsState, AlarmEvents, AlarmHistoryQuery, AlarmSessionToken,
+    ErrorCode, HubLinkState, HubReadError, MirrorEvent, MirrorSnapshot, MirrorState, MirrorStatus,
     ResyncReason, ServerClient, ServerCore, TerminalAlarms, TerminalClient,
 };
 use serde_json::json;
@@ -766,6 +766,148 @@ async fn an_unreachable_alarm_server_leaves_the_state_without_detail(way: Way) {
         .await
         .expect_err("unreachable");
     assert_eq!(error.code, ErrorCode::AlarmUnreachable);
+}
+
+// ---- a refused read key of a relay reaches the mirror (§5.1) ----
+
+/// A live mirror of `fake` (Hub A) under a new setting, and a terminal's
+/// subscription that has seen its snapshot.
+async fn live(
+    core: &ServerCore,
+    alarms: &mut TerminalAlarms,
+    fake: &FakeAlarmServer,
+) -> AlarmConnectionId {
+    fake.connection(vec![snapshot(HUB_A, 1, "s1", 1, 1)]);
+    let alarm_url = fake.serve().await;
+    let connection = core
+        .set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set");
+    until(
+        alarms,
+        |e| matches!(e, MirrorEvent::Snapshot(s) if s.connection_id == connection),
+    )
+    .await;
+    connection
+}
+
+/// The mirror stops at `alarm_key_invalid` (the mirror kept, not current)
+/// and opens no stream again.
+async fn halted_at_key_invalid(alarms: &mut TerminalAlarms, fake: &FakeAlarmServer) {
+    let seen = until(alarms, is_state(MirrorState::AlarmKeyInvalid)).await;
+    let MirrorEvent::State(status) = seen.last().unwrap() else {
+        unreachable!()
+    };
+    assert!(status.has_mirror && !status.current, "{status:?}");
+    let upgrades = fake.upgrades();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(fake.upgrades(), upgrades, "no stream after the refusal");
+}
+
+/// No `alarm_key_invalid` among the events of the next `quiet`.
+async fn no_key_invalid_within(alarms: &mut TerminalAlarms, quiet: Duration) {
+    let until = tokio::time::Instant::now() + quiet;
+    while let Ok(event) = tokio::time::timeout_at(until, alarms.next_event()).await {
+        let event = event.expect("subscription").expect("open");
+        assert!(!is_state(MirrorState::AlarmKeyInvalid)(&event), "{event:?}");
+    }
+}
+
+two_ways!(a_refused_history_read_stops_the_live_mirror);
+async fn a_refused_history_read_stops_the_live_mirror(way: Way) {
+    let fake = FakeAlarmServer::default();
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let _hub = connected(&core).await;
+    let client = terminal(way, &core).await;
+    let mut alarms = client.alarms().await.expect("alarms");
+    live(&core, &mut alarms, &fake).await;
+
+    fake.refuse_reads(401);
+    let error = client
+        .alarm_history(&AlarmHistoryQuery::default())
+        .await
+        .expect_err("401");
+    assert_eq!(error.code, ErrorCode::AlarmKeyInvalid);
+    halted_at_key_invalid(&mut alarms, &fake).await;
+}
+
+#[tokio::test]
+async fn a_refused_definitions_read_stops_the_live_mirror() {
+    let fake = FakeAlarmServer::default();
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let _hub = connected(&core).await;
+    let client = TerminalClient::Embedded(core.client());
+    let mut alarms = client.alarms().await.expect("alarms");
+    live(&core, &mut alarms, &fake).await;
+
+    fake.refuse_reads(403);
+    let error = client.alarm_definitions().await.expect_err("403");
+    assert_eq!(error.code, ErrorCode::AlarmKeyInvalid);
+    halted_at_key_invalid(&mut alarms, &fake).await;
+}
+
+#[tokio::test]
+async fn a_late_refusal_of_an_old_connection_leaves_the_new_one_live() {
+    let old_fake = FakeAlarmServer::default();
+    let new_fake = FakeAlarmServer::default();
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let _hub = connected(&core).await;
+    let client = TerminalClient::Embedded(core.client());
+    let mut alarms = client.alarms().await.expect("alarms");
+    live(&core, &mut alarms, &old_fake).await;
+
+    old_fake.refuse_reads(401);
+    let mut held = old_fake.hold_next_read();
+    let query = AlarmHistoryQuery::default();
+    let (read, new) = tokio::join!(client.alarm_history(&query), async {
+        held.arrived().await;
+        let new = live(&core, &mut alarms, &new_fake).await;
+        held.release();
+        new
+    });
+    assert_eq!(read.expect_err("401").code, ErrorCode::AlarmKeyInvalid);
+    no_key_invalid_within(&mut alarms, Duration::from_millis(1500)).await;
+    let status = client.alarm_status().await.expect("status");
+    assert_eq!(status.mirror.connection_id, Some(new));
+    assert_eq!(status.mirror.state, MirrorState::Live);
+    assert!(status.mirror.current);
+}
+
+// ---- one status is one connection's ----
+
+#[tokio::test]
+async fn a_status_read_across_a_switch_never_mixes_two_connections() {
+    let old_fake = FakeAlarmServer::default();
+    let new_fake = FakeAlarmServer::default();
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let _hub = connected(&core).await;
+    let client = TerminalClient::Embedded(core.client());
+    let mut alarms = client.alarms().await.expect("alarms");
+    let old = live(&core, &mut alarms, &old_fake).await;
+
+    let mut held = old_fake.hold_next_read();
+    let (status, new) = tokio::join!(client.alarm_status(), async {
+        held.arrived().await;
+        let new = live(&core, &mut alarms, &new_fake).await;
+        held.release();
+        new
+    });
+    let status = status.expect("status");
+    assert_eq!(status.connection_id, Some(old));
+    assert_eq!(status.mirror.connection_id, Some(old));
+    assert!(status.detail.is_none(), "the old detail is dropped");
+    assert_eq!(
+        status.detail_error.map(|e| e.code),
+        Some(ErrorCode::AlarmConnectionChanged)
+    );
+
+    let status = client.alarm_status().await.expect("status again");
+    assert_eq!(status.connection_id, Some(new));
+    assert_eq!(status.mirror.connection_id, Some(new));
+    assert!(status.detail.is_some(), "{:?}", status.detail_error);
 }
 
 // ---- the definitions: the Editor's, in process only (§3.1) ----

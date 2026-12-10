@@ -25,7 +25,10 @@
 //! - A subscriber that falls behind gets a `resync` (`lagged`, to it
 //!   alone), then the state and a fresh snapshot; never a skipped `change`
 //!   or `status` without that `resync` first.
-//! - 401/403 and close 1008 stop until the setting changes. Everything else
+//! - 401/403 and close 1008 stop until the setting changes; so does a
+//!   401/403 of a relay's read-key `GET` (history, definitions,
+//!   `status/detail`) reported with [`AlarmMirror::key_refused`] under the
+//!   id it was read with (design §5.1). A report of another id is ignored. Everything else
 //!   reconnects after [`ReconnectDelay`] (reset by a published snapshot); a
 //!   certificate mismatch too, since nothing reaches a wrong certificate.
 
@@ -35,7 +38,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 
 use super::client::{
@@ -243,6 +246,14 @@ pub enum MirrorEvent {
 pub(crate) struct AlarmMirror {
     shared: Shared,
     task: JoinHandle<()>,
+    refusals: mpsc::UnboundedSender<KeyRefused>,
+}
+
+/// A relay's read-key `GET` was refused (401/403) under `connection_id`.
+#[derive(Debug)]
+struct KeyRefused {
+    connection_id: AlarmConnectionId,
+    reason: String,
 }
 
 impl AlarmMirror {
@@ -277,8 +288,26 @@ impl AlarmMirror {
             mirror: None,
             tx: Some(tx),
         })));
-        let task = tokio::spawn(run(shared.clone(), timing, config, hub_id));
-        Self { shared, task }
+        let (refusals, refused) = mpsc::unbounded_channel();
+        let task = tokio::spawn(run(shared.clone(), timing, config, hub_id, refused));
+        Self {
+            shared,
+            task,
+            refusals,
+        }
+    }
+
+    /// A relay's read-key `GET` under `connection_id` got 401/403: when
+    /// that is still the setting the mirror runs, its stream closes, the
+    /// state becomes `alarm_key_invalid` (the last mirror kept, not
+    /// current, as after close 1008) and nothing reconnects until the
+    /// setting changes. Another id (a late answer of an old setting) is
+    /// ignored.
+    pub(crate) fn key_refused(&self, connection_id: AlarmConnectionId, reason: String) {
+        let _ = self.refusals.send(KeyRefused {
+            connection_id,
+            reason,
+        });
     }
 
     pub(crate) fn status(&self) -> MirrorStatus {
@@ -610,11 +639,13 @@ async fn run(
     timing: MirrorTiming,
     mut config: watch::Receiver<Option<AlarmConnection>>,
     mut hub: watch::Receiver<Option<String>>,
+    mut refused: mpsc::UnboundedReceiver<KeyRefused>,
 ) {
     loop {
         let setting = config.borrow_and_update().clone();
+        let id = setting.as_ref().map(|connection| connection.id);
         let hub_watch = hub.clone();
-        let work = async {
+        let mut work = Some(Box::pin(async {
             match setting {
                 None => shared.reset(None, MirrorState::NotConfigured),
                 Some(connection) => {
@@ -623,11 +654,31 @@ async fn run(
                 }
             }
             std::future::pending::<()>().await;
-        };
-        tokio::select! {
-            changed = config.changed() => if changed.is_err() { return },
-            () = work => {}
-            () = watch_hub(&shared, hub_watch) => {}
+        }));
+        let hub_work = watch_hub(&shared, hub_watch);
+        tokio::pin!(hub_work);
+        loop {
+            let running = async {
+                match work.as_mut() {
+                    Some(work) => work.await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                changed = config.changed() => if changed.is_err() { return } else { break },
+                () = running => {}
+                () = &mut hub_work => {}
+                refusal = refused.recv() => match refusal {
+                    Some(refusal) if Some(refusal.connection_id) == id => {
+                        // Dropping the work closes the stream; nothing
+                        // reconnects until the setting changes.
+                        work = None;
+                        shared.set(MirrorState::AlarmKeyInvalid, Some(refusal.reason));
+                    }
+                    Some(_) => {}
+                    None => return,
+                },
+            }
         }
     }
 }

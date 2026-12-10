@@ -17,6 +17,21 @@
 //!
 //! Every [`AlarmClientError`] becomes a server error in [`alarm_error`]
 //! alone. Each answer names the connection it was read under.
+//!
+//! A 401/403 of the read key on the history, definitions or
+//! `status/detail` `GET` is also the mirror's `alarm_key_invalid` (§5.1):
+//! it is reported to the mirror under the id it was read with, and only a
+//! still-current id stops the mirror ([`read_error`]).
+//!
+//! The status is one connection's: its `connectionId`, `mirror` and
+//! detail always belong to the same setting. It waits (at most
+//! [`MIRROR_FOLLOW`]) until the mirror runs the current setting, reads the
+//! detail of that setting, and answers it only if the setting is still the
+//! same afterwards; otherwise it answers the mirror it read with no detail
+//! and `alarm_connection_changed` as `detailError` (read again for the new
+//! connection).
+
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -186,6 +201,25 @@ pub(crate) fn alarm_error(error: AlarmClientError) -> ServerError {
     }
 }
 
+/// How long the status waits for the mirror to run a new setting.
+const MIRROR_FOLLOW: Duration = Duration::from_secs(2);
+
+/// [`alarm_error`] of a read-key `GET` read under `id`; a 401/403 also
+/// stops the mirror when `id` is still the current setting.
+fn read_error(shared: &Shared, id: AlarmConnectionId, error: AlarmClientError) -> ServerError {
+    if matches!(error, AlarmClientError::KeyInvalid) {
+        shared.report_alarm_key_refused(id, error.to_string());
+    }
+    alarm_error(error)
+}
+
+fn connection_changed() -> ServerError {
+    ServerError::new(
+        ErrorCode::AlarmConnectionChanged,
+        "the alarm server connection changed while the status was read; read it again",
+    )
+}
+
 fn not_configured() -> ServerError {
     ServerError::new(
         ErrorCode::AlarmNotConfigured,
@@ -207,7 +241,10 @@ pub(crate) async fn history(
     query: &HistoryQuery,
 ) -> Result<AlarmHistory, ServerError> {
     let (connection, client) = current(shared)?;
-    let page = client.history(query).await.map_err(alarm_error)?;
+    let page = client
+        .history(query)
+        .await
+        .map_err(|e| read_error(shared, connection.id, e))?;
     Ok(AlarmHistory {
         connection_id: connection.id,
         history_id: page.history_id,
@@ -217,27 +254,72 @@ pub(crate) async fn history(
 }
 
 /// The mirror's state and, when it can be read, the alarm server's
-/// `status/detail`. A detail that cannot be read does not fail the call.
+/// `status/detail`, all of one connection (see the module notes). A detail
+/// that cannot be read does not fail the call.
 pub(crate) async fn status(shared: &Shared) -> Result<AlarmServerStatus, ServerError> {
-    let mirror = shared.alarm_mirror_status()?;
-    let (connection_id, read) = match current(shared) {
-        Ok((connection, client)) => (
-            Some(connection.id),
-            client.status_detail().await.map_err(alarm_error),
-        ),
-        Err(error) => (None, Err(error)),
+    let answer = |mirror: MirrorStatus, read: Result<StatusDetail, ServerError>| {
+        let connection_id = mirror.connection_id;
+        let (detail, detail_error) = match read {
+            Ok(detail) => (Some(detail.into()), None),
+            Err(error) => (None, Some(error)),
+        };
+        AlarmServerStatus {
+            mirror,
+            detail,
+            detail_error,
+            connection_id,
+        }
     };
-    let (detail, detail_error) = match read {
-        Ok(detail) => (Some(detail.into()), None),
+    let (mirror, setting) = match agreeing(shared).await? {
+        Ok(pair) => pair,
+        Err(mirror) => return Ok(answer(mirror, Err(connection_changed()))),
+    };
+    let Some(connection) = setting else {
+        return Ok(answer(mirror, Err(not_configured())));
+    };
+    let read = match AlarmServerClient::new(connection.target.clone()) {
+        Ok(client) => client
+            .status_detail()
+            .await
+            .map_err(|e| read_error(shared, connection.id, e)),
+        Err(e) => Err(alarm_error(e)),
+    };
+    // The setting may have changed while the detail was read.
+    match shared.alarm_connection_of(connection.id) {
+        Ok(_) => {}
         Err(error) if error.code == ErrorCode::ServerStopped => return Err(error),
-        Err(error) => (None, Some(error)),
+        Err(_) => return Ok(answer(mirror, Err(connection_changed()))),
+    }
+    let now = shared.alarm_mirror_status()?;
+    let mirror = if now.connection_id == mirror.connection_id {
+        now
+    } else {
+        mirror
     };
-    Ok(AlarmServerStatus {
-        mirror,
-        detail,
-        detail_error,
-        connection_id,
-    })
+    Ok(answer(mirror, read))
+}
+
+/// The mirror's state and the setting of the same connection id (none on
+/// both: not configured). The mirror takes up a new setting on its own
+/// task, so this waits for it, at most [`MIRROR_FOLLOW`]; past that it is
+/// `Err` with the mirror's state as it is.
+async fn agreeing(
+    shared: &Shared,
+) -> Result<Result<(MirrorStatus, Option<AlarmConnection>), MirrorStatus>, ServerError> {
+    let mut events = shared.subscribe_alarms()?;
+    let deadline = tokio::time::Instant::now() + MIRROR_FOLLOW;
+    loop {
+        let setting = shared.alarm_connection();
+        let mirror = shared.alarm_mirror_status()?;
+        if mirror.connection_id == setting.as_ref().map(|c| c.id) {
+            return Ok(Ok((mirror, setting)));
+        }
+        match tokio::time::timeout_at(deadline, events.next()).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return Err(ServerError::stopped()),
+            Err(_) => return Ok(Err(mirror)),
+        }
+    }
 }
 
 /// `GET /api/v1/definitions/{hubId}` of the Hub the server relays, with
@@ -250,7 +332,11 @@ pub(crate) async fn definitions(shared: &Shared) -> Result<AlarmDefinitions, Ser
             "the server has no Hub id yet, so the alarm definitions cannot be asked for",
         )
     })?;
-    let state = match client.definitions(&hub_id).await.map_err(alarm_error)? {
+    let read = client
+        .definitions(&hub_id)
+        .await
+        .map_err(|e| read_error(shared, connection.id, e))?;
+    let state = match read {
         DefinitionsRead::Applied { version, etag } => {
             AlarmDefinitionsState::Applied(AlarmAppliedVersion {
                 project_id: version.project_id,

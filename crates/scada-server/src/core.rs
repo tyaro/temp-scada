@@ -1218,6 +1218,22 @@ impl Shared {
         }
     }
 
+    /// A relay's read-key `GET` read under `id` got 401/403 (alarm design
+    /// §5.1): when `id` is still the current setting, the mirror drops to
+    /// `alarm_key_invalid` and halts until the setting changes. A late
+    /// answer of an older setting changes nothing; the mirror checks the id
+    /// against the setting it runs as well, so a switch in between is safe.
+    pub(crate) fn report_alarm_key_refused(&self, id: AlarmConnectionId, reason: String) {
+        if self.alarm_connection_of(id).is_err() {
+            return;
+        }
+        if let Ok(slot) = self.alarm_mirror() {
+            if let Some(mirror) = slot.mirror.as_ref() {
+                mirror.key_refused(id, reason);
+            }
+        }
+    }
+
     /// The mirror's state now (#480 P6b-1b-2b).
     pub(crate) fn alarm_mirror_status(&self) -> Result<MirrorStatus, ServerError> {
         self.running()?;

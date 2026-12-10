@@ -7,6 +7,10 @@
 //! the read key only ([`READ_KEY`], else 401); the history refuses
 //! `limit=0` with a 400 like upstream. Any other request is recorded with
 //! its headers ([`FakeAlarmServer::relayed`]) and answered 200.
+//! [`FakeAlarmServer::refuse_reads`] makes the history, definitions and
+//! `status/detail` answer 401/403 whatever the key (the stream stays);
+//! [`FakeAlarmServer::hold_next_read`] holds the next history or
+//! `status/detail` answer until released.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -21,6 +25,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 
 /// The read key the tests configure.
 pub const READ_KEY: &str = "al_contract_read_key_0123456789";
@@ -53,6 +58,25 @@ struct Inner {
     relayed: Mutex<Vec<Relayed>>,
     history_queries: Mutex<Vec<String>>,
     not_applied: AtomicBool,
+    refused: Mutex<Option<StatusCode>>,
+    hold: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
+}
+
+/// A held read: [`Self::arrived`] once the request came, then
+/// [`Self::release`] lets its answer go.
+pub struct HeldRead {
+    arrived: oneshot::Receiver<()>,
+    release: oneshot::Sender<()>,
+}
+
+impl HeldRead {
+    pub async fn arrived(&mut self) {
+        (&mut self.arrived).await.expect("the fake is gone");
+    }
+
+    pub fn release(self) {
+        let _ = self.release.send(());
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -71,6 +95,20 @@ impl FakeAlarmServer {
     /// Makes the definitions answer 404 `not_applied` from now.
     pub fn set_not_applied(&self) {
         self.0.not_applied.store(true, Ordering::SeqCst);
+    }
+
+    /// Makes the history, definitions and `status/detail` answer `status`
+    /// (401 or 403) from now, whatever the key.
+    pub fn refuse_reads(&self, status: u16) {
+        *self.0.refused.lock().unwrap() = Some(StatusCode::from_u16(status).unwrap());
+    }
+
+    /// Holds the answer of the next history or `status/detail` request.
+    pub fn hold_next_read(&self) -> HeldRead {
+        let (arrived_tx, arrived) = oneshot::channel();
+        let (release, release_rx) = oneshot::channel();
+        *self.0.hold.lock().unwrap() = Some((arrived_tx, release_rx));
+        HeldRead { arrived, release }
     }
 
     /// The requests the fallback answered, in order.
@@ -104,6 +142,20 @@ impl FakeAlarmServer {
 /// The history's history id.
 pub const HISTORY_ID: &str = "hist-1";
 
+/// Waits while a held read is held (see [`FakeAlarmServer::hold_next_read`]).
+async fn held(fake: &FakeAlarmServer) {
+    let hold = fake.0.hold.lock().unwrap().take();
+    if let Some((arrived, release)) = hold {
+        let _ = arrived.send(());
+        let _ = release.await;
+    }
+}
+
+fn refused(fake: &FakeAlarmServer) -> Option<Response> {
+    let status = (*fake.0.refused.lock().unwrap())?;
+    Some((status, Json(json!({ "kind": "unauthorized" }))).into_response())
+}
+
 fn read_key_refused(headers: &HeaderMap) -> Option<Response> {
     let expected = format!("Bearer {READ_KEY}");
     let given = headers.get("authorization").and_then(|v| v.to_str().ok());
@@ -121,7 +173,8 @@ async fn history(
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Response {
-    if let Some(refused) = read_key_refused(&headers) {
+    held(&fake).await;
+    if let Some(refused) = refused(&fake).or_else(|| read_key_refused(&headers)) {
         return refused;
     }
     let query = query.unwrap_or_default();
@@ -150,8 +203,9 @@ async fn history(
     .into_response()
 }
 
-async fn status_detail(headers: HeaderMap) -> Response {
-    if let Some(refused) = read_key_refused(&headers) {
+async fn status_detail(State(fake): State<FakeAlarmServer>, headers: HeaderMap) -> Response {
+    held(&fake).await;
+    if let Some(refused) = refused(&fake).or_else(|| read_key_refused(&headers)) {
         return refused;
     }
     Json(json!({
@@ -195,6 +249,9 @@ async fn record(State(fake): State<FakeAlarmServer>, request: Request) -> Respon
 }
 
 async fn definitions(State(fake): State<FakeAlarmServer>, Path(hub_id): Path<String>) -> Response {
+    if let Some(refused) = refused(&fake) {
+        return refused;
+    }
     if fake.0.not_applied.load(Ordering::SeqCst) {
         return (
             StatusCode::NOT_FOUND,
