@@ -631,6 +631,31 @@ async fn an_old_hub_frame_raced_by_a_hub_change_is_not_published() {
 // ---- the key ----
 
 #[tokio::test]
+async fn a_refusal_queued_with_a_new_setting_halts_a_mirror_of_that_setting() {
+    let fake = Fake::default();
+    fake.script(|s| s.connections.push_back(vec![snap(1, "s1", 5, None)]));
+    let h = Harness::start(fake, timing(), Some(HUB)).await;
+    // The refusal is queued right behind the new setting, so the task may
+    // take it before the setting's work is first polled.
+    for _ in 0..20 {
+        let id = h.configure();
+        h.mirror.key_refused(id, "refused".into());
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let status = h.mirror.status();
+                if status.connection_id == Some(id) && status.state == MirrorState::AlarmKeyInvalid
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("halted under {id:?}: {:?}", h.mirror.status()));
+    }
+}
+
+#[tokio::test]
 async fn a_refused_key_stops_until_the_setting_changes() {
     let fake = Fake::default();
     fake.script(|s| s.refuse = Some(401));

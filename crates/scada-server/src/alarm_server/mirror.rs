@@ -641,20 +641,31 @@ async fn run(
     mut hub: watch::Receiver<Option<String>>,
     mut refused: mpsc::UnboundedReceiver<KeyRefused>,
 ) {
+    // A refusal for the newest setting that came while the task still ran
+    // the one before: applied as soon as that setting starts.
+    let mut early: Option<KeyRefused> = None;
     loop {
         let setting = config.borrow_and_update().clone();
         let id = setting.as_ref().map(|connection| connection.id);
         let hub_watch = hub.clone();
+        // The mirror takes the new setting's id before anything can cancel
+        // the work: a refusal queued for this id (handled by the `select!`
+        // below, possibly before the work is first polled) then halts a
+        // mirror that already names this connection (#544 Codex).
+        match &setting {
+            None => shared.reset(None, MirrorState::NotConfigured),
+            Some(connection) => shared.reset(Some(connection.id), MirrorState::Connecting),
+        }
         let mut work = Some(Box::pin(async {
-            match setting {
-                None => shared.reset(None, MirrorState::NotConfigured),
-                Some(connection) => {
-                    shared.reset(Some(connection.id), MirrorState::Connecting);
-                    connect(&shared, &timing, &connection, &mut hub).await;
-                }
+            if let Some(connection) = setting {
+                connect(&shared, &timing, &connection, &mut hub).await;
             }
             std::future::pending::<()>().await;
         }));
+        if let Some(refusal) = early.take().filter(|r| Some(r.connection_id) == id) {
+            work = None;
+            shared.set(MirrorState::AlarmKeyInvalid, Some(refusal.reason));
+        }
         let hub_work = watch_hub(&shared, hub_watch);
         tokio::pin!(hub_work);
         loop {
@@ -674,6 +685,14 @@ async fn run(
                         // reconnects until the setting changes.
                         work = None;
                         shared.set(MirrorState::AlarmKeyInvalid, Some(refusal.reason));
+                    }
+                    // The setting already changed to the refused one but
+                    // this loop has not switched yet: keep it for that one.
+                    Some(refusal)
+                        if config.borrow().as_ref().map(|c| c.id)
+                            == Some(refusal.connection_id) =>
+                    {
+                        early = Some(refusal);
                     }
                     Some(_) => {}
                     None => return,
