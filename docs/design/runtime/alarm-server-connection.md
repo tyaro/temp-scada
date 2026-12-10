@@ -123,6 +123,7 @@ P6b でやること（#480 の 2026-12-10 の申し送り）:
 - 端末へは server の口で配る。上流の `generation`・`session_id`・`seq`・`version` は値のまま渡し、server の `instanceId` を足す（値の中継と同じ型）。server は判定も並べ替えもしない。**写しの世代**: server は写しを作り直すたび（つなぎ直し・`resync`・`session_id` の変化・接続の設定の変更）に写しの世代（値の中継の `hubGeneration` と同じ型）を 1 進める。端末は (`instanceId`, 写しの世代) が変われば無条件で snapshot から取り直し、同じときだけ上流の順序の規則を当てる（警報サーバーの `restore` などで上流の `generation` が下がっても捨て続けないため）。
 - **遅い端末**: server も連番を飛ばして送り続けない。溢れた端末には取り直しを送る（上流の `lagged` と同じ。`status` は `seq` を進めないので、落とすと端末が気づけない）。今の値の配信（`crates/scada-server/src/core.rs` の `Lagged` を読み飛ばす作り）に載せるなら、この規則を先に入れる。載せるか別の口にするかは P6b-1b で決める。
 - server は `change` の `events` を落とさず端末へ渡す（ブザーの一度鳴らし、§5.2）。
+- **ACK の種類を添える**: 上流の condition に `ackMode` は無いので、server は適用済みの定義を読む鍵の `GET /api/v1/definitions/{hubId}` で読み、配る condition ごとに `ackMode`（`manual`・`none`・`noneWithSound`）を添える。読み直すのは、つないだ時と、snapshot・`change` の `applied` が変わった時。読み終えるまでは写しを配らない（`ackMode` の無い写しで鳴らし方を誤らないため）。読めなければ server の状態に理由を出し、つなぎ直しと同じ待ちで読み直す。
 - 欄の対応: `display` を今の condition の表示（`conditionDisplay`）へ、`severity` をそのまま、`name`・`message` を表示の文言へ。小札・数値の色の `alarmId` は condition の `id` で引く。上下限の小札（`<id>:hh` など）は「警報サーバー未対応」と出す。
 - **評価不能**: condition の `unavailable`（理由）と `changedWhileUnavailable` の印（載る欄は §2）を、今の評価不能の行・理由のラベルに載せる。Engine の `reconciling` は「初期値の照合中」、`unavailable` は理由つき、`not_applied` は「定義が未適用」、`store_error` は「履歴に書けません」。
 - **つながらない間**（理由を 2 段に分ける）: 「scada-server に接続できません」と「scada-server から警報サーバーに届きません（最終受信 hh:mm:ss）」。後者の理由は `alarm_key_invalid`「警報サーバーの読む鍵が無効です」、指紋の不一致「警報サーバーの証明書が変わりました」、`alarm_hub_mismatch`「警報サーバーは別の設備（Hub）用です」、接続の設定なし「警報サーバーの設定がありません」に分けて端末にも出す。どちらも最後に受けた写しを残し、古い写しを今の状態のように見せない（今の「監視できていない」の表示を流用）。ブザーは鳴らしていた状態を保ち、切断そのものを知らせる。
@@ -132,7 +133,7 @@ P6b でやること（#480 の 2026-12-10 の申し送り）:
 
 ### 5.2 ブザー
 
-- 今の `Buzzer`（未確認の回の集合・停止・一度鳴らし）を流用する。集合は今と同じく発生中で未確認（`active_unacked`）の (id, occurrence, recurrence) だけで、復帰の後の未確認は鳴らさない。一度鳴らし（`noneWithSound`）は `change` の `events` の発生と、適用済みの定義（`GET definitions`）の `ackMode` から決める。取り直し（snapshot）では一度鳴らしをしない。ブザー停止は端末だけの操作で、server・警報サーバーへは何も送らない。
+- 今の `Buzzer`（未確認の回の集合・停止・一度鳴らし）を流用する。集合は今と同じく発生中で未確認（`active_unacked`）の (id, occurrence, recurrence) だけで、復帰の後の未確認は鳴らさない。一度鳴らし（`noneWithSound`）は `change` の `events` の発生と、写しの condition に server が添えた `ackMode`（§5.1）から決める。端末は定義の `GET` を使わない（共有の端末にはその口が無い）。取り直し（snapshot）では一度鳴らしをしない。ブザー停止は端末だけの操作で、server・警報サーバーへは何も送らない。
 
 ### 5.3 履歴
 
