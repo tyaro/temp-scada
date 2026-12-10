@@ -61,6 +61,8 @@ function raw(
       alarmSource: "alarmServer",
     },
     connected: true,
+    current: true,
+    awaiting: null,
     error: null,
     mirror: {
       session: { id: "server", generation: 1 },
@@ -163,6 +165,29 @@ describe("snapshotOf", () => {
     expect(snapshotOf({ ...kept, connected: false }).engine?.unavailable).toBe(
       "serverUnreachable",
     );
+  });
+
+  it("keeps the old rows but not monitored until the new subscription's snapshot", () => {
+    const kept = raw([condition("a1", "active_unacked")]);
+    for (const awaiting of ["reconnecting", "resyncing"] as const) {
+      const waiting = snapshotOf({ ...kept, current: false, awaiting });
+      expect(waiting.engine?.unavailable).toBe(awaiting);
+      expect(Object.keys(waiting.engine?.conditions ?? {})).toEqual(["a1"]);
+      expect(alarmConditionView(waiting, PROJECT, "a1").reason).toBe(
+        "engineUnavailable",
+      );
+    }
+    // The stream is open and the server is live, yet not current.
+    expect(
+      snapshotOf({ ...kept, current: false, awaiting: null }).engine
+        ?.unavailable,
+    ).toBe("resyncing");
+    // The first connection has no old mirror: only "not yet".
+    const first = snapshotOf(
+      raw([], { mirror: null, current: false, awaiting: "connecting" }),
+    );
+    expect(first.engine).toBeNull();
+    expect(first.status).toBe("connecting");
   });
 
   it("has no Engine without a mirror and names why", () => {

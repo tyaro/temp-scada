@@ -4,7 +4,7 @@ use scada_host::alarm_buzzer::{Buzzer, BuzzerCommand, BuzzerStatus};
 use scada_server::{AlarmSource, MirrorEvent};
 use serde_json::{json, Value};
 
-use super::{BuzzerStep, Outcome, ServerAlarmFeed};
+use super::{Awaiting, BuzzerStep, Outcome, ServerAlarmFeed};
 
 const INSTANCE: &str = "0193a000-0000-7000-8000-000000000001";
 const RESTARTED: &str = "0193a000-0000-7000-8000-000000000002";
@@ -52,6 +52,13 @@ fn change(seq: u64, conditions: Vec<Value>, removed: Vec<&str>, events: Vec<Valu
         "connectionId": CONNECTION, "generation": 7, "sessionId": "s1", "seq": seq,
         "version": seq, "engine": { "state": "running" }, "conditions": conditions,
         "removed": removed, "events": events,
+    }))
+}
+
+fn resync() -> MirrorEvent {
+    event(json!({
+        "type": "resync", "instanceId": INSTANCE, "mirrorGeneration": 1,
+        "connectionId": CONNECTION, "reason": "lagged",
     }))
 }
 
@@ -159,10 +166,7 @@ fn a_snapshot_replaces_and_a_change_follows_in_order() {
 fn another_mirror_or_a_restart_starts_over_from_the_snapshot() {
     let mut terminal = Terminal::started(vec![]);
     // A resync: the screen reads again, the next snapshot replaces.
-    let resync = terminal.on(event(json!({
-        "type": "resync", "instanceId": INSTANCE, "mirrorGeneration": 1,
-        "connectionId": CONNECTION, "reason": "lagged",
-    })));
+    let resync = terminal.on(resync());
     assert!(resync.refetch && resync.buzzer.is_none());
     terminal.on(snapshot(INSTANCE, 1, 40, vec![]));
     assert_eq!(terminal.feed.view().unwrap().session.generation, 2);
@@ -260,10 +264,7 @@ fn none_with_sound_sounds_once_only_from_a_change_event() {
     terminal.on(change(43, vec![], vec![], vec![returned]));
     assert!(terminal.sounds().is_empty());
     // After a resync, the replacing snapshot does not sound the missed one.
-    terminal.on(event(json!({
-        "type": "resync", "instanceId": INSTANCE, "mirrorGeneration": 1,
-        "connectionId": CONNECTION, "reason": "lagged",
-    })));
+    terminal.on(resync());
     terminal.on(snapshot(INSTANCE, 1, 50, vec![with_sound]));
     assert_eq!(
         terminal.sounds(),
@@ -286,4 +287,94 @@ fn a_mirror_dropped_without_a_new_one_stops_the_buzzer() {
     assert_eq!(dropped.buzzer, Some(BuzzerStep::Stop));
     assert_eq!(terminal.sounds(), vec![BuzzerCommand::Stop]);
     assert_eq!(terminal.feed.buzzer_sync(), BuzzerStep::Stop);
+}
+
+#[test]
+fn the_first_connection_has_no_mirror_and_is_not_current() {
+    let mut terminal = Terminal::default();
+    assert_eq!(terminal.feed.awaiting(), Some(Awaiting::Connecting));
+    assert!(terminal.feed.view().is_none());
+    // The stream opened and the state came: still no snapshot.
+    terminal.on(state(INSTANCE, 1, "alarmServer", true));
+    assert_eq!(terminal.feed.awaiting(), Some(Awaiting::Connecting));
+    assert!(terminal.feed.view().is_none());
+    // Lost before its snapshot: still the first connection, no reference.
+    terminal.feed.disconnected();
+    assert_eq!(terminal.feed.awaiting(), Some(Awaiting::Connecting));
+    terminal.on(state(INSTANCE, 1, "alarmServer", true));
+    terminal.on(snapshot(INSTANCE, 1, 40, vec![]));
+    assert_eq!(terminal.feed.awaiting(), None);
+    // Another mirror: the old one is dropped, not kept as a reference.
+    terminal.on(state(INSTANCE, 2, "alarmServer", true));
+    assert_eq!(terminal.feed.awaiting(), Some(Awaiting::Connecting));
+    assert!(terminal.feed.view().is_none());
+}
+
+#[test]
+fn a_reconnect_keeps_the_old_mirror_not_current_until_its_snapshot() {
+    let mut terminal =
+        Terminal::started(vec![condition("a1", "active_unacked", "o1", 0, "manual")]);
+    terminal.sounds();
+    assert_eq!(terminal.feed.awaiting(), None);
+    terminal.feed.disconnected();
+    assert_eq!(terminal.feed.awaiting(), Some(Awaiting::Reconnecting));
+    // The new stream is open and its state came (the server is live), but
+    // the kept rows are only a reference until the snapshot.
+    terminal.on(state(INSTANCE, 1, "alarmServer", true));
+    assert_eq!(terminal.feed.awaiting(), Some(Awaiting::Reconnecting));
+    assert_eq!(terminal.feed.view().unwrap().conditions.len(), 1);
+    assert_eq!(terminal.buzzer.status(), BuzzerStatus::Ringing, "kept");
+    terminal.on(snapshot(
+        INSTANCE,
+        1,
+        45,
+        vec![condition("a1", "active_unacked", "o1", 0, "manual")],
+    ));
+    assert_eq!(terminal.feed.awaiting(), None);
+    assert!(terminal.sounds().is_empty(), "the same ring set: nothing");
+    // A lost order is this terminal's gap: resyncing, also after the end.
+    terminal.on(change(47, vec![], vec![], vec![]));
+    assert_eq!(terminal.feed.awaiting(), Some(Awaiting::Resyncing));
+    terminal.feed.disconnected();
+    assert_eq!(terminal.feed.awaiting(), Some(Awaiting::Resyncing));
+}
+
+#[test]
+fn a_resync_keeps_the_old_mirror_not_current_and_does_not_ring_again() {
+    let with_sound = condition("a2", "normal", "o2", 0, "noneWithSound");
+    let mut terminal = Terminal::started(vec![
+        condition("a1", "active_unacked", "o1", 0, "manual"),
+        with_sound.clone(),
+    ]);
+    terminal.sounds();
+    let resynced = terminal.on(resync());
+    assert!(resynced.refetch && resynced.buzzer.is_none());
+    assert_eq!(terminal.feed.awaiting(), Some(Awaiting::Resyncing));
+    assert_eq!(terminal.feed.view().unwrap().conditions.len(), 2, "kept");
+    assert_eq!(terminal.buzzer.status(), BuzzerStatus::Ringing, "kept");
+    // Nothing is applied before the snapshot.
+    assert_eq!(
+        terminal.on(change(
+            41,
+            vec![with_sound.clone()],
+            vec![],
+            vec![occurred("a2")]
+        )),
+        Outcome::default()
+    );
+    terminal.on(state(INSTANCE, 1, "alarmServer", true));
+    assert_eq!(terminal.feed.awaiting(), Some(Awaiting::Resyncing));
+    // The replacement holds the missed occurrence: no one-shot ring.
+    terminal.on(snapshot(
+        INSTANCE,
+        1,
+        50,
+        vec![
+            condition("a1", "active_unacked", "o1", 0, "manual"),
+            condition("a2", "active_acked", "o3", 0, "noneWithSound"),
+        ],
+    ));
+    assert_eq!(terminal.feed.awaiting(), None);
+    assert!(terminal.sounds().is_empty());
+    assert_eq!(terminal.buzzer.status(), BuzzerStatus::Ringing);
 }

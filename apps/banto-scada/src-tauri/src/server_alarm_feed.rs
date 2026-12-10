@@ -25,7 +25,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::alarm::AlarmState;
 use crate::server::ServerHost;
-use crate::server_alarm::{BuzzerStep, Outcome, ServerAlarmFeed, ViewMirror};
+use crate::server_alarm::{Awaiting, BuzzerStep, Outcome, ServerAlarmFeed, ViewMirror};
 
 pub const CHANGED_EVENT: &str = "server_alarm_changed";
 pub const LAGGED_EVENT: &str = "server_alarm_lagged";
@@ -37,7 +37,8 @@ const RETRY_MAX: Duration = Duration::from_secs(30);
 #[derive(Debug, Default)]
 struct Inner {
     feed: ServerAlarmFeed,
-    /// The subscription is open.
+    /// The subscription is open (its snapshot may still be awaited: an open
+    /// stream alone does not make the mirror current).
     connected: bool,
     /// Why it is not (the server's error code), or why it ended.
     error: Option<String>,
@@ -69,6 +70,13 @@ pub struct ServerAlarmSnapshot {
     pub status: Option<MirrorStatus>,
     /// This terminal's subscription is open.
     pub connected: bool,
+    /// The kept mirror is this open subscription's: its snapshot was
+    /// applied (the server's own `status.current` still applies).
+    pub current: bool,
+    /// Why it is not current while the snapshot is awaited (`connecting`:
+    /// no old mirror; `reconnecting` / `resyncing`: the old one is kept
+    /// only for reference).
+    pub awaiting: Option<Awaiting>,
     pub error: Option<String>,
     /// The kept mirror (also while not current), at the screen's position.
     pub mirror: Option<ViewMirror>,
@@ -241,6 +249,8 @@ pub fn server_alarm_snapshot(
         source: state.feed.source(),
         status: state.feed.status().cloned(),
         connected: state.connected,
+        current: state.connected && state.feed.awaiting().is_none(),
+        awaiting: state.feed.awaiting(),
         error: state.error.clone(),
         mirror: state.feed.view(),
         buzzer: service.map_or(BuzzerStatus::Quiet, |s| s.server_buzzer().status()),

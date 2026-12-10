@@ -24,7 +24,8 @@ async function serverFeedEntry(page: Page) {
       const { serverAlarmFeed } = await import("/src/lib/server-alarm-feed.ts");
       const handlers = new Map();
       const state = {
-        snapshot: { source: "alarmServer", status: null, connected: false, error: null,
+        snapshot: { source: "alarmServer", status: null, connected: false, current: false,
+                    awaiting: "connecting", error: null,
                     mirror: null, buzzer: "quiet", buzzerSound: null },
         history: [],
         queries: [],
@@ -116,6 +117,8 @@ function snapshot(conditions: unknown[]) {
       alarmSource: "alarmServer",
     },
     connected: true,
+    current: true,
+    awaiting: null,
     error: null,
     mirror: {
       session: { id: "server", generation: 1 },

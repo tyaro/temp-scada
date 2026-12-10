@@ -107,6 +107,14 @@ export interface ServerAlarmSnapshot {
   readonly source: AlarmSourceName | null;
   readonly status: ServerMirrorStatus | null;
   readonly connected: boolean;
+  /** 開いた購読の snapshot を取り込んだ（server の `status.current` も見る）。 */
+  readonly current: boolean;
+  /**
+   * snapshot を待っている理由。`connecting` は前の写しが無い（初回・別の写し）、
+   * `reconnecting`（張り直し）と `resyncing`（この端末の取りこぼし）は前の写しを
+   * 参照に残す。
+   */
+  readonly awaiting: "connecting" | "reconnecting" | "resyncing" | null;
   readonly error: string | null;
   readonly mirror: {
     readonly session: ViewSession;
@@ -233,6 +241,8 @@ function appliedOf(
  * - 写しがある: `not_applied` は `notApplied`、ほかは `running`。Engine 単位の評価不能
  *   （`unavailable` の理由）と、写しが今の状態でない間（切断・`stale`・鍵の無効など、
  *   最後に受けた写しを残す）は Engine の `unavailable` に載せる（「監視できていません」）。
+ * - 開いただけの購読は今の状態ではない: 張り直し・取り直しで snapshot を待つ間は、
+ *   前の写しを残して待つ理由（`reconnecting` / `resyncing`）を `unavailable` に載せる。
  */
 export function snapshotOf(raw: ServerAlarmSnapshot): AlarmSnapshot {
   const base = {
@@ -253,13 +263,17 @@ export function snapshotOf(raw: ServerAlarmSnapshot): AlarmSnapshot {
       engine: null,
       status: !raw.connected
         ? "serverUnreachable"
-        : camelOf(raw.status?.state ?? "connecting"),
+        : raw.awaiting && raw.status?.hasMirror !== false
+          ? camelOf(raw.awaiting)
+          : camelOf(raw.status?.state ?? "connecting"),
     };
   const notCurrent = !raw.connected
     ? "serverUnreachable"
-    : raw.status && !raw.status.current
-      ? camelOf(raw.status.state)
-      : null;
+    : !raw.current
+      ? camelOf(raw.awaiting ?? "resyncing")
+      : raw.status && !raw.status.current
+        ? camelOf(raw.status.state)
+        : null;
   return {
     ...base,
     monitored: mirror.applied ? { projectId: mirror.applied.project_id } : null,

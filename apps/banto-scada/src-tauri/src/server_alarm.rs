@@ -23,6 +23,11 @@
 //!   to the same session keeps a silence). It sounds once only for an
 //!   `occurred` event of a `change` whose condition's `ackMode` is
 //!   `noneWithSound`; never on a snapshot or after a `resync`.
+//! - The kept mirror is current only once this subscription's snapshot was
+//!   applied ([`ServerAlarmFeed::awaiting`]): from the start, a disconnect,
+//!   a lost order, a `resync` or another mirror until the next snapshot,
+//!   the old rows stay for reference but are not shown monitored, changes
+//!   are not applied and the buzzer keeps its state (no silence, no ring).
 use std::collections::BTreeMap;
 
 use scada_host::alarm_buzzer::Unacked;
@@ -148,16 +153,45 @@ pub struct Outcome {
     pub source: Option<AlarmSource>,
 }
 
+/// Why the kept mirror is not current: this subscription's snapshot is
+/// awaited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Awaiting {
+    /// No mirror was kept yet (the first one, or after another mirror).
+    Connecting,
+    /// The stream ended or failed: the old mirror is only a reference.
+    Reconnecting,
+    /// This terminal missed events (a `resync`, a lost order): the old
+    /// mirror is only a reference.
+    Resyncing,
+}
+
 /// The terminal's copy of the server's mirror.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ServerAlarmFeed {
     status: Option<MirrorStatus>,
     mirror: Option<Mirror>,
+    /// Set until this subscription's snapshot is applied.
+    awaiting: Option<Awaiting>,
     /// Advanced on every replaced or dropped mirror (never goes back).
     view_generation: u64,
     view_seq: u64,
     /// The buzzer's own sequence (each step is the next one).
     buzzer_seq: u64,
+}
+
+impl Default for ServerAlarmFeed {
+    fn default() -> Self {
+        Self {
+            status: None,
+            mirror: None,
+            awaiting: Some(Awaiting::Connecting),
+            view_generation: 0,
+            view_seq: 0,
+            buzzer_seq: 0,
+        }
+    }
 }
 
 fn unacked(condition: &MirrorCondition) -> Option<Unacked> {
@@ -181,7 +215,14 @@ impl ServerAlarmFeed {
         self.status.as_ref().map(|status| status.alarm_source)
     }
 
-    /// The kept mirror at the screen's position (none before a snapshot).
+    /// Why the kept mirror is not current (none once this subscription's
+    /// snapshot was applied).
+    pub fn awaiting(&self) -> Option<Awaiting> {
+        self.awaiting
+    }
+
+    /// The kept mirror at the screen's position (none before a snapshot);
+    /// kept for reference while [`Self::awaiting`].
     pub fn view(&self) -> Option<ViewMirror> {
         self.mirror.as_ref().map(|mirror| ViewMirror {
             session: self.view_session(),
@@ -213,9 +254,13 @@ impl ServerAlarmFeed {
         }
     }
 
-    /// The stream ended or failed: the mirror is kept (shown not current by
-    /// the screen) and the next subscription starts with a snapshot.
+    /// The stream ended or failed: the mirror is kept (not current) and the
+    /// next subscription starts with a snapshot. A lost order keeps its
+    /// `resyncing`.
     pub fn disconnected(&mut self) -> Outcome {
+        if self.awaiting.is_none() {
+            self.awaiting = Some(Awaiting::Reconnecting);
+        }
         Outcome {
             refetch: true,
             ..Outcome::default()
@@ -233,6 +278,9 @@ impl ServerAlarmFeed {
                     mirror_generation: status.mirror_generation,
                     connection_id: Some(status.connection_id),
                 };
+                if self.awaiting.is_some() {
+                    return Outcome::default();
+                }
                 let Some(mirror) = self.mirror.as_mut().filter(|m| m.key == key) else {
                     return Outcome::default();
                 };
@@ -252,11 +300,23 @@ impl ServerAlarmFeed {
                     ..Outcome::default()
                 }
             }
-            MirrorEvent::Resync(_) => Outcome {
-                refetch: true,
-                ..Outcome::default()
-            },
+            MirrorEvent::Resync(_) => {
+                self.await_again(Awaiting::Resyncing);
+                Outcome {
+                    refetch: true,
+                    ..Outcome::default()
+                }
+            }
         }
+    }
+
+    /// The kept mirror is no longer current until the next snapshot.
+    fn await_again(&mut self, reason: Awaiting) {
+        self.awaiting = Some(if self.mirror.is_some() {
+            reason
+        } else {
+            Awaiting::Connecting
+        });
     }
 
     fn view_session(&self) -> ViewSession {
@@ -282,6 +342,7 @@ impl ServerAlarmFeed {
             self.mirror = None;
             self.view_generation += 1;
             self.view_seq = 0;
+            self.awaiting = Some(Awaiting::Connecting);
         }
         if !status.has_mirror && self.mirror.is_none() {
             outcome.buzzer = Some(BuzzerStep::Stop);
@@ -314,6 +375,7 @@ impl ServerAlarmFeed {
         });
         self.view_generation += 1;
         self.view_seq = 0;
+        self.awaiting = None;
         Outcome {
             refetch: true,
             buzzer: Some(self.buzzer_sync()),
@@ -330,6 +392,10 @@ impl ServerAlarmFeed {
         let Some(mirror) = self.mirror.as_mut() else {
             return self.lost_order();
         };
+        if self.awaiting.is_some() {
+            // The snapshot that follows replaces the kept rows.
+            return Outcome::default();
+        }
         if mirror.key != key {
             return self.lost_order();
         }
@@ -399,6 +465,7 @@ impl ServerAlarmFeed {
     /// The order cannot be followed: forget the position (the mirror stays
     /// for the screen until the new snapshot) and subscribe again.
     fn lost_order(&mut self) -> Outcome {
+        self.await_again(Awaiting::Resyncing);
         Outcome {
             refetch: true,
             resubscribe: true,
