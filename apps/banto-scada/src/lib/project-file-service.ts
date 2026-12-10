@@ -87,7 +87,10 @@ export interface AlarmFeed {
   ): Promise<() => void>;
   /** `alarm_ack`: one result per item, in order. Rejects with the refusal
    * reason (unauthorized, forbidden, ...) when the whole request is refused. */
-  ack?(items: readonly UnackedOccurrence[]): Promise<AlarmAckResult[]>;
+  ack?(
+    items: readonly UnackedOccurrence[],
+    target?: AlarmAckTarget,
+  ): Promise<AlarmAckResult[]>;
   /** 警報サーバーへのログイン（server の写しの feed だけ、#480 P6b-3）。あれば ACK は
    * このログインで送り、ログインが無ければ ACK の前に小窓を出す。 */
   alarmSession?: import("./alarm-server-session").AlarmSessionPort;
@@ -111,6 +114,15 @@ export interface AlarmFeed {
   resetAlarmSound?(): Promise<import("./alarm-settings").AlarmSettingsView>;
   /** `alarm_sound_test`: play the current sound once (`buzzerRinging` while ringing). No login. */
   testAlarmSound?(): Promise<void>;
+}
+
+/**
+ * server の写しの ACK の宛て（#548 オーナー）: 表示中の行を出した snapshot の接続の id と、
+ * 画面が見ていたログインの番号（host の `SessionView.generation`）。暫定 Engine は使わない。
+ */
+export interface AlarmAckTarget {
+  readonly connectionId: string | null;
+  readonly sessionGeneration: number | null;
 }
 
 /** `alarm_ack`'s result of one item (`src-tauri/src/alarm.rs` `AckResult`). */

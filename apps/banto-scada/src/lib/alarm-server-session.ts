@@ -15,6 +15,8 @@ export interface AlarmServerSession {
   readonly canAck: boolean;
   readonly canDefine: boolean;
   readonly connectionId: string;
+  /** host のログインの番号（ログインごとに増える）。ACK はこの番号を付けて送る。 */
+  readonly generation: number;
 }
 
 /** 警報サーバーのログインの口（server の写しの feed にだけある）。 */
@@ -131,6 +133,8 @@ export function alarmServerAckRefusalText(code: string): string {
       return "この利用者には権限がありません。";
     case "alarm_connection_changed":
       return "警報サーバーの接続が変わりました。表示とログインからやり直してください。";
+    case "alarm_session_changed":
+      return "ログインしている人が変わりました。表示とログインを確かめてから、もう一度押してください。";
     case "alarm_uncertain":
     case "alarm_unreachable":
     case "unreachable":
@@ -153,6 +157,8 @@ export function alarmLoginErrorText(code: string): string {
       return "ログインの失敗が続いたため、しばらく待ってからやり直してください。";
     case "alarm_permission_denied":
       return "この利用者には ACK の権限がありません。";
+    case "alarm_session_changed":
+      return "このログインの間に別のログインかログアウトがありました。ログインし直してください。";
     case "invalid_request":
       return "利用者名とパスワードを入れてください。";
     case "alarm_not_configured":

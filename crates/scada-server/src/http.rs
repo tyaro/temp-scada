@@ -225,7 +225,7 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         | ErrorCode::HubUnsupported
         | ErrorCode::HubUnidentified
         | ErrorCode::HubNoReader => StatusCode::SERVICE_UNAVAILABLE,
-        ErrorCode::AlarmConnectionChanged => StatusCode::CONFLICT,
+        ErrorCode::AlarmConnectionChanged | ErrorCode::AlarmSessionChanged => StatusCode::CONFLICT,
         ErrorCode::AlarmKeyInvalid
         | ErrorCode::AlarmNotConfigured
         | ErrorCode::AlarmUnreachable

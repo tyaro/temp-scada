@@ -45,6 +45,10 @@ pub struct SessionView {
     pub can_ack: bool,
     pub can_define: bool,
     pub connection_id: AlarmConnectionId,
+    /// The login's number on this host (rises with every login, #548
+    /// owner). An ACK carries the number of the session its screen showed;
+    /// another number is `alarm_session_changed`, not sent.
+    pub generation: u64,
 }
 
 /// The session held in memory. Not `Serialize`: the token never leaves.
@@ -68,57 +72,84 @@ impl Session {
 
 /// The one session of this host.
 #[derive(Debug, Default)]
-pub struct SessionHolder(Option<Session>);
+pub struct SessionHolder {
+    session: Option<Session>,
+    /// Rises at each login's start and at each logout: a login's answer is
+    /// kept only while it is still the latest (a slow answer never
+    /// overwrites a later logout or login, #548 owner).
+    epoch: u64,
+}
 
 impl SessionHolder {
-    /// Keeps a new login (replacing any older one, which is returned to be
-    /// logged out).
+    /// Starts a login: its ticket, to give back to [`Self::set`].
+    pub fn begin_login(&mut self) -> u64 {
+        self.epoch += 1;
+        self.epoch
+    }
+
+    /// Keeps the login of `ticket` (replacing any older one, which is
+    /// returned to be logged out). A login or logout started after it wins:
+    /// the login is handed back, unkept, to be logged out.
     pub fn set(
         &mut self,
+        ticket: u64,
         login: AlarmLogin,
         now: Instant,
-    ) -> Option<(AlarmSessionToken, AlarmConnectionId)> {
-        let old = self.take();
-        self.0 = Some(Session {
+    ) -> Result<Option<(AlarmSessionToken, AlarmConnectionId)>, AlarmLogin> {
+        if ticket != self.epoch {
+            return Err(login);
+        }
+        let old = self.remove();
+        self.session = Some(Session {
             token: login.token,
             view: SessionView {
                 username: login.username,
                 can_ack: login.can_ack,
                 can_define: login.can_define,
                 connection_id: login.connection_id,
+                generation: ticket,
             },
             logged_in: now,
             used: now,
         });
-        old
+        Ok(old)
     }
 
     /// The session's view; none for a lapsed one, which stays to be taken
     /// out by [`Self::take_lapsed`] (the one path that tells every window
     /// and logs it out, #548 owner).
     pub fn view(&self, now: Instant) -> Option<SessionView> {
-        self.0
+        self.session
             .as_ref()
             .filter(|s| !s.lapsed(now))
             .map(|s| s.view.clone())
     }
 
-    /// The token to send under `connection_id`, marking the session used.
-    /// None without a (live) session (a lapsed one is left for
-    /// [`Self::take_lapsed`]); a session of another connection is dropped
-    /// and refused as `alarm_connection_changed`.
+    /// The token to send under `connection_id` for the session the screen
+    /// showed (`generation`), marking the session used. None without a
+    /// (live) session (a lapsed one is left for [`Self::take_lapsed`]);
+    /// another session than the screen's is refused as
+    /// `alarm_session_changed` and kept; a session of another connection is
+    /// dropped and refused as `alarm_connection_changed`.
     pub fn for_use(
         &mut self,
         connection_id: AlarmConnectionId,
+        generation: u64,
         now: Instant,
     ) -> Result<AlarmSessionToken, ServerError> {
         let session = self
-            .0
+            .session
             .as_mut()
             .filter(|s| !s.lapsed(now))
             .ok_or_else(no_session)?;
+        if session.view.generation != generation {
+            return Err(ServerError::new(
+                ErrorCode::AlarmSessionChanged,
+                "another login or a logout came since the screen read the session",
+            ));
+        }
         if session.view.connection_id != connection_id {
-            self.0 = None;
+            self.session = None;
             return Err(ServerError::new(
                 ErrorCode::AlarmConnectionChanged,
                 "the alarm server connection changed since the login; log in again",
@@ -132,8 +163,8 @@ impl SessionHolder {
     /// of an older session leaves a newer login alone). `true` when
     /// dropped.
     pub fn drop_if(&mut self, token: &AlarmSessionToken) -> bool {
-        if self.0.as_ref().is_some_and(|s| &s.token == token) {
-            self.0 = None;
+        if self.session.as_ref().is_some_and(|s| &s.token == token) {
+            self.session = None;
             return true;
         }
         false
@@ -143,30 +174,36 @@ impl SessionHolder {
     /// dropped.
     pub fn follow_connection(&mut self, current: Option<AlarmConnectionId>) -> bool {
         if self
-            .0
+            .session
             .as_ref()
             .is_some_and(|s| Some(s.view.connection_id) != current)
         {
-            self.0 = None;
+            self.session = None;
             return true;
         }
         false
     }
 
-    /// Takes the session out (the logout).
+    /// Takes the session out (the logout): a login still on its way is
+    /// not kept either.
     pub fn take(&mut self) -> Option<(AlarmSessionToken, AlarmConnectionId)> {
-        self.0.take().map(|s| (s.token, s.view.connection_id))
+        self.epoch += 1;
+        self.remove()
+    }
+
+    fn remove(&mut self) -> Option<(AlarmSessionToken, AlarmConnectionId)> {
+        self.session.take().map(|s| (s.token, s.view.connection_id))
     }
 
     /// When the session lapses (none without one).
     pub fn lapses_at(&self) -> Option<Instant> {
-        self.0.as_ref().map(Session::lapses_at)
+        self.session.as_ref().map(Session::lapses_at)
     }
 
     /// Takes a lapsed session out (to tell the screen and log it out once).
     pub fn take_lapsed(&mut self, now: Instant) -> Option<(AlarmSessionToken, AlarmConnectionId)> {
-        if self.0.as_ref().is_some_and(|s| s.lapsed(now)) {
-            self.take()
+        if self.session.as_ref().is_some_and(|s| s.lapsed(now)) {
+            self.remove()
         } else {
             None
         }
@@ -285,6 +322,9 @@ pub async fn server_alarm_login<R: Runtime>(
         username,
         password: AlarmPassword::new(password),
     };
+    // The ticket: a logout or another login started while this one waits
+    // wins over it (#548 owner).
+    let ticket = session.lock().begin_login();
     let login = server.client().await?.alarm_login(&request).await?;
     drop(request);
     let allowed = match need {
@@ -299,12 +339,28 @@ pub async fn server_alarm_login<R: Runtime>(
             "this user lacks the permission; logged out again",
         ));
     }
-    let old = session.lock().set(login, Instant::now());
+    let kept = {
+        let mut holder = session.lock();
+        let now = Instant::now();
+        holder
+            .set(ticket, login, now)
+            .map(|old| (old, holder.view(now)))
+    };
+    let (old, view) = match kept {
+        Ok(kept) => kept,
+        Err(late) => {
+            send_logout(&server, late.token, late.connection_id).await;
+            return Err(ServerError::new(
+                ErrorCode::AlarmSessionChanged,
+                "a later login or logout came first; this login was logged out again",
+            ));
+        }
+    };
     if let Some((token, id)) = old {
         send_logout(&server, token, id).await;
     }
     changed(&app, &session);
-    session.lock().view(Instant::now()).ok_or_else(no_session)
+    view.ok_or_else(no_session)
 }
 
 /// Drops the session, then sends one logout with a short wait. Succeeds
@@ -335,7 +391,8 @@ pub fn server_alarm_session<R: Runtime>(
 }
 
 /// One ACK of the occurrences shown, under the snapshot's connection, with
-/// the session. Sent once. `alarm_session_expired` and
+/// the session the screen showed (`generation`; another one is
+/// `alarm_session_changed`, not sent). Sent once. `alarm_session_expired` and
 /// `alarm_connection_changed` drop the session.
 #[tauri::command]
 pub async fn server_alarm_ack<R: Runtime>(
@@ -343,13 +400,14 @@ pub async fn server_alarm_ack<R: Runtime>(
     server: State<'_, ServerHost>,
     session: State<'_, ServerAlarmSessionState>,
     request: AlarmAckRequest,
+    generation: u64,
 ) -> Result<AlarmAckAnswer, ServerError> {
     if end_lapsed(&app, &session) {
         return Err(no_session());
     }
     let token = session
         .lock()
-        .for_use(request.connection_id, Instant::now());
+        .for_use(request.connection_id, generation, Instant::now());
     let token = match token {
         Ok(token) => token,
         Err(error) => {
@@ -402,11 +460,59 @@ mod tests {
         }
     }
 
+    /// A login kept as the latest one.
+    fn keep(
+        holder: &mut SessionHolder,
+        login: AlarmLogin,
+        now: Instant,
+    ) -> Option<(AlarmSessionToken, AlarmConnectionId)> {
+        let ticket = holder.begin_login();
+        holder.set(ticket, login, now).expect("the latest login")
+    }
+
+    #[test]
+    fn an_ack_of_another_session_than_the_screen_showed_is_not_sent() {
+        let mut holder = SessionHolder::default();
+        let now = Instant::now();
+        keep(&mut holder, login(id(1), TOKEN), now);
+        let shown = holder.view(now).expect("A").generation;
+        // B logs in on another window; the screen still shows A.
+        keep(&mut holder, login(id(1), "token_of_b"), now);
+        let now_b = holder.view(now).expect("B").generation;
+        assert!(now_b > shown, "the number rises with each login");
+        let error = holder.for_use(id(1), shown, now).expect_err("A's press");
+        assert_eq!(error.code, ErrorCode::AlarmSessionChanged);
+        assert!(holder.view(now).is_some(), "B's session stays");
+        let token = holder.for_use(id(1), now_b, now).expect("B's press");
+        assert_eq!(token, AlarmSessionToken::new("token_of_b").unwrap());
+    }
+
+    #[test]
+    fn a_slow_login_never_overwrites_a_later_logout_or_login() {
+        let mut holder = SessionHolder::default();
+        let now = Instant::now();
+        // A starts, the person logs out meanwhile: A's answer is not kept.
+        let a = holder.begin_login();
+        holder.take();
+        let late = holder.set(a, login(id(1), TOKEN), now).expect_err("late");
+        assert_eq!(late.token, AlarmSessionToken::new(TOKEN).unwrap());
+        assert!(holder.view(now).is_none());
+
+        // A starts, B starts and is kept: A's late answer leaves B alone.
+        let a = holder.begin_login();
+        let b = holder.begin_login();
+        holder.set(b, login(id(1), "token_of_b"), now).expect("B");
+        holder
+            .set(a, login(id(1), TOKEN), now)
+            .expect_err("A is late");
+        assert_eq!(holder.view(now).expect("B").generation, b);
+    }
+
     #[test]
     fn the_view_and_the_debug_never_carry_the_token() {
         let mut holder = SessionHolder::default();
         let now = Instant::now();
-        holder.set(login(id(1), TOKEN), now);
+        keep(&mut holder, login(id(1), TOKEN), now);
         let view = holder.view(now).expect("session");
         assert_eq!(view.username, "op");
         assert!(view.can_ack && !view.can_define);
@@ -422,14 +528,16 @@ mod tests {
     fn use_marks_it_used_and_another_connection_drops_it() {
         let mut holder = SessionHolder::default();
         let now = Instant::now();
-        holder.set(login(id(1), TOKEN), now);
-        let token = holder.for_use(id(1), now).expect("token");
+        keep(&mut holder, login(id(1), TOKEN), now);
+        let token = holder.for_use(id(1), holder.epoch, now).expect("token");
         assert_eq!(token, AlarmSessionToken::new(TOKEN).unwrap());
 
-        let error = holder.for_use(id(2), now).expect_err("other connection");
+        let error = holder
+            .for_use(id(2), holder.epoch, now)
+            .expect_err("other connection");
         assert_eq!(error.code, ErrorCode::AlarmConnectionChanged);
         assert!(holder.view(now).is_none(), "dropped");
-        let error = holder.for_use(id(1), now).expect_err("none");
+        let error = holder.for_use(id(1), holder.epoch, now).expect_err("none");
         assert_eq!(error.code, ErrorCode::AlarmSessionExpired);
     }
 
@@ -437,13 +545,13 @@ mod tests {
     fn a_change_of_the_mirror_connection_drops_it() {
         let mut holder = SessionHolder::default();
         let now = Instant::now();
-        holder.set(login(id(1), TOKEN), now);
+        keep(&mut holder, login(id(1), TOKEN), now);
         assert!(!holder.follow_connection(Some(id(1))));
         assert!(holder.view(now).is_some());
         assert!(holder.follow_connection(Some(id(2))));
         assert!(holder.view(now).is_none());
 
-        holder.set(login(id(1), TOKEN), now);
+        keep(&mut holder, login(id(1), TOKEN), now);
         assert!(holder.follow_connection(None), "the setting was removed");
     }
 
@@ -451,14 +559,14 @@ mod tests {
     fn an_expiry_drops_only_the_session_it_was_sent_with() {
         let mut holder = SessionHolder::default();
         let now = Instant::now();
-        holder.set(login(id(1), TOKEN), now);
-        let old = holder.for_use(id(1), now).unwrap();
+        keep(&mut holder, login(id(1), TOKEN), now);
+        let old = holder.for_use(id(1), holder.epoch, now).unwrap();
         // A new login meanwhile: the old one is handed back for its logout.
-        let replaced = holder.set(login(id(1), "newer_token"), now);
+        let replaced = keep(&mut holder, login(id(1), "newer_token"), now);
         assert_eq!(replaced.map(|(t, _)| t), Some(old.clone()));
         assert!(!holder.drop_if(&old), "a late 401 of the old token");
         assert!(holder.view(now).is_some());
-        let newer = holder.for_use(id(1), now).unwrap();
+        let newer = holder.for_use(id(1), holder.epoch, now).unwrap();
         assert!(holder.drop_if(&newer));
         assert!(holder.view(now).is_none());
     }
@@ -467,17 +575,17 @@ mod tests {
     fn it_lapses_an_hour_unused_or_eight_hours_after_the_login() {
         let mut holder = SessionHolder::default();
         let start = Instant::now();
-        holder.set(login(id(1), TOKEN), start);
+        keep(&mut holder, login(id(1), TOKEN), start);
         let almost = start + IDLE_LIMIT - Duration::from_secs(1);
-        holder.for_use(id(1), almost).expect("still");
+        holder.for_use(id(1), holder.epoch, almost).expect("still");
         assert!(holder.view(almost + IDLE_LIMIT / 2).is_some(), "used again");
         assert!(holder.view(almost + IDLE_LIMIT).is_none(), "idle");
 
-        holder.set(login(id(1), TOKEN), start);
+        keep(&mut holder, login(id(1), TOKEN), start);
         let mut now = start;
         while now < start + SESSION_LIMIT - IDLE_LIMIT {
             now += IDLE_LIMIT / 2;
-            holder.for_use(id(1), now).expect("in use");
+            holder.for_use(id(1), holder.epoch, now).expect("in use");
         }
         assert!(holder.view(start + SESSION_LIMIT).is_none(), "8 hours");
     }
@@ -486,7 +594,7 @@ mod tests {
     fn a_lapsed_session_is_taken_out_for_the_watch() {
         let mut holder = SessionHolder::default();
         let start = Instant::now();
-        holder.set(login(id(1), TOKEN), start);
+        keep(&mut holder, login(id(1), TOKEN), start);
         assert_eq!(holder.lapses_at(), Some(start + IDLE_LIMIT));
         assert!(holder
             .take_lapsed(start + IDLE_LIMIT - Duration::from_secs(1))
@@ -504,10 +612,12 @@ mod tests {
         // one `take_lapsed` (tell every window, log out) still finds it once.
         let mut holder = SessionHolder::default();
         let start = Instant::now();
-        holder.set(login(id(1), TOKEN), start);
+        keep(&mut holder, login(id(1), TOKEN), start);
         let lapsed = start + IDLE_LIMIT;
         assert!(holder.view(lapsed).is_none(), "the read shows none");
-        let error = holder.for_use(id(1), lapsed).expect_err("lapsed");
+        let error = holder
+            .for_use(id(1), holder.epoch, lapsed)
+            .expect_err("lapsed");
         assert_eq!(error.code, ErrorCode::AlarmSessionExpired);
         assert!(holder.take_lapsed(lapsed).is_some(), "one notify + logout");
         assert!(holder.take_lapsed(lapsed).is_none(), "never twice");
@@ -518,7 +628,7 @@ mod tests {
     fn the_logout_takes_the_token_out_whatever_follows() {
         let mut holder = SessionHolder::default();
         let now = Instant::now();
-        holder.set(login(id(1), TOKEN), now);
+        keep(&mut holder, login(id(1), TOKEN), now);
         let (token, connection) = holder.take().expect("taken");
         assert_eq!(connection, id(1));
         assert_eq!(token, AlarmSessionToken::new(TOKEN).unwrap());

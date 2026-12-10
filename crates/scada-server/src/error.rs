@@ -171,6 +171,11 @@ pub enum ErrorCode {
     /// but no answer came: the result is unknown. It is never sent again;
     /// the terminal reads the alarms again (alarm design §6.2).
     AlarmUncertain,
+    /// The terminal's person session is no longer the one the screen
+    /// showed (another login or a logout came in between): the ACK is not
+    /// sent; the screen reads the session again (#548 owner, alarm design
+    /// §6.2). Only the terminal host gives it.
+    AlarmSessionChanged,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -234,6 +239,7 @@ impl ErrorCode {
             Self::AlarmLoginFailed => "alarm_login_failed",
             Self::AlarmLoginLocked => "alarm_login_locked",
             Self::AlarmUncertain => "alarm_uncertain",
+            Self::AlarmSessionChanged => "alarm_session_changed",
             Self::Internal => "internal",
         }
     }

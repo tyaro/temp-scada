@@ -17,6 +17,7 @@ const SESSION: AlarmServerSession = {
   canAck: true,
   canDefine: false,
   connectionId: "c1",
+  generation: 3,
 };
 
 /** 接続 `connectionId` の写し（条件なし）。 */
@@ -89,9 +90,14 @@ describe("the server feed's ACK", () => {
       throw new Error(command);
     });
     const feed = serverAlarmFeed(invoke, vi.fn());
-    await feed.snapshot();
-    const results = await feed.ack!(ITEMS);
+    const shown = await feed.snapshot();
+    expect(shown.server?.connectionId).toBe("c1");
+    const results = await feed.ack!(ITEMS, {
+      connectionId: shown.server!.connectionId,
+      sessionGeneration: SESSION.generation,
+    });
     expect(invoke).toHaveBeenLastCalledWith("server_alarm_ack", {
+      generation: 3,
       request: {
         connectionId: "c1",
         items: [
@@ -109,6 +115,7 @@ describe("the server feed's ACK", () => {
   it("never sends again after a refusal or an unknown result", async () => {
     for (const code of [
       "alarm_session_expired",
+      "alarm_session_changed",
       "alarm_uncertain",
       "unreachable",
     ]) {
@@ -118,7 +125,9 @@ describe("the server feed's ACK", () => {
       });
       const feed = serverAlarmFeed(invoke, vi.fn());
       await feed.snapshot();
-      await expect(feed.ack!(ITEMS)).rejects.toMatchObject({ code });
+      await expect(
+        feed.ack!(ITEMS, { connectionId: "c1", sessionGeneration: 3 }),
+      ).rejects.toMatchObject({ code });
       expect(
         invoke.mock.calls.filter(([c]) => c === "server_alarm_ack"),
       ).toHaveLength(1);
@@ -131,6 +140,44 @@ describe("the server feed's ACK", () => {
     await expect(feed.ack!(ITEMS)).rejects.toMatchObject({
       code: "alarm_connection_changed",
     });
+    await expect(
+      feed.ack!(ITEMS, { connectionId: null, sessionGeneration: 3 }),
+    ).rejects.toMatchObject({ code: "alarm_connection_changed" });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("sends under the shown snapshot's connection, never a later fetch's", async () => {
+    // 表示中の行は c1 の snapshot から。取り直した c2 の snapshot は画面に採られていない。
+    let connection = "c1";
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "server_alarm_snapshot") return snapshotOf(connection);
+      if (command === "server_alarm_ack")
+        throw { code: "alarm_connection_changed", message: "x" };
+      throw new Error(command);
+    });
+    const feed = serverAlarmFeed(invoke, vi.fn());
+    const shown = await feed.snapshot();
+    connection = "c2";
+    expect((await feed.snapshot()).server?.connectionId).toBe("c2");
+    await expect(
+      feed.ack!(ITEMS, {
+        connectionId: shown.server!.connectionId,
+        sessionGeneration: 3,
+      }),
+    ).rejects.toMatchObject({ code: "alarm_connection_changed" });
+    const sent = invoke.mock.calls.filter(([c]) => c === "server_alarm_ack");
+    expect(sent).toHaveLength(1);
+    expect(
+      (sent[0] as unknown[])[1] as { request: { connectionId: string } },
+    ).toMatchObject({ request: { connectionId: "c1" } });
+  });
+
+  it("sends nothing without the login the screen showed", async () => {
+    const invoke = vi.fn();
+    const feed = serverAlarmFeed(invoke, vi.fn());
+    await expect(
+      feed.ack!(ITEMS, { connectionId: "c1", sessionGeneration: null }),
+    ).rejects.toMatchObject({ code: "alarm_session_changed" });
     expect(invoke).not.toHaveBeenCalled();
   });
 });
@@ -195,6 +242,12 @@ describe("texts", () => {
       "この利用者には権限がありません。",
     );
     expect(alarmServerAckRefusalText("alarm_uncertain")).toMatch(/^結果不明/);
+    expect(alarmServerAckRefusalText("alarm_session_changed")).toMatch(
+      /^ログインしている人が変わりました/,
+    );
+    expect(alarmLoginErrorText("alarm_session_changed")).toMatch(
+      /ログインし直してください/,
+    );
     expect(alarmLoginErrorText("alarm_login_locked")).toMatch(/しばらく待って/);
     expect(alarmLoginErrorText("alarm_permission_denied")).toBe(
       "この利用者には ACK の権限がありません。",

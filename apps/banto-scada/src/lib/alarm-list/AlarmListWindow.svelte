@@ -247,6 +247,18 @@
     ackIssue = null;
   });
 
+  /** 表示中の snapshot の警報サーバーの接続の id（#548 オーナー）。 */
+  const shownConnection = $derived(snapshot?.server?.connectionId ?? null);
+  let selectedConnection: string | null = null;
+  // 新しい接続の写しが見えたら、古い表示で選んだ回・結果を捨てる（新しい接続へ送らない）。
+  $effect(() => {
+    const id = shownConnection;
+    if (id === selectedConnection) return;
+    selectedConnection = id;
+    selected = new Map();
+    results = new Map();
+  });
+
   function toggle(row: AlarmListRow, checked: boolean) {
     const next = new Map(selected);
     if (checked && row.occurrence !== null)
@@ -279,7 +291,16 @@
     acking = true;
     ackIssue = null;
     try {
-      const answer = await feed.ack(items);
+      // 行を出した snapshot の接続と、画面が見ていたログインで送る（#548 オーナー）。
+      const answer = await feed.ack(
+        items,
+        sessionPort
+          ? {
+              connectionId: shownConnection,
+              sessionGeneration: session?.generation ?? null,
+            }
+          : undefined,
+      );
       results = new Map(
         answer
           .map(
@@ -306,6 +327,12 @@
           code === "alarm_connection_changed"
         )
           session = null;
+        if (code === "alarm_session_changed") {
+          // 画面の知らないログインに替わっていた。選択を捨て、今のログインを読み直す。
+          selected = new Map();
+          const port = sessionPort;
+          session = await port.current().catch(() => null);
+        }
         ackIssue = alarmServerAckRefusalText(code);
       } else ackIssue = alarmAckRefusalText(reasonOf(error));
     } finally {

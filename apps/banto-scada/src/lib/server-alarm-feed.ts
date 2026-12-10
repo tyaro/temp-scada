@@ -284,6 +284,7 @@ export function snapshotOf(
   missed: ServerAlarmInfo["missed"] = null,
 ): AlarmSnapshot {
   const server: ServerAlarmInfo = {
+    connectionId: raw.mirror ? (raw.status?.connectionId ?? null) : null,
     engine: raw.mirror ? serverEngineOf(raw.mirror.engine) : null,
     lastReceivedMs: raw.status?.lastReceivedMs ?? null,
     missed,
@@ -600,8 +601,6 @@ export function serverAlarmFeed(
   let appliedProject: string | null = null;
   /** 履歴の最初の頁の identity（connectionId / historyId）。続きはこれと同じときだけ。 */
   let historyIdentity: string | null = null;
-  /** 最後に読んだ写しの接続の id。ACK はこれで送る（§3.3）。 */
-  let mirrorConnection: string | null = null;
   const missed = new MissedNotifications();
   return {
     async snapshot() {
@@ -609,7 +608,6 @@ export function serverAlarmFeed(
         "server_alarm_snapshot",
       )) as ServerAlarmSnapshot;
       appliedProject = raw.mirror?.applied?.project_id ?? null;
-      mirrorConnection = raw.mirror ? (raw.status?.connectionId ?? null) : null;
       return snapshotOf(raw, missed.snapshot(raw.missed, raw.missedGaps));
     },
     async subscribe(change, lagged) {
@@ -645,13 +643,19 @@ export function serverAlarmFeed(
       }
       return page.events.map(eventReadOf);
     },
-    async ack(items) {
-      // 表示中の回だけを、その写しの接続で 1 回だけ送る。送り直さない。
-      if (mirrorConnection === null)
+    async ack(items, target) {
+      // 表示中の回だけを、その行を出した snapshot の接続と画面が見ていたログインで
+      // 1 回だけ送る（§3.3、#548 オーナー）。送り直さない。
+      const connectionId = target?.connectionId ?? null;
+      if (connectionId === null)
         throw { code: "alarm_connection_changed", message: "no mirror" };
+      const generation = target?.sessionGeneration ?? null;
+      if (generation === null)
+        throw { code: "alarm_session_changed", message: "no session shown" };
       const answer = (await invoke("server_alarm_ack", {
+        generation,
         request: {
-          connectionId: mirrorConnection,
+          connectionId,
           items: items.map(({ conditionId, occurrence, recurrence }) => ({
             id: conditionId,
             occurrence,

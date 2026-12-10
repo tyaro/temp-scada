@@ -405,6 +405,8 @@ it("has a text for every host reason code and names an unknown code", async () =
     "alarm_login_failed",
     "alarm_login_locked",
     "alarm_uncertain",
+    // 画面が見ていた人のセッションと host の今のセッションの食い違い（#548 オーナー）。
+    "alarm_session_changed",
   ];
   expect(serverCodes).toContain("hub_mismatch");
   for (const code of serverCodes.filter((c) => !notOfAWrite.includes(c)))

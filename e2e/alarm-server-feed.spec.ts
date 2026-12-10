@@ -33,7 +33,11 @@ async function serverFeedEntry(page: Page) {
         session: null,
         logins: [],
         acks: [],
+        ackGenerations: [],
         ackError: null,
+        // host のログインの番号と、server の今の警報サーバーの接続（#548 オーナー）。
+        generation: 0,
+        connection: "c",
       };
       const fire = (name, payload) => {
         for (const handler of handlers.get(name) ?? []) handler({ payload });
@@ -56,7 +60,7 @@ async function serverFeedEntry(page: Page) {
           state.logins.push({ username: args.username, need: args.need });
           if (args.password !== "pw") throw { code: "alarm_login_failed", message: "x" };
           state.session = { username: args.username, canAck: true, canDefine: false,
-                            connectionId: "c" };
+                            connectionId: state.connection, generation: ++state.generation };
           fire("server_alarm_session", state.session);
           return state.session;
         }
@@ -67,7 +71,13 @@ async function serverFeedEntry(page: Page) {
         }
         if (command === "server_alarm_ack") {
           state.acks.push(args.request);
+          state.ackGenerations.push(args.generation);
           if (!state.session) throw { code: "alarm_session_expired", message: "x" };
+          // host と同じ照合: 画面が見ていたログインと、server の今の接続。
+          if (args.generation !== state.session.generation)
+            throw { code: "alarm_session_changed", message: "x" };
+          if (args.request.connectionId !== state.connection)
+            throw { code: "alarm_connection_changed", message: "x" };
           if (state.ackError) {
             state.session = null;
             fire("server_alarm_session", null);
@@ -92,6 +102,12 @@ async function serverFeedEntry(page: Page) {
         logins: () => state.logins,
         acks: () => state.acks,
         expireNextAck(code) { state.ackError = code; },
+        ackGenerations: () => state.ackGenerations,
+        // 別の窓で別の人がログインした（画面への知らせはまだ届いていない）。
+        switchUserQuietly(username) {
+          state.session = { ...state.session, username, generation: ++state.generation };
+        },
+        setConnection(id) { state.connection = id; },
       };
       mount(App, {target: document.getElementById("app"), props: {alarmFeed: serverAlarmFeed(invoke, listen)}});`;
     await route.fulfill({ response, body: original.replace(mount, injected) });
@@ -141,13 +157,13 @@ function condition(id: string, display: string, name: string, seq: number) {
   };
 }
 
-function snapshot(conditions: unknown[]) {
+function snapshot(conditions: unknown[], connectionId = "c") {
   return {
     source: "alarmServer",
     status: {
       instanceId: "i",
       mirrorGeneration: 1,
-      connectionId: "c",
+      connectionId,
       state: "live",
       hasMirror: true,
       current: true,
@@ -585,4 +601,100 @@ test("an ACK without a login asks for one and sends only on the next press (P6b-
     .click();
   await expect(dialog(page).locator("[data-alarm-session]")).toHaveCount(0);
   expect(await acks()).toHaveLength(2);
+});
+
+async function openServerList(page: Page, conditions: unknown[]) {
+  await serverFeedEntry(page);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  await openProject(page, {
+    name: "process.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(project())),
+  });
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  await page.evaluate(
+    (value) => (window as any).__serverAlarm.setSnapshot(value),
+    snapshot(conditions),
+  );
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+}
+
+async function logIn(page: Page) {
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await login(page).getByLabel("利用者名").fill("op");
+  await login(page).getByLabel("パスワード").fill("pw");
+  await login(page)
+    .getByRole("button", { name: "ログイン", exact: true })
+    .click();
+  await expect(login(page)).toBeHidden();
+}
+
+test("a selection on the old connection's display is never sent to the new one (#548)", async ({
+  page,
+}) => {
+  const rows = [condition(PUMP, "active_unacked", "P-01 server", 1)];
+  await openServerList(page, rows);
+  await logIn(page);
+  const acks = () => page.evaluate(() => (window as any).__serverAlarm.acks());
+  const selectedAck = dialog(page).getByRole("button", {
+    name: "選んだ警報を ACK",
+    exact: true,
+  });
+  await row(page, PUMP).getByRole("checkbox").check();
+  await expect(selectedAck).toBeEnabled();
+
+  // server が接続 c2 へ替わり、同じ id・同じ回の行の c2 の写しが見えた。
+  await page.evaluate(() => (window as any).__serverAlarm.setConnection("c2"));
+  await page.evaluate(
+    (value) => (window as any).__serverAlarm.setSnapshot(value),
+    snapshot(rows, "c2"),
+  );
+  // 古い表示で選んだ回は捨てる。押しても何も送らない。
+  await expect(row(page, PUMP).getByRole("checkbox")).not.toBeChecked();
+  await expect(selectedAck).toBeDisabled();
+  expect(await acks()).toEqual([]);
+
+  // 新しい表示の行は、その写しの接続 c2 で送る（古い c1 の id は使わない）。
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await expect.poll(acks).toEqual([
+    {
+      connectionId: "c2",
+      items: [{ id: PUMP, occurrence: "occ-1", recurrence: 0 }],
+    },
+  ]);
+});
+
+test("a press under user A after B logged in elsewhere is refused, not recorded under B (#548)", async ({
+  page,
+}) => {
+  await openServerList(page, [
+    condition(PUMP, "active_unacked", "P-01 server", 1),
+  ]);
+  await logIn(page);
+  const session = dialog(page).locator("[data-alarm-session]");
+  await expect(session).toContainText("ログイン中 op");
+
+  // 別の窓で B がログインした。この画面への知らせはまだ届いていない。
+  await page.evaluate(() =>
+    (window as any).__serverAlarm.switchUserQuietly("boss"),
+  );
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  // A の番号で送られ、host が断る（B の名で記録しない）。画面は今のログインを読み直す。
+  await expect(dialog(page).getByRole("alert")).toContainText(
+    "ログインしている人が変わりました",
+  );
+  await expect(session).toContainText("ログイン中 boss");
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.ackGenerations()),
+  ).toEqual([1]);
 });
