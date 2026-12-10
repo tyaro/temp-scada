@@ -81,6 +81,8 @@ pub const BOTH: &[&str] = &[
     "server_alarm_logout",
     "server_alarm_session",
     "server_alarm_ack",
+    "server_alarm_session_watch",
+    "server_alarm_session_unwatch",
     "alarm_history",
     "alarm_sound_test",
     "alarm_settings_get",

@@ -109,6 +109,8 @@
     }
     let disposed = false;
     let off: (() => void) | undefined;
+    // 開いている間はログインを見せる窓として数えてもらう（最後の窓が閉じたらログアウト）。
+    const watching = port.watch().catch(() => null);
     void port
       .subscribe((next) => {
         if (!disposed) session = next;
@@ -125,6 +127,7 @@
     return () => {
       disposed = true;
       off?.();
+      void watching.then((release) => release?.());
     };
   });
   const ackStep = $derived(alarmAckStep(sessionPort, session));

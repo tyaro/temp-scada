@@ -25,6 +25,11 @@ export interface AlarmSessionPort {
   /** ACK の権限が無ければ host がすぐにログアウトし、`alarm_permission_denied` で断る。 */
   login(username: string, password: string): Promise<AlarmServerSession>;
   logout(): Promise<void>;
+  /**
+   * この窓がログインを見せ始める（一覧の窓を開いた）。返る関数で見せ終える。host は
+   * 見せている窓を数え、最後の窓が閉じたらログアウトする（§6.1 Q3、#548 オーナー）。
+   */
+  watch(): Promise<() => void>;
   subscribe(
     change: (session: AlarmServerSession | null) => void,
   ): Promise<() => void>;
@@ -54,6 +59,15 @@ export function alarmSessionPort(
       })) as AlarmServerSession,
     logout: async () => {
       await invoke("server_alarm_logout");
+    },
+    watch: async () => {
+      const handle = await invoke("server_alarm_session_watch");
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        void invoke("server_alarm_session_unwatch", { handle }).catch(() => {});
+      };
     },
     subscribe: (change) =>
       listen<AlarmServerSession | null>("server_alarm_session", (event) =>

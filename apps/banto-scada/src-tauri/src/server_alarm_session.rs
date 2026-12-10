@@ -14,6 +14,7 @@
 //!   changes, and after 1 hour unused or 8 hours since the login (the alarm
 //!   server's rules, so the screen does not show a lapsed login).
 //! - The logout drops the token first, then sends once with a short wait.
+use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,7 @@ use scada_server::{
     AlarmLogoutRequest, AlarmPassword, AlarmSessionToken, ErrorCode, ServerError,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, Webview};
 
 use crate::server::ServerHost;
 
@@ -78,6 +79,11 @@ pub struct SessionHolder {
     /// kept only while it is still the latest (a slow answer never
     /// overwrites a later logout or login, #548 owner).
     epoch: u64,
+    /// The windows showing the session (handle → webview label). When the
+    /// last one closes the session ends like a logout (§6.1 Q3, #548
+    /// owner): the next person to open the list does not inherit it.
+    viewers: BTreeMap<u64, String>,
+    next_viewer: u64,
 }
 
 impl SessionHolder {
@@ -184,6 +190,34 @@ impl SessionHolder {
         false
     }
 
+    /// A window of `label` starts showing the session: its handle.
+    pub fn watch(&mut self, label: &str) -> u64 {
+        self.next_viewer += 1;
+        self.viewers.insert(self.next_viewer, label.to_owned());
+        self.next_viewer
+    }
+
+    /// The window of `handle` stops showing it. When it was the last one,
+    /// the session is taken out like a logout (a login on its way is not
+    /// kept either) and returned to be logged out.
+    pub fn unwatch(&mut self, handle: u64) -> Option<(AlarmSessionToken, AlarmConnectionId)> {
+        if self.viewers.remove(&handle).is_some() && self.viewers.is_empty() {
+            return self.take();
+        }
+        None
+    }
+
+    /// The page of `label` went (closed or loaded again) without saying
+    /// so: its windows stop showing the session, as [`Self::unwatch`].
+    pub fn forget_page(&mut self, label: &str) -> Option<(AlarmSessionToken, AlarmConnectionId)> {
+        let before = self.viewers.len();
+        self.viewers.retain(|_, l| l != label);
+        if self.viewers.len() < before && self.viewers.is_empty() {
+            return self.take();
+        }
+        None
+    }
+
     /// Takes the session out (the logout): a login still on its way is
     /// not kept either.
     pub fn take(&mut self) -> Option<(AlarmSessionToken, AlarmConnectionId)> {
@@ -269,15 +303,21 @@ pub fn start_expiry_watch<R: Runtime>(app: AppHandle<R>) {
 /// out once (#548 owner). `true` when it ended one.
 fn end_lapsed<R: Runtime>(app: &AppHandle<R>, session: &ServerAlarmSessionState) -> bool {
     let lapsed = session.lock().take_lapsed(Instant::now());
-    let Some((token, id)) = lapsed else {
+    let Some(taken) = lapsed else {
         return false;
     };
+    end_taken(app, taken);
+    true
+}
+
+/// Tells every window the session went and logs it out once, in the
+/// background (the lapse, the last window closed).
+fn end_taken<R: Runtime>(app: &AppHandle<R>, (token, id): (AlarmSessionToken, AlarmConnectionId)) {
     let _ = app.emit(SESSION_EVENT, None::<SessionView>);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         send_logout(&app.state::<ServerHost>(), token, id).await;
     });
-    true
 }
 
 /// What the login needs the user to be allowed to do.
@@ -426,6 +466,39 @@ pub async fn server_alarm_ack<R: Runtime>(
         }
     }
     answer
+}
+
+/// A window starts showing the session (the alarm list opened in the
+/// Editor or the Runtime): its handle, to give back on closing.
+#[tauri::command]
+pub fn server_alarm_session_watch<R: Runtime>(
+    webview: Webview<R>,
+    session: State<'_, ServerAlarmSessionState>,
+) -> u64 {
+    session.lock().watch(webview.label())
+}
+
+/// The window of `handle` stops showing the session. The last one to close
+/// logs it out once (§6.1 Q3, #548 owner).
+#[tauri::command]
+pub fn server_alarm_session_unwatch<R: Runtime>(
+    app: AppHandle<R>,
+    session: State<'_, ServerAlarmSessionState>,
+    handle: u64,
+) {
+    let taken = session.lock().unwatch(handle);
+    if let Some(taken) = taken {
+        end_taken(&app, taken);
+    }
+}
+
+/// The page of `label` closed or loaded again: as if its windows closed.
+pub fn forget_page<R: Runtime>(app: &AppHandle<R>, label: &str) {
+    let session = app.state::<ServerAlarmSessionState>();
+    let taken = session.lock().forget_page(label);
+    if let Some(taken) = taken {
+        end_taken(app, taken);
+    }
 }
 
 /// The logout at the app's exit (§6.1, Q3): once, short.
@@ -622,6 +695,42 @@ mod tests {
         assert!(holder.take_lapsed(lapsed).is_some(), "one notify + logout");
         assert!(holder.take_lapsed(lapsed).is_none(), "never twice");
         assert!(holder.view(lapsed).is_none());
+    }
+
+    #[test]
+    fn the_last_window_to_close_logs_it_out_once() {
+        let mut holder = SessionHolder::default();
+        let now = Instant::now();
+        let editor = holder.watch("editor");
+        let runtime = holder.watch("runtime");
+        keep(&mut holder, login(id(1), TOKEN), now);
+        assert!(
+            holder.unwatch(editor).is_none(),
+            "the Runtime still shows it"
+        );
+        assert!(holder.view(now).is_some());
+        let (token, connection) = holder.unwatch(runtime).expect("the last");
+        assert_eq!(token, AlarmSessionToken::new(TOKEN).unwrap());
+        assert_eq!(connection, id(1));
+        assert!(holder.view(now).is_none(), "the next person sees no login");
+        assert!(holder.unwatch(runtime).is_none(), "never twice");
+
+        // A page that went without saying so counts as closed.
+        let list = holder.watch("runtime");
+        holder.watch("runtime");
+        keep(&mut holder, login(id(1), TOKEN), now);
+        assert!(holder.forget_page("editor").is_none(), "not its page");
+        assert!(holder.forget_page("runtime").is_some());
+        assert!(holder.unwatch(list).is_none());
+
+        // A login still on its way when the last window closed is not kept.
+        let only = holder.watch("runtime");
+        let ticket = holder.begin_login();
+        assert!(holder.unwatch(only).is_none(), "nothing to log out yet");
+        holder
+            .set(ticket, login(id(1), TOKEN), now)
+            .expect_err("logged out again by the caller");
+        assert!(holder.view(now).is_none());
     }
 
     #[test]

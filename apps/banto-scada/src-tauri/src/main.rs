@@ -597,11 +597,15 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         .on_page_load(|webview, payload| {
             if payload.event() == PageLoadEvent::Started {
                 recording::end_page(webview, webview.label());
+                server_alarm_session::forget_page(webview.app_handle(), webview.label());
             }
         })
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => close::requested(window, api),
-            WindowEvent::Destroyed => recording::end_page(window, window.label()),
+            WindowEvent::Destroyed => {
+                recording::end_page(window, window.label());
+                server_alarm_session::forget_page(window.app_handle(), window.label());
+            }
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
@@ -680,6 +684,8 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             server_alarm_session::server_alarm_logout,
             server_alarm_session::server_alarm_session,
             server_alarm_session::server_alarm_ack,
+            server_alarm_session::server_alarm_session_watch,
+            server_alarm_session::server_alarm_session_unwatch,
             alarm::alarm_history,
             alarm::alarm_settings_get,
             alarm::alarm_settings_set,

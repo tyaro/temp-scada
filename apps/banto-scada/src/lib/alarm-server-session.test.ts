@@ -195,6 +195,20 @@ describe("the login port", () => {
     });
   });
 
+  it("counts this window while it shows the session and releases it once", async () => {
+    const invoke = vi.fn(async (command: string) =>
+      command === "server_alarm_session_watch" ? 7 : null,
+    );
+    const port = alarmSessionPort(invoke, vi.fn());
+    const release = await port.watch();
+    expect(invoke).toHaveBeenCalledWith("server_alarm_session_watch");
+    release();
+    release();
+    expect(
+      invoke.mock.calls.filter(([c]) => c === "server_alarm_session_unwatch"),
+    ).toEqual([["server_alarm_session_unwatch", { handle: 7 }]]);
+  });
+
   it("follows the host's session event (null when dropped)", async () => {
     let handler: ((event: { payload: unknown }) => void) | undefined;
     const listen = vi.fn(async (_event: string, h: typeof handler) => {

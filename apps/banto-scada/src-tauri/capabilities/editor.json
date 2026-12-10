@@ -51,6 +51,8 @@
     "allow-server-alarm-logout",
     "allow-server-alarm-session",
     "allow-server-alarm-ack",
+    "allow-server-alarm-session-watch",
+    "allow-server-alarm-session-unwatch",
     "allow-alarm-history",
     "allow-alarm-sound-test",
     "allow-alarm-settings-get",

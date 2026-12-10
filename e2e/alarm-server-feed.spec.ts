@@ -38,6 +38,9 @@ async function serverFeedEntry(page: Page) {
         // host のログインの番号と、server の今の警報サーバーの接続（#548 オーナー）。
         generation: 0,
         connection: "c",
+        viewers: new Set(),
+        nextViewer: 0,
+        logouts: 0,
       };
       const fire = (name, payload) => {
         for (const handler of handlers.get(name) ?? []) handler({ payload });
@@ -63,6 +66,19 @@ async function serverFeedEntry(page: Page) {
                             connectionId: state.connection, generation: ++state.generation };
           fire("server_alarm_session", state.session);
           return state.session;
+        }
+        // 見せている窓を数え、最後の窓が閉じたらログアウトする（§6.1 Q3）。
+        if (command === "server_alarm_session_watch") {
+          state.viewers.add(++state.nextViewer);
+          return state.nextViewer;
+        }
+        if (command === "server_alarm_session_unwatch") {
+          if (state.viewers.delete(args.handle) && state.viewers.size === 0 && state.session) {
+            state.session = null;
+            state.logouts += 1;
+            fire("server_alarm_session", null);
+          }
+          return null;
         }
         if (command === "server_alarm_logout") {
           state.session = null;
@@ -108,6 +124,8 @@ async function serverFeedEntry(page: Page) {
           state.session = { ...state.session, username, generation: ++state.generation };
         },
         setConnection(id) { state.connection = id; },
+        viewers: () => state.viewers.size,
+        logouts: () => state.logouts,
       };
       mount(App, {target: document.getElementById("app"), props: {alarmFeed: serverAlarmFeed(invoke, listen)}});`;
     await route.fulfill({ response, body: original.replace(mount, injected) });
@@ -697,4 +715,29 @@ test("a press under user A after B logged in elsewhere is refused, not recorded 
   expect(
     await page.evaluate(() => (window as any).__serverAlarm.ackGenerations()),
   ).toEqual([1]);
+});
+
+test("closing the last list window logs the session out; the next opener sees no login (#548 Q3)", async ({
+  page,
+}) => {
+  await openServerList(page, [
+    condition(PUMP, "active_unacked", "P-01 server", 1),
+  ]);
+  const harness = (name: "viewers" | "logouts") =>
+    page.evaluate((n) => (window as any).__serverAlarm[n](), name);
+  await expect.poll(() => harness("viewers")).toBe(1);
+  await logIn(page);
+  await expect(dialog(page).locator("[data-alarm-session]")).toContainText(
+    "ログイン中 op",
+  );
+
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toBeHidden();
+  await expect.poll(() => harness("viewers")).toBe(0);
+  expect(await harness("logouts")).toBe(1);
+
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  await expect(dialog(page).locator("[data-alarm-session]")).toHaveCount(0);
+  expect(await harness("logouts")).toBe(1);
 });
