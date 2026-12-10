@@ -50,7 +50,7 @@
     unsaved: boolean;
     alarmSource: AlarmSourceName | null;
     /** `invalid_definitions` の保存済みの Project の行（0 始まり）。 */
-    onproblems: (rows: ReadonlyMap<number, readonly string[]>) => void;
+    onproblems: (rows: ReadonlyMap<string, readonly string[]>) => void;
   } = $props();
 
   // この節を見せている間は、ログインを見せる窓として数えてもらう（§9 の Q3）。
@@ -103,7 +103,8 @@
     void alarmSource;
     untrack(() => {
       if (statusFile !== fileId) {
-        // 別のファイルの表示・結果・行の印を残さない。
+        // 別のファイルの表示・結果・行の印・開いている確認を残さない。
+        confirm = null;
         status = null;
         message = null;
         onproblems(new Map());
@@ -193,6 +194,17 @@
     const pending = confirm;
     confirm = null;
     if (!pending || applying) return;
+    // 確認の後に「名前を付けて保存」などで読み先が替わったら送らない（前のファイルの
+    // 定義を送らない。#550 Codex）。
+    if (pending.file !== fileId) {
+      message = {
+        tone: "error",
+        text: "確認の後に開いている Project が替わりました。確かめ直してから、もう一度押してください。",
+        problems: new Map(),
+      };
+      void read();
+      return;
+    }
     const sending = pending.status.sending;
     if (!sending) return;
     const shown = pending.status.definitions;

@@ -1578,7 +1578,7 @@
   // 警報の元（#480 P6b-2b）: server が `alarmServer` なら server の写しの feed。
   let alarmSource = $state<AlarmSourceName | null>(null);
   /** 警報サーバーが受け付けなかった保存済みの Project の定義の行（P6b-4b）。 */
-  let alarmProblemRows = $state.raw<ReadonlyMap<number, readonly string[]>>(
+  let alarmProblemRows = $state.raw<ReadonlyMap<string, readonly string[]>>(
     new Map(),
   );
   $effect(() => {

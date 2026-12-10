@@ -31,7 +31,7 @@
     /** 入力候補（タグ一覧の外部名）。 */
     tagNames?: readonly string[];
     /** 警報サーバーが受け付けなかった保存済みの Project の行（0 始まり）と、その文（§4）。 */
-    problemRows?: ReadonlyMap<number, readonly string[]>;
+    problemRows?: ReadonlyMap<string, readonly string[]>;
     oncommand: (command: EditCommand) => boolean;
     onsubmit: (event: SubmitEvent) => void;
   } = $props();
@@ -156,7 +156,7 @@
           >
           <tbody>
             {#each definitions as row, index (row.id)}
-              {@const problems = problemRows.get(index)}
+              {@const problems = problemRows.get(row.id)}
               <tr
                 data-alarm-id={row.id}
                 data-alarm-problem={problems ? "" : undefined}

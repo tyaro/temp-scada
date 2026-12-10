@@ -90,7 +90,7 @@ describe("alarmApplyDiffOf", () => {
 });
 
 describe("alarmApplyErrorMessage", () => {
-  it("maps invalid_definitions problems back to the saved Project's rows", () => {
+  it("maps invalid_definitions problems back to the saved definitions' ids", () => {
     const message = alarmApplyErrorMessage(
       {
         code: "alarm_rejected",
@@ -107,7 +107,7 @@ describe("alarmApplyErrorMessage", () => {
       },
       SENDING,
     );
-    expect([...message.problems]).toEqual([[2, ["name: 長すぎます"]]]);
+    expect([...message.problems]).toEqual([["b", ["name: 長すぎます"]]]);
     expect(message.text).toContain("行の分からない誤り 1 件");
   });
 

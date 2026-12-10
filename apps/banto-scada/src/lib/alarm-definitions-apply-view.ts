@@ -5,7 +5,6 @@
  */
 import {
   alarmApplyRejectionOf,
-  projectRowOf,
   type AlarmApplyComparison,
   type AlarmApplyOutcome,
   type AlarmApplyRefusal,
@@ -130,10 +129,11 @@ export interface AlarmApplyMessage {
   readonly tone: "success" | "info" | "error";
   readonly text: string;
   /** `invalid_definitions` の Project の行（0 始まり）と、その行の文。 */
-  readonly problems: ReadonlyMap<number, readonly string[]>;
+  /** 定義の id ごとの誤り（保存していない編集で行がずれても同じ定義に付く）。 */
+  readonly problems: ReadonlyMap<string, readonly string[]>;
 }
 
-const none: ReadonlyMap<number, readonly string[]> = new Map();
+const none: ReadonlyMap<string, readonly string[]> = new Map();
 
 /** 適用・引き継ぎの答え（§4 の応答の読み分け）。 */
 export function alarmApplyOutcomeMessage(
@@ -222,9 +222,21 @@ export function alarmApplyErrorCodeText(code: string): string {
   }
 }
 
+/** 送った列の `index` 番目の定義の id（無ければ null）。 */
+export function definitionIdOf(
+  sending: AlarmSending,
+  index: number,
+): string | null {
+  const definition = sending.definitions[index];
+  if (typeof definition !== "object" || definition === null) return null;
+  const id = (definition as { id?: unknown }).id;
+  return typeof id === "string" ? id : null;
+}
+
 /**
  * 適用・引き継ぎの誤り。`invalid_definitions` の `problems` は、送った列（`sending`）の
- * 番号から保存済みの Project の行へ戻す（`projectRowOf`）。
+ * 番号から定義の id へ戻す。編集中の表は保存済みの Project と行の並びが違い得るので、
+ * 行の番号ではなく id で印を付ける（#550 Codex）。
  */
 export function alarmApplyErrorMessage(
   error: unknown,
@@ -238,10 +250,10 @@ export function alarmApplyErrorMessage(
       problems: none,
     };
   if (rejection.status === 400 && rejection.kind === "invalid_definitions") {
-    const problems = new Map<number, string[]>();
+    const problems = new Map<string, string[]>();
     let unplaced = 0;
     for (const problem of rejection.problems) {
-      const row = sending ? projectRowOf(sending, problem.index) : null;
+      const row = sending ? definitionIdOf(sending, problem.index) : null;
       if (row === null) {
         unplaced += 1;
         continue;

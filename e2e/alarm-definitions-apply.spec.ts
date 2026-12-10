@@ -97,7 +97,7 @@ async function applyEntry(page: Page) {
                    buzzerSound: null };
         if (command === "server_alarm_definitions_status") {
           state.statusReads += 1;
-          if (args.fileId !== 7) throw new Error("unknown file");
+          if (args.fileId !== 7 && args.fileId !== 8) throw new Error("unknown file");
           return status();
         }
         if (command === "server_alarm_definitions_apply") return sendApply(args, false);
@@ -138,7 +138,12 @@ async function applyEntry(page: Page) {
         async open() {
           return { fileId: 7, file: new File([project], "process.json", { type: "application/json" }) };
         },
-        async save() { return { fileId: 7, fileName: "process.json" }; },
+        // 「名前を付けて保存」は別のファイル（8）になる。
+        async save(request) {
+          return request.saveAs
+            ? { fileId: 8, fileName: "process-copy.json" }
+            : { fileId: 7, fileName: "process.json" };
+        },
         serverAlarmFeed: serverAlarmFeed(invoke, listen, undefined),
         alarmSource: alarmSourceWatch(invoke, listen),
         alarmDefinitions: alarmDefinitionsApplyPort(invoke),
@@ -426,4 +431,67 @@ test("the provisional alarm source refuses and guides to the source switch", asy
   ).toContainText("警報の元を「警報サーバー」へ切り替えて");
   await expect(applyButton(page)).toBeDisabled();
   expect(await mock<unknown[]>(page, "state.applies")).toHaveLength(0);
+});
+
+test("a Save As while the confirm is open sends nothing for the previous file (#550)", async ({
+  page,
+}) => {
+  await open(page);
+  await applyButton(page).click();
+  await login(page);
+  await applyButton(page).click();
+  await expect(confirmDialog(page)).toBeVisible();
+  // 確認を開いたまま別のファイルへ保存した。
+  await page.keyboard.press("Control+Shift+S");
+  await expect(page.getByTestId("project-status")).toContainText("保存");
+  await expect(confirmDialog(page)).toBeHidden();
+  expect(await mock<unknown[]>(page, "state.applies")).toHaveLength(0);
+});
+
+test("a server's problem marks the same definition after an unsaved row deletion (#550)", async ({
+  page,
+}) => {
+  await open(page);
+  await applyButton(page).click();
+  await login(page);
+  const table = page.getByRole("table", { name: "警報の定義", exact: true });
+  // 保存していない編集で 1 行目（上下限の TEMP）を消す。送るのは保存済みの Project の
+  // まま（送った列の 0 番は保存済みの 2 行目の PUMP、編集中の表では 1 行目）。
+  await table
+    .getByRole("button", { name: `${TEMP.name} を選ぶ`, exact: true })
+    .click();
+  await page.getByRole("button", { name: "警報を削除", exact: true }).click();
+  await expect(table.locator(`tr[data-alarm-id="${TEMP.id}"]`)).toHaveCount(0);
+  await page.evaluate(() => {
+    const w = window as unknown as { __alarmApply: { state: any } };
+    w.__alarmApply.state.applyError = {
+      code: "alarm_rejected",
+      upstream: {
+        status: 400,
+        body: {
+          kind: "invalid_definitions",
+          problems: [
+            {
+              index: 0,
+              field: "name",
+              code: "too_long",
+              message: "長すぎます",
+            },
+          ],
+        },
+      },
+    };
+  });
+  await applyButton(page).click();
+  await confirmDialog(page)
+    .getByRole("button", { name: "適用", exact: true })
+    .click();
+  await expect(
+    section(page).locator("[data-alarm-apply-message]"),
+  ).toContainText("印の付いた行");
+  // 行の番号ではなく定義の id で、PUMP に印が付く。
+  await expect(table.locator(`tr[data-alarm-id="${PUMP.id}"]`)).toHaveAttribute(
+    "data-alarm-problem",
+    "",
+  );
 });
