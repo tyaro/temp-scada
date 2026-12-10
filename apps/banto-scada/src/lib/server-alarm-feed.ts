@@ -143,6 +143,30 @@ export interface ServerAlarmSnapshot {
   readonly missed?: number;
   /** 最近の取りこぼし（host の時計、古い順）。 */
   readonly missedGaps?: readonly ServerMissedGap[];
+  /** この端末の暫定 Engine の扱いと切替の保留（#480 P6b-5a）。古い host には無い。 */
+  readonly gate?: ProvisionalGateStatus;
+}
+
+/**
+ * 暫定 Engine を動かしてよいか（host の `alarm_gate`、設計 §7）。`notConfigured` と
+ * `running` は動かす。ほかは止めておく（`pendingUnverified` は確かめられないため、Q9）。
+ */
+export type ProvisionalGate =
+  | "notConfigured"
+  | "running"
+  | "alarmServerJudging"
+  | "pendingUnverified"
+  | "alarmServer";
+
+/**
+ * `server_alarm_snapshot.gate`・`server_alarm_gate_recheck`・event `server_alarm_gate`。
+ * `switchPending` の間は「切替保留・判定状態未確認」と出し、「判定停止」とは書かない。
+ */
+export interface ProvisionalGateStatus {
+  readonly gate: ProvisionalGate;
+  readonly switchPending: boolean;
+  /** 確かめられなかった理由（server の符号・`unknown_hub`・`unchecked`）。 */
+  readonly reason: string | null;
 }
 
 /**
