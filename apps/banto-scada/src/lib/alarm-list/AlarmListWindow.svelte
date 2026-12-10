@@ -101,11 +101,17 @@
    * オーナー）。
    */
   let sessionNotices = 0;
-  /** 今のセッションを読み直す。待つ間に知らせが来たら、その方が新しい。 */
+  /**
+   * 一覧を開いて購読するたびに進む。閉じる前に始めた読み直しの応答は、開き直した
+   * 一覧に採らない（閉じている間の知らせは受けていないため。#548 オーナー）。
+   */
+  let sessionWatch = 0;
+  /** 今のセッションを読み直す。待つ間に知らせが来たか、一覧を開き直したら捨てる。 */
   async function readSession(port: NonNullable<typeof sessionPort>) {
     const at = sessionNotices;
+    const watch = sessionWatch;
     const now = await port.current().catch(() => null);
-    if (sessionNotices === at) session = now;
+    if (sessionNotices === at && sessionWatch === watch) session = now;
   }
   let loginOpen = $state(false);
   let loginUser = $state("");
@@ -115,6 +121,7 @@
   let logoutBusy = $state(false);
   $effect(() => {
     const port = sessionPort;
+    sessionWatch += 1;
     if (!open || !port) {
       session = null;
       return;
@@ -183,11 +190,12 @@
     if (!sessionPort || logoutBusy) return;
     logoutBusy = true;
     const at = sessionNotices;
+    const watch = sessionWatch;
     try {
       await sessionPort.logout();
     } finally {
       // host の知らせ（無し、または待つ間に別の窓でログインした人）が先なら、それを残す。
-      if (sessionNotices === at) session = null;
+      if (sessionNotices === at && sessionWatch === watch) session = null;
       logoutBusy = false;
     }
   }
@@ -311,6 +319,7 @@
     );
     acking = true;
     const noticesAtAck = sessionNotices;
+    const watchAtAck = sessionWatch;
     ackIssue = null;
     try {
       // 行を出した snapshot の接続と、画面が見ていたログインで送る（#548 オーナー）。
@@ -349,7 +358,8 @@
           code === "alarm_connection_changed"
         ) {
           // 待つ間に新しいログインが知らされていれば、それを残す。
-          if (sessionNotices === noticesAtAck) session = null;
+          if (sessionNotices === noticesAtAck && sessionWatch === watchAtAck)
+            session = null;
         }
         if (code === "alarm_session_changed") {
           // 画面の知らないログインに替わっていた。選択を捨て、今のログインを読み直す。

@@ -60,6 +60,11 @@ async function serverFeedEntry(page: Page) {
         // 警報サーバーのログインと ACK（#480 P6b-3）。トークンは host の外へ出ない。
         if (command === "server_alarm_session") {
           const read = state.session;
+          if (state.holdNextRead) {
+            // この読み出しの応答を、試験が放すまで止める。
+            state.holdNextRead = false;
+            return new Promise((resolve) => { state.releaseRead = () => resolve(read); });
+          }
           if (state.logoutWhileNextRead) {
             // host が読んだ後、応答が届く前に別の窓のログアウトが知らされた。
             state.logoutWhileNextRead = false;
@@ -150,6 +155,8 @@ async function serverFeedEntry(page: Page) {
         setConnection(id) { state.connection = id; },
         logoutBeforeNextAnswer() { state.logoutBeforeAnswer = true; },
         logoutWhileNextRead() { state.logoutWhileNextRead = true; },
+        holdNextRead() { state.holdNextRead = true; },
+        releaseRead() { state.releaseRead?.(); },
         loginElsewhereDuringLogout() { state.loginElsewhereDuringLogout = true; },
         viewers: () => state.viewers.size,
         logouts: () => state.logouts,
@@ -811,4 +818,37 @@ test("a logout answer does not erase B logged in elsewhere meanwhile (#548)", as
   );
   await session.getByRole("button", { name: "ログアウト" }).click();
   await expect(session).toContainText("ログイン中 boss");
+});
+
+test("a read begun before the last list closed is not shown after reopening (#548)", async ({
+  page,
+}) => {
+  await openServerList(page, [
+    condition(PUMP, "active_unacked", "P-01 server", 1),
+  ]);
+  const harness = (name: string) =>
+    page.evaluate((n) => (window as any).__serverAlarm[n](), name);
+  // ログインの後の読み直し（op を読む）の応答を止めたまま、最後の一覧を閉じる。
+  await harness("holdNextRead");
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await login(page).getByLabel("利用者名").fill("op");
+  await login(page).getByLabel("パスワード").fill("pw");
+  await login(page)
+    .getByRole("button", { name: "ログイン", exact: true })
+    .click();
+  await expect
+    .poll(() => harness("logins").then((l: unknown[]) => l.length))
+    .toBe(1);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toBeHidden();
+  await expect.poll(() => harness("logouts")).toBe(1);
+  // 開き直した一覧はログイン無しを読み、その後に古い op の応答が届く。
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  await harness("releaseRead");
+  await page.waitForTimeout(200);
+  await expect(dialog(page).locator("[data-alarm-session]")).toHaveCount(0);
 });
