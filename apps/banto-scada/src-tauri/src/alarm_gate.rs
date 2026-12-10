@@ -486,6 +486,30 @@ impl ProvisionalGateState {
         self.wake.notify_one();
     }
 
+    /// A provisional apply is about to run (Editor `alarm_apply` or a
+    /// Project save): unless no alarm server is configured, the Engine is
+    /// held first so the apply cannot start it, and a fresh check (the
+    /// definitions `GET`, design §7 "at apply") decides whether it runs
+    /// (#551). Call under `alarm_operation`.
+    pub(crate) async fn before_provisional_apply(&self, alarm: &AlarmState) {
+        if self.status().gate == ProvisionalGate::NotConfigured {
+            return;
+        }
+        // As on a Hub change: the next check tells the Engine again (it
+        // releases this hold), and a check already out does not release.
+        self.hub_epoch.fetch_add(1, Ordering::SeqCst);
+        if let Ok(service) = alarm.get() {
+            if let Err(error) = service.hold(PENDING_UNVERIFIED).await {
+                eprintln!("the provisional alarm Engine did not stop cleanly: {error:?}");
+            }
+        }
+    }
+
+    /// Asks for a check after a provisional apply.
+    pub(crate) fn after_provisional_apply(&self) {
+        self.wake.notify_one();
+    }
+
     pub fn status(&self) -> GateStatus {
         self.status
             .lock()

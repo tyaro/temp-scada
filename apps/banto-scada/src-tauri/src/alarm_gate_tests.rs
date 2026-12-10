@@ -587,6 +587,29 @@ async fn a_hub_change_makes_the_next_check_tell_the_engine_again() {
 }
 
 #[tokio::test]
+async fn a_provisional_apply_is_decided_by_a_fresh_get() {
+    // Running on `not_applied`; meanwhile the alarm server got the
+    // definitions. A provisional apply holds the Engine and bumps the
+    // epoch (`before_provisional_apply`): the fresh check keeps it held.
+    let fake = Fake::new(AlarmSource::Provisional, not_applied());
+    let mut gate = running(&fake).await;
+    *fake.read.lock().unwrap() = applied("p");
+    gate.saw_hub(1);
+    check(&mut gate, &fake).await;
+    assert_eq!(gate.status().gate, ProvisionalGate::AlarmServerJudging);
+    assert_eq!(
+        fake.calls().last().map(String::as_str),
+        Some("hold alarmServerJudging")
+    );
+    // Still not applied: the fresh check releases the apply's hold.
+    let fake = Fake::new(AlarmSource::Provisional, not_applied());
+    let mut gate = running(&fake).await;
+    gate.saw_hub(1);
+    check(&mut gate, &fake).await;
+    assert_eq!(fake.calls().last().map(String::as_str), Some("release"));
+}
+
+#[tokio::test]
 async fn an_engine_held_unconfirmed_after_judging_is_counted_and_the_switch_refused() {
     // It judged, then was held because the alarm server was unreachable:
     // the host still counts its unacked (#551 P2).

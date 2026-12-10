@@ -12,7 +12,7 @@ use scada_host::project_file::{
 };
 use serde_json::{json, Value};
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::{Runtime, State, WebviewWindow};
+use tauri::{Manager, Runtime, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use crate::alarm::{self, AlarmState};
@@ -153,7 +153,10 @@ pub async fn project_save<R: Runtime>(
     let apply = match files.0.path(saved.file_id) {
         None => Err("unknownFileId".to_string()),
         Some(path) => match alarm::authorized_user(&auth).await {
-            Ok(user) => alarm::apply_file(&alarm, &host, &path, &user, &[], false, None).await,
+            Ok(user) => {
+                let gate = window.state::<crate::alarm_gate::ProvisionalGateState>();
+                alarm::apply_file(&alarm, &gate, &host, &path, &user, &[], false, None).await
+            }
             Err(reason) => Err(reason),
         },
     };
