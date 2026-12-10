@@ -144,6 +144,8 @@ export interface ServerAlarmChange {
   readonly engine: ServerEngineStatus;
   readonly events: readonly ServerEventRow[];
   readonly applied?: ServerAppliedDefinitions;
+  /** host の取りこぼしの回数（このときの）。snapshot より先に届いても間を広く取る。 */
+  readonly missed?: number;
 }
 
 /** `server_alarm_history`（`AlarmHistory`）。 */
@@ -346,10 +348,7 @@ export class MissedNotifications {
     current: boolean,
     nowMs: number,
   ): ServerAlarmInfo["missed"] {
-    const count = missed ?? 0;
-    if (this.seen !== null && count > this.seen)
-      this.pendingFromMs ??= this.lastCurrentMs ?? nowMs;
-    this.seen = count;
+    this.count(missed, nowMs);
     if (current) {
       if (this.pendingFromMs !== null) {
         this.last = {
@@ -364,9 +363,18 @@ export class MissedNotifications {
     return this.last;
   }
 
-  /** 順に当たる change を受けた（今の状態を見た）。 */
-  change(nowMs: number): void {
+  /** change を受けた。取りこぼしの回数が増えていれば、その前の時刻を間の始めにし、
+   * 回復の snapshot を見るまで進めない（snapshot の応答より先に change が届くことがある）。 */
+  change(missed: number | undefined, nowMs: number): void {
+    this.count(missed, nowMs);
     if (this.pendingFromMs === null) this.lastCurrentMs = nowMs;
+  }
+
+  private count(missed: number | undefined, nowMs: number): void {
+    if (missed === undefined) return;
+    if (this.seen !== null && missed > this.seen)
+      this.pendingFromMs ??= this.lastCurrentMs ?? nowMs;
+    this.seen = Math.max(this.seen ?? missed, missed);
   }
 }
 
@@ -576,7 +584,7 @@ export function serverAlarmFeed(
       const offChange = await listen<ServerAlarmChange>(
         "server_alarm_changed",
         (event) => {
-          missed.change(Date.now());
+          missed.change(event.payload.missed, Date.now());
           change(changeOf(event.payload));
         },
       );

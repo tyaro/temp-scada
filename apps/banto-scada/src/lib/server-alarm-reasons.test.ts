@@ -278,7 +278,7 @@ describe("missed notifications on this terminal", () => {
   it("tells a gap only after the recovery, from the last current view", () => {
     const missed = new MissedNotifications();
     expect(missed.snapshot(2, true, 100)).toBeNull(); // 開く前の回数は基準
-    missed.change(150);
+    missed.change(2, 150);
     expect(missed.snapshot(3, false, 200)).toBeNull(); // 取り直し中
     expect(missed.snapshot(3, true, 300)).toEqual({
       id: 1,
@@ -295,6 +295,18 @@ describe("missed notifications on this terminal", () => {
       id: 2,
       fromMs: 400,
       toMs: 500,
+    });
+  });
+
+  it("keeps the gap's start when a change after the miss comes before the snapshot", () => {
+    // #547 Codex: 取り直しの後の change が、増えた回数の snapshot より先に届く。
+    const missed = new MissedNotifications();
+    expect(missed.snapshot(0, true, 100)).toBeNull();
+    missed.change(1, 300);
+    expect(missed.snapshot(1, true, 400)).toEqual({
+      id: 1,
+      fromMs: 100,
+      toMs: 400,
     });
   });
 

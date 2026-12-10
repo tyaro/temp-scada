@@ -292,7 +292,8 @@
 
   /** 取りこぼした間の履歴を開く（期間をその間にして照会する）。 */
   function showMissedHistory() {
-    if (!missed) return;
+    // 照会の最中は押せない（条件だけ変えて案内を消し、照会されないのを防ぐ。#547 Codex）。
+    if (!missed || historyBusy) return;
     historyFrom = localDateTimeInput(missed.fromMs);
     historyTo = localDateTimeInput(missed.toMs, true);
     historyKind = "";
@@ -340,8 +341,13 @@
     {#if missed}
       <div class="notice missed" role="status" data-alarm-missed>
         <span>{alarmMissedText(missed)}</span>
-        <button type="button" onclick={showMissedHistory}
-          >取りこぼした間の履歴を見る</button
+        <button
+          type="button"
+          disabled={historyBusy}
+          title={historyBusy
+            ? "履歴の照会が終わってから押してください"
+            : undefined}
+          onclick={showMissedHistory}>取りこぼした間の履歴を見る</button
         >
         <button type="button" onclick={() => ondismissmissed?.()}>閉じる</button
         >

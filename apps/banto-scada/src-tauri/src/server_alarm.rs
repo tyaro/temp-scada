@@ -116,6 +116,9 @@ pub struct ViewChange {
     pub events: Vec<AlarmEventRow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub applied: Option<AlarmAppliedDefinitions>,
+    /// [`ServerAlarmFeed::missed`] when this change was made: the screen sees
+    /// a miss with the change, even before it reads the snapshot (#547 Codex).
+    pub missed: u64,
 }
 
 /// What the buzzer must do.
@@ -467,6 +470,7 @@ impl ServerAlarmFeed {
                 engine: change.engine,
                 events: change.events,
                 applied: change.applied,
+                missed: self.missed,
             }),
             buzzer: Some(BuzzerStep::Apply {
                 session,
