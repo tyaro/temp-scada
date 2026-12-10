@@ -93,22 +93,30 @@ impl SessionHolder {
         old
     }
 
-    /// The session's view; a lapsed one is dropped.
-    pub fn view(&mut self, now: Instant) -> Option<SessionView> {
-        self.drop_lapsed(now);
-        self.0.as_ref().map(|s| s.view.clone())
+    /// The session's view; none for a lapsed one, which stays to be taken
+    /// out by [`Self::take_lapsed`] (the one path that tells every window
+    /// and logs it out, #548 owner).
+    pub fn view(&self, now: Instant) -> Option<SessionView> {
+        self.0
+            .as_ref()
+            .filter(|s| !s.lapsed(now))
+            .map(|s| s.view.clone())
     }
 
     /// The token to send under `connection_id`, marking the session used.
-    /// None without a (live) session; a session of another connection is
-    /// dropped and refused as `alarm_connection_changed`.
+    /// None without a (live) session (a lapsed one is left for
+    /// [`Self::take_lapsed`]); a session of another connection is dropped
+    /// and refused as `alarm_connection_changed`.
     pub fn for_use(
         &mut self,
         connection_id: AlarmConnectionId,
         now: Instant,
     ) -> Result<AlarmSessionToken, ServerError> {
-        self.drop_lapsed(now);
-        let session = self.0.as_mut().ok_or_else(no_session)?;
+        let session = self
+            .0
+            .as_mut()
+            .filter(|s| !s.lapsed(now))
+            .ok_or_else(no_session)?;
         if session.view.connection_id != connection_id {
             self.0 = None;
             return Err(ServerError::new(
@@ -163,12 +171,6 @@ impl SessionHolder {
             None
         }
     }
-
-    fn drop_lapsed(&mut self, now: Instant) {
-        if self.0.as_ref().is_some_and(|s| s.lapsed(now)) {
-            self.0 = None;
-        }
-    }
 }
 
 fn no_session() -> ServerError {
@@ -220,14 +222,25 @@ pub fn start_expiry_watch<R: Runtime>(app: AppHandle<R>) {
                 })
             };
             tokio::time::sleep(wait).await;
-            let session = app.state::<ServerAlarmSessionState>();
-            let lapsed = session.lock().take_lapsed(Instant::now());
-            if let Some((token, id)) = lapsed {
-                let _ = app.emit(SESSION_EVENT, None::<SessionView>);
-                send_logout(&app.state::<ServerHost>(), token, id).await;
-            }
+            end_lapsed(&app, &app.state::<ServerAlarmSessionState>());
         }
     });
+}
+
+/// The one path that ends a lapsed session, whoever finds it first (the
+/// watch, a read, an ACK): takes it out, tells every window and logs it
+/// out once (#548 owner). `true` when it ended one.
+fn end_lapsed<R: Runtime>(app: &AppHandle<R>, session: &ServerAlarmSessionState) -> bool {
+    let lapsed = session.lock().take_lapsed(Instant::now());
+    let Some((token, id)) = lapsed else {
+        return false;
+    };
+    let _ = app.emit(SESSION_EVENT, None::<SessionView>);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        send_logout(&app.state::<ServerHost>(), token, id).await;
+    });
+    true
 }
 
 /// What the login needs the user to be allowed to do.
@@ -249,6 +262,9 @@ pub async fn send_logout(server: &ServerHost, token: AlarmSessionToken, id: Alar
 }
 
 fn changed<R: Runtime>(app: &AppHandle<R>, session: &ServerAlarmSessionState) {
+    if end_lapsed(app, session) {
+        return;
+    }
     let view = session.lock().view(Instant::now());
     let _ = app.emit(SESSION_EVENT, view);
 }
@@ -307,9 +323,14 @@ pub async fn server_alarm_logout<R: Runtime>(
     Ok(())
 }
 
-/// The session's view, or none.
+/// The session's view, or none. A lapsed session found here is ended on the
+/// shared path (every window told, logged out once).
 #[tauri::command]
-pub fn server_alarm_session(session: State<'_, ServerAlarmSessionState>) -> Option<SessionView> {
+pub fn server_alarm_session<R: Runtime>(
+    app: AppHandle<R>,
+    session: State<'_, ServerAlarmSessionState>,
+) -> Option<SessionView> {
+    end_lapsed(&app, &session);
     session.lock().view(Instant::now())
 }
 
@@ -323,6 +344,9 @@ pub async fn server_alarm_ack<R: Runtime>(
     session: State<'_, ServerAlarmSessionState>,
     request: AlarmAckRequest,
 ) -> Result<AlarmAckAnswer, ServerError> {
+    if end_lapsed(&app, &session) {
+        return Err(no_session());
+    }
     let token = session
         .lock()
         .for_use(request.connection_id, Instant::now());
@@ -472,6 +496,22 @@ mod tests {
         assert!(!format!("{token:?}").contains(TOKEN));
         assert!(holder.view(start + IDLE_LIMIT).is_none());
         assert_eq!(holder.lapses_at(), None);
+    }
+
+    #[test]
+    fn a_lapsed_session_read_first_is_still_ended_once() {
+        // A read (or an ACK) before the watch must not drop it silently: the
+        // one `take_lapsed` (tell every window, log out) still finds it once.
+        let mut holder = SessionHolder::default();
+        let start = Instant::now();
+        holder.set(login(id(1), TOKEN), start);
+        let lapsed = start + IDLE_LIMIT;
+        assert!(holder.view(lapsed).is_none(), "the read shows none");
+        let error = holder.for_use(id(1), lapsed).expect_err("lapsed");
+        assert_eq!(error.code, ErrorCode::AlarmSessionExpired);
+        assert!(holder.take_lapsed(lapsed).is_some(), "one notify + logout");
+        assert!(holder.take_lapsed(lapsed).is_none(), "never twice");
+        assert!(holder.view(lapsed).is_none());
     }
 
     #[test]
