@@ -58,8 +58,11 @@ struct Session {
 
 impl Session {
     fn lapsed(&self, now: Instant) -> bool {
-        now.duration_since(self.used) >= IDLE_LIMIT
-            || now.duration_since(self.logged_in) >= SESSION_LIMIT
+        now >= self.lapses_at()
+    }
+
+    fn lapses_at(&self) -> Instant {
+        (self.used + IDLE_LIMIT).min(self.logged_in + SESSION_LIMIT)
     }
 }
 
@@ -147,6 +150,20 @@ impl SessionHolder {
         self.0.take().map(|s| (s.token, s.view.connection_id))
     }
 
+    /// When the session lapses (none without one).
+    pub fn lapses_at(&self) -> Option<Instant> {
+        self.0.as_ref().map(Session::lapses_at)
+    }
+
+    /// Takes a lapsed session out (to tell the screen and log it out once).
+    pub fn take_lapsed(&mut self, now: Instant) -> Option<(AlarmSessionToken, AlarmConnectionId)> {
+        if self.0.as_ref().is_some_and(|s| s.lapsed(now)) {
+            self.take()
+        } else {
+            None
+        }
+    }
+
     fn drop_lapsed(&mut self, now: Instant) {
         if self.0.as_ref().is_some_and(|s| s.lapsed(now)) {
             self.0 = None;
@@ -182,6 +199,35 @@ impl ServerAlarmSessionState {
     pub fn take(&self) -> Option<(AlarmSessionToken, AlarmConnectionId)> {
         self.lock().take()
     }
+}
+
+/// How often the expiry watch looks at least (a new login moves the
+/// deadline; the watch does not need to be woken for it).
+const EXPIRY_LOOK: Duration = Duration::from_secs(30);
+
+/// Watches the session's lifetime: when it lapses (an hour unused, eight
+/// hours after the login) the screen is told at once, even with no other
+/// session operation (#548 Codex), and the token is logged out once.
+pub fn start_expiry_watch<R: Runtime>(app: AppHandle<R>) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let wait = {
+                let session = app.state::<ServerAlarmSessionState>();
+                let at = session.lock().lapses_at();
+                at.map_or(EXPIRY_LOOK, |at| {
+                    at.saturating_duration_since(Instant::now())
+                        .min(EXPIRY_LOOK)
+                })
+            };
+            tokio::time::sleep(wait).await;
+            let session = app.state::<ServerAlarmSessionState>();
+            let lapsed = session.lock().take_lapsed(Instant::now());
+            if let Some((token, id)) = lapsed {
+                let _ = app.emit(SESSION_EVENT, None::<SessionView>);
+                send_logout(&app.state::<ServerHost>(), token, id).await;
+            }
+        }
+    });
 }
 
 /// What the login needs the user to be allowed to do.
@@ -410,6 +456,22 @@ mod tests {
             holder.for_use(id(1), now).expect("in use");
         }
         assert!(holder.view(start + SESSION_LIMIT).is_none(), "8 hours");
+    }
+
+    #[test]
+    fn a_lapsed_session_is_taken_out_for_the_watch() {
+        let mut holder = SessionHolder::default();
+        let start = Instant::now();
+        holder.set(login(id(1), TOKEN), start);
+        assert_eq!(holder.lapses_at(), Some(start + IDLE_LIMIT));
+        assert!(holder
+            .take_lapsed(start + IDLE_LIMIT - Duration::from_secs(1))
+            .is_none());
+        let (token, connection) = holder.take_lapsed(start + IDLE_LIMIT).expect("lapsed");
+        assert_eq!(connection, id(1));
+        assert!(!format!("{token:?}").contains(TOKEN));
+        assert!(holder.view(start + IDLE_LIMIT).is_none());
+        assert_eq!(holder.lapses_at(), None);
     }
 
     #[test]

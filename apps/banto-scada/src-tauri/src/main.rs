@@ -820,6 +820,7 @@ fn main() {
             app_mode::create_window(app, &mode)?;
             alarm::start_events(app.handle().clone());
             server_alarm_feed::start(app.handle().clone());
+            server_alarm_session::start_expiry_watch(app.handle().clone());
             Ok(())
         })
         .manage(mode)
