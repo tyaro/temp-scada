@@ -345,6 +345,10 @@
     acking = true;
     const noticesAtAck = sessionNotices;
     const watchAtAck = sessionWatch;
+    // 送ったときの表示中の接続。応答を待つ間に替わったら、結果も誤りも出さない
+    // （条件 ID だけの結果を、別の警報サーバーの行の横に出さない。#548 Codex）。
+    const connectionAtAck = shownConnection;
+    const stillShown = () => shownConnection === connectionAtAck;
     ackIssue = null;
     try {
       // 行を出した snapshot の接続と、画面が見ていたログインで送る（#548 オーナー）。
@@ -352,11 +356,12 @@
         items,
         sessionPort
           ? {
-              connectionId: shownConnection,
+              connectionId: connectionAtAck,
               sessionGeneration: session?.generation ?? null,
             }
           : undefined,
       );
+      if (!stillShown()) return;
       results = new Map(
         answer
           .map(
@@ -375,6 +380,7 @@
       );
       selected = new Map();
     } catch (error) {
+      if (!stillShown()) return;
       if (sessionPort) {
         const code = alarmErrorCode(error);
         // 切れた・接続が変わったログインは host が捨てた。送れなかった ACK も捨てる。

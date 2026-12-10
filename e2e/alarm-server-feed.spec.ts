@@ -131,8 +131,14 @@ async function serverFeedEntry(page: Page) {
             fire("server_alarm_session", null);
             throw { code: state.ackError, message: "x" };
           }
-          return { connectionId: "c", results: args.request.items.map(
-            (item) => ({ ...item, result: "accepted" })) };
+          const answer = { connectionId: "c", results: args.request.items.map(
+            (item) => ({ ...item, result: state.ackResult ?? "accepted" })) };
+          if (state.holdNextAck) {
+            // この ACK の応答を、試験が放すまで止める。
+            state.holdNextAck = false;
+            return new Promise((resolve) => { state.releaseAck = () => resolve(answer); });
+          }
+          return answer;
         }
         throw new Error("unexpected " + command);
       };
@@ -159,6 +165,8 @@ async function serverFeedEntry(page: Page) {
         logoutBeforeNextAnswer() { state.logoutBeforeAnswer = true; },
         logoutWhileNextRead() { state.logoutWhileNextRead = true; },
         holdNextRead() { state.holdNextRead = true; },
+        holdNextAck(result) { state.holdNextAck = true; state.ackResult = result; },
+        releaseAck() { state.releaseAck?.(); },
         releaseRead() { state.releaseRead?.(); },
         loginElsewhereDuringLogout() { state.loginElsewhereDuringLogout = true; },
         viewers: () => state.viewers.size,
@@ -890,4 +898,35 @@ test("a read begun before the last list closed is not shown after reopening (#54
   await harness("releaseRead");
   await page.waitForTimeout(200);
   await expect(dialog(page).locator("[data-alarm-session]")).toHaveCount(0);
+});
+
+test("an ACK answer that comes after a connection switch is not shown (#548 Codex)", async ({
+  page,
+}) => {
+  const rows = [condition(PUMP, "active_unacked", "P-01 server", 1)];
+  await openServerList(page, rows);
+  await logIn(page);
+  const harness = (name: string, arg?: unknown) =>
+    page.evaluate(([n, a]) => (window as any).__serverAlarm[n as string](a), [
+      name,
+      arg,
+    ] as const);
+  // 接続 c の ACK の応答（既に確認済み）を止めたまま、c2 へ替わる。
+  await harness("holdNextAck", "already_acknowledged");
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await expect
+    .poll(() => harness("acks").then((a: unknown[]) => a.length))
+    .toBe(1);
+  await harness("setConnection", "c2");
+  await page.evaluate(
+    (value) => (window as any).__serverAlarm.setSnapshot(value),
+    snapshot(rows, "c2"),
+  );
+  await harness("releaseAck");
+  await page.waitForTimeout(200);
+  // c の結果を c2 の同じ ID の行の横に出さない。
+  await expect(dialog(page).locator("[data-alarm-ack-results]")).toHaveCount(0);
+  await expect(dialog(page)).not.toContainText("既に確認済みです");
 });
