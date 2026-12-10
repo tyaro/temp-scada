@@ -4,9 +4,13 @@
 //! [`crate::EmbeddedHost::server_client`] and asks it outside the host's
 //! lock.
 
-use crate::alarm_server::client::HistoryQuery as AlarmHistoryQuery;
+use crate::alarm_server::client::{AlarmSessionToken, HistoryQuery as AlarmHistoryQuery};
 use crate::alarm_server::mirror::MirrorEvent;
 use crate::alarm_server::relay::{AlarmDefinitions, AlarmHistory, AlarmServerStatus};
+use crate::alarm_server::session::{
+    AlarmAckAnswer, AlarmAckRequest, AlarmLoggedOut, AlarmLogin, AlarmLoginRequest,
+    AlarmLogoutRequest,
+};
 use crate::client::{
     AlarmEvents, InProcessAlarms, InProcessClient, InProcessValues, ServerClient, ValueStream,
 };
@@ -100,6 +104,41 @@ impl TerminalClient {
         match self {
             Self::Embedded(client) => client.alarm_status().await,
             Self::Shared(client) => client.alarm_status().await,
+        }
+    }
+
+    /// A person's login to the alarm server (#480 P6b-3).
+    pub async fn alarm_login(
+        &self,
+        request: &AlarmLoginRequest,
+    ) -> Result<AlarmLogin, ServerError> {
+        match self {
+            Self::Embedded(client) => client.alarm_login(request).await,
+            Self::Shared(client) => client.alarm_login(request).await,
+        }
+    }
+
+    /// The logout of that login, once.
+    pub async fn alarm_logout(
+        &self,
+        request: &AlarmLogoutRequest,
+        token: &AlarmSessionToken,
+    ) -> Result<AlarmLoggedOut, ServerError> {
+        match self {
+            Self::Embedded(client) => client.alarm_logout(request, token).await,
+            Self::Shared(client) => client.alarm_logout(request, token).await,
+        }
+    }
+
+    /// An ACK with the person's login, once.
+    pub async fn alarm_ack(
+        &self,
+        request: &AlarmAckRequest,
+        token: &AlarmSessionToken,
+    ) -> Result<AlarmAckAnswer, ServerError> {
+        match self {
+            Self::Embedded(client) => client.alarm_ack(request, token).await,
+            Self::Shared(client) => client.alarm_ack(request, token).await,
         }
     }
 

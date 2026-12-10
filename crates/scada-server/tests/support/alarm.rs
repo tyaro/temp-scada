@@ -11,6 +11,12 @@
 //! `status/detail` answer 401/403 whatever the key (the stream stays);
 //! [`FakeAlarmServer::hold_next_read`] holds the next history or
 //! `status/detail` answer until released.
+//!
+//! The person's session (#480 P6b-3): the fallback also answers
+//! `/api/auth/login` ([`SESSION_TOKEN`] by default), `/api/auth/identity`
+//! (`alarm.ack` by default), `/api/auth/logout` and `/api/v1/alarms/ack`
+//! (`{"results": []}` by default) with what [`FakeAlarmServer::answer`]
+//! set, after [`FakeAlarmServer::delay`] if one is set.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -60,7 +66,12 @@ struct Inner {
     not_applied: AtomicBool,
     refused: Mutex<Option<StatusCode>>,
     hold: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
+    answers: Mutex<std::collections::HashMap<String, (u16, Value)>>,
+    delays: Mutex<std::collections::HashMap<String, Duration>>,
 }
+
+/// The token the fake's login hands out by default.
+pub const SESSION_TOKEN: &str = "banto_session_token_from_login_42";
 
 /// A held read: [`Self::arrived`] once the request came, then
 /// [`Self::release`] lets its answer go.
@@ -109,6 +120,28 @@ impl FakeAlarmServer {
         let (release, release_rx) = oneshot::channel();
         *self.0.hold.lock().unwrap() = Some((arrived_tx, release_rx));
         HeldRead { arrived, release }
+    }
+
+    /// Makes the fallback answer `path` with `status` and `body` from now.
+    pub fn answer(&self, path: &str, status: u16, body: Value) {
+        self.0
+            .answers
+            .lock()
+            .unwrap()
+            .insert(path.to_owned(), (status, body));
+    }
+
+    /// Makes the fallback wait `delay` before it answers `path`.
+    pub fn delay(&self, path: &str, delay: Duration) {
+        self.0.delays.lock().unwrap().insert(path.to_owned(), delay);
+    }
+
+    /// The requests the fallback answered to `path`.
+    pub fn relayed_to(&self, path: &str) -> Vec<Relayed> {
+        self.relayed()
+            .into_iter()
+            .filter(|r| r.path == path)
+            .collect()
     }
 
     /// The requests the fallback answered, in order.
@@ -233,17 +266,32 @@ async fn record(State(fake): State<FakeAlarmServer>, request: Request) -> Respon
         .await
         .map(|b| b.to_vec())
         .unwrap_or_default();
+    let path = parts.uri.path().to_owned();
     fake.0.relayed.lock().unwrap().push(Relayed {
         method: parts.method.to_string(),
-        path: parts.uri.path().to_owned(),
+        path: path.clone(),
         authorization: header("authorization"),
         banto_client: header("x-banto-client"),
         body,
     });
+    let delay = fake.0.delays.lock().unwrap().get(&path).copied();
+    if let Some(delay) = delay {
+        tokio::time::sleep(delay).await;
+    }
+    let set = fake.0.answers.lock().unwrap().get(&path).cloned();
+    let (status, body) = set.unwrap_or_else(|| match path.as_str() {
+        "/api/auth/login" => (200, json!({ "success": true, "token": SESSION_TOKEN })),
+        "/api/auth/identity" => (
+            200,
+            json!({ "id": "u1", "username": "op", "permissions": ["alarm.read", "alarm.ack"] }),
+        ),
+        "/api/auth/logout" => (200, json!({ "success": true })),
+        _ => (200, json!({ "results": [] })),
+    });
     (
-        StatusCode::OK,
+        StatusCode::from_u16(status).unwrap(),
         [("etag", "\"relayed\"")],
-        Json(json!({ "results": [] })),
+        Json(body),
     )
         .into_response()
 }

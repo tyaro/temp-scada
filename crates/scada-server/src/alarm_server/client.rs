@@ -160,6 +160,36 @@ impl AlarmSessionToken {
         value.set_sensitive(true);
         Ok(value)
     }
+
+    /// The token alone as a sensitive header value: how a terminal carries
+    /// it to the server (`X-Alarm-Session`, #480 P6b-3). Visible ASCII, so
+    /// it always is one.
+    pub(crate) fn header_value(&self) -> Result<HeaderValue, ServerError> {
+        let mut value = HeaderValue::from_str(&self.0).map_err(|_| {
+            ServerError::new(
+                ErrorCode::InvalidRequest,
+                "the alarm session token is not a valid header value",
+            )
+        })?;
+        value.set_sensitive(true);
+        Ok(value)
+    }
+}
+
+/// On the wire between the server and a terminal's host only (the login's
+/// answer); a token that could not be sent is refused without repeating
+/// it.
+impl Serialize for AlarmSessionToken {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for AlarmSessionToken {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let token = String::deserialize(deserializer)?;
+        Self::new(token).map_err(|e| serde::de::Error::custom(e.message))
+    }
 }
 
 impl fmt::Debug for AlarmSessionToken {
@@ -556,12 +586,26 @@ impl AlarmServerClient {
         token: &AlarmSessionToken,
         body: Option<Vec<u8>>,
     ) -> Result<AlarmRelayed, AlarmClientError> {
+        self.send_banto(method, path, Some(token), body).await
+    }
+
+    /// [`Self::send_session`] without a token: the login (#480 P6b-3),
+    /// which carries the CSRF marker but no `Authorization`.
+    pub(crate) async fn send_banto(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        token: Option<&AlarmSessionToken>,
+        body: Option<Vec<u8>>,
+    ) -> Result<AlarmRelayed, AlarmClientError> {
         let mut request = self
             .http
             .request(method, self.url(path))
             .timeout(self.timeout)
-            .header(reqwest::header::AUTHORIZATION, token.bearer()?)
             .header(BANTO_CLIENT_HEADER, BANTO_CLIENT);
+        if let Some(token) = token {
+            request = request.header(reqwest::header::AUTHORIZATION, token.bearer()?);
+        }
         if let Some(body) = body {
             request = request
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -712,7 +756,7 @@ fn body_error(e: reqwest::Error) -> AlarmClientError {
 
 /// 401 and 403 are a refused key; another status keeps the upstream error
 /// body, or is [`AlarmClientError::Malformed`] without one.
-fn error_from_status(status: u16, body: &[u8]) -> AlarmClientError {
+pub(crate) fn error_from_status(status: u16, body: &[u8]) -> AlarmClientError {
     if status == 401 || status == 403 {
         return AlarmClientError::KeyInvalid;
     }

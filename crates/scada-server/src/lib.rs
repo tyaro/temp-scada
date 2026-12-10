@@ -81,9 +81,15 @@ pub use alarm_server::relay::{
     AlarmAppliedVersion, AlarmDefinitions, AlarmDefinitionsState, AlarmHistory, AlarmServerDetail,
     AlarmServerHubLink, AlarmServerStatus, AlarmServerTls,
 };
+pub use alarm_server::session::{
+    AlarmAckAnswer, AlarmAckRequest, AlarmLoggedOut, AlarmLogin, AlarmLoginRequest,
+    AlarmLogoutRequest, AlarmPassword, MAX_ACK_ITEMS as MAX_ALARM_ACK_ITEMS,
+    PERMISSION_ACK as ALARM_PERMISSION_ACK, PERMISSION_DEFINE as ALARM_PERMISSION_DEFINE,
+};
 /// The alarm server's own shapes, carried in [`MirrorEvent`] as they came
 /// (snake_case, #480 P6b-1b).
 pub use alarm_server::wire::{
+    AckItem as AlarmAckItem, AckItemResult as AlarmAckItemResult, AckOutcome as AlarmAckOutcome,
     AppliedDefinitions as AlarmAppliedDefinitions, Condition as AlarmCondition,
     ConditionDisplay as AlarmConditionDisplay, ConditionUnavailable as AlarmConditionUnavailable,
     DelayKind as AlarmDelayKind, EngineState as AlarmEngineState,

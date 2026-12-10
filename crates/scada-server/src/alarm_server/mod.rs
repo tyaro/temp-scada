@@ -19,4 +19,5 @@ pub(crate) mod mirror;
 pub(crate) mod order;
 pub(crate) mod relay;
 pub(crate) mod sending;
+pub(crate) mod session;
 pub(crate) mod wire;

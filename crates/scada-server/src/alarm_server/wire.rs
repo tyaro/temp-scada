@@ -464,10 +464,10 @@ impl AppliedVersion {
 
 /// One item of an ACK: the occurrence the operator sees.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct AckItem {
-    pub(crate) id: String,
-    pub(crate) occurrence: String,
-    pub(crate) recurrence: u32,
+pub struct AckItem {
+    pub id: String,
+    pub occurrence: String,
+    pub recurrence: u32,
 }
 
 /// `POST /api/v1/alarms/ack` body: 1 to 1000 items. The upstream refuses
@@ -480,7 +480,7 @@ pub(crate) struct AckRequest {
 /// The result of one ACK item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum AckOutcome {
+pub enum AckOutcome {
     Accepted,
     /// Another occurrence (including one that is not active).
     OtherOccurrence,
@@ -496,10 +496,10 @@ pub(crate) enum AckOutcome {
 
 /// One entry of `results`: the item's fields and `result`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct AckItemResult {
+pub struct AckItemResult {
     #[serde(flatten)]
-    pub(crate) item: AckItem,
-    pub(crate) result: AckOutcome,
+    pub item: AckItem,
+    pub result: AckOutcome,
 }
 
 /// `POST /api/v1/alarms/ack` response, in the order sent.
