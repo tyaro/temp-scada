@@ -114,18 +114,7 @@ impl HttpClient {
         let port = base
             .port_or_known_default()
             .ok_or_else(|| invalid(format!("{}: no port", target.url)))?;
-        // No redirects: a redirect would resend a code or a key to a
-        // destination whose address and serviceId were never checked
-        // (#485 Codex).
-        let mut builder = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none());
-        if let Some(tls) = &tls {
-            builder = builder.tls_backend_preconfigured(rustls::ClientConfig::clone(tls));
-        }
-        let http = builder
-            .build()
-            .map_err(|e| ServerError::new(ErrorCode::Internal, format!("http client: {e}")))?;
+        let http = route_http_client(tls.as_ref())?;
         Ok(Self {
             base,
             addr: SocketAddr::new(ip, port),
@@ -465,22 +454,53 @@ impl HttpClient {
     /// the pin on an `https://` target. A refused certificate is
     /// `certificate_mismatch`, before the WebSocket request is written.
     async fn connect_stream(&self) -> Result<Box<dyn Io>, ServerError> {
-        let tcp = TcpStream::connect(self.addr).await.map_err(unreachable)?;
-        let _ = tcp.set_nodelay(true);
-        let Some(tls) = &self.tls else {
-            return Ok(Box::new(tcp));
-        };
-        let name = ServerName::IpAddress(self.addr.ip().into());
-        match TlsConnector::from(Arc::clone(tls)).connect(name, tcp).await {
-            Ok(stream) => Ok(Box::new(stream)),
-            Err(e) if is_certificate_refusal(&e) => Err(certificate_mismatch(&self.base)),
-            Err(e) => Err(unreachable(e)),
-        }
+        open_connection(self.addr, self.tls.as_ref(), &self.base).await
+    }
+}
+
+/// The reqwest client of a route: no proxy, no redirects, and the pinned
+/// TLS config on an `https://` route. Shared with the alarm server's client
+/// (#480 P6b-1a).
+pub(crate) fn route_http_client(
+    tls: Option<&Arc<rustls::ClientConfig>>,
+) -> Result<reqwest::Client, ServerError> {
+    // No redirects: a redirect would resend a code or a key to a
+    // destination whose address and serviceId were never checked
+    // (#485 Codex).
+    let mut builder = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(tls) = tls {
+        builder = builder.tls_backend_preconfigured(rustls::ClientConfig::clone(tls));
+    }
+    builder
+        .build()
+        .map_err(|e| ServerError::new(ErrorCode::Internal, format!("http client: {e}")))
+}
+
+/// A connection to `addr` for a WebSocket: TCP, then TLS with the pin when
+/// `tls` is given. A refused certificate is `certificate_mismatch`, before
+/// anything is written. Shared with the alarm server's client (#480 P6b-1a).
+pub(crate) async fn open_connection(
+    addr: SocketAddr,
+    tls: Option<&Arc<rustls::ClientConfig>>,
+    base: &Url,
+) -> Result<Box<dyn Io>, ServerError> {
+    let tcp = TcpStream::connect(addr).await.map_err(unreachable)?;
+    let _ = tcp.set_nodelay(true);
+    let Some(tls) = tls else {
+        return Ok(Box::new(tcp));
+    };
+    let name = ServerName::IpAddress(addr.ip().into());
+    match TlsConnector::from(Arc::clone(tls)).connect(name, tcp).await {
+        Ok(stream) => Ok(Box::new(stream)),
+        Err(e) if is_certificate_refusal(&e) => Err(certificate_mismatch(base)),
+        Err(e) => Err(unreachable(e)),
     }
 }
 
 /// The connection under a subscription: plain TCP (loopback) or TLS (LAN).
-trait Io: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug {}
+pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug {}
 
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug> Io for T {}
 
