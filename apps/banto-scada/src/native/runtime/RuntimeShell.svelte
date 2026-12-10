@@ -11,7 +11,13 @@
   import { nativeReadSource, runtimeReadStart } from "../sources";
   import type { ReadSource } from "../../lib/designer/controllers/read-presentation.svelte";
   import { applyWindowTitle } from "../../lib/window-title";
-  import { runtimeAlarmFeed } from "../project-file";
+  import { runtimeAlarmFeed, runtimeServerAlarmFeed } from "../project-file";
+  import {
+    alarmSourceWatch,
+    chooseAlarmFeed,
+    followAlarmSource,
+    type AlarmSourceName,
+  } from "../../lib/server-alarm-feed";
   import {
     createNativeHistory,
     nativeHistorySource,
@@ -142,7 +148,19 @@
 
   // Alarms (Runtime mode design §5, §6-4): the same feed controller as the
   // Editor, over the Runtime's commands (no `alarm_apply` / sound import).
-  let alarmFeed = $state.raw<AlarmFeed>();
+  let provisionalAlarmFeed = $state.raw<AlarmFeed>();
+  let serverAlarmFeed = $state.raw<AlarmFeed>();
+  // 警報の元（#480 P6b-2b）: server が `alarmServer` なら server の写しの feed。
+  let alarmSource = $state<AlarmSourceName | null>(null);
+  const alarmFeed = $derived(
+    chooseAlarmFeed(alarmSource, provisionalAlarmFeed, serverAlarmFeed),
+  );
+  $effect(() =>
+    followAlarmSource(
+      alarmSourceWatch((command, args) => invoke(command, args), listen),
+      (source) => (alarmSource = source),
+    ),
+  );
   const alarms = createAlarmFeedController({
     feed: () => alarmFeed,
     projectId: () => project?.manifest.projectId ?? "",
@@ -521,7 +539,12 @@
         `${result.project.manifest.name.trim() || result.fileName} - Banto SCADA Runtime`,
       ).catch(() => {});
       void checkAlarms();
-      alarmFeed = runtimeAlarmFeed((command, args) => invoke(command, args));
+      provisionalAlarmFeed = runtimeAlarmFeed((command, args) =>
+        invoke(command, args),
+      );
+      serverAlarmFeed = runtimeServerAlarmFeed((command, args) =>
+        invoke(command, args),
+      );
       nativeHistory.update(result.project);
       await startRuntime();
     })();

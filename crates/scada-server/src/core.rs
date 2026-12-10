@@ -149,6 +149,8 @@ struct AlarmSlot {
     // How long a new `GET /api/v1/alarms/stream` waits before it forwards
     // anything (tests: a terminal that does not read).
     forward_hold: Duration,
+    // The stored alarm source the mirror's state carries (P6b-2b).
+    source: AlarmSource,
 }
 
 /// The key store of the alarm setting (none until the host gives one).
@@ -473,6 +475,7 @@ impl ServerCore {
         keep_running: bool,
     ) -> Result<(), ServerError> {
         let setting = alarm_setting::load(self.shared.profile.dir())?;
+        self.shared.set_alarm_source(setting.source);
         let Some(server) = setting.server else {
             return Ok(());
         };
@@ -592,6 +595,7 @@ impl ServerCore {
         let mut setting = alarm_setting::load(dir)?;
         setting.source = source;
         alarm_setting::save(dir, &setting)?;
+        self.shared.set_alarm_source(source);
         // Committed: a key store that cannot be read now makes the key's
         // state unknown (`keyStored: null`), not the call a failure.
         Ok(view_of(&store, setting))
@@ -1376,14 +1380,26 @@ impl Shared {
             if let Some(buffer) = slot.buffer {
                 timing.buffer = buffer;
             }
-            slot.mirror = Some(AlarmMirror::start_with(
+            let mirror = AlarmMirror::start_with(
                 self.instance_id,
                 self.alarm_setting.subscribe(),
                 self.hub.hub_id_watch(),
                 timing,
-            ));
+            );
+            mirror.set_source(slot.source);
+            slot.mirror = Some(mirror);
         }
         Ok(slot)
+    }
+
+    /// The stored alarm source, carried by the mirror's state from now
+    /// (also by a mirror started later).
+    fn set_alarm_source(&self, source: AlarmSource) {
+        let mut slot = self.lock_alarms();
+        slot.source = source;
+        if let Some(mirror) = &slot.mirror {
+            mirror.set_source(source);
+        }
     }
 
     /// One terminal's alarm subscription: the mirror's state first, then

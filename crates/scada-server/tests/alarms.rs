@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use scada_server::{
     AlarmConnectionId, AlarmDefinitionsState, AlarmEvents, AlarmHistoryQuery, AlarmSessionToken,
-    ErrorCode, HubLinkState, HubReadError, MirrorEvent, MirrorSnapshot, MirrorState, MirrorStatus,
-    ResyncReason, ServerClient, ServerCore, TerminalAlarms, TerminalClient,
+    AlarmSource, ErrorCode, HubLinkState, HubReadError, MirrorEvent, MirrorSnapshot, MirrorState,
+    MirrorStatus, ResyncReason, ServerClient, ServerCore, TerminalAlarms, TerminalClient,
 };
 use serde_json::json;
 use support::alarm::{change, resync, snapshot, FakeAlarmServer, Step, HISTORY_ID, READ_KEY};
@@ -1104,4 +1104,47 @@ async fn the_current_connection_id_relays_with_the_token_and_the_banto_marker() 
         .expect_err("unreachable");
     assert_eq!(error.code, ErrorCode::AlarmUnreachable);
     assert!(!format!("{error} {error:?}").contains(TOKEN));
+}
+
+two_ways!(the_alarm_source_is_in_the_state_and_the_status);
+/// The stored alarm source reaches every terminal (shared ones cannot read
+/// the setting file) in the mirror's state and in `alarm_status` (#480
+/// P6b-2b); a change is a new state of the same mirror generation, and a
+/// restarted server carries the stored source.
+async fn the_alarm_source_is_in_the_state_and_the_status(way: Way) {
+    let profile = TempProfile::new();
+    let keys = std::sync::Arc::new(scada_server::MemoryAlarmKeys::default());
+    let core = ServerCore::start(profile.config()).expect("start");
+    core.use_alarm_keys(keys.clone()).expect("keys");
+    let client = terminal(way, &core).await;
+    let mut alarms = client.alarms().await.expect("alarms");
+    let first = first_state(&next(&mut alarms).await).clone();
+    assert_eq!(first.alarm_source, AlarmSource::Provisional);
+    let text = serde_json::to_string(&first).unwrap();
+    assert!(text.contains("\"alarmSource\":\"provisional\""), "{text}");
+
+    core.set_alarm_source(AlarmSource::AlarmServer)
+        .expect("source");
+    let seen = until(&mut alarms, |event| {
+        matches!(event, MirrorEvent::State(s) if s.alarm_source == AlarmSource::AlarmServer)
+    })
+    .await;
+    let MirrorEvent::State(switched) = seen.last().unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(switched.mirror_generation, first.mirror_generation);
+    let status = client.alarm_status().await.expect("status");
+    assert_eq!(status.mirror.alarm_source, AlarmSource::AlarmServer);
+    drop(alarms);
+    drop(client);
+    drop(core);
+
+    let core = ServerCore::start(profile.config()).expect("restart");
+    core.use_alarm_keys(keys).expect("keys");
+    let client = terminal(way, &core).await;
+    let mut alarms = client.alarms().await.expect("alarms");
+    assert_eq!(
+        first_state(&next(&mut alarms).await).alarm_source,
+        AlarmSource::AlarmServer
+    );
 }

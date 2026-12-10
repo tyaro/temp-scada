@@ -72,6 +72,11 @@
   } from "./lib/project-file-service";
   import { setAlarmViewProject } from "./lib/alarm-view-state.svelte";
   import { createAlarmFeedController } from "./lib/alarm-list/alarm-feed-controller.svelte";
+  import {
+    chooseAlarmFeed,
+    followAlarmSource,
+    type AlarmSourceName,
+  } from "./lib/server-alarm-feed";
   import { createHistoryAssetCollector } from "./lib/history-assets";
   import {
     acknowledgeFormKind,
@@ -1569,7 +1574,21 @@
   const alarmSnapshot = $derived(alarms.snapshot);
   const refreshAlarm = alarms.refresh;
   const silenceBuzzer = alarms.silenceBuzzer;
-  const alarmFeed = $derived(alarmFeedProp ?? projectFileService?.alarmFeed);
+  // 警報の元（#480 P6b-2b）: server が `alarmServer` なら server の写しの feed。
+  let alarmSource = $state<AlarmSourceName | null>(null);
+  $effect(() => {
+    const watch = projectFileService?.alarmSource;
+    if (!watch) return;
+    return followAlarmSource(watch, (source) => (alarmSource = source));
+  });
+  const alarmFeed = $derived(
+    alarmFeedProp ??
+      chooseAlarmFeed(
+        alarmSource,
+        projectFileService?.alarmFeed,
+        projectFileService?.serverAlarmFeed,
+      ),
+  );
   $effect(() => setAlarmViewProject(project));
   function adopt(
     next: Project,

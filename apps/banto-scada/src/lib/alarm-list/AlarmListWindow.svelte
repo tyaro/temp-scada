@@ -83,6 +83,9 @@
   let historyMore = $state(false);
   let historyBusy = $state(false);
   let historyIssue = $state<string | null>(null);
+  /** 続きをたどる間に警報サーバーの履歴が作り直され、先頭から取り直した（§5.3）。
+   * 取り直しに成功した後も、次に利用者が照会するか照会先が変わるまで残す。 */
+  let historyReplaced = $state(false);
   let historyLoaded = $state(false);
   /** 表示中の行を取った照会の条件。「続きを読む」はこれを使う。 */
   let historySubmitted: { from: string; to: string; kind: string } | null =
@@ -109,6 +112,7 @@
     historyLoaded = false;
     historySubmitted = null;
     historyOwner = null;
+    historyReplaced = false;
   });
   /** 自動で照会した照会先。照会先ごとに 1 回だけ自動で照会する（失敗で繰り返さない）。 */
   let historyAutoOwner: HistoryOwner | null = null;
@@ -189,14 +193,18 @@
     }
   }
 
-  async function loadHistory(more: boolean) {
+  async function loadHistory(
+    more: boolean,
+    again: { from: string; to: string; kind: string } | null = null,
+  ) {
     if (!feed?.history || historyBusy) return;
     const before = more ? (historyRows.at(-1)?.seq ?? null) : null;
-    // 続きは最後に照会した条件で取る（入力欄を変えただけでは別の照会と混ぜない）。
+    // 続きと取り直しは最後に照会した条件で取る（入力欄を変えただけでは別の照会と混ぜない）。
     const filters =
-      more && historySubmitted
+      again ??
+      (more && historySubmitted
         ? historySubmitted
-        : { from: historyFrom, to: historyTo, kind: historyKind };
+        : { from: historyFrom, to: historyTo, kind: historyKind });
     const built = alarmHistoryQuery(filters, before);
     if ("issue" in built) {
       historyIssue = built.issue;
@@ -207,6 +215,9 @@
     if (more && !sameOwner(historyOwner, owner)) return;
     historyBusy = true;
     historyIssue = null;
+    // 利用者の照会・続きでは案内を下ろす（取り直しの照会では残す）。
+    if (!again) historyReplaced = false;
+    let restart: typeof filters | null = null;
     try {
       const answer = await feed.history(built.query);
       // 照会の間に照会先が変わったら、応答は採らない（新しい照会先で取り直す）。
@@ -220,11 +231,25 @@
       historyMore = answer.length >= ALARM_HISTORY_PAGE;
       historyLoaded = true;
     } catch (error) {
-      if (sameOwner(owner, currentOwner))
-        historyIssue = `履歴を取得できません（${reasonOf(error)}）`;
+      if (sameOwner(owner, currentOwner)) {
+        if (
+          more &&
+          (error as { code?: unknown })?.code === "alarm_history_changed"
+        ) {
+          // 履歴が作り直された。古い行に続きをつながず、先頭から取り直す。
+          historyRows = [];
+          historyMore = false;
+          historyLoaded = false;
+          restart = filters;
+          historyReplaced = true;
+        } else {
+          historyIssue = `履歴を取得できません（${reasonOf(error)}）`;
+        }
+      }
     } finally {
       historyBusy = false;
     }
+    if (restart) await loadHistory(false, restart);
   }
 
   /** ブザー停止（§6）。ACK ではないので、ACK の可否・ログインに関わらず押せる。 */
@@ -452,6 +477,13 @@
           >
           <button type="submit" disabled={historyBusy}>照会</button>
         </form>
+        {#if historyReplaced}<p
+            class="notice"
+            role="status"
+            data-history-replaced
+          >
+            警報サーバーの履歴が作り直されました（復元など）。先頭から読み直しました。
+          </p>{/if}
         {#if historyIssue}<p class="notice" role="alert">
             {historyIssue}
           </p>{/if}

@@ -1,0 +1,414 @@
+import { describe, expect, it, vi } from "vitest";
+import { AlarmMirror } from "./alarm-mirror";
+import { alarmConditionView, conditionDisplay } from "./alarm-view";
+import { alarmListCurrent } from "./alarm-list";
+import type { AlarmFeed } from "./project-file-service";
+import {
+  changeOf,
+  chooseAlarmFeed,
+  conditionStateOf,
+  eventReadOf,
+  followAlarmSource,
+  serverAlarmFeed,
+  serverHistoryQuery,
+  snapshotOf,
+  type AlarmSourceName,
+  type ServerAlarmSnapshot,
+  type ServerMirrorCondition,
+} from "./server-alarm-feed";
+
+const PROJECT = "project-a";
+
+function condition(
+  id: string,
+  display: string,
+  extra: Partial<ServerMirrorCondition> = {},
+): ServerMirrorCondition {
+  return {
+    id,
+    display,
+    active: display.startsWith("active"),
+    acked: display !== "active_unacked" && display !== "returned_unacked",
+    occurrence: "o1",
+    recurrence: 0,
+    delay: null,
+    unavailable: null,
+    order_key: { generation: 1, seq: 3 },
+    occurred_at_ms: 1_000,
+    name: `名前 ${id}`,
+    message: `文 ${id}`,
+    severity: "high",
+    ackMode: "manual",
+    ...extra,
+  };
+}
+
+function raw(
+  conditions: ServerMirrorCondition[],
+  over: Partial<ServerAlarmSnapshot> = {},
+): ServerAlarmSnapshot {
+  return {
+    source: "alarmServer",
+    status: {
+      instanceId: "i",
+      mirrorGeneration: 1,
+      connectionId: "c",
+      state: "live",
+      hasMirror: true,
+      current: true,
+      lastReceivedMs: 1,
+      reason: null,
+      alarmSource: "alarmServer",
+    },
+    connected: true,
+    current: true,
+    awaiting: null,
+    error: null,
+    mirror: {
+      session: { id: "server", generation: 1 },
+      seq: 0,
+      hubId: "hub",
+      engine: { state: "running" },
+      applied: {
+        project_id: PROJECT,
+        revision: 4,
+        hash: "h",
+        applied_at_ms: 5,
+        alarms: conditions.length,
+      },
+      conditions,
+    },
+    buzzer: "quiet",
+    buzzerSound: { kind: "default", fallback: null },
+    ...over,
+  };
+}
+
+describe("conditionStateOf", () => {
+  it.each([
+    ["normal", "normal"],
+    ["pending", "pending"],
+    ["active_unacked", "activeUnacked"],
+    ["active_acked", "activeAcked"],
+    ["returned_unacked", "returnedUnacked"],
+  ])("maps display %s to the same conditionDisplay", (display, expected) => {
+    expect(conditionDisplay(conditionStateOf(condition("a", display)))).toBe(
+      expected,
+    );
+  });
+
+  it("keeps the occurrence and the order and names the reason as today", () => {
+    const state = conditionStateOf(
+      condition("a", "active_acked", {
+        recurrence: 2,
+        unavailable: "initial_value",
+        delay: "off_delay",
+      }),
+    );
+    expect(state).toMatchObject({
+      occurrence: "o1",
+      recurrence: 2,
+      unavailable: "initialValue",
+      orderKey: { generation: 1, seq: 3 },
+      occurredAtMs: 1_000,
+      timer: { kind: "offDelay" },
+    });
+  });
+});
+
+describe("snapshotOf", () => {
+  it("feeds the badges, the list and the display texts by the condition id", () => {
+    const snapshot = snapshotOf(
+      raw([
+        condition("a1", "active_unacked"),
+        condition("a2", "normal", { unavailable: "stale" }),
+      ]),
+    );
+    expect(snapshot.status).toBe("running");
+    expect(snapshot.monitored).toEqual({ projectId: PROJECT });
+    expect(snapshot.applied?.displays.a1).toEqual({
+      name: "名前 a1",
+      message: "文 a1",
+      severity: "high",
+      limitLabel: null,
+    });
+    expect(alarmConditionView(snapshot, PROJECT, "a1")).toMatchObject({
+      state: "activeUnacked",
+      severity: "high",
+    });
+    expect(alarmConditionView(snapshot, PROJECT, "a2").state).toBe(
+      "unavailable",
+    );
+    const list = alarmListCurrent(snapshot, {
+      feed: true,
+      readError: null,
+      projectId: PROJECT,
+      projectRevision: 4,
+    });
+    expect(list.rows.map((row) => [row.conditionId, row.name])).toEqual([
+      ["a1", "名前 a1"],
+      ["a2", "名前 a2"],
+    ]);
+    expect(list.rows[1].unavailableText).toBe("更新停止");
+  });
+
+  it("shows a kept mirror that is not current as not monitored", () => {
+    const kept = raw([condition("a1", "active_unacked")]);
+    const stale = snapshotOf({
+      ...kept,
+      status: { ...kept.status!, state: "disconnected", current: false },
+    });
+    expect(stale.engine?.unavailable).toBe("disconnected");
+    expect(alarmConditionView(stale, PROJECT, "a1").reason).toBe(
+      "engineUnavailable",
+    );
+    expect(snapshotOf({ ...kept, connected: false }).engine?.unavailable).toBe(
+      "serverUnreachable",
+    );
+  });
+
+  it("keeps the old rows but not monitored until the new subscription's snapshot", () => {
+    const kept = raw([condition("a1", "active_unacked")]);
+    for (const awaiting of ["reconnecting", "resyncing"] as const) {
+      const waiting = snapshotOf({ ...kept, current: false, awaiting });
+      expect(waiting.engine?.unavailable).toBe(awaiting);
+      expect(Object.keys(waiting.engine?.conditions ?? {})).toEqual(["a1"]);
+      expect(alarmConditionView(waiting, PROJECT, "a1").reason).toBe(
+        "engineUnavailable",
+      );
+    }
+    // The stream is open and the server is live, yet not current.
+    expect(
+      snapshotOf({ ...kept, current: false, awaiting: null }).engine
+        ?.unavailable,
+    ).toBe("resyncing");
+    // The first connection has no old mirror: only "not yet".
+    const first = snapshotOf(
+      raw([], { mirror: null, current: false, awaiting: "connecting" }),
+    );
+    expect(first.engine).toBeNull();
+    expect(first.status).toBe("connecting");
+  });
+
+  it("has no Engine without a mirror and names why", () => {
+    expect(snapshotOf(raw([], { mirror: null })).engine).toBeNull();
+    expect(
+      snapshotOf(
+        raw([], {
+          mirror: null,
+          status: { ...raw([]).status!, state: "not_configured" },
+        }),
+      ).status,
+    ).toBe("notConfigured");
+    expect(snapshotOf(raw([], { mirror: null, connected: false })).status).toBe(
+      "serverUnreachable",
+    );
+  });
+
+  it("maps the engine's own state", () => {
+    const base = raw([]);
+    const notApplied = snapshotOf({
+      ...base,
+      mirror: { ...base.mirror!, engine: { state: "not_applied" } },
+    });
+    expect(notApplied.status).toBe("notApplied");
+    expect(notApplied.engine).not.toBeNull();
+    const lost = snapshotOf({
+      ...base,
+      mirror: {
+        ...base.mirror!,
+        engine: { state: "unavailable", reason: "receive_lost" },
+      },
+    });
+    expect(lost.engine?.unavailable).toBe("receiveLost");
+  });
+});
+
+describe("changeOf", () => {
+  it("applies through AlarmMirror and marks changedWhileUnavailable from events", () => {
+    const mirror = new AlarmMirror();
+    mirror.acceptSnapshot(snapshotOf(raw([condition("a1", "normal")])));
+    const decision = mirror.acceptChange(
+      changeOf({
+        session: { id: "server", generation: 1 },
+        seq: 1,
+        conditions: { a1: condition("a1", "active_unacked"), a0: null },
+        engine: { state: "running" },
+        events: [
+          {
+            seq: 9,
+            event_id: "e",
+            wall_time_ms: 1,
+            kind: "occurred",
+            alarm_id: "a1",
+            detail: { changedWhileUnavailable: true },
+          },
+        ],
+      }),
+    );
+    expect(decision).toBe("applied");
+    const a1 = mirror.current!.engine!.conditions.a1;
+    expect(conditionDisplay(a1)).toBe("activeUnacked");
+    expect(a1.changedWhileUnavailable).toBe(true);
+    expect(mirror.current!.engine!.conditions.a0).toBeUndefined();
+  });
+
+  it("asks for the snapshot again when the definitions changed", () => {
+    const mirror = new AlarmMirror();
+    mirror.acceptSnapshot(snapshotOf(raw([])));
+    const change = changeOf({
+      session: { id: "server", generation: 1 },
+      seq: 1,
+      conditions: {},
+      engine: { state: "running" },
+      events: [],
+      applied: {
+        project_id: PROJECT,
+        revision: 5,
+        hash: "h2",
+        applied_at_ms: 6,
+        alarms: 0,
+      },
+    });
+    expect(mirror.acceptChange(change)).toBe("refresh");
+  });
+});
+
+describe("history", () => {
+  const query = {
+    beforeSeq: 30,
+    fromMs: 1,
+    toMs: 2,
+    kind: "occurred",
+    limit: 50,
+  };
+
+  it("maps the window's query to the server's", () => {
+    expect(serverHistoryQuery(query, PROJECT)).toEqual({
+      before: 30,
+      from: 1,
+      to: 2,
+      kind: "occurred",
+      limit: 50,
+    });
+    expect(
+      serverHistoryQuery(
+        { beforeSeq: null, fromMs: null, toMs: null, kind: null, limit: 10 },
+        PROJECT,
+      ),
+    ).toEqual({ limit: 10 });
+  });
+
+  it("adds the applied project when filtering by an alarm id", () => {
+    expect(
+      serverHistoryQuery({ ...query, alarm: "a1" }, PROJECT),
+    ).toMatchObject({ alarm: "a1", project: PROJECT });
+    expect(
+      serverHistoryQuery({ ...query, alarm: "a1" }, null),
+    ).not.toHaveProperty("project");
+  });
+
+  it("keeps a new kind as it is", () => {
+    const read = eventReadOf({
+      seq: 4,
+      event_id: "e",
+      wall_time_ms: 77,
+      kind: "engineUnavailableStarted",
+      alarm_id: null,
+      actor: "op",
+      detail: { reason: "disconnected" },
+    });
+    expect(read).toEqual({
+      seq: 4,
+      sessionId: "",
+      event: {
+        atMs: 77,
+        conditionId: null,
+        kind: "engineUnavailableStarted",
+        detail: { reason: "disconnected", user: "op" },
+      },
+      display: null,
+    });
+  });
+
+  it("sends the applied project of the last snapshot with an alarm id", async () => {
+    const invoke = vi.fn(async (command: string) =>
+      command === "server_alarm_snapshot"
+        ? raw([])
+        : { connectionId: "c", historyId: "h", events: [], nextBefore: null },
+    );
+    const feed = serverAlarmFeed(invoke, vi.fn());
+    await feed.snapshot();
+    await feed.history!({ ...query, beforeSeq: null, alarm: "a1" });
+    expect(invoke).toHaveBeenLastCalledWith("server_alarm_history", {
+      query: expect.objectContaining({ alarm: "a1", project: PROJECT }),
+    });
+  });
+
+  it("continues only a history with the same identity", async () => {
+    let historyId = "h1";
+    const invoke = vi.fn(async () => ({
+      connectionId: "c",
+      historyId,
+      events: [],
+      nextBefore: null,
+    }));
+    const feed = serverAlarmFeed(invoke, vi.fn());
+    const first = { ...query, beforeSeq: null };
+    await feed.history!(first);
+    await expect(feed.history!(query)).resolves.toEqual([]);
+    historyId = "h2";
+    await expect(feed.history!(query)).rejects.toMatchObject({
+      code: "alarm_history_changed",
+    });
+    // 取り直し（最初の頁）で新しい履歴の identity を覚える。
+    await feed.history!(first);
+    await expect(feed.history!(query)).resolves.toEqual([]);
+  });
+});
+
+describe("the feed choice", () => {
+  const provisional = { name: "provisional" } as unknown as AlarmFeed;
+  const server = { name: "server" } as unknown as AlarmFeed;
+
+  it("takes the server's mirror only under alarmServer", () => {
+    expect(chooseAlarmFeed("alarmServer", provisional, server)).toBe(server);
+    expect(chooseAlarmFeed("provisional", provisional, server)).toBe(
+      provisional,
+    );
+    expect(chooseAlarmFeed(null, provisional, server)).toBe(provisional);
+    expect(chooseAlarmFeed("alarmServer", provisional, undefined)).toBe(
+      provisional,
+    );
+  });
+
+  it("offers no ACK and keeps the sound settings of the host", () => {
+    const settings = { testAlarmSound: vi.fn() } as unknown as AlarmFeed;
+    const feed = serverAlarmFeed(vi.fn(), vi.fn(), settings);
+    expect(feed.ack).toBeUndefined();
+    expect(feed.testAlarmSound).toBe(settings.testAlarmSound);
+  });
+
+  it("follows the source and stops following", async () => {
+    let push: ((source: AlarmSourceName) => void) | undefined;
+    const off = vi.fn();
+    const seen: (AlarmSourceName | null)[] = [];
+    const stop = followAlarmSource(
+      {
+        current: async () => "provisional",
+        subscribe: async (change) => {
+          push = change;
+          return off;
+        },
+      },
+      (source) => seen.push(source),
+    );
+    await vi.waitFor(() => expect(seen).toEqual(["provisional"]));
+    push!("alarmServer");
+    expect(seen).toEqual(["provisional", "alarmServer"]);
+    stop();
+    expect(off).toHaveBeenCalled();
+    push!("provisional");
+    expect(seen).toHaveLength(2);
+  });
+});

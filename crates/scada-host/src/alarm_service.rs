@@ -12,7 +12,7 @@ use tokio::sync::{broadcast, Mutex};
 use tokio::task::JoinHandle;
 
 use crate::alarm_buzzer::{
-    BuzzerDriver, BuzzerPlayer, BuzzerRinging, BuzzerStatus, LogBuzzerPlayer,
+    BuzzerDriver, BuzzerPlayer, BuzzerRinging, BuzzerRoute, BuzzerStatus, LogBuzzerPlayer,
 };
 use crate::alarm_db::{
     plan_apply, plan_restore, AlarmDb, AlarmDbError, AppliedDefinitions, EventRead,
@@ -266,6 +266,12 @@ pub struct AlarmService {
     changes: broadcast::Sender<AlarmChange>,
     lagged: broadcast::Sender<()>,
     buzzer: Arc<BuzzerDriver>,
+    /// The buzzer of the scada-server's alarm mirror (#480 P6b-2b): its own
+    /// state on the same sound output, which [`Self::route_buzzer_to_server`]
+    /// gives to one of the two.
+    server_buzzer: Arc<BuzzerDriver>,
+    server_buzzer_changes: broadcast::Sender<()>,
+    route: BuzzerRoute,
     /// The sound handed to the buzzer; set together with the player so the
     /// snapshot names what plays.
     buzzer_sound: std::sync::Mutex<BuzzerSound>,
@@ -291,7 +297,13 @@ impl AlarmService {
         let (lagged, _) = broadcast::channel(16);
         // A buzzer status change is not an Engine change: viewers refetch the
         // snapshot as for `lagged`, which keeps the generation/seq rules intact.
-        let buzzer = Arc::new(BuzzerDriver::new(player, lagged.clone()));
+        let route = BuzzerRoute::new(player);
+        let buzzer = Arc::new(BuzzerDriver::new(route.side(false), lagged.clone()));
+        let (server_buzzer_changes, _) = broadcast::channel(16);
+        let server_buzzer = Arc::new(BuzzerDriver::new(
+            route.side(true),
+            server_buzzer_changes.clone(),
+        ));
         let sound = {
             let terminal = terminal.clone();
             tokio::task::spawn_blocking(move || terminal.resolve_sound())
@@ -314,6 +326,9 @@ impl AlarmService {
             changes,
             lagged,
             buzzer,
+            server_buzzer,
+            server_buzzer_changes,
+            route,
             buzzer_sound: std::sync::Mutex::new(BuzzerSound::from(&sound)),
             sound_change: Mutex::new(()),
         };
@@ -1194,8 +1209,47 @@ impl AlarmService {
             .buzzer_sound
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.buzzer.set_sound(sound.wav.clone());
+        self.active_buzzer().set_sound(sound.wav.clone());
         *current = BuzzerSound::from(sound);
+    }
+
+    /// The buzzer that has the sound output now.
+    fn active_buzzer(&self) -> &BuzzerDriver {
+        if self.route.server() {
+            &self.server_buzzer
+        } else {
+            &self.buzzer
+        }
+    }
+
+    /// The buzzer of the scada-server's alarm mirror (#480 P6b-2b). It
+    /// sounds only while [`Self::route_buzzer_to_server`] gave it the output.
+    pub fn server_buzzer(&self) -> Arc<BuzzerDriver> {
+        self.server_buzzer.clone()
+    }
+
+    /// Sent when the mirror's buzzer status changes (the screen refetches).
+    pub fn server_buzzer_changes(&self) -> broadcast::Receiver<()> {
+        self.server_buzzer_changes.subscribe()
+    }
+
+    /// Gives the sound output to the mirror's buzzer (`true`, the alarm
+    /// source is `alarmServer`) or to the provisional Engine's (`false`, as
+    /// before). A change stops the sound, then the new side sounds again if
+    /// it rings.
+    pub fn route_buzzer_to_server(&self, server: bool) {
+        let _sound = self
+            .buzzer_sound
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.route.select(server) {
+            self.active_buzzer().resume();
+        }
+    }
+
+    /// The buzzer sound now (kind and fallback), as the snapshot has it.
+    pub fn buzzer_sound_now(&self) -> BuzzerSound {
+        self.buzzer_sound()
     }
 
     fn buzzer_sound(&self) -> BuzzerSound {
@@ -1208,7 +1262,7 @@ impl AlarmService {
     /// Play the current sound once (terminal settings design §5). Needs no
     /// authorization; refused while the buzzer rings.
     pub fn test_sound(&self) -> Result<(), AlarmServiceError> {
-        self.buzzer
+        self.active_buzzer()
             .play_test()
             .map_err(|BuzzerRinging| AlarmServiceError::BuzzerRinging)
     }

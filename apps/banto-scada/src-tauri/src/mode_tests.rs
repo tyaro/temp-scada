@@ -125,8 +125,10 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // alarm server setting's 6 (`server_alarm_setting_get`,
     // `server_alarm_server_save`, `server_alarm_server_remove`,
     // `server_alarm_source_set`, `server_alarm_server_reapply`,
-    // `server_alarm_status`, #480 P6b-2a).
-    assert_eq!(listed.len(), 111);
+    // `server_alarm_status`, #480 P6b-2a), and the server's alarm mirror's 4
+    // (`server_alarm_snapshot`, `server_alarm_source`, `server_alarm_history`,
+    // `server_alarm_buzzer_silence`, #480 P6b-2b).
+    assert_eq!(listed.len(), 115);
     // 段階 3 A5: the enrollment code's commands are neither listed nor
     // handled; a shared terminal registers by a pairing only.
     for gone in ["server_register", "server_enrollment_code_issue"] {

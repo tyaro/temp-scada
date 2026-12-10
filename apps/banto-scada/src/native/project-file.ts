@@ -12,6 +12,7 @@ import type {
   AlarmSnapshot,
 } from "../lib/alarm-mirror";
 import type { AlarmSettingsView } from "../lib/alarm-settings";
+import { alarmSourceWatch, serverAlarmFeed } from "../lib/server-alarm-feed";
 import { listen } from "@tauri-apps/api/event";
 
 /** `invoke` of `@tauri-apps/api/core` with a raw body, passed in so tests can
@@ -55,7 +56,7 @@ function refusal(error: unknown): never {
 
 /** The desktop's `project_open` / `project_save` (alarm design §5.5). */
 export function nativeProjectFiles(invoke: RawInvoke): ProjectFileService {
-  return {
+  const service: ProjectFileService = {
     async open() {
       const answer = await invoke("project_open").catch(refusal);
       const bytes =
@@ -149,6 +150,9 @@ export function nativeProjectFiles(invoke: RawInvoke): ProjectFileService {
       },
     },
   };
+  service.serverAlarmFeed = serverAlarmFeed(invoke, listen, service.alarmFeed);
+  service.alarmSource = alarmSourceWatch(invoke, listen);
+  return service;
 }
 
 /**
@@ -159,4 +163,9 @@ export function nativeProjectFiles(invoke: RawInvoke): ProjectFileService {
 export function runtimeAlarmFeed(invoke: RawInvoke): AlarmFeed {
   const feed = nativeProjectFiles(invoke).alarmFeed!;
   return { ...feed, importAlarmSound: undefined };
+}
+
+/** The Runtime window's feed of the scada-server's alarm mirror (#480 P6b-2b). */
+export function runtimeServerAlarmFeed(invoke: RawInvoke): AlarmFeed {
+  return serverAlarmFeed(invoke, listen, runtimeAlarmFeed(invoke));
 }

@@ -15,6 +15,8 @@ mod project;
 mod recording;
 mod runtime;
 mod server;
+mod server_alarm;
+mod server_alarm_feed;
 mod tagout;
 
 use app_mode::AppMode;
@@ -589,6 +591,7 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         .manage(recording::Pages::default())
         .manage(close::CloseGuard::default())
         .manage(project::ProjectFileState::default())
+        .manage(server_alarm_feed::ServerAlarmState::default())
         .on_page_load(|webview, payload| {
             if payload.event() == PageLoadEvent::Started {
                 recording::end_page(webview, webview.label());
@@ -667,6 +670,10 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             alarm::alarm_snapshot,
             alarm::alarm_ack,
             alarm::alarm_buzzer_silence,
+            server_alarm_feed::server_alarm_snapshot,
+            server_alarm_feed::server_alarm_source,
+            server_alarm_feed::server_alarm_history,
+            server_alarm_feed::server_alarm_buzzer_silence,
             alarm::alarm_history,
             alarm::alarm_settings_get,
             alarm::alarm_settings_set,
@@ -806,6 +813,7 @@ fn main() {
             ));
             app_mode::create_window(app, &mode)?;
             alarm::start_events(app.handle().clone());
+            server_alarm_feed::start(app.handle().clone());
             Ok(())
         })
         .manage(mode)
