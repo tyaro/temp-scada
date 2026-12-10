@@ -62,8 +62,16 @@ async function serverFeedEntry(page: Page) {
         if (command === "server_alarm_login") {
           state.logins.push({ username: args.username, need: args.need });
           if (args.password !== "pw") throw { code: "alarm_login_failed", message: "x" };
-          state.session = { username: args.username, canAck: true, canDefine: false,
-                            connectionId: state.connection, generation: ++state.generation };
+          const answer = { username: args.username, canAck: true, canDefine: false,
+                           connectionId: state.connection, generation: ++state.generation };
+          if (state.logoutBeforeAnswer) {
+            // 応答を待つ間に別の窓がログアウトした（その知らせは先に届いた）。
+            state.logoutBeforeAnswer = false;
+            state.session = null;
+            fire("server_alarm_session", null);
+            return answer;
+          }
+          state.session = answer;
           fire("server_alarm_session", state.session);
           return state.session;
         }
@@ -124,6 +132,7 @@ async function serverFeedEntry(page: Page) {
           state.session = { ...state.session, username, generation: ++state.generation };
         },
         setConnection(id) { state.connection = id; },
+        logoutBeforeNextAnswer() { state.logoutBeforeAnswer = true; },
         viewers: () => state.viewers.size,
         logouts: () => state.logouts,
       };
@@ -740,4 +749,18 @@ test("closing the last list window logs the session out; the next opener sees no
   await expect(dialog(page)).toBeVisible();
   await expect(dialog(page).locator("[data-alarm-session]")).toHaveCount(0);
   expect(await harness("logouts")).toBe(1);
+});
+
+test("a login answer that comes after another window's logout is not shown (#548)", async ({
+  page,
+}) => {
+  await openServerList(page, [
+    condition(PUMP, "active_unacked", "P-01 server", 1),
+  ]);
+  await page.evaluate(() =>
+    (window as any).__serverAlarm.logoutBeforeNextAnswer(),
+  );
+  await logIn(page);
+  // 応答は古い。画面は今のセッション（無し）を読み直し、ログイン中と出さない。
+  await expect(dialog(page).locator("[data-alarm-session]")).toHaveCount(0);
 });

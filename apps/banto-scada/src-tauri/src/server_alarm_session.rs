@@ -84,6 +84,9 @@ pub struct SessionHolder {
     /// owner): the next person to open the list does not inherit it.
     viewers: BTreeMap<u64, String>,
     next_viewer: u64,
+    /// The mirror's connection as last seen ([`Self::follow_connection`]):
+    /// a login answered for another one is not kept (#548 owner).
+    connection: Option<AlarmConnectionId>,
 }
 
 impl SessionHolder {
@@ -102,7 +105,11 @@ impl SessionHolder {
         login: AlarmLogin,
         now: Instant,
     ) -> Result<Option<(AlarmSessionToken, AlarmConnectionId)>, AlarmLogin> {
-        if ticket != self.epoch {
+        if ticket != self.epoch
+            || self
+                .connection
+                .is_some_and(|current| current != login.connection_id)
+        {
             return Err(login);
         }
         let old = self.remove();
@@ -179,6 +186,11 @@ impl SessionHolder {
     /// Drops a session of another connection than `current`. `true` when
     /// dropped.
     pub fn follow_connection(&mut self, current: Option<AlarmConnectionId>) -> bool {
+        if current != self.connection {
+            // A login waiting for its answer is of the old connection.
+            self.epoch += 1;
+            self.connection = current;
+        }
         if self
             .session
             .as_ref()
@@ -400,7 +412,17 @@ pub async fn server_alarm_login<R: Runtime>(
         send_logout(&server, token, id).await;
     }
     changed(&app, &session);
-    view.ok_or_else(no_session)
+    // While the old one was logged out, another window may have logged out
+    // or in, or the connection changed: answer only while this login is
+    // still the current one (#548 owner).
+    let current = session.lock().view(Instant::now());
+    match (view, current) {
+        (Some(view), Some(current)) if current.generation == view.generation => Ok(view),
+        _ => Err(ServerError::new(
+            ErrorCode::AlarmSessionChanged,
+            "a later login or logout came while this login was answered",
+        )),
+    }
 }
 
 /// Drops the session, then sends one logout with a short wait. Succeeds
@@ -582,6 +604,24 @@ mod tests {
     }
 
     #[test]
+    fn a_login_answered_for_an_old_connection_is_not_kept() {
+        // #548 owner: the connection changed while the login waited upstream.
+        let mut holder = SessionHolder::default();
+        let now = Instant::now();
+        holder.follow_connection(Some(id(1)));
+        let a = holder.begin_login();
+        holder.follow_connection(Some(id(2)));
+        holder
+            .set(a, login(id(1), TOKEN), now)
+            .expect_err("of the old connection");
+        assert!(holder.view(now).is_none());
+        // A login of the current connection is kept.
+        let b = holder.begin_login();
+        holder.set(b, login(id(2), TOKEN), now).expect("current");
+        assert_eq!(holder.view(now).expect("kept").generation, b);
+    }
+
+    #[test]
     fn the_view_and_the_debug_never_carry_the_token() {
         let mut holder = SessionHolder::default();
         let now = Instant::now();
@@ -624,7 +664,7 @@ mod tests {
         assert!(holder.follow_connection(Some(id(2))));
         assert!(holder.view(now).is_none());
 
-        keep(&mut holder, login(id(1), TOKEN), now);
+        keep(&mut holder, login(id(2), TOKEN), now);
         assert!(holder.follow_connection(None), "the setting was removed");
     }
 

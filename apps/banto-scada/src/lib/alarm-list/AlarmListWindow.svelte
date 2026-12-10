@@ -153,7 +153,10 @@
     loginBusy = true;
     loginIssue = null;
     try {
-      session = await sessionPort.login(loginUser.trim(), loginPassword);
+      await sessionPort.login(loginUser.trim(), loginPassword);
+      // 応答の値は使わず、今のセッションを読み直す（応答を待つ間に別の窓のログアウト・
+      // 別のログインが先に知らされていれば、古い応答で上書きしない。#548 オーナー）。
+      session = await sessionPort.current().catch(() => null);
       closeLogin();
     } catch (error) {
       loginIssue = alarmLoginErrorText(alarmErrorCode(error));
