@@ -349,7 +349,7 @@
           title={historyBusy
             ? "履歴の照会が終わってから押してください"
             : undefined}
-          onclick={showMissedHistory}>取りこぼした間の履歴を見る</button
+          onclick={showMissedHistory}>警報履歴を開く</button
         >
         <button type="button" onclick={() => ondismissmissed?.()}>閉じる</button
         >

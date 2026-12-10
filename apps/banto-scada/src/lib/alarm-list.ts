@@ -525,5 +525,5 @@ export function alarmMissedText(shown: {
 }): string {
   // 時刻はこの端末の時計。履歴の時刻は警報サーバーの時計で、ずれを確かめられないので
   // 期間で絞らずに案内する（#547 オーナー）。
-  return `この端末で警報の知らせを取りこぼしました（この端末の時計で ${formatAlarmBannerTime(shown.fromMs)}〜${formatAlarmBannerTime(shown.toMs)}）。取りこぼした間の発生・復帰は履歴で確かめてください（履歴の時刻は警報サーバーの時計です）。`;
+  return `この端末で警報の知らせを取りこぼしました（この端末の時計で ${formatAlarmBannerTime(shown.fromMs)}〜${formatAlarmBannerTime(shown.toMs)}）。取りこぼした間の発生・復帰は「警報履歴を開く」で確かめてください。履歴は新しい順で、多いときは「続きを読む」でさかのぼれます（履歴の時刻は警報サーバーの時計です）。`;
 }

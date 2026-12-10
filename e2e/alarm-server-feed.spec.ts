@@ -392,9 +392,7 @@ test("a miss on this terminal is noticed until the history is opened (P6b-2c)", 
   await expect(dialog(page)).toHaveCount(0);
   await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
   await expect(notice).toBeVisible();
-  await notice
-    .getByRole("button", { name: "取りこぼした間の履歴を見る" })
-    .click();
+  await notice.getByRole("button", { name: "警報履歴を開く" }).click();
   await expect(notice).toHaveCount(0);
   await expect(dialog(page).getByRole("tab", { name: "履歴" })).toHaveAttribute(
     "aria-selected",
