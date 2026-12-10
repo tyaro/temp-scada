@@ -156,7 +156,12 @@ mod tests {
         let id = uuid::Uuid::now_v7().to_string();
         std::fs::write(&path, serde_json::to_vec(&project(&id)).unwrap()).unwrap();
         let service = AlarmService::open(&dir).await.unwrap();
-        // Never started: nothing is counted.
+        // Just opened (what ran before is not known): counted once; no
+        // Project is monitored, so 0, and then nothing is owed.
+        assert_eq!(
+            service.hold_and_count_unacked("alarmServer").await.unwrap(),
+            Some(0)
+        );
         assert_eq!(
             service.hold_and_count_unacked("alarmServer").await.unwrap(),
             None
@@ -276,6 +281,19 @@ mod tests {
         // switch still counts what it judged.
         service.hold("pendingUnverified").await.unwrap();
         assert!(service.snapshot().await.unwrap().engine.is_none());
+        assert_eq!(
+            service
+                .hold_and_count_unacked("switchPending")
+                .await
+                .unwrap(),
+            Some(1)
+        );
+
+        // Restarted while held unconfirmed: still counted (#551).
+        service.stop().await.unwrap();
+        drop(service);
+        let service = AlarmService::open(&dir).await.unwrap();
+        service.hold("pendingUnverified").await.unwrap();
         assert_eq!(
             service
                 .hold_and_count_unacked("switchPending")

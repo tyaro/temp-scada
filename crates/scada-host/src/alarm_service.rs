@@ -328,7 +328,10 @@ impl AlarmService {
                 pump: None,
                 reason: "notApplied".into(),
                 buzzer: buzzer.clone(),
-                unhanded: false,
+                // Not known from before this start (the Engine may have
+                // judged and been held, then the app restarted): counted
+                // until a confirmed handover or a count of 0 (#551).
+                unhanded: true,
             }),
             pending_cache: Mutex::new(None),
             changes,
