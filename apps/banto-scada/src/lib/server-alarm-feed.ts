@@ -1,3 +1,8 @@
+import {
+  alarmSessionPort,
+  serverAckResultOf,
+  type ServerAckItemResult,
+} from "./alarm-server-session";
 import type {
   AlarmBuzzerSound,
   AlarmBuzzerStatus,
@@ -24,7 +29,8 @@ import type {
  *   返す active・acked・timer にする。`severity` はそのまま、`name`・`message` は表示の文言。
  * - host が順序を当て、画面の位置（generation・seq）を付けて渡すので、`AlarmMirror` の
  *   規則はそのまま使える。
- * - ACK は無い（P6b-3）。ブザー停止は端末だけの操作。音の設定は今の host のまま。
+ * - ACK は警報サーバーにログインした人のセッションで、写しの接続の id を付けて 1 回だけ送る
+ *   （P6b-3、`alarm-server-session.ts`）。ブザー停止は端末だけの操作。音の設定は今の host のまま。
  * - 今の状態でない理由は段の接頭辞つきの名前（`terminal.*`・`server.*`・`engine.*`）で
  *   載せ、文は `server-alarm-reasons.ts` の表で出す（P6b-2c）。
  */
@@ -594,6 +600,8 @@ export function serverAlarmFeed(
   let appliedProject: string | null = null;
   /** 履歴の最初の頁の identity（connectionId / historyId）。続きはこれと同じときだけ。 */
   let historyIdentity: string | null = null;
+  /** 最後に読んだ写しの接続の id。ACK はこれで送る（§3.3）。 */
+  let mirrorConnection: string | null = null;
   const missed = new MissedNotifications();
   return {
     async snapshot() {
@@ -601,6 +609,7 @@ export function serverAlarmFeed(
         "server_alarm_snapshot",
       )) as ServerAlarmSnapshot;
       appliedProject = raw.mirror?.applied?.project_id ?? null;
+      mirrorConnection = raw.mirror ? (raw.status?.connectionId ?? null) : null;
       return snapshotOf(raw, missed.snapshot(raw.missed, raw.missedGaps));
     },
     async subscribe(change, lagged) {
@@ -636,6 +645,23 @@ export function serverAlarmFeed(
       }
       return page.events.map(eventReadOf);
     },
+    async ack(items) {
+      // 表示中の回だけを、その写しの接続で 1 回だけ送る。送り直さない。
+      if (mirrorConnection === null)
+        throw { code: "alarm_connection_changed", message: "no mirror" };
+      const answer = (await invoke("server_alarm_ack", {
+        request: {
+          connectionId: mirrorConnection,
+          items: items.map(({ conditionId, occurrence, recurrence }) => ({
+            id: conditionId,
+            occurrence,
+            recurrence,
+          })),
+        },
+      })) as { results: ServerAckItemResult[] };
+      return answer.results.map(serverAckResultOf);
+    },
+    alarmSession: alarmSessionPort(invoke, listen),
     silenceBuzzer: async () =>
       (await invoke("server_alarm_buzzer_silence")) as AlarmBuzzerStatus,
     alarmSettings: settings?.alarmSettings,

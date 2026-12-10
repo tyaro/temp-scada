@@ -88,6 +88,9 @@ export interface AlarmFeed {
   /** `alarm_ack`: one result per item, in order. Rejects with the refusal
    * reason (unauthorized, forbidden, ...) when the whole request is refused. */
   ack?(items: readonly UnackedOccurrence[]): Promise<AlarmAckResult[]>;
+  /** 警報サーバーへのログイン（server の写しの feed だけ、#480 P6b-3）。あれば ACK は
+   * このログインで送り、ログインが無ければ ACK の前に小窓を出す。 */
+  alarmSession?: import("./alarm-server-session").AlarmSessionPort;
   /** `alarm_history`: newest first; pass the last `seq` as `beforeSeq` for more. */
   history?(query: AlarmHistoryQuery): Promise<AlarmEventRead[]>;
   /** `alarm_buzzer_silence`: stop this terminal's buzzer. Not an ACK and
@@ -123,6 +126,8 @@ export interface AlarmAckResult {
       | "engineStopped"
       | "failed";
     readonly reason?: string;
+    /** その feed の決めた文（警報サーバーの結果、§6.2）。空なら何も出さない。 */
+    readonly text?: string;
   };
 }
 

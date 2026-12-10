@@ -31,6 +31,14 @@
     type AlarmAckResult,
     type AlarmFeed,
   } from "../project-file-service";
+  import {
+    alarmAckStep,
+    alarmErrorCode,
+    alarmLoginErrorText,
+    alarmServerAckRefusalText,
+    alarmSessionText,
+    type AlarmServerSession,
+  } from "../alarm-server-session";
 
   /**
    * アラーム一覧の窓（「現在」と「履歴」）。運転表示の間はその中に描く。
@@ -83,6 +91,85 @@
     >
   >(new Map());
   let ackIssue = $state<string | null>(null);
+
+  // 警報サーバーへのログイン（#480 P6b-3、§6）。server の写しの feed にだけある。
+  const sessionPort = $derived(feed?.alarmSession);
+  let session = $state<AlarmServerSession | null>(null);
+  let loginOpen = $state(false);
+  let loginUser = $state("");
+  let loginPassword = $state("");
+  let loginBusy = $state(false);
+  let loginIssue = $state<string | null>(null);
+  let logoutBusy = $state(false);
+  $effect(() => {
+    const port = sessionPort;
+    if (!open || !port) {
+      session = null;
+      return;
+    }
+    let disposed = false;
+    let off: (() => void) | undefined;
+    void port
+      .subscribe((next) => {
+        if (!disposed) session = next;
+      })
+      .then(
+        async (unlisten) => {
+          if (disposed) return unlisten();
+          off = unlisten;
+          const now = await port.current().catch(() => null);
+          if (!disposed) session = now;
+        },
+        () => {},
+      );
+    return () => {
+      disposed = true;
+      off?.();
+    };
+  });
+  const ackStep = $derived(alarmAckStep(sessionPort, session));
+
+  function openLogin() {
+    loginUser = session?.username ?? loginUser;
+    loginPassword = "";
+    loginIssue = null;
+    loginOpen = true;
+  }
+
+  /** 小窓を閉じる。ログインしてもしなくても写しを取り直し、ACK は送らない。 */
+  function closeLogin() {
+    loginOpen = false;
+    loginPassword = "";
+    loginIssue = null;
+    onrefresh();
+  }
+
+  async function submitLogin(event: SubmitEvent) {
+    event.preventDefault();
+    if (!sessionPort || loginBusy) return;
+    loginBusy = true;
+    loginIssue = null;
+    try {
+      session = await sessionPort.login(loginUser.trim(), loginPassword);
+      closeLogin();
+    } catch (error) {
+      loginIssue = alarmLoginErrorText(alarmErrorCode(error));
+    } finally {
+      loginPassword = "";
+      loginBusy = false;
+    }
+  }
+
+  async function logout() {
+    if (!sessionPort || logoutBusy) return;
+    logoutBusy = true;
+    try {
+      await sessionPort.logout();
+    } finally {
+      session = null;
+      logoutBusy = false;
+    }
+  }
   let buzzerIssue = $state<string | null>(null);
 
   let historyFrom = $state(""),
@@ -146,7 +233,9 @@
       filter,
     ),
   );
-  const canAck = $derived(current.canAck && !!feed?.ack && !acking);
+  const canAck = $derived(
+    current.canAck && !!feed?.ack && !acking && ackStep !== "denied",
+  );
   const selectedTargets = $derived(alarmAckTargets(current.rows, selected));
   const allTargets = $derived(alarmAckTargets(current.rows));
 
@@ -178,6 +267,12 @@
   async function ack(all: boolean) {
     const items = all ? allTargets : selectedTargets;
     if (!feed?.ack || !items.length || acking) return;
+    if (ackStep === "login") {
+      // ログインの後も ACK は送らない。閉じたら取り直し、もう一度押してもらう。
+      ackIssue = null;
+      openLogin();
+      return;
+    }
     const names = new Map(
       current.rows.map((row) => [row.conditionId, row.name] as const),
     );
@@ -186,18 +281,33 @@
     try {
       const answer = await feed.ack(items);
       results = new Map(
-        answer.map((row) => [
-          row.conditionId,
-          {
-            name: names.get(row.conditionId) ?? row.conditionId,
-            kind: row.result.kind,
-            text: alarmAckResultText(row.result),
-          },
-        ]),
+        answer
+          .map(
+            (row) =>
+              [
+                row.conditionId,
+                {
+                  name: names.get(row.conditionId) ?? row.conditionId,
+                  kind: row.result.kind,
+                  text: alarmAckResultText(row.result),
+                },
+              ] as const,
+          )
+          // 警報サーバーの受理は文を出さず、写しの変化で示す（§6.2）。
+          .filter(([, result]) => result.text !== ""),
       );
       selected = new Map();
     } catch (error) {
-      ackIssue = alarmAckRefusalText(reasonOf(error));
+      if (sessionPort) {
+        const code = alarmErrorCode(error);
+        // 切れた・接続が変わったログインは host が捨てた。送れなかった ACK も捨てる。
+        if (
+          code === "alarm_session_expired" ||
+          code === "alarm_connection_changed"
+        )
+          session = null;
+        ackIssue = alarmServerAckRefusalText(code);
+      } else ackIssue = alarmAckRefusalText(reasonOf(error));
     } finally {
       acking = false;
       // 受理で消えた行・「別の回」の行を最新の snapshot で出し直す。
@@ -336,6 +446,14 @@
       {#if settingsReason}<span class="settings-reason">{settingsReason}</span
         >{/if}
     </div>
+    {#if sessionPort && session}
+      <div class="toolbar session" data-alarm-session>
+        <span role="status">{alarmSessionText(session)}</span>
+        <button type="button" disabled={logoutBusy} onclick={logout}
+          >ログアウト</button
+        >
+      </div>
+    {/if}
     {#if soundNotice}<p class="notice" role="status" data-alarm-sound-fallback>
         {soundNotice}
       </p>{/if}
@@ -401,16 +519,22 @@
             ></select
           ></label
         >
-        <button
-          type="button"
-          disabled={!canAck || !selectedTargets.length}
-          onclick={() => ack(false)}>選んだ警報を ACK</button
-        >
-        <button
-          type="button"
-          disabled={!canAck || !allTargets.length}
-          onclick={() => ack(true)}>すべて ACK</button
-        >
+        {#if ackStep !== "denied"}
+          <button
+            type="button"
+            disabled={!canAck || !selectedTargets.length}
+            onclick={() => ack(false)}>選んだ警報を ACK</button
+          >
+          <button
+            type="button"
+            disabled={!canAck || !allTargets.length}
+            onclick={() => ack(true)}>すべて ACK</button
+          >
+        {:else}
+          <span data-alarm-ack-denied
+            >この利用者には ACK の権限がありません</span
+          >
+        {/if}
       </div>
       {#if ackIssue}<p class="notice" role="alert">{ackIssue}</p>{/if}
       {#if results.size}
@@ -596,6 +720,49 @@
   </div>
 </Modal>
 
+<Modal
+  open={loginOpen}
+  title="警報サーバーへのログイン"
+  width="420px"
+  onclose={closeLogin}
+>
+  <form class="alarm-login" data-alarm-login onsubmit={submitLogin}>
+    <p>
+      ACK
+      は警報サーバーにログインした人の名前で記録します。ログインの後、もう一度
+      ACK を押してください。
+    </p>
+    <label class="banto-field"
+      ><span class="banto-field-label">利用者名</span><input
+        class="banto-field-control"
+        autocomplete="username"
+        bind:value={loginUser}
+        disabled={loginBusy}
+      /></label
+    >
+    <label class="banto-field"
+      ><span class="banto-field-label">パスワード</span><input
+        class="banto-field-control"
+        type="password"
+        autocomplete="current-password"
+        bind:value={loginPassword}
+        disabled={loginBusy}
+      /></label
+    >
+    {#if loginIssue}<p class="notice" role="alert">{loginIssue}</p>{/if}
+    <div class="toolbar">
+      <button
+        type="submit"
+        disabled={loginBusy || !loginUser.trim() || !loginPassword}
+        >ログイン</button
+      >
+      <button type="button" disabled={loginBusy} onclick={closeLogin}
+        >キャンセル</button
+      >
+    </div>
+  </form>
+</Modal>
+
 <style>
   .alarm-list {
     display: grid;
@@ -638,6 +805,10 @@
   .settings-reason {
     font-size: 0.85em;
     color: var(--banto-text-muted, inherit);
+  }
+  .alarm-login {
+    display: grid;
+    gap: 0.75rem;
   }
   .toolbar.buzzer {
     align-items: center;
