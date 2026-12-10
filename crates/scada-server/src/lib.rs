@@ -27,6 +27,9 @@
 //! 段階 2 D1).
 
 mod advertise;
+// P6b-1a: the pure part only; the connection that calls it comes later.
+#[allow(dead_code)]
+mod alarm_server;
 mod api;
 mod client;
 mod core;
