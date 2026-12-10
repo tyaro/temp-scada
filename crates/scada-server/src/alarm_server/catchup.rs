@@ -101,6 +101,10 @@ pub(crate) enum CatchUpError {
     EventOutOfOrder { expected: i64, received: i64 },
     /// `next` is not the last event, the gap's end or the read position.
     NextMismatch { expected: i64, received: i64 },
+    /// `more` is true but the page did not move past where it read from
+    /// (after a reset: 0). Following `more` would read the same position
+    /// forever (#540 owner).
+    NoProgress { at: i64 },
 }
 
 /// Folds one `/events` response read after `cursor` (`None`: from the
@@ -152,6 +156,11 @@ pub(crate) fn fold_events(
             expected: expected - 1,
             received: next.seq,
         });
+    }
+    // Upstream's `read_events_after` moves past the read position whenever
+    // it answers `more: true`; a last empty page (`more: false`) is normal.
+    if response.more && next.seq <= start {
+        return Err(CatchUpError::NoProgress { at: start });
     }
     Ok(CatchUpPage {
         reset,
@@ -357,6 +366,30 @@ mod tests {
                 expected: 11,
                 received: 12
             })
+        );
+    }
+
+    /// A page that says "more" without moving past its read position is
+    /// refused; the same empty page with `more: false` is the normal end
+    /// (#540 owner).
+    #[test]
+    fn more_without_progress_is_refused() {
+        let at = EventCursor::parse("H:3").unwrap();
+        assert_eq!(
+            fold_events(Some(&at), response("H", None, &[], 3, true)).err(),
+            Some(CatchUpError::NoProgress { at: 3 })
+        );
+        let end = fold_events(Some(&at), response("H", None, &[], 3, false)).unwrap();
+        assert!(end.events.is_empty() && !end.more);
+        assert_eq!(
+            fold_events(None, response("H", None, &[], 0, true)).err(),
+            Some(CatchUpError::NoProgress { at: 0 })
+        );
+        let mut reset = response("H2", None, &[], 0, true);
+        reset.reset = true;
+        assert_eq!(
+            fold_events(Some(&at), reset).err(),
+            Some(CatchUpError::NoProgress { at: 0 })
         );
     }
 }
