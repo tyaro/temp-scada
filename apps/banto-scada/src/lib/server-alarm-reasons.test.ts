@@ -8,7 +8,6 @@ import {
   alarmHistoryRow,
   alarmListCurrent,
   alarmMissedText,
-  localDateTimeInput,
   nextAlarmMissedNotice,
 } from "./alarm-list";
 import { alarmStatusLabel } from "./alarm-list/alarm-status";
@@ -344,14 +343,8 @@ describe("missed notifications on this terminal", () => {
         toMs: new Date(2026, 11, 10, 9, 0, 5).getTime(),
       }),
     ).toBe(
-      "この端末で警報の知らせを取りこぼしました（12/10 09:00:00〜12/10 09:00:05）。取りこぼした間の発生・復帰は履歴で確かめてください。",
+      "この端末で警報の知らせを取りこぼしました（この端末の時計で 12/10 09:00:00〜12/10 09:00:05）。取りこぼした間の発生・復帰は履歴で確かめてください（履歴の時刻は警報サーバーの時計です）。",
     );
-  });
-
-  it("gives the history period in local time, the end rounded up", () => {
-    const at = new Date(2026, 11, 10, 9, 0, 5, 300).getTime();
-    expect(localDateTimeInput(at)).toBe("2026-12-10T09:00:05");
-    expect(localDateTimeInput(at, true)).toBe("2026-12-10T09:00:06");
   });
 });
 

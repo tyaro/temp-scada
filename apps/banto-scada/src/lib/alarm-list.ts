@@ -491,13 +491,6 @@ export function alarmHistoryReplacedText(
   return state === "reread" ? `${base}先頭から読み直しました。` : base;
 }
 
-/** `datetime-local`（秒まで）の値。`up` は秒に切り上げる（終了は未満なので）。 */
-export function localDateTimeInput(ms: number, up = false): string {
-  const date = new Date(up ? Math.ceil(ms / 1000) * 1000 : ms);
-  const two = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
-}
-
 /**
  * この端末の取りこぼしの案内（オーナーの依頼、P6b-2c）。消すか履歴を開くまで残す。
  * 新しい取りこぼし（`id` が進んだ）は、出している案内の間に足す（始まりは早い方）。
@@ -530,5 +523,7 @@ export function alarmMissedText(shown: {
   readonly fromMs: number;
   readonly toMs: number;
 }): string {
-  return `この端末で警報の知らせを取りこぼしました（${formatAlarmBannerTime(shown.fromMs)}〜${formatAlarmBannerTime(shown.toMs)}）。取りこぼした間の発生・復帰は履歴で確かめてください。`;
+  // 時刻はこの端末の時計。履歴の時刻は警報サーバーの時計で、ずれを確かめられないので
+  // 期間で絞らずに案内する（#547 オーナー）。
+  return `この端末で警報の知らせを取りこぼしました（この端末の時計で ${formatAlarmBannerTime(shown.fromMs)}〜${formatAlarmBannerTime(shown.toMs)}）。取りこぼした間の発生・復帰は履歴で確かめてください（履歴の時刻は警報サーバーの時計です）。`;
 }

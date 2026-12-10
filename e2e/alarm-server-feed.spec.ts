@@ -343,8 +343,24 @@ test("a miss on this terminal is noticed until the history is opened (P6b-2c)", 
     missedGaps: [],
   };
   // host が決めた取りこぼしの間（始めは取りこぼしの前の最後の frame）。
-  const fromMs = Date.UTC(2026, 11, 10, 1, 0, 50);
-  const toMs = Date.UTC(2026, 11, 10, 1, 1, 10);
+  // 端末の時計は警報サーバーより 2 分進んでいる（#547 オーナー）。
+  const fromMs = Date.UTC(2026, 11, 10, 1, 2, 50);
+  const toMs = Date.UTC(2026, 11, 10, 1, 3, 10);
+  // 取りこぼした発生は警報サーバーの時計で 01:00:55（端末の間の外）。
+  await page.evaluate(
+    (rows) => (window as any).__serverAlarm.setHistory(rows),
+    [
+      {
+        seq: 9,
+        event_id: "e9",
+        wall_time_ms: Date.UTC(2026, 11, 10, 1, 0, 55),
+        kind: "occurred",
+        alarm_id: PUMP,
+        project_id: PROJECT,
+        detail: {},
+      },
+    ],
+  );
   await setSnapshot(page, live);
   await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
   await expect(row(page, PUMP)).toBeVisible();
@@ -387,9 +403,14 @@ test("a miss on this terminal is noticed until the history is opened (P6b-2c)", 
   const query = (
     await page.evaluate(() => (window as any).__serverAlarm.queries())
   ).at(-1);
-  // 照会の期間は host の間を含む（分の入力欄で切り下げ・切り上げ）。
-  expect(query.from).toBeLessThanOrEqual(fromMs);
-  expect(query.to).toBeGreaterThanOrEqual(toMs);
+  // 時計のずれで漏らさないよう、期間で絞らずに照会し、取りこぼした発生が出る。
+  expect(query).not.toHaveProperty("from");
+  expect(query).not.toHaveProperty("to");
+  await expect(
+    dialog(page)
+      .getByRole("table", { name: "警報の履歴" })
+      .locator('[data-alarm-event="9"]'),
+  ).toBeVisible();
 });
 
 test("a row changed while unavailable is marked (P6b-2c)", async ({ page }) => {

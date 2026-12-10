@@ -15,7 +15,6 @@
     alarmListCurrent,
     alarmMissedText,
     CHANGED_WHILE_UNAVAILABLE,
-    localDateTimeInput,
     type AlarmHistoryReplaced,
     alarmRowSelected,
     type AlarmAckSelection,
@@ -290,12 +289,15 @@
     if (next === "history" && missed) ondismissmissed?.();
   }
 
-  /** 取りこぼした間の履歴を開く（期間をその間にして照会する）。 */
+  /**
+   * 取りこぼした間の履歴を開く。間はこの端末の時計で、履歴の時刻は警報サーバーの時計
+   * なので、時計のずれで漏らさないよう期間で絞らず新しい順に照会する（#547 オーナー）。
+   */
   function showMissedHistory() {
     // 照会の最中は押せない（条件だけ変えて案内を消し、照会されないのを防ぐ。#547 Codex）。
     if (!missed || historyBusy) return;
-    historyFrom = localDateTimeInput(missed.fromMs);
-    historyTo = localDateTimeInput(missed.toMs, true);
+    historyFrom = "";
+    historyTo = "";
     historyKind = "";
     showTab("history");
     void loadHistory(false);
