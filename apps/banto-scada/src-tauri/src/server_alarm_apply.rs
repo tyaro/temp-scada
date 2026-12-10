@@ -376,10 +376,12 @@ impl From<Skip> for ApplyOutcome {
     }
 }
 
-/// The checks before sending: the saved list is still the confirmed one
-/// (`hash`), and the plan sends something.
+/// The checks before sending: the saved Project and its list are still the
+/// confirmed ones (`project_id`, `hash`: the hash covers the definitions
+/// only, #549 Codex), and the plan sends something.
 fn request_of(
     picked: Picked,
+    project_id: &str,
     hash: &str,
     connection_id: AlarmConnectionId,
     applied: Option<&AppliedBasis>,
@@ -387,7 +389,7 @@ fn request_of(
 ) -> Result<Request, Skip> {
     let refused = Skip::Refused;
     let sending = picked.sending.map_err(refused)?;
-    if sending.hash != hash {
+    if sending.project_id != project_id || sending.hash != hash {
         return Err(refused(ApplyRefusal::ProjectChanged));
     }
     if takeover {
@@ -423,6 +425,7 @@ async fn apply<R: Runtime>(
     file_id: u64,
     connection_id: AlarmConnectionId,
     applied: Option<AppliedBasis>,
+    project_id: String,
     hash: String,
     generation: u64,
     takeover: bool,
@@ -436,7 +439,14 @@ async fn apply<R: Runtime>(
             })
         }
     };
-    let request = match request_of(picked, &hash, connection_id, applied.as_ref(), takeover) {
+    let request = match request_of(
+        picked,
+        &project_id,
+        &hash,
+        connection_id,
+        applied.as_ref(),
+        takeover,
+    ) {
         Ok(request) => request,
         Err(skip) => return Ok(skip.into()),
     };
@@ -509,6 +519,7 @@ pub async fn server_alarm_definitions_apply<R: Runtime>(
     file_id: u64,
     connection_id: AlarmConnectionId,
     applied: Option<AppliedBasis>,
+    project_id: String,
     hash: String,
     generation: u64,
 ) -> Result<ApplyOutcome, Guarded<ServerError>> {
@@ -521,6 +532,7 @@ pub async fn server_alarm_definitions_apply<R: Runtime>(
         file_id,
         connection_id,
         applied,
+        project_id,
         hash,
         generation,
         false,
@@ -542,6 +554,7 @@ pub async fn server_alarm_definitions_takeover<R: Runtime>(
     file_id: u64,
     connection_id: AlarmConnectionId,
     applied: Option<AppliedBasis>,
+    project_id: String,
     hash: String,
     generation: u64,
 ) -> Result<ApplyOutcome, Guarded<ServerError>> {
@@ -554,6 +567,7 @@ pub async fn server_alarm_definitions_takeover<R: Runtime>(
         file_id,
         connection_id,
         applied,
+        project_id,
         hash,
         generation,
         true,

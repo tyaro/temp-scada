@@ -129,10 +129,14 @@ export function appliedBasisOf(
   };
 }
 
-/** 適用・引き継ぎの要求: 画面が見た `GET`、確かめた hash、見せていたセッション。 */
+/**
+ * 適用・引き継ぎの要求: 画面が見た `GET`、確かめた送り先の Project の id と hash
+ * （hash は定義だけを覆うので、Project の id も照らす。#549 Codex）、見せていたセッション。
+ */
 export interface AlarmApplyRequest {
   readonly fileId: number;
   readonly definitions: AlarmDefinitions;
+  readonly projectId: string;
   readonly hash: string;
   readonly generation: number;
 }
@@ -209,6 +213,7 @@ function applyArgs(request: AlarmApplyRequest): Record<string, unknown> {
     fileId: request.fileId,
     connectionId: request.definitions.connectionId,
     applied: appliedBasisOf(request.definitions),
+    projectId: request.projectId,
     hash: request.hash,
     generation: request.generation,
   };

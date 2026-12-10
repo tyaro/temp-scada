@@ -34,6 +34,7 @@ describe("alarmDefinitionsApplyPort", () => {
     const request = {
       fileId: 7,
       definitions: APPLIED,
+      projectId: "p1",
       hash: "abc",
       generation: 4,
     };
@@ -49,6 +50,7 @@ describe("alarmDefinitionsApplyPort", () => {
         revision: 2,
         hash: "h",
       },
+      projectId: "p1",
       hash: "abc",
       generation: 4,
     };

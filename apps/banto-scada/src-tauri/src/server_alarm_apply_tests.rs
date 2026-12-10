@@ -231,14 +231,24 @@ fn the_status_compares_the_saved_list_with_the_applied_one() {
 #[test]
 fn a_saved_project_changed_since_the_confirmation_is_not_sent() {
     let picked = pick(&project());
-    let outcome = request_of(picked, "the-hash-shown", id(1), None, false);
+    let pid = picked.sending.as_ref().unwrap().project_id.clone();
+    let hash = picked.sending.as_ref().unwrap().hash.clone();
+    let outcome = request_of(picked, &pid, "the-hash-shown", id(1), None, false);
     assert!(matches!(
         outcome,
         Err(Skip::Refused(ApplyRefusal::ProjectChanged))
     ));
+    // Another Project with the same definitions (#549 Codex): the hash
+    // alone does not tell it, the confirmed Project id does.
+    for takeover in [false, true] {
+        let outcome = request_of(pick(&project()), "another", &hash, id(1), None, takeover);
+        assert!(matches!(
+            outcome,
+            Err(Skip::Refused(ApplyRefusal::ProjectChanged))
+        ));
+    }
     let picked = pick(&project());
-    let hash = picked.sending.as_ref().unwrap().hash.clone();
-    match request_of(picked, &hash, id(1), None, false) {
+    match request_of(picked, &pid, &hash, id(1), None, false) {
         Ok(Request::Put(put)) => {
             assert_eq!((put.revision, put.connection_id), (1, id(1)));
             assert_eq!(put.definitions.len(), 2);
