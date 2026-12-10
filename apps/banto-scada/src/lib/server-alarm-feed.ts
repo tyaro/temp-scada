@@ -460,6 +460,17 @@ export function followAlarmSource(
   };
 }
 
+/** 履歴の続きの頁が、最初の頁と別の履歴だった（作り直し）。取り直しが要る。 */
+export const ALARM_HISTORY_CHANGED = "alarm_history_changed";
+
+export class ServerAlarmHistoryChanged extends Error {
+  readonly code = ALARM_HISTORY_CHANGED;
+  constructor() {
+    super(ALARM_HISTORY_CHANGED);
+    this.name = "ServerAlarmHistoryChanged";
+  }
+}
+
 /**
  * server の写しの feed。音の設定（`alarmSettings` など）は `settings` の feed
  * （今の host）のものを使う。
@@ -471,6 +482,8 @@ export function serverAlarmFeed(
 ): AlarmFeed {
   /** 最後に読んだ写しの適用の Project（履歴を警報の id で絞るとき）。 */
   let appliedProject: string | null = null;
+  /** 履歴の最初の頁の identity（connectionId / historyId）。続きはこれと同じときだけ。 */
+  let historyIdentity: string | null = null;
   return {
     async snapshot() {
       const raw = (await invoke(
@@ -499,6 +512,14 @@ export function serverAlarmFeed(
       const page = (await invoke("server_alarm_history", {
         query: serverHistoryQuery(query, appliedProject),
       })) as ServerAlarmHistory;
+      const identity = `${page.connectionId}/${page.historyId}`;
+      if (query.beforeSeq === null) {
+        historyIdentity = identity;
+      } else if (historyIdentity !== identity) {
+        // 履歴が作り直された（§5.3）。別の履歴の続きとしてつながない。
+        historyIdentity = null;
+        throw new ServerAlarmHistoryChanged();
+      }
       return page.events.map(eventReadOf);
     },
     silenceBuzzer: async () =>

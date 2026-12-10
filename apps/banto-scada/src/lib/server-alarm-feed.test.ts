@@ -339,10 +339,31 @@ describe("history", () => {
     );
     const feed = serverAlarmFeed(invoke, vi.fn());
     await feed.snapshot();
-    await feed.history!({ ...query, alarm: "a1" });
+    await feed.history!({ ...query, beforeSeq: null, alarm: "a1" });
     expect(invoke).toHaveBeenLastCalledWith("server_alarm_history", {
       query: expect.objectContaining({ alarm: "a1", project: PROJECT }),
     });
+  });
+
+  it("continues only a history with the same identity", async () => {
+    let historyId = "h1";
+    const invoke = vi.fn(async () => ({
+      connectionId: "c",
+      historyId,
+      events: [],
+      nextBefore: null,
+    }));
+    const feed = serverAlarmFeed(invoke, vi.fn());
+    const first = { ...query, beforeSeq: null };
+    await feed.history!(first);
+    await expect(feed.history!(query)).resolves.toEqual([]);
+    historyId = "h2";
+    await expect(feed.history!(query)).rejects.toMatchObject({
+      code: "alarm_history_changed",
+    });
+    // 取り直し（最初の頁）で新しい履歴の identity を覚える。
+    await feed.history!(first);
+    await expect(feed.history!(query)).resolves.toEqual([]);
   });
 });
 

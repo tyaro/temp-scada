@@ -189,14 +189,18 @@
     }
   }
 
-  async function loadHistory(more: boolean) {
+  async function loadHistory(
+    more: boolean,
+    again: { from: string; to: string; kind: string } | null = null,
+  ) {
     if (!feed?.history || historyBusy) return;
     const before = more ? (historyRows.at(-1)?.seq ?? null) : null;
-    // 続きは最後に照会した条件で取る（入力欄を変えただけでは別の照会と混ぜない）。
+    // 続きと取り直しは最後に照会した条件で取る（入力欄を変えただけでは別の照会と混ぜない）。
     const filters =
-      more && historySubmitted
+      again ??
+      (more && historySubmitted
         ? historySubmitted
-        : { from: historyFrom, to: historyTo, kind: historyKind };
+        : { from: historyFrom, to: historyTo, kind: historyKind });
     const built = alarmHistoryQuery(filters, before);
     if ("issue" in built) {
       historyIssue = built.issue;
@@ -207,6 +211,7 @@
     if (more && !sameOwner(historyOwner, owner)) return;
     historyBusy = true;
     historyIssue = null;
+    let restart: typeof filters | null = null;
     try {
       const answer = await feed.history(built.query);
       // 照会の間に照会先が変わったら、応答は採らない（新しい照会先で取り直す）。
@@ -220,11 +225,24 @@
       historyMore = answer.length >= ALARM_HISTORY_PAGE;
       historyLoaded = true;
     } catch (error) {
-      if (sameOwner(owner, currentOwner))
-        historyIssue = `履歴を取得できません（${reasonOf(error)}）`;
+      if (sameOwner(owner, currentOwner)) {
+        if (
+          more &&
+          (error as { code?: unknown })?.code === "alarm_history_changed"
+        ) {
+          // 履歴が作り直された。古い行に続きをつながず、先頭から取り直す。
+          historyRows = [];
+          historyMore = false;
+          historyLoaded = false;
+          restart = filters;
+        } else {
+          historyIssue = `履歴を取得できません（${reasonOf(error)}）`;
+        }
+      }
     } finally {
       historyBusy = false;
     }
+    if (restart) await loadHistory(false, restart);
   }
 
   /** ブザー停止（§6）。ACK ではないので、ACK の可否・ログインに関わらず押せる。 */
