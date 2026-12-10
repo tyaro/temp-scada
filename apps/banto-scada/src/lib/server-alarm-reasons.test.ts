@@ -275,38 +275,50 @@ describe("the alarm server's engine (§5.1)", () => {
 });
 
 describe("missed notifications on this terminal", () => {
-  it("tells a gap only after the recovery, from the last current view", () => {
+  const gap = (count: number, fromMs: number, toMs: number | null) => ({
+    count,
+    fromMs,
+    toMs,
+  });
+
+  it("tells a gap only after the recovery, with the host's times", () => {
     const missed = new MissedNotifications();
-    expect(missed.snapshot(2, true, 100)).toBeNull(); // 開く前の回数は基準
-    missed.change(2, 150);
-    expect(missed.snapshot(3, false, 200)).toBeNull(); // 取り直し中
-    expect(missed.snapshot(3, true, 300)).toEqual({
+    // 開く前の回数は基準（その間は知らせない）。
+    expect(missed.snapshot(2, [gap(2, 10, 20)])).toBeNull();
+    // 取り直し中（host の間に終わりが無い）。
+    expect(missed.snapshot(3, [gap(2, 10, 20), gap(3, 150, null)])).toBeNull();
+    expect(missed.snapshot(3, [gap(2, 10, 20), gap(3, 150, 300)])).toEqual({
       id: 1,
       fromMs: 150,
       toMs: 300,
     });
     // 同じ回数のままなら同じ間（新しい案内にしない）。
-    expect(missed.snapshot(3, true, 400)).toEqual({
+    expect(missed.snapshot(3, [gap(3, 150, 300)])).toEqual({
       id: 1,
       fromMs: 150,
       toMs: 300,
     });
-    expect(missed.snapshot(4, true, 500)).toEqual({
-      id: 2,
-      fromMs: 400,
-      toMs: 500,
-    });
+    // 続けて二つ見たら、最初の始めから最後の終わりまで。
+    expect(
+      missed.snapshot(5, [
+        gap(3, 150, 300),
+        gap(4, 400, 450),
+        gap(5, 470, 500),
+      ]),
+    ).toEqual({ id: 2, fromMs: 400, toMs: 500 });
   });
 
-  it("keeps the gap's start when a change after the miss comes before the snapshot", () => {
-    // #547 Codex: 取り直しの後の change が、増えた回数の snapshot より先に届く。
+  it("uses the host's start even when the screen handles an old change late", () => {
+    // #547 オーナー: host が 50 に出した missed=0 の change を、画面は取りこぼし（55）の
+    // 後の 65 に処理する。間の始めは host の時刻（50）で、画面の処理の時刻ではない。
     const missed = new MissedNotifications();
-    expect(missed.snapshot(0, true, 100)).toBeNull();
-    missed.change(1, 300);
-    expect(missed.snapshot(1, true, 400)).toEqual({
+    expect(missed.snapshot(0, [])).toBeNull();
+    missed.change(0, []);
+    missed.change(1, [gap(1, 50, 70)]);
+    expect(missed.snapshot(1, [gap(1, 50, 70)])).toEqual({
       id: 1,
-      fromMs: 100,
-      toMs: 400,
+      fromMs: 50,
+      toMs: 70,
     });
   });
 

@@ -134,6 +134,20 @@ export interface ServerAlarmSnapshot {
    * `resyncing` になった回数、P6b-2c）。古い host には無い。
    */
   readonly missed?: number;
+  /** 最近の取りこぼし（host の時計、古い順）。 */
+  readonly missedGaps?: readonly ServerMissedGap[];
+}
+
+/**
+ * host が決めた取りこぼしの間（#547 オーナー）。始めは取りこぼしの前に順に当てた最後の
+ * frame の時刻、終わりは回復の snapshot の時刻。画面の処理の遅れでずれない。
+ */
+export interface ServerMissedGap {
+  /** この取りこぼしの後の `missed`。 */
+  readonly count: number;
+  readonly fromMs: number;
+  /** 回復の snapshot まで null。 */
+  readonly toMs: number | null;
 }
 
 /** `server_alarm_changed`。 */
@@ -146,6 +160,7 @@ export interface ServerAlarmChange {
   readonly applied?: ServerAppliedDefinitions;
   /** host の取りこぼしの回数（このときの）。snapshot より先に届いても間を広く取る。 */
   readonly missed?: number;
+  readonly missedGaps?: readonly ServerMissedGap[];
 }
 
 /** `server_alarm_history`（`AlarmHistory`）。 */
@@ -331,50 +346,57 @@ function serverEngineOf(engine: ServerEngineStatus): ServerAlarmEngineInfo {
 }
 
 /**
- * この端末の取りこぼし（P6b-2c、オーナーの依頼）。host の `missed` の回数が増えたら
- * 取りこぼしが起き、その後に今の状態の snapshot を受けたら回復した。間は、最後に今の
- * 状態を見た時刻から回復を見た時刻まで（履歴の窓で確かめる期間）。最初に見た回数は
- * 基準にする（開く前の取りこぼしは知らせない）。
+ * この端末の取りこぼし（P6b-2c、オーナーの依頼）。host の `missed` の回数が増え、その
+ * 取りこぼしが回復した（host の間に終わりがある）ら知らせる。間は host が決めた時刻を
+ * 使う（画面が change を遅れて処理しても、間の始めが後ろへずれない。#547 オーナー）。
+ * 二つ以上を続けて見たときは、最初の始めから最後の終わりまで。最初に見た回数は基準に
+ * する（開く前の取りこぼしは知らせない）。
  */
 export class MissedNotifications {
   private seen: number | null = null;
-  private lastCurrentMs: number | null = null;
-  private pendingFromMs: number | null = null;
   private last: ServerAlarmInfo["missed"] = null;
 
   /** snapshot を受けた。返すのは最後の回復した間（無ければ null）。 */
   snapshot(
     missed: number | undefined,
-    current: boolean,
-    nowMs: number,
+    gaps: readonly ServerMissedGap[] | undefined,
   ): ServerAlarmInfo["missed"] {
-    this.count(missed, nowMs);
-    if (current) {
-      if (this.pendingFromMs !== null) {
-        this.last = {
-          id: (this.last?.id ?? 0) + 1,
-          fromMs: this.pendingFromMs,
-          toMs: nowMs,
-        };
-        this.pendingFromMs = null;
-      }
-      this.lastCurrentMs = nowMs;
-    }
+    this.see(missed, gaps);
     return this.last;
   }
 
-  /** change を受けた。取りこぼしの回数が増えていれば、その前の時刻を間の始めにし、
-   * 回復の snapshot を見るまで進めない（snapshot の応答より先に change が届くことがある）。 */
-  change(missed: number | undefined, nowMs: number): void {
-    this.count(missed, nowMs);
-    if (this.pendingFromMs === null) this.lastCurrentMs = nowMs;
+  /** change を受けた（snapshot の応答より先に届くことがある）。 */
+  change(
+    missed: number | undefined,
+    gaps: readonly ServerMissedGap[] | undefined,
+  ): void {
+    this.see(missed, gaps);
   }
 
-  private count(missed: number | undefined, nowMs: number): void {
+  private see(
+    missed: number | undefined,
+    gaps: readonly ServerMissedGap[] | undefined,
+  ): void {
     if (missed === undefined) return;
-    if (this.seen !== null && missed > this.seen)
-      this.pendingFromMs ??= this.lastCurrentMs ?? nowMs;
-    this.seen = Math.max(this.seen ?? missed, missed);
+    if (this.seen === null) {
+      this.seen = missed;
+      return;
+    }
+    const seen = this.seen;
+    const fresh = (gaps ?? []).filter((gap) => gap.count > seen);
+    if (fresh.length === 0) {
+      // 間を持たない古い host: 回数だけ合わせる。
+      this.seen = Math.max(seen, missed);
+      return;
+    }
+    // 回復していない取りこぼしがあれば、回復を待つ。
+    if (fresh.some((gap) => gap.toMs === null)) return;
+    this.last = {
+      id: (this.last?.id ?? 0) + 1,
+      fromMs: Math.min(...fresh.map((gap) => gap.fromMs)),
+      toMs: Math.max(...fresh.map((gap) => gap.toMs as number)),
+    };
+    this.seen = Math.max(...fresh.map((gap) => gap.count));
   }
 }
 
@@ -576,15 +598,13 @@ export function serverAlarmFeed(
         "server_alarm_snapshot",
       )) as ServerAlarmSnapshot;
       appliedProject = raw.mirror?.applied?.project_id ?? null;
-      // この端末の取り直しが済んだか（server と警報サーバーの間は別の理由で出す）。
-      const current = raw.connected && raw.current;
-      return snapshotOf(raw, missed.snapshot(raw.missed, current, Date.now()));
+      return snapshotOf(raw, missed.snapshot(raw.missed, raw.missedGaps));
     },
     async subscribe(change, lagged) {
       const offChange = await listen<ServerAlarmChange>(
         "server_alarm_changed",
         (event) => {
-          missed.change(event.payload.missed, Date.now());
+          missed.change(event.payload.missed, event.payload.missedGaps);
           change(changeOf(event.payload));
         },
       );

@@ -85,6 +85,8 @@ pub struct ServerAlarmSnapshot {
     /// How often this terminal missed events with a kept mirror (#480
     /// P6b-2c); the screen shows the gap once it is current again.
     pub missed: u64,
+    /// The latest misses with the host's times (#547 owner).
+    pub missed_gaps: Vec<crate::server_alarm::MissedGap>,
 }
 
 /// The buzzer of the mirror and its pump's token.
@@ -259,6 +261,7 @@ pub fn server_alarm_snapshot(
         buzzer: service.map_or(BuzzerStatus::Quiet, |s| s.server_buzzer().status()),
         buzzer_sound: service.map(|s| s.buzzer_sound_now()),
         missed: state.feed.missed(),
+        missed_gaps: state.feed.missed_gaps(),
     }
 }
 

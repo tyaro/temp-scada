@@ -340,7 +340,11 @@ test("a miss on this terminal is noticed until the history is opened (P6b-2c)", 
   const live = {
     ...snapshot([condition(PUMP, "active_unacked", "P-01 server", 1)]),
     missed: 0,
+    missedGaps: [],
   };
+  // host が決めた取りこぼしの間（始めは取りこぼしの前の最後の frame）。
+  const fromMs = Date.UTC(2026, 11, 10, 1, 0, 50);
+  const toMs = Date.UTC(2026, 11, 10, 1, 1, 10);
   await setSnapshot(page, live);
   await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
   await expect(row(page, PUMP)).toBeVisible();
@@ -351,12 +355,17 @@ test("a miss on this terminal is noticed until the history is opened (P6b-2c)", 
   await setSnapshot(page, {
     ...live,
     missed: 1,
+    missedGaps: [{ count: 1, fromMs, toMs: null }],
     current: false,
     awaiting: "resyncing",
   });
   await expect(dialog(page).locator("[data-alarm-engine-row]")).toBeVisible();
   // 回復した: 案内が残る。
-  await setSnapshot(page, { ...live, missed: 1 });
+  await setSnapshot(page, {
+    ...live,
+    missed: 1,
+    missedGaps: [{ count: 1, fromMs, toMs }],
+  });
   await expect(notice).toContainText(
     "この端末で警報の知らせを取りこぼしました",
   );
@@ -378,8 +387,9 @@ test("a miss on this terminal is noticed until the history is opened (P6b-2c)", 
   const query = (
     await page.evaluate(() => (window as any).__serverAlarm.queries())
   ).at(-1);
-  expect(query.from).toEqual(expect.any(Number));
-  expect(query.to).toBeGreaterThan(query.from);
+  // 照会の期間は host の間を含む（分の入力欄で切り下げ・切り上げ）。
+  expect(query.from).toBeLessThanOrEqual(fromMs);
+  expect(query.to).toBeGreaterThanOrEqual(toMs);
 });
 
 test("a row changed while unavailable is marked (P6b-2c)", async ({ page }) => {

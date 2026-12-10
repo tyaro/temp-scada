@@ -119,6 +119,31 @@ pub struct ViewChange {
     /// [`ServerAlarmFeed::missed`] when this change was made: the screen sees
     /// a miss with the change, even before it reads the snapshot (#547 Codex).
     pub missed: u64,
+    /// [`ServerAlarmFeed::missed_gaps`] when this change was made.
+    pub missed_gaps: Vec<MissedGap>,
+}
+
+/// One miss of this terminal, in the host's clock (#547 owner): from the last
+/// frame applied in order before it to the snapshot that recovered. Fixed on
+/// the host so the screen's late handling of events cannot move it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissedGap {
+    /// [`ServerAlarmFeed::missed`] after this miss.
+    pub count: u64,
+    pub from_ms: u64,
+    /// None until the recovering snapshot.
+    pub to_ms: Option<u64>,
+}
+
+/// How many recent misses are kept for the screen.
+const MISSED_GAPS_KEPT: usize = 16;
+
+fn wall_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// What the buzzer must do.
@@ -185,6 +210,13 @@ pub struct ServerAlarmFeed {
     /// How often this terminal missed events with a kept mirror (#480
     /// P6b-2c): the screen tells the user to check the history.
     missed: u64,
+    /// The latest misses (at most [`MISSED_GAPS_KEPT`]), oldest first.
+    missed_gaps: std::collections::VecDeque<MissedGap>,
+    /// When a frame was last applied in order (host clock), the start of a
+    /// following miss.
+    last_current_ms: Option<u64>,
+    /// The clock of the frame being handled.
+    now_ms: u64,
 }
 
 impl Default for ServerAlarmFeed {
@@ -197,6 +229,9 @@ impl Default for ServerAlarmFeed {
             view_seq: 0,
             buzzer_seq: 0,
             missed: 0,
+            missed_gaps: std::collections::VecDeque::new(),
+            last_current_ms: None,
+            now_ms: 0,
         }
     }
 }
@@ -232,6 +267,11 @@ impl ServerAlarmFeed {
     /// `resync` or a lost order; once until the next snapshot).
     pub fn missed(&self) -> u64 {
         self.missed
+    }
+
+    /// The latest misses with their times in the host's clock.
+    pub fn missed_gaps(&self) -> Vec<MissedGap> {
+        self.missed_gaps.iter().copied().collect()
     }
 
     /// The kept mirror at the screen's position (none before a snapshot);
@@ -281,6 +321,22 @@ impl ServerAlarmFeed {
     }
 
     pub fn on_event(&mut self, event: MirrorEvent) -> Outcome {
+        self.on_event_at(event, wall_ms())
+    }
+
+    /// [`Self::on_event`] at `now_ms` (the host's clock when the frame came).
+    pub fn on_event_at(&mut self, event: MirrorEvent, now_ms: u64) -> Outcome {
+        self.now_ms = now_ms;
+        let resync = matches!(event, MirrorEvent::Resync(_));
+        let outcome = self.handle(event);
+        // A frame applied in order: a later miss starts after it.
+        if !resync && self.awaiting.is_none() {
+            self.last_current_ms = Some(now_ms);
+        }
+        outcome
+    }
+
+    fn handle(&mut self, event: MirrorEvent) -> Outcome {
         match event {
             MirrorEvent::State(status) => self.on_state(status),
             MirrorEvent::Snapshot(snapshot) => self.on_snapshot(*snapshot),
@@ -330,6 +386,14 @@ impl ServerAlarmFeed {
             && self.awaiting != Some(Awaiting::Resyncing)
         {
             self.missed += 1;
+            if self.missed_gaps.len() == MISSED_GAPS_KEPT {
+                self.missed_gaps.pop_front();
+            }
+            self.missed_gaps.push_back(MissedGap {
+                count: self.missed,
+                from_ms: self.last_current_ms.unwrap_or(self.now_ms),
+                to_ms: None,
+            });
         }
         self.awaiting = Some(if self.mirror.is_some() {
             reason
@@ -395,6 +459,9 @@ impl ServerAlarmFeed {
         self.view_generation += 1;
         self.view_seq = 0;
         self.awaiting = None;
+        if let Some(gap) = self.missed_gaps.back_mut().filter(|g| g.to_ms.is_none()) {
+            gap.to_ms = Some(self.now_ms);
+        }
         Outcome {
             refetch: true,
             buzzer: Some(self.buzzer_sync()),
@@ -471,6 +538,7 @@ impl ServerAlarmFeed {
                 events: change.events,
                 applied: change.applied,
                 missed: self.missed,
+                missed_gaps: self.missed_gaps(),
             }),
             buzzer: Some(BuzzerStep::Apply {
                 session,
