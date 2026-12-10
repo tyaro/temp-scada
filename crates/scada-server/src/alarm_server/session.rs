@@ -67,10 +67,12 @@ impl fmt::Debug for AlarmPassword {
 }
 
 /// `POST /api/v1/alarms/login`: the user name and password typed in the
-/// login dialog.
+/// login dialog, under the connection of the snapshot shown when the dialog
+/// opened. The credentials only ever go to that connection's target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AlarmLoginRequest {
+    pub connection_id: AlarmConnectionId,
     pub username: String,
     pub password: AlarmPassword,
 }
@@ -189,7 +191,9 @@ fn unknown_result(error: ServerError, what: &str) -> ServerError {
     }
 }
 
-/// Logs in to the current alarm server and reads the session's
+/// Logs in to the alarm server of `request.connection_id` (refused with
+/// `alarm_connection_changed` before anything is sent when the setting
+/// moved on) and reads the session's
 /// permissions. A failed identity read logs the fresh session out (once,
 /// not waited for) and fails the login.
 pub(crate) async fn login(
@@ -200,12 +204,14 @@ pub(crate) async fn login(
         return Err(invalid("the user name and the password are required"));
     }
     shared.running()?;
-    let connection = shared.alarm_connection().ok_or_else(|| {
-        ServerError::new(
+    if shared.alarm_connection().is_none() {
+        return Err(ServerError::new(
             ErrorCode::AlarmNotConfigured,
             "no alarm server is configured",
-        )
-    })?;
+        ));
+    }
+    // The password goes only to the server the dialog was opened for.
+    let connection = shared.alarm_connection_of(request.connection_id)?;
     let client = AlarmServerClient::new(connection.target.clone())
         .map_err(alarm_error)?
         .with_timeout(SESSION_UPSTREAM_TIMEOUT);

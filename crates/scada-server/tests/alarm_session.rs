@@ -77,15 +77,19 @@ async fn configured(fake: &FakeAlarmServer) -> (TempProfile, ServerCore, AlarmCo
     (profile, core, connection)
 }
 
-fn login_request() -> AlarmLoginRequest {
+fn login_request(connection_id: AlarmConnectionId) -> AlarmLoginRequest {
     AlarmLoginRequest {
+        connection_id,
         username: "op".into(),
         password: AlarmPassword::new(PASSWORD),
     }
 }
 
-async fn login(client: &TerminalClient) -> AlarmLogin {
-    client.alarm_login(&login_request()).await.expect("login")
+async fn login(client: &TerminalClient, connection: AlarmConnectionId) -> AlarmLogin {
+    client
+        .alarm_login(&login_request(connection))
+        .await
+        .expect("login")
 }
 
 fn items() -> Vec<AlarmAckItem> {
@@ -147,12 +151,12 @@ async fn the_login_relays_once_and_reads_the_permissions(way: Way) {
     let (profile, core, connection) = configured(&fake).await;
     let client = terminal(way, &core).await;
 
-    let login = login(&client).await;
+    let login = login(&client, connection).await;
     assert_eq!(login.connection_id, connection);
     assert_eq!(login.username, "op");
     assert!(login.can_ack && !login.can_define, "{login:?}");
     assert!(!format!("{login:?}").contains(SESSION_TOKEN));
-    assert!(!format!("{:?}", login_request()).contains(PASSWORD));
+    assert!(!format!("{:?}", login_request(connection)).contains(PASSWORD));
 
     let logins = fake.relayed_to(LOGIN);
     assert_eq!(logins.len(), 1);
@@ -173,7 +177,10 @@ async fn the_login_relays_once_and_reads_the_permissions(way: Way) {
         200,
         json!({ "id": "u2", "permissions": ["alarm.define"] }),
     );
-    let login = client.alarm_login(&login_request()).await.expect("login");
+    let login = client
+        .alarm_login(&login_request(connection))
+        .await
+        .expect("login");
     assert!(!login.can_ack && login.can_define, "{login:?}");
     no_secret_in_files(profile.path());
 }
@@ -181,7 +188,7 @@ async fn the_login_relays_once_and_reads_the_permissions(way: Way) {
 two_ways!(a_wrong_password_and_a_lockout_are_told_apart_and_not_retried);
 async fn a_wrong_password_and_a_lockout_are_told_apart_and_not_retried(way: Way) {
     let fake = FakeAlarmServer::default();
-    let (_profile, core, _) = configured(&fake).await;
+    let (_profile, core, connection) = configured(&fake).await;
     let client = terminal(way, &core).await;
 
     fake.answer(
@@ -190,7 +197,7 @@ async fn a_wrong_password_and_a_lockout_are_told_apart_and_not_retried(way: Way)
         json!({ "success": false, "error": "invalid credentials" }),
     );
     let error = client
-        .alarm_login(&login_request())
+        .alarm_login(&login_request(connection))
         .await
         .expect_err("wrong");
     assert_eq!(error.code, ErrorCode::AlarmLoginFailed);
@@ -202,7 +209,7 @@ async fn a_wrong_password_and_a_lockout_are_told_apart_and_not_retried(way: Way)
         json!({ "kind": "too_many_requests", "message": "locked" }),
     );
     let error = client
-        .alarm_login(&login_request())
+        .alarm_login(&login_request(connection))
         .await
         .expect_err("locked");
     assert_eq!(error.code, ErrorCode::AlarmLoginLocked);
@@ -213,6 +220,7 @@ async fn a_wrong_password_and_a_lockout_are_told_apart_and_not_retried(way: Way)
 
     let error = client
         .alarm_login(&AlarmLoginRequest {
+            connection_id: connection,
             username: "op".into(),
             password: AlarmPassword::new(""),
         })
@@ -229,11 +237,14 @@ async fn a_wrong_password_and_a_lockout_are_told_apart_and_not_retried(way: Way)
 two_ways!(a_failed_identity_read_logs_the_new_session_out);
 async fn a_failed_identity_read_logs_the_new_session_out(way: Way) {
     let fake = FakeAlarmServer::default();
-    let (_profile, core, _) = configured(&fake).await;
+    let (_profile, core, connection) = configured(&fake).await;
     let client = terminal(way, &core).await;
     fake.answer(IDENTITY, 403, json!({ "kind": "forbidden" }));
 
-    let error = client.alarm_login(&login_request()).await.expect_err("403");
+    let error = client
+        .alarm_login(&login_request(connection))
+        .await
+        .expect_err("403");
     assert_eq!(error.code, ErrorCode::AlarmPermissionDenied);
     tells_no_secret(&error);
     tokio::time::timeout(WAIT, async {
@@ -256,7 +267,7 @@ async fn the_ack_is_relayed_with_the_token_and_the_banto_marker(way: Way) {
     let fake = FakeAlarmServer::default();
     let (profile, core, connection) = configured(&fake).await;
     let client = terminal(way, &core).await;
-    let login = login(&client).await;
+    let login = login(&client, connection).await;
     fake.answer(
         ACK,
         200,
@@ -325,9 +336,9 @@ async fn the_ack_is_relayed_with_the_token_and_the_banto_marker(way: Way) {
 two_ways!(a_403_of_the_ack_is_permission_denied);
 async fn a_403_of_the_ack_is_permission_denied(way: Way) {
     let fake = FakeAlarmServer::default();
-    let (_profile, core, _) = configured(&fake).await;
+    let (_profile, core, connection) = configured(&fake).await;
     let client = terminal(way, &core).await;
-    let login = login(&client).await;
+    let login = login(&client, connection).await;
     fake.answer(ACK, 403, json!({ "kind": "forbidden" }));
 
     let error = client
@@ -355,9 +366,9 @@ async fn a_403_of_the_ack_is_permission_denied(way: Way) {
 two_ways!(a_stale_connection_id_sends_no_ack_and_no_logout);
 async fn a_stale_connection_id_sends_no_ack_and_no_logout(way: Way) {
     let fake = FakeAlarmServer::default();
-    let (_profile, core, _) = configured(&fake).await;
+    let (_profile, core, connection) = configured(&fake).await;
     let client = terminal(way, &core).await;
-    let login = login(&client).await;
+    let login = login(&client, connection).await;
     let alarm_url = fake.serve().await;
     let current = core
         .set_alarm_server(&alarm_url, None, READ_KEY)
@@ -383,12 +394,39 @@ async fn a_stale_connection_id_sends_no_ack_and_no_logout(way: Way) {
     assert!(fake.relayed_to(LOGOUT).is_empty());
 }
 
+two_ways!(a_login_for_another_connection_sends_no_password);
+async fn a_login_for_another_connection_sends_no_password(way: Way) {
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, old) = configured(&fake).await;
+    let client = terminal(way, &core).await;
+    let alarm_url = fake.serve().await;
+    let current = core
+        .set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set again");
+    assert_ne!(current, old);
+
+    // The dialog opened under `old`: the password does not go to the
+    // server configured since.
+    let error = client
+        .alarm_login(&login_request(old))
+        .await
+        .expect_err("stale");
+    assert_eq!(error.code, ErrorCode::AlarmConnectionChanged);
+    tells_no_secret(&error);
+    assert!(fake.relayed_to(LOGIN).is_empty(), "nothing sent");
+    assert!(fake.relayed_to(IDENTITY).is_empty());
+
+    let login = login(&client, current).await;
+    assert_eq!(login.connection_id, current);
+    assert_eq!(fake.relayed_to(LOGIN).len(), 1);
+}
+
 two_ways!(an_unanswered_ack_is_uncertain_and_never_sent_again);
 async fn an_unanswered_ack_is_uncertain_and_never_sent_again(way: Way) {
     let fake = FakeAlarmServer::default();
-    let (_profile, core, _) = configured(&fake).await;
+    let (_profile, core, connection) = configured(&fake).await;
     let client = terminal(way, &core).await;
-    let login = login(&client).await;
+    let login = login(&client, connection).await;
     fake.delay(ACK, Duration::from_secs(7));
 
     let error = client
@@ -408,7 +446,7 @@ async fn the_logout_is_sent_once_and_a_gone_session_counts_as_logged_out(way: Wa
     let fake = FakeAlarmServer::default();
     let (_profile, core, connection) = configured(&fake).await;
     let client = terminal(way, &core).await;
-    let login = login(&client).await;
+    let login = login(&client, connection).await;
     let request = AlarmLogoutRequest {
         connection_id: connection,
     };
@@ -481,7 +519,7 @@ async fn a_401_of_the_ack_is_session_expired_and_the_stream_keeps_flowing(way: W
             break;
         }
     }
-    let login = login(&client).await;
+    let login = login(&client, connection).await;
     fake.answer(ACK, 401, json!({ "kind": "unauthorized" }));
 
     let error = client

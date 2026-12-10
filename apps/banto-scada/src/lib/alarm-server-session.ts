@@ -22,8 +22,16 @@ export interface AlarmServerSession {
 /** 警報サーバーのログインの口（server の写しの feed にだけある）。 */
 export interface AlarmSessionPort {
   current(): Promise<AlarmServerSession | null>;
-  /** ACK の権限が無ければ host がすぐにログアウトし、`alarm_permission_denied` で断る。 */
-  login(username: string, password: string): Promise<AlarmServerSession>;
+  /**
+   * ACK の権限が無ければ host がすぐにログアウトし、`alarm_permission_denied` で断る。
+   * `connectionId` はログインの小窓を開いたときの写しの接続。接続が変わっていれば
+   * host と server が何も送らずに `alarm_connection_changed` で断る（#548 Codex）。
+   */
+  login(
+    username: string,
+    password: string,
+    connectionId: string,
+  ): Promise<AlarmServerSession>;
   logout(): Promise<void>;
   /**
    * この窓がログインを見せ始める（一覧の窓を開いた）。返る関数で見せ終える。host は
@@ -51,8 +59,9 @@ export function alarmSessionPort(
   return {
     current: async () =>
       (await invoke("server_alarm_session")) as AlarmServerSession | null,
-    login: async (username, password) =>
+    login: async (username, password, connectionId) =>
       (await invoke("server_alarm_login", {
+        connectionId,
         username,
         password,
         need: "ack",

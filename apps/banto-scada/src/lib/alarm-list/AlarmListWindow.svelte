@@ -118,6 +118,11 @@
   let loginPassword = $state("");
   let loginBusy = $state(false);
   let loginIssue = $state<string | null>(null);
+  /**
+   * ログインの小窓を開いたときの写しの接続。パスワードはこの接続の警報サーバーにだけ
+   * 送る（接続が変われば小窓を閉じる。#548 Codex）。
+   */
+  let loginConnection: string | null = null;
   let logoutBusy = $state(false);
   $effect(() => {
     const port = sessionPort;
@@ -153,6 +158,12 @@
   const ackStep = $derived(alarmAckStep(sessionPort, session));
 
   function openLogin() {
+    if (!shownConnection) {
+      // どの警報サーバーへ送るか分からないときは、パスワードを聞かない。
+      ackIssue = alarmServerAckRefusalText("alarm_not_configured");
+      return;
+    }
+    loginConnection = shownConnection;
     loginUser = session?.username ?? loginUser;
     loginPassword = "";
     loginIssue = null;
@@ -162,6 +173,7 @@
   /** 小窓を閉じる。ログインしてもしなくても写しを取り直し、ACK は送らない。 */
   function closeLogin() {
     loginOpen = false;
+    loginConnection = null;
     loginPassword = "";
     loginIssue = null;
     onrefresh();
@@ -170,10 +182,15 @@
   async function submitLogin(event: SubmitEvent) {
     event.preventDefault();
     if (!sessionPort || loginBusy) return;
+    const connection = loginConnection;
+    if (!connection) {
+      loginIssue = alarmLoginErrorText("alarm_not_configured");
+      return;
+    }
     loginBusy = true;
     loginIssue = null;
     try {
-      await sessionPort.login(loginUser.trim(), loginPassword);
+      await sessionPort.login(loginUser.trim(), loginPassword, connection);
       // 応答の値は使わず、今のセッションを読み直す（応答を待つ間に別の窓のログアウト・
       // 別のログインが先に知らされていれば、古い応答で上書きしない。#548 オーナー）。
       await readSession(sessionPort);
@@ -280,12 +297,20 @@
   const shownConnection = $derived(snapshot?.server?.connectionId ?? null);
   let selectedConnection: string | null = null;
   // 新しい接続の写しが見えたら、古い表示で選んだ回・結果を捨てる（新しい接続へ送らない）。
+  // 開いているログインの小窓も閉じ、入れたパスワードを捨てる（#548 Codex）。
   $effect(() => {
     const id = shownConnection;
     if (id === selectedConnection) return;
     selectedConnection = id;
     selected = new Map();
     results = new Map();
+    untrack(() => {
+      if (!loginOpen || loginConnection === id) return;
+      loginOpen = false;
+      loginConnection = null;
+      loginPassword = "";
+      loginIssue = null;
+    });
   });
 
   function toggle(row: AlarmListRow, checked: boolean) {

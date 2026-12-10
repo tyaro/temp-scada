@@ -74,6 +74,9 @@ async function serverFeedEntry(page: Page) {
           return read;
         }
         if (command === "server_alarm_login") {
+          // host と server は小窓を開いたときの接続でなければ何も送らない（#548 Codex）。
+          if (args.connectionId !== state.connection)
+            throw { code: "alarm_connection_changed", message: "x" };
           state.logins.push({ username: args.username, need: args.need });
           if (args.password !== "pw") throw { code: "alarm_login_failed", message: "x" };
           const answer = { username: args.username, canAck: true, canDefine: false,
@@ -722,6 +725,42 @@ test("a selection on the old connection's display is never sent to the new one (
       items: [{ id: PUMP, occurrence: "occ-1", recurrence: 0 }],
     },
   ]);
+});
+
+test("a connection switch closes an open login dialog and sends no password (#548 Codex)", async ({
+  page,
+}) => {
+  const rows = [condition(PUMP, "active_unacked", "P-01 server", 1)];
+  await openServerList(page, rows);
+  const logins = () =>
+    page.evaluate(() => (window as any).__serverAlarm.logins());
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await login(page).getByLabel("利用者名").fill("op");
+  await login(page).getByLabel("パスワード").fill("pw");
+
+  // 送る前に Editor が警報サーバーの接続を c2 へ替え、c2 の写しが見えた。
+  await page.evaluate(() => (window as any).__serverAlarm.setConnection("c2"));
+  await page.evaluate(
+    (value) => (window as any).__serverAlarm.setSnapshot(value),
+    snapshot(rows, "c2"),
+  );
+  // 小窓は閉じ、入れたパスワードはどこへも送らない。
+  await expect(login(page)).toBeHidden();
+  expect(await logins()).toEqual([]);
+
+  // 開き直すとパスワードは空で、新しい接続 c2 へだけ送る。
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await expect(login(page).getByLabel("パスワード")).toHaveValue("");
+  await login(page).getByLabel("パスワード").fill("pw");
+  await login(page)
+    .getByRole("button", { name: "ログイン", exact: true })
+    .click();
+  await expect(login(page)).toBeHidden();
+  expect(await logins()).toEqual([{ username: "op", need: "ack" }]);
 });
 
 test("a press under user A after B logged in elsewhere is refused, not recorded under B (#548)", async ({

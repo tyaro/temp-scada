@@ -186,9 +186,10 @@ describe("the login port", () => {
   it("logs in needing alarm.ack and sends no ACK", async () => {
     const invoke = vi.fn(async () => SESSION);
     const port = alarmSessionPort(invoke, vi.fn());
-    await expect(port.login("op", "pw")).resolves.toEqual(SESSION);
+    await expect(port.login("op", "pw", "c1")).resolves.toEqual(SESSION);
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(invoke).toHaveBeenCalledWith("server_alarm_login", {
+      connectionId: "c1",
       username: "op",
       password: "pw",
       need: "ack",

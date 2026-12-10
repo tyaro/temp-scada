@@ -96,6 +96,19 @@ impl SessionHolder {
         self.epoch
     }
 
+    /// Refuses a login typed for `connection_id` once the mirror follows
+    /// another connection: the password then goes nowhere (#548 Codex). An
+    /// unseen connection is left to the server, which checks the id too.
+    pub fn login_connection(&self, connection_id: AlarmConnectionId) -> Result<(), ServerError> {
+        match self.connection {
+            Some(current) if current != connection_id => Err(ServerError::new(
+                ErrorCode::AlarmConnectionChanged,
+                "the alarm server connection changed since the login dialog opened; nothing was sent",
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// Keeps the login of `ticket` (replacing any older one, which is
     /// returned to be logged out). A login or logout started after it wins:
     /// the login is handed back, unkept, to be logged out.
@@ -366,17 +379,23 @@ pub async fn server_alarm_login<R: Runtime>(
     app: AppHandle<R>,
     server: State<'_, ServerHost>,
     session: State<'_, ServerAlarmSessionState>,
+    connection_id: AlarmConnectionId,
     username: String,
     password: String,
     need: Option<Need>,
 ) -> Result<SessionView, ServerError> {
     let request = AlarmLoginRequest {
+        connection_id,
         username,
         password: AlarmPassword::new(password),
     };
     // The ticket: a logout or another login started while this one waits
     // wins over it (#548 owner).
-    let ticket = session.lock().begin_login();
+    let ticket = {
+        let mut holder = session.lock();
+        holder.login_connection(connection_id)?;
+        holder.begin_login()
+    };
     let login = server.client().await?.alarm_login(&request).await?;
     drop(request);
     let allowed = match need {
@@ -619,6 +638,22 @@ mod tests {
         let b = holder.begin_login();
         holder.set(b, login(id(2), TOKEN), now).expect("current");
         assert_eq!(holder.view(now).expect("kept").generation, b);
+    }
+
+    #[test]
+    fn a_login_for_another_connection_than_the_mirrors_is_refused() {
+        // #548 Codex: the dialog opened under connection 1, then the
+        // Editor switched the alarm server.
+        let mut holder = SessionHolder::default();
+        holder
+            .login_connection(id(1))
+            .expect("no connection seen yet");
+        holder.follow_connection(Some(id(1)));
+        holder.login_connection(id(1)).expect("the current one");
+        holder.follow_connection(Some(id(2)));
+        let error = holder.login_connection(id(1)).expect_err("old");
+        assert_eq!(error.code, ErrorCode::AlarmConnectionChanged);
+        holder.login_connection(id(2)).expect("the new one");
     }
 
     #[test]
