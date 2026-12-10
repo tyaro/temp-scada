@@ -58,7 +58,16 @@ async function serverFeedEntry(page: Page) {
         }
         if (command === "server_alarm_buzzer_silence") return "quiet";
         // 警報サーバーのログインと ACK（#480 P6b-3）。トークンは host の外へ出ない。
-        if (command === "server_alarm_session") return state.session;
+        if (command === "server_alarm_session") {
+          const read = state.session;
+          if (state.logoutWhileNextRead) {
+            // host が読んだ後、応答が届く前に別の窓のログアウトが知らされた。
+            state.logoutWhileNextRead = false;
+            state.session = null;
+            fire("server_alarm_session", null);
+          }
+          return read;
+        }
         if (command === "server_alarm_login") {
           state.logins.push({ username: args.username, need: args.need });
           if (args.password !== "pw") throw { code: "alarm_login_failed", message: "x" };
@@ -91,6 +100,13 @@ async function serverFeedEntry(page: Page) {
         if (command === "server_alarm_logout") {
           state.session = null;
           fire("server_alarm_session", null);
+          if (state.loginElsewhereDuringLogout) {
+            // ログアウトの応答を待つ間に、別の窓で B がログインした。
+            state.loginElsewhereDuringLogout = false;
+            state.session = { username: "boss", canAck: true, canDefine: false,
+                              connectionId: state.connection, generation: ++state.generation };
+            fire("server_alarm_session", state.session);
+          }
           return null;
         }
         if (command === "server_alarm_ack") {
@@ -133,6 +149,8 @@ async function serverFeedEntry(page: Page) {
         },
         setConnection(id) { state.connection = id; },
         logoutBeforeNextAnswer() { state.logoutBeforeAnswer = true; },
+        logoutWhileNextRead() { state.logoutWhileNextRead = true; },
+        loginElsewhereDuringLogout() { state.loginElsewhereDuringLogout = true; },
         viewers: () => state.viewers.size,
         logouts: () => state.logouts,
       };
@@ -763,4 +781,34 @@ test("a login answer that comes after another window's logout is not shown (#548
   await logIn(page);
   // 応答は古い。画面は今のセッション（無し）を読み直し、ログイン中と出さない。
   await expect(dialog(page).locator("[data-alarm-session]")).toHaveCount(0);
+});
+
+test("a slow read of the session does not bring back a login logged out meanwhile (#548)", async ({
+  page,
+}) => {
+  await openServerList(page, [
+    condition(PUMP, "active_unacked", "P-01 server", 1),
+  ]);
+  await page.evaluate(() =>
+    (window as any).__serverAlarm.logoutWhileNextRead(),
+  );
+  await logIn(page);
+  // ログインの後の読み直しは op を読んだが、応答より先にログアウトが知らされた。
+  await expect(dialog(page).locator("[data-alarm-session]")).toHaveCount(0);
+});
+
+test("a logout answer does not erase B logged in elsewhere meanwhile (#548)", async ({
+  page,
+}) => {
+  await openServerList(page, [
+    condition(PUMP, "active_unacked", "P-01 server", 1),
+  ]);
+  await logIn(page);
+  const session = dialog(page).locator("[data-alarm-session]");
+  await expect(session).toContainText("ログイン中 op");
+  await page.evaluate(() =>
+    (window as any).__serverAlarm.loginElsewhereDuringLogout(),
+  );
+  await session.getByRole("button", { name: "ログアウト" }).click();
+  await expect(session).toContainText("ログイン中 boss");
 });

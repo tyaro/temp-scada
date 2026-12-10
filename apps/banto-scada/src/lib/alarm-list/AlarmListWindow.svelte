@@ -95,6 +95,18 @@
   // 警報サーバーへのログイン（#480 P6b-3、§6）。server の写しの feed にだけある。
   const sessionPort = $derived(feed?.alarmSession);
   let session = $state<AlarmServerSession | null>(null);
+  /**
+   * host からのセッションの知らせを受けた数。読み直し・ログアウトの応答は、待つ間に
+   * 新しい知らせが来ていれば捨てる（遅れた応答で、知らせ済みの状態を戻さない。#548
+   * オーナー）。
+   */
+  let sessionNotices = 0;
+  /** 今のセッションを読み直す。待つ間に知らせが来たら、その方が新しい。 */
+  async function readSession(port: NonNullable<typeof sessionPort>) {
+    const at = sessionNotices;
+    const now = await port.current().catch(() => null);
+    if (sessionNotices === at) session = now;
+  }
   let loginOpen = $state(false);
   let loginUser = $state("");
   let loginPassword = $state("");
@@ -113,14 +125,15 @@
     const watching = port.watch().catch(() => null);
     void port
       .subscribe((next) => {
-        if (!disposed) session = next;
+        if (disposed) return;
+        sessionNotices += 1;
+        session = next;
       })
       .then(
         async (unlisten) => {
           if (disposed) return unlisten();
           off = unlisten;
-          const now = await port.current().catch(() => null);
-          if (!disposed) session = now;
+          if (!disposed) await readSession(port);
         },
         () => {},
       );
@@ -156,7 +169,7 @@
       await sessionPort.login(loginUser.trim(), loginPassword);
       // 応答の値は使わず、今のセッションを読み直す（応答を待つ間に別の窓のログアウト・
       // 別のログインが先に知らされていれば、古い応答で上書きしない。#548 オーナー）。
-      session = await sessionPort.current().catch(() => null);
+      await readSession(sessionPort);
       closeLogin();
     } catch (error) {
       loginIssue = alarmLoginErrorText(alarmErrorCode(error));
@@ -169,10 +182,12 @@
   async function logout() {
     if (!sessionPort || logoutBusy) return;
     logoutBusy = true;
+    const at = sessionNotices;
     try {
       await sessionPort.logout();
     } finally {
-      session = null;
+      // host の知らせ（無し、または待つ間に別の窓でログインした人）が先なら、それを残す。
+      if (sessionNotices === at) session = null;
       logoutBusy = false;
     }
   }
@@ -295,6 +310,7 @@
       current.rows.map((row) => [row.conditionId, row.name] as const),
     );
     acking = true;
+    const noticesAtAck = sessionNotices;
     ackIssue = null;
     try {
       // 行を出した snapshot の接続と、画面が見ていたログインで送る（#548 オーナー）。
@@ -331,13 +347,14 @@
         if (
           code === "alarm_session_expired" ||
           code === "alarm_connection_changed"
-        )
-          session = null;
+        ) {
+          // 待つ間に新しいログインが知らされていれば、それを残す。
+          if (sessionNotices === noticesAtAck) session = null;
+        }
         if (code === "alarm_session_changed") {
           // 画面の知らないログインに替わっていた。選択を捨て、今のログインを読み直す。
           selected = new Map();
-          const port = sessionPort;
-          session = await port.current().catch(() => null);
+          await readSession(sessionPort);
         }
         ackIssue = alarmServerAckRefusalText(code);
       } else ackIssue = alarmAckRefusalText(reasonOf(error));
