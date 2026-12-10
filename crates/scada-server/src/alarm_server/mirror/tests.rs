@@ -505,10 +505,24 @@ async fn a_snapshot_of_another_hub_is_never_published() {
     assert!(!seen.iter().any(is_snapshot));
 
     h.hub.send(Some("hub-2".into())).unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(h.fake.upgrades() >= 2, "a Hub change is checked again");
+    // Wait for the check, not a fixed time: under a loaded test run the
+    // reconnect can take longer than a few hundred ms.
+    tokio::time::timeout(WAIT, async {
+        while h.fake.upgrades() < 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a Hub change is checked again");
+    // The new try ends in the same mismatch (hub-2 is not the snapshot's).
+    tokio::time::timeout(WAIT, async {
+        while h.mirror.status().state != MirrorState::AlarmHubMismatch {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the second try is a mismatch too");
     assert!(h.mirror.snapshot().is_none());
-    assert_eq!(h.mirror.status().state, MirrorState::AlarmHubMismatch);
 
     h.hub.send(Some(HUB.to_ascii_uppercase())).unwrap();
     let seen = until(&mut sub, is_snapshot).await;
