@@ -30,6 +30,17 @@ async function serverFeedEntry(page: Page) {
         history: [],
         historyId: "h",
         queries: [],
+        session: null,
+        logins: [],
+        acks: [],
+        ackGenerations: [],
+        ackError: null,
+        // host のログインの番号と、server の今の警報サーバーの接続（#548 オーナー）。
+        generation: 0,
+        connection: "c",
+        viewers: new Set(),
+        nextViewer: 0,
+        logouts: 0,
       };
       const fire = (name, payload) => {
         for (const handler of handlers.get(name) ?? []) handler({ payload });
@@ -46,6 +57,89 @@ async function serverFeedEntry(page: Page) {
                    events: events.slice(0, 100), nextBefore: null };
         }
         if (command === "server_alarm_buzzer_silence") return "quiet";
+        // 警報サーバーのログインと ACK（#480 P6b-3）。トークンは host の外へ出ない。
+        if (command === "server_alarm_session") {
+          const read = state.session;
+          if (state.holdNextRead) {
+            // この読み出しの応答を、試験が放すまで止める。
+            state.holdNextRead = false;
+            return new Promise((resolve) => { state.releaseRead = () => resolve(read); });
+          }
+          if (state.logoutWhileNextRead) {
+            // host が読んだ後、応答が届く前に別の窓のログアウトが知らされた。
+            state.logoutWhileNextRead = false;
+            state.session = null;
+            fire("server_alarm_session", null);
+          }
+          return read;
+        }
+        if (command === "server_alarm_login") {
+          // host と server は小窓を開いたときの接続でなければ何も送らない（#548 Codex）。
+          if (args.connectionId !== state.connection)
+            throw { code: "alarm_connection_changed", message: "x" };
+          state.logins.push({ username: args.username, need: args.need });
+          if (args.password !== "pw") throw { code: "alarm_login_failed", message: "x" };
+          const answer = { username: args.username, canAck: true, canDefine: false,
+                           connectionId: state.connection, generation: ++state.generation };
+          if (state.logoutBeforeAnswer) {
+            // 応答を待つ間に別の窓がログアウトした（その知らせは先に届いた）。
+            state.logoutBeforeAnswer = false;
+            state.session = null;
+            fire("server_alarm_session", null);
+            return answer;
+          }
+          state.session = answer;
+          fire("server_alarm_session", state.session);
+          return state.session;
+        }
+        // 見せている窓を数え、最後の窓が閉じたらログアウトする（§6.1 Q3）。
+        if (command === "server_alarm_session_watch") {
+          state.viewers.add(++state.nextViewer);
+          return state.nextViewer;
+        }
+        if (command === "server_alarm_session_unwatch") {
+          if (state.viewers.delete(args.handle) && state.viewers.size === 0 && state.session) {
+            state.session = null;
+            state.logouts += 1;
+            fire("server_alarm_session", null);
+          }
+          return null;
+        }
+        if (command === "server_alarm_logout") {
+          state.session = null;
+          fire("server_alarm_session", null);
+          if (state.loginElsewhereDuringLogout) {
+            // ログアウトの応答を待つ間に、別の窓で B がログインした。
+            state.loginElsewhereDuringLogout = false;
+            state.session = { username: "boss", canAck: true, canDefine: false,
+                              connectionId: state.connection, generation: ++state.generation };
+            fire("server_alarm_session", state.session);
+          }
+          return null;
+        }
+        if (command === "server_alarm_ack") {
+          state.acks.push(args.request);
+          state.ackGenerations.push(args.generation);
+          if (!state.session) throw { code: "alarm_session_expired", message: "x" };
+          // host と同じ照合: 画面が見ていたログインと、server の今の接続。
+          if (args.generation !== state.session.generation)
+            throw { code: "alarm_session_changed", message: "x" };
+          if (args.request.connectionId !== state.connection)
+            throw { code: "alarm_connection_changed", message: "x" };
+          if (state.ackError) {
+            state.session = null;
+            fire("server_alarm_session", null);
+            throw { code: state.ackError, message: "x" };
+          }
+          const answer = { connectionId: "c", results: args.request.items.map(
+            (item) => ({ ...item, result: state.ackResult ?? "accepted" })) };
+          if (state.holdNextAck) {
+            // この ACK の応答を、試験が放すまで止める。
+            state.holdNextAck = false;
+            return new Promise((resolve) => { state.releaseAck = () => resolve(answer); });
+          }
+          return answer;
+        }
         throw new Error("unexpected " + command);
       };
       const listen = async (name, handler) => {
@@ -59,6 +153,24 @@ async function serverFeedEntry(page: Page) {
         emit(change) { fire("server_alarm_changed", change); },
         setHistory(rows, historyId) { state.history = rows; if (historyId) state.historyId = historyId; },
         queries: () => state.queries,
+        logins: () => state.logins,
+        acks: () => state.acks,
+        expireNextAck(code) { state.ackError = code; },
+        ackGenerations: () => state.ackGenerations,
+        // 別の窓で別の人がログインした（画面への知らせはまだ届いていない）。
+        switchUserQuietly(username) {
+          state.session = { ...state.session, username, generation: ++state.generation };
+        },
+        setConnection(id) { state.connection = id; },
+        logoutBeforeNextAnswer() { state.logoutBeforeAnswer = true; },
+        logoutWhileNextRead() { state.logoutWhileNextRead = true; },
+        holdNextRead() { state.holdNextRead = true; },
+        holdNextAck(result) { state.holdNextAck = true; state.ackResult = result; },
+        releaseAck() { state.releaseAck?.(); },
+        releaseRead() { state.releaseRead?.(); },
+        loginElsewhereDuringLogout() { state.loginElsewhereDuringLogout = true; },
+        viewers: () => state.viewers.size,
+        logouts: () => state.logouts,
       };
       mount(App, {target: document.getElementById("app"), props: {alarmFeed: serverAlarmFeed(invoke, listen)}});`;
     await route.fulfill({ response, body: original.replace(mount, injected) });
@@ -108,13 +220,13 @@ function condition(id: string, display: string, name: string, seq: number) {
   };
 }
 
-function snapshot(conditions: unknown[]) {
+function snapshot(conditions: unknown[], connectionId = "c") {
   return {
     source: "alarmServer",
     status: {
       instanceId: "i",
       mirrorGeneration: 1,
-      connectionId: "c",
+      connectionId,
       state: "live",
       hasMirror: true,
       current: true,
@@ -150,7 +262,7 @@ const dialog = (page: Page) =>
 const row = (page: Page, id: string) =>
   dialog(page).locator(`[data-alarm-row="${id}"]`);
 
-test("the list shows the server's mirror, follows its changes and offers no ACK", async ({
+test("the list shows the server's mirror and follows its changes", async ({
   page,
 }) => {
   await serverFeedEntry(page);
@@ -179,11 +291,9 @@ test("the list shows the server's mirror, follows its changes and offers no ACK"
   await expect(row(page, PUMP)).toContainText("未確認（発生中）");
   await expect(row(page, PUMP)).toContainText("P-01 server");
   await expect(row(page, TEMP)).toContainText("発生中");
-  // ACK は P6b-3 まで無い。
-  await expect(row(page, PUMP).getByRole("checkbox")).toBeDisabled();
-  await expect(
-    dialog(page).getByRole("button", { name: "選んだ警報を ACK", exact: true }),
-  ).toBeDisabled();
+  // ACK は警報サーバーへのログインで送る（P6b-3）。未確認の行は選べる。
+  await expect(row(page, PUMP).getByRole("checkbox")).toBeEnabled();
+  await expect(row(page, TEMP).getByRole("checkbox")).toBeDisabled();
 
   // host が順序を当てた change: 次の連番で当たる。
   await page.evaluate((change) => (window as any).__serverAlarm.emit(change), {
@@ -440,5 +550,445 @@ test("a row changed while unavailable is marked (P6b-2c)", async ({ page }) => {
   await expect(mark).toHaveAttribute(
     "title",
     /評価できない間に状態が変わりました/,
+  );
+});
+
+const login = (page: Page) =>
+  page.getByRole("dialog", { name: "警報サーバーへのログイン" });
+
+test("an ACK without a login asks for one and sends only on the next press (P6b-3)", async ({
+  page,
+}) => {
+  await serverFeedEntry(page);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  await openProject(page, {
+    name: "process.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(project())),
+  });
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  await page.evaluate(
+    (value) => (window as any).__serverAlarm.setSnapshot(value),
+    snapshot([
+      condition(PUMP, "active_unacked", "P-01 server", 1),
+      condition(TEMP, "returned_unacked", "T-01 server", 2),
+    ]),
+  );
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  const ackAll = dialog(page).getByRole("button", {
+    name: "すべて ACK",
+    exact: true,
+  });
+  const acks = () => page.evaluate(() => (window as any).__serverAlarm.acks());
+
+  // ログインが無い: 小窓だけを出し、何も送らない。
+  await ackAll.click();
+  await expect(login(page)).toBeVisible();
+  expect(await acks()).toEqual([]);
+
+  // 違うパスワードは小窓の中で知らせる。
+  await login(page).getByLabel("利用者名").fill("op");
+  await login(page).getByLabel("パスワード").fill("wrong");
+  await login(page)
+    .getByRole("button", { name: "ログイン", exact: true })
+    .click();
+  await expect(login(page).getByRole("alert")).toHaveText(
+    "利用者名かパスワードが違います。",
+  );
+
+  await login(page).getByLabel("パスワード").fill("pw");
+  await login(page)
+    .getByRole("button", { name: "ログイン", exact: true })
+    .click();
+  await expect(login(page)).toBeHidden();
+  await expect(dialog(page).locator("[data-alarm-session]")).toContainText(
+    "警報サーバー: ログイン中 op",
+  );
+  // ログインの後も ACK は自動で送らない。
+  expect(await acks()).toEqual([]);
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.logins()),
+  ).toEqual([
+    { username: "op", need: "ack" },
+    { username: "op", need: "ack" },
+  ]);
+
+  // もう一度押すと、見えている未確認の回だけを写しの接続で 1 回送る。
+  await ackAll.click();
+  await expect.poll(acks).toEqual([
+    {
+      connectionId: "c",
+      items: [
+        { id: TEMP, occurrence: "occ-2", recurrence: 0 },
+        { id: PUMP, occurrence: "occ-1", recurrence: 0 },
+      ],
+    },
+  ]);
+  // 受理は文を出さない。
+  await expect(dialog(page).locator("[data-alarm-ack-results]")).toHaveCount(0);
+
+  // ログインが切れた: 知らせてログインを捨て、ACK は送り直さない。
+  await page.evaluate(() =>
+    (window as any).__serverAlarm.expireNextAck("alarm_session_expired"),
+  );
+  await ackAll.click();
+  await expect(dialog(page).getByRole("alert")).toContainText(
+    "ログインが切れました",
+  );
+  await expect(dialog(page).locator("[data-alarm-session]")).toHaveCount(0);
+  expect(await acks()).toHaveLength(2);
+  // 次に押すとまた小窓から（送らない）。
+  await ackAll.click();
+  await expect(login(page)).toBeVisible();
+  expect(await acks()).toHaveLength(2);
+  await login(page)
+    .getByRole("button", { name: "キャンセル", exact: true })
+    .click();
+  await expect(login(page)).toBeHidden();
+
+  // ログアウトの釦は一覧の窓の上にある。
+  await page.evaluate(() => (window as any).__serverAlarm.expireNextAck(null));
+  await ackAll.click();
+  await login(page).getByLabel("利用者名").fill("op");
+  await login(page).getByLabel("パスワード").fill("pw");
+  await login(page)
+    .getByRole("button", { name: "ログイン", exact: true })
+    .click();
+  await expect(login(page)).toBeHidden();
+  await dialog(page)
+    .getByRole("button", { name: "ログアウト", exact: true })
+    .click();
+  await expect(dialog(page).locator("[data-alarm-session]")).toHaveCount(0);
+  expect(await acks()).toHaveLength(2);
+});
+
+async function openServerList(page: Page, conditions: unknown[]) {
+  await serverFeedEntry(page);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  await openProject(page, {
+    name: "process.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(project())),
+  });
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  await page.evaluate(
+    (value) => (window as any).__serverAlarm.setSnapshot(value),
+    snapshot(conditions),
+  );
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+}
+
+async function logIn(page: Page) {
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await login(page).getByLabel("利用者名").fill("op");
+  await login(page).getByLabel("パスワード").fill("pw");
+  await login(page)
+    .getByRole("button", { name: "ログイン", exact: true })
+    .click();
+  await expect(login(page)).toBeHidden();
+}
+
+test("a selection on the old connection's display is never sent to the new one (#548)", async ({
+  page,
+}) => {
+  const rows = [condition(PUMP, "active_unacked", "P-01 server", 1)];
+  await openServerList(page, rows);
+  await logIn(page);
+  const acks = () => page.evaluate(() => (window as any).__serverAlarm.acks());
+  const selectedAck = dialog(page).getByRole("button", {
+    name: "選んだ警報を ACK",
+    exact: true,
+  });
+  await row(page, PUMP).getByRole("checkbox").check();
+  await expect(selectedAck).toBeEnabled();
+
+  // server が接続 c2 へ替わり、同じ id・同じ回の行の c2 の写しが見えた。
+  await page.evaluate(() => (window as any).__serverAlarm.setConnection("c2"));
+  await page.evaluate(
+    (value) => (window as any).__serverAlarm.setSnapshot(value),
+    snapshot(rows, "c2"),
+  );
+  // 古い表示で選んだ回は捨てる。押しても何も送らない。
+  await expect(row(page, PUMP).getByRole("checkbox")).not.toBeChecked();
+  await expect(selectedAck).toBeDisabled();
+  expect(await acks()).toEqual([]);
+
+  // 新しい表示の行は、その写しの接続 c2 で送る（古い c1 の id は使わない）。
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await expect.poll(acks).toEqual([
+    {
+      connectionId: "c2",
+      items: [{ id: PUMP, occurrence: "occ-1", recurrence: 0 }],
+    },
+  ]);
+});
+
+test("a connection switch closes an open login dialog and sends no password (#548 Codex)", async ({
+  page,
+}) => {
+  const rows = [condition(PUMP, "active_unacked", "P-01 server", 1)];
+  await openServerList(page, rows);
+  const logins = () =>
+    page.evaluate(() => (window as any).__serverAlarm.logins());
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await login(page).getByLabel("利用者名").fill("op");
+  await login(page).getByLabel("パスワード").fill("pw");
+
+  // 送る前に Editor が警報サーバーの接続を c2 へ替え、c2 の写しが見えた。
+  await page.evaluate(() => (window as any).__serverAlarm.setConnection("c2"));
+  await page.evaluate(
+    (value) => (window as any).__serverAlarm.setSnapshot(value),
+    snapshot(rows, "c2"),
+  );
+  // 小窓は閉じ、入れたパスワードはどこへも送らない。
+  await expect(login(page)).toBeHidden();
+  expect(await logins()).toEqual([]);
+
+  // 開き直すとパスワードは空で、新しい接続 c2 へだけ送る。
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await expect(login(page).getByLabel("パスワード")).toHaveValue("");
+  await login(page).getByLabel("パスワード").fill("pw");
+  await login(page)
+    .getByRole("button", { name: "ログイン", exact: true })
+    .click();
+  await expect(login(page)).toBeHidden();
+  expect(await logins()).toEqual([{ username: "op", need: "ack" }]);
+});
+
+test("a press under user A after B logged in elsewhere is refused, not recorded under B (#548)", async ({
+  page,
+}) => {
+  await openServerList(page, [
+    condition(PUMP, "active_unacked", "P-01 server", 1),
+  ]);
+  await logIn(page);
+  const session = dialog(page).locator("[data-alarm-session]");
+  await expect(session).toContainText("ログイン中 op");
+
+  // 別の窓で B がログインした。この画面への知らせはまだ届いていない。
+  await page.evaluate(() =>
+    (window as any).__serverAlarm.switchUserQuietly("boss"),
+  );
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  // A の番号で送られ、host が断る（B の名で記録しない）。画面は今のログインを読み直す。
+  await expect(dialog(page).getByRole("alert")).toContainText(
+    "ログインしている人が変わりました",
+  );
+  await expect(session).toContainText("ログイン中 boss");
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.ackGenerations()),
+  ).toEqual([1]);
+});
+
+test("closing the last list window logs the session out; the next opener sees no login (#548 Q3)", async ({
+  page,
+}) => {
+  await openServerList(page, [
+    condition(PUMP, "active_unacked", "P-01 server", 1),
+  ]);
+  const harness = (name: "viewers" | "logouts") =>
+    page.evaluate((n) => (window as any).__serverAlarm[n](), name);
+  await expect.poll(() => harness("viewers")).toBe(1);
+  await logIn(page);
+  await expect(dialog(page).locator("[data-alarm-session]")).toContainText(
+    "ログイン中 op",
+  );
+
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toBeHidden();
+  await expect.poll(() => harness("viewers")).toBe(0);
+  expect(await harness("logouts")).toBe(1);
+
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  await expect(dialog(page).locator("[data-alarm-session]")).toHaveCount(0);
+  expect(await harness("logouts")).toBe(1);
+});
+
+test("a login answer that comes after another window's logout is not shown (#548)", async ({
+  page,
+}) => {
+  await openServerList(page, [
+    condition(PUMP, "active_unacked", "P-01 server", 1),
+  ]);
+  await page.evaluate(() =>
+    (window as any).__serverAlarm.logoutBeforeNextAnswer(),
+  );
+  await logIn(page);
+  // 応答は古い。画面は今のセッション（無し）を読み直し、ログイン中と出さない。
+  await expect(dialog(page).locator("[data-alarm-session]")).toHaveCount(0);
+});
+
+test("a slow read of the session does not bring back a login logged out meanwhile (#548)", async ({
+  page,
+}) => {
+  await openServerList(page, [
+    condition(PUMP, "active_unacked", "P-01 server", 1),
+  ]);
+  await page.evaluate(() =>
+    (window as any).__serverAlarm.logoutWhileNextRead(),
+  );
+  await logIn(page);
+  // ログインの後の読み直しは op を読んだが、応答より先にログアウトが知らされた。
+  await expect(dialog(page).locator("[data-alarm-session]")).toHaveCount(0);
+});
+
+test("a logout answer does not erase B logged in elsewhere meanwhile (#548)", async ({
+  page,
+}) => {
+  await openServerList(page, [
+    condition(PUMP, "active_unacked", "P-01 server", 1),
+  ]);
+  await logIn(page);
+  const session = dialog(page).locator("[data-alarm-session]");
+  await expect(session).toContainText("ログイン中 op");
+  await page.evaluate(() =>
+    (window as any).__serverAlarm.loginElsewhereDuringLogout(),
+  );
+  await session.getByRole("button", { name: "ログアウト" }).click();
+  await expect(session).toContainText("ログイン中 boss");
+});
+
+test("a read begun before the last list closed is not shown after reopening (#548)", async ({
+  page,
+}) => {
+  await openServerList(page, [
+    condition(PUMP, "active_unacked", "P-01 server", 1),
+  ]);
+  const harness = (name: string) =>
+    page.evaluate((n) => (window as any).__serverAlarm[n](), name);
+  // ログインの後の読み直し（op を読む）の応答を止めたまま、最後の一覧を閉じる。
+  await harness("holdNextRead");
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await login(page).getByLabel("利用者名").fill("op");
+  await login(page).getByLabel("パスワード").fill("pw");
+  await login(page)
+    .getByRole("button", { name: "ログイン", exact: true })
+    .click();
+  await expect
+    .poll(() => harness("logins").then((l: unknown[]) => l.length))
+    .toBe(1);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toBeHidden();
+  await expect.poll(() => harness("logouts")).toBe(1);
+  // 開き直した一覧はログイン無しを読み、その後に古い op の応答が届く。
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  await harness("releaseRead");
+  await page.waitForTimeout(200);
+  await expect(dialog(page).locator("[data-alarm-session]")).toHaveCount(0);
+});
+
+test("an ACK answer that comes after a connection switch is not shown (#548 Codex)", async ({
+  page,
+}) => {
+  const rows = [condition(PUMP, "active_unacked", "P-01 server", 1)];
+  await openServerList(page, rows);
+  await logIn(page);
+  const harness = (name: string, arg?: unknown) =>
+    page.evaluate(([n, a]) => (window as any).__serverAlarm[n as string](a), [
+      name,
+      arg,
+    ] as const);
+  // 接続 c の ACK の応答（既に確認済み）を止めたまま、c2 へ替わる。
+  await harness("holdNextAck", "already_acknowledged");
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await expect
+    .poll(() => harness("acks").then((a: unknown[]) => a.length))
+    .toBe(1);
+  await harness("setConnection", "c2");
+  await page.evaluate(
+    (value) => (window as any).__serverAlarm.setSnapshot(value),
+    snapshot(rows, "c2"),
+  );
+  await harness("releaseAck");
+  await page.waitForTimeout(200);
+  // c の結果を c2 の同じ ID の行の横に出さない。
+  await expect(dialog(page).locator("[data-alarm-ack-results]")).toHaveCount(0);
+  await expect(dialog(page)).not.toContainText("既に確認済みです");
+});
+
+test("an ACK refusal of the old connection is not shown after a switch (#548)", async ({
+  page,
+}) => {
+  const rows = [condition(PUMP, "active_unacked", "P-01 server", 1)];
+  await openServerList(page, rows);
+  await logIn(page);
+  const harness = (name: string, arg?: unknown) =>
+    page.evaluate(([n, a]) => (window as any).__serverAlarm[n as string](a), [
+      name,
+      arg,
+    ] as const);
+  const toC2 = async () => {
+    await harness("setConnection", "c2");
+    await page.evaluate(
+      (value) => (window as any).__serverAlarm.setSnapshot(value),
+      snapshot(rows, "c2"),
+    );
+  };
+  const refusal = "ログインしている人が変わりました";
+
+  // 表示中の誤りは、接続が替わると消える。
+  await harness("switchUserQuietly", "boss");
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await expect(dialog(page)).toContainText(refusal);
+  await toC2();
+  await expect(dialog(page)).not.toContainText(refusal);
+});
+
+test("an ACK refusal whose session read outlives a switch is not shown (#548)", async ({
+  page,
+}) => {
+  const rows = [condition(PUMP, "active_unacked", "P-01 server", 1)];
+  await openServerList(page, rows);
+  await logIn(page);
+  const harness = (name: string, arg?: unknown) =>
+    page.evaluate(([n, a]) => (window as any).__serverAlarm[n as string](a), [
+      name,
+      arg,
+    ] as const);
+  // A で ACK が断られ（別の人のログイン）、読み直しを止めたまま B（c2）へ替わる。
+  await harness("switchUserQuietly", "boss");
+  await harness("holdNextRead");
+  await dialog(page)
+    .getByRole("button", { name: "すべて ACK", exact: true })
+    .click();
+  await expect
+    .poll(() => harness("acks").then((a: unknown[]) => a.length))
+    .toBe(1);
+  await harness("setConnection", "c2");
+  await page.evaluate(
+    (value) => (window as any).__serverAlarm.setSnapshot(value),
+    snapshot(rows, "c2"),
+  );
+  await harness("releaseRead");
+  await page.waitForTimeout(200);
+  await expect(dialog(page)).not.toContainText(
+    "ログインしている人が変わりました",
   );
 });

@@ -27,6 +27,9 @@
 //! | `GET /api/v1/alarms/stream` (WS)   | `Authorization: Bearer <key>`  |
 //! | `GET /api/v1/alarms/history`       | `Authorization: Bearer <key>`  |
 //! | `GET /api/v1/alarms/status`        | `Authorization: Bearer <key>`  |
+//! | `POST /api/v1/alarms/login`        | `Authorization: Bearer <key>`  |
+//! | `POST /api/v1/alarms/logout`       | key + `X-Alarm-Session: <tok>` |
+//! | `POST /api/v1/alarms/ack`          | key + `X-Alarm-Session: <tok>` |
 //!
 //! The alarm definitions are not a route: only the Editor reads them, in
 //! process ([`crate::InProcessClient::alarm_definitions`], alarm design
@@ -74,9 +77,14 @@ use axum::Extension;
 use axum::{Json, Router};
 use tokio::sync::watch;
 
+use crate::alarm_server::client::AlarmSessionToken;
 use crate::alarm_server::client::HistoryQuery;
 use crate::alarm_server::mirror::{MirrorEvent, MirrorSubscription};
 use crate::alarm_server::relay::{self as alarm_relay, AlarmHistory, AlarmServerStatus};
+use crate::alarm_server::session::{
+    self as alarm_session, AlarmAckAnswer, AlarmAckRequest, AlarmLoggedOut, AlarmLogin,
+    AlarmLoginRequest, AlarmLogoutRequest,
+};
 use crate::core::{Shared, Subscription};
 use crate::error::{ErrorCode, ServerError};
 use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
@@ -116,6 +124,16 @@ pub const ALARMS_STREAM_PATH: &str = "/api/v1/alarms/stream";
 pub const ALARMS_HISTORY_PATH: &str = "/api/v1/alarms/history";
 /// The mirror's state and the alarm server's detail (#480 P6b-1b-2b).
 pub const ALARMS_STATUS_PATH: &str = "/api/v1/alarms/status";
+/// A person's login to the alarm server through the server (#480 P6b-3,
+/// alarm design §6.1).
+pub const ALARMS_LOGIN_PATH: &str = "/api/v1/alarms/login";
+/// The logout of that login.
+pub const ALARMS_LOGOUT_PATH: &str = "/api/v1/alarms/logout";
+/// An ACK with the person's login (alarm design §6.2).
+pub const ALARMS_ACK_PATH: &str = "/api/v1/alarms/ack";
+/// The header a terminal carries a person's alarm session token in (the
+/// terminal key keeps `Authorization`). Never in a URL or a body.
+pub const ALARM_SESSION_HEADER: &str = "x-alarm-session";
 /// 段階 3 (design §5.4.3): `POST` asks for a pairing.
 pub const PAIRINGS_PATH: &str = "/api/v1/pairings";
 const PAIRING_PATH: &str = "/api/v1/pairings/{pairing_id}";
@@ -168,6 +186,9 @@ fn routes(with_status: Router<Arc<Shared>>, core: &ServerCore) -> Router {
         .route(ALARMS_STREAM_PATH, get(alarms))
         .route(ALARMS_HISTORY_PATH, get(alarm_history))
         .route(ALARMS_STATUS_PATH, get(alarm_status))
+        .route(ALARMS_LOGIN_PATH, post(alarm_login))
+        .route(ALARMS_LOGOUT_PATH, post(alarm_logout))
+        .route(ALARMS_ACK_PATH, post(alarm_ack))
         .with_state(core.shared())
 }
 
@@ -204,13 +225,17 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         | ErrorCode::HubUnsupported
         | ErrorCode::HubUnidentified
         | ErrorCode::HubNoReader => StatusCode::SERVICE_UNAVAILABLE,
-        ErrorCode::AlarmConnectionChanged => StatusCode::CONFLICT,
+        ErrorCode::AlarmConnectionChanged | ErrorCode::AlarmSessionChanged => StatusCode::CONFLICT,
         ErrorCode::AlarmKeyInvalid
         | ErrorCode::AlarmNotConfigured
         | ErrorCode::AlarmUnreachable
         | ErrorCode::AlarmCertificateMismatch => StatusCode::SERVICE_UNAVAILABLE,
         // The upstream status when it is carried ([`ApiError`]).
         ErrorCode::AlarmRejected => StatusCode::BAD_GATEWAY,
+        ErrorCode::AlarmSessionExpired | ErrorCode::AlarmLoginFailed => StatusCode::UNAUTHORIZED,
+        ErrorCode::AlarmPermissionDenied => StatusCode::FORBIDDEN,
+        ErrorCode::AlarmLoginLocked => StatusCode::TOO_MANY_REQUESTS,
+        ErrorCode::AlarmUncertain => StatusCode::GATEWAY_TIMEOUT,
         ErrorCode::WriteUncertain => StatusCode::BAD_GATEWAY,
         ErrorCode::RecordFailed => StatusCode::INTERNAL_SERVER_ERROR,
         ErrorCode::ServerStopped | ErrorCode::Unreachable => StatusCode::SERVICE_UNAVAILABLE,
@@ -456,6 +481,64 @@ async fn alarm_status(
     _: Authenticated,
 ) -> Result<Json<AlarmServerStatus>, ApiError> {
     Ok(Json(alarm_relay::status(&shared).await?))
+}
+
+/// A person's login to the alarm server (#480 P6b-3). The key is checked
+/// from the head before the body (the password) is read.
+async fn alarm_login(
+    State(shared): State<Arc<Shared>>,
+    _: Authenticated,
+    body: Result<Json<AlarmLoginRequest>, JsonRejection>,
+) -> Result<Json<AlarmLogin>, ApiError> {
+    Ok(Json(
+        alarm_session::login(&shared, &json_body(body)?).await?,
+    ))
+}
+
+async fn alarm_logout(
+    State(shared): State<Arc<Shared>>,
+    _: Authenticated,
+    session: AlarmSession,
+    body: Result<Json<AlarmLogoutRequest>, JsonRejection>,
+) -> Result<Json<AlarmLoggedOut>, ApiError> {
+    let request = json_body(body)?;
+    Ok(Json(
+        alarm_session::logout(&shared, &session.0, &request).await?,
+    ))
+}
+
+async fn alarm_ack(
+    State(shared): State<Arc<Shared>>,
+    _: Authenticated,
+    session: AlarmSession,
+    body: Result<Json<AlarmAckRequest>, JsonRejection>,
+) -> Result<Json<AlarmAckAnswer>, ApiError> {
+    let request = json_body(body)?;
+    Ok(Json(
+        alarm_session::ack(&shared, &session.0, &request).await?,
+    ))
+}
+
+/// The person's alarm session token of `X-Alarm-Session`. Its refusal
+/// does not repeat it.
+struct AlarmSession(AlarmSessionToken);
+
+impl FromRequestParts<Arc<Shared>> for AlarmSession {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &Arc<Shared>) -> Result<Self, ApiError> {
+        let token = parts
+            .headers
+            .get(ALARM_SESSION_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| {
+                ServerError::new(
+                    ErrorCode::InvalidRequest,
+                    "the request carries no alarm session (X-Alarm-Session)",
+                )
+            })?;
+        Ok(Self(AlarmSessionToken::new(token)?))
+    }
 }
 
 /// The registered terminal sending the request's key, as an extractor of

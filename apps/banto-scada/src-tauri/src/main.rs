@@ -17,6 +17,7 @@ mod runtime;
 mod server;
 mod server_alarm;
 mod server_alarm_feed;
+mod server_alarm_session;
 mod tagout;
 
 use app_mode::AppMode;
@@ -592,14 +593,19 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         .manage(close::CloseGuard::default())
         .manage(project::ProjectFileState::default())
         .manage(server_alarm_feed::ServerAlarmState::default())
+        .manage(server_alarm_session::ServerAlarmSessionState::default())
         .on_page_load(|webview, payload| {
             if payload.event() == PageLoadEvent::Started {
                 recording::end_page(webview, webview.label());
+                server_alarm_session::forget_page(webview.app_handle(), webview.label());
             }
         })
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => close::requested(window, api),
-            WindowEvent::Destroyed => recording::end_page(window, window.label()),
+            WindowEvent::Destroyed => {
+                recording::end_page(window, window.label());
+                server_alarm_session::forget_page(window.app_handle(), window.label());
+            }
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
@@ -674,6 +680,12 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             server_alarm_feed::server_alarm_source,
             server_alarm_feed::server_alarm_history,
             server_alarm_feed::server_alarm_buzzer_silence,
+            server_alarm_session::server_alarm_login,
+            server_alarm_session::server_alarm_logout,
+            server_alarm_session::server_alarm_session,
+            server_alarm_session::server_alarm_ack,
+            server_alarm_session::server_alarm_session_watch,
+            server_alarm_session::server_alarm_session_unwatch,
             alarm::alarm_history,
             alarm::alarm_settings_get,
             alarm::alarm_settings_set,
@@ -814,6 +826,7 @@ fn main() {
             app_mode::create_window(app, &mode)?;
             alarm::start_events(app.handle().clone());
             server_alarm_feed::start(app.handle().clone());
+            server_alarm_session::start_expiry_watch(app.handle().clone());
             Ok(())
         })
         .manage(mode)
@@ -851,6 +864,7 @@ fn on_exit<R: Runtime>() -> impl FnMut(&AppHandle<R>, RunEvent) {
                         let _ = alarm.stop().await;
                     }
                     app.state::<operation::OperationState>().close().await;
+                    server_alarm_session::logout_on_exit(&app).await;
                     app.state::<server::ServerHost>().stop().await;
                     state.store(DONE, Ordering::SeqCst);
                     app.exit(0);

@@ -383,10 +383,12 @@ describe("the feed choice", () => {
     );
   });
 
-  it("offers no ACK and keeps the sound settings of the host", () => {
+  it("offers the ACK with a login and keeps the sound settings of the host", () => {
     const settings = { testAlarmSound: vi.fn() } as unknown as AlarmFeed;
     const feed = serverAlarmFeed(vi.fn(), vi.fn(), settings);
-    expect(feed.ack).toBeUndefined();
+    // P6b-3: the ACK goes with the alarm server login (alarm-server-session.ts).
+    expect(feed.ack).toBeTypeOf("function");
+    expect(feed.alarmSession).toBeDefined();
     expect(feed.testAlarmSound).toBe(settings.testAlarmSound);
   });
 

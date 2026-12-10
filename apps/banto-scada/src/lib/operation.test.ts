@@ -399,6 +399,14 @@ it("has a text for every host reason code and names an unknown code", async () =
     "alarm_unreachable",
     "alarm_certificate_mismatch",
     "alarm_rejected",
+    // 警報サーバーへのログインと ACK の中継（#480 P6b-3）だけの符号。
+    "alarm_session_expired",
+    "alarm_permission_denied",
+    "alarm_login_failed",
+    "alarm_login_locked",
+    "alarm_uncertain",
+    // 画面が見ていた人のセッションと host の今のセッションの食い違い（#548 オーナー）。
+    "alarm_session_changed",
   ];
   expect(serverCodes).toContain("hub_mismatch");
   for (const code of serverCodes.filter((c) => !notOfAWrite.includes(c)))

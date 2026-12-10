@@ -48,14 +48,19 @@ use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::WebSocketStream;
 use url::{Host, Url};
 
-use crate::alarm_server::client::HistoryQuery as AlarmHistoryQuery;
+use crate::alarm_server::client::{AlarmSessionToken, HistoryQuery as AlarmHistoryQuery};
 use crate::alarm_server::mirror::MirrorEvent;
 use crate::alarm_server::relay::{AlarmHistory, AlarmServerStatus};
+use crate::alarm_server::session::{
+    AlarmAckAnswer, AlarmAckRequest, AlarmLoggedOut, AlarmLogin, AlarmLoginRequest,
+    AlarmLogoutRequest,
+};
 use crate::api::{IdentityResponse, ServerEvent, StatusResponse};
 use crate::client::{AlarmEvents, EventStream, ServerClient, ValueStream};
 use crate::error::{ErrorBody, ErrorCode, ServerError};
 use crate::http::{
-    ALARMS_HISTORY_PATH, ALARMS_STATUS_PATH, ALARMS_STREAM_PATH, CLOSE_UNKNOWN_TERMINAL,
+    ALARMS_ACK_PATH, ALARMS_HISTORY_PATH, ALARMS_LOGIN_PATH, ALARMS_LOGOUT_PATH,
+    ALARMS_STATUS_PATH, ALARMS_STREAM_PATH, ALARM_SESSION_HEADER, CLOSE_UNKNOWN_TERMINAL,
     EVENTS_PATH, HUB_CATALOG_PATH, HUB_READ_PATH, IDENTITY_PATH, SEND_TIMEOUT, STATUS_PATH,
     TAGOUT_CHECK_PATH, TAGOUT_HISTORY_PATH, TAGOUT_PATH, TAGOUT_PLACE_PATH, TAGOUT_REMOVE_PATH,
     VALUES_PATH, WRITES_PATH,
@@ -357,6 +362,33 @@ impl ServerClient for HttpClient {
         .await
     }
 
+    async fn alarm_login(&self, request: &AlarmLoginRequest) -> Result<AlarmLogin, ServerError> {
+        self.keyed(
+            reqwest::Method::POST,
+            self.url(ALARMS_LOGIN_PATH),
+            Some(request),
+        )
+        .await
+    }
+
+    async fn alarm_logout(
+        &self,
+        request: &AlarmLogoutRequest,
+        token: &AlarmSessionToken,
+    ) -> Result<AlarmLoggedOut, ServerError> {
+        self.keyed_session(self.url(ALARMS_LOGOUT_PATH), token, request)
+            .await
+    }
+
+    async fn alarm_ack(
+        &self,
+        request: &AlarmAckRequest,
+        token: &AlarmSessionToken,
+    ) -> Result<AlarmAckAnswer, ServerError> {
+        self.keyed_session(self.url(ALARMS_ACK_PATH), token, request)
+            .await
+    }
+
     /// The identity is checked first (unsent on failure). After the request
     /// may have reached the server, a lost connection, a time out or an
     /// answer that cannot be read is `write_uncertain` (design §6-4).
@@ -421,6 +453,32 @@ impl HttpClient {
     }
 
     /// [`Self::keyed`] within `limit`.
+    /// A `POST` with the terminal key and a person's alarm session token
+    /// in `X-Alarm-Session` (a sensitive header, #480 P6b-3). Sent once.
+    async fn keyed_session<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        url: Url,
+        token: &AlarmSessionToken,
+        body: &B,
+    ) -> Result<T, ServerError> {
+        let key = self.key.as_ref().ok_or_else(unknown_terminal)?;
+        let session = token.header_value()?;
+        self.bounded_by(self.timeout, async {
+            self.verify_identity().await?;
+            let response = self
+                .http
+                .post(url)
+                .bearer_auth(key.as_str())
+                .header(ALARM_SESSION_HEADER, session)
+                .json(body)
+                .send()
+                .await
+                .map_err(|e| self.send_error(e))?;
+            read_json(response).await
+        })
+        .await
+    }
+
     async fn keyed_within<B: Serialize + ?Sized, T: DeserializeOwned>(
         &self,
         limit: Duration,

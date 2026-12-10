@@ -395,7 +395,9 @@ pub(crate) async fn relay_with_session(
     body: Option<Vec<u8>>,
 ) -> Result<AlarmRelayed, ServerError> {
     let connection = shared.alarm_connection_of(connection_id)?;
-    let client = AlarmServerClient::new(connection.target).map_err(alarm_error)?;
+    let client = AlarmServerClient::new(connection.target)
+        .map_err(alarm_error)?
+        .with_timeout(super::session::SESSION_UPSTREAM_TIMEOUT);
     client
         .send_session(method, path, token, body)
         .await

@@ -251,6 +251,7 @@ export function alarmAckTargets(
 
 /** ACK の結果の文字（行ごとに出す）。 */
 export function alarmAckResultText(result: AlarmAckResult["result"]): string {
+  if (result.text !== undefined) return result.text;
   switch (result.kind) {
     case "accepted":
       return "受理";

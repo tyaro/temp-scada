@@ -87,7 +87,13 @@ export interface AlarmFeed {
   ): Promise<() => void>;
   /** `alarm_ack`: one result per item, in order. Rejects with the refusal
    * reason (unauthorized, forbidden, ...) when the whole request is refused. */
-  ack?(items: readonly UnackedOccurrence[]): Promise<AlarmAckResult[]>;
+  ack?(
+    items: readonly UnackedOccurrence[],
+    target?: AlarmAckTarget,
+  ): Promise<AlarmAckResult[]>;
+  /** 警報サーバーへのログイン（server の写しの feed だけ、#480 P6b-3）。あれば ACK は
+   * このログインで送り、ログインが無ければ ACK の前に小窓を出す。 */
+  alarmSession?: import("./alarm-server-session").AlarmSessionPort;
   /** `alarm_history`: newest first; pass the last `seq` as `beforeSeq` for more. */
   history?(query: AlarmHistoryQuery): Promise<AlarmEventRead[]>;
   /** `alarm_buzzer_silence`: stop this terminal's buzzer. Not an ACK and
@@ -110,6 +116,15 @@ export interface AlarmFeed {
   testAlarmSound?(): Promise<void>;
 }
 
+/**
+ * server の写しの ACK の宛て（#548 オーナー）: 表示中の行を出した snapshot の接続の id と、
+ * 画面が見ていたログインの番号（host の `SessionView.generation`）。暫定 Engine は使わない。
+ */
+export interface AlarmAckTarget {
+  readonly connectionId: string | null;
+  readonly sessionGeneration: number | null;
+}
+
 /** `alarm_ack`'s result of one item (`src-tauri/src/alarm.rs` `AckResult`). */
 export interface AlarmAckResult {
   readonly conditionId: string;
@@ -123,6 +138,8 @@ export interface AlarmAckResult {
       | "engineStopped"
       | "failed";
     readonly reason?: string;
+    /** その feed の決めた文（警報サーバーの結果、§6.2）。空なら何も出さない。 */
+    readonly text?: string;
   };
 }
 

@@ -87,6 +87,11 @@ export interface ServerAlarmEngineInfo {
 
 /** scada-server の写しの付帯の情報（#480 P6b-2c、警報サーバー接続の設計 §5.1）。 */
 export interface ServerAlarmInfo {
+  /**
+   * この写しの警報サーバーの接続の id（写しが無ければ null）。ACK はこの snapshot から
+   * 行を出したときの id で送る（#548 オーナー。行と id を別々に取り直さない）。
+   */
+  readonly connectionId: string | null;
   readonly engine: ServerAlarmEngineInfo | null;
   /** server が警報サーバーから最後に受けた時刻（Unix ms）。 */
   readonly lastReceivedMs: number | null;

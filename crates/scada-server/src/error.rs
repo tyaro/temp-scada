@@ -152,6 +152,30 @@ pub enum ErrorCode {
     /// 401 / 403). Its status and error body come back unchanged in
     /// [`ServerError::upstream`] (alarm design §3.3, §5.3).
     AlarmRejected,
+    /// The alarm server refused the person's session (401 on a request
+    /// carrying the person's token: expired, logged out, or the alarm
+    /// server restarted). The terminal drops the session (#480 P6b-3,
+    /// alarm design §6.2).
+    AlarmSessionExpired,
+    /// The alarm server refused the person's request with 403: the user
+    /// lacks the permission (`alarm.ack`, `alarm.define`). The session
+    /// stays (alarm design §6.2).
+    AlarmPermissionDenied,
+    /// The alarm server refused the user name or password (alarm design
+    /// §6.1). Never retried.
+    AlarmLoginFailed,
+    /// The alarm server locked the login out after failures (429): wait,
+    /// then try again (alarm design §3.3).
+    AlarmLoginLocked,
+    /// A person's request (ACK, logout) may have reached the alarm server,
+    /// but no answer came: the result is unknown. It is never sent again;
+    /// the terminal reads the alarms again (alarm design §6.2).
+    AlarmUncertain,
+    /// The terminal's person session is no longer the one the screen
+    /// showed (another login or a logout came in between): the ACK is not
+    /// sent; the screen reads the session again (#548 owner, alarm design
+    /// §6.2). Only the terminal host gives it.
+    AlarmSessionChanged,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -210,6 +234,12 @@ impl ErrorCode {
             Self::AlarmUnreachable => "alarm_unreachable",
             Self::AlarmCertificateMismatch => "alarm_certificate_mismatch",
             Self::AlarmRejected => "alarm_rejected",
+            Self::AlarmSessionExpired => "alarm_session_expired",
+            Self::AlarmPermissionDenied => "alarm_permission_denied",
+            Self::AlarmLoginFailed => "alarm_login_failed",
+            Self::AlarmLoginLocked => "alarm_login_locked",
+            Self::AlarmUncertain => "alarm_uncertain",
+            Self::AlarmSessionChanged => "alarm_session_changed",
             Self::Internal => "internal",
         }
     }

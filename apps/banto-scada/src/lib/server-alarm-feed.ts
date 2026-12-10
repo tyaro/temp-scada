@@ -1,3 +1,8 @@
+import {
+  alarmSessionPort,
+  serverAckResultOf,
+  type ServerAckItemResult,
+} from "./alarm-server-session";
 import type {
   AlarmBuzzerSound,
   AlarmBuzzerStatus,
@@ -24,7 +29,8 @@ import type {
  *   返す active・acked・timer にする。`severity` はそのまま、`name`・`message` は表示の文言。
  * - host が順序を当て、画面の位置（generation・seq）を付けて渡すので、`AlarmMirror` の
  *   規則はそのまま使える。
- * - ACK は無い（P6b-3）。ブザー停止は端末だけの操作。音の設定は今の host のまま。
+ * - ACK は警報サーバーにログインした人のセッションで、写しの接続の id を付けて 1 回だけ送る
+ *   （P6b-3、`alarm-server-session.ts`）。ブザー停止は端末だけの操作。音の設定は今の host のまま。
  * - 今の状態でない理由は段の接頭辞つきの名前（`terminal.*`・`server.*`・`engine.*`）で
  *   載せ、文は `server-alarm-reasons.ts` の表で出す（P6b-2c）。
  */
@@ -278,6 +284,7 @@ export function snapshotOf(
   missed: ServerAlarmInfo["missed"] = null,
 ): AlarmSnapshot {
   const server: ServerAlarmInfo = {
+    connectionId: raw.mirror ? (raw.status?.connectionId ?? null) : null,
     engine: raw.mirror ? serverEngineOf(raw.mirror.engine) : null,
     lastReceivedMs: raw.status?.lastReceivedMs ?? null,
     missed,
@@ -636,6 +643,29 @@ export function serverAlarmFeed(
       }
       return page.events.map(eventReadOf);
     },
+    async ack(items, target) {
+      // 表示中の回だけを、その行を出した snapshot の接続と画面が見ていたログインで
+      // 1 回だけ送る（§3.3、#548 オーナー）。送り直さない。
+      const connectionId = target?.connectionId ?? null;
+      if (connectionId === null)
+        throw { code: "alarm_connection_changed", message: "no mirror" };
+      const generation = target?.sessionGeneration ?? null;
+      if (generation === null)
+        throw { code: "alarm_session_changed", message: "no session shown" };
+      const answer = (await invoke("server_alarm_ack", {
+        generation,
+        request: {
+          connectionId,
+          items: items.map(({ conditionId, occurrence, recurrence }) => ({
+            id: conditionId,
+            occurrence,
+            recurrence,
+          })),
+        },
+      })) as { results: ServerAckItemResult[] };
+      return answer.results.map(serverAckResultOf);
+    },
+    alarmSession: alarmSessionPort(invoke, listen),
     silenceBuzzer: async () =>
       (await invoke("server_alarm_buzzer_silence")) as AlarmBuzzerStatus,
     alarmSettings: settings?.alarmSettings,

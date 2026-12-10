@@ -6,10 +6,15 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
+use crate::alarm_server::client::AlarmSessionToken;
 use crate::alarm_server::client::HistoryQuery as AlarmHistoryQuery;
 use crate::alarm_server::mirror::{MirrorEvent, MirrorSubscription};
 use crate::alarm_server::relay::{
     self as alarm_relay, AlarmDefinitions, AlarmHistory, AlarmServerStatus,
+};
+use crate::alarm_server::session::{
+    self as alarm_session, AlarmAckAnswer, AlarmAckRequest, AlarmLoggedOut, AlarmLogin,
+    AlarmLoginRequest, AlarmLogoutRequest,
 };
 use crate::api::{ServerEvent, StatusResponse};
 use crate::core::{Shared, Subscription};
@@ -110,6 +115,31 @@ pub trait ServerClient: Send + Sync {
     /// server's `status/detail` when it can be read (its absence is
     /// explained, not an error).
     fn alarm_status(&self) -> impl Future<Output = Result<AlarmServerStatus, ServerError>> + Send;
+
+    /// `POST /api/v1/alarms/login` (#480 P6b-3, alarm design §6.1): logs a
+    /// person in to the current alarm server and reads the session's
+    /// permissions. The token is for the terminal's host only; nothing is
+    /// sent again.
+    fn alarm_login(
+        &self,
+        request: &AlarmLoginRequest,
+    ) -> impl Future<Output = Result<AlarmLogin, ServerError>> + Send;
+
+    /// `POST /api/v1/alarms/logout`: once, under the session's connection.
+    fn alarm_logout(
+        &self,
+        request: &AlarmLogoutRequest,
+        token: &AlarmSessionToken,
+    ) -> impl Future<Output = Result<AlarmLoggedOut, ServerError>> + Send;
+
+    /// `POST /api/v1/alarms/ack` (alarm design §6.2): the occurrences shown,
+    /// with the person's token, under the snapshot's connection. Never sent
+    /// again.
+    fn alarm_ack(
+        &self,
+        request: &AlarmAckRequest,
+        token: &AlarmSessionToken,
+    ) -> impl Future<Output = Result<AlarmAckAnswer, ServerError>> + Send;
 }
 
 /// One terminal's alarm subscription ([`ServerClient::alarms`]).
@@ -229,6 +259,29 @@ impl ServerClient for InProcessClient {
 
     async fn alarm_status(&self) -> Result<AlarmServerStatus, ServerError> {
         wire_result(alarm_relay::status(&self.shared).await)
+    }
+
+    async fn alarm_login(&self, request: &AlarmLoginRequest) -> Result<AlarmLogin, ServerError> {
+        let request = through_wire(request)?;
+        wire_result(alarm_session::login(&self.shared, &request).await)
+    }
+
+    async fn alarm_logout(
+        &self,
+        request: &AlarmLogoutRequest,
+        token: &AlarmSessionToken,
+    ) -> Result<AlarmLoggedOut, ServerError> {
+        let request = through_wire(request)?;
+        wire_result(alarm_session::logout(&self.shared, token, &request).await)
+    }
+
+    async fn alarm_ack(
+        &self,
+        request: &AlarmAckRequest,
+        token: &AlarmSessionToken,
+    ) -> Result<AlarmAckAnswer, ServerError> {
+        let request = through_wire(request)?;
+        wire_result(alarm_session::ack(&self.shared, token, &request).await)
     }
 }
 
