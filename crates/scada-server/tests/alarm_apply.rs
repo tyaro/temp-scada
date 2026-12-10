@@ -1,0 +1,481 @@
+//! Contract tests of applying the alarm definitions through the server
+//! (#480 P6b-4a, alarm server connection design §3.3, §4): the `PUT` and
+//! the takeover with a person's session, in process, against the fake
+//! alarm server.
+//!
+//! What must hold: the body and the preconditions go as given to the Hub
+//! the server relays; every answer of §4's table comes back with the alarm
+//! server's status and `kind`; nothing is sent again; a stale connection
+//! id, a provisional source or another Hub on the alarm server sends
+//! nothing; the token is never told.
+
+mod support;
+
+use std::time::Duration;
+
+use scada_server::{
+    AlarmApplyPrecondition, AlarmApplyRejection, AlarmConnectionId, AlarmDefinitionProblem,
+    AlarmDefinitionsPut, AlarmDefinitionsTakeover, AlarmSessionToken, AlarmSource, ErrorCode,
+    HubLinkState, ServerCore, ServerError, TerminalClient,
+};
+use serde_json::{json, Value};
+use support::alarm::{FakeAlarmServer, READ_KEY, SESSION_TOKEN};
+use support::reader::MockReader;
+use support::{TempProfile, HUB_A};
+
+const WAIT: Duration = Duration::from_secs(20);
+
+fn definitions_path() -> String {
+    format!("/api/v1/definitions/{HUB_A}")
+}
+
+fn takeover_path() -> String {
+    format!("/api/v1/definitions/{HUB_A}/takeover")
+}
+
+fn token() -> AlarmSessionToken {
+    AlarmSessionToken::new(SESSION_TOKEN).expect("token")
+}
+
+fn bit(id: &str) -> Value {
+    json!({ "id": id, "name": "炉", "enabled": true, "severity": "high",
+            "source": { "kind": "bit", "tag": "T1", "activeWhen": true } })
+}
+
+async fn connected(core: &ServerCore) -> MockReader {
+    let hub = MockReader::connected();
+    core.set_hub_reader(Some(hub.reader()));
+    tokio::time::timeout(WAIT, async {
+        while core.status().expect("status").hub.state != HubLinkState::Connected {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the link is connected in time");
+    hub
+}
+
+/// A started core relaying Hub A, whose alarm server is `fake` (for Hub A)
+/// and whose alarm source is the alarm server.
+async fn configured(
+    fake: &FakeAlarmServer,
+) -> (TempProfile, ServerCore, MockReader, AlarmConnectionId) {
+    fake.set_detail_hub(Some(HUB_A));
+    let alarm_url = fake.serve().await;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let hub = connected(&core).await;
+    let connection = core
+        .set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set");
+    core.set_alarm_source(AlarmSource::AlarmServer)
+        .expect("source");
+    (profile, core, hub, connection)
+}
+
+fn put_of(
+    connection_id: AlarmConnectionId,
+    precondition: AlarmApplyPrecondition,
+) -> AlarmDefinitionsPut {
+    AlarmDefinitionsPut {
+        connection_id,
+        project_id: "p1".into(),
+        revision: 2,
+        hash: "hash-from-the-host".into(),
+        definitions: vec![bit("a1"), bit("a2")],
+        precondition,
+    }
+}
+
+fn if_match(etag: &str) -> AlarmApplyPrecondition {
+    AlarmApplyPrecondition::IfMatch { etag: etag.into() }
+}
+
+fn takeover_of(connection_id: AlarmConnectionId) -> AlarmDefinitionsTakeover {
+    AlarmDefinitionsTakeover {
+        connection_id,
+        from_project_id: "p0".into(),
+        project_id: "p1".into(),
+        revision: 1,
+        hash: "hash-from-the-host".into(),
+        definitions: vec![bit("a1")],
+        if_match: "\"h-3-ab\"".into(),
+    }
+}
+
+fn applied_body(unchanged: bool) -> Value {
+    json!({
+        "unchanged": unchanged,
+        "applied": { "project_id": "p1", "revision": 2, "hash": "hash-from-the-host",
+                     "applied_at_ms": 5, "applied_by": "op", "apply_generation": 4 },
+        "added": ["a2"], "changed": ["a1"], "removed": ["a9"],
+        "display_changed": [], "ended": ["a1"]
+    })
+}
+
+fn tells_no_token(error: &ServerError) {
+    let told = format!("{error} {error:?} {}", json!(error.clone().into_body()));
+    assert!(!told.contains(SESSION_TOKEN), "{told}");
+}
+
+/// The token in no file under `dir` (the server's profile: its settings,
+/// records and logs).
+fn no_token_in_files(dir: &std::path::Path) {
+    for entry in std::fs::read_dir(dir).expect("read dir") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            no_token_in_files(&path);
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        assert!(
+            !bytes
+                .windows(SESSION_TOKEN.len())
+                .any(|w| w == SESSION_TOKEN.as_bytes()),
+            "{} holds the token",
+            path.display()
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_put_goes_once_to_the_relayed_hub_with_the_body_and_precondition_as_given() {
+    let fake = FakeAlarmServer::default();
+    let (profile, core, _hub, connection) = configured(&fake).await;
+    let client = TerminalClient::Embedded(core.client());
+    fake.answer(&definitions_path(), 200, applied_body(false));
+
+    let answer = client
+        .alarm_definitions_put(&put_of(connection, if_match("\"h-3-ab\"")), &token())
+        .await
+        .expect("applied");
+    assert_eq!(answer.connection_id, connection);
+    assert_eq!(answer.hub_id, HUB_A);
+    assert!(!answer.unchanged);
+    assert_eq!(answer.etag.as_deref(), Some("\"relayed\""));
+    assert_eq!(
+        (answer.applied.revision, answer.applied.apply_generation),
+        (2, 4)
+    );
+    assert_eq!(answer.added, ["a2"]);
+    assert_eq!(answer.changed, ["a1"]);
+    assert_eq!(answer.removed, ["a9"]);
+    assert_eq!(answer.ended, ["a1"]);
+
+    let sent = fake.relayed_to(&definitions_path());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].method, "PUT");
+    assert_eq!(
+        sent[0].authorization.as_deref(),
+        Some(&*format!("Bearer {SESSION_TOKEN}"))
+    );
+    assert_eq!(sent[0].banto_client.as_deref(), Some("banto"));
+    assert_eq!(sent[0].if_match.as_deref(), Some("\"h-3-ab\""));
+    assert_eq!(sent[0].if_none_match, None);
+    let body: Value = serde_json::from_slice(&sent[0].body).unwrap();
+    assert_eq!(
+        body,
+        json!({ "project_id": "p1", "revision": 2, "hash": "hash-from-the-host",
+                "definitions": [bit("a1"), bit("a2")] }),
+        "the hash is passed through, the definitions unchanged"
+    );
+
+    // The first apply: `If-None-Match: *`, and the same version is 200
+    // `unchanged: true`.
+    fake.answer(&definitions_path(), 200, applied_body(true));
+    let answer = client
+        .alarm_definitions_put(
+            &put_of(connection, AlarmApplyPrecondition::NoneApplied),
+            &token(),
+        )
+        .await
+        .expect("unchanged");
+    assert!(answer.unchanged);
+    let sent = fake.relayed_to(&definitions_path());
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].if_none_match.as_deref(), Some("*"));
+    assert_eq!(sent[1].if_match, None);
+    no_token_in_files(profile.path());
+}
+
+#[tokio::test]
+async fn the_takeover_goes_with_from_project_id_and_if_match() {
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, _hub, connection) = configured(&fake).await;
+    let client = TerminalClient::Embedded(core.client());
+    fake.answer(&takeover_path(), 200, applied_body(false));
+
+    let answer = client
+        .alarm_definitions_takeover(&takeover_of(connection), &token())
+        .await
+        .expect("taken over");
+    assert_eq!(answer.removed, ["a9"]);
+    let sent = fake.relayed_to(&takeover_path());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].method, "POST");
+    assert_eq!(sent[0].if_match.as_deref(), Some("\"h-3-ab\""));
+    let body: Value = serde_json::from_slice(&sent[0].body).unwrap();
+    assert_eq!(
+        body,
+        json!({ "from_project_id": "p0", "project_id": "p1", "revision": 1,
+                "hash": "hash-from-the-host", "definitions": [bit("a1")] })
+    );
+}
+
+#[tokio::test]
+async fn each_refusal_of_the_table_comes_back_with_its_status_and_kind() {
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, _hub, connection) = configured(&fake).await;
+    let client = TerminalClient::Embedded(core.client());
+    let problems = json!([{ "index": 1, "id": "a2", "field": "source.tag",
+                            "code": "empty", "message": "source.tag が空です" }]);
+    let cases = [
+        (
+            404,
+            json!({ "kind": "unknown_hub" }),
+            AlarmApplyRejection::UnknownHub,
+        ),
+        (
+            400,
+            json!({ "kind": "invalid_definitions", "problems": problems }),
+            AlarmApplyRejection::InvalidDefinitions {
+                problems: vec![AlarmDefinitionProblem {
+                    index: 1,
+                    id: Some("a2".into()),
+                    field: "source.tag".into(),
+                    code: "empty".into(),
+                    message: "source.tag が空です".into(),
+                }],
+            },
+        ),
+        (
+            400,
+            json!({ "kind": "hash_mismatch", "computed": "abc" }),
+            AlarmApplyRejection::HashMismatch,
+        ),
+        (
+            400,
+            json!({ "kind": "bad_request" }),
+            AlarmApplyRejection::BadRequest,
+        ),
+        (
+            409,
+            json!({ "kind": "revision_reused" }),
+            AlarmApplyRejection::RevisionReused,
+        ),
+        (
+            409,
+            json!({ "kind": "other_project", "current_project_id": "p0" }),
+            AlarmApplyRejection::OtherProject {
+                current_project_id: Some("p0".into()),
+            },
+        ),
+        (
+            412,
+            json!({ "kind": "precondition_failed", "current_etag": "\"h-5-cd\"" }),
+            AlarmApplyRejection::PreconditionFailed {
+                current_etag: Some("\"h-5-cd\"".into()),
+            },
+        ),
+        (
+            503,
+            json!({ "kind": "store_error" }),
+            AlarmApplyRejection::StoreError,
+        ),
+        (
+            503,
+            json!({ "kind": "engine_stopped" }),
+            AlarmApplyRejection::EngineStopped,
+        ),
+    ];
+    for (n, (status, body, expected)) in cases.into_iter().enumerate() {
+        fake.answer(&definitions_path(), status, body.clone());
+        let error = client
+            .alarm_definitions_put(&put_of(connection, if_match("\"e\"")), &token())
+            .await
+            .expect_err("refused");
+        assert_eq!(error.code, ErrorCode::AlarmRejected, "{body}");
+        let upstream = error.upstream.as_deref().expect("upstream");
+        assert_eq!(upstream.status, status);
+        assert_eq!(upstream.body["kind"], body["kind"], "the kind as it came");
+        assert_eq!(AlarmApplyRejection::of(&error), Some(expected));
+        tells_no_token(&error);
+        assert_eq!(
+            fake.relayed_to(&definitions_path()).len(),
+            n + 1,
+            "once each"
+        );
+    }
+
+    // The takeover's own refusals.
+    let cases = [
+        (
+            409,
+            json!({ "kind": "from_project_mismatch", "current_project_id": "p2" }),
+            AlarmApplyRejection::FromProjectMismatch {
+                current_project_id: Some("p2".into()),
+            },
+        ),
+        (
+            409,
+            json!({ "kind": "not_applied" }),
+            AlarmApplyRejection::NotApplied,
+        ),
+        (
+            400,
+            json!({ "kind": "same_project" }),
+            AlarmApplyRejection::SameProject,
+        ),
+    ];
+    for (status, body, expected) in cases {
+        fake.answer(&takeover_path(), status, body);
+        let error = client
+            .alarm_definitions_takeover(&takeover_of(connection), &token())
+            .await
+            .expect_err("refused");
+        assert_eq!(AlarmApplyRejection::of(&error), Some(expected));
+    }
+}
+
+#[tokio::test]
+async fn a_401_is_session_expired_and_a_403_permission_denied() {
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, _hub, connection) = configured(&fake).await;
+    let client = TerminalClient::Embedded(core.client());
+
+    fake.answer(&definitions_path(), 401, json!({ "kind": "unauthorized" }));
+    let error = client
+        .alarm_definitions_put(&put_of(connection, if_match("\"e\"")), &token())
+        .await
+        .expect_err("401");
+    assert_eq!(error.code, ErrorCode::AlarmSessionExpired);
+    tells_no_token(&error);
+
+    fake.answer(&takeover_path(), 403, json!({ "kind": "forbidden" }));
+    let error = client
+        .alarm_definitions_takeover(&takeover_of(connection), &token())
+        .await
+        .expect_err("403");
+    assert_eq!(error.code, ErrorCode::AlarmPermissionDenied);
+}
+
+#[tokio::test]
+async fn an_unanswered_put_is_uncertain_and_never_sent_again() {
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, _hub, connection) = configured(&fake).await;
+    let client = TerminalClient::Embedded(core.client());
+    fake.delay(&definitions_path(), Duration::from_secs(7));
+
+    let error = client
+        .alarm_definitions_put(&put_of(connection, if_match("\"e\"")), &token())
+        .await
+        .expect_err("no answer");
+    assert_eq!(error.code, ErrorCode::AlarmUncertain);
+    tells_no_token(&error);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(fake.relayed_to(&definitions_path()).len(), 1, "sent once");
+}
+
+#[tokio::test]
+async fn a_stale_connection_id_sends_nothing() {
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, _hub, old) = configured(&fake).await;
+    let client = TerminalClient::Embedded(core.client());
+    let alarm_url = fake.serve().await;
+    let current = core
+        .set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set again");
+    assert_ne!(current, old);
+
+    let error = client
+        .alarm_definitions_put(&put_of(old, if_match("\"e\"")), &token())
+        .await
+        .expect_err("stale");
+    assert_eq!(error.code, ErrorCode::AlarmConnectionChanged);
+    let error = client
+        .alarm_definitions_takeover(&takeover_of(old), &token())
+        .await
+        .expect_err("stale");
+    assert_eq!(error.code, ErrorCode::AlarmConnectionChanged);
+    assert!(fake.relayed().is_empty(), "nothing sent");
+}
+
+#[tokio::test]
+async fn another_hub_on_the_alarm_server_sends_nothing() {
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, _hub, connection) = configured(&fake).await;
+    let client = TerminalClient::Embedded(core.client());
+
+    for hub in [Some("hub-other"), None] {
+        fake.set_detail_hub(hub);
+        let error = client
+            .alarm_definitions_put(&put_of(connection, if_match("\"e\"")), &token())
+            .await
+            .expect_err("another Hub");
+        assert_eq!(error.code, ErrorCode::HubMismatch);
+        let error = client
+            .alarm_definitions_takeover(&takeover_of(connection), &token())
+            .await
+            .expect_err("another Hub");
+        assert_eq!(error.code, ErrorCode::HubMismatch);
+    }
+    assert!(fake.relayed().is_empty(), "nothing sent");
+
+    // The same Hub spelled in another case is the same Hub.
+    fake.set_detail_hub(Some(&HUB_A.to_uppercase()));
+    fake.answer(&definitions_path(), 200, applied_body(false));
+    client
+        .alarm_definitions_put(&put_of(connection, if_match("\"e\"")), &token())
+        .await
+        .expect("applied");
+}
+
+#[tokio::test]
+async fn the_provisional_source_sends_nothing() {
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, _hub, connection) = configured(&fake).await;
+    core.set_alarm_source(AlarmSource::Provisional)
+        .expect("source");
+    let client = TerminalClient::Embedded(core.client());
+
+    let error = client
+        .alarm_definitions_put(&put_of(connection, if_match("\"e\"")), &token())
+        .await
+        .expect_err("provisional");
+    assert_eq!(error.code, ErrorCode::AlarmSourceProvisional);
+    assert!(fake.relayed().is_empty(), "nothing sent");
+}
+
+#[tokio::test]
+async fn a_shared_terminal_cannot_apply() {
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, _hub, connection) = configured(&fake).await;
+    let url = support::serve(&core).await;
+    let target = support::target(&core, &url);
+    let registered = support::register(&core, &target.url, "alarm-apply").await;
+    let client = TerminalClient::Shared(
+        scada_server::HttpClient::new(&target)
+            .expect("client")
+            .with_key(registered.terminal_key),
+    );
+
+    let error = client
+        .alarm_definitions_put(&put_of(connection, if_match("\"e\"")), &token())
+        .await
+        .expect_err("shared");
+    assert_eq!(error.code, ErrorCode::NotEmbedded);
+    let error = client
+        .alarm_definitions_takeover(&takeover_of(connection), &token())
+        .await
+        .expect_err("shared");
+    assert_eq!(error.code, ErrorCode::NotEmbedded);
+    assert!(fake.relayed().is_empty(), "nothing sent");
+}
+
+#[test]
+fn the_requests_never_show_the_token() {
+    let told = format!("{:?}", token());
+    assert!(!told.contains(SESSION_TOKEN), "{told}");
+}

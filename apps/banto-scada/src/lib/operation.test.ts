@@ -407,6 +407,8 @@ it("has a text for every host reason code and names an unknown code", async () =
     "alarm_uncertain",
     // 画面が見ていた人のセッションと host の今のセッションの食い違い（#548 オーナー）。
     "alarm_session_changed",
+    // 警報の定義の適用の中継（#480 P6b-4a）だけの符号。
+    "alarm_source_provisional",
   ];
   expect(serverCodes).toContain("hub_mismatch");
   for (const code of serverCodes.filter((c) => !notOfAWrite.includes(c)))

@@ -70,9 +70,16 @@ pub use advertise::{
     ServiceRecord, UnknownNetworkKinds, ADVERTISE_CHECK_INTERVAL, ADVERTISE_CONFIRM_WITHIN,
     ADVERTISE_PROTOCOL, SERVICE_TYPE,
 };
+pub use alarm_server::apply::{
+    AlarmApplyPrecondition, AlarmApplyRejection, AlarmApplyVersion, AlarmDefinitionProblem,
+    AlarmDefinitionsApplied, AlarmDefinitionsPut, AlarmDefinitionsTakeover,
+};
 pub use alarm_server::client::{
     AlarmRelayed, AlarmSessionToken, HistoryQuery as AlarmHistoryQuery,
 };
+/// The list sent to the alarm server and its hash (#480 P6b-4a, design §4):
+/// picked by the terminal's host from the saved Project, hashed here once.
+pub use alarm_server::jcs::{definitions_hash as alarm_definitions_hash, CanonicalError};
 pub use alarm_server::mirror::{
     MirrorChange, MirrorCondition, MirrorEngineStatus, MirrorEvent, MirrorResync, MirrorSnapshot,
     MirrorState, MirrorStatus, ResyncReason,
@@ -80,6 +87,10 @@ pub use alarm_server::mirror::{
 pub use alarm_server::relay::{
     AlarmAppliedVersion, AlarmDefinitions, AlarmDefinitionsState, AlarmHistory, AlarmServerDetail,
     AlarmServerHubLink, AlarmServerStatus, AlarmServerTls,
+};
+pub use alarm_server::sending::{
+    sending_list as alarm_sending_list, ExcludedDefinition as AlarmExcludedDefinition,
+    SendingError as AlarmSendingError, SendingList as AlarmSendingList,
 };
 pub use alarm_server::session::{
     AlarmAckAnswer, AlarmAckRequest, AlarmLoggedOut, AlarmLogin, AlarmLoginRequest,

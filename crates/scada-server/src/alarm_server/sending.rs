@@ -4,7 +4,12 @@
 //! The hash, the comparison with the applied version, the diff and the
 //! `PUT` body are all made from this one list, so a Project that still has
 //! threshold definitions compares equal after an apply.
+//!
+//! Public (#480 P6b-4a): the terminal's host picks the list from the saved
+//! Project and hashes it here, so the list and its hash have one maker; the
+//! server passes the hash through and the alarm server checks it.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::jcs::{definitions_hash, CanonicalError};
@@ -14,28 +19,36 @@ const SENT_SOURCE_KIND: &str = "bit";
 
 /// A definition left out of the list (shown as "警報サーバー未対応のため適用
 /// しません").
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ExcludedDefinition {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcludedDefinition {
     /// Its position in `alarms.definitions` (from 0).
-    pub(crate) index: usize,
+    pub index: usize,
     /// Its `id`, if it has a string one.
-    pub(crate) id: Option<String>,
+    pub id: Option<String>,
+    /// Its `name`, if it has a string one.
+    pub name: Option<String>,
 }
 
 /// The list to send and its hash.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SendingList {
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendingList {
     /// The kept definitions, as saved.
-    pub(crate) definitions: Vec<Value>,
+    pub definitions: Vec<Value>,
+    /// The position in `alarms.definitions` of each kept definition: the
+    /// alarm server's `problems[].index` is a position in `definitions`,
+    /// `indexes[index]` is the Project's row (#540 owner).
+    pub indexes: Vec<usize>,
     /// The definitions left out, in order.
-    pub(crate) excluded: Vec<ExcludedDefinition>,
+    pub excluded: Vec<ExcludedDefinition>,
     /// [`definitions_hash`] of `definitions`.
-    pub(crate) hash: String,
+    pub hash: String,
 }
 
 /// Why there is no list to send.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum SendingError {
+pub enum SendingError {
     /// `alarms.definitions` is not an array.
     NotArray,
     /// No definition is accepted: the apply is refused.
@@ -61,11 +74,12 @@ impl std::fmt::Display for SendingError {
 impl std::error::Error for SendingError {}
 
 /// Picks the list to send from `alarms.definitions`.
-pub(crate) fn sending_list(definitions: &Value) -> Result<SendingList, SendingError> {
+pub fn sending_list(definitions: &Value) -> Result<SendingList, SendingError> {
     let Value::Array(all) = definitions else {
         return Err(SendingError::NotArray);
     };
     let mut kept = Vec::new();
+    let mut indexes = Vec::new();
     let mut excluded = Vec::new();
     for (index, definition) in all.iter().enumerate() {
         let kind = definition
@@ -74,11 +88,16 @@ pub(crate) fn sending_list(definitions: &Value) -> Result<SendingList, SendingEr
             .and_then(Value::as_str);
         if kind == Some(SENT_SOURCE_KIND) {
             kept.push(definition.clone());
+            indexes.push(index);
         } else {
             excluded.push(ExcludedDefinition {
                 index,
                 id: definition
                     .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                name: definition
+                    .get("name")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
             });
@@ -90,6 +109,7 @@ pub(crate) fn sending_list(definitions: &Value) -> Result<SendingList, SendingEr
     let hash = definitions_hash(&kept).map_err(SendingError::Canonical)?;
     Ok(SendingList {
         definitions: kept,
+        indexes,
         excluded,
         hash,
     })
@@ -115,16 +135,19 @@ mod tests {
         let definitions = json!([bit("a1"), threshold("t1"), bit("a2"), threshold("t2")]);
         let list = sending_list(&definitions).unwrap();
         assert_eq!(list.definitions, [bit("a1"), bit("a2")]);
+        assert_eq!(list.indexes, [0, 2], "the Project rows of the sent list");
         assert_eq!(
             list.excluded,
             [
                 ExcludedDefinition {
                     index: 1,
-                    id: Some("t1".into())
+                    id: Some("t1".into()),
+                    name: Some("温度".into())
                 },
                 ExcludedDefinition {
                     index: 3,
-                    id: Some("t2".into())
+                    id: Some("t2".into()),
+                    name: Some("温度".into())
                 },
             ]
         );
@@ -162,7 +185,8 @@ mod tests {
             Err(SendingError::Empty {
                 excluded: vec![ExcludedDefinition {
                     index: 0,
-                    id: Some("t1".into())
+                    id: Some("t1".into()),
+                    name: Some("温度".into())
                 }]
             })
         );

@@ -4,6 +4,9 @@
 //! [`crate::EmbeddedHost::server_client`] and asks it outside the host's
 //! lock.
 
+use crate::alarm_server::apply::{
+    AlarmDefinitionsApplied, AlarmDefinitionsPut, AlarmDefinitionsTakeover,
+};
 use crate::alarm_server::client::{AlarmSessionToken, HistoryQuery as AlarmHistoryQuery};
 use crate::alarm_server::mirror::MirrorEvent;
 use crate::alarm_server::relay::{AlarmDefinitions, AlarmHistory, AlarmServerStatus};
@@ -155,6 +158,32 @@ impl TerminalClient {
         }
     }
 
+    /// Applies the alarm definitions with a person's session (#480
+    /// P6b-4a, alarm design §3.1, §4): embedded only, like the `GET`; a
+    /// shared terminal gets `not_embedded` without sending anything.
+    pub async fn alarm_definitions_put(
+        &self,
+        request: &AlarmDefinitionsPut,
+        token: &AlarmSessionToken,
+    ) -> Result<AlarmDefinitionsApplied, ServerError> {
+        match self {
+            Self::Embedded(client) => client.alarm_definitions_put(request, token).await,
+            Self::Shared(_) => Err(not_embedded_apply()),
+        }
+    }
+
+    /// The takeover to another Project, embedded only.
+    pub async fn alarm_definitions_takeover(
+        &self,
+        request: &AlarmDefinitionsTakeover,
+        token: &AlarmSessionToken,
+    ) -> Result<AlarmDefinitionsApplied, ServerError> {
+        match self {
+            Self::Embedded(client) => client.alarm_definitions_takeover(request, token).await,
+            Self::Shared(_) => Err(not_embedded_apply()),
+        }
+    }
+
     /// The alarm mirror (#480 P6b-1b), in process or over WebSocket.
     pub async fn alarms(&self) -> Result<TerminalAlarms, ServerError> {
         match self {
@@ -211,4 +240,11 @@ impl ValueStream for TerminalValues {
             Self::Shared(values) => values.next_message().await,
         }
     }
+}
+
+fn not_embedded_apply() -> ServerError {
+    ServerError::new(
+        ErrorCode::NotEmbedded,
+        "the alarm definitions are applied by the Editor of the server's computer only",
+    )
 }

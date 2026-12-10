@@ -12,6 +12,7 @@
 //! history, the status, the definitions and the session requests
 //! ([`relay`]).
 
+pub(crate) mod apply;
 pub(crate) mod catchup;
 pub(crate) mod client;
 pub(crate) mod jcs;

@@ -176,6 +176,11 @@ pub enum ErrorCode {
     /// sent; the screen reads the session again (#548 owner, alarm design
     /// §6.2). Only the terminal host gives it.
     AlarmSessionChanged,
+    /// The server's alarm source is the provisional Engine, not the alarm
+    /// server: the definitions are not applied there (two judges would run
+    /// at once). Nothing was sent; switch the source first (#480 P6b-4a,
+    /// alarm design §4, §7).
+    AlarmSourceProvisional,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -240,6 +245,7 @@ impl ErrorCode {
             Self::AlarmLoginLocked => "alarm_login_locked",
             Self::AlarmUncertain => "alarm_uncertain",
             Self::AlarmSessionChanged => "alarm_session_changed",
+            Self::AlarmSourceProvisional => "alarm_source_provisional",
             Self::Internal => "internal",
         }
     }

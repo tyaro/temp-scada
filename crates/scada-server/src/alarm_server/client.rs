@@ -586,7 +586,22 @@ impl AlarmServerClient {
         token: &AlarmSessionToken,
         body: Option<Vec<u8>>,
     ) -> Result<AlarmRelayed, AlarmClientError> {
-        self.send_banto(method, path, Some(token), body).await
+        self.send_banto(method, path, Some(token), &[], body).await
+    }
+
+    /// [`Self::send_session`] with the version preconditions of a
+    /// definitions `PUT` or takeover (`If-Match`, `If-None-Match`), passed
+    /// as given (#480 P6b-4a).
+    pub(crate) async fn send_session_with(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        token: &AlarmSessionToken,
+        headers: &[(reqwest::header::HeaderName, String)],
+        body: Option<Vec<u8>>,
+    ) -> Result<AlarmRelayed, AlarmClientError> {
+        self.send_banto(method, path, Some(token), headers, body)
+            .await
     }
 
     /// [`Self::send_session`] without a token: the login (#480 P6b-3),
@@ -596,6 +611,7 @@ impl AlarmServerClient {
         method: reqwest::Method,
         path: &str,
         token: Option<&AlarmSessionToken>,
+        headers: &[(reqwest::header::HeaderName, String)],
         body: Option<Vec<u8>>,
     ) -> Result<AlarmRelayed, AlarmClientError> {
         let mut request = self
@@ -605,6 +621,12 @@ impl AlarmServerClient {
             .header(BANTO_CLIENT_HEADER, BANTO_CLIENT);
         if let Some(token) = token {
             request = request.header(reqwest::header::AUTHORIZATION, token.bearer()?);
+        }
+        for (name, value) in headers {
+            let value = HeaderValue::from_str(value).map_err(|_| {
+                AlarmClientError::Malformed(format!("the {name} value cannot be sent"))
+            })?;
+            request = request.header(name, value);
         }
         if let Some(body) = body {
             request = request

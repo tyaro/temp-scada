@@ -221,7 +221,11 @@ pub(crate) const RELAY_UPSTREAM_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// [`alarm_error`] of a read-key `GET` read under `id`; a 401/403 also
 /// stops the mirror when `id` is still the current setting.
-fn read_error(shared: &Shared, id: AlarmConnectionId, error: AlarmClientError) -> ServerError {
+pub(crate) fn read_error(
+    shared: &Shared,
+    id: AlarmConnectionId,
+    error: AlarmClientError,
+) -> ServerError {
     if matches!(error, AlarmClientError::KeyInvalid) {
         shared.report_alarm_key_refused(id, error.to_string());
     }
@@ -395,11 +399,35 @@ pub(crate) async fn relay_with_session(
     body: Option<Vec<u8>>,
 ) -> Result<AlarmRelayed, ServerError> {
     let connection = shared.alarm_connection_of(connection_id)?;
-    let client = AlarmServerClient::new(connection.target)
+    send_with_session(
+        &connection,
+        super::session::SESSION_UPSTREAM_TIMEOUT,
+        method,
+        path,
+        token,
+        &[],
+        body,
+    )
+    .await
+}
+
+/// Sends one request of a person's session to the target of `connection`
+/// (already checked by the caller), with `headers` (the preconditions of a
+/// definitions `PUT` or takeover) as given.
+pub(crate) async fn send_with_session(
+    connection: &AlarmConnection,
+    timeout: Duration,
+    method: reqwest::Method,
+    path: &str,
+    token: &AlarmSessionToken,
+    headers: &[(reqwest::header::HeaderName, String)],
+    body: Option<Vec<u8>>,
+) -> Result<AlarmRelayed, ServerError> {
+    let client = AlarmServerClient::new(connection.target.clone())
         .map_err(alarm_error)?
-        .with_timeout(super::session::SESSION_UPSTREAM_TIMEOUT);
+        .with_timeout(timeout);
     client
-        .send_session(method, path, token, body)
+        .send_session_with(method, path, token, headers, body)
         .await
         .map_err(alarm_error)
 }
