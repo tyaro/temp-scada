@@ -542,38 +542,52 @@ impl AlarmStream {
     /// [`AlarmClientError::Closed`] with `retry`. After an error, every
     /// call returns `Closed` again.
     pub(crate) async fn next(&mut self) -> Result<StreamMessage, AlarmClientError> {
+        loop {
+            if let StreamFrame::Message(message) = self.next_frame().await? {
+                return Ok(message);
+            }
+        }
+    }
+
+    /// Like [`Self::next`], but a frame without a message (the upstream
+    /// WebSocket Ping, a Pong) comes out as [`StreamFrame::Heartbeat`], so
+    /// the caller can tell a quiet stream from a silent one.
+    pub(crate) async fn next_frame(&mut self) -> Result<StreamFrame, AlarmClientError> {
         let Some(stream) = self.stream.as_mut() else {
             return Err(lost("the stream is already closed"));
         };
-        let result = loop {
-            match stream.next().await {
-                Some(Ok(Message::Text(text))) => {
-                    break serde_json::from_str::<StreamMessage>(text.as_str())
-                        .map_err(|e| AlarmClientError::Malformed(e.to_string()));
+        let result = match stream.next().await {
+            Some(Ok(Message::Text(text))) => serde_json::from_str::<StreamMessage>(text.as_str())
+                .map(StreamFrame::Message)
+                .map_err(|e| AlarmClientError::Malformed(e.to_string())),
+            Some(Ok(Message::Close(frame))) => Err(match frame {
+                Some(frame) if u16::from(frame.code) == CLOSE_POLICY_VIOLATION => {
+                    AlarmClientError::KeyInvalid
                 }
-                Some(Ok(Message::Close(frame))) => {
-                    break Err(match frame {
-                        Some(frame) if u16::from(frame.code) == CLOSE_POLICY_VIOLATION => {
-                            AlarmClientError::KeyInvalid
-                        }
-                        Some(frame) => AlarmClientError::Closed {
-                            code: Some(u16::from(frame.code)),
-                            reason: frame.reason.to_string(),
-                            retry: true,
-                        },
-                        None => lost("closed without a code"),
-                    });
-                }
-                Some(Ok(_)) => {}
-                Some(Err(e)) => break Err(lost(&e.to_string())),
-                None => break Err(lost("the connection ended")),
-            }
+                Some(frame) => AlarmClientError::Closed {
+                    code: Some(u16::from(frame.code)),
+                    reason: frame.reason.to_string(),
+                    retry: true,
+                },
+                None => lost("closed without a code"),
+            }),
+            Some(Ok(_)) => Ok(StreamFrame::Heartbeat),
+            Some(Err(e)) => Err(lost(&e.to_string())),
+            None => Err(lost("the connection ended")),
         };
         if result.is_err() {
             self.stream = None;
         }
         result
     }
+}
+
+/// One frame of [`AlarmStream::next_frame`].
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum StreamFrame {
+    Message(StreamMessage),
+    /// A frame that carries no message (Ping, Pong): the stream is alive.
+    Heartbeat,
 }
 
 fn lost(reason: &str) -> AlarmClientError {
@@ -588,6 +602,8 @@ fn lost(reason: &str) -> AlarmClientError {
 /// 30 s, back to 1 s after a snapshot was received (design §5.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReconnectDelay {
+    first: Duration,
+    max: Duration,
     next: Duration,
 }
 
@@ -599,21 +615,28 @@ impl Default for ReconnectDelay {
 
 impl ReconnectDelay {
     pub(crate) fn new() -> Self {
+        Self::with_bounds(RECONNECT_FIRST, RECONNECT_MAX)
+    }
+
+    /// Other bounds than the design's (tests keep the waits short).
+    pub(crate) fn with_bounds(first: Duration, max: Duration) -> Self {
         Self {
-            next: RECONNECT_FIRST,
+            first,
+            max,
+            next: first,
         }
     }
 
     /// The wait before this attempt; the next one waits twice as long.
     pub(crate) fn next_delay(&mut self) -> Duration {
         let delay = self.next;
-        self.next = (delay * 2).min(RECONNECT_MAX);
+        self.next = (delay * 2).min(self.max);
         delay
     }
 
     /// After a successful snapshot.
     pub(crate) fn reset(&mut self) {
-        self.next = RECONNECT_FIRST;
+        self.next = self.first;
     }
 }
 

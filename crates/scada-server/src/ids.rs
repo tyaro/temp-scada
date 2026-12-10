@@ -80,3 +80,9 @@ uuid_id!(
     /// secret: the server's terminal shows it and the log records it.
     PairingId
 );
+
+uuid_id!(
+    /// One saved setting of the alarm server connection (URL, fingerprint,
+    /// read key): a new one at every save (#480 P6b-1b, design §3.3).
+    AlarmConnectionId
+);
