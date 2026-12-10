@@ -131,8 +131,11 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // server session's 4 (`server_alarm_login`, `server_alarm_logout`,
     // `server_alarm_session`, `server_alarm_ack`, #480 P6b-3) and the
     // count of the windows showing it (`server_alarm_session_watch`,
-    // `server_alarm_session_unwatch`, #548 owner).
-    assert_eq!(listed.len(), 121);
+    // `server_alarm_session_unwatch`, #548 owner), and the alarm definitions'
+    // apply's 3 (`server_alarm_definitions_status`,
+    // `server_alarm_definitions_apply`, `server_alarm_definitions_takeover`,
+    // #480 P6b-4a).
+    assert_eq!(listed.len(), 124);
     // 段階 3 A5: the enrollment code's commands are neither listed nor
     // handled; a shared terminal registers by a pairing only.
     for gone in ["server_register", "server_enrollment_code_issue"] {
@@ -472,6 +475,17 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         ("server_alarm_source_set", json!({"source": "alarmServer"})),
         ("server_alarm_server_reapply", json!({})),
         ("server_alarm_status", json!({})),
+        ("server_alarm_definitions_status", json!({"fileId": 1})),
+        (
+            "server_alarm_definitions_apply",
+            json!({"fileId": 1, "connectionId": "0190a0b0-0000-7000-8000-000000000001",
+                   "applied": null, "hash": "h", "generation": 1}),
+        ),
+        (
+            "server_alarm_definitions_takeover",
+            json!({"fileId": 1, "connectionId": "0190a0b0-0000-7000-8000-000000000001",
+                   "applied": null, "hash": "h", "generation": 1}),
+        ),
         ("server_tagout_reconcile", json!({"note": "照合した"})),
         ("server_tagout_restore", json!({})),
         ("server_discover_start", json!({})),

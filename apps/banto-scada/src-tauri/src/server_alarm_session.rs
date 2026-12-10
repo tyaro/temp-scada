@@ -185,6 +185,28 @@ impl SessionHolder {
         Ok(session.token.clone())
     }
 
+    /// [`Self::for_use`] for applying the alarm definitions (#480
+    /// P6b-4a): the session the screen showed must also have
+    /// `alarm.define`; without it nothing is sent
+    /// (`alarm_permission_denied`) and the session stays.
+    pub fn for_define(
+        &mut self,
+        connection_id: AlarmConnectionId,
+        generation: u64,
+        now: Instant,
+    ) -> Result<AlarmSessionToken, ServerError> {
+        let shown = self
+            .view(now)
+            .filter(|v| v.generation == generation && v.connection_id == connection_id);
+        if shown.is_some_and(|v| !v.can_define) {
+            return Err(ServerError::new(
+                ErrorCode::AlarmPermissionDenied,
+                "this user may not apply the alarm definitions (alarm.define); nothing was sent",
+            ));
+        }
+        self.for_use(connection_id, generation, now)
+    }
+
     /// Drops the session if it is still the one of `token` (a late answer
     /// of an older session leaves a newer login alone). `true` when
     /// dropped.
@@ -269,7 +291,7 @@ impl SessionHolder {
     }
 }
 
-fn no_session() -> ServerError {
+pub(crate) fn no_session() -> ServerError {
     ServerError::new(
         ErrorCode::AlarmSessionExpired,
         "no one is logged in to the alarm server on this terminal",
@@ -281,7 +303,7 @@ fn no_session() -> ServerError {
 pub struct ServerAlarmSessionState(Mutex<SessionHolder>);
 
 impl ServerAlarmSessionState {
-    fn lock(&self) -> MutexGuard<'_, SessionHolder> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, SessionHolder> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -326,7 +348,10 @@ pub fn start_expiry_watch<R: Runtime>(app: AppHandle<R>) {
 /// The one path that ends a lapsed session, whoever finds it first (the
 /// watch, a read, an ACK): takes it out, tells every window and logs it
 /// out once (#548 owner). `true` when it ended one.
-fn end_lapsed<R: Runtime>(app: &AppHandle<R>, session: &ServerAlarmSessionState) -> bool {
+pub(crate) fn end_lapsed<R: Runtime>(
+    app: &AppHandle<R>,
+    session: &ServerAlarmSessionState,
+) -> bool {
     let lapsed = session.lock().take_lapsed(Instant::now());
     let Some(taken) = lapsed else {
         return false;
@@ -363,7 +388,7 @@ pub async fn send_logout(server: &ServerHost, token: AlarmSessionToken, id: Alar
     let _ = tokio::time::timeout(LOGOUT_WAIT, client.alarm_logout(&request, &token)).await;
 }
 
-fn changed<R: Runtime>(app: &AppHandle<R>, session: &ServerAlarmSessionState) {
+pub(crate) fn changed<R: Runtime>(app: &AppHandle<R>, session: &ServerAlarmSessionState) {
     if end_lapsed(app, session) {
         return;
     }
