@@ -149,6 +149,8 @@ export interface AlarmEventRead {
     readonly detail: Record<string, unknown>;
   };
   readonly display: import("./alarm-mirror").AlarmConditionDisplay | null;
+  /** scada-server の履歴だけ: 行の Project（null は不明、#480 P6b-2c）。 */
+  readonly projectId?: string | null;
 }
 
 /** A refusal of the host, with its reason code. */

@@ -1,8 +1,10 @@
+import { untrack } from "svelte";
 import { AlarmMirror, type AlarmSnapshot } from "../alarm-mirror";
 import { alarmHealthy, alarmStatusLabel } from "./alarm-status";
 import { AlarmRefreshQueue } from "../alarm-refresh-queue";
 import { alarmSoundFallbackNotice } from "../alarm-settings";
 import { setAlarmViewSnapshot } from "../alarm-view-state.svelte";
+import { nextAlarmMissedNotice, type AlarmMissedNotice } from "../alarm-list";
 import type { AlarmFeed } from "../project-file-service";
 
 /**
@@ -16,6 +18,8 @@ import type { AlarmFeed } from "../project-file-service";
  * - 張れた（張り直せた）後は、その後に取り始めた snapshot を受け取るまで「再同期中」にする
  *   （購読していない間の警報は変化として届き直さないので、それまでの一覧・帯は古いかもしれない）。
  * - 取得した snapshot を画面側の表示（小札・帯）へ配る（`setAlarmViewSnapshot`）。
+ * - scada-server の写しで、この端末が知らせを取りこぼして回復した間を、利用者が消すか
+ *   履歴を開くまで持つ（`missed`、#480 P6b-2c）。feed が変われば捨てる。
  *
  * 部品の初期化中（`$effect` を張れる所）で作ること。
  */
@@ -41,6 +45,8 @@ export function createAlarmFeedController(options: {
    * 購読の回復と表示の同期を分ける（購読していない間の警報は変化として届き直さない）。
    */
   let resyncing = $state(true);
+  const noMissed: AlarmMissedNotice = { seenId: 0, shown: null };
+  let missedNotice = $state.raw<AlarmMissedNotice>(noMissed);
 
   const label = $derived(
     alarmStatusLabel(
@@ -66,7 +72,15 @@ export function createAlarmFeedController(options: {
   // 小札などの画面側の表示へ配る（編集・プレビュー・運転表示で同じ状態）。
   $effect(() => setAlarmViewSnapshot(snapshot));
   $effect(() => {
+    const next = nextAlarmMissedNotice(
+      untrack(() => missedNotice),
+      snapshot?.server?.missed,
+    );
+    if (next !== untrack(() => missedNotice)) missedNotice = next;
+  });
+  $effect(() => {
     const feed = options.feed();
+    missedNotice = noMissed;
     if (!feed) return;
     const mirror = new AlarmMirror();
     /**
@@ -168,6 +182,13 @@ export function createAlarmFeedController(options: {
     },
     get soundNotice() {
       return soundNotice;
+    },
+    /** この端末の取りこぼしの間（消すか履歴を開くまで）。 */
+    get missed() {
+      return missedNotice.shown;
+    },
+    dismissMissed() {
+      missedNotice = { ...missedNotice, shown: null };
     },
     /** ブザー停止を host が受け付けるか。 */
     get canSilence() {

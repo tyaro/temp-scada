@@ -4122,6 +4122,8 @@
     snapshot={alarmSnapshot}
     feed={alarmFeed}
     readError={alarms.readError}
+    missed={alarms.missed}
+    ondismissmissed={alarms.dismissMissed}
     projectId={project.manifest.projectId}
     projectRevision={project.manifest.projectRevision}
     onclose={runtimeWindows.closeAlarmList}

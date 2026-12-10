@@ -21,7 +21,7 @@ export interface AlarmConditionState {
   readonly occurredAtMs: number | null;
   readonly observation: unknown;
   /** scada-server の写し（#480 P6b-2b）: この change の events が評価不能の間に変わった
-   * 印を付けた（`detail.changedWhileUnavailable`）。表示は P6b-2c。 */
+   * 印を付けた（`detail.changedWhileUnavailable`）。一覧の行に印を出す（P6b-2c）。 */
   readonly changedWhileUnavailable?: boolean;
 }
 
@@ -71,6 +71,39 @@ export interface AlarmSnapshot {
   /** The buzzer sound (terminal settings design §5). The desktop host
    * always sends it; absent reads as the default beep. */
   readonly buzzerSound?: AlarmBuzzerSound;
+  /** scada-server の写しだけ（#480 P6b-2c）。 */
+  readonly server?: ServerAlarmInfo;
+}
+
+/** 警報サーバーの Engine の状態（写しの `engine`、change ごとに新しくなる）。 */
+export interface ServerAlarmEngineInfo {
+  /** `running`・`reconciling`・`unavailable`・`not_applied` など上流の値のまま。 */
+  readonly state: string;
+  /** `reconciling` の残りのタグ数。 */
+  readonly pendingReconcile: number | null;
+  /** 警報サーバーが履歴に書けない理由（「履歴に書けません」）。 */
+  readonly storeError: string | null;
+}
+
+/** scada-server の写しの付帯の情報（#480 P6b-2c、警報サーバー接続の設計 §5.1）。 */
+export interface ServerAlarmInfo {
+  readonly engine: ServerAlarmEngineInfo | null;
+  /** server が警報サーバーから最後に受けた時刻（Unix ms）。 */
+  readonly lastReceivedMs: number | null;
+  /**
+   * この端末が知らせを取りこぼし、取り直しで回復した間（最近のもの、古い順）。`id` は
+   * 取りこぼしごとに進む。どの snapshot も回復済みの間をすべて持つので、画面に採られ
+   * なかった snapshot があっても間を失わない（#547 Codex）。窓はまだ見ていない `id` の
+   * 間を消されるまで案内する（端末だけの表示）。
+   */
+  readonly missed: readonly AlarmMissedGap[] | null;
+}
+
+/** この端末の取りこぼしの、回復した一つの間（[`ServerAlarmInfo`] の `missed`）。 */
+export interface AlarmMissedGap {
+  readonly id: number;
+  readonly fromMs: number;
+  readonly toMs: number;
 }
 
 /** `ringing`: an unacked occurrence sounds; `silenced`: stopped on this
@@ -90,6 +123,8 @@ export interface AlarmChange {
   readonly conditions: Readonly<Record<string, AlarmConditionState | null>>;
   readonly engineUnavailable: string | null;
   readonly applied?: AlarmSnapshot["applied"];
+  /** scada-server の写しだけ: change の `engine`。 */
+  readonly serverEngine?: ServerAlarmEngineInfo;
 }
 
 export type ChangeDecision = "applied" | "ignored" | "refresh";
@@ -153,6 +188,9 @@ export class AlarmMirror {
     this.current = {
       ...snapshot,
       applied: change.applied ?? snapshot.applied,
+      ...(snapshot.server && change.serverEngine
+        ? { server: { ...snapshot.server, engine: change.serverEngine } }
+        : {}),
       engine: {
         ...engine,
         seq: change.seq,

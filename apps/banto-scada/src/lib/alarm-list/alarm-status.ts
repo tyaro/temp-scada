@@ -1,5 +1,16 @@
 import type { AlarmSnapshot } from "../alarm-mirror";
 import { ALARM_STATUS_LABELS, labelOf } from "../alarm-banner";
+import { serverAlarmReasonHeading } from "../server-alarm-reasons";
+
+/** 警報サーバーの Engine の警告（scada-server の写しだけ、§5.1）。 */
+function serverEngineWarnings(snapshot: AlarmSnapshot): string[] {
+  const engine = snapshot.server?.engine;
+  if (!engine) return [];
+  return [
+    ...(engine.state === "reconciling" ? ["初期値の照合中"] : []),
+    ...(engine.storeError !== null ? ["警報サーバーが履歴に書けません"] : []),
+  ];
+}
 
 /**
  * 上端（Editor のステータス・Runtime の上端）に出す警報の状態の文。
@@ -30,6 +41,13 @@ export function alarmStatusLabel(
   if (!snapshot) return "警報: 確認中";
   // Subscribed again, but the shown snapshot predates it: missed alarms are not redelivered.
   if (resyncing) return "警報: 再同期中";
+  // scada-server の写しの理由は 1 段目の文（詳しくは帯・一覧の窓、§5.1）。
+  const serverReason = serverAlarmReasonHeading(
+    snapshot.status !== "running"
+      ? snapshot.status
+      : (snapshot.engine?.unavailable ?? ""),
+  );
+  if (serverReason) return `警報: 監視できていません（${serverReason}）`;
   if (snapshot.status !== "running")
     return `警報: ${labelOf(ALARM_STATUS_LABELS, snapshot.status)}`;
   // Not monitoring outranks the history outage; both are shown together.
@@ -44,7 +62,9 @@ export function alarmStatusLabel(
   const reread = snapshot.rereadFailure
     ? `値の読み直しに失敗（${snapshot.rereadFailure.failures} 回）`
     : null;
-  const warnings = [history, reread].filter(Boolean).join("・");
+  const warnings = [history, reread, ...serverEngineWarnings(snapshot)]
+    .filter(Boolean)
+    .join("・");
   if (warnings) return `警報: ${warnings}`;
   if (snapshot.monitored?.projectId !== projectId)
     return "警報: 別のProjectを監視中";
@@ -70,6 +90,7 @@ export function alarmHealthy(
     !snapshot.engine?.unavailable &&
     !snapshot.historyWriteFailure &&
     !snapshot.rereadFailure &&
+    serverEngineWarnings(snapshot).length === 0 &&
     !snapshot.pendingConditionChanges &&
     !snapshot.pendingDisplayChanges &&
     !snapshot.pendingUnknown

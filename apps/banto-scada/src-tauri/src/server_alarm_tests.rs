@@ -4,7 +4,7 @@ use scada_host::alarm_buzzer::{Buzzer, BuzzerCommand, BuzzerStatus};
 use scada_server::{AlarmSource, MirrorEvent};
 use serde_json::{json, Value};
 
-use super::{Awaiting, BuzzerStep, Outcome, ServerAlarmFeed};
+use super::{Awaiting, BuzzerStep, MissedGap, Outcome, ServerAlarmFeed};
 
 const INSTANCE: &str = "0193a000-0000-7000-8000-000000000001";
 const RESTARTED: &str = "0193a000-0000-7000-8000-000000000002";
@@ -332,11 +332,14 @@ fn a_reconnect_keeps_the_old_mirror_not_current_until_its_snapshot() {
     ));
     assert_eq!(terminal.feed.awaiting(), None);
     assert!(terminal.sounds().is_empty(), "the same ring set: nothing");
+    assert_eq!(terminal.feed.missed(), 0, "a reconnect is not a miss");
     // A lost order is this terminal's gap: resyncing, also after the end.
     terminal.on(change(47, vec![], vec![], vec![]));
     assert_eq!(terminal.feed.awaiting(), Some(Awaiting::Resyncing));
+    assert_eq!(terminal.feed.missed(), 1);
     terminal.feed.disconnected();
     assert_eq!(terminal.feed.awaiting(), Some(Awaiting::Resyncing));
+    assert_eq!(terminal.feed.missed(), 1, "one miss until the snapshot");
 }
 
 #[test]
@@ -377,4 +380,41 @@ fn a_resync_keeps_the_old_mirror_not_current_and_does_not_ring_again() {
     assert_eq!(terminal.feed.awaiting(), None);
     assert!(terminal.sounds().is_empty());
     assert_eq!(terminal.buzzer.status(), BuzzerStatus::Ringing);
+}
+
+#[test]
+fn a_miss_is_timed_on_the_host_from_the_last_frame_in_order_to_the_recovery() {
+    // #547 owner: the screen may handle old changes late; the gap's start is
+    // the host's last frame applied in order, not when the screen saw it.
+    let mut feed = ServerAlarmFeed::default();
+    feed.on_event_at(state(INSTANCE, 1, "alarmServer", true), 1_000);
+    feed.on_event_at(snapshot(INSTANCE, 1, 40, vec![]), 2_000);
+    feed.on_event_at(change(41, vec![], vec![], vec![]), 50_000);
+    assert!(feed.missed_gaps().is_empty());
+    feed.on_event_at(resync(), 60_000);
+    assert_eq!(
+        feed.missed_gaps(),
+        vec![MissedGap {
+            count: 1,
+            from_ms: 50_000,
+            to_ms: None
+        }],
+        "starts at the last frame in order, not at the resync"
+    );
+    // Frames before the snapshot do not move it.
+    feed.on_event_at(change(42, vec![], vec![], vec![]), 61_000);
+    feed.on_event_at(snapshot(INSTANCE, 1, 50, vec![]), 65_000);
+    assert_eq!(
+        feed.missed_gaps(),
+        vec![MissedGap {
+            count: 1,
+            from_ms: 50_000,
+            to_ms: Some(65_000)
+        }]
+    );
+    // A change carries the gaps too.
+    let outcome = feed.on_event_at(change(51, vec![], vec![], vec![]), 70_000);
+    let change = outcome.change.expect("applied");
+    assert_eq!(change.missed, 1);
+    assert_eq!(change.missed_gaps, feed.missed_gaps());
 }

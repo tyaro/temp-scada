@@ -10,8 +10,12 @@
     alarmAckTargets,
     alarmBuzzerText,
     alarmHistoryQuery,
+    alarmHistoryReplacedText,
     alarmHistoryRow,
     alarmListCurrent,
+    alarmMissedText,
+    CHANGED_WHILE_UNAVAILABLE,
+    type AlarmHistoryReplaced,
     alarmRowSelected,
     type AlarmAckSelection,
     type AlarmHistoryRow,
@@ -38,6 +42,8 @@
     snapshot,
     feed,
     readError = null,
+    missed = null,
+    ondismissmissed,
     projectId,
     projectRevision,
     onclose,
@@ -49,6 +55,9 @@
     snapshot: AlarmSnapshot | null;
     feed?: AlarmFeed;
     readError?: string | null;
+    /** この端末の取りこぼしの間（#480 P6b-2c）。消すか履歴を開くまで出す。 */
+    missed?: { readonly fromMs: number; readonly toMs: number } | null;
+    ondismissmissed?: () => void;
     projectId: string;
     projectRevision: number;
     onclose: () => void;
@@ -83,9 +92,12 @@
   let historyMore = $state(false);
   let historyBusy = $state(false);
   let historyIssue = $state<string | null>(null);
-  /** 続きをたどる間に警報サーバーの履歴が作り直され、先頭から取り直した（§5.3）。
-   * 取り直しに成功した後も、次に利用者が照会するか照会先が変わるまで残す。 */
-  let historyReplaced = $state(false);
+  /** 続きをたどる間に警報サーバーの履歴が作り直された（§5.3）。先頭から読み直せたら
+   * `reread`。次に利用者が照会するか照会先が変わるまで残す。 */
+  let historyReplaced = $state<AlarmHistoryReplaced>(null);
+  const historyReplacedText = $derived(
+    alarmHistoryReplacedText(historyReplaced),
+  );
   let historyLoaded = $state(false);
   /** 表示中の行を取った照会の条件。「続きを読む」はこれを使う。 */
   let historySubmitted: { from: string; to: string; kind: string } | null =
@@ -112,7 +124,7 @@
     historyLoaded = false;
     historySubmitted = null;
     historyOwner = null;
-    historyReplaced = false;
+    historyReplaced = null;
   });
   /** 自動で照会した照会先。照会先ごとに 1 回だけ自動で照会する（失敗で繰り返さない）。 */
   let historyAutoOwner: HistoryOwner | null = null;
@@ -216,7 +228,7 @@
     historyBusy = true;
     historyIssue = null;
     // 利用者の照会・続きでは案内を下ろす（取り直しの照会では残す）。
-    if (!again) historyReplaced = false;
+    if (!again) historyReplaced = null;
     let restart: typeof filters | null = null;
     try {
       const answer = await feed.history(built.query);
@@ -224,7 +236,13 @@
       if (!sameOwner(owner, currentOwner)) return;
       // 照会先が変わる前に取った行の続きは、捨てた行には足さない。
       if (more && !sameOwner(historyOwner, owner)) return;
-      const rows = answer.map(alarmHistoryRow);
+      // scada-server の行は、今の適用と同じ Project の行だけ今の名前で引く（§5.3）。
+      const context = {
+        projectId: snapshot?.applied?.projectId ?? null,
+        displays: snapshot?.applied?.displays,
+      };
+      const rows = answer.map((read) => alarmHistoryRow(read, context));
+      if (again && historyReplaced === "reading") historyReplaced = "reread";
       historyRows = more ? [...historyRows, ...rows] : rows;
       historySubmitted = filters;
       historyOwner = owner;
@@ -241,7 +259,7 @@
           historyMore = false;
           historyLoaded = false;
           restart = filters;
-          historyReplaced = true;
+          historyReplaced = "reading";
         } else {
           historyIssue = `履歴を取得できません（${reasonOf(error)}）`;
         }
@@ -267,6 +285,22 @@
 
   function showTab(next: "current" | "history") {
     tab = next;
+    // 履歴を開いたら取りこぼしの案内は役目を終える（オーナーの依頼）。
+    if (next === "history" && missed) ondismissmissed?.();
+  }
+
+  /**
+   * 取りこぼした間の履歴を開く。間はこの端末の時計で、履歴の時刻は警報サーバーの時計
+   * なので、時計のずれで漏らさないよう期間で絞らず新しい順に照会する（#547 オーナー）。
+   */
+  function showMissedHistory() {
+    // 照会の最中は押せない（条件だけ変えて案内を消し、照会されないのを防ぐ。#547 Codex）。
+    if (!missed || historyBusy) return;
+    historyFrom = "";
+    historyTo = "";
+    historyKind = "";
+    showTab("history");
+    void loadHistory(false);
   }
   function tabKey(event: KeyboardEvent) {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -306,6 +340,21 @@
         {soundNotice}
       </p>{/if}
     {#if buzzerIssue}<p class="notice" role="alert">{buzzerIssue}</p>{/if}
+    {#if missed}
+      <div class="notice missed" role="status" data-alarm-missed>
+        <span>{alarmMissedText(missed)}</span>
+        <button
+          type="button"
+          disabled={historyBusy}
+          title={historyBusy
+            ? "履歴の照会が終わってから押してください"
+            : undefined}
+          onclick={showMissedHistory}>警報履歴を開く</button
+        >
+        <button type="button" onclick={() => ondismissmissed?.()}>閉じる</button
+        >
+      </div>
+    {/if}
     <div
       role="tablist"
       aria-label="アラーム一覧の表示"
@@ -415,7 +464,14 @@
                 <td>{row.name}</td>
                 <td>{row.limitLabel ?? ""}</td>
                 <td>{row.message}</td>
-                <td>{row.unavailableText}</td>
+                <td
+                  >{row.unavailableText}{#if row.changedWhileUnavailable}<span
+                      class="changed-mark"
+                      title={CHANGED_WHILE_UNAVAILABLE.title}
+                      data-changed-while-unavailable
+                      >{CHANGED_WHILE_UNAVAILABLE.mark}</span
+                    >{/if}</td
+                >
                 <td data-alarm-row-result
                   >{results.get(row.conditionId)?.text ?? ""}</td
                 >
@@ -477,12 +533,12 @@
           >
           <button type="submit" disabled={historyBusy}>照会</button>
         </form>
-        {#if historyReplaced}<p
+        {#if historyReplacedText}<p
             class="notice"
             role="status"
             data-history-replaced
           >
-            警報サーバーの履歴が作り直されました（復元など）。先頭から読み直しました。
+            {historyReplacedText}
           </p>{/if}
         {#if historyIssue}<p class="notice" role="alert">
             {historyIssue}
@@ -493,6 +549,7 @@
               <tr>
                 <th scope="col">時刻</th>
                 <th scope="col">種類</th>
+                <th scope="col">警報の id</th>
                 <th scope="col">名前</th>
                 <th scope="col">限界</th>
                 <th scope="col">判定の限界</th>
@@ -507,6 +564,7 @@
                 <tr data-alarm-event={row.seq}>
                   <td>{row.time}</td>
                   <td>{row.kindText}</td>
+                  <td>{row.alarmId}</td>
                   <td>{row.name}</td>
                   <td>{row.limitLabel}</td>
                   <td>{row.limit}</td>
@@ -518,7 +576,8 @@
               {:else}
                 {#if historyLoaded}
                   <tr
-                    ><td colspan="9">該当する警報イベントはありません。</td></tr
+                    ><td colspan="10">該当する警報イベントはありません。</td
+                    ></tr
                   >
                 {/if}
               {/each}
@@ -589,6 +648,23 @@
     padding: 0.4rem 0.6rem;
     border-left: 3px solid var(--banto-warning, #d97706);
     background: var(--banto-surface);
+  }
+  .missed {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+  .missed span {
+    flex: 1 1 24rem;
+  }
+  .changed-mark {
+    margin-left: 0.4em;
+    padding: 0 0.3em;
+    border: 1px solid var(--banto-warning, #d97706);
+    border-radius: 3px;
+    font-size: 0.85em;
+    white-space: nowrap;
   }
   .results {
     margin: 0;
