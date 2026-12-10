@@ -204,6 +204,14 @@ pub(crate) fn alarm_error(error: AlarmClientError) -> ServerError {
 /// How long the status waits for the mirror to run a new setting.
 const MIRROR_FOLLOW: Duration = Duration::from_secs(2);
 
+/// The budget of one read-key `GET` a terminal waits for (history,
+/// `status/detail`). With [`MIRROR_FOLLOW`] and the key check it stays
+/// under the terminal's own [`crate::http_client::REQUEST_TIMEOUT`], so a
+/// stalled alarm server comes back as `alarm_unreachable` (or a status
+/// without detail), not as a scada-server that does not answer (#544
+/// Codex).
+pub(crate) const RELAY_UPSTREAM_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// [`alarm_error`] of a read-key `GET` read under `id`; a 401/403 also
 /// stops the mirror when `id` is still the current setting.
 fn read_error(shared: &Shared, id: AlarmConnectionId, error: AlarmClientError) -> ServerError {
@@ -231,7 +239,9 @@ fn not_configured() -> ServerError {
 fn current(shared: &Shared) -> Result<(AlarmConnection, AlarmServerClient), ServerError> {
     shared.running()?;
     let connection = shared.alarm_connection().ok_or_else(not_configured)?;
-    let client = AlarmServerClient::new(connection.target.clone()).map_err(alarm_error)?;
+    let client = AlarmServerClient::new(connection.target.clone())
+        .map_err(alarm_error)?
+        .with_timeout(RELAY_UPSTREAM_TIMEOUT);
     Ok((connection, client))
 }
 
@@ -279,6 +289,7 @@ pub(crate) async fn status(shared: &Shared) -> Result<AlarmServerStatus, ServerE
     };
     let read = match AlarmServerClient::new(connection.target.clone()) {
         Ok(client) => client
+            .with_timeout(RELAY_UPSTREAM_TIMEOUT)
             .status_detail()
             .await
             .map_err(|e| read_error(shared, connection.id, e)),

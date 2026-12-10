@@ -910,6 +910,31 @@ async fn a_status_read_across_a_switch_never_mixes_two_connections() {
     assert!(status.detail.is_some(), "{:?}", status.detail_error);
 }
 
+#[tokio::test]
+async fn a_stalled_alarm_server_still_gives_a_shared_terminal_its_status() {
+    let fake = FakeAlarmServer::default();
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let _hub = connected(&core).await;
+    // A shared terminal with the default timeouts.
+    let client = terminal(Way::Http, &core).await;
+    let mut alarms = client.alarms().await.expect("alarms");
+    let id = live(&core, &mut alarms, &fake).await;
+
+    // The alarm server takes the request and never answers.
+    let _held = fake.hold_next_read();
+    let status = client
+        .alarm_status()
+        .await
+        .expect("the scada-server answers before the terminal gives up");
+    assert_eq!(status.connection_id, Some(id));
+    assert!(status.detail.is_none());
+    assert_eq!(
+        status.detail_error.map(|e| e.code),
+        Some(ErrorCode::AlarmUnreachable)
+    );
+}
+
 // ---- the definitions: the Editor's, in process only (§3.1) ----
 
 #[tokio::test]
