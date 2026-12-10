@@ -14,6 +14,7 @@ import type {
 import type { AlarmSettingsView } from "../lib/alarm-settings";
 import { alarmSourceWatch, serverAlarmFeed } from "../lib/server-alarm-feed";
 import { listen } from "@tauri-apps/api/event";
+import { alarmDefinitionsApplyPort } from "../lib/alarm-definitions-apply";
 
 /** `invoke` of `@tauri-apps/api/core` with a raw body, passed in so tests can
  * replace it. */
@@ -152,6 +153,7 @@ export function nativeProjectFiles(invoke: RawInvoke): ProjectFileService {
   };
   service.serverAlarmFeed = serverAlarmFeed(invoke, listen, service.alarmFeed);
   service.alarmSource = alarmSourceWatch(invoke, listen);
+  service.alarmDefinitions = alarmDefinitionsApplyPort(invoke);
   return service;
 }
 

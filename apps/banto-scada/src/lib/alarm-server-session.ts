@@ -19,6 +19,9 @@ export interface AlarmServerSession {
   readonly generation: number;
 }
 
+/** ログインに要る権限（`alarm.ack`・`alarm.define`）。 */
+export type AlarmLoginNeed = "ack" | "define";
+
 /** 警報サーバーのログインの口（server の写しの feed にだけある）。 */
 export interface AlarmSessionPort {
   current(): Promise<AlarmServerSession | null>;
@@ -26,11 +29,13 @@ export interface AlarmSessionPort {
    * ACK の権限が無ければ host がすぐにログアウトし、`alarm_permission_denied` で断る。
    * `connectionId` はログインの小窓を開いたときの写しの接続。接続が変わっていれば
    * host と server が何も送らずに `alarm_connection_changed` で断る（#548 Codex）。
+   * `need` は要る権限（ACK は `ack`、定義の適用は `define`。無ければ host が断る）。
    */
   login(
     username: string,
     password: string,
     connectionId: string,
+    need?: AlarmLoginNeed,
   ): Promise<AlarmServerSession>;
   logout(): Promise<void>;
   /**
@@ -59,12 +64,12 @@ export function alarmSessionPort(
   return {
     current: async () =>
       (await invoke("server_alarm_session")) as AlarmServerSession | null,
-    login: async (username, password, connectionId) =>
+    login: async (username, password, connectionId, need = "ack") =>
       (await invoke("server_alarm_login", {
         connectionId,
         username,
         password,
-        need: "ack",
+        need,
       })) as AlarmServerSession,
     logout: async () => {
       await invoke("server_alarm_logout");
@@ -172,14 +177,19 @@ export function alarmServerAckRefusalText(code: string): string {
 }
 
 /** ログインの小窓の誤りの文（§6.1、§3.3）。 */
-export function alarmLoginErrorText(code: string): string {
+export function alarmLoginErrorText(
+  code: string,
+  need: AlarmLoginNeed = "ack",
+): string {
   switch (code) {
     case "alarm_login_failed":
       return "利用者名かパスワードが違います。";
     case "alarm_login_locked":
       return "ログインの失敗が続いたため、しばらく待ってからやり直してください。";
     case "alarm_permission_denied":
-      return "この利用者には ACK の権限がありません。";
+      return need === "define"
+        ? "この利用者には警報の定義を適用する権限がありません。"
+        : "この利用者には ACK の権限がありません。";
     case "alarm_session_changed":
       return "このログインの間に別のログインかログアウトがありました。ログインし直してください。";
     case "invalid_request":

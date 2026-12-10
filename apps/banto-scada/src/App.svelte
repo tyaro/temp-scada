@@ -104,6 +104,7 @@
   import { createDesignerShortcutsController } from "./lib/designer/controllers/designer-shortcuts.svelte";
   import SlotReadStatus from "./lib/designer/SlotReadStatus.svelte";
   import AlarmSettings from "./lib/designer/AlarmSettings.svelte";
+  import AlarmServerApplySection from "./lib/designer/AlarmServerApplySection.svelte";
   import { initialImageFrame } from "./lib/image-frame";
   import { AssetStore } from "./lib/image-assets";
   import { createProjectFilesController } from "./lib/designer/controllers/project-files.svelte";
@@ -1576,6 +1577,10 @@
   const silenceBuzzer = alarms.silenceBuzzer;
   // 警報の元（#480 P6b-2b）: server が `alarmServer` なら server の写しの feed。
   let alarmSource = $state<AlarmSourceName | null>(null);
+  /** 警報サーバーが受け付けなかった保存済みの Project の定義の行（P6b-4b）。 */
+  let alarmProblemRows = $state.raw<ReadonlyMap<string, readonly string[]>>(
+    new Map(),
+  );
   $effect(() => {
     const watch = projectFileService?.alarmSource;
     if (!watch) return;
@@ -3644,7 +3649,20 @@
                     : []}
                   oncommand={(command) => edit(command)}
                   onsubmit={submitForm}
+                  problemRows={alarmProblemRows}
                 />
+                {#if projectFileService?.alarmDefinitions && alarmSource !== null}
+                  <AlarmServerApplySection
+                    port={projectFileService.alarmDefinitions}
+                    sessionPort={projectFileService.serverAlarmFeed
+                      ?.alarmSession}
+                    fileId={projectFiles.fileId}
+                    saves={projectFiles.fileSaves}
+                    unsaved={projectChanged || drafts.dirty}
+                    {alarmSource}
+                    onproblems={(rows) => (alarmProblemRows = rows)}
+                  />
+                {/if}
               </div>
             {:else if kind === "project-settings"}
               <div class="project-settings-work">
