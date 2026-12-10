@@ -25,6 +25,12 @@
 //! | `POST /api/v1/hub/read`            | `Authorization: Bearer <key>`  |
 //! | `GET /api/v1/values` (WebSocket)   | `Authorization: Bearer <key>`  |
 //! | `GET /api/v1/alarms/stream` (WS)   | `Authorization: Bearer <key>`  |
+//! | `GET /api/v1/alarms/history`       | `Authorization: Bearer <key>`  |
+//! | `GET /api/v1/alarms/status`        | `Authorization: Bearer <key>`  |
+//!
+//! The alarm definitions are not a route: only the Editor reads them, in
+//! process ([`crate::InProcessClient::alarm_definitions`], alarm design
+//! §3.1).
 //!
 //! The tag-out routes (#315 T1b) record the terminal by the name the server
 //! registered it with. The key is checked from the request's head before the
@@ -68,7 +74,9 @@ use axum::Extension;
 use axum::{Json, Router};
 use tokio::sync::watch;
 
+use crate::alarm_server::client::HistoryQuery;
 use crate::alarm_server::mirror::{MirrorEvent, MirrorSubscription};
+use crate::alarm_server::relay::{self as alarm_relay, AlarmHistory, AlarmServerStatus};
 use crate::core::{Shared, Subscription};
 use crate::error::{ErrorCode, ServerError};
 use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
@@ -103,6 +111,11 @@ pub const VALUES_PATH: &str = "/api/v1/values";
 /// WebSocket of its own, so its lag rule (a fresh snapshot) does not
 /// depend on the values' or the events'.
 pub const ALARMS_STREAM_PATH: &str = "/api/v1/alarms/stream";
+/// The alarm server's history through the server (#480 P6b-1b-2b, alarm
+/// design §5.3), with the alarm server's own query fields.
+pub const ALARMS_HISTORY_PATH: &str = "/api/v1/alarms/history";
+/// The mirror's state and the alarm server's detail (#480 P6b-1b-2b).
+pub const ALARMS_STATUS_PATH: &str = "/api/v1/alarms/status";
 /// 段階 3 (design §5.4.3): `POST` asks for a pairing.
 pub const PAIRINGS_PATH: &str = "/api/v1/pairings";
 const PAIRING_PATH: &str = "/api/v1/pairings/{pairing_id}";
@@ -153,6 +166,8 @@ fn routes(with_status: Router<Arc<Shared>>, core: &ServerCore) -> Router {
         .route(HUB_READ_PATH, post(hub_read))
         .route(VALUES_PATH, get(values))
         .route(ALARMS_STREAM_PATH, get(alarms))
+        .route(ALARMS_HISTORY_PATH, get(alarm_history))
+        .route(ALARMS_STATUS_PATH, get(alarm_status))
         .with_state(core.shared())
 }
 
@@ -189,6 +204,13 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         | ErrorCode::HubUnsupported
         | ErrorCode::HubUnidentified
         | ErrorCode::HubNoReader => StatusCode::SERVICE_UNAVAILABLE,
+        ErrorCode::AlarmConnectionChanged => StatusCode::CONFLICT,
+        ErrorCode::AlarmKeyInvalid
+        | ErrorCode::AlarmNotConfigured
+        | ErrorCode::AlarmUnreachable
+        | ErrorCode::AlarmCertificateMismatch => StatusCode::SERVICE_UNAVAILABLE,
+        // The upstream status when it is carried ([`ApiError`]).
+        ErrorCode::AlarmRejected => StatusCode::BAD_GATEWAY,
         ErrorCode::WriteUncertain => StatusCode::BAD_GATEWAY,
         ErrorCode::RecordFailed => StatusCode::INTERNAL_SERVER_ERROR,
         ErrorCode::ServerStopped | ErrorCode::Unreachable => StatusCode::SERVICE_UNAVAILABLE,
@@ -215,8 +237,16 @@ impl From<ServerError> for ApiError {
 }
 
 impl IntoResponse for ApiError {
+    /// The status of the code; an alarm server's refusal keeps the alarm
+    /// server's own status (its 400 stays a 400, alarm design §5.3).
     fn into_response(self) -> Response {
-        (status_code(self.0.code), Json(self.0.into_body())).into_response()
+        let status = match &self.0.upstream {
+            Some(upstream) if self.0.code == ErrorCode::AlarmRejected => {
+                StatusCode::from_u16(upstream.status).unwrap_or(StatusCode::BAD_GATEWAY)
+            }
+            _ => status_code(self.0.code),
+        };
+        (status, Json(self.0.into_body())).into_response()
     }
 }
 
@@ -406,6 +436,26 @@ async fn alarms(
         }
         forward(socket, subscription, connection, revocations).await;
     }))
+}
+
+/// One page of the alarm server's history (#480 P6b-1b-2b). The query
+/// takes the alarm server's own fields only.
+async fn alarm_history(
+    State(shared): State<Arc<Shared>>,
+    _: Authenticated,
+    RawQuery(query): RawQuery,
+) -> Result<Json<AlarmHistory>, ApiError> {
+    let query = HistoryQuery::parse(query.as_deref().unwrap_or_default())
+        .map_err(|message| ServerError::new(ErrorCode::InvalidRequest, message))?;
+    Ok(Json(alarm_relay::history(&shared, &query).await?))
+}
+
+/// The mirror's state and the alarm server's detail (#480 P6b-1b-2b).
+async fn alarm_status(
+    State(shared): State<Arc<Shared>>,
+    _: Authenticated,
+) -> Result<Json<AlarmServerStatus>, ApiError> {
+    Ok(Json(alarm_relay::status(&shared).await?))
 }
 
 /// The registered terminal sending the request's key, as an extractor of

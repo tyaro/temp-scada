@@ -8,12 +8,15 @@
 //! ([`jcs`]), the list sent to the alarm server ([`sending`]) and the
 //! catch-up cursor of `/events` ([`catchup`]), and the read-key client
 //! over HTTP and WebSocket ([`client`]). P6b-1b adds the task that keeps
-//! the stream and the server's copy ([`mirror`]).
+//! the stream and the server's copy ([`mirror`]), and the relays of the
+//! history, the status, the definitions and the session requests
+//! ([`relay`]).
 
 pub(crate) mod catchup;
 pub(crate) mod client;
 pub(crate) mod jcs;
 pub(crate) mod mirror;
 pub(crate) mod order;
+pub(crate) mod relay;
 pub(crate) mod sending;
 pub(crate) mod wire;

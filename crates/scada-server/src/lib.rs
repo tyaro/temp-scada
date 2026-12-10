@@ -69,9 +69,16 @@ pub use advertise::{
     ServiceRecord, UnknownNetworkKinds, ADVERTISE_CHECK_INTERVAL, ADVERTISE_CONFIRM_WITHIN,
     ADVERTISE_PROTOCOL, SERVICE_TYPE,
 };
+pub use alarm_server::client::{
+    AlarmRelayed, AlarmSessionToken, HistoryQuery as AlarmHistoryQuery,
+};
 pub use alarm_server::mirror::{
     MirrorChange, MirrorCondition, MirrorEngineStatus, MirrorEvent, MirrorResync, MirrorSnapshot,
     MirrorState, MirrorStatus, ResyncReason,
+};
+pub use alarm_server::relay::{
+    AlarmAppliedVersion, AlarmDefinitions, AlarmDefinitionsState, AlarmHistory, AlarmServerDetail,
+    AlarmServerHubLink, AlarmServerStatus, AlarmServerTls,
 };
 /// The alarm server's own shapes, carried in [`MirrorEvent`] as they came
 /// (snake_case, #480 P6b-1b).
@@ -98,7 +105,7 @@ pub use discover::{
     BrowseStarter, Candidate, Discovery, DiscoverySnapshot, DiscoveryState, FoundService,
     DISCOVERY_IDLE_STOP, DISCOVERY_RECHECK,
 };
-pub use error::{ErrorBody, ErrorCode, ServerError};
+pub use error::{AlarmUpstreamError, ErrorBody, ErrorCode, ServerError};
 pub use firewall::{
     add_command, encode_command, evaluate, firewall_rule, firewall_rules, firewall_status,
     is_valid_identifier, probe_script, quote_powershell_literal, read_firewall, remove_command,

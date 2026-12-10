@@ -48,14 +48,17 @@ use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::WebSocketStream;
 use url::{Host, Url};
 
+use crate::alarm_server::client::HistoryQuery as AlarmHistoryQuery;
 use crate::alarm_server::mirror::MirrorEvent;
+use crate::alarm_server::relay::{AlarmHistory, AlarmServerStatus};
 use crate::api::{IdentityResponse, ServerEvent, StatusResponse};
 use crate::client::{AlarmEvents, EventStream, ServerClient, ValueStream};
 use crate::error::{ErrorBody, ErrorCode, ServerError};
 use crate::http::{
-    ALARMS_STREAM_PATH, CLOSE_UNKNOWN_TERMINAL, EVENTS_PATH, HUB_CATALOG_PATH, HUB_READ_PATH,
-    IDENTITY_PATH, SEND_TIMEOUT, STATUS_PATH, TAGOUT_CHECK_PATH, TAGOUT_HISTORY_PATH, TAGOUT_PATH,
-    TAGOUT_PLACE_PATH, TAGOUT_REMOVE_PATH, VALUES_PATH, WRITES_PATH,
+    ALARMS_HISTORY_PATH, ALARMS_STATUS_PATH, ALARMS_STREAM_PATH, CLOSE_UNKNOWN_TERMINAL,
+    EVENTS_PATH, HUB_CATALOG_PATH, HUB_READ_PATH, IDENTITY_PATH, SEND_TIMEOUT, STATUS_PATH,
+    TAGOUT_CHECK_PATH, TAGOUT_HISTORY_PATH, TAGOUT_PATH, TAGOUT_PLACE_PATH, TAGOUT_REMOVE_PATH,
+    VALUES_PATH, WRITES_PATH,
 };
 use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
 use crate::ids::ServiceId;
@@ -334,6 +337,24 @@ impl ServerClient for HttpClient {
         Ok(HttpAlarms {
             stream: Some(stream),
         })
+    }
+
+    async fn alarm_history(&self, query: &AlarmHistoryQuery) -> Result<AlarmHistory, ServerError> {
+        let mut url = self.url(ALARMS_HISTORY_PATH);
+        let pairs = query.pairs();
+        if !pairs.is_empty() {
+            url.query_pairs_mut().extend_pairs(pairs);
+        }
+        self.keyed(reqwest::Method::GET, url, None::<&()>).await
+    }
+
+    async fn alarm_status(&self) -> Result<AlarmServerStatus, ServerError> {
+        self.keyed(
+            reqwest::Method::GET,
+            self.url(ALARMS_STATUS_PATH),
+            None::<&()>,
+        )
+        .await
     }
 
     /// The identity is checked first (unsent on failure). After the request

@@ -2,14 +2,20 @@
 //! (#480 P6b-1b): the stream plays one script per WebSocket (the last one
 //! repeats), and the definitions answer the version every snapshot names
 //! (`a1` with `ackMode` `none`). Shaped like the mirror's unit-test fake.
+//!
+//! The relays (#480 P6b-1b-2b): the history and `status/detail` answer
+//! the read key only ([`READ_KEY`], else 401); the history refuses
+//! `limit=0` with a 400 like upstream. Any other request is recorded with
+//! its headers ([`FakeAlarmServer::relayed`]) and answered 200.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, Request, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -30,10 +36,23 @@ pub enum Step {
     Wait(u64),
 }
 
+/// A request the fake answered with its fallback (the session relays).
+#[derive(Debug, Clone)]
+pub struct Relayed {
+    pub method: String,
+    pub path: String,
+    pub authorization: Option<String>,
+    pub banto_client: Option<String>,
+    pub body: Vec<u8>,
+}
+
 #[derive(Debug, Default)]
 struct Inner {
     connections: Mutex<VecDeque<Vec<Step>>>,
     upgrades: AtomicUsize,
+    relayed: Mutex<Vec<Relayed>>,
+    history_queries: Mutex<Vec<String>>,
+    not_applied: AtomicBool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -49,6 +68,21 @@ impl FakeAlarmServer {
         self.0.upgrades.load(Ordering::SeqCst)
     }
 
+    /// Makes the definitions answer 404 `not_applied` from now.
+    pub fn set_not_applied(&self) {
+        self.0.not_applied.store(true, Ordering::SeqCst);
+    }
+
+    /// The requests the fallback answered, in order.
+    pub fn relayed(&self) -> Vec<Relayed> {
+        self.0.relayed.lock().unwrap().clone()
+    }
+
+    /// The query strings of the history requests, in order.
+    pub fn history_queries(&self) -> Vec<String> {
+        self.0.history_queries.lock().unwrap().clone()
+    }
+
     /// Serves on loopback; the URL to configure.
     pub async fn serve(&self) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -56,6 +90,9 @@ impl FakeAlarmServer {
         let router = Router::new()
             .route("/api/v1/alarms/stream", get(stream))
             .route("/api/v1/definitions/{hub_id}", get(definitions))
+            .route("/api/v1/alarms/history", get(history))
+            .route("/api/v1/status/detail", get(status_detail))
+            .fallback(record)
             .with_state(self.clone());
         tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
@@ -64,7 +101,107 @@ impl FakeAlarmServer {
     }
 }
 
-async fn definitions(Path(hub_id): Path<String>) -> Response {
+/// The history's history id.
+pub const HISTORY_ID: &str = "hist-1";
+
+fn read_key_refused(headers: &HeaderMap) -> Option<Response> {
+    let expected = format!("Bearer {READ_KEY}");
+    let given = headers.get("authorization").and_then(|v| v.to_str().ok());
+    (given != Some(expected.as_str())).then(|| {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "kind": "unauthorized" })),
+        )
+            .into_response()
+    })
+}
+
+async fn history(
+    State(fake): State<FakeAlarmServer>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    if let Some(refused) = read_key_refused(&headers) {
+        return refused;
+    }
+    let query = query.unwrap_or_default();
+    fake.0.history_queries.lock().unwrap().push(query.clone());
+    if query.split('&').any(|pair| pair == "limit=0") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(
+                json!({ "kind": "bad_request", "message": "limit must be 1..=1000",
+                         "field": "limit" }),
+            ),
+        )
+            .into_response();
+    }
+    Json(json!({
+        "history_id": HISTORY_ID,
+        "events": [{ "seq": 12, "event_id": "e12", "wall_time_ms": 1000,
+                     "observed_time_ms": 999, "source": "engine", "hub_id": "hub-x",
+                     "kind": "acked", "alarm_id": "a1", "occurrence": "o1",
+                     "recurrence": 2, "actor": "op1", "project_id": PROJECT,
+                     "project_revision": 1, "detail": { "note": "n" },
+                     "upstream_only": "dropped" }],
+        "next_before": 12,
+        "unknown_top": true
+    }))
+    .into_response()
+}
+
+async fn status_detail(headers: HeaderMap) -> Response {
+    if let Some(refused) = read_key_refused(&headers) {
+        return refused;
+    }
+    Json(json!({
+        "version": "0.1.0", "hub_id": "hub-x", "history_id": HISTORY_ID,
+        "session": { "id": "s1", "generation": 1 },
+        "engine": { "state": "running" },
+        "hub": { "connection": "connected", "observed_hub_id": "hub-x",
+                 "hub_id_matches": true },
+        "tls": { "listen": "0.0.0.0:8726", "fingerprint": "AA", "not_after_ms": 5,
+                 "expires_soon": true, "expired": false }
+    }))
+    .into_response()
+}
+
+async fn record(State(fake): State<FakeAlarmServer>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let header = |name: &str| {
+        parts
+            .headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    let body = axum::body::to_bytes(body, 1 << 20)
+        .await
+        .map(|b| b.to_vec())
+        .unwrap_or_default();
+    fake.0.relayed.lock().unwrap().push(Relayed {
+        method: parts.method.to_string(),
+        path: parts.uri.path().to_owned(),
+        authorization: header("authorization"),
+        banto_client: header("x-banto-client"),
+        body,
+    });
+    (
+        StatusCode::OK,
+        [("etag", "\"relayed\"")],
+        Json(json!({ "results": [] })),
+    )
+        .into_response()
+}
+
+async fn definitions(State(fake): State<FakeAlarmServer>, Path(hub_id): Path<String>) -> Response {
+    if fake.0.not_applied.load(Ordering::SeqCst) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "kind": "not_applied", "message": "nothing applied" })),
+        )
+            .into_response();
+    }
     (
         [("etag", "\"e\"")],
         Json(

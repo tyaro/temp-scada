@@ -3,6 +3,10 @@
 //! [`ServerClient::alarms`], in process and over HTTP, against a fake
 //! alarm server.
 //!
+//! The relays of the history and the status (both ways), the Editor's
+//! definitions (in process only) and the connection-id guard of the
+//! session relays come last (#480 P6b-1b-2b).
+//!
 //! The fake runs on real sockets, so these tests use real time with wide
 //! margins (the mirror waits 1 s before it connects again after `resync`).
 
@@ -11,11 +15,12 @@ mod support;
 use std::time::Duration;
 
 use scada_server::{
-    AlarmEvents, ErrorCode, HubLinkState, HubReadError, MirrorEvent, MirrorSnapshot, MirrorState,
-    MirrorStatus, ResyncReason, ServerClient, ServerCore, TerminalAlarms, TerminalClient,
+    AlarmDefinitionsState, AlarmEvents, AlarmHistoryQuery, AlarmSessionToken, ErrorCode,
+    HubLinkState, HubReadError, MirrorEvent, MirrorSnapshot, MirrorState, MirrorStatus,
+    ResyncReason, ServerClient, ServerCore, TerminalAlarms, TerminalClient,
 };
 use serde_json::json;
-use support::alarm::{change, resync, snapshot, FakeAlarmServer, Step, READ_KEY};
+use support::alarm::{change, resync, snapshot, FakeAlarmServer, Step, HISTORY_ID, READ_KEY};
 use support::reader::MockReader;
 use support::{TempProfile, HUB_A, HUB_B};
 
@@ -533,4 +538,403 @@ async fn the_alarm_port_needs_the_key_and_closes_on_revoke() {
     assert_eq!(error.code, ErrorCode::UnknownTerminal);
     let error = client.alarms().await.expect_err("revoked");
     assert_eq!(error.code, ErrorCode::UnknownTerminal);
+}
+
+// ---- the relays (#480 P6b-1b-2b, alarm design §3.1, §3.3, §5.3) ----
+
+/// A loopback URL nothing listens on.
+async fn dead_url() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    url
+}
+
+fn full_query() -> AlarmHistoryQuery {
+    AlarmHistoryQuery {
+        from: Some(1),
+        to: Some(2000),
+        kind: Some("acked".into()),
+        alarm: Some("a1".into()),
+        project: Some("p1".into()),
+        before: Some(99),
+        limit: Some(50),
+    }
+}
+
+two_ways!(the_history_reaches_the_terminal_with_its_ids_and_section_2_fields);
+async fn the_history_reaches_the_terminal_with_its_ids_and_section_2_fields(way: Way) {
+    let fake = FakeAlarmServer::default();
+    let alarm_url = fake.serve().await;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let connection = core
+        .set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set");
+    let client = terminal(way, &core).await;
+
+    let page = client.alarm_history(&full_query()).await.expect("history");
+    assert_eq!(page.connection_id, connection);
+    assert_eq!(page.history_id, HISTORY_ID);
+    assert_eq!(page.next_before, Some(12));
+    let row = &page.events[0];
+    assert_eq!(
+        (row.seq, row.kind.as_str(), row.actor.as_deref()),
+        (12, "acked", Some("op1"))
+    );
+    assert_eq!(row.project_id.as_deref(), Some("p1"));
+    assert_eq!(row.detail, json!({ "note": "n" }));
+    let encoded = serde_json::to_string(&page).unwrap();
+    assert!(!encoded.contains("upstream_only"), "{encoded}");
+    assert!(!encoded.contains("unknown_top"), "{encoded}");
+
+    let queries = fake.history_queries();
+    for pair in [
+        "from=1",
+        "to=2000",
+        "kind=acked",
+        "alarm=a1",
+        "project=p1",
+        "before=99",
+        "limit=50",
+    ] {
+        assert!(queries[0].split('&').any(|p| p == pair), "{queries:?}");
+    }
+}
+
+two_ways!(an_upstream_400_of_the_history_comes_back_as_it_came);
+async fn an_upstream_400_of_the_history_comes_back_as_it_came(way: Way) {
+    let fake = FakeAlarmServer::default();
+    let alarm_url = fake.serve().await;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    core.set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set");
+    let client = terminal(way, &core).await;
+
+    let query = AlarmHistoryQuery {
+        limit: Some(0),
+        ..AlarmHistoryQuery::default()
+    };
+    let error = client.alarm_history(&query).await.expect_err("400");
+    assert_eq!(error.code, ErrorCode::AlarmRejected);
+    let upstream = error.upstream.expect("the upstream answer");
+    assert_eq!(upstream.status, 400);
+    assert_eq!(
+        upstream.body,
+        json!({ "kind": "bad_request", "message": "limit must be 1..=1000", "field": "limit" })
+    );
+}
+
+#[tokio::test]
+async fn the_history_route_keeps_the_upstream_status_and_refuses_unknown_fields() {
+    let fake = FakeAlarmServer::default();
+    let alarm_url = fake.serve().await;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    core.set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set");
+    let url = support::serve(&core).await;
+    let registered = support::register(&core, &url, "history").await;
+    let http = reqwest::Client::new();
+    let get = |query: &str| {
+        http.get(format!("{url}/api/v1/alarms/history?{query}"))
+            .bearer_auth(registered.terminal_key.as_str())
+            .send()
+    };
+
+    let response = get("limit=0").await.expect("answer");
+    assert_eq!(response.status().as_u16(), 400);
+    let body: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "alarm_rejected");
+    assert_eq!(body["error"]["upstream"]["body"]["field"], "limit");
+
+    let response = get("shelved=1").await.expect("answer");
+    assert_eq!(response.status().as_u16(), 400);
+    let body: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "invalid_request");
+    assert!(fake
+        .history_queries()
+        .iter()
+        .all(|q| !q.contains("shelved")));
+
+    let response = http
+        .get(format!("{url}/api/v1/alarms/history"))
+        .send()
+        .await
+        .expect("answer");
+    assert_eq!(response.status().as_u16(), 401);
+}
+
+two_ways!(a_refused_read_key_is_alarm_key_invalid);
+async fn a_refused_read_key_is_alarm_key_invalid(way: Way) {
+    let fake = FakeAlarmServer::default();
+    let alarm_url = fake.serve().await;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    core.set_alarm_server(&alarm_url, None, "al_not_the_read_key")
+        .expect("set");
+    let client = terminal(way, &core).await;
+
+    let error = client
+        .alarm_history(&AlarmHistoryQuery::default())
+        .await
+        .expect_err("401");
+    assert_eq!(error.code, ErrorCode::AlarmKeyInvalid);
+    assert!(error.upstream.is_none());
+    let status = client.alarm_status().await.expect("status");
+    assert!(status.detail.is_none());
+    assert_eq!(
+        status.detail_error.map(|e| e.code),
+        Some(ErrorCode::AlarmKeyInvalid)
+    );
+}
+
+two_ways!(without_a_setting_the_relays_are_alarm_not_configured);
+async fn without_a_setting_the_relays_are_alarm_not_configured(way: Way) {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let client = terminal(way, &core).await;
+
+    let error = client
+        .alarm_history(&AlarmHistoryQuery::default())
+        .await
+        .expect_err("not configured");
+    assert_eq!(error.code, ErrorCode::AlarmNotConfigured);
+    let status = client.alarm_status().await.expect("status");
+    assert_eq!(status.mirror.state, MirrorState::NotConfigured);
+    assert_eq!(status.connection_id, None);
+    assert!(status.detail.is_none());
+    assert_eq!(
+        status.detail_error.map(|e| e.code),
+        Some(ErrorCode::AlarmNotConfigured)
+    );
+}
+
+two_ways!(the_status_has_the_mirror_state_and_the_upstream_detail);
+async fn the_status_has_the_mirror_state_and_the_upstream_detail(way: Way) {
+    let fake = FakeAlarmServer::default();
+    let alarm_url = fake.serve().await;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let connection = core
+        .set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set");
+    let client = terminal(way, &core).await;
+
+    let status = tokio::time::timeout(WAIT, async {
+        loop {
+            let status = client.alarm_status().await.expect("status");
+            if status.mirror.connection_id == Some(connection) {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the mirror follows the setting in time");
+    assert_ne!(status.mirror.state, MirrorState::NotConfigured);
+    assert_eq!(status.connection_id, Some(connection));
+    assert!(status.detail_error.is_none(), "{:?}", status.detail_error);
+    let detail = status.detail.expect("detail");
+    assert_eq!(detail.history_id, HISTORY_ID);
+    assert_eq!(detail.engine.state, scada_server::AlarmEngineState::Running);
+    assert_eq!(detail.hub.and_then(|h| h.hub_id_matches), Some(true));
+    let tls = detail.tls.expect("tls");
+    assert!(tls.expires_soon && !tls.expired);
+}
+
+two_ways!(an_unreachable_alarm_server_leaves_the_state_without_detail);
+async fn an_unreachable_alarm_server_leaves_the_state_without_detail(way: Way) {
+    let alarm_url = dead_url().await;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let connection = core
+        .set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set");
+    let client = terminal(way, &core).await;
+
+    let status = client.alarm_status().await.expect("the call succeeds");
+    assert_eq!(status.connection_id, Some(connection));
+    assert!(status.detail.is_none());
+    assert_eq!(
+        status.detail_error.map(|e| e.code),
+        Some(ErrorCode::AlarmUnreachable)
+    );
+    let error = client
+        .alarm_history(&AlarmHistoryQuery::default())
+        .await
+        .expect_err("unreachable");
+    assert_eq!(error.code, ErrorCode::AlarmUnreachable);
+}
+
+// ---- the definitions: the Editor's, in process only (§3.1) ----
+
+#[tokio::test]
+async fn the_editor_reads_the_applied_version_with_its_etag_and_connection() {
+    let fake = FakeAlarmServer::default();
+    let alarm_url = fake.serve().await;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let _hub = connected(&core).await;
+    let connection = core
+        .set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set");
+
+    let read = core
+        .client()
+        .alarm_definitions()
+        .await
+        .expect("definitions");
+    assert_eq!(read.connection_id, connection);
+    assert_eq!(read.hub_id, HUB_A);
+    match read.state {
+        AlarmDefinitionsState::Applied(version) => {
+            assert_eq!(
+                (
+                    version.project_id.as_str(),
+                    version.revision,
+                    version.hash.as_str()
+                ),
+                ("p1", 1, "h1")
+            );
+            assert_eq!(version.etag, "\"e\"");
+            assert_eq!(version.definitions.len(), 1);
+        }
+        other => panic!("not applied: {other:?}"),
+    }
+
+    fake.set_not_applied();
+    let read = TerminalClient::Embedded(core.client())
+        .alarm_definitions()
+        .await
+        .expect("definitions");
+    assert_eq!(read.state, AlarmDefinitionsState::NotApplied);
+    assert_eq!(read.connection_id, connection);
+}
+
+#[tokio::test]
+async fn a_shared_terminal_has_no_way_to_the_definitions() {
+    let fake = FakeAlarmServer::default();
+    let alarm_url = fake.serve().await;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let _hub = connected(&core).await;
+    core.set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set");
+    let client = terminal(Way::Http, &core).await;
+    let error = client.alarm_definitions().await.expect_err("shared");
+    assert_eq!(error.code, ErrorCode::NotEmbedded);
+
+    let url = support::serve(&core).await;
+    let registered = support::register(&core, &url, "defs").await;
+    let http = reqwest::Client::new();
+    for path in [
+        "/api/v1/alarms/definitions",
+        &format!("/api/v1/definitions/{HUB_A}"),
+    ] {
+        let response = http
+            .get(format!("{url}{path}"))
+            .bearer_auth(registered.terminal_key.as_str())
+            .send()
+            .await
+            .expect("answer");
+        assert_eq!(response.status().as_u16(), 404, "{path}");
+    }
+}
+
+// ---- the connection-id guard of the session relays (§3.3) ----
+
+const TOKEN: &str = "banto_session_token_secret_0123";
+
+#[tokio::test]
+async fn a_stale_connection_id_sends_nothing_to_the_alarm_server() {
+    let fake = FakeAlarmServer::default();
+    let alarm_url = fake.serve().await;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let token = AlarmSessionToken::new(TOKEN).expect("token");
+    assert!(!format!("{token:?}").contains(TOKEN));
+
+    let old = core
+        .set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set");
+    let current = core
+        .set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set again");
+    assert_ne!(old, current);
+    let error = core
+        .relay_alarm_session(
+            old,
+            "POST",
+            "/api/v1/alarms/ack",
+            &token,
+            Some(b"{}".to_vec()),
+        )
+        .await
+        .expect_err("stale");
+    assert_eq!(error.code, ErrorCode::AlarmConnectionChanged);
+    assert!(!format!("{error} {error:?}").contains(TOKEN));
+
+    core.clear_alarm_server();
+    let error = core
+        .relay_alarm_session(current, "POST", "/api/v1/alarms/ack", &token, None)
+        .await
+        .expect_err("removed");
+    assert_eq!(error.code, ErrorCode::AlarmConnectionChanged);
+    assert!(fake.relayed().is_empty(), "{:?}", fake.relayed());
+}
+
+#[tokio::test]
+async fn the_current_connection_id_relays_with_the_token_and_the_banto_marker() {
+    let fake = FakeAlarmServer::default();
+    let alarm_url = fake.serve().await;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let token = AlarmSessionToken::new(TOKEN).expect("token");
+    let current = core
+        .set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set");
+
+    let body = br#"{"items":[{"id":"a1","occurrence":"o1","recurrence":1}]}"#.to_vec();
+    let answer = core
+        .relay_alarm_session(
+            current,
+            "POST",
+            "/api/v1/alarms/ack",
+            &token,
+            Some(body.clone()),
+        )
+        .await
+        .expect("relayed");
+    assert_eq!(answer.status, 200);
+    assert_eq!(answer.etag.as_deref(), Some("\"relayed\""));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&answer.body).unwrap(),
+        json!({ "results": [] })
+    );
+    let relayed = fake.relayed();
+    assert_eq!(relayed.len(), 1);
+    let request = &relayed[0];
+    assert_eq!(
+        (request.method.as_str(), request.path.as_str()),
+        ("POST", "/api/v1/alarms/ack")
+    );
+    assert_eq!(
+        request.authorization.as_deref(),
+        Some(&*format!("Bearer {TOKEN}"))
+    );
+    assert_eq!(request.banto_client.as_deref(), Some("banto"));
+    assert_eq!(request.body, body);
+
+    // An alarm server that does not answer: the error does not name the token.
+    let dead = core
+        .set_alarm_server(&dead_url().await, None, READ_KEY)
+        .expect("set");
+    let error = core
+        .relay_alarm_session(dead, "POST", "/api/v1/alarms/ack", &token, None)
+        .await
+        .expect_err("unreachable");
+    assert_eq!(error.code, ErrorCode::AlarmUnreachable);
+    assert!(!format!("{error} {error:?}").contains(TOKEN));
 }

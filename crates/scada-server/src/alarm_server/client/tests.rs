@@ -280,6 +280,7 @@ fn the_key_is_never_shown() {
             status: 400,
             kind: "bad_request".into(),
             message: Some("x".into()),
+            extra: serde_json::Map::new(),
         },
         AlarmClientError::Malformed("x".into()),
     ] {
@@ -453,6 +454,7 @@ async fn another_upstream_error_is_kept_as_it_came() {
             status: 404,
             kind: "not_found".into(),
             message: Some("fake".into()),
+            extra: serde_json::Map::new(),
         }
     );
 }
