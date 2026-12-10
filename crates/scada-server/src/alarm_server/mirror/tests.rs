@@ -52,6 +52,8 @@ struct Script {
     /// One answer per `GET`; the last one repeats (`NotApplied` before any).
     definitions: VecDeque<Defs>,
     last_definitions: Option<Defs>,
+    /// How long every `GET` waits before it answers.
+    definitions_delay_ms: u64,
 }
 
 #[derive(Clone, Default)]
@@ -100,13 +102,17 @@ async fn definitions(State(fake): State<Fake>, uri: Uri) -> Response {
         "only the definitions of the snapshot's Hub are read"
     );
     fake.0.gets.fetch_add(1, Ordering::SeqCst);
-    let defs = {
+    let (defs, delay) = {
         let mut script = fake.0.script.lock().unwrap();
         if let Some(defs) = script.definitions.pop_front() {
             script.last_definitions = Some(defs);
         }
-        script.last_definitions.clone().unwrap_or(Defs::NotApplied)
+        (
+            script.last_definitions.clone().unwrap_or(Defs::NotApplied),
+            script.definitions_delay_ms,
+        )
     };
+    tokio::time::sleep(Duration::from_millis(delay)).await;
     match defs {
         Defs::Applied(project, revision, hash, definitions) => (
             [("etag", "\"e\"")],
@@ -519,6 +525,65 @@ async fn a_snapshot_of_another_hub_is_never_published() {
     };
     assert!(!state.has_mirror && !state.current);
     assert!(h.mirror.snapshot().is_none());
+}
+
+#[tokio::test]
+async fn a_hub_change_while_the_definitions_are_read_is_not_published() {
+    let fake = Fake::default();
+    fake.script(|s| {
+        s.connections.push_back(vec![snap(1, "s1", 5, None)]);
+        s.definitions_delay_ms = 600;
+    });
+    let h = Harness::start(fake, timing(), Some(HUB)).await;
+    let mut sub = h.mirror.subscribe();
+    h.configure();
+    // The snapshot passed the Hub check; its GET is still pending.
+    tokio::time::timeout(WAIT, async {
+        while h.fake.gets() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    h.hub.send(Some("hub-2".into())).unwrap();
+    let seen = until(&mut sub, is_state(MirrorState::AlarmHubMismatch)).await;
+    assert!(!seen.iter().any(is_snapshot), "{seen:#?}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(h.mirror.snapshot().is_none());
+}
+
+#[tokio::test]
+async fn a_hub_change_drops_a_kept_mirror_while_halted() {
+    let fake = Fake::default();
+    fake.script(|s| {
+        s.connections
+            .push_back(vec![snap(1, "s1", 5, None), Step::Close(1008)])
+    });
+    let h = Harness::start(fake, timing(), Some(HUB)).await;
+    let mut sub = h.mirror.subscribe();
+    h.configure();
+    until(&mut sub, is_state(MirrorState::AlarmKeyInvalid)).await;
+    let before = h.mirror.status();
+    assert!(before.has_mirror && !before.current);
+
+    // Halted: no session watches the Hub, the mirror still goes.
+    h.hub.send(Some("hub-2".into())).unwrap();
+    let seen = until(
+        &mut sub,
+        |e| matches!(e, MirrorEvent::State(s) if !s.has_mirror),
+    )
+    .await;
+    let MirrorEvent::State(state) = seen.last().unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(
+        state.state,
+        MirrorState::AlarmKeyInvalid,
+        "the reason stays"
+    );
+    assert!(state.mirror_generation > before.mirror_generation);
+    assert!(h.mirror.snapshot().is_none());
+    assert_eq!(h.fake.upgrades(), 1, "still halted");
 }
 
 // ---- the key ----

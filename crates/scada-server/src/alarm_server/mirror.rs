@@ -396,6 +396,22 @@ impl Shared {
         inner.send_status();
     }
 
+    /// The relayed Hub changed while no session watches it (reconnecting,
+    /// halted): a kept mirror of another Hub is dropped. The state and its
+    /// reason stay; the session sets its own when it sees the change.
+    fn discard_foreign(&self, hub: &watch::Receiver<Option<String>>) {
+        let mut inner = self.lock();
+        let Some(mirror) = inner.mirror.as_ref() else {
+            return;
+        };
+        if mirror_hub_mismatch(mirror.hub_id.as_deref(), hub).is_none() {
+            return;
+        }
+        inner.mirror = None;
+        inner.status.mirror_generation += 1;
+        inner.send_status();
+    }
+
     /// A frame came (not published: the time goes out with the next state).
     fn touch(&self) {
         self.lock().status.last_received_ms = Some(now_ms());
@@ -545,6 +561,8 @@ enum Next {
 
 /// The applied version the published mirror names, and its `ackMode`s.
 struct Live {
+    /// The snapshot's Hub, checked again whenever the relayed Hub changes.
+    hub_id: Option<String>,
     applied: Option<AppliedDefinitions>,
     acks: AckModes,
 }
@@ -557,6 +575,7 @@ async fn run(
 ) {
     loop {
         let setting = config.borrow_and_update().clone();
+        let hub_watch = hub.clone();
         let work = async {
             match setting {
                 None => shared.reset(None, MirrorState::NotConfigured),
@@ -570,8 +589,18 @@ async fn run(
         tokio::select! {
             changed = config.changed() => if changed.is_err() { return },
             () = work => {}
+            () = watch_hub(&shared, hub_watch) => {}
         }
     }
+}
+
+/// Drops a kept mirror of another Hub whenever the relayed Hub changes,
+/// also while no WebSocket is open (between tries, or halted).
+async fn watch_hub(shared: &Shared, mut hub: watch::Receiver<Option<String>>) {
+    while hub.changed().await.is_ok() {
+        shared.discard_foreign(&hub);
+    }
+    std::future::pending::<()>().await;
 }
 
 /// Keeps one setting's stream until it halts (the caller drops it on a new
@@ -630,7 +659,10 @@ async fn session(
                     hub_open = false;
                     continue;
                 }
-                if let Some(reason) = live.as_ref().and_then(|_| hub_mismatch(shared, hub)) {
+                if let Some(reason) = live
+                    .as_ref()
+                    .and_then(|live| mirror_hub_mismatch(live.hub_id.as_deref(), hub))
+                {
                     shared.drop_mirror(MirrorState::AlarmHubMismatch, reason);
                     return Next::AfterHubChange;
                 }
@@ -663,10 +695,20 @@ async fn session(
                     Ok(acks) => acks,
                     Err(next) => return next,
                 };
+                // The Hub may have changed while the definitions were read.
+                if let Some(reason) = snapshot_hub_mismatch(&snapshot, hub) {
+                    shared.drop_mirror(MirrorState::AlarmHubMismatch, reason);
+                    return Next::AfterHubChange;
+                }
                 order.snapshot(&snapshot);
                 let applied = snapshot.applied.clone();
+                let hub_id = snapshot.hub_id.clone();
                 shared.publish_snapshot(id, *snapshot, &acks);
-                live = Some(Live { applied, acks });
+                live = Some(Live {
+                    hub_id,
+                    applied,
+                    acks,
+                });
                 delay.reset();
                 continue;
             }
@@ -682,21 +724,19 @@ async fn session(
                             .as_ref()
                             .is_some_and(|a| same_version(a, applied))
                         {
-                            let hub_id =
-                                shared.lock().mirror.as_ref().and_then(|m| m.hub_id.clone());
-                            match read_acks(
-                                shared,
-                                client,
-                                &hub_id.unwrap_or_default(),
-                                Some(applied),
-                            )
-                            .await
-                            {
+                            let hub_id = now.hub_id.clone().unwrap_or_default();
+                            match read_acks(shared, client, &hub_id, Some(applied)).await {
                                 Ok(acks) => {
                                     now.acks = acks;
                                     now.applied = Some(applied.clone());
                                 }
                                 Err(next) => return next,
+                            }
+                            // The Hub may have changed while the definitions
+                            // were read.
+                            if let Some(reason) = mirror_hub_mismatch(now.hub_id.as_deref(), hub) {
+                                shared.drop_mirror(MirrorState::AlarmHubMismatch, reason);
+                                return Next::AfterHubChange;
                             }
                         }
                     }
@@ -803,11 +843,14 @@ fn snapshot_hub_mismatch(
     }
 }
 
-/// After the Hub's id changed: whether the published mirror still matches.
-fn hub_mismatch(shared: &Shared, hub: &watch::Receiver<Option<String>>) -> Option<String> {
-    let mirror_hub = shared.lock().mirror.as_ref()?.hub_id.clone();
+/// After the Hub's id changed: whether a mirror of `mirror_hub` still
+/// matches.
+fn mirror_hub_mismatch(
+    mirror_hub: Option<&str>,
+    hub: &watch::Receiver<Option<String>>,
+) -> Option<String> {
     let relayed = hub.borrow().clone();
-    match (mirror_hub.as_deref(), relayed.as_deref()) {
+    match (mirror_hub, relayed.as_deref()) {
         (Some(a), Some(b)) if same_hub_id(a, b) => None,
         (alarm, relayed) => Some(format!(
             "the Hub changed: the alarm server is for {}, the server relays {}",
