@@ -115,7 +115,8 @@ export function gateRecheckAnswerText(status: ProvisionalGateStatus): string {
     case "running":
       return "確かめ直しました: 警報サーバーに未適用のため、暫定 Engine で判定しています。";
     case "alarmServer":
-      return "確かめ直しました: 警報サーバーが判定しています。";
+      // 警報の元の選択であって、今回の確かめの成功ではない（#552 オーナー）。
+      return "確かめ直しました: 警報の元は警報サーバーです。";
     default:
       return "確かめ直しました: 警報サーバーの設定が無いため、暫定 Engine で判定しています。";
   }
@@ -247,10 +248,14 @@ export function createGateRecheck(options: {
         if (mine !== generation) return;
         // 押した後に知らせが届いていれば、扱いはそれに任せる（host は答える前に
         // 同じ扱いを知らせるので、答えのほうが古いことがある）。
-        if (heard === heardAtStart) options.adopt(status);
+        // 古い答えは文にも使わない（知らせの扱いと食い違わせない、#552 オーナー）。
+        const fresh = heard === heardAtStart;
+        if (fresh) options.adopt(status);
         options.shown({
           busy: false,
-          text: gateRecheckAnswerText(status),
+          text: fresh
+            ? gateRecheckAnswerText(status)
+            : "確かめ直しました。表示は届いた最新の扱いです。",
           failed: false,
         });
       } catch (error) {

@@ -104,6 +104,13 @@ describe("暫定 Engine の扱いの表示（#480 P6b-5b）", () => {
     expect(provisionalGateView(status("running"))).toBeNull();
     expect(provisionalGateView(status("notConfigured"))).toBeNull();
     expect(provisionalGateView(status("alarmServer"))).toBeNull();
+    // 警報の元の選択だけ: 判定を確かめたとは言わない（#552 オーナー）。
+    expect(gateRecheckAnswerText(status("alarmServer"))).toBe(
+      "確かめ直しました: 警報の元は警報サーバーです。",
+    );
+    expect(gateRecheckAnswerText(status("alarmServer"))).not.toContain(
+      "判定しています",
+    );
     expect(provisionalGateView(null)).toBeNull();
     expect(provisionalGateView(undefined)).toBeNull();
   });
@@ -283,6 +290,10 @@ describe("gate の見張りと確かめ直し", () => {
     fake.answer(status("running"));
     await run;
     expect(adopt).not.toHaveBeenCalled();
+    // 古い答えは文にも使わない（#552 オーナー）。
+    const text = shown.mock.calls.at(-1)?.[0].text as string;
+    expect(text).not.toContain("暫定 Engine で判定");
+    expect(text).toContain("最新の扱い");
 
     const late = recheck.run();
     recheck.reset();
