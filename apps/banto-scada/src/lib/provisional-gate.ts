@@ -231,10 +231,12 @@ export function createGateRecheck(options: {
   let generation = 0;
   let busy = false;
   let heard = 0;
+  let latest: ProvisionalGateStatus | null = null;
   return {
     /** event で扱いが変わった（答えより新しいかもしれない）。 */
-    heard() {
+    heard(status: ProvisionalGateStatus | null) {
       heard += 1;
+      latest = status;
     },
     async run(): Promise<void> {
       const port = options.port();
@@ -248,14 +250,13 @@ export function createGateRecheck(options: {
         if (mine !== generation) return;
         // 押した後に知らせが届いていれば、扱いはそれに任せる（host は答える前に
         // 同じ扱いを知らせるので、答えのほうが古いことがある）。
-        // 古い答えは文にも使わない（知らせの扱いと食い違わせない、#552 オーナー）。
+        // 古い答えは文にも使わず、取り込んだ最新の扱い（届いた知らせ）から文を
+        // 作る。扱いと文を食い違わせない（#552 オーナー）。
         const fresh = heard === heardAtStart;
         if (fresh) options.adopt(status);
         options.shown({
           busy: false,
-          text: fresh
-            ? gateRecheckAnswerText(status)
-            : "確かめ直しました。表示は届いた最新の扱いです。",
+          text: gateRecheckAnswerText(fresh || !latest ? status : latest),
           failed: false,
         });
       } catch (error) {

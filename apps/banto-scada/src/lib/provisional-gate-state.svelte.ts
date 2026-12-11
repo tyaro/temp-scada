@@ -36,7 +36,7 @@ export function createProvisionalGateState(
     const current = port();
     if (!current) return;
     const stop = followProvisionalGate(current, (next) => {
-      recheck.heard();
+      recheck.heard(next);
       status = next;
     });
     return () => {

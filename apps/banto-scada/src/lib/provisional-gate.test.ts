@@ -286,14 +286,14 @@ describe("gate の見張りと確かめ直し", () => {
     const shown = vi.fn();
     const recheck = createGateRecheck({ port: () => fake.port, adopt, shown });
     const run = recheck.run();
-    recheck.heard();
+    recheck.heard(status("pendingUnverified", "unknown_hub"));
     fake.answer(status("running"));
     await run;
     expect(adopt).not.toHaveBeenCalled();
-    // 古い答えは文にも使わない（#552 オーナー）。
+    // 古い答えは文にも使わず、届いた最新の扱いから作る（#552 オーナー）。
     const text = shown.mock.calls.at(-1)?.[0].text as string;
     expect(text).not.toContain("暫定 Engine で判定");
-    expect(text).toContain("最新の扱い");
+    expect(text).toContain("切替保留・判定状態未確認");
 
     const late = recheck.run();
     recheck.reset();
