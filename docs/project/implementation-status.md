@@ -86,6 +86,8 @@ server の承認待ちと承認の小窓（段階 3 A3、2026-12-09、[設計](.
 
 案 A 段階 1〜3 の実機の受入（2026-12-10、[記録](case-a-stage3-acceptance.md) §4）: 実機の Windows 2 台（A と Hyper-V の VM の B）で、承認による登録・締め出し・失効、B の読取りの server の中継と server 経由の書込み（Editor でも中継する E1、E2 の表示）、A を止めたときに B が書けないこと、札が B に効くことを確かめて合格。段 29〜31（札の控えからの復元と照合待ちの掛け直し）と mDNS の探索（B の網がパブリック）は未実施。
 
+警報サーバー連携の実機の受入の手順と記録の様式（#480 P6b-6、2026-12-11、[手順と記録](p6b-alarm-server-acceptance.md)）: 設計 §8 の 13 項目と P6b-5 の暫定 Engine の扱い・切替・共有の端末への配信、競合の段を 43 段にまとめた。**実機の受入は未実施**（手順のみ）。
+
 札掛けの書込みの検査 T2a（#315、2026-12-08、[設計](../design/runtime/equipment-tagout.md) §10 の「T2a で決めたこと」）: server の復元の入口（置き場の印 `tagout.restore`、Editor の `server_tagout_restore`。印がある間は再起動しても照合済みまで `tag_unknown`、#490）、端末の host が機器と書込先を解決した後に server の `tagout/check` へ問い合わせ、`tagged_out`（札を添える）・`tag_unknown`（届かない・時間切れ）で送らずに拒む検査、一括の `tagged_out` は次の行へ・`tag_unknown` は残りを止める規則を足した（Rust だけ）。`RUNTIME_TAGOUT_ENFORCED` は `false` のままで、Runtime の掛け外し・小窓の文・オーナーの受入の試験と e2e は T2b。
 
 札掛けの書込みの検査 T2b（#315、2026-12-08、[設計](../design/runtime/equipment-tagout.md) §10 の「T2b で決めたこと」。T2 はこれで完了）: Runtime の札の掛け外しを有効にし（`RUNTIME_TAGOUT_ENFORCED` を消した）、小窓・一覧の注記を §7 の文にした。`operation_view` が書込みと同じ札の検査を割付の外部名ごとに行い、確認の小窓の前に札の行（`tagged_out` と札）・server を使えない理由（`tag_unknown` と `tagUnknownCause`）を出す。書込みの答え・一括の行に札の中身と元の理由を出す。応答を失った掛け外しは小窓を開き直しても送り直さない。オーナーの受入の試験（2 台の端末での 3 経路の送信 0 件、server を使えないとき、別 Project の共通の書込先、#505 の掛け直し、scada-server core §6 の (1)〜(4)）と e2e を足した。本物の Hub と 2 台の端末では、2026-12-08 に隔離した試験用のタグで機能確認をした（[記録](s9b-5-tagout-two-terminal-acceptance.md) §4）。受入は未完了: B から Hub に届かず、B からの実際の書込みの経路と札による送信の拒否の切り分けは未検証。別の停止の手段が無かったので、現場の受入・供用の判定には使えない。段 32 は、照合待ちの間に画面から札を掛け直す入口が無く不合格（server は受ける）。
