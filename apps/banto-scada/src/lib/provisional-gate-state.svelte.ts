@@ -15,10 +15,12 @@ export interface GateRecheckShown {
 
 /**
  * 窓ごとの暫定 Engine の扱い（#480 P6b-5b）。gate の口を見張り、「確かめ直す」の
- * 状態を持つ。部品の初期化中（`$effect` を張れる所）で作ること。
+ * 状態を持つ。部品の初期化中（`$effect` を張れる所）で作ること。`shared` は共有の
+ * 端末（届いた server の PC の扱いを出す、P6b-5c）で、案内の文が変わる。
  */
 export function createProvisionalGateState(
   port: () => ProvisionalGatePort | undefined,
+  options: { readonly shared?: () => boolean } = {},
 ) {
   let status = $state.raw<ProvisionalGateStatus | null>(null);
   let recheckShown = $state.raw<GateRecheckShown>({
@@ -26,7 +28,9 @@ export function createProvisionalGateState(
     text: null,
     failed: false,
   });
-  const view = $derived(provisionalGateView(status));
+  const view = $derived(
+    provisionalGateView(status, { shared: options.shared?.() ?? false }),
+  );
   const recheck = createGateRecheck({
     port,
     adopt: (next) => (status = next),
@@ -57,6 +61,10 @@ export function createProvisionalGateState(
     },
     get available(): boolean {
       return !!port();
+    },
+    /** 「確かめ直す」を出せる（共有の端末の届いた扱いには無い）。 */
+    get canRecheck(): boolean {
+      return !!port()?.recheck;
     },
     run: () => recheck.run(),
   };

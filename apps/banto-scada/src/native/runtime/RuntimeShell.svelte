@@ -27,6 +27,7 @@
   import { createLiveTrendState } from "../../lib/history/live-trend-state.svelte";
   import { createAlarmFeedController } from "../../lib/alarm-list/alarm-feed-controller.svelte";
   import {
+    deliveredGatePort,
     provisionalGatePort,
     SHARED_PROVISIONAL_TEXT,
   } from "../../lib/provisional-gate";
@@ -169,22 +170,32 @@
   /** A shared terminal keeps no Hub connection: it only reads through its
    * server (PR-R3, terminal connection design §7.1 の 2). */
   let shared = $state(false);
-  // この端末の暫定 Engine の扱い（#480 P6b-5b）。共有の端末では `notConfigured`。
+  // この端末の暫定 Engine の扱い（#480 P6b-5b）。共有の端末は自分の扱いが
+  // `notConfigured` なので、server が届けた server の PC の扱いを出す（P6b-5c、
+  // 文だけで「確かめ直す」は無い）。
   const gatePort = provisionalGatePort(
     (command, args) => invoke(command, args),
     listen,
   );
-  const gate = createProvisionalGateState(() => gatePort);
+  const sharedGatePort = deliveredGatePort(
+    (command, args) => invoke(command, args),
+    listen,
+  );
+  const gate = createProvisionalGateState(
+    () => (shared ? sharedGatePort : gatePort),
+    { shared: () => shared },
+  );
   /** `provisional` の共有の端末は警報を出さず、server の PC へ案内する（§5.1）。 */
   const sharedProvisional = $derived(shared && alarmSource === "provisional");
   const alarms = createAlarmFeedController({
     feed: () => alarmFeed,
     projectId: () => project?.manifest.projectId ?? "",
     onerror: (text) => (message = text),
+    // 切替の保留・警報サーバーの判定（共有の端末では届いた server の PC の扱い）を
+    // 先に出す。何も無ければ、`provisional` の共有の端末は server の PC へ案内する。
     override: () =>
-      sharedProvisional
-        ? SHARED_PROVISIONAL_TEXT
-        : (gate.view?.heading ?? null),
+      gate.view?.heading ??
+      (sharedProvisional ? SHARED_PROVISIONAL_TEXT : null),
   });
   $effect(() => {
     if (project) setAlarmViewProject(project);

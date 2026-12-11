@@ -6,6 +6,7 @@ import {
   alarmSourceRevertRefusalText,
   alarmSourceSwitchRefusalText,
   createGateRecheck,
+  deliveredGatePort,
   followProvisionalGate,
   GATE_JUDGING_TEXT,
   GATE_PENDING_TEXT,
@@ -14,6 +15,7 @@ import {
   heldEngineStatusText,
   provisionalGatePort,
   provisionalGateView,
+  SHARED_GATE_JUDGING_GUIDANCE,
   type ProvisionalGatePort,
 } from "./provisional-gate";
 import type {
@@ -225,7 +227,7 @@ describe("gate の見張りと確かめ直し", () => {
     const listen = vi.fn(async () => () => {});
     const port = provisionalGatePort(invoke, listen);
     expect(await port.current()).toEqual(status("running"));
-    await port.recheck();
+    await port.recheck?.();
     expect(invoke).toHaveBeenLastCalledWith("server_alarm_gate_recheck");
     await port.subscribe(() => {});
     expect(listen).toHaveBeenCalledWith(
@@ -345,5 +347,74 @@ describe("gate の見張りと確かめ直し", () => {
       text: "確かめ直せませんでした（server_stopped）。",
       failed: true,
     });
+  });
+});
+
+describe("共有の端末の届いた扱い（#480 P6b-5c）", () => {
+  it("口は snapshot の status.provisionalGate と届いた知らせを読み、確かめ直しは無い", async () => {
+    const pending = status("pendingUnverified", "alarm_unreachable", true);
+    const invoke = vi.fn(async () => ({
+      gate: status("notConfigured"),
+      status: { alarmSource: "provisional", provisionalGate: pending },
+    }));
+    let handler: ((event: { payload: unknown }) => void) | null = null;
+    const listen = vi.fn(
+      async (_name: string, h: (event: { payload: unknown }) => void) => {
+        handler = h;
+        return () => {};
+      },
+    );
+    const port = deliveredGatePort(invoke, listen as never);
+    expect(port.recheck).toBeUndefined();
+    expect(await port.current()).toEqual(pending);
+    const seen: (ProvisionalGateStatus | null)[] = [];
+    await port.subscribe((s) => seen.push(s));
+    expect(listen).toHaveBeenCalledWith(
+      "server_alarm_delivered_gate",
+      expect.any(Function),
+    );
+    handler!({ payload: null });
+    handler!({ payload: status("running") });
+    expect(seen).toEqual([null, status("running")]);
+    // 古い server（項目が無い）・状態がまだ無い。
+    const old = deliveredGatePort(
+      async () => ({ status: { alarmSource: "provisional" } }),
+      listen as never,
+    );
+    expect(await old.current()).toBeNull();
+    const none = deliveredGatePort(
+      async () => ({ status: null }),
+      listen as never,
+    );
+    expect(await none.current()).toBeNull();
+  });
+
+  it("共有の端末で警報サーバーが判定しているときは、切替を server の PC へ案内する", () => {
+    expect(
+      provisionalGateView(status("alarmServerJudging"), { shared: true }),
+    ).toEqual({
+      kind: "judging",
+      heading: GATE_JUDGING_TEXT,
+      detail: SHARED_GATE_JUDGING_GUIDANCE,
+    });
+    expect(
+      provisionalGateView(status("pendingUnverified", "unknown_hub"), {
+        shared: true,
+      })?.heading,
+    ).toBe(GATE_PENDING_TEXT);
+  });
+
+  it("確かめ直しの無い口では押しても何もしない", async () => {
+    const shown = vi.fn();
+    const recheck = createGateRecheck({
+      port: () => ({
+        current: async () => null,
+        subscribe: async () => () => {},
+      }),
+      adopt: vi.fn(),
+      shown,
+    });
+    await recheck.run();
+    expect(shown).not.toHaveBeenCalled();
   });
 });
