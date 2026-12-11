@@ -317,8 +317,17 @@ impl ServerAlarmFeed {
         if self.awaiting.is_none() {
             self.awaiting = Some(Awaiting::Reconnecting);
         }
+        // The delivered gate is not shown as the current one while cut off:
+        // dropped here, and the next connection's `State` brings it back
+        // (#553 owner).
+        let gate = self
+            .status
+            .as_mut()
+            .and_then(|status| status.provisional_gate.take())
+            .map(|_| None);
         Outcome {
             refetch: true,
+            gate,
             ..Outcome::default()
         }
     }

@@ -175,6 +175,28 @@ fn the_delivered_gate_comes_from_the_state() {
 }
 
 #[test]
+fn a_cut_off_terminal_drops_the_delivered_gate_until_the_next_state() {
+    // Judging received → cut off → reconnected with another gate (#553 owner).
+    let judging = json!({"gate": "alarmServerJudging", "switchPending": false, "reason": null});
+    let pending =
+        json!({"gate": "pendingUnverified", "switchPending": false, "reason": "alarm_unreachable"});
+    let mut terminal = Terminal::default();
+    let got = terminal.on(gated("provisional", judging));
+    assert!(got.gate.expect("changed").is_some());
+    let cut = terminal.feed.disconnected();
+    assert_eq!(cut.gate, Some(None), "not shown as the current one");
+    assert!(terminal
+        .feed
+        .status()
+        .is_some_and(|status| status.provisional_gate.is_none()));
+    // Cut off again: nothing more to drop.
+    assert_eq!(terminal.feed.disconnected().gate, None);
+    let back = terminal.on(gated("provisional", pending.clone()));
+    let gate = back.gate.expect("changed").expect("a gate");
+    assert_eq!(serde_json::to_value(&gate).unwrap(), pending);
+}
+
+#[test]
 fn a_snapshot_replaces_and_a_change_follows_in_order() {
     let mut terminal = Terminal::started(vec![condition("a1", "normal", "o0", 0, "manual")]);
     let view = terminal.feed.view().expect("a mirror");
