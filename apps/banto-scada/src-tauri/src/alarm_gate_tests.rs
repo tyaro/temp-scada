@@ -660,3 +660,41 @@ fn a_stale_check_neither_releases_nor_confirms_a_handover() {
         Some(GateAction::Hold("alarmServerJudging"))
     );
 }
+
+/// A published status reaches the embedded server, which delivers it to
+/// the terminals in the mirror's state (#480 P6b-5c); the windows' event is
+/// unchanged.
+#[test]
+fn a_published_status_reaches_the_embedded_server() {
+    let dir = crate::mode_tests::TempDir::new();
+    let app = tauri::test::mock_builder()
+        .manage(ProvisionalGateState::default())
+        .manage(ServerHost::launch_with(
+            Ok(dir.0.clone()),
+            std::sync::Arc::new(scada_server::MemoryKeyStore::default()),
+            0,
+        ))
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let pending = GateStatus {
+        gate: ProvisionalGate::PendingUnverified,
+        switch_pending: true,
+        reason: Some("alarm_unreachable".into()),
+    };
+    publish(app.handle(), pending.clone());
+    let delivered = tauri::async_runtime::block_on(async {
+        for _ in 0..200 {
+            let status = app
+                .state::<ServerHost>()
+                .alarm_mirror_status_for_tests()
+                .await;
+            if status.provisional_gate.is_some() {
+                return status.provisional_gate;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        None
+    });
+    assert_eq!(delivered, Some(pending));
+    tauri::async_runtime::block_on(app.state::<ServerHost>().stop());
+}

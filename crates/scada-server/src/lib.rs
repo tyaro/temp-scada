@@ -82,7 +82,7 @@ pub use alarm_server::client::{
 pub use alarm_server::jcs::{definitions_hash as alarm_definitions_hash, CanonicalError};
 pub use alarm_server::mirror::{
     MirrorChange, MirrorCondition, MirrorEngineStatus, MirrorEvent, MirrorResync, MirrorSnapshot,
-    MirrorState, MirrorStatus, ResyncReason,
+    MirrorState, MirrorStatus, ProvisionalGate, ProvisionalGateStatus, ResyncReason,
 };
 pub use alarm_server::relay::{
     AlarmAppliedVersion, AlarmDefinitions, AlarmDefinitionsState, AlarmHistory, AlarmServerDetail,

@@ -7,6 +7,10 @@
  * （`server_alarm_snapshot.gate`・event `server_alarm_gate`・`server_alarm_gate_recheck`）。
  * 保留の間は「切替保留・判定状態未確認」と出し、「判定停止」とは書かない（判定が
  * 止まったと確かめていないため）。
+ *
+ * 共有の端末（#480 P6b-5c）は自分の暫定 Engine を持たないので、server が写しの状態で
+ * 届けた server の PC の扱い（`MirrorStatus.provisionalGate`）を文だけ出す。
+ * 「確かめ直す」「暫定に戻す」は server の PC の操作で、共有の端末には出さない。
  */
 
 import type {
@@ -20,6 +24,9 @@ export const GATE_PENDING_TEXT = "切替保留・判定状態未確認";
 export const GATE_JUDGING_TEXT = "警報サーバーが判定しています";
 export const GATE_JUDGING_GUIDANCE =
   "この PC の暫定 Engine は動かしていません。server の設定の「警報の元」を「警報サーバー」に切り替えてください。";
+/** 共有の端末で警報サーバーが判定しているとき（P6b-5c）。切替は server の PC で行う。 */
+export const SHARED_GATE_JUDGING_GUIDANCE =
+  "scada-server の PC の暫定 Engine は動かしていません。「警報の元」の切替は scada-server の PC で行います。";
 /** `provisional` の共有の端末（§5.1）。暫定 Engine は server の PC でだけ動く。 */
 export const SHARED_PROVISIONAL_TEXT =
   "警報は scada-server の PC で確認してください";
@@ -57,10 +64,12 @@ export interface ProvisionalGateView {
  * 画面に出す扱い。`running`・`notConfigured`・保留の無い `alarmServer` は何も出さない
  * （null、今の Engine・写しの状態のまま）。
  * - `switchPending`（§7 ①〜③）と `pendingUnverified` → 「切替保留・判定状態未確認」。
- * - `alarmServerJudging` → 「警報サーバーが判定しています」と「警報の元」の切替への案内。
+ * - `alarmServerJudging` → 「警報サーバーが判定しています」と「警報の元」の切替への案内
+ *   （`shared` の端末では、切替は server の PC で行うという案内）。
  */
 export function provisionalGateView(
   status: ProvisionalGateStatus | null | undefined,
+  options: { readonly shared?: boolean } = {},
 ): ProvisionalGateView | null {
   if (!status) return null;
   if (status.switchPending)
@@ -82,7 +91,9 @@ export function provisionalGateView(
       return {
         kind: "judging",
         heading: GATE_JUDGING_TEXT,
-        detail: GATE_JUDGING_GUIDANCE,
+        detail: options.shared
+          ? SHARED_GATE_JUDGING_GUIDANCE
+          : GATE_JUDGING_GUIDANCE,
       };
     default:
       return null;
@@ -158,10 +169,13 @@ export interface ProvisionalGatePort {
   /** 今の扱い（`server_alarm_snapshot.gate`、確かめはしない）。古い host は null。 */
   current(): Promise<ProvisionalGateStatus | null>;
   subscribe(
-    change: (status: ProvisionalGateStatus) => void,
+    change: (status: ProvisionalGateStatus | null) => void,
   ): Promise<() => void>;
-  /** 今すぐ確かめ直し、その答え（`server_alarm_gate_recheck`）。 */
-  recheck(): Promise<ProvisionalGateStatus>;
+  /**
+   * 今すぐ確かめ直し、その答え（`server_alarm_gate_recheck`）。無い口（共有の端末の
+   * 届いた扱い）では「確かめ直す」を出さない。
+   */
+  recheck?(): Promise<ProvisionalGateStatus>;
 }
 
 export function provisionalGatePort(
@@ -178,6 +192,27 @@ export function provisionalGatePort(
       ),
     recheck: async () =>
       (await invoke("server_alarm_gate_recheck")) as ProvisionalGateStatus,
+  };
+}
+
+/**
+ * 共有の端末の口（#480 P6b-5c）: server が写しの状態で届けた server の PC の扱い
+ * （`server_alarm_snapshot.status.provisionalGate`・event
+ * `server_alarm_delivered_gate`）。読むだけで、確かめ直しは無い（server の PC の操作）。
+ */
+export function deliveredGatePort(
+  invoke: ServerFeedInvoke,
+  listen: ServerFeedListen,
+): ProvisionalGatePort {
+  return {
+    current: async () =>
+      ((await invoke("server_alarm_snapshot")) as ServerAlarmSnapshot).status
+        ?.provisionalGate ?? null,
+    subscribe: (change) =>
+      listen<ProvisionalGateStatus | null>(
+        "server_alarm_delivered_gate",
+        (event) => change(event.payload ?? null),
+      ),
   };
 }
 
@@ -243,7 +278,7 @@ export function createGateRecheck(options: {
     },
     async run(): Promise<void> {
       const port = options.port();
-      if (busy || !port) return;
+      if (busy || !port?.recheck) return;
       busy = true;
       const mine = ++generation;
       const heardAtStart = heard;

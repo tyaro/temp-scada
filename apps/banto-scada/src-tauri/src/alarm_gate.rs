@@ -32,7 +32,6 @@ use scada_server::{
     AlarmConnectionId, AlarmDefinitions, AlarmDefinitionsState, AlarmSettingView, AlarmSource,
     ErrorCode, ServerError,
 };
-use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tokio::sync::{Mutex, Notify};
 
@@ -45,53 +44,12 @@ use scada_host::alarm_service::HELD_ALARM_SERVER_JUDGING;
 /// Sent to every window with the [`GateStatus`] when it changes.
 pub const GATE_EVENT: &str = "server_alarm_gate";
 
-/// Whether the provisional Engine may run, and why.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ProvisionalGate {
-    /// No alarm server can judge beside it (none configured, or this
-    /// terminal runs no server): it runs as before.
-    NotConfigured,
-    /// The alarm server has nothing applied for the Hub: it runs.
-    Running,
-    /// The alarm server has a version applied for the Hub: held.
-    AlarmServerJudging,
-    /// Not confirmed (`reason`): held, so two judges never run (Q9).
-    PendingUnverified,
-    /// The source is the alarm server: held.
-    AlarmServer,
-}
-
-impl ProvisionalGate {
-    fn runs(self) -> bool {
-        matches!(self, Self::NotConfigured | Self::Running)
-    }
-}
-
-/// What the webview reads (`server_alarm_snapshot.gate`, [`GATE_EVENT`],
-/// [`server_alarm_gate_recheck`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GateStatus {
-    pub gate: ProvisionalGate,
-    /// The switch to the alarm server is pending (§7 ① to ③): no `GET` has
-    /// read the monitored Project applied yet. The screens show
-    /// 「切替保留・判定状態未確認」, never 「判定停止」.
-    pub switch_pending: bool,
-    /// Why it is not confirmed: the server's error code or `unknown_hub`,
-    /// `unchecked` before the first check.
-    pub reason: Option<String>,
-}
-
-impl Default for GateStatus {
-    fn default() -> Self {
-        Self {
-            gate: ProvisionalGate::NotConfigured,
-            switch_pending: false,
-            reason: None,
-        }
-    }
-}
+/// Whether the provisional Engine may run, and why; and what the webview
+/// reads (`server_alarm_snapshot.gate`, [`GATE_EVENT`],
+/// [`server_alarm_gate_recheck`]). Defined in scada-server, which delivers
+/// the server PC's status to the shared terminals in the mirror's state
+/// (`MirrorStatus::provisional_gate`, #480 P6b-5c).
+pub use scada_server::{ProvisionalGate, ProvisionalGateStatus as GateStatus};
 
 /// The embedded server's stored alarm setting, as a check reads it.
 #[derive(Debug, Clone, PartialEq)]
@@ -462,6 +420,8 @@ pub struct ProvisionalGateState {
     gate: Mutex<Gate>,
     /// The last status, for synchronous reads.
     status: StdMutex<GateStatus>,
+    /// Hands the status to the embedded server one at a time (P6b-5c).
+    sharing: Mutex<()>,
     wake: Notify,
     /// Counts [`Self::hub_changed`].
     hub_epoch: AtomicU64,
@@ -672,7 +632,8 @@ impl<R: Runtime> Ports for AppPorts<'_, R> {
     }
 }
 
-/// Keeps the status for synchronous reads and tells the windows a change.
+/// Keeps the status for synchronous reads and tells the windows a change;
+/// the embedded server gets it too, for the shared terminals (P6b-5c).
 fn publish<R: Runtime>(app: &AppHandle<R>, status: GateStatus) {
     let state = app.state::<ProvisionalGateState>();
     let mut kept = state
@@ -683,7 +644,27 @@ fn publish<R: Runtime>(app: &AppHandle<R>, status: GateStatus) {
         *kept = status.clone();
         drop(kept);
         let _ = app.emit(GATE_EVENT, status);
+        share(app);
     }
+}
+
+/// Hands the latest status to the embedded server's mirror state (#480
+/// P6b-5c, design §5.1), so shared terminals show the server PC's pending
+/// switch. Each hand-over reads the status when its turn comes, so the last
+/// one is the latest whatever order the tasks run in. A terminal running no
+/// server has nowhere to hand it (`not_embedded`, ignored).
+fn share<R: Runtime>(app: &AppHandle<R>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let (Some(state), Some(server)) = (
+            app.try_state::<ProvisionalGateState>(),
+            app.try_state::<ServerHost>(),
+        ) else {
+            return;
+        };
+        let _turn = state.sharing.lock().await;
+        let _ = server.set_provisional_gate(Some(state.status())).await;
+    });
 }
 
 /// At launch, before the provisional Engine's first resume: holds it when

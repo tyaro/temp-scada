@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::advertise::{AdvertiseSetup, AdvertiseStatus, Advertiser, ServiceRecord};
+use crate::alarm_server::mirror::ProvisionalGateStatus;
 use crate::alarm_server::relay::AlarmServerStatus;
 use crate::alarm_setting::{AlarmKeyStore, AlarmSettingView, AlarmSource};
 use crate::api::StatusResponse;
@@ -1010,6 +1011,16 @@ impl EmbeddedHost {
     /// Stores the alarm source (design §7).
     pub fn set_alarm_source(&self, source: AlarmSource) -> Result<AlarmSettingView, ServerError> {
         self.embedded()?.set_alarm_source(source)
+    }
+
+    /// Hands the embedding host's provisional-Engine gate to the embedded
+    /// core (#480 P6b-5c): terminals see it in the mirror's state.
+    pub fn set_provisional_gate(
+        &self,
+        gate: Option<ProvisionalGateStatus>,
+    ) -> Result<(), ServerError> {
+        self.embedded()?.set_provisional_gate(gate);
+        Ok(())
     }
 
     /// The alarm server as the embedded core sees it (mirror state and

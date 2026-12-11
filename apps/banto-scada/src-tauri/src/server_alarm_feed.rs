@@ -32,6 +32,10 @@ use crate::server_alarm_session::{ServerAlarmSessionState, SESSION_EVENT};
 pub const CHANGED_EVENT: &str = "server_alarm_changed";
 pub const LAGGED_EVENT: &str = "server_alarm_lagged";
 pub const SOURCE_EVENT: &str = "server_alarm_source";
+/// The server PC's provisional-Engine gate as the server delivered it
+/// (`MirrorStatus::provisional_gate`, or `null`), when it changes (#480
+/// P6b-5c): a shared terminal shows the server PC's pending switch.
+pub const DELIVERED_GATE_EVENT: &str = "server_alarm_delivered_gate";
 
 const RETRY_FIRST: Duration = Duration::from_secs(1);
 const RETRY_MAX: Duration = Duration::from_secs(30);
@@ -228,7 +232,11 @@ fn handle<R: Runtime>(
     // The provisional Engine's gate is checked again when the mirror
     // reaches the alarm server or its applied version may have changed.
     let recheck = match &event {
-        MirrorEvent::State(status) => status.current,
+        // Not when only the delivered gate moved: that is this host's own
+        // check coming back (on the server PC), not news of the alarm server.
+        MirrorEvent::State(status) => {
+            status.current && !only_gate_changed(lock(inner).feed.status(), status)
+        }
         MirrorEvent::Snapshot(_) => true,
         MirrorEvent::Change(change) => change.applied.is_some(),
         _ => false,
@@ -240,6 +248,17 @@ fn handle<R: Runtime>(
     let resubscribe = outcome.resubscribe;
     deliver(app, outcome, inner, service, buzzer);
     resubscribe
+}
+
+/// `new` differs from `old` in the delivered gate only (P6b-5c).
+pub(crate) fn only_gate_changed(old: Option<&MirrorStatus>, new: &MirrorStatus) -> bool {
+    old.is_some_and(|old| {
+        old.provisional_gate != new.provisional_gate
+            && MirrorStatus {
+                provisional_gate: new.provisional_gate.clone(),
+                ..old.clone()
+            } == *new
+    })
 }
 
 fn deliver<R: Runtime>(
@@ -254,6 +273,9 @@ fn deliver<R: Runtime>(
             service.route_buzzer_to_server(source == AlarmSource::AlarmServer);
         }
         let _ = app.emit(SOURCE_EVENT, source);
+    }
+    if let Some(gate) = outcome.gate {
+        let _ = app.emit(DELIVERED_GATE_EVENT, gate);
     }
     if let (Some(step), Some(buzzer)) = (outcome.buzzer, buzzer) {
         buzzer.run(step, inner);

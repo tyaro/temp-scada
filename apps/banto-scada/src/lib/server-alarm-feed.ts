@@ -105,6 +105,11 @@ export interface ServerMirrorStatus {
   readonly lastReceivedMs: number | null;
   readonly reason: string | null;
   readonly alarmSource: AlarmSourceName;
+  /**
+   * server の PC の暫定 Engine の扱い（#480 P6b-5c、§5.1）。共有の端末はこれで切替の
+   * 保留を出す。server の PC の host がまだ知らせていなければ null、古い server には無い。
+   */
+  readonly provisionalGate?: ProvisionalGateStatus | null;
 }
 
 interface ViewSession {

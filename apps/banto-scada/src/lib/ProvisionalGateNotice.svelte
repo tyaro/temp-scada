@@ -4,7 +4,8 @@
   /**
    * 暫定 Engine の切替の保留・警報サーバーの判定の知らせと「確かめ直す」（#480 P6b-5b、
    * 警報サーバー接続の設計 §5.1・§7）。一覧の窓と server の設定の「警報の元」に出す。
-   * 何も知らせることが無く、確かめ直しの答えも無ければ何も描かない。
+   * 何も知らせることが無く、確かめ直しの答えも無ければ何も描かない。共有の端末の
+   * 届いた扱い（P6b-5c）は確かめ直せないので、文だけ出す。
    */
   let { gate }: { gate: ProvisionalGateState } = $props();
   const view = $derived(gate.view);
@@ -18,19 +19,19 @@
       {#if view.detail}<span data-provisional-gate-detail>{view.detail}</span
         >{/if}
     {/if}
-    <div class="row">
-      <button
-        type="button"
-        disabled={recheck.busy}
-        aria-busy={recheck.busy}
-        onclick={() => void gate.run()}
-        data-provisional-gate-recheck>確かめ直す</button
-      >
-      {#if recheck.text}<span
-          class:failed={recheck.failed}
-          data-provisional-gate-answer>{recheck.text}</span
-        >{/if}
-    </div>
+    {#if gate.canRecheck}<div class="row">
+        <button
+          type="button"
+          disabled={recheck.busy}
+          aria-busy={recheck.busy}
+          onclick={() => void gate.run()}
+          data-provisional-gate-recheck>確かめ直す</button
+        >
+        {#if recheck.text}<span
+            class:failed={recheck.failed}
+            data-provisional-gate-answer>{recheck.text}</span
+          >{/if}
+      </div>{/if}
   </div>
 {/if}
 

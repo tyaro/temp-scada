@@ -45,6 +45,11 @@ interface RuntimeHostOptions {
   gate?: Record<string, unknown>;
   /** #480 P6b-5b: the server's alarm source this terminal heard. */
   alarmSource?: "provisional" | "alarmServer";
+  /**
+   * #480 P6b-5c: the server PC's gate the server delivered
+   * (`server_alarm_snapshot.status.provisionalGate`).
+   */
+  deliveredGate?: Record<string, unknown>;
 }
 
 /** The server and Hub the values are read from (the embedded server's start). */
@@ -201,6 +206,7 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
           for (const release of held) release();
         },
         gate: (options.gate ?? null) as unknown,
+        deliveredGate: (options.deliveredGate ?? null) as unknown,
         recheckAnswer: null as unknown,
         emit(event: string, payload: unknown) {
           for (const listener of listeners.values())
@@ -697,12 +703,17 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                   throw Error(`Unexpected native command: ${command}`);
                 return options.alarmSource;
               case "server_alarm_snapshot":
-                // Only the gate is read here (the feed stays provisional).
-                if (!host.gate)
+                // Only the gates are read here (the feed stays provisional).
+                if (!host.gate && !host.deliveredGate)
                   throw Error(`Unexpected native command: ${command}`);
                 return {
                   source: options.alarmSource ?? null,
-                  status: null,
+                  status: host.deliveredGate
+                    ? {
+                        alarmSource: options.alarmSource ?? "provisional",
+                        provisionalGate: host.deliveredGate,
+                      }
+                    : null,
                   connected: false,
                   current: false,
                   awaiting: null,
@@ -710,7 +721,11 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                   mirror: null,
                   buzzer: "quiet",
                   buzzerSound: null,
-                  gate: host.gate,
+                  gate: host.gate ?? {
+                    gate: "notConfigured",
+                    switchPending: false,
+                    reason: null,
+                  },
                 };
               case "server_alarm_gate_recheck":
                 if (host.recheckAnswer) host.gate = host.recheckAnswer;
@@ -1438,6 +1453,66 @@ test("a shared terminal of a provisional server points to the server PC instead 
     "警報は scada-server の PC で確認してください",
   );
   await expect(dialog.locator('[data-alarm-row="cond-a"]')).toHaveCount(0);
+});
+
+test("a shared terminal shows the server PC's pending switch it was delivered, without 確かめ直す, then the note again (#480 P6b-5c)", async ({
+  page,
+}) => {
+  await mockRuntimeHost(page, {
+    alarmSource: "provisional",
+    deliveredGate: {
+      gate: "pendingUnverified",
+      switchPending: true,
+      reason: "alarm_unreachable",
+    },
+    server: {
+      mode: "shared",
+      state: "connected",
+      target: {
+        url: "https://192.168.0.10:8740",
+        serviceId: SERVER_EMBEDDED.server.serviceId,
+      },
+      terminalId: "t-b",
+      server: SERVER_EMBEDDED.server,
+    },
+  });
+  await page.goto("/runtime.html");
+  const entry = page.locator("[data-runtime-alarm-entry]");
+  await expect(entry).toHaveText("警報: 切替保留・判定状態未確認");
+  await entry.click();
+  const dialog = alarmDialog(page);
+  const notice = dialog.locator("[data-provisional-gate]");
+  await expect(notice.locator("[data-provisional-gate-heading]")).toHaveText(
+    "切替保留・判定状態未確認",
+  );
+  await expect(notice.locator("[data-provisional-gate-detail]")).toHaveText(
+    "警報サーバーに届きません",
+  );
+  // The server PC's operations are not offered here.
+  await expect(dialog.locator("[data-provisional-gate-recheck]")).toHaveCount(
+    0,
+  );
+  await expect(page.locator("[data-alarm-source-revert]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "確かめ直す" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "暫定に戻す" })).toHaveCount(0);
+  await expect(dialog.locator("[data-alarm-shared-provisional]")).toHaveText(
+    "警報は scada-server の PC で確認してください",
+  );
+  await expect(dialog).not.toContainText("判定停止");
+
+  // The server PC's gate runs again: only the note stays.
+  await page.evaluate(() =>
+    (window as any).__runtimeHost.emit("server_alarm_delivered_gate", {
+      gate: "running",
+      switchPending: false,
+      reason: null,
+    }),
+  );
+  await expect(notice).toHaveCount(0);
+  await expect(entry).toHaveText(
+    "警報: 警報は scada-server の PC で確認してください",
+  );
+  expect(await calls(page)).not.toContain("server_alarm_gate_recheck");
 });
 
 test("the operator view opens the same alarm list and the terminal settings have no sound import", async ({
