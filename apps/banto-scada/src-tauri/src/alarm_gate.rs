@@ -717,16 +717,15 @@ pub fn request_check<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// The alarm-server connection changed (saved, removed, its key applied
-/// again): see [`ProvisionalGateState::connection_changed`].
-pub async fn connection_changed<R: Runtime>(app: &AppHandle<R>) {
-    let (Some(gate), Some(alarm), Some(host)) = (
+/// again): see [`ProvisionalGateState::connection_changed`]. The caller
+/// holds `alarm_operation` from before the setting was written.
+pub async fn connection_changed_locked<R: Runtime>(app: &AppHandle<R>) {
+    let (Some(gate), Some(alarm)) = (
         app.try_state::<ProvisionalGateState>(),
         app.try_state::<AlarmState>(),
-        app.try_state::<NativeHost>(),
     ) else {
         return;
     };
-    let _alarm_operation = host.alarm_operation.lock().await;
     gate.connection_changed(&alarm).await;
 }
 

@@ -796,6 +796,11 @@ pub async fn server_alarm_server_save<R: Runtime>(
     read_key: String,
 ) -> Result<AlarmSettingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    // Under the alarm apply lock from before the setting is written until the
+    // Engine is held: a provisional apply cannot run in between on the old
+    // setting (#551 owner).
+    let native = app.state::<crate::NativeHost>();
+    let _alarm_operation = native.alarm_operation.lock().await;
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
     let saved = host
@@ -803,7 +808,7 @@ pub async fn server_alarm_server_save<R: Runtime>(
         .map_err(Guarded::Inner)?;
     // The provisional Engine follows the new connection (or its removal) at
     // once, not only once the mirror reaches it (#551).
-    crate::alarm_gate::connection_changed(&app).await;
+    crate::alarm_gate::connection_changed_locked(&app).await;
     Ok(saved)
 }
 
@@ -815,12 +820,17 @@ pub async fn server_alarm_server_remove<R: Runtime>(
     server: State<'_, ServerHost>,
 ) -> Result<AlarmSettingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    // Under the alarm apply lock from before the setting is written until the
+    // Engine is held: a provisional apply cannot run in between on the old
+    // setting (#551 owner).
+    let native = app.state::<crate::NativeHost>();
+    let _alarm_operation = native.alarm_operation.lock().await;
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
     let saved = host.remove_alarm_server().map_err(Guarded::Inner)?;
     // The provisional Engine follows the new connection (or its removal) at
     // once, not only once the mirror reaches it (#551).
-    crate::alarm_gate::connection_changed(&app).await;
+    crate::alarm_gate::connection_changed_locked(&app).await;
     Ok(saved)
 }
 
@@ -834,12 +844,17 @@ pub async fn server_alarm_server_reapply<R: Runtime>(
     server: State<'_, ServerHost>,
 ) -> Result<(), Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    // Under the alarm apply lock from before the setting is written until the
+    // Engine is held: a provisional apply cannot run in between on the old
+    // setting (#551 owner).
+    let native = app.state::<crate::NativeHost>();
+    let _alarm_operation = native.alarm_operation.lock().await;
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
     host.reapply_alarm_server().map_err(Guarded::Inner)?;
     // The provisional Engine follows the new connection (or its removal) at
     // once, not only once the mirror reaches it (#551).
-    crate::alarm_gate::connection_changed(&app).await;
+    crate::alarm_gate::connection_changed_locked(&app).await;
     Ok(())
 }
 
