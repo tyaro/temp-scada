@@ -39,7 +39,7 @@
   const serverHost = createServerHost(invoke, (event, handler) =>
     listen(event, () => handler()),
   );
-  const serverSettings = createServerSettingsHost(invoke);
+  const serverSettings = createServerSettingsHost(invoke, listen);
   // PR-E2: the saved Hub is applied to operation only on request.
   const hubApply = new HubApplyState(createHubApplyHost(invoke));
 

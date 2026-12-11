@@ -1,6 +1,7 @@
 import type { AlarmSnapshot } from "../alarm-mirror";
 import { ALARM_STATUS_LABELS, labelOf } from "../alarm-banner";
 import { serverAlarmReasonHeading } from "../server-alarm-reasons";
+import { heldEngineStatusText } from "../provisional-gate";
 
 /** 警報サーバーの Engine の警告（scada-server の写しだけ、§5.1）。 */
 function serverEngineWarnings(snapshot: AlarmSnapshot): string[] {
@@ -48,6 +49,9 @@ export function alarmStatusLabel(
       : (snapshot.engine?.unavailable ?? ""),
   );
   if (serverReason) return `警報: 監視できていません（${serverReason}）`;
+  // 警報サーバーのために止めている暫定 Engine（#480 P6b-5b）。「停止」と書かない。
+  const held = heldEngineStatusText(snapshot.status);
+  if (held) return `警報: ${held}`;
   if (snapshot.status !== "running")
     return `警報: ${labelOf(ALARM_STATUS_LABELS, snapshot.status)}`;
   // Not monitoring outranks the history outage; both are shown together.

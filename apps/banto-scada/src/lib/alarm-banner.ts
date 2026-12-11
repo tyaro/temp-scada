@@ -6,6 +6,7 @@ import {
   isServerAlarmReason,
   serverAlarmReasonText,
 } from "./server-alarm-reasons";
+import { heldEngineStatusText } from "./provisional-gate";
 
 /**
  * 最新の警報の帯の表示の導出（純関数）。仕様: docs/design/graphics/alarm-banner.md、
@@ -194,12 +195,15 @@ export function newerFirst(a: AlarmOrder, b: AlarmOrder): number {
 export function alarmBannerView(
   snapshot: AlarmSnapshot | null,
   projectId: string,
+  override: string | null = null,
 ): AlarmBannerView {
   const fixed = (kind: AlarmBannerKind, main: string): AlarmBannerView => ({
     kind,
     main,
     label: `最新の警報: ${main}`,
   });
+  // 切替の保留・警報サーバーの判定・共有の端末（#480 P6b-5b、§5.1）は Engine の状態の代わりに出す。
+  if (override) return fixed("unmonitored", `警報 ${override}`);
   if (!snapshot)
     return fixed("stopped", "警報 停止中（警報の状態を受け取っていません）");
   // scada-server の写しが届かない・取り直し中: 止まったのではなく見えていない（§5.1）。
@@ -208,6 +212,8 @@ export function alarmBannerView(
       "unmonitored",
       `警報 監視できていません（${engineUnavailableText(snapshot, snapshot.status)}）`,
     );
+  const held = heldEngineStatusText(snapshot.status);
+  if (held) return fixed("unmonitored", `警報 ${held}`);
   if (snapshot.status !== "running" || !snapshot.engine)
     return fixed(
       "stopped",

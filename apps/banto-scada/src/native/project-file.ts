@@ -13,6 +13,7 @@ import type {
 } from "../lib/alarm-mirror";
 import type { AlarmSettingsView } from "../lib/alarm-settings";
 import { alarmSourceWatch, serverAlarmFeed } from "../lib/server-alarm-feed";
+import { provisionalGatePort } from "../lib/provisional-gate";
 import { listen } from "@tauri-apps/api/event";
 import { alarmDefinitionsApplyPort } from "../lib/alarm-definitions-apply";
 
@@ -153,6 +154,7 @@ export function nativeProjectFiles(invoke: RawInvoke): ProjectFileService {
   };
   service.serverAlarmFeed = serverAlarmFeed(invoke, listen, service.alarmFeed);
   service.alarmSource = alarmSourceWatch(invoke, listen);
+  service.alarmGate = provisionalGatePort(invoke, listen);
   service.alarmDefinitions = alarmDefinitionsApplyPort(invoke);
   return service;
 }

@@ -28,6 +28,7 @@ import { createDiscoveryHost, type DiscoveryHost } from "./discovery";
 import { createFirewallHost, type FirewallHost } from "./firewall";
 
 import type { PendingPairing } from "./pairing-approval";
+import type { ServerFeedListen } from "../../lib/server-alarm-feed";
 
 export type Invoke = <T>(
   command: string,
@@ -372,7 +373,10 @@ export function createServerHost(invoke: Invoke, listen: Listen): ServerHost {
   };
 }
 
-export function createServerSettingsHost(invoke: Invoke): ServerSettingsHost {
+export function createServerSettingsHost(
+  invoke: Invoke,
+  listen?: ServerFeedListen,
+): ServerSettingsHost {
   return {
     get: () => invoke<ConnectionSettingView>("server_connection_get"),
     set: async (setting, readFrom) => {
@@ -394,7 +398,7 @@ export function createServerSettingsHost(invoke: Invoke): ServerSettingsHost {
     discovery: createDiscoveryHost(invoke),
     firewall: createFirewallHost(invoke),
     pairing: createPairingHost(invoke),
-    alarmServer: createAlarmServerSettingHost(invoke),
+    alarmServer: createAlarmServerSettingHost(invoke, listen),
   };
 }
 

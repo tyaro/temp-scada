@@ -14,6 +14,12 @@ let snapshot = $state.raw<AlarmSnapshot | null>(null);
 let projectId = $state.raw<string | null>(null);
 let blinkUnacked = $state.raw(false);
 let definitions = $state.raw<readonly AlarmDefinition[]>([]);
+/** Engine の状態の代わりに帯へ出す文（切替の保留など、#480 P6b-5b）。 */
+let override = $state.raw<string | null>(null);
+
+export function setAlarmViewOverride(next: string | null): void {
+  override = next;
+}
 
 export function setAlarmViewSnapshot(next: AlarmSnapshot | null): void {
   snapshot = next;
@@ -35,7 +41,7 @@ export function alarmViewOf(conditionId: string): AlarmView {
 
 /** 最新の警報の帯の表示。仕様: docs/design/graphics/alarm-banner.md */
 export function alarmBannerViewOf(): AlarmBannerView {
-  return alarmBannerView(snapshot, projectId ?? "");
+  return alarmBannerView(snapshot, projectId ?? "", override);
 }
 
 export function alarmViewBlink(): boolean {

@@ -2,6 +2,9 @@
   import { untrack } from "svelte";
   import { Modal } from "@banto/ui";
   import AlarmServerLogin from "./AlarmServerLogin.svelte";
+  import ProvisionalGateNotice from "../ProvisionalGateNotice.svelte";
+  import type { ProvisionalGateState } from "../provisional-gate-state.svelte";
+  import { SHARED_PROVISIONAL_TEXT } from "../provisional-gate";
   import { trackAlarmSession } from "./alarm-session-view.svelte";
   import type { AlarmSnapshot } from "../alarm-mirror";
   import {
@@ -58,6 +61,8 @@
     onrefresh,
     focusFallback,
     onopensettings,
+    gate,
+    sharedProvisional = false,
   }: {
     open: boolean;
     snapshot: AlarmSnapshot | null;
@@ -74,6 +79,13 @@
     focusFallback?: () => HTMLElement | null | undefined;
     /** 「端末設定」（警報の端末設定の窓を開く）。host が無ければ押せない。 */
     onopensettings?: () => void;
+    /** この端末の暫定 Engine の扱いと「確かめ直す」（#480 P6b-5b）。 */
+    gate?: ProvisionalGateState;
+    /**
+     * `provisional` の共有の端末（§5.1）: 一覧の代わりに「scada-server の PC で
+     * 確認してください」と出す。
+     */
+    sharedProvisional?: boolean;
   } = $props();
   const settingsReason = $derived(alarmSettingsEntryReason(feed));
   const soundNotice = $derived(alarmSoundFallbackNotice(snapshot?.buzzerSound));
@@ -475,6 +487,7 @@
         >
       </div>
     {/if}
+    {#if gate}<ProvisionalGateNotice {gate} />{/if}
     <div
       role="tablist"
       aria-label="アラーム一覧の表示"
@@ -507,109 +520,117 @@
       aria-labelledby="alarm-list-tab-current"
       hidden={tab !== "current"}
     >
-      {#each current.notices as notice (notice)}
-        <p class="notice" role="status" data-alarm-list-notice>{notice}</p>
-      {/each}
-      <div class="toolbar">
-        <label class="banto-field"
-          ><span class="banto-field-label">表示</span><select
-            class="banto-field-control"
-            aria-label="アラーム一覧の絞り込み"
-            bind:value={filter}
-            ><option value="all">すべて</option><option value="unavailable"
-              >評価不能だけ</option
-            ></select
-          ></label
-        >
-        {#if ackStep !== "denied"}
-          <button
-            type="button"
-            disabled={!canAck || !selectedTargets.length}
-            onclick={() => ack(false)}>選んだ警報を ACK</button
+      {#if sharedProvisional}
+        <p class="notice" role="status" data-alarm-shared-provisional>
+          {SHARED_PROVISIONAL_TEXT}
+        </p>
+      {:else}
+        {#each current.notices as notice (notice)}
+          <p class="notice" role="status" data-alarm-list-notice>{notice}</p>
+        {/each}
+        <div class="toolbar">
+          <label class="banto-field"
+            ><span class="banto-field-label">表示</span><select
+              class="banto-field-control"
+              aria-label="アラーム一覧の絞り込み"
+              bind:value={filter}
+              ><option value="all">すべて</option><option value="unavailable"
+                >評価不能だけ</option
+              ></select
+            ></label
           >
-          <button
-            type="button"
-            disabled={!canAck || !allTargets.length}
-            onclick={() => ack(true)}>すべて ACK</button
-          >
-        {:else}
-          <span data-alarm-ack-denied
-            >この利用者には ACK の権限がありません</span
-          >
-        {/if}
-      </div>
-      {#if ackIssue}<p class="notice" role="alert">{ackIssue}</p>{/if}
-      {#if results.size}
-        <ul class="results" aria-label="ACK の結果" data-alarm-ack-results>
-          {#each [...results] as [id, result] (id)}
-            <li data-ack-result={result.kind}>{result.name}: {result.text}</li>
-          {/each}
-        </ul>
-      {/if}
-      <div class="table-wrap">
-        <table aria-label="現在の警報">
-          <thead>
-            <tr>
-              <th scope="col"><span class="sr-only">選択</span></th>
-              <th scope="col">状態</th>
-              <th scope="col">重要度</th>
-              <th scope="col">発生</th>
-              <th scope="col">名前</th>
-              <th scope="col">限界</th>
-              <th scope="col">メッセージ</th>
-              <th scope="col">評価不能</th>
-              <th scope="col">ACK の結果</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#if current.engineRow}
-              <tr class="engine" data-alarm-engine-row>
-                <td></td>
-                <td colspan="8">{current.engineRow}</td>
-              </tr>
-            {/if}
-            {#each current.rows as row (row.conditionId)}
-              <tr
-                data-alarm-row={row.conditionId}
-                data-alarm-state={row.state}
-                class:unacked={row.unacked}
-              >
-                <td
-                  ><input
-                    type="checkbox"
-                    aria-label={`${row.name} を選ぶ`}
-                    disabled={!row.unacked || !canAck}
-                    checked={alarmRowSelected(row, selected)}
-                    onchange={(event) =>
-                      toggle(row, event.currentTarget.checked)}
-                  /></td
-                >
-                <td class="state">{row.stateText}</td>
-                <td>{row.severityText}</td>
-                <td>{row.time}</td>
-                <td>{row.name}</td>
-                <td>{row.limitLabel ?? ""}</td>
-                <td>{row.message}</td>
-                <td
-                  >{row.unavailableText}{#if row.changedWhileUnavailable}<span
-                      class="changed-mark"
-                      title={CHANGED_WHILE_UNAVAILABLE.title}
-                      data-changed-while-unavailable
-                      >{CHANGED_WHILE_UNAVAILABLE.mark}</span
-                    >{/if}</td
-                >
-                <td data-alarm-row-result
-                  >{results.get(row.conditionId)?.text ?? ""}</td
-                >
-              </tr>
-            {:else}
-              {#if !current.engineRow && !current.notices.length}
-                <tr><td colspan="9">出ている警報はありません。</td></tr>
-              {/if}
+          {#if ackStep !== "denied"}
+            <button
+              type="button"
+              disabled={!canAck || !selectedTargets.length}
+              onclick={() => ack(false)}>選んだ警報を ACK</button
+            >
+            <button
+              type="button"
+              disabled={!canAck || !allTargets.length}
+              onclick={() => ack(true)}>すべて ACK</button
+            >
+          {:else}
+            <span data-alarm-ack-denied
+              >この利用者には ACK の権限がありません</span
+            >
+          {/if}
+        </div>
+        {#if ackIssue}<p class="notice" role="alert">{ackIssue}</p>{/if}
+        {#if results.size}
+          <ul class="results" aria-label="ACK の結果" data-alarm-ack-results>
+            {#each [...results] as [id, result] (id)}
+              <li data-ack-result={result.kind}>
+                {result.name}: {result.text}
+              </li>
             {/each}
-          </tbody>
-        </table>
-      </div>
+          </ul>
+        {/if}
+        <div class="table-wrap">
+          <table aria-label="現在の警報">
+            <thead>
+              <tr>
+                <th scope="col"><span class="sr-only">選択</span></th>
+                <th scope="col">状態</th>
+                <th scope="col">重要度</th>
+                <th scope="col">発生</th>
+                <th scope="col">名前</th>
+                <th scope="col">限界</th>
+                <th scope="col">メッセージ</th>
+                <th scope="col">評価不能</th>
+                <th scope="col">ACK の結果</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#if current.engineRow}
+                <tr class="engine" data-alarm-engine-row>
+                  <td></td>
+                  <td colspan="8">{current.engineRow}</td>
+                </tr>
+              {/if}
+              {#each current.rows as row (row.conditionId)}
+                <tr
+                  data-alarm-row={row.conditionId}
+                  data-alarm-state={row.state}
+                  class:unacked={row.unacked}
+                >
+                  <td
+                    ><input
+                      type="checkbox"
+                      aria-label={`${row.name} を選ぶ`}
+                      disabled={!row.unacked || !canAck}
+                      checked={alarmRowSelected(row, selected)}
+                      onchange={(event) =>
+                        toggle(row, event.currentTarget.checked)}
+                    /></td
+                  >
+                  <td class="state">{row.stateText}</td>
+                  <td>{row.severityText}</td>
+                  <td>{row.time}</td>
+                  <td>{row.name}</td>
+                  <td>{row.limitLabel ?? ""}</td>
+                  <td>{row.message}</td>
+                  <td
+                    >{row.unavailableText}{#if row.changedWhileUnavailable}<span
+                        class="changed-mark"
+                        title={CHANGED_WHILE_UNAVAILABLE.title}
+                        data-changed-while-unavailable
+                        >{CHANGED_WHILE_UNAVAILABLE.mark}</span
+                      >{/if}</td
+                  >
+                  <td data-alarm-row-result
+                    >{results.get(row.conditionId)?.text ?? ""}</td
+                  >
+                </tr>
+              {:else}
+                {#if !current.engineRow && !current.notices.length}
+                  <tr><td colspan="9">出ている警報はありません。</td></tr>
+                {/if}
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
     </div>
 
     <div

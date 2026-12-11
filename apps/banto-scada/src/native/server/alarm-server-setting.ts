@@ -11,8 +11,13 @@
  */
 
 import type { Invoke } from "./server-status";
+import {
+  provisionalGatePort,
+  type ProvisionalGatePort,
+} from "../../lib/provisional-gate";
+import type { ServerFeedListen } from "../../lib/server-alarm-feed";
 
-/** 警報の元（Rust の `AlarmSource`）。P6b-2a では保存と表示だけ。 */
+/** 警報の元（Rust の `AlarmSource`）。切替の手順は host（`alarm_gate.rs`、P6b-5a）。 */
 export type AlarmSource = "provisional" | "alarmServer";
 
 export interface AlarmServerSetting {
@@ -92,12 +97,23 @@ export interface AlarmServerSettingHost {
    */
   reapply(): Promise<void>;
   status(): Promise<AlarmServerStatusView>;
+  /**
+   * 切替の保留から `provisional` へ戻す（`server_alarm_source_revert`、§7 ③）。host は
+   * 警報サーバーに未適用と確かめられたときだけ戻し、ほかは
+   * `provisional_revert_unconfirmed` で断る。
+   */
+  revert(): Promise<AlarmSettingView>;
+  /** この端末の暫定 Engine の扱い（#480 P6b-5b）。event を聞けない host には無い。 */
+  gate?: ProvisionalGatePort;
 }
 
 export function createAlarmServerSettingHost(
   invoke: Invoke,
+  listen?: ServerFeedListen,
 ): AlarmServerSettingHost {
   return {
+    ...(listen ? { gate: provisionalGatePort(invoke, listen) } : {}),
+    revert: () => invoke<AlarmSettingView>("server_alarm_source_revert"),
     get: () => invoke<AlarmSettingView>("server_alarm_setting_get"),
     save: (url, certificateFingerprint, readKey) =>
       invoke<AlarmSettingView>("server_alarm_server_save", {

@@ -69,6 +69,16 @@ async function mockHost(page: Page, initial: Status) {
             .fill(String(host.fingerprints).padStart(2, "0"))
             .join(":");
         },
+        /** #480 P6b-5b: the provisional Engine's gate and the switch's answers. */
+        gate: ((window as any).__initialGate ?? null) as unknown,
+        recheckAnswer: null as unknown,
+        switchRefusal: null as unknown,
+        revertError: null as unknown,
+        fire(event: string, payload: unknown) {
+          for (const [id, l] of listeners)
+            if (l.event === event)
+              callbacks.get(l.handler)?.({ event, id, payload });
+        },
         emit() {
           for (const [id, l] of listeners)
             if (l.event === "server_status_changed")
@@ -242,8 +252,45 @@ async function mockHost(page: Page, initial: Status) {
                 if (host.alarmReapplyError) throw host.alarmReapplyError;
                 host.alarmState = host.alarmStateAfterReapply;
                 return null;
+              case "server_alarm_snapshot":
+                // Only the gate is read here (the feed stays provisional).
+                if (!host.gate)
+                  throw new Error(`Unexpected command: ${command}`);
+                return {
+                  source: null,
+                  status: null,
+                  connected: false,
+                  current: false,
+                  awaiting: null,
+                  error: null,
+                  mirror: null,
+                  buzzer: "quiet",
+                  buzzerSound: null,
+                  gate: host.gate,
+                };
+              case "server_alarm_gate_recheck":
+                host.calls.push([command, null]);
+                if (host.recheckAnswer) host.gate = host.recheckAnswer;
+                // The host publishes the status before it answers.
+                host.fire("server_alarm_gate", host.gate);
+                return host.gate;
+              case "server_alarm_source_revert":
+                host.calls.push([command, null]);
+                if (host.revertError) throw host.revertError;
+                host.alarmSetting = {
+                  ...host.alarmSetting,
+                  alarmSource: "provisional",
+                };
+                host.gate = {
+                  gate: "running",
+                  switchPending: false,
+                  reason: null,
+                };
+                host.fire("server_alarm_gate", host.gate);
+                return structuredClone(host.alarmSetting);
               case "server_alarm_source_set":
                 host.calls.push([command, args]);
+                if (host.switchRefusal) throw host.switchRefusal;
                 host.alarmSetting = {
                   ...host.alarmSetting,
                   alarmSource: args!.source,
@@ -1440,4 +1487,169 @@ test("a key unreadable at startup is read again and re-applied under the same id
     ["server_alarm_server_reapply", null],
     ["server_alarm_server_reapply", null],
   ]);
+});
+
+/** #480 P6b-5b: the provisional Engine's gate the mock host starts with (call before `mockHost`). */
+async function withGate(page: Page, gate: Record<string, unknown>) {
+  await page.addInitScript((gate) => {
+    (window as any).__initialGate = gate;
+  }, gate);
+}
+
+const ALARM_CONNECTION = {
+  alarmSource: "provisional",
+  server: {
+    url: "http://127.0.0.1:8725",
+    connectionId: "0190a0b0-0000-7000-8000-00000000c00a",
+  },
+  keyStored: true,
+};
+
+test("an unconfirmed gate says 切替保留 in the header and the alarm source, and 確かめ直す flips it (#480 P6b-5b)", async ({
+  page,
+}) => {
+  await withGate(page, {
+    gate: "pendingUnverified",
+    switchPending: false,
+    reason: "unknown_hub",
+  });
+  await mockHost(page, embedded);
+  const header = page.locator(".app-header");
+  await expect(header).toContainText("警報: 切替保留・判定状態未確認");
+  await expect(header).not.toContainText("判定停止");
+  await page.evaluate((setting) => {
+    const host = (window as any).__serverHost;
+    host.alarmSetting = setting;
+    host.alarmState = "live";
+    host.recheckAnswer = {
+      gate: "running",
+      switchPending: false,
+      reason: null,
+    };
+  }, ALARM_CONNECTION);
+  await page.locator(".app-header [data-server-entry]").click();
+  const section = page.locator(
+    "[data-server-status-window] [data-alarm-server]",
+  );
+  const notice = section.locator("[data-provisional-gate]");
+  await expect(notice.locator("[data-provisional-gate-heading]")).toHaveText(
+    "切替保留・判定状態未確認",
+  );
+  await expect(notice.locator("[data-provisional-gate-detail]")).toHaveText(
+    "警報サーバーがこの Hub を知りません",
+  );
+  // Nothing pending to revert while the source is provisional.
+  await expect(section.locator("[data-alarm-source-revert]")).toHaveCount(0);
+
+  await notice.locator("[data-provisional-gate-recheck]").click();
+  await expect(notice.locator("[data-provisional-gate-answer]")).toContainText(
+    "暫定 Engine で判定しています",
+  );
+  await expect(notice.locator("[data-provisional-gate-heading]")).toHaveCount(
+    0,
+  );
+  await expect(header).not.toContainText("警報: 切替保留");
+  expect(
+    (await calls(page)).filter(([c]) => c === "server_alarm_gate_recheck"),
+  ).toHaveLength(1);
+});
+
+test("an alarm server already judging is shown with the way to switch the alarm source (#480 P6b-5b)", async ({
+  page,
+}) => {
+  await withGate(page, {
+    gate: "alarmServerJudging",
+    switchPending: false,
+    reason: null,
+  });
+  await mockHost(page, embedded);
+  await expect(page.locator(".app-header")).toContainText(
+    "警報: 警報サーバーが判定しています",
+  );
+  await page.evaluate((setting) => {
+    (window as any).__serverHost.alarmSetting = setting;
+  }, ALARM_CONNECTION);
+  await page.locator(".app-header [data-server-entry]").click();
+  const notice = page.locator(
+    "[data-server-status-window] [data-alarm-server] [data-provisional-gate]",
+  );
+  await expect(notice).toHaveAttribute("data-provisional-gate", "judging");
+  await expect(notice.locator("[data-provisional-gate-detail]")).toContainText(
+    "「警報の元」を「警報サーバー」に切り替えてください",
+  );
+});
+
+test("a switch refused for unacked alarms says how many and keeps provisional (#480 P6b-5b)", async ({
+  page,
+}) => {
+  await mockHost(page, embedded);
+  await page.evaluate((setting) => {
+    const host = (window as any).__serverHost;
+    host.alarmSetting = setting;
+    host.switchRefusal = {
+      code: "provisional_unacked_remain",
+      message: "x",
+      unackedCount: 3,
+    };
+  }, ALARM_CONNECTION);
+  await page.locator(".app-header [data-server-entry]").click();
+  const section = page.locator(
+    "[data-server-status-window] [data-alarm-server]",
+  );
+  await section.locator('[data-alarm-source="alarmServer"]').check();
+  await section.locator("[data-alarm-source-save]").click();
+  await expect(section.locator("[data-alarm-server-save-issue]")).toHaveText(
+    "暫定 Engine に未確認の警報が 3 件残っているため切り替えられません。確認してから、もう一度切り替えてください。",
+  );
+  await expect(
+    section.locator('[data-alarm-source="provisional"]'),
+  ).toBeChecked();
+});
+
+test("a pending switch offers 暫定に戻す, which stays pending until not applied is confirmed (#480 P6b-5b)", async ({
+  page,
+}) => {
+  await withGate(page, {
+    gate: "alarmServer",
+    switchPending: true,
+    reason: null,
+  });
+  await mockHost(page, embedded);
+  await page.evaluate((setting) => {
+    const host = (window as any).__serverHost;
+    host.alarmSetting = { ...setting, alarmSource: "alarmServer" };
+    host.revertError = { code: "provisional_revert_unconfirmed", message: "x" };
+  }, ALARM_CONNECTION);
+  await expect(page.locator(".app-header")).toContainText(
+    "警報: 切替保留・判定状態未確認",
+  );
+  await page.locator(".app-header [data-server-entry]").click();
+  const section = page.locator(
+    "[data-server-status-window] [data-alarm-server]",
+  );
+  await expect(section.locator("[data-provisional-gate-heading]")).toHaveText(
+    "切替保留・判定状態未確認",
+  );
+  const revert = section.locator("[data-alarm-source-revert]");
+  await revert.click();
+  await expect(section.locator("[data-alarm-server-save-issue]")).toContainText(
+    "未適用だと確かめられなかったため、暫定に戻していません",
+  );
+  await expect(
+    section.locator('[data-alarm-source="alarmServer"]'),
+  ).toBeChecked();
+  await expect(revert).toBeVisible();
+
+  await page.evaluate(() => {
+    (window as any).__serverHost.revertError = null;
+  });
+  await revert.click();
+  await expect(section.locator("[data-alarm-server-saved]")).toContainText(
+    "暫定の警報 Engine に戻しました",
+  );
+  await expect(
+    section.locator('[data-alarm-source="provisional"]'),
+  ).toBeChecked();
+  await expect(revert).toHaveCount(0);
+  await expect(section.locator("[data-provisional-gate]")).toHaveCount(0);
 });

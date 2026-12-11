@@ -19,13 +19,20 @@
     type AlarmSettingView,
     type AlarmSource,
   } from "./alarm-server-setting";
+  import ProvisionalGateNotice from "../../lib/ProvisionalGateNotice.svelte";
+  import { createProvisionalGateState } from "../../lib/provisional-gate-state.svelte";
+  import {
+    alarmSourceRevertRefusalText,
+    alarmSourceSwitchRefusalText,
+  } from "../../lib/provisional-gate";
 
   /**
    * server の設定の「警報サーバー」の節（#480 P6b-2a、警報サーバーの接続の設計
    * §3.4・§7）。server の端末の Editor だけに出す。URL・指紋・読む鍵を保存すると、
    * 新しい接続の id で server の写しがすぐ切り替わる。鍵は保存の時に一度だけ host へ
-   * 渡し、画面には「保存済み」だけを出す。「警報の元」は保存と表示だけ（切替の手順は
-   * 後の段）。
+   * 渡し、画面には「保存済み」だけを出す。「警報の元」の切替の確かめは host
+   * （P6b-5a）で、ここは断られた理由・切替の保留・「確かめ直す」・「暫定に戻す」を出す
+   * （P6b-5b、§7）。
    */
   let { open, host }: { open: boolean; host: AlarmServerSettingHost } =
     $props();
@@ -42,6 +49,14 @@
   let busy = $state(false);
   let confirmingRemove = $state(false);
   let generation = 0;
+
+  // 開いている間だけ gate を見張る（閉じたら答えも捨てる）。
+  const gate = createProvisionalGateState(() => (open ? host.gate : undefined));
+  /**
+   * 切替の保留の間は「暫定に戻す」を出す。適用の失敗はこの窓では分からないが、host は
+   * 警報サーバーに未適用と確かめられたときだけ戻すので、保留の間はいつ押しても安全。
+   */
+  const offersRevert = $derived(gate.status?.switchPending === true);
 
   const https = $derived(draft ? needsFingerprint(draft.url) : false);
   const tlsText = $derived(status ? alarmTlsText(status) : null);
@@ -98,6 +113,7 @@
   async function run(
     action: () => Promise<AlarmSettingView>,
     done: string,
+    refusal: (error: unknown) => string | null = () => null,
   ): Promise<void> {
     if (busy) return;
     busy = true;
@@ -108,10 +124,23 @@
       savedText = done;
       confirmingRemove = false;
     } catch (error) {
-      saveIssue = alarmSettingErrorText(error);
+      const refused = refusal(error);
+      saveIssue = refused ?? alarmSettingErrorText(error);
+      // 断った host は警報の元を戻している: 画面の選択も今の設定に合わせる。
+      if (refused) void reloadSetting();
     } finally {
       busy = false;
       void loadStatus();
+    }
+  }
+
+  async function reloadSetting() {
+    const mine = generation;
+    try {
+      const next = await host.get();
+      if (mine === generation) take(next);
+    } catch {
+      // 読めなければ前の表示のまま（誤りの文は出している）。
     }
   }
 
@@ -148,7 +177,19 @@
 
   function saveSource(event: SubmitEvent) {
     event.preventDefault();
-    void run(() => host.setSource(source), "警報の元を保存しました。");
+    void run(
+      () => host.setSource(source),
+      "警報の元を保存しました。",
+      alarmSourceSwitchRefusalText,
+    );
+  }
+
+  function revert() {
+    void run(
+      () => host.revert(),
+      "警報の元を暫定の警報 Engine に戻しました。",
+      alarmSourceRevertRefusalText,
+    );
   }
 </script>
 
@@ -340,16 +381,26 @@
           >
         {/each}
         <p class="detail">
-          今は保存と表示だけで、暫定の警報 Engine
-          の動きは変わりません。切り替えの手順（止めた後の未確認の確かめ・定義の適用）は後の段で入ります。
+          警報サーバーへ切り替えると、この PC の暫定の警報 Engine
+          を止め、未確認の警報が残っていないか確かめます。その後、Editor
+          から警報サーバーへ定義を適用するまでは「切替保留・判定状態未確認」と出ます。
         </p>
       </fieldset>
+      {#if host.gate}<ProvisionalGateNotice {gate} />{/if}
       <div class="actions">
         <button
           type="submit"
           disabled={busy || source === view.alarmSource}
           data-alarm-source-save>警報の元を保存</button
         >
+        {#if offersRevert}
+          <button
+            type="button"
+            disabled={busy}
+            onclick={revert}
+            data-alarm-source-revert>暫定に戻す</button
+          >
+        {/if}
       </div>
     </form>
   {/if}
