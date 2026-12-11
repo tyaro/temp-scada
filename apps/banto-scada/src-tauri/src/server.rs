@@ -803,7 +803,7 @@ pub async fn server_alarm_server_save<R: Runtime>(
         .map_err(Guarded::Inner)?;
     // The provisional Engine follows the new connection (or its removal) at
     // once, not only once the mirror reaches it (#551).
-    crate::alarm_gate::request_check(&app);
+    crate::alarm_gate::connection_changed(&app).await;
     Ok(saved)
 }
 
@@ -820,7 +820,7 @@ pub async fn server_alarm_server_remove<R: Runtime>(
     let saved = host.remove_alarm_server().map_err(Guarded::Inner)?;
     // The provisional Engine follows the new connection (or its removal) at
     // once, not only once the mirror reaches it (#551).
-    crate::alarm_gate::request_check(&app);
+    crate::alarm_gate::connection_changed(&app).await;
     Ok(saved)
 }
 
@@ -839,7 +839,7 @@ pub async fn server_alarm_server_reapply<R: Runtime>(
     host.reapply_alarm_server().map_err(Guarded::Inner)?;
     // The provisional Engine follows the new connection (or its removal) at
     // once, not only once the mirror reaches it (#551).
-    crate::alarm_gate::request_check(&app);
+    crate::alarm_gate::connection_changed(&app).await;
     Ok(())
 }
 

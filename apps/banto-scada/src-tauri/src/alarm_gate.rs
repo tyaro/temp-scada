@@ -491,6 +491,21 @@ impl ProvisionalGateState {
     /// held first so the apply cannot start it, and a fresh check (the
     /// definitions `GET`, design §7 "at apply") decides whether it runs
     /// (#551). Call under `alarm_operation`.
+    /// The alarm-server connection was saved, removed or its key applied
+    /// again: the Engine is held at once (whatever the last status said,
+    /// `notConfigured` included) until the check of the new setting
+    /// decides, so an apply meanwhile cannot start it (#551). Call under
+    /// `alarm_operation`.
+    pub(crate) async fn connection_changed(&self, alarm: &AlarmState) {
+        self.hub_epoch.fetch_add(1, Ordering::SeqCst);
+        if let Ok(service) = alarm.get() {
+            if let Err(error) = service.hold(PENDING_UNVERIFIED).await {
+                eprintln!("the provisional alarm Engine did not stop cleanly: {error:?}");
+            }
+        }
+        self.wake.notify_one();
+    }
+
     pub(crate) async fn before_provisional_apply(&self, alarm: &AlarmState) {
         if self.status().gate == ProvisionalGate::NotConfigured {
             return;
@@ -515,6 +530,20 @@ impl ProvisionalGateState {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+}
+
+/// A check's action once the Hub, the connection or an apply changed
+/// since it began: it neither releases (`None`) nor confirms a handover
+/// (`alarmServerJudging` becomes `pendingUnverified`, so the unacked stay
+/// counted); other holds stand (#551).
+pub(crate) fn unless_stale(action: GateAction, stale: bool) -> Option<GateAction> {
+    match action {
+        GateAction::Release if stale => None,
+        GateAction::Hold(reason) if stale && reason == HELD_ALARM_SERVER_JUDGING => {
+            Some(GateAction::Hold(PENDING_UNVERIFIED))
+        }
+        action => Some(action),
     }
 }
 
@@ -596,18 +625,21 @@ impl<R: Runtime> Ports for AppPorts<'_, R> {
         };
         let host = self.app.state::<NativeHost>();
         let _alarm_operation = host.alarm_operation.lock().await;
+        // The Hub, the connection or an apply changed since the check began
+        // (checked under the apply lock): its answer is of the old one, so
+        // it neither releases nor confirms a handover; the check the change
+        // asked for decides (#551).
+        let stale = self
+            .app
+            .state::<ProvisionalGateState>()
+            .hub_epoch
+            .load(Ordering::SeqCst)
+            != self.hub_epoch;
+        let Some(action) = unless_stale(action, stale) else {
+            return;
+        };
         match action {
             GateAction::Release => {
-                // The Hub reconnected since the check began: it stays held
-                // for the check that asked for (`hub_changed`).
-                let now = self
-                    .app
-                    .state::<ProvisionalGateState>()
-                    .hub_epoch
-                    .load(Ordering::SeqCst);
-                if now != self.hub_epoch {
-                    return;
-                }
                 service.release();
                 if !host.exiting.load(std::sync::atomic::Ordering::SeqCst) {
                     alarm::after_hub_connect(&host, &alarm).await;
@@ -682,6 +714,20 @@ pub fn request_check<R: Runtime>(app: &AppHandle<R>) {
     if let Some(state) = app.try_state::<ProvisionalGateState>() {
         state.wake.notify_one();
     }
+}
+
+/// The alarm-server connection changed (saved, removed, its key applied
+/// again): see [`ProvisionalGateState::connection_changed`].
+pub async fn connection_changed<R: Runtime>(app: &AppHandle<R>) {
+    let (Some(gate), Some(alarm), Some(host)) = (
+        app.try_state::<ProvisionalGateState>(),
+        app.try_state::<AlarmState>(),
+        app.try_state::<NativeHost>(),
+    ) else {
+        return;
+    };
+    let _alarm_operation = host.alarm_operation.lock().await;
+    gate.connection_changed(&alarm).await;
 }
 
 /// The screen's 「確かめ直す」: checks now and answers the status.

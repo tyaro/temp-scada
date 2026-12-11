@@ -637,3 +637,26 @@ async fn an_engine_held_unconfirmed_after_judging_is_counted_and_the_switch_refu
     );
     assert_eq!(gate.status().gate, ProvisionalGate::PendingUnverified);
 }
+
+#[test]
+fn a_stale_check_neither_releases_nor_confirms_a_handover() {
+    // Hub A's answer applied after the switch to Hub B (#551 owner P1).
+    assert_eq!(unless_stale(GateAction::Release, true), None);
+    assert_eq!(
+        unless_stale(GateAction::Hold("alarmServerJudging"), true),
+        Some(GateAction::Hold("pendingUnverified"))
+    );
+    assert_eq!(
+        unless_stale(GateAction::Hold("pendingUnverified"), true),
+        Some(GateAction::Hold("pendingUnverified"))
+    );
+    assert_eq!(unless_stale(GateAction::Keep, true), Some(GateAction::Keep));
+    assert_eq!(
+        unless_stale(GateAction::Release, false),
+        Some(GateAction::Release)
+    );
+    assert_eq!(
+        unless_stale(GateAction::Hold("alarmServerJudging"), false),
+        Some(GateAction::Hold("alarmServerJudging"))
+    );
+}
