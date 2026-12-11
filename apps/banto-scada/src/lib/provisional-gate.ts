@@ -237,6 +237,9 @@ export function createGateRecheck(options: {
     heard(status: ProvisionalGateStatus | null) {
       heard += 1;
       latest = status;
+      // 確かめ直しが済んだ後に扱いが変わった: 前の結果の文は今の扱いと食い違い
+      // うるので消す（押している間は答えの側が最新の扱いから文を作る、#552 オーナー）。
+      if (!busy) options.shown({ busy: false, text: null, failed: false });
     },
     async run(): Promise<void> {
       const port = options.port();

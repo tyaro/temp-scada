@@ -304,6 +304,27 @@ describe("gate の見張りと確かめ直し", () => {
     expect(adopt).not.toHaveBeenCalled();
   });
 
+  it("確かめ直しが済んだ後に別の扱いが届いたら、前の結果の文を消す", async () => {
+    const fake = fakePort(null);
+    const shown = vi.fn();
+    const recheck = createGateRecheck({
+      port: () => fake.port,
+      adopt: vi.fn(),
+      shown,
+    });
+    const run = recheck.run();
+    fake.answer(status("running"));
+    await run;
+    expect(shown.mock.calls.at(-1)?.[0].text).toContain("暫定 Engine で判定");
+    // 応答の後に、切替保留の知らせ（#552 オーナー）。
+    recheck.heard(status("pendingUnverified", "unknown_hub"));
+    expect(shown.mock.calls.at(-1)?.[0]).toEqual({
+      busy: false,
+      text: null,
+      failed: false,
+    });
+  });
+
   it("確かめ直せなかったときは誤りの文を出す", async () => {
     const shown = vi.fn();
     const port: ProvisionalGatePort = {
