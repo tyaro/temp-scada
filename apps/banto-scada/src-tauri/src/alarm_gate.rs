@@ -506,16 +506,19 @@ impl ProvisionalGateState {
         self.wake.notify_one();
     }
 
-    pub(crate) async fn before_provisional_apply(&self, alarm: &AlarmState) {
+    /// `false`: the apply is refused here (`HistoryUnwritable`) and must not
+    /// run: never applied without the hold, even if the history recovers
+    /// before the apply would look again (#551 owner).
+    pub(crate) async fn before_provisional_apply(&self, alarm: &AlarmState) -> bool {
         if self.status().gate == ProvisionalGate::NotConfigured {
-            return;
+            return true;
         }
         // An Engine that cannot write its history keeps running: the apply
-        // refuses it before any stop (`HistoryUnwritable`), so nothing starts
-        // and holding would only end its monitoring.
+        // is refused here, before any stop, and holding would only end its
+        // monitoring.
         if let Ok(service) = alarm.get() {
             if service.history_unwritable().await {
-                return;
+                return false;
             }
         }
         // As on a Hub change: the next check tells the Engine again (it
@@ -526,6 +529,7 @@ impl ProvisionalGateState {
                 eprintln!("the provisional alarm Engine did not stop cleanly: {error:?}");
             }
         }
+        true
     }
 
     /// Asks for a check after a provisional apply.

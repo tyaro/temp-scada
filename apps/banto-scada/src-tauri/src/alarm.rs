@@ -320,10 +320,13 @@ pub async fn apply_file(
         ApplyMode::Saved
     };
     // The gate is checked afresh at every provisional apply (§7, #551).
-    gate.before_provisional_apply(alarm).await;
-    let applied = service
-        .apply(path, &endpoint, client, user, confirmed, mode)
-        .await;
+    let applied = if gate.before_provisional_apply(alarm).await {
+        service
+            .apply(path, &endpoint, client, user, confirmed, mode)
+            .await
+    } else {
+        Err(scada_host::alarm_runtime::AlarmRuntimeError::HistoryUnwritable.into())
+    };
     gate.after_provisional_apply();
     match applied {
         Ok(result) => Ok(result),
