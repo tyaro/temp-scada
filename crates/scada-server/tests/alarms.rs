@@ -17,7 +17,8 @@ use std::time::Duration;
 use scada_server::{
     AlarmConnectionId, AlarmDefinitionsState, AlarmEvents, AlarmHistoryQuery, AlarmSessionToken,
     AlarmSource, ErrorCode, HubLinkState, HubReadError, MirrorEvent, MirrorSnapshot, MirrorState,
-    MirrorStatus, ResyncReason, ServerClient, ServerCore, TerminalAlarms, TerminalClient,
+    MirrorStatus, ProvisionalGate, ProvisionalGateStatus, ResyncReason, ServerClient, ServerCore,
+    TerminalAlarms, TerminalClient,
 };
 use serde_json::json;
 use support::alarm::{change, resync, snapshot, FakeAlarmServer, Step, HISTORY_ID, READ_KEY};
@@ -1147,4 +1148,64 @@ async fn the_alarm_source_is_in_the_state_and_the_status(way: Way) {
         first_state(&next(&mut alarms).await).alarm_source,
         AlarmSource::AlarmServer
     );
+}
+
+two_ways!(the_provisional_gate_is_in_the_state_and_a_change_notifies);
+/// The embedding host's provisional-Engine gate reaches every terminal in
+/// the mirror's state (#480 P6b-5c, design §5.1): `null` before the host
+/// reports one, camelCase on the wire, a change is a new state of the same
+/// mirror generation, and one set before a terminal subscribed is in its
+/// first state.
+async fn the_provisional_gate_is_in_the_state_and_a_change_notifies(way: Way) {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    let client = terminal(way, &core).await;
+    let mut alarms = client.alarms().await.expect("alarms");
+    let first = first_state(&next(&mut alarms).await).clone();
+    assert_eq!(first.provisional_gate, None);
+    let text = serde_json::to_string(&first).unwrap();
+    assert!(text.contains("\"provisionalGate\":null"), "{text}");
+
+    let pending = ProvisionalGateStatus {
+        gate: ProvisionalGate::PendingUnverified,
+        switch_pending: true,
+        reason: Some("alarm_unreachable".into()),
+    };
+    core.set_provisional_gate(Some(pending.clone()));
+    let seen = until(
+        &mut alarms,
+        |event| matches!(event, MirrorEvent::State(s) if s.provisional_gate.is_some()),
+    )
+    .await;
+    let MirrorEvent::State(changed) = seen.last().unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(changed.provisional_gate.as_ref(), Some(&pending));
+    assert_eq!(changed.mirror_generation, first.mirror_generation);
+    let wire = serde_json::to_value(changed).unwrap();
+    assert_eq!(
+        wire["provisionalGate"],
+        json!({
+            "gate": "pendingUnverified",
+            "switchPending": true,
+            "reason": "alarm_unreachable",
+        })
+    );
+    let status = client.alarm_status().await.expect("status");
+    assert_eq!(status.mirror.provisional_gate.as_ref(), Some(&pending));
+
+    // Another terminal subscribing later starts from it.
+    let later = terminal(way, &core).await;
+    let mut later_alarms = later.alarms().await.expect("alarms");
+    assert_eq!(
+        first_state(&next(&mut later_alarms).await).provisional_gate,
+        Some(pending)
+    );
+
+    core.set_provisional_gate(None);
+    until(
+        &mut alarms,
+        |event| matches!(event, MirrorEvent::State(s) if s.provisional_gate.is_none()),
+    )
+    .await;
 }

@@ -9,6 +9,7 @@ use tokio::sync::{broadcast, watch};
 use crate::alarm_server::client::{AlarmRelayed, AlarmServerTarget, AlarmSessionToken, ReadKey};
 use crate::alarm_server::mirror::{
     AlarmConnection, AlarmMirror, MirrorStatus, MirrorSubscription, MirrorTiming,
+    ProvisionalGateStatus,
 };
 use crate::alarm_setting::{
     self, AlarmKeyStore, AlarmServerSetting, AlarmSetting, AlarmSettingView, AlarmSource,
@@ -151,6 +152,9 @@ struct AlarmSlot {
     forward_hold: Duration,
     // The stored alarm source the mirror's state carries (P6b-2b).
     source: AlarmSource,
+    // The embedding host's provisional-Engine gate the state carries
+    // (P6b-5c).
+    provisional_gate: Option<ProvisionalGateStatus>,
 }
 
 /// The key store of the alarm setting (none until the host gives one).
@@ -599,6 +603,14 @@ impl ServerCore {
         // Committed: a key store that cannot be read now makes the key's
         // state unknown (`keyStored: null`), not the call a failure.
         Ok(view_of(&store, setting))
+    }
+
+    /// The embedding host's provisional-Engine gate (#480 P6b-5c, design
+    /// §5.1): every terminal's alarm subscription gets it in the mirror's
+    /// state, a change as a new state. `None`: no gate (not checked yet).
+    /// Status only; nothing is stored.
+    pub fn set_provisional_gate(&self, gate: Option<ProvisionalGateStatus>) {
+        self.shared.set_provisional_gate(gate);
     }
 
     /// Relays one request of a person's alarm server session under the
@@ -1387,6 +1399,7 @@ impl Shared {
                 timing,
             );
             mirror.set_source(slot.source);
+            mirror.set_provisional_gate(slot.provisional_gate.clone());
             slot.mirror = Some(mirror);
         }
         Ok(slot)
@@ -1400,6 +1413,16 @@ impl Shared {
         if let Some(mirror) = &slot.mirror {
             mirror.set_source(source);
         }
+    }
+
+    /// The embedding host's provisional-Engine gate, carried by the mirror's
+    /// state from now (also by a mirror started later).
+    fn set_provisional_gate(&self, gate: Option<ProvisionalGateStatus>) {
+        let mut slot = self.lock_alarms();
+        if let Some(mirror) = &slot.mirror {
+            mirror.set_provisional_gate(gate.clone());
+        }
+        slot.provisional_gate = gate;
     }
 
     /// One terminal's alarm subscription: the mirror's state first, then

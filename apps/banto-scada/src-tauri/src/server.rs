@@ -406,6 +406,30 @@ impl ServerHost {
             .set_alarm_source(source)
     }
 
+    /// Hands the provisional-Engine gate to the embedded core, which
+    /// delivers it to the terminals in the mirror's state (#480 P6b-5c).
+    pub(crate) async fn set_provisional_gate(
+        &self,
+        gate: Option<scada_server::ProvisionalGateStatus>,
+    ) -> Result<(), ServerError> {
+        let host = self.host.read().await;
+        host.as_ref()
+            .ok_or_else(|| self.missing())?
+            .set_provisional_gate(gate)
+    }
+
+    /// The embedded core's mirror state as a terminal reads it (tests).
+    #[cfg(test)]
+    pub(crate) async fn alarm_mirror_status_for_tests(&self) -> scada_server::MirrorStatus {
+        let host = self.host.read().await;
+        host.as_ref()
+            .expect("a host")
+            .alarm_status()
+            .await
+            .expect("alarm status")
+            .mirror
+    }
+
     fn missing(&self) -> ServerError {
         ServerError::new(
             scada_server::ErrorCode::StorageFailed,

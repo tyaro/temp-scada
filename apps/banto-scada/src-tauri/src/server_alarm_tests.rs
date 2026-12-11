@@ -127,6 +127,53 @@ fn the_source_comes_from_the_state() {
     assert_eq!(terminal.feed.source(), Some(AlarmSource::AlarmServer));
 }
 
+fn gated(source: &str, gate: Value) -> MirrorEvent {
+    let MirrorEvent::State(status) = state(INSTANCE, 1, source, false) else {
+        unreachable!()
+    };
+    let mut value = serde_json::to_value(status).unwrap();
+    value["type"] = json!("state");
+    value["provisionalGate"] = gate;
+    event(value)
+}
+
+/// The server PC's gate in the delivered state (#480 P6b-5c): a missing or
+/// `null` field is no gate, and only a change is reported; a state that
+/// differs in the gate only is told apart (no recheck of this host's own
+/// gate on the server PC).
+#[test]
+fn the_delivered_gate_comes_from_the_state() {
+    let pending =
+        json!({"gate": "pendingUnverified", "switchPending": true, "reason": "alarm_unreachable"});
+    let mut terminal = Terminal::default();
+    let first = terminal.on(state(INSTANCE, 1, "provisional", false));
+    assert_eq!(first.gate, Some(None));
+    let same = terminal.on(gated("provisional", Value::Null));
+    assert_eq!(same.gate, None, "only a change is reported");
+    let old = terminal.feed.status().cloned();
+    let MirrorEvent::State(next) = gated("provisional", pending.clone()) else {
+        unreachable!()
+    };
+    assert!(crate::server_alarm_feed::only_gate_changed(
+        old.as_ref(),
+        &next
+    ));
+    let held = terminal.on(MirrorEvent::State(next));
+    let gate = held.gate.expect("changed").expect("a gate");
+    assert_eq!(serde_json::to_value(&gate).unwrap(), pending);
+    let MirrorEvent::State(switched) = gated("alarmServer", Value::Null) else {
+        unreachable!()
+    };
+    assert!(!crate::server_alarm_feed::only_gate_changed(
+        terminal.feed.status(),
+        &switched
+    ));
+    assert!(!crate::server_alarm_feed::only_gate_changed(
+        None, &switched
+    ));
+    assert_eq!(terminal.on(MirrorEvent::State(switched)).gate, Some(None));
+}
+
 #[test]
 fn a_snapshot_replaces_and_a_change_follows_in_order() {
     let mut terminal = Terminal::started(vec![condition("a1", "normal", "o0", 0, "manual")]);

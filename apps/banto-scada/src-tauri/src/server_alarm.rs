@@ -34,7 +34,7 @@ use scada_host::alarm_buzzer::Unacked;
 use scada_server::{
     AlarmAppliedDefinitions, AlarmConditionDisplay, AlarmConnectionId, AlarmEngineStatus,
     AlarmEventRow, AlarmSource, InstanceId, MirrorChange, MirrorCondition, MirrorEvent,
-    MirrorSnapshot, MirrorStatus,
+    MirrorSnapshot, MirrorStatus, ProvisionalGateStatus,
 };
 use serde::Serialize;
 
@@ -179,6 +179,9 @@ pub struct Outcome {
     pub resubscribe: bool,
     /// The alarm source changed (to this).
     pub source: Option<AlarmSource>,
+    /// The server PC's provisional-Engine gate changed (to this; #480
+    /// P6b-5c).
+    pub gate: Option<Option<ProvisionalGateStatus>>,
 }
 
 /// Why the kept mirror is not current: this subscription's snapshot is
@@ -414,10 +417,15 @@ impl ServerAlarmFeed {
             Some(old) if old.alarm_source == status.alarm_source => None,
             _ => Some(status.alarm_source),
         };
+        let gate = match &self.status {
+            Some(old) if old.provisional_gate == status.provisional_gate => None,
+            _ => Some(status.provisional_gate.clone()),
+        };
         let key = MirrorKey::of_status(&status);
         let mut outcome = Outcome {
             refetch: true,
             source,
+            gate,
             ..Outcome::default()
         };
         if self.mirror.as_ref().is_some_and(|m| m.key != key) {

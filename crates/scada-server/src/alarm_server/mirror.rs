@@ -157,6 +157,63 @@ pub struct MirrorStatus {
     /// terminal shows the server's mirror only under `alarmServer`. A
     /// change is published as a new state (same mirror generation).
     pub alarm_source: AlarmSource,
+    /// The embedded host's provisional-Engine gate (#480 P6b-5c, design
+    /// §5.1): shared terminals show the server PC's pending switch from it.
+    /// `None` until the host reports one (no embedding host, not checked
+    /// yet). Status only. A change is published as a new state.
+    #[serde(default)]
+    pub provisional_gate: Option<ProvisionalGateStatus>,
+}
+
+/// Whether the server PC's provisional Engine may run beside the alarm
+/// server (#480 P6b-5a, decided by the embedding host's gate; carried in
+/// [`MirrorStatus::provisional_gate`] from P6b-5c).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProvisionalGate {
+    /// No alarm server can judge beside it (none configured, or the
+    /// terminal runs no server): it runs as before.
+    NotConfigured,
+    /// The alarm server has nothing applied for the Hub: it runs.
+    Running,
+    /// The alarm server has a version applied for the Hub: held.
+    AlarmServerJudging,
+    /// Not confirmed (`reason`): held, so two judges never run (Q9).
+    PendingUnverified,
+    /// The source is the alarm server: held.
+    AlarmServer,
+}
+
+impl ProvisionalGate {
+    /// The provisional Engine may run.
+    pub fn runs(self) -> bool {
+        matches!(self, Self::NotConfigured | Self::Running)
+    }
+}
+
+/// The gate and the pending switch, as the host's windows and the shared
+/// terminals read them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProvisionalGateStatus {
+    pub gate: ProvisionalGate,
+    /// The switch to the alarm server is pending (§7 ① to ③): no `GET` has
+    /// read the monitored Project applied yet. The screens show
+    /// 「切替保留・判定状態未確認」, never 「判定停止」.
+    pub switch_pending: bool,
+    /// Why it is not confirmed: the server's error code or `unknown_hub`,
+    /// `unchecked` before the first check.
+    pub reason: Option<String>,
+}
+
+impl Default for ProvisionalGateStatus {
+    fn default() -> Self {
+        Self {
+            gate: ProvisionalGate::NotConfigured,
+            switch_pending: false,
+            reason: None,
+        }
+    }
 }
 
 /// A condition with the `ackMode` of its definition, as the definition has
@@ -298,6 +355,7 @@ impl AlarmMirror {
                 last_received_ms: None,
                 reason: None,
                 alarm_source: AlarmSource::default(),
+                provisional_gate: None,
             },
             mirror: None,
             tx: Some(tx),
@@ -334,6 +392,16 @@ impl AlarmMirror {
         let mut inner = self.shared.lock();
         if inner.status.alarm_source != source {
             inner.status.alarm_source = source;
+            inner.send_status();
+        }
+    }
+
+    /// The embedded host's provisional-Engine gate; a change goes to every
+    /// subscriber as a new state (P6b-5c).
+    pub(crate) fn set_provisional_gate(&self, gate: Option<ProvisionalGateStatus>) {
+        let mut inner = self.shared.lock();
+        if inner.status.provisional_gate != gate {
+            inner.status.provisional_gate = gate;
             inner.send_status();
         }
     }
