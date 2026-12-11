@@ -3,7 +3,10 @@ import { AlarmMirror, type AlarmSnapshot } from "../alarm-mirror";
 import { alarmHealthy, alarmStatusLabel } from "./alarm-status";
 import { AlarmRefreshQueue } from "../alarm-refresh-queue";
 import { alarmSoundFallbackNotice } from "../alarm-settings";
-import { setAlarmViewSnapshot } from "../alarm-view-state.svelte";
+import {
+  setAlarmViewOverride,
+  setAlarmViewSnapshot,
+} from "../alarm-view-state.svelte";
 import { nextAlarmMissedNotice, type AlarmMissedNotice } from "../alarm-list";
 import type { AlarmFeed } from "../project-file-service";
 
@@ -32,6 +35,11 @@ export function createAlarmFeedController(options: {
   projectId: () => string;
   /** ブザー停止の失敗など、利用者へ知らせる文。 */
   onerror: (message: string) => void;
+  /**
+   * Engine の状態の代わりに上端・帯へ出す文（切替の保留・警報サーバーの判定・
+   * `provisional` の共有の端末、#480 P6b-5b）。null なら今の状態のまま。
+   */
+  override?: () => string | null;
 }) {
   let queue: AlarmRefreshQueue<AlarmSnapshot> | null = null;
   let snapshot = $state<AlarmSnapshot | null>(null);
@@ -48,7 +56,8 @@ export function createAlarmFeedController(options: {
   const noMissed: AlarmMissedNotice = { seenId: 0, shown: null };
   let missedNotice = $state.raw<AlarmMissedNotice>(noMissed);
 
-  const label = $derived(
+  const override = $derived(options.override?.() ?? null);
+  const computedLabel = $derived(
     alarmStatusLabel(
       snapshot,
       readError,
@@ -59,8 +68,10 @@ export function createAlarmFeedController(options: {
     ),
   );
   /** 監視中で、知らせることが何も無い。 */
+  const label = $derived(override ? `警報: ${override}` : computedLabel);
   const healthy = $derived(
-    alarmHealthy(snapshot, options.projectId(), subscribeError, resyncing),
+    !override &&
+      alarmHealthy(snapshot, options.projectId(), subscribeError, resyncing),
   );
   const soundNotice = $derived(alarmSoundFallbackNotice(snapshot?.buzzerSound));
 
@@ -71,6 +82,7 @@ export function createAlarmFeedController(options: {
 
   // 小札などの画面側の表示へ配る（編集・プレビュー・運転表示で同じ状態）。
   $effect(() => setAlarmViewSnapshot(snapshot));
+  $effect(() => setAlarmViewOverride(override));
   $effect(() => {
     const next = nextAlarmMissedNotice(
       untrack(() => missedNotice),

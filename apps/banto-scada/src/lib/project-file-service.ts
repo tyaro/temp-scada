@@ -78,6 +78,8 @@ export interface ProjectFileService {
   alarmDefinitions?: import("./alarm-definitions-apply").AlarmDefinitionsApplyPort;
   /** server の警報の元（`provisional` / `alarmServer`）の見張り。 */
   alarmSource?: import("./server-alarm-feed").AlarmSourceWatch;
+  /** この端末の暫定 Engine の扱いと切替の保留（#480 P6b-5b）。 */
+  alarmGate?: import("./provisional-gate").ProvisionalGatePort;
 }
 
 /** The alarm host's snapshot and change events (alarm design §5.5). */

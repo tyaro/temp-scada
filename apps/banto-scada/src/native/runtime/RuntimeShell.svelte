@@ -26,6 +26,11 @@
   import { runtimeLiveStart, type NativeListen } from "../live-trend";
   import { createLiveTrendState } from "../../lib/history/live-trend-state.svelte";
   import { createAlarmFeedController } from "../../lib/alarm-list/alarm-feed-controller.svelte";
+  import {
+    provisionalGatePort,
+    SHARED_PROVISIONAL_TEXT,
+  } from "../../lib/provisional-gate";
+  import { createProvisionalGateState } from "../../lib/provisional-gate-state.svelte";
   import AlarmListWindow from "../../lib/alarm-list/AlarmListWindow.svelte";
   import AlarmSettingsWindow from "../../lib/alarm-list/AlarmSettingsWindow.svelte";
   import { alarmSettingsEntryReason } from "../../lib/alarm-settings";
@@ -161,10 +166,25 @@
       (source) => (alarmSource = source),
     ),
   );
+  /** A shared terminal keeps no Hub connection: it only reads through its
+   * server (PR-R3, terminal connection design §7.1 の 2). */
+  let shared = $state(false);
+  // この端末の暫定 Engine の扱い（#480 P6b-5b）。共有の端末では `notConfigured`。
+  const gatePort = provisionalGatePort(
+    (command, args) => invoke(command, args),
+    listen,
+  );
+  const gate = createProvisionalGateState(() => gatePort);
+  /** `provisional` の共有の端末は警報を出さず、server の PC へ案内する（§5.1）。 */
+  const sharedProvisional = $derived(shared && alarmSource === "provisional");
   const alarms = createAlarmFeedController({
     feed: () => alarmFeed,
     projectId: () => project?.manifest.projectId ?? "",
     onerror: (text) => (message = text),
+    override: () =>
+      sharedProvisional
+        ? SHARED_PROVISIONAL_TEXT
+        : (gate.view?.heading ?? null),
   });
   $effect(() => {
     if (project) setAlarmViewProject(project);
@@ -463,9 +483,6 @@
     startReading();
   }
 
-  /** A shared terminal keeps no Hub connection: it only reads through its
-   * server (PR-R3, terminal connection design §7.1 の 2). */
-  let shared = $state(false);
   async function startRuntime() {
     try {
       shared = (await serverHost.status()).mode === "shared";
@@ -776,6 +793,8 @@
       onclose={() => (alarmListOpen = false)}
       onrefresh={alarms.refresh}
       onopensettings={openAlarmSettings}
+      {gate}
+      {sharedProvisional}
       focusFallback={() => {
         const opener = alarmListOpener;
         alarmListOpener = null;

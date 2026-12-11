@@ -374,6 +374,7 @@
     type TablePlacement,
   } from "./lib/table-batch-run";
   import AlarmListWindow from "./lib/alarm-list/AlarmListWindow.svelte";
+  import { createProvisionalGateState } from "./lib/provisional-gate-state.svelte";
   import AlarmSettingsWindow from "./lib/alarm-list/AlarmSettingsWindow.svelte";
   import ArrayCopyDialog from "./lib/designer/ArrayCopyDialog.svelte";
   import { createArrayCopyController } from "./lib/designer/controllers/array-copy.svelte";
@@ -1567,10 +1568,15 @@
   const saveLabel = $derived(projectFiles.saveLabel);
   const lastExport = $derived(projectFiles.lastExport);
   // 警報の host の購読・snapshot・状態の文（Runtime の窓と共通）。
+  // この端末の暫定 Engine の扱いと切替の保留（#480 P6b-5b、§5.1・§7）。
+  const provisionalGate = createProvisionalGateState(
+    () => projectFileService?.alarmGate,
+  );
   const alarms = createAlarmFeedController({
     feed: () => alarmFeed,
     projectId: () => project.manifest.projectId,
     onerror: (message) => report("error", message),
+    override: () => provisionalGate.view?.heading ?? null,
   });
   const alarmSnapshot = $derived(alarms.snapshot);
   const refreshAlarm = alarms.refresh;
@@ -4147,6 +4153,7 @@
     onclose={runtimeWindows.closeAlarmList}
     onrefresh={refreshAlarm}
     onopensettings={openAlarmSettings}
+    gate={projectFileService?.alarmGate ? provisionalGate : undefined}
     focusFallback={() => {
       const opener = runtimeWindows.takeAlarmListOpener();
       if (
