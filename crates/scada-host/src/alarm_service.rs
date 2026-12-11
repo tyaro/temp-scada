@@ -232,6 +232,10 @@ struct Active {
     pump: Option<JoinHandle<()>>,
     reason: String,
     buzzer: Arc<BuzzerDriver>,
+    /// The Engine ran since the last confirmed handover (#480 P6b-5a,
+    /// [`hold`]): its store may keep unacked it judged, so the switch to
+    /// the alarm server counts them even when it is held by then.
+    unhanded: bool,
 }
 
 struct PendingCache {
@@ -279,6 +283,9 @@ pub struct AlarmService {
     /// the player), so an earlier change cannot reinstall its sound after a
     /// later one.
     sound_change: Mutex<()>,
+    /// Why the Engine is held stopped for the alarm server (#480 P6b-5a,
+    /// [`hold`]): no start while it is set, whatever asks for one.
+    held: std::sync::Mutex<Option<String>>,
 }
 
 impl AlarmService {
@@ -321,6 +328,10 @@ impl AlarmService {
                 pump: None,
                 reason: "notApplied".into(),
                 buzzer: buzzer.clone(),
+                // Not known from before this start (the Engine may have
+                // judged and been held, then the app restarted): counted
+                // until a confirmed handover or a count of 0 (#551).
+                unhanded: true,
             }),
             pending_cache: Mutex::new(None),
             changes,
@@ -331,6 +342,7 @@ impl AlarmService {
             route,
             buzzer_sound: std::sync::Mutex::new(BuzzerSound::from(&sound)),
             sound_change: Mutex::new(()),
+            held: std::sync::Mutex::new(None),
         };
         if service.recover_switch().await.is_err() {
             service.active.lock().await.reason = "switchRecoveryFailed".into();
@@ -433,6 +445,15 @@ impl AlarmService {
         endpoint: Option<&str>,
         client: Option<HubClients>,
     ) -> Result<(), AlarmServiceError> {
+        if let Some(reason) = self.held() {
+            // Only the start is held: the applied cache is dropped so the
+            // snapshot and a later apply read the stored definitions, not
+            // the ones from before the hold (#551).
+            active.project_id = None;
+            active.applied = None;
+            active.reason = reason;
+            return Ok(());
+        }
         let Some(monitored) = self.terminal.monitored()? else {
             active.project_id = None;
             active.applied = None;
@@ -550,6 +571,7 @@ impl AlarmService {
             }
         }));
         active.runtime = Some(runtime);
+        active.unhanded = true;
         active.db = Some(db);
         active.project_id = Some(project_id);
         active.reason = "running".into();
@@ -668,10 +690,7 @@ impl AlarmService {
         // Refuse before any stop/restart path: stopping a runtime whose
         // history cannot be written would end monitoring instead of merely
         // refusing the definition change (design §5.3).
-        if active.runtime.as_ref().is_some_and(|runtime| {
-            matches!(*runtime.status().borrow(), AlarmRuntimeStatus::Running)
-                && runtime.history().borrow().is_some()
-        }) {
+        if Self::history_unwritable_locked(&active) {
             return Err(AlarmRuntimeError::HistoryUnwritable.into());
         }
         let mut applied = saved.applied(endpoint.into(), applied_by.into(), wall_ms());
@@ -1359,6 +1378,9 @@ fn all_unacked(
     result.sort();
     Ok(result)
 }
+
+mod hold;
+pub use hold::HELD_ALARM_SERVER_JUDGING;
 
 #[cfg(test)]
 mod tests {
@@ -2139,6 +2161,8 @@ mod tests {
         assert_eq!(snapshot.status, "running");
         assert_eq!(snapshot.engine.unwrap().session, session);
         assert!(snapshot.history_write_failure.is_some());
+        // The host's gate reads this before holding for an apply (#551).
+        assert!(service.history_unwritable().await);
         db.execute_for_test("PRAGMA query_only = 0;").await;
         drop(db);
         service.stop().await.unwrap();

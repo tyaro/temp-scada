@@ -409,6 +409,9 @@ it("has a text for every host reason code and names an unknown code", async () =
     "alarm_session_changed",
     // 警報の定義の適用の中継（#480 P6b-4a）だけの符号。
     "alarm_source_provisional",
+    // 暫定 Engine と警報の元の切替（#480 P6b-5a）だけの符号。
+    "provisional_unacked_remain",
+    "provisional_revert_unconfirmed",
   ];
   expect(serverCodes).toContain("hub_mismatch");
   for (const code of serverCodes.filter((c) => !notOfAWrite.includes(c)))

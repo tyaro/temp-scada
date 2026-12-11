@@ -279,8 +279,11 @@ pub async fn after_hub_connect(host: &NativeHost, alarm: &AlarmState) {
     }
 }
 
+// The host states, the gate and the apply's own arguments.
+#[allow(clippy::too_many_arguments)]
 pub async fn apply_file(
     alarm: &AlarmState,
+    gate: &crate::alarm_gate::ProvisionalGateState,
     host: &NativeHost,
     path: &Path,
     user: &str,
@@ -316,10 +319,16 @@ pub async fn apply_file(
     } else {
         ApplyMode::Saved
     };
-    match service
-        .apply(path, &endpoint, client, user, confirmed, mode)
-        .await
-    {
+    // The gate is checked afresh at every provisional apply (§7, #551).
+    let applied = if gate.before_provisional_apply(alarm).await {
+        service
+            .apply(path, &endpoint, client, user, confirmed, mode)
+            .await
+    } else {
+        Err(scada_host::alarm_runtime::AlarmRuntimeError::HistoryUnwritable.into())
+    };
+    gate.after_provisional_apply();
+    match applied {
         Ok(result) => Ok(result),
         Err(AlarmServiceError::ConfirmationRequired(occurrences)) => {
             Ok(ApplyResult::ConfirmationRequired { occurrences })
@@ -335,6 +344,7 @@ pub async fn alarm_apply(
     mode: State<'_, AppMode>,
     files: State<'_, ProjectFileState>,
     alarm: State<'_, AlarmState>,
+    gate: State<'_, crate::alarm_gate::ProvisionalGateState>,
     host: State<'_, NativeHost>,
     auth: State<'_, AuthState>,
     file_id: u64,
@@ -346,6 +356,7 @@ pub async fn alarm_apply(
     let path = files.0.path(file_id).ok_or("unknownFileId")?;
     apply_file(
         &alarm,
+        &gate,
         &host,
         &path,
         &user,

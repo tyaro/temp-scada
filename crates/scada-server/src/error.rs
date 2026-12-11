@@ -181,6 +181,16 @@ pub enum ErrorCode {
     /// at once). Nothing was sent; switch the source first (#480 P6b-4a,
     /// alarm design §4, §7).
     AlarmSourceProvisional,
+    /// The switch to the alarm server was refused: the provisional Engine,
+    /// once stopped, still keeps unacked occurrences (`unackedCount`); the
+    /// source went back to `provisional` (#480 P6b-5a, alarm design §7 ②).
+    /// Only the terminal host gives it.
+    ProvisionalUnackedRemain,
+    /// The source was not put back to `provisional`: the alarm server's
+    /// definitions `GET` did not confirm `not_applied` (applied, or not
+    /// confirmed), so two judges could run (#480 P6b-5a, design §7 ③).
+    /// Only the terminal host gives it.
+    ProvisionalRevertUnconfirmed,
     /// A defect in the server (e.g. a response that cannot be encoded).
     Internal,
 }
@@ -246,6 +256,8 @@ impl ErrorCode {
             Self::AlarmUncertain => "alarm_uncertain",
             Self::AlarmSessionChanged => "alarm_session_changed",
             Self::AlarmSourceProvisional => "alarm_source_provisional",
+            Self::ProvisionalUnackedRemain => "provisional_unacked_remain",
+            Self::ProvisionalRevertUnconfirmed => "provisional_revert_unconfirmed",
             Self::Internal => "internal",
         }
     }
@@ -277,6 +289,14 @@ pub struct ServerError {
     /// status and body, unchanged). Absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream: Option<Box<AlarmUpstreamError>>,
+    /// The unacked occurrences left of a `provisional_unacked_remain`.
+    /// Absent otherwise.
+    #[serde(
+        default,
+        rename = "unackedCount",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub unacked_count: Option<u64>,
 }
 
 /// The alarm server's error answer, passed through as it came: the HTTP
@@ -295,6 +315,7 @@ impl ServerError {
             terminal_id: None,
             retry_after_secs: None,
             upstream: None,
+            unacked_count: None,
         }
     }
 

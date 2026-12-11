@@ -494,6 +494,9 @@ async fn apply<R: Runtime>(
             ),
         ),
     };
+    // Sent: the provisional Engine's gate reads what is applied now
+    // (#480 P6b-5a, a pending switch ends at ③).
+    crate::alarm_gate::request_check(&app);
     match answer {
         Ok(answer) => Ok(ApplyOutcome::Applied { answer }),
         Err(error) if error.code == ErrorCode::AlarmUncertain => {

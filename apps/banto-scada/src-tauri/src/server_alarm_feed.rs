@@ -24,6 +24,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::alarm::AlarmState;
+use crate::alarm_gate::{self, GateStatus, ProvisionalGateState};
 use crate::server::ServerHost;
 use crate::server_alarm::{Awaiting, BuzzerStep, Outcome, ServerAlarmFeed, ViewMirror};
 use crate::server_alarm_session::{ServerAlarmSessionState, SESSION_EVENT};
@@ -88,6 +89,9 @@ pub struct ServerAlarmSnapshot {
     pub missed: u64,
     /// The latest misses with the host's times (#547 owner).
     pub missed_gaps: Vec<crate::server_alarm::MissedGap>,
+    /// Whether this terminal's provisional Engine may run beside the alarm
+    /// server, and the pending switch (#480 P6b-5a, `alarm_gate`).
+    pub gate: GateStatus,
 }
 
 /// The buzzer of the mirror and its pump's token.
@@ -221,7 +225,18 @@ fn handle<R: Runtime>(
             let _ = app.emit(SESSION_EVENT, None::<()>);
         }
     }
+    // The provisional Engine's gate is checked again when the mirror
+    // reaches the alarm server or its applied version may have changed.
+    let recheck = match &event {
+        MirrorEvent::State(status) => status.current,
+        MirrorEvent::Snapshot(_) => true,
+        MirrorEvent::Change(change) => change.applied.is_some(),
+        _ => false,
+    };
     let outcome = lock(inner).feed.on_event(event);
+    if recheck {
+        alarm_gate::request_check(app);
+    }
     let resubscribe = outcome.resubscribe;
     deliver(app, outcome, inner, service, buzzer);
     resubscribe
@@ -256,6 +271,7 @@ fn deliver<R: Runtime>(
 pub fn server_alarm_snapshot(
     feed: State<'_, ServerAlarmState>,
     alarm: State<'_, AlarmState>,
+    gate: State<'_, ProvisionalGateState>,
 ) -> ServerAlarmSnapshot {
     let service = alarm.get().ok();
     let state = feed.lock();
@@ -271,6 +287,7 @@ pub fn server_alarm_snapshot(
         buzzer_sound: service.map(|s| s.buzzer_sound_now()),
         missed: state.feed.missed(),
         missed_gaps: state.feed.missed_gaps(),
+        gate: gate.status(),
     }
 }
 

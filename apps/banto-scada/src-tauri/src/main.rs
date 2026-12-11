@@ -1,5 +1,6 @@
 //! One embedded read-only host. Hub services and PLC connections stay external.
 mod alarm;
+mod alarm_gate;
 mod app_mode;
 mod auth;
 mod buzzer;
@@ -170,10 +171,13 @@ async fn stop_read(state: &NativeHost, active: &mut Active) {
 
 /// Stops the read, reconnects with `connect` and resumes the alarm Engine
 /// with the saved Hub: the one path of `hub_connect` and
-/// `runtime_hub_connect`, which differ only in how they reach the Hub.
+/// `runtime_hub_connect`, which differ only in how they reach the Hub. The
+/// Engine stays held until the gate checks the Hub it reads now
+/// (`alarm_gate`, #551).
 async fn reconnect<F, Fut>(
     state: &NativeHost,
     alarm: &alarm::AlarmState,
+    gate: &alarm_gate::ProvisionalGateState,
     connect: F,
 ) -> Result<HubStatus, String>
 where
@@ -190,6 +194,9 @@ where
     let result = connect(state.bootstrap.clone()).await;
     active.connected = result.as_ref().is_ok_and(HubStatus::is_connected);
     drop(active);
+    // After the record changed, before the Engine restarts on it: a check
+    // that began before (and read the old Hub) cannot release it.
+    gate.hub_changed(alarm).await;
     if !state.exiting.load(Ordering::SeqCst) {
         alarm::after_hub_connect(state, alarm).await;
     }
@@ -201,6 +208,7 @@ async fn hub_connect(
     mode: State<'_, AppMode>,
     state: State<'_, NativeHost>,
     alarm: State<'_, alarm::AlarmState>,
+    gate: State<'_, alarm_gate::ProvisionalGateState>,
     endpoint: String,
 ) -> Result<HubStatus, String> {
     mode.require_editor()?;
@@ -208,7 +216,7 @@ async fn hub_connect(
     // the shared terminals keep the Hub applied before (§7.1 の 5, #516
     // owner). It is applied at the next start, Runtime's Hub connection or
     // Editor's explicit application (`server_hub_apply`, PR-E2).
-    reconnect(&state, &alarm, |bootstrap| async move {
+    reconnect(&state, &alarm, &gate, |bootstrap| async move {
         bootstrap
             .connect(&endpoint)
             .await
@@ -251,11 +259,12 @@ async fn runtime_hub_connect(
     mode: State<'_, AppMode>,
     state: State<'_, NativeHost>,
     alarm: State<'_, alarm::AlarmState>,
+    gate: State<'_, alarm_gate::ProvisionalGateState>,
     server: State<'_, server::ServerHost>,
     operations: State<'_, operation::OperationState>,
 ) -> Result<HubStatus, app_mode::Guarded<RuntimeHubFailure>> {
     mode.require_runtime()?;
-    let status = reconnect(&state, &alarm, |bootstrap| async move {
+    let status = reconnect(&state, &alarm, &gate, |bootstrap| async move {
         bootstrap
             .status()
             .await
@@ -594,6 +603,7 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         .manage(close::CloseGuard::default())
         .manage(project::ProjectFileState::default())
         .manage(server_alarm_feed::ServerAlarmState::default())
+        .manage(alarm_gate::ProvisionalGateState::default())
         .manage(server_alarm_session::ServerAlarmSessionState::default())
         .on_page_load(|webview, payload| {
             if payload.event() == PageLoadEvent::Started {
@@ -649,6 +659,8 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             server::server_alarm_server_save,
             server::server_alarm_server_remove,
             server::server_alarm_source_set,
+            alarm_gate::server_alarm_source_revert,
+            alarm_gate::server_alarm_gate_recheck,
             server::server_alarm_server_reapply,
             server::server_alarm_status,
             server::server_terminals,
@@ -828,7 +840,11 @@ fn main() {
                 &app.state::<NativeHost>(),
             ));
             app_mode::create_window(app, &mode)?;
+            // #480 P6b-5a: held before its first resume when an alarm
+            // server could judge beside it, then checked.
+            alarm_gate::hold_at_launch(app.handle());
             alarm::start_events(app.handle().clone());
+            alarm_gate::start(app.handle().clone());
             server_alarm_feed::start(app.handle().clone());
             server_alarm_session::start_expiry_watch(app.handle().clone());
             Ok(())

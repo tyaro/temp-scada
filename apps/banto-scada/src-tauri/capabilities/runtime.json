@@ -36,6 +36,7 @@
     "allow-alarm-buzzer-silence",
     "allow-server-alarm-snapshot",
     "allow-server-alarm-source",
+    "allow-server-alarm-gate-recheck",
     "allow-server-alarm-history",
     "allow-server-alarm-buzzer-silence",
     "allow-server-alarm-login",

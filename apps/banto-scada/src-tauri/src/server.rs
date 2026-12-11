@@ -374,6 +374,38 @@ impl ServerHost {
         }
     }
 
+    /// The embedded core's stored alarm setting (#480 P6b-5a): `None` when
+    /// this terminal runs no server (a shared terminal, no data directory,
+    /// stopped), so no alarm server can judge beside its Engine.
+    pub(crate) async fn embedded_alarm_setting(
+        &self,
+    ) -> Option<Result<AlarmSettingView, ServerError>> {
+        let host = self.host.read().await;
+        match host.as_ref()?.alarm_setting() {
+            Err(error)
+                if matches!(
+                    error.code,
+                    scada_server::ErrorCode::NotEmbedded | scada_server::ErrorCode::ServerStopped
+                ) =>
+            {
+                None
+            }
+            read => Some(read),
+        }
+    }
+
+    /// Stores the embedded core's alarm source (see
+    /// [`server_alarm_source_set`]).
+    pub(crate) async fn set_alarm_source(
+        &self,
+        source: AlarmSource,
+    ) -> Result<AlarmSettingView, ServerError> {
+        let host = self.host.read().await;
+        host.as_ref()
+            .ok_or_else(|| self.missing())?
+            .set_alarm_source(source)
+    }
+
     fn missing(&self) -> ServerError {
         ServerError::new(
             scada_server::ErrorCode::StorageFailed,
@@ -755,7 +787,8 @@ pub async fn server_alarm_setting_get(
 /// alarm source is [`server_alarm_source_set`], which keeps the key. The
 /// key is never returned, logged or put in an error.
 #[tauri::command]
-pub async fn server_alarm_server_save(
+pub async fn server_alarm_server_save<R: Runtime>(
+    app: AppHandle<R>,
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
     url: String,
@@ -763,50 +796,87 @@ pub async fn server_alarm_server_save(
     read_key: String,
 ) -> Result<AlarmSettingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    // Under the alarm apply lock from before the setting is written until the
+    // Engine is held: a provisional apply cannot run in between on the old
+    // setting (#551 owner).
+    let native = app.state::<crate::NativeHost>();
+    let _alarm_operation = native.alarm_operation.lock().await;
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
-    host.save_alarm_server(&url, certificate_fingerprint, &read_key)
-        .map_err(Guarded::Inner)
+    let saved = host
+        .save_alarm_server(&url, certificate_fingerprint, &read_key)
+        .map_err(Guarded::Inner)?;
+    // The provisional Engine follows the new connection (or its removal) at
+    // once, not only once the mirror reaches it (#551).
+    crate::alarm_gate::connection_changed_locked(&app).await;
+    Ok(saved)
 }
 
 /// Removes the alarm server's connection and its read key.
 #[tauri::command]
-pub async fn server_alarm_server_remove(
+pub async fn server_alarm_server_remove<R: Runtime>(
+    app: AppHandle<R>,
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
 ) -> Result<AlarmSettingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    // Under the alarm apply lock from before the setting is written until the
+    // Engine is held: a provisional apply cannot run in between on the old
+    // setting (#551 owner).
+    let native = app.state::<crate::NativeHost>();
+    let _alarm_operation = native.alarm_operation.lock().await;
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
-    host.remove_alarm_server().map_err(Guarded::Inner)
+    let saved = host.remove_alarm_server().map_err(Guarded::Inner)?;
+    // The provisional Engine follows the new connection (or its removal) at
+    // once, not only once the mirror reaches it (#551).
+    crate::alarm_gate::connection_changed_locked(&app).await;
+    Ok(saved)
 }
 
 /// Reads the saved connection's read key again and applies it under the
 /// saved connection id (a key the credential store could not give at
 /// startup, `alarm_key_unreadable`). Takes no new id and writes nothing.
 #[tauri::command]
-pub async fn server_alarm_server_reapply(
+pub async fn server_alarm_server_reapply<R: Runtime>(
+    app: AppHandle<R>,
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
 ) -> Result<(), Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    // Under the alarm apply lock from before the setting is written until the
+    // Engine is held: a provisional apply cannot run in between on the old
+    // setting (#551 owner).
+    let native = app.state::<crate::NativeHost>();
+    let _alarm_operation = native.alarm_operation.lock().await;
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
-    host.reapply_alarm_server().map_err(Guarded::Inner)
+    host.reapply_alarm_server().map_err(Guarded::Inner)?;
+    // The provisional Engine follows the new connection (or its removal) at
+    // once, not only once the mirror reaches it (#551).
+    crate::alarm_gate::connection_changed_locked(&app).await;
+    Ok(())
 }
 
 /// Stores the alarm source (`provisional` / `alarmServer`); the connection
-/// and its key are kept. Only stored and shown until P6b-5.
+/// and its key are kept. The provisional Engine follows it (#480 P6b-5a,
+/// `alarm_gate`): to `alarmServer` it is stopped, and the switch is
+/// refused (`provisional_unacked_remain`, back to `provisional`) while it
+/// keeps unacked occurrences.
 #[tauri::command]
-pub async fn server_alarm_source_set(
+pub async fn server_alarm_source_set<R: Runtime>(
+    app: AppHandle<R>,
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
     source: AlarmSource,
 ) -> Result<AlarmSettingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
-    let host = server.host.read().await;
-    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
-    host.set_alarm_source(source).map_err(Guarded::Inner)
+    if server.host.read().await.is_none() {
+        return Err(guarded_host_error(&server));
+    }
+    crate::alarm_gate::set_source(&app, source)
+        .await
+        .map_err(Guarded::Inner)
 }
 
 /// The mirror's state and the alarm server's `status/detail`, as the
