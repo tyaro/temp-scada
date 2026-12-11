@@ -510,6 +510,14 @@ impl ProvisionalGateState {
         if self.status().gate == ProvisionalGate::NotConfigured {
             return;
         }
+        // An Engine that cannot write its history keeps running: the apply
+        // refuses it before any stop (`HistoryUnwritable`), so nothing starts
+        // and holding would only end its monitoring.
+        if let Ok(service) = alarm.get() {
+            if service.history_unwritable().await {
+                return;
+            }
+        }
         // As on a Hub change: the next check tells the Engine again (it
         // releases this hold), and a check already out does not release.
         self.hub_epoch.fetch_add(1, Ordering::SeqCst);

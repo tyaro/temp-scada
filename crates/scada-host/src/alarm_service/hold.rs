@@ -96,6 +96,20 @@ impl AlarmService {
         Ok(all_unacked(&rows?)?.len())
     }
 
+    /// The running Engine cannot write its history: an apply is refused
+    /// before any stop (design §5.3), so a hold for the apply must not stop
+    /// it either (#551).
+    pub async fn history_unwritable(&self) -> bool {
+        Self::history_unwritable_locked(&*self.active.lock().await)
+    }
+
+    pub(super) fn history_unwritable_locked(active: &Active) -> bool {
+        active.runtime.as_ref().is_some_and(|runtime| {
+            matches!(*runtime.status().borrow(), AlarmRuntimeStatus::Running)
+                && runtime.history().borrow().is_some()
+        })
+    }
+
     /// Ends the hold. Nothing starts here: the caller resumes the Engine
     /// with the Hub's context (as at start-up).
     pub fn release(&self) {

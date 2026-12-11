@@ -690,10 +690,7 @@ impl AlarmService {
         // Refuse before any stop/restart path: stopping a runtime whose
         // history cannot be written would end monitoring instead of merely
         // refusing the definition change (design §5.3).
-        if active.runtime.as_ref().is_some_and(|runtime| {
-            matches!(*runtime.status().borrow(), AlarmRuntimeStatus::Running)
-                && runtime.history().borrow().is_some()
-        }) {
+        if Self::history_unwritable_locked(&active) {
             return Err(AlarmRuntimeError::HistoryUnwritable.into());
         }
         let mut applied = saved.applied(endpoint.into(), applied_by.into(), wall_ms());
@@ -2164,6 +2161,8 @@ mod tests {
         assert_eq!(snapshot.status, "running");
         assert_eq!(snapshot.engine.unwrap().session, session);
         assert!(snapshot.history_write_failure.is_some());
+        // The host's gate reads this before holding for an apply (#551).
+        assert!(service.history_unwritable().await);
         db.execute_for_test("PRAGMA query_only = 0;").await;
         drop(db);
         service.stop().await.unwrap();
