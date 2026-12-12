@@ -1,7 +1,9 @@
 # Elevated Windows PowerShell on MSI-A13. Fresh I8 guest only.
 param([Parameter(Mandatory)][ValidatePattern('^[0-9A-F]{64}$')][string]$Hash,
     [ValidateSet('initial','resume','verify','desktop','cycle')][string]$Mode='initial',
-    [PSCredential]$GuestCredential, [PSCredential]$HubCredential)
+    [PSCredential]$GuestCredential, [PSCredential]$HubCredential,
+    [ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
+    [ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeHash)
 $ErrorActionPreference='Stop'
 if ($env:COMPUTERNAME -ne 'MSI-A13') { throw 'Wrong host' }
 $vm=Get-VM -Name 'temp-scada-B'
@@ -10,6 +12,7 @@ $file=(Resolve-Path "$PSScriptRoot\..\..\target\i8-acceptance\target\x86_64-pc-w
 if ((Get-FileHash -LiteralPath $file).Hash -ne $Hash) { throw 'Build changed' }
 $dir='C:\Program Files\Banto-I8-4f0ce6dd-e1db6098'
 $dest=Join-Path $dir "i8-$Hash.exe"
+if (($RunId -or $RuntimeHash) -and (!$RunId -or !$RuntimeHash -or $Mode -ne 'cycle')) { throw 'Expected Runtime cycle' }
 $cred=$GuestCredential
 if (!$cred) { $cred=Get-Credential -Message 'PowerShell Direct: temp-scada-B Windows account' }
 if (!$cred) { throw 'Cancelled' }
@@ -53,8 +56,8 @@ try {
     if (!$admin -or $admin.UserName -ne 'i8admin' -or !$admin.Password.Length) { throw 'Expected Hub administrator' }
     Copy-Item -LiteralPath $file -Destination $dest -ToSession $session
     try {
-        Invoke-Command -Session $session -ArgumentList $dir,$dest,$Hash,$admin,$Mode -ScriptBlock {
-            param($dir,$dest,$hash,$admin,$mode)
+        Invoke-Command -Session $session -ArgumentList $dir,$dest,$Hash,$admin,$Mode,$RunId,$RuntimeHash -ScriptBlock {
+            param($dir,$dest,$hash,$admin,$mode,$run,$expected)
             $ErrorActionPreference='Stop'
             function Invoke-I8Guest([string]$mode) {
                 if ((Get-FileHash -LiteralPath $dest).Hash -ne $hash) { throw 'Helper mismatch' }
@@ -100,10 +103,12 @@ try {
             if ($tcp.Count -ne 1 -or $tcp[0].LocalPort -ne 8725 -or $tcp[0].LocalAddress -ne '127.0.0.1') { throw 'Unexpected Alarm endpoint' }
             'PASS Alarm service loopback'
             if ($mode -eq 'cycle') {
-                $runtime=Get-Process -Name banto-scada-desktop
+                $name=if ($run) { "i8-runtime-$run" } else { 'banto-scada-desktop' }
+                $runtime=Get-Process -Name $name
+                if ($expected -and (Get-FileHash -LiteralPath "$dir\$name.exe").Hash -ne $expected) { throw 'Check Runtime hash' }
                 $connections=Get-NetTCPConnection -State Established -LocalPort 18735 -OwningProcess $runtime.Id
                 $gateway=(Get-NetRoute -DestinationPrefix '0.0.0.0/0').NextHop
-                if (@($runtime).Count -ne 1 -or $runtime.Path -ne "$dir\banto-scada-desktop.exe" -or
+                if (@($runtime).Count -ne 1 -or $runtime.Path -ne "$dir\$name.exe" -or
                     !$connections -or @($connections | Where-Object { $_.RemoteAddress -ne $gateway }).Count) {
                     throw 'Check both Runtime connections'
                 }

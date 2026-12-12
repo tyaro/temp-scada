@@ -1,5 +1,7 @@
 # コードと検証の対応表
 
+[I8aq](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/shared-vm.ps1` と `accept-vm.ps1` の RuntimeHash 指定で新版を別名配置し、`runtime_guest.rs` の dual_ack で 2 回の履歴と端末名を照合する。
+
 I8ap の Runtime ACK は `AlarmListWindow.svelte` → `server_alarm_session.rs` → `scada-host/src/desktop_auth.rs` の順で表示中の利用者と照合する。`scada-server/src/ack_access/desktop.rs` が共有端末、`ack_access.rs` が自機と中継を担当。回帰は `crates/scada-server/tests/ack_access.rs` と `e2e/alarm-server-feed.spec.ts`。
 
 [I8k・I8m〜o の実 WebView2 受入](../project/i8-acceptance.md) は `node scripts/i8-acceptance/desktop.mjs` から起動する。Tauri の `main.rs` の `run_desktop` が共通の起動処理で、`server/desktop_acceptance.rs` は Windows の試験時だけ共有端末の鍵をメモリに保持する。`crates/scada-server/tests/ack_access.rs` で起動済みの警報配信に認証方式が反映されることも確認する。共有端末の接続が変わったときの確認者破棄は Tauri の `server.rs` と `server_alarm_session.rs`、定義適用の結合試験は `scripts/i8-acceptance/definitions.rs`。同じ Project で一覧を開き直したときの履歴再取得は `AlarmListWindow.svelte` と `e2e/alarm-list.spec.ts`、内蔵側との配信照合は `scripts/i8-acceptance/desktop.rs`。`--dual` では同ファイルが内蔵 Runtime を子プロセスとして起動し、`scripts/i8-acceptance/dual.mjs` が内蔵・共有の両画面を検証する。テスト用 Hub のメモリストアは `desktop_acceptance.rs` から `run_desktop` に渡す。`--tray` は終了確認と格納中の配信、`--editors` は `scripts/i8-acceptance/editors.mjs` で別プロファイルの Editor 2 窓からの保存と定義適用の競合を調べる。

@@ -250,6 +250,51 @@ fn matches_ack(events: &Value, previous: Option<&Value>, label: &str) -> bool {
             }
         }
 }
+fn dual_ack(events: &Value, server: &str, peer: &str) -> bool {
+    let Some(rows) = events.as_array().filter(|rows| rows.len() >= 6) else {
+        return false;
+    };
+    matches_ack(events, None, server)
+        && matches_ack(&json!(&rows[3..6]), None, peer)
+        && rows[0]["occurrence"] != rows[3]["occurrence"]
+}
+
+pub(super) async fn audit_dual(label: &str) {
+    let c = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let secret = alarm_key(&scada_host::local_data_dir().unwrap());
+    let events = history(&c, secret.expose(), TRIP).await;
+    let machine = std::env::var("COMPUTERNAME").unwrap();
+    assert!(dual_ack(&events, &format!("SCADA server {machine}"), label));
+    println!("PASS dual ACK, terminals and occurrences");
+}
+
+#[test]
+fn dual_requires_distinct_occurrences_and_expected_terminals() {
+    let mut rows = json!([]);
+    for (id, name) in [("2", "server"), ("1", "peer")] {
+        for kind in ["acked", "returned", "occurred"] {
+            rows.as_array_mut().unwrap().push(json!({
+                "occurrence":id, "kind":kind, "actor_terminal":name,
+                "actor":"閲覧者", "actor_source":"scada"
+            }));
+        }
+    }
+    assert!(dual_ack(&rows, "server", "peer"));
+    assert!(!dual_ack(&rows, "peer", "server"));
+    rows[3]["actor_scada_id"] = json!("someone");
+    assert!(!dual_ack(&rows, "server", "peer"));
+    rows[3]["actor_scada_id"] = Value::Null;
+    for row in &mut rows.as_array_mut().unwrap()[3..] {
+        row["occurrence"] = json!("2");
+    }
+    assert!(!dual_ack(&rows, "server", "peer"));
+}
+
 pub(super) async fn audit(label: &str, viewer: bool) {
     let c = Client::builder()
         .no_proxy()

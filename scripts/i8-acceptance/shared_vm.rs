@@ -105,7 +105,11 @@ pub(super) async fn run(mode: &str) {
     let backup = state.with_extension("identity");
     if mode == "audit" {
         assert_eq!(viewer, backup.exists());
-        runtime_guest::audit(&label, viewer).await;
+        if args.get(5).is_some_and(|a| a == "dual") {
+            runtime_guest::audit_dual(&label).await;
+        } else {
+            runtime_guest::audit(&label, viewer).await;
+        }
         return;
     }
     let core = ServerCore::start(scada_server::ServerConfig::new(root.join("server"))).unwrap();

@@ -2,13 +2,17 @@
 param([Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$Hash,
     [Parameter(Mandatory)][ValidateSet('Start','Finish')][string]$Mode,
-    [Parameter(Mandatory)][PSCredential]$Credential, [switch]$Viewer)
+    [Parameter(Mandatory)][PSCredential]$Credential, [switch]$Viewer,
+    [ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeHash)
 $ErrorActionPreference='Stop'
 $vm='temp-scada-B'
 $dir='C:\Program Files\Banto-I8-4f0ce6dd-e1db6098'
 $repo=(Resolve-Path "$PSScriptRoot\..\..").Path
 $file="$repo\target\i8-acceptance\target\x86_64-pc-windows-msvc\debug\i8-guest.exe"
 $desktopHash='4e4dde36d2816479439d45e433b22336a2e0a449a4f1a5be014171d64f1cf3e1'
+$release="$repo\apps\banto-scada\src-tauri\target\release\banto-scada-desktop.exe"
+$newExe="$dir\i8-runtime-$RunId.exe"
+if ($RuntimeHash -and ($Viewer -or ($Mode -eq 'Start' -and (Get-FileHash -LiteralPath $release).Hash -ne $RuntimeHash))) { throw 'Check new Runtime' }
 if ($env:COMPUTERNAME -ne 'MSI-A13' -or (Get-FileHash -LiteralPath $file).Hash -ne $Hash -or
     (Get-Process banto-scada-desktop -ErrorAction SilentlyContinue)) { throw 'Check MSI host, build and applications' }
 $nic=@(Get-VMNetworkAdapter -VMName $vm)
@@ -27,8 +31,8 @@ try {
     if ($Mode -eq 'Start') {
         Invoke-Command -Session $session -FilePath "$PSScriptRoot\probe-hub.ps1" -ArgumentList $dir,$true
     }
-    Invoke-Command -Session $session -ArgumentList $dir,$dest,$RunId,$ip,$client,$desktopHash,$Mode,([bool]$Viewer) -ScriptBlock {
-        param($dir,$dest,$id,$ip,$client,$desktopHash,$mode,$viewer)
+    Invoke-Command -Session $session -ArgumentList $dir,$dest,$RunId,$ip,$client,$desktopHash,$Mode,([bool]$Viewer),$RuntimeHash,$newExe -ScriptBlock {
+        param($dir,$dest,$id,$ip,$client,$desktopHash,$mode,$viewer,$newHash,$newExe)
         $global:ErrorActionPreference='Stop'
         $global:desktop="$dir\banto-scada-desktop.exe"
         $global:helper=$dest
@@ -41,10 +45,16 @@ try {
         if ($env:COMPUTERNAME -eq 'MSI-A13' -or $env:LOCALAPPDATA -ne [Environment]::GetFolderPath('LocalApplicationData') -or
             (Get-Process banto-scada-desktop -ErrorAction SilentlyContinue) -or
             (Test-Path -LiteralPath $dest) -or ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Check guest profile and files' }
+        if ($newHash) {
+            $global:options+=' dual'
+            $global:desktop=$newExe
+            if ((Get-Process -Name "i8-runtime-*" -ErrorAction SilentlyContinue) -or
+                ($mode -eq 'Start' -and (Test-Path -LiteralPath $desktop))) { throw 'Check staged Runtime' }
+        }
         if ($mode -eq 'Start') {
             $ifIndex=(Get-NetIPAddress -IPAddress $ip).InterfaceIndex
             if (!(Get-NetRoute -InterfaceIndex $ifIndex -DestinationPrefix '0.0.0.0/0' -NextHop $client) -or
-                (Get-FileHash -LiteralPath $desktop).Hash -ne $desktopHash -or
+                (Get-FileHash -LiteralPath "$dir\banto-scada-desktop.exe").Hash -ne $desktopHash -or
                 (Get-NetTCPConnection -LocalPort 18735 -State Listen -ErrorAction SilentlyContinue) -or
                 (Get-NetFirewallRule -Name "$rule-*" -ErrorAction SilentlyContinue) -or (Test-Path "$dir\i8-$id.json")) { throw 'Check guest network and release' }
         }
@@ -103,9 +113,28 @@ try {
                 if ($LASTEXITCODE) { throw 'Check temporary terminal credential' }
             } finally { Pop-Location }
         }
-        $expected=if ($Viewer) { 'PASS viewer ACK, terminal and occurrence' } else { 'PASS personal ACK, terminal and occurrence' }
+        if ($RuntimeHash) {
+            Invoke-Command -Session $session -ArgumentList $RuntimeHash -ScriptBlock {
+                param($expected)
+                if (Test-Path -LiteralPath $desktop) {
+                    if ((Get-FileHash -LiteralPath $desktop).Hash -ne $expected) { throw 'Check staged Runtime' }
+                    Remove-Item -LiteralPath $desktop -ErrorAction Stop
+                    if (Test-Path -LiteralPath $desktop) { throw 'Staged Runtime remains' }
+                    'PASS staged Runtime removed'
+                }
+            }
+        }
+        $expected=if ($RuntimeHash) { 'PASS dual ACK, terminals and occurrences' } elseif ($Viewer) { 'PASS viewer ACK, terminal and occurrence' } else { 'PASS personal ACK, terminal and occurrence' }
         if (($lines -join ' ') -notmatch $expected) { throw 'Review guest audit' }
         return
+    }
+    if ($RuntimeHash) {
+        Copy-Item -LiteralPath $release -Destination $newExe -ToSession $session
+        Invoke-Command -Session $session -ArgumentList $RuntimeHash -ScriptBlock {
+            param($expected)
+            if ((Get-FileHash -LiteralPath $desktop).Hash -ne $expected) { throw 'Runtime hash mismatch' }
+            'PASS staged Runtime hash'
+        }
     }
     $ready=Invoke-Command -Session $session -ScriptBlock {
         Open-I8Port helper $helper
