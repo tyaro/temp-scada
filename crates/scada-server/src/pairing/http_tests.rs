@@ -447,6 +447,20 @@ async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
         );
     }
     let both = format!("{device}; {session}");
+    assert!(core.install_browser_view(b"runtime-only".to_vec(), vec![], vec![], || None));
+    let project = json!({"action":"project"});
+    assert_eq!(
+        call(project.clone(), &both).send().await.unwrap().status(),
+        403
+    );
+    let response = call(json!({"action":"monitor"}), &both)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(response.get("display").is_none() && response.get("hasProject").is_none());
     for request in [
         status.clone(),
         json!({"action":"login","username":"a","password":"test"}),
@@ -507,6 +521,17 @@ async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
     let new_session = credential(&res, "__Host-scada-session=");
     let data = res.json::<Value>().await.unwrap();
     assert_eq!(data["mode"], "fullOperationWithoutLogin");
+    assert_eq!(data["hasProject"], true);
+    assert_eq!(
+        call(project.clone(), &format!("{device}; {new_session}"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+        "runtime-only"
+    );
     assert_eq!(
         data["access"],
         json!({"username":null,"operate":true,"ack":true})
@@ -535,6 +560,14 @@ async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
         .unwrap();
     assert_eq!(
         call(status, &format!("{device}; {new_session}"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        call(project, &format!("{device}; {new_session}"))
             .send()
             .await
             .unwrap()

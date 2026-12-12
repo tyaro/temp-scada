@@ -51,7 +51,7 @@ struct NativeHost {
     active: Mutex<Active>,
     alarm_operation: Mutex<()>,
     exiting: AtomicBool,
-    read_revision: ReadRevision,
+    read_revision: Arc<ReadRevision>,
 }
 
 /// The frames of the current read subscription, kept outside [`Active`]
@@ -829,7 +829,7 @@ fn run_desktop(
                 active: Mutex::new(Active::default()),
                 alarm_operation: Mutex::new(()),
                 exiting: AtomicBool::new(false),
-                read_revision: ReadRevision::default(),
+                read_revision: Default::default(),
             });
             app.manage(auth);
             app.manage(alarm);
@@ -837,7 +837,28 @@ fn run_desktop(
             app.manage(recording);
             let mode = app.state::<AppMode>();
             // Runtime reads its Project once, here (design §6).
-            app.manage(runtime::StartupProject::load(&mode));
+            let startup = runtime::StartupProject::load(&mode);
+            if let Some(project) = startup.browser_project() {
+                let assets = app.asset_resolver();
+                if let (Some(js), Some(css)) = (
+                    assets.get("browser/operator.js".into()),
+                    assets.get("browser/operator.css".into()),
+                ) {
+                    if js.mime_type().contains("javascript") && css.mime_type().contains("text/css")
+                    {
+                        let revision = app.state::<NativeHost>().read_revision.clone();
+                        tauri::async_runtime::block_on(
+                            app.state::<server::ServerHost>().install_browser_view(
+                                project.to_vec(),
+                                js.bytes().to_vec(),
+                                css.bytes().to_vec(),
+                                revision,
+                            ),
+                        );
+                    }
+                }
+            }
+            app.manage(startup);
             app.manage(tauri::async_runtime::block_on(
                 operation::OperationState::open(
                     local_data_dir(),

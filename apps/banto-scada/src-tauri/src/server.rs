@@ -285,6 +285,28 @@ impl ServerHost {
         }
     }
 
+    pub(crate) async fn install_browser_view(
+        &self,
+        project: Vec<u8>,
+        js: Vec<u8>,
+        css: Vec<u8>,
+        revision: Arc<crate::ReadRevision>,
+    ) {
+        if let Some(core) = self.host.read().await.as_ref().and_then(EmbeddedHost::core) {
+            core.install_browser_view(project, js, css, move || {
+                let frame = {
+                    let guard = revision.0.lock().ok()?;
+                    let frames = guard.as_ref()?;
+                    frames.has_changed().ok()?;
+                    let current = frames.borrow().clone();
+                    current
+                };
+                let update = crate::ReadDisplayStream::new(&frame).next(&frame).ok()?;
+                serde_json::to_value(update).ok()
+            });
+        }
+    }
+
     /// Gives the embedded core its Hub writer (`None` clears it). `false`
     /// when this terminal does not run the server (nothing is set).
     pub(crate) async fn set_hub_writer(&self, writer: Option<Arc<dyn HubWriter>>) -> bool {

@@ -8,7 +8,49 @@ const form = find("form"),
   retry = find("#retry");
 const login = find("#login"),
   overview = find("#overview");
-let timer, number;
+let timer, number, operator, stylesheet;
+const diagram = find("#diagram"),
+  view = find("#view");
+function closeDiagram() {
+  diagram.hidden = true;
+  find("main").hidden = false;
+  find("body > header").hidden = false;
+  operator?.close();
+  operator = undefined;
+  find("#diagram-info").textContent = "";
+  find("#diagram-notice").textContent = "";
+}
+function loadStyle() {
+  return new Promise((resolve, reject) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/browser/operator.css";
+    link.onload = resolve;
+    link.onerror = () => {
+      stylesheet = undefined;
+      link.remove();
+      reject(new Error());
+    };
+    document.head.append(link);
+  });
+}
+async function openDiagram() {
+  const [module, file] = await Promise.all([
+    import("/browser/operator.js"),
+    call("project"),
+    (stylesheet ??= loadStyle()),
+  ]);
+  if (!file) throw new Error();
+  operator = await module.open(find("#canvas"), file, (message) => {
+    find("#diagram-notice").textContent = message;
+  });
+}
+find("#back").onclick = () => {
+  closeDiagram();
+  view.focus();
+};
+find("#picker").onclick = (event) => operator?.picker(event.currentTarget);
+view.onclick = () => run("view");
 function monitor({ access, overview: status }) {
   overview.hidden = false;
   const grants = [
@@ -68,7 +110,10 @@ function show(text, element) {
   login.hidden = overview.hidden = true;
   find("h1").textContent = "ブラウザ端末の登録";
   find("#message").textContent = text;
-  if (element !== logout) login.reset();
+  if (element !== logout) {
+    closeDiagram();
+    login.reset();
+  }
   for (const selector of [
     "#rows",
     "#permissions",
@@ -90,14 +135,21 @@ async function call(action, fields = {}) {
   });
   if (response.status === 401) return null;
   if (!response.ok) throw new Error();
-  return response.json();
+  return action === "project" ? response.blob() : response.json();
 }
 async function run(action, fields) {
   clearTimeout(timer);
-  const buttons = document.querySelectorAll("button");
+  const buttons = document.querySelectorAll("main button");
   for (const button of buttons) button.disabled = true;
   try {
-    let data = await call(action === "refresh" ? "status" : action, fields);
+    if (action === "view") {
+      await openDiagram();
+      action = "refresh";
+    }
+    let data = await call(
+      action === "refresh" ? (operator ? "monitor" : "status") : action,
+      fields,
+    );
     if (!data && ["refresh", "login"].includes(action)) {
       show("接続が終了しました。登録状態を確認してください。", reconnect);
       return;
@@ -111,6 +163,7 @@ async function run(action, fields) {
     if (!data) {
       show("本体の管理者と照合できる端末名を入力してください。", form);
     } else if (data.state === "registered") {
+      if (!data.access || !data.hasProject) closeDiagram();
       show(
         "端末登録済み（" +
           data.name +
@@ -127,6 +180,19 @@ async function run(action, fields) {
       if (data.access) {
         login.reset();
         monitor(data);
+        view.hidden = !data.hasProject;
+        if (operator) {
+          operator.refresh(data.display);
+          find("#diagram-info").textContent = [
+            data.name,
+            data.access.username ?? "ログインなし・全操作可",
+            "閲覧専用",
+            data.display ? find("#updated").textContent : "読取情報なし",
+          ].join(" ／ ");
+          find("main").hidden = true;
+          find("body > header").hidden = true;
+          diagram.hidden = false;
+        }
       }
       timer = setTimeout(() => run("refresh"), data.access ? 5000 : 15000);
     } else if (["approved", "awaiting_approval"].includes(data.state)) {

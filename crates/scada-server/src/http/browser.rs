@@ -61,6 +61,36 @@ pub(super) fn routes() -> Router<Arc<Shared>> {
                 )
             }),
         )
+        .route(
+            "/browser/operator.js",
+            get(|State(shared): State<Arc<Shared>>| async move {
+                shared
+                    .browser_view
+                    .get()
+                    .map(|view| {
+                        (
+                            [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                            view.js.clone(),
+                        )
+                    })
+                    .ok_or(StatusCode::NOT_FOUND)
+            }),
+        )
+        .route(
+            "/browser/operator.css",
+            get(|State(shared): State<Arc<Shared>>| async move {
+                shared
+                    .browser_view
+                    .get()
+                    .map(|view| {
+                        (
+                            [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                            view.css.clone(),
+                        )
+                    })
+                    .ok_or(StatusCode::NOT_FOUND)
+            }),
+        )
         .route("/api/v1/browser", post(command))
         .layer(DefaultBodyLimit::max(2048))
         .layer(Extension(Arc::new(Mutex::new(Sessions::default()))))
@@ -68,7 +98,7 @@ pub(super) fn routes() -> Router<Arc<Shared>> {
 }
 
 async fn protect(mut response: Response) -> Response {
-    const CSP:&str = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+    const CSP:&str = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
     for (key, val) in [
         (header::CACHE_CONTROL, "no-store"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
@@ -93,6 +123,8 @@ enum Action {
     Inspect,
     Open,
     Status,
+    Project,
+    Monitor,
     Login {
         username: String,
         password: crate::AlarmPassword,
@@ -151,7 +183,10 @@ async fn command(
     let Ok(Json(action)) = body else {
         return Ok(StatusCode::BAD_REQUEST.into_response());
     };
-    if matches!(action, Action::Open | Action::Status | Action::Login { .. }) {
+    if matches!(
+        action,
+        Action::Open | Action::Status | Action::Monitor | Action::Project | Action::Login { .. }
+    ) {
         return operator::respond(shared, state, headers, action).await;
     }
     let mut out = HeaderMap::new();
@@ -247,7 +282,11 @@ async fn command(
             device()?;
             json!({"state":"closed"})
         }
-        Action::Open | Action::Status | Action::Login { .. } => unreachable!(),
+        Action::Open
+        | Action::Status
+        | Action::Monitor
+        | Action::Project
+        | Action::Login { .. } => unreachable!(),
         Action::Logout => {
             if let Some(key) = session {
                 sessions.active.remove(&key);

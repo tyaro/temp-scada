@@ -98,6 +98,8 @@ pub(super) async fn respond(
     let policy = shared.browser_policy()?;
     let mode = policy.0;
     let mut out = HeaderMap::new();
+    let project = matches!(action, Action::Project);
+    let monitor = matches!(action, Action::Monitor);
     let login = matches!(action, Action::Login { .. });
     let unauthorized = || StatusCode::UNAUTHORIZED.into_response();
     let (key, previous) = {
@@ -152,8 +154,22 @@ pub(super) async fn respond(
             None
         }
     };
-    if answer.get("access").is_some() {
+    let allowed = answer.get("access").is_some();
+    if allowed && !project {
         answer["overview"] = overview(&shared)?;
+        if let Some(view) = shared.browser_view.get() {
+            answer["hasProject"] = json!(true);
+            if monitor {
+                let display = (view.read)();
+                let status = shared.status()?;
+                // A watch receiver may still hold the last snapshot while the Hub changes.
+                if status.hub.state == crate::HubLinkState::Connected && status.hub.hub_id.is_some()
+                {
+                    let origin = json!({"instanceId":status.instance_id,"generation":status.hub.generation,"hubId":status.hub.hub_id});
+                    answer["display"] = display.filter(|d| d["hub"] == origin).unwrap_or_default();
+                }
+            }
+        }
     }
     let mut sessions = state.lock().unwrap();
     sessions.expire(Instant::now());
@@ -190,6 +206,15 @@ pub(super) async fn respond(
         );
     } else {
         c.person = person;
+    }
+    if project {
+        if !allowed {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
+        return Ok(match shared.browser_view.get() {
+            Some(view) => view.project.clone().into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        });
     }
     Ok((out, Json(answer)).into_response())
 }

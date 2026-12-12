@@ -13,6 +13,8 @@ const browser = await chromium.launch({
 });
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 760 } });
+  page.on("pageerror", (e) => console.error(e.message));
+
   await page.goto(base + "/browser");
   await page.getByLabel("端末名").fill("Panel 1");
   await page.getByText("登録を申し込む").click();
@@ -34,6 +36,18 @@ try {
     ),
   ).toBe(true);
   await expect(page.locator("#overview")).toBeHidden();
+  expect(
+    await page.evaluate(
+      async () =>
+        (
+          await fetch("/api/v1/browser", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "project" }),
+          })
+        ).status,
+    ),
+  ).toBe(403);
   await page.getByLabel("利用者名").fill("reader");
   await page.getByLabel("パスワード").fill("invalid");
   await page.getByRole("button", { name: "ログイン", exact: true }).click();
@@ -44,6 +58,37 @@ try {
   await expect(page.getByText(/reader.*ReadOnly/)).toBeVisible();
   await expect(page.locator("#alarms")).toContainText("監視中");
   await expect(page.locator("#rows")).toContainText("a1　未確認（発生中）");
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.getByText("工程図を開く").click();
+  const tic = page.locator(
+    'g[data-object-id="0199f900-0000-7000-8000-000000000501"]',
+  );
+  await expect(tic).toContainText("72.4");
+  await tic.click();
+  const popup = page.locator('[data-popup-kind="equipment"]');
+  await expect(popup).toContainText("TIC-01");
+  await expect(
+    popup.locator('[data-faceplate-bar="pv"] [data-faceplate-value]'),
+  ).toHaveText("72.4 ℃");
+  await expect(popup.locator('[data-faceplate-marker="sv"]')).toHaveAttribute(
+    "data-marker-state",
+    "good",
+  );
+  await expect(
+    popup.locator("input:enabled,select:enabled,textarea:enabled"),
+  ).toHaveCount(0);
+  await expect(popup.locator('[data-faceplate-number="sv"]')).toContainText(
+    "80",
+  );
+  await expect(
+    popup.locator('[data-faceplate-number="sv"] button'),
+  ).toHaveCount(0);
+  await expect(
+    popup.locator('[data-faceplate-bar="pv"] [data-faceplate-value]'),
+  ).toHaveText("73.1 ℃", { timeout: 12000 });
+  await page.keyboard.press("Escape");
+  await page.getByText("監視一覧へ戻る").click();
+  await expect(tic).toHaveCount(0);
   for (const action of ["write", "ack", "silence"]) {
     const status = await page.evaluate(
       async (action) =>
@@ -71,11 +116,17 @@ try {
   await page.getByLabel("パスワード").fill("fixture");
   await page.getByRole("button", { name: "ログイン", exact: true }).click();
   await expect(page.locator("#overview")).toBeVisible();
+  await page.getByText("工程図を開く").click();
+  await expect(tic).toContainText("73.1");
+  await tic.click();
+  await expect(popup).toBeVisible();
   await expect(page.getByText(/個人認証を確認できません/)).toBeVisible({
     timeout: 12000,
   });
   await expect(page.locator("#overview")).toBeHidden();
   await expect(page.locator("#rows")).toBeEmpty();
+  await expect(popup).toHaveCount(0);
+  await expect(tic).toHaveCount(0);
 } finally {
   await browser.close();
 }

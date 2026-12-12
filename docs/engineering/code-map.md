@@ -1,6 +1,6 @@
 # コードと検証の対応表
 
-ブラウザの登録・接続は `crates/scada-server/src/http/browser.rs` と同じ場所の HTML・JS。個人認証と監視情報の配信は `http/browser/operator.rs`。共通認証の `Issuer` と `Account::desktop` を使い、Hub の接続と最新の警報ミラーを表示する。既存の `pairing.rs` → `terminal_log.rs` → `terminals.rs` に端末種別を渡す。HTTPS の契約試験は `pairing/http_tests.rs`。実ブラウザでは Node・Playwright Chromium の準備後、`cargo test -p scada-server --test browser_pairing -- --ignored` を実行する。`scripts/browser-pairing.mjs` がループバック上の試験サーバーの公開鍵だけを Chromium の一時起動時に指定する。OS の信頼ストアは変更しない。
+ブラウザの登録・接続は `crates/scada-server/src/http/browser.rs` と同じ場所の HTML・JS。個人認証と監視情報の配信は `http/browser/operator.rs`。共通認証の `Issuer` と `Account::desktop` を使い、Hub の接続と最新の警報ミラーを表示する。既存の `pairing.rs` → `terminal_log.rs` → `terminals.rs` に端末種別を渡す。HTTPS の契約試験は `pairing/http_tests.rs`。工程図は本体の `StartupProject` と `ReadRevision` → `browser_view.rs` → `browser-operator.ts` → `RuntimeOperator.svelte`。通常の `pnpm build` で `dist/browser` も作成する。実ブラウザでは Node・Playwright Chromium の準備後、`pnpm --filter banto-scada build:browser` で描画ファイルを作り、`cargo test -p scada-server --test browser_pairing -- --ignored` を実行する。`scripts/browser-pairing.mjs` がループバック上の試験サーバーの公開鍵だけを Chromium の一時起動時に指定する。OS の信頼ストアは変更しない。
 
 ブラウザ運転の本体設定は `BrowserModeSection.svelte` → `server-status.ts` → Tauri の `server_browser_mode` → `scada-server/src/core.rs` と `browser_mode.rs`。HTTP 経由の変更は提供しない。保存の回帰は同モジュール、`server_tests.rs`、`e2e/native-server-terminals.spec.ts`。
 

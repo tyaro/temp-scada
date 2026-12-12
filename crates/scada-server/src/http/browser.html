@@ -16,7 +16,7 @@
           1rem/1.65 system-ui,
           sans-serif;
       }
-      header {
+      body > header {
         padding: 1rem 5vw;
         background: #11222b;
         color: #68e1cc;
@@ -31,40 +31,40 @@
         border: 1px solid #36515c;
         border-radius: 12px;
       }
-      h1 {
+      main h1 {
         font-size: 1.45rem;
         margin: 0 0 0.75rem;
       }
-      p {
+      main p {
         overflow-wrap: anywhere;
         color: #c1d4dc;
       }
-      button,
-      input {
+      main button,
+      main input {
         font: inherit;
         color: inherit;
         border: 1px solid #61828e;
         border-radius: 6px;
         padding: 0.6rem 0.9rem;
       }
-      input {
+      main input {
         display: block;
         width: 100%;
         margin: 0.4rem 0 0.8rem;
         background: #0b141b;
       }
-      button {
+      main button {
         cursor: pointer;
         margin: 0.4rem 0.35rem 0.4rem 0;
         background: #203844;
       }
-      button.primary {
+      main button.primary {
         background: #6ce1cc;
         color: #09201d;
         border-color: transparent;
         font-weight: 650;
       }
-      button:disabled {
+      main button:disabled {
         opacity: 0.55;
         cursor: wait;
       }
@@ -91,7 +91,7 @@
       #permissions {
         color: #79efda;
       }
-      output {
+      main output {
         display: block;
         color: #79efda;
         font: bold 2.5rem monospace;
@@ -102,6 +102,45 @@
       :focus-visible {
         outline: 3px solid #faf3a0;
         outline-offset: 3px;
+      }
+      #diagram:not([hidden]) {
+        display: flex;
+        flex-direction: column;
+        position: fixed;
+        inset: 0;
+        background: #0b141b;
+      }
+      #canvas {
+        flex: 1;
+        min-height: 0;
+        position: relative;
+      }
+      #diagram nav {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.65rem;
+        padding: 0.5rem 1rem;
+        background: #11222b;
+        color: #e6f2f6;
+        font-size: 0.9rem;
+      }
+      #diagram nav button {
+        background: #213e49;
+        color: white;
+        border: 1px solid #62919c;
+        border-radius: 5px;
+        padding: 0.5rem 0.8rem;
+        font: inherit;
+        cursor: pointer;
+      }
+      #diagram-info {
+        flex: 1;
+        min-width: 12rem;
+        overflow-wrap: anywhere;
+      }
+      #diagram-notice {
+        color: #ffce92;
       }
     </style>
     <script src="/browser/app.js" defer></script>
@@ -141,6 +180,7 @@
       </form>
       <section id="overview" hidden>
         <p id="permissions"></p>
+        <button class="primary" id="view" hidden>工程図を開く</button>
         <p id="hub"></p>
         <h2>現在の警報</h2>
         <p id="alarms" role="status"></p>
@@ -152,5 +192,14 @@
       <button id="logout" hidden>接続を終了する</button>
       <button id="retry" hidden>状態を確認し直す</button>
     </main>
+    <div id="diagram" hidden>
+      <nav aria-label="運転監視">
+        <button id="back">監視一覧へ戻る</button>
+        <button id="picker">機器一覧</button>
+        <span id="diagram-info"></span>
+        <span id="diagram-notice" role="status"></span>
+      </nav>
+      <div id="canvas"></div>
+    </div>
   </body>
 </html>

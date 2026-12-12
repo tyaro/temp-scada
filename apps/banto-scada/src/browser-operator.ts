@@ -1,0 +1,55 @@
+import "@banto/theme/css";
+import { applyTheme, applyDensity, applyPreset } from "@banto/theme";
+import { mount, unmount } from "svelte";
+import RuntimeOperator from "./native/runtime/RuntimeOperator.svelte";
+import { readProjectFile } from "./lib/project-package";
+import type { ReadSource } from "./lib/designer/controllers/read-presentation.svelte";
+
+// Deliberately omit all operation, alarm control and editing hosts.
+export async function open(
+  target: HTMLElement,
+  file: Blob,
+  message: (text: string) => void,
+) {
+  applyTheme("dark");
+  applyDensity("standard");
+  applyPreset("standard");
+  const candidate = await readProjectFile(file);
+  let latest: unknown;
+  let receive: ((value: unknown) => void) | undefined;
+  const readSource: ReadSource = {
+    subscribe(_, begin) {
+      // Each poll is a complete snapshot, including after the native subscription restarts.
+      receive = (value) => {
+        const delivery = begin();
+        if (!value) delivery.close();
+        else if (!delivery.receive(value)) delivery.fail();
+      };
+      receive(latest);
+      return () => {
+        receive = undefined;
+      };
+    },
+  };
+  try {
+    const component = mount(RuntimeOperator, {
+      target,
+      props: { ...candidate, readSource, onmessage: message },
+    });
+    return {
+      refresh(value: unknown) {
+        latest = value;
+        receive?.(value);
+      },
+      picker(origin: HTMLElement) {
+        component.showEquipmentPicker(origin);
+      },
+      close() {
+        void unmount(component).finally(() => candidate.store.dispose());
+      },
+    };
+  } catch (error) {
+    candidate.store.dispose();
+    throw error;
+  }
+}

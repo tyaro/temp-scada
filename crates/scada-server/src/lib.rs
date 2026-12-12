@@ -34,6 +34,7 @@ pub mod ack_access;
 mod alarm_server;
 mod alarm_setting;
 mod browser_mode;
+mod browser_view;
 pub use browser_mode::BrowserMode;
 mod api;
 mod client;

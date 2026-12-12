@@ -15,7 +15,7 @@ use scada_server::{
 use std::sync::Arc;
 struct Login;
 struct Reader {
-    expire: std::sync::atomic::AtomicBool,
+    checks: std::sync::atomic::AtomicUsize,
     temporary: bool,
 }
 impl Issuer for Login {
@@ -23,7 +23,7 @@ impl Issuer for Login {
         Box::pin(async move {
             if matches!(name, "reader" | "temporary") && password == "fixture" {
                 Ok(Arc::new(Reader {
-                    expire: Default::default(),
+                    checks: Default::default(),
                     temporary: name == "temporary",
                 }) as Arc<dyn Account>)
             } else {
@@ -35,7 +35,12 @@ impl Issuer for Login {
 impl Account for Reader {
     fn desktop(&self) -> Check<'_, Identity> {
         Box::pin(async {
-            if self.temporary && self.expire.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            if self.temporary
+                && self
+                    .checks
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    >= 3
+            {
                 return Err(ServerError::new(ErrorCode::AlarmSessionExpired, "expired"));
             }
             Ok(Identity {
@@ -52,6 +57,60 @@ impl Account for Reader {
     fn check(&self) -> Check<'_, Principal> {
         Box::pin(async { Ok(Principal::Guest) })
     }
+}
+
+fn install_view(core: &ServerCore) {
+    use serde_json::{json, Value};
+    let project = include_bytes!("../../../examples/instrument-faceplate.project.json");
+    let sample: Value = serde_json::from_slice(project).unwrap();
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("../../../examples/read-display-cases.json")).unwrap();
+    let mut update = cases.iter().find(|c| c["name"] == "good").unwrap()["update"].clone();
+    for part in ["text", "slots"] {
+        for field in ["projectId", "projectRevision"] {
+            update[part][field] = sample["manifest"][field].clone();
+        }
+    }
+    update["text"]["readings"] = json!({});
+    update["text"]["provenance"] = json!({});
+    let template = &update["slots"]["slots"][0];
+    let mut rows = vec![];
+    for e in sample["equipment"].as_array().unwrap() {
+        for b in e["bindings"].as_array().unwrap() {
+            let mut row = template.clone();
+            row["key"] = json!({"equipmentId":e["id"],"slotName":b["slotName"]});
+            row["expectedType"] = json!("number");
+            row["externalName"] = b["externalName"].clone();
+            let value = match b["slotName"].as_str().unwrap() {
+                "pv" => 72.4,
+                "sv" => 80.0,
+                _ => 0.0,
+            };
+            row["reading"] = json!({"state":"resolved","quality":"good","value":{"type":"number","value":value}});
+            rows.push(row);
+        }
+    }
+    update["slots"]["slots"] = json!(rows);
+    let status = core.status().unwrap();
+    update["hub"] = json!({"instanceId":status.instance_id,"generation":status.hub.generation,"hubId":status.hub.hub_id});
+    let count = std::sync::atomic::AtomicUsize::new(0);
+    let assets = std::path::Path::new("../../apps/banto-scada/dist/browser");
+    assert!(core.install_browser_view(
+        project.to_vec(),
+        std::fs::read(assets.join("operator.js")).expect("pnpm --filter banto-scada build:browser"),
+        std::fs::read(assets.join("operator.css")).unwrap(),
+        move || {
+            let mut frame = update.clone();
+            if count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 0 {
+                for row in frame["slots"]["slots"].as_array_mut().unwrap() {
+                    if row["externalName"] == "Sample.Loop1.PV" {
+                        row["reading"]["value"]["value"] = json!(73.1);
+                    }
+                }
+            }
+            Some(frame)
+        }
+    ));
 }
 
 #[tokio::test]
@@ -81,6 +140,7 @@ async fn chromium_terminal_registration() {
         .unwrap();
     core.set_alarm_source(scada_server::AlarmSource::AlarmServer)
         .unwrap();
+    install_view(&core);
     let (listener, _) = serve_lan(&core).await;
     let file: serde_json::Value =
         serde_json::from_slice(&std::fs::read(profile.path().join(LAN_CERTIFICATE_FILE)).unwrap())
