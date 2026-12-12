@@ -386,7 +386,11 @@ impl AlarmMirror {
     }
 
     pub(crate) fn set_scada_ack(&self, enabled: bool) {
-        self.shared.lock().status.scada_ack = enabled;
+        let mut inner = self.shared.lock();
+        if inner.status.scada_ack != enabled {
+            inner.status.scada_ack = enabled;
+            inner.send_status();
+        }
     }
 
     pub(crate) fn status(&self) -> MirrorStatus {

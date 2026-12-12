@@ -106,7 +106,9 @@ impl ServerCore {
             .set(Policy { issuer, viewers })
             .map_err(|_| {
                 ServerError::new(ErrorCode::InvalidSetting, "ACK policy already installed")
-            })
+            })?;
+        self.shared.refresh_scada_ack();
+        Ok(())
     }
 }
 

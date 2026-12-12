@@ -140,6 +140,35 @@ async fn desktop_grants_are_bound_to_the_connected_terminal_and_checked_at_send(
 }
 
 #[tokio::test]
+async fn installing_the_policy_updates_the_running_mirror_and_new_terminals() {
+    use scada_server::{AlarmEvents, MirrorEvent};
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let url = support::serve(&core).await;
+    let terminal = support::register(&core, &url, "端末甲").await;
+    let client = HttpClient::new(&support::target(&core, &url))
+        .unwrap()
+        .with_key(terminal.terminal_key);
+    let mut stream = client.alarms().await.unwrap();
+    assert!(
+        matches!(stream.next_event().await.unwrap(),Some(MirrorEvent::State(s)) if !s.scada_ack)
+    );
+    core.enable_scada_ack(
+        Arc::new(TestIssuer(Arc::new(AtomicBool::new(true)))),
+        Default::default(),
+    )
+    .unwrap();
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next_event())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(event,Some(MirrorEvent::State(s)) if s.scada_ack));
+    assert!(client.alarm_status().await.unwrap().mirror.scada_ack);
+    let mut fresh = client.alarms().await.unwrap();
+    assert!(matches!(fresh.next_event().await.unwrap(),Some(MirrorEvent::State(s)) if s.scada_ack));
+}
+
+#[tokio::test]
 async fn only_connected_registered_and_authorized_actors_reach_the_alarm_server() {
     let profile = TempProfile::new();
     let fake = FakeAlarmServer::default();

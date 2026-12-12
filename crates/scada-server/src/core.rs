@@ -1430,6 +1430,14 @@ impl Shared {
         Ok(slot)
     }
 
+    // With a Tokio runtime ServerCore::start creates the mirror before the
+    // host installs its policy. A lazy mirror reads the policy at creation.
+    pub(crate) fn refresh_scada_ack(&self) {
+        if let Some(mirror) = &self.lock_alarms().mirror {
+            mirror.set_scada_ack(self.ack_access.enabled());
+        }
+    }
+
     /// The stored alarm source, carried by the mirror's state from now
     /// (also by a mirror started later).
     fn set_alarm_source(&self, source: AlarmSource) {
