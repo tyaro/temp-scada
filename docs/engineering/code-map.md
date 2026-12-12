@@ -1,5 +1,7 @@
 # コードと検証の対応表
 
+[I8k の実 WebView2 受入](../project/i8-acceptance.md) は `node scripts/i8-acceptance/desktop.mjs` から起動する。Tauri の `main.rs` の `run_desktop` が共通の起動処理で、`server/desktop_acceptance.rs` は Windows の試験時だけ共有端末の鍵をメモリに保持する。`crates/scada-server/tests/ack_access.rs` で起動済みの警報配信に認証方式が反映されることも確認する。
+
 [I8i・I8j の復旧試験](../project/i8-acceptance.md) は `scripts/i8-acceptance/recovery.rs` で端末・警報サーバー・Hub の断と復旧を検証する。画面の ACK 可否は `server-alarm-feed.ts` の写しの鮮度と `alarm-list.ts` で判定する。回帰は `server-alarm-feed.test.ts` と `e2e/alarm-server-feed.spec.ts`。
 
 [I8g の結合試験](../project/i8-acceptance.md) は `scripts/i8-acceptance/run.ps1` で模擬 PLC から共有端末の ACK と履歴までを検証する。2026-12-12 にループバックで合格。

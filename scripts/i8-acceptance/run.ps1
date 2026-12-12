@@ -1,5 +1,5 @@
 # PowerShell 7. Only stages the upstream integration test inside target.
-param([string]$Industrial = "$PSScriptRoot/../../../banto-industrial", [switch]$BuildOnly, [switch]$BuildPeer, [string]$ListenIP, [string]$PeerIP)
+param([string]$Industrial = "$PSScriptRoot/../../../banto-industrial", [switch]$BuildOnly, [switch]$BuildPeer, [switch]$Desktop, [string]$ListenIP, [string]$PeerIP)
 $ErrorActionPreference = "Stop"
 $ind = (Resolve-Path -LiteralPath $Industrial).Path.Replace('\','/')
 $scada = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path.Replace('\','/')
@@ -20,7 +20,7 @@ $plant = $plant.Replace('mod common;', "#[path = `"$tests/common/mod.rs`"] mod c
 $migrations = [IO.Path]::GetRelativePath($dir, "$ind/apps/banto-hub/core/migrations-sqlite").Replace([char]92,[char]47)
 $issuer = (Get-Content -Raw "$tests/issuer/mod.rs").Replace('../../banto-hub/core/migrations-sqlite',$migrations)
 Set-Content -Encoding utf8NoBOM "$dir/src/issuer.rs" $issuer
-Set-Content -Encoding utf8NoBOM "$dir/src/lib.rs" ("#![cfg(test)]`n" + $plant + "`n" + (Get-Content -Raw "$PSScriptRoot/acceptance.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/recovery.rs"))
+Set-Content -Encoding utf8NoBOM "$dir/src/lib.rs" ("#![cfg(test)]`n" + $plant + "`n" + (Get-Content -Raw "$PSScriptRoot/acceptance.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/recovery.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/desktop.rs"))
 if ($BuildPeer) {
     New-Item -ItemType Directory -Force "$dir/src/bin" | Out-Null
     Copy-Item "$PSScriptRoot/peer.rs" "$dir/src/bin/i8-peer.rs"
@@ -29,7 +29,10 @@ if ($BuildPeer) {
 }
 $argsList = @('test','--offline','--manifest-path',"$dir/Cargo.toml",'--lib','-j','4')
 if ($BuildOnly) { $argsList += '--no-run' }
-if ($ListenIP -and $PeerIP) {
+if ($Desktop) {
+    if ($ListenIP -or $PeerIP -or !$env:I8_DESKTOP) { throw "Use desktop.mjs for the isolated desktop test" }
+    cargo @argsList -- --exact --ignored --nocapture i8_desktop_acceptance
+} elseif ($ListenIP -and $PeerIP) {
     $env:I8_LISTEN = $ListenIP
     $env:I8_PEER = $PeerIP
     cargo @argsList -- --exact --ignored --nocapture i8_lan_acceptance

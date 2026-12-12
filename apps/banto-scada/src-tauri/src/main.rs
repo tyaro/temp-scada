@@ -769,9 +769,19 @@ fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(
         app_mode::on_second_instance,
     ));
+    run_desktop(builder, mode, |auth| {
+        server::ServerHost::launch(local_data_dir(), auth.auth_host())
+    });
+}
+
+fn run_desktop(
+    builder: tauri::Builder<tauri::Wry>,
+    mode: AppMode,
+    launch: impl FnOnce(&AuthState) -> server::ServerHost + Send + 'static,
+) {
     commands(builder)
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .setup(move |app| {
             // Only the one process of the terminal gets here (design §7).
             let bootstrap = local_bootstrap()
                 .map_err(|error| format!("SCADA settings store unavailable: {error}"))?;
@@ -798,10 +808,7 @@ fn main() {
             };
             let alarm = tauri::async_runtime::block_on(alarm::AlarmState::open(local_data_dir()));
             // host 1 of the scada-server, in both modes (S9b-2, design §3-3).
-            app.manage(server::ServerHost::launch(
-                local_data_dir(),
-                auth.auth_host(),
-            ));
+            app.manage(launch(&auth));
             server::start_events(app.handle().clone());
             // The LAN browse of the shared setting (段階 2 D2); the IPC tests
             // manage a fake one instead, never the real mDNS.

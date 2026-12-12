@@ -50,3 +50,17 @@ pwsh -NoProfile -File scripts/i8-acceptance/run.ps1
 3. Hub の収集を続けたまま警報サーバーと Hub の間の試験用 TCP 中継を止める。評価不能の間にビットを落としても発報状態を保ち、再接続後の復帰が配信・履歴の両方で `changedWhileUnavailable` になる。自動 ACK がないことを確認し、個人ログアウト後に登録済み閲覧者で手動 ACK する。
 
 この試験では試験端末が明示的に再購読する。実機のデスクトップ画面による自動再接続や、サービスの停止・起動操作は対象外。
+
+## P6b-6 共有端末の WebView2 受入（I8k）
+
+Windows の WebView2、PowerShell 7、Node.js と本リポジトリの依存、I8g と同じ上流チェックアウトを使う。リポジトリのルートから次を順に実行する。発報時に試験端末のブザーが鳴ることがある。
+
+```powershell
+pnpm build
+node scripts/i8-acceptance/desktop.mjs
+```
+
+- `desktop.mjs` が Tauri の release テストバイナリをビルドし、試験ごとに `target` 配下に空の保存先を作る。テスト側の `LOCALAPPDATA`、`APPDATA`、WebView2 のユーザーデータを分離する。通常版の起動引数と資格情報ストアは変更しない。
+- `desktop.rs` は I8g の模擬 PLC・Hub・警報サーバー・発行元・scada-server を同一 PC 内で起動する。端末は試験専用の登録名でペアリングし、照合番号と接続元を照合する。登録鍵は試験プロセスのメモリにだけ保持する。試験用の待受はループバックに限定する。
+- `desktop_acceptance.rs` はホストの起動時に試験用の鍵ストアを渡す。製品の Runtime 画面で `examples/process.project.json` を開き、Playwright が実 WebView2 の一覧、確認者のログイン、ACK、履歴を操作する。履歴の確認者・申告端末と、配信の発行元 sub を照合する。
+- scada-server の試験用待受を閉じ、切断の表示を確認してから別の回を発報させる。元のアドレスで再開し、端末が自動で再接続して新しい未確認の回を表示することを確認する。通常の Windows サービスの停止や実ネットワークの遮断は行わない。

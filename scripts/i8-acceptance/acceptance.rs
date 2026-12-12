@@ -182,6 +182,7 @@ async fn i8_recovery_acceptance() {
 enum Scenario {
     Loopback,
     Recovery,
+    Desktop,
     Lan(std::net::Ipv4Addr, std::net::Ipv4Addr),
 }
 
@@ -196,19 +197,21 @@ async fn i8_lan_acceptance() {
     exercise(Scenario::Lan(address("I8_LISTEN"), address("I8_PEER"))).await;
 }
 
-async fn wait_for_peer(core: &ServerCore, peer: std::net::Ipv4Addr) -> scada_server::TerminalId {
-    let gate = format!("compare-{}", std::process::id());
-    assert!(!std::path::Path::new(&gate).exists());
-    eprintln!("READY {gate}");
+async fn wait_for_peer(
+    core: &ServerCore,
+    peer: std::net::Ipv4Addr,
+    name: &str,
+    gate: &std::path::Path,
+) -> scada_server::TerminalId {
     let mut approved = false;
     tokio::time::timeout(Duration::from_secs(420), async {
         loop {
             if !approved {
                 for p in core.pairings().unwrap() {
-                    if p.peer == peer && p.terminal_name == "I8-peer" && p.terminal_confirmed {
-                        if let Ok(number) = std::fs::read_to_string(&gate) {
+                    if p.peer == peer && p.terminal_name == name && p.terminal_confirmed {
+                        if let Ok(number) = std::fs::read_to_string(gate) {
                             assert_eq!(number.trim(), p.number);
-                            std::fs::remove_file(&gate).unwrap();
+                            std::fs::remove_file(gate).unwrap();
                             core.approve_pairing(p.pairing_id).unwrap();
                             approved = true;
                             break;
@@ -219,7 +222,7 @@ async fn wait_for_peer(core: &ServerCore, peer: std::net::Ipv4Addr) -> scada_ser
                 .terminals()
                 .unwrap()
                 .into_iter()
-                .find(|t| t.name == "I8-peer" && t.connections > 0)
+                .find(|t| t.name == name && t.connections > 0)
             {
                 return t.id;
             }
@@ -274,6 +277,15 @@ async fn exercise(scenario: Scenario) {
             key["key"].as_str().unwrap(),
         )
         .unwrap();
+    if matches!(scenario, Scenario::Desktop) {
+        core.set_alarm_source(scada_server::AlarmSource::AlarmServer)
+            .unwrap();
+        desktop_alarm(&mut plant, &core, &client, listener).await;
+        core.stop();
+        issuer_task.abort();
+        plant.shutdown().await;
+        return;
+    }
     if matches!(scenario, Scenario::Recovery) {
         recover(
             &mut plant,
@@ -413,7 +425,10 @@ async fn exercise(scenario: Scenario) {
     assert_eq!(confirmations[0]["actor_scada_id"], uid);
     assert_eq!(confirmations[1].get("actor_scada_id"), Some(&Value::Null));
     if let Some((_, peer)) = lan {
-        let peer_id = wait_for_peer(&core, peer).await;
+        let gate = format!("compare-{}", std::process::id());
+        assert!(!std::path::Path::new(&gate).exists());
+        eprintln!("READY {gate}");
+        let peer_id = wait_for_peer(&core, peer, "I8-peer", std::path::Path::new(&gate)).await;
         plant.plc_at(T_ON);
         let raised = next_alarm(&mut stream, "occurred").await;
         plant.plc_at(T_OFF);

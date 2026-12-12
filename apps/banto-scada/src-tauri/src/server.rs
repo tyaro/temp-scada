@@ -75,6 +75,9 @@
 //! terminal ([`ServerHost::set_hub_reader`], given by
 //! `operation::give_server_reader`), and Runtime reads its values through
 //! the server's values relay (`runtime_read_start`).
+#[cfg(all(test, windows))]
+mod desktop_acceptance;
+
 use scada_host::operation_write::{HubQuery, NoServer, WriteRelay};
 use scada_server::{
     load_connection_setting, AdvertiseSetup, AlarmKeyStore, AlarmServerStatus, AlarmSettingView,
