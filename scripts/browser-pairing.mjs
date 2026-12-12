@@ -25,144 +25,157 @@ try {
   await page.getByText("番号が一致しました").click();
   await expect(page.getByText("本体の承認を待っています。")).toBeVisible();
   console.log(number);
-  await expect(
-    page.getByText(/端末登録済み.*Panel 1.*個人ログイン必須/),
-  ).toBeVisible({
-    timeout: 12000,
-  });
-  expect(await page.evaluate(() => document.cookie)).toBe("");
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
-  await expect(page.locator("#overview")).toBeHidden();
-  expect(
-    await page.evaluate(
-      async () =>
-        (
-          await fetch("/api/v1/browser", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "project" }),
-          })
-        ).status,
-    ),
-  ).toBe(403);
-  await page.getByLabel("利用者名").fill("reader");
-  await page.getByLabel("パスワード").fill("invalid");
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
-  await expect(page.getByText(/個人認証を確認できません/)).toBeVisible();
-  await expect(page.locator("#overview")).toBeHidden();
-  await page.getByLabel("パスワード").fill("fixture");
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
-  await expect(page.getByText(/reader.*ReadOnly/)).toBeVisible();
-  await expect(page.locator("#alarms")).toContainText("監視中");
-  await expect(page.locator("#rows")).toContainText(
-    "I8 Trip　未確認（発生中）",
-  );
   const ack = page.getByRole("button", { name: "I8 Trip を ACK" });
-  await expect(ack).toHaveCount(0);
-  const attempt = () =>
-    page.evaluate(async () => {
-      async function send(body) {
-        return fetch("/api/v1/browser", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
-      }
-      const { binding, overview } = await (
-        await send({ action: "status" })
-      ).json();
-      const target = overview.alarms.rows[0].target;
-      return [
-        (await send({ action: "ack", binding, target })).status,
-        (
-          await send({
-            action: "operation",
-            binding,
-            command: "write",
-            request: {},
-          })
-        ).status,
-      ];
-    });
-  expect(await attempt()).toEqual([403, 403]);
-  await page.getByText("ACK 履歴を照会").click();
-  await expect(page.locator("#events")).toContainText("op1");
-  await page.setViewportSize({ width: 1280, height: 820 });
-  await page.getByText("工程図を開く").click();
   const tic = page.locator(
     'g[data-object-id="0199f900-0000-7000-8000-000000000501"]',
   );
-  await expect(tic).toContainText("72.4");
-  await tic.click();
   const popup = page.locator('[data-popup-kind="equipment"]');
-  await expect(popup).toContainText("TIC-01");
-  await expect(
-    popup.locator('[data-faceplate-bar="pv"] [data-faceplate-value]'),
-  ).toHaveText("72.4 ℃");
-  await expect(popup.locator('[data-faceplate-marker="sv"]')).toHaveAttribute(
-    "data-marker-state",
-    "good",
-  );
-  await expect(
-    popup.locator("input:enabled,select:enabled,textarea:enabled"),
-  ).toHaveCount(0);
-  await expect(popup.locator('[data-faceplate-number="sv"]')).toContainText(
-    "80",
-  );
-  await expect(
-    popup.locator('[data-faceplate-number="sv"] button'),
-  ).toHaveCount(0);
-  await expect(
-    popup.locator('[data-faceplate-bar="pv"] [data-faceplate-value]'),
-  ).toHaveText("73.1 ℃", { timeout: 12000 });
-  await page.keyboard.press("Escape");
-  await page.getByText("監視一覧へ戻る").click();
-  await expect(tic).toHaveCount(0);
-  for (const action of ["write", "ack", "silence"]) {
-    const status = await page.evaluate(
-      async (action) =>
-        (
-          await fetch("/api/v1/browser", {
+  const anonymous = process.argv[4] === "anonymous";
+  if (anonymous) {
+    await expect(page.locator("#permissions")).toContainText(
+      "ログインなし・全操作可",
+      { timeout: 12000 },
+    );
+    await expect(page.getByLabel("利用者名")).toBeHidden();
+    await page.setViewportSize({ width: 1280, height: 820 });
+  } else {
+    await expect(
+      page.getByText(/端末登録済み.*Panel 1.*個人ログイン必須/),
+    ).toBeVisible({
+      timeout: 12000,
+    });
+    expect(await page.evaluate(() => document.cookie)).toBe("");
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await expect(page.locator("#overview")).toBeHidden();
+    expect(
+      await page.evaluate(
+        async () =>
+          (
+            await fetch("/api/v1/browser", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "project" }),
+            })
+          ).status,
+      ),
+    ).toBe(403);
+    await page.getByLabel("利用者名").fill("reader");
+    await page.getByLabel("パスワード").fill("invalid");
+    await page.getByRole("button", { name: "ログイン", exact: true }).click();
+    await expect(page.getByText(/個人認証を確認できません/)).toBeVisible();
+    await expect(page.locator("#overview")).toBeHidden();
+    await page.getByLabel("パスワード").fill("fixture");
+    await page.getByRole("button", { name: "ログイン", exact: true }).click();
+    await expect(page.getByText(/reader.*ReadOnly/)).toBeVisible();
+    await expect(page.locator("#alarms")).toContainText("監視中");
+    await expect(page.locator("#rows")).toContainText(
+      "I8 Trip　未確認（発生中）",
+    );
+
+    await expect(ack).toHaveCount(0);
+    const attempt = () =>
+      page.evaluate(async () => {
+        async function send(body) {
+          return fetch("/api/v1/browser", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action }),
-          })
-        ).status,
-      action,
+            body: JSON.stringify(body),
+          });
+        }
+        const { binding, overview } = await (
+          await send({ action: "status" })
+        ).json();
+        const target = overview.alarms.rows[0].target;
+        return [
+          (await send({ action: "ack", binding, target })).status,
+          (
+            await send({
+              action: "operation",
+              binding,
+              command: "write",
+              request: {},
+            })
+          ).status,
+        ];
+      });
+    expect(await attempt()).toEqual([403, 403]);
+    await page.getByText("ACK 履歴を照会").click();
+    await expect(page.locator("#events")).toContainText("op1");
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await page.getByText("工程図を開く").click();
+
+    await expect(tic).toContainText("72.4");
+    await tic.click();
+
+    await expect(popup).toContainText("TIC-01");
+    await expect(
+      popup.locator('[data-faceplate-bar="pv"] [data-faceplate-value]'),
+    ).toHaveText("72.4 ℃");
+    await expect(popup.locator('[data-faceplate-marker="sv"]')).toHaveAttribute(
+      "data-marker-state",
+      "good",
     );
-    expect(status).toBe(400);
+    await expect(
+      popup.locator("input:enabled,select:enabled,textarea:enabled"),
+    ).toHaveCount(0);
+    await expect(popup.locator('[data-faceplate-number="sv"]')).toContainText(
+      "80",
+    );
+    await expect(
+      popup.locator('[data-faceplate-number="sv"] button'),
+    ).toHaveCount(0);
+    await expect(
+      popup.locator('[data-faceplate-bar="pv"] [data-faceplate-value]'),
+    ).toHaveText("73.1 ℃", { timeout: 12000 });
+    await page.keyboard.press("Escape");
+    await page.getByText("監視一覧へ戻る").click();
+    await expect(tic).toHaveCount(0);
+    for (const action of ["write", "ack", "silence"]) {
+      const status = await page.evaluate(
+        async (action) =>
+          (
+            await fetch("/api/v1/browser", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action }),
+            })
+          ).status,
+        action,
+      );
+      expect(status).toBe(400);
+    }
+    await page.reload();
+    await expect(page.getByText(/reader.*ReadOnly/)).toBeVisible();
+    await page.getByText("接続を終了する").click();
+    await expect(page.getByText(/接続は終了/)).toBeVisible();
+    await page.reload();
+    await page.getByText("接続する", { exact: true }).click();
+    await expect(page.getByText(/端末登録済み/)).toBeVisible();
+    await expect(page.getByLabel("利用者名")).toBeVisible();
+    await expect(page.locator("#overview")).toBeHidden();
+    await page.getByLabel("利用者名").fill("temporary");
+    await page.getByLabel("パスワード").fill("fixture");
+    await page.getByRole("button", { name: "ログイン", exact: true }).click();
+    await expect(page.locator("#overview")).toBeVisible();
+    await page.getByText("工程図を開く").click();
+    await expect(tic).toContainText("73.1");
+    await tic.click();
+    await expect(popup).toBeVisible();
+    await expect(page.getByText(/個人認証を確認できません/)).toBeVisible({
+      timeout: 12000,
+    });
+    await expect(page.locator("#overview")).toBeHidden();
+    await expect(page.locator("#rows")).toBeEmpty();
+    await expect(popup).toHaveCount(0);
+    await expect(tic).toHaveCount(0);
+    await page.getByLabel("利用者名").fill("editor");
+    await page.getByLabel("パスワード").fill("fixture");
+    await page.getByRole("button", { name: "ログイン", exact: true }).click();
   }
-  await page.reload();
-  await expect(page.getByText(/reader.*ReadOnly/)).toBeVisible();
-  await page.getByText("接続を終了する").click();
-  await expect(page.getByText(/接続は終了/)).toBeVisible();
-  await page.reload();
-  await page.getByText("接続する", { exact: true }).click();
-  await expect(page.getByText(/端末登録済み/)).toBeVisible();
-  await expect(page.getByLabel("利用者名")).toBeVisible();
-  await expect(page.locator("#overview")).toBeHidden();
-  await page.getByLabel("利用者名").fill("temporary");
-  await page.getByLabel("パスワード").fill("fixture");
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
-  await expect(page.locator("#overview")).toBeVisible();
-  await page.getByText("工程図を開く").click();
-  await expect(tic).toContainText("73.1");
-  await tic.click();
-  await expect(popup).toBeVisible();
-  await expect(page.getByText(/個人認証を確認できません/)).toBeVisible({
-    timeout: 12000,
-  });
-  await expect(page.locator("#overview")).toBeHidden();
-  await expect(page.locator("#rows")).toBeEmpty();
-  await expect(popup).toHaveCount(0);
-  await expect(tic).toHaveCount(0);
-  await page.getByLabel("利用者名").fill("editor");
-  await page.getByLabel("パスワード").fill("fixture");
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
   await ack.click();
   await expect(page.locator("#result")).toContainText("ACK を受け付けました");
   await page.getByText("工程図を開く").click();
@@ -183,12 +196,31 @@ try {
     .getByRole("dialog", { name: "操作の確認" })
     .getByRole("button", { name: "実行" })
     .click();
-  expect((await sent).status()).toBe(200);
+  const write = await sent;
+  expect(write.status()).toBe(200);
+  expect(await write.json()).toMatchObject({ outcome: "ok", auditId: 7 });
+  // A direct out-of-range request must still be refused by the Runtime.
+  const bad = write.request().postDataJSON();
+  bad.request.expectedValue = 201;
+  bad.request.input = "201";
+  const denied = await page.evaluate(
+    async (body) =>
+      (
+        await fetch("/api/v1/browser", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      ).json(),
+    bad,
+  );
+  expect(denied).toMatchObject({ outcome: "refused", reason: "out_of_range" });
   await page.keyboard.press("Escape");
   await page.getByText("監視一覧へ戻る").click();
   await page.locator("#operations").click();
   await expect(page.locator("#events")).toContainText(
-    "editor（[Web] Panel 1） ／ TIC-01 ／ sv ／ 81 ／ 書込みました",
+    (anonymous ? "未ログイン" : "editor") +
+      "（[Web] Panel 1） ／ TIC-01 ／ sv ／ 81 ／ 書込みました",
   );
 } finally {
   await browser.close();

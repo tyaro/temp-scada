@@ -34,6 +34,7 @@ use crate::operation_db::{
 };
 
 mod batch;
+mod browser;
 mod catalog;
 mod condition;
 mod history;
@@ -52,6 +53,7 @@ pub use batch::{
     BatchControl, BatchKeeper, BatchProgress, BatchResult, BatchRowRequest, BatchRowResult,
     OperationWriteBatchRequest, MAX_BATCH_ROWS,
 };
+pub use browser::install_browser_operations;
 pub use catalog::{check_catalog, hub_value, MAX_SAFE_INTEGER};
 pub use condition::{
     condition_holds, condition_met, condition_of, condition_tag_readable, condition_tags,

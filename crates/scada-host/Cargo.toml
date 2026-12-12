@@ -40,6 +40,9 @@ sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio",
 test-support = ["scada-runtime/test-support"]
 
 [dev-dependencies]
+# Browser acceptance shares the loopback server fixtures.
+url = "2"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 # A pristine native owner for the registry gate tests.
 scada-runtime = { path = "../scada-runtime", features = ["test-support"] }

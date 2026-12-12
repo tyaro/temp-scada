@@ -2229,6 +2229,7 @@ dependencies = [
 name = "scada-host"
 version = "0.37.0"
 dependencies = [
+ "axum",
  "banto-admin-services",
  "banto-core",
  "banto-hub-bootstrap",
@@ -2253,6 +2254,7 @@ dependencies = [
  "sqlx",
  "tokio",
  "tokio-tungstenite",
+ "url",
  "uuid",
  "windows-sys 0.61.2",
  "zeroize",

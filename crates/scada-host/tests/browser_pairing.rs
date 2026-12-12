@@ -1,4 +1,5 @@
 //! Opt-in real browser test. No production profile or machine trust changes.
+#[path = "../../scada-server/tests/support/mod.rs"]
 mod support;
 use scada_server::{ServerCore, LAN_CERTIFICATE_FILE};
 use std::{
@@ -122,8 +123,25 @@ fn install_view(core: &ServerCore) {
 #[tokio::test]
 #[ignore = "needs Node and Playwright Chromium"]
 async fn chromium_terminal_registration() {
+    check_browser(false).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Node and Playwright Chromium"]
+async fn chromium_registered_terminal_without_personal_login() {
+    check_browser(true).await;
+}
+
+async fn check_browser(anonymous: bool) {
     let profile = TempProfile::new();
     let core = ServerCore::start(profile.config()).unwrap();
+    if anonymous {
+        core.set_browser_mode(
+            core.service_id(),
+            scada_server::BrowserMode::FullOperationWithoutLogin,
+        )
+        .unwrap();
+    }
     core.enable_scada_ack(Arc::new(Login), Default::default())
         .unwrap();
     use support::{
@@ -141,6 +159,15 @@ async fn chromium_terminal_registration() {
     fake.connection(vec![step]);
     fake.answer("/api/v1/alarms/ack",200,serde_json::json!({"results":[{"id":"a2","occurrence":"o2","recurrence":0,"result":"accepted"}]}));
     let hub = MockReader::connected();
+    hub.script().catalog = support::reader::catalog_of(&[
+        "Sample.Loop1.SV",
+        "Sample.Loop1.MODE",
+        "Sample.Loop1.PV",
+        "Sample.Loop1.MV",
+    ]);
+    hub.script()
+        .read_values
+        .insert("Sample.Loop1.MODE".into(), 2.0);
     core.set_hub_reader(Some(hub.reader()));
     tokio::time::timeout(Duration::from_secs(10), async {
         while core.status().unwrap().hub.state != scada_server::HubLinkState::Connected {
@@ -154,40 +181,30 @@ async fn chromium_terminal_registration() {
     core.set_alarm_source(scada_server::AlarmSource::AlarmServer)
         .unwrap();
     install_view(&core);
-    use scada_server::BrowserCommand;
-    use serde_json::json;
-    let records = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let installed = core.install_browser_operations("a".repeat(64), move |op, cmd, request| {
-        let records = records.clone();
-        async move {
-            assert_eq!(op.record_name(), "editor（[Web] Panel 1）");
-            Some(match cmd {
-                BrowserCommand::View => json!({
-                    "projectId": "0199f900-0000-7000-8000-000000000001",
-                    "projectDigest": "a".repeat(64),
-                    "phase": "operational",
-                    "blocked": null,
-                    "slots": [{"slot":"sv","latest":null}]
-                }),
-                BrowserCommand::Write => {
-                    assert_eq!(request["slotName"], "sv");
-                    assert_eq!(request["expectedValue"].as_f64(), Some(81.0));
-                    records.lock().unwrap().push(json!({
-                        "requestedAtMs": 1000, "user": op.record_name(),
-                        "equipmentCode": "TIC-01", "slot": request["slotName"],
-                        "input": request["input"], "outcome": "ok"
-                    }));
-                    json!({"outcome":"ok","unrecorded":false})
-                }
-                BrowserCommand::History => {
-                    let rows = records.lock().unwrap();
-                    assert_eq!(rows.len(), 1);
-                    json!({"rows": *rows})
-                }
-            })
-        }
-    });
-    assert!(installed);
+    use scada_host::{
+        auth_phase::AuthHost,
+        operation_db::{OperationDb, OperationLog},
+        operation_write,
+    };
+    let project = scada_model::Project::from_json(include_str!(
+        "../../../examples/instrument-faceplate.project.json"
+    ))
+    .unwrap();
+    let project_id = project.id().to_owned();
+    let db_path = profile.path().join("operations.db");
+    let (db, _) = OperationDb::open(&db_path, 0).await.unwrap();
+    let log = Arc::new(OperationLog::new(db));
+    let auth = Arc::new(AuthHost::start(profile.path()).await.unwrap());
+    let writer = support::MockHub::accepting();
+    core.set_hub_writer(Some(writer.writer()));
+    assert!(operation_write::install_browser_operations(
+        &core,
+        project,
+        "a".repeat(64),
+        &log,
+        auth,
+        || Some(3)
+    ));
     let (listener, _) = serve_lan(&core).await;
     let file: serde_json::Value =
         serde_json::from_slice(&std::fs::read(profile.path().join(LAN_CERTIFICATE_FILE)).unwrap())
@@ -196,6 +213,7 @@ async fn chromium_terminal_registration() {
         .arg("../../scripts/browser-pairing.mjs")
         .arg(listener.url())
         .arg(file["certificate"].as_str().unwrap())
+        .arg(if anonymous { "anonymous" } else { "personal" })
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -226,12 +244,58 @@ async fn chromium_terminal_registration() {
     let calls = fake.relayed();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].path, "/api/v1/alarms/ack");
+    let mut ack = serde_json::json!({
+        "items":[{"id":"a2","occurrence":"o2","recurrence":0}],
+        "actor":"閲覧者","terminal":"[Web] Panel 1"
+    });
+    if !anonymous {
+        ack["actor"] = serde_json::json!("editor");
+        ack["actorId"] = serde_json::json!("test-id");
+    }
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&calls[0].body).unwrap(),
-        serde_json::json!({
-            "items":[{"id":"a2","occurrence":"o2","recurrence":0}],"actor":"editor","actorId":"test-id","terminal":"[Web] Panel 1"
-        })
+        ack
     );
+    let expected = if anonymous {
+        "未ログイン（[Web] Panel 1）"
+    } else {
+        "editor（[Web] Panel 1）"
+    };
     drop(listener);
+    let writes = writer.calls();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].target, "Sample.Loop1.SV");
+    assert!(matches!(
+        writes[0].value,
+        scada_server::WriteValue::Num(81.0)
+    ));
+    // Close explicitly in Runtime shutdown order before reopening the same file.
+    Arc::try_unwrap(log)
+        .ok()
+        .expect("idle browser must release the operation log")
+        .close()
+        .await;
     core.stop();
+    assert_eq!(writes[0].on_behalf_of, expected);
+    let (db, pending) = OperationDb::open(&db_path, 0).await.unwrap();
+    assert_eq!(pending, 0);
+    let log = OperationLog::new(db);
+    let history =
+        operation_write::operation_history(Some(&log), Some(&project_id), &Default::default())
+            .await
+            .unwrap();
+    assert_eq!(history.rows.len(), 2);
+    let denied = &history.rows[0];
+    assert_eq!(denied.user, expected);
+    assert_eq!(denied.row.reason.as_deref(), Some("out_of_range"));
+    assert_eq!(denied.row.audit_id, None);
+    let row = &history.rows[1];
+    assert_eq!(row.user, expected);
+    assert_eq!(row.input.as_deref(), Some("81"));
+    assert_eq!(row.slot, "sv");
+    assert_eq!(row.row.audit_id, Some(7));
+    assert_eq!(row.row.id, writes[0].correlation_id);
+    assert_eq!(row.row.outcome.unwrap().as_str(), "ok");
+    assert_eq!(denied.row.outcome.unwrap().as_str(), "refused");
+    log.close().await;
 }
