@@ -44,6 +44,7 @@ async fn serve_issuer(router: axum::Router) -> (String, String, tokio::task::Joi
 
 async fn terminal(
     core: &ServerCore,
+    lan: Option<std::net::Ipv4Addr>,
 ) -> (
     scada_server::LanListener,
     HttpClient,
@@ -52,8 +53,8 @@ async fn terminal(
     let pin = core
         .set_lan_listen(scada_server::LanListen {
             enabled: true,
-            address: std::net::Ipv4Addr::LOCALHOST.into(),
-            port: 0,
+            address: lan.unwrap_or(std::net::Ipv4Addr::LOCALHOST).into(),
+            port: if lan.is_some() { 18735 } else { 0 },
         })
         .unwrap()
         .unwrap();
@@ -73,6 +74,9 @@ async fn terminal(
     let client = HttpClient::new(&target)
         .unwrap()
         .with_key(registered.terminal_key);
+    if lan.is_some() {
+        eprintln!("PIN {pin}");
+    }
     (listener, client, registered.terminal_id)
 }
 
@@ -167,6 +171,55 @@ async fn next_alarm(stream: &mut impl AlarmEvents, kind: &str) -> scada_server::
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn i8_scada_acceptance() {
+    exercise(None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires an explicitly selected second terminal"]
+async fn i8_lan_acceptance() {
+    let address = |key| {
+        let ip: std::net::Ipv4Addr = std::env::var(key).unwrap().parse().unwrap();
+        assert!(ip.is_private() || ip.is_loopback());
+        ip
+    };
+    exercise(Some((address("I8_LISTEN"), address("I8_PEER")))).await;
+}
+
+async fn wait_for_peer(core: &ServerCore, peer: std::net::Ipv4Addr) -> scada_server::TerminalId {
+    let gate = format!("compare-{}", std::process::id());
+    assert!(!std::path::Path::new(&gate).exists());
+    eprintln!("READY {gate}");
+    let mut approved = false;
+    tokio::time::timeout(Duration::from_secs(420), async {
+        loop {
+            if !approved {
+                for p in core.pairings().unwrap() {
+                    if p.peer == peer && p.terminal_name == "I8-peer" && p.terminal_confirmed {
+                        if let Ok(number) = std::fs::read_to_string(&gate) {
+                            assert_eq!(number.trim(), p.number);
+                            std::fs::remove_file(&gate).unwrap();
+                            core.approve_pairing(p.pairing_id).unwrap();
+                            approved = true;
+                            break;
+                        }
+                    }
+                }
+            } else if let Some(t) = core
+                .terminals()
+                .unwrap()
+                .into_iter()
+                .find(|t| t.name == "I8-peer" && t.connections > 0)
+            {
+                return t.id;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("second terminal timed out")
+}
+
+async fn exercise(lan: Option<(std::net::Ipv4Addr, std::net::Ipv4Addr)>) {
     let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
     let mut plant = Plant::new().await;
     let admin = login(plant.addr(), issuer::OWNER, issuer::PASSWORD).await;
@@ -186,7 +239,7 @@ async fn i8_scada_acceptance() {
         .unwrap();
     let core =
         ServerCore::start(scada_server::ServerConfig::new(dir.path().join("server"))).unwrap();
-    let (listener, client, id) = terminal(&core).await;
+    let (listener, client, id) = terminal(&core, lan.map(|p| p.0)).await;
     let issuer_task = join(&plant, &core, id, &auth).await;
     let reader = Arc::new(
         banto_tagclient::RestClient::with_request_timeout(
@@ -326,6 +379,33 @@ async fn i8_scada_acceptance() {
     let confirmations: Vec<_> = events.iter().filter(|e| e["kind"] == "acked").collect();
     assert_eq!(confirmations[0]["actor_scada_id"], uid);
     assert_eq!(confirmations[1].get("actor_scada_id"), Some(&Value::Null));
+    if let Some((_, peer)) = lan {
+        let peer_id = wait_for_peer(&core, peer).await;
+        plant.plc_at(T_ON);
+        let raised = next_alarm(&mut stream, "occurred").await;
+        plant.plc_at(T_OFF);
+        let returned = next_alarm(&mut stream, "returned").await;
+        let ack = next_alarm(&mut stream, "acked").await;
+        assert_eq!(raised.occurrence, returned.occurrence);
+        assert_eq!(ack.occurrence, raised.occurrence);
+        assert_eq!(ack.actor_terminal.as_deref(), Some("I8-peer"));
+        assert_eq!(ack.actor_scada_id.as_deref(), Some(uid.as_str()));
+        assert_eq!(ack.actor_source.as_deref(), Some("scada"));
+        tokio::time::timeout(WAIT, async {
+            while core
+                .terminals()
+                .unwrap()
+                .iter()
+                .any(|t| t.id == peer_id && t.connections > 0)
+            {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap();
+        core.revoke_terminal(peer_id).unwrap();
+        eprintln!("PASS peer ACK");
+    }
     let key_id = key["id"].as_i64().unwrap();
     let grant = client
         .scada_ack_login(&credentials(issuer::OWNER, issuer::PASSWORD))

@@ -1,5 +1,5 @@
 # PowerShell 7. Only stages the upstream integration test inside target.
-param([string]$Industrial = "$PSScriptRoot/../../../banto-industrial", [switch]$BuildOnly)
+param([string]$Industrial = "$PSScriptRoot/../../../banto-industrial", [switch]$BuildOnly, [switch]$BuildPeer, [string]$ListenIP, [string]$PeerIP)
 $ErrorActionPreference = "Stop"
 $ind = (Resolve-Path -LiteralPath $Industrial).Path.Replace('\','/')
 $scada = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path.Replace('\','/')
@@ -21,7 +21,18 @@ $migrations = [IO.Path]::GetRelativePath($dir, "$ind/apps/banto-hub/core/migrati
 $issuer = (Get-Content -Raw "$tests/issuer/mod.rs").Replace('../../banto-hub/core/migrations-sqlite',$migrations)
 Set-Content -Encoding utf8NoBOM "$dir/src/issuer.rs" $issuer
 Set-Content -Encoding utf8NoBOM "$dir/src/lib.rs" ("#![cfg(test)]`n" + $plant + "`n" + (Get-Content -Raw "$PSScriptRoot/acceptance.rs"))
+if ($BuildPeer) {
+    New-Item -ItemType Directory -Force "$dir/src/bin" | Out-Null
+    Copy-Item "$PSScriptRoot/peer.rs" "$dir/src/bin/i8-peer.rs"
+    cargo build --offline --manifest-path "$dir/Cargo.toml" --bin i8-peer -j 4
+    exit $LASTEXITCODE
+}
 $argsList = @('test','--offline','--manifest-path',"$dir/Cargo.toml",'--lib','-j','4')
 if ($BuildOnly) { $argsList += '--no-run' }
-cargo @argsList -- --exact i8_scada_acceptance
+if ($ListenIP -and $PeerIP) {
+    $env:I8_LISTEN = $ListenIP
+    $env:I8_PEER = $PeerIP
+    cargo @argsList -- --exact --ignored --nocapture i8_lan_acceptance
+} elseif ($ListenIP -or $PeerIP) { throw "Specify both addresses" }
+else { cargo @argsList -- --exact i8_scada_acceptance }
 exit $LASTEXITCODE
