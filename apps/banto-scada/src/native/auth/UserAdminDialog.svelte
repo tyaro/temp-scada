@@ -21,7 +21,7 @@
     user: UserSummary;
     displayName: string;
     role: Role;
-    /** Whether `equipment.operate` is checked (O5). */
+    /** Whether `scada.equipment.operate` is checked (O5). */
     operate: boolean;
     resetPassword: string;
     confirmDelete: boolean;
@@ -117,7 +117,7 @@
 
   /**
    * The permissions to send: the stored ones (keys SCADA no longer
-   * registers included, so they are kept) with `equipment.operate` set as
+   * registers included, so they are kept) with `scada.equipment.operate` set as
    * checked. `undefined` when it is unchanged, so the update leaves them.
    */
   function permissionsOf(row: Row): string[] | undefined {

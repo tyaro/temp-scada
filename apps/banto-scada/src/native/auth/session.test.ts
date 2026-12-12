@@ -475,10 +475,10 @@ describe("user management commands", () => {
       id: 1,
       displayName: "運転員A",
       role: "editor",
-      permissions: ["equipment.operate"],
+      permissions: ["scada.equipment.operate"],
     });
     expect((await client.usersList())[0]?.permissions).toEqual([
-      "equipment.operate",
+      "scada.equipment.operate",
     ]);
     await client.usersResetPassword(1, "pw-2");
     expect(host.calls.at(-1)?.args).toEqual({ id: 1, newPassword: "pw-2" });

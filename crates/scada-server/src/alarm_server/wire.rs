@@ -358,13 +358,23 @@ pub struct EventRow {
     pub value: Option<Value>,
     #[serde(default)]
     pub quality: Option<String>,
-    /// The verified user name of an ACK.
+    /// Attribution depends on actor_source. Never infer identity from a name.
     #[serde(default)]
     pub actor: Option<String>,
     #[serde(default)]
     pub actor_account_id: Option<i64>,
     #[serde(default)]
     pub actor_account_uid: Option<String>,
+    #[serde(default)]
+    pub actor_source: Option<String>,
+    #[serde(default)]
+    pub actor_scada_id: Option<String>,
+    #[serde(default)]
+    pub actor_terminal: Option<String>,
+    #[serde(default)]
+    pub actor_api_key_id: Option<i64>,
+    #[serde(default)]
+    pub actor_api_key_label: Option<String>,
     /// The Project the event belongs to; null is none or unknown, never the
     /// current Project.
     #[serde(default)]
@@ -681,6 +691,23 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(plain.tls, None);
+    }
+
+    #[test]
+    fn attribution_round_trips_across_the_mirror_and_catch_up() {
+        let row: EventRow = serde_json::from_value(json!({
+            "seq": 1, "event_id": "a", "wall_time_ms": 5, "kind": "acked",
+            "actor": "op", "actor_source": "scada", "actor_scada_id": "sub1",
+            "actor_terminal": "T1", "actor_api_key_id": 2, "actor_api_key_label": "A"
+        }))
+        .unwrap();
+        assert_eq!(row.actor_account_uid, None);
+        let out = serde_json::to_value(row).unwrap();
+        assert_eq!(out["actor_source"], "scada");
+        assert_eq!(out["actor_scada_id"], "sub1");
+        assert_eq!(out["actor_terminal"], "T1");
+        assert_eq!(out["actor_api_key_id"], 2);
+        assert_eq!(out["actor_api_key_label"], "A");
     }
 
     #[test]

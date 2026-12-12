@@ -590,7 +590,7 @@ async fn admission(env: &dyn OperationEnv, auth: Option<&AuthHost>) -> Admission
         AuthPhase::Bootstrapping | AuthPhase::Transitioning => {
             refused(Some(phase), None, reason::PHASE_UNAVAILABLE)
         }
-        // §6 (O5): only an account holding `equipment.operate`; no role,
+        // §6 (O5): only an account holding `scada.equipment.operate`; no role,
         // Admin included, stands in for it. Not logged in is refused too.
         AuthPhase::Operational => {
             let user = session
@@ -1019,7 +1019,7 @@ async fn recheck(
 }
 
 /// Whether `session` may write in the operational phase (§6, O5): an
-/// account holding `equipment.operate`. `Err` when the auth DB did not
+/// account holding `scada.equipment.operate`. `Err` when the auth DB did not
 /// answer.
 async fn operates(auth: &AuthHost, session: Option<&CurrentSession>) -> Result<bool, ()> {
     let Some(current) = session else {

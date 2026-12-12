@@ -36,7 +36,7 @@ const LOCAL_USERNAME: &str = "local";
 /// it implicitly. `alarm.ack` is not registered: the ACK permission moves
 /// to the alarm server (access policy, banto-industrial#725), and the
 /// interim Engine keeps its Admin rule.
-pub const EQUIPMENT_OPERATE: &str = "equipment.operate";
+pub const EQUIPMENT_OPERATE: &str = "scada.equipment.operate";
 
 /// The permissions SCADA registers (Banto's catalog, user-permissions-plan
 /// §3-3). The label keys are the Runtime UI's own messages.
@@ -698,7 +698,7 @@ impl HostAuth {
 /// `AuditLogService`'s `recordResource` / `recordId` filters read; 0012 adds
 /// the `users.version` column `UsersService` selects since Banto v7.4.0;
 /// 0013 adds the `user_permissions` table the user update reads since Banto
-/// v7.7.0 (SCADA registers `equipment.operate`, O5). 0014 adds Banto
+/// v7.7.0 (SCADA registers `scada.equipment.operate`, O5). 0014 adds Banto
 /// v8.0.0's `ui_settings` table and the built-in `admin` row; 0015 writes the
 /// auth mode of a new DB (no login, role Admin). v8.0.0 rewrote 0003 / 0005 in
 /// place, so an auth DB created before it fails the checksum here

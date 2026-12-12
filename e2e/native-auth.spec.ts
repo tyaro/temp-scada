@@ -284,7 +284,7 @@ test("the first start makes the administrator in user management, then moves to 
   await opSave.click();
   await expect(dialog).toContainText("利用者「op」を更新しました。");
   expect((await authHost(page)).accounts[1].permissions).toEqual([
-    "equipment.operate",
+    "scada.equipment.operate",
   ]);
   // Re-read from the host: still checked, and the Admin holds none.
   await expect(dialog.getByLabel("op の運転操作")).toBeChecked();

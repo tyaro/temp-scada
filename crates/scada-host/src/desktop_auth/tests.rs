@@ -356,7 +356,7 @@ async fn an_admin_manages_users_in_banto_wire_shapes() {
         ("編集者", Role::Editor)
     );
     assert!(updated.permissions.is_empty());
-    // O5: `equipment.operate` is granted and listed; `None` leaves it.
+    // O5: `scada.equipment.operate` is granted and listed; `None` leaves it.
     let granted = desktop
         .users_update(
             created.id,

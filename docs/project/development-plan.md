@@ -1,5 +1,11 @@
 # SCADA の独立開発と industrial への統合
 
+## 共通認証 I8（2026-12-12 着手）
+
+上流のローカル版 banto-industrial e1db6098（共通認証 §4.2・§5・§13、警報 §6 #1527）に合わせる。P6b の個人セッションは定義適用に残す。ACK の申告は scada-server が端末登録と利用者を照合して決める。ローカル編集はログイン不要。実環境への鍵配備は別作業。
+
+- I8a で操作権限を `scada.equipment.operate` に変更。旧キーの付与は引き継がない。イベントで本人確認済み・SCADA 申告・個人 ID なしを区別する。未識別の過去行から本人を推定しない。
+
 状態: **現在の計画・統合方針**。2026-11-21（日本時間）更新。[文書索引](../README.md)、[実装状況](implementation-status.md)、[操作ガイド](../guides/user-guide.md)、[実装履歴](../history/implementation-history.md)を使い分ける。機能仕様の基準は[統合設計](../design/scada-integrated-design.md)。
 
 ## 次の実装順

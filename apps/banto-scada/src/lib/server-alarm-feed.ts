@@ -89,6 +89,12 @@ export interface ServerEventRow {
   readonly value?: unknown;
   readonly quality?: string | null;
   readonly actor?: string | null;
+  readonly actor_source?: string | null;
+  readonly actor_account_uid?: string | null;
+  readonly actor_scada_id?: string | null;
+  readonly actor_terminal?: string | null;
+  readonly actor_api_key_id?: number | null;
+  readonly actor_api_key_label?: string | null;
   readonly project_id?: string | null;
   readonly project_revision?: number | null;
   readonly detail?: unknown;
@@ -503,6 +509,17 @@ export function serverHistoryQuery(
   return out;
 }
 
+/** 同名でも照合元と ID を混ぜない。detail 内の申告は使わない。 */
+export function ackAttribution(row: ServerEventRow): string {
+  const name = row.actor || "不明";
+  const terminal = row.actor_terminal ? `・申告端末 ${row.actor_terminal}` : "";
+  if (row.actor_source === "session")
+    return `${name}（本人確認済み・${row.actor_account_uid ? "ID " + row.actor_account_uid : "ID 不明"}${terminal}）`;
+  if (row.actor_source === "scada")
+    return `${name}（SCADA 申告・${row.actor_scada_id ? "ID " + row.actor_scada_id : "個人 ID なし"}${terminal}）`;
+  return `${name}（確認元不明）`;
+}
+
 /**
  * 履歴の 1 行を今の行へ。表示の情報は行に無い（窓が今の適用の名前で引く）。
  * `projectId` は行の Project（null は不明、§5.3「別の Project／不明」）。
@@ -530,7 +547,11 @@ export function eventReadOf(row: ServerEventRow): AlarmEventRead {
       atMs: row.wall_time_ms,
       conditionId: row.alarm_id ?? null,
       kind: row.kind,
-      detail: { ...detail, ...extra },
+      detail: {
+        ...detail,
+        ...extra,
+        ...(row.kind === "acked" ? { user: ackAttribution(row) } : {}),
+      },
     },
     display: null,
     projectId: row.project_id ?? null,

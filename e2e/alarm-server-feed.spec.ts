@@ -313,6 +313,19 @@ test("the list shows the server's mirror and follows its changes", async ({
   await page.evaluate(
     (rows) => (window as any).__serverAlarm.setHistory(rows),
     [
+      ...["session", "scada", "scada"].map((source, i) => ({
+        seq: 11 - i,
+        event_id: "ack" + i,
+        wall_time_ms: Date.UTC(2026, 11, 10, 0, 1, 1),
+        kind: "acked",
+        actor: "op",
+        actor_source: source,
+        actor_account_uid: "user1",
+        actor_scada_id: i === 1 ? "user2" : null,
+        actor_terminal: "T1",
+        project_id: PROJECT,
+        detail: { user: "forged" },
+      })),
       {
         seq: 8,
         event_id: "e8",
@@ -326,7 +339,16 @@ test("the list shows the server's mirror and follows its changes", async ({
   );
   await dialog(page).getByRole("tab", { name: "履歴" }).click();
   const history = dialog(page).getByRole("table", { name: "警報の履歴" });
-  await expect(history.locator("[data-alarm-event]")).toHaveCount(1);
+  await expect(history.locator("[data-alarm-event]")).toHaveCount(4);
+  await expect(history.locator('[data-alarm-event="11"]')).toContainText(
+    "op（本人確認済み・ID user1",
+  );
+  await expect(history.locator('[data-alarm-event="10"]')).toContainText(
+    "op（SCADA 申告・ID user2・申告端末 T1",
+  );
+  await expect(history.locator('[data-alarm-event="9"]')).toContainText(
+    "op（SCADA 申告・個人 ID なし・申告端末 T1",
+  );
   await expect(history.locator('[data-alarm-event="8"]')).toContainText(
     "定義の適用",
   );

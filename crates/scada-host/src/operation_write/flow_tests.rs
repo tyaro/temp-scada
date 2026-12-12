@@ -937,7 +937,7 @@ async fn mode_auth_and_phase_are_checked_first() {
     context.auth = None;
     let result = operation_write(&context, &fx.bound(&command).await).await;
     assert_eq!(result.reason.as_deref(), Some(reason::AUTH_UNAVAILABLE));
-    // Operation: only `equipment.operate` admits (O5), not the Admin role.
+    // Operation: only `scada.equipment.operate` admits (O5), not the Admin role.
     fx.transition().await;
     assert_refused(&fx, &command, reason::NOT_AUTHORIZED).await;
     let (row, _) = fx.latest("command").await.unwrap();
@@ -1537,7 +1537,7 @@ async fn the_view_is_blocked_by_the_rules_of_the_write() {
         "operational",
     )
     .await;
-    // O5: holding `equipment.operate` unblocks it.
+    // O5: holding `scada.equipment.operate` unblocks it.
     fx.grant("chief", &[EQUIPMENT_OPERATE]).await;
     let view = view_with(&fx.view_context()).await;
     assert_eq!(view.blocked, None);
