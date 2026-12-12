@@ -42,6 +42,8 @@ try {
     Copy-Item -LiteralPath "$PSScriptRoot/windows_credential.rs" -Destination "$dir/src/windows_credential.rs"
     if ($BuildGuest) {
         New-Item -ItemType Directory -Force "$dir/src/bin" | Out-Null
+        New-Item -ItemType Directory -Force "$dir/src/bin/runtime_guest" | Out-Null
+        Copy-Item "$PSScriptRoot/runtime_guest.rs" "$dir/src/bin/runtime_guest/mod.rs"
         Copy-Item "$PSScriptRoot/guest.rs" "$dir/src/bin/i8-guest.rs"
         # The clean Windows guest has no Visual C++ Redistributable.
         $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'

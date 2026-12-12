@@ -2,6 +2,8 @@
 
 [I8k・I8m〜o の実 WebView2 受入](../project/i8-acceptance.md) は `node scripts/i8-acceptance/desktop.mjs` から起動する。Tauri の `main.rs` の `run_desktop` が共通の起動処理で、`server/desktop_acceptance.rs` は Windows の試験時だけ共有端末の鍵をメモリに保持する。`crates/scada-server/tests/ack_access.rs` で起動済みの警報配信に認証方式が反映されることも確認する。共有端末の接続が変わったときの確認者破棄は Tauri の `server.rs` と `server_alarm_session.rs`、定義適用の結合試験は `scripts/i8-acceptance/definitions.rs`。同じ Project で一覧を開き直したときの履歴再取得は `AlarmListWindow.svelte` と `e2e/alarm-list.spec.ts`、内蔵側との配信照合は `scripts/i8-acceptance/desktop.rs`。`--dual` では同ファイルが内蔵 Runtime を子プロセスとして起動し、`scripts/i8-acceptance/dual.mjs` が内蔵・共有の両画面を検証する。テスト用 Hub のメモリストアは `desktop_acceptance.rs` から `run_desktop` に渡す。`--tray` は終了確認と格納中の配信、`--editors` は `scripts/i8-acceptance/editors.mjs` で別プロファイルの Editor 2 窓からの保存と定義適用の競合を調べる。
 
+[I8ak の通常版 Runtime](../project/i8-service-acceptance.md#i8ak-通常版-runtime-の埋め込み画面) は `scripts/i8-acceptance/runtime_guest.rs` で試験 Project の検証と引き継ぎ、演算タグの切替、履歴照合を行う。`accept-vm.ps1 -Mode desktop` がゲスト内の対話セッションで通常版を起動する。
+
 [I8ai の VM 受入](../project/i8-service-acceptance.md#i8ai-試験-vm-の共通認証と個人-ack) は `scripts/i8-acceptance/run.ps1 -BuildGuest` で `guest.rs` をビルドする。`accept-vm.ps1` が PowerShell Direct の接続、配置確認、警報サービス開始と一時 exe の片付けを担当する。`guest.rs` は発行元照合、共通認証参加、演算タグと警報定義の作成、登録端末の個人 ACK・履歴照合を行う。
 
 [I8ah の VM 初期設定](../project/i8-service-acceptance.md#i8ah-ゲストの-hub-初期設定と警報サービス登録) は `stage-vm.ps1 -InitializeHub` から `initialize-hub.ps1` を呼ぶ。初期管理者、既定 TLS・発行元の準備、警報サービス登録、Hub の起動を行う。起動後の照合は読み取り専用の `probe-hub.ps1` だけで再実行できる。

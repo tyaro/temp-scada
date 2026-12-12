@@ -17,6 +17,7 @@ opt-level = 3
 opt-level = 3
 
 [dependencies]
+scada-model = { path = "@SCADA@/crates/scada-model" }
 scada-host = { path = "@SCADA@/crates/scada-host", features = ["test-support"] }
 banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "2fdca231d6775fd7c18e5c130edf332d3f82c1eb" }
 scada-server = { path = "@SCADA@/crates/scada-server" }

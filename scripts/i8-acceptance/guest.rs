@@ -1,4 +1,5 @@
 //! One acceptance guest. Run only through the checked PowerShell Direct wrapper.
+mod runtime_guest;
 use reqwest::{Client, RequestBuilder};
 use scada_server::ServerCore;
 use serde_json::{json, Value};
@@ -237,7 +238,12 @@ async fn setup(hub: &Api<'_>, pw: &str) {
 }
 // The issuer keeps alarm.define separate even for an administrator.
 // Restore the original permission set even when definition upload fails.
-async fn publish_once(c: &Client, pw: &str, id: &str) {
+async fn publish_once(
+    c: &Client,
+    pw: &str,
+    id: &str,
+    takeover: Option<reqwest::header::HeaderValue>,
+) {
     use futures_util::FutureExt;
     let hub = Api::login(c, HUB, pw).await;
     let users = call(
@@ -271,7 +277,11 @@ async fn publish_once(c: &Client, pw: &str, id: &str) {
     .await;
     let result = std::panic::AssertUnwindSafe(async {
         let alarm = Api::login(c, ALARM, pw).await;
-        publish(&alarm, id).await;
+        if let Some(tag) = takeover {
+            runtime_guest::takeover(&alarm, id, tag).await;
+        } else {
+            publish(&alarm, id).await;
+        }
     })
     .catch_unwind()
     .await;
@@ -423,7 +433,7 @@ async fn run() {
     let mode = std::env::args().nth(1).unwrap();
     assert!(matches!(
         mode.as_str(),
-        "setup" | "ack" | "resume" | "verify"
+        "setup" | "ack" | "resume" | "verify" | "prepare" | "raise" | "clear"
     ));
     assert_ne!(
         std::env::var("COMPUTERNAME").unwrap().to_uppercase(),
@@ -455,6 +465,9 @@ async fn run() {
     let pw = pw.trim_end_matches(['\r', '\n']);
     assert!(!pw.is_empty());
     let hub = Api::login(&c, HUB, pw).await;
+    if matches!(mode.as_str(), "prepare" | "raise" | "clear") {
+        return runtime_guest::execute(&hub, pw, &mode).await;
+    }
     if mode == "setup" {
         let check =
             keyring::Entry::new("temp-scada-identity", &format!("preflight/{ISS}")).unwrap();
@@ -530,7 +543,7 @@ async fn run() {
     assert_eq!(saved.alarm_source, scada_server::AlarmSource::AlarmServer);
     println!("PASS stored keys");
     if mode != "verify" {
-        publish_once(&c, pw, &id).await;
+        publish_once(&c, pw, &id, None).await;
     }
     let done = tokio::time::timeout(Duration::from_secs(65), test(&core, pw, &id)).await;
     core.stop();

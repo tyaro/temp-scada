@@ -1,6 +1,6 @@
 # Elevated Windows PowerShell on MSI-A13. Fresh I8 guest only.
 param([Parameter(Mandatory)][ValidatePattern('^[0-9A-F]{64}$')][string]$Hash,
-    [ValidateSet('initial','resume','verify')][string]$Mode='initial',
+    [ValidateSet('initial','resume','verify','desktop')][string]$Mode='initial',
     [PSCredential]$GuestCredential, [PSCredential]$HubCredential)
 $ErrorActionPreference='Stop'
 if ($env:COMPUTERNAME -ne 'MSI-A13') { throw 'Wrong host' }
@@ -99,7 +99,57 @@ try {
             }
             if ($tcp.Count -ne 1 -or $tcp[0].LocalPort -ne 8725 -or $tcp[0].LocalAddress -ne '127.0.0.1') { throw 'Unexpected Alarm endpoint' }
             'PASS Alarm service loopback'
-            Invoke-I8Guest $mode
+            if ($mode -ne 'desktop') {
+                Invoke-I8Guest $mode
+                return
+            }
+
+            # Run the ordinary Release binary in the signed-in user's session.
+            $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+            $owners=@(Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | Where-Object {
+                (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq $identity.User.Value
+            })
+            if ($owners.Count -ne 1 -or !$owners[0].SessionId) { throw 'Sign in to one guest desktop' }
+            $exe=Join-Path $dir 'banto-scada-desktop.exe'
+            $project=Join-Path $env:LOCALAPPDATA 'temp-scada\I8-runtime.project.json'
+            if (Get-Process -Name banto-scada-desktop -ErrorAction SilentlyContinue) { throw 'Desktop already open' }
+            if (!(Test-Path -LiteralPath "$env:ProgramFiles\Microsoft\EdgeWebView\Application") -and
+                !(Test-Path -LiteralPath (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeWebView\Application')) -and
+                !(Test-Path -LiteralPath "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application")) { throw 'WebView2 not found' }
+            Invoke-I8Guest 'prepare'
+            $name='temp-scada-I8-'+[guid]::NewGuid().ToString('N')
+            $action=New-ScheduledTaskAction -Execute $exe -WorkingDirectory $dir -Argument ('--runtime "'+$project+'"')
+            $principal=New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
+            $settings=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+            Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings | Out-Null
+            try {
+                Start-ScheduledTask -TaskName $name
+                for ($n=0;$n -lt 60;$n++) {
+                    Start-Sleep -Milliseconds 500
+                    $ui=@(Get-Process -Name banto-scada-desktop -ErrorAction SilentlyContinue | Where-Object {
+                        $_.Path -eq $exe -and $_.SessionId -eq $owners[0].SessionId
+                    })
+                    if ($ui.Count -eq 1) { break }
+                }
+                if ($ui.Count -ne 1) { throw "Runtime did not start: $((Get-ScheduledTaskInfo -TaskName $name).LastTaskResult)" }
+                $runtime=$ui[0]
+                Start-Sleep -Seconds 20
+                if ($runtime.HasExited) { throw "Runtime exited: $($runtime.ExitCode)" }
+                'PASS Release Runtime process'
+            } finally {
+                Unregister-ScheduledTask -TaskName $name -Confirm:$false
+                if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { throw 'Check temporary task' }
+                'PASS temporary task removed'
+            }
+            if ($runtime.HasExited) { throw 'Runtime closed before signal' }
+            try {
+                Invoke-I8Guest 'raise'
+                Start-Sleep -Seconds 20
+            } finally {
+                Invoke-I8Guest 'clear'
+            }
+            if ($runtime.HasExited) { throw 'Runtime closed during signal' }
+            'PASS Runtime signal cycle'
         }
     } finally {
         Invoke-Command -Session $session -ArgumentList $dest,$Hash -ScriptBlock {
