@@ -278,9 +278,9 @@ export function alarmAckResultText(result: AlarmAckResult["result"]): string {
 export function alarmAckRefusalText(reason: string): string {
   switch (reason) {
     case "unauthorized":
-      return "ACK には Admin でのログインが必要です。";
+      return "ACK には管理者または編集者でのログインが必要です。";
     case "forbidden":
-      return "ACK は Admin だけが行えます。";
+      return "ACK は管理者または編集者が行えます。";
     case "auth_unavailable":
     case "auth_failed":
     case "auth_phase_unavailable":

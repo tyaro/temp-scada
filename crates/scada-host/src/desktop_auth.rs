@@ -324,11 +324,11 @@ impl DesktopAuth {
     }
 
     /// Alarm ACK is an operation (§6), with its own permission boundary.
-    /// The current policy requires Admin; local auth-disabled Admin stays login-free.
+    /// Admin and Editor may acknowledge. Settings remain Admin-only.
     pub async fn authorize_alarm_ack(&self) -> Result<(), CommandError> {
         self.auth()
             .auth()
-            .require_role(Role::Admin, "alarm")
+            .require_role(Role::Editor, "alarm")
             .await?;
         Ok(())
     }

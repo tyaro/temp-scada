@@ -241,7 +241,7 @@ test("the alarm list shows the current alarms and acknowledges the rounds it sho
     .getByRole("button", { name: "すべて ACK", exact: true })
     .click();
   await expect(dialog(page).getByRole("alert")).toHaveText(
-    "ACK は Admin だけが行えます。",
+    "ACK は管理者または編集者が行えます。",
   );
 });
 

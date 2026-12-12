@@ -274,7 +274,7 @@ describe("ACK texts", () => {
 
   it("explains a refused request", () => {
     expect(alarmAckRefusalText("forbidden")).toBe(
-      "ACK は Admin だけが行えます。",
+      "ACK は管理者または編集者が行えます。",
     );
     expect(alarmAckRefusalText("zzz")).toBe("ACK できませんでした（zzz）。");
   });
