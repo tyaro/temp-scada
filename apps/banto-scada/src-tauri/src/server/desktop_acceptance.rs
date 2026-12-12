@@ -53,8 +53,7 @@ fn shared_runtime() {
             .unwrap();
     });
     let mode = AppMode::Runtime {
-        project_path: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../examples/process.project.json"),
+        project_path: root.join("process.project.json"),
     };
     crate::run_desktop(tauri::Builder::default().any_thread(), mode, move |auth| {
         ServerHost::launch_advertising(

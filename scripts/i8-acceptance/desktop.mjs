@@ -41,6 +41,37 @@ const desktop = artifacts
   )?.executable;
 if (!desktop) throw Error("no desktop test binary");
 const root = mkdtempSync(resolve("target/i8-webview-"));
+// Use only a disposable copy. Keep the sample's project and bit alarm IDs.
+const project = JSON.parse(
+  readFileSync("examples/process.project.json", "utf8"),
+);
+const bit = project.alarms.definitions.find((d) => d.source.kind === "bit");
+const alarmId = bit.id;
+project.alarms.definitions = [
+  {
+    id: alarmId,
+    name: "炉 1 異常",
+    enabled: true,
+    severity: "high",
+    source: { kind: "bit", tag: "line1.fast.alarm", activeWhen: true },
+  },
+];
+project.screens[0].objects.push({
+  id: "0199f6aa-0000-7000-8000-00000000a903",
+  order: 903,
+  x: 860,
+  y: 25,
+  width: 72,
+  height: 32,
+  rotation: 0,
+  shape: {
+    type: "alarmBadge",
+    alarmId,
+    text: "ALM",
+    style: { fontSize: 14, fontWeight: "bold" },
+  },
+});
+writeFileSync(join(root, "process.project.json"), JSON.stringify(project));
 const signal = (name) => writeFileSync(join(root, name), "", { flag: "wx" });
 const env = { ...process.env, I8_DESKTOP: root };
 const server = spawn(
@@ -66,15 +97,29 @@ async function exited(child) {
 async function exercise(p) {
   p.setDefaultTimeout(15000);
   const check = expect.configure({ timeout: 15000 });
-  await p
-    .getByRole("button", { name: "アラーム一覧", exact: true })
-    .first()
-    .click();
+  const openList = () =>
+    p
+      .getByRole("button", { name: "アラーム一覧", exact: true })
+      .first()
+      .click();
+  await openList();
   const dialog = p.getByRole("dialog", { name: "アラーム一覧" });
-  const row = dialog.locator('[data-alarm-row="alarm-1"]');
+  const row = dialog.locator(`[data-alarm-row="${alarmId}"]`);
   const all = dialog.getByRole("button", { name: "すべて ACK", exact: true });
   await check(dialog).toBeVisible();
+  const banner = p.locator("[data-alarm-banner]");
+  const badge = p.locator("[data-alarm-badge]");
+  const state = async (value) =>
+    check(badge).toHaveAttribute("data-alarm-state", value);
+  await state("normal");
+  await check(p.locator("[data-runtime-alarm]")).toHaveCount(0);
+  await check(banner).toHaveAttribute("data-alarm-banner-kind", "none");
   signal("raise");
+  await state("activeUnacked");
+  await check(banner).toHaveAttribute("data-alarm-banner-kind", "alarm");
+  await check(banner.locator("[data-alarm-banner-main]")).toContainText(
+    "炉 1 異常",
+  );
   await check(row).toHaveAttribute("data-alarm-state", "activeUnacked");
   const buzzer = dialog.locator("[data-alarm-buzzer]");
   await check(buzzer).toContainText("鳴っています");
@@ -83,7 +128,8 @@ async function exercise(p) {
   await check(row).toHaveAttribute("data-alarm-state", "activeUnacked");
   signal("return");
   await check(row).toHaveAttribute("data-alarm-state", "returnedUnacked");
-  console.log("PASS occurred and returned");
+  await state("returnedUnacked");
+  console.log("PASS same-project banner, badge, occurrence and return");
   await all.click();
   const login = p.getByRole("dialog", { name: "SCADA の確認者" });
   await login.getByLabel("利用者名").fill("op1");
@@ -97,6 +143,8 @@ async function exercise(p) {
   await all.click();
   await waitFile("acked");
   await check(row).toHaveCount(0);
+  await state("normal");
+  await check(banner).toHaveAttribute("data-alarm-banner-kind", "none");
   await dialog.getByRole("tab", { name: "履歴" }).click();
   const history = dialog.getByRole("table", { name: "警報の履歴" });
   await check(history).toContainText("op1");
@@ -109,7 +157,9 @@ async function exercise(p) {
   const reason = dialog.locator("[data-alarm-engine-row]");
   await check(reason).toContainText("scada-server に接続できません");
   await check(all).toBeDisabled();
+  await state("unknown");
   signal("resume");
+  await state("activeUnacked");
   await check(row).toHaveAttribute("data-alarm-state", "activeUnacked");
   await check(all).toBeEnabled();
   await check(dialog.locator("[data-alarm-session]")).toHaveCount(0);
@@ -117,6 +167,22 @@ async function exercise(p) {
   await dialog.getByRole("button", { name: "ブザー停止", exact: true }).click();
   signal("verified");
   console.log("PASS disconnect and automatic resubscription");
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await check(dialog).toBeHidden();
+  signal("closed");
+  await waitFile("cycle");
+  await state("returnedUnacked");
+  await openList();
+  await dialog.getByRole("tab", { name: "履歴" }).click();
+  const events = (kind) =>
+    history.getByRole("cell", { name: kind, exact: true });
+  await check(events("再発生")).toHaveCount(1);
+  await check(events("復帰")).toHaveCount(3);
+  await check(events("確認（ACK）")).toHaveCount(1);
+  signal("history");
+  console.log(
+    "PASS history after list was closed during recurrence and return",
+  );
 }
 try {
   await waitFile("port");

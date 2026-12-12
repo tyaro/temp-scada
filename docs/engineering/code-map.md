@@ -1,6 +1,6 @@
 # コードと検証の対応表
 
-[I8k・I8m の実 WebView2 受入](../project/i8-acceptance.md) は `node scripts/i8-acceptance/desktop.mjs` から起動する。Tauri の `main.rs` の `run_desktop` が共通の起動処理で、`server/desktop_acceptance.rs` は Windows の試験時だけ共有端末の鍵をメモリに保持する。`crates/scada-server/tests/ack_access.rs` で起動済みの警報配信に認証方式が反映されることも確認する。共有端末の接続が変わったときの確認者破棄は Tauri の `server.rs` と `server_alarm_session.rs`、定義適用の結合試験は `scripts/i8-acceptance/definitions.rs`。
+[I8k・I8m・I8n の実 WebView2 受入](../project/i8-acceptance.md) は `node scripts/i8-acceptance/desktop.mjs` から起動する。Tauri の `main.rs` の `run_desktop` が共通の起動処理で、`server/desktop_acceptance.rs` は Windows の試験時だけ共有端末の鍵をメモリに保持する。`crates/scada-server/tests/ack_access.rs` で起動済みの警報配信に認証方式が反映されることも確認する。共有端末の接続が変わったときの確認者破棄は Tauri の `server.rs` と `server_alarm_session.rs`、定義適用の結合試験は `scripts/i8-acceptance/definitions.rs`。同じ Project で一覧を開き直したときの履歴再取得は `AlarmListWindow.svelte` と `e2e/alarm-list.spec.ts`、内蔵側との配信照合は `scripts/i8-acceptance/desktop.rs`。
 
 [I8i・I8j の復旧試験](../project/i8-acceptance.md) は `scripts/i8-acceptance/recovery.rs` で端末・警報サーバー・Hub の断と復旧を検証する。画面の ACK 可否は `server-alarm-feed.ts` の写しの鮮度と `alarm-list.ts` で判定する。回帰は `server-alarm-feed.test.ts` と `e2e/alarm-server-feed.spec.ts`。
 

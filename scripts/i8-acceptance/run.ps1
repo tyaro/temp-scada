@@ -21,6 +21,13 @@ try {
     # the original common fixture and pointing sqlx at the original migrations.
     $plant = Get-Content -Raw "$tests/e2e_plc_sim.rs"
     $plant = $plant.Replace('mod common;', "#[path = `"$tests/common/mod.rs`"] mod common;")
+    if ($Desktop) {
+        if ($ListenIP -or $PeerIP -or !$env:I8_DESKTOP) { throw "Use desktop.mjs for the isolated desktop test" }
+        $project = Get-Content -Raw -LiteralPath "$env:I8_DESKTOP/process.project.json" | ConvertFrom-Json
+        $projectId = [guid]::Parse($project.manifest.projectId)
+        $alarmId = [guid]::Parse($project.alarms.definitions[0].id)
+        $plant = $plant.Replace('"project-a"', ('"' + $projectId + '"')).Replace('"alarm-1"', ('"' + $alarmId + '"'))
+    }
     $migrations = [IO.Path]::GetRelativePath($dir, "$ind/apps/banto-hub/core/migrations-sqlite").Replace([char]92,[char]47)
     $issuer = (Get-Content -Raw "$tests/issuer/mod.rs").Replace('../../banto-hub/core/migrations-sqlite',$migrations)
     Set-Content -Encoding utf8NoBOM "$dir/src/issuer.rs" $issuer
@@ -34,7 +41,6 @@ try {
     $argsList = @('test','--offline','--manifest-path',"$dir/Cargo.toml",'--lib','-j','4')
     if ($BuildOnly) { $argsList += '--no-run' }
     if ($Desktop) {
-        if ($ListenIP -or $PeerIP -or !$env:I8_DESKTOP) { throw "Use desktop.mjs for the isolated desktop test" }
         cargo @argsList -- --exact --ignored --nocapture i8_desktop_acceptance
     } elseif ($ListenIP -and $PeerIP) {
         $env:I8_LISTEN = $ListenIP

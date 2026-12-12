@@ -45,6 +45,12 @@ async fn desktop_alarm(
     let _subscription = client.subscribe().await.unwrap();
     let mut stream = client.alarms().await.unwrap();
     let first = current_snapshot(&mut stream).await;
+    let embedded = core.client();
+    let mut local = embedded.alarms().await.unwrap();
+    assert_eq!(
+        current_snapshot(&mut local).await.connection_id,
+        first.connection_id
+    );
     let admin = client
         .scada_ack_login(&AlarmLoginRequest {
             connection_id: first.connection_id,
@@ -56,11 +62,35 @@ async fn desktop_alarm(
     wait("raise").await;
     plant.plc_at(T_ON);
     let event = next_alarm(&mut stream, "occurred").await;
+    assert_eq!(next_alarm(&mut local, "occurred").await, event);
     wait("return").await;
     plant.plc_at(T_OFF);
     let returned = next_alarm(&mut stream, "returned").await;
     assert_eq!(returned.occurrence, event.occurrence);
+    assert_eq!(next_alarm(&mut local, "returned").await, returned);
     wait("signed-in").await;
+    // A live administrator grant on the registered client must not allow
+    // the unregistered in-process client to confirm the same occurrence.
+    let request = AlarmAckRequest {
+        connection_id: first.connection_id,
+        items: vec![AlarmAckItem {
+            id: ALARM.into(),
+            occurrence: returned.occurrence.clone().unwrap(),
+            recurrence: returned.recurrence.unwrap().try_into().unwrap(),
+        }],
+    };
+    assert_eq!(
+        embedded
+            .alarm_ack(&request, &admin.token)
+            .await
+            .unwrap_err()
+            .code,
+        scada_server::ErrorCode::AlarmPermissionDenied
+    );
+    assert_eq!(
+        condition(&plant.snapshot().await, ALARM)["display"],
+        "returned_unacked"
+    );
     // Logging out another terminal must not invalidate the desktop user's grant.
     client
         .alarm_logout(
@@ -74,6 +104,16 @@ async fn desktop_alarm(
     std::fs::write(root.join("logged-out"), "").unwrap();
     wait("confirm").await;
     let ack = next_alarm(&mut stream, "acked").await;
+    assert_eq!(next_alarm(&mut local, "acked").await, ack);
+    let history = embedded
+        .alarm_history(&AlarmHistoryQuery::default())
+        .await
+        .unwrap();
+    // History adds the upstream source and Hub to the live event.
+    let mut stored = ack.clone();
+    stored.source = Some("alarmServer".into());
+    stored.hub_id = Some(plant.hub().hub_id.clone());
+    assert!(history.events.contains(&stored));
     let uid = plant
         .server
         .as_ref()
@@ -97,6 +137,9 @@ async fn desktop_alarm(
             condition(s, ALARM)["display"] == "active_unacked"
         })
         .await;
+    let offline = next_alarm(&mut local, "occurred").await;
+    assert_ne!(offline.occurrence, event.occurrence);
+    println!("PASS embedded subscription, ACK history and new occurrence during shared disconnect");
     core.set_lan_listen(scada_server::LanListen {
         enabled: true,
         address: addr.ip(),
@@ -114,5 +157,18 @@ async fn desktop_alarm(
         condition(&plant.snapshot().await, ALARM)["display"],
         "active_unacked"
     );
+    wait("closed").await;
+    plant.plc_at(T_OFF);
+    let back = next_alarm(&mut local, "returned").await;
+    assert_eq!(back.occurrence, offline.occurrence);
+    plant.plc_at(T_ON);
+    let again = next_alarm(&mut local, "reoccurred").await;
+    assert_eq!(again.occurrence, offline.occurrence);
+    assert!(again.recurrence > offline.recurrence);
+    plant.plc_at(T_OFF);
+    let end = next_alarm(&mut local, "returned").await;
+    assert_eq!(end.recurrence, again.recurrence);
+    std::fs::write(root.join("cycle"), "").unwrap();
+    wait("history").await;
     core.revoke_terminal(id).unwrap();
 }
