@@ -671,7 +671,8 @@
           label={tagBadge.label}
         /></button
       >
-      {#if alarmNotice}
+      <!-- runtime_alarm_status はこの PC の暫定 Engine の適用状態だけを返す。 -->
+      {#if alarmNotice && alarmSource !== "alarmServer" && !sharedProvisional}
         <span class="runtime-alarm-notice" role="status" data-runtime-alarm
           >{alarmNotice}</span
         >

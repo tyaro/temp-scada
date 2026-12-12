@@ -1212,6 +1212,29 @@ for (const [alarm, text] of [
     await expect(page.locator("[data-runtime-alarm]")).toHaveText(text);
   });
 
+test("the local definition notice follows the selected alarm source", async ({
+  page,
+}) => {
+  await mockRuntimeHost(page, {
+    alarm: "notApplied",
+    alarmSource: "provisional",
+    gate: { gate: "notConfigured", switchPending: false, reason: null },
+  });
+  await page.goto("/runtime.html");
+  const notice = page.locator("[data-runtime-alarm]");
+  const select = (source: string) =>
+    page.evaluate(
+      (value) =>
+        (window as any).__runtimeHost.emit("server_alarm_source", value),
+      source,
+    );
+  await expect(notice).toContainText("適用されていません");
+  await select("alarmServer");
+  await expect(notice).toHaveCount(0);
+  await select("provisional");
+  await expect(notice).toContainText("適用されていません");
+});
+
 test("a second launch shows the already-running notice", async ({ page }) => {
   await mockRuntimeHost(page);
   await page.goto("/runtime.html");
@@ -1431,6 +1454,7 @@ test("a shared terminal of a provisional server points to the server PC instead 
 }) => {
   await mockRuntimeHost(page, {
     alarmSource: "provisional",
+    alarm: "notApplied",
     server: {
       mode: "shared",
       state: "connected",
@@ -1449,6 +1473,7 @@ test("a shared terminal of a provisional server points to the server PC instead 
   );
   await entry.click();
   const dialog = alarmDialog(page);
+  await expect(page.locator("[data-runtime-alarm]")).toHaveCount(0);
   await expect(dialog.locator("[data-alarm-shared-provisional]")).toHaveText(
     "警報は scada-server の PC で確認してください",
   );
