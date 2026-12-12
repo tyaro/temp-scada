@@ -102,7 +102,9 @@ async fn join(
     let (draft, secret, server) = registration(plant, Some((core, id))).await;
     match scenario {
         #[cfg(windows)]
-        Scenario::WindowsCredential => install_windows_fixture(core, auth, &draft, &secret).await,
+        Scenario::WindowsCredential => {
+            windows_credential::install_windows_fixture(core, auth, &draft, &secret).await
+        }
         _ => scada_host::shared_identity::install_loopback_fixture(core, auth, &draft, secret)
             .await
             .unwrap(),
@@ -237,50 +239,7 @@ async fn i8_windows_credential_acceptance() {
 }
 
 #[cfg(windows)]
-async fn install_windows_fixture(
-    core: &ServerCore,
-    auth: &scada_host::auth_phase::AuthHost,
-    draft: &str,
-    secret: &str,
-) {
-    use keyring::{Entry, Error::NoEntry};
-    struct Temporary(Entry);
-    impl Drop for Temporary {
-        fn drop(&mut self) {
-            // Also clean up if install panics or is cancelled.
-            if self.0.delete_credential().is_err() {
-                eprintln!("Windows test credential deletion failed");
-            }
-        }
-    }
-
-    let path = core.profile().dir().join("scada-identity.json");
-    std::io::Write::write_all(
-        &mut std::fs::File::create_new(&path).unwrap(),
-        draft.as_bytes(),
-    )
-    .unwrap();
-    let account = format!("{}/{}", core.service_id(), sha256_hex(draft.as_bytes()));
-    let open = || Entry::new("temp-scada-identity", &account).unwrap();
-    let entry = open();
-    assert!(
-        matches!(entry.get_password(), Err(NoEntry)),
-        "expected an unused test account"
-    );
-    eprintln!("Disposable Windows test account: {account}");
-    assert!(
-        entry.set_password(secret).is_ok(),
-        "could not store test credential"
-    );
-    let guard = Temporary(entry);
-    let result = scada_host::shared_identity::install(core, Some(auth)).await;
-    drop(guard);
-    assert!(
-        matches!(open().get_password(), Err(NoEntry)),
-        "check Windows test credential cleanup"
-    );
-    result.unwrap();
-}
+mod windows_credential;
 
 enum Scenario {
     #[cfg(windows)]

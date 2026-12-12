@@ -1,8 +1,8 @@
 # PowerShell 7. Only stages the upstream integration test inside target.
-param([string]$Industrial = "$PSScriptRoot/../../../banto-industrial", [switch]$BuildOnly, [switch]$WindowsCredential, [switch]$BuildPeer, [switch]$Desktop, [string]$ListenIP, [string]$PeerIP)
+param([string]$Industrial = "$PSScriptRoot/../../../banto-industrial", [switch]$BuildOnly, [switch]$WindowsCredential, [switch]$CredentialRestart, [switch]$BuildPeer, [switch]$Desktop, [string]$ListenIP, [string]$PeerIP)
 $ErrorActionPreference = "Stop"
-if ($WindowsCredential -and (!$IsWindows -or $BuildOnly -or $BuildPeer -or $Desktop -or $ListenIP -or $PeerIP)) {
-    throw "Use -WindowsCredential alone on Windows"
+if (($WindowsCredential -or $CredentialRestart) -and (($WindowsCredential -and $CredentialRestart) -or !$IsWindows -or $BuildOnly -or $BuildPeer -or $Desktop -or $ListenIP -or $PeerIP)) {
+    throw "Select only one Windows credential test on Windows"
 }
 $ind = (Resolve-Path -LiteralPath $Industrial).Path.Replace('\','/')
 $scada = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path.Replace('\','/')
@@ -35,6 +35,7 @@ try {
     $issuer = (Get-Content -Raw "$tests/issuer/mod.rs").Replace('../../banto-hub/core/migrations-sqlite',$migrations)
     Set-Content -Encoding utf8NoBOM "$dir/src/issuer.rs" $issuer
     Set-Content -Encoding utf8NoBOM "$dir/src/lib.rs" ("#![cfg(test)]`n" + $plant + "`n" + (Get-Content -Raw "$PSScriptRoot/acceptance.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/recovery.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/desktop.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/definitions.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/switching.rs"))
+    Copy-Item -LiteralPath "$PSScriptRoot/windows_credential.rs" -Destination "$dir/src/windows_credential.rs"
     if ($BuildPeer) {
         New-Item -ItemType Directory -Force "$dir/src/bin" | Out-Null
         Copy-Item "$PSScriptRoot/peer.rs" "$dir/src/bin/i8-peer.rs"
@@ -43,7 +44,9 @@ try {
     }
     $argsList = @('test','--offline','--manifest-path',"$dir/Cargo.toml",'--lib','-j','4')
     if ($BuildOnly) { $argsList += '--no-run' }
-    if ($WindowsCredential) {
+    if ($CredentialRestart) {
+        cargo @argsList -- --exact --ignored --nocapture windows_credential::restart
+    } elseif ($WindowsCredential) {
         cargo @argsList -- --exact --ignored --nocapture i8_windows_credential_acceptance
     } elseif ($Desktop) {
         cargo @argsList -- --exact --ignored --nocapture i8_desktop_acceptance
