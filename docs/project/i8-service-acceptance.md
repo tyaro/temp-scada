@@ -26,6 +26,52 @@ MSI-A13 上の Hyper-V ゲスト `temp-scada-B` を使う。ホストの既定 D
 
 この結果は検査時点の既定領域に限る。配備前には上書き設定と配置先も確認する。サービス登録、鍵の作成、認証 DB の移行は行っていない。
 
+## I8af Release 版の作成と VM への転送
+
+対象は MSI-A13 から `temp-scada-B` への試験用配備。サービスの登録・起動、資格や設定の配備を含めない。既存の開発用ビルド、各 PC の DB、設定、試験用秘密はパッケージに入れない。
+
+### ホストのビルドと照合
+
+リポジトリ直下の PowerShell 7 で、取得済みの依存関係と隣接する industrial `e1db6098` を使う。両方のソースが変更されていないことを確認する。各コマンドで失敗したら止める。industrial のディレクトリで Cargo を実行し、同リポジトリの MSVC 設定を適用する。SCADA は通常のデスクトップ版を作る。
+
+```powershell
+$releaseTarget = Join-Path (Get-Location) 'target/i8-deploy'
+Push-Location ../banto-industrial
+try {
+    pnpm --filter banto-hub build
+    if ($LASTEXITCODE) { throw 'Hub UI build failed' }
+    cargo build --offline --locked --release --target-dir $releaseTarget -j 6 -p banto-hub-host --bin banto-hub --bin banto-hub-elev --features banto-hub-host/embed-ui -p banto-alarm-server-host --bin banto-alarm-server
+    if ($LASTEXITCODE) { throw 'Industrial build failed' }
+} finally { Pop-Location }
+
+pnpm build
+if ($LASTEXITCODE) { throw 'SCADA UI build failed' }
+Push-Location apps/banto-scada/src-tauri
+try {
+    cargo build --offline --release --locked --features tauri/custom-protocol -j 3
+    if ($LASTEXITCODE) { throw 'SCADA build failed' }
+} finally { Pop-Location }
+
+./scripts/i8-acceptance/stage-vm.test.ps1
+./scripts/i8-acceptance/package.ps1
+```
+
+`package.ps1` はビルドしないため、直前に成功した上記の出力を使う。`target/Banto-I8-<SCADA の短縮コミット>-e1db6098` に exe 4 本、ライセンス 3 件、`revisions.txt`、`SHA256SUMS.txt` を作る。同名フォルダーは上書きしない。配布元で表示された照合表自体の SHA-256 を別に記録する。
+
+### 転送
+
+`stage-vm.ps1` に `-Bundle`（フォルダー名のみ）と `-ManifestHash`（記録した照合表の SHA-256）を渡す。`-VerifyOnly` を加えるとローカルの検査だけで終了する。転送は承認を受けてから管理者の Windows PowerShell で行う。PowerShell Direct の資格情報は Windows の入力画面で渡す。
+
+- VM 名、保全用チェックポイント、ゲストの既定領域・サービス・待受を再確認する。プロセス、ユーザー、マシンに Hub の保存先、待受、TLS を変える環境変数があれば中止する。
+- ゲストの Program Files 配下に同名の試験フォルダーを新規作成する。所有者と書込み権限を確認する。既存のフォルダーは使わない。
+- 転送後はゲスト側でもファイル数、アクセス権、全 9 件の SHA-256 を確認する。失敗した場合は部分的な転送物を使用しない。自動で上書きや削除を行わない。
+
+### 2026-12-13 の転送結果
+
+`temp-scada-B` の `C:\Program Files\Banto-I8-4f0ce6dd-e1db6098` に転送した。SCADA 0.37.0 は `4f0ce6dd`、industrial 0.3.0-alpha.7 は `e1db6098` からビルドした。ゲストの事前確認、対象環境変数が未設定であること、配置先とファイルの所有者・書込み権限の検査、全 9 件の SHA-256 照合に合格した。
+
+照合表 `SHA256SUMS.txt` の SHA-256 は `2c06fa1500fc8d2bdf32a99c616bf47a2f58ed17ff3f6ab27e07d5fdaa8346ce`。サービス登録前に同じ表で再照合する。今回はゲストでの exe 起動、サービス登録、鍵作成、管理者の作成は行っていない。
+
 ## 分離試験から移る条件
 
 [I8ab](i8-acceptance.md#i8ab-分離したコンソールでの疎通) では MSI-A13 の対話ユーザーで各プロセスを分離し、既存サービスを使わずに疎通を確認した。industrial `e1db6098` の実発行元を使うには次の条件がある。
