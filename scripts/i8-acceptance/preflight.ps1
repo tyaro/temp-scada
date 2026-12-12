@@ -1,10 +1,10 @@
-# PowerShell 7, Windows. Metadata only: no config, credentials, DB or HTTP reads.
+# Windows PowerShell 5.1 or PowerShell 7. Metadata only: no config, credentials, DB or HTTP reads.
 # The default locations do not establish which paths a running host actually uses.
 [CmdletBinding()]
-param([switch]$RequireEmptyHub)
+param([switch]$RequireEmptyHub, [switch]$RequireEmptyGuest)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (!$IsWindows) { throw 'Requires Windows and PowerShell 7' }
+if ([Environment]::OSVersion.Platform -ne 'Win32NT') { throw 'Requires Windows' }
 
 function Get-I8PathState([string]$Base, [string]$Relative) {
     if (!$Base) { return 'unknown' }
@@ -26,13 +26,19 @@ function Get-I8PathState([string]$Base, [string]$Relative) {
     return 'file'
 }
 
-function Assert-I8EmptyHub([object[]]$Inventory) {
+function Assert-I8EmptyHub([object[]]$Inventory, [switch]$Guest) {
     # This is a prerequisite for a fresh test installation only.
     $expected = @{
         'BantoHub' = 'absent'
         'Service/BantoHub' = 'not-registered'
         'TCP/8722' = 'no-listener'
         'TCP/8723' = 'no-listener'
+    }
+    if ($Guest) {
+        $expected['BantoAlarmServer'] = 'absent'
+        $expected['Service/BantoAlarmServer'] = 'not-registered'
+        $expected['temp-scada'] = 'absent'
+        foreach ($port in 8725, 8726, 8731, 8740) { $expected["TCP/$port"] = 'no-listener' }
     }
     foreach ($key in $expected.Keys) {
         $rows = @($Inventory | Where-Object { $_.Item -eq $key })
@@ -82,4 +88,4 @@ function Get-I8Inventory {
 if ($MyInvocation.InvocationName -eq '.') { return }
 $inventory = @(Get-I8Inventory)
 $inventory
-if ($RequireEmptyHub) { Assert-I8EmptyHub $inventory }
+if ($RequireEmptyHub -or $RequireEmptyGuest) { Assert-I8EmptyHub $inventory -Guest:$RequireEmptyGuest }
