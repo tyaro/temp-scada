@@ -26,13 +26,21 @@ function Get-I8PathState([string]$Base, [string]$Relative) {
     return 'file'
 }
 
-function Assert-I8EmptyHub([object[]]$Inventory, [switch]$Guest) {
+function Assert-I8EmptyHub([object[]]$Inventory, [switch]$Guest, [switch]$Registered) {
     # This is a prerequisite for a fresh test installation only.
     $expected = @{
         'BantoHub' = 'absent'
         'Service/BantoHub' = 'not-registered'
         'TCP/8722' = 'no-listener'
         'TCP/8723' = 'no-listener'
+    }
+    if ($Registered) {
+        $expected['BantoHub'] = 'directory'
+        $expected['Service/BantoHub'] = 'Stopped'
+        $expected['BantoHub/profiles/default'] = 'directory'
+        $expected['BantoHub/profiles/default/config/banto-hub.sqlite3'] = 'absent'
+        $expected['BantoHub/identity'] = 'absent'
+        $expected['BantoHub/tls'] = 'absent'
     }
     if ($Guest) {
         $expected['BantoAlarmServer'] = 'absent'

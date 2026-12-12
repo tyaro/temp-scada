@@ -1,14 +1,16 @@
 # Run on MSI-A13 in an elevated Windows PowerShell console.
-# Default: copy to a fresh destination. Only -RegisterHub invokes the verified helper.
+# Default: copy only. Registration and initial setup require separate explicit switches.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidatePattern('^Banto-I8-[0-9a-f]{8}-e1db6098$')][string]$Bundle,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ManifestHash,
+    [switch]$InitializeHub,
     [switch]$RegisterHub,
     [switch]$VerifyOnly
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($InitializeHub -and ($VerifyOnly -or $RegisterHub)) { throw 'Initialization must run alone' }
 if ($RegisterHub -and $VerifyOnly) { throw 'Choose either verification or registration' }
 $root = (Resolve-Path "$PSScriptRoot/../../target").Path
 $source = Join-Path $root $Bundle
@@ -57,8 +59,8 @@ $session = $null
 try {
     $session = New-PSSession -VMName $vm.Name -Credential $cred
     $rows = @(Invoke-Command -Session $session -FilePath "$PSScriptRoot/preflight.ps1")
-    Assert-I8EmptyHub $rows -Guest
-    $destination = Invoke-Command -Session $session -ArgumentList $Bundle,($RegisterHub.IsPresent) -ScriptBlock {
+    Assert-I8EmptyHub $rows -Guest -Registered:$InitializeHub
+    $destination = Invoke-Command -Session $session -ArgumentList $Bundle,($RegisterHub -or $InitializeHub) -ScriptBlock {
         param($folder,$existing)
         $ErrorActionPreference = 'Stop'
         if (![Environment]::Is64BitProcess) { throw 'Expected a 64-bit guest session' }
@@ -99,7 +101,7 @@ try {
         $path
     }
     if ($destination -ne "C:\Program Files\$Bundle") { throw 'Guest destination mismatch' }
-    if (!$RegisterHub) {
+    if (!$RegisterHub -and !$InitializeHub) {
         foreach ($name in ($names + $manifest)) {
             Copy-Item -LiteralPath "$source/$name" -Destination "$destination\$name" -ToSession $session
         }
@@ -118,6 +120,15 @@ try {
             }
         }
         "PASS $($items.Count) guest files, ACL and SHA256 at $path"
+    }
+    if ($InitializeHub) {
+        $admin = Get-Credential -UserName 'i8admin' -Message 'NEW Hub test administrator i8admin - choose a new password (12+ characters)'
+        if (!$admin) { throw 'Cancelled' }
+        try {
+            Invoke-Command -Session $session -FilePath "$PSScriptRoot/initialize-hub.ps1" -ArgumentList $destination,$admin
+        } finally {
+            $admin.Password.Dispose()
+        }
     }
     if ($RegisterHub) {
         Invoke-Command -Session $session -FilePath "$PSScriptRoot/register-hub.ps1" -ArgumentList $destination,$ManifestHash

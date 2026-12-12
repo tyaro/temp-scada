@@ -37,6 +37,14 @@ try {
     } catch {
         if ($_.Exception.Message -ne 'Choose either verification or registration') { throw }
     }
+    foreach ($switches in @(@{ RegisterHub = $true }, @{ VerifyOnly = $true })) {
+        try {
+            & $script -Bundle $bundle -ManifestHash $hash -InitializeHub @switches
+            throw 'Conflicting initialization accepted'
+        } catch {
+            if ($_.Exception.Message -ne 'Initialization must run alone') { throw }
+        }
+    }
     $exe = Join-Path $dir $files[0]
     Set-Content -LiteralPath $exe -Value 'changed'
     Assert-I8BundleRejected 'Hash mismatch: banto-hub.exe'

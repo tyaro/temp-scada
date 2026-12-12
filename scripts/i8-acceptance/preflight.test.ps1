@@ -49,4 +49,27 @@ foreach ($row in $guest) {
     $changed = [pscustomobject]@{ Item = $row.Item; State = 'unknown' }
     Assert-I8Refused ($others + $changed) $row.Item -Guest
 }
-'PASS fresh Hub and guest preflight, conflicting and incomplete inventory, path metadata'
+$registered = $guest[2..10] + @(
+    [pscustomobject]@{ Item = 'BantoHub'; State = 'directory' }
+    [pscustomobject]@{ Item = 'Service/BantoHub'; State = 'Stopped' }
+    [pscustomobject]@{ Item = 'BantoHub/profiles/default'; State = 'directory' }
+    foreach ($relative in 'profiles/default/config/banto-hub.sqlite3','identity','tls') {
+        [pscustomobject]@{ Item = "BantoHub/$relative"; State = 'absent' }
+    }
+)
+Assert-I8EmptyHub $registered -Guest -Registered
+foreach ($row in $registered) {
+    $others = @($registered | Where-Object { $_.Item -ne $row.Item })
+    $changed = [pscustomobject]@{ Item = $row.Item; State = 'unknown' }
+    foreach ($testCase in 'missing','changed') {
+        $sample = $others
+        if ($testCase -eq 'changed') { $sample = $others + $changed }
+        try { Assert-I8EmptyHub $sample -Guest -Registered }
+        catch {
+            if ($_.Exception.Message -eq "Fresh Hub prerequisite failed at $($row.Item)") { continue }
+            throw
+        }
+        throw "Accepted $testCase initialization prerequisite: $($row.Item)"
+    }
+}
+'PASS fresh Hub, guest and registered Hub preflight, incomplete inventory, path metadata'
