@@ -21,6 +21,7 @@ async function mockHost(page: Page, initial: Status) {
       const listeners = new Map<number, { event: string; handler: number }>();
       let nextId = 0;
       const host = {
+        browserMode: "loginRequired",
         status: initial as Record<string, unknown>,
         terminals: [] as Record<string, unknown>[],
         relayRecords: [] as Record<string, unknown>[],
@@ -123,6 +124,10 @@ async function mockHost(page: Page, initial: Status) {
                         }
                       : { mode: "local" },
                 };
+              case "server_browser_mode":
+                host.calls.push([command, args]);
+                if (args?.setting) host.browserMode = String(args.setting);
+                return host.browserMode;
               case "server_identity_preview":
                 host.calls.push([command, args]);
                 return { json: args!.draft, account: serviceId + "/digest" };
@@ -378,6 +383,38 @@ async function hostChanges(page: Page, change: string) {
 
 const calls = (page: Page) =>
   page.evaluate(() => (window as any).__serverHost.calls as [string, any][]);
+
+test("browser operation requires explicit local opt-in and can return to login", async ({
+  page,
+}) => {
+  await mockHost(page, embedded);
+  await page.locator(".app-header [data-server-entry]").click();
+  const win = page.locator("[data-server-status-window]");
+  await win.getByText("ブラウザ運転のログイン設定").click();
+  const check = win.getByLabel("ログインなしで全運転操作を許可する");
+  const save = win.getByRole("button", { name: "ログイン設定を保存" });
+  await expect(check).not.toBeChecked();
+  await expect(save).toBeDisabled();
+  await check.check();
+  await expect(win.getByText(/現場のブザー/)).toBeVisible();
+  await expect(
+    win.getByText(/保存済みの設定は「個人ログイン必須」/),
+  ).toBeVisible();
+  await save.click();
+  await expect(
+    win.getByText(/保存済みの設定は「ログインなしで全操作」/),
+  ).toBeVisible();
+  await check.uncheck();
+  await save.click();
+  await expect(
+    win.getByText(/保存済みの設定は「個人ログイン必須」/),
+  ).toBeVisible();
+  expect(
+    (await calls(page))
+      .filter(([name]) => name === "server_browser_mode")
+      .map(([, args]) => args.setting),
+  ).toEqual([undefined, "fullOperationWithoutLogin", "loginRequired"]);
+});
 
 test("offline identity preview requires active terminals and invalidates edits", async ({
   page,

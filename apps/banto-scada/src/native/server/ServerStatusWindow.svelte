@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { Modal } from "@banto/ui";
+  import BrowserModeSection from "./BrowserModeSection.svelte";
   import IdentityPreview from "./IdentityPreview.svelte";
   import ServerLanSection from "./ServerLanSection.svelte";
   import AlarmServerSection from "./AlarmServerSection.svelte";
@@ -440,6 +441,15 @@
     {/if}
 
     {#if embedded}
+      {#if open && settings?.browserMode && server}
+        {#key server.serviceId}
+          <BrowserModeSection
+            serviceId={server.serviceId}
+            change={settings.browserMode}
+            editable={server.phase === "commissioning"}
+          />
+        {/key}
+      {/if}
       {#if settings?.previewIdentity && server}
         {#key server.serviceId}
           <IdentityPreview

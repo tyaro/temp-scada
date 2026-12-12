@@ -223,6 +223,10 @@ export interface ServerHost {
 
 /** Editor だけの操作（接続の設定・失効・承認・LAN・申し込み）。 */
 export interface ServerSettingsHost {
+  browserMode?: (
+    serviceId: string,
+    setting?: BrowserMode,
+  ) => Promise<BrowserMode>;
   get(): Promise<ConnectionSettingView>;
   /**
    * 手で入れた設定を保存する。`readFrom` は下書きを作った元（読んだ時点の保存の
@@ -397,6 +401,8 @@ export function createServerSettingsHost(
     refusePairing: async (pairingId) => {
       await invoke("server_pairing_refuse", { pairingId });
     },
+    browserMode: (serviceId, setting) =>
+      invoke<BrowserMode>("server_browser_mode", { serviceId, setting }),
     setLan: (setting) => invoke<LanApplied>("server_lan_set", { setting }),
     regenerateCertificate: () =>
       invoke<string>("server_lan_certificate_regenerate"),
@@ -1067,3 +1073,5 @@ export function relayOutcomeText(record: RelayRecord): string {
 export function relayValueText(value: RelayRecord["value"]): string {
   return typeof value === "string" ? value : String(value);
 }
+
+export type BrowserMode = "loginRequired" | "fullOperationWithoutLogin";

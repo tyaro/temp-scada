@@ -322,6 +322,20 @@ fn wait_until(mut done: impl FnMut() -> bool, what: &str) {
 fn the_server_terminal_changes_its_lan_listener_at_once() {
     let dir = TempDir::new();
     let (a_app, webview) = app(&dir, AppMode::Editor, "editor");
+    let id = status(&webview)["server"]["serviceId"].clone();
+    let read = || invoke(&webview, "server_browser_mode", json!({"serviceId": id}));
+    assert_eq!(read(), Ok(json!("loginRequired")));
+    for value in ["fullOperationWithoutLogin", "loginRequired"] {
+        assert_eq!(
+            invoke(
+                &webview,
+                "server_browser_mode",
+                json!({"serviceId":id,"setting":value})
+            ),
+            Ok(json!(value))
+        );
+        assert_eq!(read(), Ok(json!(value)));
+    }
     let events = status_events(&a_app);
     assert_eq!(
         status(&webview)["lan"],
@@ -374,6 +388,10 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
     .unwrap();
     let (_app, shared) = app(&shared_dir, AppMode::Editor, "editor");
     for (command, args) in [
+        (
+            "server_browser_mode",
+            json!({"serviceId":SERVICE_ID,"setting":"fullOperationWithoutLogin"}),
+        ),
         ("server_lan_set", on.clone()),
         ("server_lan_certificate_regenerate", json!({})),
     ] {
@@ -386,6 +404,10 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
     let runtime_dir = TempDir::new();
     let (_app, runtime) = app(&runtime_dir, runtime_mode(&runtime_dir), "runtime");
     for (command, args) in [
+        (
+            "server_browser_mode",
+            json!({"serviceId":SERVICE_ID,"setting":"fullOperationWithoutLogin"}),
+        ),
         ("server_lan_set", on),
         ("server_lan_certificate_regenerate", json!({})),
     ] {

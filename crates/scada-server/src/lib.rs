@@ -33,6 +33,8 @@ pub mod ack_access;
 #[allow(dead_code)]
 mod alarm_server;
 mod alarm_setting;
+mod browser_mode;
+pub use browser_mode::BrowserMode;
 mod api;
 mod client;
 mod core;

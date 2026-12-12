@@ -716,6 +716,25 @@ impl ServerCore {
         *self.shared.listen.lock().unwrap_or_else(|e| e.into_inner()) = urls;
     }
 
+    /// Local configuration only. A read error must never grant anonymous access.
+    pub fn browser_mode(&self) -> Result<crate::BrowserMode, ServerError> {
+        let _lan = self.shared.open_lan()?;
+        crate::browser_mode::load(self.shared.profile.dir(), self.service_id())
+    }
+
+    pub fn set_browser_mode(
+        &self,
+        service: ServiceId,
+        mode: crate::BrowserMode,
+    ) -> Result<(), ServerError> {
+        self.shared.commissioning_only()?;
+        let _lan = self.shared.open_lan()?;
+        if service != self.service_id() {
+            return Err(ServerError::new(ErrorCode::WrongService, "server changed"));
+        }
+        crate::browser_mode::save(self.shared.profile.dir(), service, mode)
+    }
+
     /// The LAN listener's setting (off unless enabled, design §3-5).
     pub fn lan_listen(&self) -> Result<LanListen, ServerError> {
         self.shared.lan_listen()

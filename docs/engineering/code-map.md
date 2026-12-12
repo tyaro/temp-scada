@@ -1,5 +1,7 @@
 # コードと検証の対応表
 
+ブラウザ運転の本体設定は `BrowserModeSection.svelte` → `server-status.ts` → Tauri の `server_browser_mode` → `scada-server/src/core.rs` と `browser_mode.rs`。HTTP 経由の変更は提供しない。保存の回帰は同モジュール、`server_tests.rs`、`e2e/native-server-terminals.spec.ts`。
+
 [I8aq](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/shared-vm.ps1` と `accept-vm.ps1` の RuntimeHash 指定で新版を別名配置し、`runtime_guest.rs` の dual_ack で 2 回の履歴と端末名を照合する。
 
 I8ap の Runtime ACK は `AlarmListWindow.svelte` → `server_alarm_session.rs` → `scada-host/src/desktop_auth.rs` の順で表示中の利用者と照合する。`scada-server/src/ack_access/desktop.rs` が共有端末、`ack_access.rs` が自機と中継を担当。回帰は `crates/scada-server/tests/ack_access.rs` と `e2e/alarm-server-feed.spec.ts`。

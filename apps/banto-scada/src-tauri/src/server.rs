@@ -704,6 +704,36 @@ fn guarded_host_error(server: &ServerHost) -> Guarded<ServerError> {
 }
 
 #[tauri::command]
+pub async fn server_browser_mode(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+    service_id: scada_server::ServiceId,
+    setting: Option<scada_server::BrowserMode>,
+) -> Result<scada_server::BrowserMode, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+    let core = host.core().ok_or_else(|| {
+        Guarded::Inner(ServerError::new(
+            scada_server::ErrorCode::NotEmbedded,
+            "this terminal does not run the server",
+        ))
+    })?;
+    if let Some(value) = setting {
+        core.set_browser_mode(service_id, value)
+            .map_err(Guarded::Inner)?;
+        return Ok(value);
+    }
+    if core.service_id() != service_id {
+        return Err(Guarded::Inner(ServerError::new(
+            scada_server::ErrorCode::WrongService,
+            "server changed",
+        )));
+    }
+    core.browser_mode().map_err(Guarded::Inner)
+}
+
+#[tauri::command]
 pub async fn server_identity_preview(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
