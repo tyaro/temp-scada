@@ -1,5 +1,7 @@
 # コードと検証の対応表
 
+[I8i・I8j の復旧試験](../project/i8-acceptance.md) は `scripts/i8-acceptance/recovery.rs` で端末・警報サーバー・Hub の断と復旧を検証する。画面の ACK 可否は `server-alarm-feed.ts` の写しの鮮度と `alarm-list.ts` で判定する。回帰は `server-alarm-feed.test.ts` と `e2e/alarm-server-feed.spec.ts`。
+
 [I8g の結合試験](../project/i8-acceptance.md) は `scripts/i8-acceptance/run.ps1` で模擬 PLC から共有端末の ACK と履歴までを検証する。2026-12-12 にループバックで合格。
 
 I8f は `scada-server/src/ack_access/desktop.rs` に共有端末の運用セッションを保持し、`relay.rs` が送信直前にも再照合する。`scada-host/src/shared_identity/desktop.rs` は内蔵・共有の両経路で権限と記録所有者を解決する。回帰は `cargo test -p scada-server --test ack_access --test contract` と I8e の検査。

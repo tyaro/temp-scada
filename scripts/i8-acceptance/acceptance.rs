@@ -171,7 +171,18 @@ async fn next_alarm(stream: &mut impl AlarmEvents, kind: &str) -> scada_server::
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn i8_scada_acceptance() {
-    exercise(None).await;
+    exercise(Scenario::Loopback).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn i8_recovery_acceptance() {
+    exercise(Scenario::Recovery).await;
+}
+
+enum Scenario {
+    Loopback,
+    Recovery,
+    Lan(std::net::Ipv4Addr, std::net::Ipv4Addr),
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -182,7 +193,7 @@ async fn i8_lan_acceptance() {
         assert!(ip.is_private() || ip.is_loopback());
         ip
     };
-    exercise(Some((address("I8_LISTEN"), address("I8_PEER")))).await;
+    exercise(Scenario::Lan(address("I8_LISTEN"), address("I8_PEER"))).await;
 }
 
 async fn wait_for_peer(core: &ServerCore, peer: std::net::Ipv4Addr) -> scada_server::TerminalId {
@@ -219,7 +230,11 @@ async fn wait_for_peer(core: &ServerCore, peer: std::net::Ipv4Addr) -> scada_ser
     .expect("second terminal timed out")
 }
 
-async fn exercise(lan: Option<(std::net::Ipv4Addr, std::net::Ipv4Addr)>) {
+async fn exercise(scenario: Scenario) {
+    let lan = match scenario {
+        Scenario::Lan(local, peer) => Some((local, peer)),
+        _ => None,
+    };
     let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
     let mut plant = Plant::new().await;
     let admin = login(plant.addr(), issuer::OWNER, issuer::PASSWORD).await;
@@ -259,6 +274,24 @@ async fn exercise(lan: Option<(std::net::Ipv4Addr, std::net::Ipv4Addr)>) {
             key["key"].as_str().unwrap(),
         )
         .unwrap();
+    if matches!(scenario, Scenario::Recovery) {
+        recover(
+            &mut plant,
+            &core,
+            &client,
+            listener,
+            AlarmLoginRequest {
+                connection_id: cid,
+                username: "op1".into(),
+                password: AlarmPassword::new("op1-password-1"),
+            },
+        )
+        .await;
+        core.stop();
+        issuer_task.abort();
+        plant.shutdown().await;
+        return;
+    }
     let subscription = client.subscribe().await.unwrap();
     let mut stream = client.alarms().await.unwrap();
     tokio::time::timeout(WAIT, async {
