@@ -105,6 +105,22 @@ try {
 Invoke-Command -VMName temp-scada-B -Credential (Get-Credential) -FilePath .\scripts\i8-acceptance\probe-hub.ps1 -ArgumentList 'C:\Program Files\Banto-I8-4f0ce6dd-e1db6098'
 ```
 
+## I8ai 試験 VM の共通認証と個人 ACK
+
+`temp-scada-B` 専用の初回試験。I8ah までの状態と、VM 内での資格発行・保護保存、警報サービスの開始、模擬発報、ACK の承認が必要。ホスト側のサービスと実設備は使わない。通常版デスクトップの画面操作は別試験。
+
+1. MSI-A13 の PowerShell 7 で `./scripts/i8-acceptance/run.ps1 -BuildGuest` を実行する。試験用の server core はこの作業ツリー、Hub と警報サービスは I8af の Release 版を使う。
+2. 管理者の Windows PowerShell で下記を実行する。ゲストの Windows アカウントと既存の Hub 管理者のパスワードを入力する。PowerShell Direct でゲストのファイル、待受、保全用チェックポイント、アクセス権とハッシュを検査する。パスワードはゲスト内の子プロセスの標準入力へ渡す。
+
+```powershell
+$hash = (Get-FileHash -LiteralPath .\target\i8-acceptance\target\x86_64-pc-windows-msvc\debug\i8-guest.exe).Hash
+.\scripts\i8-acceptance\accept-vm.ps1 -Hash $hash
+```
+
+3. `guest.rs` は I8ah の TLS・署名鍵の指紋と発行元を照合する。空の接続一覧から仮想接続 `calc` と常に真の読取専用演算タグ `calc.I8.Trip` を作成する。警報用 Hub キーは `read` のみで、警報サービス専用の保護された設定に置く。参加用の秘密は `join-identity` に標準入力で渡す。
+4. 警報サービスの PID とループバック待受を照合後、SCADA の参加資格、専用 Hub 読取キー、警報の `alarm.read`・`alarm.ack` キーをゲストの Windows 資格情報ストアに保存する。試験管理者の個別権限が空であることを確かめ、定義登録時だけ `alarm.define` を付け、版を照合して元に戻す。登録端末からの ACK を発生履歴と突き合わせる。本人の `sub`、`actor_source=scada`、登録端末名、端末失効後の拒否を確認する。
+5. 一時 exe はハッシュを照合して削除する。VM 内の試験設定と資格は残す。途中で停止したら試験管理者の権限が元に戻っていること、最後に成功した処理と保存済みの状態を確認し、既存の鍵を再発行・上書きしない。初回手順を部分設定済みの環境に再適用しない。
+
 ## 分離試験から移る条件
 
 [I8ab](i8-acceptance.md#i8ab-分離したコンソールでの疎通) では MSI-A13 の対話ユーザーで各プロセスを分離し、既存サービスを使わずに疎通を確認した。industrial `e1db6098` の実発行元を使うには次の条件がある。

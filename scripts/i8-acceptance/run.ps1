@@ -1,6 +1,7 @@
 # PowerShell 7. Only stages the upstream integration test inside target.
-param([string]$Industrial = "$PSScriptRoot/../../../banto-industrial", [switch]$BuildOnly, [switch]$HostProbe, [switch]$WindowsCredential, [switch]$CredentialRestart, [switch]$BuildPeer, [switch]$Desktop, [string]$ListenIP, [string]$PeerIP)
+param([string]$Industrial = "$PSScriptRoot/../../../banto-industrial", [switch]$BuildOnly, [switch]$HostProbe, [switch]$WindowsCredential, [switch]$CredentialRestart, [switch]$BuildGuest, [switch]$BuildPeer, [switch]$Desktop, [string]$ListenIP, [string]$PeerIP)
 $ErrorActionPreference = "Stop"
+if ($BuildGuest -and (!$IsWindows -or $PSBoundParameters.Count -ne 1)) { throw 'Use -BuildGuest alone on Windows' }
 if ($HostProbe -and (!$IsWindows -or $WindowsCredential -or $CredentialRestart -or $BuildOnly -or $BuildPeer -or $Desktop -or $ListenIP -or $PeerIP -or !$env:I8_ALARM_PORT -or !$env:I8_ALARM_PID)) {
     throw "Use hosts.py for the isolated console test"
 }
@@ -39,6 +40,14 @@ try {
     Set-Content -Encoding utf8NoBOM "$dir/src/issuer.rs" $issuer
     Set-Content -Encoding utf8NoBOM "$dir/src/lib.rs" ("#![cfg(test)]`n" + $plant + "`n" + (Get-Content -Raw "$PSScriptRoot/acceptance.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/recovery.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/desktop.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/definitions.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/switching.rs"))
     Copy-Item -LiteralPath "$PSScriptRoot/windows_credential.rs" -Destination "$dir/src/windows_credential.rs"
+    if ($BuildGuest) {
+        New-Item -ItemType Directory -Force "$dir/src/bin" | Out-Null
+        Copy-Item "$PSScriptRoot/guest.rs" "$dir/src/bin/i8-guest.rs"
+        # The clean Windows guest has no Visual C++ Redistributable.
+        $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
+        cargo build --offline --manifest-path "$dir/Cargo.toml" --target x86_64-pc-windows-msvc --bin i8-guest -j 8
+        exit $LASTEXITCODE
+    }
     if ($BuildPeer) {
         New-Item -ItemType Directory -Force "$dir/src/bin" | Out-Null
         Copy-Item "$PSScriptRoot/peer.rs" "$dir/src/bin/i8-peer.rs"
