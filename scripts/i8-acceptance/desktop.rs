@@ -229,7 +229,7 @@ fn hub_record(plant: &Plant) -> (u16, &str) {
     (hub_addr.port(), plant.hub().api_key.as_str())
 }
 
-async fn editor_conflict(plant: &Plant, key: &str, root: &std::path::Path) {
+async fn editor_conflict(plant: &mut Plant, key: &str, root: &std::path::Path) {
     plant
         .server
         .as_ref()
@@ -264,6 +264,8 @@ async fn editor_conflict(plant: &Plant, key: &str, root: &std::path::Path) {
     assert_eq!(read["apply_generation"], 2);
     assert_eq!(read["applied_by"], "eng");
     assert_eq!(read["definitions"][0]["name"], "炉 1 変更 A");
+    // Make the final viewer's logout undeliverable on both Editor hosts.
+    plant.server.take().unwrap().shutdown().await.unwrap();
     std::fs::write(root.join("confirmed"), "").unwrap();
     for w in &mut windows {
         w.finished().await;

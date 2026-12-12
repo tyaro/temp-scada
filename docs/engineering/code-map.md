@@ -2,6 +2,8 @@
 
 [I8k・I8m〜o の実 WebView2 受入](../project/i8-acceptance.md) は `node scripts/i8-acceptance/desktop.mjs` から起動する。Tauri の `main.rs` の `run_desktop` が共通の起動処理で、`server/desktop_acceptance.rs` は Windows の試験時だけ共有端末の鍵をメモリに保持する。`crates/scada-server/tests/ack_access.rs` で起動済みの警報配信に認証方式が反映されることも確認する。共有端末の接続が変わったときの確認者破棄は Tauri の `server.rs` と `server_alarm_session.rs`、定義適用の結合試験は `scripts/i8-acceptance/definitions.rs`。同じ Project で一覧を開き直したときの履歴再取得は `AlarmListWindow.svelte` と `e2e/alarm-list.spec.ts`、内蔵側との配信照合は `scripts/i8-acceptance/desktop.rs`。`--dual` では同ファイルが内蔵 Runtime を子プロセスとして起動し、`scripts/i8-acceptance/dual.mjs` が内蔵・共有の両画面を検証する。テスト用 Hub のメモリストアは `desktop_acceptance.rs` から `run_desktop` に渡す。`--tray` は終了確認と格納中の配信、`--editors` は `scripts/i8-acceptance/editors.mjs` で別プロファイルの Editor 2 窓からの保存と定義適用の競合を調べる。
 
+[I8v の認証情報と通信断中の資格破棄](../project/i8-acceptance.md) は `scripts/i8-acceptance/privacy.mjs` と `privacy.test.mjs`。実画面は `desktop.mjs` の共有 Runtime と `--editors` で確認する。
+
 [I8u の接続先切替・キー再発行](../project/i8-acceptance.md) は `scripts/i8-acceptance/switching.rs`。本人確認中に接続先が替わっても ACK を中継しないことは `crates/scada-server/tests/ack_access.rs` で検証する。
 
 [I8i・I8j の復旧試験](../project/i8-acceptance.md) は `scripts/i8-acceptance/recovery.rs` で端末・警報サーバー・Hub の断と復旧を検証する。画面の ACK 可否は `server-alarm-feed.ts` の写しの鮮度と `alarm-list.ts` で判定する。回帰は `server-alarm-feed.test.ts` と `e2e/alarm-server-feed.spec.ts`。

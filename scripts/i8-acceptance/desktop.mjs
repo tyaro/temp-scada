@@ -1,4 +1,11 @@
 // Windows / WebView2. Run from the repo root after pnpm build.
+import {
+  auditOutput,
+  checkProfile,
+  checkText,
+  rejectedPassword,
+  sessionShown,
+} from "./privacy.mjs";
 import { prepareEditors, editorConflict } from "./editors.mjs";
 import { closeWindow, connect, embedded, shared } from "./dual.mjs";
 import { chromium, expect } from "@playwright/test";
@@ -140,11 +147,14 @@ if (wifi) {
     throw Error("use a fresh marker directory");
   env.I8_WIFI_PAIR = process.env.I8_WIFI_PAIR;
 }
+const audit = dual ? null : auditOutput();
+const stdio = audit ? ["ignore", "pipe", "pipe"] : "inherit";
 const server = spawn(
   "pwsh",
   ["-NoProfile", "-File", "scripts/i8-acceptance/run.ps1", "-Desktop"],
-  { env, stdio: "inherit", windowsHide: true },
+  { env, stdio, windowsHide: true },
 );
+audit?.child(server);
 let app, browser, page, local;
 async function waitFile(name) {
   const file = join(root, name);
@@ -199,7 +209,19 @@ async function exercise(p) {
   await all.click();
   const login = p.getByRole("dialog", { name: "SCADA の確認者" });
   await login.getByLabel("利用者名").fill("op1");
-  await login.getByLabel("パスワード").fill("op1-password-1");
+  const password = login.getByLabel("パスワード");
+  await password.fill(rejectedPassword);
+  await login.getByRole("button", { name: "ログイン", exact: true }).click();
+  await login.getByRole("alert").waitFor();
+  checkText(await p.locator("body").innerText());
+  await check(login.getByRole("alert")).toHaveText(
+    "利用者名かパスワードが違います。",
+  );
+  if (await password.inputValue())
+    throw Error("failed login retained password");
+  await sessionShown(p, false);
+  console.log("PASS failed login cleared input and exposed no credential");
+  await password.fill("op1-password-1");
   await login.getByRole("button", { name: "ログイン", exact: true }).click();
   await check(dialog.locator("[data-alarm-session]")).toContainText("op1");
   await check(row).toHaveAttribute("data-alarm-state", "returnedUnacked");
@@ -219,11 +241,20 @@ async function exercise(p) {
   await check(history).not.toContainText("個人 ID なし");
   console.log("PASS independent logout, personal ACK and terminal history");
   await dialog.getByRole("tab", { name: "現在" }).click();
+  await sessionShown(p, true);
+  checkText(await p.locator("body").innerText());
   signal("cut");
   const reason = dialog.locator("[data-alarm-engine-row]");
   await check(reason).toContainText("scada-server に接続できません");
   await check(all).toBeDisabled();
   await state("unknown");
+  checkText(await p.locator("body").innerText());
+  await sessionShown(p, false);
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await check(dialog).toBeHidden();
+  await openList();
+  await check(reason).toContainText("scada-server に接続できません");
+  await sessionShown(p, false);
   signal("resume");
   await state("activeUnacked");
   await check(row).toHaveAttribute("data-alarm-state", "activeUnacked");
@@ -231,8 +262,16 @@ async function exercise(p) {
   await check(dialog.locator("[data-alarm-session]")).toHaveCount(0);
   await check(buzzer).toContainText("鳴っています");
   await dialog.getByRole("button", { name: "ブザー停止", exact: true }).click();
+  await all.click();
+  await check(login).toBeVisible();
+  if (await password.inputValue())
+    throw Error("reopened login retained password");
+  await login.getByRole("button", { name: "キャンセル", exact: true }).click();
+  await check(login).toBeHidden();
   signal("verified");
-  console.log("PASS disconnect and automatic resubscription");
+  console.log(
+    "PASS disconnected close, automatic resubscription and mandatory fresh login",
+  );
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
   await check(dialog).toBeHidden();
   signal("closed");
@@ -272,7 +311,7 @@ async function runtime() {
       {
         cwd: tauri,
         windowsHide: true,
-        stdio: "inherit",
+        stdio,
         env: {
           ...env,
           LOCALAPPDATA: root,
@@ -283,9 +322,11 @@ async function runtime() {
         },
       },
     );
+    audit?.child(app);
     const peer = await connect(chromium, root);
     browser = peer.browser;
     page = peer.p;
+    audit?.page(page);
   }
   if (dual) {
     local = await connect(chromium, join(root, "embedded"));
@@ -371,19 +412,11 @@ async function runtime() {
   } else await exercise(page);
 }
 try {
-  if (editors) await editorConflict(root, desktop, signal, waitFile);
+  if (editors) await editorConflict(root, desktop, signal, waitFile, audit);
   else await runtime();
   await exited(server);
 } catch (error) {
-  if (page)
-    console.error(
-      (
-        await page
-          .locator("body")
-          .innerText({ timeout: 1500 })
-          .catch(() => "")
-      ).slice(0, 1100),
-    );
+  checkText(String(error));
   throw error;
 } finally {
   if (browser) await browser.close();
@@ -394,6 +427,15 @@ try {
   try {
     if (app) await exited(app);
     await exited(server).catch(() => {});
+    if (audit && server.exitCode !== null && (!app || app.exitCode !== null)) {
+      await audit.finish();
+      for (const slot of editors ? ["editor-a", "editor-b"] : [""]) {
+        checkProfile(join(root, slot, "temp-scada"));
+      }
+      console.log(
+        "PASS host profiles, process output and WebView2 console credential checks",
+      );
+    }
   } finally {
     if ((!app || app.exitCode !== null) && server.exitCode !== null)
       rmSync(root, { recursive: true, maxRetries: 5, retryDelay: 500 });

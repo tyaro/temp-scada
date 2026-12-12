@@ -1,6 +1,7 @@
 import { chromium, expect as base } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { sessionShown, checkText } from "./privacy.mjs";
 import { closeWindow, connect } from "./dual.mjs";
 
 const expect = base.configure({ timeout: 15000 });
@@ -64,13 +65,14 @@ async function prepare(p, dir, user, name) {
   };
 }
 
-export async function editorConflict(root, desktop, signal, waitFile) {
+export async function editorConflict(root, desktop, signal, waitFile, audit) {
   const windows = [];
   try {
     for (const slot of slots) {
       const dir = join(root, slot);
       await waitFile(slot + "/pid");
       windows.push({ ...(await connect(chromium, dir, true)), dir });
+      audit.page(windows.at(-1).p);
     }
     const [first, second] = windows;
     const a = await prepare(first.p, first.dir, "eng", "炉 1 変更 A");
@@ -90,17 +92,15 @@ export async function editorConflict(root, desktop, signal, waitFile) {
     console.log(
       "PASS stale revision rejected, winner persisted, second Editor reread revision 2",
     );
-  } catch (error) {
-    for (const { p } of windows)
-      console.error(
-        (
-          await p
-            .locator("body")
-            .innerText({ timeout: 1200 })
-            .catch(() => "")
-        ).slice(-850),
-      );
-    throw error;
+    for (const { p } of windows) {
+      await sessionShown(p, true);
+      checkText(await p.locator("body").innerText());
+      await button(p, "警報の定義を閉じる").click();
+      await sessionShown(p, false);
+    }
+    console.log(
+      "PASS both Editors dropped the session on last tab close with the alarm server offline",
+    );
   } finally {
     for (const { browser, dir } of windows) {
       await browser.close();
