@@ -147,6 +147,7 @@ async fn recover(
     // Restart the alarm server at the same address, with the same DB and read key.
     plant.plc_at(T_ON);
     let pending = next_alarm(&mut stream, "occurred").await;
+    let desktop = client.desktop_login("op1", "op1-password-1").await.unwrap();
     let addr = plant.addr();
     plant.server.take().unwrap().shutdown().await.unwrap();
     tokio::time::timeout(WAIT, async {
@@ -166,6 +167,22 @@ async fn recover(
     })
     .await
     .expect("outage not reported");
+    let offline_ack = AlarmAckRequest {
+        connection_id: cid,
+        items: vec![AlarmAckItem {
+            id: ALARM.into(),
+            occurrence: pending.occurrence.clone().unwrap(),
+            recurrence: pending.recurrence.unwrap().try_into().unwrap(),
+        }],
+    };
+    assert_eq!(
+        client
+            .alarm_ack(&offline_ack, &renewed.token)
+            .await
+            .unwrap_err()
+            .code,
+        scada_server::ErrorCode::AlarmUncertain
+    );
     let (link, task) = hub_link(plant.hub(), "127.0.0.1:0".parse().unwrap()).await;
     let mut config = Config::with_data_dir(plant.dir.path());
     config.listen = addr;
@@ -205,6 +222,9 @@ async fn recover(
         })
         .await;
 
+    client.desktop_check(&desktop).await.unwrap();
+    client.desktop_logout(&desktop).await.unwrap();
+    assert!(client.desktop_check(&desktop).await.is_err());
     task.abort();
     let _ = task.await;
     plant

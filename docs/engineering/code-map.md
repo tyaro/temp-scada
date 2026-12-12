@@ -6,6 +6,8 @@
 
 ブラウザ運転の本体設定は `BrowserModeSection.svelte` → `server-status.ts` → Tauri の `server_browser_mode` → `scada-server/src/core.rs` と `browser_mode.rs`。HTTP 経由の変更は提供しない。保存の回帰は同モジュール、`server_tests.rs`、`e2e/native-server-terminals.spec.ts`。
 
+[I8as](../project/i8-acceptance.md) は `scripts/i8-acceptance/run.ps1` の標準試験に含む。`restart.rs` が ServerCore 再起動と Hub 不一致時の既存・新規購読を、`recovery.rs` が警報サーバー停止中の ACK、復旧後の履歴と資格を検査する。
+
 [I8ar](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/run.ps1` が `acceptance.rs` で両端の発報中 ACK、`definitions.rs` で競合直後の再読込を検査する。立ち会い時は `shared-vm.ps1` の Start と Finish に `-ActiveAck` を指定し、`shared_vm.rs` から `runtime_guest.rs` の共有側の警報帯と発報中 ACK 専用の履歴検査を使う。
 
 [I8aq](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/shared-vm.ps1` と `accept-vm.ps1` の RuntimeHash 指定で新版を別名配置し、`runtime_guest.rs` の dual_ack で 2 回の履歴と端末名を照合する。

@@ -348,6 +348,20 @@ async fn integration_key(addr: SocketAddr, admin: &str, name: &str) -> Value {
     key
 }
 
+fn attach_test_hub(core: &ServerCore, hub: &TestHub) {
+    let reader = Arc::new(
+        banto_tagclient::RestClient::with_request_timeout(
+            banto_tagclient::Endpoint::new(hub.url()).unwrap(),
+            banto_tagclient::SecretApiKey::new(hub.api_key.clone()).unwrap(),
+            Duration::from_secs(5),
+        )
+        .unwrap(),
+    );
+    core.set_hub_reader(Some(Arc::new(scada_server::RestHubReader::new(Arc::new(
+        move || Some(reader.clone()),
+    )))));
+}
+
 async fn exercise(scenario: Scenario) {
     let lan = match scenario {
         Scenario::Lan(local, peer) => Some((local, peer)),
@@ -370,17 +384,7 @@ async fn exercise(scenario: Scenario) {
         ServerCore::start(scada_server::ServerConfig::new(dir.path().join("server"))).unwrap();
     let (listener, client, id) = terminal(&core, lan.map(|p| p.0)).await;
     let issuer_task = join(&scenario, &plant, &core, id, &auth).await;
-    let reader = Arc::new(
-        banto_tagclient::RestClient::with_request_timeout(
-            banto_tagclient::Endpoint::new(plant.hub().url()).unwrap(),
-            banto_tagclient::SecretApiKey::new(plant.hub().api_key.clone()).unwrap(),
-            Duration::from_secs(5),
-        )
-        .unwrap(),
-    );
-    core.set_hub_reader(Some(Arc::new(scada_server::RestHubReader::new(Arc::new(
-        move || Some(reader.clone()),
-    )))));
+    attach_test_hub(&core, plant.hub());
     if matches!(scenario, Scenario::Switching) {
         switch_servers(&mut plant, &core, &client, key["key"].as_str().unwrap()).await;
         drop(listener);
