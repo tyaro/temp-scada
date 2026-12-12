@@ -368,6 +368,32 @@ test("the history is dropped when the monitored Project changes", async ({
   await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
   await expect(history).toContainText("Project E の警報");
   await expect(history).not.toContainText("Project D の警報");
+  // 同じ Project のまま閉じた間の発報も、古い照会の応答と混ぜない。
+  await page.evaluate(() => (window as any).__bantoAlarmMock.holdHistory());
+  await dialog(page).getByRole("button", { name: "照会", exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as any).__bantoAlarmMock.historyQueries().length,
+      ),
+    )
+    .toBe(6);
+  await dialog(page)
+    .getByRole("button", { name: "閉じる", exact: true })
+    .click();
+  await page.evaluate(
+    (events) => (window as any).__bantoAlarmMock.setHistory(events),
+    [event(2, "閉じていた間の警報")],
+  );
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(history).not.toContainText("Project E の警報");
+  await page.evaluate(() => (window as any).__bantoAlarmMock.releaseHistory());
+  await expect(history).toContainText("閉じていた間の警報");
+  expect(
+    await page.evaluate(
+      () => (window as any).__bantoAlarmMock.historyQueries().length,
+    ),
+  ).toBe(7);
 });
 
 test("the alarm list explains why it cannot monitor and filters unavailable conditions", async ({

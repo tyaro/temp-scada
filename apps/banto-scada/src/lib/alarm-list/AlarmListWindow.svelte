@@ -160,14 +160,33 @@
    * 表示中の履歴の照会先（feed と監視中の Project）。host は監視中の Project の DB を
    * 照会するので、照会先が変われば行・カーソルを捨て、古い照会の応答も採らない。
    */
-  type HistoryOwner = { feed: AlarmFeed | undefined; projectId: string | null };
+  // 同じ Project を開き直しても閉じていた間の警報を先頭から取り直す。
+  // 閉じる前の照会が遅れて戻っても次の窓に行・カーソルを渡さない。
+  let historyWindow = $state.raw(Symbol());
+  $effect(() => {
+    if (!open) {
+      historyWindow = Symbol();
+      historyIssue = null;
+    }
+  });
+  type HistoryOwner = {
+    feed: AlarmFeed | undefined;
+    projectId: string | null;
+    window: symbol;
+  };
   let historyOwner: HistoryOwner | null = null;
   const currentOwner = $derived<HistoryOwner>({
+    window: historyWindow,
     feed,
     projectId: snapshot?.monitored?.projectId ?? null,
   });
   function sameOwner(a: HistoryOwner | null, b: HistoryOwner): boolean {
-    return !!a && a.feed === b.feed && a.projectId === b.projectId;
+    return (
+      !!a &&
+      a.window === b.window &&
+      a.feed === b.feed &&
+      a.projectId === b.projectId
+    );
   }
   // 照会先が変わったら表示中の行・カーソルを捨てる（取り直しは下の effect）。
   $effect(() => {
