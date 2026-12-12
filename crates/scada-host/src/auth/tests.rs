@@ -99,7 +99,7 @@ async fn open_applies_banto_migrations_once_and_starts_in_auth_disabled_mode() {
             .fetch_all(&db.raw().await)
             .await
             .unwrap();
-    assert_eq!(applied, [2, 3, 4, 5, 7, 8, 10, 12, 13, 14, 15]);
+    assert_eq!(applied, [2, 3, 4, 5, 7, 8, 10, 12, 13, 14, 15, 17]);
     // 0010's generated record-scope columns back the audit list's
     // `recordResource` / `recordId` filters.
     let scope_columns: i64 = sqlx::query_scalar(
@@ -169,7 +169,7 @@ async fn audit_rows_written_before_0010_are_scoped_by_record() {
             .fetch_all(&db.raw().await)
             .await
             .unwrap();
-    assert_eq!(applied, [2, 3, 4, 5, 7, 8, 10, 12, 13, 14, 15]);
+    assert_eq!(applied, [2, 3, 4, 5, 7, 8, 10, 12, 13, 14, 15, 17]);
 
     let scoped = |field: &str, value: &str| banto_core::FilterState {
         field: field.to_string(),
@@ -182,6 +182,7 @@ async fn audit_rows_written_before_0010_are_scoped_by_record() {
         .await
         .unwrap();
     assert_eq!(all.total_count, 5);
+    assert!(all.rows.iter().all(|row| row.actor_uid.is_none()));
     let user_seven = auth
         .audit()
         .list(banto_core::ListParams {
@@ -360,6 +361,13 @@ async fn login_installs_an_account_session_bound_to_the_user_id() {
         auth.require_role(Role::Admin, "recording").await.unwrap(),
         current
     );
+    let actors: Vec<Option<String>> =
+        sqlx::query_scalar("SELECT actor_uid FROM audit_log ORDER BY id")
+            .fetch_all(&db.raw().await)
+            .await
+            .unwrap();
+    let uid = current.session.identity().account_uid.clone().unwrap();
+    assert_eq!(actors, [None, Some(uid)]);
     assert_eq!(
         audit_rows(&db).await,
         [

@@ -70,7 +70,7 @@ macOS のプライバシー制限により、headless Chrome から `~/Documents
 
 ## Banto 基盤
 
-**Banto v7.0.0** を git サブディレクトリ依存で利用します。`pnpm-lock.yaml` は参照先コミット `27004fed6a0c2c76cbf39f2acdf702abe5054c20` を固定しています。
+**Banto v13.0.0** を git サブディレクトリ依存で利用します。`pnpm-lock.yaml` は参照先コミット `d7b9e2c402e4c1ad2007485f76913769d1c91d8b` を固定しています。
 
 - `@banto/admin-core`: 起動時の `initBanto`、通知の接続、ローカル UI 設定の保存。
 - `@banto/theme`: アプリ外枠のカラートークン、ダーク / ライト / OS 連動。
@@ -78,7 +78,7 @@ macOS のプライバシー制限により、headless Chrome から `~/Documents
 
 現在は**ログインなしのローカルファイル編集**です。認証済みセッションは作らず、Project は Banto の CRUD リソースに見せかけず、既存の SCADA 編集コマンドと JSON 保存を使います。テーマとメニューバー表示の設定を Banto の UI 設定としてブラウザのストレージに保存し、ストレージが利用できなくても編集を継続できます。アプリのテーマ変更は Project 内の図形色やキャンバス背景を変更しません。
 
-Banto の Rust サーバー・運用時認証・ユーザー管理は未接続です。Tauri の埋込読取 host は実 Hub へ接続済みです。開発時はログイン不要、運用時はユーザー管理必須、再起動後はログインなしで閲覧専用の監視画面へ入る方針を [運用・ログイン方針](docs/design/runtime/access-policy.md) に記録しています。運用モードの切替機能は未実装です。
+Tauri の認証と監査には Banto の Rust ライブラリを使います。v13.0.0 への更新後、初回起動で認証 DB に監査用の列が追加されるため、既存の認証 DB は起動前に退避してください。Tauri の埋込読取 host は実 Hub へ接続済みです。開発時はログイン不要、運用時はユーザー管理必須、再起動後はログインなしで閲覧専用の監視画面へ入る方針を [運用・ログイン方針](docs/design/runtime/access-policy.md) に記録しています。運用モードの切替機能は未実装です。
 
 Rustの読取adapterは[型付きslot context](docs/design/equipment/typed-read-slots-design.md)にも対応します。0.23.0では[機器の保存と初期台帳](docs/design/equipment/equipment-register-design.md)も追加しました。0.24.0では[静的Symbolとの関連付け・使用先](docs/design/equipment/equipment-symbol-association.md)にも対応します。0.25.0では[共有Symbolの読取slotと割付状態表示](docs/design/equipment/symbol-read-slots.md)を追加しました。[表示DTOの受入とGood／Quality描画](docs/design/equipment/read-slot-presentation.md)も追加し、Rust共通fixtureとブラウザのテスト入力で検証します。[slot宣言の編集と参照保護](docs/design/equipment/symbol-slot-editing.md)にも対応します。[boolの型付き状態判定](docs/design/equipment/bool-slot-state.md)も追加しました。0.26.0で[bool Textの状態別文字色](docs/design/graphics/bool-text-colors.md)の編集と描画を追加しました。[図面外の読取状態一覧](docs/design/equipment/slot-status-summary.md)で件数・取得不能理由・SIMも確認できます。0.27.0で[共有図形・配管の状態色追従](docs/design/equipment/state-color-following.md)を追加しました。Windows Tauriの通常Designerで実Hub読取を確認済みです。ブラウザ単体の編集はオフラインです。
 
