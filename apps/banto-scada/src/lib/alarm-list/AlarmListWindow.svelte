@@ -234,6 +234,11 @@
     });
   });
 
+  // 通信断の前に選んだ回は、同じ接続で復旧しても選び直す。
+  $effect(() => {
+    if (snapshot?.server?.current === false) selected = new Map();
+  });
+
   function toggle(row: AlarmListRow, checked: boolean) {
     const next = new Map(selected);
     if (checked && row.occurrence !== null)
@@ -253,7 +258,7 @@
 
   async function ack(all: boolean) {
     const items = all ? allTargets : selectedTargets;
-    if (!feed?.ack || !items.length || acking) return;
+    if (!feed?.ack || !items.length || !canAck) return;
     if (ackStep === "login") {
       // ログインの後も ACK は送らない。閉じたら取り直し、もう一度押してもらう。
       ackIssue = null;

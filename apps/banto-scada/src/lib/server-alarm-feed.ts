@@ -320,6 +320,13 @@ export function snapshotOf(
   missed: ServerAlarmInfo["missed"] = null,
 ): AlarmSnapshot {
   const server: ServerAlarmInfo = {
+    current: !!(
+      raw.mirror &&
+      raw.connected &&
+      raw.current &&
+      raw.status?.current &&
+      raw.status.connectionId
+    ),
     ...(raw.status?.scadaAck ? { scadaAck: true } : {}),
     connectionId: raw.mirror ? (raw.status?.connectionId ?? null) : null,
     engine: raw.mirror ? serverEngineOf(raw.mirror.engine) : null,

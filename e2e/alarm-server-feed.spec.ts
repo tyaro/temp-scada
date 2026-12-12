@@ -741,6 +741,77 @@ test("I8 explicitly selects a registered viewer and sends only after confirmatio
   await expect.poll(acks).toHaveLength(1);
 });
 
+test("I8 reconnect replaces the old occurrence without replaying an ACK", async ({
+  page,
+}) => {
+  const old = [condition(PUMP, "active_unacked", "P-01 old", 1)];
+  await openServerList(page, old, true);
+  const ack = dialog(page).getByRole("button", {
+    name: "すべて ACK",
+    exact: true,
+  });
+  const selected = dialog(page).getByRole("button", {
+    name: "選んだ警報を ACK",
+    exact: true,
+  });
+  const engine = dialog(page).locator("[data-alarm-engine-row]");
+  const acks = () => page.evaluate(() => (window as any).__serverAlarm.acks());
+  await ack.click();
+  await page
+    .getByRole("dialog", { name: "SCADA の確認者" })
+    .getByRole("button", { name: "登録端末の閲覧者として続ける" })
+    .click();
+  await row(page, PUMP).getByRole("checkbox").check();
+  await expect(selected).toBeEnabled();
+  const live = snapshot(old);
+  const status = { ...live.status, scadaAck: true };
+  await setSnapshot(page, {
+    ...live,
+    status: { ...status, state: "disconnected", current: false },
+  });
+  await expect(engine).toContainText(
+    "scada-server から警報サーバーに届きません",
+  );
+  await expect(ack).toBeDisabled();
+  await expect(selected).toBeDisabled();
+  await setSnapshot(page, {
+    ...live,
+    status,
+    connected: false,
+    current: false,
+  });
+  await expect(engine).toContainText("scada-server に接続できません");
+  await expect(ack).toBeDisabled();
+  await setSnapshot(page, {
+    ...live,
+    status,
+    current: false,
+    awaiting: "resyncing",
+  });
+  await expect(engine).toContainText("この端末で警報の写しを取り直しています");
+  await expect(ack).toBeDisabled();
+  await setSnapshot(page, { ...live, status });
+  await expect(ack).toBeEnabled();
+  await expect(row(page, PUMP).getByRole("checkbox")).not.toBeChecked();
+  const fresh = snapshot([condition(PUMP, "active_unacked", "P-01 new", 2)]);
+  await setSnapshot(page, {
+    ...fresh,
+    status: { ...status, mirrorGeneration: 2 },
+  });
+  await expect(row(page, PUMP)).toContainText("P-01 new");
+  await expect(row(page, PUMP).getByRole("checkbox")).not.toBeChecked();
+  await expect(selected).toBeDisabled();
+  await expect(ack).toBeEnabled();
+  expect(await acks()).toEqual([]);
+  await ack.click();
+  await expect.poll(acks).toEqual([
+    {
+      connectionId: "c",
+      items: [{ id: PUMP, occurrence: "occ-2", recurrence: 0 }],
+    },
+  ]);
+});
+
 async function logIn(page: Page) {
   await dialog(page)
     .getByRole("button", { name: "すべて ACK", exact: true })

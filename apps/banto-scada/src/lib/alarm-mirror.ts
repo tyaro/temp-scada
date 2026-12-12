@@ -87,6 +87,8 @@ export interface ServerAlarmEngineInfo {
 
 /** scada-server の写しの付帯の情報（#480 P6b-2c、警報サーバー接続の設計 §5.1）。 */
 export interface ServerAlarmInfo {
+  /** 端末と server の両方が現在の写しを持つ。PLC の品質とは別。 */
+  readonly current: boolean;
   readonly scadaAck?: boolean;
   /**
    * この写しの警報サーバーの接続の id（写しが無ければ null）。ACK はこの snapshot から
