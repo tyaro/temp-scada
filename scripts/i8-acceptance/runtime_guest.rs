@@ -29,6 +29,35 @@ pub(super) fn project() -> String {
     );
     text
 }
+/// Only the disposable peer layout changes. The guest Project and alarm definitions stay intact.
+pub(super) fn active_peer_project() -> String {
+    let mut data: Value = serde_json::from_str(&project()).unwrap();
+    let objects = data["screens"][0]["objects"].as_array_mut().unwrap();
+    objects[3]["shape"]["text"] =
+        json!("発報中の I8 Trip を選択して ACK。ブザー停止は押さないでください。");
+    objects.push(json!({
+        "id":"01a80000-0000-7000-8000-000000000008", "order":5,
+        "x":60, "y":307, "width":840, "height":42, "rotation":0,
+        "shape":{"type":"alarmBanner","style":{"fontSize":18,"fontWeight":"bold"}}
+    }));
+    let text = data.to_string();
+    scada_model::Project::from_json(&text).unwrap();
+    text
+}
+
+#[test]
+fn active_layout_preserves_alarm_and_adds_banner() {
+    let p = scada_model::Project::from_json(&active_peer_project()).unwrap();
+    assert_eq!(p.id(), PROJECT);
+    assert_eq!(p.revision(), 1);
+    assert_eq!(p.as_value()["alarms"]["definitions"], definitions(TRIP));
+    let objects = p.as_value()["screens"][0]["objects"].as_array().unwrap();
+    assert!(objects
+        .iter()
+        .any(|o| o["shape"]["type"] == "alarmBadge" && o["shape"]["alarmId"] == TRIP));
+    assert!(objects.iter().any(|o| o["shape"]["type"] == "alarmBanner"));
+}
+
 #[test]
 fn runtime_contract() {
     let p = scada_model::Project::from_json(&project()).unwrap();
@@ -221,8 +250,18 @@ fn matches_ack(events: &Value, previous: Option<&Value>, label: &str) -> bool {
     let Some(rows) = events.as_array() else {
         return false;
     };
-    let [ack, returned, raised, ..] = rows.as_slice() else {
+    check_round(rows, previous, label, false)
+}
+
+fn check_round(rows: &[Value], previous: Option<&Value>, label: &str, active: bool) -> bool {
+    // History is newest first. ACK before recovery and ACK after recovery are separate tests.
+    let [first, second, raised, ..] = rows else {
         return false;
+    };
+    let (ack, returned) = if active {
+        (second, first)
+    } else {
+        (first, second)
     };
     ack["kind"] == "acked"
         && returned["kind"] == "returned"
@@ -259,7 +298,55 @@ fn dual_ack(events: &Value, server: &str, peer: &str) -> bool {
         && rows[0]["occurrence"] != rows[3]["occurrence"]
 }
 
-pub(super) async fn audit_dual(label: &str) {
+fn active_dual(events: &Value, server: &str, peer: &str) -> bool {
+    let Some(rows) = events.as_array().filter(|rows| rows.len() >= 6) else {
+        return false;
+    };
+    let rows = &rows[..6];
+    check_round(rows, None, server, true)
+        && check_round(&rows[3..], None, peer, true)
+        && rows[0]["occurrence"] != rows[3]["occurrence"]
+        && rows.iter().all(|row| row["alarm_id"] == TRIP)
+        && rows.windows(2).all(|pair| {
+            matches!(
+                (pair[0]["seq"].as_u64(), pair[1]["seq"].as_u64()),
+                (Some(new), Some(old)) if new > old
+            )
+        })
+}
+
+#[test]
+fn active_ack_needs_both_terminals_before_recovery() {
+    let mut rows = json!([]);
+    for (id, name) in [("2", "server"), ("1", "peer")] {
+        for kind in ["returned", "acked", "occurred"] {
+            let seq = 15 - rows.as_array().unwrap().len();
+            rows.as_array_mut().unwrap().push(json!({
+                "seq":seq, "alarm_id":TRIP, "occurrence":id, "kind":kind,
+                "actor_terminal":name, "actor":"閲覧者", "actor_source":"scada"
+            }));
+        }
+    }
+    assert!(active_dual(&rows, "server", "peer"));
+    assert!(!dual_ack(&rows, "server", "peer"));
+    assert!(!active_dual(&rows, "peer", "server"));
+    for (index, key, value) in [
+        (0, "kind", json!("acked")),
+        (1, "actor_scada_id", json!("user")),
+        (2, "occurrence", json!("3")),
+        (3, "alarm_id", json!("other")),
+        (4, "seq", json!(12)),
+        (5, "seq", Value::Null),
+    ] {
+        let mut wrong = rows.clone();
+        wrong[index][key] = value;
+        assert!(!active_dual(&wrong, "server", "peer"));
+    }
+    rows.as_array_mut().unwrap().swap(3, 4);
+    assert!(!active_dual(&rows, "server", "peer"));
+}
+
+pub(super) async fn audit_dual(label: &str, active: bool) {
     let c = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -269,8 +356,14 @@ pub(super) async fn audit_dual(label: &str) {
     let secret = alarm_key(&scada_host::local_data_dir().unwrap());
     let events = history(&c, secret.expose(), TRIP).await;
     let machine = std::env::var("COMPUTERNAME").unwrap();
-    assert!(dual_ack(&events, &format!("SCADA server {machine}"), label));
-    println!("PASS dual ACK, terminals and occurrences");
+    let server = format!("SCADA server {machine}");
+    if active {
+        assert!(active_dual(&events, &server, label));
+        println!("PASS active ACK before recovery, terminals and occurrences");
+    } else {
+        assert!(dual_ack(&events, &server, label));
+        println!("PASS dual ACK, terminals and occurrences");
+    }
 }
 
 #[test]

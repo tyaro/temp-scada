@@ -43,7 +43,7 @@ async fn apply_definitions(plant: &Plant, core: &ServerCore, cid: scada_server::
     let AlarmDefinitionsState::Applied(initial) = read.state else {
         panic!("no initial definitions")
     };
-    let mut list = initial.definitions;
+    let mut list = initial.definitions.clone();
     list[0]["name"] = json!("試験設備・温度高");
     let mut request = AlarmDefinitionsPut {
         connection_id: cid,
@@ -52,7 +52,9 @@ async fn apply_definitions(plant: &Plant, core: &ServerCore, cid: scada_server::
         revision: initial.revision + 1,
         hash: definitions::definitions_hash(&list).unwrap(),
         definitions: list,
-        precondition: Pre::IfMatch { etag: initial.etag },
+        precondition: Pre::IfMatch {
+            etag: initial.etag.clone(),
+        },
     };
     core.set_alarm_source(AlarmSource::Provisional).unwrap();
     assert_eq!(
@@ -69,6 +71,13 @@ async fn apply_definitions(plant: &Plant, core: &ServerCore, cid: scada_server::
         .await
         .unwrap_err();
     assert_eq!(forbidden.code, ErrorCode::AlarmPermissionDenied);
+    // Neither the provisional engine nor a user without alarm.define may mutate the store.
+    let AlarmDefinitionsState::Applied(unchanged) = client.alarm_definitions().await.unwrap().state
+    else {
+        panic!("lost definitions after refused apply")
+    };
+    assert_eq!(unchanged.etag, initial.etag);
+    assert_eq!(unchanged.definitions, initial.definitions);
     let answer = client
         .alarm_definitions_put(&request, &eng.token)
         .await
@@ -90,7 +99,18 @@ async fn apply_definitions(plant: &Plant, core: &ServerCore, cid: scada_server::
         Reject::of(&conflict),
         Some(Reject::PreconditionFailed { .. })
     ));
-    request.precondition = Pre::IfMatch { etag: etag.clone() };
+    // Reload before any retry, so a later successful PUT cannot mask a lost update.
+    let AlarmDefinitionsState::Applied(winner) = client.alarm_definitions().await.unwrap().state
+    else {
+        panic!("lost definitions after 412")
+    };
+    assert_ne!(winner.etag, initial.etag);
+    assert_eq!(winner.etag, etag);
+    assert_eq!(winner.project_id, request.project_id);
+    assert_eq!(winner.revision, request.revision);
+    assert_eq!(winner.hash, request.hash);
+    assert_eq!(winner.definitions, request.definitions);
+    request.precondition = Pre::IfMatch { etag: winner.etag };
     assert!(
         client
             .alarm_definitions_put(&request, &eng.token)

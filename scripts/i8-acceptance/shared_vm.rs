@@ -58,7 +58,11 @@ pub(super) async fn run(mode: &str) {
         fs::create_dir(&base).unwrap();
         fs::write(
             base.join("I8-runtime.project.json"),
-            runtime_guest::project(),
+            if args.get(7).is_some_and(|v| v == "active") {
+                runtime_guest::active_peer_project()
+            } else {
+                runtime_guest::project()
+            },
         )
         .unwrap();
         let clock: PairingClock = Arc::new(std::time::Instant::now);
@@ -105,8 +109,8 @@ pub(super) async fn run(mode: &str) {
     let backup = state.with_extension("identity");
     if mode == "audit" {
         assert_eq!(viewer, backup.exists());
-        if args.get(5).is_some_and(|a| a == "dual") {
-            runtime_guest::audit_dual(&label).await;
+        if args.get(5).is_some_and(|a| a == "dual" || a == "active") {
+            runtime_guest::audit_dual(&label, args[5] == "active").await;
         } else {
             runtime_guest::audit(&label, viewer).await;
         }

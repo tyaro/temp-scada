@@ -499,6 +499,13 @@ async fn exercise(scenario: Scenario) {
             credentials("", "")
         };
         let grant = client.scada_ack_login(&login).await.unwrap();
+        if !personal {
+            // A logged-in desktop cannot silently downgrade to an anonymous ACK.
+            let denied = client.alarm_ack(&req, &grant.token).await.unwrap_err();
+            assert_eq!(denied.code, scada_server::ErrorCode::AlarmPermissionDenied);
+            client.desktop_logout(&session).await.unwrap();
+            assert!(client.desktop_check(&session).await.is_err());
+        }
         let ack = client.alarm_ack(&req, &grant.token).await.unwrap();
         assert_eq!(ack.results[0].result, AlarmAckOutcome::Accepted);
         let mut event = next_alarm(&mut stream, "acked").await;
@@ -551,6 +558,63 @@ async fn exercise(scenario: Scenario) {
     let confirmations: Vec<_> = events.iter().filter(|e| e["kind"] == "acked").collect();
     assert_eq!(confirmations[0]["actor_scada_id"], uid);
     assert_eq!(confirmations[1].get("actor_scada_id"), Some(&Value::Null));
+    if matches!(scenario, Scenario::Loopback) {
+        // Same two Runtime routes as the witnessed test, using the disposable Plant.
+        let server_name = format!(
+            "SCADA server {}",
+            std::env::var("COMPUTERNAME")
+                .ok()
+                .filter(|name| !name.is_empty()
+                    && name.len() <= 40
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+                .unwrap_or_else(|| core.service_id().to_string())
+        );
+        let mut previous = None;
+        for (embedded, terminal) in [(false, "試験端末"), (true, server_name.as_str())] {
+            plant.plc_at(T_ON);
+            let raised = next_alarm(&mut stream, "occurred").await;
+            assert_ne!(raised.occurrence, previous);
+            let req = AlarmAckRequest {
+                connection_id: cid,
+                items: vec![AlarmAckItem {
+                    id: ALARM.into(),
+                    occurrence: raised.occurrence.clone().unwrap(),
+                    recurrence: raised.recurrence.unwrap().try_into().unwrap(),
+                }],
+            };
+            let answer = if embedded {
+                core.client().desktop_ack(req, None).await
+            } else {
+                client.desktop_ack(&req, None).await
+            }
+            .unwrap();
+            assert_eq!(answer.results[0].result, AlarmAckOutcome::Accepted);
+            let ack = next_alarm(&mut stream, "acked").await;
+            assert_eq!(ack.occurrence, raised.occurrence);
+            plant.plc_at(T_OFF);
+            let returned = next_alarm(&mut stream, "returned").await;
+            assert_eq!(returned.occurrence, raised.occurrence);
+            let history = client
+                .alarm_history(&AlarmHistoryQuery::default())
+                .await
+                .unwrap();
+            let round: Vec<_> = history
+                .events
+                .iter()
+                .filter(|e| e.occurrence == raised.occurrence)
+                .collect();
+            assert_eq!(
+                round.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(),
+                ["returned", "acked", "occurred"]
+            );
+            assert_eq!(round[1].event_id, ack.event_id);
+            assert_eq!(round[1].actor_terminal.as_deref(), Some(terminal));
+            assert_eq!(round[1].actor_source.as_deref(), Some("scada"));
+            assert_eq!(round[1].actor.as_deref(), Some("閲覧者"));
+            assert!(round[1].actor_scada_id.is_none() && round[1].actor_account_uid.is_none());
+            previous = raised.occurrence;
+        }
+    }
     if let Some((_, peer)) = lan {
         let gate = format!("compare-{}", std::process::id());
         assert!(!std::path::Path::new(&gate).exists());
@@ -632,8 +696,10 @@ async fn exercise(scenario: Scenario) {
             .code,
         scada_server::ErrorCode::AlarmPermissionDenied
     );
+    let fresh = client.desktop_login("op1", "op1-password-1").await.unwrap();
+    assert_eq!(client.desktop_check(&fresh).await.unwrap().sub, uid);
     core.revoke_terminal(id).unwrap();
-    assert!(client.desktop_check(&session).await.is_err());
+    assert!(client.desktop_check(&fresh).await.is_err());
     drop((stream, subscription, listener));
     core.stop();
     issuer_task.abort();
