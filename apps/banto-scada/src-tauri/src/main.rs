@@ -878,6 +878,15 @@ fn run_desktop(
                 &app.state::<server::ServerHost>(),
                 &app.state::<NativeHost>(),
             ));
+            tauri::async_runtime::block_on(
+                app.state::<server::ServerHost>()
+                    .install_browser_operations(
+                        &app.state::<runtime::StartupProject>(),
+                        &app.state::<operation::OperationState>(),
+                        &app.state::<AuthState>(),
+                        &app.state::<NativeHost>(),
+                    ),
+            );
             app_mode::create_window(app, &mode)?;
             // #480 P6b-5a: held before its first resume when an alarm
             // server could judge beside it, then checked.

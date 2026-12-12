@@ -1,15 +1,24 @@
 import "@banto/theme/css";
 import { applyTheme, applyDensity, applyPreset } from "@banto/theme";
 import { mount, unmount } from "svelte";
+import { createOperationHost } from "./lib/operation-faceplate";
+export { outcomeText } from "./lib/operation";
 import RuntimeOperator from "./native/runtime/RuntimeOperator.svelte";
 import { readProjectFile } from "./lib/project-package";
 import type { ReadSource } from "./lib/designer/controllers/read-presentation.svelte";
 
-// Deliberately omit all operation, alarm control and editing hosts.
+// Supply only single-equipment operations when the server grants access.
 export async function open(
   target: HTMLElement,
   file: Blob,
   message: (text: string) => void,
+  access?: {
+    digest: string;
+    invoke: (
+      command: string,
+      args?: Record<string, unknown>,
+    ) => Promise<unknown>;
+  },
 ) {
   applyTheme("dark");
   applyDensity("standard");
@@ -34,7 +43,18 @@ export async function open(
   try {
     const component = mount(RuntimeOperator, {
       target,
-      props: { ...candidate, readSource, onmessage: message },
+      props: {
+        ...candidate,
+        readSource,
+        onmessage: message,
+        operations: access
+          ? createOperationHost(
+              access.invoke,
+              candidate.project.manifest.projectId,
+              access.digest,
+            )
+          : undefined,
+      },
     });
     return {
       refresh(value: unknown) {

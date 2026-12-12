@@ -88,6 +88,17 @@
         display: block;
         color: #ffce92;
       }
+      #rows button {
+        display: block;
+      }
+      #events {
+        max-height: 18rem;
+        overflow: auto;
+      }
+      #events p {
+        border-top: 1px solid #44606b;
+        padding-top: 0.5rem;
+      }
       #permissions {
         color: #79efda;
       }
@@ -184,8 +195,12 @@
         <p id="hub"></p>
         <h2>現在の警報</h2>
         <p id="alarms" role="status"></p>
+        <p id="result" role="status"></p>
         <ul id="rows"></ul>
-        <p>この画面は閲覧専用です。ブザーは鳴りません。</p>
+        <button id="operations" hidden>機器操作履歴を照会</button>
+        <button id="history">ACK 履歴を照会</button>
+        <div id="events"></div>
+        <p>このブラウザではブザーは鳴りません。</p>
         <small id="updated"></small>
       </section>
       <button id="open" class="primary" hidden>接続する</button>

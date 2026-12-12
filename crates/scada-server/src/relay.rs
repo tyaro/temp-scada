@@ -456,11 +456,35 @@ pub(crate) async fn relay_write(
     request: WriteRequest,
     handle: Option<crate::ack_access::desktop::Handle>,
 ) -> Result<WriteResult, ServerError> {
+    authorized_write(shared, caller, request, Authority::Desktop(handle)).await
+}
+
+pub(crate) enum Authority {
+    Desktop(Option<crate::ack_access::desktop::Handle>),
+    Browser(crate::BrowserOperator),
+}
+impl Authority {
+    async fn check(&self, shared: &Shared, caller: &Caller, user: &str) -> Result<(), ServerError> {
+        match self {
+            Self::Desktop(handle) => {
+                shared
+                    .ack_access
+                    .authorize_write(shared, caller, handle.as_ref(), user)
+                    .await
+            }
+            Self::Browser(browser) => browser.authorize().await,
+        }
+    }
+}
+
+pub(crate) async fn authorized_write(
+    shared: Arc<Shared>,
+    caller: &Caller,
+    request: WriteRequest,
+    handle: Authority,
+) -> Result<WriteResult, ServerError> {
     valid_request(&request)?;
-    shared
-        .ack_access
-        .authorize_write(&shared, caller, handle.as_ref(), &request.user)
-        .await?;
+    handle.check(&shared, caller, &request.user).await?;
     // Refused early, before waiting; checked again under the gate.
     shared.tag_terminal(caller)?;
     shared.running()?;
@@ -488,7 +512,7 @@ async fn section(
     shared: Arc<Shared>,
     caller: Caller,
     request: WriteRequest,
-    handle: Option<crate::ack_access::desktop::Handle>,
+    handle: Authority,
     pass: GatePass,
     started: Instant,
 ) -> Result<WriteResult, ServerError> {
@@ -619,14 +643,7 @@ async fn section(
         }
     };
     let remaining = shared.section_bound().saturating_sub(started.elapsed());
-    match tokio::time::timeout(
-        remaining,
-        shared
-            .ack_access
-            .authorize_write(&shared, &caller, handle.as_ref(), &request.user),
-    )
-    .await
-    {
+    match tokio::time::timeout(remaining, handle.check(&shared, &caller, &request.user)).await {
         Ok(Ok(())) => (),
         Ok(Err(error)) => return close_unsent(pass, error.code, error.message),
         Err(_) => {

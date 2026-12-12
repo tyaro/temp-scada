@@ -1,4 +1,4 @@
-//! Browser-only sessions. No upstream token, desktop handle or project data on the wire.
+//! Browser-only sessions. Never expose upstream tokens or desktop handles.
 use super::*;
 use crate::{
     ack_access::{
@@ -33,14 +33,17 @@ impl Connection {
 
 async fn verify(
     shared: &Shared,
-    action: Action,
+    action: &Action,
     previous: Option<Arc<Person>>,
 ) -> Result<Option<(Arc<Person>, Identity)>, ServerError> {
     let account = match action {
         Action::Login { username, password } => {
             shared
                 .ack_access
-                .browser_login(Login { username, password })
+                .browser_login(Login {
+                    username: username.clone(),
+                    password: password.clone(),
+                })
                 .await?
         }
         _ => match &previous {
@@ -67,22 +70,64 @@ fn permissions(user: &Identity) -> (bool, bool) {
     (privileged || user.operate, privileged || user.alarm_ack)
 }
 
+#[derive(Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct Target {
+    connection: crate::AlarmConnectionId,
+    generation: u64,
+    item: crate::AlarmAckItem,
+}
+
+fn target(
+    row: &crate::MirrorCondition,
+    connection: crate::AlarmConnectionId,
+    generation: u64,
+) -> Option<Target> {
+    use crate::AlarmConditionDisplay::{ActiveUnacked, ReturnedUnacked};
+    let c = &row.condition;
+    if row.ack_mode != "manual" || c.acked || !matches!(c.display, ActiveUnacked | ReturnedUnacked)
+    {
+        return None;
+    }
+    Some(Target {
+        connection,
+        generation,
+        item: crate::AlarmAckItem {
+            id: c.id.clone(),
+            occurrence: c.occurrence.clone()?,
+            recurrence: c.recurrence,
+        },
+    })
+}
+
 fn overview(shared: &Shared) -> Result<serde_json::Value, ServerError> {
     let hub = shared.status()?.hub.state;
     let alarms = shared.browser_alarms()?.map(|snapshot| {
-        let rows: Vec<_> = snapshot.conditions.into_iter()
-            .map(|x| x.condition)
-            .filter(|c| c.display != crate::AlarmConditionDisplay::Normal || c.unavailable.is_some())
-            .map(|c| json!({
-                "name": c.name.unwrap_or(c.id),
-                "state": c.display,
-                "unavailable": c.unavailable.is_some(),
-                "message": c.message,
-                "time": c.occurred_at_ms,
-                "severity": c.severity
-            }))
+        let rows: Vec<_> = snapshot
+            .conditions
+            .iter()
+            .filter(|x| {
+                x.condition.display != crate::AlarmConditionDisplay::Normal
+                    || x.condition.unavailable.is_some()
+            })
+            .map(|x| {
+                let c = &x.condition;
+                json!({
+                    "target": target(x, snapshot.connection_id, snapshot.mirror_generation),
+                    "name": c.name.as_ref().unwrap_or(&c.id),
+                    "state": c.display,
+                    "unavailable": c.unavailable.is_some(),
+                    "message": c.message,
+                    "time": c.occurred_at_ms,
+                    "severity": c.severity
+                })
+            })
             .collect();
-        json!({"engine":snapshot.engine.state,"rows":rows,"storageError":snapshot.engine.store_error.is_some()})
+        json!({
+            "engine": snapshot.engine.state,
+            "rows": rows,
+            "storageError": snapshot.engine.store_error.is_some()
+        })
     });
     Ok(json!({"hub":hub,"alarms":alarms}))
 }
@@ -134,9 +179,148 @@ pub(super) async fn respond(
     // Never hold the session lock while the Hub verifies a password or a live account.
     let verified = tokio::time::timeout(
         Duration::from_secs(8),
-        verify(&shared, action, previous.clone()),
+        verify(&shared, &action, previous.clone()),
     )
     .await;
+    let current = {
+        let state = state.clone();
+        let previous = previous.clone();
+        let shared = shared.clone();
+        let device = device.to_owned();
+        move || {
+            let sessions = state.lock().unwrap();
+            let c = sessions.active.get(&key).ok_or_else(unknown_terminal)?;
+            if c.end <= Instant::now()
+                || c.person.as_ref().map(Arc::as_ptr) != previous.as_ref().map(Arc::as_ptr)
+                || shared.browser_terminal(&device)?.0 != id
+                || shared.browser_policy()? != policy
+            {
+                return Err(unknown_terminal());
+            }
+            Ok(())
+        }
+    };
+    // This public binding only ties a displayed action to its browser session.
+    // It cannot replace either of the two required HttpOnly cookies.
+    let binding = hex(&sha256(&key));
+    if let Action::Operation {
+        binding: shown,
+        command,
+        request,
+    } = action
+    {
+        if binding != shown {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
+        let Some(operations) = shared
+            .browser_view
+            .get()
+            .and_then(|view| view.operations.get())
+        else {
+            return Ok(StatusCode::NOT_FOUND.into_response());
+        };
+        let (user, account) = match &verified {
+            Ok(Ok(Some((person, user)))) if permissions(user).0 => (
+                user.username.clone(),
+                Some((
+                    person.account.clone(),
+                    person.issuer.clone(),
+                    person.sub.clone(),
+                )),
+            ),
+            Ok(Ok(None)) if mode == BrowserMode::FullOperationWithoutLogin => {
+                ("未ログイン".to_owned(), None)
+            }
+            _ => return Ok(StatusCode::FORBIDDEN.into_response()),
+        };
+        current()?;
+        let operator = crate::BrowserOperator {
+            shared: shared.clone(),
+            user,
+            terminal: name,
+            id,
+            current: Arc::new(current),
+            account,
+        };
+        let response = (operations.invoke)(operator.clone(), command, request).await;
+        if !operator.current() {
+            return Ok(unauthorized());
+        }
+        return Ok(match response {
+            Some(v) => Json(v).into_response(),
+            None => StatusCode::BAD_REQUEST.into_response(),
+        });
+    }
+    if let Action::Ack {
+        target: requested,
+        binding: shown,
+    } = action
+    {
+        if !shared.ack_access.runtime_enabled() || shown != binding {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
+        let (actor, sub) = match &verified {
+            Ok(Ok(Some((_, user)))) if permissions(user).1 => {
+                (user.username.as_str(), Some(user.sub.as_str()))
+            }
+            Ok(Ok(None)) if mode == BrowserMode::FullOperationWithoutLogin => ("閲覧者", None),
+            _ => return Ok(StatusCode::FORBIDDEN.into_response()),
+        };
+        let request = crate::AlarmAckRequest {
+            connection_id: requested.connection,
+            items: vec![requested.item.clone()],
+        };
+        let result = shared
+            .ack_access
+            .send_attributed_ack(&shared, request, &name, actor, sub, || {
+                current()?;
+                let live = shared.browser_alarms()?.ok_or_else(unknown_terminal)?;
+                if !live.conditions.iter().any(|row| {
+                    target(row, live.connection_id, live.mirror_generation).as_ref()
+                        == Some(&requested)
+                }) {
+                    return Err(unknown_terminal());
+                }
+                Ok(())
+            })
+            .await?;
+        return Ok(Json(json!({"result":result.results[0].result})).into_response());
+    }
+    if matches!(action, Action::History) {
+        if !matches!(&verified, Ok(Ok(Some(_))))
+            && !(mode == BrowserMode::FullOperationWithoutLogin
+                && matches!(&verified, Ok(Ok(None))))
+        {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
+        current()?;
+        let page = crate::alarm_server::relay::history(
+            &shared,
+            &crate::AlarmHistoryQuery {
+                kind: Some("acked".into()),
+                limit: Some(30),
+                ..Default::default()
+            },
+        )
+        .await?;
+        current()?;
+        shared.alarm_connection_of(page.connection_id)?;
+        let events: Vec<_> = page
+            .events
+            .into_iter()
+            .filter(|e| e.kind == "acked")
+            .map(|e| {
+                json!({
+                    "time": e.wall_time_ms,
+                    "alarm": e.alarm_id,
+                    "actor": e.actor,
+                    "terminal": e.actor_terminal,
+                    "personalId": e.actor_scada_id
+                })
+            })
+            .collect();
+        return Ok(Json(json!({"events":events})).into_response());
+    }
     let mut answer = json!({"state":"registered","mode":mode,"terminalId":id,"name":name});
     let person = match verified {
         Ok(Ok(Some((person, user)))) => {
@@ -154,6 +338,19 @@ pub(super) async fn respond(
             None
         }
     };
+    if answer.get("access").is_some() {
+        answer["ackAvailable"] = json!(shared.ack_access.runtime_enabled());
+        if answer["access"]["operate"] == true {
+            if let Some(operations) = shared
+                .browser_view
+                .get()
+                .and_then(|view| view.operations.get())
+            {
+                answer["operationDigest"] = json!(operations.digest);
+            }
+        }
+        answer["binding"] = json!(binding);
+    }
     let allowed = answer.get("access").is_some();
     if allowed && !project {
         answer["overview"] = overview(&shared)?;
@@ -186,6 +383,9 @@ pub(super) async fn respond(
         // Rotate on login, keeping the original connection deadline.
         let token = secret()?;
         let end = c.end;
+        if answer.get("binding").is_some() {
+            answer["binding"] = json!(hex(&sha256(&sha256(token.as_bytes()))));
+        }
         sessions.active.remove(&key);
         sessions.active.insert(
             sha256(token.as_bytes()),

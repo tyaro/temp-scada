@@ -61,6 +61,15 @@ pub trait WriteRelay: Send + Sync + 'static {
     fn check(&self, request: CheckWrite) -> CheckFuture;
 }
 
+impl WriteRelay for scada_server::BrowserOperator {
+    fn write(&self, request: WriteRequest) -> RelayFuture {
+        let operator = self.clone();
+        Box::pin(async move { operator.relay(request).await })
+    }
+    fn check(&self, request: CheckWrite) -> CheckFuture {
+        WriteRelay::check(&self.reader(), request)
+    }
+}
 impl WriteRelay for TerminalClient {
     fn write_as(&self, request: WriteRequest, handle: Option<Handle>) -> RelayFuture {
         match (self, handle) {

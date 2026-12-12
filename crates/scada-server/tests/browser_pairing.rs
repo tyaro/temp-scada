@@ -17,14 +17,19 @@ struct Login;
 struct Reader {
     checks: std::sync::atomic::AtomicUsize,
     temporary: bool,
+    editor: bool,
 }
 impl Issuer for Login {
+    fn runtime_ack_enabled(&self) -> bool {
+        true
+    }
     fn login<'a>(&'a self, name: &'a str, password: &'a str) -> Check<'a, Arc<dyn Account>> {
         Box::pin(async move {
-            if matches!(name, "reader" | "temporary") && password == "fixture" {
+            if matches!(name, "reader" | "temporary" | "editor") && password == "fixture" {
                 Ok(Arc::new(Reader {
                     checks: Default::default(),
                     temporary: name == "temporary",
+                    editor: name == "editor",
                 }) as Arc<dyn Account>)
             } else {
                 Err(ServerError::new(ErrorCode::AlarmLoginFailed, "denied"))
@@ -46,8 +51,8 @@ impl Account for Reader {
             Ok(Identity {
                 issuer: "test".into(),
                 sub: "test-id".into(),
-                username: "reader".into(),
-                role: "viewer".into(),
+                username: if self.editor { "editor" } else { "reader" }.into(),
+                role: if self.editor { "editor" } else { "viewer" }.into(),
                 display_name: String::new(),
                 operate: false,
                 alarm_ack: false,
@@ -84,6 +89,7 @@ fn install_view(core: &ServerCore) {
             let value = match b["slotName"].as_str().unwrap() {
                 "pv" => 72.4,
                 "sv" => 80.0,
+                "mode" => 2.0,
                 _ => 0.0,
             };
             row["reading"] = json!({"state":"resolved","quality":"good","value":{"type":"number","value":value}});
@@ -126,7 +132,14 @@ async fn chromium_terminal_registration() {
         HUB_A,
     };
     let fake = FakeAlarmServer::default();
-    fake.connection(vec![snapshot(HUB_A, 7, "s1", 40, 12)]);
+    let mut step = snapshot(HUB_A, 7, "s1", 40, 12);
+    if let support::alarm::Step::Send(ref mut data) = step {
+        data["conditions"][0]["id"] = serde_json::json!("a2");
+        data["conditions"][0]["occurrence"] = serde_json::json!("o2");
+        data["conditions"][0]["name"] = serde_json::json!("I8 Trip");
+    }
+    fake.connection(vec![step]);
+    fake.answer("/api/v1/alarms/ack",200,serde_json::json!({"results":[{"id":"a2","occurrence":"o2","recurrence":0,"result":"accepted"}]}));
     let hub = MockReader::connected();
     core.set_hub_reader(Some(hub.reader()));
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -141,6 +154,40 @@ async fn chromium_terminal_registration() {
     core.set_alarm_source(scada_server::AlarmSource::AlarmServer)
         .unwrap();
     install_view(&core);
+    use scada_server::BrowserCommand;
+    use serde_json::json;
+    let records = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let installed = core.install_browser_operations("a".repeat(64), move |op, cmd, request| {
+        let records = records.clone();
+        async move {
+            assert_eq!(op.record_name(), "editor（[Web] Panel 1）");
+            Some(match cmd {
+                BrowserCommand::View => json!({
+                    "projectId": "0199f900-0000-7000-8000-000000000001",
+                    "projectDigest": "a".repeat(64),
+                    "phase": "operational",
+                    "blocked": null,
+                    "slots": [{"slot":"sv","latest":null}]
+                }),
+                BrowserCommand::Write => {
+                    assert_eq!(request["slotName"], "sv");
+                    assert_eq!(request["expectedValue"].as_f64(), Some(81.0));
+                    records.lock().unwrap().push(json!({
+                        "requestedAtMs": 1000, "user": op.record_name(),
+                        "equipmentCode": "TIC-01", "slot": request["slotName"],
+                        "input": request["input"], "outcome": "ok"
+                    }));
+                    json!({"outcome":"ok","unrecorded":false})
+                }
+                BrowserCommand::History => {
+                    let rows = records.lock().unwrap();
+                    assert_eq!(rows.len(), 1);
+                    json!({"rows": *rows})
+                }
+            })
+        }
+    });
+    assert!(installed);
     let (listener, _) = serve_lan(&core).await;
     let file: serde_json::Value =
         serde_json::from_slice(&std::fs::read(profile.path().join(LAN_CERTIFICATE_FILE)).unwrap())
@@ -176,7 +223,15 @@ async fn chromium_terminal_registration() {
     }
     assert!(result.unwrap().success());
     assert_eq!(core.terminals().unwrap().len(), 1);
-    assert!(fake.relayed().is_empty());
+    let calls = fake.relayed();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].path, "/api/v1/alarms/ack");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&calls[0].body).unwrap(),
+        serde_json::json!({
+            "items":[{"id":"a2","occurrence":"o2","recurrence":0}],"actor":"editor","actorId":"test-id","terminal":"[Web] Panel 1"
+        })
+    );
     drop(listener);
     core.stop();
 }

@@ -238,6 +238,9 @@ pub(crate) fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
+mod browser;
+pub(crate) use browser::install_browser_operations;
+
 /// The real clock and the process's mode (fixed for the run).
 struct HostEnv {
     runtime: bool,

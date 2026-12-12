@@ -125,6 +125,16 @@ enum Action {
     Status,
     Project,
     Monitor,
+    Ack {
+        target: operator::Target,
+        binding: String,
+    },
+    History,
+    Operation {
+        binding: String,
+        command: crate::BrowserCommand,
+        request: serde_json::Value,
+    },
     Login {
         username: String,
         password: crate::AlarmPassword,
@@ -185,7 +195,14 @@ async fn command(
     };
     if matches!(
         action,
-        Action::Open | Action::Status | Action::Monitor | Action::Project | Action::Login { .. }
+        Action::Ack { .. }
+            | Action::Operation { .. }
+            | Action::History
+            | Action::Open
+            | Action::Status
+            | Action::Monitor
+            | Action::Project
+            | Action::Login { .. }
     ) {
         return operator::respond(shared, state, headers, action).await;
     }
@@ -284,6 +301,9 @@ async fn command(
         }
         Action::Open
         | Action::Status
+        | Action::Ack { .. }
+        | Action::Operation { .. }
+        | Action::History
         | Action::Monitor
         | Action::Project
         | Action::Login { .. } => unreachable!(),

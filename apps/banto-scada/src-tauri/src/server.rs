@@ -285,6 +285,18 @@ impl ServerHost {
         }
     }
 
+    pub(crate) async fn install_browser_operations(
+        &self,
+        startup: &crate::runtime::StartupProject,
+        operations: &crate::operation::OperationState,
+        auth: &crate::auth::AuthState,
+        native: &crate::NativeHost,
+    ) {
+        if let Some(core) = self.host.read().await.as_ref().and_then(EmbeddedHost::core) {
+            crate::operation::install_browser_operations(core, startup, operations, auth, native);
+        }
+    }
+
     pub(crate) async fn install_browser_view(
         &self,
         project: Vec<u8>,

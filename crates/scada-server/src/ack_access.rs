@@ -134,7 +134,7 @@ impl Access {
             .login(&input.username, &input.password.0)
             .await
     }
-    fn runtime_enabled(&self) -> bool {
+    pub(crate) fn runtime_enabled(&self) -> bool {
         self.policy
             .get()
             .is_some_and(|p| p.issuer.runtime_ack_enabled())
@@ -300,6 +300,24 @@ impl Access {
         actor_id: Option<&str>,
         check: impl FnOnce() -> Result<(), ServerError> + Send,
     ) -> Result<AlarmAckAnswer, ServerError> {
+        // The issuer check may have waited. Re-read all three bindings.
+        let terminal = match id {
+            Some(id) => shared.ack_terminal(id)?,
+            None => shared.embedded_ack_name(),
+        };
+        self.send_attributed_ack(shared, req, &terminal, actor, actor_id, check)
+            .await
+    }
+
+    pub(crate) async fn send_attributed_ack(
+        &self,
+        shared: &Shared,
+        req: AlarmAckRequest,
+        terminal: &str,
+        actor: &str,
+        actor_id: Option<&str>,
+        check: impl FnOnce() -> Result<(), ServerError> + Send,
+    ) -> Result<AlarmAckAnswer, ServerError> {
         let cid = req.connection_id;
         if !(1..=MAX_ACK_ITEMS).contains(&req.items.len())
             || !label(actor)
@@ -309,12 +327,7 @@ impl Access {
         {
             return Err(permission_denied());
         }
-        // The issuer check may have waited. Re-read all three bindings.
-        let terminal = match id {
-            Some(id) => shared.ack_terminal(id)?,
-            None => shared.embedded_ack_name(),
-        };
-        if !label(&terminal) {
+        if !label(terminal) {
             return Err(permission_denied());
         }
         let mut body = serde_json::json!({

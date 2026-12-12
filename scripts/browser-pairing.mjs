@@ -13,6 +13,7 @@ const browser = await chromium.launch({
 });
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 760 } });
+  page.setDefaultTimeout(6500);
   page.on("pageerror", (e) => console.error(e.message));
 
   await page.goto(base + "/browser");
@@ -57,7 +58,39 @@ try {
   await page.getByRole("button", { name: "ログイン", exact: true }).click();
   await expect(page.getByText(/reader.*ReadOnly/)).toBeVisible();
   await expect(page.locator("#alarms")).toContainText("監視中");
-  await expect(page.locator("#rows")).toContainText("a1　未確認（発生中）");
+  await expect(page.locator("#rows")).toContainText(
+    "I8 Trip　未確認（発生中）",
+  );
+  const ack = page.getByRole("button", { name: "I8 Trip を ACK" });
+  await expect(ack).toHaveCount(0);
+  const attempt = () =>
+    page.evaluate(async () => {
+      async function send(body) {
+        return fetch("/api/v1/browser", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      }
+      const { binding, overview } = await (
+        await send({ action: "status" })
+      ).json();
+      const target = overview.alarms.rows[0].target;
+      return [
+        (await send({ action: "ack", binding, target })).status,
+        (
+          await send({
+            action: "operation",
+            binding,
+            command: "write",
+            request: {},
+          })
+        ).status,
+      ];
+    });
+  expect(await attempt()).toEqual([403, 403]);
+  await page.getByText("ACK 履歴を照会").click();
+  await expect(page.locator("#events")).toContainText("op1");
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.getByText("工程図を開く").click();
   const tic = page.locator(
@@ -127,6 +160,36 @@ try {
   await expect(page.locator("#rows")).toBeEmpty();
   await expect(popup).toHaveCount(0);
   await expect(tic).toHaveCount(0);
+  await page.getByLabel("利用者名").fill("editor");
+  await page.getByLabel("パスワード").fill("fixture");
+  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await ack.click();
+  await expect(page.locator("#result")).toContainText("ACK を受け付けました");
+  await page.getByText("工程図を開く").click();
+  await tic.click();
+  await popup
+    .locator('[data-faceplate-number="sv"]')
+    .getByRole("button", { expanded: false })
+    .click();
+  const sv = popup.locator("[data-operation-slot='sv']");
+  await expect(sv.getByRole("textbox")).toBeEnabled();
+  await sv.getByRole("textbox").fill("81");
+  await sv.getByRole("button", { name: "設定", exact: true }).click();
+  const sent = page.waitForResponse(
+    (r) => r.request().postData()?.includes('"command":"write"'),
+    { timeout: 5000 },
+  );
+  await page
+    .getByRole("dialog", { name: "操作の確認" })
+    .getByRole("button", { name: "実行" })
+    .click();
+  expect((await sent).status()).toBe(200);
+  await page.keyboard.press("Escape");
+  await page.getByText("監視一覧へ戻る").click();
+  await page.locator("#operations").click();
+  await expect(page.locator("#events")).toContainText(
+    "editor（[Web] Panel 1） ／ TIC-01 ／ sv ／ 81 ／ 書込みました",
+  );
 } finally {
   await browser.close();
 }

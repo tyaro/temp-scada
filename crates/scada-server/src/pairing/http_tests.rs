@@ -537,8 +537,32 @@ async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
         json!({"username":null,"operate":true,"ack":true})
     );
     assert!(data["overview"].is_object());
+    assert!(
+        core.install_browser_operations("a".repeat(64), |op, cmd, _| async move {
+            assert!(matches!(cmd, crate::BrowserCommand::Write));
+            Some(json!(op.record_name()))
+        })
+    );
+    let cookies = format!("{device}; {new_session}");
+    let mut write = json!({"action":"operation","binding":"stale","command":"write","request":{}});
+    assert_eq!(
+        call(write.clone(), &cookies).send().await.unwrap().status(),
+        403
+    );
+    write["binding"] = data["binding"].clone();
+    assert_eq!(
+        call(write.clone(), &cookies)
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap(),
+        "未ログイン（[Web] Panel）"
+    );
     core.set_browser_mode(core.service_id(), crate::BrowserMode::LoginRequired)
         .unwrap();
+    assert_eq!(call(write, &cookies).send().await.unwrap().status(), 401);
     core.set_browser_mode(
         core.service_id(),
         crate::BrowserMode::FullOperationWithoutLogin,

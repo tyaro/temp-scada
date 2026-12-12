@@ -34,16 +34,43 @@ function loadStyle() {
     document.head.append(link);
   });
 }
+let operationDigest;
+function operate(binding, command, request) {
+  return call("operation", { binding, command, request }).then((reply) => {
+    if (!reply || binding !== activeBinding) throw new Error();
+    return reply;
+  });
+}
 async function openDiagram() {
+  const binding = activeBinding;
+  const access = operationDigest
+    ? {
+        digest: operationDigest,
+        invoke: (command, args) => {
+          if (command !== "operation_view" && command !== "operation_write")
+            throw new Error();
+          return operate(
+            binding,
+            command === "operation_view" ? "view" : "write",
+            args.request,
+          );
+        },
+      }
+    : undefined;
   const [module, file] = await Promise.all([
     import("/browser/operator.js"),
     call("project"),
     (stylesheet ??= loadStyle()),
   ]);
   if (!file) throw new Error();
-  operator = await module.open(find("#canvas"), file, (message) => {
-    find("#diagram-notice").textContent = message;
-  });
+  operator = await module.open(
+    find("#canvas"),
+    file,
+    (message) => {
+      find("#diagram-notice").textContent = message;
+    },
+    access,
+  );
 }
 find("#back").onclick = () => {
   closeDiagram();
@@ -51,7 +78,100 @@ find("#back").onclick = () => {
 };
 find("#picker").onclick = (event) => operator?.picker(event.currentTarget);
 view.onclick = () => run("view");
-function monitor({ access, overview: status }) {
+let activeBinding;
+function resetHistory() {
+  find("#result").textContent = "";
+  find("#events").replaceChildren();
+}
+function renderHistory(events) {
+  const list = find("#events");
+  list.replaceChildren();
+  if (!events.length) list.textContent = "ACK 履歴はありません。";
+  for (const e of events) {
+    const entry = document.createElement("p");
+    entry.textContent = [
+      new Date(e.time).toLocaleString("ja-JP"),
+      e.alarm,
+      e.actor,
+      e.personalId,
+      e.terminal,
+    ]
+      .filter(Boolean)
+      .join(" ／ ");
+    list.append(entry);
+  }
+}
+async function alarmAction(action, fields) {
+  clearTimeout(timer);
+  for (const button of document.querySelectorAll("main button"))
+    button.disabled = true;
+  const result = find("#result");
+  result.textContent = action === "ack" ? "ACK を送信中…" : "履歴を照会中…";
+  try {
+    if (action === "operations") {
+      const [{ outcomeText }, history] = await Promise.all([
+        import("/browser/operator.js"),
+        operate(activeBinding, "history", {}),
+      ]);
+      const list = find("#events");
+      list.replaceChildren();
+      result.textContent = "機器操作履歴（最新30件まで）";
+      if (!history.rows.length) list.textContent = "操作履歴はありません。";
+      for (const row of history.rows) {
+        const entry = document.createElement("p");
+        entry.textContent = [
+          new Date(row.requestedAtMs).toLocaleString("ja-JP"),
+          row.user,
+          row.equipmentCode ?? row.equipmentId,
+          row.slot,
+          row.input ?? JSON.stringify(row.value),
+          row.outcome ? outcomeText(row.outcome) : "結果未確定",
+        ].join(" ／ ");
+        list.append(entry);
+      }
+    } else {
+      const reply = await call(action, fields);
+      if (!reply) throw new Error();
+      if (action === "history") {
+        renderHistory(reply.events);
+        result.textContent = "ACK 履歴（最新30件まで）";
+      } else {
+        find("#events").replaceChildren();
+        result.textContent =
+          {
+            accepted: "ACK を受け付けました。",
+            already_acknowledged: "確認済みです。",
+            other_occurrence: "発報が変わりました。",
+            store_error: "履歴を保存できませんでした。",
+          }[reply.result] ??
+          "ACK の成立を確認できません。履歴を照会してください。";
+      }
+    }
+  } catch {
+    find("#events").replaceChildren();
+    result.textContent =
+      action === "ack"
+        ? "ACK の成立を確認できません。履歴を照会してください。"
+        : "履歴を取得できません。";
+  }
+  await run("refresh");
+}
+find("#operations").onclick = () => alarmAction("operations");
+find("#history").onclick = () => alarmAction("history");
+function monitor({
+  access,
+  binding,
+  operationDigest: digest,
+  ackAvailable,
+  overview: status,
+}) {
+  if (activeBinding !== binding || operationDigest !== digest) {
+    closeDiagram();
+    resetHistory();
+  }
+  operationDigest = digest;
+  find("#operations").hidden = !digest;
+  activeBinding = binding;
   overview.hidden = false;
   const grants = [
     access.operate && "機器操作",
@@ -101,6 +221,13 @@ function monitor({ access, overview: status }) {
         .filter(Boolean)
         .join(" ／ "),
     );
+    if (access.ack && ackAvailable && binding && row.target) {
+      const ack = document.createElement("button");
+      ack.textContent = "ACK";
+      ack.setAttribute("aria-label", row.name + " を ACK");
+      ack.onclick = () => alarmAction("ack", { target: row.target, binding });
+      item.append(ack);
+    }
     rows.append(item);
   }
   find("#updated").textContent =
@@ -112,6 +239,7 @@ function show(text, element) {
   find("#message").textContent = text;
   if (element !== logout) {
     closeDiagram();
+    resetHistory();
     login.reset();
   }
   for (const selector of [
@@ -131,7 +259,9 @@ async function call(action, fields = {}) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, ...fields }),
     redirect: "error",
-    signal: AbortSignal.timeout(10000),
+    signal: AbortSignal.timeout(
+      action === "operation" && fields.command === "write" ? 60000 : 10000,
+    ),
   });
   if (response.status === 401) return null;
   if (!response.ok) throw new Error();
@@ -175,6 +305,7 @@ async function run(action, fields) {
               : ""),
         logout,
       );
+      if (!data.access) resetHistory();
       login.hidden = !!data.access;
       find("h1").textContent = data.access ? "運転監視" : "個人ログイン";
       if (data.access) {
@@ -186,7 +317,7 @@ async function run(action, fields) {
           find("#diagram-info").textContent = [
             data.name,
             data.access.username ?? "ログインなし・全操作可",
-            "閲覧専用",
+            operationDigest ? "機器操作可" : "閲覧専用",
             data.display ? find("#updated").textContent : "読取情報なし",
           ].join(" ／ ");
           find("main").hidden = true;

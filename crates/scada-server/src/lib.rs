@@ -36,6 +36,7 @@ mod alarm_setting;
 mod browser_mode;
 mod browser_view;
 pub use browser_mode::BrowserMode;
+pub use browser_view::{BrowserCommand, BrowserOperator};
 mod api;
 mod client;
 mod core;

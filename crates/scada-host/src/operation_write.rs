@@ -184,6 +184,10 @@ pub const MAX_OPERATOR_CHARS: usize = 128;
 /// What the host supplies besides auth and the record: the clock and the
 /// terminal's mode, read at §4-2 and again at §4-8.
 pub trait OperationEnv: Send + Sync + 'static {
+    /// A server-issued browser request is independent of the desktop login.
+    fn browser(&self) -> Option<&scada_server::BrowserOperator> {
+        None
+    }
     fn now_ms(&self) -> i64;
     /// Whether the terminal runs in Runtime mode now (§4-2 `not_runtime`).
     fn is_runtime(&self) -> bool;
@@ -582,6 +586,23 @@ async fn admission(env: &dyn OperationEnv, auth: Option<&AuthHost>) -> Admission
     let phase = auth.phase().await;
     if !env.is_runtime() {
         return refused(Some(phase), None, reason::NOT_RUNTIME);
+    }
+    if let Some(browser) = env.browser() {
+        let user = Some(browser.record_name());
+        if !matches!(phase, AuthPhase::Initializing | AuthPhase::Operational) {
+            return refused(Some(phase), user, reason::PHASE_UNAVAILABLE);
+        }
+        if !browser.current() {
+            return refused(Some(phase), user, reason::AUTH_CHANGED);
+        }
+        return Admission {
+            phase: Some(phase),
+            user,
+            result: Ok(Admitted {
+                phase,
+                session: None,
+            }),
+        };
     }
     let Ok(session) = auth.auth().current().await else {
         return refused(Some(phase), None, reason::AUTH_UNAVAILABLE);
@@ -1011,6 +1032,10 @@ async fn recheck(
     }
     if env.project_changed(project_digest) {
         return Err(reason::PROJECT_CHANGED);
+    }
+    if let Some(browser) = env.browser() {
+        // The server also checks the live account under the write gate.
+        return browser.current().then_some(()).ok_or(reason::AUTH_CHANGED);
     }
     match auth.auth().current().await {
         Ok(session) if session == admitted.session => {}
