@@ -220,7 +220,7 @@ fn embedded_runtime() {
     );
 }
 
-// Exercise the same reveal operation as the tray menu without driving Explorer.
+// Automatic tests request a reveal. In the attended test only observe it.
 fn watch_tray(app: tauri::AppHandle, root: PathBuf) {
     tauri::async_runtime::spawn(async move {
         let mut hidden = false;
@@ -241,7 +241,9 @@ fn watch_tray(app: tauri::AppHandle, root: PathBuf) {
                 opening = true;
                 crate::close::show_window(&app, "runtime");
             }
-            if opening && window.is_visible().ok() == Some(true) {
+            if (opening || (hidden && std::env::var_os("I8_ATTENDED").is_some()))
+                && window.is_visible().ok() == Some(true)
+            {
                 fs::write(root.join("restored"), "").unwrap();
                 return;
             }

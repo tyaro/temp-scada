@@ -137,11 +137,14 @@ export async function embedded(p, peerReady, signal, tray) {
   const v = await view(p);
   await peerReady("ready");
   if (tray) await tray.hide();
+  // Do not sound the alarm while waiting for a person to find the tray icon.
+  if (tray?.attended) await tray.restore();
   signal("raise");
   await peerReady("silent");
-  if (tray) await tray.restore();
+  if (tray && !tray.attended) await tray.restore();
   await active(v);
   await v.buzzer.filter({ hasText: "鳴っています" }).waitFor();
+  if (tray?.attended) await delay(3000);
   await v.dialog
     .getByRole("button", { name: "ブザー停止", exact: true })
     .click();

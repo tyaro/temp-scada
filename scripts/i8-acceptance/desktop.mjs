@@ -119,6 +119,17 @@ if (process.argv.includes("--pack-peer")) {
 }
 const signal = (name) => writeFileSync(join(root, name), "", { flag: "wx" });
 const env = { ...process.env, I8_DESKTOP: root };
+const attended = process.argv.includes("--attended");
+delete env.I8_ATTENDED;
+if (attended) {
+  if (
+    ["--wifi", "--editors", "--tray", "--pending"].some((arg) =>
+      process.argv.includes(arg),
+    )
+  )
+    throw Error("use --attended separately on loopback");
+  env.I8_ATTENDED = "1";
+}
 const pending = process.argv.includes("--pending");
 delete env.I8_PENDING;
 if (pending) {
@@ -138,7 +149,7 @@ if (editors) {
   env.I8_EDITORS = "1";
   prepareEditors(root, project);
 }
-const tray = process.argv.includes("--tray");
+const tray = attended || process.argv.includes("--tray");
 const dual = pending || tray || process.argv.includes("--dual");
 const wifi = process.argv.includes("--wifi");
 delete env.I8_EMBEDDED_EXE;
@@ -408,6 +419,7 @@ async function runtime() {
       name: "他の端末へ server を提供中",
     });
     const trayActions = {
+      attended,
       async hide() {
         closeWindow(pid, desktop);
         await expect(prompt).toContainText("つながらなくなります", {
@@ -427,6 +439,16 @@ async function runtime() {
         );
       },
       async restore() {
+        if (attended) {
+          console.log(
+            "WAIT 通知領域の「temp-scada: 他の端末へ server を提供中」を左クリックしてください。復元後に試験ブザーが鳴ります。",
+          );
+          await waitFile("restored");
+          console.log(
+            "PASS embedded window visible again without automatic restore",
+          );
+          return;
+        }
         signal("restore");
         await waitFile("restored");
         console.log(
