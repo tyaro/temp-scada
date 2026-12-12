@@ -10,32 +10,39 @@ if ($LASTEXITCODE -ne 0 -or $changes) { throw "Expected a clean banto-industrial
 $dir = "$scada/target/i8-acceptance"
 $tests = "$ind/apps/banto-alarm-server/core/tests"
 New-Item -ItemType Directory -Force "$dir/src" | Out-Null
-$manifest = (Get-Content -Raw "$PSScriptRoot/Cargo.toml.in").Replace('@SCADA@',$scada).Replace('@IND@',$ind)
-Set-Content -Encoding utf8NoBOM "$dir/Cargo.toml" $manifest
-if (!(Test-Path "$dir/Cargo.lock")) { Copy-Item "$ind/Cargo.lock" "$dir/Cargo.lock" }
-# Plant is private to this test. Compile our case in its module, retaining
-# the original common fixture and pointing sqlx at the original migrations.
-$plant = Get-Content -Raw "$tests/e2e_plc_sim.rs"
-$plant = $plant.Replace('mod common;', "#[path = `"$tests/common/mod.rs`"] mod common;")
-$migrations = [IO.Path]::GetRelativePath($dir, "$ind/apps/banto-hub/core/migrations-sqlite").Replace([char]92,[char]47)
-$issuer = (Get-Content -Raw "$tests/issuer/mod.rs").Replace('../../banto-hub/core/migrations-sqlite',$migrations)
-Set-Content -Encoding utf8NoBOM "$dir/src/issuer.rs" $issuer
-Set-Content -Encoding utf8NoBOM "$dir/src/lib.rs" ("#![cfg(test)]`n" + $plant + "`n" + (Get-Content -Raw "$PSScriptRoot/acceptance.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/recovery.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/desktop.rs"))
-if ($BuildPeer) {
-    New-Item -ItemType Directory -Force "$dir/src/bin" | Out-Null
-    Copy-Item "$PSScriptRoot/peer.rs" "$dir/src/bin/i8-peer.rs"
-    cargo build --offline --manifest-path "$dir/Cargo.toml" --bin i8-peer -j 4
+# Cargo releases its build lock before running the test executable. Hold
+# a separate lock through staging and execution to avoid Windows LNK1104.
+$lock = [IO.File]::Open("$dir/run.lock", 'OpenOrCreate', 'ReadWrite', 'None')
+try {
+    $manifest = (Get-Content -Raw "$PSScriptRoot/Cargo.toml.in").Replace('@SCADA@',$scada).Replace('@IND@',$ind)
+    Set-Content -Encoding utf8NoBOM "$dir/Cargo.toml" $manifest
+    if (!(Test-Path "$dir/Cargo.lock")) { Copy-Item "$ind/Cargo.lock" "$dir/Cargo.lock" }
+    # Plant is private to this test. Compile our case in its module, retaining
+    # the original common fixture and pointing sqlx at the original migrations.
+    $plant = Get-Content -Raw "$tests/e2e_plc_sim.rs"
+    $plant = $plant.Replace('mod common;', "#[path = `"$tests/common/mod.rs`"] mod common;")
+    $migrations = [IO.Path]::GetRelativePath($dir, "$ind/apps/banto-hub/core/migrations-sqlite").Replace([char]92,[char]47)
+    $issuer = (Get-Content -Raw "$tests/issuer/mod.rs").Replace('../../banto-hub/core/migrations-sqlite',$migrations)
+    Set-Content -Encoding utf8NoBOM "$dir/src/issuer.rs" $issuer
+    Set-Content -Encoding utf8NoBOM "$dir/src/lib.rs" ("#![cfg(test)]`n" + $plant + "`n" + (Get-Content -Raw "$PSScriptRoot/acceptance.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/recovery.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/desktop.rs") + "`n" + (Get-Content -Raw "$PSScriptRoot/definitions.rs"))
+    if ($BuildPeer) {
+        New-Item -ItemType Directory -Force "$dir/src/bin" | Out-Null
+        Copy-Item "$PSScriptRoot/peer.rs" "$dir/src/bin/i8-peer.rs"
+        cargo build --offline --manifest-path "$dir/Cargo.toml" --bin i8-peer -j 4
+        exit $LASTEXITCODE
+    }
+    $argsList = @('test','--offline','--manifest-path',"$dir/Cargo.toml",'--lib','-j','4')
+    if ($BuildOnly) { $argsList += '--no-run' }
+    if ($Desktop) {
+        if ($ListenIP -or $PeerIP -or !$env:I8_DESKTOP) { throw "Use desktop.mjs for the isolated desktop test" }
+        cargo @argsList -- --exact --ignored --nocapture i8_desktop_acceptance
+    } elseif ($ListenIP -and $PeerIP) {
+        $env:I8_LISTEN = $ListenIP
+        $env:I8_PEER = $PeerIP
+        cargo @argsList -- --exact --ignored --nocapture i8_lan_acceptance
+    } elseif ($ListenIP -or $PeerIP) { throw "Specify both addresses" }
+    else { cargo @argsList -- --exact i8_scada_acceptance i8_recovery_acceptance i8_definition_acceptance --test-threads=1 }
     exit $LASTEXITCODE
+} finally {
+    $lock.Dispose()
 }
-$argsList = @('test','--offline','--manifest-path',"$dir/Cargo.toml",'--lib','-j','4')
-if ($BuildOnly) { $argsList += '--no-run' }
-if ($Desktop) {
-    if ($ListenIP -or $PeerIP -or !$env:I8_DESKTOP) { throw "Use desktop.mjs for the isolated desktop test" }
-    cargo @argsList -- --exact --ignored --nocapture i8_desktop_acceptance
-} elseif ($ListenIP -and $PeerIP) {
-    $env:I8_LISTEN = $ListenIP
-    $env:I8_PEER = $PeerIP
-    cargo @argsList -- --exact --ignored --nocapture i8_lan_acceptance
-} elseif ($ListenIP -or $PeerIP) { throw "Specify both addresses" }
-else { cargo @argsList -- --exact i8_scada_acceptance i8_recovery_acceptance --test-threads=1 }
-exit $LASTEXITCODE

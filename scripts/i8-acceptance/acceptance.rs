@@ -183,6 +183,7 @@ enum Scenario {
     Loopback,
     Recovery,
     Desktop,
+    Definitions,
     Lan(std::net::Ipv4Addr, std::net::Ipv4Addr),
 }
 
@@ -277,6 +278,14 @@ async fn exercise(scenario: Scenario) {
             key["key"].as_str().unwrap(),
         )
         .unwrap();
+    if matches!(scenario, Scenario::Definitions) {
+        apply_definitions(&plant, &core, cid).await;
+        drop(listener);
+        core.stop();
+        issuer_task.abort();
+        plant.shutdown().await;
+        return;
+    }
     if matches!(scenario, Scenario::Desktop) {
         core.set_alarm_source(scada_server::AlarmSource::AlarmServer)
             .unwrap();

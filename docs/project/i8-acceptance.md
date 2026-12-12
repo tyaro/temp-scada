@@ -8,7 +8,7 @@ PowerShell 7、Rust、取得済みの Cargo 依存と、作業ツリーがクリ
 pwsh -NoProfile -File scripts/i8-acceptance/run.ps1
 ```
 
-別の場所なら同じドライブのチェックアウトを `-Industrial` で指定する。`-BuildOnly` はコンパイルまで。上流の非公開テスト用 Plant と同じモジュールに試験を組み込み、`target/i8-acceptance` でオフラインビルドする。上流のソースは変更しない。合格時は `i8_scada_acceptance` と `i8_recovery_acceptance` が各 1 件成功する。
+別の場所なら同じドライブのチェックアウトを `-Industrial` で指定する。`-BuildOnly` はコンパイルまで。上流の非公開テスト用 Plant と同じモジュールに試験を組み込み、`target/i8-acceptance` でオフラインビルドする。上流のソースは変更しない。合格時は `i8_scada_acceptance`、`i8_recovery_acceptance`、`i8_definition_acceptance` が各 1 件成功する。Windows では実行中の試験用 exe を再ビルドできないため、同じチェックアウトの試験は 1 つずつ起動する。同時に起動すると後から来た処理が `run.lock` の取得時に中止する。
 
 模擬 PLC、Hub、警報サーバー、Banto v13 の発行元、SCADA、登録端末をループバックで接続する。発行元の HTTPS は試験用ルーターで提供し、参加資格情報は test-support でメモリに渡す。DB は一時領域に置き、OS の資格情報ストアや稼働サービスを使わない。
 
@@ -64,3 +64,11 @@ node scripts/i8-acceptance/desktop.mjs
 - `desktop.rs` は I8g の模擬 PLC・Hub・警報サーバー・発行元・scada-server を同一 PC 内で起動する。端末は試験専用の登録名でペアリングし、照合番号と接続元を照合する。登録鍵は試験プロセスのメモリにだけ保持する。試験用の待受はループバックに限定する。
 - `desktop_acceptance.rs` はホストの起動時に試験用の鍵ストアを渡す。製品の Runtime 画面で `examples/process.project.json` を開き、Playwright が実 WebView2 の一覧、確認者のログイン、ACK、履歴を操作する。履歴の確認者・申告端末と、配信の発行元 sub を照合する。
 - scada-server の試験用待受を閉じ、切断の表示を確認してから別の回を発報させる。元のアドレスで再開し、端末が自動で再接続して新しい未確認の回を表示することを確認する。通常の Windows サービスの停止や実ネットワークの遮断は行わない。
+
+## P6b-6 定義の適用と競合（I8l、2026-12-13）
+
+標準の `run.ps1` で `definitions.rs` を実行する。内蔵クライアントから試験用警報サーバーへ接続し、次を一時 DB で確認した。Editor の複数窓を使う操作は別途確認する。
+
+- 暫定 Engine を使っている間は定義を適用できない。管理者でも `alarm.define` がない場合は拒否される。
+- 権限がある 2 人が同じ版を基に編集する。1 人目が警報名を変更した後、古い ETag で 2 人目が送る変更は HTTP 412 になる。現行版を再適用しても変更はない。
+- 別の Project による通常の適用は `other_project` で拒否される。引き継ぎ元と ETag を指定して引き継いだ後、再読込した Project ID、hash、定義が一致する。
