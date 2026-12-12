@@ -20,6 +20,7 @@ pub mod recording_control;
 pub mod recording_epoch;
 pub mod recording_gate;
 pub mod recording_runtime;
+pub mod shared_identity;
 mod user_admin;
 
 use std::fs;

@@ -1,5 +1,7 @@
 # Runtime mode の設計（O0、#279）
 
+I8（2026-12-12）で本文の操作権限 `equipment.operate` は `scada.equipment.operate` に改名した。旧名の付与は引き継がない。[現在の認証範囲](access-policy.md)を参照。
+
 状態: **設計（2026-11-19 ユーザー承認）**。2026-11-19 作成、Fable の通しレビュー 18 件と Codex P2 1 件を反映。§10 の確認事項 11 件は同日、すべて推奨のままと回答を得た。[段階3 運転操作の設計](operation-stage3-design.md)の O0 で、Issue [#279](https://github.com/tyaro/temp-scada/issues/279) の範囲を具体化する。実装は O0a（host）から進める。
 
 ## 1. 目的と範囲

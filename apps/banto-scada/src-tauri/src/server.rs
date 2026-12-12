@@ -117,13 +117,17 @@ impl ServerHost {
     /// outcome that is not a running server is reported by `server_status`.
     /// The LAN listener is advertised over mDNS on the Private and Domain
     /// networks while it listens (段階 2 D1).
-    pub fn launch(terminal_dir: Result<PathBuf, &'static str>) -> Self {
+    pub fn launch(
+        terminal_dir: Result<PathBuf, &'static str>,
+        auth: Option<Arc<scada_host::auth_phase::AuthHost>>,
+    ) -> Self {
         Self::launch_advertising(
             terminal_dir,
             Arc::new(WindowsTerminalKeys),
             Arc::new(WindowsAlarmKeys),
             DEFAULT_LOOPBACK_PORT,
             Some(AdvertiseSetup::platform()),
+            auth,
         )
     }
 
@@ -151,7 +155,7 @@ impl ServerHost {
         alarm_keys: Arc<dyn AlarmKeyStore>,
         port: u16,
     ) -> Self {
-        Self::launch_advertising(terminal_dir, keys, alarm_keys, port, None)
+        Self::launch_advertising(terminal_dir, keys, alarm_keys, port, None, None)
     }
 
     fn launch_advertising(
@@ -160,6 +164,7 @@ impl ServerHost {
         alarm_keys: Arc<dyn AlarmKeyStore>,
         port: u16,
         advertise: Option<AdvertiseSetup>,
+        auth: Option<Arc<scada_host::auth_phase::AuthHost>>,
     ) -> Self {
         match terminal_dir {
             Ok(dir) => {
@@ -173,6 +178,11 @@ impl ServerHost {
                 }
                 let pairings = TerminalPairings::new(dir.clone(), keys.clone());
                 tauri::async_runtime::block_on(async {
+                    if let Some(core) = host.core() {
+                        if scada_host::shared_identity::install(core, auth.as_deref()).is_err() {
+                            eprintln!("[banto-scada] SCADA identity unavailable; ACK disabled");
+                        }
+                    }
                     host.start_services(keys, port).await;
                     // The saved alarm setting (#480 P6b-2a); a shared terminal
                     // runs no server and has none.

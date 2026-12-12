@@ -42,6 +42,8 @@ const LOGOUT_WAIT: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionView {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub viewer: bool,
     pub username: String,
     pub can_ack: bool,
     pub can_define: bool,
@@ -129,6 +131,7 @@ impl SessionHolder {
         self.session = Some(Session {
             token: login.token,
             view: SessionView {
+                viewer: false,
                 username: login.username,
                 can_ack: login.can_ack,
                 can_define: login.can_define,
@@ -375,6 +378,8 @@ fn end_taken<R: Runtime>(app: &AppHandle<R>, (token, id): (AlarmSessionToken, Al
 #[serde(rename_all = "camelCase")]
 pub enum Need {
     Ack,
+    Scada,
+    Viewer,
     Define,
 }
 
@@ -421,10 +426,30 @@ pub async fn server_alarm_login<R: Runtime>(
         holder.login_connection(connection_id)?;
         holder.begin_login()
     };
-    let login = server.client().await?.alarm_login(&request).await?;
+    let client = server.client().await?;
+    let login = match need {
+        Some(Need::Scada | Need::Viewer) => {
+            let scada_server::TerminalClient::Shared(registered) = client else {
+                return Err(ServerError::new(
+                    ErrorCode::UnknownTerminal,
+                    "ACK requires a registered terminal",
+                ));
+            };
+            let viewer = need == Some(Need::Viewer);
+            if viewer != (request.username.is_empty() && request.password == AlarmPassword::new(""))
+            {
+                return Err(ServerError::new(
+                    ErrorCode::InvalidRequest,
+                    "invalid SCADA login",
+                ));
+            }
+            registered.scada_ack_login(&request).await?
+        }
+        _ => client.alarm_login(&request).await?,
+    };
     drop(request);
     let allowed = match need {
-        Some(Need::Ack) => login.can_ack,
+        Some(Need::Ack | Need::Scada | Need::Viewer) => login.can_ack,
         Some(Need::Define) => login.can_define,
         None => true,
     };
@@ -438,9 +463,12 @@ pub async fn server_alarm_login<R: Runtime>(
     let kept = {
         let mut holder = session.lock();
         let now = Instant::now();
-        holder
-            .set(ticket, login, now)
-            .map(|old| (old, holder.view(now)))
+        holder.set(ticket, login, now).map(|old| {
+            if let Some(kept) = holder.session.as_mut() {
+                kept.view.viewer = need == Some(Need::Viewer);
+            }
+            (old, holder.view(now))
+        })
     };
     let (old, view) = match kept {
         Ok(kept) => kept,

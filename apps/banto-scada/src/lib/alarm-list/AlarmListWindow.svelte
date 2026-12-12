@@ -460,7 +460,13 @@
     </div>
     {#if sessionPort && session}
       <div class="toolbar session" data-alarm-session>
-        <span role="status">{alarmSessionText(session)}</span>
+        <span role="status"
+          >{session.viewer
+            ? "登録端末の閲覧者（個人 ID なし）"
+            : snapshot?.server?.scadaAck && session.canAck
+              ? "SCADA の確認者 " + session.username
+              : alarmSessionText(session)}</span
+        >
         <button
           type="button"
           disabled={sessionView.logoutBusy}
@@ -747,13 +753,19 @@
   open={loginOpen}
   port={sessionPort}
   connectionId={loginConnection}
-  need="ack"
-  user={session?.username ?? ""}
+  need={snapshot?.server?.scadaAck ? "scada" : "ack"}
+  user={session?.viewer ? "" : (session?.username ?? "")}
   onlogin={() => sessionView.read()}
   onclose={closeLogin}
 >
-  ACK は警報サーバーにログインした人の名前で記録します。ログインの後、もう一度
-  ACK を押してください。
+  {#if snapshot?.server?.scadaAck}
+    Hub
+    の利用者でログインするか、許可された登録端末では閲覧者を選べます。閲覧者の
+    ACK は個人 ID なしで記録します。選択後にもう一度 ACK を押してください。
+  {:else}
+    ACK は警報サーバーにログインした人の名前で記録します。ログインの後、もう一度
+    ACK を押してください。
+  {/if}
 </AlarmServerLogin>
 
 <style>

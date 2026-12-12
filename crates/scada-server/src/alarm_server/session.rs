@@ -279,7 +279,7 @@ pub(crate) async fn login(
         connection_id: connection.id,
         token,
         username: request.username.clone(),
-        can_ack: permissions.iter().any(|p| p == PERMISSION_ACK),
+        can_ack: !shared.ack_access.enabled() && permissions.iter().any(|p| p == PERMISSION_ACK),
         can_define: permissions.iter().any(|p| p == PERMISSION_DEFINE),
     })
 }

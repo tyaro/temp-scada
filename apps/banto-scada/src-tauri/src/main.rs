@@ -797,7 +797,10 @@ fn main() {
             };
             let alarm = tauri::async_runtime::block_on(alarm::AlarmState::open(local_data_dir()));
             // host 1 of the scada-server, in both modes (S9b-2, design §3-3).
-            app.manage(server::ServerHost::launch(local_data_dir()));
+            app.manage(server::ServerHost::launch(
+                local_data_dir(),
+                auth.auth_host(),
+            ));
             server::start_events(app.handle().clone());
             // The LAN browse of the shared setting (段階 2 D2); the IPC tests
             // manage a fake one instead, never the real mDNS.

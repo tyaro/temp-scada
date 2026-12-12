@@ -87,6 +87,7 @@ export interface ServerAlarmEngineInfo {
 
 /** scada-server の写しの付帯の情報（#480 P6b-2c、警報サーバー接続の設計 §5.1）。 */
 export interface ServerAlarmInfo {
+  readonly scadaAck?: boolean;
   /**
    * この写しの警報サーバーの接続の id（写しが無ければ null）。ACK はこの snapshot から
    * 行を出したときの id で送る（#548 オーナー。行と id を別々に取り直さない）。

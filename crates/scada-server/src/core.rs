@@ -1422,6 +1422,7 @@ impl Shared {
                 self.hub.hub_id_watch(),
                 timing,
             );
+            mirror.set_scada_ack(self.ack_access.enabled());
             mirror.set_source(slot.source);
             mirror.set_provisional_gate(slot.provisional_gate.clone());
             slot.mirror = Some(mirror);

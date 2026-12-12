@@ -141,6 +141,8 @@ pub enum MirrorState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MirrorStatus {
+    #[serde(default)]
+    pub scada_ack: bool,
     pub instance_id: InstanceId,
     pub mirror_generation: u64,
     pub connection_id: Option<AlarmConnectionId>,
@@ -346,6 +348,7 @@ impl AlarmMirror {
         let (tx, _) = broadcast::channel(timing.buffer.max(1));
         let shared = Shared(Arc::new(Mutex::new(Inner {
             status: MirrorStatus {
+                scada_ack: false,
                 instance_id,
                 mirror_generation: 0,
                 connection_id: None,
@@ -380,6 +383,10 @@ impl AlarmMirror {
             connection_id,
             reason,
         });
+    }
+
+    pub(crate) fn set_scada_ack(&self, enabled: bool) {
+        self.shared.lock().status.scada_ack = enabled;
     }
 
     pub(crate) fn status(&self) -> MirrorStatus {

@@ -78,8 +78,8 @@ async function serverFeedEntry(page: Page) {
           if (args.connectionId !== state.connection)
             throw { code: "alarm_connection_changed", message: "x" };
           state.logins.push({ username: args.username, need: args.need });
-          if (args.password !== "pw") throw { code: "alarm_login_failed", message: "x" };
-          const answer = { username: args.username, canAck: true, canDefine: false,
+          if (args.need !== "viewer" && args.password !== "pw") throw { code: "alarm_login_failed", message: "x" };
+          const answer = { username: args.username, viewer: args.need === "viewer", canAck: true, canDefine: false,
                            connectionId: state.connection, generation: ++state.generation };
           if (state.logoutBeforeAnswer) {
             // 応答を待つ間に別の窓がログアウトした（その知らせは先に届いた）。
@@ -688,7 +688,11 @@ test("an ACK without a login asks for one and sends only on the next press (P6b-
   expect(await acks()).toHaveLength(2);
 });
 
-async function openServerList(page: Page, conditions: unknown[]) {
+async function openServerList(
+  page: Page,
+  conditions: unknown[],
+  scadaAck = false,
+) {
   await serverFeedEntry(page);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
@@ -702,11 +706,40 @@ async function openServerList(page: Page, conditions: unknown[]) {
     .click();
   await page.evaluate(
     (value) => (window as any).__serverAlarm.setSnapshot(value),
-    snapshot(conditions),
+    {
+      ...snapshot(conditions),
+      status: { ...snapshot(conditions).status, scadaAck },
+    },
   );
   await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
   await expect(dialog(page)).toBeVisible();
 }
+
+test("I8 explicitly selects a registered viewer and sends only after confirmation", async ({
+  page,
+}) => {
+  await openServerList(
+    page,
+    [condition(PUMP, "active_unacked", "P-01 server", 1)],
+    true,
+  );
+  const ack = dialog(page).getByRole("button", {
+    name: "すべて ACK",
+    exact: true,
+  });
+  await ack.click();
+  const modal = page.getByRole("dialog", { name: "SCADA の確認者" });
+  await modal
+    .getByRole("button", { name: "登録端末の閲覧者として続ける" })
+    .click();
+  await expect(dialog(page).locator("[data-alarm-session]")).toContainText(
+    "個人 ID なし",
+  );
+  const acks = () => page.evaluate(() => (window as any).__serverAlarm.acks());
+  expect(await acks()).toEqual([]);
+  await ack.click();
+  await expect.poll(acks).toHaveLength(1);
+});
 
 async function logIn(page: Page) {
   await dialog(page)

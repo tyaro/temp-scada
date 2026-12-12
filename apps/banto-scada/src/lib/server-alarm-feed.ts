@@ -29,7 +29,7 @@ import type {
  *   返す active・acked・timer にする。`severity` はそのまま、`name`・`message` は表示の文言。
  * - host が順序を当て、画面の位置（generation・seq）を付けて渡すので、`AlarmMirror` の
  *   規則はそのまま使える。
- * - ACK は警報サーバーにログインした人のセッションで、写しの接続の id を付けて 1 回だけ送る
+ * - ACK は表示時のセッションで、写しの接続の id を付けて 1 回だけ送る
  *   （P6b-3、`alarm-server-session.ts`）。ブザー停止は端末だけの操作。音の設定は今の host のまま。
  * - 今の状態でない理由は段の接頭辞つきの名前（`terminal.*`・`server.*`・`engine.*`）で
  *   載せ、文は `server-alarm-reasons.ts` の表で出す（P6b-2c）。
@@ -102,6 +102,7 @@ export interface ServerEventRow {
 
 /** server の写しの状態（`MirrorStatus`）。 */
 export interface ServerMirrorStatus {
+  readonly scadaAck?: boolean;
   readonly instanceId: string;
   readonly mirrorGeneration: number;
   readonly connectionId: string | null;
@@ -319,6 +320,7 @@ export function snapshotOf(
   missed: ServerAlarmInfo["missed"] = null,
 ): AlarmSnapshot {
   const server: ServerAlarmInfo = {
+    ...(raw.status?.scadaAck ? { scadaAck: true } : {}),
     connectionId: raw.mirror ? (raw.status?.connectionId ?? null) : null,
     engine: raw.mirror ? serverEngineOf(raw.mirror.engine) : null,
     lastReceivedMs: raw.status?.lastReceivedMs ?? null,

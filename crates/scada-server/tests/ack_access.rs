@@ -71,7 +71,7 @@ async fn only_connected_registered_and_authorized_actors_reach_the_alarm_server(
     let login = |name: &str| AlarmLoginRequest {
         connection_id: cid,
         username: name.into(),
-        password: AlarmPassword::new(""),
+        password: AlarmPassword::new(if name.is_empty() { "" } else { "test" }),
     };
     let item = json!({"id":"a","occurrence":"o","recurrence":1});
     let mut input = json!({"connectionId":cid,"items":[item]});
@@ -87,6 +87,9 @@ async fn only_connected_registered_and_authorized_actors_reach_the_alarm_server(
     let _wb = cb.subscribe().await.unwrap();
     assert!(cb.scada_ack_login(&login("")).await.is_err());
     assert!(ca.scada_ack_login(&login("guest")).await.is_err());
+    let personal = scada_server::AlarmSessionToken::new("old-session").unwrap();
+    assert!(ca.alarm_ack(&request, &personal).await.is_err());
+    assert!(core.client().alarm_ack(&request, &personal).await.is_err());
     let viewer = ca.scada_ack_login(&login("")).await.unwrap();
     assert!(cb.alarm_ack(&request, &viewer.token).await.is_err());
     assert!(fake.relayed().is_empty());
@@ -135,7 +138,23 @@ async fn only_connected_registered_and_authorized_actors_reach_the_alarm_server(
         ca.alarm_ack(&request, &first.token).await.unwrap_err().code,
         ErrorCode::AlarmKeyInvalid
     );
-    core.clear_alarm_server();
+    drop(_wa);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while core
+            .terminals()
+            .unwrap()
+            .iter()
+            .any(|t| t.id == a.terminal_id && t.connections > 0)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let _again = ca.subscribe().await.unwrap();
     assert!(ca.alarm_ack(&request, &first.token).await.is_err());
+    let fresh = ca.scada_ack_login(&login("a")).await.unwrap();
+    core.clear_alarm_server();
+    assert!(ca.alarm_ack(&request, &fresh.token).await.is_err());
     assert_eq!(fake.relayed().len(), 4);
 }

@@ -1,5 +1,7 @@
 # 現在の実装状況
 
+2026-12-12 の I8 で [共通認証による ACK](../design/runtime/access-policy.md) を登録端末向けに追加した。上流は banto-industrial のローカル版 e1db6098。実機未受入・キー未配備。ローカル編集はログイン不要。
+
 状態: **現行実装の要約**。2026-11-07（日本時間）、Project 0.37.0。Banto基盤のローカル工程図エディタと読取表示確認を提供する。**Core v1全体・正式Runtime・SCADA serverは未完成**。
 
 この文書を現在状況の入口とする。[統合設計](../design/scada-integrated-design.md)は目標仕様、[開発計画](development-plan.md)は今後の工程、[実装履歴](../history/implementation-history.md)は過去の仕様・検証。[リファクタリング計画](../engineering/maintenance-refactoring-plan.md)の構造整理は機能追加と分離して進める。
@@ -530,7 +532,7 @@ DB format 2へ明示更新し、format 1や版不一致は自動変更せず拒�
 
 | 項目       | 現在の契約                                                                                                                              |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| アプリ基盤 | Banto v13.0.0（Rust・画面のパッケージ）を固定。Svelte 5／TypeScript／Vite。認証統合は延期                                               |
+| アプリ基盤 | Banto v13.0.0（Rust・画面のパッケージ）を固定。Svelte 5／TypeScript／Vite。共通認証は I8 の ACK で対応                                  |
 | Project    | `schemaVersion`／`minRuntimeVersion`は**0.36.0**。TS／Rustで共通JSON Schemaと参照・幾何・予算の意味検証                                 |
 | 保存       | 資産なしはJSON。PNG／JPEG原本付きは最小`.bantoscada` ZIP（`banto-scada.image-project` profile 1）。設計上の正式directory／ZIP全体は後続 |
 | 旧形式     | 0.1.0のみ既存の検証付き読込経路で現行へ移行。0.2.0〜0.34.0や未知の形式は拒否。リリース前の互換性を保証しない                            |

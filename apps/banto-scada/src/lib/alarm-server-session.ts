@@ -2,7 +2,7 @@
  * 警報サーバーへの人のログインと、その ACK（#480 P6b-3、
  * docs/design/runtime/alarm-server-connection.md §6）。
  *
- * - ログインは警報サーバーにだけ。temp-scada 自身はログイン不要のまま。
+ * - I8 の ACK は SCADA の共通認証または許可済みの登録端末を使う。定義の適用は警報サーバーへログインする。
  * - トークンは端末の host のメモリだけにあり、webview には名前と権限だけが来る。
  * - ログインの後に ACK を自動で送らない。小窓を閉じたら写しを取り直し、操作員が
  *   もう一度押す。ACK・ログイン・ログアウトは送り直さない。
@@ -11,6 +11,7 @@ import type { AlarmAckResult } from "./project-file-service";
 
 /** host の `server_alarm_session` が返すログイン中の人（トークンは無い）。 */
 export interface AlarmServerSession {
+  readonly viewer?: boolean;
   readonly username: string;
   readonly canAck: boolean;
   readonly canDefine: boolean;
@@ -20,7 +21,7 @@ export interface AlarmServerSession {
 }
 
 /** ログインに要る権限（`alarm.ack`・`alarm.define`）。 */
-export type AlarmLoginNeed = "ack" | "define";
+export type AlarmLoginNeed = "ack" | "define" | "scada" | "viewer";
 
 /** 警報サーバーのログインの口（server の写しの feed にだけある）。 */
 export interface AlarmSessionPort {
@@ -163,6 +164,8 @@ export function alarmServerAckRefusalText(code: string): string {
       return "警報サーバーの接続が変わりました。表示とログインからやり直してください。";
     case "alarm_session_changed":
       return "ログインしている人が変わりました。表示とログインを確かめてから、もう一度押してください。";
+    case "alarm_key_invalid":
+      return "警報サーバーの API キーが無効です。管理者にキーの更新を依頼してください。";
     case "alarm_uncertain":
     case "alarm_unreachable":
     case "unreachable":
@@ -182,11 +185,16 @@ export function alarmLoginErrorText(
   need: AlarmLoginNeed = "ack",
 ): string {
   switch (code) {
+    case "unknown_terminal":
+      return "接続中の登録端末で操作してください。";
+    case "invalid_setting":
+      return "SCADA の共通認証設定か発行元の応答を確認できません。管理者に連絡してください。";
     case "alarm_login_failed":
       return "利用者名かパスワードが違います。";
     case "alarm_login_locked":
       return "ログインの失敗が続いたため、しばらく待ってからやり直してください。";
     case "alarm_permission_denied":
+      if (need === "viewer") return "この端末は閲覧者として ACK できません。";
       return need === "define"
         ? "この利用者には警報の定義を適用する権限がありません。"
         : "この利用者には ACK の権限がありません。";
@@ -198,6 +206,8 @@ export function alarmLoginErrorText(
       return "警報サーバーが設定されていません。";
     case "alarm_unreachable":
     case "unreachable":
+      if (need === "scada")
+        return "共通認証に接続できません。接続を確認してから再度ログインしてください。";
       return "警報サーバーに届きませんでした。ログインできたか分からないため、もう一度ログインしてください。";
     case "alarm_certificate_mismatch":
       return "警報サーバーの証明書が設定と違います。";

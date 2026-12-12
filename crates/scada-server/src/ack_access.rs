@@ -53,7 +53,15 @@ impl Principal {
     }
 }
 fn label(s: &str) -> bool {
-    !s.is_empty() && s.trim()==s && s.chars().count()<=64 && !s.chars().any(|c|c.is_control() || matches!(c,'\u{2028}'|'\u{2029}'|'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+    !s.is_empty()
+        && s.trim() == s
+        && s.chars().count() <= 64
+        && !s.chars().any(|c| {
+            c.is_control()
+                || matches!(c,
+                '\u{2028}' | '\u{2029}' | '\u{061c}' | '\u{200e}' | '\u{200f}'
+                | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
 }
 
 struct Policy {
@@ -113,6 +121,12 @@ impl Access {
             }
             None
         } else {
+            if req.username.trim().is_empty() || req.password.0.is_empty() {
+                return Err(ServerError::new(
+                    ErrorCode::InvalidRequest,
+                    "incomplete login",
+                ));
+            }
             let session = policy.issuer.login(&req.username, &req.password.0).await?;
             let principal = session.check().await?;
             let (name, sub) = principal.verified()?;
@@ -194,7 +208,11 @@ impl Access {
         let grant = self.grant(id, handle, cid)?;
         let (actor, actor_id) = match &grant.person {
             Some((session, name, sub)) => {
-                let current = session.check().await?;
+                let current = session.check().await.inspect_err(|error| {
+                    if error.code == ErrorCode::AlarmSessionExpired {
+                        self.logout(id, handle);
+                    }
+                })?;
                 if current.verified()? != (name, sub) {
                     return Err(session_expired());
                 }
@@ -208,7 +226,9 @@ impl Access {
         if !label(&terminal) {
             return Err(permission_denied());
         }
-        let mut body = serde_json::json!({"items":req.items,"actor":actor,"terminal":terminal});
+        let mut body = serde_json::json!({
+            "items": req.items, "actor": actor, "terminal": terminal,
+        });
         if let Some(sub) = actor_id {
             body["actorId"] = sub.into()
         }

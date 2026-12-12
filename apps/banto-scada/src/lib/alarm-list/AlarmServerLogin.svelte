@@ -10,7 +10,7 @@
 
   /**
    * 警報サーバーへのログインの小窓（§6.1。一覧の窓と定義の作業タブが使う）。
-   * パスワードは開いたときの接続（`connectionId`）の警報サーバーにだけ送る。接続が
+   * I8 の ACK は SCADA の共通認証、定義の適用と P6b は警報サーバーで照合する。接続が
    * 変われば呼ぶ側が閉じる。ログインの後に ACK・適用を自動で送らない。
    */
   let {
@@ -54,7 +54,7 @@
     loginIssue = null;
   });
 
-  async function submit(event: SubmitEvent) {
+  async function submit(event: Event, viewer = false) {
     event.preventDefault();
     if (!port || loginBusy) return;
     const connection = connectionId;
@@ -65,7 +65,8 @@
     loginBusy = true;
     loginIssue = null;
     try {
-      await port.login(loginUser.trim(), loginPassword, connection, need);
+      if (viewer) await port.login("", "", connection, "viewer");
+      else await port.login(loginUser.trim(), loginPassword, connection, need);
       // 応答の値は使わず、今のセッションを読み直す（応答を待つ間に別の窓のログアウト・
       // 別のログインが先に知らされていれば、古い応答で上書きしない。#548 オーナー）。
       await onlogin();
@@ -81,7 +82,12 @@
   }
 </script>
 
-<Modal {open} title="警報サーバーへのログイン" width="420px" {onclose}>
+<Modal
+  {open}
+  title={need === "scada" ? "SCADA の確認者" : "警報サーバーへのログイン"}
+  width="420px"
+  {onclose}
+>
   <form class="alarm-login" data-alarm-login onsubmit={submit}>
     <p>{@render children()}</p>
     <label class="banto-field"
@@ -108,6 +114,14 @@
         disabled={loginBusy || !loginUser.trim() || !loginPassword}
         >ログイン</button
       >
+      {#if need === "scada"}
+        <button
+          type="button"
+          disabled={loginBusy || !!loginUser || !!loginPassword}
+          onclick={(event) => submit(event, true)}
+          >登録端末の閲覧者として続ける</button
+        >
+      {/if}
       <button type="button" disabled={loginBusy} onclick={onclose}
         >キャンセル</button
       >
