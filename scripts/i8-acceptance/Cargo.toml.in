@@ -44,3 +44,6 @@ tokio-rustls = "0.26"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs","pem"] }
 tempfile = "3"
 futures-util = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }

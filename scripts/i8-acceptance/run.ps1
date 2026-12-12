@@ -1,6 +1,9 @@
 # PowerShell 7. Only stages the upstream integration test inside target.
-param([string]$Industrial = "$PSScriptRoot/../../../banto-industrial", [switch]$BuildOnly, [switch]$BuildPeer, [switch]$Desktop, [string]$ListenIP, [string]$PeerIP)
+param([string]$Industrial = "$PSScriptRoot/../../../banto-industrial", [switch]$BuildOnly, [switch]$WindowsCredential, [switch]$BuildPeer, [switch]$Desktop, [string]$ListenIP, [string]$PeerIP)
 $ErrorActionPreference = "Stop"
+if ($WindowsCredential -and (!$IsWindows -or $BuildOnly -or $BuildPeer -or $Desktop -or $ListenIP -or $PeerIP)) {
+    throw "Use -WindowsCredential alone on Windows"
+}
 $ind = (Resolve-Path -LiteralPath $Industrial).Path.Replace('\','/')
 $scada = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path.Replace('\','/')
 $rev = "e1db60985d4ba0e6b51294d8186dc5e43ba28425"
@@ -40,7 +43,9 @@ try {
     }
     $argsList = @('test','--offline','--manifest-path',"$dir/Cargo.toml",'--lib','-j','4')
     if ($BuildOnly) { $argsList += '--no-run' }
-    if ($Desktop) {
+    if ($WindowsCredential) {
+        cargo @argsList -- --exact --ignored --nocapture i8_windows_credential_acceptance
+    } elseif ($Desktop) {
         cargo @argsList -- --exact --ignored --nocapture i8_desktop_acceptance
     } elseif ($ListenIP -and $PeerIP) {
         $env:I8_LISTEN = $ListenIP

@@ -93,15 +93,20 @@ async fn terminal(
 }
 
 async fn join(
+    scenario: &Scenario,
     plant: &Plant,
     core: &ServerCore,
     id: scada_server::TerminalId,
     auth: &scada_host::auth_phase::AuthHost,
 ) -> tokio::task::JoinHandle<()> {
     let (draft, secret, server) = registration(plant, Some((core, id))).await;
-    scada_host::shared_identity::install_loopback_fixture(core, auth, &draft, secret)
-        .await
-        .unwrap();
+    match scenario {
+        #[cfg(windows)]
+        Scenario::WindowsCredential => install_windows_fixture(core, auth, &draft, &secret).await,
+        _ => scada_host::shared_identity::install_loopback_fixture(core, auth, &draft, secret)
+            .await
+            .unwrap(),
+    }
     grant_operator(plant).await;
     server
 }
@@ -224,7 +229,62 @@ async fn i8_recovery_acceptance() {
     exercise(Scenario::Recovery).await;
 }
 
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "temporarily writes one disposable Windows credential"]
+async fn i8_windows_credential_acceptance() {
+    exercise(Scenario::WindowsCredential).await;
+}
+
+#[cfg(windows)]
+async fn install_windows_fixture(
+    core: &ServerCore,
+    auth: &scada_host::auth_phase::AuthHost,
+    draft: &str,
+    secret: &str,
+) {
+    use keyring::{Entry, Error::NoEntry};
+    struct Temporary(Entry);
+    impl Drop for Temporary {
+        fn drop(&mut self) {
+            // Also clean up if install panics or is cancelled.
+            if self.0.delete_credential().is_err() {
+                eprintln!("Windows test credential deletion failed");
+            }
+        }
+    }
+
+    let path = core.profile().dir().join("scada-identity.json");
+    std::io::Write::write_all(
+        &mut std::fs::File::create_new(&path).unwrap(),
+        draft.as_bytes(),
+    )
+    .unwrap();
+    let account = format!("{}/{}", core.service_id(), sha256_hex(draft.as_bytes()));
+    let open = || Entry::new("temp-scada-identity", &account).unwrap();
+    let entry = open();
+    assert!(
+        matches!(entry.get_password(), Err(NoEntry)),
+        "expected an unused test account"
+    );
+    eprintln!("Disposable Windows test account: {account}");
+    assert!(
+        entry.set_password(secret).is_ok(),
+        "could not store test credential"
+    );
+    let guard = Temporary(entry);
+    let result = scada_host::shared_identity::install(core, Some(auth)).await;
+    drop(guard);
+    assert!(
+        matches!(open().get_password(), Err(NoEntry)),
+        "check Windows test credential cleanup"
+    );
+    result.unwrap();
+}
+
 enum Scenario {
+    #[cfg(windows)]
+    WindowsCredential,
     Loopback,
     Recovery,
     Desktop,
@@ -315,7 +375,7 @@ async fn exercise(scenario: Scenario) {
     let core =
         ServerCore::start(scada_server::ServerConfig::new(dir.path().join("server"))).unwrap();
     let (listener, client, id) = terminal(&core, lan.map(|p| p.0)).await;
-    let issuer_task = join(&plant, &core, id, &auth).await;
+    let issuer_task = join(&scenario, &plant, &core, id, &auth).await;
     let reader = Arc::new(
         banto_tagclient::RestClient::with_request_timeout(
             banto_tagclient::Endpoint::new(plant.hub().url()).unwrap(),
