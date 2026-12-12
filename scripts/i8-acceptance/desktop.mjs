@@ -119,16 +119,27 @@ if (process.argv.includes("--pack-peer")) {
 }
 const signal = (name) => writeFileSync(join(root, name), "", { flag: "wx" });
 const env = { ...process.env, I8_DESKTOP: root };
+const pending = process.argv.includes("--pending");
+delete env.I8_PENDING;
+if (pending) {
+  if (process.argv.includes("--wifi"))
+    throw Error("use --pending on loopback only");
+  env.I8_PENDING = "1";
+}
 const editors = process.argv.includes("--editors");
 delete env.I8_EDITORS;
 if (editors) {
-  if (["--tray", "--dual", "--wifi"].some((arg) => process.argv.includes(arg)))
+  if (
+    ["--tray", "--dual", "--wifi", "--pending"].some((arg) =>
+      process.argv.includes(arg),
+    )
+  )
     throw Error("use --editors separately");
   env.I8_EDITORS = "1";
   prepareEditors(root, project);
 }
 const tray = process.argv.includes("--tray");
-const dual = tray || process.argv.includes("--dual");
+const dual = pending || tray || process.argv.includes("--dual");
 const wifi = process.argv.includes("--wifi");
 delete env.I8_EMBEDDED_EXE;
 delete env.I8_WIFI_PAIR;
@@ -289,6 +300,58 @@ async function exercise(p) {
     "PASS history after list was closed during recurrence and return",
   );
 }
+async function pendingSwitch(embeddedPage, sharedPage) {
+  const check = expect.configure({ timeout: 30000 });
+  const heading = "切替保留・判定状態未確認";
+  const open = async (p, shared) => {
+    const entry = p.locator("[data-runtime-alarm-entry]");
+    await check(entry).toHaveText("警報: " + heading);
+    await entry.click();
+    const list = p.getByRole("dialog", { name: "アラーム一覧" });
+    await check(list.locator("[data-provisional-gate-heading]")).toHaveText(
+      heading,
+    );
+    await check(list.locator("[data-provisional-gate-detail]")).toContainText(
+      "警報サーバーへ定義を適用",
+    );
+    await check(list).not.toContainText("判定停止");
+    await check(list.locator("[data-provisional-gate-recheck]")).toHaveCount(
+      shared ? 0 : 1,
+    );
+    await check(p.locator("[data-alarm-source-revert]")).toHaveCount(0);
+    return { entry, list };
+  };
+  const [host, peer] = await Promise.all([
+    open(embeddedPage, false),
+    open(sharedPage, true),
+  ]);
+  console.log(
+    "PASS pending switch in both Runtime windows, recheck only on host",
+  );
+  const recheck = host.list.locator("[data-provisional-gate-recheck]");
+  const answer = host.list.locator("[data-provisional-gate-answer]");
+  await recheck.click();
+  await check(answer).toContainText(heading);
+  for (const { entry, list } of [host, peer]) {
+    await check(entry).toHaveText("警報: " + heading);
+    await check(list.locator("[data-provisional-gate-heading]")).toHaveText(
+      heading,
+    );
+    await check(list).not.toContainText("判定停止");
+    await check(list.locator("[data-alarm-row]")).toHaveCount(0);
+  }
+  console.log("PASS offline recheck kept both windows pending");
+  signal("resume-alarm");
+  await recheck.click();
+  await check(answer).toContainText("警報の元は警報サーバーです");
+  for (const { entry, list } of [host, peer]) {
+    await check(list.locator("[data-provisional-gate-heading]")).toHaveCount(0);
+    await check(entry).not.toContainText(heading);
+    await list.getByRole("button", { name: "閉じる", exact: true }).click();
+    await check(list).toBeHidden();
+  }
+  console.log("PASS recheck cleared both pending notices");
+}
 async function runtime() {
   await waitFile("port");
   if (wifi) {
@@ -330,6 +393,7 @@ async function runtime() {
   }
   if (dual) {
     local = await connect(chromium, join(root, "embedded"));
+    if (pending) await pendingSwitch(local.p, page);
     const markerDir = wifi ? process.env.I8_MARKERS : root;
     const ready = async (name) => {
       for (let i = 0; i < 900; i++) {

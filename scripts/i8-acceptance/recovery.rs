@@ -1,12 +1,24 @@
 // Cut only the fixture's alarm-server -> Hub sockets. Keep the Hub collecting.
 async fn hub_link(hub: &TestHub, listen: SocketAddr) -> (SocketAddr, tokio::task::JoinHandle<()>) {
-    let dest = hub.server.local_addr();
+    loopback_link(hub.server.local_addr(), listen, None).await
+}
+
+// Reject connections until the test has inspected both windows. Never
+// forward a request that arrived during the simulated outage.
+async fn loopback_link(
+    dest: SocketAddr,
+    listen: SocketAddr,
+    resume: Option<std::path::PathBuf>,
+) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     assert!(dest.ip().is_loopback() && listen.ip().is_loopback());
     let socket = tokio::net::TcpListener::bind(listen).await.unwrap();
     let bound = socket.local_addr().unwrap();
     let task = tokio::spawn(async move {
         let mut connections = tokio::task::JoinSet::new();
         while let Ok((mut downstream, _)) = socket.accept().await {
+            if resume.as_ref().is_some_and(|path| !path.exists()) {
+                continue;
+            }
             connections.spawn(async move {
                 if let Ok(mut upstream) = tokio::net::TcpStream::connect(dest).await {
                     let _ = tokio::io::copy_bidirectional(&mut downstream, &mut upstream).await;

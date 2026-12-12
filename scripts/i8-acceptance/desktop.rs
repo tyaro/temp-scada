@@ -285,6 +285,19 @@ async fn dual_desktop(plant: &mut Plant, key: &str) {
     let (draft, secret, issuer_task) = registration(plant, None).await;
     assert!(plant.addr().ip().is_loopback());
 
+    let link = if std::env::var_os("I8_PENDING").is_some() {
+        Some(
+            loopback_link(
+                plant.addr(),
+                "127.0.0.1:0".parse().unwrap(),
+                Some(root.join("resume-alarm")),
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+    let address = link.as_ref().map_or(plant.addr(), |(addr, _)| *addr);
     let mut app = Window::start(
         &dir,
         "embedded",
@@ -292,7 +305,7 @@ async fn dual_desktop(plant: &mut Plant, key: &str) {
     );
     serde_json::to_writer(
         app.0.stdin.take().unwrap(),
-        &(plant.addr().port(), key, draft, secret, hub_record(plant)),
+        &(address.port(), key, draft, secret, hub_record(plant)),
     )
     .unwrap();
     grant_operator(plant).await;
@@ -338,5 +351,8 @@ async fn dual_desktop(plant: &mut Plant, key: &str) {
     );
     std::fs::write(root.join("confirmed"), "").unwrap();
     app.finished().await;
+    if let Some((_, task)) = link {
+        task.abort();
+    }
     issuer_task.abort();
 }
