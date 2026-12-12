@@ -417,7 +417,17 @@ impl AlarmMirror {
         }
     }
 
-    /// The last published mirror of this generation (current or not).
+    /// Read source, freshness and contents under the same lock.
+    pub(crate) fn current_snapshot(&self) -> Option<MirrorSnapshot> {
+        let inner = self.shared.lock();
+        if inner.status.current && inner.status.alarm_source == AlarmSource::AlarmServer {
+            inner.mirror.clone()
+        } else {
+            None
+        }
+    }
+
+    /// Last published snapshot, even when stale.
     pub(crate) fn snapshot(&self) -> Option<MirrorSnapshot> {
         self.shared.lock().mirror.clone()
     }

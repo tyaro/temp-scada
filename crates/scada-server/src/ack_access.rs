@@ -121,6 +121,19 @@ impl ServerCore {
 }
 
 impl Access {
+    pub(crate) async fn browser_login(
+        &self,
+        input: desktop::Login,
+    ) -> Result<Arc<dyn Account>, ServerError> {
+        let policy = self.policy.get().ok_or_else(permission_denied)?;
+        if input.username.trim().is_empty() || input.password.0.is_empty() {
+            return Err(permission_denied());
+        }
+        policy
+            .issuer
+            .login(&input.username, &input.password.0)
+            .await
+    }
     fn runtime_enabled(&self) -> bool {
         self.policy
             .get()

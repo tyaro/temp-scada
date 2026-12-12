@@ -48,7 +48,7 @@ pub struct Identity {
 }
 
 impl Identity {
-    fn validate(&self) -> Result<(), ServerError> {
+    pub(crate) fn validate(&self) -> Result<(), ServerError> {
         if !matches!(self.role.as_str(), "admin" | "editor" | "viewer")
             || !label(&self.username)
             || self.issuer.is_empty()

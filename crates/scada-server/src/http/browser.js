@@ -6,9 +6,77 @@ const form = find("form"),
   reconnect = find("#open"),
   logout = find("#logout"),
   retry = find("#retry");
+const login = find("#login"),
+  overview = find("#overview");
 let timer, number;
+function monitor({ access, overview: status }) {
+  overview.hidden = false;
+  const grants = [
+    access.operate && "機器操作",
+    access.ack && "警報 ACK",
+  ].filter(Boolean);
+  find("#permissions").textContent =
+    (access.username ?? "ログインなし・全操作可") +
+    " ／ " +
+    (grants.length ? "権限　" + grants.join("・") : "ReadOnly（閲覧のみ）");
+  find("#hub").textContent =
+    status.hub === "connected" ? "Hub 接続中" : "Hub 接続を確認できません";
+  const alarms = status.alarms;
+  const rows = find("#rows");
+  rows.replaceChildren();
+  const states = {
+    active_unacked: "未確認（発生中）",
+    active_acked: "確認済み（発生中）",
+    returned_unacked: "復帰・未確認",
+    pending: "発報待ち",
+    normal: "正常",
+  };
+  const severity = { high: "高", medium: "中", low: "低" };
+  find("#alarms").textContent = !alarms
+    ? "警報サーバーの現在情報を取得できません"
+    : (alarms.engine === "running"
+        ? "監視中"
+        : "監視未確立・状態を確認してください") +
+      " ／ 表示 " +
+      alarms.rows.length +
+      " 件" +
+      (alarms.storageError ? " ／ 履歴の保存エラー" : "");
+  for (const row of alarms?.rows ?? []) {
+    const item = document.createElement("li");
+    const heading = document.createElement("strong");
+    heading.textContent =
+      row.name +
+      "　" +
+      (states[row.state] ?? "不明") +
+      (row.unavailable ? " ／ 評価不能" : "");
+    item.append(
+      heading,
+      [
+        row.message,
+        row.severity && "重要度 " + (severity[row.severity] ?? "不明"),
+        row.time != null && new Date(row.time).toLocaleString("ja-JP"),
+      ]
+        .filter(Boolean)
+        .join(" ／ "),
+    );
+    rows.append(item);
+  }
+  find("#updated").textContent =
+    "最終受信 " + new Date().toLocaleTimeString("ja-JP");
+}
 function show(text, element) {
+  login.hidden = overview.hidden = true;
+  find("h1").textContent = "ブラウザ端末の登録";
   find("#message").textContent = text;
+  if (element !== logout) login.reset();
+  for (const selector of [
+    "#rows",
+    "#permissions",
+    "#hub",
+    "#alarms",
+    "#updated",
+  ])
+    find(selector).replaceChildren();
   for (const node of [form, pending, reconnect, logout, retry])
     node.hidden = node !== element;
 }
@@ -30,7 +98,7 @@ async function run(action, fields) {
   for (const button of buttons) button.disabled = true;
   try {
     let data = await call(action === "refresh" ? "status" : action, fields);
-    if (!data && action === "refresh") {
+    if (!data && ["refresh", "login"].includes(action)) {
       show("接続が終了しました。登録状態を確認してください。", reconnect);
       return;
     }
@@ -43,19 +111,24 @@ async function run(action, fields) {
     if (!data) {
       show("本体の管理者と照合できる端末名を入力してください。", form);
     } else if (data.state === "registered") {
-      const mode =
-        data.mode === "fullOperationWithoutLogin"
-          ? "ログインなしで全操作"
-          : "個人ログイン必須";
       show(
         "端末登録済み（" +
           data.name +
-          "）。本体の設定は「" +
-          mode +
-          "」です。現在の版では運転画面を利用できません。",
+          "）" +
+          (data.loginFailed
+            ? "　個人認証を確認できません。再度ログインしてください。"
+            : !data.access
+              ? "　個人ログイン必須"
+              : ""),
         logout,
       );
-      timer = setTimeout(() => run("refresh"), 15000);
+      login.hidden = !!data.access;
+      find("h1").textContent = data.access ? "運転監視" : "個人ログイン";
+      if (data.access) {
+        login.reset();
+        monitor(data);
+      }
+      timer = setTimeout(() => run("refresh"), data.access ? 5000 : 15000);
     } else if (["approved", "awaiting_approval"].includes(data.state)) {
       number = data.number;
       find("output").textContent = number.slice(0, 3) + " " + number.slice(3);
@@ -73,10 +146,7 @@ async function run(action, fields) {
       show("端末の登録は完了しませんでした。再度お申し込みください。", form);
     }
   } catch {
-    show(
-      "登録状態を確認できません。本体への接続と申込状況を確認してください。",
-      retry,
-    );
+    show("現在の状態を取得できません。本体への接続を確認してください。", retry);
   } finally {
     for (const button of buttons) button.disabled = false;
   }
@@ -85,6 +155,12 @@ form.onsubmit = (event) => {
   event.preventDefault();
   const name = find("input").value.trim();
   if (name) run("start", { name });
+};
+login.onsubmit = (event) => {
+  event.preventDefault();
+  const password = find("#password").value;
+  find("#password").value = "";
+  run("login", { username: find("#username").value.trim(), password });
 };
 confirmButton.onclick = () => run("confirm", { number });
 find("#cancel").onclick = () => run("cancel");

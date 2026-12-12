@@ -24,6 +24,8 @@ const PENDING: &str = "__Host-scada-pair";
 const DEVICE: &str = "__Host-scada-device";
 const SESSION: &str = "__Host-scada-session";
 const LIFE: Duration = Duration::from_secs(8 * 3600);
+mod operator;
+use operator::Connection;
 type Digest = [u8; 32];
 
 struct Request {
@@ -35,12 +37,12 @@ struct Request {
 #[derive(Default)]
 struct Sessions {
     pending: HashMap<Digest, Request>,
-    active: HashMap<Digest, (TerminalId, crate::BrowserMode, Instant)>,
+    active: HashMap<Digest, Connection>,
 }
 impl Sessions {
     fn expire(&mut self, now: Instant) {
         self.pending.retain(|_, r| r.until > now);
-        self.active.retain(|_, (_, _, end)| *end > now);
+        self.active.retain(|_, c| c.end > now);
     }
 }
 
@@ -80,13 +82,21 @@ async fn protect(mut response: Response) -> Response {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 enum Action {
-    Start { name: String },
-    Confirm { number: String },
+    Start {
+        name: String,
+    },
+    Confirm {
+        number: String,
+    },
     Poll,
     Cancel,
     Inspect,
     Open,
     Status,
+    Login {
+        username: String,
+        password: crate::AlarmPassword,
+    },
     Logout,
 }
 
@@ -133,10 +143,16 @@ async fn command(
     ConnectInfo(peer): ConnectInfo<LanPeer>,
     Extension(state): Extension<Arc<Mutex<Sessions>>>,
     headers: HeaderMap,
-    Json(action): Json<Action>,
+    body: Result<Json<Action>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response, ApiError> {
     if !same_origin(&headers) {
         return Ok(StatusCode::FORBIDDEN.into_response());
+    }
+    let Ok(Json(action)) = body else {
+        return Ok(StatusCode::BAD_REQUEST.into_response());
+    };
+    if matches!(action, Action::Open | Action::Status | Action::Login { .. }) {
+        return operator::respond(shared, state, headers, action).await;
     }
     let mut out = HeaderMap::new();
     let now = Instant::now();
@@ -231,24 +247,7 @@ async fn command(
             device()?;
             json!({"state":"closed"})
         }
-        Action::Open | Action::Status => {
-            let (id, name) = device()?;
-            let mode = shared.browser_mode()?;
-            if matches!(action, Action::Open) {
-                let key = secret()?;
-                sessions.active.retain(|_, (t, _, _)| *t != id);
-                sessions
-                    .active
-                    .insert(sha256(key.as_bytes()), (id, mode, now + LIFE));
-                set(&mut out, SESSION, &key, LIFE.as_secs());
-            } else if !session
-                .and_then(|s| sessions.active.get(&s))
-                .is_some_and(|(t, m, _)| *t == id && *m == mode)
-            {
-                return Ok(StatusCode::UNAUTHORIZED.into_response());
-            }
-            json!({"state":"registered","mode":mode,"terminalId":id,"name":name})
-        }
+        Action::Open | Action::Status | Action::Login { .. } => unreachable!(),
         Action::Logout => {
             if let Some(key) = session {
                 sessions.active.remove(&key);
@@ -269,10 +268,10 @@ mod tests {
         let mut sessions = Sessions::default();
         sessions.active.insert(
             [1; 32],
-            (
+            Connection::new(
                 TerminalId::generate(),
-                crate::BrowserMode::LoginRequired,
-                now + LIFE,
+                (crate::BrowserMode::LoginRequired, 0),
+                now,
             ),
         );
         sessions.expire(now);

@@ -124,6 +124,7 @@ pub(crate) struct Shared {
     values: ValuesHub,
     // The alarm server's connection setting (none: `not_configured`) and
     // the mirror that follows it and the link's `hub_id` (#480 P6b-1b).
+    browser_revision: std::sync::atomic::AtomicU64,
     pub(crate) ack_access: crate::ack_access::Access,
     alarm_setting: watch::Sender<Option<AlarmConnection>>,
     alarms: Mutex<AlarmSlot>,
@@ -227,6 +228,7 @@ impl ServerCore {
             hub_writer: WriterSlot::default(),
             hub: HubSide::default(),
             values: ValuesHub::new(config.values_grace, hub_read::initial_link()),
+            browser_revision: Default::default(),
             ack_access: Default::default(),
             alarm_setting: watch::channel(None).0,
             alarms: Mutex::default(),
@@ -731,7 +733,9 @@ impl ServerCore {
         if service != self.service_id() {
             return Err(ServerError::new(ErrorCode::WrongService, "server changed"));
         }
-        crate::browser_mode::save(self.shared.profile.dir(), service, mode)
+        crate::browser_mode::save(self.shared.profile.dir(), service, mode)?;
+        self.shared.browser_revision.fetch_add(1, Ordering::Relaxed);
+        Ok(())
     }
 
     /// The LAN listener's setting (off unless enabled, design §3-5).
@@ -1065,8 +1069,24 @@ impl Shared {
     }
 
     pub(crate) fn browser_mode(&self) -> Result<crate::BrowserMode, ServerError> {
+        Ok(self.browser_policy()?.0)
+    }
+
+    pub(crate) fn browser_policy(&self) -> Result<(crate::BrowserMode, u64), ServerError> {
         let _lan = self.open_lan()?;
-        crate::browser_mode::load(self.profile.dir(), self.profile.service_id())
+        Ok((
+            crate::browser_mode::load(self.profile.dir(), self.profile.service_id())?,
+            self.browser_revision.load(Ordering::Relaxed),
+        ))
+    }
+
+    pub(crate) fn browser_alarms(&self) -> Result<Option<crate::MirrorSnapshot>, ServerError> {
+        self.running()?;
+        Ok(self
+            .alarm_mirror()?
+            .mirror
+            .as_ref()
+            .and_then(|m| m.current_snapshot()))
     }
 
     pub(crate) fn authenticate(&self, key: &str) -> Result<TerminalId, ServerError> {

@@ -33,12 +33,49 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
+  await expect(page.locator("#overview")).toBeHidden();
+  await page.getByLabel("利用者名").fill("reader");
+  await page.getByLabel("パスワード").fill("invalid");
+  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await expect(page.getByText(/個人認証を確認できません/)).toBeVisible();
+  await expect(page.locator("#overview")).toBeHidden();
+  await page.getByLabel("パスワード").fill("fixture");
+  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await expect(page.getByText(/reader.*ReadOnly/)).toBeVisible();
+  await expect(page.locator("#alarms")).toContainText("監視中");
+  await expect(page.locator("#rows")).toContainText("a1　未確認（発生中）");
+  for (const action of ["write", "ack", "silence"]) {
+    const status = await page.evaluate(
+      async (action) =>
+        (
+          await fetch("/api/v1/browser", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action }),
+          })
+        ).status,
+      action,
+    );
+    expect(status).toBe(400);
+  }
   await page.reload();
+  await expect(page.getByText(/reader.*ReadOnly/)).toBeVisible();
   await page.getByText("接続を終了する").click();
   await expect(page.getByText(/接続は終了/)).toBeVisible();
   await page.reload();
   await page.getByText("接続する", { exact: true }).click();
   await expect(page.getByText(/端末登録済み/)).toBeVisible();
+  await expect(page.getByLabel("利用者名")).toBeVisible();
+  await expect(page.locator("#overview")).toBeHidden();
+  await page.getByLabel("利用者名").fill("temporary");
+  await page.getByLabel("パスワード").fill("fixture");
+  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await expect(page.locator("#overview")).toBeVisible();
+  await expect(page.getByText(/個人認証を確認できません/)).toBeVisible({
+    timeout: 12000,
+  });
+  await expect(page.locator("#overview")).toBeHidden();
+  await expect(page.locator("#rows")).toBeEmpty();
 } finally {
   await browser.close();
 }

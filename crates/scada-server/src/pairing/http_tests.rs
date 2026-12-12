@@ -447,6 +447,29 @@ async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
         );
     }
     let both = format!("{device}; {session}");
+    for request in [
+        status.clone(),
+        json!({"action":"login","username":"a","password":"test"}),
+    ] {
+        let data = call(request, &both)
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert!(data.get("access").is_none() && data.get("overview").is_none());
+    }
+    for action in ["ack", "write", "silence"] {
+        assert_eq!(
+            call(json!({"action":action}), &both)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            400
+        );
+    }
     assert_eq!(
         call(status.clone(), &both).send().await.unwrap().status(),
         200
@@ -482,9 +505,31 @@ async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
     );
     let res = call(open.clone(), &device).send().await.unwrap();
     let new_session = credential(&res, "__Host-scada-session=");
+    let data = res.json::<Value>().await.unwrap();
+    assert_eq!(data["mode"], "fullOperationWithoutLogin");
     assert_eq!(
-        res.json::<Value>().await.unwrap()["mode"],
-        "fullOperationWithoutLogin"
+        data["access"],
+        json!({"username":null,"operate":true,"ack":true})
+    );
+    assert!(data["overview"].is_object());
+    core.set_browser_mode(core.service_id(), crate::BrowserMode::LoginRequired)
+        .unwrap();
+    core.set_browser_mode(
+        core.service_id(),
+        crate::BrowserMode::FullOperationWithoutLogin,
+    )
+    .unwrap();
+    assert_eq!(
+        call(status.clone(), &format!("{device}; {new_session}"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let new_session = credential(
+        &call(open.clone(), &device).send().await.unwrap(),
+        "__Host-scada-session=",
     );
     core.revoke_terminal(core.terminals().unwrap()[0].id)
         .unwrap();

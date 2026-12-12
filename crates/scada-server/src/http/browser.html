@@ -68,6 +68,29 @@
         opacity: 0.55;
         cursor: wait;
       }
+      #overview {
+        overflow-wrap: anywhere;
+      }
+      #overview h2 {
+        font-size: 1.1rem;
+        margin-top: 1.4rem;
+      }
+      #rows {
+        list-style: none;
+        padding: 0;
+      }
+      #rows li {
+        border-top: 1px solid #44606b;
+        padding: 0.8rem 0;
+        white-space: pre-line;
+      }
+      #rows strong {
+        display: block;
+        color: #ffce92;
+      }
+      #permissions {
+        color: #79efda;
+      }
       output {
         display: block;
         color: #79efda;
@@ -102,6 +125,28 @@
         <output aria-label="登録番号"></output>
         <button class="primary" id="confirm">番号が一致しました</button>
         <button id="cancel">取り消す</button>
+      </section>
+      <form id="login" hidden>
+        <label
+          >利用者名<input id="username" autocomplete="username" required
+        /></label>
+        <label
+          >パスワード<input
+            id="password"
+            type="password"
+            autocomplete="current-password"
+            required
+        /></label>
+        <button class="primary">ログイン</button>
+      </form>
+      <section id="overview" hidden>
+        <p id="permissions"></p>
+        <p id="hub"></p>
+        <h2>現在の警報</h2>
+        <p id="alarms" role="status"></p>
+        <ul id="rows"></ul>
+        <p>この画面は閲覧専用です。ブザーは鳴りません。</p>
+        <small id="updated"></small>
       </section>
       <button id="open" class="primary" hidden>接続する</button>
       <button id="logout" hidden>接続を終了する</button>
