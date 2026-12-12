@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$Hash,
     [Parameter(Mandatory)][ValidateSet('Start','Finish')][string]$Mode,
-    [Parameter(Mandatory)][PSCredential]$Credential)
+    [Parameter(Mandatory)][PSCredential]$Credential, [switch]$Viewer)
 $ErrorActionPreference='Stop'
 $vm='temp-scada-B'
 $dir='C:\Program Files\Banto-I8-4f0ce6dd-e1db6098'
@@ -27,8 +27,8 @@ try {
     if ($Mode -eq 'Start') {
         Invoke-Command -Session $session -FilePath "$PSScriptRoot\probe-hub.ps1" -ArgumentList $dir,$true
     }
-    Invoke-Command -Session $session -ArgumentList $dir,$dest,$RunId,$ip,$client,$desktopHash,$Mode -ScriptBlock {
-        param($dir,$dest,$id,$ip,$client,$desktopHash,$mode)
+    Invoke-Command -Session $session -ArgumentList $dir,$dest,$RunId,$ip,$client,$desktopHash,$Mode,([bool]$Viewer) -ScriptBlock {
+        param($dir,$dest,$id,$ip,$client,$desktopHash,$mode,$viewer)
         $global:ErrorActionPreference='Stop'
         $global:desktop="$dir\banto-scada-desktop.exe"
         $global:helper=$dest
@@ -37,6 +37,7 @@ try {
         $global:bind=$ip
         $global:sourceIp=$client
         $global:options="$id $ip $client"
+        if ($viewer) { $global:options+=' viewer' }
         if ($env:COMPUTERNAME -eq 'MSI-A13' -or $env:LOCALAPPDATA -ne [Environment]::GetFolderPath('LocalApplicationData') -or
             (Get-Process banto-scada-desktop -ErrorAction SilentlyContinue) -or
             (Test-Path -LiteralPath $dest) -or ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Check guest profile and files' }
@@ -102,7 +103,8 @@ try {
                 if ($LASTEXITCODE) { throw 'Check temporary terminal credential' }
             } finally { Pop-Location }
         }
-        if (($lines -join ' ') -notmatch 'PASS personal ACK, terminal and occurrence') { throw 'Review guest audit' }
+        $expected=if ($Viewer) { 'PASS viewer ACK, terminal and occurrence' } else { 'PASS personal ACK, terminal and occurrence' }
+        if (($lines -join ' ') -notmatch $expected) { throw 'Review guest audit' }
         return
     }
     $ready=Invoke-Command -Session $session -ScriptBlock {

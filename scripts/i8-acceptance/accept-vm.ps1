@@ -1,6 +1,6 @@
 # Elevated Windows PowerShell on MSI-A13. Fresh I8 guest only.
 param([Parameter(Mandatory)][ValidatePattern('^[0-9A-F]{64}$')][string]$Hash,
-    [ValidateSet('initial','resume','verify','desktop')][string]$Mode='initial',
+    [ValidateSet('initial','resume','verify','desktop','cycle')][string]$Mode='initial',
     [PSCredential]$GuestCredential, [PSCredential]$HubCredential)
 $ErrorActionPreference='Stop'
 if ($env:COMPUTERNAME -ne 'MSI-A13') { throw 'Wrong host' }
@@ -99,6 +99,25 @@ try {
             }
             if ($tcp.Count -ne 1 -or $tcp[0].LocalPort -ne 8725 -or $tcp[0].LocalAddress -ne '127.0.0.1') { throw 'Unexpected Alarm endpoint' }
             'PASS Alarm service loopback'
+            if ($mode -eq 'cycle') {
+                $runtime=Get-Process -Name banto-scada-desktop
+                $connections=Get-NetTCPConnection -State Established -LocalPort 18735 -OwningProcess $runtime.Id
+                $gateway=(Get-NetRoute -DestinationPrefix '0.0.0.0/0').NextHop
+                if (@($runtime).Count -ne 1 -or $runtime.Path -ne "$dir\banto-scada-desktop.exe" -or
+                    !$connections -or @($connections | Where-Object { $_.RemoteAddress -ne $gateway }).Count) {
+                    throw 'Check both Runtime connections'
+                }
+                try {
+                    Invoke-I8Guest 'raise'
+                    Start-Sleep -Seconds 30
+                } finally {
+                    Invoke-I8Guest 'clear'
+                }
+                if ($runtime.HasExited) { throw 'Guest Runtime exited' }
+                Get-NetTCPConnection -State Established -LocalPort 18735 -OwningProcess $runtime.Id -RemoteAddress $gateway | Out-Null
+                'PASS connected Runtime signal cycle'
+                return
+            }
             if ($mode -ne 'desktop') {
                 Invoke-I8Guest $mode
                 return

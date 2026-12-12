@@ -4,6 +4,8 @@
 
 I8al の共通認証 ACK の表示は `src-tauri/src/server_alarm_feed.rs` が購読に使った接続種別を返す。`src/lib/server-alarm-feed.ts` で組み込み接続かつ共通認証のときに限って `requiresSharedTerminal` を立て、`AlarmListWindow.svelte` がログイン前に案内する。認可は引き続き `server_alarm_session.rs` と scada-server が行う。回帰試験は `e2e/alarm-server-feed.spec.ts`。
 
+[I8ao の閲覧者 ACK 試験](../project/i8-service-acceptance.md#i8ao-両端末での発報と閲覧者-ack) は `scripts/i8-acceptance/shared-vm.ps1 -Viewer` と `shared_vm.rs` が登録 ID 1 件の一時許可と原状復帰を担当する。`accept-vm.ps1 -Mode cycle` は両端の接続を確認してから演算タグを切り替え、`runtime_guest.rs` は最新の回の閲覧者・端末名と個人 ID なしを照合する。
+
 I8an の共通認証 ACK の役割判定は `crates/scada-host/src/shared_identity.rs` の `may_ack` に集約。`shared_identity/desktop.rs` と `desktop_auth.rs` が運用ログインの表示用判定を伝える。`src/native/auth/session.svelte.ts` の `canRequestScadaAck` を Editor と Runtime から `AlarmListWindow.svelte` に渡し、権限がない場合は確認者入力を閉じる。ACK 送信時のサーバー照合は独立して行う。
 
 [I8am の 2 台試験](../project/i8-service-acceptance.md#i8am-通常版の登録済み共有端末) は `scripts/i8-acceptance/shared-vm.ps1` が PowerShell Direct、試験用受信規則、VM の起動タスクを扱う。`shared_vm.rs` が登録番号・接続元の照合と登録・失効、待受設定の復元、端末資格の削除を担当し、`runtime_guest.rs` が警報履歴を照合する。

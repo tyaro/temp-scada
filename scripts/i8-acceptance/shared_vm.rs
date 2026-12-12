@@ -101,8 +101,11 @@ pub(super) async fn run(mode: &str) {
         runtime_guest::project().as_bytes()
     );
     let state = Path::new(BUNDLE).join(format!("i8-{run}.json"));
+    let viewer = args.get(5).is_some_and(|a| a == "viewer");
+    let backup = state.with_extension("identity");
     if mode == "audit" {
-        runtime_guest::audit(&label).await;
+        assert_eq!(viewer, backup.exists());
+        runtime_guest::audit(&label, viewer).await;
         return;
     }
     let core = ServerCore::start(scada_server::ServerConfig::new(root.join("server"))).unwrap();
@@ -120,6 +123,10 @@ pub(super) async fn run(mode: &str) {
         let mut items = entries.iter().filter(|t| t.name == label);
         if let Some(t) = items.next() {
             assert!(items.next().is_none());
+            if backup.exists() {
+                viewer_setting(&core, &backup, t.id, true);
+                println!("PASS viewer policy restored and temporary credential absent");
+            }
             if t.revoked_at_ms.is_none() {
                 core.revoke_terminal(t.id).unwrap();
             }
@@ -174,6 +181,80 @@ pub(super) async fn run(mode: &str) {
         .iter()
         .any(|t| t.name == label && t.id.to_string() == tid && t.revoked_at_ms.is_none()));
     drop(listener);
+    if viewer {
+        let entry = core
+            .terminals()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id.to_string() == tid)
+            .unwrap();
+        viewer_setting(&core, &backup, entry.id, false);
+    }
     core.stop();
     emit("PASS pairing".into());
+}
+
+// Enrollment is bound to its exact JSON bytes. Keep the original credential
+// intact and use the product verifier for both versions before switching.
+fn viewer_setting(core: &ServerCore, backup: &Path, id: scada_server::TerminalId, restore: bool) {
+    let path = core.profile().dir().join("scada-identity.json");
+    let before = fs::read_to_string(if restore { backup } else { &path }).unwrap();
+    let mut value: Value = serde_json::from_str(&before).unwrap();
+    assert_eq!(value["origin"], HUB);
+    assert_eq!(value["issuer"], ISS);
+    assert_eq!(value["audience"], format!("scada:{ISS}"));
+    assert_eq!(value["viewerTerminals"], json!([]));
+    let preview = |draft: &str| {
+        serde_json::to_value(
+            scada_host::shared_identity::preview(
+                core.service_id(),
+                &core.terminals().unwrap(),
+                draft,
+                TLS,
+                KEY,
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let original = preview(&before);
+    assert_eq!(field(&original, "json"), before);
+    value["viewerTerminals"] = json!([id]);
+    let allowed = preview(&value.to_string());
+    let after = field(&allowed, "json");
+    let credential =
+        |v: &Value| keyring::Entry::new("temp-scada-identity", &field(v, "account")).unwrap();
+    let secret = credential(&original).get_password().unwrap();
+    let temp = credential(&allowed);
+    let write = |expected: &str, next: &str| {
+        let staging = path.with_extension(format!("{id}.tmp"));
+        fs::File::create_new(&staging)
+            .unwrap()
+            .write_all(next.as_bytes())
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        fs::rename(staging, &path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), next);
+    };
+    if restore {
+        if fs::read_to_string(&path).unwrap() == after {
+            write(&after, &before);
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        if let Ok(current) = temp.get_password() {
+            assert!(current == secret);
+            temp.delete_credential().unwrap();
+        }
+        assert!(matches!(temp.get_password(), Err(keyring::Error::NoEntry)));
+        fs::remove_file(backup).unwrap();
+    } else {
+        assert!(matches!(temp.get_password(), Err(keyring::Error::NoEntry)));
+        fs::File::create_new(backup)
+            .unwrap()
+            .write_all(before.as_bytes())
+            .unwrap();
+        temp.set_password(&secret).unwrap();
+        assert!(temp.get_password().unwrap() == secret);
+        write(&before, &after);
+    }
 }
