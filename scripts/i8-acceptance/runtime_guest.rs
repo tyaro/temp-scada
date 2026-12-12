@@ -10,7 +10,7 @@ const FILE: &str = "I8-runtime.project.json";
 fn definitions(id: &str) -> Value {
     json!([{"id":id,"name":"I8 Trip","enabled":true,"severity":"high","source":{"kind":"bit","tag":TAG,"activeWhen":true},"ackMode":"manual"}])
 }
-fn project() -> String {
+pub(super) fn project() -> String {
     let screen = "01a80000-0000-7000-8000-000000000003";
     let data = json!({
     "manifest":{"product":"banto-scada","schemaVersion":"0.37.0","minRuntimeVersion":"0.37.0","projectId":PROJECT,"projectRevision":1,"name":"I8 警報試験"},
@@ -137,17 +137,7 @@ pub(super) async fn execute(hub: &Api<'_>, pw: &str, mode: &str) {
     if path.try_exists().unwrap() {
         assert_eq!(fs::read(&path).unwrap(), data.as_bytes());
     }
-    let saved: Value = serde_json::from_slice(
-        &fs::read(root.join("server").join(scada_server::ALARM_SETTING_FILE)).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(saved["alarmSource"], "alarmServer");
-    let setting: AlarmServerSetting = serde_json::from_value(saved["server"].clone()).unwrap();
-    assert_eq!(setting.url, ALARM);
-    let secret = WindowsAlarmKeys
-        .get(setting.connection_id)
-        .unwrap()
-        .unwrap();
+    let secret = alarm_key(&root);
     let key = secret.expose();
     let b = scada_host::local_bootstrap().unwrap();
     assert_eq!(
@@ -211,4 +201,72 @@ async fn wait_for(c: &Client, key: &str, aid: &str, kind: &str) {
         tokio::time::sleep(Duration::from_millis(400)).await;
     }
     panic!("no transition");
+}
+
+fn alarm_key(root: &Path) -> scada_server::StoredReadKey {
+    let saved: Value = serde_json::from_slice(
+        &fs::read(root.join("server").join(scada_server::ALARM_SETTING_FILE)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved["alarmSource"], "alarmServer");
+    let setting: AlarmServerSetting = serde_json::from_value(saved["server"].clone()).unwrap();
+    assert_eq!(setting.url, ALARM);
+    let secret = WindowsAlarmKeys
+        .get(setting.connection_id)
+        .unwrap()
+        .unwrap();
+    secret
+}
+fn matches_ack(events: &Value, previous: &Value, label: &str) -> bool {
+    let Some(rows) = events.as_array() else {
+        return false;
+    };
+    let Some(old) = previous.as_array().and_then(|a| {
+        a.iter()
+            .find(|e| e["kind"] == "acked" && e["actor_terminal"] == "I8-test")
+    }) else {
+        return false;
+    };
+    let [ack, returned, raised] = rows.as_slice() else {
+        return false;
+    };
+    ack["kind"] == "acked"
+        && returned["kind"] == "returned"
+        && raised["kind"] == "occurred"
+        && ack["occurrence"].as_str().is_some_and(|v| !v.is_empty())
+        && ack["occurrence"] == returned["occurrence"]
+        && ack["occurrence"] == raised["occurrence"]
+        && ack["actor_terminal"] == label
+        && ack["actor_source"] == "scada"
+        && ack["actor"] == ADMIN
+        && ack["actor_account_uid"].is_null()
+        && ack["actor_scada_id"]
+            .as_str()
+            .is_some_and(|v| !v.is_empty())
+        && ack["actor_scada_id"] == old["actor_scada_id"]
+}
+pub(super) async fn audit(label: &str) {
+    let c = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let secret = alarm_key(&scada_host::local_data_dir().unwrap());
+    let events = history(&c, secret.expose(), TRIP).await;
+    let old = history(&c, secret.expose(), ID).await;
+    assert!(matches_ack(&events, &old, label));
+    println!("PASS personal ACK, terminal and occurrence");
+}
+#[test]
+fn checks_person_and_occurrence() {
+    let mut rows = json!([{"kind":"acked","actor_terminal":"peer","actor_source":"scada","actor":ADMIN,"actor_scada_id":"user","occurrence":"1"},{"kind":"returned","occurrence":"1"},{"kind":"occurred","occurrence":"1"}]);
+    let old = json!([{"kind":"acked","actor_terminal":"I8-test","actor_scada_id":"user"}]);
+    assert!(matches_ack(&rows, &old, "peer"));
+    assert!(!matches_ack(&rows, &old, "other"));
+    rows[0]["actor_scada_id"] = json!("other");
+    assert!(!matches_ack(&rows, &old, "peer"));
+    rows[0]["actor_scada_id"] = json!("user");
+    rows[2]["occurrence"] = json!("2");
+    assert!(!matches_ack(&rows, &old, "peer"));
 }

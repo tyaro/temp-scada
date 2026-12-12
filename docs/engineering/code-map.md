@@ -4,6 +4,8 @@
 
 I8al の共通認証 ACK の表示は `src-tauri/src/server_alarm_feed.rs` が購読に使った接続種別を返す。`src/lib/server-alarm-feed.ts` で組み込み接続かつ共通認証のときに限って `requiresSharedTerminal` を立て、`AlarmListWindow.svelte` がログイン前に案内する。認可は引き続き `server_alarm_session.rs` と scada-server が行う。回帰試験は `e2e/alarm-server-feed.spec.ts`。
 
+[I8am の 2 台試験](../project/i8-service-acceptance.md#i8am-通常版の登録済み共有端末) は `scripts/i8-acceptance/shared-vm.ps1` が PowerShell Direct、試験用受信規則、VM の起動タスクを扱う。`shared_vm.rs` が登録番号・接続元の照合と登録・失効、待受設定の復元、端末資格の削除を担当し、`runtime_guest.rs` が警報履歴を照合する。
+
 [I8ak の通常版 Runtime](../project/i8-service-acceptance.md#i8ak-通常版-runtime-の埋め込み画面) は `scripts/i8-acceptance/runtime_guest.rs` で試験 Project の検証と引き継ぎ、演算タグの切替、履歴照合を行う。`accept-vm.ps1 -Mode desktop` がゲスト内の対話セッションで通常版を起動する。
 
 [I8ai の VM 受入](../project/i8-service-acceptance.md#i8ai-試験-vm-の共通認証と個人-ack) は `scripts/i8-acceptance/run.ps1 -BuildGuest` で `guest.rs` をビルドする。`accept-vm.ps1` が PowerShell Direct の接続、配置確認、警報サービス開始と一時 exe の片付けを担当する。`guest.rs` は発行元照合、共通認証参加、演算タグと警報定義の作成、登録端末の個人 ACK・履歴照合を行う。

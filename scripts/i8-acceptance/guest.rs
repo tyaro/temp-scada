@@ -1,5 +1,6 @@
 //! One acceptance guest. Run only through the checked PowerShell Direct wrapper.
 mod runtime_guest;
+mod shared_vm;
 use reqwest::{Client, RequestBuilder};
 use scada_server::ServerCore;
 use serde_json::{json, Value};
@@ -431,6 +432,12 @@ async fn test(core: &ServerCore, pw: &str, hub_id: &str) {
 }
 async fn run() {
     let mode = std::env::args().nth(1).unwrap();
+    if matches!(
+        mode.as_str(),
+        "serve" | "peer" | "forget" | "undo" | "audit"
+    ) {
+        return shared_vm::run(&mode).await;
+    }
     assert!(matches!(
         mode.as_str(),
         "setup" | "ack" | "resume" | "verify" | "prepare" | "raise" | "clear"
