@@ -194,6 +194,7 @@ enum Scenario {
     Recovery,
     Desktop,
     Definitions,
+    Switching,
     Lan(std::net::Ipv4Addr, std::net::Ipv4Addr),
 }
 
@@ -244,6 +245,20 @@ async fn wait_for_peer(
     .expect("second terminal timed out")
 }
 
+async fn integration_key(addr: SocketAddr, admin: &str, name: &str) -> Value {
+    let (status, key) = call(
+        addr,
+        "POST",
+        "/api/api-keys",
+        admin,
+        &[],
+        Some(&json!({"name":name,"scopes":["alarm.read","alarm.ack"]})),
+    )
+    .await;
+    assert_eq!(status, 201, "create {name}");
+    key
+}
+
 async fn exercise(scenario: Scenario) {
     let lan = match scenario {
         Scenario::Lan(local, peer) => Some((local, peer)),
@@ -252,16 +267,7 @@ async fn exercise(scenario: Scenario) {
     let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
     let mut plant = Plant::new().await;
     let admin = login(plant.addr(), issuer::OWNER, issuer::PASSWORD).await;
-    let (status, key) = call(
-        plant.addr(),
-        "POST",
-        "/api/api-keys",
-        &admin,
-        &[],
-        Some(&json!({"name":"SCADA integration","scopes":["alarm.read","alarm.ack"]})),
-    )
-    .await;
-    assert_eq!(status, 201);
+    let key = integration_key(plant.addr(), &admin, "SCADA A").await;
     if matches!(scenario, Scenario::Desktop) && std::env::var_os("I8_EMBEDDED_EXE").is_some() {
         dual_desktop(&mut plant, key["key"].as_str().unwrap()).await;
         plant.shutdown().await;
@@ -286,6 +292,14 @@ async fn exercise(scenario: Scenario) {
     core.set_hub_reader(Some(Arc::new(scada_server::RestHubReader::new(Arc::new(
         move || Some(reader.clone()),
     )))));
+    if matches!(scenario, Scenario::Switching) {
+        switch_servers(&mut plant, &core, &client, key["key"].as_str().unwrap()).await;
+        drop(listener);
+        core.stop();
+        issuer_task.abort();
+        plant.shutdown().await;
+        return;
+    }
     let cid = core
         .set_alarm_server(
             &format!("http://{}", plant.addr()),

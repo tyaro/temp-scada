@@ -279,3 +279,91 @@ async fn only_connected_registered_and_authorized_actors_reach_the_alarm_server(
     assert!(ca.alarm_ack(&request, &fresh.token).await.is_err());
     assert_eq!(fake.relayed().len(), 4);
 }
+
+#[tokio::test]
+async fn a_switch_during_issuer_revalidation_relays_no_ack_to_either_server() {
+    use tokio::sync::Notify;
+
+    #[derive(Default)]
+    struct PausedAccount {
+        pause: AtomicBool,
+        checking: Notify,
+        resume: Notify,
+    }
+    struct LocalIssuer(Arc<PausedAccount>);
+    impl Issuer for LocalIssuer {
+        fn login<'a>(&'a self, _: &'a str, _: &'a str) -> Check<'a, Arc<dyn Account>> {
+            Box::pin(async move { Ok(self.0.clone() as Arc<dyn Account>) })
+        }
+    }
+    impl Account for PausedAccount {
+        fn check(&self) -> Check<'_, Principal> {
+            Box::pin(async move {
+                if self.pause.swap(false, Ordering::SeqCst) {
+                    self.checking.notify_one();
+                    self.resume.notified().await;
+                }
+                Ok(Principal::Admin {
+                    username: "op".into(),
+                    sub: "uid".into(),
+                })
+            })
+        }
+    }
+
+    let profile = TempProfile::new();
+    let a = FakeAlarmServer::default();
+    let b = FakeAlarmServer::default();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let old = core
+        .set_alarm_server(&a.serve().await, None, READ_KEY)
+        .unwrap();
+    let new_url = b.serve().await;
+    let url = support::serve(&core).await;
+    let terminal = support::register(&core, &url, "運転室").await;
+    let account = Arc::new(PausedAccount::default());
+    core.enable_scada_ack(Arc::new(LocalIssuer(account.clone())), Default::default())
+        .unwrap();
+    let client = HttpClient::new(&support::target(&core, &url))
+        .unwrap()
+        .with_key(terminal.terminal_key);
+    let _connected = client.subscribe().await.unwrap();
+    let session = client
+        .scada_ack_login(&AlarmLoginRequest {
+            connection_id: old,
+            username: "op".into(),
+            password: AlarmPassword::new("test"),
+        })
+        .await
+        .unwrap();
+    let request = AlarmAckRequest {
+        connection_id: old,
+        items: vec![scada_server::AlarmAckItem {
+            id: "a".into(),
+            occurrence: "o".into(),
+            recurrence: 1,
+        }],
+    };
+    account.pause.store(true, Ordering::SeqCst);
+    let switch = async {
+        account.checking.notified().await;
+        core.set_alarm_server(&new_url, None, READ_KEY).unwrap();
+        account.resume.notify_one();
+    };
+    let (answer, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(client.alarm_ack(&request, &session.token), switch)
+    })
+    .await
+    .expect("ACK did not revalidate");
+    assert_eq!(answer.unwrap_err().code, ErrorCode::AlarmConnectionChanged);
+    assert_eq!(
+        client
+            .alarm_ack(&request, &session.token)
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::AlarmConnectionChanged
+    );
+    assert!(a.relayed_to(ACK).is_empty());
+    assert!(b.relayed_to(ACK).is_empty());
+}
