@@ -39,6 +39,7 @@ export function roleLabel(role: unknown): string {
 export interface AuthPhase {
   phase: "initializing" | "transitioning" | "operational";
   authDisabled: boolean;
+  sharedIdentity?: boolean;
   hasAdmin: boolean;
 }
 
@@ -197,6 +198,7 @@ function parsePhase(value: unknown): AuthPhase {
     return {
       phase: value.phase,
       authDisabled: value.authDisabled,
+      ...(value.sharedIdentity === true ? { sharedIdentity: true } : {}),
       hasAdmin: value.hasAdmin,
     };
   throw new AuthCommandError("invalid_reply", "認証フェーズの応答が不正です。");

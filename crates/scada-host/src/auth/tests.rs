@@ -637,7 +637,9 @@ async fn a_login_whose_account_changed_during_the_password_check_does_not_succee
         .await
         .unwrap();
     assert_eq!(
-        auth.install_verified(auth.seq(), verified).await.unwrap(),
+        auth.install_verified(auth.seq(), DesktopSession::Account(verified))
+            .await
+            .unwrap(),
         LoginOutcome::Superseded
     );
     assert_eq!(auth.current().await.unwrap(), None);
@@ -651,7 +653,9 @@ async fn a_login_whose_account_changed_during_the_password_check_does_not_succee
         .unwrap();
     auth.users().delete_user(operator.id, None).await.unwrap();
     assert_eq!(
-        auth.install_verified(auth.seq(), verified).await.unwrap(),
+        auth.install_verified(auth.seq(), DesktopSession::Account(verified))
+            .await
+            .unwrap(),
         LoginOutcome::Superseded
     );
     assert_eq!(auth.current().await.unwrap(), None);
@@ -665,7 +669,9 @@ async fn a_login_whose_account_changed_during_the_password_check_does_not_succee
         .unwrap();
     set_disabled(&auth, true, Role::Viewer).await;
     assert_eq!(
-        auth.install_verified(auth.seq(), verified).await.unwrap(),
+        auth.install_verified(auth.seq(), DesktopSession::Account(verified))
+            .await
+            .unwrap(),
         LoginOutcome::Superseded
     );
     assert!(matches!(

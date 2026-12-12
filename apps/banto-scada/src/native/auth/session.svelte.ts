@@ -37,7 +37,11 @@ export interface ActionResult {
 const RESOLVE_ATTEMPTS = 4;
 
 export function canManageUsers(view: AuthView): boolean {
-  return view.status === "ready" && view.session?.role === "admin";
+  return (
+    view.status === "ready" &&
+    !view.phase.sharedIdentity &&
+    view.session?.role === "admin"
+  );
 }
 
 /**
@@ -47,6 +51,7 @@ export function canManageUsers(view: AuthView): boolean {
 export function canEditSettings(view: AuthView): boolean {
   return (
     view.status === "ready" &&
+    !view.phase.sharedIdentity &&
     (view.session?.role === "admin" || view.phase.authDisabled)
   );
 }

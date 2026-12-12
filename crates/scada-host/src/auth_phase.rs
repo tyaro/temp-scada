@@ -264,6 +264,17 @@ impl AuthHost {
         })
     }
 
+    /// Bind the embedded server's enrollment once before IPC startup.
+    /// None means enrollment was present but could not be verified.
+    pub async fn configure_shared(
+        &self,
+        participant: Option<std::sync::Arc<crate::shared_identity::Participant>>,
+    ) {
+        let phase = self.gate().await;
+        self.auth
+            .configure_shared(participant, phase.phase() == AuthPhase::Operational);
+    }
+
     pub fn auth(&self) -> &HostAuth {
         &self.auth
     }
@@ -409,6 +420,7 @@ impl AuthHost {
 
         save(&self.phase_path, AuthPhase::Operational).map_err(|_| TransitionError::Save)?;
         *phase = AuthPhase::Operational;
+        self.auth.activate_shared();
         self.auth
             .record_ok(&admin, "transition_to_operational", "auth", None, None)
             .await;
@@ -416,6 +428,9 @@ impl AuthHost {
 
         // Past the completion point nothing is undone: a failed install
         // leaves the UI to a normal login.
+        if self.auth.shared_active() {
+            return Ok(Transitioned { session: None });
+        }
         let session = match self.auth.adopt(admin).await {
             Ok(LoginOutcome::LoggedIn(current)) => Some(current),
             _ => None,

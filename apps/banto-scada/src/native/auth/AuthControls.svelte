@@ -162,6 +162,12 @@
               : "運用"}</strong
         >
       </p>
+      {#if view.phase.sharedIdentity}
+        <p class="note">
+          Hub 共通認証を使用します。利用者・権限・パスワードは Hub
+          で管理します。
+        </p>
+      {/if}
       {#if view.session?.kind === "local"}
         <p>
           ログインなし（認証無効モード・{roleLabel(view.session.role)}）
@@ -279,7 +285,7 @@
       {/if}
 
       {#if account}
-        {#if passwordOpen}
+        {#if passwordOpen && !view.phase.sharedIdentity}
           <form
             class="auth-form"
             aria-label="パスワード変更"
@@ -321,7 +327,7 @@
           </form>
         {/if}
         <div class="auth-actions">
-          {#if !passwordOpen}
+          {#if !passwordOpen && !view.phase.sharedIdentity}
             <button
               type="button"
               disabled={busy}

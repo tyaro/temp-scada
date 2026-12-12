@@ -32,6 +32,18 @@ pub struct UserEntry {
     pub permissions: Vec<String>,
 }
 
+/// Local account management must never act on a shared login.
+async fn local_role(
+    auth: &HostAuth,
+    role: Role,
+    resource: &str,
+) -> Result<crate::auth::CurrentSession, AuthChangeError> {
+    if auth.shared_active() {
+        return Err(AuthChangeError::Forbidden);
+    }
+    Ok(auth.require_role(role, resource).await?)
+}
+
 fn keys(permissions: &[PermissionKey]) -> Vec<String> {
     permissions
         .iter()
@@ -43,7 +55,7 @@ fn keys(permissions: &[PermissionKey]) -> Vec<String> {
 /// built-in `admin` row (`kind = 'builtin'`, read-only); the SCADA screen
 /// does not handle that row yet, so the list stays the accounts it was.
 pub(crate) async fn list_users(auth: &HostAuth) -> Result<Vec<UserEntry>, AuthChangeError> {
-    auth.require_role(Role::Admin, "users").await?;
+    local_role(auth, Role::Admin, "users").await?;
     let mut users = auth.users().list_users().await?;
     users.retain(|user| user.kind == UserKind::Account);
     let mut held = auth.users().permissions_by_user().await?;
@@ -64,7 +76,7 @@ pub(crate) async fn create_user(
     display_name: &str,
     role: Role,
 ) -> Result<UserIdentity, AuthChangeError> {
-    let actor = auth.require_role(Role::Admin, "users").await?;
+    let actor = local_role(auth, Role::Admin, "users").await?;
     let created = auth
         .users()
         .create_user(username, password, display_name, role)
@@ -93,7 +105,7 @@ pub(crate) async fn update_user(
     permissions: Option<&[String]>,
     holds: impl Fn(&RecordingPrincipal) -> bool,
 ) -> Result<UserEntry, AuthChangeError> {
-    let actor = auth.require_role(Role::Admin, "users").await?;
+    let actor = local_role(auth, Role::Admin, "users").await?;
     let permissions = permissions.map(PermissionKey::parse_all).transpose()?;
     let users = auth.users();
     let target = users
@@ -146,7 +158,7 @@ pub(crate) async fn reset_password(
     id: i64,
     new_password: &str,
 ) -> Result<(), AuthChangeError> {
-    let actor = auth.require_role(Role::Admin, "users").await?;
+    let actor = local_role(auth, Role::Admin, "users").await?;
     auth.users().reset_password(id, new_password).await?;
     auth.record_ok(
         actor.session.identity(),
@@ -167,14 +179,14 @@ pub(crate) async fn delete_user(
     id: i64,
     holds: impl Fn(&RecordingPrincipal) -> bool,
 ) -> Result<(), AuthChangeError> {
-    let actor = auth.require_role(Role::Admin, "users").await?;
+    let actor = local_role(auth, Role::Admin, "users").await?;
     if holds(&RecordingPrincipal::banto_user(id)) {
         return Err(AuthChangeError::Busy);
     }
     // The synthetic session has no row of its own (Banto's `None`).
     let acting = match &actor.session {
         DesktopSession::Account(identity) => Some(identity.id),
-        DesktopSession::AuthDisabledLocal(_) => None,
+        DesktopSession::Shared(_) | DesktopSession::AuthDisabledLocal(_) => None,
     };
     auth.users().delete_user(id, acting).await?;
     auth.record_ok(
@@ -191,7 +203,7 @@ pub(crate) async fn delete_user(
 /// `auth_config_get` (Viewer or above, Banto's): it only feeds the settings
 /// screen and carries no secret.
 pub(crate) async fn auth_config(auth: &HostAuth) -> Result<AuthSettings, AuthChangeError> {
-    auth.require_role(Role::Viewer, "settings").await?;
+    local_role(auth, Role::Viewer, "settings").await?;
     Ok(auth.settings().auth_config().await?)
 }
 
@@ -225,7 +237,7 @@ pub(crate) async fn set_auth_config(
     } else {
         Role::Admin
     };
-    let actor = auth.require_role(min, "settings").await?;
+    let actor = local_role(auth, min, "settings").await?;
     if config.disabled != saved.disabled {
         return Err(AuthChangeError::NotAllowed);
     }

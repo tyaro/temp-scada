@@ -56,6 +56,54 @@ async fn with_operator() -> (Fixture, CurrentSession) {
 }
 
 #[tokio::test]
+async fn shared_identity_recording_uses_subject_and_revokes_on_switch() {
+    let f = operational().await;
+    let auth = f.auth.auth();
+    let local = auth.current().await.unwrap().unwrap().session.principal();
+    f.auth
+        .configure_shared(Some(std::sync::Arc::new(
+            crate::shared_identity::tests::participant(auth.audit().clone()),
+        )))
+        .await;
+    assert!(auth.current().await.unwrap().is_none());
+    for name in ["guest", "wrong", "forged"] {
+        assert!(matches!(
+            f.gate.login(name, "test").await.unwrap(),
+            LoginOutcome::InvalidCredentials
+        ));
+    }
+    let LoginOutcome::LoggedIn(first) = f.gate.login("admin", "test").await.unwrap() else {
+        panic!()
+    };
+    assert_ne!(first.session.principal(), local);
+    assert!(crate::user_admin::list_users(auth).await.is_err());
+    assert!(crate::user_admin::auth_config(auth).await.is_err());
+    assert!(auth.change_own_password("test", "password").await.is_err());
+    let attached = f.gate.attach(attach(&f.scope, "attach-1")).await.unwrap();
+    let reference = subscription_ref(&attached);
+    assert!(live(&f, &reference));
+    let LoginOutcome::LoggedIn(second) = f.gate.login("admin", "second").await.unwrap() else {
+        panic!()
+    };
+    assert_ne!(first.session.principal(), second.session.principal());
+    assert!(!live(&f, &reference));
+    let LoginOutcome::LoggedIn(viewer) = f.gate.login("viewer", "second").await.unwrap() else {
+        panic!()
+    };
+    assert_eq!(viewer.session.principal(), second.session.principal());
+    assert!(auth.require_role(Role::Admin, "recording").await.is_err());
+    assert!(auth.require_role(Role::Viewer, "recording").await.is_ok());
+}
+
+#[tokio::test]
+async fn shared_identity_broken_enrollment_never_uses_local_admin() {
+    let f = operational().await;
+    f.auth.configure_shared(None).await;
+    assert!(f.gate.login("chief", PASSWORD).await.is_err());
+    assert!(f.auth.auth().current().await.unwrap().is_none());
+}
+
+#[tokio::test]
 async fn frames_are_delivered_to_the_attaching_generation_only() {
     let f = initializing().await;
     let seq = f.auth.auth().seq();

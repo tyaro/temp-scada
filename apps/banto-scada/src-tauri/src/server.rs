@@ -179,8 +179,19 @@ impl ServerHost {
                 let pairings = TerminalPairings::new(dir.clone(), keys.clone());
                 tauri::async_runtime::block_on(async {
                     if let Some(core) = host.core() {
-                        if scada_host::shared_identity::install(core, auth.as_deref()).is_err() {
-                            eprintln!("[banto-scada] SCADA identity unavailable; ACK disabled");
+                        if scada_host::shared_identity::install(core, auth.as_deref())
+                            .await
+                            .is_err()
+                        {
+                            eprintln!("[banto-scada] SCADA identity unavailable; ACK and operational login disabled");
+                        }
+                    } else if let Some(auth) = auth.as_deref() {
+                        // A server startup failure must not silently restore local passwords.
+                        if !matches!(
+                            paths.profile_dir.join("scada-identity.json").try_exists(),
+                            Ok(false)
+                        ) {
+                            auth.configure_shared(None).await;
                         }
                     }
                     host.start_services(keys, port).await;

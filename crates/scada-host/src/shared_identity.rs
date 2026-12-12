@@ -33,7 +33,7 @@ pub fn catalog() -> PermissionCatalog {
 }
 
 /// Only the host supplies the verified key list and pinned transport.
-struct Participant(AuthState);
+pub struct Participant(AuthState, String);
 impl Participant {
     fn new(
         keys: KeyList,
@@ -44,6 +44,7 @@ impl Participant {
         if aud.kind() != "scada" {
             return Err(invalid());
         }
+        let issuer = keys.iss.clone();
         let config = JoinerConfig::new(
             keys,
             aud,
@@ -53,6 +54,7 @@ impl Participant {
         );
         Ok(Self(
             JoinerRole::open(config, move |req| send(req)).auth_state(),
+            issuer,
         ))
     }
 }
@@ -65,45 +67,50 @@ impl Drop for Session {
         self.state.logout(&self.token)
     }
 }
+impl Participant {
+    async fn sign_in(&self, username: &str, password: &str) -> Result<Arc<Session>, ServerError> {
+        let token = match self
+            .0
+            .login_rate_limited(None, username, password, false)
+            .await
+        {
+            LoginOutcome::Success(token) => token,
+            LoginOutcome::RateLimited { .. } => {
+                return Err(ServerError::new(
+                    ErrorCode::AlarmLoginLocked,
+                    "login temporarily locked",
+                ))
+            }
+            LoginOutcome::IdentityUnreachable => {
+                return Err(ServerError::new(
+                    ErrorCode::AlarmUnreachable,
+                    "Hub identity unavailable",
+                ))
+            }
+            LoginOutcome::IdentityUnverified => {
+                return Err(ServerError::new(
+                    ErrorCode::InvalidSetting,
+                    "Hub identity not verified",
+                ))
+            }
+            _ => {
+                return Err(ServerError::new(
+                    ErrorCode::AlarmLoginFailed,
+                    "SCADA login refused",
+                ))
+            }
+        };
+        Ok(Arc::new(Session {
+            state: self.0.clone(),
+            token: Zeroizing::new(token),
+        }))
+    }
+}
+mod desktop;
+pub use desktop::SharedSession;
 impl Issuer for Participant {
     fn login<'a>(&'a self, username: &'a str, password: &'a str) -> Check<'a, Arc<dyn Account>> {
-        Box::pin(async move {
-            let token = match self
-                .0
-                .login_rate_limited(None, username, password, false)
-                .await
-            {
-                LoginOutcome::Success(token) => token,
-                LoginOutcome::RateLimited { .. } => {
-                    return Err(ServerError::new(
-                        ErrorCode::AlarmLoginLocked,
-                        "login temporarily locked",
-                    ))
-                }
-                LoginOutcome::IdentityUnreachable => {
-                    return Err(ServerError::new(
-                        ErrorCode::AlarmUnreachable,
-                        "Hub identity unavailable",
-                    ))
-                }
-                LoginOutcome::IdentityUnverified => {
-                    return Err(ServerError::new(
-                        ErrorCode::InvalidSetting,
-                        "Hub identity not verified",
-                    ))
-                }
-                _ => {
-                    return Err(ServerError::new(
-                        ErrorCode::AlarmLoginFailed,
-                        "SCADA login refused",
-                    ))
-                }
-            };
-            Ok(Arc::new(Session {
-                state: self.0.clone(),
-                token: Zeroizing::new(token),
-            }) as Arc<dyn Account>)
-        })
+        Box::pin(async move { Ok(self.sign_in(username, password).await? as Arc<dyn Account>) })
     }
 }
 impl Account for Session {
@@ -177,7 +184,7 @@ impl Issuer for Disabled {
 
 /// Called before opening listeners. Missing enrollment keeps the existing
 /// installation on P6b. Unreadable or mismatched enrollment blocks ACK.
-pub fn install(
+pub async fn install(
     core: &ServerCore,
     auth: Option<&crate::auth_phase::AuthHost>,
 ) -> Result<(), ServerError> {
@@ -195,8 +202,13 @@ pub fn install(
         let participant = entry.join(secret, audit)?;
         Ok((participant, entry.viewer_terminals.into_iter().collect()))
     };
-    match prepare() {
-        Ok((participant, viewers)) => core.enable_scada_ack(Arc::new(participant), viewers),
+    let prepared = prepare().map(|(p, v)| (Arc::new(p), v));
+    if let Some(auth) = auth {
+        auth.configure_shared(prepared.as_ref().ok().map(|(p, _)| p.clone()))
+            .await;
+    }
+    match prepared {
+        Ok((participant, viewers)) => core.enable_scada_ack(participant, viewers),
         Err(error) => {
             core.enable_scada_ack(Arc::new(Disabled), HashSet::new())?;
             Err(error)
@@ -347,19 +359,8 @@ async fn exchange(builder: reqwest::RequestBuilder) -> IssuerReply {
     })
 }
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use banto_identity::{issue, Claims, Nonce, SigningKey};
-    use serde_json::{json, Value};
-
-    #[tokio::test]
-    async fn banto_checks_the_signature_nonce_audience_role_and_scoped_permission() {
-        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::migrate!("./migrations-sqlite")
-            .run(&db)
-            .await
-            .unwrap();
-        let audit = AuditLogService::new(banto_storage::Db::Sqlite(db.clone()));
+pub(crate) mod tests {
+    pub(crate) fn participant(audit: AuditLogService) -> Participant {
         let key = SigningKey::from_seed(&[13; 32]);
         let keys = KeyList {
             iss: "a".repeat(32),
@@ -376,7 +377,12 @@ mod tests {
                 aud: Audience::new("scada", &"b".repeat(32)).unwrap(),
                 nonce: Nonce::parse(input["nonce"].as_str().unwrap()).unwrap(),
                 name: name.into(),
-                sub: "immutable-id".into(),
+                sub: if input["password"] == "second" {
+                    "other-id"
+                } else {
+                    "immutable-id"
+                }
+                .into(),
                 dn: "display".into(),
                 role: "viewer".into(),
                 perms: vec![ACK.into()],
@@ -394,6 +400,7 @@ mod tests {
                     claims.perms.clear()
                 }
                 "guest" => claims.role = "guest".into(),
+                "operator" => claims.perms = vec![crate::auth::EQUIPMENT_OPERATE.into()],
                 "plain" => claims.perms.clear(),
                 "wrong" => claims.aud = Audience::new("scada", &"c".repeat(32)).unwrap(),
                 "replay" => claims.nonce = Nonce::from_bytes([0; 16]),
@@ -413,7 +420,21 @@ mod tests {
                 })
             })
         });
-        let app = Participant::new(keys, aud, audit, transport).unwrap();
+        Participant::new(keys, aud, audit, transport).unwrap()
+    }
+    use super::*;
+    use banto_identity::{issue, Claims, Nonce, SigningKey};
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn banto_checks_the_signature_nonce_audience_role_and_scoped_permission() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations-sqlite")
+            .run(&db)
+            .await
+            .unwrap();
+        let audit = AuditLogService::new(banto_storage::Db::Sqlite(db.clone()));
+        let app = participant(audit);
         for name in ["admin", "viewer", "plain", "guest"] {
             let login = app.login(name, "test").await.unwrap();
             let actor = login.check().await.unwrap();

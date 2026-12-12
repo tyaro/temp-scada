@@ -1,5 +1,7 @@
 # コードと検証の対応表
 
+I8e の運用ログインは `shared_identity/desktop.rs` と `auth.rs` で Banto のセッションと権限を再照合する。`auth_phase.rs` が運用移行時に切り替え、`recording_gate.rs` が購読の世代を分ける。回帰は `cargo test -p scada-host --lib shared_identity`、`e2e/native-auth.spec.ts`。
+
 I8d は `IdentityPreview.svelte` → Editor 専用の `server_identity_preview` → `crates/scada-host/src/shared_identity/preview.rs` で参加設定を検証する。回帰は `cargo test -p scada-host --lib shared_identity`、Tauri の `mode_tests`、`e2e/native-server-terminals.spec.ts`。
 
 I8c は `crates/scada-host/src/shared_identity.rs` で署名・宛先・権限を Banto v13 に照合させる。Tauri の `server.rs` が待受前に組み込み、`server_alarm_session.rs` が個人／端末の要求を分ける。画面は `AlarmServerLogin.svelte`。試験は `shared_identity::tests`、`server_alarm_session::tests` と `e2e/alarm-server-feed.spec.ts`。

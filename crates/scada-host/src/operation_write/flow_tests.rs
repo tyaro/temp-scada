@@ -952,6 +952,36 @@ async fn mode_auth_and_phase_are_checked_first() {
 }
 
 #[tokio::test]
+async fn shared_identity_operate_requires_issuer_permission_even_for_admin() {
+    let fx = Fixture::new().await;
+    let provider = crate::shared_identity::tests::participant(fx.auth.auth().audit().clone());
+    fx.auth
+        .configure_shared(Some(std::sync::Arc::new(provider)))
+        .await;
+    assert!(!fx.auth.auth().shared_active());
+    fx.transition().await;
+    let auth = fx.auth.auth();
+    assert!(auth.shared_active());
+    assert!(auth.current().await.unwrap().is_none());
+    let cmd = button("command", 0, json!(true));
+    for name in ["admin", "viewer"] {
+        assert!(matches!(
+            auth.login(name, "test").await.unwrap(),
+            crate::auth::LoginOutcome::LoggedIn(_)
+        ));
+        assert_refused(&fx, &cmd, reason::NOT_AUTHORIZED).await;
+    }
+    assert!(matches!(
+        auth.login("operator", "test").await.unwrap(),
+        crate::auth::LoginOutcome::LoggedIn(_)
+    ));
+    assert_eq!(fx.run(&cmd).await.outcome, Outcome::Ok);
+    assert_eq!(fx.hub.writes().len(), 1);
+    auth.logout().await;
+    assert!(auth.current().await.unwrap().is_none());
+}
+
+#[tokio::test]
 async fn in_operation_only_an_account_holding_equipment_operate_writes() {
     let fx = Fixture::new().await;
     let command = button("command", 0, json!(true));

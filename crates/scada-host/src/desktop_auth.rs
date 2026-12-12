@@ -136,6 +136,8 @@ pub struct AuthPhaseResult {
     /// `initializing`, `transitioning` or `operational`.
     pub phase: &'static str,
     pub auth_disabled: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shared_identity: bool,
     /// Checked by the backend, never a browser-stored value (design §6).
     pub has_admin: bool,
 }
@@ -297,7 +299,8 @@ impl DesktopAuth {
         let guard = self.auth().gate().await;
         Ok(AuthPhaseResult {
             phase: guard.phase().as_str(),
-            auth_disabled: auth.settings().auth_config().await?.disabled,
+            auth_disabled: !auth.shared_active() && auth.settings().auth_config().await?.disabled,
+            shared_identity: auth.shared_active(),
             has_admin: auth.users().has_admin().await?,
         })
     }
@@ -421,7 +424,7 @@ impl DesktopAuth {
         Ok(AuthResolveResult {
             identity: resolved.session.as_ref().map(identity_of),
             kind: resolved.session.as_ref().map(|session| match session {
-                DesktopSession::Account(_) => "account",
+                DesktopSession::Shared(_) | DesktopSession::Account(_) => "account",
                 DesktopSession::AuthDisabledLocal(_) => "local",
             }),
             checked: resolved.checked,
@@ -624,7 +627,7 @@ fn identity_of(session: &DesktopSession) -> Identity {
     let identity = session.identity();
     let name = match session {
         DesktopSession::AuthDisabledLocal(_) => LOCAL_DISPLAY_NAME.to_owned(),
-        DesktopSession::Account(_) => identity.display_name.clone(),
+        DesktopSession::Shared(_) | DesktopSession::Account(_) => identity.display_name.clone(),
     };
     Identity {
         id: identity.username.clone(),
