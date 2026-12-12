@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>端末登録 | Banto SCADA</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #0b141b;
+        color: #e6f2f6;
+        font:
+          1rem/1.65 system-ui,
+          sans-serif;
+      }
+      header {
+        padding: 1rem 5vw;
+        background: #11222b;
+        color: #68e1cc;
+        font-weight: 650;
+        border-bottom: 1px solid #29424c;
+      }
+      main {
+        margin: clamp(2rem, 10vh, 7rem) auto;
+        width: min(92%, 32rem);
+        padding: clamp(1rem, 4vw, 2rem);
+        background: #17262f;
+        border: 1px solid #36515c;
+        border-radius: 12px;
+      }
+      h1 {
+        font-size: 1.45rem;
+        margin: 0 0 0.75rem;
+      }
+      p {
+        overflow-wrap: anywhere;
+        color: #c1d4dc;
+      }
+      button,
+      input {
+        font: inherit;
+        color: inherit;
+        border: 1px solid #61828e;
+        border-radius: 6px;
+        padding: 0.6rem 0.9rem;
+      }
+      input {
+        display: block;
+        width: 100%;
+        margin: 0.4rem 0 0.8rem;
+        background: #0b141b;
+      }
+      button {
+        cursor: pointer;
+        margin: 0.4rem 0.35rem 0.4rem 0;
+        background: #203844;
+      }
+      button.primary {
+        background: #6ce1cc;
+        color: #09201d;
+        border-color: transparent;
+        font-weight: 650;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: wait;
+      }
+      output {
+        display: block;
+        color: #79efda;
+        font: bold 2.5rem monospace;
+        letter-spacing: 0.12em;
+        text-align: center;
+        padding: 0.7rem;
+      }
+      :focus-visible {
+        outline: 3px solid #faf3a0;
+        outline-offset: 3px;
+      }
+    </style>
+    <script src="/browser/app.js" defer></script>
+  </head>
+  <body>
+    <header>Banto SCADA</header>
+    <main>
+      <h1>ブラウザ端末の登録</h1>
+      <p id="message" role="status">登録状態を確認しています…</p>
+      <form hidden>
+        <label
+          >端末名<input
+            maxlength="58"
+            required
+            autocomplete="off"
+            placeholder="例　中央監視室 1"
+        /></label>
+        <button class="primary">登録を申し込む</button>
+      </form>
+      <section hidden>
+        <output aria-label="登録番号"></output>
+        <button class="primary" id="confirm">番号が一致しました</button>
+        <button id="cancel">取り消す</button>
+      </section>
+      <button id="open" class="primary" hidden>接続する</button>
+      <button id="logout" hidden>接続を終了する</button>
+      <button id="retry" hidden>状態を確認し直す</button>
+    </main>
+  </body>
+</html>

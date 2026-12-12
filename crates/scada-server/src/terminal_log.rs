@@ -164,6 +164,7 @@ pub(crate) trait LogStore: Send + fmt::Debug {
 /// The registration a pairing completes.
 #[derive(Debug, Clone)]
 pub(crate) struct Registration {
+    pub browser: bool,
     pub pairing_id: PairingId,
     pub name: String,
     pub peer: String,
@@ -393,7 +394,12 @@ impl TerminalBook {
         if self.halt == Some(Halt::AfterAttempt) {
             return Err(halted());
         }
-        if let Err(error) = registry.add(new.id, &registration.name, &new.key_hash) {
+        if let Err(error) = registry.add(
+            new.id,
+            &registration.name,
+            &new.key_hash,
+            registration.browser,
+        ) {
             if let Err(log) = self.append(&attempt.settle(seq, LogKind::RegisterAborted, false)) {
                 // Settled at the next start: the terminal is not listed.
                 eprintln!(
@@ -861,6 +867,7 @@ mod tests {
     fn registration() -> Registration {
         Registration {
             pairing_id: PairingId::generate(),
+            browser: false,
             name: "panel-1".into(),
             peer: "192.0.2.10".into(),
             number: "012345".into(),
@@ -1007,7 +1014,9 @@ mod tests {
     fn registered(dir: &Dir) -> (Registry, TerminalId) {
         let mut registry = Registry::open(&dir.0).unwrap();
         let new = Registry::new_key().unwrap();
-        registry.add(new.id, "panel-1", &new.key_hash).unwrap();
+        registry
+            .add(new.id, "panel-1", &new.key_hash, false)
+            .unwrap();
         (registry, new.id)
     }
 
@@ -1030,7 +1039,9 @@ mod tests {
     fn registered_with_key(dir: &Dir) -> (Registry, TerminalId, TerminalKey) {
         let mut registry = Registry::open(&dir.0).unwrap();
         let new = Registry::new_key().unwrap();
-        registry.add(new.id, "panel-1", &new.key_hash).unwrap();
+        registry
+            .add(new.id, "panel-1", &new.key_hash, false)
+            .unwrap();
         (registry, new.id, new.key)
     }
 
@@ -1166,7 +1177,9 @@ mod tests {
         let (mut registry, first) = registered(&dir);
         let second = {
             let new = Registry::new_key().unwrap();
-            registry.add(new.id, "panel-2", &new.key_hash).unwrap();
+            registry
+                .add(new.id, "panel-2", &new.key_hash, false)
+                .unwrap();
             new.id
         };
         let log = FakeLog::default();

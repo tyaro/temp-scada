@@ -66,6 +66,8 @@
 //! and are not offered over HTTP: until authentication resumes there is no
 //! way to tell the server's operator from another local process.
 
+mod browser;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -157,8 +159,11 @@ pub fn router(core: &ServerCore) -> Router {
 /// needs a registered terminal's key (#496 owner). Served with the TCP
 /// peer's address (`ConnectInfo`), which the pairing limits count by.
 pub(crate) fn lan_router(core: &ServerCore) -> Router {
-    routes(Router::new().route(STATUS_PATH, get(keyed_status)), core)
-        .layer(Extension(Listener::Lan))
+    routes(
+        browser::routes().route(STATUS_PATH, get(keyed_status)),
+        core,
+    )
+    .layer(Extension(Listener::Lan))
 }
 
 /// Which listener serves the router: the pairing takes its peer and

@@ -327,3 +327,174 @@ async fn the_operational_phase_neither_approves_nor_refuses() {
     assert_eq!(core.pairings().unwrap()[0].state, PairingState::Approved);
     core.stop();
 }
+fn credential(res: &reqwest::Response, name: &str) -> String {
+    let cookie = res
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .find(|s| s.starts_with(name))
+        .unwrap();
+    assert!(cookie.contains("Path=/; HttpOnly; Secure; SameSite=Strict"));
+    assert_eq!(res.headers()["cache-control"], "no-store");
+    cookie.split(';').next().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
+    let profile = Profile::new();
+    let core = ServerCore::start(ServerConfig::new(&profile.0)).unwrap();
+    let local = serve_loopback(&core).await;
+    assert_eq!(
+        plain()
+            .get(format!("{local}/browser"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    let (listener, client, _) = serve_lan(&core).await;
+    let base = listener.url();
+    let api = format!("{base}/api/v1/browser");
+    let call = |body: Value, cookie: &str| {
+        client
+            .post(&api)
+            .header("origin", base)
+            .header("sec-fetch-site", "same-origin")
+            .header("cookie", cookie)
+            .json(&body)
+    };
+    let start = json!({"action":"start","name":"Panel"});
+    assert_eq!(
+        client
+            .post(&api)
+            .json(&start)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        client
+            .post(&api)
+            .header("origin", "https://other.invalid")
+            .header("sec-fetch-site", "same-origin")
+            .json(&start)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert!(core.pairings().unwrap().is_empty());
+    let response = call(start, "").send().await.unwrap();
+    let pair = credential(&response, "__Host-scada-pair=");
+    let body = response.json::<Value>().await.unwrap();
+    let pending = core.pairings().unwrap().pop().unwrap();
+    assert_eq!(pending.terminal_name, "[Web] Panel");
+    assert_eq!(body["number"], pending.number);
+    assert!(body.get("pairingToken").is_none());
+    assert_eq!(
+        call(json!({"action":"confirm","number":"wrong"}), &pair)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    let confirm = json!({"action":"confirm","number":pending.number});
+    assert_eq!(
+        call(confirm.clone(), "").send().await.unwrap().status(),
+        401
+    );
+    assert_eq!(
+        call(confirm, &pair)
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()["confirmed"],
+        true
+    );
+    assert!(core.terminals().unwrap().is_empty());
+    core.approve_pairing(pending.pairing_id).unwrap();
+    let poll = json!({"action":"poll"});
+    let res = call(poll.clone(), &pair).send().await.unwrap();
+    let device = credential(&res, "__Host-scada-device=");
+    let body = res.json::<Value>().await.unwrap();
+    assert_eq!(body["state"], "registered");
+    assert!(body.get("terminalKey").is_none());
+    assert_eq!(call(poll, &pair).send().await.unwrap().status(), 401);
+    let open = json!({"action":"open"});
+    let status = json!({"action":"status"});
+    let res = call(open.clone(), &device).send().await.unwrap();
+    let session = credential(&res, "__Host-scada-session=");
+    assert_eq!(res.json::<Value>().await.unwrap()["mode"], "loginRequired");
+    for c in [&device, &session] {
+        assert_eq!(call(status.clone(), c).send().await.unwrap().status(), 401);
+        assert_eq!(
+            client
+                .get(format!("{base}{}", http::STATUS_PATH))
+                .bearer_auth(c.split_once('=').unwrap().1)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+    }
+    let both = format!("{device}; {session}");
+    assert_eq!(
+        call(status.clone(), &both).send().await.unwrap().status(),
+        200
+    );
+    assert_eq!(
+        call(json!({"action":"logout"}), &both)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        call(status.clone(), &both).send().await.unwrap().status(),
+        401
+    );
+    let fresh = credential(
+        &call(open.clone(), &device).send().await.unwrap(),
+        "__Host-scada-session=",
+    );
+    core.set_browser_mode(
+        core.service_id(),
+        crate::BrowserMode::FullOperationWithoutLogin,
+    )
+    .unwrap();
+    assert_eq!(
+        call(status.clone(), &format!("{device}; {fresh}"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let res = call(open.clone(), &device).send().await.unwrap();
+    let new_session = credential(&res, "__Host-scada-session=");
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["mode"],
+        "fullOperationWithoutLogin"
+    );
+    core.revoke_terminal(core.terminals().unwrap()[0].id)
+        .unwrap();
+    assert_eq!(
+        call(status, &format!("{device}; {new_session}"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(call(open, &device).send().await.unwrap().status(), 401);
+}

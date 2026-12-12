@@ -718,8 +718,7 @@ impl ServerCore {
 
     /// Local configuration only. A read error must never grant anonymous access.
     pub fn browser_mode(&self) -> Result<crate::BrowserMode, ServerError> {
-        let _lan = self.shared.open_lan()?;
-        crate::browser_mode::load(self.shared.profile.dir(), self.service_id())
+        self.shared.browser_mode()
     }
 
     pub fn set_browser_mode(
@@ -936,12 +935,22 @@ impl Shared {
         route: PairingRoute,
         request: &PairingStart,
     ) -> Result<PairingStarted, ServerError> {
+        if !matches!(route, PairingRoute::Browser(_))
+            && request.terminal_name.trim_start().starts_with("[Web]")
+        {
+            return Err(ServerError::new(
+                ErrorCode::InvalidRequest,
+                "reserved browser terminal prefix",
+            ));
+        }
         let peer = match route {
             PairingRoute::Loopback => Peer {
+                browser: false,
                 addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
                 fingerprint: LOOPBACK_FINGERPRINT,
             },
-            PairingRoute::Lan(addr) => Peer {
+            PairingRoute::Lan(addr) | PairingRoute::Browser(addr) => Peer {
+                browser: matches!(route, PairingRoute::Browser(_)),
                 addr,
                 fingerprint: *self
                     .lan_certificate_fingerprint()?
@@ -1049,6 +1058,15 @@ impl Shared {
                 shared.pairing_changed();
             }
         });
+    }
+
+    pub(crate) fn browser_terminal(&self, key: &str) -> Result<(TerminalId, String), ServerError> {
+        self.open_terminals()?.authenticate_browser(key)
+    }
+
+    pub(crate) fn browser_mode(&self) -> Result<crate::BrowserMode, ServerError> {
+        let _lan = self.open_lan()?;
+        crate::browser_mode::load(self.profile.dir(), self.profile.service_id())
     }
 
     pub(crate) fn authenticate(&self, key: &str) -> Result<TerminalId, ServerError> {
@@ -1173,7 +1191,9 @@ impl Shared {
         Ok(fingerprint)
     }
 
-    fn lan_certificate_fingerprint(&self) -> Result<Option<CertificateFingerprint>, ServerError> {
+    pub(crate) fn lan_certificate_fingerprint(
+        &self,
+    ) -> Result<Option<CertificateFingerprint>, ServerError> {
         let mut lan = self.open_lan()?;
         Ok(self
             .lan_identity(&mut lan, false)?
