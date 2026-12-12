@@ -2,6 +2,14 @@
 
 **未実施。** [隔離試験の結果](i8-acceptance.md#p6b-6-の受入項目との対応)と分けて記録する。対象は模擬 PLC だけにつながる専用の試験環境。稼働設備に接続されたサービスでは行わない。
 
+## 分離試験から移る条件
+
+[I8ab](i8-acceptance.md#i8ab-分離したコンソールでの疎通) では MSI-A13 の対話ユーザーで各プロセスを分離し、既存サービスを使わずに疎通を確認した。industrial `e1db6098` の実発行元を使うには次の条件がある。
+
+- Hub の `apps/banto-hub/core/src/runtime/identity.rs`（`issuer_eligible`、`protected_service_profile`、`service_tls`）は Windows サービス、保護されたマシン既定プロファイルの DB と既定 TLS ポートを要求する。コンソールのデータ領域を変更しても発行元にはならない。発行元の鍵は PC 共通なので、既存の鍵や DB がないか確認してから配備先を決める。
+- 警報サーバーの `apps/banto-alarm-server/host/src/main.rs` では `join-identity` に保護された置き場が必要。I8ab の一時 DB は引き継がない。既存サービスを転用する場合は停止前に版・データの保全と復元方法を確認する。
+- SCADA は試験用の対話ユーザーで実行する。I8ab は server core の試験で、通常版デスクトップの保存先は `%LOCALAPPDATA%\temp-scada`。既存のプロファイルと分離できることを先に確認する。
+
 ## 開始条件
 
 - [ ] 管理者と対象 PC、Windows 実行アカウント、サービス名、プロファイル、接続先、試験 Project、端末、作業時間、復旧担当を確定する。現状の読み取り、設定変更・キー配備、停止・失効・切替の許可をそれぞれ記録する。未承認の段階へ進まない。

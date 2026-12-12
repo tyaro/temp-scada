@@ -1,6 +1,9 @@
 # PowerShell 7. Only stages the upstream integration test inside target.
-param([string]$Industrial = "$PSScriptRoot/../../../banto-industrial", [switch]$BuildOnly, [switch]$WindowsCredential, [switch]$CredentialRestart, [switch]$BuildPeer, [switch]$Desktop, [string]$ListenIP, [string]$PeerIP)
+param([string]$Industrial = "$PSScriptRoot/../../../banto-industrial", [switch]$BuildOnly, [switch]$HostProbe, [switch]$WindowsCredential, [switch]$CredentialRestart, [switch]$BuildPeer, [switch]$Desktop, [string]$ListenIP, [string]$PeerIP)
 $ErrorActionPreference = "Stop"
+if ($HostProbe -and (!$IsWindows -or $WindowsCredential -or $CredentialRestart -or $BuildOnly -or $BuildPeer -or $Desktop -or $ListenIP -or $PeerIP -or !$env:I8_ALARM_PORT -or !$env:I8_ALARM_PID)) {
+    throw "Use hosts.py for the isolated console test"
+}
 if (($WindowsCredential -or $CredentialRestart) -and (($WindowsCredential -and $CredentialRestart) -or !$IsWindows -or $BuildOnly -or $BuildPeer -or $Desktop -or $ListenIP -or $PeerIP)) {
     throw "Select only one Windows credential test on Windows"
 }
@@ -44,7 +47,13 @@ try {
     }
     $argsList = @('test','--offline','--manifest-path',"$dir/Cargo.toml",'--lib','-j','4')
     if ($BuildOnly) { $argsList += '--no-run' }
-    if ($CredentialRestart) {
+    if ($HostProbe) {
+        $owner = Get-NetTCPConnection -State Listen -LocalAddress '127.0.0.1' -LocalPort ([uint16]$env:I8_ALARM_PORT) -OwningProcess ([uint32]$env:I8_ALARM_PID)
+        if (!$owner -or (Get-Process -Id $owner.OwningProcess).Path -ne (Resolve-Path "$scada/target/i8-hosts/debug/banto-alarm-server.exe").Path) {
+            throw "Expected disposable Alarm Server"
+        }
+        cargo @argsList -- --exact --ignored i8_host_refusal
+    } elseif ($CredentialRestart) {
         cargo @argsList -- --exact --ignored --nocapture windows_credential::restart
     } elseif ($WindowsCredential) {
         cargo @argsList -- --exact --ignored --nocapture i8_windows_credential_acceptance

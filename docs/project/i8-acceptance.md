@@ -236,6 +236,22 @@ pwsh -NoProfile -File scripts/i8-acceptance/run.ps1 -CredentialRestart
 
 2026-12-13 に MSI-A13 の対話ユーザーで 3 段階すべてに合格し、一時プロファイルを削除した。配備先の実行アカウントでの検証は別途必要。
 
+## I8ab 分離したコンソールでの疎通
+
+Windows、Python 3.11 以降、PowerShell 7（`Get-NetTCPConnection` が利用可能）、I8g と同じチェックアウトと依存を使う。リポジトリ直下で他の I8 試験と分けて実行する。
+
+```powershell
+python scripts/i8-acceptance/hosts.py
+```
+
+1. industrial `e1db6098` の `banto-hub` と `banto-alarm-server` をオフラインで `target/i8-hosts` にビルドし、各 exe の SHA-256 を出力する。インストール済みの exe を使わない。
+2. 同じ対話ユーザーの専用コンソールで一時ルートを作る。Hub は `BANTO_HUB_ROOT` とプロファイル `i8`、警報サーバーは `--data-dir` と `--config` で分離する。`--allow-unprotected-place` は秘密も接続先もない使い捨ての警報 DB に限定する。
+3. 新しい DB 2 個と、各プロセスが所有するループバック待受を照合する。`GET /api/v1/status` は資格なしで Hub が 401、警報サーバーが 200 かつ `not_applied` になる。
+4. `run.ps1 -HostProbe` は警報側の PID、ポート、exe を再確認する。別の一時プロファイルで scada-server と登録端末を起動し、未発行のダミー値で購読する。`alarm_key_invalid` になり、警報の写しが最新扱いされないことを確認する。
+5. 専用コンソールのプロセスを照合し、Ctrl-C で両ホストを終了する。正常終了と一時領域の削除まで確認する。ビルド成果物は再利用する。
+
+2026-12-13 に MSI-A13 で合格。両ホストは `0.3.0-alpha.7`。この構成で確認したのは各ホストの応答と SCADA から警報サーバーへの拒否経路。Hub への参加、タグ購読、個人 ACK は[配備済みサービスの受入](i8-service-acceptance.md)に残る。
+
 ## I8y 参加設定とアプリ資格の検査
 
 2026-12-13 に `run.ps1` の 4 件、下記 I8v の Node 試験 3 件と Runtime・Editor の実画面試験に合格。共有端末の参加時は一時発行元の証明書と公開鍵から指紋を計算し、Editor と同じ検証関数で誤った TLS 指紋の拒否と正しい設定の受理を確認する。検証後の JSON にアプリ資格がなく、資格のアカウント名が serviceId と JSON の SHA-256 に一致することを確認してから、その JSON を試験用 server に渡す。内蔵用の登録と Windows 資格情報への保存・読出しはこの検証の対象外。I8v の検査には単独で出力された `bis1_` 形式のアプリ資格も含めた。

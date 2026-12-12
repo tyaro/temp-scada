@@ -241,6 +241,41 @@ async fn i8_windows_credential_acceptance() {
 #[cfg(windows)]
 mod windows_credential;
 
+// hosts.py starts an empty, unjoined Alarm Server in a private console.
+// Exercise the real mirror's key refusal without provisioning any API key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the isolated console host runner"]
+async fn i8_host_refusal() {
+    let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let port: u16 = std::env::var("I8_ALARM_PORT").unwrap().parse().unwrap();
+    assert_ne!(port, 0);
+    let root = tempfile::tempdir().unwrap();
+    let core =
+        ServerCore::start(scada_server::ServerConfig::new(root.path().join("server"))).unwrap();
+    let (listener, client, _) = terminal(&core, None).await;
+    let subscription = client.subscribe().await.unwrap();
+    core.set_alarm_server(
+        &format!("http://127.0.0.1:{port}"),
+        None,
+        "al_i8_never_issued_dummy",
+    )
+    .unwrap();
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let mirror = client.alarm_status().await.unwrap().mirror;
+            assert!(!mirror.current);
+            if mirror.state == scada_server::MirrorState::AlarmKeyInvalid {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("expected alarm_key_invalid for an unissued key");
+    drop((subscription, listener));
+    core.stop();
+}
+
 enum Scenario {
     #[cfg(windows)]
     WindowsCredential,
