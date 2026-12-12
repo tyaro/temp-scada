@@ -53,8 +53,13 @@ async function serverFeedEntry(page: Page) {
           const events = before == null
             ? state.history
             : state.history.filter((row) => row.seq < before);
-          return { connectionId: "c", historyId: state.historyId,
+          const page = { connectionId: state.connection, historyId: state.historyId,
                    events: events.slice(0, 100), nextBefore: null };
+          if (state.holdHistory && before == null) {
+            state.holdHistory = false;
+            await new Promise(resolve => { state.releaseHistory = resolve; });
+          }
+          return page;
         }
         if (command === "server_alarm_buzzer_silence") return "quiet";
         // 警報サーバーのログインと ACK（#480 P6b-3）。トークンは host の外へ出ない。
@@ -152,6 +157,8 @@ async function serverFeedEntry(page: Page) {
         setSnapshot(snapshot) { state.snapshot = snapshot; fire("server_alarm_lagged", null); },
         emit(change) { fire("server_alarm_changed", change); },
         setHistory(rows, historyId) { state.history = rows; if (historyId) state.historyId = historyId; },
+        holdHistory() { state.holdHistory = true; },
+        releaseHistory() { state.releaseHistory(); },
         queries: () => state.queries,
         logins: () => state.logins,
         acks: () => state.acks,
@@ -434,6 +441,100 @@ async function openPreview(page: Page) {
 
 const setSnapshot = (page: Page, value: unknown) =>
   page.evaluate((v) => (window as any).__serverAlarm.setSnapshot(v), value);
+
+test("a Hub switch during history recovery discards the delayed first page", async ({
+  page,
+}) => {
+  await openPreview(page);
+  const first = snapshot([condition(PUMP, "active_acked", "old pump", 1)]);
+  await setSnapshot(page, first);
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(row(page, PUMP)).toContainText("old pump");
+  const events = (seq: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      seq: seq - i,
+      event_id: String(seq - i),
+      wall_time_ms: Date.UTC(2026, 11, 10),
+      kind: "definitionsApplied",
+      alarm_id: null,
+      project_id: PROJECT,
+      detail: {},
+    }));
+  await page.evaluate(
+    (rows) => (window as any).__serverAlarm.setHistory(rows, "original"),
+    events(300, 100),
+  );
+  const list = dialog(page);
+  await list.getByRole("tab", { name: "履歴" }).click();
+  const history = list.locator("[data-alarm-event]");
+  await expect(history).toHaveCount(100);
+  await page.evaluate(
+    (rows) => {
+      const server = (window as any).__serverAlarm;
+      server.setHistory(rows, "restored");
+      server.holdHistory();
+    },
+    events(80, 2),
+  );
+  await list.getByRole("button", { name: "続きを読む" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as any).__serverAlarm.queries().length),
+    )
+    .toBe(3);
+  await list.getByRole("tab", { name: "現在", exact: true }).click();
+  const next = snapshot([condition(PUMP, "active_acked", "new pump", 1)]);
+  next.mirror.hubId = "hub-b";
+  await setSnapshot(page, next);
+  await expect(row(page, PUMP)).toContainText("new pump");
+  await page.evaluate(
+    (rows) => {
+      const server = (window as any).__serverAlarm;
+      server.setHistory(rows, "hub-b-history");
+      server.releaseHistory();
+    },
+    events(40, 1),
+  );
+  await list.getByRole("tab", { name: "履歴" }).click();
+  await expect(history).toHaveCount(1);
+  await expect(history).toHaveAttribute("data-alarm-event", "40");
+  await expect(list.locator("[data-history-replaced]")).toHaveCount(0);
+  const queries = await page.evaluate(() =>
+    (window as any).__serverAlarm.queries(),
+  );
+  expect(queries).toHaveLength(4);
+  expect(queries[3].before).toBeUndefined();
+});
+
+test("history stays across updates but reloads on a connection change with the same Hub", async ({
+  page,
+}) => {
+  await openPreview(page);
+  const live = snapshot([condition(PUMP, "active_acked", "pump", 1)]);
+  await setSnapshot(page, live);
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(row(page, PUMP)).toContainText("pump");
+  const list = dialog(page);
+  const queries = () =>
+    page.evaluate(() => (window as any).__serverAlarm.queries().length);
+  await list.getByRole("tab", { name: "履歴" }).click();
+  await expect.poll(queries).toBe(1);
+  await list.getByRole("tab", { name: "現在", exact: true }).click();
+  const newer = snapshot([condition(PUMP, "active_acked", "new name", 2)]);
+  await setSnapshot(page, newer);
+  await expect(row(page, PUMP)).toContainText("new name");
+  await list.getByRole("tab", { name: "履歴" }).click();
+  await expect(
+    list.getByRole("button", { name: "照会", exact: true }),
+  ).toBeEnabled();
+  expect(await queries()).toBe(1);
+  await page.evaluate(() => (window as any).__serverAlarm.setConnection("c2"));
+  await setSnapshot(page, {
+    ...newer,
+    status: { ...newer.status, connectionId: "c2" },
+  });
+  await expect.poll(queries).toBe(2);
+});
 
 test("the reasons the mirror is not current are shown in two levels (P6b-2c)", async ({
   page,

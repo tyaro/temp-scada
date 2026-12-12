@@ -90,6 +90,8 @@ export interface ServerAlarmInfo {
   /** 端末と server の両方が現在の写しを持つ。PLC の品質とは別。 */
   readonly current: boolean;
   readonly scadaAck?: boolean;
+  /** 同じ Project の履歴でも、別の Hub の写しには引き継がない。 */
+  readonly hubId?: string | null;
   /**
    * この写しの警報サーバーの接続の id（写しが無ければ null）。ACK はこの snapshot から
    * 行を出したときの id で送る（#548 オーナー。行と id を別々に取り直さない）。

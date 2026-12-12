@@ -328,6 +328,7 @@ export function snapshotOf(
       raw.status.connectionId
     ),
     ...(raw.status?.scadaAck ? { scadaAck: true } : {}),
+    hubId: raw.mirror?.hubId ?? null,
     connectionId: raw.mirror ? (raw.status?.connectionId ?? null) : null,
     engine: raw.mirror ? serverEngineOf(raw.mirror.engine) : null,
     lastReceivedMs: raw.status?.lastReceivedMs ?? null,

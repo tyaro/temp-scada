@@ -125,6 +125,7 @@ describe("snapshotOf", () => {
       ]),
     );
     expect(snapshot.status).toBe("running");
+    expect(snapshot.server?.hubId).toBe("hub");
     expect(snapshot.monitored).toEqual({ projectId: PROJECT });
     expect(snapshot.applied?.displays.a1).toEqual({
       name: "名前 a1",

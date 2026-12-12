@@ -169,29 +169,25 @@
       historyIssue = null;
     }
   });
-  type HistoryOwner = {
-    feed: AlarmFeed | undefined;
-    projectId: string | null;
-    window: symbol;
-  };
-  let historyOwner: HistoryOwner | null = null;
-  const currentOwner = $derived<HistoryOwner>({
+  // 同じ Project でも接続先・Hub が替われば別の照会。通常の配信では
+  // 同じ値を保ち、A → B → A と戻っても最初の A の応答は受け取らない。
+  const historyProject = $derived(snapshot?.monitored?.projectId ?? null);
+  const historyHub = $derived(snapshot?.server?.hubId ?? null);
+  const historyConnection = $derived(snapshot?.server?.connectionId ?? null);
+  const currentOwner = $derived({
     window: historyWindow,
     feed,
-    projectId: snapshot?.monitored?.projectId ?? null,
+    projectId: historyProject,
+    hubId: historyHub,
+    connectionId: historyConnection,
   });
-  function sameOwner(a: HistoryOwner | null, b: HistoryOwner): boolean {
-    return (
-      !!a &&
-      a.window === b.window &&
-      a.feed === b.feed &&
-      a.projectId === b.projectId
-    );
-  }
+  type HistoryOwner = typeof currentOwner;
+  let historyOwner: HistoryOwner | null = null;
   // 照会先が変わったら表示中の行・カーソルを捨てる（取り直しは下の effect）。
   $effect(() => {
     const owner = currentOwner;
-    if (!historyLoaded || sameOwner(historyOwner, owner)) return;
+    if (historyOwner === owner) return;
+    historyIssue = null;
     historyRows = [];
     historyMore = false;
     historyLoaded = false;
@@ -207,7 +203,7 @@
   $effect(() => {
     const owner = currentOwner;
     if (!open || tab !== "history" || historyLoaded || historyBusy) return;
-    if (sameOwner(historyAutoOwner, owner)) return;
+    if (historyAutoOwner === owner) return;
     historyAutoOwner = owner;
     untrack(() => void loadHistory(false));
   });
@@ -370,7 +366,7 @@
     }
     // 続きは同じ照会先でだけ取る（ほかの Project の DB へカーソルを送らない）。
     const owner = currentOwner;
-    if (more && !sameOwner(historyOwner, owner)) return;
+    if (more && historyOwner !== owner) return;
     historyBusy = true;
     historyIssue = null;
     // 利用者の照会・続きでは案内を下ろす（取り直しの照会では残す）。
@@ -379,9 +375,9 @@
     try {
       const answer = await feed.history(built.query);
       // 照会の間に照会先が変わったら、応答は採らない（新しい照会先で取り直す）。
-      if (!sameOwner(owner, currentOwner)) return;
+      if (owner !== currentOwner) return;
       // 照会先が変わる前に取った行の続きは、捨てた行には足さない。
-      if (more && !sameOwner(historyOwner, owner)) return;
+      if (more && historyOwner !== owner) return;
       // scada-server の行は、今の適用と同じ Project の行だけ今の名前で引く（§5.3）。
       const context = {
         projectId: snapshot?.applied?.projectId ?? null,
@@ -395,7 +391,7 @@
       historyMore = answer.length >= ALARM_HISTORY_PAGE;
       historyLoaded = true;
     } catch (error) {
-      if (sameOwner(owner, currentOwner)) {
+      if (owner === currentOwner) {
         if (
           more &&
           (error as { code?: unknown })?.code === "alarm_history_changed"
