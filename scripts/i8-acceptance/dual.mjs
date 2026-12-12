@@ -28,7 +28,7 @@ async function wait(test, what, timeout = 90000) {
   }
   throw Error("timeout " + what);
 }
-export async function connect(chromium, dir) {
+export async function connect(chromium, dir, editor = false) {
   const file = join(dir, "wv/EBWebView/DevToolsActivePort");
   await wait(() => existsSync(file), "WebView2 port");
   const port = Number(readFileSync(file, "utf8").split(/\r?\n/)[0]);
@@ -40,9 +40,14 @@ export async function connect(chromium, dir) {
     const p =
       context.pages()[0] ??
       (await context.waitForEvent("page", { timeout: 30000 }));
-    await p.waitForURL(/^https?:\/\/tauri\.localhost\/runtime\.html/, {
-      timeout: 45000,
-    });
+    await p.waitForURL(
+      editor
+        ? /^https?:\/\/tauri\.localhost\/(index\.html)?$/
+        : /^https?:\/\/tauri\.localhost\/runtime\.html/,
+      {
+        timeout: 45000,
+      },
+    );
     return { browser, p };
   } catch (e) {
     await browser.close();
@@ -128,12 +133,14 @@ export async function shared(p, mark) {
   mark("history");
   console.log("PASS shared WebView2, alarm, silence, personal ACK and history");
 }
-export async function embedded(p, peerReady, signal) {
+export async function embedded(p, peerReady, signal, tray) {
   const v = await view(p);
   await peerReady("ready");
+  if (tray) await tray.hide();
   signal("raise");
-  await active(v);
   await peerReady("silent");
+  if (tray) await tray.restore();
+  await active(v);
   await v.buzzer.filter({ hasText: "鳴っています" }).waitFor();
   await v.dialog
     .getByRole("button", { name: "ブザー停止", exact: true })

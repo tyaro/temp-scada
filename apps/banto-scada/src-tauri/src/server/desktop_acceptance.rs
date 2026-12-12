@@ -121,8 +121,19 @@ fn embedded_runtime() {
     let mode = AppMode::Runtime {
         project_path: root.join("process.project.json"),
     };
+    let tray_root = root.clone();
+    let once = std::sync::Once::new();
+    let builder = tauri::Builder::<tauri::Wry>::default()
+        .any_thread()
+        .on_window_event(move |window, event| {
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. })
+                && std::env::var_os("I8_TRAY").is_some()
+            {
+                once.call_once(|| watch_tray(window.app_handle().clone(), tray_root.clone()));
+            }
+        });
     crate::run_desktop(
-        tauri::Builder::default().any_thread(),
+        builder,
         mode,
         move || Ok(test_hub(Some(hub))),
         move |auth| {
@@ -168,6 +179,8 @@ fn embedded_runtime() {
                     })
                     .await
                     .unwrap();
+                // Match the normal server_lan_listen_set path, including the close guard.
+                server.note_lan(host);
                 let addr: std::net::SocketAddr = lan
                     .url
                     .unwrap()
@@ -201,6 +214,81 @@ fn embedded_runtime() {
                 })
                 .await
                 .expect("shared window pairing");
+            });
+            server
+        },
+    );
+}
+
+// Exercise the same reveal operation as the tray menu without driving Explorer.
+fn watch_tray(app: tauri::AppHandle, root: PathBuf) {
+    tauri::async_runtime::spawn(async move {
+        let mut hidden = false;
+        let mut opening = false;
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let Some(window) = app.get_webview_window("runtime") else {
+                return;
+            };
+            if !hidden
+                && window.is_visible().ok() == Some(false)
+                && app.tray_by_id(crate::close::TRAY_ID).is_some()
+            {
+                hidden = true;
+                fs::write(root.join("hidden"), "").unwrap();
+            }
+            if hidden && !opening && root.join("restore").exists() {
+                opening = true;
+                crate::close::show_window(&app, "runtime");
+            }
+            if opening && window.is_visible().ok() == Some(true) {
+                fs::write(root.join("restored"), "").unwrap();
+                return;
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires two isolated Editor profiles and a disposable alarm server"]
+fn editor() {
+    let root = PathBuf::from(std::env::var_os("I8_DESKTOP").unwrap());
+    let slot = std::env::var("I8_EDITOR_SLOT").unwrap();
+    assert!(matches!(slot.as_str(), "editor-a" | "editor-b"));
+    let dir = root.join(&slot);
+    let data = scada_host::local_data_dir().unwrap();
+    assert_eq!(data, dir.join("temp-scada"));
+    assert!(!data.exists());
+    assert_eq!(
+        PathBuf::from(std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").unwrap()),
+        dir.join("wv")
+    );
+    let (port, key, hub): (u16, String, (u16, String)) =
+        serde_json::from_reader(std::io::stdin().lock()).expect("editor fixture");
+    crate::run_desktop(
+        tauri::Builder::default()
+            .any_thread()
+            .manage(crate::project::FixtureProject(
+                dir.join("process.project.json"),
+            )),
+        AppMode::Editor,
+        move || Ok(test_hub(Some(hub))),
+        move |auth| {
+            let server = ServerHost::launch_advertising(
+                Ok(data),
+                Arc::new(MemoryKeyStore::default()),
+                Arc::new(MemoryAlarmKeys::default()),
+                0,
+                None,
+                auth.auth_host(),
+            );
+            tauri::async_runtime::block_on(async {
+                let guard = server.host.read().await;
+                let core = guard.as_ref().unwrap().core().unwrap();
+                core.save_alarm_server(&format!("http://127.0.0.1:{port}"), None, &key)
+                    .unwrap();
+                core.set_alarm_source(scada_server::AlarmSource::AlarmServer)
+                    .unwrap();
             });
             server
         },

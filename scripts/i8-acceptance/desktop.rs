@@ -173,44 +173,50 @@ async fn desktop_alarm(
     core.revoke_terminal(id).unwrap();
 }
 
-// Dual mode runs the real embedded core inside the first Runtime window.
-// Only the child reading this anonymous pipe ever receives fixture secrets.
-async fn dual_desktop(plant: &mut Plant, key: &str) {
-    use std::process::{Child, Command, Stdio};
-    struct Window(Child);
-    impl Drop for Window {
-        fn drop(&mut self) {
-            if !matches!(self.0.try_wait(), Ok(Some(_))) {
-                let _ = self.0.kill();
-                let _ = self.0.wait();
-            }
+use std::process::{Child, Command, Stdio};
+struct Window(Child);
+impl Drop for Window {
+    fn drop(&mut self) {
+        if !matches!(self.0.try_wait(), Ok(Some(_))) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
         }
     }
-    let root = std::path::PathBuf::from(std::env::var_os("I8_DESKTOP").unwrap());
-    let dir = root.join("embedded");
-    std::fs::create_dir(&dir).unwrap();
-    let (draft, secret, issuer_task) = registration(plant, None).await;
-    assert!(plant.addr().ip().is_loopback());
-    let mut app = Window(
-        Command::new(std::env::var_os("I8_EMBEDDED_EXE").unwrap())
-            .args([
-                "--exact",
-                "--ignored",
-                "--nocapture",
-                "server::desktop_acceptance::embedded_runtime",
-            ])
-            .env("LOCALAPPDATA", &dir)
-            .env("APPDATA", dir.join("roaming"))
-            .env("WEBVIEW2_USER_DATA_FOLDER", dir.join("wv"))
-            .env(
-                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1",
-            )
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    std::fs::write(dir.join("pid"), app.0.id().to_string()).unwrap();
+}
+
+impl Window {
+    fn start(dir: &std::path::Path, slot: &str, test: &str) -> Self {
+        let app = Window(
+            Command::new(std::env::var_os("I8_EMBEDDED_EXE").unwrap())
+                .args(["--exact", "--ignored", "--nocapture", test])
+                .env("I8_EDITOR_SLOT", slot)
+                .env("LOCALAPPDATA", dir)
+                .env("APPDATA", dir.join("roaming"))
+                .env("WEBVIEW2_USER_DATA_FOLDER", dir.join("wv"))
+                .env(
+                    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                    "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1",
+                )
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        std::fs::write(dir.join("pid"), app.0.id().to_string()).unwrap();
+
+        app
+    }
+    async fn finished(&mut self) {
+        loop {
+            if let Some(status) = self.0.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+}
+
+fn hub_record(plant: &Plant) -> (u16, &str) {
     let hub_addr = plant
         .hub()
         .url()
@@ -219,15 +225,72 @@ async fn dual_desktop(plant: &mut Plant, key: &str) {
         .parse::<std::net::SocketAddr>()
         .unwrap();
     assert!(hub_addr.ip().is_loopback());
+
+    (hub_addr.port(), plant.hub().api_key.as_str())
+}
+
+async fn editor_conflict(plant: &Plant, key: &str, root: &std::path::Path) {
+    plant
+        .server
+        .as_ref()
+        .unwrap()
+        .issuer
+        .create("eng2", &["alarm.read", "alarm.define"])
+        .await;
+    let mut windows = Vec::new();
+    for slot in ["editor-a", "editor-b"] {
+        let dir = root.join(slot);
+        let mut app = Window::start(&dir, slot, "server::desktop_acceptance::editor");
+        serde_json::to_writer(
+            app.0.stdin.take().unwrap(),
+            &(plant.addr().port(), key, hub_record(plant)),
+        )
+        .unwrap();
+        windows.push(app);
+    }
+    while !root.join("verified").exists() {
+        for w in &mut windows {
+            assert!(w.0.try_wait().unwrap().is_none(), "Editor exited early");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let read = get(
+        plant.addr(),
+        &plant.key,
+        &format!("/api/v1/definitions/{}", plant.hub().hub_id),
+    )
+    .await;
+    assert_eq!(read["revision"], 2);
+    assert_eq!(read["apply_generation"], 2);
+    assert_eq!(read["applied_by"], "eng");
+    assert_eq!(read["definitions"][0]["name"], "炉 1 変更 A");
+    std::fs::write(root.join("confirmed"), "").unwrap();
+    for w in &mut windows {
+        w.finished().await;
+    }
+}
+
+// Dual mode runs the real embedded core inside the first Runtime window.
+// Only the child reading this anonymous pipe ever receives fixture secrets.
+async fn dual_desktop(plant: &mut Plant, key: &str) {
+    let root = std::path::PathBuf::from(std::env::var_os("I8_DESKTOP").unwrap());
+    if std::env::var_os("I8_EDITORS").is_some() {
+        assert!(plant.addr().ip().is_loopback());
+        return editor_conflict(plant, key, &root).await;
+    }
+    let dir = root.join("embedded");
+    std::fs::create_dir(&dir).unwrap();
+    let (draft, secret, issuer_task) = registration(plant, None).await;
+    assert!(plant.addr().ip().is_loopback());
+
+    let mut app = Window::start(
+        &dir,
+        "embedded",
+        "server::desktop_acceptance::embedded_runtime",
+    );
     serde_json::to_writer(
         app.0.stdin.take().unwrap(),
-        &(
-            plant.addr().port(),
-            key,
-            draft,
-            secret,
-            (hub_addr.port(), &plant.hub().api_key),
-        ),
+        &(plant.addr().port(), key, draft, secret, hub_record(plant)),
     )
     .unwrap();
     grant_operator(plant).await;
@@ -272,12 +335,6 @@ async fn dual_desktop(plant: &mut Plant, key: &str) {
         "normal"
     );
     std::fs::write(root.join("confirmed"), "").unwrap();
-    loop {
-        if let Some(status) = app.0.try_wait().unwrap() {
-            assert!(status.success());
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    app.finished().await;
     issuer_task.abort();
 }

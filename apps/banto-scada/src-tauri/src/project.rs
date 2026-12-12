@@ -26,7 +26,14 @@ pub struct ProjectFileState(pub ProjectFiles);
 
 const FILTER_NAME: &str = "Banto SCADA Project";
 
+#[cfg(test)]
+pub(crate) struct FixtureProject(pub PathBuf);
+
 async fn pick_open<R: Runtime>(window: &WebviewWindow<R>) -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(file) = window.try_state::<FixtureProject>() {
+        return Some(file.0.clone());
+    }
     let (sender, receiver) = tokio::sync::oneshot::channel();
     window
         .dialog()

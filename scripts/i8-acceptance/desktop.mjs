@@ -1,4 +1,5 @@
 // Windows / WebView2. Run from the repo root after pnpm build.
+import { prepareEditors, editorConflict } from "./editors.mjs";
 import { closeWindow, connect, embedded, shared } from "./dual.mjs";
 import { chromium, expect } from "@playwright/test";
 import { spawn, execFileSync } from "node:child_process";
@@ -111,11 +112,22 @@ if (process.argv.includes("--pack-peer")) {
 }
 const signal = (name) => writeFileSync(join(root, name), "", { flag: "wx" });
 const env = { ...process.env, I8_DESKTOP: root };
-const dual = process.argv.includes("--dual");
+const editors = process.argv.includes("--editors");
+delete env.I8_EDITORS;
+if (editors) {
+  if (["--tray", "--dual", "--wifi"].some((arg) => process.argv.includes(arg)))
+    throw Error("use --editors separately");
+  env.I8_EDITORS = "1";
+  prepareEditors(root, project);
+}
+const tray = process.argv.includes("--tray");
+const dual = tray || process.argv.includes("--dual");
 const wifi = process.argv.includes("--wifi");
 delete env.I8_EMBEDDED_EXE;
 delete env.I8_WIFI_PAIR;
-if (dual) env.I8_EMBEDDED_EXE = desktop;
+delete env.I8_TRAY;
+if (tray) env.I8_TRAY = "1";
+if (dual || editors) env.I8_EMBEDDED_EXE = desktop;
 if (wifi) {
   if (!dual || !process.env.I8_WIFI_PAIR || !process.env.I8_MARKERS)
     throw Error("missing Wi-Fi parameters");
@@ -238,7 +250,7 @@ async function exercise(p) {
     "PASS history after list was closed during recurrence and return",
   );
 }
-try {
+async function runtime() {
   await waitFile("port");
   if (wifi) {
     console.log(
@@ -286,16 +298,43 @@ try {
       }
       throw Error("peer marker " + name);
     };
-    await Promise.all([
-      embedded(local.p, ready, signal),
-      wifi ? undefined : shared(page, signal),
-    ]);
-    signal("verified");
-    await waitFile("confirmed");
     const pid = Number(readFileSync(join(root, "embedded/pid"), "utf8"));
     const prompt = local.p.getByRole("dialog", {
       name: "他の端末へ server を提供中",
     });
+    const trayActions = {
+      async hide() {
+        closeWindow(pid, desktop);
+        await expect(prompt).toContainText("つながらなくなります", {
+          timeout: 15000,
+        });
+        await prompt
+          .getByRole("button", { name: "やめる", exact: true })
+          .click();
+        await expect(prompt).toBeHidden();
+        closeWindow(pid, desktop);
+        await prompt
+          .getByRole("button", { name: "トレイに残す", exact: true })
+          .click();
+        await waitFile("hidden");
+        console.log(
+          "PASS cancelled close, then hid the window with a tray icon",
+        );
+      },
+      async restore() {
+        signal("restore");
+        await waitFile("restored");
+        console.log(
+          "PASS shared alarm while hidden and restored embedded window",
+        );
+      },
+    };
+    await Promise.all([
+      embedded(local.p, ready, signal, tray ? trayActions : undefined),
+      wifi ? undefined : shared(page, signal),
+    ]);
+    signal("verified");
+    await waitFile("confirmed");
     closeWindow(pid, desktop);
     // Stay attached until the embedded window has handled its close request.
     // A server that is still serving the LAN can ask whether to keep serving.
@@ -316,9 +355,24 @@ try {
         closeWindow(pid, desktop);
       await delay(100);
     }
+    if (!answered) throw Error("missing LAN exit prompt");
     await local.browser.close();
     local = undefined;
+    if (tray && page) {
+      const banner = page.locator("[data-alarm-banner]");
+      await expect(banner).toHaveAttribute(
+        "data-alarm-banner-kind",
+        "unmonitored",
+        { timeout: 30000 },
+      );
+      await expect(banner).toContainText("scada-server に接続できません");
+      console.log("PASS shared alarm banner reports server shutdown");
+    }
   } else await exercise(page);
+}
+try {
+  if (editors) await editorConflict(root, desktop, signal, waitFile);
+  else await runtime();
   await exited(server);
 } catch (error) {
   if (page)
