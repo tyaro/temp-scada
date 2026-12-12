@@ -529,6 +529,8 @@ pub fn start_events<R: Runtime>(app: AppHandle<R>) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             while link.changed().await.is_ok() {
+                // A watch may coalesce a loss and the next connection.
+                crate::server_alarm_session::terminal_link_changed(&app);
                 let _ = app.emit(STATUS_CHANGED_EVENT, ());
             }
         });

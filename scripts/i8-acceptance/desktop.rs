@@ -44,7 +44,15 @@ async fn desktop_alarm(
     .await;
     let _subscription = client.subscribe().await.unwrap();
     let mut stream = client.alarms().await.unwrap();
-    current_snapshot(&mut stream).await;
+    let first = current_snapshot(&mut stream).await;
+    let admin = client
+        .scada_ack_login(&AlarmLoginRequest {
+            connection_id: first.connection_id,
+            username: issuer::OWNER.into(),
+            password: AlarmPassword::new(issuer::PASSWORD),
+        })
+        .await
+        .unwrap();
     wait("raise").await;
     plant.plc_at(T_ON);
     let event = next_alarm(&mut stream, "occurred").await;
@@ -52,6 +60,18 @@ async fn desktop_alarm(
     plant.plc_at(T_OFF);
     let returned = next_alarm(&mut stream, "returned").await;
     assert_eq!(returned.occurrence, event.occurrence);
+    wait("signed-in").await;
+    // Logging out another terminal must not invalidate the desktop user's grant.
+    client
+        .alarm_logout(
+            &scada_server::AlarmLogoutRequest {
+                connection_id: first.connection_id,
+            },
+            &admin.token,
+        )
+        .await
+        .unwrap();
+    std::fs::write(root.join("logged-out"), "").unwrap();
     wait("confirm").await;
     let ack = next_alarm(&mut stream, "acked").await;
     let uid = plant

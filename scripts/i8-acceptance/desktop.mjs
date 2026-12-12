@@ -76,6 +76,11 @@ async function exercise(p) {
   await check(dialog).toBeVisible();
   signal("raise");
   await check(row).toHaveAttribute("data-alarm-state", "activeUnacked");
+  const buzzer = dialog.locator("[data-alarm-buzzer]");
+  await check(buzzer).toContainText("鳴っています");
+  await dialog.getByRole("button", { name: "ブザー停止", exact: true }).click();
+  await check(buzzer).toContainText("停止中");
+  await check(row).toHaveAttribute("data-alarm-state", "activeUnacked");
   signal("return");
   await check(row).toHaveAttribute("data-alarm-state", "returnedUnacked");
   console.log("PASS occurred and returned");
@@ -86,6 +91,8 @@ async function exercise(p) {
   await login.getByRole("button", { name: "ログイン", exact: true }).click();
   await check(dialog.locator("[data-alarm-session]")).toContainText("op1");
   await check(row).toHaveAttribute("data-alarm-state", "returnedUnacked");
+  signal("signed-in");
+  await waitFile("logged-out");
   signal("confirm");
   await all.click();
   await waitFile("acked");
@@ -94,7 +101,9 @@ async function exercise(p) {
   const history = dialog.getByRole("table", { name: "警報の履歴" });
   await check(history).toContainText("op1");
   await check(history).toContainText("I8-WebView");
-  console.log("PASS personal ACK and terminal history");
+  await check(history).toContainText("SCADA 申告");
+  await check(history).not.toContainText("個人 ID なし");
+  console.log("PASS independent logout, personal ACK and terminal history");
   await dialog.getByRole("tab", { name: "現在" }).click();
   signal("cut");
   const reason = dialog.locator("[data-alarm-engine-row]");
@@ -103,6 +112,9 @@ async function exercise(p) {
   signal("resume");
   await check(row).toHaveAttribute("data-alarm-state", "activeUnacked");
   await check(all).toBeEnabled();
+  await check(dialog.locator("[data-alarm-session]")).toHaveCount(0);
+  await check(buzzer).toContainText("鳴っています");
+  await dialog.getByRole("button", { name: "ブザー停止", exact: true }).click();
   signal("verified");
   console.log("PASS disconnect and automatic resubscription");
 }

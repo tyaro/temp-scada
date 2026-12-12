@@ -57,6 +57,8 @@ pub struct SessionView {
 /// The session held in memory. Not `Serialize`: the token never leaves.
 #[derive(Debug)]
 struct Session {
+    /// Only SCADA ACK grants are tied to the terminal's live subscription.
+    terminal_bound: bool,
     token: AlarmSessionToken,
     view: SessionView,
     logged_in: Instant,
@@ -81,6 +83,7 @@ pub struct SessionHolder {
     /// kept only while it is still the latest (a slow answer never
     /// overwrites a later logout or login, #548 owner).
     epoch: u64,
+    login_terminal_bound: bool,
     /// The windows showing the session (handle → webview label). When the
     /// last one closes the session ends like a logout (§6.1 Q3, #548
     /// owner): the next person to open the list does not inherit it.
@@ -93,9 +96,29 @@ pub struct SessionHolder {
 
 impl SessionHolder {
     /// Starts a login: its ticket, to give back to [`Self::set`].
+    #[cfg(test)]
     pub fn begin_login(&mut self) -> u64 {
+        self.begin_login_for(None)
+    }
+
+    fn begin_login_for(&mut self, need: Option<Need>) -> u64 {
         self.epoch += 1;
+        self.login_terminal_bound = matches!(need, Some(Need::Scada | Need::Viewer));
         self.epoch
+    }
+
+    // A reconnect can retain the same alarm connection id. The server has
+    // already forgotten both the personal and the registered viewer grants.
+    fn terminal_link_changed(&mut self) -> bool {
+        if self.login_terminal_bound {
+            self.epoch += 1;
+            self.login_terminal_bound = false;
+        }
+        if self.session.as_ref().is_some_and(|s| s.terminal_bound) {
+            self.session = None;
+            return true;
+        }
+        false
     }
 
     /// Refuses a login typed for `connection_id` once the mirror follows
@@ -129,6 +152,7 @@ impl SessionHolder {
         }
         let old = self.remove();
         self.session = Some(Session {
+            terminal_bound: self.login_terminal_bound,
             token: login.token,
             view: SessionView {
                 viewer: false,
@@ -393,6 +417,15 @@ pub async fn send_logout(server: &ServerHost, token: AlarmSessionToken, id: Alar
     let _ = tokio::time::timeout(LOGOUT_WAIT, client.alarm_logout(&request, &token)).await;
 }
 
+pub(crate) fn terminal_link_changed<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(session) = app.try_state::<ServerAlarmSessionState>() {
+        let cleared = session.lock().terminal_link_changed();
+        if cleared {
+            changed(app, &session);
+        }
+    }
+}
+
 pub(crate) fn changed<R: Runtime>(app: &AppHandle<R>, session: &ServerAlarmSessionState) {
     if end_lapsed(app, session) {
         return;
@@ -424,7 +457,7 @@ pub async fn server_alarm_login<R: Runtime>(
     let ticket = {
         let mut holder = session.lock();
         holder.login_connection(connection_id)?;
-        holder.begin_login()
+        holder.begin_login_for(need)
     };
     let client = server.client().await?;
     let login = match need {
@@ -635,6 +668,25 @@ mod tests {
     ) -> Option<(AlarmSessionToken, AlarmConnectionId)> {
         let ticket = holder.begin_login();
         holder.set(ticket, login, now).expect("the latest login")
+    }
+
+    #[test]
+    fn link_loss_forgets_only_terminal_grants_and_refuses_late_answers() {
+        let now = Instant::now();
+        for need in [Need::Scada, Need::Viewer] {
+            let mut holder = SessionHolder::default();
+            let ticket = holder.begin_login_for(Some(need));
+            holder.set(ticket, login(id(1), TOKEN), now).unwrap();
+            let late = holder.begin_login_for(Some(need));
+            assert!(holder.terminal_link_changed());
+            assert!(holder.view(now).is_none());
+            assert!(holder.set(late, login(id(1), TOKEN), now).is_err());
+            let define = holder.begin_login_for(Some(Need::Define));
+            assert!(!holder.terminal_link_changed());
+            holder.set(define, login(id(1), TOKEN), now).unwrap();
+            assert!(!holder.terminal_link_changed());
+            assert!(holder.view(now).is_some());
+        }
     }
 
     #[test]
