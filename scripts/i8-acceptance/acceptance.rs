@@ -71,13 +71,26 @@ async fn terminal(
         .unwrap()
         .unwrap();
     let listener = scada_server::LanListener::bind(core).await.unwrap();
+    let (client, id) = pair_terminal(core, &listener, "試験端末").await;
+    if lan.is_some() {
+        eprintln!("PIN {pin}");
+    }
+    (listener, client, id)
+}
+
+async fn pair_terminal(
+    core: &ServerCore,
+    listener: &scada_server::LanListener,
+    label: &str,
+) -> (HttpClient, scada_server::TerminalId) {
+    let pin = core.lan_certificate_fingerprint().unwrap().unwrap();
     let target = scada_server::SharedTarget {
         url: listener.url().into(),
         service_id: core.service_id(),
         certificate_fingerprint: Some(pin),
     };
     let clock: scada_server::PairingClock = Arc::new(std::time::Instant::now);
-    let mut pairing = scada_server::TerminalPairing::start(&target.url, "試験端末", clock())
+    let mut pairing = scada_server::TerminalPairing::start(&target.url, label, clock())
         .await
         .unwrap();
     core.approve_pairing(core.pairings().unwrap()[0].pairing_id)
@@ -86,10 +99,7 @@ async fn terminal(
     let client = HttpClient::new(&target)
         .unwrap()
         .with_key(registered.terminal_key);
-    if lan.is_some() {
-        eprintln!("PIN {pin}");
-    }
-    (listener, client, registered.terminal_id)
+    (client, registered.terminal_id)
 }
 
 async fn join(
@@ -281,6 +291,7 @@ enum Scenario {
     WindowsCredential,
     Loopback,
     Recovery,
+    Sessions,
     Desktop,
     Definitions,
     Switching,
@@ -400,6 +411,16 @@ async fn exercise(scenario: Scenario) {
             key["key"].as_str().unwrap(),
         )
         .unwrap();
+    if matches!(scenario, Scenario::Sessions) {
+        let (other, other_id) = pair_terminal(&core, &listener, "試験端末B").await;
+        assert_ne!(id, other_id);
+        separate_sessions(&mut plant, &core, id, &client, &other, cid).await;
+        drop(listener);
+        core.stop();
+        issuer_task.abort();
+        plant.shutdown().await;
+        return;
+    }
     if matches!(scenario, Scenario::Definitions) {
         apply_definitions(&plant, &core, cid).await;
         drop(listener);

@@ -38,7 +38,7 @@ try {
     $migrations = [IO.Path]::GetRelativePath($dir, "$ind/apps/banto-hub/core/migrations-sqlite").Replace([char]92,[char]47)
     $issuer = (Get-Content -Raw "$tests/issuer/mod.rs").Replace('../../banto-hub/core/migrations-sqlite',$migrations)
     Set-Content -Encoding utf8NoBOM "$dir/src/issuer.rs" $issuer
-    $parts = foreach ($name in 'acceptance','recovery','restart','desktop','definitions','switching') {
+    $parts = foreach ($name in 'acceptance','recovery','sessions','restart','desktop','definitions','switching') {
         Get-Content -Raw -LiteralPath "$PSScriptRoot/$name.rs"
     }
     Set-Content -Encoding utf8NoBOM "$dir/src/lib.rs" ("#![cfg(test)]`n" + $plant + "`n" + ($parts -join "`n"))
@@ -80,7 +80,7 @@ try {
         $env:I8_PEER = $PeerIP
         cargo @argsList -- --exact --ignored --nocapture i8_lan_acceptance
     } elseif ($ListenIP -or $PeerIP) { throw "Specify both addresses" }
-    else { cargo @argsList -- --exact i8_scada_acceptance i8_recovery_acceptance i8_restart_acceptance i8_definition_acceptance i8_switching_acceptance --test-threads=1 }
+    else { cargo @argsList -- --exact i8_scada_acceptance i8_recovery_acceptance i8_sessions_acceptance i8_restart_acceptance i8_definition_acceptance i8_switching_acceptance --test-threads=1 }
     exit $LASTEXITCODE
 } finally {
     $lock.Dispose()
