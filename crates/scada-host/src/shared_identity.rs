@@ -14,7 +14,10 @@ use scada_server::{
     ack_access::{Account, Check, Issuer, Principal},
     ErrorCode, ServerCore, ServerError, TerminalId,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+mod preview;
+pub use preview::{preview, Preview};
 use std::{collections::HashSet, sync::Arc, time::Duration};
 use zeroize::Zeroizing;
 
@@ -142,7 +145,7 @@ fn invalid() -> ServerError {
 
 /// The credential store binds the app secret to these exact bytes and to
 /// this server. Editing the file cannot redirect passwords or add viewers.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Enrollment {
     origin: String,
@@ -151,7 +154,7 @@ struct Enrollment {
     public_key: String,
     signed_keys: String,
     audience: String,
-    viewer_terminals: HashSet<TerminalId>,
+    viewer_terminals: std::collections::BTreeSet<TerminalId>,
 }
 #[cfg(windows)]
 fn credential(account: &str) -> Result<Zeroizing<String>, ServerError> {
@@ -178,7 +181,6 @@ pub fn install(
     core: &ServerCore,
     auth: Option<&crate::auth_phase::AuthHost>,
 ) -> Result<(), ServerError> {
-    use sha2::{Digest, Sha256};
     let path = core.profile().dir().join("scada-identity.json");
     let bytes = match std::fs::read(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -187,11 +189,11 @@ pub fn install(
     let prepare = || {
         let bytes = bytes.map_err(|_| invalid())?;
         let entry: Enrollment = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-        let account = format!("{}/{:x}", core.service_id(), Sha256::digest(&bytes));
+        let account = account_name(core.service_id(), &bytes);
         let secret = credential(&account)?;
         let audit = auth.ok_or_else(invalid)?.auth().audit().clone();
         let participant = entry.join(secret, audit)?;
-        Ok((participant, entry.viewer_terminals))
+        Ok((participant, entry.viewer_terminals.into_iter().collect()))
     };
     match prepare() {
         Ok((participant, viewers)) => core.enable_scada_ack(Arc::new(participant), viewers),
@@ -200,6 +202,10 @@ pub fn install(
             Err(error)
         }
     }
+}
+
+fn account_name(id: impl std::fmt::Display, bytes: &[u8]) -> String {
+    format!("{id}/{:x}", Sha256::digest(bytes))
 }
 
 impl Enrollment {
@@ -215,6 +221,10 @@ impl Enrollment {
         }) {
             return Err(invalid());
         }
+        let (keys, aud, tls) = self.verify()?;
+        self.connect(keys, aud, tls, secret, audit)
+    }
+    fn verify(&self) -> Result<(KeyList, Audience, banto_tagclient::PinnedHubTls), ServerError> {
         let key = VerifyingKey::from_hex(&self.public_key).map_err(|_| invalid())?;
         let keys = KeyList::verify(&self.signed_keys, &self.issuer, &key).map_err(|_| invalid())?;
         let aud = Audience::parse(&self.audience).map_err(|_| invalid())?;
@@ -222,16 +232,30 @@ impl Enrollment {
         if url.scheme() != "https" || url.origin().ascii_serialization() != self.origin {
             return Err(invalid());
         }
-        let http =
+        if aud.kind() != "scada" {
+            return Err(invalid());
+        }
+        let tls =
             banto_tagclient::PinnedHubTls::from_pem(std::slice::from_ref(&self.certificate_pem))
-                .map_err(|_| invalid())?
-                .configure_reqwest(reqwest::Client::builder())
-                .https_only(true)
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(10))
-                .build()
                 .map_err(|_| invalid())?;
+        Ok((keys, aud, tls))
+    }
+    fn connect(
+        &self,
+        keys: KeyList,
+        aud: Audience,
+        tls: banto_tagclient::PinnedHubTls,
+        secret: Zeroizing<String>,
+        audit: AuditLogService,
+    ) -> Result<Participant, ServerError> {
+        let http = tls
+            .configure_reqwest(reqwest::Client::builder())
+            .https_only(true)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|_| invalid())?;
         let secret = Arc::new(secret);
         let origin = self.origin.clone();
         let publish = http

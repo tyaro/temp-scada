@@ -257,6 +257,11 @@ export interface ServerSettingsHost {
   /** 番号を見比べる登録の申し込み（段階 3 A2）。無ければ出さない。 */
   pairing?: PairingHost;
   /** 警報サーバーの接続と警報の元（server の端末、#480 P6b-2a）。無ければ出さない。 */
+  previewIdentity?: (
+    draft: string,
+    tlsPin: string,
+    keyPin: string,
+  ) => Promise<{ json: string; account: string }>;
   alarmServer?: AlarmServerSettingHost;
 }
 
@@ -398,6 +403,12 @@ export function createServerSettingsHost(
     discovery: createDiscoveryHost(invoke),
     firewall: createFirewallHost(invoke),
     pairing: createPairingHost(invoke),
+    previewIdentity: (draft, tlsPin, keyPin) =>
+      invoke<{ json: string; account: string }>("server_identity_preview", {
+        draft,
+        tlsPin,
+        keyPin,
+      }),
     alarmServer: createAlarmServerSettingHost(invoke, listen),
   };
 }

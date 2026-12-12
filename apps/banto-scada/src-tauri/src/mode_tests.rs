@@ -137,7 +137,8 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // #480 P6b-4a), and the provisional Engine's gate's 2
     // (`server_alarm_source_revert`, `server_alarm_gate_recheck`, #480
     // P6b-5a).
-    assert_eq!(listed.len(), 126);
+    // I8d: offline identity preview (Editor only).
+    assert_eq!(listed.len(), 127);
     // 段階 3 A5: the enrollment code's commands are neither listed nor
     // handled; a shared terminal registers by a pairing only.
     for gone in ["server_register", "server_enrollment_code_issue"] {
@@ -458,6 +459,10 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         (
             "server_connection_set",
             json!({"setting": {"mode": "local"}}),
+        ),
+        (
+            "server_identity_preview",
+            json!({"draft":"","tlsPin":"","keyPin":""}),
         ),
         (
             "server_terminal_revoke",

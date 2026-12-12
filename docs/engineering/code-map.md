@@ -1,5 +1,7 @@
 # コードと検証の対応表
 
+I8d は `IdentityPreview.svelte` → Editor 専用の `server_identity_preview` → `crates/scada-host/src/shared_identity/preview.rs` で参加設定を検証する。回帰は `cargo test -p scada-host --lib shared_identity`、Tauri の `mode_tests`、`e2e/native-server-terminals.spec.ts`。
+
 I8c は `crates/scada-host/src/shared_identity.rs` で署名・宛先・権限を Banto v13 に照合させる。Tauri の `server.rs` が待受前に組み込み、`server_alarm_session.rs` が個人／端末の要求を分ける。画面は `AlarmServerLogin.svelte`。試験は `shared_identity::tests`、`server_alarm_session::tests` と `e2e/alarm-server-feed.spec.ts`。
 
 I8b の登録端末 ACK は `crates/scada-server/src/ack_access.rs`（端末・接続・利用者・権限）、`http.rs`（端末キー照合）、`alarm_server/client.rs`（接続先の鍵で送信）に分ける。試験は `tests/ack_access.rs` と `tests/alarm_session.rs`。

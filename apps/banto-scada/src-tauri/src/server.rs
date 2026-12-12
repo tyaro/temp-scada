@@ -676,6 +676,23 @@ fn guarded_host_error(server: &ServerHost) -> Guarded<ServerError> {
 }
 
 #[tauri::command]
+pub async fn server_identity_preview(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+    draft: String,
+    tls_pin: String,
+    key_pin: String,
+) -> Result<scada_host::shared_identity::Preview, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+    let core = host.core().ok_or_else(|| guarded_host_error(&server))?;
+    let terminals = host.terminals().map_err(Guarded::Inner)?;
+    scada_host::shared_identity::preview(core.service_id(), &terminals, &draft, &tls_pin, &key_pin)
+        .map_err(Guarded::Inner)
+}
+
+#[tauri::command]
 pub async fn server_terminal_revoke(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,

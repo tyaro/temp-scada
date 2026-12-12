@@ -79,6 +79,7 @@
     "allow-server-connection-get",
     "allow-server-connection-set",
     "allow-server-terminal-revoke",
+    "allow-server-identity-preview",
     "allow-server-lan-set",
     "allow-server-lan-certificate-regenerate",
     "allow-server-alarm-setting-get",

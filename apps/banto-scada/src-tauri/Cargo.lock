@@ -4148,6 +4148,7 @@ dependencies = [
  "banto-server",
  "banto-storage",
  "banto-tagclient",
+ "base64 0.22.1",
  "getrandom 0.3.4",
  "keyring",
  "reqwest",

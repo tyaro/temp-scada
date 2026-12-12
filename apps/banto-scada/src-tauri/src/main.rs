@@ -653,6 +653,7 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             server::server_connection_get,
             server::server_connection_set,
             server::server_terminal_revoke,
+            server::server_identity_preview,
             server::server_lan_set,
             server::server_lan_certificate_regenerate,
             server::server_alarm_setting_get,

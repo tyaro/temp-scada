@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64 = "0.22"
 banto-hub-bootstrap = { git = "https://github.com/tyaro/banto-industrial.git", rev = "2fdca231d6775fd7c18e5c130edf332d3f82c1eb" }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
@@ -39,6 +40,7 @@ sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio",
 test-support = ["scada-runtime/test-support"]
 
 [dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 # A pristine native owner for the registry gate tests.
 scada-runtime = { path = "../scada-runtime", features = ["test-support"] }
 # A loopback Hub for the recording setup tests.

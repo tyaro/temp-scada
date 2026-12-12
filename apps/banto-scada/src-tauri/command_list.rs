@@ -38,6 +38,7 @@ pub const EDITOR_ONLY: &[&str] = &[
     "server_connection_get",
     "server_connection_set",
     "server_terminal_revoke",
+    "server_identity_preview",
     "server_lan_set",
     "server_lan_certificate_regenerate",
     "server_alarm_setting_get",
