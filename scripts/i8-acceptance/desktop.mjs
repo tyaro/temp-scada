@@ -292,12 +292,32 @@ try {
     ]);
     signal("verified");
     await waitFile("confirmed");
+    const pid = Number(readFileSync(join(root, "embedded/pid"), "utf8"));
+    const prompt = local.p.getByRole("dialog", {
+      name: "他の端末へ server を提供中",
+    });
+    closeWindow(pid, desktop);
+    // Stay attached until the embedded window has handled its close request.
+    // A server that is still serving the LAN can ask whether to keep serving.
+    let answered = false;
+    for (
+      let i = 0;
+      i < 200 && !local.p.isClosed() && server.exitCode === null;
+      i++
+    ) {
+      if (!answered && (await prompt.isVisible().catch(() => false))) {
+        await prompt
+          .getByRole("button", { name: "終了する", exact: true })
+          .click();
+        answered = true;
+        console.log("PASS confirmed exit of the isolated server");
+      }
+      if (!answered && i === 60 && !local.p.isClosed())
+        closeWindow(pid, desktop);
+      await delay(100);
+    }
     await local.browser.close();
     local = undefined;
-    closeWindow(
-      Number(readFileSync(join(root, "embedded/pid"), "utf8")),
-      desktop,
-    );
   } else await exercise(page);
   await exited(server);
 } catch (error) {
@@ -315,7 +335,8 @@ try {
   if (browser) await browser.close();
   if (local) await local.browser.close();
   if (app && app.exitCode === null) closeWindow(app.pid, desktop);
-  if (server.exitCode === null) signal("cancel");
+  if (server.exitCode === null && !existsSync(join(root, "cancel")))
+    signal("cancel");
   try {
     if (app) await exited(app);
     await exited(server).catch(() => {});
