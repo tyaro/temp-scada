@@ -793,6 +793,7 @@ async function openServerList(
   page: Page,
   conditions: unknown[],
   scadaAck = false,
+  embedded = false,
 ) {
   await serverFeedEntry(page);
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -809,12 +810,32 @@ async function openServerList(
     (value) => (window as any).__serverAlarm.setSnapshot(value),
     {
       ...snapshot(conditions),
+      embedded,
       status: { ...snapshot(conditions).status, scadaAck },
     },
   );
   await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
   await expect(dialog(page)).toBeVisible();
 }
+
+test("I8 embedded monitoring explains registration before requesting credentials", async ({
+  page,
+}) => {
+  const rows = [condition(PUMP, "active_unacked", "P-01 server", 1)];
+  await openServerList(page, rows, true, true);
+  const list = dialog(page);
+  await expect(list.locator("[data-alarm-ack-registration]")).toContainText(
+    "登録済みの共有端末",
+  );
+  await expect(list.getByRole("button", { name: "すべて ACK" })).toHaveCount(0);
+  await expect(list.locator("[data-alarm-row] input")).toBeDisabled();
+  await expect(list.getByRole("tab", { name: "履歴" })).toBeEnabled();
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.logins()),
+  ).toEqual([]);
+  await setSnapshot(page, { ...snapshot(rows), embedded: true });
+  await expect(list.getByRole("button", { name: "すべて ACK" })).toBeEnabled();
+});
 
 test("I8 explicitly selects a registered viewer and sends only after confirmation", async ({
   page,

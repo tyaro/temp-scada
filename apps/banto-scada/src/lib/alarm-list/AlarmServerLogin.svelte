@@ -90,7 +90,7 @@
 >
   <form class="alarm-login" data-alarm-login onsubmit={submit}>
     <p>{@render children()}</p>
-    <label class="banto-field"
+    <label class="banto-field banto-field--stacked"
       ><span class="banto-field-label">利用者名</span><input
         class="banto-field-control"
         autocomplete="username"
@@ -98,7 +98,7 @@
         disabled={loginBusy}
       /></label
     >
-    <label class="banto-field"
+    <label class="banto-field banto-field--stacked"
       ><span class="banto-field-label">パスワード</span><input
         class="banto-field-control"
         type="password"

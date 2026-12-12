@@ -126,6 +126,7 @@ interface ViewSession {
 
 /** `server_alarm_snapshot`。 */
 export interface ServerAlarmSnapshot {
+  readonly embedded?: boolean;
   readonly source: AlarmSourceName | null;
   readonly status: ServerMirrorStatus | null;
   readonly connected: boolean;
@@ -328,6 +329,9 @@ export function snapshotOf(
       raw.status.connectionId
     ),
     ...(raw.status?.scadaAck ? { scadaAck: true } : {}),
+    ...(raw.status?.scadaAck && raw.embedded
+      ? { requiresSharedTerminal: true }
+      : {}),
     hubId: raw.mirror?.hubId ?? null,
     connectionId: raw.mirror ? (raw.status?.connectionId ?? null) : null,
     engine: raw.mirror ? serverEngineOf(raw.mirror.engine) : null,

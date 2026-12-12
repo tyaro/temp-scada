@@ -43,6 +43,8 @@ const RETRY_MAX: Duration = Duration::from_secs(30);
 #[derive(Debug, Default)]
 struct Inner {
     feed: ServerAlarmFeed,
+    // Origin of the actual subscription, independent of the server's mirror.
+    embedded: bool,
     /// The subscription is open (its snapshot may still be awaited: an open
     /// stream alone does not make the mirror current).
     connected: bool,
@@ -76,6 +78,8 @@ pub struct ServerAlarmSnapshot {
     pub status: Option<MirrorStatus>,
     /// This terminal's subscription is open.
     pub connected: bool,
+    /// This in-process client has no terminal registration for SCADA ACK.
+    pub embedded: bool,
     /// The kept mirror is this open subscription's: its snapshot was
     /// applied (the server's own `status.current` still applies).
     pub current: bool,
@@ -162,7 +166,10 @@ async fn run<R: Runtime>(
     let mut delay = RETRY_FIRST;
     loop {
         let opened = match app.state::<ServerHost>().client().await {
-            Ok(client) => client.alarms().await,
+            Ok(client) => {
+                let embedded = !matches!(&client, scada_server::TerminalClient::Shared(_));
+                client.alarms().await.map(|stream| (stream, embedded))
+            }
             Err(error) => Err(error),
         };
         let mut again_now = false;
@@ -172,9 +179,10 @@ async fn run<R: Runtime>(
                 state.connected = false;
                 state.error = Some(error.code.as_str().to_owned());
             }
-            Ok(mut alarms) => {
+            Ok((mut alarms, embedded)) => {
                 {
                     let mut state = lock(&inner);
+                    state.embedded = embedded;
                     state.connected = true;
                     state.error = None;
                 }
@@ -301,6 +309,7 @@ pub fn server_alarm_snapshot(
         source: state.feed.source(),
         status: state.feed.status().cloned(),
         connected: state.connected,
+        embedded: state.embedded,
         current: state.connected && state.feed.awaiting().is_none(),
         awaiting: state.feed.awaiting(),
         error: state.error.clone(),

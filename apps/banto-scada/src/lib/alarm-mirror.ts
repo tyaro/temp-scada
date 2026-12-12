@@ -90,6 +90,7 @@ export interface ServerAlarmInfo {
   /** 端末と server の両方が現在の写しを持つ。PLC の品質とは別。 */
   readonly current: boolean;
   readonly scadaAck?: boolean;
+  readonly requiresSharedTerminal?: boolean;
   /** 同じ Project の履歴でも、別の Hub の写しには引き継がない。 */
   readonly hubId?: string | null;
   /**

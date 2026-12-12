@@ -118,7 +118,18 @@
    * 送る（接続が変われば小窓を閉じる。#548 Codex）。
    */
   let loginConnection = $state<string | null>(null);
-  const ackStep = $derived(alarmAckStep(sessionPort, session));
+  const ackStep = $derived(
+    snapshot?.server?.requiresSharedTerminal
+      ? "registration"
+      : alarmAckStep(sessionPort, session),
+  );
+  $effect(() => {
+    if (ackStep === "registration") {
+      loginOpen = false;
+      loginConnection = null;
+      selected = new Map();
+    }
+  });
 
   function openLogin() {
     if (!shownConnection) {
@@ -216,7 +227,11 @@
     ),
   );
   const canAck = $derived(
-    current.canAck && !!feed?.ack && !acking && ackStep !== "denied",
+    current.canAck &&
+      !!feed?.ack &&
+      !acking &&
+      ackStep !== "registration" &&
+      ackStep !== "denied",
   );
   const selectedTargets = $derived(alarmAckTargets(current.rows, selected));
   const allTargets = $derived(alarmAckTargets(current.rows));
@@ -555,7 +570,7 @@
           <p class="notice" role="status" data-alarm-list-notice>{notice}</p>
         {/each}
         <div class="toolbar">
-          <label class="banto-field"
+          <label class="banto-field banto-field--stacked"
             ><span class="banto-field-label">表示</span><select
               class="banto-field-control"
               aria-label="アラーム一覧の絞り込み"
@@ -565,7 +580,11 @@
               ></select
             ></label
           >
-          {#if ackStep !== "denied"}
+          {#if ackStep === "registration"}
+            <span role="status" data-alarm-ack-registration
+              >ACK は登録済みの共有端末で行ってください。</span
+            >
+          {:else if ackStep !== "denied"}
             <button
               type="button"
               disabled={!canAck || !selectedTargets.length}
