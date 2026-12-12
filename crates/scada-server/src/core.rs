@@ -1040,6 +1040,18 @@ impl Shared {
         self.lock_terminals().is_active(id)
     }
 
+    pub(crate) fn embedded_ack_name(&self) -> String {
+        let name = std::env::var("COMPUTERNAME")
+            .ok()
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 40
+                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+            .unwrap_or_else(|| self.profile.service_id().to_string());
+        format!("SCADA server {name}")
+    }
+
     pub(crate) fn ack_terminal(&self, id: TerminalId) -> Result<String, ServerError> {
         self.open_terminals()?
             .list()

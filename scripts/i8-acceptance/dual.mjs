@@ -119,7 +119,7 @@ export async function shared(p, mark) {
   mark("silent");
   await v.state("returnedUnacked");
   const all = v.dialog.getByRole("button", { name: "すべて ACK", exact: true });
-  await all.click();
+  await p.getByRole("button", { name: "個人でログイン" }).click();
   const login = p.getByRole("dialog", { name: "SCADA の確認者" });
   await login.getByLabel("利用者名").fill("op1");
   await login.getByLabel("パスワード").fill("op1-password-1");

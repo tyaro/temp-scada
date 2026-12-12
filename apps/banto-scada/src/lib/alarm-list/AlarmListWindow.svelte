@@ -63,7 +63,8 @@
     onopensettings,
     gate,
     sharedProvisional = false,
-    allowScadaAck = true,
+    allowScadaAck = false,
+    ackGeneration,
   }: {
     open: boolean;
     snapshot: AlarmSnapshot | null;
@@ -88,6 +89,7 @@
      */
     sharedProvisional?: boolean;
     allowScadaAck?: boolean;
+    ackGeneration?: number;
   } = $props();
   const settingsReason = $derived(alarmSettingsEntryReason(feed));
   const soundNotice = $derived(alarmSoundFallbackNotice(snapshot?.buzzerSound));
@@ -120,15 +122,16 @@
    * 送る（接続が変われば小窓を閉じる。#548 Codex）。
    */
   let loginConnection = $state<string | null>(null);
+  const scadaAck = $derived(snapshot?.server?.scadaAck === true);
   const ackStep = $derived(
-    snapshot?.server?.requiresSharedTerminal
-      ? "registration"
-      : snapshot?.server?.scadaAck && !allowScadaAck
-        ? "denied"
+    scadaAck && (!allowScadaAck || (ackGeneration !== undefined && !!session))
+      ? "denied"
+      : scadaAck && !session
+        ? "send"
         : alarmAckStep(sessionPort, session),
   );
   $effect(() => {
-    if (ackStep === "registration" || ackStep === "denied") {
+    if (ackStep === "denied" || (scadaAck && ackGeneration !== undefined)) {
       loginOpen = false;
       loginConnection = null;
       selected = new Map();
@@ -231,11 +234,7 @@
     ),
   );
   const canAck = $derived(
-    current.canAck &&
-      !!feed?.ack &&
-      !acking &&
-      ackStep !== "registration" &&
-      ackStep !== "denied",
+    current.canAck && !!feed?.ack && !acking && ackStep !== "denied",
   );
   const selectedTargets = $derived(alarmAckTargets(current.rows, selected));
   const allTargets = $derived(alarmAckTargets(current.rows));
@@ -317,6 +316,14 @@
           ? {
               connectionId: connectionAtAck,
               sessionGeneration: session?.generation ?? null,
+              ...(scadaAck && !session
+                ? {
+                    desktopActor:
+                      ackGeneration === undefined
+                        ? ("viewer" as const)
+                        : { account: ackGeneration },
+                  }
+                : {}),
             }
           : undefined,
       );
@@ -499,18 +506,35 @@
     </div>
     {#if sessionPort && session}
       <div class="toolbar session" data-alarm-session>
-        <span role="status"
-          >{session.viewer
-            ? "登録端末の閲覧者（個人 ID なし）"
-            : snapshot?.server?.scadaAck && session.canAck
-              ? "SCADA の確認者 " + session.username
-              : alarmSessionText(session)}</span
-        >
+        {#if scadaAck && ackGeneration !== undefined}
+          <span role="status"
+            >警報の確認者をログアウトすると、運転中の利用者名で ACK できます。</span
+          >
+        {:else}
+          <span role="status"
+            >{session.viewer
+              ? "登録端末の閲覧者（個人 ID なし）"
+              : snapshot?.server?.scadaAck && session.canAck
+                ? "SCADA の確認者 " + session.username
+                : alarmSessionText(session)}</span
+          >
+        {/if}
         <button
           type="button"
           disabled={sessionView.logoutBusy}
           onclick={() => sessionView.logout()}>ログアウト</button
         >
+      </div>
+    {:else if scadaAck && allowScadaAck && ackGeneration === undefined}
+      <div class="toolbar session" data-ack-terminal>
+        <span>ACK は端末名で記録します（個人 ID なし）</span>
+        {#if !snapshot?.server?.embedded}
+          <button
+            type="button"
+            onclick={openLogin}
+            disabled={acking || !shownConnection}>個人でログイン</button
+          >
+        {/if}
       </div>
     {/if}
     {#if soundNotice}<p class="notice" role="status" data-alarm-sound-fallback>
@@ -584,11 +608,7 @@
               ></select
             ></label
           >
-          {#if ackStep === "registration"}
-            <span role="status" data-alarm-ack-registration
-              >ACK は登録済みの共有端末で行ってください。</span
-            >
-          {:else if ackStep !== "denied"}
+          {#if ackStep !== "denied"}
             <button
               type="button"
               disabled={!canAck || !selectedTargets.length}
@@ -802,9 +822,7 @@
   onclose={closeLogin}
 >
   {#if snapshot?.server?.scadaAck}
-    Hub
-    の利用者でログインするか、許可された登録端末では閲覧者を選べます。閲覧者の
-    ACK は個人 ID なしで記録します。選択後にもう一度 ACK を押してください。
+    Hub にログインすると、ACK に利用者名と登録端末名を記録します。
   {:else}
     ACK は警報サーバーにログインした人の名前で記録します。ログインの後、もう一度
     ACK を押してください。

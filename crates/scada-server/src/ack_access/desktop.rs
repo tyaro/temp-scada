@@ -4,6 +4,19 @@ use crate::{AlarmPassword, Caller};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const LOGIN: &str = "/api/v1/desktop/login";
+pub(crate) const ACK: &str = "/api/v1/desktop/ack";
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Ack {
+    pub request: AlarmAckRequest,
+    pub actor: AckActor,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum AckActor {
+    Account(Handle),
+    Viewer,
+}
 pub(crate) const CHECK: &str = "/api/v1/desktop/check";
 pub(crate) const LOGOUT: &str = "/api/v1/desktop/logout";
 pub(crate) const POLICY: &str = "/api/v1/desktop/policy";
@@ -137,6 +150,64 @@ impl Access {
             return Err(session_expired());
         }
         Ok(identity)
+    }
+    pub(crate) async fn desktop_ack(
+        &self,
+        shared: &Shared,
+        id: TerminalId,
+        input: Ack,
+    ) -> Result<AlarmAckAnswer, ServerError> {
+        if !self.runtime_enabled() {
+            return Err(permission_denied());
+        }
+        shared.alarm_connection_of(input.request.connection_id)?;
+        shared.ack_terminal(id)?;
+        match input.actor {
+            AckActor::Account(handle) => {
+                let identity = self.desktop_check(shared, id, &handle).await?;
+                if !identity.alarm_ack
+                    || !matches!(identity.role.as_str(), "admin" | "editor" | "viewer")
+                {
+                    return Err(permission_denied());
+                }
+                self.relay_ack(
+                    shared,
+                    Some(id),
+                    input.request,
+                    &identity.username,
+                    Some(&identity.sub),
+                    || {
+                        if !self
+                            .desktops
+                            .lock()
+                            .unwrap()
+                            .get(&id)
+                            .is_some_and(|g| g.handle == handle)
+                        {
+                            return Err(session_expired());
+                        }
+                        Ok(())
+                    },
+                )
+                .await
+            }
+            AckActor::Viewer => {
+                self.relay_ack(shared, Some(id), input.request, "閲覧者", None, || {
+                    if self.desktops.lock().unwrap().contains_key(&id)
+                        || self
+                            .grants
+                            .lock()
+                            .unwrap()
+                            .get(&id)
+                            .is_some_and(|g| g.person.is_some())
+                    {
+                        return Err(permission_denied());
+                    }
+                    Ok(())
+                })
+                .await
+            }
+        }
     }
     pub(crate) async fn authorize_write(
         &self,

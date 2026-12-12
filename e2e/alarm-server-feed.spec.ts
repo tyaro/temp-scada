@@ -13,7 +13,11 @@ const PUMP = sample.alarms.definitions[1].id;
 const START = sample.operatorFrame.startScreenId;
 const ALARM_BUTTON = "0199f6ab-0000-7000-8000-000000000991";
 
-async function serverFeedEntry(page: Page, allowScadaAck = true) {
+async function serverFeedEntry(
+  page: Page,
+  allowScadaAck = true,
+  ackGeneration?: number,
+) {
   await page.route("**/src/main.ts*", async (route) => {
     const response = await route.fetch();
     const original = await response.text();
@@ -124,7 +128,11 @@ async function serverFeedEntry(page: Page, allowScadaAck = true) {
         }
         if (command === "server_alarm_ack") {
           state.acks.push(args.request);
-          state.ackGenerations.push(args.generation);
+          state.ackGenerations.push(args.desktopActor ?? args.generation);
+          if(args.desktopActor){
+             if(args.request.connectionId!==state.connection) throw {code:"alarm_connection_changed"};
+             return {connectionId:"c",results:args.request.items.map(item=>({...item,result:"accepted"}))};
+          }
           if (!state.session) throw { code: "alarm_session_expired", message: "x" };
           // host と同じ照合: 画面が見ていたログインと、server の今の接続。
           if (args.generation !== state.session.generation)
@@ -179,7 +187,7 @@ async function serverFeedEntry(page: Page, allowScadaAck = true) {
         viewers: () => state.viewers.size,
         logouts: () => state.logouts,
       };
-      mount(App, {target: document.getElementById("app"), props: {allowScadaAck:${allowScadaAck},alarmFeed: serverAlarmFeed(invoke, listen)}});`;
+      mount(App, {target: document.getElementById("app"), props: {allowScadaAck:${allowScadaAck},ackGeneration:${ackGeneration},alarmFeed: serverAlarmFeed(invoke, listen)}});`;
     await route.fulfill({ response, body: original.replace(mount, injected) });
   });
 }
@@ -795,8 +803,9 @@ async function openServerList(
   scadaAck = false,
   embedded = false,
   allowScadaAck = true,
+  ackGeneration?: number,
 ) {
-  await serverFeedEntry(page, allowScadaAck);
+  await serverFeedEntry(page, allowScadaAck, ackGeneration);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
   await openProject(page, {
@@ -839,51 +848,45 @@ test("I8 denied account cannot open the ACK login or select an alarm", async ({
   ).toEqual([]);
 });
 
-test("I8 embedded monitoring explains registration before requesting credentials", async ({
-  page,
-}) => {
-  const rows = [condition(PUMP, "active_unacked", "P-01 server", 1)];
-  await openServerList(page, rows, true, true);
-  const list = dialog(page);
-  await expect(list.locator("[data-alarm-ack-registration]")).toContainText(
-    "登録済みの共有端末",
+for (const [label, embedded, generation] of [
+  ["server", true, undefined],
+  ["client", false, undefined],
+  ["operator", false, 42],
+] as const) {
+  test(
+    "I8 one click ACK without a login dialog: " + label,
+    async ({ page }) => {
+      await openServerList(
+        page,
+        [condition(PUMP, "active_unacked", "P-01 server", 1)],
+        true,
+        embedded,
+        true,
+        generation,
+      );
+      const list = dialog(page);
+      await expect(list.locator("[data-ack-terminal]")).toHaveCount(
+        generation === undefined ? 1 : 0,
+      );
+      await list
+        .getByRole("button", { name: "すべて ACK", exact: true })
+        .click();
+      await expect
+        .poll(() =>
+          page.evaluate(() => (window as any).__serverAlarm.ackGenerations()),
+        )
+        .toEqual([
+          generation === undefined ? "viewer" : { account: generation },
+        ]);
+      expect(
+        await page.evaluate(() => (window as any).__serverAlarm.logins()),
+      ).toEqual([]);
+      await expect(
+        page.getByRole("dialog", { name: "SCADA の確認者" }),
+      ).toHaveCount(0);
+    },
   );
-  await expect(list.getByRole("button", { name: "すべて ACK" })).toHaveCount(0);
-  await expect(list.locator("[data-alarm-row] input")).toBeDisabled();
-  await expect(list.getByRole("tab", { name: "履歴" })).toBeEnabled();
-  expect(
-    await page.evaluate(() => (window as any).__serverAlarm.logins()),
-  ).toEqual([]);
-  await setSnapshot(page, { ...snapshot(rows), embedded: true });
-  await expect(list.getByRole("button", { name: "すべて ACK" })).toBeEnabled();
-});
-
-test("I8 explicitly selects a registered viewer and sends only after confirmation", async ({
-  page,
-}) => {
-  await openServerList(
-    page,
-    [condition(PUMP, "active_unacked", "P-01 server", 1)],
-    true,
-  );
-  const ack = dialog(page).getByRole("button", {
-    name: "すべて ACK",
-    exact: true,
-  });
-  await ack.click();
-  const modal = page.getByRole("dialog", { name: "SCADA の確認者" });
-  await modal
-    .getByRole("button", { name: "登録端末の閲覧者として続ける" })
-    .click();
-  await expect(dialog(page).locator("[data-alarm-session]")).toContainText(
-    "個人 ID なし",
-  );
-  const acks = () => page.evaluate(() => (window as any).__serverAlarm.acks());
-  expect(await acks()).toEqual([]);
-  await ack.click();
-  await expect.poll(acks).toHaveLength(1);
-});
-
+}
 test("I8 reconnect replaces the old occurrence without replaying an ACK", async ({
   page,
 }) => {
@@ -899,11 +902,6 @@ test("I8 reconnect replaces the old occurrence without replaying an ACK", async 
   });
   const engine = dialog(page).locator("[data-alarm-engine-row]");
   const acks = () => page.evaluate(() => (window as any).__serverAlarm.acks());
-  await ack.click();
-  await page
-    .getByRole("dialog", { name: "SCADA の確認者" })
-    .getByRole("button", { name: "登録端末の閲覧者として続ける" })
-    .click();
   await row(page, PUMP).getByRole("checkbox").check();
   await expect(selected).toBeEnabled();
   const live = snapshot(old);

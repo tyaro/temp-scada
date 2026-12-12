@@ -329,9 +329,7 @@ export function snapshotOf(
       raw.status.connectionId
     ),
     ...(raw.status?.scadaAck ? { scadaAck: true } : {}),
-    ...(raw.status?.scadaAck && raw.embedded
-      ? { requiresSharedTerminal: true }
-      : {}),
+    ...(raw.status?.scadaAck && raw.embedded ? { embedded: true } : {}),
     hubId: raw.mirror?.hubId ?? null,
     connectionId: raw.mirror ? (raw.status?.connectionId ?? null) : null,
     engine: raw.mirror ? serverEngineOf(raw.mirror.engine) : null,
@@ -714,10 +712,12 @@ export function serverAlarmFeed(
       if (connectionId === null)
         throw { code: "alarm_connection_changed", message: "no mirror" };
       const generation = target?.sessionGeneration ?? null;
-      if (generation === null)
+      if (generation === null && !target?.desktopActor)
         throw { code: "alarm_session_changed", message: "no session shown" };
       const answer = (await invoke("server_alarm_ack", {
-        generation,
+        ...(target?.desktopActor
+          ? { desktopActor: target.desktopActor }
+          : { generation }),
         request: {
           connectionId,
           items: items.map(({ conditionId, occurrence, recurrence }) => ({

@@ -228,7 +228,7 @@ async function exercise(p) {
   await check(row).toHaveAttribute("data-alarm-state", "returnedUnacked");
   await state("returnedUnacked");
   console.log("PASS same-project banner, badge, occurrence and return");
-  await all.click();
+  await p.getByRole("button", { name: "個人でログイン" }).click();
   const login = p.getByRole("dialog", { name: "SCADA の確認者" });
   await login.getByLabel("利用者名").fill("op1");
   const password = login.getByLabel("パスワード");
@@ -284,7 +284,7 @@ async function exercise(p) {
   await check(dialog.locator("[data-alarm-session]")).toHaveCount(0);
   await check(buzzer).toContainText("鳴っています");
   await dialog.getByRole("button", { name: "ブザー停止", exact: true }).click();
-  await all.click();
+  await p.getByRole("button", { name: "個人でログイン" }).click();
   await check(login).toBeVisible();
   if (await password.inputValue())
     throw Error("reopened login retained password");
@@ -292,7 +292,7 @@ async function exercise(p) {
   await check(login).toBeHidden();
   signal("verified");
   console.log(
-    "PASS disconnected close, automatic resubscription and mandatory fresh login",
+    "PASS disconnected close, automatic resubscription and fresh personal login",
   );
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
   await check(dialog).toBeHidden();

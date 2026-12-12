@@ -109,6 +109,12 @@ impl SharedSession {
             }
         }
     }
+    pub(crate) fn embedded_account(&self) -> Option<Arc<dyn Account>> {
+        match &*self.login {
+            Lease::Embedded(session) => Some(session.clone()),
+            _ => None,
+        }
+    }
     pub(crate) fn handle(&self) -> Option<Handle> {
         match &*self.login {
             Lease::Remote { handle, .. } => Some(handle.clone()),

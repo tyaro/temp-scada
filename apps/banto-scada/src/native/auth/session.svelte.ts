@@ -94,6 +94,16 @@ export function canRequestScadaAck(view: AuthView): boolean {
       s.identity.alarmAck === true)
   );
 }
+export function scadaAckGeneration(view: AuthView): number | undefined {
+  if (view.status !== "ready" || !view.session) return;
+  const identity = view.session.identity;
+  if (
+    "ackGeneration" in identity &&
+    typeof identity.ackGeneration === "number" &&
+    Number.isSafeInteger(identity.ackGeneration)
+  )
+    return identity.ackGeneration;
+}
 export class AuthSession {
   view: AuthView = $state({ status: "loading" });
   #client: NativeAuthClient;

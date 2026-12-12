@@ -127,6 +127,25 @@ impl HttpClient {
         )
         .await
     }
+    pub async fn desktop_ack(
+        &self,
+        request: &AlarmAckRequest,
+        handle: Option<&desktop::Handle>,
+    ) -> Result<AlarmAckAnswer, ServerError> {
+        let actor = match handle {
+            Some(h) => desktop::AckActor::Account(h.clone()),
+            None => desktop::AckActor::Viewer,
+        };
+        self.keyed(
+            reqwest::Method::POST,
+            self.url(desktop::ACK),
+            Some(&desktop::Ack {
+                request: request.clone(),
+                actor,
+            }),
+        )
+        .await
+    }
     pub async fn desktop_check(
         &self,
         handle: &desktop::Handle,

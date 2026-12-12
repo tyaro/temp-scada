@@ -115,6 +115,9 @@ mod desktop;
 pub(crate) use desktop::Provider;
 pub use desktop::SharedSession;
 impl Issuer for Participant {
+    fn runtime_ack_enabled(&self) -> bool {
+        true
+    }
     fn login<'a>(&'a self, username: &'a str, password: &'a str) -> Check<'a, Arc<dyn Account>> {
         Box::pin(async move { Ok(self.sign_in(username, password).await? as Arc<dyn Account>) })
     }

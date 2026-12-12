@@ -142,6 +142,7 @@ async fn the_move_to_operation_needs_an_admin_made_in_user_management() {
             name: "管理者".into(),
             role: "admin".into(),
             alarm_ack: None,
+            ack_generation: None,
         })
     );
     assert_eq!((resolved.checked, resolved.current), (moved.seq, moved.seq));

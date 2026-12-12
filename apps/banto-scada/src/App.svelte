@@ -39,6 +39,7 @@
     projectFileService,
     alarmFeed: alarmFeedProp,
     allowScadaAck,
+    ackGeneration,
     startup,
     liveTrend,
   }: {
@@ -62,6 +63,7 @@
      * Project file host's feed; the browser e2e injects a mock (design §5.5). */
     alarmFeed?: AlarmFeed;
     allowScadaAck?: boolean;
+    ackGeneration?: number;
     /** 起動時に開く Project と表示（Pages のデモの入口）。起動時に一度だけ読む。
      * 無ければ最小サンプルを表示プレビューで開く。 */
     startup?: { project: Project; view?: "edit" | "preview" | "operator" };
@@ -4145,6 +4147,7 @@
   {@render historyWorkspace()}
   <AlarmListWindow
     {allowScadaAck}
+    {ackGeneration}
     open={runtimeWindows.alarmListOpen}
     snapshot={alarmSnapshot}
     feed={alarmFeed}

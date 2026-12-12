@@ -557,6 +557,12 @@ pub fn server_alarm_session<R: Runtime>(
     session.lock().view(Instant::now())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DesktopActor {
+    Viewer,
+    Account(u64),
+}
 /// One ACK of the occurrences shown, under the snapshot's connection, with
 /// the session the screen showed (`generation`; another one is
 /// `alarm_session_changed`, not sent). Sent once. `alarm_session_expired` and
@@ -567,11 +573,33 @@ pub async fn server_alarm_ack<R: Runtime>(
     server: State<'_, ServerHost>,
     session: State<'_, ServerAlarmSessionState>,
     request: AlarmAckRequest,
-    generation: u64,
+    generation: Option<u64>,
+    desktop_actor: Option<DesktopActor>,
+    auth: State<'_, crate::auth::AuthState>,
 ) -> Result<AlarmAckAnswer, ServerError> {
     if end_lapsed(&app, &session) {
         return Err(no_session());
     }
+    if let Some(actor) = desktop_actor {
+        let client = server.client().await?;
+        {
+            let holder = session.lock();
+            holder.login_connection(request.connection_id)?;
+            if generation.is_some() || holder.session.is_some() {
+                return Err(no_session());
+            }
+        }
+        let expected = match actor {
+            DesktopActor::Viewer => None,
+            DesktopActor::Account(seq) => Some(seq),
+        };
+        return auth
+            .get()
+            .map_err(|_| no_session())?
+            .desktop_ack(client, request, expected)
+            .await;
+    }
+    let generation = generation.ok_or_else(no_session)?;
     let token = session
         .lock()
         .for_use(request.connection_id, generation, Instant::now());

@@ -19,6 +19,9 @@ const ACK: &str = "/api/v1/alarms/ack";
 struct TestIssuer(Arc<AtomicBool>);
 struct Login(Principal, Arc<AtomicBool>);
 impl Issuer for TestIssuer {
+    fn runtime_ack_enabled(&self) -> bool {
+        true
+    }
     fn login<'a>(&'a self, name: &'a str, _: &'a str) -> Check<'a, Arc<dyn Account>> {
         Box::pin(async move {
             let principal = match name {
@@ -276,10 +279,59 @@ async fn only_connected_registered_and_authorized_actors_reach_the_alarm_server(
     .unwrap();
     let _again = ca.subscribe().await.unwrap();
     assert!(ca.alarm_ack(&request, &first.token).await.is_err());
+    assert!(cb.desktop_ack(&request, None).await.is_err());
+    success();
+    ca.desktop_ack(&request, None).await.unwrap();
+    let legacy = ca.scada_ack_login(&login("")).await.unwrap();
+    let account = ca.desktop_login("a", "test").await.unwrap();
+    assert!(ca.alarm_ack(&request, &legacy.token).await.is_err());
+    assert!(ca.desktop_ack(&request, None).await.is_err());
+    success();
+    ca.desktop_ack(&request, Some(&account)).await.unwrap();
+    allowed.store(false, Ordering::SeqCst);
+    assert!(ca.desktop_ack(&request, Some(&account)).await.is_err());
+    assert!(ca.desktop_ack(&request, None).await.is_err());
+    allowed.store(true, Ordering::SeqCst);
+    ca.desktop_logout(&account).await.unwrap();
+    assert!(ca.desktop_ack(&request, Some(&account)).await.is_err());
+    let calls = fake.relayed_to(ACK);
+    assert_eq!(calls.len(), 6);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&calls[4].body).unwrap(),
+        json!({"items":[item],"actor":"閲覧者","terminal":"端末甲"})
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&calls[5].body).unwrap(),
+        json!({"items":[item],"actor":"同名","actorId":"uid1","terminal":"端末甲"})
+    );
+    success();
+    core.client()
+        .desktop_ack(request.clone(), None)
+        .await
+        .unwrap();
+    let calls = fake.relayed_to(ACK);
+    let local: Value = serde_json::from_slice(&calls[6].body).unwrap();
+    assert_eq!(local["actor"], "閲覧者");
+    assert!(local.get("actorId").is_none());
+    assert!(local["terminal"]
+        .as_str()
+        .unwrap()
+        .starts_with("SCADA server "));
+    // Runtime uses the active registration, not the legacy viewer list.
+    let third = support::register(&core, &url, "端末丙").await;
+    let cc = client.clone().with_key(third.terminal_key);
+    assert!(cc.desktop_ack(&request, None).await.is_err());
+    let _wc = cc.subscribe().await.unwrap();
+    success();
+    cc.desktop_ack(&request, None).await.unwrap();
+    let body: Value = serde_json::from_slice(&fake.relayed_to(ACK)[7].body).unwrap();
+    assert_eq!(body["terminal"], "端末丙");
+    core.revoke_terminal(third.terminal_id).unwrap();
+    assert!(cc.desktop_ack(&request, None).await.is_err());
     let fresh = ca.scada_ack_login(&login("a")).await.unwrap();
     core.clear_alarm_server();
     assert!(ca.alarm_ack(&request, &fresh.token).await.is_err());
-    assert_eq!(fake.relayed().len(), 4);
+    assert_eq!(fake.relayed().len(), 8);
 }
 
 #[tokio::test]

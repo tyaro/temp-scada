@@ -109,7 +109,12 @@
     {/each}
   </fieldset>
   <fieldset disabled={busy}>
-    <legend>ログインなしで警報 ACK を許可する端末</legend>
+    <legend>旧版の閲覧者ログインを許可する端末</legend>
+    <p>
+      新版 Runtime ではサーバー機と接続中の有効な登録端末すべてで ACK
+      できます。未ログインの ACK は端末名で記録します。この一覧で新版の ACK
+      は制限できません。
+    </p>
     {#each active as t (t.id)}
       <label
         ><input

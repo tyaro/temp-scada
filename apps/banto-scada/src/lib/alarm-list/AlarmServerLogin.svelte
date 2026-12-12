@@ -54,7 +54,7 @@
     loginIssue = null;
   });
 
-  async function submit(event: Event, viewer = false) {
+  async function submit(event: Event) {
     event.preventDefault();
     if (!port || loginBusy) return;
     const connection = connectionId;
@@ -65,8 +65,7 @@
     loginBusy = true;
     loginIssue = null;
     try {
-      if (viewer) await port.login("", "", connection, "viewer");
-      else await port.login(loginUser.trim(), loginPassword, connection, need);
+      await port.login(loginUser.trim(), loginPassword, connection, need);
       // 応答の値は使わず、今のセッションを読み直す（応答を待つ間に別の窓のログアウト・
       // 別のログインが先に知らされていれば、古い応答で上書きしない。#548 オーナー）。
       await onlogin();
@@ -114,14 +113,7 @@
         disabled={loginBusy || !loginUser.trim() || !loginPassword}
         >ログイン</button
       >
-      {#if need === "scada"}
-        <button
-          type="button"
-          disabled={loginBusy || !!loginUser || !!loginPassword}
-          onclick={(event) => submit(event, true)}
-          >登録端末の閲覧者として続ける</button
-        >
-      {/if}
+
       <button type="button" disabled={loginBusy} onclick={onclose}
         >キャンセル</button
       >

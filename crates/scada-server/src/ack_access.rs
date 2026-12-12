@@ -27,6 +27,11 @@ pub type Check<'a, T> = Pin<Box<dyn Future<Output = Result<T, ServerError>> + Se
 
 /// Supplied by the embedding host only. Never deserialized from IPC.
 pub trait Issuer: Send + Sync {
+    /// A broken enrollment also installs a policy to block legacy routes.
+    /// Only a verified participant can enable the Runtime terminal route.
+    fn runtime_ack_enabled(&self) -> bool {
+        false
+    }
     fn login<'a>(&'a self, username: &'a str, password: &'a str) -> Check<'a, Arc<dyn Account>>;
 }
 pub trait Account: Send + Sync {
@@ -97,7 +102,7 @@ impl std::fmt::Debug for Access {
 
 impl ServerCore {
     /// Install before accepting clients. A change of policy requires a restart.
-    /// Only explicitly listed registration IDs can claim the built-in viewer.
+    /// The viewer list applies to the legacy explicit viewer login only.
     pub fn enable_scada_ack(
         &self,
         issuer: Arc<dyn Issuer>,
@@ -116,6 +121,11 @@ impl ServerCore {
 }
 
 impl Access {
+    fn runtime_enabled(&self) -> bool {
+        self.policy
+            .get()
+            .is_some_and(|p| p.issuer.runtime_ack_enabled())
+    }
     pub(crate) fn enabled(&self) -> bool {
         self.policy.get().is_some()
     }
@@ -236,8 +246,61 @@ impl Access {
             None if self.policy.get().is_some_and(|p| p.viewers.contains(&id)) => ("閲覧者", None),
             None => return Err(permission_denied()),
         };
+        self.relay_ack(shared, Some(id), req, actor, actor_id, || {
+            if grant.person.is_none() && self.desktops.lock().unwrap().contains_key(&id) {
+                return Err(permission_denied());
+            }
+            self.grant(id, handle, cid).map(|_| ())
+        })
+        .await
+    }
+    pub(crate) async fn embedded_ack(
+        &self,
+        shared: &Shared,
+        req: AlarmAckRequest,
+        account: Option<Arc<dyn Account>>,
+    ) -> Result<AlarmAckAnswer, ServerError> {
+        if !self.runtime_enabled() {
+            return Err(permission_denied());
+        }
+        shared.alarm_connection_of(req.connection_id)?;
+        let principal = match account {
+            Some(a) => Some(a.check().await?),
+            None => None,
+        };
+        let (name, sub) = match &principal {
+            Some(p) => {
+                let (name, sub) = p.verified()?;
+                (name, Some(sub))
+            }
+            None => ("閲覧者", None),
+        };
+        self.relay_ack(shared, None, req, name, sub, || Ok(()))
+            .await
+    }
+    async fn relay_ack(
+        &self,
+        shared: &Shared,
+        id: Option<TerminalId>,
+        req: AlarmAckRequest,
+        actor: &str,
+        actor_id: Option<&str>,
+        check: impl FnOnce() -> Result<(), ServerError> + Send,
+    ) -> Result<AlarmAckAnswer, ServerError> {
+        let cid = req.connection_id;
+        if !(1..=MAX_ACK_ITEMS).contains(&req.items.len())
+            || !label(actor)
+            || actor_id.is_some_and(|sub| {
+                !(1..=64).contains(&sub.len()) || !sub.bytes().all(|b| b.is_ascii_graphic())
+            })
+        {
+            return Err(permission_denied());
+        }
         // The issuer check may have waited. Re-read all three bindings.
-        let terminal = shared.ack_terminal(id)?;
+        let terminal = match id {
+            Some(id) => shared.ack_terminal(id)?,
+            None => shared.embedded_ack_name(),
+        };
         if !label(&terminal) {
             return Err(permission_denied());
         }
@@ -252,7 +315,7 @@ impl Access {
         let client = AlarmServerClient::new(connection.target)
             .map_err(alarm_error)?
             .with_timeout(SESSION_UPSTREAM_TIMEOUT);
-        self.grant(id, handle, cid)?;
+        check()?;
         let reply = client
             .send_ack(bytes)
             .await

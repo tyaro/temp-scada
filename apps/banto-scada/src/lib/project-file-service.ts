@@ -127,6 +127,7 @@ export interface AlarmFeed {
 export interface AlarmAckTarget {
   readonly connectionId: string | null;
   readonly sessionGeneration: number | null;
+  readonly desktopActor?: "viewer" | { account: number };
 }
 
 /** `alarm_ack`'s result of one item (`src-tauri/src/alarm.rs` `AckResult`). */
