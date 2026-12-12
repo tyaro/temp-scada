@@ -99,6 +99,66 @@ fn cli(args: &[&str], input: String) {
     assert!(child.wait().unwrap().success());
     println!("PASS {}", args[0]);
 }
+fn reserved_calc(list: &Value) -> Option<i64> {
+    let rows = list.as_array()?;
+    if rows.len() != 2
+        || !rows
+            .iter()
+            .all(|r| r["protocol"] == "virtual" && r["enabled"] == true && r["simulation"] == false)
+    {
+        return None;
+    }
+    let id = |name: &str| rows.iter().find(|r| r["name"] == name)?.get("id")?.as_i64();
+    let calc = id("calc")?;
+    (calc > 0 && calc != id("mem")?).then_some(calc)
+}
+#[test]
+fn only_reserved_connections() {
+    let mut list = json!([{"name":"mem","id":1,"protocol":"virtual","enabled":true,"simulation":false},{"name":"calc","id":2,"protocol":"virtual","enabled":true,"simulation":false}]);
+    assert_eq!(reserved_calc(&list), Some(2));
+    list[1]["protocol"] = json!("modbus-tcp");
+    assert_eq!(reserved_calc(&list), None);
+    assert_eq!(reserved_calc(&json!([])), None);
+}
+fn matches_input(actual: &Value, expected: &Value) -> bool {
+    expected
+        .as_object()
+        .unwrap()
+        .iter()
+        .all(|(k, v)| actual[k] == *v)
+}
+fn pending_id(row: &Value, source: &str, expected: &Value) -> Option<i64> {
+    (row["state"] == "pending"
+        && row["source"] == source
+        && row["requestedByUsername"] == ADMIN
+        && matches_input(&row["payload"]["input"], expected))
+    .then(|| row["id"].as_i64())
+    .flatten()
+}
+#[test]
+fn refuses_unrelated_changes() {
+    let mut row = json!({"state":"pending","id":7,"source":"collection_groups.create","requestedByUsername":ADMIN,"payload":{"input":{"name":"I8","plcConnectionId":2}}});
+    let check = |r: &Value| {
+        pending_id(
+            r,
+            "collection_groups.create",
+            &json!({"name":"I8","plcConnectionId":2}),
+        )
+    };
+    assert_eq!(check(&row), Some(7));
+    row["payload"]["input"]["plcConnectionId"] = json!(3);
+    assert_eq!(check(&row), None);
+    row["payload"]["input"]["plcConnectionId"] = json!(2);
+    row["requestedByUsername"] = json!("other");
+    assert_eq!(check(&row), None);
+}
+async fn apply(hub: &Api<'_>, row: &Value, source: &str, expected: &Value) {
+    let id = pending_id(row, source, expected).unwrap();
+    let applied = hub
+        .post(&format!("pending-changes/{id}/apply"), json!({}))
+        .await;
+    assert_eq!(applied["state"], "applied");
+}
 async fn setup(hub: &Api<'_>, pw: &str) {
     assert!(!Path::new(CONF).try_exists().unwrap());
     let list = call(
@@ -108,20 +168,51 @@ async fn setup(hub: &Api<'_>, pw: &str) {
             .bearer_auth(&hub.token),
     )
     .await;
-    assert_eq!(list, json!([]));
-    let conn = hub
-        .post(
-            "plc-connections",
-            json!({"name":"calc","protocol":"virtual","enabled":true,"settings":{}}),
-        )
-        .await;
-    let group = hub
-        .post(
-            "collection-groups",
-            json!({"name":"I8","enabled":true,"plcConnectionId":conn["id"],"periodMs":1000}),
-        )
-        .await;
-    hub.post("tags",json!({"name":"Trip","collectionGroupId":group["id"],"address":"","dataType":"bit","tagKind":"computed","expression":"true","enabled":true,"writable":false})).await;
+    let calc = reserved_calc(&list).expect("expected only the two reserved virtual connections");
+    let tags = call(
+        "tags",
+        hub.c.get(format!("{HUB}/api/tags")).bearer_auth(&hub.token),
+    )
+    .await;
+    assert_eq!(tags, json!([]));
+    let get = |route: &str| {
+        hub.c
+            .get(format!("{HUB}/api/{route}"))
+            .bearer_auth(&hub.token)
+    };
+    let groups = call("groups", get("collection-groups")).await;
+    assert_eq!(groups, json!([]));
+    let changes = call("pending", get("pending-changes")).await;
+    let expected = json!({"name":"I8","enabled":true,"plcConnectionId":calc,"periodMs":1000,"defaultWritable":true,"querySql":null});
+    match changes.as_array().unwrap().as_slice() {
+        [] => {
+            let group = hub.post("collection-groups", expected.clone()).await;
+            if group["queued"] == true {
+                apply(
+                    hub,
+                    &group["pending"],
+                    "collection_groups.create",
+                    &expected,
+                )
+                .await;
+            }
+        }
+        [pending] => apply(hub, pending, "collection_groups.create", &expected).await,
+        _ => panic!("unexpected changes"),
+    }
+    let groups = call("groups", get("collection-groups")).await;
+    assert_eq!(groups.as_array().unwrap().len(), 1);
+    let group = &groups[0];
+    assert_eq!(group["name"], "I8");
+    assert_eq!(group["plcConnectionId"], calc);
+    let tag = json!({"name":"Trip","collectionGroupId":group["id"].as_i64().unwrap(),"address":"","dataType":"bit","tagKind":"computed","expression":"true","enabled":true,"writable":false});
+    let created = hub.post("tags", tag.clone()).await;
+    if created["queued"] == true {
+        apply(hub, &created["pending"], "tags.create", &tag).await;
+    }
+    let tags = call("tags", get("tags")).await;
+    assert_eq!(tags.as_array().unwrap().len(), 1);
+    assert!(matches_input(&tags[0], &tag));
     let read = hub.issue("i8-alarm-read", &["read"]).await;
     let status = call(
         "status",
@@ -162,11 +253,12 @@ async fn publish_once(c: &Client, pw: &str, id: &str) {
         .unwrap();
     assert_eq!(user["role"], "admin");
     assert_eq!(user["permissions"], json!([]));
-    let url = format!("{HUB}/api/users/{}", user["id"].as_i64().unwrap());
+    let account = user["id"].as_i64().unwrap();
+    let url = format!("{HUB}/api/identity/accounts/{account}/permissions");
     let update = |token: &str, version: i64, permissions: Value| {
         c.put(&url).bearer_auth(token).json(&json!({
-        "role":user["role"],"displayName":user["displayName"],"version":version,"permissions":permissions
-    }))
+            "kind":"alarm","version":version,"permissions":permissions
+        }))
     };
     let granted = call(
         "grant define",
@@ -184,16 +276,29 @@ async fn publish_once(c: &Client, pw: &str, id: &str) {
     .catch_unwind()
     .await;
     let fresh = Api::login(c, HUB, pw).await;
+    let latest = call(
+        "users",
+        c.get(format!("{HUB}/api/users")).bearer_auth(&fresh.token),
+    )
+    .await;
+    let updated = latest
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == account)
+        .unwrap();
+    assert_eq!(updated["permissions"], json!(["alarm.define"]));
     let restored = call(
         "restore permissions",
         update(
             &fresh.token,
-            granted["version"].as_i64().unwrap(),
+            updated["version"].as_i64().unwrap(),
             user["permissions"].clone(),
         ),
     )
     .await;
-    assert_eq!(restored["permissions"], user["permissions"]);
+    assert_eq!(restored["removed"], json!(["alarm.define"]));
+    assert_eq!(granted["added"], json!(["alarm.define"]));
     println!("PASS restored permissions");
     if let Err(e) = result {
         std::panic::resume_unwind(e)
@@ -316,7 +421,10 @@ async fn test(core: &ServerCore, pw: &str, hub_id: &str) {
 }
 async fn run() {
     let mode = std::env::args().nth(1).unwrap();
-    assert!(matches!(mode.as_str(), "setup" | "ack"));
+    assert!(matches!(
+        mode.as_str(),
+        "setup" | "ack" | "resume" | "verify"
+    ));
     assert_ne!(
         std::env::var("COMPUTERNAME").unwrap().to_uppercase(),
         "MSI-A13"
@@ -356,50 +464,74 @@ async fn run() {
     }
     let alarm = Api::login(&c, ALARM, pw).await;
     let root = scada_host::local_data_dir().unwrap();
-    fs::create_dir(&root).unwrap();
+    let enroll = mode == "ack";
+    if enroll {
+        fs::create_dir(&root).unwrap();
+    } else {
+        assert!(root.join("server/scada-identity.json").is_file());
+    }
     let auth = scada_host::auth_phase::AuthHost::start(&root)
         .await
         .unwrap();
     let core = ServerCore::start(scada_server::ServerConfig::new(root.join("server"))).unwrap();
     let prepared = preview(core.service_id().to_string());
-    let entry = keyring::Entry::new("temp-scada-identity", &field(&prepared, "account")).unwrap();
-    assert!(matches!(entry.get_password(), Err(keyring::Error::NoEntry)));
-    let secret = hub.register(&aud, "I8 SCADA").await;
-    entry.set_password(&secret).unwrap();
-    fs::File::create_new(core.profile().dir().join("scada-identity.json"))
-        .unwrap()
-        .write_all(field(&prepared, "json").as_bytes())
-        .unwrap();
+    let path = core.profile().dir().join("scada-identity.json");
+    if enroll {
+        let entry =
+            keyring::Entry::new("temp-scada-identity", &field(&prepared, "account")).unwrap();
+        assert!(matches!(entry.get_password(), Err(keyring::Error::NoEntry)));
+        let secret = hub.register(&aud, "I8 SCADA").await;
+        entry.set_password(&secret).unwrap();
+        fs::File::create_new(core.profile().dir().join("scada-identity.json"))
+            .unwrap()
+            .write_all(field(&prepared, "json").as_bytes())
+            .unwrap();
+    } else {
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            field(&prepared, "json").as_bytes()
+        );
+    }
     scada_host::shared_identity::install(&core, Some(&auth))
         .await
         .unwrap();
     println!("PASS SCADA participation");
-    let read = hub.issue("i8-scada-read", &["read"]).await;
-    let status = call(
-        "status",
-        c.get(format!("{HUB}/api/v1/status")).bearer_auth(&read),
-    )
-    .await;
-    let id = field(&status, "hub_id");
-    assert!(banto_hub_core::hub_id::is_valid_hub_id(&id));
     let bootstrap = scada_host::local_bootstrap().unwrap();
-    bootstrap
-        .adopt_manual_key("http://127.0.0.1:8722", read)
-        .await
-        .unwrap();
+    if enroll {
+        let read = hub.issue("i8-scada-read", &["read"]).await;
+        bootstrap
+            .adopt_manual_key("http://127.0.0.1:8722", read)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        bootstrap.record().unwrap().unwrap().endpoint,
+        "http://127.0.0.1:8722"
+    );
     let reader = Arc::new(bootstrap.rest_client().unwrap().unwrap());
+    let id = reader.fetch_status().await.unwrap().hub_id.unwrap();
+    assert!(banto_hub_core::hub_id::is_valid_hub_id(&id));
     core.set_hub_reader(Some(Arc::new(scada_server::RestHubReader::new(Arc::new(
         move || Some(reader.clone()),
     )))));
     core.use_alarm_keys(Arc::new(scada_server::WindowsAlarmKeys))
         .unwrap();
-    let key = alarm
-        .issue("i8-scada-ack", &["alarm.read", "alarm.ack"])
-        .await;
-    core.save_alarm_server(ALARM, None, &key).unwrap();
-    core.set_alarm_source(scada_server::AlarmSource::AlarmServer)
-        .unwrap();
-    publish_once(&c, pw, &id).await;
+    if enroll {
+        let key = alarm
+            .issue("i8-scada-ack", &["alarm.read", "alarm.ack"])
+            .await;
+        core.save_alarm_server(ALARM, None, &key).unwrap();
+        core.set_alarm_source(scada_server::AlarmSource::AlarmServer)
+            .unwrap();
+    }
+    let saved = core.alarm_setting().unwrap();
+    assert_eq!(saved.server.unwrap().url, ALARM);
+    assert_eq!(saved.key_stored, Some(true));
+    assert_eq!(saved.alarm_source, scada_server::AlarmSource::AlarmServer);
+    println!("PASS stored keys");
+    if mode != "verify" {
+        publish_once(&c, pw, &id).await;
+    }
     let done = tokio::time::timeout(Duration::from_secs(65), test(&core, pw, &id)).await;
     core.stop();
     done.unwrap();

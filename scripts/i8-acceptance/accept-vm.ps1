@@ -1,5 +1,7 @@
 # Elevated Windows PowerShell on MSI-A13. Fresh I8 guest only.
-param([Parameter(Mandatory)][ValidatePattern('^[0-9A-F]{64}$')][string]$Hash)
+param([Parameter(Mandatory)][ValidatePattern('^[0-9A-F]{64}$')][string]$Hash,
+    [ValidateSet('initial','resume','verify')][string]$Mode='initial',
+    [PSCredential]$GuestCredential, [PSCredential]$HubCredential)
 $ErrorActionPreference='Stop'
 if ($env:COMPUTERNAME -ne 'MSI-A13') { throw 'Wrong host' }
 $vm=Get-VM -Name 'temp-scada-B'
@@ -8,15 +10,16 @@ $file=(Resolve-Path "$PSScriptRoot\..\..\target\i8-acceptance\target\x86_64-pc-w
 if ((Get-FileHash -LiteralPath $file).Hash -ne $Hash) { throw 'Build changed' }
 $dir='C:\Program Files\Banto-I8-4f0ce6dd-e1db6098'
 $dest=Join-Path $dir "i8-$Hash.exe"
-$cred=Get-Credential -Message 'PowerShell Direct: temp-scada-B Windows account'
+$cred=$GuestCredential
+if (!$cred) { $cred=Get-Credential -Message 'PowerShell Direct: temp-scada-B Windows account' }
 if (!$cred) { throw 'Cancelled' }
 $session=$null
 $admin=$null
 try {
     $session=New-PSSession -VMName $vm.Name -Credential $cred
-    Invoke-Command -Session $session -FilePath "$PSScriptRoot\probe-hub.ps1" -ArgumentList $dir
-    Invoke-Command -Session $session -ArgumentList $dir,$dest -ScriptBlock {
-        param($dir,$dest)
+    Invoke-Command -Session $session -FilePath "$PSScriptRoot\probe-hub.ps1" -ArgumentList $dir,($Mode -ne 'initial')
+    Invoke-Command -Session $session -ArgumentList $dir,$dest,$Mode -ScriptBlock {
+        param($dir,$dest,$mode)
         $ErrorActionPreference='Stop'
         if ($env:ProgramData -ne 'C:\ProgramData' -or $env:LOCALAPPDATA -ne [Environment]::GetFolderPath('LocalApplicationData')) { throw 'Unexpected profile' }
         $alarm='C:\ProgramData\BantoAlarmServer'
@@ -33,9 +36,10 @@ try {
                 if ($path -eq $alarm -or ($rule.FileSystemRights -band [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership')) { throw 'Unexpected access' }
             }
         }
-        if ((Test-Path -LiteralPath $dest) -or (Test-Path -LiteralPath "$env:LOCALAPPDATA\temp-scada") -or
+        if (Test-Path -LiteralPath $dest) { throw 'Helper exists' }
+        if ($mode -eq 'initial' -and ((Test-Path -LiteralPath "$env:LOCALAPPDATA\temp-scada") -or
             (Get-ChildItem -Force -LiteralPath $alarm -Recurse -File) -or
-            (Get-NetTCPConnection -State Listen -LocalPort 8725 -ErrorAction SilentlyContinue)) { throw 'Expected fresh guest' }
+            (Get-NetTCPConnection -State Listen -LocalPort 8725 -ErrorAction SilentlyContinue))) { throw 'Expected fresh guest' }
         $manifest=Join-Path $dir 'SHA256SUMS.txt'
         if ((Get-FileHash -LiteralPath $manifest).Hash -ne '2C06FA1500FC8D2BDF32A99C616BF47A2F58ED17FF3F6AB27E07D5FDAA8346CE') { throw 'Unexpected bundle' }
         foreach ($line in Get-Content -LiteralPath $manifest) {
@@ -44,12 +48,13 @@ try {
         }
         'PASS guest files and permissions'
     }
-    $admin=Get-Credential -UserName 'i8admin' -Message 'Existing test Hub password (i8admin)'
+    $admin=$HubCredential
+    if (!$admin) { $admin=Get-Credential -UserName 'i8admin' -Message 'Existing test Hub password (i8admin)' }
     if (!$admin -or $admin.UserName -ne 'i8admin' -or !$admin.Password.Length) { throw 'Expected Hub administrator' }
     Copy-Item -LiteralPath $file -Destination $dest -ToSession $session
     try {
-        Invoke-Command -Session $session -ArgumentList $dir,$dest,$Hash,$admin -ScriptBlock {
-            param($dir,$dest,$hash,$admin)
+        Invoke-Command -Session $session -ArgumentList $dir,$dest,$Hash,$admin,$Mode -ScriptBlock {
+            param($dir,$dest,$hash,$admin,$mode)
             $ErrorActionPreference='Stop'
             function Invoke-I8Guest([string]$mode) {
                 if ((Get-FileHash -LiteralPath $dest).Hash -ne $hash) { throw 'Helper mismatch' }
@@ -80,8 +85,11 @@ try {
                     $p.Dispose()
                 }
             }
-            Invoke-I8Guest 'setup'
-            Start-Service -Name BantoAlarmServer
+            if ($mode -eq 'initial') {
+                Invoke-I8Guest 'setup'
+                Start-Service -Name BantoAlarmServer
+                $mode='ack'
+            }
             $owner=(Get-CimInstance Win32_Service -Filter "Name='BantoAlarmServer'").ProcessId
             if (!$owner) { throw 'Alarm PID missing' }
             for ($n=0;$n -lt 40;$n++) {
@@ -91,7 +99,7 @@ try {
             }
             if ($tcp.Count -ne 1 -or $tcp[0].LocalPort -ne 8725 -or $tcp[0].LocalAddress -ne '127.0.0.1') { throw 'Unexpected Alarm endpoint' }
             'PASS Alarm service loopback'
-            Invoke-I8Guest 'ack'
+            Invoke-I8Guest $mode
         }
     } finally {
         Invoke-Command -Session $session -ArgumentList $dest,$Hash -ScriptBlock {

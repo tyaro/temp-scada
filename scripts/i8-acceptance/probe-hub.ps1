@@ -1,5 +1,5 @@
 # Read-only guest checks. Safe to repeat after initial setup.
-param([Parameter(Mandatory)][string]$Directory)
+param([Parameter(Mandatory)][string]$Directory, [bool]$AlarmRunning=$false)
 $ErrorActionPreference = 'Stop'
 if (!$PSSenderInfo -or $env:COMPUTERNAME -eq 'MSI-A13' -or
     $Directory -notmatch '^C:\\Program Files\\Banto-I8-[0-9a-f]{8}-e1db6098$') {
@@ -20,8 +20,13 @@ function Assert-I8Service([string]$Name, [string]$Binary, [string]$State) {
         throw "Unexpected service configuration: $Name"
     }
 }
-Assert-I8Service 'BantoAlarmServer' $alarm 'Stopped'
-'PASS Alarm stopped, manual, LocalSystem'
+if ($AlarmRunning) {
+    Assert-I8Service 'BantoAlarmServer' $alarm 'Running'
+    'PASS Alarm running, manual, LocalSystem'
+} else {
+    Assert-I8Service 'BantoAlarmServer' $alarm 'Stopped'
+    'PASS Alarm stopped, manual, LocalSystem'
+}
 $keys = Get-Content -LiteralPath $public -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($keys.iss -cnotmatch '^[0-9a-f]{32}$' -or $keys.key -cnotmatch '^[0-9a-f]{64}$' -or !$keys.keyList) {
     throw 'Unexpected public issuer data'
