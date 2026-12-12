@@ -1,0 +1,27 @@
+# PowerShell 7. Only stages the upstream integration test inside target.
+param([string]$Industrial = "$PSScriptRoot/../../../banto-industrial", [switch]$BuildOnly)
+$ErrorActionPreference = "Stop"
+$ind = (Resolve-Path -LiteralPath $Industrial).Path.Replace('\','/')
+$scada = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path.Replace('\','/')
+$rev = "e1db60985d4ba0e6b51294d8186dc5e43ba28425"
+if ((git -C $ind rev-parse HEAD) -ne $rev) { throw "Expected banto-industrial $rev" }
+$changes = git -C $ind status --porcelain
+if ($LASTEXITCODE -ne 0 -or $changes) { throw "Expected a clean banto-industrial checkout" }
+$dir = "$scada/target/i8-acceptance"
+$tests = "$ind/apps/banto-alarm-server/core/tests"
+New-Item -ItemType Directory -Force "$dir/src" | Out-Null
+$manifest = (Get-Content -Raw "$PSScriptRoot/Cargo.toml.in").Replace('@SCADA@',$scada).Replace('@IND@',$ind)
+Set-Content -Encoding utf8NoBOM "$dir/Cargo.toml" $manifest
+if (!(Test-Path "$dir/Cargo.lock")) { Copy-Item "$ind/Cargo.lock" "$dir/Cargo.lock" }
+# Plant is private to this test. Compile our case in its module, retaining
+# the original common fixture and pointing sqlx at the original migrations.
+$plant = Get-Content -Raw "$tests/e2e_plc_sim.rs"
+$plant = $plant.Replace('mod common;', "#[path = `"$tests/common/mod.rs`"] mod common;")
+$migrations = [IO.Path]::GetRelativePath($dir, "$ind/apps/banto-hub/core/migrations-sqlite").Replace([char]92,[char]47)
+$issuer = (Get-Content -Raw "$tests/issuer/mod.rs").Replace('../../banto-hub/core/migrations-sqlite',$migrations)
+Set-Content -Encoding utf8NoBOM "$dir/src/issuer.rs" $issuer
+Set-Content -Encoding utf8NoBOM "$dir/src/lib.rs" ("#![cfg(test)]`n" + $plant + "`n" + (Get-Content -Raw "$PSScriptRoot/acceptance.rs"))
+$argsList = @('test','--offline','--manifest-path',"$dir/Cargo.toml",'--lib','-j','4')
+if ($BuildOnly) { $argsList += '--no-run' }
+cargo @argsList -- --exact i8_scada_acceptance
+exit $LASTEXITCODE

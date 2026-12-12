@@ -1,0 +1,386 @@
+// Compiled inside the pinned industrial e2e_plc_sim test module by run.ps1.
+// The only PLC here is Plant's loopback simulator. No installed service is used.
+use scada_server::{
+    AlarmAckItem, AlarmAckOutcome, AlarmAckRequest, AlarmEvents, AlarmHistoryQuery,
+    AlarmLoginRequest, AlarmPassword, HttpClient, MirrorEvent, ServerClient, ServerCore,
+};
+
+async fn serve_issuer(router: axum::Router) -> (String, String, tokio::task::JoinHandle<()>) {
+    use hyper_util::{
+        rt::{TokioExecutor, TokioIo},
+        server::conn::auto::Builder,
+        service::TowerToHyperService,
+    };
+    use tokio_rustls::{
+        rustls::{pki_types::PrivatePkcs8KeyDer, ServerConfig},
+        TlsAcceptor,
+    };
+    let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+    let tls = ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.cert.der().clone()],
+            PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der()).into(),
+        )
+        .unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(tls));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("https://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let service = TowerToHyperService::new(router.clone());
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                if let Ok(stream) = acceptor.accept(socket).await {
+                    let _ = Builder::new(TokioExecutor::new())
+                        .serve_connection(TokioIo::new(stream), service)
+                        .await;
+                }
+            });
+        }
+    });
+    (origin, cert.cert.pem(), task)
+}
+
+async fn terminal(
+    core: &ServerCore,
+) -> (
+    scada_server::LanListener,
+    HttpClient,
+    scada_server::TerminalId,
+) {
+    let pin = core
+        .set_lan_listen(scada_server::LanListen {
+            enabled: true,
+            address: std::net::Ipv4Addr::LOCALHOST.into(),
+            port: 0,
+        })
+        .unwrap()
+        .unwrap();
+    let listener = scada_server::LanListener::bind(core).await.unwrap();
+    let target = scada_server::SharedTarget {
+        url: listener.url().into(),
+        service_id: core.service_id(),
+        certificate_fingerprint: Some(pin),
+    };
+    let clock: scada_server::PairingClock = Arc::new(std::time::Instant::now);
+    let mut pairing = scada_server::TerminalPairing::start(&target.url, "試験端末", clock())
+        .await
+        .unwrap();
+    core.approve_pairing(core.pairings().unwrap()[0].pairing_id)
+        .unwrap();
+    let registered = pairing.confirm(&clock).await.unwrap();
+    let client = HttpClient::new(&target)
+        .unwrap()
+        .with_key(registered.terminal_key);
+    (listener, client, registered.terminal_id)
+}
+
+async fn join(
+    plant: &Plant,
+    core: &ServerCore,
+    id: scada_server::TerminalId,
+    auth: &scada_host::auth_phase::AuthHost,
+) -> tokio::task::JoinHandle<()> {
+    use banto_admin_services::{audit::AuditLogService, permissions::PermissionKey};
+    let role = &plant.server.as_ref().unwrap().issuer.role;
+    let issuer = role.issuer();
+    let aud = banto_identity::Audience::new("scada", "1234567890abcdef1234567890abcdef").unwrap();
+    let app = issuer
+        .register_app(&aud, "SCADA integration")
+        .await
+        .unwrap()
+        .value;
+    let keys = issuer.key_snapshot().unwrap();
+    let router = role.app_router(AuditLogService::new(banto_storage::Db::Sqlite(
+        plant.hub().pool.clone(),
+    )));
+    let (origin, pem, server) = serve_issuer(router).await;
+    let draft = json!({"origin":origin,"certificatePem":pem,"issuer":keys.iss,"publicKey":issuer.current_key().to_hex(),"signedKeys":keys.key_list,"audience":aud.to_string(),"viewerTerminals":[id]});
+    scada_host::shared_identity::install_loopback_fixture(
+        core,
+        auth,
+        &draft.to_string(),
+        app.secret.expose().to_owned(),
+    )
+    .await
+    .unwrap();
+    let ack = PermissionKey::parse("scada.alarm.ack").unwrap();
+    let operate = PermissionKey::parse("scada.equipment.operate").unwrap();
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let catalogs = issuer.app_permission_catalogs().await.unwrap();
+            if catalogs.iter().any(|c| {
+                c.app.aud == aud
+                    && [&ack, &operate]
+                        .iter()
+                        .all(|k| c.entries.iter().any(|e| &e.key == *k))
+            }) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("SCADA permission catalog did not reach the issuer");
+    let user = plant.server.as_ref().unwrap().issuer.account("op1").await;
+    let pool = banto_storage::connect_sqlite(plant.dir.path().join("test-issuer.db"))
+        .await
+        .unwrap();
+    let version: i64 = sqlx::query_scalar("SELECT version FROM users WHERE id = ?")
+        .bind(user.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    issuer
+        .set_app_permissions(user.id, "scada", &[ack, operate], version, issuer::OWNER)
+        .await
+        .unwrap();
+    pool.close().await;
+    server
+}
+
+async fn next_alarm(stream: &mut impl AlarmEvents, kind: &str) -> scada_server::AlarmEventRow {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            match stream
+                .next_event()
+                .await
+                .unwrap()
+                .expect("alarm stream ended")
+            {
+                MirrorEvent::Change(change) => {
+                    if let Some(event) = change.events.into_iter().find(|e| e.kind == kind) {
+                        return event;
+                    }
+                }
+                MirrorEvent::State(status) => {
+                    eprintln!("mirror {:?} {:?}", status.state, status.reason)
+                }
+                _ => (),
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("missing alarm event {kind}"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn i8_scada_acceptance() {
+    let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let mut plant = Plant::new().await;
+    let admin = login(plant.addr(), issuer::OWNER, issuer::PASSWORD).await;
+    let (status, key) = call(
+        plant.addr(),
+        "POST",
+        "/api/api-keys",
+        &admin,
+        &[],
+        Some(&json!({"name":"SCADA integration","scopes":["alarm.read","alarm.ack"]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let dir = tempfile::tempdir().unwrap();
+    let auth = scada_host::auth_phase::AuthHost::start(dir.path())
+        .await
+        .unwrap();
+    let core =
+        ServerCore::start(scada_server::ServerConfig::new(dir.path().join("server"))).unwrap();
+    let (listener, client, id) = terminal(&core).await;
+    let issuer_task = join(&plant, &core, id, &auth).await;
+    let reader = Arc::new(
+        banto_tagclient::RestClient::with_request_timeout(
+            banto_tagclient::Endpoint::new(plant.hub().url()).unwrap(),
+            banto_tagclient::SecretApiKey::new(plant.hub().api_key.clone()).unwrap(),
+            Duration::from_secs(5),
+        )
+        .unwrap(),
+    );
+    core.set_hub_reader(Some(Arc::new(scada_server::RestHubReader::new(Arc::new(
+        move || Some(reader.clone()),
+    )))));
+    let cid = core
+        .set_alarm_server(
+            &format!("http://{}", plant.addr()),
+            None,
+            key["key"].as_str().unwrap(),
+        )
+        .unwrap();
+    let subscription = client.subscribe().await.unwrap();
+    let mut stream = client.alarms().await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        loop {
+            match stream.next_event().await.unwrap().unwrap() {
+                MirrorEvent::Snapshot(snapshot) => {
+                    assert_eq!(
+                        snapshot.hub_id.as_deref(),
+                        Some(plant.hub().hub_id.as_str())
+                    );
+                    break;
+                }
+                MirrorEvent::State(status) => {
+                    eprintln!("initial mirror {:?} {:?}", status.state, status.reason)
+                }
+                _ => (),
+            }
+        }
+    })
+    .await
+    .expect("no SCADA mirror snapshot");
+    let session = client.desktop_login("op1", "op1-password-1").await.unwrap();
+    let person = client.desktop_check(&session).await.unwrap();
+    let uid = plant
+        .server
+        .as_ref()
+        .unwrap()
+        .issuer
+        .account("op1")
+        .await
+        .account_uid
+        .unwrap();
+    assert_eq!(person.sub, uid);
+    assert!(person.operate);
+    let credentials = |username: &str, password: &str| AlarmLoginRequest {
+        connection_id: cid,
+        username: username.into(),
+        password: AlarmPassword::new(password),
+    };
+    assert!(client
+        .scada_ack_login(&credentials("eng", "eng-password-1"))
+        .await
+        .is_err());
+    let cursor = get(plant.addr(), &plant.key, EVENTS_PATH).await["next"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut last_ack = None;
+    for personal in [true, false] {
+        plant.plc_at(T_ON);
+        let raised = next_alarm(&mut stream, "occurred").await;
+        plant.plc_at(T_OFF);
+        let returned = next_alarm(&mut stream, "returned").await;
+        assert_eq!(raised.occurrence, returned.occurrence);
+        let req = AlarmAckRequest {
+            connection_id: cid,
+            items: vec![AlarmAckItem {
+                id: ALARM.into(),
+                occurrence: returned.occurrence.unwrap(),
+                recurrence: returned.recurrence.unwrap().try_into().unwrap(),
+            }],
+        };
+        let login = if personal {
+            credentials("op1", "op1-password-1")
+        } else {
+            credentials("", "")
+        };
+        let grant = client.scada_ack_login(&login).await.unwrap();
+        let ack = client.alarm_ack(&req, &grant.token).await.unwrap();
+        assert_eq!(ack.results[0].result, AlarmAckOutcome::Accepted);
+        let mut event = next_alarm(&mut stream, "acked").await;
+        assert_eq!(event.actor_source.as_deref(), Some("scada"));
+        assert_eq!(event.actor_terminal.as_deref(), Some("試験端末"));
+        assert_eq!(
+            event.actor.as_deref(),
+            Some(if personal { "op1" } else { "閲覧者" })
+        );
+        assert_eq!(
+            event.actor_scada_id.as_deref(),
+            personal.then_some(uid.as_str())
+        );
+        assert!(event.actor_account_uid.is_none());
+        // Upstream HistoryEvent adds source and hub_id to StoredEvent.
+        assert_eq!(event.source, None);
+        assert_eq!(event.hub_id, None);
+        event.source = Some("alarmServer".into());
+        event.hub_id = Some(plant.hub().hub_id.clone());
+        let history = client
+            .alarm_history(&AlarmHistoryQuery::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            history.events.iter().find(|e| e.event_id == event.event_id),
+            Some(&event)
+        );
+        client
+            .alarm_logout(
+                &scada_server::AlarmLogoutRequest { connection_id: cid },
+                &grant.token,
+            )
+            .await
+            .unwrap();
+        last_ack = Some(req);
+    }
+    let page = get(
+        plant.addr(),
+        &plant.key,
+        &format!("{EVENTS_PATH}?after={cursor}"),
+    )
+    .await;
+    assert_eq!(page["reset"], false);
+    assert!(page["gap"].is_null());
+    let events = page["events"].as_array().unwrap();
+    assert_eq!(
+        kinds(events),
+        ["occurred", "returned", "acked", "occurred", "returned", "acked"]
+    );
+    let confirmations: Vec<_> = events.iter().filter(|e| e["kind"] == "acked").collect();
+    assert_eq!(confirmations[0]["actor_scada_id"], uid);
+    assert_eq!(confirmations[1].get("actor_scada_id"), Some(&Value::Null));
+    let key_id = key["id"].as_i64().unwrap();
+    let grant = client
+        .scada_ack_login(&credentials(issuer::OWNER, issuer::PASSWORD))
+        .await
+        .unwrap();
+    let (status, _) = call(
+        plant.addr(),
+        "POST",
+        &format!("/api/api-keys/{key_id}/revoke"),
+        &admin,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let req = last_ack.unwrap();
+    let failed = client.alarm_ack(&req, &grant.token).await.unwrap_err();
+    assert_eq!(failed.code, scada_server::ErrorCode::AlarmKeyInvalid);
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if client.alarm_status().await.unwrap().mirror.state
+                == scada_server::MirrorState::AlarmKeyInvalid
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("missing key revocation warning");
+    let read_only = core
+        .set_alarm_server(&format!("http://{}", plant.addr()), None, &plant.key)
+        .unwrap();
+    assert!(client.alarm_ack(&req, &grant.token).await.is_err());
+    let mut new_req = req;
+    new_req.connection_id = read_only;
+    let read_grant = client
+        .scada_ack_login(&AlarmLoginRequest {
+            connection_id: read_only,
+            ..credentials(issuer::OWNER, issuer::PASSWORD)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        client
+            .alarm_ack(&new_req, &read_grant.token)
+            .await
+            .unwrap_err()
+            .code,
+        scada_server::ErrorCode::AlarmPermissionDenied
+    );
+    core.revoke_terminal(id).unwrap();
+    assert!(client.desktop_check(&session).await.is_err());
+    drop((stream, subscription, listener));
+    core.stop();
+    issuer_task.abort();
+    plant.shutdown().await;
+}

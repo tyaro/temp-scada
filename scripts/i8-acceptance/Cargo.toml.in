@@ -1,0 +1,45 @@
+[workspace]
+resolver = "2"
+
+[package]
+name = "scada-i8-acceptance"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[dependencies]
+scada-host = { path = "@SCADA@/crates/scada-host", features = ["test-support"] }
+banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "2fdca231d6775fd7c18e5c130edf332d3f82c1eb" }
+scada-server = { path = "@SCADA@/crates/scada-server" }
+banto-alarm-server-core = { path = "@IND@/apps/banto-alarm-server/core" }
+banto-hub-core = { path = "@IND@/apps/banto-hub/core" }
+banto-tags = { path = "@IND@/crates/banto-tags" }
+banto-tstore = { path = "@IND@/crates/banto-tstore" }
+banto-collect = { path = "@IND@/crates/banto-collect" }
+banto-broker = { path = "@IND@/crates/banto-broker" }
+banto-plc-sim = { path = "@IND@/crates/banto-plc-sim" }
+banto-drivers = { path = "@IND@/crates/banto-drivers" }
+banto-identity = { git = "https://github.com/tyaro/banto.git", tag = "v13.0.0" }
+banto-server = { git = "https://github.com/tyaro/banto.git", tag = "v13.0.0" }
+banto-admin-services = { git = "https://github.com/tyaro/banto.git", tag = "v13.0.0" }
+banto-storage = { git = "https://github.com/tyaro/banto.git", tag = "v13.0.0" }
+axum = "0.8"
+tower = { version = "0.5", features = ["util"] }
+hyper-util = { version = "0.1", features = ["server-auto", "tokio", "service"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio","sqlite","migrate","macros"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.29"
+tokio-rustls = "0.26"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs","pem"] }
+tempfile = "3"
+futures-util = "0.3"

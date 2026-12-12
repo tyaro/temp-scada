@@ -229,6 +229,26 @@ pub async fn install(
     }
 }
 
+/// Integration fixture only. Exercise the product verifier and HTTPS client
+/// without reading or writing the machine credential store.
+#[cfg(feature = "test-support")]
+pub async fn install_loopback_fixture(
+    core: &ServerCore,
+    auth: &crate::auth_phase::AuthHost,
+    draft: &str,
+    secret: String,
+) -> Result<(), ServerError> {
+    let secret = Zeroizing::new(secret);
+    let entry: Enrollment = serde_json::from_str(draft).map_err(|_| invalid())?;
+    let url = reqwest::Url::parse(&entry.origin).map_err(|_| invalid())?;
+    if url.host_str() != Some("127.0.0.1") {
+        return Err(invalid());
+    }
+    let participant = Arc::new(entry.join(secret, auth.auth().audit().clone())?);
+    auth.configure_shared(Some(participant.clone())).await;
+    core.enable_scada_ack(participant, entry.viewer_terminals.into_iter().collect())
+}
+
 fn account_name(id: impl std::fmt::Display, bytes: &[u8]) -> String {
     format!("{id}/{:x}", Sha256::digest(bytes))
 }
