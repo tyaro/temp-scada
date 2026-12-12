@@ -69,6 +69,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::ack_access::desktop;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, FromRequestParts, Path, RawQuery, State};
@@ -191,6 +192,10 @@ fn routes(with_status: Router<Arc<Shared>>, core: &ServerCore) -> Router {
         .route(ALARMS_STATUS_PATH, get(alarm_status))
         .route(ALARMS_LOGIN_PATH, post(alarm_login))
         .route(ALARMS_LOGOUT_PATH, post(alarm_logout))
+        .route(desktop::POLICY, get(desktop_policy))
+        .route(desktop::LOGIN, post(desktop_login))
+        .route(desktop::CHECK, post(desktop_check))
+        .route(desktop::LOGOUT, post(desktop_logout))
         .route(crate::ack_access::LOGIN, post(ack_login))
         .route(ALARMS_ACK_PATH, post(alarm_ack))
         .with_state(core.shared())
@@ -503,6 +508,42 @@ async fn alarm_login(
     ))
 }
 
+async fn desktop_policy(State(shared): State<Arc<Shared>>, _: Authenticated) -> Json<bool> {
+    Json(shared.ack_access.enabled())
+}
+async fn desktop_login(
+    State(shared): State<Arc<Shared>>,
+    Authenticated(id): Authenticated,
+    body: Result<Json<desktop::Login>, JsonRejection>,
+) -> Result<Json<desktop::Handle>, ApiError> {
+    let input = body
+        .map_err(|_| ServerError::new(ErrorCode::InvalidRequest, "invalid desktop login"))?
+        .0;
+    Ok(Json(
+        shared.ack_access.desktop_login(&shared, id, input).await?,
+    ))
+}
+async fn desktop_check(
+    State(shared): State<Arc<Shared>>,
+    Authenticated(id): Authenticated,
+    Json(handle): Json<desktop::Handle>,
+) -> Result<Json<desktop::Identity>, ApiError> {
+    Ok(Json(
+        shared
+            .ack_access
+            .desktop_check(&shared, id, &handle)
+            .await?,
+    ))
+}
+async fn desktop_logout(
+    State(shared): State<Arc<Shared>>,
+    Authenticated(id): Authenticated,
+    Json(handle): Json<desktop::Handle>,
+) -> Json<()> {
+    shared.ack_access.desktop_logout(id, &handle);
+    Json(())
+}
+
 async fn ack_login(
     State(shared): State<Arc<Shared>>,
     Authenticated(id): Authenticated,
@@ -634,11 +675,21 @@ async fn check_write(
 async fn write(
     State(shared): State<Arc<Shared>>,
     Authenticated(terminal): Authenticated,
+    headers: HeaderMap,
     body: Result<Json<WriteRequest>, JsonRejection>,
 ) -> Result<Json<WriteResult>, ApiError> {
     let caller = Caller::Terminal(terminal);
     let request = json_body(body)?;
-    Ok(Json(relay_write(shared, &caller, request).await?))
+    let handle = headers
+        .get(desktop::HEADER)
+        .map(|value| {
+            let raw = value.to_str().map_err(|_| {
+                ServerError::new(ErrorCode::InvalidRequest, "invalid desktop handle")
+            })?;
+            AlarmSessionToken::new(raw).map(desktop::Handle)
+        })
+        .transpose()?;
+    Ok(Json(relay_write(shared, &caller, request, handle).await?))
 }
 
 /// Reads the Hub's catalog through the server (PR-R1).

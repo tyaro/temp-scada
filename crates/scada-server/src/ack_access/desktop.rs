@@ -1,0 +1,159 @@
+//! Operational logins are independent of alarm connections and anonymous ACK grants.
+use super::*;
+use crate::{AlarmPassword, Caller};
+use serde::{Deserialize, Serialize};
+
+pub(crate) const LOGIN: &str = "/api/v1/desktop/login";
+pub(crate) const CHECK: &str = "/api/v1/desktop/check";
+pub(crate) const LOGOUT: &str = "/api/v1/desktop/logout";
+pub(crate) const POLICY: &str = "/api/v1/desktop/policy";
+pub(crate) const HEADER: &str = "x-scada-desktop";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Login {
+    pub username: String,
+    pub password: AlarmPassword,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct Handle(pub(crate) AlarmSessionToken);
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Identity {
+    pub issuer: String,
+    pub sub: String,
+    pub username: String,
+    pub display_name: String,
+    pub role: String,
+    pub operate: bool,
+}
+
+impl Identity {
+    fn validate(&self) -> Result<(), ServerError> {
+        if !matches!(self.role.as_str(), "admin" | "editor" | "viewer")
+            || !label(&self.username)
+            || self.issuer.is_empty()
+            || self.issuer.contains('\0')
+            || self.sub.is_empty()
+        {
+            return Err(permission_denied());
+        }
+        Ok(())
+    }
+}
+pub(super) struct Grant {
+    handle: Handle,
+    account: Arc<dyn Account>,
+    issuer: String,
+    sub: String,
+}
+impl Access {
+    pub(crate) async fn desktop_login(
+        &self,
+        shared: &Shared,
+        id: TerminalId,
+        input: Login,
+    ) -> Result<Handle, ServerError> {
+        let policy = self.policy.get().ok_or_else(permission_denied)?;
+        shared.ack_terminal(id)?;
+        if input.username.trim().is_empty() || input.password.0.is_empty() {
+            return Err(permission_denied());
+        }
+        // Disconnect/revocation and later attempts cancel slow logins. Keep
+        // the terminal registry -> attempts -> grants lock order.
+        let attempt = Arc::new(());
+        self.desktop_attempts
+            .lock()
+            .unwrap()
+            .insert(id, attempt.clone());
+        shared.ack_terminal(id)?;
+        let account = policy
+            .issuer
+            .login(&input.username, &input.password.0)
+            .await?;
+        let current = account.desktop().await?;
+        current.validate()?;
+        let mut bytes = [0; 32];
+        crate::terminals::random(&mut bytes)?;
+        let handle = Handle(AlarmSessionToken::new(format!(
+            "desktop_{}",
+            crate::terminals::hex(&bytes)
+        ))?);
+        shared.ack_terminal(id)?;
+        let attempts = self.desktop_attempts.lock().unwrap();
+        if !attempts.get(&id).is_some_and(|a| Arc::ptr_eq(a, &attempt)) {
+            return Err(session_expired());
+        }
+        self.desktops.lock().unwrap().insert(
+            id,
+            Arc::new(Grant {
+                handle: handle.clone(),
+                account,
+                issuer: current.issuer,
+                sub: current.sub,
+            }),
+        );
+        Ok(handle)
+    }
+    pub(crate) fn desktop_logout(&self, id: TerminalId, handle: &Handle) {
+        let mut grants = self.desktops.lock().unwrap();
+        if grants.get(&id).is_some_and(|g| g.handle == *handle) {
+            grants.remove(&id);
+        }
+    }
+    pub(crate) async fn desktop_check(
+        &self,
+        shared: &Shared,
+        id: TerminalId,
+        handle: &Handle,
+    ) -> Result<Identity, ServerError> {
+        shared.ack_terminal(id)?;
+        let grant = self
+            .desktops
+            .lock()
+            .unwrap()
+            .get(&id)
+            .filter(|g| g.handle == *handle)
+            .cloned()
+            .ok_or_else(session_expired)?;
+        let identity = grant.account.desktop().await?;
+        identity.validate()?;
+        shared.ack_terminal(id)?;
+        if grant.sub != identity.sub
+            || grant.issuer != identity.issuer
+            || !self
+                .desktops
+                .lock()
+                .unwrap()
+                .get(&id)
+                .is_some_and(|g| Arc::ptr_eq(g, &grant))
+        {
+            return Err(session_expired());
+        }
+        Ok(identity)
+    }
+    pub(crate) async fn authorize_write(
+        &self,
+        shared: &Shared,
+        caller: &Caller,
+        handle: Option<&Handle>,
+        username: &str,
+    ) -> Result<(), ServerError> {
+        let Caller::Terminal(id) = caller else {
+            return Ok(());
+        };
+        if !self.enabled() && handle.is_none() {
+            return Ok(());
+        }
+        let current = self
+            .desktop_check(shared, *id, handle.ok_or_else(permission_denied)?)
+            .await?;
+        if !current.operate || current.username != username {
+            return Err(permission_denied());
+        }
+        Ok(())
+    }
+}

@@ -164,8 +164,11 @@
       </p>
       {#if view.phase.sharedIdentity}
         <p class="note">
-          Hub 共通認証を使用します。利用者・権限・パスワードは Hub
-          で管理します。
+          {#if view.phase.remoteIdentity}
+            登録済みの共有端末から SCADA
+            サーバーを経由してログインします。接続が切れた場合は再ログインしてください。
+          {/if}
+          Hub 共通認証を使用します。利用者・権限・パスワードは Hub で管理します。
         </p>
       {/if}
       {#if view.session?.kind === "local"}

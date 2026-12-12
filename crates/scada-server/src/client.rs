@@ -235,7 +235,7 @@ impl ServerClient for InProcessClient {
     async fn write(&self, request: &WriteRequest) -> Result<WriteResult, ServerError> {
         let request = through_wire(request)?;
         let shared = Arc::clone(&self.shared);
-        wire_result(relay_write(shared, &Caller::Embedded, request).await)
+        wire_result(relay_write(shared, &Caller::Embedded, request, None).await)
     }
 
     async fn hub_catalog(&self) -> Result<HubCatalog, ServerError> {

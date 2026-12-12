@@ -28,6 +28,7 @@ use scada_server::{
 };
 
 use crate::operation_db::{classify_write_error, Finish, Outcome};
+use scada_server::ack_access::desktop::Handle;
 
 /// What the relay answered.
 pub type RelayFuture = Pin<Box<dyn Future<Output = Result<WriteResult, ServerError>> + Send>>;
@@ -46,10 +47,36 @@ pub type CheckFuture = Pin<Box<dyn Future<Output = Result<WriteCheck, ServerErro
 /// stays the authoritative one.
 pub trait WriteRelay: Send + Sync + 'static {
     fn write(&self, request: WriteRequest) -> RelayFuture;
+    fn write_as(&self, request: WriteRequest, handle: Option<Handle>) -> RelayFuture {
+        if handle.is_some() {
+            return Box::pin(async {
+                Err(ServerError::new(
+                    ErrorCode::AuthUnavailable,
+                    "desktop session requires a shared server",
+                ))
+            });
+        }
+        self.write(request)
+    }
     fn check(&self, request: CheckWrite) -> CheckFuture;
 }
 
 impl WriteRelay for TerminalClient {
+    fn write_as(&self, request: WriteRequest, handle: Option<Handle>) -> RelayFuture {
+        match (self, handle) {
+            (_, None) => WriteRelay::write(self, request),
+            (TerminalClient::Shared(client), Some(handle)) => {
+                let client = client.clone();
+                Box::pin(async move { client.write_as(&request, Some(&handle)).await })
+            }
+            _ => Box::pin(async {
+                Err(ServerError::new(
+                    ErrorCode::AuthUnavailable,
+                    "desktop session belongs to another server",
+                ))
+            }),
+        }
+    }
     fn write(&self, request: WriteRequest) -> RelayFuture {
         let client = self.clone();
         Box::pin(async move { client.write(&request).await })
@@ -155,6 +182,8 @@ pub fn classify_relay_error(code: ErrorCode) -> Outcome {
         | ErrorCode::SettingCorrupt
         | ErrorCode::SettingMissing
         | ErrorCode::InvalidSetting
+        | ErrorCode::AlarmPermissionDenied
+        | ErrorCode::AlarmSessionExpired
         | ErrorCode::AuthUnavailable
         | ErrorCode::ProjectChanged
         | ErrorCode::UnknownEquipment => Outcome::NotSent,

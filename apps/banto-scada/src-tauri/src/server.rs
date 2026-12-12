@@ -185,7 +185,10 @@ impl ServerHost {
                         {
                             eprintln!("[banto-scada] SCADA identity unavailable; ACK and operational login disabled");
                         }
-                    } else if let Some(auth) = auth.as_deref() {
+                    } else if let Some(auth) = auth
+                        .as_deref()
+                        .filter(|_| host.mode() != Some(ConnectionMode::Shared))
+                    {
                         // A server startup failure must not silently restore local passwords.
                         if !matches!(
                             paths.profile_dir.join("scada-identity.json").try_exists(),
@@ -195,6 +198,15 @@ impl ServerHost {
                         }
                     }
                     host.start_services(keys, port).await;
+                    if host.mode() == Some(ConnectionMode::Shared) {
+                        if let Some(auth) = auth.as_deref() {
+                            let client = match host.server_client() {
+                                Ok(TerminalClient::Shared(c)) => Some(c),
+                                _ => None,
+                            };
+                            auth.configure_remote(client).await;
+                        }
+                    }
                     // The saved alarm setting (#480 P6b-2a); a shared terminal
                     // runs no server and has none.
                     if host.core().is_some() {

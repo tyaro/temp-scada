@@ -362,7 +362,7 @@ impl ServerCore {
         caller: &Caller,
         request: WriteRequest,
     ) -> Result<WriteResult, ServerError> {
-        relay::relay_write(Arc::clone(&self.shared), caller, request).await
+        relay::relay_write(Arc::clone(&self.shared), caller, request, None).await
     }
 
     /// Sets the server's Hub writer (S9b-5b makes it from the server's

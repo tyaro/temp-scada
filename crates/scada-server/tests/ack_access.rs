@@ -37,6 +37,28 @@ impl Issuer for TestIssuer {
     }
 }
 impl Account for Login {
+    fn desktop(&self) -> Check<'_, scada_server::ack_access::desktop::Identity> {
+        Box::pin(async move {
+            let (username, sub, role, operate) = match self.check().await? {
+                Principal::Admin { username, sub } => (username, sub, "admin", false),
+                Principal::AuthorizedViewer { username, sub } => (username, sub, "viewer", true),
+                Principal::Guest => {
+                    return Err(scada_server::ServerError::new(
+                        ErrorCode::AlarmPermissionDenied,
+                        "denied",
+                    ))
+                }
+            };
+            Ok(scada_server::ack_access::desktop::Identity {
+                issuer: "site".into(),
+                username,
+                sub,
+                role: role.into(),
+                display_name: String::new(),
+                operate,
+            })
+        })
+    }
     fn check(&self) -> Check<'_, Principal> {
         Box::pin(async move {
             Ok(if self.1.load(Ordering::SeqCst) {
@@ -47,6 +69,76 @@ impl Account for Login {
         })
     }
 }
+#[tokio::test]
+async fn desktop_grants_are_bound_to_the_connected_terminal_and_checked_at_send() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let url = support::serve(&core).await;
+    let target = support::target(&core, &url);
+    let a = support::register(&core, &url, "甲").await;
+    let b = support::register(&core, &url, "乙").await;
+    let client = HttpClient::new(&target).unwrap();
+    let ca = client.clone().with_key(a.terminal_key);
+    let cb = client.clone().with_key(b.terminal_key);
+    assert!(!ca.desktop_enabled().await.unwrap());
+    let allowed = Arc::new(AtomicBool::new(true));
+    core.enable_scada_ack(
+        Arc::new(TestIssuer(allowed.clone())),
+        [a.terminal_id].into(),
+    )
+    .unwrap();
+    assert!(ca.desktop_enabled().await.unwrap());
+    assert!(ca.desktop_login("b", "test").await.is_err());
+    let _wa = ca.subscribe().await.unwrap();
+    let _wb = cb.subscribe().await.unwrap();
+    assert!(ca.desktop_login("", "").await.is_err());
+    assert!(ca.desktop_login("guest", "test").await.is_err());
+    let admin = ca.desktop_login("a", "test").await.unwrap();
+    let (_reader, seen) = support::seen(&core, support::HUB_A).await;
+    let hub = support::MockHub::accepting();
+    core.set_hub_writer(Some(hub.writer()));
+    let mut req = seen.request("e1", "T1", "w-1");
+    req.user = "同名".into();
+    assert!(ca.write(&req).await.is_err());
+    assert!(ca.write_as(&req, Some(&admin)).await.is_err());
+    let op = ca.desktop_login("b", "test").await.unwrap();
+    assert!(ca.desktop_check(&admin).await.is_err());
+    assert_eq!(ca.desktop_check(&op).await.unwrap().sub, "uid2");
+    assert!(cb.desktop_check(&op).await.is_err());
+    assert!(cb.write_as(&req, Some(&op)).await.is_err());
+    req.user = "偽名".into();
+    assert!(ca.write_as(&req, Some(&op)).await.is_err());
+    req.user = "同名".into();
+    allowed.store(false, Ordering::SeqCst);
+    assert!(ca.write_as(&req, Some(&op)).await.is_err());
+    assert!(hub.calls().is_empty());
+    allowed.store(true, Ordering::SeqCst);
+    ca.desktop_logout(&admin).await.unwrap();
+    ca.write_as(&req, Some(&op)).await.unwrap();
+    assert_eq!(hub.calls()[0].on_behalf_of, "同名（甲）");
+    let held = support::MockHub::holding_before_the_request();
+    core.set_hub_writer(Some(held.writer()));
+    req.correlation_id = "w-2".into();
+    let send = ca.write_as(&req, Some(&op));
+    let revoke = async {
+        held.id_entered.notified().await;
+        ca.desktop_logout(&op).await.unwrap();
+        held.release_id();
+    };
+    let (result, _) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(send, revoke)
+    })
+    .await
+    .unwrap();
+    assert!(result.is_err());
+    assert!(held.calls().is_empty());
+    assert!(ca.desktop_check(&op).await.is_err());
+    let op = ca.desktop_login("b", "test").await.unwrap();
+    core.revoke_terminal(a.terminal_id).unwrap();
+    assert!(ca.desktop_check(&op).await.is_err());
+    assert_eq!(hub.calls().len(), 1);
+}
+
 #[tokio::test]
 async fn only_connected_registered_and_authorized_actors_reach_the_alarm_server() {
     let profile = TempProfile::new();

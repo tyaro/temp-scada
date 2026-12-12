@@ -454,8 +454,13 @@ pub(crate) async fn relay_write(
     shared: Arc<Shared>,
     caller: &Caller,
     request: WriteRequest,
+    handle: Option<crate::ack_access::desktop::Handle>,
 ) -> Result<WriteResult, ServerError> {
     valid_request(&request)?;
+    shared
+        .ack_access
+        .authorize_write(&shared, caller, handle.as_ref(), &request.user)
+        .await?;
     // Refused early, before waiting; checked again under the gate.
     shared.tag_terminal(caller)?;
     shared.running()?;
@@ -466,6 +471,7 @@ pub(crate) async fn relay_write(
         Arc::clone(&shared),
         caller.clone(),
         request,
+        handle,
         pass,
         started,
     ));
@@ -482,6 +488,7 @@ async fn section(
     shared: Arc<Shared>,
     caller: Caller,
     request: WriteRequest,
+    handle: Option<crate::ack_access::desktop::Handle>,
     pass: GatePass,
     started: Instant,
 ) -> Result<WriteResult, ServerError> {
@@ -611,6 +618,25 @@ async fn section(
             );
         }
     };
+    let remaining = shared.section_bound().saturating_sub(started.elapsed());
+    match tokio::time::timeout(
+        remaining,
+        shared
+            .ack_access
+            .authorize_write(&shared, &caller, handle.as_ref(), &request.user),
+    )
+    .await
+    {
+        Ok(Ok(())) => (),
+        Ok(Err(error)) => return close_unsent(pass, error.code, error.message),
+        Err(_) => {
+            return close_unsent(
+                pass,
+                ErrorCode::SectionTimeout,
+                "desktop authorization timed out".into(),
+            )
+        }
+    }
     if !writes_to.is_some_and(|writes| same_hub_id(&request.hub_id, &writes))
         || !bound_to(&request, shared.instance_id(), &shared.hub_side().link())
     {

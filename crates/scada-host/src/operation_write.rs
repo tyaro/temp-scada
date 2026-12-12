@@ -914,7 +914,16 @@ impl Sending {
                                 hub_id: self.hub.hub_id.clone(),
                                 hub_generation: self.hub.generation,
                             };
-                            Ok(tokio::spawn(self.relay.write(request)))
+                            let handle =
+                                self.admitted.session.as_ref().and_then(|user| {
+                                    match &user.session {
+                                        crate::auth::DesktopSession::Shared(session) => {
+                                            session.handle()
+                                        }
+                                        _ => None,
+                                    }
+                                });
+                            Ok(tokio::spawn(self.relay.write_as(request, handle)))
                         }
                     },
                 };

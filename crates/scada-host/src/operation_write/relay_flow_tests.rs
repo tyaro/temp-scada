@@ -273,32 +273,8 @@ impl Fixture {
     /// [`Self::shared_relay`]'s client itself, for both the write and the
     /// Hub reads of a shared terminal (PR-R4).
     async fn shared_terminal(&self) -> (scada_server::LanListener, scada_server::TerminalClient) {
-        let fingerprint = self
-            .server
-            .set_lan_listen(scada_server::LanListen {
-                enabled: true,
-                address: std::net::Ipv4Addr::LOCALHOST.into(),
-                port: 0,
-            })
-            .unwrap()
-            .unwrap();
-        let listener = scada_server::LanListener::bind(&self.server).await.unwrap();
-        let target = scada_server::SharedTarget {
-            url: listener.url().to_owned(),
-            service_id: self.server.service_id(),
-            certificate_fingerprint: Some(fingerprint),
-        };
-        let client = scada_server::HttpClient::new(&target).unwrap();
-        // Registered by a pairing (段階 3): approved on the server, confirmed
-        // on the terminal.
-        let clock: scada_server::PairingClock = Arc::new(std::time::Instant::now);
-        let mut pairing = scada_server::TerminalPairing::start(&target.url, "shared", clock())
-            .await
-            .unwrap();
-        let shown = self.server.pairings().unwrap();
-        self.server.approve_pairing(shown[0].pairing_id).unwrap();
-        let registered = pairing.confirm(&clock).await.expect("registered");
-        let client = client.with_key(registered.terminal_key);
+        let (listener, client, _) =
+            crate::shared_identity::tests::registered_client(&self.server).await;
         (listener, scada_server::TerminalClient::Shared(client))
     }
 }
@@ -488,6 +464,55 @@ async fn a_shared_terminals_key_deletion_lets_its_writes_reach_the_server_again(
 /// PR-R4: a shared terminal keeps no Hub connection of its own. Its view
 /// and its write ask the server for the catalog and the `hubId` over the
 /// LAN route, and the write is sent through the server, once.
+#[tokio::test]
+async fn shared_identity_over_pinned_tls_rechecks_the_desktop_before_writing() {
+    let fx = Fixture::new().await;
+    fx.transition().await;
+    let auth = fx.auth.auth();
+    fx.server
+        .enable_scada_ack(
+            Arc::new(crate::shared_identity::tests::participant(
+                auth.audit().clone(),
+            )),
+            Default::default(),
+        )
+        .unwrap();
+    let (_listener, shared) = fx.shared_terminal().await;
+    let scada_server::TerminalClient::Shared(client) = &shared else {
+        panic!()
+    };
+    fx.auth.configure_remote(Some(client.clone())).await;
+    assert!(auth.remote_active());
+    assert!(auth.current().await.unwrap().is_none());
+    let _subscription = client.subscribe().await.unwrap();
+    let cmd = button("command", 0, json!(true));
+    let relay = Arc::new(shared.clone());
+    assert!(matches!(
+        auth.login("admin", "test").await.unwrap(),
+        crate::auth::LoginOutcome::LoggedIn(_)
+    ));
+    assert_eq!(
+        fx.run_through(relay.clone(), &cmd).await.reason.as_deref(),
+        Some(reason::NOT_AUTHORIZED)
+    );
+    assert!(fx.hub.writes().is_empty());
+    let crate::auth::LoginOutcome::LoggedIn(current) =
+        auth.login("operator", "test").await.unwrap()
+    else {
+        panic!()
+    };
+    let crate::auth::DesktopSession::Shared(session) = current.session else {
+        panic!()
+    };
+    let handle = session.handle().unwrap();
+    let answer = fx.run_through(relay, &cmd).await;
+    assert_eq!(answer.outcome, Outcome::Ok, "{answer:?}");
+    assert_eq!(fx.hub.writes().len(), 1);
+    auth.logout().await;
+    assert!(client.desktop_check(&handle).await.is_err());
+    assert!(auth.current().await.unwrap().is_none());
+}
+
 #[tokio::test]
 async fn a_shared_terminal_without_a_hub_connection_writes_through_the_server() {
     let fx = Fixture::new().await;

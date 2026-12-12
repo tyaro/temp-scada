@@ -9,6 +9,7 @@ async function mockAuthHost(
   page: Page,
   initial: {
     sharedIdentity?: boolean;
+    remoteIdentity?: boolean;
     phase?: string;
     disabled?: boolean;
     unavailable?: string;
@@ -74,6 +75,7 @@ async function mockAuthHost(
                 phase: host.phase,
                 authDisabled: host.disabled,
                 sharedIdentity: initial.sharedIdentity,
+                remoteIdentity: initial.remoteIdentity,
                 hasAdmin: host.accounts.some((a) => a.role === "admin"),
               };
             case "auth_resolve": {
@@ -317,6 +319,26 @@ test("the first start makes the administrator in user management, then moves to 
   await opRow.getByRole("button", { name: "削除を確定" }).click();
   await expect(dialog).toContainText("利用者「op」を削除しました。");
   await expect(dialog.getByLabel("op の権限")).toHaveCount(0);
+});
+
+test("remote operational login explains the registered terminal connection", async ({
+  page,
+}) => {
+  await mockAuthHost(page, {
+    phase: "operational",
+    disabled: false,
+    sharedIdentity: true,
+    remoteIdentity: true,
+  });
+  await page.goto("/");
+  const popover = await openAuth(page);
+  await expect(popover).toContainText(
+    "登録済みの共有端末から SCADA サーバーを経由",
+  );
+  await expect(popover.getByRole("form", { name: "ログイン" })).toBeVisible();
+  await expect(
+    popover.getByRole("button", { name: /利用者管理|認証設定/ }),
+  ).toHaveCount(0);
 });
 
 test("shared identity keeps local user and password controls out of operational login", async ({

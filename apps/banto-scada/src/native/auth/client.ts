@@ -40,6 +40,7 @@ export interface AuthPhase {
   phase: "initializing" | "transitioning" | "operational";
   authDisabled: boolean;
   sharedIdentity?: boolean;
+  remoteIdentity?: boolean;
   hasAdmin: boolean;
 }
 
@@ -199,6 +200,7 @@ function parsePhase(value: unknown): AuthPhase {
       phase: value.phase,
       authDisabled: value.authDisabled,
       ...(value.sharedIdentity === true ? { sharedIdentity: true } : {}),
+      ...(value.remoteIdentity === true ? { remoteIdentity: true } : {}),
       hasAdmin: value.hasAdmin,
     };
   throw new AuthCommandError("invalid_reply", "認証フェーズの応答が不正です。");

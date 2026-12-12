@@ -271,8 +271,29 @@ impl AuthHost {
         participant: Option<std::sync::Arc<crate::shared_identity::Participant>>,
     ) {
         let phase = self.gate().await;
-        self.auth
-            .configure_shared(participant, phase.phase() == AuthPhase::Operational);
+        self.auth.configure_shared(
+            participant.map(crate::shared_identity::Provider::Embedded),
+            phase.phase() == AuthPhase::Operational,
+        );
+    }
+
+    /// Only a positive answer from the registered server opts out of shared login.
+    /// An unavailable server must not unlock the local admin account.
+    pub async fn configure_remote(&self, client: Option<scada_server::HttpClient>) {
+        if let Some(client) = client.as_ref() {
+            if matches!(
+                tokio::time::timeout(std::time::Duration::from_secs(2), client.desktop_enabled())
+                    .await,
+                Ok(Ok(false))
+            ) {
+                return;
+            }
+        }
+        let phase = self.gate().await;
+        self.auth.configure_shared(
+            client.map(|c| crate::shared_identity::Provider::Remote(Box::new(c))),
+            phase.phase() == AuthPhase::Operational,
+        );
     }
 
     pub fn auth(&self) -> &HostAuth {

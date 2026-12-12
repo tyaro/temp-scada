@@ -138,6 +138,8 @@ pub struct AuthPhaseResult {
     pub auth_disabled: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub shared_identity: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub remote_identity: bool,
     /// Checked by the backend, never a browser-stored value (design §6).
     pub has_admin: bool,
 }
@@ -301,6 +303,7 @@ impl DesktopAuth {
             phase: guard.phase().as_str(),
             auth_disabled: !auth.shared_active() && auth.settings().auth_config().await?.disabled,
             shared_identity: auth.shared_active(),
+            remote_identity: auth.remote_active(),
             has_admin: auth.users().has_admin().await?,
         })
     }
@@ -616,6 +619,10 @@ impl DesktopAuth {
                 superseded: false,
                 seq: current.seq,
             },
+            LoginOutcome::InvalidCredentials if self.auth().auth().remote_active() => refused(
+                "共通認証に失敗しました。接続先、端末登録、Hub のログイン情報を確認してください。",
+                false,
+            ),
             LoginOutcome::InvalidCredentials => refused(INVALID_CREDENTIALS_MESSAGE, false),
             LoginOutcome::AuthDisabled => refused(AUTH_DISABLED_LOGIN_MESSAGE, false),
             LoginOutcome::Superseded => refused(SUPERSEDED_LOGIN_MESSAGE, true),

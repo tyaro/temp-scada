@@ -2,10 +2,14 @@
 use super::*;
 use crate::auth::{UserIdentity, EQUIPMENT_OPERATE};
 use scada_runtime::recording_registry::RecordingPrincipal;
+use scada_server::{
+    ack_access::desktop::{Handle, Identity},
+    HttpClient,
+};
 
 #[derive(Clone)]
 pub struct SharedSession {
-    login: Arc<Session>,
+    login: Arc<Lease>,
     binding: [u8; 32],
     pub(crate) identity: UserIdentity,
     pub(crate) operate: bool,
@@ -28,47 +32,131 @@ impl SharedSession {
         RecordingPrincipal::shared_account(self.binding)
     }
 }
-impl Participant {
+pub(crate) enum Provider {
+    Embedded(Arc<Participant>),
+    Remote(Box<HttpClient>),
+}
+enum Lease {
+    Embedded(Arc<Session>),
+    Remote {
+        client: Box<HttpClient>,
+        handle: Handle,
+        ended: std::sync::atomic::AtomicBool,
+    },
+}
+impl Lease {
+    async fn identity(&self) -> Option<Identity> {
+        match self {
+            Self::Embedded(session) => session.desktop_identity().await,
+            Self::Remote { client, handle, .. } => client.desktop_check(handle).await.ok(),
+        }
+    }
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if let Self::Remote {
+            client,
+            handle,
+            ended,
+        } = self
+        {
+            if *ended.get_mut() {
+                return;
+            }
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                let (client, handle) = (client.clone(), handle.clone());
+                runtime.spawn(async move {
+                    let _ = client.desktop_logout(&handle).await;
+                });
+            }
+        }
+    }
+}
+impl Provider {
     pub(crate) async fn desktop_login(
         &self,
         username: &str,
         password: &str,
     ) -> Option<SharedSession> {
-        let login = self.sign_in(username, password).await.ok()?;
-        self.desktop_check(login).await
+        let lease = match self {
+            Self::Embedded(provider) => {
+                Lease::Embedded(provider.sign_in(username, password).await.ok()?)
+            }
+            Self::Remote(client) => Lease::Remote {
+                client: client.clone(),
+                ended: std::sync::atomic::AtomicBool::new(false),
+                handle: client.desktop_login(username, password).await.ok()?,
+            },
+        };
+        SharedSession::verified(Arc::new(lease)).await
     }
-    pub(crate) async fn refresh(&self, session: &SharedSession) -> Option<SharedSession> {
-        self.desktop_check(session.login.clone())
+}
+impl SharedSession {
+    /// End the remote grant even when an in-flight operation still owns a clone.
+    pub(crate) async fn logout(&self) {
+        if let Lease::Remote {
+            client,
+            handle,
+            ended,
+        } = &*self.login
+        {
+            if client.desktop_logout(handle).await.is_ok() {
+                ended.store(true, std::sync::atomic::Ordering::Release)
+            }
+        }
+    }
+    pub(crate) fn handle(&self) -> Option<Handle> {
+        match &*self.login {
+            Lease::Remote { handle, .. } => Some(handle.clone()),
+            Lease::Embedded(_) => None,
+        }
+    }
+    pub(crate) async fn refresh(&self) -> Option<Self> {
+        Self::verified(self.login.clone())
             .await
-            .filter(|s| s.same_login(session))
+            .filter(|s| s.same_login(self))
     }
-    async fn desktop_check(&self, login: Arc<Session>) -> Option<SharedSession> {
-        let (session, permissions, link) = login
+    async fn verified(login: Arc<Lease>) -> Option<Self> {
+        let identity = login.identity().await?;
+        if identity.issuer.is_empty() || identity.issuer.contains('\0') || identity.sub.is_empty() {
+            return None;
+        }
+        let binding = Sha256::new()
+            .chain_update(identity.issuer.as_bytes())
+            .chain_update([0])
+            .chain_update(identity.sub.as_bytes())
+            .finalize()
+            .into();
+        Some(Self {
+            binding,
+            login,
+            identity: UserIdentity {
+                id: crate::auth::SHARED_SESSION_ID,
+                account_uid: Some(identity.sub),
+                username: identity.username,
+                display_name: identity.display_name,
+                role: identity.role.parse().ok()?,
+                auth_epoch: 0,
+            },
+            operate: identity.operate,
+        })
+    }
+}
+impl Session {
+    pub(super) async fn desktop_identity(&self) -> Option<Identity> {
+        let (session, permissions, link) = self
             .state
-            .authenticate_external_with_link(&login.token)
+            .authenticate_external_with_link(&self.token)
             .await?
             .ok()??;
         link?;
         let identity = session.identity;
-        let sub = identity.account_id.filter(|s| !s.is_empty())?;
-        let binding = Sha256::new()
-            .chain_update(self.1.as_bytes())
-            .chain_update([0])
-            .chain_update(sub.as_bytes())
-            .finalize()
-            .into();
-        Some(SharedSession {
-            binding,
-            login,
-            identity: UserIdentity {
-                // Never use this sentinel for a local DB lookup or audit row.
-                id: crate::auth::SHARED_SESSION_ID,
-                account_uid: Some(sub),
-                username: identity.id,
-                display_name: identity.name,
-                role: identity.role.parse().ok()?,
-                auth_epoch: 0,
-            },
+        Some(Identity {
+            issuer: self.issuer.clone(),
+            sub: identity.account_id?,
+            username: identity.id,
+            display_name: identity.name,
+            role: identity.role,
             operate: permissions
                 .has(&PermissionKey::parse(EQUIPMENT_OPERATE).expect("fixed permission")),
         })

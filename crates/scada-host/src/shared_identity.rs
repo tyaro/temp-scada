@@ -59,6 +59,7 @@ impl Participant {
     }
 }
 struct Session {
+    issuer: String,
     state: AuthState,
     token: Zeroizing<String>,
 }
@@ -101,12 +102,14 @@ impl Participant {
             }
         };
         Ok(Arc::new(Session {
+            issuer: self.1.clone(),
             state: self.0.clone(),
             token: Zeroizing::new(token),
         }))
     }
 }
 mod desktop;
+pub(crate) use desktop::Provider;
 pub use desktop::SharedSession;
 impl Issuer for Participant {
     fn login<'a>(&'a self, username: &'a str, password: &'a str) -> Check<'a, Arc<dyn Account>> {
@@ -114,6 +117,16 @@ impl Issuer for Participant {
     }
 }
 impl Account for Session {
+    fn desktop(&self) -> Check<'_, scada_server::ack_access::desktop::Identity> {
+        Box::pin(async move {
+            self.desktop_identity().await.ok_or_else(|| {
+                ServerError::new(
+                    ErrorCode::AlarmSessionExpired,
+                    "desktop identity unavailable",
+                )
+            })
+        })
+    }
     fn check(&self) -> Check<'_, Principal> {
         Box::pin(async move {
             let Some(Ok(Some((session, permissions, Some(_link))))) = self
@@ -360,6 +373,40 @@ async fn exchange(builder: reqwest::RequestBuilder) -> IssuerReply {
 }
 #[cfg(test)]
 pub(crate) mod tests {
+    pub(crate) async fn registered_client(
+        server: &ServerCore,
+    ) -> (
+        scada_server::LanListener,
+        scada_server::HttpClient,
+        TerminalId,
+    ) {
+        let fingerprint = server
+            .set_lan_listen(scada_server::LanListen {
+                enabled: true,
+                address: std::net::Ipv4Addr::LOCALHOST.into(),
+                port: 0,
+            })
+            .unwrap()
+            .unwrap();
+        let listener = scada_server::LanListener::bind(server).await.unwrap();
+        let target = scada_server::SharedTarget {
+            url: listener.url().to_owned(),
+            service_id: server.service_id(),
+            certificate_fingerprint: Some(fingerprint),
+        };
+        let client = scada_server::HttpClient::new(&target).unwrap();
+        // Registered by a pairing (段階 3): approved on the server, confirmed
+        // on the terminal.
+        let clock: scada_server::PairingClock = Arc::new(std::time::Instant::now);
+        let mut pairing = scada_server::TerminalPairing::start(&target.url, "shared", clock())
+            .await
+            .unwrap();
+        let shown = server.pairings().unwrap();
+        server.approve_pairing(shown[0].pairing_id).unwrap();
+        let registered = pairing.confirm(&clock).await.expect("registered");
+        let client = client.with_key(registered.terminal_key);
+        (listener, client, registered.terminal_id)
+    }
     pub(crate) fn participant(audit: AuditLogService) -> Participant {
         let key = SigningKey::from_seed(&[13; 32]);
         let keys = KeyList {

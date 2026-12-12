@@ -1,5 +1,7 @@
 # コードと検証の対応表
 
+I8f は `scada-server/src/ack_access/desktop.rs` に共有端末の運用セッションを保持し、`relay.rs` が送信直前にも再照合する。`scada-host/src/shared_identity/desktop.rs` は内蔵・共有の両経路で権限と記録所有者を解決する。回帰は `cargo test -p scada-server --test ack_access --test contract` と I8e の検査。
+
 I8e の運用ログインは `shared_identity/desktop.rs` と `auth.rs` で Banto のセッションと権限を再照合する。`auth_phase.rs` が運用移行時に切り替え、`recording_gate.rs` が購読の世代を分ける。回帰は `cargo test -p scada-host --lib shared_identity`、`e2e/native-auth.spec.ts`。
 
 I8d は `IdentityPreview.svelte` → Editor 専用の `server_identity_preview` → `crates/scada-host/src/shared_identity/preview.rs` で参加設定を検証する。回帰は `cargo test -p scada-host --lib shared_identity`、Tauri の `mode_tests`、`e2e/native-server-terminals.spec.ts`。

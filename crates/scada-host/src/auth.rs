@@ -9,11 +9,11 @@
 //! synthetic auth-disabled session's role changes. `seq` therefore changes
 //! exactly when what the session is authorized as changes, so a registry
 //! session bound to `(seq, role)` can be revoked by comparing `seq` alone.
-use crate::shared_identity::{Participant, SharedSession};
+use crate::shared_identity::{Provider, SharedSession};
 use std::path::Path;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex, OnceLock,
+    Mutex, OnceLock,
 };
 
 use banto_admin_services::audit::{AuditActor, AuditEntry, AuditLogService};
@@ -184,17 +184,13 @@ pub struct HostAuth {
     users: UsersService,
     settings: SettingsService,
     audit: AuditLogService,
-    shared: OnceLock<Option<Arc<Participant>>>,
+    shared: OnceLock<Option<Provider>>,
     operational: AtomicBool,
     slot: Mutex<AuthSlot>,
 }
 
 impl HostAuth {
-    pub(crate) fn configure_shared(
-        &self,
-        participant: Option<Arc<Participant>>,
-        operational: bool,
-    ) {
+    pub(crate) fn configure_shared(&self, participant: Option<Provider>, operational: bool) {
         self.shared
             .set(participant)
             .unwrap_or_else(|_| panic!("identity configured twice"));
@@ -213,8 +209,11 @@ impl HostAuth {
     pub(crate) fn shared_active(&self) -> bool {
         self.operational.load(Ordering::Acquire)
     }
-    fn participant(&self) -> Option<&Participant> {
-        self.shared.get()?.as_deref()
+    pub(crate) fn remote_active(&self) -> bool {
+        self.shared_active() && matches!(self.participant(), Some(Provider::Remote(_)))
+    }
+    fn participant(&self) -> Option<&Provider> {
+        self.shared.get()?.as_ref()
     }
 
     /// Open (creating if missing) the auth DB at `path`, apply the copied
@@ -568,11 +567,13 @@ impl HostAuth {
     /// auth-disabled mode keeps the synthetic session, logout is a no-op:
     /// the next check would install it again anyway.
     pub async fn logout(&self) -> u64 {
+        let mut shared = None;
         let (ended, seq) = {
             let mut slot = self.lock();
             let ended = match slot.session.take() {
                 Some(DesktopSession::Shared(s)) => {
                     slot.seq += 1;
+                    shared = Some(s.clone());
                     Some(s.identity)
                 }
                 Some(DesktopSession::Account(identity)) => {
@@ -590,6 +591,9 @@ impl HostAuth {
             };
             (ended, slot.seq)
         };
+        if let Some(s) = shared {
+            s.logout().await;
+        }
         if let Some(identity) = ended {
             self.record_ok(&identity, "logout", "auth", None, None)
                 .await;
@@ -667,8 +671,8 @@ impl HostAuth {
     ) -> Result<Option<DesktopSession>, BantoError> {
         if self.shared_active() {
             return Ok(match (self.participant(), cached) {
-                (Some(p), Some(DesktopSession::Shared(s))) => {
-                    p.refresh(s).await.map(DesktopSession::Shared)
+                (Some(_), Some(DesktopSession::Shared(s))) => {
+                    s.refresh().await.map(DesktopSession::Shared)
                 }
                 _ => None,
             });

@@ -21,6 +21,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+pub mod desktop;
 pub(crate) const LOGIN: &str = "/api/v1/alarms/scada-login";
 pub type Check<'a, T> = Pin<Box<dyn Future<Output = Result<T, ServerError>> + Send + 'a>>;
 
@@ -29,6 +30,11 @@ pub trait Issuer: Send + Sync {
     fn login<'a>(&'a self, username: &'a str, password: &'a str) -> Check<'a, Arc<dyn Account>>;
 }
 pub trait Account: Send + Sync {
+    /// Only a verified named account can supply desktop roles.
+    fn desktop(&self) -> Check<'_, desktop::Identity> {
+        Box::pin(async { Err(permission_denied()) })
+    }
+
     /// Revalidate this exact session, including its current permissions.
     fn check(&self) -> Check<'_, Principal>;
 }
@@ -76,6 +82,8 @@ struct Grant {
 #[derive(Default)]
 pub(crate) struct Access {
     policy: OnceLock<Policy>,
+    desktop_attempts: Mutex<HashMap<TerminalId, Arc<()>>>,
+    desktops: Mutex<HashMap<TerminalId, Arc<desktop::Grant>>>,
     grants: Mutex<HashMap<TerminalId, Arc<Grant>>>,
 }
 impl std::fmt::Debug for Access {
@@ -167,6 +175,8 @@ impl Access {
 
     pub(crate) fn forget(&self, id: TerminalId) {
         self.grants.lock().unwrap().remove(&id);
+        self.desktop_attempts.lock().unwrap().remove(&id);
+        self.desktops.lock().unwrap().remove(&id);
     }
 
     pub(crate) fn logout(&self, id: TerminalId, handle: &AlarmSessionToken) {
