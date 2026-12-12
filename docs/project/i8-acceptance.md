@@ -16,9 +16,15 @@ pwsh -NoProfile -File scripts/i8-acceptance/run.ps1
 - 発報・復帰・確認を 2 回行い、個人と未ログイン閲覧者の表示名、登録端末名、個人 ID の有無を照合する。配信にない source と hub_id は履歴で確認する。
 - 追いつきの順序、キー失効の警告、読み取り専用キーでの拒否、端末失効後のセッション拒否を検査する。
 
-上記は 1 台で合格した。[実機受入](../design/runtime/alarm-server-connection.md#8-受入)のうち、配備済みサービス、運用画面、通信断・再起動後の復旧、別 PC の確認は別途行う。
+上記は 1 台で合格した。[実機受入](../design/runtime/alarm-server-connection.md#8-受入)のうち、配備済みサービス、運用画面、通信断・再起動後の復旧は別途行う。
 
 ## I8h（別プロセスの端末）
+
+2026-12-12 に f2b27f8d で同一 PC の予行と Windows 2 台の Wi-Fi 試験に合格。サーバー側の一時 DB と模擬 PLC を使い、端末側は通常権限で実行した。証明書指紋を指定した HTTPS と WSS で、端末登録、運用ログイン、発報・復帰、個人 ACK、配信と履歴の端末名・sub を確認した。未ログイン閲覧者の ACK はサーバー PC 内の端末で確認した。
+
+初回は TCP 接続に失敗した。サーバー側のプライベート Wi-Fi で、試験プロセス・宛先 IP・TCP 18735・端末 IP に範囲を限定した一時受信規則を追加すると接続できた。終了後に規則、待受、転送ファイル、端末側の一時コピーとログの削除を確認した。
+
+### 再試験手順
 
 1. サーバー PC で `pwsh -NoProfile -File scripts/i8-acceptance/run.ps1 -BuildPeer` を実行する。`target/i8-acceptance/target/debug/i8-peer.exe` の SHA256 を記録し、端末 PC に一時コピーして照合する。
 2. 両 PC の試験用 IPv4 を確認する。受信は端末 PC からの TCP 18735 に限定し、試験用ネットワークで実行する。サーバー PC で `pwsh -NoProfile -File scripts/i8-acceptance/run.ps1 -ListenIP <サーバーIP> -PeerIP <端末IP>` を実行する。同じ PC での予行は両方に 127.0.0.1 を使う。
