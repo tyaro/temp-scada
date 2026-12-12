@@ -41,6 +41,7 @@ impl Account for Login {
         Box::pin(async move {
             let (username, sub, role, operate) = match self.check().await? {
                 Principal::Admin { username, sub } => (username, sub, "admin", false),
+                Principal::Editor { username, sub } => (username, sub, "editor", false),
                 Principal::AuthorizedViewer { username, sub } => (username, sub, "viewer", true),
                 Principal::Guest => {
                     return Err(scada_server::ServerError::new(
@@ -56,6 +57,7 @@ impl Account for Login {
                 role: role.into(),
                 display_name: String::new(),
                 operate,
+                alarm_ack: true,
             })
         })
     }

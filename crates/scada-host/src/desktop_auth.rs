@@ -181,6 +181,8 @@ pub struct Identity {
     pub id: String,
     pub name: String,
     pub role: String,
+    #[serde(rename = "alarmAck", skip_serializing_if = "Option::is_none")]
+    pub alarm_ack: Option<bool>,
 }
 
 /// `auth_resolve`.
@@ -640,6 +642,10 @@ fn identity_of(session: &DesktopSession) -> Identity {
         id: identity.username.clone(),
         name,
         role: identity.role.as_str().to_owned(),
+        alarm_ack: match session {
+            DesktopSession::Shared(s) => Some(s.alarm_ack),
+            _ => None,
+        },
     }
 }
 

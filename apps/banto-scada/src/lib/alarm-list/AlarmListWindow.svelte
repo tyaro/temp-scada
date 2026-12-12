@@ -63,6 +63,7 @@
     onopensettings,
     gate,
     sharedProvisional = false,
+    allowScadaAck = true,
   }: {
     open: boolean;
     snapshot: AlarmSnapshot | null;
@@ -86,6 +87,7 @@
      * 確認してください」と出す。
      */
     sharedProvisional?: boolean;
+    allowScadaAck?: boolean;
   } = $props();
   const settingsReason = $derived(alarmSettingsEntryReason(feed));
   const soundNotice = $derived(alarmSoundFallbackNotice(snapshot?.buzzerSound));
@@ -121,10 +123,12 @@
   const ackStep = $derived(
     snapshot?.server?.requiresSharedTerminal
       ? "registration"
-      : alarmAckStep(sessionPort, session),
+      : snapshot?.server?.scadaAck && !allowScadaAck
+        ? "denied"
+        : alarmAckStep(sessionPort, session),
   );
   $effect(() => {
-    if (ackStep === "registration") {
+    if (ackStep === "registration" || ackStep === "denied") {
       loginOpen = false;
       loginConnection = null;
       selected = new Map();

@@ -13,6 +13,7 @@ pub struct SharedSession {
     binding: [u8; 32],
     pub(crate) identity: UserIdentity,
     pub(crate) operate: bool,
+    pub(crate) alarm_ack: bool,
 }
 impl std::fmt::Debug for SharedSession {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -21,7 +22,10 @@ impl std::fmt::Debug for SharedSession {
 }
 impl PartialEq for SharedSession {
     fn eq(&self, other: &Self) -> bool {
-        self.same_login(other) && self.identity == other.identity && self.operate == other.operate
+        self.same_login(other)
+            && self.identity == other.identity
+            && self.operate == other.operate
+            && self.alarm_ack == other.alarm_ack
     }
 }
 impl SharedSession {
@@ -139,6 +143,7 @@ impl SharedSession {
                 auth_epoch: 0,
             },
             operate: identity.operate,
+            alarm_ack: identity.alarm_ack,
         })
     }
 }
@@ -156,6 +161,10 @@ impl Session {
             sub: identity.account_id?,
             username: identity.id,
             display_name: identity.name,
+            alarm_ack: may_ack(
+                &identity.role,
+                permissions.has(&PermissionKey::parse(ACK).expect("fixed permission")),
+            ),
             role: identity.role,
             operate: permissions
                 .has(&PermissionKey::parse(EQUIPMENT_OPERATE).expect("fixed permission")),

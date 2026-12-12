@@ -41,13 +41,16 @@ pub trait Account: Send + Sync {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Principal {
     Admin { username: String, sub: String },
+    Editor { username: String, sub: String },
     AuthorizedViewer { username: String, sub: String },
     Guest,
 }
 impl Principal {
     fn verified(&self) -> Result<(&str, &str), ServerError> {
         match self {
-            Self::Admin { username, sub } | Self::AuthorizedViewer { username, sub }
+            Self::Admin { username, sub }
+            | Self::Editor { username, sub }
+            | Self::AuthorizedViewer { username, sub }
                 if label(username)
                     && (1..=64).contains(&sub.len())
                     && sub.bytes().all(|b| b.is_ascii_graphic()) =>

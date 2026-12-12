@@ -7,7 +7,7 @@
   import AuthControls from "../auth/AuthControls.svelte";
   import CloseConfirm from "../CloseConfirm.svelte";
   import type { NativeAuthClient } from "../auth/client";
-  import { AuthSession } from "../auth/session.svelte";
+  import { AuthSession, canRequestScadaAck } from "../auth/session.svelte";
   import { nativeReadSource, runtimeReadStart } from "../sources";
   import type { ReadSource } from "../../lib/designer/controllers/read-presentation.svelte";
   import { applyWindowTitle } from "../../lib/window-title";
@@ -794,6 +794,7 @@
       }}
     />
     <AlarmListWindow
+      allowScadaAck={canRequestScadaAck(authSession.view)}
       open={alarmListOpen}
       snapshot={alarms.snapshot}
       feed={alarmFeed}

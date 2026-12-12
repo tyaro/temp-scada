@@ -38,6 +38,7 @@
     onprojectchange,
     projectFileService,
     alarmFeed: alarmFeedProp,
+    allowScadaAck,
     startup,
     liveTrend,
   }: {
@@ -60,6 +61,7 @@
     /** The alarm host's snapshot and change events. Defaults to the
      * Project file host's feed; the browser e2e injects a mock (design §5.5). */
     alarmFeed?: AlarmFeed;
+    allowScadaAck?: boolean;
     /** 起動時に開く Project と表示（Pages のデモの入口）。起動時に一度だけ読む。
      * 無ければ最小サンプルを表示プレビューで開く。 */
     startup?: { project: Project; view?: "edit" | "preview" | "operator" };
@@ -4142,6 +4144,7 @@
 {#snippet overlays()}
   {@render historyWorkspace()}
   <AlarmListWindow
+    {allowScadaAck}
     open={runtimeWindows.alarmListOpen}
     snapshot={alarmSnapshot}
     feed={alarmFeed}

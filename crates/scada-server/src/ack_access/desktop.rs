@@ -29,6 +29,9 @@ pub struct Identity {
     pub display_name: String,
     pub role: String,
     pub operate: bool,
+    /// Display hint only. The ACK session is independently revalidated.
+    #[serde(default)]
+    pub alarm_ack: bool,
 }
 
 impl Identity {

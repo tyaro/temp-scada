@@ -80,6 +80,20 @@ export function needsAdminAccount(view: AuthView): boolean {
   return view.status === "ready" && !view.phase.hasAdmin;
 }
 
+/** Signed-out monitoring can select a registered terminal viewer. A known
+ * account without permission must not be prompted for someone else's login. */
+export function canRequestScadaAck(view: AuthView): boolean {
+  if (view.status !== "ready") return false;
+  const s = view.session;
+  if (!s) return true;
+  return (
+    s.role === "admin" ||
+    s.role === "editor" ||
+    (s.role === "viewer" &&
+      "alarmAck" in s.identity &&
+      s.identity.alarmAck === true)
+  );
+}
 export class AuthSession {
   view: AuthView = $state({ status: "loading" });
   #client: NativeAuthClient;

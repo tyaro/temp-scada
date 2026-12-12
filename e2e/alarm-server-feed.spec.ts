@@ -13,7 +13,7 @@ const PUMP = sample.alarms.definitions[1].id;
 const START = sample.operatorFrame.startScreenId;
 const ALARM_BUTTON = "0199f6ab-0000-7000-8000-000000000991";
 
-async function serverFeedEntry(page: Page) {
+async function serverFeedEntry(page: Page, allowScadaAck = true) {
   await page.route("**/src/main.ts*", async (route) => {
     const response = await route.fetch();
     const original = await response.text();
@@ -179,7 +179,7 @@ async function serverFeedEntry(page: Page) {
         viewers: () => state.viewers.size,
         logouts: () => state.logouts,
       };
-      mount(App, {target: document.getElementById("app"), props: {alarmFeed: serverAlarmFeed(invoke, listen)}});`;
+      mount(App, {target: document.getElementById("app"), props: {allowScadaAck:${allowScadaAck},alarmFeed: serverAlarmFeed(invoke, listen)}});`;
     await route.fulfill({ response, body: original.replace(mount, injected) });
   });
 }
@@ -794,8 +794,9 @@ async function openServerList(
   conditions: unknown[],
   scadaAck = false,
   embedded = false,
+  allowScadaAck = true,
 ) {
-  await serverFeedEntry(page);
+  await serverFeedEntry(page, allowScadaAck);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
   await openProject(page, {
@@ -817,6 +818,26 @@ async function openServerList(
   await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
   await expect(dialog(page)).toBeVisible();
 }
+
+test("I8 denied account cannot open the ACK login or select an alarm", async ({
+  page,
+}) => {
+  await openServerList(
+    page,
+    [condition(PUMP, "active_unacked", "P-01 server", 1)],
+    true,
+    false,
+    false,
+  );
+  const list = dialog(page);
+  await expect(list.locator("[data-alarm-ack-denied]")).toBeVisible();
+  await expect(list.getByRole("button", { name: /ACK/ })).toHaveCount(0);
+  await expect(list.locator("[data-alarm-row] input")).toBeDisabled();
+  await expect(list.getByRole("tab", { name: "履歴" })).toBeEnabled();
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.logins()),
+  ).toEqual([]);
+});
 
 test("I8 embedded monitoring explains registration before requesting credentials", async ({
   page,

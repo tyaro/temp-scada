@@ -22,6 +22,9 @@ use std::{collections::HashSet, sync::Arc, time::Duration};
 use zeroize::Zeroizing;
 
 const ACK: &str = "scada.alarm.ack";
+fn may_ack(role: &str, explicit: bool) -> bool {
+    matches!(role, "admin" | "editor") || (role == "viewer" && explicit)
+}
 pub fn catalog() -> PermissionCatalog {
     crate::auth::permission_catalog()
         .register(
@@ -143,13 +146,17 @@ impl Account for Session {
                 return Ok(Principal::Guest);
             };
             let username = session.identity.id;
-            Ok(match session.identity.role.as_str() {
+            let role = session.identity.role.as_str();
+            if !may_ack(
+                role,
+                permissions.has(&PermissionKey::parse(ACK).expect("fixed permission")),
+            ) {
+                return Ok(Principal::Guest);
+            }
+            Ok(match role {
                 "admin" => Principal::Admin { username, sub },
-                "viewer"
-                    if permissions.has(&PermissionKey::parse(ACK).expect("fixed permission")) =>
-                {
-                    Principal::AuthorizedViewer { username, sub }
-                }
+                "editor" => Principal::Editor { username, sub },
+                "viewer" => Principal::AuthorizedViewer { username, sub },
                 _ => Principal::Guest,
             })
         })
@@ -462,8 +469,8 @@ pub(crate) mod tests {
                 remember: false,
             };
             match name {
-                "admin" => {
-                    claims.role = "admin".into();
+                "admin" | "editor" => {
+                    claims.role = name.into();
                     claims.perms.clear()
                 }
                 "guest" => claims.role = "guest".into(),
@@ -502,10 +509,17 @@ pub(crate) mod tests {
             .unwrap();
         let audit = AuditLogService::new(banto_storage::Db::Sqlite(db.clone()));
         let app = participant(audit);
-        for name in ["admin", "viewer", "plain", "guest"] {
+        for name in ["admin", "editor", "viewer", "plain", "guest"] {
             let login = app.login(name, "test").await.unwrap();
             let actor = login.check().await.unwrap();
+            assert_eq!(
+                login.desktop().await.unwrap().alarm_ack,
+                matches!(name, "admin" | "editor" | "viewer")
+            );
             match name {
+                "editor" => {
+                    assert!(matches!(actor,Principal::Editor{ref sub,..} if sub=="immutable-id"))
+                }
                 "admin" => {
                     assert!(matches!(actor,Principal::Admin{ref sub,..} if sub=="immutable-id"))
                 }
@@ -525,6 +539,6 @@ pub(crate) mod tests {
                 .fetch_one(&db)
                 .await
                 .unwrap();
-        assert_eq!(recorded, 4);
+        assert_eq!(recorded, 5);
     }
 }
