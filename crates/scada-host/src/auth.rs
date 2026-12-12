@@ -691,9 +691,10 @@ impl HostAuth {
     }
 }
 
-/// Banto admin-template's SQLite migrations 0002-0015 without the demo
+/// Banto admin-template's SQLite migrations 0002-0017 without config drafts (0016), the demo
 /// `items` (0001, 0009, 0011) and attachments (0006), copied verbatim so their
-/// checksums match Banto's. 0010 adds the audit record-scope columns that
+/// checksums match Banto's. 0017 adds the account UID to new audit rows.
+/// 0010 adds the audit record-scope columns that
 /// `AuditLogService`'s `recordResource` / `recordId` filters read; 0012 adds
 /// the `users.version` column `UsersService` selects since Banto v7.4.0;
 /// 0013 adds the `user_permissions` table the user update reads since Banto
@@ -736,14 +737,20 @@ fn local_session(role: Role) -> DesktopSession {
 /// template attributes it to the built-in `admin` row instead; not adopted
 /// while the auth design is deferred).
 fn audit_actor(identity: &UserIdentity) -> AuditActor {
-    if identity.account_uid.is_some() {
-        return AuditActor::account(&identity.username, identity.id, identity.role.as_str());
+    if let Some(uid) = identity.account_uid.as_deref() {
+        return AuditActor::account(
+            &identity.username,
+            identity.id,
+            Some(uid),
+            identity.role.as_str(),
+        );
     }
     AuditActor {
         username: identity.username.clone(),
         id: None,
         role: identity.role.as_str().to_string(),
         kind: identity.username.clone(),
+        uid: None,
     }
 }
 
