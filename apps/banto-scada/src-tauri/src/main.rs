@@ -904,6 +904,18 @@ fn on_exit<R: Runtime>() -> impl FnMut(&AppHandle<R>, RunEvent) {
                     server_alarm_session::logout_on_exit(&app).await;
                     app.state::<server::ServerHost>().stop().await;
                     state.store(DONE, Ordering::SeqCst);
+                    // A confirmed exit can leave the window open through cleanup.
+                    // Let Wry release WebView2 before stopping its event loop.
+                    // Destroying the last window requests exit again (now DONE).
+                    #[cfg(windows)]
+                    {
+                        let windows = app.webview_windows();
+                        if windows.len() == 1
+                            && windows.values().any(|window| window.destroy().is_ok())
+                        {
+                            return;
+                        }
+                    }
                     app.exit(0);
                 });
             }
