@@ -2,6 +2,8 @@
 
 [I8k・I8m〜o の実 WebView2 受入](../project/i8-acceptance.md) は `node scripts/i8-acceptance/desktop.mjs` から起動する。Tauri の `main.rs` の `run_desktop` が共通の起動処理で、`server/desktop_acceptance.rs` は Windows の試験時だけ共有端末の鍵をメモリに保持する。`crates/scada-server/tests/ack_access.rs` で起動済みの警報配信に認証方式が反映されることも確認する。共有端末の接続が変わったときの確認者破棄は Tauri の `server.rs` と `server_alarm_session.rs`、定義適用の結合試験は `scripts/i8-acceptance/definitions.rs`。同じ Project で一覧を開き直したときの履歴再取得は `AlarmListWindow.svelte` と `e2e/alarm-list.spec.ts`、内蔵側との配信照合は `scripts/i8-acceptance/desktop.rs`。`--dual` では同ファイルが内蔵 Runtime を子プロセスとして起動し、`scripts/i8-acceptance/dual.mjs` が内蔵・共有の両画面を検証する。テスト用 Hub のメモリストアは `desktop_acceptance.rs` から `run_desktop` に渡す。`--tray` は終了確認と格納中の配信、`--editors` は `scripts/i8-acceptance/editors.mjs` で別プロファイルの Editor 2 窓からの保存と定義適用の競合を調べる。
 
+[I8ag の Hub 登録](../project/i8-service-acceptance.md#i8ag-ゲストの-hub-サービス登録) は `stage-vm.ps1 -RegisterHub` が照合後にゲストの `register-hub.ps1` を呼び、サービス設定、グループと ACL を確認する。
+
 [I8af の VM 転送](../project/i8-service-acceptance.md#i8af-release-版の作成と-vm-への転送) は `scripts/i8-acceptance/package.ps1` が Release 成果物を集め、`stage-vm.ps1` が照合、ゲストの事前確認、転送と再照合を行う。ローカルでの拒否試験は `stage-vm.test.ps1`。
 
 [I8ac の配備前確認](../project/i8-hub-preflight.md) は `scripts/i8-acceptance/preflight.ps1` で既定パスの状態、サービス登録と TCP 待受を確認する。`-RequireEmptyHub` は空の環境向け。[I8ad](../project/i8-service-acceptance.md#i8ad-試験-vm-の選定) の `-RequireEmptyGuest` は警報・SCADA の既定領域と待受も検査する。判定の回帰は `preflight.test.ps1` で実行する。

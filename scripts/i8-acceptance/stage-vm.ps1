@@ -1,13 +1,15 @@
 # Run on MSI-A13 in an elevated Windows PowerShell console.
-# No guest executable is started. The destination must not exist.
+# Default: copy to a fresh destination. Only -RegisterHub invokes the verified helper.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidatePattern('^Banto-I8-[0-9a-f]{8}-e1db6098$')][string]$Bundle,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ManifestHash,
+    [switch]$RegisterHub,
     [switch]$VerifyOnly
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($RegisterHub -and $VerifyOnly) { throw 'Choose either verification or registration' }
 $root = (Resolve-Path "$PSScriptRoot/../../target").Path
 $source = Join-Path $root $Bundle
 $names = @('banto-hub.exe', 'banto-hub-elev.exe', 'banto-alarm-server.exe',
@@ -56,8 +58,8 @@ try {
     $session = New-PSSession -VMName $vm.Name -Credential $cred
     $rows = @(Invoke-Command -Session $session -FilePath "$PSScriptRoot/preflight.ps1")
     Assert-I8EmptyHub $rows -Guest
-    $destination = Invoke-Command -Session $session -ArgumentList $Bundle -ScriptBlock {
-        param($folder)
+    $destination = Invoke-Command -Session $session -ArgumentList $Bundle,($RegisterHub.IsPresent) -ScriptBlock {
+        param($folder,$existing)
         $ErrorActionPreference = 'Stop'
         if (![Environment]::Is64BitProcess) { throw 'Expected a 64-bit guest session' }
         $variables = @('PORT','BANTO_BIND','BANTO_DB','BANTO_HUB_ROOT','BANTO_HUB_PROFILE',
@@ -89,14 +91,18 @@ try {
         if ($base -ne 'C:\Program Files') { throw 'Unexpected Program Files location' }
         Assert-I8Protected $base
         $path = Join-Path $base $folder
-        if (Test-Path -LiteralPath $path) { throw 'Destination already exists' }
-        New-Item -Path $path -ItemType Directory | Out-Null
+        if (!$existing) {
+            if (Test-Path -LiteralPath $path) { throw 'Destination already exists' }
+            New-Item -Path $path -ItemType Directory | Out-Null
+        }
         Assert-I8Protected $path
         $path
     }
     if ($destination -ne "C:\Program Files\$Bundle") { throw 'Guest destination mismatch' }
-    foreach ($name in ($names + $manifest)) {
-        Copy-Item -LiteralPath "$source/$name" -Destination "$destination\$name" -ToSession $session
+    if (!$RegisterHub) {
+        foreach ($name in ($names + $manifest)) {
+            Copy-Item -LiteralPath "$source/$name" -Destination "$destination\$name" -ToSession $session
+        }
     }
     Invoke-Command -Session $session -ArgumentList $destination,$expected -ScriptBlock {
         param($path,$hashes)
@@ -112,6 +118,9 @@ try {
             }
         }
         "PASS $($items.Count) guest files, ACL and SHA256 at $path"
+    }
+    if ($RegisterHub) {
+        Invoke-Command -Session $session -FilePath "$PSScriptRoot/register-hub.ps1" -ArgumentList $destination,$ManifestHash
     }
 } finally {
     if ($session) { Remove-PSSession $session }

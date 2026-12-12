@@ -31,6 +31,12 @@ try {
     $lines | Set-Content -LiteralPath $manifest -Encoding ascii
     $hash = (Get-FileHash -LiteralPath $manifest).Hash
     & $script -Bundle $bundle -ManifestHash $hash -VerifyOnly
+    try {
+        & $script -Bundle $bundle -ManifestHash $hash -VerifyOnly -RegisterHub
+        throw 'Conflicting modes accepted'
+    } catch {
+        if ($_.Exception.Message -ne 'Choose either verification or registration') { throw }
+    }
     $exe = Join-Path $dir $files[0]
     Set-Content -LiteralPath $exe -Value 'changed'
     Assert-I8BundleRejected 'Hash mismatch: banto-hub.exe'
