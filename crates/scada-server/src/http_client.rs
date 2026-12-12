@@ -107,6 +107,18 @@ pub struct HttpClient {
 }
 
 impl HttpClient {
+    pub async fn scada_ack_login(
+        &self,
+        request: &AlarmLoginRequest,
+    ) -> Result<AlarmLogin, ServerError> {
+        self.keyed(
+            reqwest::Method::POST,
+            self.url(crate::ack_access::LOGIN),
+            Some(request),
+        )
+        .await
+    }
+
     /// A client for `target`, without a terminal key yet. Accepts plain
     /// HTTP to a loopback IP address, and HTTPS to an IP address with the
     /// certificate's fingerprint (see the module docs); refuses anything

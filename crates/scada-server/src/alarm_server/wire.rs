@@ -474,6 +474,7 @@ impl AppliedVersion {
 
 /// One item of an ACK: the occurrence the operator sees.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AckItem {
     pub id: String,
     pub occurrence: String,

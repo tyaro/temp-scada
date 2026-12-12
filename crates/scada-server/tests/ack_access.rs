@@ -1,0 +1,141 @@
+//! I8 ACK boundary over the actual terminal HTTP and WS transports.
+mod support;
+use scada_server::{
+    ack_access::{Account, Check, Issuer, Principal},
+    AlarmAckRequest, AlarmLoginRequest, AlarmPassword, ErrorCode, HttpClient, ServerClient,
+    ServerCore,
+};
+use serde_json::{json, Value};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use support::{
+    alarm::{FakeAlarmServer, READ_KEY},
+    TempProfile,
+};
+
+const ACK: &str = "/api/v1/alarms/ack";
+struct TestIssuer(Arc<AtomicBool>);
+struct Login(Principal, Arc<AtomicBool>);
+impl Issuer for TestIssuer {
+    fn login<'a>(&'a self, name: &'a str, _: &'a str) -> Check<'a, Arc<dyn Account>> {
+        Box::pin(async move {
+            let principal = match name {
+                "a" => Principal::Admin {
+                    username: "同名".into(),
+                    sub: "uid1".into(),
+                },
+                "b" => Principal::AuthorizedViewer {
+                    username: "同名".into(),
+                    sub: "uid2".into(),
+                },
+                _ => Principal::Guest,
+            };
+            Ok(Arc::new(Login(principal, self.0.clone())) as Arc<dyn Account>)
+        })
+    }
+}
+impl Account for Login {
+    fn check(&self) -> Check<'_, Principal> {
+        Box::pin(async move {
+            Ok(if self.1.load(Ordering::SeqCst) {
+                self.0.clone()
+            } else {
+                Principal::Guest
+            })
+        })
+    }
+}
+#[tokio::test]
+async fn only_connected_registered_and_authorized_actors_reach_the_alarm_server() {
+    let profile = TempProfile::new();
+    let fake = FakeAlarmServer::default();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let cid = core
+        .set_alarm_server(&fake.serve().await, None, READ_KEY)
+        .unwrap();
+    let url = support::serve(&core).await;
+    let target = support::target(&core, &url);
+    let a = support::register(&core, &url, "端末甲").await;
+    let b = support::register(&core, &url, "端末乙").await;
+    let allowed = Arc::new(AtomicBool::new(true));
+    core.enable_scada_ack(
+        Arc::new(TestIssuer(allowed.clone())),
+        [a.terminal_id].into(),
+    )
+    .unwrap();
+    let client = HttpClient::new(&target).unwrap();
+    let ca = client.clone().with_key(a.terminal_key);
+    let cb = client.clone().with_key(b.terminal_key);
+    let login = |name: &str| AlarmLoginRequest {
+        connection_id: cid,
+        username: name.into(),
+        password: AlarmPassword::new(""),
+    };
+    let item = json!({"id":"a","occurrence":"o","recurrence":1});
+    let mut input = json!({"connectionId":cid,"items":[item]});
+    let request: AlarmAckRequest = serde_json::from_value(input.clone()).unwrap();
+    for field in ["actor", "actorId", "terminal"] {
+        input[field] = "forged".into();
+        assert!(serde_json::from_value::<AlarmAckRequest>(input.clone()).is_err());
+        input.as_object_mut().unwrap().remove(field);
+    }
+    assert!(client.scada_ack_login(&login("a")).await.is_err());
+    assert!(ca.scada_ack_login(&login("a")).await.is_err());
+    let _wa = ca.subscribe().await.unwrap();
+    let _wb = cb.subscribe().await.unwrap();
+    assert!(cb.scada_ack_login(&login("")).await.is_err());
+    assert!(ca.scada_ack_login(&login("guest")).await.is_err());
+    let viewer = ca.scada_ack_login(&login("")).await.unwrap();
+    assert!(cb.alarm_ack(&request, &viewer.token).await.is_err());
+    assert!(fake.relayed().is_empty());
+    let success = || {
+        fake.answer(
+            ACK,
+            200,
+            json!({"results":[{"id":"a","occurrence":"o","recurrence":1,"result":"accepted"}]}),
+        )
+    };
+    success();
+    ca.alarm_ack(&request, &viewer.token).await.unwrap();
+    let first = ca.scada_ack_login(&login("a")).await.unwrap();
+    let second = cb.scada_ack_login(&login("b")).await.unwrap();
+    assert!(ca.alarm_ack(&request, &viewer.token).await.is_err());
+    assert!(ca.alarm_ack(&request, &second.token).await.is_err());
+    assert!(ca.scada_ack_login(&login("")).await.is_err());
+    for (peer, token) in [(&ca, &first.token), (&cb, &second.token)] {
+        success();
+        peer.alarm_ack(&request, token).await.unwrap();
+    }
+    let bodies: Vec<Value> = fake
+        .relayed_to(ACK)
+        .into_iter()
+        .map(|call| {
+            assert_eq!(call.authorization, Some(format!("Bearer {READ_KEY}")));
+            serde_json::from_slice(&call.body).unwrap()
+        })
+        .collect();
+    assert_eq!(
+        bodies,
+        [
+            json!({"items":[item],"actor":"閲覧者","terminal":"端末甲"}),
+            json!({"items":[item],"actor":"同名","actorId":"uid1","terminal":"端末甲"}),
+            json!({"items":[item],"actor":"同名","actorId":"uid2","terminal":"端末乙"}),
+        ]
+    );
+    allowed.store(false, Ordering::SeqCst);
+    assert!(ca.alarm_ack(&request, &first.token).await.is_err());
+    allowed.store(true, Ordering::SeqCst);
+    core.revoke_terminal(b.terminal_id).unwrap();
+    assert!(cb.alarm_ack(&request, &second.token).await.is_err());
+    assert_eq!(fake.relayed().len(), 3);
+    fake.answer(ACK, 401, json!({}));
+    assert_eq!(
+        ca.alarm_ack(&request, &first.token).await.unwrap_err().code,
+        ErrorCode::AlarmKeyInvalid
+    );
+    core.clear_alarm_server();
+    assert!(ca.alarm_ack(&request, &first.token).await.is_err());
+    assert_eq!(fake.relayed().len(), 4);
+}

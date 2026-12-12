@@ -1,5 +1,7 @@
 # コードと検証の対応表
 
+I8b の登録端末 ACK は `crates/scada-server/src/ack_access.rs`（端末・接続・利用者・権限）、`http.rs`（端末キー照合）、`alarm_server/client.rs`（接続先の鍵で送信）に分ける。試験は `tests/ack_access.rs` と `tests/alarm_session.rs`。
+
 I8a の警報の帰属は `crates/scada-server/src/alarm_server/wire.rs` の EventRow が履歴・追いつき・配信で保持する。画面は `server-alarm-feed.ts` の ackAttribution で確認元ごとの ID を選ぶ。回帰は同モジュールの Rust wire 試験と `e2e/alarm-server-feed.spec.ts`。
 
 `examples/real-hub-s7.project.json` はDB由来pushタグ、`examples/real-plc-r.project.json` はR系実PLCの変動数値・trueの製品表示用fixture。`examples/real-plc-q-r-zero.project.json` はQ系D3000の数値0と、R系の読取専用D4000／M1500の0・falseを通常画面と機器小窓で照合するfixture。実機Hubへ追加した読取専用タグを参照し、別環境へそのまま適用しない。

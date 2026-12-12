@@ -191,6 +191,7 @@ fn routes(with_status: Router<Arc<Shared>>, core: &ServerCore) -> Router {
         .route(ALARMS_STATUS_PATH, get(alarm_status))
         .route(ALARMS_LOGIN_PATH, post(alarm_login))
         .route(ALARMS_LOGOUT_PATH, post(alarm_logout))
+        .route(crate::ack_access::LOGIN, post(ack_login))
         .route(ALARMS_ACK_PATH, post(alarm_ack))
         .with_state(core.shared())
 }
@@ -502,13 +503,32 @@ async fn alarm_login(
     ))
 }
 
+async fn ack_login(
+    State(shared): State<Arc<Shared>>,
+    Authenticated(id): Authenticated,
+    body: Result<Json<AlarmLoginRequest>, JsonRejection>,
+) -> Result<Json<AlarmLogin>, ApiError> {
+    Ok(Json(
+        shared
+            .ack_access
+            .login(&shared, id, json_body(body)?)
+            .await?,
+    ))
+}
+
 async fn alarm_logout(
     State(shared): State<Arc<Shared>>,
-    _: Authenticated,
+    Authenticated(id): Authenticated,
     session: AlarmSession,
     body: Result<Json<AlarmLogoutRequest>, JsonRejection>,
 ) -> Result<Json<AlarmLoggedOut>, ApiError> {
     let request = json_body(body)?;
+    if session.0.is_scada() {
+        shared.ack_access.logout(id, &session.0);
+        return Ok(Json(AlarmLoggedOut {
+            connection_id: request.connection_id,
+        }));
+    }
     Ok(Json(
         alarm_session::logout(&shared, &session.0, &request).await?,
     ))
@@ -516,11 +536,19 @@ async fn alarm_logout(
 
 async fn alarm_ack(
     State(shared): State<Arc<Shared>>,
-    _: Authenticated,
+    Authenticated(id): Authenticated,
     session: AlarmSession,
     body: Result<Json<AlarmAckRequest>, JsonRejection>,
 ) -> Result<Json<AlarmAckAnswer>, ApiError> {
     let request = json_body(body)?;
+    if shared.ack_access.enabled() {
+        return Ok(Json(
+            shared
+                .ack_access
+                .ack(&shared, id, &session.0, request)
+                .await?,
+        ));
+    }
     Ok(Json(
         alarm_session::ack(&shared, &session.0, &request).await?,
     ))

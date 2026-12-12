@@ -29,6 +29,7 @@
 mod advertise;
 // P6b-1b: the mirror is served to terminals; ACK, history and the
 // definitions relay come later.
+pub mod ack_access;
 #[allow(dead_code)]
 mod alarm_server;
 mod alarm_setting;

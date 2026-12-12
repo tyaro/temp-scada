@@ -77,7 +77,7 @@ impl ServerConfig {
 /// The running core. Dropping it stops it, like [`ServerCore::stop`].
 #[derive(Debug)]
 pub struct ServerCore {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     // Released after `shared` is marked stopped (see `stop`).
     lock: Option<ProfileLock>,
 }
@@ -124,6 +124,7 @@ pub(crate) struct Shared {
     values: ValuesHub,
     // The alarm server's connection setting (none: `not_configured`) and
     // the mirror that follows it and the link's `hub_id` (#480 P6b-1b).
+    pub(crate) ack_access: crate::ack_access::Access,
     alarm_setting: watch::Sender<Option<AlarmConnection>>,
     alarms: Mutex<AlarmSlot>,
     // The stored alarm setting's key store; its file and keys are changed
@@ -226,6 +227,7 @@ impl ServerCore {
             hub_writer: WriterSlot::default(),
             hub: HubSide::default(),
             values: ValuesHub::new(config.values_grace, hub_read::initial_link()),
+            ack_access: Default::default(),
             alarm_setting: watch::channel(None).0,
             alarms: Mutex::default(),
             alarm_store: Mutex::default(),
@@ -874,7 +876,11 @@ impl Shared {
     fn revoke_terminal(&self, id: TerminalId) -> Result<crate::Revocation, ServerError> {
         let mut desk = self.open_desk()?;
         let mut registry = self.open_terminals()?;
-        desk.book.revoke(&mut registry, id)
+        let result = desk.book.revoke(&mut registry, id);
+        if !registry.is_active(id) {
+            self.ack_access.forget(id);
+        }
+        result
     }
 
     fn pairings(&self) -> Result<Vec<PendingPairing>, ServerError> {
@@ -1034,12 +1040,30 @@ impl Shared {
         self.lock_terminals().is_active(id)
     }
 
+    pub(crate) fn ack_terminal(&self, id: TerminalId) -> Result<String, ServerError> {
+        self.open_terminals()?
+            .list()
+            .into_iter()
+            .find(|t| t.id == id && t.revoked_at_ms.is_none() && t.connections > 0)
+            .map(|t| t.name)
+            .ok_or_else(crate::terminals::unknown_terminal)
+    }
+
     pub(crate) fn connect_terminal(&self, id: TerminalId) {
         self.lock_terminals().connect(id);
     }
 
     pub(crate) fn disconnect_terminal(&self, id: TerminalId) {
-        self.lock_terminals().disconnect(id);
+        let mut registry = self.lock_terminals();
+        registry.disconnect(id);
+        if self.ack_access.enabled()
+            && !registry
+                .list()
+                .iter()
+                .any(|t| t.id == id && t.connections > 0)
+        {
+            self.ack_access.forget(id);
+        }
     }
 
     pub(crate) fn revocations(&self) -> watch::Receiver<u64> {

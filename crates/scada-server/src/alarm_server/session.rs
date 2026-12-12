@@ -52,7 +52,7 @@ pub(crate) const SESSION_UPSTREAM_TIMEOUT: Duration = Duration::from_secs(4);
 /// `Debug` does not show it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct AlarmPassword(String);
+pub struct AlarmPassword(pub(crate) String);
 
 impl AlarmPassword {
     pub fn new(password: impl Into<String>) -> Self {
@@ -150,14 +150,14 @@ fn invalid(message: &str) -> ServerError {
     ServerError::new(ErrorCode::InvalidRequest, message)
 }
 
-fn session_expired() -> ServerError {
+pub(crate) fn session_expired() -> ServerError {
     ServerError::new(
         ErrorCode::AlarmSessionExpired,
         "the alarm server no longer knows this login; log in again",
     )
 }
 
-fn permission_denied() -> ServerError {
+pub(crate) fn permission_denied() -> ServerError {
     ServerError::new(
         ErrorCode::AlarmPermissionDenied,
         "the alarm server refused this user the permission",
@@ -311,6 +311,9 @@ pub(crate) async fn logout(
     token: &AlarmSessionToken,
     request: &AlarmLogoutRequest,
 ) -> Result<AlarmLoggedOut, ServerError> {
+    if token.is_scada() {
+        return Err(session_expired());
+    }
     let answer = relay_with_session(
         shared,
         request.connection_id,
@@ -335,6 +338,9 @@ pub(crate) async fn ack(
     token: &AlarmSessionToken,
     request: &AlarmAckRequest,
 ) -> Result<AlarmAckAnswer, ServerError> {
+    if shared.ack_access.enabled() || token.is_scada() {
+        return Err(permission_denied());
+    }
     if request.items.is_empty() || request.items.len() > MAX_ACK_ITEMS {
         return Err(invalid("an ACK carries 1 to 1000 items"));
     }
