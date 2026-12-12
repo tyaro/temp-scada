@@ -1,5 +1,30 @@
 //! Explicit WebView2 acceptance only. No production flags or persistent credentials.
 use super::*;
+
+fn test_hub(
+    record: Option<(u16, String)>,
+) -> (scada_host::Bootstrapper, Arc<dyn scada_host::KeyStore>) {
+    use banto_hub_bootstrap::state::memory::{MemoryKeyStore, MemoryState};
+    let keys = Arc::new(MemoryKeyStore::new());
+    let bootstrap = scada_host::Bootstrapper::new(
+        "temp-scada-test",
+        "11111111-2222-4333-8444-555555555555",
+        keys.clone(),
+        Arc::new(MemoryState::new()),
+    );
+    if let Some((port, key)) = record {
+        let result = tauri::async_runtime::block_on(
+            bootstrap.adopt_manual_key(&format!("http://127.0.0.1:{port}"), key),
+        )
+        .unwrap();
+        assert!(
+            result.status.is_connected(),
+            "fixture Hub was not connected"
+        );
+    }
+    (bootstrap, keys)
+}
+
 use scada_server::{
     MemoryAlarmKeys, MemoryKeyStore, NewRegistration, PairingClock, PairingStorage, TerminalPairing,
 };
@@ -25,7 +50,13 @@ fn shared_runtime() {
         .trim()
         .parse()
         .unwrap();
-    let url = format!("https://127.0.0.1:{port}");
+    let ip = match fs::read_to_string(root.join("address")) {
+        Ok(s) => s.trim().parse::<std::net::Ipv4Addr>().unwrap(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::net::Ipv4Addr::LOCALHOST,
+        Err(e) => panic!("{e}"),
+    };
+    assert!(ip.is_loopback() || ip.is_private());
+    let url = format!("https://{ip}:{port}");
     let pin = fs::read_to_string(root.join("pin"))
         .unwrap()
         .trim()
@@ -55,14 +86,123 @@ fn shared_runtime() {
     let mode = AppMode::Runtime {
         project_path: root.join("process.project.json"),
     };
-    crate::run_desktop(tauri::Builder::default().any_thread(), mode, move |auth| {
-        ServerHost::launch_advertising(
-            Ok(dir),
-            keys,
-            Arc::new(MemoryAlarmKeys::default()),
-            0,
-            None,
-            auth.auth_host(),
-        )
-    });
+    crate::run_desktop(
+        tauri::Builder::default().any_thread(),
+        mode,
+        || Ok(test_hub(None)),
+        move |auth| {
+            ServerHost::launch_advertising(
+                Ok(dir),
+                keys,
+                Arc::new(MemoryAlarmKeys::default()),
+                0,
+                None,
+                auth.auth_host(),
+            )
+        },
+    );
+}
+
+// The Plant process passes temporary credentials directly to the embedded
+// server via an anonymous stdin pipe. They never enter the shared UI.
+#[test]
+#[ignore = "requires the dual WebView2 coordinator"]
+fn embedded_runtime() {
+    let root = PathBuf::from(std::env::var_os("I8_DESKTOP").unwrap());
+    let dir = scada_host::local_data_dir().unwrap();
+    assert_eq!(dir, root.join("embedded/temp-scada"));
+    assert_eq!(
+        PathBuf::from(std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").unwrap()),
+        root.join("embedded/wv")
+    );
+    assert!(!dir.exists());
+    let (port, key, draft, secret, hub): (u16, String, String, String, (u16, String)) =
+        serde_json::from_reader(std::io::stdin().lock()).expect("fixture input");
+    let mode = AppMode::Runtime {
+        project_path: root.join("process.project.json"),
+    };
+    crate::run_desktop(
+        tauri::Builder::default().any_thread(),
+        mode,
+        move || Ok(test_hub(Some(hub))),
+        move |auth| {
+            let auth = auth.auth_host().unwrap();
+            let server = ServerHost::launch_advertising(
+                Ok(dir),
+                Arc::new(MemoryKeyStore::default()),
+                Arc::new(MemoryAlarmKeys::default()),
+                0,
+                None,
+                Some(auth.clone()),
+            );
+            tauri::async_runtime::block_on(async {
+                let mut guard = server.host.write().await;
+                let host = guard.as_mut().unwrap();
+                let core = host.core().unwrap();
+                scada_host::shared_identity::install_loopback_fixture(core, &auth, &draft, secret)
+                    .await
+                    .unwrap();
+                core.save_alarm_server(&format!("http://127.0.0.1:{port}"), None, &key)
+                    .unwrap();
+                core.set_alarm_source(scada_server::AlarmSource::AlarmServer)
+                    .unwrap();
+                let (bind, remote, listen_port) = match std::env::var("I8_WIFI_PAIR") {
+                    Ok(pair) => {
+                        let (local, remote) = pair.split_once(',').unwrap();
+                        let local = local.parse::<std::net::Ipv4Addr>().unwrap();
+                        let remote = remote.parse::<std::net::Ipv4Addr>().unwrap();
+                        assert!(local.is_private() && remote.is_private() && local != remote);
+                        (local, remote, 18735)
+                    }
+                    Err(_) => (
+                        std::net::Ipv4Addr::LOCALHOST,
+                        std::net::Ipv4Addr::LOCALHOST,
+                        0,
+                    ),
+                };
+                let lan = host
+                    .set_lan_listen(scada_server::LanListen {
+                        enabled: true,
+                        address: bind.into(),
+                        port: listen_port,
+                    })
+                    .await
+                    .unwrap();
+                let addr: std::net::SocketAddr = lan
+                    .url
+                    .unwrap()
+                    .strip_prefix("https://")
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert_eq!(addr.ip(), bind);
+                fs::write(
+                    root.join("pin"),
+                    lan.certificate_fingerprint.unwrap().to_string(),
+                )
+                .unwrap();
+                fs::write(root.join("port"), addr.port().to_string()).unwrap();
+                tokio::time::timeout(Duration::from_secs(420), async {
+                    loop {
+                        for peer in host.pairings().unwrap() {
+                            if peer.peer == remote
+                                && peer.terminal_name == "I8-WebView"
+                                && peer.terminal_confirmed
+                            {
+                                if let Ok(number) = fs::read_to_string(root.join("number")) {
+                                    assert_eq!(peer.number, number.trim());
+                                    host.approve_pairing(peer.pairing_id).unwrap();
+                                    return;
+                                }
+                            }
+                        }
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                })
+                .await
+                .expect("shared window pairing");
+            });
+            server
+        },
+    );
 }

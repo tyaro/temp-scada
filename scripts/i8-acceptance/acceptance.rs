@@ -86,7 +86,19 @@ async fn join(
     id: scada_server::TerminalId,
     auth: &scada_host::auth_phase::AuthHost,
 ) -> tokio::task::JoinHandle<()> {
-    use banto_admin_services::{audit::AuditLogService, permissions::PermissionKey};
+    let (draft, secret, server) = registration(plant, Some(id)).await;
+    scada_host::shared_identity::install_loopback_fixture(core, auth, &draft, secret)
+        .await
+        .unwrap();
+    grant_operator(plant).await;
+    server
+}
+
+async fn registration(
+    plant: &Plant,
+    viewer: Option<scada_server::TerminalId>,
+) -> (String, String, tokio::task::JoinHandle<()>) {
+    use banto_admin_services::audit::AuditLogService;
     let role = &plant.server.as_ref().unwrap().issuer.role;
     let issuer = role.issuer();
     let aud = banto_identity::Audience::new("scada", "1234567890abcdef1234567890abcdef").unwrap();
@@ -100,15 +112,14 @@ async fn join(
         plant.hub().pool.clone(),
     )));
     let (origin, pem, server) = serve_issuer(router).await;
-    let draft = json!({"origin":origin,"certificatePem":pem,"issuer":keys.iss,"publicKey":issuer.current_key().to_hex(),"signedKeys":keys.key_list,"audience":aud.to_string(),"viewerTerminals":[id]});
-    scada_host::shared_identity::install_loopback_fixture(
-        core,
-        auth,
-        &draft.to_string(),
-        app.secret.expose().to_owned(),
-    )
-    .await
-    .unwrap();
+    let draft = json!({"origin":origin,"certificatePem":pem,"issuer":keys.iss,"publicKey":issuer.current_key().to_hex(),"signedKeys":keys.key_list,"audience":aud.to_string(),"viewerTerminals":viewer.into_iter().collect::<Vec<_>>()});
+    (draft.to_string(), app.secret.expose().to_owned(), server)
+}
+
+async fn grant_operator(plant: &Plant) {
+    use banto_admin_services::permissions::PermissionKey;
+    let issuer = plant.server.as_ref().unwrap().issuer.role.issuer();
+    let aud = banto_identity::Audience::new("scada", "1234567890abcdef1234567890abcdef").unwrap();
     let ack = PermissionKey::parse("scada.alarm.ack").unwrap();
     let operate = PermissionKey::parse("scada.equipment.operate").unwrap();
     tokio::time::timeout(WAIT, async {
@@ -141,7 +152,6 @@ async fn join(
         .await
         .unwrap();
     pool.close().await;
-    server
 }
 
 async fn next_alarm(stream: &mut impl AlarmEvents, kind: &str) -> scada_server::AlarmEventRow {
@@ -252,6 +262,11 @@ async fn exercise(scenario: Scenario) {
     )
     .await;
     assert_eq!(status, 201);
+    if matches!(scenario, Scenario::Desktop) && std::env::var_os("I8_EMBEDDED_EXE").is_some() {
+        dual_desktop(&mut plant, key["key"].as_str().unwrap()).await;
+        plant.shutdown().await;
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let auth = scada_host::auth_phase::AuthHost::start(dir.path())
         .await

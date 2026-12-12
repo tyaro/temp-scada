@@ -1,7 +1,9 @@
 // Windows / WebView2. Run from the repo root after pnpm build.
+import { closeWindow, connect, embedded, shared } from "./dual.mjs";
 import { chromium, expect } from "@playwright/test";
 import { spawn, execFileSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -9,6 +11,7 @@ import {
   rmSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
 if (process.platform !== "win32") throw Error("Windows only");
@@ -72,17 +75,68 @@ project.screens[0].objects.push({
   },
 });
 writeFileSync(join(root, "process.project.json"), JSON.stringify(project));
+// Package only public test inputs and the test executable. Never copy a
+// started profile or the embedded server's enrollment to the other PC.
+if (process.argv.includes("--pack-peer")) {
+  const bundle = root + ".zip";
+  try {
+    copyFileSync(desktop, join(root, "desktop.exe"));
+    copyFileSync(
+      new URL("./dual.mjs", import.meta.url),
+      join(root, "dual.mjs"),
+    );
+    execFileSync(
+      "pwsh",
+      [
+        "-NoProfile",
+        "-Command",
+        "Compress-Archive -LiteralPath 'desktop.exe','dual.mjs','process.project.json' -DestinationPath $env:I8_ZIP",
+      ],
+      { cwd: root, windowsHide: true, env: { ...process.env, I8_ZIP: bundle } },
+    );
+    console.log("Archive", bundle);
+    for (const [label, path] of [
+      ["ZIP", bundle],
+      ["EXE", desktop],
+    ])
+      console.log(
+        label,
+        createHash("sha256").update(readFileSync(path)).digest("hex"),
+      );
+    console.log("Server executable", desktop);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+  process.exit(0);
+}
 const signal = (name) => writeFileSync(join(root, name), "", { flag: "wx" });
 const env = { ...process.env, I8_DESKTOP: root };
+const dual = process.argv.includes("--dual");
+const wifi = process.argv.includes("--wifi");
+delete env.I8_EMBEDDED_EXE;
+delete env.I8_WIFI_PAIR;
+if (dual) env.I8_EMBEDDED_EXE = desktop;
+if (wifi) {
+  if (!dual || !process.env.I8_WIFI_PAIR || !process.env.I8_MARKERS)
+    throw Error("missing Wi-Fi parameters");
+  if (
+    !existsSync(process.env.I8_MARKERS) ||
+    ["ready", "silent", "history"].some((name) =>
+      existsSync(join(process.env.I8_MARKERS, name)),
+    )
+  )
+    throw Error("use a fresh marker directory");
+  env.I8_WIFI_PAIR = process.env.I8_WIFI_PAIR;
+}
 const server = spawn(
   "pwsh",
   ["-NoProfile", "-File", "scripts/i8-acceptance/run.ps1", "-Desktop"],
   { env, stdio: "inherit", windowsHide: true },
 );
-let app, browser, page;
+let app, browser, page, local;
 async function waitFile(name) {
   const file = join(root, name);
-  for (let i = 0; i < 900; i++) {
+  for (let i = 0; i < (wifi ? 4800 : 900); i++) {
     if (existsSync(file)) return file;
     if (server.exitCode !== null || (app && app.exitCode !== null))
       throw Error("process stopped before " + name);
@@ -186,41 +240,65 @@ async function exercise(p) {
 }
 try {
   await waitFile("port");
-  app = spawn(
-    desktop,
-    [
-      "--exact",
-      "--ignored",
-      "--nocapture",
-      "server::desktop_acceptance::shared_runtime",
-    ],
-    {
-      cwd: tauri,
-      windowsHide: true,
-      stdio: "inherit",
-      env: {
-        ...env,
-        LOCALAPPDATA: root,
-        APPDATA: join(root, "roaming"),
-        WEBVIEW2_USER_DATA_FOLDER: join(root, "wv"),
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
-          "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1",
+  if (wifi) {
+    console.log(
+      "PIN",
+      readFileSync(join(root, "pin"), "utf8"),
+      "COMPARE",
+      root,
+    );
+    await waitFile("number");
+  } else {
+    app = spawn(
+      desktop,
+      [
+        "--exact",
+        "--ignored",
+        "--nocapture",
+        "server::desktop_acceptance::shared_runtime",
+      ],
+      {
+        cwd: tauri,
+        windowsHide: true,
+        stdio: "inherit",
+        env: {
+          ...env,
+          LOCALAPPDATA: root,
+          APPDATA: join(root, "roaming"),
+          WEBVIEW2_USER_DATA_FOLDER: join(root, "wv"),
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
+            "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1",
+        },
       },
-    },
-  );
-  const active = await waitFile("wv/EBWebView/DevToolsActivePort");
-  const port = Number(readFileSync(active, "utf8").split(/\r?\n/)[0]);
-  browser = await chromium.connectOverCDP("http://127.0.0.1:" + port, {
-    timeout: 15000,
-  });
-  const context = browser.contexts()[0];
-  page =
-    context.pages()[0] ??
-    (await context.waitForEvent("page", { timeout: 15000 }));
-  await page.waitForURL(/^https?:\/\/tauri\.localhost\/runtime\.html/, {
-    timeout: 15000,
-  });
-  await exercise(page);
+    );
+    const peer = await connect(chromium, root);
+    browser = peer.browser;
+    page = peer.p;
+  }
+  if (dual) {
+    local = await connect(chromium, join(root, "embedded"));
+    const markerDir = wifi ? process.env.I8_MARKERS : root;
+    const ready = async (name) => {
+      for (let i = 0; i < 900; i++) {
+        if (existsSync(join(markerDir, name))) return;
+        if (server.exitCode !== null) throw Error("fixture stopped");
+        await delay(100);
+      }
+      throw Error("peer marker " + name);
+    };
+    await Promise.all([
+      embedded(local.p, ready, signal),
+      wifi ? undefined : shared(page, signal),
+    ]);
+    signal("verified");
+    await waitFile("confirmed");
+    await local.browser.close();
+    local = undefined;
+    closeWindow(
+      Number(readFileSync(join(root, "embedded/pid"), "utf8")),
+      desktop,
+    );
+  } else await exercise(page);
   await exited(server);
 } catch (error) {
   if (page)
@@ -235,19 +313,8 @@ try {
   throw error;
 } finally {
   if (browser) await browser.close();
-  if (app && app.exitCode === null) {
-    execFileSync(
-      "pwsh",
-      [
-        "-NoProfile",
-        "-Command",
-        "$p=Get-Process -Id " +
-          app.pid +
-          " -ErrorAction SilentlyContinue; if ($p -and $p.Path -eq $env:I8_EXE) { $null=$p.CloseMainWindow() }",
-      ],
-      { windowsHide: true, env: { ...env, I8_EXE: desktop } },
-    );
-  }
+  if (local) await local.browser.close();
+  if (app && app.exitCode === null) closeWindow(app.pid, desktop);
   if (server.exitCode === null) signal("cancel");
   try {
     if (app) await exited(app);

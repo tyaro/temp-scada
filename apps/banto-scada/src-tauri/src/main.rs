@@ -769,22 +769,28 @@ fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(
         app_mode::on_second_instance,
     ));
-    run_desktop(builder, mode, |auth| {
-        server::ServerHost::launch(local_data_dir(), auth.auth_host())
-    });
+    run_desktop(
+        builder,
+        mode,
+        || Ok((local_bootstrap()?, scada_host::local_read_keys())),
+        |auth| server::ServerHost::launch(local_data_dir(), auth.auth_host()),
+    );
 }
 
 fn run_desktop(
     builder: tauri::Builder<tauri::Wry>,
     mode: AppMode,
+    hub: impl FnOnce() -> Result<(Bootstrapper, Arc<dyn scada_host::KeyStore>), &'static str>
+        + Send
+        + 'static,
     launch: impl FnOnce(&AuthState) -> server::ServerHost + Send + 'static,
 ) {
     commands(builder)
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             // Only the one process of the terminal gets here (design §7).
-            let bootstrap = local_bootstrap()
-                .map_err(|error| format!("SCADA settings store unavailable: {error}"))?;
+            let (bootstrap, read_keys) =
+                hub().map_err(|error| format!("SCADA settings store unavailable: {error}"))?;
             // The recording DB and the History host. A store that cannot be opened
             // does not stop the app (product-owner design §3).
             let recording_runtime = match (local_data_dir(), local_installation_id()) {
@@ -818,7 +824,7 @@ fn run_desktop(
             app.manage(firewall::FirewallHost::platform());
             app.manage(NativeHost {
                 bootstrap: std::sync::Arc::new(bootstrap),
-                read_keys: scada_host::local_read_keys(),
+                read_keys,
                 active: Mutex::new(Active::default()),
                 alarm_operation: Mutex::new(()),
                 exiting: AtomicBool::new(false),

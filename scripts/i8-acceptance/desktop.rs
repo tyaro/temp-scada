@@ -10,7 +10,7 @@ async fn i8_desktop_acceptance() {
         }
     };
     tokio::select! {
-        result = tokio::time::timeout(Duration::from_secs(210), exercise(Scenario::Desktop)) => result.expect("WebView2 acceptance timeout"),
+        result = tokio::time::timeout(Duration::from_secs(if std::env::var_os("I8_WIFI_PAIR").is_some(){660}else{210}), exercise(Scenario::Desktop)) => result.expect("WebView2 acceptance timeout"),
         _ = cancel => panic!("WebView2 coordinator cancelled"),
     }
 }
@@ -171,4 +171,113 @@ async fn desktop_alarm(
     std::fs::write(root.join("cycle"), "").unwrap();
     wait("history").await;
     core.revoke_terminal(id).unwrap();
+}
+
+// Dual mode runs the real embedded core inside the first Runtime window.
+// Only the child reading this anonymous pipe ever receives fixture secrets.
+async fn dual_desktop(plant: &mut Plant, key: &str) {
+    use std::process::{Child, Command, Stdio};
+    struct Window(Child);
+    impl Drop for Window {
+        fn drop(&mut self) {
+            if !matches!(self.0.try_wait(), Ok(Some(_))) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+    }
+    let root = std::path::PathBuf::from(std::env::var_os("I8_DESKTOP").unwrap());
+    let dir = root.join("embedded");
+    std::fs::create_dir(&dir).unwrap();
+    let (draft, secret, issuer_task) = registration(plant, None).await;
+    assert!(plant.addr().ip().is_loopback());
+    let mut app = Window(
+        Command::new(std::env::var_os("I8_EMBEDDED_EXE").unwrap())
+            .args([
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "server::desktop_acceptance::embedded_runtime",
+            ])
+            .env("LOCALAPPDATA", &dir)
+            .env("APPDATA", dir.join("roaming"))
+            .env("WEBVIEW2_USER_DATA_FOLDER", dir.join("wv"))
+            .env(
+                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1",
+            )
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    std::fs::write(dir.join("pid"), app.0.id().to_string()).unwrap();
+    let hub_addr = plant
+        .hub()
+        .url()
+        .strip_prefix("http://")
+        .unwrap()
+        .parse::<std::net::SocketAddr>()
+        .unwrap();
+    assert!(hub_addr.ip().is_loopback());
+    serde_json::to_writer(
+        app.0.stdin.take().unwrap(),
+        &(
+            plant.addr().port(),
+            key,
+            draft,
+            secret,
+            (hub_addr.port(), &plant.hub().api_key),
+        ),
+    )
+    .unwrap();
+    grant_operator(plant).await;
+    let wait = |name: &str| {
+        let path = root.join(name);
+        async move {
+            while !path.exists() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    };
+    wait("raise").await;
+    plant.plc_at(T_ON);
+    wait("return").await;
+    plant.plc_at(T_OFF);
+    wait("verified").await;
+    assert_eq!(
+        history_kinds(plant.addr(), &plant.key).await,
+        ["occurred", "returned", "acked"]
+    );
+    let history = get(
+        plant.addr(),
+        &plant.key,
+        &format!("{HISTORY_PATH}?alarm={ALARM}&kind=acked"),
+    )
+    .await;
+    let ack = &history["events"][0];
+    let uid = plant
+        .server
+        .as_ref()
+        .unwrap()
+        .issuer
+        .account("op1")
+        .await
+        .account_uid
+        .unwrap();
+    assert_eq!(ack["actor_scada_id"], uid);
+    assert_eq!(ack["actor_terminal"], "I8-WebView");
+    assert_eq!(ack["actor_source"], "scada");
+    assert_eq!(
+        condition(&plant.snapshot().await, ALARM)["display"],
+        "normal"
+    );
+    std::fs::write(root.join("confirmed"), "").unwrap();
+    loop {
+        if let Some(status) = app.0.try_wait().unwrap() {
+            assert!(status.success());
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    issuer_task.abort();
 }
