@@ -941,6 +941,97 @@ mod tests {
         assert!(holder.view(now).is_none());
     }
 
+    fn offline_app() -> tauri::App<tauri::test::MockRuntime> {
+        let app = tauri::test::mock_builder()
+            .manage(ServerAlarmSessionState::default())
+            .manage(ServerHost::launch_with(
+                Err("offline test"),
+                std::sync::Arc::new(scada_server::MemoryKeyStore::default()),
+                0,
+            ))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        assert!(tauri::async_runtime::block_on(app.state::<ServerHost>().client()).is_err());
+        app
+    }
+
+    #[test]
+    fn last_page_lost_offline_clears_the_session_before_reporting_logout() {
+        use tauri::Listener;
+        let app = offline_app();
+        let handle = app.handle();
+        let session = app.state::<ServerAlarmSessionState>();
+        let now = Instant::now();
+        let list = session.lock().watch("runtime");
+        session.lock().watch("runtime");
+        session.lock().watch("editor");
+        let generation = session.lock().begin_login_for(Some(Need::Scada));
+        session
+            .lock()
+            .set(generation, login(id(1), TOKEN), now)
+            .unwrap();
+        let late = session.lock().begin_login_for(Some(Need::Scada));
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let state = handle.clone();
+        let event = handle.listen(SESSION_EVENT, move |e| {
+            let empty = state
+                .state::<ServerAlarmSessionState>()
+                .lock()
+                .view(Instant::now())
+                .is_none();
+            tx.send((empty, e.payload().to_owned())).unwrap();
+        });
+        forget_page(handle, "editor");
+        assert!(session.lock().view(now).is_some());
+        assert!(rx.try_recv().is_err());
+        forget_page(handle, "runtime");
+        assert_eq!(rx.try_recv().unwrap(), (true, "null".to_owned()));
+        assert_eq!(
+            session
+                .lock()
+                .for_use(id(1), generation, now)
+                .unwrap_err()
+                .code,
+            ErrorCode::AlarmSessionExpired
+        );
+
+        // A reloaded page has the same label. Neither an old cleanup nor
+        // a delayed login response may affect the replacement session.
+        let fresh = session.lock().watch("runtime");
+        assert!(session.lock().set(late, login(id(1), TOKEN), now).is_err());
+        assert!(session.lock().view(now).is_none());
+        keep(
+            &mut session.lock(),
+            login(id(1), "replacement_token_88"),
+            now,
+        );
+        server_alarm_session_unwatch(handle.clone(), app.state(), list);
+        assert!(session.lock().view(now).is_some());
+        assert!(rx.try_recv().is_err());
+        server_alarm_session_unwatch(handle.clone(), app.state(), fresh);
+        forget_page(handle, "runtime");
+        tauri::async_runtime::block_on(logout_on_exit(handle));
+        assert_eq!(rx.try_recv().unwrap(), (true, "null".to_owned()));
+        assert!(rx.try_recv().is_err());
+        handle.unlisten(event);
+        assert!(session.take().is_none());
+    }
+
+    #[test]
+    fn exit_without_page_cleanup_discards_the_token_and_pending_login_offline() {
+        let app = offline_app();
+        let session = app.state::<ServerAlarmSessionState>();
+        let now = Instant::now();
+        session.lock().watch("runtime");
+        keep(&mut session.lock(), login(id(1), TOKEN), now);
+        let late = session.lock().begin_login_for(Some(Need::Scada));
+        tauri::async_runtime::block_on(logout_on_exit(app.handle()));
+        assert!(session.lock().view(now).is_none());
+        assert!(session.lock().set(late, login(id(1), TOKEN), now).is_err());
+        assert!(session.take().is_none());
+    }
+
     #[test]
     fn the_logout_takes_the_token_out_whatever_follows() {
         let mut holder = SessionHolder::default();
