@@ -129,6 +129,7 @@ try {
         } finally {
             $admin.Password.Dispose()
         }
+        Invoke-Command -Session $session -FilePath "$PSScriptRoot/probe-hub.ps1" -ArgumentList $destination
     }
     if ($RegisterHub) {
         Invoke-Command -Session $session -FilePath "$PSScriptRoot/register-hub.ps1" -ArgumentList $destination,$ManifestHash

@@ -93,6 +93,18 @@ try {
 
 途中で停止したときは、DB、TLS、発行元、サービスの状態を個別に再確認する。作成済みの DB や鍵を消してやり直さない。
 
+### 2026-12-13 の初期設定結果
+
+`temp-scada-B` の初期管理者 `i8admin`、既定 TLS、共通認証の発行元を新規作成した。Hub は手動開始・稼働中、警報サービスは手動開始・停止中。両方とも LocalSystem で I8af の配置先を使う。管理者のログイン試験、警報サーバーの参加、SCADA の資格配備は未実施。
+
+初回の状態確認は管理 API に必須の `X-Banto-Client: banto` がなく、curl が終了コード 22 を返した。ヘッダーを付けて読み取り専用の `probe-hub.ps1` だけを再実行し、Hub の待受が 127.0.0.1 の 8722・8723 に限られること、既定証明書による HTTPS、ロックダウン、発行元 ID・公開鍵・署名付き鍵一覧の一致を確認した。初期設定は再実行していない。
+
+警報サービス参加前の再検査は、管理者の Windows PowerShell から次を実行する。ゲストの Windows 資格情報を使う。秘密鍵やパスワードを出力しない。
+
+```powershell
+Invoke-Command -VMName temp-scada-B -Credential (Get-Credential) -FilePath .\scripts\i8-acceptance\probe-hub.ps1 -ArgumentList 'C:\Program Files\Banto-I8-4f0ce6dd-e1db6098'
+```
+
 ## 分離試験から移る条件
 
 [I8ab](i8-acceptance.md#i8ab-分離したコンソールでの疎通) では MSI-A13 の対話ユーザーで各プロセスを分離し、既存サービスを使わずに疎通を確認した。industrial `e1db6098` の実発行元を使うには次の条件がある。
