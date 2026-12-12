@@ -18,6 +18,7 @@ test("UI diagnostics refuse credentials without printing the match", () => {
     "op1-password-1",
     "eng2-password-1",
     "scada_" + "b".repeat(64),
+    "bis1_" + "a".repeat(64),
     "al_" + "N".repeat(22),
     "Bearer " + "z".repeat(24),
     "eyJtest.payload.signature",

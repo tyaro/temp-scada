@@ -6,7 +6,7 @@ import { expect } from "@playwright/test";
 
 export const rejectedPassword = "i8-rejected-password-93";
 const sensitive =
-  /i8-rejected-password-93|(?:op1|eng2?)-password-1|scada_[0-9a-f]{64}|\bal_[\w-]{16,}|\b(?:session[_-]?)?token["']?\s*[:=]\s*["']?[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|Bearer\s+[\w.-]{16,}|eyJ[\w-]+\.[\w-]+\.[\w-]+/i;
+  /i8-rejected-password-93|(?:op1|eng2?)-password-1|(?:scada|bis1)_[0-9a-f]{64}|\bal_[\w-]{16,}|\b(?:session[_-]?)?token["']?\s*[:=]\s*["']?[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|Bearer\s+[\w.-]{16,}|eyJ[\w-]+\.[\w-]+\.[\w-]+/i;
 export function checkText(text) {
   if (sensitive.test(text))
     throw Error("I8 credential detected in test output");

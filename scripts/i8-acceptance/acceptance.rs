@@ -5,7 +5,14 @@ use scada_server::{
     AlarmLoginRequest, AlarmPassword, HttpClient, MirrorEvent, ServerClient, ServerCore,
 };
 
-async fn serve_issuer(router: axum::Router) -> (String, String, tokio::task::JoinHandle<()>) {
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+async fn serve_issuer(
+    router: axum::Router,
+) -> (String, String, String, tokio::task::JoinHandle<()>) {
     use hyper_util::{
         rt::{TokioExecutor, TokioIo},
         server::conn::auto::Builder,
@@ -39,7 +46,12 @@ async fn serve_issuer(router: axum::Router) -> (String, String, tokio::task::Joi
             });
         }
     });
-    (origin, cert.cert.pem(), task)
+    (
+        origin,
+        cert.cert.pem(),
+        sha256_hex(cert.cert.der().as_ref()),
+        task,
+    )
 }
 
 async fn terminal(
@@ -86,7 +98,7 @@ async fn join(
     id: scada_server::TerminalId,
     auth: &scada_host::auth_phase::AuthHost,
 ) -> tokio::task::JoinHandle<()> {
-    let (draft, secret, server) = registration(plant, Some(id)).await;
+    let (draft, secret, server) = registration(plant, Some((core, id))).await;
     scada_host::shared_identity::install_loopback_fixture(core, auth, &draft, secret)
         .await
         .unwrap();
@@ -96,7 +108,7 @@ async fn join(
 
 async fn registration(
     plant: &Plant,
-    viewer: Option<scada_server::TerminalId>,
+    viewer: Option<(&ServerCore, scada_server::TerminalId)>,
 ) -> (String, String, tokio::task::JoinHandle<()>) {
     use banto_admin_services::audit::AuditLogService;
     let role = &plant.server.as_ref().unwrap().issuer.role;
@@ -111,9 +123,32 @@ async fn registration(
     let router = role.app_router(AuditLogService::new(banto_storage::Db::Sqlite(
         plant.hub().pool.clone(),
     )));
-    let (origin, pem, server) = serve_issuer(router).await;
-    let draft = json!({"origin":origin,"certificatePem":pem,"issuer":keys.iss,"publicKey":issuer.current_key().to_hex(),"signedKeys":keys.key_list,"audience":aud.to_string(),"viewerTerminals":viewer.into_iter().collect::<Vec<_>>()});
-    (draft.to_string(), app.secret.expose().to_owned(), server)
+    let (origin, pem, tls_pin, server) = serve_issuer(router).await;
+    let draft = json!({"origin":origin,"certificatePem":pem,"issuer":keys.iss,"publicKey":issuer.current_key().to_hex(),"signedKeys":keys.key_list,"audience":aud.to_string(),"viewerTerminals":viewer.map(|(_, id)| id).into_iter().collect::<Vec<_>>()});
+    let mut draft = draft.to_string();
+    if let Some((core, _)) = viewer {
+        // Use the Editor's offline check before handing the exact JSON to the fixture.
+        let terminals = core.terminals().unwrap();
+        let key_pin = sha256_hex(&issuer.current_key().to_bytes());
+        let prepare = |pin: &str| {
+            scada_host::shared_identity::preview(
+                core.service_id(),
+                &terminals,
+                &draft,
+                pin,
+                &key_pin,
+            )
+        };
+        assert!(prepare(&"0".repeat(64)).is_err());
+        let prepared = serde_json::to_value(prepare(&tls_pin).unwrap()).unwrap();
+        draft = prepared["json"].as_str().unwrap().to_owned();
+        assert!(!draft.contains(app.secret.expose()));
+        assert_eq!(
+            prepared["account"],
+            format!("{}/{}", core.service_id(), sha256_hex(draft.as_bytes()))
+        );
+    }
+    (draft, app.secret.expose().to_owned(), server)
 }
 
 async fn grant_operator(plant: &Plant) {
