@@ -450,6 +450,9 @@ async fn run() {
             | "ack"
             | "resume"
             | "verify"
+            | "closed"
+            | "closedcheck"
+            | "closedaudit"
             | "conflict"
             | "mixon"
             | "mixoff"
@@ -491,7 +494,17 @@ async fn run() {
     let hub = Api::login(&c, HUB, pw).await;
     if matches!(
         mode.as_str(),
-        "conflict" | "mixon" | "mixoff" | "mixraise" | "mixclear" | "prepare" | "raise" | "clear"
+        "closed"
+            | "closedcheck"
+            | "closedaudit"
+            | "conflict"
+            | "mixon"
+            | "mixoff"
+            | "mixraise"
+            | "mixclear"
+            | "prepare"
+            | "raise"
+            | "clear"
     ) {
         return runtime_guest::execute(&hub, pw, &mode).await;
     }

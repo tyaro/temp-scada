@@ -49,6 +49,7 @@ try {
         New-Item -ItemType Directory -Force "$dir/src/bin/runtime_guest" | Out-Null
         New-Item -ItemType Directory -Force "$dir/src/bin/shared_vm" | Out-Null
         Copy-Item "$PSScriptRoot/shared_vm.rs" "$dir/src/bin/shared_vm/mod.rs"
+        Copy-Item "$PSScriptRoot/closed.rs" "$dir/src/bin/runtime_guest/closed.rs"
         Copy-Item "$PSScriptRoot/conflict.rs" "$dir/src/bin/runtime_guest/conflict.rs"
         Copy-Item "$PSScriptRoot/runtime_guest.rs" "$dir/src/bin/runtime_guest/mod.rs"
         Copy-Item "$PSScriptRoot/guest.rs" "$dir/src/bin/i8-guest.rs"

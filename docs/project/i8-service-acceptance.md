@@ -1,5 +1,22 @@
 # P6b-6 配備済みサービスでの受入手順（I8y）
 
+## I8bc 通信断と Runtime を閉じている間の発報・復帰
+
+I8bb と同じ VM と Project を使う。VM に通常の試験ユーザーでサインインし、Editor と Runtime を閉じる。試験用の模擬信号を 1 回切り替えるため、履歴が残る。Hub・警報サービスと既存の接続設定はそのまま使う。
+
+1. MSI-A13 で `pwsh -NoProfile -File scripts/i8-acceptance/run.ps1 -BuildGuest` を実行する。通常版 Runtime をビルド済みの状態で、管理者 Windows PowerShell から次を実行する。
+
+   ```powershell
+   $hash = (Get-FileHash target/i8-acceptance/target/x86_64-pc-windows-msvc/debug/i8-guest.exe).Hash
+   $runtime = (Get-FileHash apps/banto-scada/src-tauri/target/release/banto-scada-desktop.exe).Hash
+   $run = [guid]::NewGuid().ToString('N')
+   scripts/i8-acceptance/accept-vm.ps1 -Mode closed -Hash $hash -RunId $run -RuntimeHash $runtime
+   ```
+
+2. 一時プロファイルの SCADA と警報サービスの間で、試験専用のループバック接続だけを切る。写しが最新でなくなってから I8 Trip を発報・復帰させる。再接続後、同じ接続先から新しい写しを取得し、復帰・未確認の発報回が今回の履歴と一致することを確認する。
+3. 自動で起動した VM の Runtime で、アラーム一覧の履歴に発生・復帰、現在に復帰・未確認があることを確認する。該当の I8 Trip だけを ACK して一覧が空になったら 15 分以内に閉じる。発報の連番、確認端末名、個人 ID なし、試験ツールと一時 Runtime の削除を確認する。
+4. 発報・復帰後に起動だけ失敗した場合は、今回の連番と未確認状態を確認のうえ `-Mode closedcheck` で画面確認だけを再開できる。再発報はしない。再接続の判定には元の試験ログが必要。
+
 ## I8bb 配備済み警報サービスでの定義競合
 
 I8ay の復元後と同じ状態で、両 Runtime と Editor を閉じる。MSI-A13 で `pwsh -NoProfile -File scripts/i8-acceptance/run.ps1 -BuildGuest` を実行し、管理者 Windows PowerShell で `scripts/i8-acceptance/accept-vm.ps1 -Mode conflict -Hash (Get-FileHash target/i8-acceptance/target/x86_64-pc-windows-msvc/debug/i8-guest.exe).Hash` を実行する。資格情報はダイアログに入力する。

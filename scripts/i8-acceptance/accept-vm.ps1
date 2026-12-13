@@ -1,6 +1,6 @@
 # Elevated Windows PowerShell on MSI-A13. Fresh I8 guest only.
 param([Parameter(Mandatory)][ValidatePattern('^[0-9A-F]{64}$')][string]$Hash,
-    [ValidateSet('initial','resume','verify','desktop','cycle','mixon','mixoff','mixcycle','conflict')][string]$Mode='initial',
+    [ValidateSet('initial','resume','verify','desktop','cycle','mixon','mixoff','mixcycle','conflict','closed','closedcheck')][string]$Mode='initial',
     [PSCredential]$GuestCredential, [PSCredential]$HubCredential,
     [ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
     [ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeHash)
@@ -12,7 +12,13 @@ $file=(Resolve-Path "$PSScriptRoot\..\..\target\i8-acceptance\target\x86_64-pc-w
 if ((Get-FileHash -LiteralPath $file).Hash -ne $Hash) { throw 'Build changed' }
 $dir='C:\Program Files\Banto-I8-4f0ce6dd-e1db6098'
 $dest=Join-Path $dir "i8-$Hash.exe"
-if (($RunId -or $RuntimeHash) -and (!$RunId -or !$RuntimeHash -or $Mode -notin 'cycle','mixcycle')) { throw 'Expected Runtime cycle' }
+$closed=$Mode -in 'closed','closedcheck'
+if ($closed) {
+    $release=(Resolve-Path "$PSScriptRoot/../../apps/banto-scada/src-tauri/target/release/banto-scada-desktop.exe").Path
+    if (!$RunId -or !$RuntimeHash -or (Get-FileHash -LiteralPath $release).Hash -ne $RuntimeHash) { throw 'Check closed Runtime build' }
+    $staged=Join-Path $dir "i8-runtime-$RunId.exe"
+}
+if (($RunId -or $RuntimeHash) -and (!$RunId -or !$RuntimeHash -or $Mode -notin 'cycle','mixcycle','closed','closedcheck')) { throw 'Expected Runtime cycle' }
 $cred=$GuestCredential
 if (!$cred) { $cred=Get-Credential -Message 'PowerShell Direct: temp-scada-B Windows account' }
 if (!$cred) { throw 'Cancelled' }
@@ -55,7 +61,16 @@ try {
     if (!$admin) { $admin=Get-Credential -UserName 'i8admin' -Message 'Existing test Hub password (i8admin)' }
     if (!$admin -or $admin.UserName -ne 'i8admin' -or !$admin.Password.Length) { throw 'Expected Hub administrator' }
     Copy-Item -LiteralPath $file -Destination $dest -ToSession $session
+    $copied=$false
     try {
+        if ($closed) {
+            Invoke-Command -Session $session -ArgumentList $staged -ScriptBlock {
+                param($path)
+                if (Test-Path -LiteralPath $path) { throw 'Runtime already staged' }
+            }
+            Copy-Item -LiteralPath $release -Destination $staged -ToSession $session
+            $copied=$true
+        }
         Invoke-Command -Session $session -ArgumentList $dir,$dest,$Hash,$admin,$Mode,$RunId,$RuntimeHash -ScriptBlock {
             param($dir,$dest,$hash,$admin,$mode,$run,$expected)
             $ErrorActionPreference='Stop'
@@ -129,7 +144,7 @@ try {
                 'PASS connected Runtime signal cycle'
                 return
             }
-            if ($mode -ne 'desktop') {
+            if ($mode -notin 'desktop','closed','closedcheck') {
                 Invoke-I8Guest $mode
                 return
             }
@@ -146,7 +161,20 @@ try {
             if (!(Test-Path -LiteralPath "$env:ProgramFiles\Microsoft\EdgeWebView\Application") -and
                 !(Test-Path -LiteralPath (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeWebView\Application')) -and
                 !(Test-Path -LiteralPath "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application")) { throw 'WebView2 not found' }
-            Invoke-I8Guest 'prepare'
+            $closed=$mode -in 'closed','closedcheck'
+            if ($closed) {
+                $exe=Join-Path $dir "i8-runtime-$run.exe"
+                if ((Get-FileHash -LiteralPath $exe).Hash -ne $expected -or
+                    (Get-Process -Name 'i8-runtime-*' -ErrorAction SilentlyContinue)) { throw 'Check staged Runtime and processes' }
+                $report=@()
+                Invoke-I8Guest $mode | ForEach-Object { $report+=$_; $_ }
+                $seq=@($report -match '^PASS (closed|pending) return [0-9]+$')
+                if ($seq.Count -ne 1) { throw 'Missing closed cycle' }
+                $number=($seq[0] -split ' ')[-1]
+                if (Get-Process -Name banto-scada-desktop,'i8-runtime-*' -ErrorAction SilentlyContinue) { throw 'Runtime opened during cycle' }
+            } else {
+                Invoke-I8Guest 'prepare'
+            }
             $name='temp-scada-I8-'+[guid]::NewGuid().ToString('N')
             $action=New-ScheduledTaskAction -Execute $exe -WorkingDirectory $dir -Argument ('--runtime "'+$project+'"')
             $principal=New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
@@ -156,20 +184,28 @@ try {
                 Start-ScheduledTask -TaskName $name
                 for ($n=0;$n -lt 60;$n++) {
                     Start-Sleep -Milliseconds 500
-                    $ui=@(Get-Process -Name banto-scada-desktop -ErrorAction SilentlyContinue | Where-Object {
+                    $ui=@(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue | Where-Object {
                         $_.Path -eq $exe -and $_.SessionId -eq $owners[0].SessionId
                     })
                     if ($ui.Count -eq 1) { break }
                 }
                 if ($ui.Count -ne 1) { throw "Runtime did not start: $((Get-ScheduledTaskInfo -TaskName $name).LastTaskResult)" }
                 $runtime=$ui[0]
-                Start-Sleep -Seconds 20
+                if (!$closed) { Start-Sleep -Seconds 20 }
                 if ($runtime.HasExited) { throw "Runtime exited: $($runtime.ExitCode)" }
                 'PASS Release Runtime process'
             } finally {
                 Unregister-ScheduledTask -TaskName $name -Confirm:$false
                 if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { throw 'Check temporary task' }
                 'PASS temporary task removed'
+            }
+            if ($closed) {
+                if (!$runtime.WaitForExit(900000)) { throw 'Close test Runtime before cleanup' }
+                $audit=@()
+                Invoke-I8Guest 'closedaudit' | ForEach-Object { $audit+=$_; $_ }
+                if ($audit -notcontains "PASS vm ack after return $number") { throw 'Different occurrence' }
+                'PASS closed cycle and vm ack'
+                return
             }
             if ($runtime.HasExited) { throw 'Runtime closed before signal' }
             try {
@@ -188,6 +224,15 @@ try {
             Remove-Item -LiteralPath $dest -ErrorAction Stop
             if (Test-Path -LiteralPath $dest) { throw 'Helper remains' }
             'PASS helper removed'
+        }
+        if ($copied) {
+            Invoke-Command -Session $session -ArgumentList $staged,$RuntimeHash -ScriptBlock {
+                param($path,$expected)
+                if ((Get-FileHash -LiteralPath $path).Hash -ne $expected) { throw 'Staged Runtime changed' }
+                Remove-Item -LiteralPath $path -ErrorAction Stop
+                if (Test-Path -LiteralPath $path) { throw 'Runtime remains' }
+                'PASS staged runtime removed'
+            }
         }
     }
 } finally {

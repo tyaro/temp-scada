@@ -1,4 +1,5 @@
 //! Guest-only regular Runtime. No desktop credentials or test hooks.
+mod closed;
 mod conflict;
 use super::*;
 use scada_server::{AlarmKeyStore, AlarmServerSetting, WindowsAlarmKeys};
@@ -187,6 +188,11 @@ pub(super) async fn execute(hub: &Api<'_>, pw: &str, mode: &str) {
     assert!(banto_hub_core::hub_id::is_valid_hub_id(&id));
     let c = hub.c;
     let (v, etag) = current(c, key, &id).await;
+    if mode.starts_with("closed") {
+        assert!(path.is_file() && valid_version(&v, PROJECT, TRIP));
+        assert_idle(hub).await;
+        return closed::run(hub, &id, key, mode).await;
+    }
     if mode == "conflict" {
         assert!(path.is_file() && valid_version(&v, PROJECT, TRIP));
         assert_idle(hub).await;
