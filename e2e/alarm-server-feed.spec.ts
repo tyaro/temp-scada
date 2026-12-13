@@ -1001,6 +1001,91 @@ async function logIn(page: Page) {
   await expect(login(page)).toBeHidden();
 }
 
+test("a new server instance replaces the old alarm and a Hub mismatch hides it until recovery", async ({
+  page,
+}) => {
+  await openServerList(
+    page,
+    [condition(PUMP, "active_unacked", "P-01 before restart", 1)],
+    true,
+  );
+  const list = dialog(page);
+  const ack = list.getByRole("button", { name: "すべて ACK", exact: true });
+  const engine = list.locator("[data-alarm-engine-row]");
+  const rowSelection = row(page, PUMP).getByRole("checkbox");
+  await rowSelection.check();
+
+  const old = snapshot([
+    condition(PUMP, "active_unacked", "P-01 before restart", 1),
+  ]);
+  await setSnapshot(page, {
+    ...old,
+    status: { ...old.status, scadaAck: true },
+    connected: false,
+    current: false,
+  });
+  await expect(engine).toContainText("scada-server に接続できません");
+  await expect(ack).toBeDisabled();
+
+  const returned = snapshot([
+    condition(PUMP, "returned_unacked", "P-01 after restart", 1),
+  ]);
+  const restarted = {
+    ...returned,
+    // The desktop host advances its view session when it installs a new mirror.
+    mirror: {
+      ...returned.mirror,
+      session: { ...returned.mirror.session, generation: 2 },
+    },
+  };
+  const status = {
+    ...restarted.status,
+    instanceId: "restarted",
+    scadaAck: true,
+  };
+  await setSnapshot(page, { ...restarted, status });
+  await expect(row(page, PUMP)).toHaveAttribute(
+    "data-alarm-state",
+    "returnedUnacked",
+  );
+  await expect(rowSelection).not.toBeChecked();
+  await expect(ack).toBeEnabled();
+
+  await setSnapshot(page, {
+    ...restarted,
+    status: {
+      ...status,
+      state: "alarm_hub_mismatch",
+      hasMirror: false,
+      current: false,
+      lastReceivedMs: null,
+    },
+    current: false,
+    mirror: null,
+  });
+  const mismatch = list
+    .getByRole("status")
+    .filter({ hasText: "警報サーバーは別の設備（Hub）用です" });
+  await expect(mismatch).toBeVisible();
+  await expect(row(page, PUMP)).toHaveCount(0);
+  await expect(ack).toBeDisabled();
+
+  await setSnapshot(page, {
+    ...restarted,
+    status: { ...status, mirrorGeneration: 2 },
+    mirror: {
+      ...restarted.mirror,
+      session: { ...restarted.mirror.session, generation: 3 },
+    },
+  });
+  await expect(mismatch).toHaveCount(0);
+  await expect(row(page, PUMP)).toContainText("P-01 after restart");
+  await expect(ack).toBeEnabled();
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.acks()),
+  ).toEqual([]);
+});
+
 test("a selection on the old connection's display is never sent to the new one (#548)", async ({
   page,
 }) => {
