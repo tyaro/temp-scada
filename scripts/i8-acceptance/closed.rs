@@ -12,7 +12,11 @@ use tokio::{
 const WAIT: Duration = Duration::from_secs(45);
 
 // Keep the ephemeral loopback port reserved throughout the outage.
-async fn relay(listener: TcpListener, mut online: tokio::sync::watch::Receiver<bool>) {
+pub(super) async fn relay(
+    listener: TcpListener,
+    port: u16,
+    mut online: tokio::sync::watch::Receiver<bool>,
+) {
     let mut sockets = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
@@ -25,7 +29,7 @@ async fn relay(listener: TcpListener, mut online: tokio::sync::watch::Receiver<b
                 let (mut downstream,_)=incoming.unwrap();
                 if !*online.borrow(){continue}
                 sockets.spawn(async move{
-                    if let Ok(mut upstream)=TcpStream::connect(("127.0.0.1",8725)).await{
+                    if let Ok(mut upstream)=TcpStream::connect(("127.0.0.1",port)).await{
                         let _=tokio::io::copy_bidirectional(&mut downstream,&mut upstream).await;
                     }
                 });
@@ -35,7 +39,7 @@ async fn relay(listener: TcpListener, mut online: tokio::sync::watch::Receiver<b
     }
 }
 
-fn returned(rows: &Value, baseline: u64) -> Option<&str> {
+pub(super) fn returned(rows: &Value, baseline: u64) -> Option<&str> {
     let [off, on, ..] = rows.as_array()?.as_slice() else {
         return None;
     };
@@ -105,7 +109,7 @@ pub(super) async fn run(hub: &Api<'_>, id: &str, key: &str, mode: &str) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let (online, rx) = tokio::sync::watch::channel(true);
-    let task = tokio::spawn(relay(listener, rx));
+    let task = tokio::spawn(relay(listener, 8725, rx));
     let tmp = tempfile::tempdir().unwrap();
     let core =
         ServerCore::start(scada_server::ServerConfig::new(tmp.path().join("server"))).unwrap();

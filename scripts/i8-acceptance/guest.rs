@@ -450,6 +450,11 @@ async fn run() {
             | "ack"
             | "resume"
             | "verify"
+            | "hubrelay"
+            | "hubidle"
+            | "hubdown"
+            | "hubback"
+            | "hubactive"
             | "closed"
             | "closedcheck"
             | "closedaudit"
@@ -468,6 +473,9 @@ async fn run() {
     );
     assert_eq!(std::env::current_dir().unwrap(), Path::new(BUNDLE));
     let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
+    if mode == "hubrelay" {
+        return runtime_guest::hub_gap::serve().await;
+    }
     let pem = fs::read_to_string(r"C:\ProgramData\BantoHub\tls\hub-cert.pem").unwrap();
     let c = Client::builder()
         .no_proxy()
@@ -494,7 +502,11 @@ async fn run() {
     let hub = Api::login(&c, HUB, pw).await;
     if matches!(
         mode.as_str(),
-        "closed"
+        "hubidle"
+            | "hubdown"
+            | "hubback"
+            | "hubactive"
+            | "closed"
             | "closedcheck"
             | "closedaudit"
             | "conflict"

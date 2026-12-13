@@ -57,6 +57,7 @@ export interface ServerMirrorCondition {
   readonly message?: string | null;
   readonly severity?: string | null;
   readonly ackMode: string;
+  readonly changedWhileUnavailable?: boolean;
 }
 
 /** 上流の `engine`。 */
@@ -266,6 +267,9 @@ export function conditionStateOf(
   })();
   return {
     ...display,
+    ...(condition.changedWhileUnavailable
+      ? { changedWhileUnavailable: true }
+      : {}),
     occurrence: condition.occurrence ?? null,
     recurrence: condition.recurrence ?? 0,
     unavailable: condition.unavailable ? camelOf(condition.unavailable) : null,

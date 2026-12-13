@@ -1,6 +1,6 @@
 # Elevated Windows PowerShell on MSI-A13. Fresh I8 guest only.
 param([Parameter(Mandatory)][ValidatePattern('^[0-9A-F]{64}$')][string]$Hash,
-    [ValidateSet('initial','resume','verify','desktop','cycle','mixon','mixoff','mixcycle','conflict','closed','closedcheck')][string]$Mode='initial',
+    [ValidateSet('initial','resume','verify','desktop','cycle','mixon','mixoff','mixcycle','conflict','closed','closedcheck','hubgap')][string]$Mode='initial',
     [switch]$Reconnect, [PSCredential]$GuestCredential, [PSCredential]$HubCredential,
     [ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
     [ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeHash)
@@ -14,12 +14,12 @@ $dir='C:\Program Files\Banto-I8-4f0ce6dd-e1db6098'
 $dest=Join-Path $dir "i8-$Hash.exe"
 $closed=$Mode -in 'closed','closedcheck'
 if ($Reconnect -and !$closed) { throw 'Reconnect requires closed or closedcheck' }
-if ($closed) {
+if ($closed -or $Mode -eq 'hubgap') {
     $release=(Resolve-Path "$PSScriptRoot/../../apps/banto-scada/src-tauri/target/release/banto-scada-desktop.exe").Path
     if (!$RunId -or !$RuntimeHash -or (Get-FileHash -LiteralPath $release).Hash -ne $RuntimeHash) { throw 'Check closed Runtime build' }
     $staged=Join-Path $dir "i8-runtime-$RunId.exe"
 }
-if (($RunId -or $RuntimeHash) -and (!$RunId -or !$RuntimeHash -or $Mode -notin 'cycle','mixcycle','closed','closedcheck')) { throw 'Expected Runtime cycle' }
+if (($RunId -or $RuntimeHash) -and (!$RunId -or !$RuntimeHash -or $Mode -notin 'cycle','mixcycle','closed','closedcheck','hubgap')) { throw 'Expected Runtime cycle' }
 $cred=$GuestCredential
 if (!$cred) { $cred=Get-Credential -Message 'PowerShell Direct: temp-scada-B Windows account' }
 if (!$cred) { throw 'Cancelled' }
@@ -64,7 +64,10 @@ try {
     Copy-Item -LiteralPath $file -Destination $dest -ToSession $session
     $copied=$false
     try {
-        if ($closed -and !$Reconnect) {
+        if ($Mode -eq 'hubgap') {
+            Invoke-Command -Session $session -FilePath "$PSScriptRoot/hub-gap.ps1"
+        }
+        if (($closed -or $Mode -eq 'hubgap') -and !$Reconnect) {
             Invoke-Command -Session $session -ArgumentList $staged -ScriptBlock {
                 param($path)
                 if (Test-Path -LiteralPath $path) { throw 'Runtime already staged' }
@@ -145,7 +148,7 @@ try {
                 'PASS connected Runtime signal cycle'
                 return
             }
-            if ($mode -notin 'desktop','closed','closedcheck') {
+            if ($mode -notin 'desktop','closed','closedcheck','hubgap') {
                 Invoke-I8Guest $mode
                 return
             }
@@ -163,7 +166,7 @@ try {
                 !(Test-Path -LiteralPath (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeWebView\Application')) -and
                 !(Test-Path -LiteralPath "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application")) { throw 'WebView2 not found' }
             $closed=$mode -in 'closed','closedcheck'
-            if ($closed) {
+            if ($closed -or $mode -eq 'hubgap') {
                 $exe=Join-Path $dir "i8-runtime-$run.exe"
                 if ((Get-FileHash -LiteralPath $exe).Hash -ne $expected -or
                     (Get-Process -Name 'i8-runtime-*' -ErrorAction SilentlyContinue)) { throw 'Check staged Runtime and processes' }
@@ -172,11 +175,15 @@ try {
                         !(Get-NetFirewallRule -Name "I8-$run-desktop" -ErrorAction SilentlyContinue)) { throw 'Expected closed trial listener and existing trial rule' }
                     'PASS trial listener offline'
                 }
-                $report=@()
-                Invoke-I8Guest $mode | ForEach-Object { $report+=$_; $_ }
-                $seq=@($report -match '^PASS (closed|pending) return [0-9]+$')
-                if ($seq.Count -ne 1) { throw 'Missing closed cycle' }
-                $number=($seq[0] -split ' ')[-1]
+                if ($mode -eq 'hubgap') {
+                    Invoke-I8Guest hubidle
+                } else {
+                    $report=@()
+                    Invoke-I8Guest $mode | ForEach-Object { $report+=$_; $_ }
+                    $seq=@($report -match '^PASS (closed|pending) return [0-9]+$')
+                    if ($seq.Count -ne 1) { throw 'Missing closed cycle' }
+                    $number=($seq[0] -split ' ')[-1]
+                }
                 if (Get-Process -Name banto-scada-desktop,'i8-runtime-*' -ErrorAction SilentlyContinue) { throw 'Runtime opened during cycle' }
             } else {
                 Invoke-I8Guest 'prepare'
@@ -204,6 +211,19 @@ try {
                 Unregister-ScheduledTask -TaskName $name -Confirm:$false
                 if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { throw 'Check temporary task' }
                 'PASS temporary task removed'
+            }
+            if ($mode -eq 'hubgap') {
+                try {
+                    Invoke-I8HubGap $runtime $dest $dir $hash
+                } catch {
+                    "FAIL hub gap line $($_.InvocationInfo.ScriptLineNumber)"
+                    if (!$runtime.HasExited) {
+                        'FAIL close trial runtime'
+                        [void]$runtime.WaitForExit(300000)
+                    }
+                    throw
+                }
+                return
             }
             if ($closed) {
                 if ($reconnect) {

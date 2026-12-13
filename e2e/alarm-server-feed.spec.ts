@@ -652,6 +652,30 @@ test("a miss on this terminal is noticed until the history is opened (P6b-2c)", 
   ).toBeVisible();
 });
 
+test("a returned alarm keeps the outage mark on a fresh mirror read", async ({
+  page,
+}) => {
+  await openPreview(page);
+  await setSnapshot(
+    page,
+    snapshot([
+      {
+        ...condition(PUMP, "returned_unacked", "P-01 server", 2),
+        changedWhileUnavailable: true,
+      },
+    ]),
+  );
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  const mark = row(page, PUMP).locator("[data-changed-while-unavailable]");
+  await expect(mark).toHaveText("監視できない間に変化");
+  await setSnapshot(
+    page,
+    snapshot([condition(PUMP, "active_unacked", "P-01 server", 3)]),
+  );
+  await expect(row(page, PUMP)).toContainText("発生中");
+  await expect(mark).toHaveCount(0);
+});
+
 test("a row changed while unavailable is marked (P6b-2c)", async ({ page }) => {
   await openPreview(page);
   await setSnapshot(
