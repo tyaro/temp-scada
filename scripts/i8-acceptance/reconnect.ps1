@@ -1,11 +1,12 @@
 # Interactive Windows PowerShell on MSI-A13. Launch the client separately without elevation.
-param([Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
+param([switch]$RestartAlarm, [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$Hash,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeHash)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path "$PSScriptRoot\..\..").Path
 Set-Location $repo
-$log="$repo\target\i8-bd-$RunId.log"
+$case=if ($RestartAlarm) {'bf'} else {'bd'}
+$log="$repo\target\i8-$case-$RunId.log"
 function Write-I8Result($line) {
     $line | Tee-Object -FilePath $log -Append
 }
@@ -27,8 +28,10 @@ try {
     if (!$guest) { throw 'Cancelled' }
     $hub=Get-Credential -UserName i8admin -Message 'Test Hub i8admin'
     if (!$hub -or $hub.UserName -ne 'i8admin') { throw 'Expected test Hub user' }
-    $params=@{Hash=$Hash;RuntimeHash=$RuntimeHash;RunId=$RunId;Reconnect=$true}
+    $params=@{Hash=$Hash;RuntimeHash=$RuntimeHash;RunId=$RunId}
+    if ($RestartAlarm) { $params.Personal=$true } else { $params.Reconnect=$true }
     & "$PSScriptRoot\shared-vm.ps1" @params -Mode Start -Credential $guest | ForEach-Object { Write-I8Result $_ }
+    $cycleFailed=$false
     Write-I8Result 'READY'
     try {
         for ($n=0;$n -lt 300;$n++) {
@@ -38,23 +41,34 @@ try {
         }
         if (!$peer) { throw 'No initial connection' }
         Write-I8Result "CONNECTED $($peer.Id)"
-        if ((Read-Host 'Close VM Runtime only. After disconnect, enter 1 to run one cycle') -ne '1') { throw 'Skipped' }
-        if ($peer.HasExited -or (Get-I8Client)) { throw 'Check client and outage' }
-        Write-I8Result 'PASS same client offline'
-        $g=[pscredential]::new($guest.UserName,$guest.Password.Copy())
-        $cycle=@()
-        & "$PSScriptRoot\accept-vm.ps1" @params -Mode closed -GuestCredential $g -HubCredential $hub | ForEach-Object { $cycle+=$_; Write-I8Result $_ }
-        $seq=@($cycle -match '^PASS closed return [0-9]+$')
-        if ($seq.Count -ne 1 -or $peer.HasExited -or (Get-I8Client).Id -ne $peer.Id) { throw 'Check reconnect' }
-        $number=($seq[0] -split ' ')[-1]
-        Write-I8Result "RECONNECTED $($peer.Id)"
+        if ($RestartAlarm) {
+            if ((Read-Host 'Log in as i8admin on MSI. Enter 1 for trip, return and alarm service restart. Do not ACK yet') -ne '1') { throw 'Skipped' }
+            $g=[pscredential]::new($guest.UserName,$guest.Password.Copy())
+            $cycle=@()
+            & "$PSScriptRoot\accept-vm.ps1" -RunId $RunId -Hash $Hash -RuntimeHash $RuntimeHash -Mode restart -GuestCredential $g -HubCredential $hub | ForEach-Object { $cycle+=$_; Write-I8Result $_ }
+            if ($cycle -notcontains 'PASS alarm restarted on loopback' -or $peer.HasExited -or (Get-I8Client).Id -ne $peer.Id) { throw 'Check restart' }
+            Write-I8Result "RESTARTED $($peer.Id)"
+        } else {
+            if ((Read-Host 'Close VM Runtime only. After disconnect, enter 1 to run one cycle') -ne '1') { throw 'Skipped' }
+            if ($peer.HasExited -or (Get-I8Client)) { throw 'Check client and outage' }
+            Write-I8Result 'PASS same client offline'
+            $g=[pscredential]::new($guest.UserName,$guest.Password.Copy())
+            $cycle=@()
+            & "$PSScriptRoot\accept-vm.ps1" @params -Mode closed -GuestCredential $g -HubCredential $hub | ForEach-Object { $cycle+=$_; Write-I8Result $_ }
+            $seq=@($cycle -match '^PASS closed return [0-9]+$')
+            if ($seq.Count -ne 1 -or $peer.HasExited -or (Get-I8Client).Id -ne $peer.Id) { throw 'Check reconnect' }
+            $number=($seq[0] -split ' ')[-1]
+            Write-I8Result "RECONNECTED $($peer.Id)"
+        }
     } catch {
+        $cycleFailed=$true
         Write-I8Result ("CYCLE ERROR "+$_.Exception.Message+" "+$_.InvocationInfo.ScriptLineNumber)
     }
     do { $end=Read-Host 'Close both test Runtimes (MSI first), then enter F to clean up' } until ($end -eq 'F')
     $audit=@()
     & "$PSScriptRoot\shared-vm.ps1" @params -Mode Finish -Credential $guest | ForEach-Object { $audit+=$_; Write-I8Result $_ }
-    if (!$number -or ($audit -join ' ') -notmatch "PASS reconnect ack $number\b") { throw 'Check occurrence' }
+    if ($cycleFailed) { throw 'Cycle failed before cleanup' }
+    if (!$RestartAlarm -and (!$number -or ($audit -join ' ') -notmatch "PASS reconnect ack $number\b")) { throw 'Check occurrence' }
     Write-I8Result 'FINISHED'
 } catch {
     Write-I8Result ("ERROR "+$_.Exception.Message+" "+$_.InvocationInfo.ScriptLineNumber)

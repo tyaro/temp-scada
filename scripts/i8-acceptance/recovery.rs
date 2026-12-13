@@ -139,10 +139,9 @@ async fn recover(
             .result,
         AlarmAckOutcome::Accepted
     );
-    assert_eq!(
-        next_alarm(&mut stream, "acked").await.occurrence,
-        row.occurrence
-    );
+    let before = next_alarm(&mut stream, "acked").await;
+    assert_eq!(before.occurrence, row.occurrence);
+    assert!(before.actor_scada_id.is_some());
 
     // Restart the alarm server at the same address, with the same DB and read key.
     plant.plc_at(T_ON);
@@ -221,6 +220,51 @@ async fn recover(
             s["engine"]["state"] == "running" && condition(s, ALARM)["unavailable"].is_null()
         })
         .await;
+
+    // Check the failed request was not replayed before explicitly confirming
+    // the recovered occurrence with the original terminal grant.
+    let history = client
+        .alarm_history(&AlarmHistoryQuery::default())
+        .await
+        .unwrap();
+    assert!(history
+        .events
+        .iter()
+        .any(|e| e.event_id == pending.event_id));
+    assert!(!history
+        .events
+        .iter()
+        .any(|e| e.occurrence == held.occurrence && e.kind == "acked"));
+    let retry = AlarmAckRequest {
+        connection_id: restarted.connection_id,
+        items: vec![AlarmAckItem {
+            id: held.id.clone(),
+            occurrence: held.occurrence.clone().unwrap(),
+            recurrence: held.recurrence.try_into().unwrap(),
+        }],
+    };
+    assert_eq!(
+        client
+            .alarm_ack(&retry, &renewed.token)
+            .await
+            .unwrap()
+            .results[0]
+            .result,
+        AlarmAckOutcome::Accepted
+    );
+    let after = next_alarm(&mut stream, "acked").await;
+    assert_eq!(after.occurrence, held.occurrence);
+    assert_eq!(after.actor_scada_id, before.actor_scada_id);
+    assert_eq!(after.actor.as_deref(), Some("op1"));
+    assert_eq!(after.actor_terminal.as_deref(), Some("試験端末"));
+    plant.plc_at(T_OFF);
+    assert_eq!(
+        next_alarm(&mut stream, "returned").await.occurrence,
+        held.occurrence
+    );
+    plant.plc_at(T_ON);
+    let pending = next_alarm(&mut stream, "occurred").await;
+    assert_ne!(pending.occurrence, held.occurrence);
 
     client.desktop_check(&desktop).await.unwrap();
     client.desktop_logout(&desktop).await.unwrap();

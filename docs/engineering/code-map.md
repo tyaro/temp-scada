@@ -8,6 +8,8 @@
 
 警報ごとの ACK 設定は `designer/AlarmSettings.svelte` と `designer/forms/alarm-definition-form.ts` から編集する。復帰の状態遷移は `scada-alarm/src/engine.rs`、消音時の ACK 対象と確認者は `alarm-list/silence.ts`。端末用の `ackOnSilence` は `scada-server/src/alarm_server/sending.rs` で送信前に除く。回帰は `alarm-list.test.ts`、`e2e/alarm-settings.spec.ts`、`e2e/alarm-server-feed.spec.ts`、`scripts/i8-acceptance/definitions.rs`。
 
+[I8bf](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/reconnect.ps1 -RestartAlarm` が入口。`accept-vm.ps1 -Mode restart` が模擬復帰後の警報サービス再起動、`shared-vm.ps1 -Personal` が共有端末と個人の履歴照合を担当する。停止中の ACK 失敗と再起動後の明示的な再操作は `recovery.rs` で検証する。
+
 [I8be](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/accept-vm.ps1 -Mode hubgap` が入口。`hub-gap.ps1` が VM 内の試験設定・サービス再起動と復元を担当し、`hub_gap.rs` が TLS を終端せずに中継し、通信断中の状態保持と再接続後の復帰イベントを照合する。ループバック中継は `closed.rs` と共用する。通信断中の変化の印は `crates/scada-server/src/alarm_server/mirror.rs` で同じ状態の間だけ保持し、`server-alarm-feed.ts` が一覧再取得時に読み取る。
 
 [I8bd](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/reconnect.ps1` が同じ MSI-A13 プロセスの切断・再接続を照合する。`shared-vm.ps1 -Reconnect` は試験端末の登録と後片付け、`accept-vm.ps1 -Mode closed -Reconnect` は切断中の模擬発報・復帰と同じ VM 用 Runtime の再起動を担当する。

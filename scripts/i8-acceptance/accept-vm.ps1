@@ -1,6 +1,6 @@
 # Elevated Windows PowerShell on MSI-A13. Fresh I8 guest only.
 param([Parameter(Mandatory)][ValidatePattern('^[0-9A-F]{64}$')][string]$Hash,
-    [ValidateSet('initial','resume','verify','desktop','cycle','mixon','mixoff','mixcycle','conflict','closed','closedcheck','hubgap')][string]$Mode='initial',
+    [ValidateSet('initial','resume','verify','desktop','restart','cycle','mixon','mixoff','mixcycle','conflict','closed','closedcheck','hubgap')][string]$Mode='initial',
     [switch]$Reconnect, [PSCredential]$GuestCredential, [PSCredential]$HubCredential,
     [ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
     [ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeHash)
@@ -14,12 +14,12 @@ $dir='C:\Program Files\Banto-I8-4f0ce6dd-e1db6098'
 $dest=Join-Path $dir "i8-$Hash.exe"
 $closed=$Mode -in 'closed','closedcheck'
 if ($Reconnect -and !$closed) { throw 'Reconnect requires closed or closedcheck' }
-if ($closed -or $Mode -eq 'hubgap') {
+if ($closed -or $Mode -in 'hubgap','restart') {
     $release=(Resolve-Path "$PSScriptRoot/../../apps/banto-scada/src-tauri/target/release/banto-scada-desktop.exe").Path
     if (!$RunId -or !$RuntimeHash -or (Get-FileHash -LiteralPath $release).Hash -ne $RuntimeHash) { throw 'Check closed Runtime build' }
     $staged=Join-Path $dir "i8-runtime-$RunId.exe"
 }
-if (($RunId -or $RuntimeHash) -and (!$RunId -or !$RuntimeHash -or $Mode -notin 'cycle','mixcycle','closed','closedcheck','hubgap')) { throw 'Expected Runtime cycle' }
+if (($RunId -or $RuntimeHash) -and (!$RunId -or !$RuntimeHash -or $Mode -notin 'restart','cycle','mixcycle','closed','closedcheck','hubgap')) { throw 'Expected Runtime cycle' }
 $cred=$GuestCredential
 if (!$cred) { $cred=Get-Credential -Message 'PowerShell Direct: temp-scada-B Windows account' }
 if (!$cred) { throw 'Cancelled' }
@@ -126,7 +126,7 @@ try {
                 Invoke-I8Guest $mode
                 return
             }
-            if ($mode -in 'cycle','mixcycle') {
+            if ($mode -in 'restart','cycle','mixcycle') {
                 $prefix=if ($mode -eq 'mixcycle') {'mix'} else {''}
                 $name=if ($run) { "i8-runtime-$run" } else { 'banto-scada-desktop' }
                 $runtime=Get-Process -Name $name
@@ -145,6 +145,28 @@ try {
                 }
                 if ($runtime.HasExited) { throw 'Guest Runtime exited' }
                 Get-NetTCPConnection -State Established -LocalPort 18735 -OwningProcess $runtime.Id -RemoteAddress $gateway | Out-Null
+                if ($mode -eq 'restart') {
+                    $service=Get-Service -Name BantoAlarmServer
+                    if ($service.Status -ne 'Running' -or (Get-CimInstance Win32_Service -Filter "Name='BantoAlarmServer'").ProcessId -ne $owner) { throw 'Alarm service changed' }
+                    try {
+                        Stop-Service -InputObject $service -ErrorAction Stop
+                        'PASS alarm stopped after return'
+                        Start-Sleep -Seconds 15
+                    } finally {
+                        $service.Refresh()
+                        if ($service.Status -ne 'Running') { Start-Service -InputObject $service -ErrorAction Stop }
+                    }
+                    $newPid=(Get-CimInstance Win32_Service -Filter "Name='BantoAlarmServer'").ProcessId
+                    if (!$newPid -or $newPid -eq $owner) { throw 'Check new alarm process' }
+                    for ($i=0;$i -lt 40;$i++) {
+                        $listeners=@(Get-NetTCPConnection -State Listen -OwningProcess $newPid -ErrorAction SilentlyContinue)
+                        if ($listeners.Count) { break }
+                        Start-Sleep -Milliseconds 500
+                    }
+                    if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1' -or $listeners[0].LocalPort -ne 8725) { throw 'Check restarted endpoint' }
+                    Get-NetTCPConnection -State Established -LocalPort 18735 -OwningProcess $runtime.Id -RemoteAddress $gateway | Out-Null
+                    'PASS alarm restarted on loopback'
+                }
                 'PASS connected Runtime signal cycle'
                 return
             }

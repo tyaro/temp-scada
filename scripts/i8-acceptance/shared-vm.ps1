@@ -2,9 +2,10 @@
 param([Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$Hash,
     [Parameter(Mandatory)][ValidateSet('Start','Finish')][string]$Mode,
-    [Parameter(Mandatory)][PSCredential]$Credential, [switch]$Viewer, [switch]$ActiveAck, [switch]$Mixed, [switch]$BuzzerTrace, [switch]$Reconnect,
+    [Parameter(Mandatory)][PSCredential]$Credential, [switch]$Viewer, [switch]$ActiveAck, [switch]$Mixed, [switch]$BuzzerTrace, [switch]$Reconnect, [switch]$Personal,
     [ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeHash)
 $ErrorActionPreference='Stop'
+if ($Personal -and (!$RuntimeHash -or $Reconnect -or $Viewer -or $Mixed -or $ActiveAck)) { throw 'Check personal mode' }
 if ($Reconnect -and (!$RuntimeHash -or $Viewer -or $Mixed -or $ActiveAck)) { throw 'Check reconnect mode' }
 if ($BuzzerTrace -and !$Mixed) { throw "Trace only applies to mixed test" }
 if ($Mixed -and (!$RuntimeHash -or $ActiveAck -or $Viewer)) { throw "Check mixed mode" }
@@ -36,8 +37,8 @@ try {
     if ($Mode -eq 'Start') {
         Invoke-Command -Session $session -FilePath "$PSScriptRoot\probe-hub.ps1" -ArgumentList $dir,$true
     }
-    Invoke-Command -Session $session -ArgumentList $dir,$dest,$RunId,$ip,$client,$desktopHash,$Mode,([bool]$Viewer),$RuntimeHash,$newExe,([bool]$ActiveAck),([bool]$Mixed),([bool]$Reconnect) -ScriptBlock {
-        param($dir,$dest,$id,$ip,$client,$desktopHash,$mode,$viewer,$newHash,$newExe,$activeAck,$mixed,$reconnect)
+    Invoke-Command -Session $session -ArgumentList $dir,$dest,$RunId,$ip,$client,$desktopHash,$Mode,([bool]$Viewer),$RuntimeHash,$newExe,([bool]$ActiveAck),([bool]$Mixed),([bool]$Reconnect),([bool]$Personal) -ScriptBlock {
+        param($dir,$dest,$id,$ip,$client,$desktopHash,$mode,$viewer,$newHash,$newExe,$activeAck,$mixed,$reconnect,$personal)
         $global:ErrorActionPreference='Stop'
         $global:desktop="$dir\banto-scada-desktop.exe"
         $global:helper=$dest
@@ -51,7 +52,7 @@ try {
             (Get-Process banto-scada-desktop -ErrorAction SilentlyContinue) -or
             (Test-Path -LiteralPath $dest) -or ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Check guest profile and files' }
         if ($newHash) {
-            if ($reconnect) { $global:options+=" reconnect" } elseif ($mixed) { $global:options+=" mixed" } elseif ($activeAck) { $global:options+=' active' } else { $global:options+=' dual' }
+            if ($reconnect) { $global:options+=" reconnect" } elseif ($mixed) { $global:options+=" mixed" } elseif ($activeAck) { $global:options+=' active' } elseif (!$personal) { $global:options+=' dual' }
             $global:desktop=$newExe
             if ((Get-Process -Name "i8-runtime-*" -ErrorAction SilentlyContinue) -or
                 ($mode -eq 'Start' -and (Test-Path -LiteralPath $desktop))) { throw 'Check staged Runtime' }
@@ -150,7 +151,7 @@ try {
                 'PASS guest trace collected'
             }
         }
-        $expected=if ($Reconnect) {'PASS reconnect ack [0-9]+'} elseif ($Mixed) {'PASS mixed history'} elseif ($ActiveAck) { 'PASS active ACK before recovery, terminals and occurrences' } elseif ($RuntimeHash) { 'PASS dual ACK, terminals and occurrences' } elseif ($Viewer) { 'PASS viewer ACK, terminal and occurrence' } else { 'PASS personal ACK, terminal and occurrence' }
+        $expected=if ($Reconnect) {'PASS reconnect ack [0-9]+'} elseif ($Mixed) {'PASS mixed history'} elseif ($ActiveAck) { 'PASS active ACK before recovery, terminals and occurrences' } elseif ($RuntimeHash -and !$Personal) { 'PASS dual ACK, terminals and occurrences' } elseif ($Viewer) { 'PASS viewer ACK, terminal and occurrence' } else { 'PASS personal ACK, terminal and occurrence' }
         if (($lines -join ' ') -notmatch $expected) { throw 'Review guest audit' }
         return
     }
