@@ -487,6 +487,16 @@ async function runtime() {
     ]);
     signal("verified");
     await waitFile("confirmed");
+    const peerList =
+      tray && page ? page.getByRole("dialog", { name: "アラーム一覧" }) : null;
+    if (peerList) {
+      await peerList.getByRole("tab", { name: "現在" }).click();
+      await expect(peerList.locator("[data-alarm-row]")).toHaveAttribute(
+        "data-alarm-state",
+        "activeUnacked",
+        { timeout: 30000 },
+      );
+    }
     closeWindow(pid, desktop);
     // Stay attached until the embedded window has handled its close request.
     // A server that is still serving the LAN can ask whether to keep serving.
@@ -518,7 +528,21 @@ async function runtime() {
         { timeout: 30000 },
       );
       await expect(banner).toContainText("scada-server に接続できません");
-      console.log("PASS shared alarm banner reports server shutdown");
+      await expect(peerList.locator("[data-alarm-engine-row]")).toContainText(
+        "scada-server に接続できません",
+      );
+      const lastReceived = peerList.locator("[data-alarm-row]");
+      await expect(lastReceived).toHaveAttribute(
+        "data-alarm-state",
+        "activeUnacked",
+      );
+      await expect(lastReceived.getByRole("checkbox")).toBeDisabled();
+      await expect(
+        peerList.getByRole("button", { name: "すべて ACK" }),
+      ).toBeDisabled();
+      console.log(
+        "PASS shared Runtime marks monitoring unavailable, keeps the last alarm and disables ACK after server shutdown",
+      );
     }
   } else await exercise(page);
 }

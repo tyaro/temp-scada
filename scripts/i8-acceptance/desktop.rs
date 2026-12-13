@@ -349,6 +349,10 @@ async fn dual_desktop(plant: &mut Plant, key: &str) {
         condition(&plant.snapshot().await, ALARM)["display"],
         "normal"
     );
+    if std::env::var_os("I8_TRAY").is_some() && std::env::var_os("I8_WIFI_PAIR").is_none() {
+        // Leave a fresh alarm visible when the embedded Runtime shuts down.
+        plant.plc_at(T_ON);
+    }
     std::fs::write(root.join("confirmed"), "").unwrap();
     app.finished().await;
     if let Some((_, task)) = link {
