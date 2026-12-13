@@ -299,6 +299,7 @@ function appliedOf(
   return {
     projectId: applied.project_id,
     projectRevision: applied.revision,
+    definitionsHash: applied.hash,
     appliedAtMs: applied.applied_at_ms,
     displays: Object.fromEntries(
       conditions.map((c) => [c.id, conditionDisplayOf(c)]),

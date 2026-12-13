@@ -171,16 +171,23 @@ export function createAlarmFeedController(options: {
     };
   });
 
-  async function stopBuzzer(session: AlarmServerSession | null) {
+  async function stopBuzzer(session?: AlarmServerSession | null) {
     const feed = options.feed();
     if (!feed?.silenceBuzzer) return null;
+    let shown = readError || subscribeError || resyncing ? null : snapshot;
+    const policy = options.silencePolicy();
+    let actor = session ?? null;
+    if (session === undefined && shown?.server && feed.alarmSession) {
+      try {
+        actor = await feed.alarmSession.current();
+      } catch {
+        // Unknown actor: mute locally without falling back to viewer ACK.
+        shown = null;
+      }
+      if (feed !== options.feed()) shown = null;
+    }
     try {
-      return await stopAlarmBuzzer(
-        feed,
-        readError || subscribeError || resyncing ? null : snapshot,
-        options.silencePolicy(),
-        session,
-      );
+      return await stopAlarmBuzzer(feed, shown, policy, actor);
     } catch {
       return "ブザーを止められませんでした。";
     } finally {
@@ -228,7 +235,7 @@ export function createAlarmFeedController(options: {
     refresh,
     stopBuzzer,
     silenceBuzzer() {
-      void stopBuzzer(null).then((issue) => {
+      void stopBuzzer().then((issue) => {
         if (issue) options.onerror(issue);
       });
     },

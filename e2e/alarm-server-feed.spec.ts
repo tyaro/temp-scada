@@ -184,6 +184,7 @@ async function serverFeedEntry(
         releaseAck() { state.releaseAck?.(); },
         releaseRead() { state.releaseRead?.(); },
         loginElsewhereDuringLogout() { state.loginElsewhereDuringLogout = true; },
+        holdOtherAlarmWindow() { state.viewers.add(-1); },
         viewers: () => state.viewers.size,
         logouts: () => state.logouts,
       };
@@ -829,6 +830,7 @@ async function openServerList(
   allowScadaAck = true,
   ackGeneration?: number,
   ackOnSilence = false,
+  staleDefinitions = false,
 ) {
   await serverFeedEntry(page, allowScadaAck, ackGeneration);
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -843,14 +845,19 @@ async function openServerList(
   await page
     .getByRole("button", { name: "表示プレビュー", exact: true })
     .click();
-  await page.evaluate(
-    (value) => (window as any).__serverAlarm.setSnapshot(value),
-    {
-      ...snapshot(conditions),
-      embedded,
-      status: { ...snapshot(conditions).status, scadaAck },
-    },
-  );
+  const initial = snapshot(conditions);
+  if (ackOnSilence && !staleDefinitions) {
+    initial.mirror.applied.hash = await page.evaluate(async (definitions) => {
+      const path = "/src/lib/alarm-list/silence.ts";
+      const { alarmDefinitionsFingerprint } = await import(path);
+      return alarmDefinitionsFingerprint(definitions);
+    }, configured.alarms.definitions);
+  }
+  await setSnapshot(page, {
+    ...initial,
+    embedded,
+    status: { ...initial.status, scadaAck },
+  });
   await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
   await expect(dialog(page)).toBeVisible();
 }
@@ -1381,10 +1388,11 @@ test("an ACK refusal whose session read outlives a switch is not shown (#548)", 
   );
 });
 
-for (const [label, enabled, allowed] of [
-  ["default", false, true],
-  ["enabled", true, true],
-  ["read only", true, false],
+for (const [label, enabled, allowed, stale] of [
+  ["default", false, true, false],
+  ["enabled", true, true, false],
+  ["read only", true, false, false],
+  ["mismatched definitions", true, true, true],
 ] as const) {
   test("buzzer ACK policy " + label, async ({ page }) => {
     await openServerList(
@@ -1398,6 +1406,7 @@ for (const [label, enabled, allowed] of [
       allowed,
       undefined,
       enabled,
+      stale,
     );
     const list = dialog(page);
     await expect(list.locator("[data-alarm-buzzer]")).toContainText(
@@ -1407,7 +1416,7 @@ for (const [label, enabled, allowed] of [
     await expect
       .poll(() => page.evaluate(() => (window as any).__serverAlarm.silences()))
       .toBe(1);
-    if (enabled && allowed) {
+    if (enabled && allowed && !stale) {
       await expect
         .poll(() =>
           page.evaluate(() => (window as any).__serverAlarm.ackGenerations()),
@@ -1465,6 +1474,44 @@ test("automatic return removes only the restored alarm without an operator ACK",
   expect(
     await page.evaluate(() => (window as any).__serverAlarm.acks()),
   ).toEqual([]);
+});
+
+test("buzzer ACK policy in the header keeps the personal alarm login", async ({
+  page,
+}) => {
+  await openServerList(
+    page,
+    [condition(PUMP, "active_unacked", "連動ポンプ", 1)],
+    true,
+    false,
+    true,
+    undefined,
+    true,
+  );
+  await page.getByRole("button", { name: "個人でログイン" }).click();
+  const personal = page.getByRole("dialog", { name: "SCADA の確認者" });
+  await personal.getByLabel("利用者名").fill("op");
+  await personal.getByLabel("パスワード").fill("pw");
+  await personal.getByRole("button", { name: "ログイン", exact: true }).click();
+  await expect(dialog(page).locator("[data-alarm-session]")).toContainText(
+    "op",
+  );
+  await page.evaluate(() =>
+    (window as any).__serverAlarm.holdOtherAlarmWindow(),
+  );
+  await dialog(page)
+    .getByRole("button", { name: "閉じる", exact: true })
+    .click();
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  await page
+    .locator('[data-operator-region="header"]')
+    .getByRole("button", { name: "ブザー停止：ブザーを止める" })
+    .click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as any).__serverAlarm.ackGenerations()),
+    )
+    .toEqual([1]);
 });
 
 test("buzzer ACK policy in the header keeps the operator and the original occurrence", async ({

@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { stopAlarmBuzzer } from "./alarm-list/silence";
+import {
+  alarmDefinitionsFingerprint,
+  stopAlarmBuzzer,
+} from "./alarm-list/silence";
 import type { AlarmFeed } from "./project-file-service";
 import type { Project } from "./project";
 import type { AlarmConditionState, AlarmSnapshot } from "./alarm-mirror";
@@ -494,4 +497,20 @@ describe("ACK on buzzer stop", () => {
     expect(feed.silenceBuzzer).toHaveBeenCalledTimes(4);
     expect(feed.ack).not.toHaveBeenCalled();
   });
+});
+
+it("matches the alarm server definition fingerprint and ignores the terminal buzzer option", async () => {
+  expect(
+    await alarmDefinitionsFingerprint([
+      {
+        id: "a1",
+        name: "炉",
+        enabled: true,
+        onDelayMs: 1000,
+        severity: "high",
+        source: { kind: "bit", tag: "T1", activeWhen: true },
+        ackOnSilence: true,
+      },
+    ]),
+  ).toBe("a49738f4fe953633a60d2ecf783e51a32b582c9897398070a71e9e2ae9affef7");
 });

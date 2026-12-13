@@ -40,6 +40,7 @@ export interface AlarmSnapshot {
     readonly projectId: string;
     readonly projectRevision: number;
     readonly appliedAtMs: number;
+    readonly definitionsHash?: string;
     /** Keyed by condition id. */
     readonly displays: Readonly<Record<string, AlarmConditionDisplay>>;
   } | null;

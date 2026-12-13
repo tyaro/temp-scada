@@ -85,7 +85,9 @@ fn target(
 ) -> Option<Target> {
     use crate::AlarmConditionDisplay::{ActiveUnacked, ReturnedUnacked};
     let c = &row.condition;
-    if row.ack_mode != "manual" || c.acked || !matches!(c.display, ActiveUnacked | ReturnedUnacked)
+    if !matches!(row.ack_mode.as_str(), Some("manual" | "autoOnReturn"))
+        || c.acked
+        || !matches!(c.display, ActiveUnacked | ReturnedUnacked)
     {
         return None;
     }
@@ -422,6 +424,27 @@ pub(super) async fn respond(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn browser_can_ack_an_active_alarm_with_automatic_ack_on_return() {
+        let condition = serde_json::from_value(serde_json::json!({
+            "id": "a1", "display": "active_unacked", "active": true, "acked": false,
+            "occurrence": "occurrence", "recurrence": 2,
+        }))
+        .unwrap();
+        let mut row = crate::MirrorCondition {
+            condition,
+            ack_mode: serde_json::json!("autoOnReturn"),
+            changed_while_unavailable: false,
+        };
+        let connection = crate::AlarmConnectionId::generate();
+        let selected = target(&row, connection, 1).expect("an active alarm can be acknowledged");
+        assert_eq!(selected.item.recurrence, 2);
+        for mode in ["none", "noneWithSound", "unknown"] {
+            row.ack_mode = serde_json::json!(mode);
+            assert!(target(&row, connection, 1).is_none());
+        }
+    }
+
     #[test]
     fn operation_and_ack_are_independent_for_viewers() {
         let mut user = Identity {

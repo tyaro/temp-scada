@@ -1,8 +1,32 @@
+import { sha256Hex } from "@banto/image-assets";
 import type { AlarmServerSession } from "../alarm-server-session";
 import { alarmListCurrent, alarmAckTargets } from "../alarm-list";
 import type { AlarmSnapshot } from "../alarm-mirror";
 import type { AlarmFeed, AlarmAckTarget } from "../project-file-service";
 import type { Project } from "../project";
+
+// Match the bit definitions and RFC 8785 JSON used by the alarm server.
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .sort()
+      .filter((key) => record[key] !== undefined)
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+export function alarmDefinitionsFingerprint(
+  definitions: NonNullable<Project["alarms"]>["definitions"],
+): Promise<string> {
+  const sent = definitions
+    .filter((definition) => definition.source.kind === "bit")
+    .map(({ ackOnSilence: _terminalPolicy, ...definition }) => definition);
+  return sha256Hex(new TextEncoder().encode(canonicalJson(sent)));
+}
 
 export interface SilencePolicy {
   project: Pick<Project, "alarms" | "manifest"> | undefined | null;
@@ -25,6 +49,7 @@ export async function stopAlarmBuzzer(
     if (
       !d.enabled ||
       !d.ackOnSilence ||
+      (snapshot?.server && d.source.kind !== "bit") ||
       d.ackMode === "none" ||
       d.ackMode === "noneWithSound"
     )
@@ -67,8 +92,22 @@ export async function stopAlarmBuzzer(
           : {}),
       }
     : undefined;
+  // Capture the local definitions before awaiting the stop, just like the occurrence.
+  const applied = snapshot?.applied;
+  const fingerprint =
+    items.length && server && applied?.definitionsHash && project?.alarms
+      ? alarmDefinitionsFingerprint(project.alarms.definitions).catch(
+          () => null,
+        )
+      : null;
   await feed.silenceBuzzer();
   if (!items.length) return null;
+  const sameDefinitions = server
+    ? !!fingerprint && (await fingerprint) === applied?.definitionsHash
+    : applied?.projectRevision === manifest?.projectRevision;
+  if (!sameDefinitions) {
+    return "この端末のブザーを停止しました。適用中の警報定義を確認できないため、自動 ACK は実行しませんでした。";
+  }
   if (
     !rows?.canAck ||
     !feed.ack ||
