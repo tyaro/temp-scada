@@ -69,14 +69,14 @@ fn occurred(alarm: &str) -> Value {
 
 /// The feed with its buzzer: each step runs on the real `Buzzer`.
 #[derive(Default)]
-struct Terminal {
-    feed: ServerAlarmFeed,
-    buzzer: Buzzer,
+pub(crate) struct Terminal {
+    pub(crate) feed: ServerAlarmFeed,
+    pub(crate) buzzer: Buzzer,
     sounds: Vec<BuzzerCommand>,
 }
 
 impl Terminal {
-    fn on(&mut self, event: MirrorEvent) -> Outcome {
+    pub(crate) fn on(&mut self, event: MirrorEvent) -> Outcome {
         let outcome = self.feed.on_event(event);
         if let Some(step) = outcome.buzzer.clone() {
             self.run(step);
@@ -154,23 +154,15 @@ fn the_delivered_gate_comes_from_the_state() {
     let MirrorEvent::State(next) = gated("provisional", pending.clone()) else {
         unreachable!()
     };
-    assert!(crate::server_alarm_feed::only_gate_changed(
-        old.as_ref(),
-        &next
-    ));
+    assert!(super::only_gate_changed(old.as_ref(), &next));
     let held = terminal.on(MirrorEvent::State(next));
     let gate = held.gate.expect("changed").expect("a gate");
     assert_eq!(serde_json::to_value(&gate).unwrap(), pending);
     let MirrorEvent::State(switched) = gated("alarmServer", Value::Null) else {
         unreachable!()
     };
-    assert!(!crate::server_alarm_feed::only_gate_changed(
-        terminal.feed.status(),
-        &switched
-    ));
-    assert!(!crate::server_alarm_feed::only_gate_changed(
-        None, &switched
-    ));
+    assert!(!super::only_gate_changed(terminal.feed.status(), &switched));
+    assert!(!super::only_gate_changed(None, &switched));
     assert_eq!(terminal.on(MirrorEvent::State(switched)).gate, Some(None));
 }
 

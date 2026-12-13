@@ -8,6 +8,8 @@
 
 警報ごとの ACK 設定は `designer/AlarmSettings.svelte` と `designer/forms/alarm-definition-form.ts` から編集する。復帰の状態遷移は `scada-alarm/src/engine.rs`、消音時の ACK 対象と確認者は `alarm-list/silence.ts`。端末用の `ackOnSilence` は `scada-server/src/alarm_server/sending.rs` で送信前に除く。回帰は `alarm-list.test.ts`、`e2e/alarm-settings.spec.ts`、`e2e/alarm-server-feed.spec.ts`、`scripts/i8-acceptance/definitions.rs`。
 
+[I8aw](../project/i8-acceptance.md) の `scripts/i8-acceptance/buzzer.rs` は、デスクトップの `server_alarm_tests.rs` の端末を 2 台使い、配信・消音・ACK 履歴を照合する。配信の変更判定 `only_gate_changed` は `server_alarm.rs` にあり、`server_alarm_feed.rs` から呼ぶ。消音時の ACK 対象は `e2e/alarm-server-feed.spec.ts` で一覧とヘッダーから確認する。
+
 [I8au](../project/i8-acceptance.md) は `apps/banto-scada/src-tauri/src/server_alarm_session.rs` の `offline_app` を使い、Tauri の模擬環境で最終画面の破棄・再読込・アプリ終了時の警報セッションを検査する。画面の応答順序は `e2e/alarm-server-feed.spec.ts` を参照。
 
 [I8at](../project/i8-acceptance.md) の項目 10 は `scripts/i8-acceptance/sessions.rs`。標準の `run.ps1` で同じ TLS 待受に 2 端末を登録し、片方のログアウト・切断と、両端に届く ACK の本人情報を検証する。

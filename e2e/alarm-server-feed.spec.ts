@@ -1348,3 +1348,49 @@ test("automatic return removes only the restored alarm without an operator ACK",
     await page.evaluate(() => (window as any).__serverAlarm.acks()),
   ).toEqual([]);
 });
+
+test("buzzer ACK policy in the header keeps the operator and the original occurrence", async ({
+  page,
+}) => {
+  const pump = {
+    ...condition(PUMP, "active_unacked", "連動ポンプ", 1),
+    recurrence: 2,
+  };
+  await openServerList(
+    page,
+    [pump, condition(TEMP, "active_unacked", "手動確認温度", 2)],
+    true,
+    false,
+    true,
+    42,
+    true,
+  );
+  const list = dialog(page);
+  await expect(list.locator("[data-alarm-buzzer]")).toContainText(
+    "鳴っています",
+  );
+  await list.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(list).toBeHidden();
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  await page
+    .locator('[data-operator-region="header"]')
+    .getByRole("button", { name: "ブザー停止：ブザーを止める" })
+    .click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as any).__serverAlarm.ackGenerations()),
+    )
+    .toEqual([{ account: 42 }]);
+  const requests = await page.evaluate(() =>
+    (window as any).__serverAlarm.acks(),
+  );
+  expect(requests[0].items).toEqual([
+    { id: PUMP, occurrence: pump.occurrence, recurrence: 2 },
+  ]);
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.silences()),
+  ).toBe(1);
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.logins()),
+  ).toEqual([]);
+});

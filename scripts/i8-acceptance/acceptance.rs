@@ -292,6 +292,7 @@ enum Scenario {
     Loopback,
     Recovery,
     Sessions,
+    Buzzer,
     Desktop,
     Definitions,
     Switching,
@@ -411,10 +412,14 @@ async fn exercise(scenario: Scenario) {
             key["key"].as_str().unwrap(),
         )
         .unwrap();
-    if matches!(scenario, Scenario::Sessions) {
+    if matches!(scenario, Scenario::Sessions | Scenario::Buzzer) {
         let (other, other_id) = pair_terminal(&core, &listener, "試験端末B").await;
         assert_ne!(id, other_id);
-        separate_sessions(&mut plant, &core, id, &client, &other, cid).await;
+        if matches!(scenario, Scenario::Buzzer) {
+            mixed_buzzer(&mut plant, &core, &client, &other, cid).await;
+        } else {
+            separate_sessions(&mut plant, &core, id, &client, &other, cid).await;
+        }
         drop(listener);
         core.stop();
         issuer_task.abort();

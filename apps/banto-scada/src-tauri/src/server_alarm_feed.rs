@@ -26,7 +26,9 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use crate::alarm::AlarmState;
 use crate::alarm_gate::{self, GateStatus, ProvisionalGateState};
 use crate::server::ServerHost;
-use crate::server_alarm::{Awaiting, BuzzerStep, Outcome, ServerAlarmFeed, ViewMirror};
+use crate::server_alarm::{
+    only_gate_changed, Awaiting, BuzzerStep, Outcome, ServerAlarmFeed, ViewMirror,
+};
 use crate::server_alarm_session::{ServerAlarmSessionState, SESSION_EVENT};
 
 pub const CHANGED_EVENT: &str = "server_alarm_changed";
@@ -256,17 +258,6 @@ fn handle<R: Runtime>(
     let resubscribe = outcome.resubscribe;
     deliver(app, outcome, inner, service, buzzer);
     resubscribe
-}
-
-/// `new` differs from `old` in the delivered gate only (P6b-5c).
-pub(crate) fn only_gate_changed(old: Option<&MirrorStatus>, new: &MirrorStatus) -> bool {
-    old.is_some_and(|old| {
-        old.provisional_gate != new.provisional_gate
-            && MirrorStatus {
-                provisional_gate: new.provisional_gate.clone(),
-                ..old.clone()
-            } == *new
-    })
 }
 
 fn deliver<R: Runtime>(
