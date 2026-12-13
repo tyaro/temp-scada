@@ -179,7 +179,8 @@ async function serverFeedEntry(
         setConnection(id) { state.connection = id; },
         logoutBeforeNextAnswer() { state.logoutBeforeAnswer = true; },
         logoutWhileNextRead() { state.logoutWhileNextRead = true; },
-        holdNextRead() { state.holdNextRead = true; },
+        holdNextRead() { state.holdNextRead = true; state.releaseRead = null; },
+        readHeld: () => !!state.releaseRead,
         holdNextAck(result) { state.holdNextAck = true; state.ackResult = result; },
         releaseAck() { state.releaseAck?.(); },
         releaseRead() { state.releaseRead?.(); },
@@ -1503,10 +1504,24 @@ test("buzzer ACK policy in the header keeps the personal alarm login", async ({
     .getByRole("button", { name: "閉じる", exact: true })
     .click();
   await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  await page.evaluate(() => (window as any).__serverAlarm.holdNextRead());
   await page
     .locator('[data-operator-region="header"]')
     .getByRole("button", { name: "ブザー停止：ブザーを止める" })
     .click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const server = (window as any).__serverAlarm;
+        return {
+          held: server.readHeld(),
+          stopped: server.silences(),
+          acks: server.acks(),
+        };
+      }),
+    )
+    .toEqual({ held: true, stopped: 1, acks: [] });
+  await page.evaluate(() => (window as any).__serverAlarm.releaseRead());
   await expect
     .poll(() =>
       page.evaluate(() => (window as any).__serverAlarm.ackGenerations()),

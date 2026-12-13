@@ -34,13 +34,14 @@ export interface SilencePolicy {
   ackGeneration?: number;
 }
 
-// Freeze the displayed occurrences and actor before the asynchronous local stop.
+// Freeze the displayed occurrences at the press and start the local stop independently of the actor lookup.
 // Never turn a rejected personal ACK into a viewer ACK.
 export async function stopAlarmBuzzer(
   feed: AlarmFeed,
   snapshot: AlarmSnapshot | null,
   policy: SilencePolicy,
-  session: AlarmServerSession | null,
+  actor: AlarmServerSession | null | (() => Promise<AlarmServerSession | null>),
+  isCurrentFeed: () => boolean,
 ): Promise<string | null> {
   if (!feed.silenceBuzzer) return null;
   const { project, allowScadaAck, ackGeneration } = policy;
@@ -78,20 +79,6 @@ export async function stopAlarmBuzzer(
     ) ?? [],
   );
   const server = snapshot?.server;
-  const target: AlarmAckTarget | undefined = server
-    ? {
-        connectionId: server.connectionId,
-        sessionGeneration: session?.generation ?? null,
-        ...(server.scadaAck && !session
-          ? {
-              desktopActor:
-                ackGeneration === undefined
-                  ? ("viewer" as const)
-                  : { account: ackGeneration },
-            }
-          : {}),
-      }
-    : undefined;
   // Capture the local definitions before awaiting the stop, just like the occurrence.
   const applied = snapshot?.applied;
   const fingerprint =
@@ -100,7 +87,14 @@ export async function stopAlarmBuzzer(
           () => null,
         )
       : null;
-  await feed.silenceBuzzer();
+  const stopped = feed.silenceBuzzer();
+  const pendingSession =
+    items.length && typeof actor === "function"
+      ? Promise.resolve()
+          .then(actor)
+          .catch(() => undefined)
+      : null;
+  await stopped;
   if (!items.length) return null;
   const sameDefinitions = server
     ? !!fingerprint && (await fingerprint) === applied?.definitionsHash
@@ -108,7 +102,10 @@ export async function stopAlarmBuzzer(
   if (!sameDefinitions) {
     return "この端末のブザーを停止しました。適用中の警報定義を確認できないため、自動 ACK は実行しませんでした。";
   }
+  const session = typeof actor === "function" ? await pendingSession : actor;
   if (
+    session === undefined ||
+    !isCurrentFeed() ||
     !rows?.canAck ||
     !feed.ack ||
     snapshot?.pendingConditionChanges ||
@@ -124,6 +121,20 @@ export async function stopAlarmBuzzer(
   ) {
     return "この端末のブザーを停止しました。自動 ACK は実行できません。権限と警報の状態を確認してください。";
   }
+  const target: AlarmAckTarget | undefined = server
+    ? {
+        connectionId: server.connectionId,
+        sessionGeneration: session?.generation ?? null,
+        ...(server.scadaAck && !session
+          ? {
+              desktopActor:
+                ackGeneration === undefined
+                  ? ("viewer" as const)
+                  : { account: ackGeneration },
+            }
+          : {}),
+      }
+    : undefined;
   try {
     const results = await feed.ack(items, target);
     if (

@@ -463,9 +463,12 @@ describe("ACK on buzzer stop", () => {
       subscribe: async () => () => {},
     };
   }
+  const isCurrentFeed = () => true;
   it("takes only enabled active occurrences, even with another returned or unconfigured alarm", async () => {
     const feed = fixture();
-    expect(await stopAlarmBuzzer(feed, snap, { project }, null)).toBeNull();
+    expect(
+      await stopAlarmBuzzer(feed, snap, { project }, null, isCurrentFeed),
+    ).toBeNull();
     expect(feed.ack).toHaveBeenCalledWith(
       [{ conditionId: "t:h", occurrence: "occ-2", recurrence: 3 }],
       undefined,
@@ -475,13 +478,13 @@ describe("ACK on buzzer stop", () => {
     const feed = fixture();
     feed.silenceBuzzer.mockRejectedValueOnce(new Error("stop"));
     await expect(
-      stopAlarmBuzzer(feed, snap, { project }, null),
+      stopAlarmBuzzer(feed, snap, { project }, null, isCurrentFeed),
     ).rejects.toThrow("stop");
     expect(feed.ack).not.toHaveBeenCalled();
     feed.ack.mockRejectedValueOnce(new Error("uncertain"));
-    expect(await stopAlarmBuzzer(feed, snap, { project }, null)).toContain(
-      "履歴",
-    );
+    expect(
+      await stopAlarmBuzzer(feed, snap, { project }, null, isCurrentFeed),
+    ).toContain("履歴");
     expect(feed.ack).toHaveBeenCalledTimes(1);
   });
   it("keeps silence local for stale data, another project or an idle buzzer", async () => {
@@ -492,7 +495,7 @@ describe("ACK on buzzer stop", () => {
       { ...snap, monitored: { projectId: "q" } },
       { ...snap, buzzer: "quiet" as const },
     ]) {
-      await stopAlarmBuzzer(feed, state, { project }, null);
+      await stopAlarmBuzzer(feed, state, { project }, null, isCurrentFeed);
     }
     expect(feed.silenceBuzzer).toHaveBeenCalledTimes(4);
     expect(feed.ack).not.toHaveBeenCalled();

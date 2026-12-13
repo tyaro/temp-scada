@@ -174,20 +174,21 @@ export function createAlarmFeedController(options: {
   async function stopBuzzer(session?: AlarmServerSession | null) {
     const feed = options.feed();
     if (!feed?.silenceBuzzer) return null;
-    let shown = readError || subscribeError || resyncing ? null : snapshot;
+    const shown = readError || subscribeError || resyncing ? null : snapshot;
     const policy = options.silencePolicy();
-    let actor = session ?? null;
-    if (session === undefined && shown?.server && feed.alarmSession) {
-      try {
-        actor = await feed.alarmSession.current();
-      } catch {
-        // Unknown actor: mute locally without falling back to viewer ACK.
-        shown = null;
-      }
-      if (feed !== options.feed()) shown = null;
-    }
+    const sessionFeed = feed.alarmSession;
+    const actor =
+      session === undefined && shown?.server && sessionFeed
+        ? () => sessionFeed.current()
+        : (session ?? null);
     try {
-      return await stopAlarmBuzzer(feed, shown, policy, actor);
+      return await stopAlarmBuzzer(
+        feed,
+        shown,
+        policy,
+        actor,
+        () => feed === options.feed(),
+      );
     } catch {
       return "ブザーを止められませんでした。";
     } finally {
