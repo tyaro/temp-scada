@@ -935,6 +935,15 @@ test("I8 reconnect replaces the old occurrence without replaying an ACK", async 
   const status = { ...live.status, scadaAck: true };
   await setSnapshot(page, {
     ...live,
+    status: { ...status, state: "alarm_key_invalid", current: false },
+  });
+  await expect(engine).toContainText("警報サーバーの読む鍵が無効です");
+  await expect(ack).toBeDisabled();
+  await expect(selected).toBeDisabled();
+  await expect(row(page, PUMP)).toContainText("P-01 old");
+
+  await setSnapshot(page, {
+    ...live,
     status: { ...status, state: "disconnected", current: false },
   });
   await expect(engine).toContainText(

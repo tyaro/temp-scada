@@ -258,6 +258,39 @@ async fn switch_servers(
         .scada_ack_login(&credentials(renewed, "op1"))
         .await
         .unwrap();
+    use banto_admin_services::permissions::PermissionKey;
+    let operate = PermissionKey::parse("scada.equipment.operate").unwrap();
+    let ack_permission = PermissionKey::parse("scada.alarm.ack").unwrap();
+    set_operator_permissions(plant, std::slice::from_ref(&operate)).await;
+    // Save the permission change at the issuer, then run the next ACK after
+    // the signed-in grant is due for the shared identity refresh. An ACK
+    // attempted while the previous permissions are still cached could succeed.
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert_eq!(
+        client
+            .alarm_ack(&req, &renewed_grant.token)
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::AlarmPermissionDenied
+    );
+    assert_eq!(
+        history_kinds(addr, &read_key_b).await,
+        ["occurred", "returned"]
+    );
+    assert_eq!(
+        client
+            .scada_ack_login(&credentials(renewed, "op1"))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::AlarmPermissionDenied
+    );
+    set_operator_permissions(plant, &[ack_permission, operate]).await;
+    let renewed_grant = client
+        .scada_ack_login(&credentials(renewed, "op1"))
+        .await
+        .unwrap();
     assert_eq!(
         client
             .alarm_ack(&req, &renewed_grant.token)

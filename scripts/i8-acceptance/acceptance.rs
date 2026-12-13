@@ -190,7 +190,16 @@ async fn grant_operator(plant: &Plant) {
     })
     .await
     .expect("SCADA permission catalog did not reach the issuer");
-    let user = plant.server.as_ref().unwrap().issuer.account("op1").await;
+    set_operator_permissions(plant, &[ack, operate]).await;
+}
+
+async fn set_operator_permissions(
+    plant: &Plant,
+    permissions: &[banto_admin_services::permissions::PermissionKey],
+) {
+    let fixture = &plant.server.as_ref().unwrap().issuer;
+    let issuer = fixture.role.issuer();
+    let user = fixture.account("op1").await;
     let pool = banto_storage::connect_sqlite(plant.dir.path().join("test-issuer.db"))
         .await
         .unwrap();
@@ -200,7 +209,7 @@ async fn grant_operator(plant: &Plant) {
         .await
         .unwrap();
     issuer
-        .set_app_permissions(user.id, "scada", &[ack, operate], version, issuer::OWNER)
+        .set_app_permissions(user.id, "scada", permissions, version, issuer::OWNER)
         .await
         .unwrap();
     pool.close().await;
