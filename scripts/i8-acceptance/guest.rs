@@ -246,6 +246,20 @@ async fn publish_once(
     takeover: Option<reqwest::header::HeaderValue>,
     mixed: Option<(reqwest::header::HeaderValue, bool)>,
 ) {
+    with_define(c, pw, async {
+        let alarm = Api::login(c, ALARM, pw).await;
+        if let Some((tag, enable)) = mixed {
+            runtime_guest::put_modes(&alarm, id, tag, enable).await;
+        } else if let Some(tag) = takeover {
+            runtime_guest::takeover(&alarm, id, tag).await;
+        } else {
+            publish(&alarm, id).await;
+        }
+    })
+    .await;
+}
+
+async fn with_define(c: &Client, pw: &str, action: impl std::future::Future<Output = ()>) {
     use futures_util::FutureExt;
     let hub = Api::login(c, HUB, pw).await;
     let users = call(
@@ -277,18 +291,7 @@ async fn publish_once(
         ),
     )
     .await;
-    let result = std::panic::AssertUnwindSafe(async {
-        let alarm = Api::login(c, ALARM, pw).await;
-        if let Some((tag, enable)) = mixed {
-            runtime_guest::put_modes(&alarm, id, tag, enable).await;
-        } else if let Some(tag) = takeover {
-            runtime_guest::takeover(&alarm, id, tag).await;
-        } else {
-            publish(&alarm, id).await;
-        }
-    })
-    .catch_unwind()
-    .await;
+    let result = std::panic::AssertUnwindSafe(action).catch_unwind().await;
     let fresh = Api::login(c, HUB, pw).await;
     let latest = call(
         "users",
@@ -447,6 +450,7 @@ async fn run() {
             | "ack"
             | "resume"
             | "verify"
+            | "conflict"
             | "mixon"
             | "mixoff"
             | "mixraise"
@@ -487,7 +491,7 @@ async fn run() {
     let hub = Api::login(&c, HUB, pw).await;
     if matches!(
         mode.as_str(),
-        "mixon" | "mixoff" | "mixraise" | "mixclear" | "prepare" | "raise" | "clear"
+        "conflict" | "mixon" | "mixoff" | "mixraise" | "mixclear" | "prepare" | "raise" | "clear"
     ) {
         return runtime_guest::execute(&hub, pw, &mode).await;
     }

@@ -1,6 +1,6 @@
 # Elevated Windows PowerShell on MSI-A13. Fresh I8 guest only.
 param([Parameter(Mandatory)][ValidatePattern('^[0-9A-F]{64}$')][string]$Hash,
-    [ValidateSet('initial','resume','verify','desktop','cycle','mixon','mixoff','mixcycle')][string]$Mode='initial',
+    [ValidateSet('initial','resume','verify','desktop','cycle','mixon','mixoff','mixcycle','conflict')][string]$Mode='initial',
     [PSCredential]$GuestCredential, [PSCredential]$HubCredential,
     [ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
     [ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeHash)
@@ -102,7 +102,7 @@ try {
             }
             if ($tcp.Count -ne 1 -or $tcp[0].LocalPort -ne 8725 -or $tcp[0].LocalAddress -ne '127.0.0.1') { throw 'Unexpected Alarm endpoint' }
             'PASS Alarm service loopback'
-            if ($mode -in 'mixon','mixoff') {
+            if ($mode -in 'mixon','mixoff','conflict') {
                 if (Get-Process -Name banto-scada-desktop,'i8-runtime-*' -ErrorAction SilentlyContinue) { throw 'Close test Runtime first' }
                 Invoke-I8Guest $mode
                 return

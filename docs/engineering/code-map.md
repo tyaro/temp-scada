@@ -8,6 +8,8 @@
 
 警報ごとの ACK 設定は `designer/AlarmSettings.svelte` と `designer/forms/alarm-definition-form.ts` から編集する。復帰の状態遷移は `scada-alarm/src/engine.rs`、消音時の ACK 対象と確認者は `alarm-list/silence.ts`。端末用の `ackOnSilence` は `scada-server/src/alarm_server/sending.rs` で送信前に除く。回帰は `alarm-list.test.ts`、`e2e/alarm-settings.spec.ts`、`e2e/alarm-server-feed.spec.ts`、`scripts/i8-acceptance/definitions.rs`。
 
+[I8bb](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/accept-vm.ps1 -Mode conflict` が入口。`runtime_guest.rs` が模擬信号の停止と元定義を確認し、`conflict.rs` が別セッションの競合・再読込と条件付き復元を検証する。一時権限の付与と解除は `guest.rs` の `with_define` に集約。
+
 [I8ba](../project/i8-acceptance.md) は `scripts/i8-acceptance/desktop.mjs --release-editor` が入口。`editors.mjs` と `pick-project.ps1` が通常版の画面とファイル選択を担当し、`release_editor.rs` が一時プロファイル、別セッションの適用、保存結果の照合と読取キーの削除を担う。
 
 [I8az](../project/i8-service-acceptance.md) の診断用機能 `i8-buzzer-trace` は、デスクトップの `server_alarm_feed.rs` で配信と消音操作を、`buzzer.rs` で Windows の再生・停止結果を記録する。`shared-vm.ps1 -Mixed -BuzzerTrace` で VM のログを回収する。

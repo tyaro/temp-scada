@@ -1,5 +1,13 @@
 # P6b-6 配備済みサービスでの受入手順（I8y）
 
+## I8bb 配備済み警報サービスでの定義競合
+
+I8ay の復元後と同じ状態で、両 Runtime と Editor を閉じる。MSI-A13 で `pwsh -NoProfile -File scripts/i8-acceptance/run.ps1 -BuildGuest` を実行し、管理者 Windows PowerShell で `scripts/i8-acceptance/accept-vm.ps1 -Mode conflict -Hash (Get-FileHash target/i8-acceptance/target/x86_64-pc-windows-msvc/debug/i8-guest.exe).Hash` を実行する。資格情報はダイアログに入力する。
+
+- temp-scada-B の既存 Project、単一の I8 Trip（revision 1）、模擬信号の式が false であることを確認する。初回読取だけ Hub の識別を最大 15 秒待つ。
+- 試験用 i8admin に `alarm.define` を一時付与し、一時プロファイルの SCADA から同じ利用者の 2 セッションで試す。暫定 Engine での適用拒否と ETag 不変を確認し、警報サービスに戻して A が名前だけを変更する。B の古い ETag での保存が 412 になり、再読込で A の内容と ETag が一致することを確認する。
+- 試験で作った世代と定義に限り、直前に読み直した ETag を条件に元の定義を復元する。適用履歴と進んだ世代は残る。定義復元、権限解除、試験ツール削除の各 PASS を確認する。予期しない変更があれば上書きせず、現状を照合する。
+
 ## I8az 復帰前後のブザー診断
 
 I8ay と同じ模擬試験を使う。診断用に `apps/banto-scada/src-tauri` で `cargo build --offline --release --locked --features tauri/custom-protocol,i8-buzzer-trace` を実行する。生成した exe をリポジトリ直下の `target/i8-trace-runtime.exe` にコピーし、通常版を `tauri/custom-protocol` だけで再ビルドする。試験の RuntimeHash は診断版の SHA-256 を使う。

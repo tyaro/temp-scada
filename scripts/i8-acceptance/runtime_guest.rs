@@ -1,4 +1,5 @@
 //! Guest-only regular Runtime. No desktop credentials or test hooks.
+mod conflict;
 use super::*;
 use scada_server::{AlarmKeyStore, AlarmServerSetting, WindowsAlarmKeys};
 
@@ -186,6 +187,11 @@ pub(super) async fn execute(hub: &Api<'_>, pw: &str, mode: &str) {
     assert!(banto_hub_core::hub_id::is_valid_hub_id(&id));
     let c = hub.c;
     let (v, etag) = current(c, key, &id).await;
+    if mode == "conflict" {
+        assert!(path.is_file() && valid_version(&v, PROJECT, TRIP));
+        assert_idle(hub).await;
+        return conflict::run(c, pw, &id, key, &v, etag).await;
+    }
     if mode.starts_with("mix") {
         return mixed_execute(hub, pw, mode, &id, key, v, etag, &root).await;
     }
@@ -543,27 +549,7 @@ async fn mixed_execute(
     let c = hub.c;
     if mode == "mixon" {
         assert!(valid_version(&v, PROJECT, TRIP));
-        let calc = reserved_calc(
-            &call(
-                "connections",
-                c.get(format!("{HUB}/api/plc-connections"))
-                    .bearer_auth(&hub.token),
-            )
-            .await,
-        )
-        .unwrap();
-        let groups = call(
-            "groups",
-            c.get(format!("{HUB}/api/collection-groups"))
-                .bearer_auth(&hub.token),
-        )
-        .await;
-        let tags = call(
-            "tags",
-            c.get(format!("{HUB}/api/tags")).bearer_auth(&hub.token),
-        )
-        .await;
-        assert_eq!(checked_tag(&tags, calc, &groups)["expression"], "false");
+        assert_idle(hub).await;
         fs::File::create_new(&file)
             .unwrap()
             .write_all(data.as_bytes())
@@ -646,4 +632,29 @@ fn mixed_contract() {
     assert!(!mixed_version(
         &json!({"project_id":PROJECT,"revision":2,"definitions":modes(),"hash":"bad"})
     ));
+}
+
+async fn assert_idle(hub: &Api<'_>) {
+    let c = hub.c;
+    let calc = reserved_calc(
+        &call(
+            "connections",
+            c.get(format!("{HUB}/api/plc-connections"))
+                .bearer_auth(&hub.token),
+        )
+        .await,
+    )
+    .unwrap();
+    let groups = call(
+        "groups",
+        c.get(format!("{HUB}/api/collection-groups"))
+            .bearer_auth(&hub.token),
+    )
+    .await;
+    let tags = call(
+        "tags",
+        c.get(format!("{HUB}/api/tags")).bearer_auth(&hub.token),
+    )
+    .await;
+    assert_eq!(checked_tag(&tags, calc, &groups)["expression"], "false");
 }
