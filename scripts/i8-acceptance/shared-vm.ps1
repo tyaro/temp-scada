@@ -2,9 +2,10 @@
 param([Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$Hash,
     [Parameter(Mandatory)][ValidateSet('Start','Finish')][string]$Mode,
-    [Parameter(Mandatory)][PSCredential]$Credential, [switch]$Viewer, [switch]$ActiveAck,
+    [Parameter(Mandatory)][PSCredential]$Credential, [switch]$Viewer, [switch]$ActiveAck, [switch]$Mixed,
     [ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeHash)
 $ErrorActionPreference='Stop'
+if ($Mixed -and (!$RuntimeHash -or $ActiveAck -or $Viewer)) { throw "Check mixed mode" }
 if ($ActiveAck -and (!$RuntimeHash -or $Viewer)) { throw 'Use -ActiveAck only with RuntimeHash and without Viewer' }
 $vm='temp-scada-B'
 $dir='C:\Program Files\Banto-I8-4f0ce6dd-e1db6098'
@@ -32,8 +33,8 @@ try {
     if ($Mode -eq 'Start') {
         Invoke-Command -Session $session -FilePath "$PSScriptRoot\probe-hub.ps1" -ArgumentList $dir,$true
     }
-    Invoke-Command -Session $session -ArgumentList $dir,$dest,$RunId,$ip,$client,$desktopHash,$Mode,([bool]$Viewer),$RuntimeHash,$newExe,([bool]$ActiveAck) -ScriptBlock {
-        param($dir,$dest,$id,$ip,$client,$desktopHash,$mode,$viewer,$newHash,$newExe,$activeAck)
+    Invoke-Command -Session $session -ArgumentList $dir,$dest,$RunId,$ip,$client,$desktopHash,$Mode,([bool]$Viewer),$RuntimeHash,$newExe,([bool]$ActiveAck),([bool]$Mixed) -ScriptBlock {
+        param($dir,$dest,$id,$ip,$client,$desktopHash,$mode,$viewer,$newHash,$newExe,$activeAck,$mixed)
         $global:ErrorActionPreference='Stop'
         $global:desktop="$dir\banto-scada-desktop.exe"
         $global:helper=$dest
@@ -47,7 +48,7 @@ try {
             (Get-Process banto-scada-desktop -ErrorAction SilentlyContinue) -or
             (Test-Path -LiteralPath $dest) -or ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Check guest profile and files' }
         if ($newHash) {
-            if ($activeAck) { $global:options+=' active' } else { $global:options+=' dual' }
+            if ($mixed) { $global:options+=" mixed" } elseif ($activeAck) { $global:options+=' active' } else { $global:options+=' dual' }
             $global:desktop=$newExe
             if ((Get-Process -Name "i8-runtime-*" -ErrorAction SilentlyContinue) -or
                 ($mode -eq 'Start' -and (Test-Path -LiteralPath $desktop))) { throw 'Check staged Runtime' }
@@ -125,7 +126,7 @@ try {
                 }
             }
         }
-        $expected=if ($ActiveAck) { 'PASS active ACK before recovery, terminals and occurrences' } elseif ($RuntimeHash) { 'PASS dual ACK, terminals and occurrences' } elseif ($Viewer) { 'PASS viewer ACK, terminal and occurrence' } else { 'PASS personal ACK, terminal and occurrence' }
+        $expected=if ($Mixed) {'PASS mixed history'} elseif ($ActiveAck) { 'PASS active ACK before recovery, terminals and occurrences' } elseif ($RuntimeHash) { 'PASS dual ACK, terminals and occurrences' } elseif ($Viewer) { 'PASS viewer ACK, terminal and occurrence' } else { 'PASS personal ACK, terminal and occurrence' }
         if (($lines -join ' ') -notmatch $expected) { throw 'Review guest audit' }
         return
     }
@@ -147,7 +148,7 @@ try {
     $peer.StartInfo.FileName=$file
     $peer.StartInfo.WorkingDirectory=$repo
     $peer.StartInfo.Arguments="peer $common $($Matches[1]) $($Matches[2])"
-    if ($ActiveAck) { $peer.StartInfo.Arguments+=' active' }
+    if ($Mixed) { $peer.StartInfo.Arguments+=' mixed' } elseif ($ActiveAck) { $peer.StartInfo.Arguments+=' active' }
     $peer.StartInfo.UseShellExecute=$false
     $peer.StartInfo.RedirectStandardInput=$true
     $peer.StartInfo.RedirectStandardOutput=$true
@@ -173,6 +174,7 @@ try {
         'PASS pairing'
         Open-I8Port desktop $desktop
         $project="$env:LOCALAPPDATA\temp-scada\I8-runtime.project.json"
+        if ($options -like '* mixed') { $project="$env:LOCALAPPDATA\temp-scada\I8-mixed.project.json" }
         $action=New-ScheduledTaskAction -Execute $desktop -WorkingDirectory $folder -Argument ('--runtime "'+$project+'"')
         $principal=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
         $settings=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries

@@ -1,6 +1,6 @@
 # Elevated Windows PowerShell on MSI-A13. Fresh I8 guest only.
 param([Parameter(Mandatory)][ValidatePattern('^[0-9A-F]{64}$')][string]$Hash,
-    [ValidateSet('initial','resume','verify','desktop','cycle')][string]$Mode='initial',
+    [ValidateSet('initial','resume','verify','desktop','cycle','mixon','mixoff','mixcycle')][string]$Mode='initial',
     [PSCredential]$GuestCredential, [PSCredential]$HubCredential,
     [ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
     [ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeHash)
@@ -12,7 +12,7 @@ $file=(Resolve-Path "$PSScriptRoot\..\..\target\i8-acceptance\target\x86_64-pc-w
 if ((Get-FileHash -LiteralPath $file).Hash -ne $Hash) { throw 'Build changed' }
 $dir='C:\Program Files\Banto-I8-4f0ce6dd-e1db6098'
 $dest=Join-Path $dir "i8-$Hash.exe"
-if (($RunId -or $RuntimeHash) -and (!$RunId -or !$RuntimeHash -or $Mode -ne 'cycle')) { throw 'Expected Runtime cycle' }
+if (($RunId -or $RuntimeHash) -and (!$RunId -or !$RuntimeHash -or $Mode -notin 'cycle','mixcycle')) { throw 'Expected Runtime cycle' }
 $cred=$GuestCredential
 if (!$cred) { $cred=Get-Credential -Message 'PowerShell Direct: temp-scada-B Windows account' }
 if (!$cred) { throw 'Cancelled' }
@@ -102,7 +102,13 @@ try {
             }
             if ($tcp.Count -ne 1 -or $tcp[0].LocalPort -ne 8725 -or $tcp[0].LocalAddress -ne '127.0.0.1') { throw 'Unexpected Alarm endpoint' }
             'PASS Alarm service loopback'
-            if ($mode -eq 'cycle') {
+            if ($mode -in 'mixon','mixoff') {
+                if (Get-Process -Name banto-scada-desktop,'i8-runtime-*' -ErrorAction SilentlyContinue) { throw 'Close test Runtime first' }
+                Invoke-I8Guest $mode
+                return
+            }
+            if ($mode -in 'cycle','mixcycle') {
+                $prefix=if ($mode -eq 'mixcycle') {'mix'} else {''}
                 $name=if ($run) { "i8-runtime-$run" } else { 'banto-scada-desktop' }
                 $runtime=Get-Process -Name $name
                 if ($expected -and (Get-FileHash -LiteralPath "$dir\$name.exe").Hash -ne $expected) { throw 'Check Runtime hash' }
@@ -113,10 +119,10 @@ try {
                     throw 'Check both Runtime connections'
                 }
                 try {
-                    Invoke-I8Guest 'raise'
+                    Invoke-I8Guest ($prefix+'raise')
                     Start-Sleep -Seconds 30
                 } finally {
-                    Invoke-I8Guest 'clear'
+                    Invoke-I8Guest ($prefix+'clear')
                 }
                 if ($runtime.HasExited) { throw 'Guest Runtime exited' }
                 Get-NetTCPConnection -State Established -LocalPort 18735 -OwningProcess $runtime.Id -RemoteAddress $gateway | Out-Null

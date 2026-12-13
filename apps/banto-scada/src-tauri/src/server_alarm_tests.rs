@@ -101,7 +101,7 @@ impl Terminal {
         self.sounds.extend(commands);
     }
 
-    fn sounds(&mut self) -> Vec<BuzzerCommand> {
+    pub(crate) fn sounds(&mut self) -> Vec<BuzzerCommand> {
         std::mem::take(&mut self.sounds)
     }
 

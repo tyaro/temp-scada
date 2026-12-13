@@ -145,7 +145,8 @@ async fn signal(hub: &Api<'_>, value: bool) {
     assert_eq!(after["expression"], value.to_string());
 }
 async fn history(c: &Client, key: &str, aid: &str) -> Value {
-    let url = format!("{ALARM}/api/v1/alarms/history?alarm={aid}&kind=occurred,returned,acked");
+    let url =
+        format!("{ALARM}/api/v1/alarms/history?alarm={aid}&kind=occurred,returned,acked,autoAcked");
     let data: Value = c
         .get(url)
         .bearer_auth(key)
@@ -185,6 +186,9 @@ pub(super) async fn execute(hub: &Api<'_>, pw: &str, mode: &str) {
     assert!(banto_hub_core::hub_id::is_valid_hub_id(&id));
     let c = hub.c;
     let (v, etag) = current(c, key, &id).await;
+    if mode.starts_with("mix") {
+        return mixed_execute(hub, pw, mode, &id, key, v, etag, &root).await;
+    }
     if mode == "prepare" && valid_version(&v, OLD, ID) {
         let events = history(c, key, ID).await;
         assert!(events
@@ -194,7 +198,7 @@ pub(super) async fn execute(hub: &Api<'_>, pw: &str, mode: &str) {
             .any(|e| e["kind"] == "acked"));
         signal(hub, false).await;
         wait_for(c, key, ID, "returned").await;
-        publish_once(c, pw, &id, Some(etag)).await;
+        publish_once(c, pw, &id, Some(etag), None).await;
     } else {
         assert!(valid_version(&v, PROJECT, TRIP));
     }
@@ -213,19 +217,32 @@ pub(super) async fn execute(hub: &Api<'_>, pw: &str, mode: &str) {
     signal(hub, raise).await;
     wait_for(c, key, TRIP, if raise { "occurred" } else { "returned" }).await;
 }
+fn latest_transition(events: &Value) -> Option<&str> {
+    events
+        .as_array()?
+        .iter()
+        .filter_map(|event| event["kind"].as_str())
+        .find(|kind| matches!(*kind, "occurred" | "returned"))
+}
+
+#[test]
+fn automatic_confirmation_does_not_hide_return_or_new_occurrence() {
+    let mut events = json!([{"kind":"autoAcked"},{"kind":"returned"},{"kind":"occurred"}]);
+    assert_eq!(latest_transition(&events), Some("returned"));
+    events
+        .as_array_mut()
+        .unwrap()
+        .insert(0, json!({"kind":"occurred"}));
+    assert_eq!(latest_transition(&events), Some("occurred"));
+    assert_eq!(latest_transition(&json!([{"kind":"acked"}])), None);
+}
+
 async fn wait_for(c: &Client, key: &str, aid: &str, kind: &str) {
     for _ in 0..35 {
         let events = history(c, key, aid).await;
-        if let Some(event) = events
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|e| e["kind"] != "acked")
-        {
-            if event["kind"] == kind {
-                println!("PASS history {kind}");
-                return;
-            }
+        if latest_transition(&events) == Some(kind) {
+            println!("PASS history {kind}");
+            return;
         }
         tokio::time::sleep(Duration::from_millis(400)).await;
     }
@@ -429,4 +446,204 @@ fn viewer_has_no_personal_id() {
     assert!(matches_ack(&rows, None, "peer"));
     rows[0]["actor_scada_id"] = json!("somebody");
     assert!(!matches_ack(&rows, None, "peer"));
+}
+
+const MODES: [(&str, &str, &str); 4] = [
+    (TRIP, "I8 Trip", "manual"),
+    (
+        "01a80000-0000-7000-8000-000000000009",
+        "I8 Manual",
+        "manual",
+    ),
+    (
+        "01a80000-0000-7000-8000-000000000010",
+        "I8 Auto",
+        "autoOnReturn",
+    ),
+    ("01a80000-0000-7000-8000-000000000011", "I8 No ACK", "none"),
+];
+fn modes() -> Value {
+    Value::Array(
+        MODES
+            .iter()
+            .map(|(id, name, mode)| {
+                let mut d = definitions(id)[0].clone();
+                d["name"] = json!(name);
+                d["ackMode"] = json!(mode);
+                d
+            })
+            .collect(),
+    )
+}
+pub(super) fn mixed_project() -> String {
+    let mut data: Value = serde_json::from_str(&active_peer_project()).unwrap();
+    data["manifest"]["projectRevision"] = json!(2);
+    data["alarms"]["definitions"] = modes();
+    data["alarms"]["definitions"][0]["ackOnSilence"] = json!(true);
+    data["screens"][0]["objects"][3]["shape"]["text"] =
+        json!("本体でブザー停止。復帰後、VM で I8 Manual のみ ACK。");
+    let text = data.to_string();
+    let p = scada_model::Project::from_json(&text).unwrap();
+    assert_eq!(p.revision(), 2);
+    assert_eq!(
+        json!(
+            scada_server::alarm_sending_list(&data["alarms"]["definitions"])
+                .unwrap()
+                .definitions
+        ),
+        modes()
+    );
+    text
+}
+fn mixed_version(v: &Value) -> bool {
+    let list = modes();
+    v["project_id"] == PROJECT
+        && v["revision"] == 2
+        && v["definitions"] == list
+        && v["hash"] == scada_server::alarm_definitions_hash(list.as_array().unwrap()).unwrap()
+}
+pub(super) async fn put_modes(
+    alarm: &Api<'_>,
+    id: &str,
+    etag: reqwest::header::HeaderValue,
+    enable: bool,
+) {
+    let (revision, list) = if enable {
+        (2, modes())
+    } else {
+        (1, definitions(TRIP))
+    };
+    let hash = scada_server::alarm_definitions_hash(list.as_array().unwrap()).unwrap();
+    call(
+        "mixed definitions",
+        alarm
+            .c
+            .put(format!("{ALARM}/api/v1/definitions/{id}"))
+            .bearer_auth(&alarm.token)
+            .header("If-Match", etag)
+            .json(
+                &json!({"project_id":PROJECT,"revision":revision,"hash":hash,"definitions":list}),
+            ),
+    )
+    .await;
+}
+async fn mixed_execute(
+    hub: &Api<'_>,
+    pw: &str,
+    mode: &str,
+    id: &str,
+    key: &str,
+    v: Value,
+    etag: reqwest::header::HeaderValue,
+    root: &Path,
+) {
+    let file = root.join("I8-mixed.project.json");
+    assert_eq!(fs::read(root.join(FILE)).unwrap(), project().as_bytes());
+    let data = mixed_project();
+    let c = hub.c;
+    if mode == "mixon" {
+        assert!(valid_version(&v, PROJECT, TRIP));
+        let calc = reserved_calc(
+            &call(
+                "connections",
+                c.get(format!("{HUB}/api/plc-connections"))
+                    .bearer_auth(&hub.token),
+            )
+            .await,
+        )
+        .unwrap();
+        let groups = call(
+            "groups",
+            c.get(format!("{HUB}/api/collection-groups"))
+                .bearer_auth(&hub.token),
+        )
+        .await;
+        let tags = call(
+            "tags",
+            c.get(format!("{HUB}/api/tags")).bearer_auth(&hub.token),
+        )
+        .await;
+        assert_eq!(checked_tag(&tags, calc, &groups)["expression"], "false");
+        fs::File::create_new(&file)
+            .unwrap()
+            .write_all(data.as_bytes())
+            .unwrap();
+        publish_once(c, pw, id, None, Some((etag, true))).await;
+        assert!(mixed_version(&current(c, key, id).await.0));
+        println!("PASS mixed definitions applied");
+        return;
+    }
+    assert_eq!(fs::read(&file).unwrap(), data.as_bytes());
+    if mode == "mixoff" {
+        if mixed_version(&v) {
+            signal(hub, false).await;
+            publish_once(c, pw, id, None, Some((etag, false))).await;
+        }
+        assert!(valid_version(&current(c, key, id).await.0, PROJECT, TRIP));
+        fs::remove_file(file).unwrap();
+        println!("PASS original definitions restored");
+        return;
+    }
+    assert!(mixed_version(&v));
+    let raise = mode == "mixraise";
+    signal(hub, raise).await;
+    for (aid, _, _) in MODES {
+        wait_for(c, key, aid, if raise { "occurred" } else { "returned" }).await;
+    }
+}
+pub(super) async fn audit_mixed(label: &str) {
+    let c = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let secret = alarm_key(&scada_host::local_data_dir().unwrap());
+    let server = format!("SCADA server {}", std::env::var("COMPUTERNAME").unwrap());
+    let mut start = 0;
+    for (index, (aid, _, _)) in MODES.iter().enumerate() {
+        let events = history(&c, secret.expose(), aid).await;
+        let rows = events.as_array().unwrap();
+        let n = if index == 3 { 2 } else { 3 };
+        let round = &rows[..n];
+        assert!(round.iter().all(|e| e["alarm_id"] == *aid
+            && e["occurrence"].as_str().is_some()
+            && e["occurrence"] == round[0]["occurrence"]));
+        assert!(round
+            .windows(2)
+            .all(|p| p[0]["seq"].as_u64().unwrap() > p[1]["seq"].as_u64().unwrap()));
+        if index == 0 {
+            start = round[2]["seq"].as_u64().unwrap();
+        } else {
+            assert!(round[0]["seq"].as_u64().unwrap() > start);
+        }
+        match index {
+            0 => assert!(check_round(round, None, label, true)),
+            1 => assert!(check_round(round, None, &server, false)),
+            2 => assert_eq!(
+                round
+                    .iter()
+                    .map(|e| e["kind"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                ["autoAcked", "returned", "occurred"]
+            ),
+            _ => assert_eq!(
+                round
+                    .iter()
+                    .map(|e| e["kind"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                ["returned", "occurred"]
+            ),
+        }
+        println!("PASS mixed row {index}");
+    }
+    println!("PASS mixed history");
+}
+#[test]
+fn mixed_contract() {
+    let _ = mixed_project();
+    banto_alarm_server_core::definitions::parse_definitions(modes().as_array().unwrap()).unwrap();
+    assert!(!mixed_version(
+        &json!({"project_id":PROJECT,"revision":2,"definitions":modes(),"hash":"bad"})
+    ));
 }

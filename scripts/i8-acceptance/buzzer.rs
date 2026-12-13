@@ -11,7 +11,7 @@ impl BuzzerTerminal {
     async fn until(
         &mut self,
         stream: &mut impl AlarmEvents,
-        expected: &[(bool, bool); 2],
+        expected: &[(bool, bool); 4],
     ) -> runtime_mirror::ViewMirror {
         tokio::time::timeout(WAIT, async {
             loop {
@@ -22,12 +22,16 @@ impl BuzzerTerminal {
                     .expect("alarm feed ended"));
                 assert!(!outcome.resubscribe);
                 if let Some(view) = self.feed.view() {
-                    if [ALARM, MANUAL].iter().zip(expected).all(|(id, state)| {
-                        view.conditions.iter().any(|r| {
-                            r.condition.id == *id
-                                && (r.condition.active, r.condition.acked) == *state
+                    if [ALARM, MANUAL, AUTO, NO_ACK]
+                        .iter()
+                        .zip(expected)
+                        .all(|(id, state)| {
+                            view.conditions.iter().any(|r| {
+                                r.condition.id == *id
+                                    && (r.condition.active, r.condition.acked) == *state
+                            })
                         })
-                    }) {
+                    {
                         return view;
                     }
                 }
@@ -38,6 +42,8 @@ impl BuzzerTerminal {
     }
 }
 
+const AUTO: &str = "alarm-auto";
+const NO_ACK: &str = "alarm-none";
 const MANUAL: &str = "alarm-manual";
 
 async fn mixed_buzzer(
@@ -72,7 +78,15 @@ async fn mixed_buzzer(
     linked["ackOnSilence"] = json!(true);
     manual["id"] = json!(MANUAL);
     manual["name"] = json!("手動確認");
-    let sent = scada_server::alarm_sending_list(&json!([linked, manual])).unwrap();
+    let mut auto = manual.clone();
+    auto["id"] = json!(AUTO);
+    auto["name"] = json!("自動復旧");
+    auto["ackMode"] = json!("autoOnReturn");
+    let mut none = manual.clone();
+    none["id"] = json!(NO_ACK);
+    none["name"] = json!("ACK不要");
+    none["ackMode"] = json!("none");
+    let sent = scada_server::alarm_sending_list(&json!([linked, manual, auto, none])).unwrap();
     editor
         .alarm_definitions_put(
             &AlarmDefinitionsPut {
@@ -94,18 +108,21 @@ async fn mixed_buzzer(
     let mut right = b.alarms().await.unwrap();
     let mut local = BuzzerTerminal::default();
     let mut peer = BuzzerTerminal::default();
-    let normal = [(false, true); 2];
+    let normal = [(false, true); 4];
     local.until(&mut left, &normal).await;
     peer.until(&mut right, &normal).await;
     plant.plc_at(T_ON);
-    let raised = [(true, false); 2];
+    let raised = [(true, false), (true, false), (true, false), (true, true)];
     let view = local.until(&mut left, &raised).await;
     peer.until(&mut right, &raised).await;
     assert_eq!(
         (local.buzzer.status(), peer.buzzer.status()),
         (Ringing, Ringing)
     );
-    local.buzzer.silence();
+    use scada_host::alarm_buzzer::BuzzerCommand::{Loop, Stop};
+    assert_eq!(local.sounds(), vec![Loop]);
+    assert_eq!(peer.sounds(), vec![Loop]);
+    assert_eq!(local.buzzer.silence(), vec![Stop]);
     assert_eq!(
         (local.buzzer.status(), peer.buzzer.status()),
         (Silenced, Ringing)
@@ -131,7 +148,7 @@ async fn mixed_buzzer(
     };
     let result = a.desktop_ack(&ack(linked.clone()), None).await.unwrap();
     assert_eq!(result.results[0].result, AlarmAckOutcome::Accepted);
-    let partial = [(true, true), (true, false)];
+    let partial = [(true, true), (true, false), (true, false), (true, true)];
     local.until(&mut left, &partial).await;
     peer.until(&mut right, &partial).await;
     assert_eq!(
@@ -139,7 +156,7 @@ async fn mixed_buzzer(
         (Silenced, Ringing)
     );
     plant.plc_at(T_OFF);
-    let returned = [(false, true), (false, false)];
+    let returned = [(false, true), (false, false), (false, true), (false, true)];
     local.until(&mut left, &returned).await;
     peer.until(&mut right, &returned).await;
     assert_eq!(
@@ -150,6 +167,9 @@ async fn mixed_buzzer(
     assert_eq!(result.results[0].result, AlarmAckOutcome::Accepted);
     local.until(&mut left, &normal).await;
     peer.until(&mut right, &normal).await;
+    // Include intermediate playback commands even if both end up quiet.
+    assert_eq!(local.sounds(), vec![]);
+    assert_eq!(peer.sounds(), vec![Stop]);
     for client in [a, b] {
         let history = client
             .alarm_history(&AlarmHistoryQuery::default())

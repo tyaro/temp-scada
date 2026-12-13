@@ -244,6 +244,7 @@ async fn publish_once(
     pw: &str,
     id: &str,
     takeover: Option<reqwest::header::HeaderValue>,
+    mixed: Option<(reqwest::header::HeaderValue, bool)>,
 ) {
     use futures_util::FutureExt;
     let hub = Api::login(c, HUB, pw).await;
@@ -278,7 +279,9 @@ async fn publish_once(
     .await;
     let result = std::panic::AssertUnwindSafe(async {
         let alarm = Api::login(c, ALARM, pw).await;
-        if let Some(tag) = takeover {
+        if let Some((tag, enable)) = mixed {
+            runtime_guest::put_modes(&alarm, id, tag, enable).await;
+        } else if let Some(tag) = takeover {
             runtime_guest::takeover(&alarm, id, tag).await;
         } else {
             publish(&alarm, id).await;
@@ -440,7 +443,17 @@ async fn run() {
     }
     assert!(matches!(
         mode.as_str(),
-        "setup" | "ack" | "resume" | "verify" | "prepare" | "raise" | "clear"
+        "setup"
+            | "ack"
+            | "resume"
+            | "verify"
+            | "mixon"
+            | "mixoff"
+            | "mixraise"
+            | "mixclear"
+            | "prepare"
+            | "raise"
+            | "clear"
     ));
     assert_ne!(
         std::env::var("COMPUTERNAME").unwrap().to_uppercase(),
@@ -472,7 +485,10 @@ async fn run() {
     let pw = pw.trim_end_matches(['\r', '\n']);
     assert!(!pw.is_empty());
     let hub = Api::login(&c, HUB, pw).await;
-    if matches!(mode.as_str(), "prepare" | "raise" | "clear") {
+    if matches!(
+        mode.as_str(),
+        "mixon" | "mixoff" | "mixraise" | "mixclear" | "prepare" | "raise" | "clear"
+    ) {
         return runtime_guest::execute(&hub, pw, &mode).await;
     }
     if mode == "setup" {
@@ -550,7 +566,7 @@ async fn run() {
     assert_eq!(saved.alarm_source, scada_server::AlarmSource::AlarmServer);
     println!("PASS stored keys");
     if mode != "verify" {
-        publish_once(&c, pw, &id, None).await;
+        publish_once(&c, pw, &id, None, None).await;
     }
     let done = tokio::time::timeout(Duration::from_secs(65), test(&core, pw, &id)).await;
     core.stop();

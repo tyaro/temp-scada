@@ -58,7 +58,9 @@ pub(super) async fn run(mode: &str) {
         fs::create_dir(&base).unwrap();
         fs::write(
             base.join("I8-runtime.project.json"),
-            if args.get(7).is_some_and(|v| v == "active") {
+            if args.get(7).is_some_and(|v| v == "mixed") {
+                runtime_guest::mixed_project()
+            } else if args.get(7).is_some_and(|v| v == "active") {
                 runtime_guest::active_peer_project()
             } else {
                 runtime_guest::project()
@@ -109,7 +111,9 @@ pub(super) async fn run(mode: &str) {
     let backup = state.with_extension("identity");
     if mode == "audit" {
         assert_eq!(viewer, backup.exists());
-        if args.get(5).is_some_and(|a| a == "dual" || a == "active") {
+        if args.get(5).is_some_and(|a| a == "mixed") {
+            runtime_guest::audit_mixed(&label).await;
+        } else if args.get(5).is_some_and(|a| a == "dual" || a == "active") {
             runtime_guest::audit_dual(&label, args[5] == "active").await;
         } else {
             runtime_guest::audit(&label, viewer).await;
