@@ -117,8 +117,11 @@ fn ack_of(connection_id: AlarmConnectionId) -> AlarmAckRequest {
 /// Neither secret in an error's text or `Debug`.
 fn tells_no_secret(error: &ServerError) {
     let told = format!("{error} {error:?} {}", json!(error.clone().into_body()));
-    assert!(!told.contains(SESSION_TOKEN), "{told}");
-    assert!(!told.contains(PASSWORD), "{told}");
+    assert!(
+        !told.contains(SESSION_TOKEN),
+        "error exposed a session token"
+    );
+    assert!(!told.contains(PASSWORD), "error exposed a password");
 }
 
 /// Neither secret in any file under `dir` (the server's profile: its
@@ -194,7 +197,7 @@ async fn a_wrong_password_and_a_lockout_are_told_apart_and_not_retried(way: Way)
     fake.answer(
         LOGIN,
         200,
-        json!({ "success": false, "error": "invalid credentials" }),
+        json!({ "success": false, "error": format!("invalid credentials: {PASSWORD}") }),
     );
     let error = client
         .alarm_login(&login_request(connection))
@@ -206,7 +209,7 @@ async fn a_wrong_password_and_a_lockout_are_told_apart_and_not_retried(way: Way)
     fake.answer(
         LOGIN,
         429,
-        json!({ "kind": "too_many_requests", "message": "locked" }),
+        json!({ "kind": "too_many_requests", "message": format!("locked: {PASSWORD} {SESSION_TOKEN}") }),
     );
     let error = client
         .alarm_login(&login_request(connection))
@@ -215,7 +218,19 @@ async fn a_wrong_password_and_a_lockout_are_told_apart_and_not_retried(way: Way)
     assert_eq!(error.code, ErrorCode::AlarmLoginLocked);
     tells_no_secret(&error);
 
-    assert_eq!(fake.relayed_to(LOGIN).len(), 2, "each sent once");
+    fake.answer(
+        LOGIN,
+        500,
+        json!({ "kind": "internal", "message": format!("login: {PASSWORD}") }),
+    );
+    let error = client
+        .alarm_login(&login_request(connection))
+        .await
+        .expect_err("500");
+    assert_eq!(error.code, ErrorCode::AlarmRejected);
+    assert_eq!(error.upstream.as_ref().map(|u| u.status), Some(500));
+    tells_no_secret(&error);
+    assert_eq!(fake.relayed_to(LOGIN).len(), 3, "each sent once");
     assert!(fake.relayed_to(IDENTITY).is_empty());
 
     let error = client
@@ -229,7 +244,7 @@ async fn a_wrong_password_and_a_lockout_are_told_apart_and_not_retried(way: Way)
     assert_eq!(error.code, ErrorCode::InvalidRequest);
     assert_eq!(
         fake.relayed_to(LOGIN).len(),
-        2,
+        3,
         "an empty password is not sent"
     );
 }
@@ -361,6 +376,23 @@ async fn a_403_of_the_ack_is_permission_denied(way: Way) {
         .expect_err("400");
     assert_eq!(error.code, ErrorCode::AlarmRejected);
     assert_eq!(error.upstream.as_ref().map(|u| u.status), Some(400));
+    assert_eq!(
+        error.upstream.as_ref().unwrap().body["message"],
+        "unknown field"
+    );
+
+    fake.answer(
+        ACK,
+        400,
+        json!({ "kind": "bad_request", "message": "invalid request", "nested": [{"reflected": SESSION_TOKEN}] }),
+    );
+    let error = client
+        .alarm_ack(&ack_of(login.connection_id), &login.token)
+        .await
+        .expect_err("400");
+    assert_eq!(error.code, ErrorCode::AlarmRejected);
+    assert_eq!(error.upstream.as_ref().map(|u| u.status), Some(400));
+    tells_no_secret(&error);
 }
 
 two_ways!(a_stale_connection_id_sends_no_ack_and_no_logout);

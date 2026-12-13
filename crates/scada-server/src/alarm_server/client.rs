@@ -140,6 +140,10 @@ const BANTO_CLIENT: &str = "banto";
 pub struct AlarmSessionToken(String);
 
 impl AlarmSessionToken {
+    pub(super) fn as_str(&self) -> &str {
+        &self.0
+    }
+
     pub(crate) fn is_scada(&self) -> bool {
         self.0.starts_with("scada_")
     }
