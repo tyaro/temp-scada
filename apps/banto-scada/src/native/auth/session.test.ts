@@ -9,6 +9,7 @@ import {
 import {
   AuthSession,
   canEditSettings,
+  canRequestScadaAck,
   canManageUsers,
   canTransition,
   needsAdminAccount,
@@ -475,10 +476,10 @@ describe("user management commands", () => {
       id: 1,
       displayName: "運転員A",
       role: "editor",
-      permissions: ["equipment.operate"],
+      permissions: ["scada.equipment.operate"],
     });
     expect((await client.usersList())[0]?.permissions).toEqual([
-      "equipment.operate",
+      "scada.equipment.operate",
     ]);
     await client.usersResetPassword(1, "pw-2");
     expect(host.calls.at(-1)?.args).toEqual({ id: 1, newPassword: "pw-2" });
@@ -505,4 +506,36 @@ describe("user management commands", () => {
     await session.refresh();
     expect(session.view).toMatchObject({ status: "ready", session: null });
   });
+});
+
+it("limits SCADA ACK prompts to eligible accounts and signed-out selection", () => {
+  const phase = {
+    phase: "operational" as const,
+    authDisabled: false,
+    hasAdmin: true,
+    sharedIdentity: true,
+  };
+  const ready = { status: "ready" as const, phase };
+  expect(canRequestScadaAck({ ...ready, session: null })).toBe(true);
+  expect(canRequestScadaAck({ status: "loading" })).toBe(false);
+  for (const role of ["admin", "editor", "viewer", undefined] as const) {
+    for (const alarmAck of [true, false, undefined]) {
+      const identity = {
+        id: "user",
+        name: "name",
+        role: role ?? "guest",
+        alarmAck,
+      };
+      expect(
+        canRequestScadaAck({
+          ...ready,
+          session: { identity, role, kind: "account" },
+        }),
+      ).toBe(
+        role === "admin" ||
+          role === "editor" ||
+          (role === "viewer" && alarmAck === true),
+      );
+    }
+  }
 });

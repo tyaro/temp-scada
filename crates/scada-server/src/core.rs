@@ -77,7 +77,7 @@ impl ServerConfig {
 /// The running core. Dropping it stops it, like [`ServerCore::stop`].
 #[derive(Debug)]
 pub struct ServerCore {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     // Released after `shared` is marked stopped (see `stop`).
     lock: Option<ProfileLock>,
 }
@@ -124,6 +124,9 @@ pub(crate) struct Shared {
     values: ValuesHub,
     // The alarm server's connection setting (none: `not_configured`) and
     // the mirror that follows it and the link's `hub_id` (#480 P6b-1b).
+    pub(crate) browser_view: std::sync::OnceLock<crate::browser_view::BrowserView>,
+    browser_revision: std::sync::atomic::AtomicU64,
+    pub(crate) ack_access: crate::ack_access::Access,
     alarm_setting: watch::Sender<Option<AlarmConnection>>,
     alarms: Mutex<AlarmSlot>,
     // The stored alarm setting's key store; its file and keys are changed
@@ -226,6 +229,9 @@ impl ServerCore {
             hub_writer: WriterSlot::default(),
             hub: HubSide::default(),
             values: ValuesHub::new(config.values_grace, hub_read::initial_link()),
+            browser_view: Default::default(),
+            browser_revision: Default::default(),
+            ack_access: Default::default(),
             alarm_setting: watch::channel(None).0,
             alarms: Mutex::default(),
             alarm_store: Mutex::default(),
@@ -360,7 +366,7 @@ impl ServerCore {
         caller: &Caller,
         request: WriteRequest,
     ) -> Result<WriteResult, ServerError> {
-        relay::relay_write(Arc::clone(&self.shared), caller, request).await
+        relay::relay_write(Arc::clone(&self.shared), caller, request, None).await
     }
 
     /// Sets the server's Hub writer (S9b-5b makes it from the server's
@@ -714,6 +720,26 @@ impl ServerCore {
         *self.shared.listen.lock().unwrap_or_else(|e| e.into_inner()) = urls;
     }
 
+    /// Local configuration only. A read error must never grant anonymous access.
+    pub fn browser_mode(&self) -> Result<crate::BrowserMode, ServerError> {
+        self.shared.browser_mode()
+    }
+
+    pub fn set_browser_mode(
+        &self,
+        service: ServiceId,
+        mode: crate::BrowserMode,
+    ) -> Result<(), ServerError> {
+        self.shared.commissioning_only()?;
+        let _lan = self.shared.open_lan()?;
+        if service != self.service_id() {
+            return Err(ServerError::new(ErrorCode::WrongService, "server changed"));
+        }
+        crate::browser_mode::save(self.shared.profile.dir(), service, mode)?;
+        self.shared.browser_revision.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
     /// The LAN listener's setting (off unless enabled, design §3-5).
     pub fn lan_listen(&self) -> Result<LanListen, ServerError> {
         self.shared.lan_listen()
@@ -874,7 +900,11 @@ impl Shared {
     fn revoke_terminal(&self, id: TerminalId) -> Result<crate::Revocation, ServerError> {
         let mut desk = self.open_desk()?;
         let mut registry = self.open_terminals()?;
-        desk.book.revoke(&mut registry, id)
+        let result = desk.book.revoke(&mut registry, id);
+        if !registry.is_active(id) {
+            self.ack_access.forget(id);
+        }
+        result
     }
 
     fn pairings(&self) -> Result<Vec<PendingPairing>, ServerError> {
@@ -911,12 +941,22 @@ impl Shared {
         route: PairingRoute,
         request: &PairingStart,
     ) -> Result<PairingStarted, ServerError> {
+        if !matches!(route, PairingRoute::Browser(_))
+            && request.terminal_name.trim_start().starts_with("[Web]")
+        {
+            return Err(ServerError::new(
+                ErrorCode::InvalidRequest,
+                "reserved browser terminal prefix",
+            ));
+        }
         let peer = match route {
             PairingRoute::Loopback => Peer {
+                browser: false,
                 addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
                 fingerprint: LOOPBACK_FINGERPRINT,
             },
-            PairingRoute::Lan(addr) => Peer {
+            PairingRoute::Lan(addr) | PairingRoute::Browser(addr) => Peer {
+                browser: matches!(route, PairingRoute::Browser(_)),
                 addr,
                 fingerprint: *self
                     .lan_certificate_fingerprint()?
@@ -1026,6 +1066,31 @@ impl Shared {
         });
     }
 
+    pub(crate) fn browser_terminal(&self, key: &str) -> Result<(TerminalId, String), ServerError> {
+        self.open_terminals()?.authenticate_browser(key)
+    }
+
+    pub(crate) fn browser_mode(&self) -> Result<crate::BrowserMode, ServerError> {
+        Ok(self.browser_policy()?.0)
+    }
+
+    pub(crate) fn browser_policy(&self) -> Result<(crate::BrowserMode, u64), ServerError> {
+        let _lan = self.open_lan()?;
+        Ok((
+            crate::browser_mode::load(self.profile.dir(), self.profile.service_id())?,
+            self.browser_revision.load(Ordering::Relaxed),
+        ))
+    }
+
+    pub(crate) fn browser_alarms(&self) -> Result<Option<crate::MirrorSnapshot>, ServerError> {
+        self.running()?;
+        Ok(self
+            .alarm_mirror()?
+            .mirror
+            .as_ref()
+            .and_then(|m| m.current_snapshot()))
+    }
+
     pub(crate) fn authenticate(&self, key: &str) -> Result<TerminalId, ServerError> {
         self.open_terminals()?.authenticate(key)
     }
@@ -1034,12 +1099,42 @@ impl Shared {
         self.lock_terminals().is_active(id)
     }
 
+    pub(crate) fn embedded_ack_name(&self) -> String {
+        let name = std::env::var("COMPUTERNAME")
+            .ok()
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 40
+                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+            .unwrap_or_else(|| self.profile.service_id().to_string());
+        format!("SCADA server {name}")
+    }
+
+    pub(crate) fn ack_terminal(&self, id: TerminalId) -> Result<String, ServerError> {
+        self.open_terminals()?
+            .list()
+            .into_iter()
+            .find(|t| t.id == id && t.revoked_at_ms.is_none() && t.connections > 0)
+            .map(|t| t.name)
+            .ok_or_else(crate::terminals::unknown_terminal)
+    }
+
     pub(crate) fn connect_terminal(&self, id: TerminalId) {
         self.lock_terminals().connect(id);
     }
 
     pub(crate) fn disconnect_terminal(&self, id: TerminalId) {
-        self.lock_terminals().disconnect(id);
+        let mut registry = self.lock_terminals();
+        registry.disconnect(id);
+        if self.ack_access.enabled()
+            && !registry
+                .list()
+                .iter()
+                .any(|t| t.id == id && t.connections > 0)
+        {
+            self.ack_access.forget(id);
+        }
     }
 
     pub(crate) fn revocations(&self) -> watch::Receiver<u64> {
@@ -1118,7 +1213,9 @@ impl Shared {
         Ok(fingerprint)
     }
 
-    fn lan_certificate_fingerprint(&self) -> Result<Option<CertificateFingerprint>, ServerError> {
+    pub(crate) fn lan_certificate_fingerprint(
+        &self,
+    ) -> Result<Option<CertificateFingerprint>, ServerError> {
         let mut lan = self.open_lan()?;
         Ok(self
             .lan_identity(&mut lan, false)?
@@ -1398,11 +1495,20 @@ impl Shared {
                 self.hub.hub_id_watch(),
                 timing,
             );
+            mirror.set_scada_ack(self.ack_access.enabled());
             mirror.set_source(slot.source);
             mirror.set_provisional_gate(slot.provisional_gate.clone());
             slot.mirror = Some(mirror);
         }
         Ok(slot)
+    }
+
+    // With a Tokio runtime ServerCore::start creates the mirror before the
+    // host installs its policy. A lazy mirror reads the policy at creation.
+    pub(crate) fn refresh_scada_ack(&self) {
+        if let Some(mirror) = &self.lock_alarms().mirror {
+            mirror.set_scada_ack(self.ack_access.enabled());
+        }
     }
 
     /// The stored alarm source, carried by the mirror's state from now

@@ -10,7 +10,7 @@
 
   /**
    * 警報サーバーへのログインの小窓（§6.1。一覧の窓と定義の作業タブが使う）。
-   * パスワードは開いたときの接続（`connectionId`）の警報サーバーにだけ送る。接続が
+   * I8 の ACK は SCADA の共通認証、定義の適用と P6b は警報サーバーで照合する。接続が
    * 変われば呼ぶ側が閉じる。ログインの後に ACK・適用を自動で送らない。
    */
   let {
@@ -54,7 +54,7 @@
     loginIssue = null;
   });
 
-  async function submit(event: SubmitEvent) {
+  async function submit(event: Event) {
     event.preventDefault();
     if (!port || loginBusy) return;
     const connection = connectionId;
@@ -81,10 +81,15 @@
   }
 </script>
 
-<Modal {open} title="警報サーバーへのログイン" width="420px" {onclose}>
+<Modal
+  {open}
+  title={need === "scada" ? "SCADA の確認者" : "警報サーバーへのログイン"}
+  width="420px"
+  {onclose}
+>
   <form class="alarm-login" data-alarm-login onsubmit={submit}>
     <p>{@render children()}</p>
-    <label class="banto-field"
+    <label class="banto-field banto-field--stacked"
       ><span class="banto-field-label">利用者名</span><input
         class="banto-field-control"
         autocomplete="username"
@@ -92,7 +97,7 @@
         disabled={loginBusy}
       /></label
     >
-    <label class="banto-field"
+    <label class="banto-field banto-field--stacked"
       ><span class="banto-field-label">パスワード</span><input
         class="banto-field-control"
         type="password"
@@ -108,6 +113,7 @@
         disabled={loginBusy || !loginUser.trim() || !loginPassword}
         >ログイン</button
       >
+
       <button type="button" disabled={loginBusy} onclick={onclose}
         >キャンセル</button
       >

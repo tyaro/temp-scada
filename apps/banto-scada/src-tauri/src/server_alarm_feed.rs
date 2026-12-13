@@ -26,7 +26,9 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use crate::alarm::AlarmState;
 use crate::alarm_gate::{self, GateStatus, ProvisionalGateState};
 use crate::server::ServerHost;
-use crate::server_alarm::{Awaiting, BuzzerStep, Outcome, ServerAlarmFeed, ViewMirror};
+use crate::server_alarm::{
+    only_gate_changed, Awaiting, BuzzerStep, Outcome, ServerAlarmFeed, ViewMirror,
+};
 use crate::server_alarm_session::{ServerAlarmSessionState, SESSION_EVENT};
 
 pub const CHANGED_EVENT: &str = "server_alarm_changed";
@@ -43,6 +45,8 @@ const RETRY_MAX: Duration = Duration::from_secs(30);
 #[derive(Debug, Default)]
 struct Inner {
     feed: ServerAlarmFeed,
+    // Origin of the actual subscription, independent of the server's mirror.
+    embedded: bool,
     /// The subscription is open (its snapshot may still be awaited: an open
     /// stream alone does not make the mirror current).
     connected: bool,
@@ -76,6 +80,8 @@ pub struct ServerAlarmSnapshot {
     pub status: Option<MirrorStatus>,
     /// This terminal's subscription is open.
     pub connected: bool,
+    /// This in-process client has no terminal registration for SCADA ACK.
+    pub embedded: bool,
     /// The kept mirror is this open subscription's: its snapshot was
     /// applied (the server's own `status.current` still applies).
     pub current: bool,
@@ -106,6 +112,8 @@ struct Buzzer {
 
 impl Buzzer {
     fn run(&mut self, step: BuzzerStep, inner: &Mutex<Inner>) {
+        #[cfg(feature = "i8-buzzer-trace")]
+        crate::buzzer::trace(format_args!("before={:?} {step:?}", self.driver.status()));
         match step {
             BuzzerStep::Sync { session, seq, rows } => {
                 self.driver.sync_rows(self.token, &session, seq, rows);
@@ -126,6 +134,8 @@ impl Buzzer {
             }
             BuzzerStep::Stop => self.token = self.driver.begin(),
         }
+        #[cfg(feature = "i8-buzzer-trace")]
+        crate::buzzer::trace(format_args!("after={:?}", self.driver.status()));
     }
 }
 
@@ -162,7 +172,10 @@ async fn run<R: Runtime>(
     let mut delay = RETRY_FIRST;
     loop {
         let opened = match app.state::<ServerHost>().client().await {
-            Ok(client) => client.alarms().await,
+            Ok(client) => {
+                let embedded = !matches!(&client, scada_server::TerminalClient::Shared(_));
+                client.alarms().await.map(|stream| (stream, embedded))
+            }
             Err(error) => Err(error),
         };
         let mut again_now = false;
@@ -172,9 +185,10 @@ async fn run<R: Runtime>(
                 state.connected = false;
                 state.error = Some(error.code.as_str().to_owned());
             }
-            Ok(mut alarms) => {
+            Ok((mut alarms, embedded)) => {
                 {
                     let mut state = lock(&inner);
+                    state.embedded = embedded;
                     state.connected = true;
                     state.error = None;
                 }
@@ -250,17 +264,6 @@ fn handle<R: Runtime>(
     resubscribe
 }
 
-/// `new` differs from `old` in the delivered gate only (P6b-5c).
-pub(crate) fn only_gate_changed(old: Option<&MirrorStatus>, new: &MirrorStatus) -> bool {
-    old.is_some_and(|old| {
-        old.provisional_gate != new.provisional_gate
-            && MirrorStatus {
-                provisional_gate: new.provisional_gate.clone(),
-                ..old.clone()
-            } == *new
-    })
-}
-
 fn deliver<R: Runtime>(
     app: &AppHandle<R>,
     outcome: Outcome,
@@ -301,6 +304,7 @@ pub fn server_alarm_snapshot(
         source: state.feed.source(),
         status: state.feed.status().cloned(),
         connected: state.connected,
+        embedded: state.embedded,
         current: state.connected && state.feed.awaiting().is_none(),
         awaiting: state.feed.awaiting(),
         error: state.error.clone(),
@@ -334,5 +338,7 @@ pub async fn server_alarm_history(
 /// the server or the alarm server.
 #[tauri::command]
 pub fn server_alarm_buzzer_silence(alarm: State<'_, AlarmState>) -> Result<BuzzerStatus, String> {
+    #[cfg(feature = "i8-buzzer-trace")]
+    crate::buzzer::trace(format_args!("operator silence"));
     Ok(alarm.get()?.server_buzzer().silence())
 }

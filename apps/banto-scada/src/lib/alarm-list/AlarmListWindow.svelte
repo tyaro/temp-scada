@@ -61,8 +61,11 @@
     onrefresh,
     focusFallback,
     onopensettings,
+    onstopbuzzer,
     gate,
     sharedProvisional = false,
+    allowScadaAck = false,
+    ackGeneration,
   }: {
     open: boolean;
     snapshot: AlarmSnapshot | null;
@@ -79,6 +82,9 @@
     focusFallback?: () => HTMLElement | null | undefined;
     /** 「端末設定」（警報の端末設定の窓を開く）。host が無ければ押せない。 */
     onopensettings?: () => void;
+    onstopbuzzer: (
+      session: import("../alarm-server-session").AlarmServerSession | null,
+    ) => Promise<string | null>;
     /** この端末の暫定 Engine の扱いと「確かめ直す」（#480 P6b-5b）。 */
     gate?: ProvisionalGateState;
     /**
@@ -86,6 +92,8 @@
      * 確認してください」と出す。
      */
     sharedProvisional?: boolean;
+    allowScadaAck?: boolean;
+    ackGeneration?: number;
   } = $props();
   const settingsReason = $derived(alarmSettingsEntryReason(feed));
   const soundNotice = $derived(alarmSoundFallbackNotice(snapshot?.buzzerSound));
@@ -118,7 +126,21 @@
    * 送る（接続が変われば小窓を閉じる。#548 Codex）。
    */
   let loginConnection = $state<string | null>(null);
-  const ackStep = $derived(alarmAckStep(sessionPort, session));
+  const scadaAck = $derived(snapshot?.server?.scadaAck === true);
+  const ackStep = $derived(
+    scadaAck && (!allowScadaAck || (ackGeneration !== undefined && !!session))
+      ? "denied"
+      : scadaAck && !session
+        ? "send"
+        : alarmAckStep(sessionPort, session),
+  );
+  $effect(() => {
+    if (ackStep === "denied" || (scadaAck && ackGeneration !== undefined)) {
+      loginOpen = false;
+      loginConnection = null;
+      selected = new Map();
+    }
+  });
 
   function openLogin() {
     if (!shownConnection) {
@@ -160,19 +182,34 @@
    * 表示中の履歴の照会先（feed と監視中の Project）。host は監視中の Project の DB を
    * 照会するので、照会先が変われば行・カーソルを捨て、古い照会の応答も採らない。
    */
-  type HistoryOwner = { feed: AlarmFeed | undefined; projectId: string | null };
-  let historyOwner: HistoryOwner | null = null;
-  const currentOwner = $derived<HistoryOwner>({
-    feed,
-    projectId: snapshot?.monitored?.projectId ?? null,
+  // 同じ Project を開き直しても閉じていた間の警報を先頭から取り直す。
+  // 閉じる前の照会が遅れて戻っても次の窓に行・カーソルを渡さない。
+  let historyWindow = $state.raw(Symbol());
+  $effect(() => {
+    if (!open) {
+      historyWindow = Symbol();
+      historyIssue = null;
+    }
   });
-  function sameOwner(a: HistoryOwner | null, b: HistoryOwner): boolean {
-    return !!a && a.feed === b.feed && a.projectId === b.projectId;
-  }
+  // 同じ Project でも接続先・Hub が替われば別の照会。通常の配信では
+  // 同じ値を保ち、A → B → A と戻っても最初の A の応答は受け取らない。
+  const historyProject = $derived(snapshot?.monitored?.projectId ?? null);
+  const historyHub = $derived(snapshot?.server?.hubId ?? null);
+  const historyConnection = $derived(snapshot?.server?.connectionId ?? null);
+  const currentOwner = $derived({
+    window: historyWindow,
+    feed,
+    projectId: historyProject,
+    hubId: historyHub,
+    connectionId: historyConnection,
+  });
+  type HistoryOwner = typeof currentOwner;
+  let historyOwner: HistoryOwner | null = null;
   // 照会先が変わったら表示中の行・カーソルを捨てる（取り直しは下の effect）。
   $effect(() => {
     const owner = currentOwner;
-    if (!historyLoaded || sameOwner(historyOwner, owner)) return;
+    if (historyOwner === owner) return;
+    historyIssue = null;
     historyRows = [];
     historyMore = false;
     historyLoaded = false;
@@ -188,7 +225,7 @@
   $effect(() => {
     const owner = currentOwner;
     if (!open || tab !== "history" || historyLoaded || historyBusy) return;
-    if (sameOwner(historyAutoOwner, owner)) return;
+    if (historyAutoOwner === owner) return;
     historyAutoOwner = owner;
     untrack(() => void loadHistory(false));
   });
@@ -234,6 +271,11 @@
     });
   });
 
+  // 通信断の前に選んだ回は、同じ接続で復旧しても選び直す。
+  $effect(() => {
+    if (snapshot?.server?.current === false) selected = new Map();
+  });
+
   function toggle(row: AlarmListRow, checked: boolean) {
     const next = new Map(selected);
     if (checked && row.occurrence !== null)
@@ -253,7 +295,7 @@
 
   async function ack(all: boolean) {
     const items = all ? allTargets : selectedTargets;
-    if (!feed?.ack || !items.length || acking) return;
+    if (!feed?.ack || !items.length || !canAck) return;
     if (ackStep === "login") {
       // ログインの後も ACK は送らない。閉じたら取り直し、もう一度押してもらう。
       ackIssue = null;
@@ -278,6 +320,14 @@
           ? {
               connectionId: connectionAtAck,
               sessionGeneration: session?.generation ?? null,
+              ...(scadaAck && !session
+                ? {
+                    desktopActor:
+                      ackGeneration === undefined
+                        ? ("viewer" as const)
+                        : { account: ackGeneration },
+                  }
+                : {}),
             }
           : undefined,
       );
@@ -346,7 +396,7 @@
     }
     // 続きは同じ照会先でだけ取る（ほかの Project の DB へカーソルを送らない）。
     const owner = currentOwner;
-    if (more && !sameOwner(historyOwner, owner)) return;
+    if (more && historyOwner !== owner) return;
     historyBusy = true;
     historyIssue = null;
     // 利用者の照会・続きでは案内を下ろす（取り直しの照会では残す）。
@@ -355,9 +405,9 @@
     try {
       const answer = await feed.history(built.query);
       // 照会の間に照会先が変わったら、応答は採らない（新しい照会先で取り直す）。
-      if (!sameOwner(owner, currentOwner)) return;
+      if (owner !== currentOwner) return;
       // 照会先が変わる前に取った行の続きは、捨てた行には足さない。
-      if (more && !sameOwner(historyOwner, owner)) return;
+      if (more && historyOwner !== owner) return;
       // scada-server の行は、今の適用と同じ Project の行だけ今の名前で引く（§5.3）。
       const context = {
         projectId: snapshot?.applied?.projectId ?? null,
@@ -371,7 +421,7 @@
       historyMore = answer.length >= ALARM_HISTORY_PAGE;
       historyLoaded = true;
     } catch (error) {
-      if (sameOwner(owner, currentOwner)) {
+      if (owner === currentOwner) {
         if (
           more &&
           (error as { code?: unknown })?.code === "alarm_history_changed"
@@ -392,17 +442,11 @@
     if (restart) await loadHistory(false, restart);
   }
 
-  /** ブザー停止（§6）。ACK ではないので、ACK の可否・ログインに関わらず押せる。 */
+  /** 消音と任意の ACK に、画面が表示中の確認者を使う。 */
   async function silenceBuzzer() {
     if (!feed?.silenceBuzzer) return;
     buzzerIssue = null;
-    try {
-      await feed.silenceBuzzer();
-    } catch (error) {
-      buzzerIssue = `ブザーを止められませんでした（${reasonOf(error)}）`;
-    } finally {
-      onrefresh();
-    }
+    buzzerIssue = await onstopbuzzer(session);
   }
 
   function showTab(next: "current" | "history") {
@@ -460,12 +504,35 @@
     </div>
     {#if sessionPort && session}
       <div class="toolbar session" data-alarm-session>
-        <span role="status">{alarmSessionText(session)}</span>
+        {#if scadaAck && ackGeneration !== undefined}
+          <span role="status"
+            >警報の確認者をログアウトすると、運転中の利用者名で ACK できます。</span
+          >
+        {:else}
+          <span role="status"
+            >{session.viewer
+              ? "登録端末の閲覧者（個人 ID なし）"
+              : snapshot?.server?.scadaAck && session.canAck
+                ? "SCADA の確認者 " + session.username
+                : alarmSessionText(session)}</span
+          >
+        {/if}
         <button
           type="button"
           disabled={sessionView.logoutBusy}
           onclick={() => sessionView.logout()}>ログアウト</button
         >
+      </div>
+    {:else if scadaAck && allowScadaAck && ackGeneration === undefined}
+      <div class="toolbar session" data-ack-terminal>
+        <span>ACK は端末名で記録します（個人 ID なし）</span>
+        {#if !snapshot?.server?.embedded}
+          <button
+            type="button"
+            onclick={openLogin}
+            disabled={acking || !shownConnection}>個人でログイン</button
+          >
+        {/if}
       </div>
     {/if}
     {#if soundNotice}<p class="notice" role="status" data-alarm-sound-fallback>
@@ -529,7 +596,7 @@
           <p class="notice" role="status" data-alarm-list-notice>{notice}</p>
         {/each}
         <div class="toolbar">
-          <label class="banto-field"
+          <label class="banto-field banto-field--stacked"
             ><span class="banto-field-label">表示</span><select
               class="banto-field-control"
               aria-label="アラーム一覧の絞り込み"
@@ -747,13 +814,17 @@
   open={loginOpen}
   port={sessionPort}
   connectionId={loginConnection}
-  need="ack"
-  user={session?.username ?? ""}
+  need={snapshot?.server?.scadaAck ? "scada" : "ack"}
+  user={session?.viewer ? "" : (session?.username ?? "")}
   onlogin={() => sessionView.read()}
   onclose={closeLogin}
 >
-  ACK は警報サーバーにログインした人の名前で記録します。ログインの後、もう一度
-  ACK を押してください。
+  {#if snapshot?.server?.scadaAck}
+    Hub にログインすると、ACK に利用者名と登録端末名を記録します。
+  {:else}
+    ACK は警報サーバーにログインした人の名前で記録します。ログインの後、もう一度
+    ACK を押してください。
+  {/if}
 </AlarmServerLogin>
 
 <style>

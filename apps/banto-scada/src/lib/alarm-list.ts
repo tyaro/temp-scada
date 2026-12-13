@@ -64,7 +64,7 @@ export interface AlarmListCurrent {
   /** Engine 単位の評価不能の行（先頭に 1 行）。 */
   engineRow: string | null;
   rows: AlarmListRow[];
-  /** ACK を送れる（Engine が動いていて、履歴に書ける）。 */
+  /** ACK を送れる（Engine が動いていて、履歴に書ける。共有の写しは最新のときだけ）。 */
   canAck: boolean;
 }
 
@@ -176,7 +176,9 @@ export function alarmListCurrent(
     notices,
     engineRow,
     rows: rows.map(({ order: _order, ...row }) => row),
-    canAck: !snapshot.historyWriteFailure,
+    canAck:
+      !snapshot.historyWriteFailure &&
+      (!snapshot.server || snapshot.server.current),
   };
 }
 
@@ -276,9 +278,9 @@ export function alarmAckResultText(result: AlarmAckResult["result"]): string {
 export function alarmAckRefusalText(reason: string): string {
   switch (reason) {
     case "unauthorized":
-      return "ACK には Admin でのログインが必要です。";
+      return "ACK には管理者または編集者でのログインが必要です。";
     case "forbidden":
-      return "ACK は Admin だけが行えます。";
+      return "ACK は管理者または編集者が行えます。";
     case "auth_unavailable":
     case "auth_failed":
     case "auth_phase_unavailable":

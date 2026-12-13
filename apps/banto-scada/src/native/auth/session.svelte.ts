@@ -37,7 +37,11 @@ export interface ActionResult {
 const RESOLVE_ATTEMPTS = 4;
 
 export function canManageUsers(view: AuthView): boolean {
-  return view.status === "ready" && view.session?.role === "admin";
+  return (
+    view.status === "ready" &&
+    !view.phase.sharedIdentity &&
+    view.session?.role === "admin"
+  );
 }
 
 /**
@@ -47,6 +51,7 @@ export function canManageUsers(view: AuthView): boolean {
 export function canEditSettings(view: AuthView): boolean {
   return (
     view.status === "ready" &&
+    !view.phase.sharedIdentity &&
     (view.session?.role === "admin" || view.phase.authDisabled)
   );
 }
@@ -75,6 +80,30 @@ export function needsAdminAccount(view: AuthView): boolean {
   return view.status === "ready" && !view.phase.hasAdmin;
 }
 
+/** Signed-out monitoring can select a registered terminal viewer. A known
+ * account without permission must not be prompted for someone else's login. */
+export function canRequestScadaAck(view: AuthView): boolean {
+  if (view.status !== "ready") return false;
+  const s = view.session;
+  if (!s) return true;
+  return (
+    s.role === "admin" ||
+    s.role === "editor" ||
+    (s.role === "viewer" &&
+      "alarmAck" in s.identity &&
+      s.identity.alarmAck === true)
+  );
+}
+export function scadaAckGeneration(view: AuthView): number | undefined {
+  if (view.status !== "ready" || !view.session) return;
+  const identity = view.session.identity;
+  if (
+    "ackGeneration" in identity &&
+    typeof identity.ackGeneration === "number" &&
+    Number.isSafeInteger(identity.ackGeneration)
+  )
+    return identity.ackGeneration;
+}
 export class AuthSession {
   view: AuthView = $state({ status: "loading" });
   #client: NativeAuthClient;

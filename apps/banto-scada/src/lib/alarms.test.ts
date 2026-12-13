@@ -168,11 +168,34 @@ describe("alarm definition form", () => {
       ).toEqual({ type: "update-alarm-definition", definition });
   });
 
+  it("keeps the buzzer policy independent of return, and ignores it without ACK", () => {
+    const values = {
+      ...alarmDefinitionFormValues(bit),
+      ackOnSilence: "yes",
+      autoReturn: "yes",
+    };
+    for (const ackMode of ["manual", "none", "noneWithSound"]) {
+      const command = alarmDefinitionFormCommand(
+        form({ ...values, ackMode }),
+        bit,
+      );
+      expect(command).toEqual({
+        type: "update-alarm-definition",
+        definition: {
+          ...bit,
+          ...(ackMode === "manual"
+            ? { ackMode: "autoOnReturn", ackOnSilence: true }
+            : { ackMode }),
+        },
+      });
+    }
+  });
+
   it("drops empty limits and default ack mode", () => {
     const values = alarmDefinitionFormValues(threshold);
     values["l.value"] = "";
     values.deadband = "";
-    values.ackMode = "manual";
+    values.autoReturn = "no";
     values.onDelayMs = " ";
     const command = alarmDefinitionFormCommand(form(values), threshold);
     expect(command).toEqual({

@@ -40,6 +40,7 @@ export interface AlarmSnapshot {
     readonly projectId: string;
     readonly projectRevision: number;
     readonly appliedAtMs: number;
+    readonly definitionsHash?: string;
     /** Keyed by condition id. */
     readonly displays: Readonly<Record<string, AlarmConditionDisplay>>;
   } | null;
@@ -87,6 +88,12 @@ export interface ServerAlarmEngineInfo {
 
 /** scada-server の写しの付帯の情報（#480 P6b-2c、警報サーバー接続の設計 §5.1）。 */
 export interface ServerAlarmInfo {
+  /** 端末と server の両方が現在の写しを持つ。PLC の品質とは別。 */
+  readonly current: boolean;
+  readonly scadaAck?: boolean;
+  readonly embedded?: boolean;
+  /** 同じ Project の履歴でも、別の Hub の写しには引き継がない。 */
+  readonly hubId?: string | null;
   /**
    * この写しの警報サーバーの接続の id（写しが無ければ null）。ACK はこの snapshot から
    * 行を出したときの id で送る（#548 オーナー。行と id を別々に取り直さない）。

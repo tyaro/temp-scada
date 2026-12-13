@@ -19,7 +19,11 @@
   import CloseConfirm from "./CloseConfirm.svelte";
   import { StatusBadge } from "@banto/ui";
   import type { NativeAuthClient } from "./auth/client";
-  import { AuthSession } from "./auth/session.svelte";
+  import {
+    AuthSession,
+    canRequestScadaAck,
+    scadaAckGeneration,
+  } from "./auth/session.svelte";
   import ServerEntry from "./server/ServerEntry.svelte";
   import HubApplySection from "./server/HubApplySection.svelte";
   import HubApplyConfirm from "./server/HubApplyConfirm.svelte";
@@ -297,6 +301,8 @@
   </div>
 {/snippet}
 <App
+  allowScadaAck={canRequestScadaAck(authSession.view)}
+  ackGeneration={scadaAckGeneration(authSession.view)}
   readSource={sources?.readSource}
   catalogSource={sources?.catalogSource}
   {historyService}

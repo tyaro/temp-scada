@@ -51,7 +51,7 @@ struct NativeHost {
     active: Mutex<Active>,
     alarm_operation: Mutex<()>,
     exiting: AtomicBool,
-    read_revision: ReadRevision,
+    read_revision: Arc<ReadRevision>,
 }
 
 /// The frames of the current read subscription, kept outside [`Active`]
@@ -653,7 +653,9 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             server::server_connection_get,
             server::server_connection_set,
             server::server_terminal_revoke,
+            server::server_identity_preview,
             server::server_lan_set,
+            server::server_browser_mode,
             server::server_lan_certificate_regenerate,
             server::server_alarm_setting_get,
             server::server_alarm_server_save,
@@ -768,12 +770,28 @@ fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(
         app_mode::on_second_instance,
     ));
+    run_desktop(
+        builder,
+        mode,
+        || Ok((local_bootstrap()?, scada_host::local_read_keys())),
+        |auth| server::ServerHost::launch(local_data_dir(), auth.auth_host()),
+    );
+}
+
+fn run_desktop(
+    builder: tauri::Builder<tauri::Wry>,
+    mode: AppMode,
+    hub: impl FnOnce() -> Result<(Bootstrapper, Arc<dyn scada_host::KeyStore>), &'static str>
+        + Send
+        + 'static,
+    launch: impl FnOnce(&AuthState) -> server::ServerHost + Send + 'static,
+) {
     commands(builder)
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .setup(move |app| {
             // Only the one process of the terminal gets here (design §7).
-            let bootstrap = local_bootstrap()
-                .map_err(|error| format!("SCADA settings store unavailable: {error}"))?;
+            let (bootstrap, read_keys) =
+                hub().map_err(|error| format!("SCADA settings store unavailable: {error}"))?;
             // The recording DB and the History host. A store that cannot be opened
             // does not stop the app (product-owner design §3).
             let recording_runtime = match (local_data_dir(), local_installation_id()) {
@@ -797,7 +815,7 @@ fn main() {
             };
             let alarm = tauri::async_runtime::block_on(alarm::AlarmState::open(local_data_dir()));
             // host 1 of the scada-server, in both modes (S9b-2, design §3-3).
-            app.manage(server::ServerHost::launch(local_data_dir()));
+            app.manage(launch(&auth));
             server::start_events(app.handle().clone());
             // The LAN browse of the shared setting (段階 2 D2); the IPC tests
             // manage a fake one instead, never the real mDNS.
@@ -807,11 +825,11 @@ fn main() {
             app.manage(firewall::FirewallHost::platform());
             app.manage(NativeHost {
                 bootstrap: std::sync::Arc::new(bootstrap),
-                read_keys: scada_host::local_read_keys(),
+                read_keys,
                 active: Mutex::new(Active::default()),
                 alarm_operation: Mutex::new(()),
                 exiting: AtomicBool::new(false),
-                read_revision: ReadRevision::default(),
+                read_revision: Default::default(),
             });
             app.manage(auth);
             app.manage(alarm);
@@ -819,7 +837,28 @@ fn main() {
             app.manage(recording);
             let mode = app.state::<AppMode>();
             // Runtime reads its Project once, here (design §6).
-            app.manage(runtime::StartupProject::load(&mode));
+            let startup = runtime::StartupProject::load(&mode);
+            if let Some(project) = startup.browser_project() {
+                let assets = app.asset_resolver();
+                if let (Some(js), Some(css)) = (
+                    assets.get("browser/operator.js".into()),
+                    assets.get("browser/operator.css".into()),
+                ) {
+                    if js.mime_type().contains("javascript") && css.mime_type().contains("text/css")
+                    {
+                        let revision = app.state::<NativeHost>().read_revision.clone();
+                        tauri::async_runtime::block_on(
+                            app.state::<server::ServerHost>().install_browser_view(
+                                project.to_vec(),
+                                js.bytes().to_vec(),
+                                css.bytes().to_vec(),
+                                revision,
+                            ),
+                        );
+                    }
+                }
+            }
+            app.manage(startup);
             app.manage(tauri::async_runtime::block_on(
                 operation::OperationState::open(
                     local_data_dir(),
@@ -839,6 +878,15 @@ fn main() {
                 &app.state::<server::ServerHost>(),
                 &app.state::<NativeHost>(),
             ));
+            tauri::async_runtime::block_on(
+                app.state::<server::ServerHost>()
+                    .install_browser_operations(
+                        &app.state::<runtime::StartupProject>(),
+                        &app.state::<operation::OperationState>(),
+                        &app.state::<AuthState>(),
+                        &app.state::<NativeHost>(),
+                    ),
+            );
             app_mode::create_window(app, &mode)?;
             // #480 P6b-5a: held before its first resume when an alarm
             // server could judge beside it, then checked.
@@ -887,6 +935,18 @@ fn on_exit<R: Runtime>() -> impl FnMut(&AppHandle<R>, RunEvent) {
                     server_alarm_session::logout_on_exit(&app).await;
                     app.state::<server::ServerHost>().stop().await;
                     state.store(DONE, Ordering::SeqCst);
+                    // A confirmed exit can leave the window open through cleanup.
+                    // Let Wry release WebView2 before stopping its event loop.
+                    // Destroying the last window requests exit again (now DONE).
+                    #[cfg(windows)]
+                    {
+                        let windows = app.webview_windows();
+                        if windows.len() == 1
+                            && windows.values().any(|window| window.destroy().is_ok())
+                        {
+                            return;
+                        }
+                    }
                     app.exit(0);
                 });
             }

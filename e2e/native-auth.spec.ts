@@ -7,7 +7,13 @@ import { expect, test, type Page } from "@playwright/test";
  */
 async function mockAuthHost(
   page: Page,
-  initial: { phase?: string; disabled?: boolean; unavailable?: string } = {},
+  initial: {
+    sharedIdentity?: boolean;
+    remoteIdentity?: boolean;
+    phase?: string;
+    disabled?: boolean;
+    unavailable?: string;
+  } = {},
 ) {
   await page.addInitScript((initial) => {
     type Role = "admin" | "editor" | "viewer";
@@ -68,6 +74,8 @@ async function mockAuthHost(
               return {
                 phase: host.phase,
                 authDisabled: host.disabled,
+                sharedIdentity: initial.sharedIdentity,
+                remoteIdentity: initial.remoteIdentity,
                 hasAdmin: host.accounts.some((a) => a.role === "admin"),
               };
             case "auth_resolve": {
@@ -284,7 +292,7 @@ test("the first start makes the administrator in user management, then moves to 
   await opSave.click();
   await expect(dialog).toContainText("利用者「op」を更新しました。");
   expect((await authHost(page)).accounts[1].permissions).toEqual([
-    "equipment.operate",
+    "scada.equipment.operate",
   ]);
   // Re-read from the host: still checked, and the Admin holds none.
   await expect(dialog.getByLabel("op の運転操作")).toBeChecked();
@@ -311,6 +319,58 @@ test("the first start makes the administrator in user management, then moves to 
   await opRow.getByRole("button", { name: "削除を確定" }).click();
   await expect(dialog).toContainText("利用者「op」を削除しました。");
   await expect(dialog.getByLabel("op の権限")).toHaveCount(0);
+});
+
+test("remote operational login explains the registered terminal connection", async ({
+  page,
+}) => {
+  await mockAuthHost(page, {
+    phase: "operational",
+    disabled: false,
+    sharedIdentity: true,
+    remoteIdentity: true,
+  });
+  await page.goto("/");
+  const popover = await openAuth(page);
+  await expect(popover).toContainText(
+    "登録済みの共有端末から SCADA サーバーを経由",
+  );
+  await expect(popover.getByRole("form", { name: "ログイン" })).toBeVisible();
+  await expect(
+    popover.getByRole("button", { name: /利用者管理|認証設定/ }),
+  ).toHaveCount(0);
+});
+
+test("shared identity keeps local user and password controls out of operational login", async ({
+  page,
+}) => {
+  await mockAuthHost(page, {
+    phase: "operational",
+    disabled: false,
+    sharedIdentity: true,
+  });
+  await page.addInitScript(() => {
+    (window as any).__authHost.accounts.push({
+      id: 1,
+      username: "chief",
+      password: "test",
+      displayName: "管理者A",
+      role: "admin",
+    });
+  });
+  await page.goto("/");
+  const popover = await openAuth(page);
+  await expect(popover).toContainText("Hub 共通認証");
+  const login = popover.getByRole("form", { name: "ログイン" });
+  await login.getByLabel("ユーザー名").fill("chief");
+  await login.getByLabel("パスワード").fill("test");
+  await login.getByRole("button", { name: "ログイン" }).click();
+  await expect(popover).toContainText("管理者A");
+  await expect(
+    popover.getByRole("button", { name: /利用者管理|認証設定|パスワード変更/ }),
+  ).toHaveCount(0);
+  await popover.getByRole("button", { name: "ログアウト" }).click();
+  await expect(login).toBeVisible();
 });
 
 test("operation asks for a login and a logout ends the session", async ({

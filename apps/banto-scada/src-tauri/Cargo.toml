@@ -4,6 +4,9 @@ version = "0.37.0"
 edition = "2021"
 publish = false
 
+[features]
+i8-buzzer-trace = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

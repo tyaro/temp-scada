@@ -21,6 +21,7 @@ async function mockHost(page: Page, initial: Status) {
       const listeners = new Map<number, { event: string; handler: number }>();
       let nextId = 0;
       const host = {
+        browserMode: "loginRequired",
         status: initial as Record<string, unknown>,
         terminals: [] as Record<string, unknown>[],
         relayRecords: [] as Record<string, unknown>[],
@@ -123,6 +124,13 @@ async function mockHost(page: Page, initial: Status) {
                         }
                       : { mode: "local" },
                 };
+              case "server_browser_mode":
+                host.calls.push([command, args]);
+                if (args?.setting) host.browserMode = String(args.setting);
+                return host.browserMode;
+              case "server_identity_preview":
+                host.calls.push([command, args]);
+                return { json: args!.draft, account: serviceId + "/digest" };
               case "server_terminals": {
                 host.calls.push([command, null]);
                 const answer = structuredClone(host.terminals);
@@ -375,6 +383,78 @@ async function hostChanges(page: Page, change: string) {
 
 const calls = (page: Page) =>
   page.evaluate(() => (window as any).__serverHost.calls as [string, any][]);
+
+test("browser operation requires explicit local opt-in and can return to login", async ({
+  page,
+}) => {
+  await mockHost(page, embedded);
+  await page.locator(".app-header [data-server-entry]").click();
+  const win = page.locator("[data-server-status-window]");
+  await win.getByText("ブラウザ運転のログイン設定").click();
+  const check = win.getByLabel("ログインなしで全運転操作を許可する");
+  const save = win.getByRole("button", { name: "ログイン設定を保存" });
+  await expect(check).not.toBeChecked();
+  await expect(save).toBeDisabled();
+  await check.check();
+  await expect(win.getByText(/現場のブザー/)).toBeVisible();
+  await expect(
+    win.getByText(/保存済みの設定は「個人ログイン必須」/),
+  ).toBeVisible();
+  await save.click();
+  await expect(
+    win.getByText(/保存済みの設定は「ログインなしで全操作」/),
+  ).toBeVisible();
+  await check.uncheck();
+  await save.click();
+  await expect(
+    win.getByText(/保存済みの設定は「個人ログイン必須」/),
+  ).toBeVisible();
+  expect(
+    (await calls(page))
+      .filter(([name]) => name === "server_browser_mode")
+      .map(([, args]) => args.setting),
+  ).toEqual([undefined, "fullOperationWithoutLogin", "loginRequired"]);
+});
+
+test("offline identity preview requires active terminals and invalidates edits", async ({
+  page,
+}) => {
+  await mockHost(page, embedded);
+  await page.locator(".app-header [data-server-entry]").click();
+  await hostChanges(
+    page,
+    `host.terminals.push({id:"active",name:"端末A",registeredAtMs:10,connections:0},{id:"old",name:"端末B",registeredAtMs:10,revokedAtMs:20,connections:0});`,
+  );
+  const win = page.locator("[data-server-status-window]");
+  await win.getByText("共通認証の参加設定を作成・更新").click();
+  await win.getByText("既存の設定を読み込む").click();
+  const draft = {
+    origin: "https://hub",
+    issuer: "iss",
+    audience: "scada:123",
+    publicKey: "public",
+    signedKeys: "signed",
+    certificatePem: "pem",
+    viewerTerminals: ["old"],
+  };
+  await win
+    .getByLabel("scada-identity.json の内容")
+    .fill(JSON.stringify(draft));
+  await win.getByText("入力欄に反映").click();
+  await win.getByLabel("TLS 証明書の指紋", { exact: true }).fill("tls");
+  await win.getByLabel("公開鍵の指紋", { exact: true }).fill("key");
+  const verify = win.getByText("参加設定を検証");
+  await expect(verify).toBeDisabled();
+  await win.getByText("確認できない端末を外す").click();
+  await win.getByLabel("端末A（active）").check();
+  await verify.click();
+  const output = win.getByLabel("scada-identity.json（検証済み）");
+  await expect(output).toHaveValue(
+    JSON.stringify({ ...draft, viewerTerminals: ["active"] }),
+  );
+  await win.getByLabel("公開鍵の指紋", { exact: true }).fill("changed");
+  await expect(output).toHaveCount(0);
+});
 
 test("the server terminal lists terminals and revokes after confirming, with no enrollment code (段階 3 A5)", async ({
   page,

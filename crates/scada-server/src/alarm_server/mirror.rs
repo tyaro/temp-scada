@@ -141,6 +141,8 @@ pub enum MirrorState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MirrorStatus {
+    #[serde(default)]
+    pub scada_ack: bool,
     pub instance_id: InstanceId,
     pub mirror_generation: u64,
     pub connection_id: Option<AlarmConnectionId>,
@@ -224,6 +226,10 @@ pub struct MirrorCondition {
     #[serde(flatten)]
     pub condition: Condition,
     pub ack_mode: Value,
+    /// Remember a transition seen on this stream for subscribers reading the
+    /// current mirror after the event. A new upstream snapshot has no such evidence.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changed_while_unavailable: bool,
 }
 
 /// The whole mirror. A subscriber drops what it held and starts from it.
@@ -346,6 +352,7 @@ impl AlarmMirror {
         let (tx, _) = broadcast::channel(timing.buffer.max(1));
         let shared = Shared(Arc::new(Mutex::new(Inner {
             status: MirrorStatus {
+                scada_ack: false,
                 instance_id,
                 mirror_generation: 0,
                 connection_id: None,
@@ -382,6 +389,14 @@ impl AlarmMirror {
         });
     }
 
+    pub(crate) fn set_scada_ack(&self, enabled: bool) {
+        let mut inner = self.shared.lock();
+        if inner.status.scada_ack != enabled {
+            inner.status.scada_ack = enabled;
+            inner.send_status();
+        }
+    }
+
     pub(crate) fn status(&self) -> MirrorStatus {
         self.shared.lock().status.clone()
     }
@@ -406,7 +421,17 @@ impl AlarmMirror {
         }
     }
 
-    /// The last published mirror of this generation (current or not).
+    /// Read source, freshness and contents under the same lock.
+    pub(crate) fn current_snapshot(&self) -> Option<MirrorSnapshot> {
+        let inner = self.shared.lock();
+        if inner.status.current && inner.status.alarm_source == AlarmSource::AlarmServer {
+            inner.mirror.clone()
+        } else {
+            None
+        }
+    }
+
+    /// Last published snapshot, even when stale.
     pub(crate) fn snapshot(&self) -> Option<MirrorSnapshot> {
         self.shared.lock().mirror.clone()
     }
@@ -604,7 +629,13 @@ impl Shared {
         let Some(mirror) = inner.mirror.as_mut() else {
             return;
         };
-        let conditions = acks.attach(change.conditions);
+        let mut conditions = acks.attach(change.conditions);
+        let marked: HashMap<_, _> = change
+            .events
+            .iter()
+            .filter(|e| e.changed_while_unavailable())
+            .filter_map(|e| Some((e.alarm_id.as_deref()?, e.occurrence.as_deref()?)))
+            .collect();
         mirror.seq = change.seq;
         mirror.version = mirror.version.max(change.version);
         mirror.engine = change.engine.clone();
@@ -614,13 +645,24 @@ impl Shared {
         mirror
             .conditions
             .retain(|c| !change.removed.contains(&c.condition.id));
-        for condition in &conditions {
+        for condition in &mut conditions {
+            let row = &condition.condition;
+            condition.changed_while_unavailable = row.occurrence.is_some()
+                && marked.get(row.id.as_str()).copied() == row.occurrence.as_deref();
             match mirror
                 .conditions
                 .iter_mut()
                 .find(|c| c.condition.id == condition.condition.id)
             {
-                Some(slot) => *slot = condition.clone(),
+                Some(slot) => {
+                    let prior = &slot.condition;
+                    condition.changed_while_unavailable |= slot.changed_while_unavailable
+                        && prior.occurrence == row.occurrence
+                        && prior.recurrence == row.recurrence
+                        && prior.active == row.active
+                        && prior.acked == row.acked;
+                    *slot = condition.clone();
+                }
                 None => mirror.conditions.push(condition.clone()),
             }
         }
@@ -702,6 +744,7 @@ impl AckModes {
             .into_iter()
             .map(|condition| MirrorCondition {
                 ack_mode: self.of(&condition.id),
+                changed_while_unavailable: false,
                 condition,
             })
             .collect()

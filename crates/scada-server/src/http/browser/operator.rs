@@ -1,0 +1,475 @@
+//! Browser-only sessions. Never expose upstream tokens or desktop handles.
+use super::*;
+use crate::{
+    ack_access::{
+        desktop::{Identity, Login},
+        Account,
+    },
+    BrowserMode,
+};
+
+struct Person {
+    account: Arc<dyn Account>,
+    issuer: String,
+    sub: String,
+}
+
+pub(super) struct Connection {
+    terminal: TerminalId,
+    policy: (BrowserMode, u64),
+    pub(super) end: Instant,
+    person: Option<Arc<Person>>,
+}
+impl Connection {
+    pub(super) fn new(terminal: TerminalId, policy: (BrowserMode, u64), now: Instant) -> Self {
+        Self {
+            terminal,
+            policy,
+            end: now + LIFE,
+            person: None,
+        }
+    }
+}
+
+async fn verify(
+    shared: &Shared,
+    action: &Action,
+    previous: Option<Arc<Person>>,
+) -> Result<Option<(Arc<Person>, Identity)>, ServerError> {
+    let account = match action {
+        Action::Login { username, password } => {
+            shared
+                .ack_access
+                .browser_login(Login {
+                    username: username.clone(),
+                    password: password.clone(),
+                })
+                .await?
+        }
+        _ => match &previous {
+            Some(person) => person.account.clone(),
+            None => return Ok(None),
+        },
+    };
+    let identity = account.desktop().await?;
+    identity.validate()?;
+    let person = match previous {
+        Some(p) if p.issuer == identity.issuer && p.sub == identity.sub => p,
+        Some(_) => return Err(unknown_terminal()),
+        None => Arc::new(Person {
+            account,
+            issuer: identity.issuer.clone(),
+            sub: identity.sub.clone(),
+        }),
+    };
+    Ok(Some((person, identity)))
+}
+
+fn permissions(user: &Identity) -> (bool, bool) {
+    let privileged = matches!(user.role.as_str(), "admin" | "editor");
+    (privileged || user.operate, privileged || user.alarm_ack)
+}
+
+#[derive(Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct Target {
+    connection: crate::AlarmConnectionId,
+    generation: u64,
+    item: crate::AlarmAckItem,
+}
+
+fn target(
+    row: &crate::MirrorCondition,
+    connection: crate::AlarmConnectionId,
+    generation: u64,
+) -> Option<Target> {
+    use crate::AlarmConditionDisplay::{ActiveUnacked, ReturnedUnacked};
+    let c = &row.condition;
+    if !matches!(row.ack_mode.as_str(), Some("manual" | "autoOnReturn"))
+        || c.acked
+        || !matches!(c.display, ActiveUnacked | ReturnedUnacked)
+    {
+        return None;
+    }
+    Some(Target {
+        connection,
+        generation,
+        item: crate::AlarmAckItem {
+            id: c.id.clone(),
+            occurrence: c.occurrence.clone()?,
+            recurrence: c.recurrence,
+        },
+    })
+}
+
+fn overview(shared: &Shared) -> Result<serde_json::Value, ServerError> {
+    let hub = shared.status()?.hub.state;
+    let alarms = shared.browser_alarms()?.map(|snapshot| {
+        let rows: Vec<_> = snapshot
+            .conditions
+            .iter()
+            .filter(|x| {
+                x.condition.display != crate::AlarmConditionDisplay::Normal
+                    || x.condition.unavailable.is_some()
+            })
+            .map(|x| {
+                let c = &x.condition;
+                json!({
+                    "target": target(x, snapshot.connection_id, snapshot.mirror_generation),
+                    "name": c.name.as_ref().unwrap_or(&c.id),
+                    "state": c.display,
+                    "unavailable": c.unavailable.is_some(),
+                    "message": c.message,
+                    "time": c.occurred_at_ms,
+                    "severity": c.severity
+                })
+            })
+            .collect();
+        json!({
+            "engine": snapshot.engine.state,
+            "rows": rows,
+            "storageError": snapshot.engine.store_error.is_some()
+        })
+    });
+    Ok(json!({"hub":hub,"alarms":alarms}))
+}
+
+pub(super) async fn respond(
+    shared: Arc<Shared>,
+    state: Arc<Mutex<Sessions>>,
+    headers: HeaderMap,
+    action: Action,
+) -> Result<Response, ApiError> {
+    let device = cookie(&headers, DEVICE).ok_or_else(unknown_terminal)?;
+    let (id, name) = shared.browser_terminal(device)?;
+    let policy = shared.browser_policy()?;
+    let mode = policy.0;
+    let mut out = HeaderMap::new();
+    let project = matches!(action, Action::Project);
+    let monitor = matches!(action, Action::Monitor);
+    let login = matches!(action, Action::Login { .. });
+    let unauthorized = || StatusCode::UNAUTHORIZED.into_response();
+    let (key, previous) = {
+        let mut sessions = state.lock().unwrap();
+        let now = Instant::now();
+        sessions.expire(now);
+        if matches!(action, Action::Open) {
+            let token = secret()?;
+            let key = sha256(token.as_bytes());
+            sessions.active.retain(|_, c| c.terminal != id);
+            sessions
+                .active
+                .insert(key, Connection::new(id, policy, now));
+            set(&mut out, SESSION, &token, LIFE.as_secs());
+            (key, None)
+        } else {
+            let Some(key) = cookie(&headers, SESSION).map(|s| sha256(s.as_bytes())) else {
+                return Ok(unauthorized());
+            };
+            let Some(c) = sessions.active.get(&key) else {
+                return Ok(unauthorized());
+            };
+            if c.terminal != id || c.policy != policy {
+                return Ok(unauthorized());
+            }
+            if login && (c.person.is_some() || mode != BrowserMode::LoginRequired) {
+                return Ok(StatusCode::CONFLICT.into_response());
+            }
+            (key, c.person.clone())
+        }
+    };
+    // Never hold the session lock while the Hub verifies a password or a live account.
+    let verified = tokio::time::timeout(
+        Duration::from_secs(8),
+        verify(&shared, &action, previous.clone()),
+    )
+    .await;
+    let current = {
+        let state = state.clone();
+        let previous = previous.clone();
+        let shared = shared.clone();
+        let device = device.to_owned();
+        move || {
+            let sessions = state.lock().unwrap();
+            let c = sessions.active.get(&key).ok_or_else(unknown_terminal)?;
+            if c.end <= Instant::now()
+                || c.person.as_ref().map(Arc::as_ptr) != previous.as_ref().map(Arc::as_ptr)
+                || shared.browser_terminal(&device)?.0 != id
+                || shared.browser_policy()? != policy
+            {
+                return Err(unknown_terminal());
+            }
+            Ok(())
+        }
+    };
+    // This public binding only ties a displayed action to its browser session.
+    // It cannot replace either of the two required HttpOnly cookies.
+    let binding = hex(&sha256(&key));
+    if let Action::Operation {
+        binding: shown,
+        command,
+        request,
+    } = action
+    {
+        if binding != shown {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
+        let Some(operations) = shared
+            .browser_view
+            .get()
+            .and_then(|view| view.operations.get())
+        else {
+            return Ok(StatusCode::NOT_FOUND.into_response());
+        };
+        let (user, account) = match &verified {
+            Ok(Ok(Some((person, user)))) if permissions(user).0 => (
+                user.username.clone(),
+                Some((
+                    person.account.clone(),
+                    person.issuer.clone(),
+                    person.sub.clone(),
+                )),
+            ),
+            Ok(Ok(None)) if mode == BrowserMode::FullOperationWithoutLogin => {
+                ("未ログイン".to_owned(), None)
+            }
+            _ => return Ok(StatusCode::FORBIDDEN.into_response()),
+        };
+        current()?;
+        let operator = crate::BrowserOperator {
+            shared: shared.clone(),
+            user,
+            terminal: name,
+            id,
+            current: Arc::new(current),
+            account,
+        };
+        let response = (operations.invoke)(operator.clone(), command, request).await;
+        if !operator.current() {
+            return Ok(unauthorized());
+        }
+        return Ok(match response {
+            Some(v) => Json(v).into_response(),
+            None => StatusCode::BAD_REQUEST.into_response(),
+        });
+    }
+    if let Action::Ack {
+        target: requested,
+        binding: shown,
+    } = action
+    {
+        if !shared.ack_access.runtime_enabled() || shown != binding {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
+        let (actor, sub) = match &verified {
+            Ok(Ok(Some((_, user)))) if permissions(user).1 => {
+                (user.username.as_str(), Some(user.sub.as_str()))
+            }
+            Ok(Ok(None)) if mode == BrowserMode::FullOperationWithoutLogin => ("閲覧者", None),
+            _ => return Ok(StatusCode::FORBIDDEN.into_response()),
+        };
+        let request = crate::AlarmAckRequest {
+            connection_id: requested.connection,
+            items: vec![requested.item.clone()],
+        };
+        let result = shared
+            .ack_access
+            .send_attributed_ack(&shared, request, &name, actor, sub, || {
+                current()?;
+                let live = shared.browser_alarms()?.ok_or_else(unknown_terminal)?;
+                if !live.conditions.iter().any(|row| {
+                    target(row, live.connection_id, live.mirror_generation).as_ref()
+                        == Some(&requested)
+                }) {
+                    return Err(unknown_terminal());
+                }
+                Ok(())
+            })
+            .await?;
+        return Ok(Json(json!({"result":result.results[0].result})).into_response());
+    }
+    if matches!(action, Action::History) {
+        if !matches!(&verified, Ok(Ok(Some(_))))
+            && !(mode == BrowserMode::FullOperationWithoutLogin
+                && matches!(&verified, Ok(Ok(None))))
+        {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
+        current()?;
+        let page = crate::alarm_server::relay::history(
+            &shared,
+            &crate::AlarmHistoryQuery {
+                kind: Some("acked".into()),
+                limit: Some(30),
+                ..Default::default()
+            },
+        )
+        .await?;
+        current()?;
+        shared.alarm_connection_of(page.connection_id)?;
+        let events: Vec<_> = page
+            .events
+            .into_iter()
+            .filter(|e| e.kind == "acked")
+            .map(|e| {
+                json!({
+                    "time": e.wall_time_ms,
+                    "alarm": e.alarm_id,
+                    "actor": e.actor,
+                    "terminal": e.actor_terminal,
+                    "personalId": e.actor_scada_id
+                })
+            })
+            .collect();
+        return Ok(Json(json!({"events":events})).into_response());
+    }
+    let mut answer = json!({"state":"registered","mode":mode,"terminalId":id,"name":name});
+    let person = match verified {
+        Ok(Ok(Some((person, user)))) => {
+            let (operate, ack) = permissions(&user);
+            answer["access"] = json!({"username":user.username,"operate":operate,"ack":ack});
+            Some(person)
+        }
+        Ok(Ok(None)) if mode == BrowserMode::FullOperationWithoutLogin => {
+            answer["access"] = json!({"username":null,"operate":true,"ack":true});
+            None
+        }
+        Ok(Ok(None)) => None,
+        _ => {
+            answer["loginFailed"] = json!(true);
+            None
+        }
+    };
+    if answer.get("access").is_some() {
+        answer["ackAvailable"] = json!(shared.ack_access.runtime_enabled());
+        if answer["access"]["operate"] == true {
+            if let Some(operations) = shared
+                .browser_view
+                .get()
+                .and_then(|view| view.operations.get())
+            {
+                answer["operationDigest"] = json!(operations.digest);
+            }
+        }
+        answer["binding"] = json!(binding);
+    }
+    let allowed = answer.get("access").is_some();
+    if allowed && !project {
+        answer["overview"] = overview(&shared)?;
+        if let Some(view) = shared.browser_view.get() {
+            answer["hasProject"] = json!(true);
+            if monitor {
+                let display = (view.read)();
+                let status = shared.status()?;
+                // A watch receiver may still hold the last snapshot while the Hub changes.
+                if status.hub.state == crate::HubLinkState::Connected && status.hub.hub_id.is_some()
+                {
+                    let origin = json!({"instanceId":status.instance_id,"generation":status.hub.generation,"hubId":status.hub.hub_id});
+                    answer["display"] = display.filter(|d| d["hub"] == origin).unwrap_or_default();
+                }
+            }
+        }
+    }
+    let mut sessions = state.lock().unwrap();
+    sessions.expire(Instant::now());
+    let Some(c) = sessions.active.get_mut(&key) else {
+        return Ok(unauthorized());
+    };
+    if shared.browser_terminal(device)?.0 != id
+        || shared.browser_policy()? != policy
+        || c.person.as_ref().map(Arc::as_ptr) != previous.as_ref().map(Arc::as_ptr)
+    {
+        return Ok(unauthorized());
+    }
+    if login && person.is_some() {
+        // Rotate on login, keeping the original connection deadline.
+        let token = secret()?;
+        let end = c.end;
+        if answer.get("binding").is_some() {
+            answer["binding"] = json!(hex(&sha256(&sha256(token.as_bytes()))));
+        }
+        sessions.active.remove(&key);
+        sessions.active.insert(
+            sha256(token.as_bytes()),
+            Connection {
+                terminal: id,
+                policy,
+                end,
+                person,
+            },
+        );
+        set(
+            &mut out,
+            SESSION,
+            &token,
+            end.saturating_duration_since(Instant::now())
+                .as_secs()
+                .max(1),
+        );
+    } else {
+        c.person = person;
+    }
+    if project {
+        if !allowed {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
+        return Ok(match shared.browser_view.get() {
+            Some(view) => view.project.clone().into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        });
+    }
+    Ok((out, Json(answer)).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn browser_can_ack_an_active_alarm_with_automatic_ack_on_return() {
+        let condition = serde_json::from_value(serde_json::json!({
+            "id": "a1", "display": "active_unacked", "active": true, "acked": false,
+            "occurrence": "occurrence", "recurrence": 2,
+        }))
+        .unwrap();
+        let mut row = crate::MirrorCondition {
+            condition,
+            ack_mode: serde_json::json!("autoOnReturn"),
+            changed_while_unavailable: false,
+        };
+        let connection = crate::AlarmConnectionId::generate();
+        let selected = target(&row, connection, 1).expect("an active alarm can be acknowledged");
+        assert_eq!(selected.item.recurrence, 2);
+        for mode in ["none", "noneWithSound", "unknown"] {
+            row.ack_mode = serde_json::json!(mode);
+            assert!(target(&row, connection, 1).is_none());
+        }
+    }
+
+    #[test]
+    fn operation_and_ack_are_independent_for_viewers() {
+        let mut user = Identity {
+            issuer: "site".into(),
+            sub: "1".into(),
+            username: "test".into(),
+            display_name: String::new(),
+            role: "viewer".into(),
+            operate: false,
+            alarm_ack: false,
+        };
+        for operate in [false, true] {
+            for ack in [false, true] {
+                user.operate = operate;
+                user.alarm_ack = ack;
+                assert_eq!(permissions(&user), (operate, ack));
+            }
+        }
+        user.operate = false;
+        user.alarm_ack = false;
+        for role in ["editor", "admin"] {
+            user.role = role.into();
+            assert_eq!(permissions(&user), (true, true));
+        }
+        user.role = "guest".into();
+        assert!(user.validate().is_err());
+    }
+}

@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>端末登録 | Banto SCADA</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #0b141b;
+        color: #e6f2f6;
+        font:
+          1rem/1.65 system-ui,
+          sans-serif;
+      }
+      body > header {
+        padding: 1rem 5vw;
+        background: #11222b;
+        color: #68e1cc;
+        font-weight: 650;
+        border-bottom: 1px solid #29424c;
+      }
+      main {
+        margin: clamp(2rem, 10vh, 7rem) auto;
+        width: min(92%, 32rem);
+        padding: clamp(1rem, 4vw, 2rem);
+        background: #17262f;
+        border: 1px solid #36515c;
+        border-radius: 12px;
+      }
+      main h1 {
+        font-size: 1.45rem;
+        margin: 0 0 0.75rem;
+      }
+      main p {
+        overflow-wrap: anywhere;
+        color: #c1d4dc;
+      }
+      main button,
+      main input {
+        font: inherit;
+        color: inherit;
+        border: 1px solid #61828e;
+        border-radius: 6px;
+        padding: 0.6rem 0.9rem;
+      }
+      main input {
+        display: block;
+        width: 100%;
+        margin: 0.4rem 0 0.8rem;
+        background: #0b141b;
+      }
+      main button {
+        cursor: pointer;
+        margin: 0.4rem 0.35rem 0.4rem 0;
+        background: #203844;
+      }
+      main button.primary {
+        background: #6ce1cc;
+        color: #09201d;
+        border-color: transparent;
+        font-weight: 650;
+      }
+      main button:disabled {
+        opacity: 0.55;
+        cursor: wait;
+      }
+      #overview {
+        overflow-wrap: anywhere;
+      }
+      #overview h2 {
+        font-size: 1.1rem;
+        margin-top: 1.4rem;
+      }
+      #rows {
+        list-style: none;
+        padding: 0;
+      }
+      #rows li {
+        border-top: 1px solid #44606b;
+        padding: 0.8rem 0;
+        white-space: pre-line;
+      }
+      #rows strong {
+        display: block;
+        color: #ffce92;
+      }
+      #rows button {
+        display: block;
+      }
+      #events {
+        max-height: 18rem;
+        overflow: auto;
+      }
+      #events p {
+        border-top: 1px solid #44606b;
+        padding-top: 0.5rem;
+      }
+      #permissions {
+        color: #79efda;
+      }
+      main output {
+        display: block;
+        color: #79efda;
+        font: bold 2.5rem monospace;
+        letter-spacing: 0.12em;
+        text-align: center;
+        padding: 0.7rem;
+      }
+      :focus-visible {
+        outline: 3px solid #faf3a0;
+        outline-offset: 3px;
+      }
+      #diagram:not([hidden]) {
+        display: flex;
+        flex-direction: column;
+        position: fixed;
+        inset: 0;
+        background: #0b141b;
+      }
+      #canvas {
+        flex: 1;
+        min-height: 0;
+        position: relative;
+      }
+      #diagram nav {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.65rem;
+        padding: 0.5rem 1rem;
+        background: #11222b;
+        color: #e6f2f6;
+        font-size: 0.9rem;
+      }
+      #diagram nav button {
+        background: #213e49;
+        color: white;
+        border: 1px solid #62919c;
+        border-radius: 5px;
+        padding: 0.5rem 0.8rem;
+        font: inherit;
+        cursor: pointer;
+      }
+      #diagram-info {
+        flex: 1;
+        min-width: 12rem;
+        overflow-wrap: anywhere;
+      }
+      #diagram-notice {
+        color: #ffce92;
+      }
+    </style>
+    <script src="/browser/app.js" defer></script>
+  </head>
+  <body>
+    <header>Banto SCADA</header>
+    <main>
+      <h1>ブラウザ端末の登録</h1>
+      <p id="message" role="status">登録状態を確認しています…</p>
+      <form hidden>
+        <label
+          >端末名<input
+            maxlength="58"
+            required
+            autocomplete="off"
+            placeholder="例　中央監視室 1"
+        /></label>
+        <button class="primary">登録を申し込む</button>
+      </form>
+      <section hidden>
+        <output aria-label="登録番号"></output>
+        <button class="primary" id="confirm">番号が一致しました</button>
+        <button id="cancel">取り消す</button>
+      </section>
+      <form id="login" hidden>
+        <label
+          >利用者名<input id="username" autocomplete="username" required
+        /></label>
+        <label
+          >パスワード<input
+            id="password"
+            type="password"
+            autocomplete="current-password"
+            required
+        /></label>
+        <button class="primary">ログイン</button>
+      </form>
+      <section id="overview" hidden>
+        <p id="permissions"></p>
+        <button class="primary" id="view" hidden>工程図を開く</button>
+        <p id="hub"></p>
+        <h2>現在の警報</h2>
+        <p id="alarms" role="status"></p>
+        <p id="result" role="status"></p>
+        <ul id="rows"></ul>
+        <button id="operations" hidden>機器操作履歴を照会</button>
+        <button id="history">ACK 履歴を照会</button>
+        <div id="events"></div>
+        <p>このブラウザではブザーは鳴りません。</p>
+        <small id="updated"></small>
+      </section>
+      <button id="open" class="primary" hidden>接続する</button>
+      <button id="logout" hidden>接続を終了する</button>
+      <button id="retry" hidden>状態を確認し直す</button>
+    </main>
+    <div id="diagram" hidden>
+      <nav aria-label="運転監視">
+        <button id="back">監視一覧へ戻る</button>
+        <button id="picker">機器一覧</button>
+        <span id="diagram-info"></span>
+        <span id="diagram-notice" role="status"></span>
+      </nav>
+      <div id="canvas"></div>
+    </div>
+  </body>
+</html>

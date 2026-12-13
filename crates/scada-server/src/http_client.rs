@@ -48,6 +48,7 @@ use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::WebSocketStream;
 use url::{Host, Url};
 
+use crate::ack_access::desktop;
 use crate::alarm_server::client::{AlarmSessionToken, HistoryQuery as AlarmHistoryQuery};
 use crate::alarm_server::mirror::MirrorEvent;
 use crate::alarm_server::relay::{AlarmHistory, AlarmServerStatus};
@@ -107,6 +108,76 @@ pub struct HttpClient {
 }
 
 impl HttpClient {
+    pub async fn desktop_enabled(&self) -> Result<bool, ServerError> {
+        self.keyed(reqwest::Method::GET, self.url(desktop::POLICY), None::<&()>)
+            .await
+    }
+    pub async fn desktop_login(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> Result<desktop::Handle, ServerError> {
+        self.keyed(
+            reqwest::Method::POST,
+            self.url(desktop::LOGIN),
+            Some(&desktop::Login {
+                username: username.into(),
+                password: crate::AlarmPassword::new(password),
+            }),
+        )
+        .await
+    }
+    pub async fn desktop_ack(
+        &self,
+        request: &AlarmAckRequest,
+        handle: Option<&desktop::Handle>,
+    ) -> Result<AlarmAckAnswer, ServerError> {
+        let actor = match handle {
+            Some(h) => desktop::AckActor::Account(h.clone()),
+            None => desktop::AckActor::Viewer,
+        };
+        self.keyed(
+            reqwest::Method::POST,
+            self.url(desktop::ACK),
+            Some(&desktop::Ack {
+                request: request.clone(),
+                actor,
+            }),
+        )
+        .await
+    }
+    pub async fn desktop_check(
+        &self,
+        handle: &desktop::Handle,
+    ) -> Result<desktop::Identity, ServerError> {
+        self.keyed(
+            reqwest::Method::POST,
+            self.url(desktop::CHECK),
+            Some(handle),
+        )
+        .await
+    }
+    pub async fn desktop_logout(&self, handle: &desktop::Handle) -> Result<(), ServerError> {
+        self.keyed(
+            reqwest::Method::POST,
+            self.url(desktop::LOGOUT),
+            Some(handle),
+        )
+        .await
+    }
+
+    pub async fn scada_ack_login(
+        &self,
+        request: &AlarmLoginRequest,
+    ) -> Result<AlarmLogin, ServerError> {
+        self.keyed(
+            reqwest::Method::POST,
+            self.url(crate::ack_access::LOGIN),
+            Some(request),
+        )
+        .await
+    }
+
     /// A client for `target`, without a terminal key yet. Accepts plain
     /// HTTP to a loopback IP address, and HTTPS to an IP address with the
     /// certificate's fingerprint (see the module docs); refuses anything
@@ -393,25 +464,34 @@ impl ServerClient for HttpClient {
     /// may have reached the server, a lost connection, a time out or an
     /// answer that cannot be read is `write_uncertain` (design §6-4).
     async fn write(&self, request: &WriteRequest) -> Result<WriteResult, ServerError> {
+        self.write_as(request, None).await
+    }
+}
+impl HttpClient {
+    pub async fn write_as(
+        &self,
+        request: &WriteRequest,
+        handle: Option<&desktop::Handle>,
+    ) -> Result<WriteResult, ServerError> {
         let key = self.key.as_ref().ok_or_else(unknown_terminal)?;
         self.bounded(self.verify_identity()).await?;
         let sent = async {
-            let response = self
+            let mut builder = self
                 .http
                 .post(self.url(WRITES_PATH))
-                .bearer_auth(key.as_str())
-                .json(request)
-                .send()
-                .await
-                .map_err(|e| {
-                    if is_certificate_refusal(&e) {
-                        certificate_mismatch(&self.base)
-                    } else if e.is_connect() {
-                        unreachable(e)
-                    } else {
-                        write_uncertain(e)
-                    }
-                })?;
+                .bearer_auth(key.as_str());
+            if let Some(handle) = handle {
+                builder = builder.header(desktop::HEADER, handle.0.header_value()?)
+            }
+            let response = builder.json(request).send().await.map_err(|e| {
+                if is_certificate_refusal(&e) {
+                    certificate_mismatch(&self.base)
+                } else if e.is_connect() {
+                    unreachable(e)
+                } else {
+                    write_uncertain(e)
+                }
+            })?;
             let status = response.status();
             let body = response.bytes().await.map_err(write_uncertain)?;
             if status == StatusCode::OK {

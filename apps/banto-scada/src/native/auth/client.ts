@@ -39,6 +39,8 @@ export function roleLabel(role: unknown): string {
 export interface AuthPhase {
   phase: "initializing" | "transitioning" | "operational";
   authDisabled: boolean;
+  sharedIdentity?: boolean;
+  remoteIdentity?: boolean;
   hasAdmin: boolean;
 }
 
@@ -47,7 +49,7 @@ export interface AuthPhase {
  * O5): writing tags from the Runtime in the operational phase. Granted to
  * accounts one by one; no role, Admin included, holds it implicitly.
  */
-export const EQUIPMENT_OPERATE = "equipment.operate";
+export const EQUIPMENT_OPERATE = "scada.equipment.operate";
 
 export interface UserSummary {
   id: number;
@@ -197,6 +199,8 @@ function parsePhase(value: unknown): AuthPhase {
     return {
       phase: value.phase,
       authDisabled: value.authDisabled,
+      ...(value.sharedIdentity === true ? { sharedIdentity: true } : {}),
+      ...(value.remoteIdentity === true ? { remoteIdentity: true } : {}),
       hasAdmin: value.hasAdmin,
     };
   throw new AuthCommandError("invalid_reply", "認証フェーズの応答が不正です。");

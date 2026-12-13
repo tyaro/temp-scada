@@ -122,6 +122,14 @@ impl StartupProject {
         }
     }
 
+    /// The same validated JSON or image package as runtime_project, without path or file metadata.
+    pub(crate) fn browser_project(&self) -> Option<&[u8]> {
+        match self {
+            Self::Loaded(loaded) => Some(&loaded.bytes),
+            _ => None,
+        }
+    }
+
     /// The startup Project, or [`PROJECT_UNAVAILABLE`].
     pub fn project(&self) -> Result<&Project, &'static str> {
         match self {

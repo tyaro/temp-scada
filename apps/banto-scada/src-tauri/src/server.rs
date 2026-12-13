@@ -75,6 +75,9 @@
 //! terminal ([`ServerHost::set_hub_reader`], given by
 //! `operation::give_server_reader`), and Runtime reads its values through
 //! the server's values relay (`runtime_read_start`).
+#[cfg(all(test, windows))]
+mod desktop_acceptance;
+
 use scada_host::operation_write::{HubQuery, NoServer, WriteRelay};
 use scada_server::{
     load_connection_setting, AdvertiseSetup, AlarmKeyStore, AlarmServerStatus, AlarmSettingView,
@@ -117,13 +120,17 @@ impl ServerHost {
     /// outcome that is not a running server is reported by `server_status`.
     /// The LAN listener is advertised over mDNS on the Private and Domain
     /// networks while it listens (段階 2 D1).
-    pub fn launch(terminal_dir: Result<PathBuf, &'static str>) -> Self {
+    pub fn launch(
+        terminal_dir: Result<PathBuf, &'static str>,
+        auth: Option<Arc<scada_host::auth_phase::AuthHost>>,
+    ) -> Self {
         Self::launch_advertising(
             terminal_dir,
             Arc::new(WindowsTerminalKeys),
             Arc::new(WindowsAlarmKeys),
             DEFAULT_LOOPBACK_PORT,
             Some(AdvertiseSetup::platform()),
+            auth,
         )
     }
 
@@ -151,7 +158,7 @@ impl ServerHost {
         alarm_keys: Arc<dyn AlarmKeyStore>,
         port: u16,
     ) -> Self {
-        Self::launch_advertising(terminal_dir, keys, alarm_keys, port, None)
+        Self::launch_advertising(terminal_dir, keys, alarm_keys, port, None, None)
     }
 
     fn launch_advertising(
@@ -160,6 +167,7 @@ impl ServerHost {
         alarm_keys: Arc<dyn AlarmKeyStore>,
         port: u16,
         advertise: Option<AdvertiseSetup>,
+        auth: Option<Arc<scada_host::auth_phase::AuthHost>>,
     ) -> Self {
         match terminal_dir {
             Ok(dir) => {
@@ -173,7 +181,35 @@ impl ServerHost {
                 }
                 let pairings = TerminalPairings::new(dir.clone(), keys.clone());
                 tauri::async_runtime::block_on(async {
+                    if let Some(core) = host.core() {
+                        if scada_host::shared_identity::install(core, auth.as_deref())
+                            .await
+                            .is_err()
+                        {
+                            eprintln!("[banto-scada] SCADA identity unavailable; ACK and operational login disabled");
+                        }
+                    } else if let Some(auth) = auth
+                        .as_deref()
+                        .filter(|_| host.mode() != Some(ConnectionMode::Shared))
+                    {
+                        // A server startup failure must not silently restore local passwords.
+                        if !matches!(
+                            paths.profile_dir.join("scada-identity.json").try_exists(),
+                            Ok(false)
+                        ) {
+                            auth.configure_shared(None).await;
+                        }
+                    }
                     host.start_services(keys, port).await;
+                    if host.mode() == Some(ConnectionMode::Shared) {
+                        if let Some(auth) = auth.as_deref() {
+                            let client = match host.server_client() {
+                                Ok(TerminalClient::Shared(c)) => Some(c),
+                                _ => None,
+                            };
+                            auth.configure_remote(client).await;
+                        }
+                    }
                     // The saved alarm setting (#480 P6b-2a); a shared terminal
                     // runs no server and has none.
                     if host.core().is_some() {
@@ -246,6 +282,40 @@ impl ServerHost {
         match self.client().await {
             Ok(client) => (Arc::new(client.clone()), Arc::new(client)),
             Err(error) => (Arc::new(NoServer(error.clone())), Arc::new(NoServer(error))),
+        }
+    }
+
+    pub(crate) async fn install_browser_operations(
+        &self,
+        startup: &crate::runtime::StartupProject,
+        operations: &crate::operation::OperationState,
+        auth: &crate::auth::AuthState,
+        native: &crate::NativeHost,
+    ) {
+        if let Some(core) = self.host.read().await.as_ref().and_then(EmbeddedHost::core) {
+            crate::operation::install_browser_operations(core, startup, operations, auth, native);
+        }
+    }
+
+    pub(crate) async fn install_browser_view(
+        &self,
+        project: Vec<u8>,
+        js: Vec<u8>,
+        css: Vec<u8>,
+        revision: Arc<crate::ReadRevision>,
+    ) {
+        if let Some(core) = self.host.read().await.as_ref().and_then(EmbeddedHost::core) {
+            core.install_browser_view(project, js, css, move || {
+                let frame = {
+                    let guard = revision.0.lock().ok()?;
+                    let frames = guard.as_ref()?;
+                    frames.has_changed().ok()?;
+                    let current = frames.borrow().clone();
+                    current
+                };
+                let update = crate::ReadDisplayStream::new(&frame).next(&frame).ok()?;
+                serde_json::to_value(update).ok()
+            });
         }
     }
 
@@ -493,6 +563,8 @@ pub fn start_events<R: Runtime>(app: AppHandle<R>) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             while link.changed().await.is_ok() {
+                // A watch may coalesce a loss and the next connection.
+                crate::server_alarm_session::terminal_link_changed(&app);
                 let _ = app.emit(STATUS_CHANGED_EVENT, ());
             }
         });
@@ -663,6 +735,53 @@ fn guarded_host_error(server: &ServerHost) -> Guarded<ServerError> {
         scada_server::ErrorCode::StorageFailed,
         server.dir().err().unwrap_or_default(),
     ))
+}
+
+#[tauri::command]
+pub async fn server_browser_mode(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+    service_id: scada_server::ServiceId,
+    setting: Option<scada_server::BrowserMode>,
+) -> Result<scada_server::BrowserMode, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+    let core = host.core().ok_or_else(|| {
+        Guarded::Inner(ServerError::new(
+            scada_server::ErrorCode::NotEmbedded,
+            "this terminal does not run the server",
+        ))
+    })?;
+    if let Some(value) = setting {
+        core.set_browser_mode(service_id, value)
+            .map_err(Guarded::Inner)?;
+        return Ok(value);
+    }
+    if core.service_id() != service_id {
+        return Err(Guarded::Inner(ServerError::new(
+            scada_server::ErrorCode::WrongService,
+            "server changed",
+        )));
+    }
+    core.browser_mode().map_err(Guarded::Inner)
+}
+
+#[tauri::command]
+pub async fn server_identity_preview(
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+    draft: String,
+    tls_pin: String,
+    key_pin: String,
+) -> Result<scada_host::shared_identity::Preview, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+    let core = host.core().ok_or_else(|| guarded_host_error(&server))?;
+    let terminals = host.terminals().map_err(Guarded::Inner)?;
+    scada_host::shared_identity::preview(core.service_id(), &terminals, &draft, &tls_pin, &key_pin)
+        .map_err(Guarded::Inner)
 }
 
 #[tauri::command]

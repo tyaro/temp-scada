@@ -191,6 +191,18 @@ pub struct InProcessClient {
 }
 
 impl InProcessClient {
+    /// Only the in-process host owns this route. No terminal id or name is
+    /// accepted from a webview or from HTTP.
+    pub async fn desktop_ack(
+        &self,
+        req: AlarmAckRequest,
+        account: Option<Arc<dyn crate::ack_access::Account>>,
+    ) -> Result<AlarmAckAnswer, ServerError> {
+        self.shared
+            .ack_access
+            .embedded_ack(&self.shared, req, account)
+            .await
+    }
     pub(crate) fn new(shared: Arc<Shared>) -> Self {
         Self { shared }
     }
@@ -235,7 +247,7 @@ impl ServerClient for InProcessClient {
     async fn write(&self, request: &WriteRequest) -> Result<WriteResult, ServerError> {
         let request = through_wire(request)?;
         let shared = Arc::clone(&self.shared);
-        wire_result(relay_write(shared, &Caller::Embedded, request).await)
+        wire_result(relay_write(shared, &Caller::Embedded, request, None).await)
     }
 
     async fn hub_catalog(&self) -> Result<HubCatalog, ServerError> {

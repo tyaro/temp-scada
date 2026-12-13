@@ -579,6 +579,17 @@ impl ServerAlarmFeed {
     }
 }
 
+/// `new` differs from `old` in the delivered gate only (P6b-5c).
+pub(crate) fn only_gate_changed(old: Option<&MirrorStatus>, new: &MirrorStatus) -> bool {
+    old.is_some_and(|old| {
+        old.provisional_gate != new.provisional_gate
+            && MirrorStatus {
+                provisional_gate: new.provisional_gate.clone(),
+                ..old.clone()
+            } == *new
+    })
+}
+
 #[cfg(test)]
 #[path = "server_alarm_tests.rs"]
-mod tests;
+pub(crate) mod tests;

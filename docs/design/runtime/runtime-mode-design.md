@@ -1,5 +1,7 @@
 # Runtime mode の設計（O0、#279）
 
+I8（2026-12-12）で本文の操作権限 `equipment.operate` は `scada.equipment.operate` に改名した。旧名の付与は引き継がない。[現在の認証範囲](access-policy.md)を参照。
+
 状態: **設計（2026-11-19 ユーザー承認）**。2026-11-19 作成、Fable の通しレビュー 18 件と Codex P2 1 件を反映。§10 の確認事項 11 件は同日、すべて推奨のままと回答を得た。[段階3 運転操作の設計](operation-stage3-design.md)の O0 で、Issue [#279](https://github.com/tyaro/temp-scada/issues/279) の範囲を具体化する。実装は O0a（host）から進める。
 
 ## 1. 目的と範囲
@@ -104,7 +106,7 @@ Rust 側の検査:
 
 1. 起動時に host が `--runtime` のファイルを読み、`Project` として検査する（`project_open` と同じ読込と検査。JSON とパッケージの両方の形式）。読めない・検査に通らないときは、窓に理由（ファイル名と、読めない／形式が違う）だけを出す画面にし、運転表示を出さない。Editor へは切り替えない。
 2. host は読んだファイルのバイト列と、その SHA-256（小文字 hex）を `projectDigest` として持つ。警報の適用の記録の `file_hash`（`alarm_project.rs`）と同じ計算にする。実行中にファイルを読み直さない（差し替えは再起動。§10-6）。`runtime_project` は `project_open` と同じ形（frame）で内容と digest を返す。起動後にファイルを差し替えても、返す内容と digest は変わらない。
-3. 警報の定義は Runtime では適用しない（§10-7）。Runtime は、端末に適用済みの定義（Editor の保存・「警報を適用」で入ったもの）で動く（起動時の `start_events` が端末の適用済みのものを再開する）。起動時に、読んだ Project と適用の記録を比べ、上端に出す:
+3. 警報の定義は Runtime では適用しない（§10-7）。警報サーバーの配信を使う間は、端末内の適用記録に基づく案内を隠し、配信の監視状態を示す。共有端末で暫定 Engine を選んだ場合も、server の PC での確認を案内する。この端末の暫定 Engine を使う場合、Runtime は、端末に適用済みの定義（Editor の保存・「警報を適用」で入ったもの）で動く（起動時の `start_events` が端末の適用済みのものを再開する）。起動時に、読んだ Project と適用の記録を比べ、上端に出す:
    - 適用の記録が無い: 「警報の定義が適用されていません（Editor で適用してください）」。警報は鳴らない。
    - 別の Project（Project の ID が違う）が適用済み: 「この端末の警報は、別の Project の定義で動いています」。警報の一覧・確認はその定義のまま使える（§10-7）。
    - 同じ Project で `file_hash` が違う: 警報の部分だけを比べ、違えば「警報の定義が、この Project と違います」。同じなら何も出さない。比べるのは、評価の hash（`condition_hashes`）だけでなく、表示の情報（`displays` の重さ・文言・名前）と無効の一覧（`disabled`）も含む。読んだ Project と適用の記録の警報の文書を同じ関数（`alarm_project.rs` の `parse_alarm_document`）で正規化し、3 つを比べる関数を `alarm_project.rs` に足す（適用はしない）。評価の hash だけだと、重さを「低」から「高」に変えただけの未適用が「同じ」になり、操作者は古い重さを見たまま警告も出ない。

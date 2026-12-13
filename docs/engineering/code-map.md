@@ -1,5 +1,97 @@
 # コードと検証の対応表
 
+ブラウザの登録・接続は `crates/scada-server/src/http/browser.rs` と同じ場所の HTML・JS。個人認証と監視情報の配信は `http/browser/operator.rs`。共通認証の `Issuer` と `Account::desktop` を使い、Hub の接続と最新の警報ミラーを表示する。既存の `pairing.rs` → `terminal_log.rs` → `terminals.rs` に端末種別を渡す。HTTPS の契約試験は `pairing/http_tests.rs`。工程図は本体の `StartupProject` と `ReadRevision` → `browser_view.rs` → `browser-operator.ts` → `RuntimeOperator.svelte`。個別 ACK と ACK 履歴は `http/browser/operator.rs` → `ack_access.rs` と警報サーバー。`src-tauri/src/operation/browser.rs` は起動時の Project と本体の操作履歴を登録する。機器の単体操作と履歴は `browser_view.rs` の `BrowserOperator` → `scada-host/src/operation_write/browser.rs` → `scada-host/src/operation_write.rs`。中継時は `scada-server/src/relay.rs` が送信前に再認可する。通常の `pnpm build` で `dist/browser` も作成する。実ブラウザでは Node・Playwright Chromium の準備後、`pnpm --filter banto-scada build:browser` で描画ファイルを作り、`cargo test -p scada-host --test browser_pairing -- --ignored` を実行する。`scripts/browser-pairing.mjs` がループバック上の試験サーバーの公開鍵だけを Chromium の一時起動時に指定する。OS の信頼ストアは変更しない。
+
+`crates/scada-host/tests/browser_pairing.rs` は個人ログインと登録端末でのログインなし操作を別々の一時プロファイルで検証する。認証元、Hub、警報サーバー、表示値は模擬。本体の操作処理と SQLite は実装をそのまま使い、終了時に操作 DB を閉じて再度開き、送信と拒否を照合する。
+
+ブラウザ運転の本体設定は `BrowserModeSection.svelte` → `server-status.ts` → Tauri の `server_browser_mode` → `scada-server/src/core.rs` と `browser_mode.rs`。HTTP 経由の変更は提供しない。保存の回帰は同モジュール、`server_tests.rs`、`e2e/native-server-terminals.spec.ts`。
+
+警報ごとの ACK 設定は `designer/AlarmSettings.svelte` と `designer/forms/alarm-definition-form.ts` から編集する。復帰の状態遷移は `scada-alarm/src/engine.rs`、消音時の ACK 対象と確認者は `alarm-list/silence.ts`。端末用の `ackOnSilence` は `scada-server/src/alarm_server/sending.rs` で送信前に除く。回帰は `alarm-list.test.ts`、`e2e/alarm-settings.spec.ts`、`e2e/alarm-server-feed.spec.ts`、`scripts/i8-acceptance/definitions.rs`。
+
+[I8bh](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/reconnect.ps1 -Pending` で起動し、`shared-vm.ps1` が警報サービスを一時停止して起動し直す。保留中の案内は `provisional-gate.ts`、端末別の表示確認は `e2e/runtime-mode.spec.ts` と `desktop.mjs --pending` を参照。
+
+[I8bg](../project/i8-service-acceptance.md) の `scripts/i8-acceptance/reconnect.ps1 -AfterLogout` は通常の模擬発報・復帰と登録端末の履歴照合を使う。`recovery.rs` では個人ログアウト後も同じ購読で発生・復帰を受け、旧資格での拒否と端末名での ACK 履歴を確認する。
+
+[I8bf](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/reconnect.ps1 -RestartAlarm` が入口。`accept-vm.ps1 -Mode restart` が模擬復帰後の警報サービス再起動、`shared-vm.ps1 -Personal` が共有端末と個人の履歴照合を担当する。停止中の ACK 失敗と再起動後の明示的な再操作は `recovery.rs` で検証する。
+
+[I8be](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/accept-vm.ps1 -Mode hubgap` が入口。`hub-gap.ps1` が VM 内の試験設定・サービス再起動と復元を担当し、`hub_gap.rs` が TLS を終端せずに中継し、通信断中の状態保持と再接続後の復帰イベントを照合する。ループバック中継は `closed.rs` と共用する。通信断中の変化の印は `crates/scada-server/src/alarm_server/mirror.rs` で同じ状態の間だけ保持し、`server-alarm-feed.ts` が一覧再取得時に読み取る。
+
+[I8bd](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/reconnect.ps1` が同じ MSI-A13 プロセスの切断・再接続を照合する。`shared-vm.ps1 -Reconnect` は試験端末の登録と後片付け、`accept-vm.ps1 -Mode closed -Reconnect` は切断中の模擬発報・復帰と同じ VM 用 Runtime の再起動を担当する。
+
+[I8bc](../project/i8-service-acceptance.md) の `accept-vm.ps1 -Mode closed` は試験用 Runtime の起動前に `scripts/i8-acceptance/closed.rs` で一時プロファイルの接続だけを切断する。再接続後の写し、発報・復帰の履歴、Runtime 終了後の ACK を同じ発報回で照合する。
+
+[I8bb](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/accept-vm.ps1 -Mode conflict` が入口。`runtime_guest.rs` が模擬信号の停止と元定義を確認し、`conflict.rs` が別セッションの競合・再読込と条件付き復元を検証する。一時権限の付与と解除は `guest.rs` の `with_define` に集約。
+
+[I8ba](../project/i8-acceptance.md) は `scripts/i8-acceptance/desktop.mjs --release-editor` が入口。`editors.mjs` と `pick-project.ps1` が通常版の画面とファイル選択を担当し、`release_editor.rs` が一時プロファイル、別セッションの適用、保存結果の照合と読取キーの削除を担う。
+
+[I8az](../project/i8-service-acceptance.md) の診断用機能 `i8-buzzer-trace` は、デスクトップの `server_alarm_feed.rs` で配信と消音操作を、`buzzer.rs` で Windows の再生・停止結果を記録する。`shared-vm.ps1 -Mixed -BuzzerTrace` で VM のログを回収する。
+
+[I8ay](../project/i8-service-acceptance.md) の混在試験は `scripts/i8-acceptance/accept-vm.ps1` の mixon・mixcycle・mixoff と `shared-vm.ps1 -Mixed` を使う。定義・復元前の照合と履歴判定は `runtime_guest.rs`、消音から復帰までの再生指示の検査は `buzzer.rs` にある。
+
+[I8aw](../project/i8-acceptance.md) の `scripts/i8-acceptance/buzzer.rs` は、デスクトップの `server_alarm_tests.rs` の端末を 2 台使い、配信・消音・ACK 履歴を照合する。配信の変更判定 `only_gate_changed` は `server_alarm.rs` にあり、`server_alarm_feed.rs` から呼ぶ。消音時の ACK 対象は `e2e/alarm-server-feed.spec.ts` で一覧とヘッダーから確認する。
+
+[I8au](../project/i8-acceptance.md) は `apps/banto-scada/src-tauri/src/server_alarm_session.rs` の `offline_app` を使い、Tauri の模擬環境で最終画面の破棄・再読込・アプリ終了時の警報セッションを検査する。画面の応答順序は `e2e/alarm-server-feed.spec.ts` を参照。
+
+[I8at](../project/i8-acceptance.md) の項目 10 は `scripts/i8-acceptance/sessions.rs`。標準の `run.ps1` で同じ TLS 待受に 2 端末を登録し、片方のログアウト・切断と、両端に届く ACK の本人情報を検証する。
+
+[I8as](../project/i8-acceptance.md) は `scripts/i8-acceptance/run.ps1` の標準試験に含む。`restart.rs` が ServerCore 再起動と Hub 不一致時の既存・新規購読を、`recovery.rs` が警報サーバー停止中の ACK、復旧後の履歴と資格を検査する。
+
+[I8ar](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/run.ps1` が `acceptance.rs` で両端の発報中 ACK、`definitions.rs` で競合直後の再読込を検査する。立ち会い時は `shared-vm.ps1` の Start と Finish に `-ActiveAck` を指定し、`shared_vm.rs` から `runtime_guest.rs` の共有側の警報帯と発報中 ACK 専用の履歴検査を使う。
+
+[I8aq](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/shared-vm.ps1` と `accept-vm.ps1` の RuntimeHash 指定で新版を別名配置し、`runtime_guest.rs` の dual_ack で 2 回の履歴と端末名を照合する。
+
+I8ap の Runtime ACK は `AlarmListWindow.svelte` → `server_alarm_session.rs` → `scada-host/src/desktop_auth.rs` の順で表示中の利用者と照合する。`scada-server/src/ack_access/desktop.rs` が共有端末、`ack_access.rs` が自機と中継を担当。回帰は `crates/scada-server/tests/ack_access.rs` と `e2e/alarm-server-feed.spec.ts`。
+
+[I8k・I8m〜o の実 WebView2 受入](../project/i8-acceptance.md) は `node scripts/i8-acceptance/desktop.mjs` から起動する。Tauri の `main.rs` の `run_desktop` が共通の起動処理で、`server/desktop_acceptance.rs` は Windows の試験時だけ共有端末の鍵をメモリに保持する。`crates/scada-server/tests/ack_access.rs` で起動済みの警報配信に認証方式が反映されることも確認する。共有端末の接続が変わったときの確認者破棄は Tauri の `server.rs` と `server_alarm_session.rs`、定義適用の結合試験は `scripts/i8-acceptance/definitions.rs`。同じ Project で一覧を開き直したときの履歴再取得は `AlarmListWindow.svelte` と `e2e/alarm-list.spec.ts`、内蔵側との配信照合は `scripts/i8-acceptance/desktop.rs`。`--dual` では同ファイルが内蔵 Runtime を子プロセスとして起動し、`scripts/i8-acceptance/dual.mjs` が内蔵・共有の両画面を検証する。テスト用 Hub のメモリストアは `desktop_acceptance.rs` から `run_desktop` に渡す。`--tray` は終了確認と格納中の配信、`--editors` は `scripts/i8-acceptance/editors.mjs` で別プロファイルの Editor 2 窓からの保存と定義適用の競合を調べる。
+
+I8al の共通認証 ACK の表示は `src-tauri/src/server_alarm_feed.rs` が購読に使った接続種別を返す。`src/lib/server-alarm-feed.ts` で組み込み接続かつ共通認証のときに限って `requiresSharedTerminal` を立て、`AlarmListWindow.svelte` がログイン前に案内する。認可は引き続き `server_alarm_session.rs` と scada-server が行う。回帰試験は `e2e/alarm-server-feed.spec.ts`。
+
+[I8ao の閲覧者 ACK 試験](../project/i8-service-acceptance.md#i8ao-両端末での発報と閲覧者-ack) は `scripts/i8-acceptance/shared-vm.ps1 -Viewer` と `shared_vm.rs` が登録 ID 1 件の一時許可と原状復帰を担当する。`accept-vm.ps1 -Mode cycle` は両端の接続を確認してから演算タグを切り替え、`runtime_guest.rs` は最新の回の閲覧者・端末名と個人 ID なしを照合する。
+
+I8an の共通認証 ACK の役割判定は `crates/scada-host/src/shared_identity.rs` の `may_ack` に集約。`shared_identity/desktop.rs` と `desktop_auth.rs` が運用ログインの表示用判定を伝える。`src/native/auth/session.svelte.ts` の `canRequestScadaAck` を Editor と Runtime から `AlarmListWindow.svelte` に渡し、権限がない場合は確認者入力を閉じる。ACK 送信時のサーバー照合は独立して行う。
+
+[I8am の 2 台試験](../project/i8-service-acceptance.md#i8am-通常版の登録済み共有端末) は `scripts/i8-acceptance/shared-vm.ps1` が PowerShell Direct、試験用受信規則、VM の起動タスクを扱う。`shared_vm.rs` が登録番号・接続元の照合と登録・失効、待受設定の復元、端末資格の削除を担当し、`runtime_guest.rs` が警報履歴を照合する。
+
+[I8ak の通常版 Runtime](../project/i8-service-acceptance.md#i8ak-通常版-runtime-の埋め込み画面) は `scripts/i8-acceptance/runtime_guest.rs` で試験 Project の検証と引き継ぎ、演算タグの切替、履歴照合を行う。`accept-vm.ps1 -Mode desktop` がゲスト内の対話セッションで通常版を起動する。
+
+[I8ai の VM 受入](../project/i8-service-acceptance.md#i8ai-試験-vm-の共通認証と個人-ack) は `scripts/i8-acceptance/run.ps1 -BuildGuest` で `guest.rs` をビルドする。`accept-vm.ps1` が PowerShell Direct の接続、配置確認、警報サービス開始と一時 exe の片付けを担当する。`guest.rs` は発行元照合、共通認証参加、演算タグと警報定義の作成、登録端末の個人 ACK・履歴照合を行う。
+
+[I8ah の VM 初期設定](../project/i8-service-acceptance.md#i8ah-ゲストの-hub-初期設定と警報サービス登録) は `stage-vm.ps1 -InitializeHub` から `initialize-hub.ps1` を呼ぶ。初期管理者、既定 TLS・発行元の準備、警報サービス登録、Hub の起動を行う。起動後の照合は読み取り専用の `probe-hub.ps1` だけで再実行できる。
+
+[I8ag の Hub 登録](../project/i8-service-acceptance.md#i8ag-ゲストの-hub-サービス登録) は `stage-vm.ps1 -RegisterHub` が照合後にゲストの `register-hub.ps1` を呼び、サービス設定、グループと ACL を確認する。
+
+[I8af の VM 転送](../project/i8-service-acceptance.md#i8af-release-版の作成と-vm-への転送) は `scripts/i8-acceptance/package.ps1` が Release 成果物を集め、`stage-vm.ps1` が照合、ゲストの事前確認、転送と再照合を行う。ローカルでの拒否試験は `stage-vm.test.ps1`。
+
+[I8ac の配備前確認](../project/i8-hub-preflight.md) は `scripts/i8-acceptance/preflight.ps1` で既定パスの状態、サービス登録と TCP 待受を確認する。`-RequireEmptyHub` は空の環境向け。[I8ad](../project/i8-service-acceptance.md#i8ad-試験-vm-の選定) の `-RequireEmptyGuest` は警報・SCADA の既定領域と待受も検査する。判定の回帰は `preflight.test.ps1` で実行する。
+
+[I8ab のコンソール疎通試験](../project/i8-acceptance.md#i8ab-分離したコンソールでの疎通) は `scripts/i8-acceptance/hosts.py` が一時ホストのビルド・起動・待受照合・終了を担う。`run.ps1 -HostProbe` を経由して `acceptance.rs` の `i8_host_refusal` が SCADA の警報購読の拒否を検証する。
+
+[I8z の Windows 資格情報試験](../project/i8-acceptance.md#i8z-windows-資格情報を使う隔離試験) は `scripts/i8-acceptance/run.ps1 -WindowsCredential` で明示的に起動する。[I8aa の再起動試験](../project/i8-acceptance.md#i8aa-別プロセスでの再起動) は同じスクリプトの `-CredentialRestart` で実行する。`windows_credential.rs` が両試験の一時資格の登録と削除、再起動用の子プロセスを担い、読出しには `scada-host` の `shared_identity::install` を使う。
+
+[I8x の立会い試験](../project/i8-acceptance.md) は `scripts/i8-acceptance/desktop.mjs --attended`。通知領域からの再表示を `server/desktop_acceptance.rs` が検出してから `dual.mjs` が発報を要求する。通常の `--tray` は自動復元する。
+
+[I8w の切替保留](../project/i8-acceptance.md) は `scripts/i8-acceptance/desktop.mjs --pending` から起動する。`desktop.rs` が `recovery.rs` のループバック中継を使い、起動時の通信断と復旧を切り替える。
+
+[I8v の認証情報と通信断中の資格破棄](../project/i8-acceptance.md) は `scripts/i8-acceptance/privacy.mjs` と `privacy.test.mjs`。実画面は `desktop.mjs` の共有 Runtime と `--editors` で確認する。
+
+[I8u の接続先切替・キー再発行](../project/i8-acceptance.md) は `scripts/i8-acceptance/switching.rs`。本人確認中に接続先が替わっても ACK を中継しないことは `crates/scada-server/tests/ack_access.rs` で検証する。
+
+[I8i・I8j の復旧試験](../project/i8-acceptance.md) は `scripts/i8-acceptance/recovery.rs` で端末・警報サーバー・Hub の断と復旧を検証する。画面の ACK 可否は `server-alarm-feed.ts` の写しの鮮度と `alarm-list.ts` で判定する。回帰は `server-alarm-feed.test.ts` と `e2e/alarm-server-feed.spec.ts`。
+
+[I8g の結合試験](../project/i8-acceptance.md) は `scripts/i8-acceptance/run.ps1` で模擬 PLC から共有端末の ACK と履歴までを検証する。2026-12-12 にループバックで合格。
+
+I8f は `scada-server/src/ack_access/desktop.rs` に共有端末の運用セッションを保持し、`relay.rs` が送信直前にも再照合する。`scada-host/src/shared_identity/desktop.rs` は内蔵・共有の両経路で権限と記録所有者を解決する。回帰は `cargo test -p scada-server --test ack_access --test contract` と I8e の検査。
+
+I8e の運用ログインは `shared_identity/desktop.rs` と `auth.rs` で Banto のセッションと権限を再照合する。`auth_phase.rs` が運用移行時に切り替え、`recording_gate.rs` が購読の世代を分ける。回帰は `cargo test -p scada-host --lib shared_identity`、`e2e/native-auth.spec.ts`。
+
+I8d は `IdentityPreview.svelte` → Editor 専用の `server_identity_preview` → `crates/scada-host/src/shared_identity/preview.rs` で参加設定を検証する。回帰は `cargo test -p scada-host --lib shared_identity`、Tauri の `mode_tests`、`e2e/native-server-terminals.spec.ts`。
+
+I8c は `crates/scada-host/src/shared_identity.rs` で署名・宛先・権限を Banto v13 に照合させる。Tauri の `server.rs` が待受前に組み込み、`server_alarm_session.rs` が個人／端末の要求を分ける。画面は `AlarmServerLogin.svelte`。試験は `shared_identity::tests`、`server_alarm_session::tests` と `e2e/alarm-server-feed.spec.ts`。
+
+I8b の登録端末 ACK は `crates/scada-server/src/ack_access.rs`（端末・接続・利用者・権限）、`http.rs`（端末キー照合）、`alarm_server/client.rs`（接続先の鍵で送信）に分ける。試験は `tests/ack_access.rs` と `tests/alarm_session.rs`。
+
+I8a の警報の帰属は `crates/scada-server/src/alarm_server/wire.rs` の EventRow が履歴・追いつき・配信で保持する。画面は `server-alarm-feed.ts` の ackAttribution で確認元ごとの ID を選ぶ。回帰は同モジュールの Rust wire 試験と `e2e/alarm-server-feed.spec.ts`。
+
 `examples/real-hub-s7.project.json` はDB由来pushタグ、`examples/real-plc-r.project.json` はR系実PLCの変動数値・trueの製品表示用fixture。`examples/real-plc-q-r-zero.project.json` はQ系D3000の数値0と、R系の読取専用D4000／M1500の0・falseを通常画面と機器小窓で照合するfixture。実機Hubへ追加した読取専用タグを参照し、別環境へそのまま適用しない。
 
 2026-11-05 の実Hub接続入口: `crates/scada-host` が Windows の資格情報と非機密のHub接続記録を所有し、`crates/scada-host/examples/real_hub_read.rs` が REST の読取専用プローブを提供する。`apps/banto-scada/src-tauri/src/main.rs` は Tauri command／event と `ReadHost`／`CatalogHost` の単一owner、購読開始より先に届いた終了通知も保持して退役済み開始を拒否する。`apps/banto-scada/src/native/` は通常entrypointの `ReadSource`／`CatalogSource` 配送を担当し、購読開始と終了のIPCを順に送る。`sources.ts` は認証失効をShellへ通知し、値と接続表示を消す。`sources.test.ts`、`e2e/read-presentation.spec.ts`、`e2e/native-read-path.spec.ts` が旧通知破棄・接続源切替・通常画面のIPC経路を検証する。`src-tauri/src/native_tests.rs` はTauri command／eventからループバックのモックHubまで、`crates/scada-runtime/tests/read_host.rs` はReadHost／SDK境界を検証する。native試験は関連変更時にWindows CIで実行する。実機結果と残る受入条件は[接続記録](../project/real-hub-c0.md)を参照。
@@ -1019,7 +1111,7 @@ test-onlyのcoordinator-v2（`recording-wire-coordinator-v2.ts`、test、fixture
 
 段階3の操作の実行記録（[設計](../design/runtime/operation-stage3-design.md) §5・§9、O2b-1）は `crates/scada-host/src/operation_db.rs` に置く。`OperationDb` が端末に 1 つの `operations.db`（format 1、WAL、要求 1 件を 1 行、`outcome` は `pending` から 1 回だけ確定）を持ち、開くときに前のプロセスの `pending` を `uncertain`／`interrupted` に直す。`classify_write_error` と `Finish::of_write` が tagclient の `ErrorKind` を §5 の区分に写す（知らない種別は `uncertain`）。`OperationLog` は送信中の行（端末で 1 つ、`begin` の `Busy`）と記録できなかった結果をプロセスの中で持ち、`latest` が `pending` の行を `Sending`／`Unrecorded` に読み分ける。回帰入口は `operation_db/tests.rs`（SQLite の trigger で書込みを失敗させる試験を含む）。
 
-段階3の操作の書込み（同設計 §4〜§6、O2b-2a）は `crates/scada-host/src/operation_write.rs` に置く。`operation_write` が §4 の検査の順（1 要求の形 → 2 mode・認証・フェーズ・権限 → 3 適用中の Project（`resolve_target` → `write.when` → `resolve_value`）→ 4 catalog → 5 書込み契約・書き用キー・`busy` → 6 `pending` の行 → 7 申告 → 8 `AuthHost::gate()` の下での再照合と送信の開始）で進め、7〜8 と結果の確定は `begin` の直後に起動する別タスクで行う（呼び手が去っても送信枠と `pending` の行を残さない）。要求の形と Project での解決（入力の表記・小数桁・範囲）は純関数の `operation_write/resolve.rs`、catalog の型と値域（§4.2）は `operation_write/catalog.rs`。slot の `write.when`（#311 F4a、[計器の小窓](../design/runtime/instrument-faceplate.md) §2）は `operation_write/condition.rs` に置き、条件の slot のタグを server の `POST /api/v1/hub/read` で読み直して（PR-R4。答え `HubRead` を純関数の `condition_met` が受ける。catalog の行も同じ答えにあり、`condition_tag_readable` でタグが有効で slot の型に合うこと（bool は `bit`、state は数値の型）を Runtime の読取と同じに確かめ、`snapshot_matches` で値と catalog の revision・run・収集の形が同じことも求める。出どころが模擬（`simulation`・`derived_simulation`）の値では、書く先に関わらず満たさない（`source_allowed`。Editor の模擬の書込みは別の経路）。Good・有限・bool は 0/1・知らない出どころでない・値が含まれる）、満たさなければ `condition_not_met` で拒む。読むのは 3 の slot の解決の後・値の検査の前と、手順 8 の遷移のロックを取る直前（ロックの下では Hub を読まない）の 2 回。§6 の運用フェーズは `equipment.operate`（O5、`auth.rs` の `EQUIPMENT_OPERATE`・`permission_catalog`・`HostAuth::holds`）を持つアカウントだけを通し、手順 8 の再照合でも読み直す（外されたら `auth_changed`）。付与は `user_admin.rs` の `update_user` の `permissions`、一覧は `UserEntry`（`users_list`）。画面は `apps/banto-scada/src/native/auth/UserAdminDialog.svelte` の「運転操作」の列（`client.ts` の `EQUIPMENT_OPERATE`、回帰入口は `session.test.ts` と `e2e/native-auth.spec.ts`）。書き用キーの登録・`hub_mismatch`・`write_stopped`・`key_invalid`・`too_soon`・`repeat_count` は O2c、Tauri の command は O2b-2b。回帰入口は `operation_write/tests.rs`（純関数）と `operation_write/flow_tests.rs`（実 `AuthHost` と loopback の模擬 Hub で §5 の各応答・送信の開始の前後の取消・`busy`・`record_failed`・`unrecorded`、O5 の `in_operation_only_an_account_holding_equipment_operate_writes`・`a_permission_revoked_before_the_send_starts_stops_it`、F4a の `a_write_whose_condition_is_not_met_*`・`the_condition_is_checked_after_*`・`a_condition_changed_before_the_send_starts_stops_it`、純関数は `tests.rs` の `a_condition_holds_only_*`）、権限の付与は `desktop_auth/tests.rs`。
+段階3の操作の書込み（同設計 §4〜§6、O2b-2a）は `crates/scada-host/src/operation_write.rs` に置く。`operation_write` が §4 の検査の順（1 要求の形 → 2 mode・認証・フェーズ・権限 → 3 適用中の Project（`resolve_target` → `write.when` → `resolve_value`）→ 4 catalog → 5 書込み契約・書き用キー・`busy` → 6 `pending` の行 → 7 申告 → 8 `AuthHost::gate()` の下での再照合と送信の開始）で進め、7〜8 と結果の確定は `begin` の直後に起動する別タスクで行う（呼び手が去っても送信枠と `pending` の行を残さない）。要求の形と Project での解決（入力の表記・小数桁・範囲）は純関数の `operation_write/resolve.rs`、catalog の型と値域（§4.2）は `operation_write/catalog.rs`。slot の `write.when`（#311 F4a、[計器の小窓](../design/runtime/instrument-faceplate.md) §2）は `operation_write/condition.rs` に置き、条件の slot のタグを server の `POST /api/v1/hub/read` で読み直して（PR-R4。答え `HubRead` を純関数の `condition_met` が受ける。catalog の行も同じ答えにあり、`condition_tag_readable` でタグが有効で slot の型に合うこと（bool は `bit`、state は数値の型）を Runtime の読取と同じに確かめ、`snapshot_matches` で値と catalog の revision・run・収集の形が同じことも求める。出どころが模擬（`simulation`・`derived_simulation`）の値では、書く先に関わらず満たさない（`source_allowed`。Editor の模擬の書込みは別の経路）。Good・有限・bool は 0/1・知らない出どころでない・値が含まれる）、満たさなければ `condition_not_met` で拒む。読むのは 3 の slot の解決の後・値の検査の前と、手順 8 の遷移のロックを取る直前（ロックの下では Hub を読まない）の 2 回。§6 の運用フェーズは `scada.equipment.operate`（O5、`auth.rs` の `EQUIPMENT_OPERATE`・`permission_catalog`・`HostAuth::holds`）を持つアカウントだけを通し、手順 8 の再照合でも読み直す（外されたら `auth_changed`）。付与は `user_admin.rs` の `update_user` の `permissions`、一覧は `UserEntry`（`users_list`）。画面は `apps/banto-scada/src/native/auth/UserAdminDialog.svelte` の「運転操作」の列（`client.ts` の `EQUIPMENT_OPERATE`、回帰入口は `session.test.ts` と `e2e/native-auth.spec.ts`）。書き用キーの登録・`hub_mismatch`・`write_stopped`・`key_invalid`・`too_soon`・`repeat_count` は O2c、Tauri の command は O2b-2b。回帰入口は `operation_write/tests.rs`（純関数）と `operation_write/flow_tests.rs`（実 `AuthHost` と loopback の模擬 Hub で §5 の各応答・送信の開始の前後の取消・`busy`・`record_failed`・`unrecorded`、O5 の `in_operation_only_an_account_holding_equipment_operate_writes`・`a_permission_revoked_before_the_send_starts_stops_it`、F4a の `a_write_whose_condition_is_not_met_*`・`the_condition_is_checked_after_*`・`a_condition_changed_before_the_send_starts_stops_it`、純関数は `tests.rs` の `a_condition_holds_only_*`）、権限の付与は `desktop_auth/tests.rs`。
 
 拒否の集約（同設計 §7、O2c-1）は `crates/scada-host/src/operation_db.rs` の `OperationDb::fold_refusal`（slot の最新の行が同じ中身の `refused` で、最初の要求から `FOLD_WINDOW_MS`＝60 秒の内なら `repeat_count` を増やす 1 文の `UPDATE … RETURNING`）と、それを先に試す `OperationLog::refuse` に置く。回帰入口は `operation_db/tests.rs` の `identical_refusals_*`・`a_refusal_that_differs_*`・`only_the_newest_row_*`・`a_fold_that_cannot_be_written_*`。
 

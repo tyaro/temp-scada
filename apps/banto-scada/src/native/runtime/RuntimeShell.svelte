@@ -7,7 +7,11 @@
   import AuthControls from "../auth/AuthControls.svelte";
   import CloseConfirm from "../CloseConfirm.svelte";
   import type { NativeAuthClient } from "../auth/client";
-  import { AuthSession } from "../auth/session.svelte";
+  import {
+    AuthSession,
+    canRequestScadaAck,
+    scadaAckGeneration,
+  } from "../auth/session.svelte";
   import { nativeReadSource, runtimeReadStart } from "../sources";
   import type { ReadSource } from "../../lib/designer/controllers/read-presentation.svelte";
   import { applyWindowTitle } from "../../lib/window-title";
@@ -188,6 +192,11 @@
   /** `provisional` の共有の端末は警報を出さず、server の PC へ案内する（§5.1）。 */
   const sharedProvisional = $derived(shared && alarmSource === "provisional");
   const alarms = createAlarmFeedController({
+    silencePolicy: () => ({
+      project,
+      allowScadaAck: canRequestScadaAck(authSession.view),
+      ackGeneration: scadaAckGeneration(authSession.view),
+    }),
     feed: () => alarmFeed,
     projectId: () => project?.manifest.projectId ?? "",
     onerror: (text) => (message = text),
@@ -671,7 +680,8 @@
           label={tagBadge.label}
         /></button
       >
-      {#if alarmNotice}
+      <!-- runtime_alarm_status はこの PC の暫定 Engine の適用状態だけを返す。 -->
+      {#if alarmNotice && alarmSource !== "alarmServer" && !sharedProvisional}
         <span class="runtime-alarm-notice" role="status" data-runtime-alarm
           >{alarmNotice}</span
         >
@@ -793,6 +803,9 @@
       }}
     />
     <AlarmListWindow
+      onstopbuzzer={alarms.stopBuzzer}
+      allowScadaAck={canRequestScadaAck(authSession.view)}
+      ackGeneration={scadaAckGeneration(authSession.view)}
       open={alarmListOpen}
       snapshot={alarms.snapshot}
       feed={alarmFeed}

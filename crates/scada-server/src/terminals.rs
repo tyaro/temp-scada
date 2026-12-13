@@ -97,6 +97,8 @@ struct TerminalsFile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StoredTerminal {
+    #[serde(default, skip_serializing_if = "is_false")]
+    browser: bool,
     id: TerminalId,
     name: String,
     /// Lowercase hex SHA-256 of the key.
@@ -218,8 +220,10 @@ impl Registry {
         id: TerminalId,
         name: &str,
         key_hash: &str,
+        browser: bool,
     ) -> Result<(), ServerError> {
         self.terminals.push(StoredTerminal {
+            browser,
             id,
             name: name.to_owned(),
             key_hash: key_hash.to_owned(),
@@ -263,11 +267,34 @@ impl Registry {
 
     /// The registered, not revoked terminal holding `key`.
     pub(crate) fn authenticate(&self, key: &str) -> Result<TerminalId, ServerError> {
+        self.authenticate_kind(key, false)
+    }
+
+    pub(crate) fn authenticate_browser(
+        &self,
+        key: &str,
+    ) -> Result<(TerminalId, String), ServerError> {
+        let id = self.authenticate_kind(key, true)?;
+        let terminal = self
+            .terminals
+            .iter()
+            .find(|t| t.id == id)
+            .ok_or_else(unknown_terminal)?;
+        Ok((id, terminal.name.clone()))
+    }
+
+    fn authenticate_kind(&self, key: &str, browser: bool) -> Result<TerminalId, ServerError> {
         let hash = hex(&sha256(key.as_bytes()));
+        let now = now_ms();
         let mut found = None;
         // Every entry is compared, so the time does not tell which matched.
         for terminal in &self.terminals {
             if constant_time_eq(hash.as_bytes(), terminal.key_hash.as_bytes())
+                && terminal.browser == browser
+                && (!browser
+                    || now
+                        .checked_sub(terminal.registered_at_ms)
+                        .is_some_and(|age| age < BROWSER_TTL_SECS * 1000))
                 && terminal.revoked_at_ms.is_none()
             {
                 found = Some(terminal.id);
@@ -474,6 +501,8 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+pub(crate) const BROWSER_TTL_SECS: u64 = 30 * 24 * 3600;
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -508,7 +537,7 @@ mod tests {
     fn added(registry: &mut Registry, name: &str) -> (TerminalId, TerminalKey) {
         let new = Registry::new_key().unwrap();
         registry
-            .add(new.id, &valid_name(name).unwrap(), &new.key_hash)
+            .add(new.id, &valid_name(name).unwrap(), &new.key_hash, false)
             .unwrap();
         (new.id, new.key)
     }
@@ -527,6 +556,26 @@ mod tests {
         assert!(!text.contains(key.as_str()));
         let reopened = Registry::open(&dir.0).unwrap();
         assert_eq!(reopened.authenticate(key.as_str()).unwrap(), id);
+    }
+
+    #[test]
+    fn browser_registration_stays_separate_after_restart_and_expires() {
+        let dir = Dir::new();
+        let mut registry = Registry::open(&dir.0).unwrap();
+        let (_, native) = added(&mut registry, "panel");
+        let web = Registry::new_key().unwrap();
+        registry
+            .add(web.id, "[Web] desk", &web.key_hash, true)
+            .unwrap();
+        let mut reopened = Registry::open(&dir.0).unwrap();
+        assert!(reopened.authenticate_browser(native.as_str()).is_err());
+        assert!(reopened.authenticate(web.key.as_str()).is_err());
+        assert_eq!(
+            reopened.authenticate_browser(web.key.as_str()).unwrap().0,
+            web.id
+        );
+        reopened.terminals[1].registered_at_ms = now_ms() - BROWSER_TTL_SECS * 1000;
+        assert!(reopened.authenticate_browser(web.key.as_str()).is_err());
     }
 
     #[test]

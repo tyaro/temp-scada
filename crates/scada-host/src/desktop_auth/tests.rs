@@ -141,6 +141,8 @@ async fn the_move_to_operation_needs_an_admin_made_in_user_management() {
             id: "chief".into(),
             name: "管理者".into(),
             role: "admin".into(),
+            alarm_ack: None,
+            ack_generation: None,
         })
     );
     assert_eq!((resolved.checked, resolved.current), (moved.seq, moved.seq));
@@ -356,7 +358,7 @@ async fn an_admin_manages_users_in_banto_wire_shapes() {
         ("編集者", Role::Editor)
     );
     assert!(updated.permissions.is_empty());
-    // O5: `equipment.operate` is granted and listed; `None` leaves it.
+    // O5: `scada.equipment.operate` is granted and listed; `None` leaves it.
     let granted = desktop
         .users_update(
             created.id,
@@ -532,7 +534,7 @@ async fn the_auth_mode_is_not_switched_and_a_lowered_local_role_can_raise_itself
 }
 
 #[tokio::test]
-async fn only_an_admin_saves_the_project_file_or_acks_an_alarm() {
+async fn editor_can_ack_but_only_admin_saves_or_changes_alarm_settings() {
     // Development / initial setup: the auth-disabled session is the Admin.
     let (_dir, desktop) = first_start().await;
     desktop.authorize_project_save().await.unwrap();
@@ -573,4 +575,14 @@ async fn only_an_admin_saves_the_project_file_or_acks_an_alarm() {
         wire(&desktop.authorize_alarm_settings().await.unwrap_err()),
         wire(&CommandError::from(BantoError::Forbidden))
     );
+    let (_dir, desktop) = operational().await;
+    desktop
+        .users_create("editor", PASSWORD, "編集者", Role::Editor)
+        .await
+        .unwrap();
+    desktop.logout().await.unwrap();
+    login_as(&desktop, "editor", PASSWORD).await;
+    desktop.authorize_alarm_ack().await.unwrap();
+    assert!(desktop.authorize_project_save().await.is_err());
+    assert!(desktop.authorize_alarm_settings().await.is_err());
 }

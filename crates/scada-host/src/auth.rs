@@ -9,8 +9,12 @@
 //! synthetic auth-disabled session's role changes. `seq` therefore changes
 //! exactly when what the session is authorized as changes, so a registry
 //! session bound to `(seq, role)` can be revoked by comparing `seq` alone.
+use crate::shared_identity::{Provider, SharedSession};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex, OnceLock,
+};
 
 use banto_admin_services::audit::{AuditActor, AuditEntry, AuditLogService};
 use banto_admin_services::permissions::{PermissionCatalog, PermissionKey};
@@ -28,6 +32,8 @@ pub const AUTH_DB_FILE: &str = "scada-auth.sqlite3";
 /// `UserIdentity.id` of the synthetic auth-disabled session. Display only:
 /// whether a session is synthetic is the [`DesktopSession`] variant.
 const LOCAL_SESSION_ID: i64 = 0;
+/// Sentinel for an issuer identity with no corresponding local user row.
+pub(crate) const SHARED_SESSION_ID: i64 = -1;
 const LOCAL_USERNAME: &str = "local";
 
 /// The per-user permission of equipment operation (operation design §6,
@@ -36,7 +42,7 @@ const LOCAL_USERNAME: &str = "local";
 /// it implicitly. `alarm.ack` is not registered: the ACK permission moves
 /// to the alarm server (access policy, banto-industrial#725), and the
 /// interim Engine keeps its Admin rule.
-pub const EQUIPMENT_OPERATE: &str = "equipment.operate";
+pub const EQUIPMENT_OPERATE: &str = "scada.equipment.operate";
 
 /// The permissions SCADA registers (Banto's catalog, user-permissions-plan
 /// §3-3). The label keys are the Runtime UI's own messages.
@@ -53,6 +59,7 @@ pub fn permission_catalog() -> PermissionCatalog {
 /// The webview session (design §3).
 #[derive(Debug, Clone, PartialEq)]
 pub enum DesktopSession {
+    Shared(SharedSession),
     /// A Banto `users` account, bound to the row's `id` and `auth_epoch`.
     Account(UserIdentity),
     /// The synthetic identity of auth-disabled mode, valid while the mode is
@@ -63,6 +70,7 @@ pub enum DesktopSession {
 impl DesktopSession {
     pub fn identity(&self) -> &UserIdentity {
         match self {
+            Self::Shared(s) => &s.identity,
             Self::Account(identity) | Self::AuthDisabledLocal(identity) => identity,
         }
     }
@@ -75,6 +83,7 @@ impl DesktopSession {
     /// `users.id`, never the username, which may change.
     pub fn principal(&self) -> RecordingPrincipal {
         match self {
+            Self::Shared(s) => s.principal(),
             Self::Account(identity) => RecordingPrincipal::banto_user(identity.id),
             Self::AuthDisabledLocal(_) => RecordingPrincipal::auth_disabled_local(),
         }
@@ -105,7 +114,7 @@ pub enum LoginOutcome {
 pub(crate) enum Verified {
     /// The credentials verified; install with [`HostAuth::install_login`].
     Account {
-        identity: UserIdentity,
+        identity: DesktopSession,
         seq_at_entry: u64,
     },
     /// Nothing to install.
@@ -175,10 +184,38 @@ pub struct HostAuth {
     users: UsersService,
     settings: SettingsService,
     audit: AuditLogService,
+    shared: OnceLock<Option<Provider>>,
+    operational: AtomicBool,
     slot: Mutex<AuthSlot>,
 }
 
 impl HostAuth {
+    pub(crate) fn configure_shared(&self, participant: Option<Provider>, operational: bool) {
+        self.shared
+            .set(participant)
+            .unwrap_or_else(|_| panic!("identity configured twice"));
+        if operational {
+            self.activate_shared()
+        }
+    }
+    pub(crate) fn activate_shared(&self) {
+        if self.shared.get().is_some() {
+            self.operational.store(true, Ordering::Release);
+            let mut slot = self.lock();
+            slot.session = None;
+            slot.seq += 1;
+        }
+    }
+    pub(crate) fn shared_active(&self) -> bool {
+        self.operational.load(Ordering::Acquire)
+    }
+    pub(crate) fn remote_active(&self) -> bool {
+        self.shared_active() && matches!(self.participant(), Some(Provider::Remote(_)))
+    }
+    fn participant(&self) -> Option<&Provider> {
+        self.shared.get()?.as_ref()
+    }
+
     /// Open (creating if missing) the auth DB at `path`, apply the copied
     /// Banto migrations and install the initial session: the synthetic
     /// session while auth-disabled mode is on, otherwise none.
@@ -193,6 +230,8 @@ impl HostAuth {
                 .with_permission_catalog(permission_catalog()),
             settings: SettingsService::new(db.clone()),
             audit: AuditLogService::new(db),
+            shared: OnceLock::new(),
+            operational: AtomicBool::new(false),
             slot: Mutex::new(AuthSlot::default()),
         };
         let config = auth.settings.auth_config().await?;
@@ -292,7 +331,7 @@ impl HostAuth {
         self.current().await
     }
 
-    /// Whether `session` holds `permission` (O5). Read from the auth DB on
+    /// Whether `session` holds `permission` (O5). Recheck the issuer session or local DB on
     /// every call, so a revoked permission stops working on the next check
     /// without ending the session. Only an account holds one: the synthetic
     /// auth-disabled session holds none (SCADA does not use Banto's
@@ -302,6 +341,18 @@ impl HostAuth {
         session: &DesktopSession,
         permission: &str,
     ) -> Result<bool, BantoError> {
+        if self.shared_active() {
+            let DesktopSession::Shared(s) = session else {
+                return Ok(false);
+            };
+            if permission != EQUIPMENT_OPERATE {
+                return Ok(false);
+            }
+            let current = self.current().await?;
+            return Ok(
+                matches!(current.map(|c|c.session),Some(DesktopSession::Shared(live)) if live.same_login(s) && live.operate),
+            );
+        }
         let DesktopSession::Account(identity) = session else {
             return Ok(false);
         };
@@ -357,6 +408,20 @@ impl HostAuth {
         password: &str,
     ) -> Result<Verified, BantoError> {
         let seq_at_entry = self.seq();
+        if self.shared_active() {
+            let Some(provider) = self.participant() else {
+                return Err(BantoError::Other(
+                    "共通認証の参加設定を確認してください".into(),
+                ));
+            };
+            return Ok(match provider.desktop_login(username, password).await {
+                Some(session) => Verified::Account {
+                    identity: DesktopSession::Shared(session),
+                    seq_at_entry,
+                },
+                None => Verified::Refused(LoginOutcome::InvalidCredentials),
+            });
+        }
         if self.settings.auth_config().await?.disabled {
             return Ok(Verified::Refused(LoginOutcome::AuthDisabled));
         }
@@ -376,7 +441,7 @@ impl HostAuth {
             return Ok(Verified::Refused(LoginOutcome::InvalidCredentials));
         };
         Ok(Verified::Account {
-            identity,
+            identity: DesktopSession::Account(identity),
             seq_at_entry,
         })
     }
@@ -386,7 +451,7 @@ impl HostAuth {
     pub(crate) async fn install_login(
         &self,
         seq_at_entry: u64,
-        identity: UserIdentity,
+        identity: DesktopSession,
     ) -> Result<LoginOutcome, BantoError> {
         self.install_verified(seq_at_entry, identity).await
     }
@@ -467,7 +532,8 @@ impl HostAuth {
     /// operational transition, design §6 step 5), like a login.
     pub(crate) async fn adopt(&self, identity: UserIdentity) -> Result<LoginOutcome, BantoError> {
         let seq_at_entry = self.seq();
-        self.install_verified(seq_at_entry, identity).await
+        self.install_verified(seq_at_entry, DesktopSession::Account(identity))
+            .await
     }
 
     /// Install a verified account, then re-validate it before reporting
@@ -477,9 +543,8 @@ impl HostAuth {
     async fn install_verified(
         &self,
         seq_at_entry: u64,
-        identity: UserIdentity,
+        session: DesktopSession,
     ) -> Result<LoginOutcome, BantoError> {
-        let session = DesktopSession::Account(identity.clone());
         if self
             .compare_and_set(seq_at_entry, Some(session.clone()))
             .is_none()
@@ -502,9 +567,15 @@ impl HostAuth {
     /// auth-disabled mode keeps the synthetic session, logout is a no-op:
     /// the next check would install it again anyway.
     pub async fn logout(&self) -> u64 {
+        let mut shared = None;
         let (ended, seq) = {
             let mut slot = self.lock();
             let ended = match slot.session.take() {
+                Some(DesktopSession::Shared(s)) => {
+                    slot.seq += 1;
+                    shared = Some(s.clone());
+                    Some(s.identity)
+                }
                 Some(DesktopSession::Account(identity)) => {
                     slot.seq += 1;
                     Some(identity)
@@ -520,6 +591,9 @@ impl HostAuth {
             };
             (ended, slot.seq)
         };
+        if let Some(s) = shared {
+            s.logout().await;
+        }
         if let Some(identity) = ended {
             self.record_ok(&identity, "logout", "auth", None, None)
                 .await;
@@ -595,6 +669,14 @@ impl HostAuth {
         &self,
         cached: Option<&DesktopSession>,
     ) -> Result<Option<DesktopSession>, BantoError> {
+        if self.shared_active() {
+            return Ok(match (self.participant(), cached) {
+                (Some(_), Some(DesktopSession::Shared(s))) => {
+                    s.refresh().await.map(DesktopSession::Shared)
+                }
+                _ => None,
+            });
+        }
         let config = self.settings.auth_config().await?;
         if config.disabled {
             return Ok(Some(local_session(config.disabled_role)));
@@ -605,7 +687,7 @@ impl HostAuth {
                 .get_by_username(&identity.username)
                 .await?
                 .map(DesktopSession::Account),
-            Some(DesktopSession::AuthDisabledLocal(_)) | None => None,
+            Some(DesktopSession::Shared(_) | DesktopSession::AuthDisabledLocal(_)) | None => None,
         })
     }
 
@@ -648,7 +730,7 @@ impl HostAuth {
                 Some((session, role_changed))
             }
             Some(local @ DesktopSession::AuthDisabledLocal(_)) => Some((local, true)),
-            Some(DesktopSession::Account(_)) | None => None,
+            Some(DesktopSession::Shared(_) | DesktopSession::Account(_)) | None => None,
         };
         let current = match next {
             Some((session, rebound)) => {
@@ -698,7 +780,7 @@ impl HostAuth {
 /// `AuditLogService`'s `recordResource` / `recordId` filters read; 0012 adds
 /// the `users.version` column `UsersService` selects since Banto v7.4.0;
 /// 0013 adds the `user_permissions` table the user update reads since Banto
-/// v7.7.0 (SCADA registers `equipment.operate`, O5). 0014 adds Banto
+/// v7.7.0 (SCADA registers `scada.equipment.operate`, O5). 0014 adds Banto
 /// v8.0.0's `ui_settings` table and the built-in `admin` row; 0015 writes the
 /// auth mode of a new DB (no login, role Admin). v8.0.0 rewrote 0003 / 0005 in
 /// place, so an auth DB created before it fails the checksum here
@@ -738,6 +820,9 @@ fn local_session(role: Role) -> DesktopSession {
 /// while the auth design is deferred).
 fn audit_actor(identity: &UserIdentity) -> AuditActor {
     if let Some(uid) = identity.account_uid.as_deref() {
+        if identity.id == SHARED_SESSION_ID {
+            return AuditActor::shared_account(&identity.username, uid, identity.role.as_str());
+        }
         return AuditActor::account(
             &identity.username,
             identity.id,
@@ -756,6 +841,7 @@ fn audit_actor(identity: &UserIdentity) -> AuditActor {
 
 fn same_binding(a: &DesktopSession, b: &DesktopSession) -> bool {
     match (a, b) {
+        (DesktopSession::Shared(a), DesktopSession::Shared(b)) => a.same_login(b),
         (DesktopSession::Account(a), DesktopSession::Account(b)) => {
             a.id == b.id && a.auth_epoch == b.auth_epoch
         }

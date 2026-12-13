@@ -1,5 +1,7 @@
 # 段階3 運転操作の設計（タグ書込みと実行記録）
 
+I8（2026-12-12）で本文の操作権限 `equipment.operate` は `scada.equipment.operate` に改名した。旧名の付与は引き継がない。[現在の認証範囲](access-policy.md)を参照。
+
 状態: **設計（2026-11-19 ユーザー承認）**。2026-11-19 作成、Fable の通しレビュー 19 件を反映。§11 の確認事項は同日、すべて推奨のままと回答を得た。実装は未着手で、O0（#279）から進める。[フロー図の差分](../editor/flow-diagram-gap-2026-11-12.md)§3 の 9（操作）を、上流の書込み契約（tyaro/banto-industrial#1177、2026-11-18 オーナー決定）に合わせて具体化する。Issue [#280](https://github.com/tyaro/temp-scada/issues/280)（書込み Action と実行記録）の範囲を含み、[#279](https://github.com/tyaro/temp-scada/issues/279)（Runtime mode）を前提にする。#280 の本文（ボタン配置から書く、相関 ID は範囲外、404・403 の区別）は、採用に合わせてこの設計へ揃えた（2026-11-19）。
 
 ## 1. 目的と範囲

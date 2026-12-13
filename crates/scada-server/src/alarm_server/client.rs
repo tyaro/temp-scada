@@ -140,6 +140,14 @@ const BANTO_CLIENT: &str = "banto";
 pub struct AlarmSessionToken(String);
 
 impl AlarmSessionToken {
+    pub(super) fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub(crate) fn is_scada(&self) -> bool {
+        self.0.starts_with("scada_")
+    }
+
     /// A token that can be sent as `Bearer <token>`: not empty, visible
     /// ASCII only. The refusal does not repeat the token.
     pub fn new(token: impl Into<String>) -> Result<Self, ServerError> {
@@ -614,13 +622,37 @@ impl AlarmServerClient {
         headers: &[(reqwest::header::HeaderName, String)],
         body: Option<Vec<u8>>,
     ) -> Result<AlarmRelayed, AlarmClientError> {
+        let bearer = token.map(AlarmSessionToken::bearer).transpose()?;
+        self.post_or_get(method, path, bearer, headers, body).await
+    }
+
+    pub(crate) async fn send_ack(&self, body: Vec<u8>) -> Result<AlarmRelayed, AlarmClientError> {
+        let key = self.target.read_key.bearer()?;
+        self.post_or_get(
+            reqwest::Method::POST,
+            super::wire::ACK_PATH,
+            Some(key),
+            &[],
+            Some(body),
+        )
+        .await
+    }
+
+    async fn post_or_get(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        bearer: Option<HeaderValue>,
+        headers: &[(reqwest::header::HeaderName, String)],
+        body: Option<Vec<u8>>,
+    ) -> Result<AlarmRelayed, AlarmClientError> {
         let mut request = self
             .http
             .request(method, self.url(path))
             .timeout(self.timeout)
             .header(BANTO_CLIENT_HEADER, BANTO_CLIENT);
-        if let Some(token) = token {
-            request = request.header(reqwest::header::AUTHORIZATION, token.bearer()?);
+        if let Some(value) = bearer {
+            request = request.header(reqwest::header::AUTHORIZATION, value);
         }
         for (name, value) in headers {
             let value = HeaderValue::from_str(value).map_err(|_| {

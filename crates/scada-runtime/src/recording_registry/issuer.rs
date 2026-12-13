@@ -19,6 +19,16 @@ impl RecordingPrincipal {
         Self(format!("{BANTO_USER_PREFIX}{user_id}"))
     }
 
+    /// SHA-256 of the verified issuer and subject. Disjoint from local row IDs.
+    pub fn shared_account(binding: [u8; 32]) -> Self {
+        let hex = binding
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<Vec<_>>()
+            .join("");
+        Self(format!("banto-shared:{hex}"))
+    }
+
     /// The synthetic session of Banto's auth-disabled mode. Its workflows end with the mode.
     pub fn auth_disabled_local() -> Self {
         Self(AUTH_DISABLED_LOCAL.to_owned())

@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64 = "0.22"
 banto-hub-bootstrap = { git = "https://github.com/tyaro/banto-industrial.git", rev = "2fdca231d6775fd7c18e5c130edf332d3f82c1eb" }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
@@ -25,6 +26,10 @@ getrandom = "0.3"
 # the host only re-validates the desktop session and maps roles.
 banto-admin-services = { git = "https://github.com/tyaro/banto.git", rev = "d7b9e2c402e4c1ad2007485f76913769d1c91d8b" }
 banto-core = { git = "https://github.com/tyaro/banto.git", rev = "d7b9e2c402e4c1ad2007485f76913769d1c91d8b" }
+banto-identity = { git = "https://github.com/tyaro/banto.git", rev = "d7b9e2c402e4c1ad2007485f76913769d1c91d8b" }
+banto-server = { git = "https://github.com/tyaro/banto.git", rev = "d7b9e2c402e4c1ad2007485f76913769d1c91d8b", features = ["identity"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+zeroize = "1"
 banto-storage = { git = "https://github.com/tyaro/banto.git", rev = "d7b9e2c402e4c1ad2007485f76913769d1c91d8b", features = ["sqlite"] }
 tokio.workspace = true
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
@@ -35,6 +40,10 @@ sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio",
 test-support = ["scada-runtime/test-support"]
 
 [dev-dependencies]
+# Browser acceptance shares the loopback server fixtures.
+url = "2"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 # A pristine native owner for the registry gate tests.
 scada-runtime = { path = "../scada-runtime", features = ["test-support"] }
 # A loopback Hub for the recording setup tests.

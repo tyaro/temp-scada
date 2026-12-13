@@ -13,7 +13,11 @@ const PUMP = sample.alarms.definitions[1].id;
 const START = sample.operatorFrame.startScreenId;
 const ALARM_BUTTON = "0199f6ab-0000-7000-8000-000000000991";
 
-async function serverFeedEntry(page: Page) {
+async function serverFeedEntry(
+  page: Page,
+  allowScadaAck = true,
+  ackGeneration?: number,
+) {
   await page.route("**/src/main.ts*", async (route) => {
     const response = await route.fetch();
     const original = await response.text();
@@ -33,7 +37,7 @@ async function serverFeedEntry(page: Page) {
         session: null,
         logins: [],
         acks: [],
-        ackGenerations: [],
+        ackGenerations: [], silences: 0,
         ackError: null,
         // host のログインの番号と、server の今の警報サーバーの接続（#548 オーナー）。
         generation: 0,
@@ -53,10 +57,15 @@ async function serverFeedEntry(page: Page) {
           const events = before == null
             ? state.history
             : state.history.filter((row) => row.seq < before);
-          return { connectionId: "c", historyId: state.historyId,
+          const page = { connectionId: state.connection, historyId: state.historyId,
                    events: events.slice(0, 100), nextBefore: null };
+          if (state.holdHistory && before == null) {
+            state.holdHistory = false;
+            await new Promise(resolve => { state.releaseHistory = resolve; });
+          }
+          return page;
         }
-        if (command === "server_alarm_buzzer_silence") return "quiet";
+        if (command === "server_alarm_buzzer_silence") {state.silences++; return "silenced";}
         // 警報サーバーのログインと ACK（#480 P6b-3）。トークンは host の外へ出ない。
         if (command === "server_alarm_session") {
           const read = state.session;
@@ -78,8 +87,8 @@ async function serverFeedEntry(page: Page) {
           if (args.connectionId !== state.connection)
             throw { code: "alarm_connection_changed", message: "x" };
           state.logins.push({ username: args.username, need: args.need });
-          if (args.password !== "pw") throw { code: "alarm_login_failed", message: "x" };
-          const answer = { username: args.username, canAck: true, canDefine: false,
+          if (args.need !== "viewer" && args.password !== "pw") throw { code: "alarm_login_failed", message: "x" };
+          const answer = { username: args.username, viewer: args.need === "viewer", canAck: true, canDefine: false,
                            connectionId: state.connection, generation: ++state.generation };
           if (state.logoutBeforeAnswer) {
             // 応答を待つ間に別の窓がログアウトした（その知らせは先に届いた）。
@@ -119,7 +128,11 @@ async function serverFeedEntry(page: Page) {
         }
         if (command === "server_alarm_ack") {
           state.acks.push(args.request);
-          state.ackGenerations.push(args.generation);
+          state.ackGenerations.push(args.desktopActor ?? args.generation);
+          if(args.desktopActor){
+             if(args.request.connectionId!==state.connection) throw {code:"alarm_connection_changed"};
+             return {connectionId:"c",results:args.request.items.map(item=>({...item,result:"accepted"}))};
+          }
           if (!state.session) throw { code: "alarm_session_expired", message: "x" };
           // host と同じ照合: 画面が見ていたログインと、server の今の接続。
           if (args.generation !== state.session.generation)
@@ -152,11 +165,13 @@ async function serverFeedEntry(page: Page) {
         setSnapshot(snapshot) { state.snapshot = snapshot; fire("server_alarm_lagged", null); },
         emit(change) { fire("server_alarm_changed", change); },
         setHistory(rows, historyId) { state.history = rows; if (historyId) state.historyId = historyId; },
+        holdHistory() { state.holdHistory = true; },
+        releaseHistory() { state.releaseHistory(); },
         queries: () => state.queries,
         logins: () => state.logins,
         acks: () => state.acks,
         expireNextAck(code) { state.ackError = code; },
-        ackGenerations: () => state.ackGenerations,
+        ackGenerations: () => state.ackGenerations, silences: () => state.silences,
         // 別の窓で別の人がログインした（画面への知らせはまだ届いていない）。
         switchUserQuietly(username) {
           state.session = { ...state.session, username, generation: ++state.generation };
@@ -164,15 +179,17 @@ async function serverFeedEntry(page: Page) {
         setConnection(id) { state.connection = id; },
         logoutBeforeNextAnswer() { state.logoutBeforeAnswer = true; },
         logoutWhileNextRead() { state.logoutWhileNextRead = true; },
-        holdNextRead() { state.holdNextRead = true; },
+        holdNextRead() { state.holdNextRead = true; state.releaseRead = null; },
+        readHeld: () => !!state.releaseRead,
         holdNextAck(result) { state.holdNextAck = true; state.ackResult = result; },
         releaseAck() { state.releaseAck?.(); },
         releaseRead() { state.releaseRead?.(); },
         loginElsewhereDuringLogout() { state.loginElsewhereDuringLogout = true; },
+        holdOtherAlarmWindow() { state.viewers.add(-1); },
         viewers: () => state.viewers.size,
         logouts: () => state.logouts,
       };
-      mount(App, {target: document.getElementById("app"), props: {alarmFeed: serverAlarmFeed(invoke, listen)}});`;
+      mount(App, {target: document.getElementById("app"), props: {allowScadaAck:${allowScadaAck},ackGeneration:${ackGeneration},alarmFeed: serverAlarmFeed(invoke, listen)}});`;
     await route.fulfill({ response, body: original.replace(mount, injected) });
   });
 }
@@ -313,6 +330,19 @@ test("the list shows the server's mirror and follows its changes", async ({
   await page.evaluate(
     (rows) => (window as any).__serverAlarm.setHistory(rows),
     [
+      ...["session", "scada", "scada"].map((source, i) => ({
+        seq: 11 - i,
+        event_id: "ack" + i,
+        wall_time_ms: Date.UTC(2026, 11, 10, 0, 1, 1),
+        kind: "acked",
+        actor: "op",
+        actor_source: source,
+        actor_account_uid: "user1",
+        actor_scada_id: i === 1 ? "user2" : null,
+        actor_terminal: "T1",
+        project_id: PROJECT,
+        detail: { user: "forged" },
+      })),
       {
         seq: 8,
         event_id: "e8",
@@ -326,7 +356,16 @@ test("the list shows the server's mirror and follows its changes", async ({
   );
   await dialog(page).getByRole("tab", { name: "履歴" }).click();
   const history = dialog(page).getByRole("table", { name: "警報の履歴" });
-  await expect(history.locator("[data-alarm-event]")).toHaveCount(1);
+  await expect(history.locator("[data-alarm-event]")).toHaveCount(4);
+  await expect(history.locator('[data-alarm-event="11"]')).toContainText(
+    "op（本人確認済み・ID user1",
+  );
+  await expect(history.locator('[data-alarm-event="10"]')).toContainText(
+    "op（SCADA 申告・ID user2・申告端末 T1",
+  );
+  await expect(history.locator('[data-alarm-event="9"]')).toContainText(
+    "op（SCADA 申告・個人 ID なし・申告端末 T1",
+  );
   await expect(history.locator('[data-alarm-event="8"]')).toContainText(
     "定義の適用",
   );
@@ -412,6 +451,100 @@ async function openPreview(page: Page) {
 
 const setSnapshot = (page: Page, value: unknown) =>
   page.evaluate((v) => (window as any).__serverAlarm.setSnapshot(v), value);
+
+test("a Hub switch during history recovery discards the delayed first page", async ({
+  page,
+}) => {
+  await openPreview(page);
+  const first = snapshot([condition(PUMP, "active_acked", "old pump", 1)]);
+  await setSnapshot(page, first);
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(row(page, PUMP)).toContainText("old pump");
+  const events = (seq: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      seq: seq - i,
+      event_id: String(seq - i),
+      wall_time_ms: Date.UTC(2026, 11, 10),
+      kind: "definitionsApplied",
+      alarm_id: null,
+      project_id: PROJECT,
+      detail: {},
+    }));
+  await page.evaluate(
+    (rows) => (window as any).__serverAlarm.setHistory(rows, "original"),
+    events(300, 100),
+  );
+  const list = dialog(page);
+  await list.getByRole("tab", { name: "履歴" }).click();
+  const history = list.locator("[data-alarm-event]");
+  await expect(history).toHaveCount(100);
+  await page.evaluate(
+    (rows) => {
+      const server = (window as any).__serverAlarm;
+      server.setHistory(rows, "restored");
+      server.holdHistory();
+    },
+    events(80, 2),
+  );
+  await list.getByRole("button", { name: "続きを読む" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as any).__serverAlarm.queries().length),
+    )
+    .toBe(3);
+  await list.getByRole("tab", { name: "現在", exact: true }).click();
+  const next = snapshot([condition(PUMP, "active_acked", "new pump", 1)]);
+  next.mirror.hubId = "hub-b";
+  await setSnapshot(page, next);
+  await expect(row(page, PUMP)).toContainText("new pump");
+  await page.evaluate(
+    (rows) => {
+      const server = (window as any).__serverAlarm;
+      server.setHistory(rows, "hub-b-history");
+      server.releaseHistory();
+    },
+    events(40, 1),
+  );
+  await list.getByRole("tab", { name: "履歴" }).click();
+  await expect(history).toHaveCount(1);
+  await expect(history).toHaveAttribute("data-alarm-event", "40");
+  await expect(list.locator("[data-history-replaced]")).toHaveCount(0);
+  const queries = await page.evaluate(() =>
+    (window as any).__serverAlarm.queries(),
+  );
+  expect(queries).toHaveLength(4);
+  expect(queries[3].before).toBeUndefined();
+});
+
+test("history stays across updates but reloads on a connection change with the same Hub", async ({
+  page,
+}) => {
+  await openPreview(page);
+  const live = snapshot([condition(PUMP, "active_acked", "pump", 1)]);
+  await setSnapshot(page, live);
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(row(page, PUMP)).toContainText("pump");
+  const list = dialog(page);
+  const queries = () =>
+    page.evaluate(() => (window as any).__serverAlarm.queries().length);
+  await list.getByRole("tab", { name: "履歴" }).click();
+  await expect.poll(queries).toBe(1);
+  await list.getByRole("tab", { name: "現在", exact: true }).click();
+  const newer = snapshot([condition(PUMP, "active_acked", "new name", 2)]);
+  await setSnapshot(page, newer);
+  await expect(row(page, PUMP)).toContainText("new name");
+  await list.getByRole("tab", { name: "履歴" }).click();
+  await expect(
+    list.getByRole("button", { name: "照会", exact: true }),
+  ).toBeEnabled();
+  expect(await queries()).toBe(1);
+  await page.evaluate(() => (window as any).__serverAlarm.setConnection("c2"));
+  await setSnapshot(page, {
+    ...newer,
+    status: { ...newer.status, connectionId: "c2" },
+  });
+  await expect.poll(queries).toBe(2);
+});
 
 test("the reasons the mirror is not current are shown in two levels (P6b-2c)", async ({
   page,
@@ -519,6 +652,30 @@ test("a miss on this terminal is noticed until the history is opened (P6b-2c)", 
       .getByRole("table", { name: "警報の履歴" })
       .locator('[data-alarm-event="9"]'),
   ).toBeVisible();
+});
+
+test("a returned alarm keeps the outage mark on a fresh mirror read", async ({
+  page,
+}) => {
+  await openPreview(page);
+  await setSnapshot(
+    page,
+    snapshot([
+      {
+        ...condition(PUMP, "returned_unacked", "P-01 server", 2),
+        changedWhileUnavailable: true,
+      },
+    ]),
+  );
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  const mark = row(page, PUMP).locator("[data-changed-while-unavailable]");
+  await expect(mark).toHaveText("監視できない間に変化");
+  await setSnapshot(
+    page,
+    snapshot([condition(PUMP, "active_unacked", "P-01 server", 3)]),
+  );
+  await expect(row(page, PUMP)).toContainText("発生中");
+  await expect(mark).toHaveCount(0);
 });
 
 test("a row changed while unavailable is marked (P6b-2c)", async ({ page }) => {
@@ -666,25 +823,179 @@ test("an ACK without a login asks for one and sends only on the next press (P6b-
   expect(await acks()).toHaveLength(2);
 });
 
-async function openServerList(page: Page, conditions: unknown[]) {
-  await serverFeedEntry(page);
+async function openServerList(
+  page: Page,
+  conditions: unknown[],
+  scadaAck = false,
+  embedded = false,
+  allowScadaAck = true,
+  ackGeneration?: number,
+  ackOnSilence = false,
+  staleDefinitions = false,
+) {
+  await serverFeedEntry(page, allowScadaAck, ackGeneration);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
+  const configured = project();
+  if (ackOnSilence) configured.alarms.definitions[1].ackOnSilence = true;
   await openProject(page, {
     name: "process.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(project())),
+    buffer: Buffer.from(JSON.stringify(configured)),
   });
   await page
     .getByRole("button", { name: "表示プレビュー", exact: true })
     .click();
-  await page.evaluate(
-    (value) => (window as any).__serverAlarm.setSnapshot(value),
-    snapshot(conditions),
-  );
+  const initial = snapshot(conditions);
+  if (ackOnSilence && !staleDefinitions) {
+    initial.mirror.applied.hash = await page.evaluate(async (definitions) => {
+      const path = "/src/lib/alarm-list/silence.ts";
+      const { alarmDefinitionsFingerprint } = await import(path);
+      return alarmDefinitionsFingerprint(definitions);
+    }, configured.alarms.definitions);
+  }
+  await setSnapshot(page, {
+    ...initial,
+    embedded,
+    status: { ...initial.status, scadaAck },
+  });
   await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
   await expect(dialog(page)).toBeVisible();
 }
+
+test("I8 denied account cannot open the ACK login or select an alarm", async ({
+  page,
+}) => {
+  await openServerList(
+    page,
+    [condition(PUMP, "active_unacked", "P-01 server", 1)],
+    true,
+    false,
+    false,
+  );
+  const list = dialog(page);
+  await expect(list.locator("[data-alarm-ack-denied]")).toBeVisible();
+  await expect(list.getByRole("button", { name: /ACK/ })).toHaveCount(0);
+  await expect(list.locator("[data-alarm-row] input")).toBeDisabled();
+  await expect(list.getByRole("tab", { name: "履歴" })).toBeEnabled();
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.logins()),
+  ).toEqual([]);
+});
+
+for (const [label, embedded, generation] of [
+  ["server", true, undefined],
+  ["client", false, undefined],
+  ["operator", false, 42],
+] as const) {
+  test(
+    "I8 one click ACK without a login dialog: " + label,
+    async ({ page }) => {
+      await openServerList(
+        page,
+        [condition(PUMP, "active_unacked", "P-01 server", 1)],
+        true,
+        embedded,
+        true,
+        generation,
+      );
+      const list = dialog(page);
+      await expect(list.locator("[data-ack-terminal]")).toHaveCount(
+        generation === undefined ? 1 : 0,
+      );
+      await list
+        .getByRole("button", { name: "すべて ACK", exact: true })
+        .click();
+      await expect
+        .poll(() =>
+          page.evaluate(() => (window as any).__serverAlarm.ackGenerations()),
+        )
+        .toEqual([
+          generation === undefined ? "viewer" : { account: generation },
+        ]);
+      expect(
+        await page.evaluate(() => (window as any).__serverAlarm.logins()),
+      ).toEqual([]);
+      await expect(
+        page.getByRole("dialog", { name: "SCADA の確認者" }),
+      ).toHaveCount(0);
+    },
+  );
+}
+test("I8 reconnect replaces the old occurrence without replaying an ACK", async ({
+  page,
+}) => {
+  const old = [condition(PUMP, "active_unacked", "P-01 old", 1)];
+  await openServerList(page, old, true);
+  const ack = dialog(page).getByRole("button", {
+    name: "すべて ACK",
+    exact: true,
+  });
+  const selected = dialog(page).getByRole("button", {
+    name: "選んだ警報を ACK",
+    exact: true,
+  });
+  const engine = dialog(page).locator("[data-alarm-engine-row]");
+  const acks = () => page.evaluate(() => (window as any).__serverAlarm.acks());
+  await row(page, PUMP).getByRole("checkbox").check();
+  await expect(selected).toBeEnabled();
+  const live = snapshot(old);
+  const status = { ...live.status, scadaAck: true };
+  await setSnapshot(page, {
+    ...live,
+    status: { ...status, state: "alarm_key_invalid", current: false },
+  });
+  await expect(engine).toContainText("警報サーバーの読む鍵が無効です");
+  await expect(ack).toBeDisabled();
+  await expect(selected).toBeDisabled();
+  await expect(row(page, PUMP)).toContainText("P-01 old");
+
+  await setSnapshot(page, {
+    ...live,
+    status: { ...status, state: "disconnected", current: false },
+  });
+  await expect(engine).toContainText(
+    "scada-server から警報サーバーに届きません",
+  );
+  await expect(ack).toBeDisabled();
+  await expect(selected).toBeDisabled();
+  await setSnapshot(page, {
+    ...live,
+    status,
+    connected: false,
+    current: false,
+  });
+  await expect(engine).toContainText("scada-server に接続できません");
+  await expect(ack).toBeDisabled();
+  await setSnapshot(page, {
+    ...live,
+    status,
+    current: false,
+    awaiting: "resyncing",
+  });
+  await expect(engine).toContainText("この端末で警報の写しを取り直しています");
+  await expect(ack).toBeDisabled();
+  await setSnapshot(page, { ...live, status });
+  await expect(ack).toBeEnabled();
+  await expect(row(page, PUMP).getByRole("checkbox")).not.toBeChecked();
+  const fresh = snapshot([condition(PUMP, "active_unacked", "P-01 new", 2)]);
+  await setSnapshot(page, {
+    ...fresh,
+    status: { ...status, mirrorGeneration: 2 },
+  });
+  await expect(row(page, PUMP)).toContainText("P-01 new");
+  await expect(row(page, PUMP).getByRole("checkbox")).not.toBeChecked();
+  await expect(selected).toBeDisabled();
+  await expect(ack).toBeEnabled();
+  expect(await acks()).toEqual([]);
+  await ack.click();
+  await expect.poll(acks).toEqual([
+    {
+      connectionId: "c",
+      items: [{ id: PUMP, occurrence: "occ-2", recurrence: 0 }],
+    },
+  ]);
+});
 
 async function logIn(page: Page) {
   await dialog(page)
@@ -697,6 +1008,91 @@ async function logIn(page: Page) {
     .click();
   await expect(login(page)).toBeHidden();
 }
+
+test("a new server instance replaces the old alarm and a Hub mismatch hides it until recovery", async ({
+  page,
+}) => {
+  await openServerList(
+    page,
+    [condition(PUMP, "active_unacked", "P-01 before restart", 1)],
+    true,
+  );
+  const list = dialog(page);
+  const ack = list.getByRole("button", { name: "すべて ACK", exact: true });
+  const engine = list.locator("[data-alarm-engine-row]");
+  const rowSelection = row(page, PUMP).getByRole("checkbox");
+  await rowSelection.check();
+
+  const old = snapshot([
+    condition(PUMP, "active_unacked", "P-01 before restart", 1),
+  ]);
+  await setSnapshot(page, {
+    ...old,
+    status: { ...old.status, scadaAck: true },
+    connected: false,
+    current: false,
+  });
+  await expect(engine).toContainText("scada-server に接続できません");
+  await expect(ack).toBeDisabled();
+
+  const returned = snapshot([
+    condition(PUMP, "returned_unacked", "P-01 after restart", 1),
+  ]);
+  const restarted = {
+    ...returned,
+    // The desktop host advances its view session when it installs a new mirror.
+    mirror: {
+      ...returned.mirror,
+      session: { ...returned.mirror.session, generation: 2 },
+    },
+  };
+  const status = {
+    ...restarted.status,
+    instanceId: "restarted",
+    scadaAck: true,
+  };
+  await setSnapshot(page, { ...restarted, status });
+  await expect(row(page, PUMP)).toHaveAttribute(
+    "data-alarm-state",
+    "returnedUnacked",
+  );
+  await expect(rowSelection).not.toBeChecked();
+  await expect(ack).toBeEnabled();
+
+  await setSnapshot(page, {
+    ...restarted,
+    status: {
+      ...status,
+      state: "alarm_hub_mismatch",
+      hasMirror: false,
+      current: false,
+      lastReceivedMs: null,
+    },
+    current: false,
+    mirror: null,
+  });
+  const mismatch = list
+    .getByRole("status")
+    .filter({ hasText: "警報サーバーは別の設備（Hub）用です" });
+  await expect(mismatch).toBeVisible();
+  await expect(row(page, PUMP)).toHaveCount(0);
+  await expect(ack).toBeDisabled();
+
+  await setSnapshot(page, {
+    ...restarted,
+    status: { ...status, mirrorGeneration: 2 },
+    mirror: {
+      ...restarted.mirror,
+      session: { ...restarted.mirror.session, generation: 3 },
+    },
+  });
+  await expect(mismatch).toHaveCount(0);
+  await expect(row(page, PUMP)).toContainText("P-01 after restart");
+  await expect(ack).toBeEnabled();
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.acks()),
+  ).toEqual([]);
+});
 
 test("a selection on the old connection's display is never sent to the new one (#548)", async ({
   page,
@@ -991,4 +1387,190 @@ test("an ACK refusal whose session read outlives a switch is not shown (#548)", 
   await expect(dialog(page)).not.toContainText(
     "ログインしている人が変わりました",
   );
+});
+
+for (const [label, enabled, allowed, stale] of [
+  ["default", false, true, false],
+  ["enabled", true, true, false],
+  ["read only", true, false, false],
+  ["mismatched definitions", true, true, true],
+] as const) {
+  test("buzzer ACK policy " + label, async ({ page }) => {
+    await openServerList(
+      page,
+      [
+        condition(PUMP, "active_unacked", "P-01 server", 1),
+        condition(TEMP, "active_unacked", "other", 2),
+      ],
+      true,
+      false,
+      allowed,
+      undefined,
+      enabled,
+      stale,
+    );
+    const list = dialog(page);
+    await expect(list.locator("[data-alarm-buzzer]")).toContainText(
+      "鳴っています",
+    );
+    await list.getByRole("button", { name: "ブザー停止", exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => (window as any).__serverAlarm.silences()))
+      .toBe(1);
+    if (enabled && allowed && !stale) {
+      await expect
+        .poll(() =>
+          page.evaluate(() => (window as any).__serverAlarm.ackGenerations()),
+        )
+        .toEqual(["viewer"]);
+      const calls = await page.evaluate(() =>
+        (window as any).__serverAlarm.acks(),
+      );
+      expect(calls[0].items.map((item: { id: string }) => item.id)).toEqual([
+        PUMP,
+      ]);
+    } else {
+      expect(
+        await page.evaluate(() => (window as any).__serverAlarm.acks()),
+      ).toEqual([]);
+    }
+    expect(
+      await page.evaluate(() => (window as any).__serverAlarm.logins()),
+    ).toEqual([]);
+  });
+}
+
+test("automatic return removes only the restored alarm without an operator ACK", async ({
+  page,
+}) => {
+  const automatic = {
+    ...condition(PUMP, "active_unacked", "自動復旧ポンプ", 1),
+    ackMode: "autoOnReturn",
+  };
+  const manual = condition(TEMP, "active_unacked", "手動確認温度", 2);
+  await openServerList(page, [automatic, manual]);
+  const rows = dialog(page).locator("[data-alarm-row]");
+  await expect(rows).toHaveCount(2);
+  const next = snapshot([
+    {
+      ...automatic,
+      display: "normal",
+      active: false,
+      acked: true,
+      occurrence: null,
+      order_key: null,
+      occurred_at_ms: null,
+    },
+    { ...manual, display: "returned_unacked", active: false },
+  ]);
+  next.mirror.seq++;
+  next.buzzer = "quiet";
+  await page.evaluate(
+    (v) => (window as any).__serverAlarm.setSnapshot(v),
+    next,
+  );
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("手動確認温度");
+  await expect(rows).toContainText("復帰・未確認");
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.acks()),
+  ).toEqual([]);
+});
+
+test("buzzer ACK policy in the header keeps the personal alarm login", async ({
+  page,
+}) => {
+  await openServerList(
+    page,
+    [condition(PUMP, "active_unacked", "連動ポンプ", 1)],
+    true,
+    false,
+    true,
+    undefined,
+    true,
+  );
+  await page.getByRole("button", { name: "個人でログイン" }).click();
+  const personal = page.getByRole("dialog", { name: "SCADA の確認者" });
+  await personal.getByLabel("利用者名").fill("op");
+  await personal.getByLabel("パスワード").fill("pw");
+  await personal.getByRole("button", { name: "ログイン", exact: true }).click();
+  await expect(dialog(page).locator("[data-alarm-session]")).toContainText(
+    "op",
+  );
+  await page.evaluate(() =>
+    (window as any).__serverAlarm.holdOtherAlarmWindow(),
+  );
+  await dialog(page)
+    .getByRole("button", { name: "閉じる", exact: true })
+    .click();
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  await page.evaluate(() => (window as any).__serverAlarm.holdNextRead());
+  await page
+    .locator('[data-operator-region="header"]')
+    .getByRole("button", { name: "ブザー停止：ブザーを止める" })
+    .click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const server = (window as any).__serverAlarm;
+        return {
+          held: server.readHeld(),
+          stopped: server.silences(),
+          acks: server.acks(),
+        };
+      }),
+    )
+    .toEqual({ held: true, stopped: 1, acks: [] });
+  await page.evaluate(() => (window as any).__serverAlarm.releaseRead());
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as any).__serverAlarm.ackGenerations()),
+    )
+    .toEqual([1]);
+});
+
+test("buzzer ACK policy in the header keeps the operator and the original occurrence", async ({
+  page,
+}) => {
+  const pump = {
+    ...condition(PUMP, "active_unacked", "連動ポンプ", 1),
+    recurrence: 2,
+  };
+  await openServerList(
+    page,
+    [pump, condition(TEMP, "active_unacked", "手動確認温度", 2)],
+    true,
+    false,
+    true,
+    42,
+    true,
+  );
+  const list = dialog(page);
+  await expect(list.locator("[data-alarm-buzzer]")).toContainText(
+    "鳴っています",
+  );
+  await list.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(list).toBeHidden();
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  await page
+    .locator('[data-operator-region="header"]')
+    .getByRole("button", { name: "ブザー停止：ブザーを止める" })
+    .click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as any).__serverAlarm.ackGenerations()),
+    )
+    .toEqual([{ account: 42 }]);
+  const requests = await page.evaluate(() =>
+    (window as any).__serverAlarm.acks(),
+  );
+  expect(requests[0].items).toEqual([
+    { id: PUMP, occurrence: pump.occurrence, recurrence: 2 },
+  ]);
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.silences()),
+  ).toBe(1);
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.logins()),
+  ).toEqual([]);
 });

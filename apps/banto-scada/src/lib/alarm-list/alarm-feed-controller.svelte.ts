@@ -1,3 +1,5 @@
+import { stopAlarmBuzzer, type SilencePolicy } from "./silence";
+import type { AlarmServerSession } from "../alarm-server-session";
 import { untrack } from "svelte";
 import { AlarmMirror, type AlarmSnapshot } from "../alarm-mirror";
 import { alarmHealthy, alarmStatusLabel } from "./alarm-status";
@@ -31,6 +33,7 @@ export const ALARM_SUBSCRIBE_RETRY_MS = { first: 2_000, max: 30_000 };
 
 export function createAlarmFeedController(options: {
   feed: () => AlarmFeed | undefined;
+  silencePolicy: () => SilencePolicy;
   /** いま表示している Project の ID（別の Project を監視中かの判定）。 */
   projectId: () => string;
   /** ブザー停止の失敗など、利用者へ知らせる文。 */
@@ -168,6 +171,30 @@ export function createAlarmFeedController(options: {
     };
   });
 
+  async function stopBuzzer(session?: AlarmServerSession | null) {
+    const feed = options.feed();
+    if (!feed?.silenceBuzzer) return null;
+    const shown = readError || subscribeError || resyncing ? null : snapshot;
+    const policy = options.silencePolicy();
+    const sessionFeed = feed.alarmSession;
+    const actor =
+      session === undefined && shown?.server && sessionFeed
+        ? () => sessionFeed.current()
+        : (session ?? null);
+    try {
+      return await stopAlarmBuzzer(
+        feed,
+        shown,
+        policy,
+        actor,
+        () => feed === options.feed(),
+      );
+    } catch {
+      return "ブザーを止められませんでした。";
+    } finally {
+      refresh();
+    }
+  }
   return {
     get snapshot() {
       return snapshot;
@@ -207,15 +234,11 @@ export function createAlarmFeedController(options: {
       return !!options.feed()?.silenceBuzzer;
     },
     refresh,
-    /** ブザー停止（設計§6）。ACK ではなく、ログインも要らない。状態は host から取り直す。 */
+    stopBuzzer,
     silenceBuzzer() {
-      const feed = options.feed();
-      if (!feed?.silenceBuzzer) return;
-      feed
-        .silenceBuzzer()
-        .then(refresh, (error) =>
-          options.onerror(`ブザーを止められませんでした: ${String(error)}`),
-        );
+      void stopBuzzer().then((issue) => {
+        if (issue) options.onerror(issue);
+      });
     },
   };
 }

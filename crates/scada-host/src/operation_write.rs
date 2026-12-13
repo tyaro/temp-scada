@@ -34,6 +34,7 @@ use crate::operation_db::{
 };
 
 mod batch;
+mod browser;
 mod catalog;
 mod condition;
 mod history;
@@ -52,6 +53,7 @@ pub use batch::{
     BatchControl, BatchKeeper, BatchProgress, BatchResult, BatchRowRequest, BatchRowResult,
     OperationWriteBatchRequest, MAX_BATCH_ROWS,
 };
+pub use browser::install_browser_operations;
 pub use catalog::{check_catalog, hub_value, MAX_SAFE_INTEGER};
 pub use condition::{
     condition_holds, condition_met, condition_of, condition_tag_readable, condition_tags,
@@ -184,6 +186,10 @@ pub const MAX_OPERATOR_CHARS: usize = 128;
 /// What the host supplies besides auth and the record: the clock and the
 /// terminal's mode, read at §4-2 and again at §4-8.
 pub trait OperationEnv: Send + Sync + 'static {
+    /// A server-issued browser request is independent of the desktop login.
+    fn browser(&self) -> Option<&scada_server::BrowserOperator> {
+        None
+    }
     fn now_ms(&self) -> i64;
     /// Whether the terminal runs in Runtime mode now (§4-2 `not_runtime`).
     fn is_runtime(&self) -> bool;
@@ -583,6 +589,23 @@ async fn admission(env: &dyn OperationEnv, auth: Option<&AuthHost>) -> Admission
     if !env.is_runtime() {
         return refused(Some(phase), None, reason::NOT_RUNTIME);
     }
+    if let Some(browser) = env.browser() {
+        let user = Some(browser.record_name());
+        if !matches!(phase, AuthPhase::Initializing | AuthPhase::Operational) {
+            return refused(Some(phase), user, reason::PHASE_UNAVAILABLE);
+        }
+        if !browser.current() {
+            return refused(Some(phase), user, reason::AUTH_CHANGED);
+        }
+        return Admission {
+            phase: Some(phase),
+            user,
+            result: Ok(Admitted {
+                phase,
+                session: None,
+            }),
+        };
+    }
     let Ok(session) = auth.auth().current().await else {
         return refused(Some(phase), None, reason::AUTH_UNAVAILABLE);
     };
@@ -590,7 +613,7 @@ async fn admission(env: &dyn OperationEnv, auth: Option<&AuthHost>) -> Admission
         AuthPhase::Bootstrapping | AuthPhase::Transitioning => {
             refused(Some(phase), None, reason::PHASE_UNAVAILABLE)
         }
-        // §6 (O5): only an account holding `equipment.operate`; no role,
+        // §6 (O5): only an account holding `scada.equipment.operate`; no role,
         // Admin included, stands in for it. Not logged in is refused too.
         AuthPhase::Operational => {
             let user = session
@@ -914,7 +937,16 @@ impl Sending {
                                 hub_id: self.hub.hub_id.clone(),
                                 hub_generation: self.hub.generation,
                             };
-                            Ok(tokio::spawn(self.relay.write(request)))
+                            let handle =
+                                self.admitted.session.as_ref().and_then(|user| {
+                                    match &user.session {
+                                        crate::auth::DesktopSession::Shared(session) => {
+                                            session.handle()
+                                        }
+                                        _ => None,
+                                    }
+                                });
+                            Ok(tokio::spawn(self.relay.write_as(request, handle)))
                         }
                     },
                 };
@@ -1003,6 +1035,10 @@ async fn recheck(
     if env.project_changed(project_digest) {
         return Err(reason::PROJECT_CHANGED);
     }
+    if let Some(browser) = env.browser() {
+        // The server also checks the live account under the write gate.
+        return browser.current().then_some(()).ok_or(reason::AUTH_CHANGED);
+    }
     match auth.auth().current().await {
         Ok(session) if session == admitted.session => {}
         _ => return Err(reason::AUTH_CHANGED),
@@ -1019,7 +1055,7 @@ async fn recheck(
 }
 
 /// Whether `session` may write in the operational phase (§6, O5): an
-/// account holding `equipment.operate`. `Err` when the auth DB did not
+/// account holding `scada.equipment.operate`. `Err` when the auth DB did not
 /// answer.
 async fn operates(auth: &AuthHost, session: Option<&CurrentSession>) -> Result<bool, ()> {
     let Some(current) = session else {

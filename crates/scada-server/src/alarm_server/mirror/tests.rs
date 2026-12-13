@@ -330,6 +330,39 @@ fn defs(version: (&'static str, u64, &'static str), a1: &str) -> Defs {
     )
 }
 
+#[tokio::test]
+async fn marked_return_survives_mirror_reread_until_the_next_occurrence() {
+    let fake = Fake::default();
+    fake.script(|s| {
+        let frame=|seq, occurrence:&str, marked:bool| {
+            let Step::Send(mut body)=change(1,seq,if marked {1}else{0},None) else { unreachable!() };
+            body["conditions"][0]=json!({"id":"a1","display":"returned_unacked","active":false,"acked":false,"occurrence":occurrence});
+            if marked {
+                let event=&mut body["events"][0];
+                event["kind"]=json!("returned");
+                event["occurrence"]=json!(occurrence);
+                event["detail"]=json!({"changedWhileUnavailable":true});
+            }
+            Step::Send(body)
+        };
+        s.connections.push_back(vec![snap(1,"s1",5,Some(V1)),frame(6,"first",true),frame(7,"first",false),frame(8,"second",false)]);
+        s.definitions.push_back(defs(V1,"manual"));
+    });
+    let h = Harness::start(fake, timing(), Some(HUB)).await;
+    let mut sub = h.mirror.subscribe();
+    h.configure();
+    let seen = until(&mut sub, |e| matches!(e,MirrorEvent::Change(c) if c.seq==8)).await;
+    let marks: Vec<_> = seen
+        .iter()
+        .filter_map(|e| match e {
+            MirrorEvent::Change(c) => Some(c.conditions[0].changed_while_unavailable),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(marks, [true, true, false]);
+    assert!(!h.mirror.snapshot().unwrap().conditions[0].changed_while_unavailable);
+}
+
 // ---- order values, identity and generation ----
 
 #[tokio::test]

@@ -257,11 +257,13 @@ pub(crate) enum PairingRoute {
     Loopback,
     /// HTTPS on the LAN, with the TCP peer's address.
     Lan(IpAddr),
+    Browser(IpAddr),
 }
 
 /// Where a pairing request came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Peer {
+    pub browser: bool,
     pub addr: IpAddr,
     /// The server's certificate fingerprint on this route
     /// ([`LOOPBACK_FINGERPRINT`] on loopback).
@@ -327,6 +329,7 @@ impl Entry {
     fn registration(&self) -> Registration {
         Registration {
             pairing_id: self.id,
+            browser: self.peer.browser,
             name: self.name.clone(),
             peer: self.peer.addr.to_string(),
             number: self.number.map(format_pairing_number).unwrap_or_default(),
@@ -978,6 +981,7 @@ mod tests {
 
     fn peer(last: u8) -> Peer {
         Peer {
+            browser: false,
             addr: IpAddr::V4(Ipv4Addr::new(192, 0, 2, last)),
             fingerprint: [0x11; 32],
         }

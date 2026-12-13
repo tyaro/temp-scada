@@ -29,7 +29,7 @@ import type {
  *   返す active・acked・timer にする。`severity` はそのまま、`name`・`message` は表示の文言。
  * - host が順序を当て、画面の位置（generation・seq）を付けて渡すので、`AlarmMirror` の
  *   規則はそのまま使える。
- * - ACK は警報サーバーにログインした人のセッションで、写しの接続の id を付けて 1 回だけ送る
+ * - ACK は表示時のセッションで、写しの接続の id を付けて 1 回だけ送る
  *   （P6b-3、`alarm-server-session.ts`）。ブザー停止は端末だけの操作。音の設定は今の host のまま。
  * - 今の状態でない理由は段の接頭辞つきの名前（`terminal.*`・`server.*`・`engine.*`）で
  *   載せ、文は `server-alarm-reasons.ts` の表で出す（P6b-2c）。
@@ -57,6 +57,7 @@ export interface ServerMirrorCondition {
   readonly message?: string | null;
   readonly severity?: string | null;
   readonly ackMode: string;
+  readonly changedWhileUnavailable?: boolean;
 }
 
 /** 上流の `engine`。 */
@@ -89,6 +90,12 @@ export interface ServerEventRow {
   readonly value?: unknown;
   readonly quality?: string | null;
   readonly actor?: string | null;
+  readonly actor_source?: string | null;
+  readonly actor_account_uid?: string | null;
+  readonly actor_scada_id?: string | null;
+  readonly actor_terminal?: string | null;
+  readonly actor_api_key_id?: number | null;
+  readonly actor_api_key_label?: string | null;
   readonly project_id?: string | null;
   readonly project_revision?: number | null;
   readonly detail?: unknown;
@@ -96,6 +103,7 @@ export interface ServerEventRow {
 
 /** server の写しの状態（`MirrorStatus`）。 */
 export interface ServerMirrorStatus {
+  readonly scadaAck?: boolean;
   readonly instanceId: string;
   readonly mirrorGeneration: number;
   readonly connectionId: string | null;
@@ -119,6 +127,7 @@ interface ViewSession {
 
 /** `server_alarm_snapshot`。 */
 export interface ServerAlarmSnapshot {
+  readonly embedded?: boolean;
   readonly source: AlarmSourceName | null;
   readonly status: ServerMirrorStatus | null;
   readonly connected: boolean;
@@ -258,6 +267,9 @@ export function conditionStateOf(
   })();
   return {
     ...display,
+    ...(condition.changedWhileUnavailable
+      ? { changedWhileUnavailable: true }
+      : {}),
     occurrence: condition.occurrence ?? null,
     recurrence: condition.recurrence ?? 0,
     unavailable: condition.unavailable ? camelOf(condition.unavailable) : null,
@@ -287,6 +299,7 @@ function appliedOf(
   return {
     projectId: applied.project_id,
     projectRevision: applied.revision,
+    definitionsHash: applied.hash,
     appliedAtMs: applied.applied_at_ms,
     displays: Object.fromEntries(
       conditions.map((c) => [c.id, conditionDisplayOf(c)]),
@@ -313,6 +326,16 @@ export function snapshotOf(
   missed: ServerAlarmInfo["missed"] = null,
 ): AlarmSnapshot {
   const server: ServerAlarmInfo = {
+    current: !!(
+      raw.mirror &&
+      raw.connected &&
+      raw.current &&
+      raw.status?.current &&
+      raw.status.connectionId
+    ),
+    ...(raw.status?.scadaAck ? { scadaAck: true } : {}),
+    ...(raw.status?.scadaAck && raw.embedded ? { embedded: true } : {}),
+    hubId: raw.mirror?.hubId ?? null,
     connectionId: raw.mirror ? (raw.status?.connectionId ?? null) : null,
     engine: raw.mirror ? serverEngineOf(raw.mirror.engine) : null,
     lastReceivedMs: raw.status?.lastReceivedMs ?? null,
@@ -503,6 +526,17 @@ export function serverHistoryQuery(
   return out;
 }
 
+/** 同名でも照合元と ID を混ぜない。detail 内の申告は使わない。 */
+export function ackAttribution(row: ServerEventRow): string {
+  const name = row.actor || "不明";
+  const terminal = row.actor_terminal ? `・申告端末 ${row.actor_terminal}` : "";
+  if (row.actor_source === "session")
+    return `${name}（本人確認済み・${row.actor_account_uid ? "ID " + row.actor_account_uid : "ID 不明"}${terminal}）`;
+  if (row.actor_source === "scada")
+    return `${name}（SCADA 申告・${row.actor_scada_id ? "ID " + row.actor_scada_id : "個人 ID なし"}${terminal}）`;
+  return `${name}（確認元不明）`;
+}
+
 /**
  * 履歴の 1 行を今の行へ。表示の情報は行に無い（窓が今の適用の名前で引く）。
  * `projectId` は行の Project（null は不明、§5.3「別の Project／不明」）。
@@ -530,7 +564,11 @@ export function eventReadOf(row: ServerEventRow): AlarmEventRead {
       atMs: row.wall_time_ms,
       conditionId: row.alarm_id ?? null,
       kind: row.kind,
-      detail: { ...detail, ...extra },
+      detail: {
+        ...detail,
+        ...extra,
+        ...(row.kind === "acked" ? { user: ackAttribution(row) } : {}),
+      },
     },
     display: null,
     projectId: row.project_id ?? null,
@@ -679,10 +717,12 @@ export function serverAlarmFeed(
       if (connectionId === null)
         throw { code: "alarm_connection_changed", message: "no mirror" };
       const generation = target?.sessionGeneration ?? null;
-      if (generation === null)
+      if (generation === null && !target?.desktopActor)
         throw { code: "alarm_session_changed", message: "no session shown" };
       const answer = (await invoke("server_alarm_ack", {
-        generation,
+        ...(target?.desktopActor
+          ? { desktopActor: target.desktopActor }
+          : { generation }),
         request: {
           connectionId,
           items: items.map(({ conditionId, occurrence, recurrence }) => ({

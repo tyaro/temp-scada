@@ -1163,7 +1163,7 @@ impl RecordingGate {
     pub(crate) async fn install_account(
         &self,
         seq_at_entry: u64,
-        identity: UserIdentity,
+        identity: crate::auth::DesktopSession,
     ) -> Result<LoginOutcome, BantoError> {
         let phase = self.auth.gate().await;
         let outcome = self.auth.auth().install_login(seq_at_entry, identity).await;

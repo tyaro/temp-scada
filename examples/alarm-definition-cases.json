@@ -26,7 +26,8 @@
           },
           "onDelayMs": 0,
           "offDelayMs": 600000,
-          "ackMode": "autoOnReturn"
+          "ackMode": "autoOnReturn",
+          "ackOnSilence": true
         },
         {
           "id": "0199f6a1-0000-7000-8000-000000000002",

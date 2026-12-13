@@ -52,7 +52,7 @@ pub(crate) const SESSION_UPSTREAM_TIMEOUT: Duration = Duration::from_secs(4);
 /// `Debug` does not show it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct AlarmPassword(String);
+pub struct AlarmPassword(pub(crate) String);
 
 impl AlarmPassword {
     pub fn new(password: impl Into<String>) -> Self {
@@ -136,8 +136,6 @@ struct LoginAnswer {
     success: bool,
     #[serde(default)]
     token: Option<String>,
-    #[serde(default)]
-    error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -150,14 +148,14 @@ fn invalid(message: &str) -> ServerError {
     ServerError::new(ErrorCode::InvalidRequest, message)
 }
 
-fn session_expired() -> ServerError {
+pub(crate) fn session_expired() -> ServerError {
     ServerError::new(
         ErrorCode::AlarmSessionExpired,
         "the alarm server no longer knows this login; log in again",
     )
 }
 
-fn permission_denied() -> ServerError {
+pub(crate) fn permission_denied() -> ServerError {
     ServerError::new(
         ErrorCode::AlarmPermissionDenied,
         "the alarm server refused this user the permission",
@@ -171,12 +169,41 @@ pub(crate) fn uncertain(what: &str) -> ServerError {
     )
 }
 
+fn contains_secret(value: &serde_json::Value, secret: &str) -> bool {
+    match value {
+        serde_json::Value::String(text) => text.contains(secret),
+        serde_json::Value::Array(items) => items.iter().any(|item| contains_secret(item, secret)),
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .any(|(key, value)| key.contains(secret) || contains_secret(value, secret)),
+        _ => false,
+    }
+}
+
+fn safe_upstream_error(status: u16, body: &[u8], secret: &str) -> ServerError {
+    let mut error = alarm_error(error_from_status(status, body));
+    // Inspect decoded strings, including fields outside the main message.
+    // Keep the HTTP status for callers that need to handle the refusal.
+    if !secret.is_empty()
+        && error
+            .upstream
+            .as_ref()
+            .is_some_and(|upstream| contains_secret(&upstream.body, secret))
+    {
+        error.message = format!("the alarm server refused the request (HTTP {status})");
+        if let Some(upstream) = &mut error.upstream {
+            upstream.body = serde_json::Value::Null;
+        }
+    }
+    error
+}
+
 /// A 401/403 of the person's token, or the alarm server's own error.
-pub(crate) fn session_refusal(status: u16, body: &[u8]) -> ServerError {
+pub(crate) fn session_refusal(status: u16, body: &[u8], token: &AlarmSessionToken) -> ServerError {
     match status {
         401 => session_expired(),
         403 => permission_denied(),
-        _ => alarm_error(error_from_status(status, body)),
+        _ => safe_upstream_error(status, body, token.as_str()),
     }
 }
 
@@ -240,10 +267,7 @@ pub(crate) async fn login(
                 _ => {
                     return Err(ServerError::new(
                         ErrorCode::AlarmLoginFailed,
-                        match read.error {
-                            Some(error) => format!("the alarm server refused the login: {error}"),
-                            None => "the alarm server refused the login".into(),
-                        },
+                        "the alarm server refused the login",
                     ))
                 }
             }
@@ -260,7 +284,13 @@ pub(crate) async fn login(
                 "the alarm server locked the login out after failures; wait, then try again",
             ))
         }
-        status => return Err(alarm_error(error_from_status(status, &answer.body))),
+        status => {
+            return Err(safe_upstream_error(
+                status,
+                &answer.body,
+                &request.password.0,
+            ))
+        }
     };
     let permissions = match identity(&client, &token).await {
         Ok(permissions) => permissions,
@@ -279,7 +309,7 @@ pub(crate) async fn login(
         connection_id: connection.id,
         token,
         username: request.username.clone(),
-        can_ack: permissions.iter().any(|p| p == PERMISSION_ACK),
+        can_ack: !shared.ack_access.enabled() && permissions.iter().any(|p| p == PERMISSION_ACK),
         can_define: permissions.iter().any(|p| p == PERMISSION_DEFINE),
     })
 }
@@ -294,7 +324,7 @@ async fn identity(
         .await
         .map_err(alarm_error)?;
     if answer.status != 200 {
-        return Err(session_refusal(answer.status, &answer.body));
+        return Err(session_refusal(answer.status, &answer.body, token));
     }
     let read: IdentityAnswer = serde_json::from_slice(&answer.body).map_err(|_| {
         alarm_error(AlarmClientError::Malformed(
@@ -311,6 +341,9 @@ pub(crate) async fn logout(
     token: &AlarmSessionToken,
     request: &AlarmLogoutRequest,
 ) -> Result<AlarmLoggedOut, ServerError> {
+    if token.is_scada() {
+        return Err(session_expired());
+    }
     let answer = relay_with_session(
         shared,
         request.connection_id,
@@ -325,7 +358,7 @@ pub(crate) async fn logout(
         200..=299 | 401 => Ok(AlarmLoggedOut {
             connection_id: request.connection_id,
         }),
-        status => Err(session_refusal(status, &answer.body)),
+        status => Err(session_refusal(status, &answer.body, token)),
     }
 }
 
@@ -335,6 +368,9 @@ pub(crate) async fn ack(
     token: &AlarmSessionToken,
     request: &AlarmAckRequest,
 ) -> Result<AlarmAckAnswer, ServerError> {
+    if shared.ack_access.enabled() || token.is_scada() {
+        return Err(permission_denied());
+    }
     if request.items.is_empty() || request.items.len() > MAX_ACK_ITEMS {
         return Err(invalid("an ACK carries 1 to 1000 items"));
     }
@@ -353,7 +389,7 @@ pub(crate) async fn ack(
     .await
     .map_err(|e| unknown_result(e, "ACK"))?;
     if answer.status != 200 {
-        return Err(session_refusal(answer.status, &answer.body));
+        return Err(session_refusal(answer.status, &answer.body, token));
     }
     // A 200 that cannot be read may still have acknowledged: unknown.
     let read: AckResponse = serde_json::from_slice(&answer.body).map_err(|_| uncertain("ACK"))?;

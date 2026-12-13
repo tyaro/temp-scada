@@ -401,7 +401,7 @@ async fn send(
     .await
     .map_err(|e| unknown_result(e, what))?;
     if answer.status != 200 {
-        return Err(session_refusal(answer.status, &answer.body));
+        return Err(session_refusal(answer.status, &answer.body, token));
     }
     // A 200 that cannot be read may still have applied: unknown.
     let read: AppliedAnswer = serde_json::from_slice(&answer.body).map_err(|_| uncertain(what))?;

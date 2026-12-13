@@ -42,6 +42,8 @@ const LOGOUT_WAIT: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionView {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub viewer: bool,
     pub username: String,
     pub can_ack: bool,
     pub can_define: bool,
@@ -55,6 +57,8 @@ pub struct SessionView {
 /// The session held in memory. Not `Serialize`: the token never leaves.
 #[derive(Debug)]
 struct Session {
+    /// Only SCADA ACK grants are tied to the terminal's live subscription.
+    terminal_bound: bool,
     token: AlarmSessionToken,
     view: SessionView,
     logged_in: Instant,
@@ -79,6 +83,7 @@ pub struct SessionHolder {
     /// kept only while it is still the latest (a slow answer never
     /// overwrites a later logout or login, #548 owner).
     epoch: u64,
+    login_terminal_bound: bool,
     /// The windows showing the session (handle → webview label). When the
     /// last one closes the session ends like a logout (§6.1 Q3, #548
     /// owner): the next person to open the list does not inherit it.
@@ -91,9 +96,29 @@ pub struct SessionHolder {
 
 impl SessionHolder {
     /// Starts a login: its ticket, to give back to [`Self::set`].
+    #[cfg(test)]
     pub fn begin_login(&mut self) -> u64 {
+        self.begin_login_for(None)
+    }
+
+    fn begin_login_for(&mut self, need: Option<Need>) -> u64 {
         self.epoch += 1;
+        self.login_terminal_bound = matches!(need, Some(Need::Scada | Need::Viewer));
         self.epoch
+    }
+
+    // A reconnect can retain the same alarm connection id. The server has
+    // already forgotten both the personal and the registered viewer grants.
+    fn terminal_link_changed(&mut self) -> bool {
+        if self.login_terminal_bound {
+            self.epoch += 1;
+            self.login_terminal_bound = false;
+        }
+        if self.session.as_ref().is_some_and(|s| s.terminal_bound) {
+            self.session = None;
+            return true;
+        }
+        false
     }
 
     /// Refuses a login typed for `connection_id` once the mirror follows
@@ -127,8 +152,10 @@ impl SessionHolder {
         }
         let old = self.remove();
         self.session = Some(Session {
+            terminal_bound: self.login_terminal_bound,
             token: login.token,
             view: SessionView {
+                viewer: false,
                 username: login.username,
                 can_ack: login.can_ack,
                 can_define: login.can_define,
@@ -375,6 +402,8 @@ fn end_taken<R: Runtime>(app: &AppHandle<R>, (token, id): (AlarmSessionToken, Al
 #[serde(rename_all = "camelCase")]
 pub enum Need {
     Ack,
+    Scada,
+    Viewer,
     Define,
 }
 
@@ -386,6 +415,15 @@ pub async fn send_logout(server: &ServerHost, token: AlarmSessionToken, id: Alar
     };
     let request = AlarmLogoutRequest { connection_id: id };
     let _ = tokio::time::timeout(LOGOUT_WAIT, client.alarm_logout(&request, &token)).await;
+}
+
+pub(crate) fn terminal_link_changed<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(session) = app.try_state::<ServerAlarmSessionState>() {
+        let cleared = session.lock().terminal_link_changed();
+        if cleared {
+            changed(app, &session);
+        }
+    }
 }
 
 pub(crate) fn changed<R: Runtime>(app: &AppHandle<R>, session: &ServerAlarmSessionState) {
@@ -419,12 +457,32 @@ pub async fn server_alarm_login<R: Runtime>(
     let ticket = {
         let mut holder = session.lock();
         holder.login_connection(connection_id)?;
-        holder.begin_login()
+        holder.begin_login_for(need)
     };
-    let login = server.client().await?.alarm_login(&request).await?;
+    let client = server.client().await?;
+    let login = match need {
+        Some(Need::Scada | Need::Viewer) => {
+            let scada_server::TerminalClient::Shared(registered) = client else {
+                return Err(ServerError::new(
+                    ErrorCode::UnknownTerminal,
+                    "ACK requires a registered terminal",
+                ));
+            };
+            let viewer = need == Some(Need::Viewer);
+            if viewer != (request.username.is_empty() && request.password == AlarmPassword::new(""))
+            {
+                return Err(ServerError::new(
+                    ErrorCode::InvalidRequest,
+                    "invalid SCADA login",
+                ));
+            }
+            registered.scada_ack_login(&request).await?
+        }
+        _ => client.alarm_login(&request).await?,
+    };
     drop(request);
     let allowed = match need {
-        Some(Need::Ack) => login.can_ack,
+        Some(Need::Ack | Need::Scada | Need::Viewer) => login.can_ack,
         Some(Need::Define) => login.can_define,
         None => true,
     };
@@ -438,9 +496,12 @@ pub async fn server_alarm_login<R: Runtime>(
     let kept = {
         let mut holder = session.lock();
         let now = Instant::now();
-        holder
-            .set(ticket, login, now)
-            .map(|old| (old, holder.view(now)))
+        holder.set(ticket, login, now).map(|old| {
+            if let Some(kept) = holder.session.as_mut() {
+                kept.view.viewer = need == Some(Need::Viewer);
+            }
+            (old, holder.view(now))
+        })
     };
     let (old, view) = match kept {
         Ok(kept) => kept,
@@ -496,6 +557,12 @@ pub fn server_alarm_session<R: Runtime>(
     session.lock().view(Instant::now())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DesktopActor {
+    Viewer,
+    Account(u64),
+}
 /// One ACK of the occurrences shown, under the snapshot's connection, with
 /// the session the screen showed (`generation`; another one is
 /// `alarm_session_changed`, not sent). Sent once. `alarm_session_expired` and
@@ -506,11 +573,33 @@ pub async fn server_alarm_ack<R: Runtime>(
     server: State<'_, ServerHost>,
     session: State<'_, ServerAlarmSessionState>,
     request: AlarmAckRequest,
-    generation: u64,
+    generation: Option<u64>,
+    desktop_actor: Option<DesktopActor>,
+    auth: State<'_, crate::auth::AuthState>,
 ) -> Result<AlarmAckAnswer, ServerError> {
     if end_lapsed(&app, &session) {
         return Err(no_session());
     }
+    if let Some(actor) = desktop_actor {
+        let client = server.client().await?;
+        {
+            let holder = session.lock();
+            holder.login_connection(request.connection_id)?;
+            if generation.is_some() || holder.session.is_some() {
+                return Err(no_session());
+            }
+        }
+        let expected = match actor {
+            DesktopActor::Viewer => None,
+            DesktopActor::Account(seq) => Some(seq),
+        };
+        return auth
+            .get()
+            .map_err(|_| no_session())?
+            .desktop_ack(client, request, expected)
+            .await;
+    }
+    let generation = generation.ok_or_else(no_session)?;
     let token = session
         .lock()
         .for_use(request.connection_id, generation, Instant::now());
@@ -607,6 +696,25 @@ mod tests {
     ) -> Option<(AlarmSessionToken, AlarmConnectionId)> {
         let ticket = holder.begin_login();
         holder.set(ticket, login, now).expect("the latest login")
+    }
+
+    #[test]
+    fn link_loss_forgets_only_terminal_grants_and_refuses_late_answers() {
+        let now = Instant::now();
+        for need in [Need::Scada, Need::Viewer] {
+            let mut holder = SessionHolder::default();
+            let ticket = holder.begin_login_for(Some(need));
+            holder.set(ticket, login(id(1), TOKEN), now).unwrap();
+            let late = holder.begin_login_for(Some(need));
+            assert!(holder.terminal_link_changed());
+            assert!(holder.view(now).is_none());
+            assert!(holder.set(late, login(id(1), TOKEN), now).is_err());
+            let define = holder.begin_login_for(Some(Need::Define));
+            assert!(!holder.terminal_link_changed());
+            holder.set(define, login(id(1), TOKEN), now).unwrap();
+            assert!(!holder.terminal_link_changed());
+            assert!(holder.view(now).is_some());
+        }
     }
 
     #[test]
@@ -831,6 +939,97 @@ mod tests {
             .set(ticket, login(id(1), TOKEN), now)
             .expect_err("logged out again by the caller");
         assert!(holder.view(now).is_none());
+    }
+
+    fn offline_app() -> tauri::App<tauri::test::MockRuntime> {
+        let app = tauri::test::mock_builder()
+            .manage(ServerAlarmSessionState::default())
+            .manage(ServerHost::launch_with(
+                Err("offline test"),
+                std::sync::Arc::new(scada_server::MemoryKeyStore::default()),
+                0,
+            ))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        assert!(tauri::async_runtime::block_on(app.state::<ServerHost>().client()).is_err());
+        app
+    }
+
+    #[test]
+    fn last_page_lost_offline_clears_the_session_before_reporting_logout() {
+        use tauri::Listener;
+        let app = offline_app();
+        let handle = app.handle();
+        let session = app.state::<ServerAlarmSessionState>();
+        let now = Instant::now();
+        let list = session.lock().watch("runtime");
+        session.lock().watch("runtime");
+        session.lock().watch("editor");
+        let generation = session.lock().begin_login_for(Some(Need::Scada));
+        session
+            .lock()
+            .set(generation, login(id(1), TOKEN), now)
+            .unwrap();
+        let late = session.lock().begin_login_for(Some(Need::Scada));
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let state = handle.clone();
+        let event = handle.listen(SESSION_EVENT, move |e| {
+            let empty = state
+                .state::<ServerAlarmSessionState>()
+                .lock()
+                .view(Instant::now())
+                .is_none();
+            tx.send((empty, e.payload().to_owned())).unwrap();
+        });
+        forget_page(handle, "editor");
+        assert!(session.lock().view(now).is_some());
+        assert!(rx.try_recv().is_err());
+        forget_page(handle, "runtime");
+        assert_eq!(rx.try_recv().unwrap(), (true, "null".to_owned()));
+        assert_eq!(
+            session
+                .lock()
+                .for_use(id(1), generation, now)
+                .unwrap_err()
+                .code,
+            ErrorCode::AlarmSessionExpired
+        );
+
+        // A reloaded page has the same label. Neither an old cleanup nor
+        // a delayed login response may affect the replacement session.
+        let fresh = session.lock().watch("runtime");
+        assert!(session.lock().set(late, login(id(1), TOKEN), now).is_err());
+        assert!(session.lock().view(now).is_none());
+        keep(
+            &mut session.lock(),
+            login(id(1), "replacement_token_88"),
+            now,
+        );
+        server_alarm_session_unwatch(handle.clone(), app.state(), list);
+        assert!(session.lock().view(now).is_some());
+        assert!(rx.try_recv().is_err());
+        server_alarm_session_unwatch(handle.clone(), app.state(), fresh);
+        forget_page(handle, "runtime");
+        tauri::async_runtime::block_on(logout_on_exit(handle));
+        assert_eq!(rx.try_recv().unwrap(), (true, "null".to_owned()));
+        assert!(rx.try_recv().is_err());
+        handle.unlisten(event);
+        assert!(session.take().is_none());
+    }
+
+    #[test]
+    fn exit_without_page_cleanup_discards_the_token_and_pending_login_offline() {
+        let app = offline_app();
+        let session = app.state::<ServerAlarmSessionState>();
+        let now = Instant::now();
+        session.lock().watch("runtime");
+        keep(&mut session.lock(), login(id(1), TOKEN), now);
+        let late = session.lock().begin_login_for(Some(Need::Scada));
+        tauri::async_runtime::block_on(logout_on_exit(app.handle()));
+        assert!(session.lock().view(now).is_none());
+        assert!(session.lock().set(late, login(id(1), TOKEN), now).is_err());
+        assert!(session.take().is_none());
     }
 
     #[test]

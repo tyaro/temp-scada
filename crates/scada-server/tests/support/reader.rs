@@ -93,6 +93,7 @@ pub struct ReaderScript {
     /// answers at the same place between the reads.
     pub status_after_catalog: Option<HubStatus>,
     pub catalog: CatalogSnapshot,
+    pub read_values: std::collections::HashMap<String, f64>,
     pub value_reads: Vec<Vec<String>>,
     /// The next status read answers this, but only once released: a read
     /// that started first and finishes last.
@@ -201,6 +202,7 @@ impl MockReader {
             status,
             status_after_catalog: None,
             catalog: catalog_of(&["T1", "T2", "T3"]),
+            read_values: Default::default(),
             value_reads: Vec::new(),
             held: None,
             held_catalog: None,
@@ -370,7 +372,15 @@ impl HubReader for MockReader {
         let mut script = self.script();
         script.value_reads.push(tags.clone());
         let answer = match &script.status {
-            Ok(_) => Ok(values_of(&tags)),
+            Ok(_) => {
+                let mut data = values_json(&tags);
+                for row in data["values"].as_array_mut().unwrap() {
+                    if let Some(value) = script.read_values.get(row["tag"].as_str().unwrap()) {
+                        row["v"] = json!(value);
+                    }
+                }
+                Ok(serde_json::from_value(data).unwrap())
+            }
             Err(error) => Err(error.clone()),
         };
         Box::pin(async move { answer })

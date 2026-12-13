@@ -937,7 +937,7 @@ async fn mode_auth_and_phase_are_checked_first() {
     context.auth = None;
     let result = operation_write(&context, &fx.bound(&command).await).await;
     assert_eq!(result.reason.as_deref(), Some(reason::AUTH_UNAVAILABLE));
-    // Operation: only `equipment.operate` admits (O5), not the Admin role.
+    // Operation: only `scada.equipment.operate` admits (O5), not the Admin role.
     fx.transition().await;
     assert_refused(&fx, &command, reason::NOT_AUTHORIZED).await;
     let (row, _) = fx.latest("command").await.unwrap();
@@ -949,6 +949,36 @@ async fn mode_auth_and_phase_are_checked_first() {
         fx.latest("command").await.unwrap().0.request.user,
         NOT_LOGGED_IN
     );
+}
+
+#[tokio::test]
+async fn shared_identity_operate_requires_issuer_permission_even_for_admin() {
+    let fx = Fixture::new().await;
+    let provider = crate::shared_identity::tests::participant(fx.auth.auth().audit().clone());
+    fx.auth
+        .configure_shared(Some(std::sync::Arc::new(provider)))
+        .await;
+    assert!(!fx.auth.auth().shared_active());
+    fx.transition().await;
+    let auth = fx.auth.auth();
+    assert!(auth.shared_active());
+    assert!(auth.current().await.unwrap().is_none());
+    let cmd = button("command", 0, json!(true));
+    for name in ["admin", "viewer"] {
+        assert!(matches!(
+            auth.login(name, "test").await.unwrap(),
+            crate::auth::LoginOutcome::LoggedIn(_)
+        ));
+        assert_refused(&fx, &cmd, reason::NOT_AUTHORIZED).await;
+    }
+    assert!(matches!(
+        auth.login("operator", "test").await.unwrap(),
+        crate::auth::LoginOutcome::LoggedIn(_)
+    ));
+    assert_eq!(fx.run(&cmd).await.outcome, Outcome::Ok);
+    assert_eq!(fx.hub.writes().len(), 1);
+    auth.logout().await;
+    assert!(auth.current().await.unwrap().is_none());
 }
 
 #[tokio::test]
@@ -1537,7 +1567,7 @@ async fn the_view_is_blocked_by_the_rules_of_the_write() {
         "operational",
     )
     .await;
-    // O5: holding `equipment.operate` unblocks it.
+    // O5: holding `scada.equipment.operate` unblocks it.
     fx.grant("chief", &[EQUIPMENT_OPERATE]).await;
     let view = view_with(&fx.view_context()).await;
     assert_eq!(view.blocked, None);

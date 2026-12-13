@@ -137,7 +137,9 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // #480 P6b-4a), and the provisional Engine's gate's 2
     // (`server_alarm_source_revert`, `server_alarm_gate_recheck`, #480
     // P6b-5a).
-    assert_eq!(listed.len(), 126);
+    // I8d: offline identity preview (Editor only).
+    // The embedded browser mode setting is Editor only.
+    assert_eq!(listed.len(), 128);
     // 段階 3 A5: the enrollment code's commands are neither listed nor
     // handled; a shared terminal registers by a pairing only.
     for gone in ["server_register", "server_enrollment_code_issue"] {
@@ -460,6 +462,10 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
             json!({"setting": {"mode": "local"}}),
         ),
         (
+            "server_identity_preview",
+            json!({"draft":"","tlsPin":"","keyPin":""}),
+        ),
+        (
             "server_terminal_revoke",
             json!({"id": "0190a0b0-0000-7000-8000-000000000001"}),
         ),
@@ -468,6 +474,10 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
             json!({"setting": {"enabled": true, "address": "127.0.0.1", "port": 0}}),
         ),
         ("server_lan_certificate_regenerate", json!({})),
+        (
+            "server_browser_mode",
+            json!({"serviceId": "0190a0b0-0000-7000-8000-000000000001"}),
+        ),
         ("server_alarm_setting_get", json!({})),
         (
             "server_alarm_server_save",

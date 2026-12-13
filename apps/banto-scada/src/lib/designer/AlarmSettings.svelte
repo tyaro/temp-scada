@@ -335,16 +335,45 @@
             /></label
           >
           <label class="banto-field banto-field--stacked"
-            ><span class="banto-field-label">ACK の種類</span><select
+            ><span class="banto-field-label">ACK の要否</span><select
               class="banto-field-control"
               name="ackMode"
-              aria-label="ACK の種類"
+              aria-label="ACK の要否"
               {disabled}
               >{#each ALARM_ACK_MODES as [value, text] (value)}<option {value}
                   >{text}</option
                 >{/each}</select
             ></label
           >
+          <div class="ack-options">
+            <label class="banto-field banto-field--stacked">
+              <span class="banto-field-label">ブザー停止で自動 ACK</span>
+              <select
+                class="banto-field-control"
+                name="ackOnSilence"
+                aria-label="ブザー停止で自動 ACK"
+                {disabled}
+              >
+                <option value="no">しない（この端末だけ消音）</option>
+                <option value="yes">する（他の端末にも確認を反映）</option>
+              </select>
+            </label>
+            <label class="banto-field banto-field--stacked">
+              <span class="banto-field-label">自動復旧</span>
+              <select
+                class="banto-field-control"
+                name="autoReturn"
+                aria-label="自動復旧"
+                {disabled}
+              >
+                <option value="no">しない（復帰後も未確認なら残す）</option>
+                <option value="yes">する（復帰時に一覧から消す）</option>
+              </select>
+            </label>
+          </div>
+          <p class="hint no-ack">
+            ACK 不要の警報は復帰時に一覧から消えます。履歴は残ります。
+          </p>
           <p class="hint">
             限界は HH ≥ H &gt; L ≥ LL。値を空にした限界は使いません。
           </p>
@@ -360,6 +389,15 @@
 </div>
 
 <style>
+  .ack-options {
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+  form:has([name="ackMode"] option[value="manual"]:checked) .no-ack,
+  form:not(:has([name="ackMode"] option[value="manual"]:checked)) .ack-options {
+    display: none;
+  }
   .alarm-settings,
   .list,
   .detail {

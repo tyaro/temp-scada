@@ -136,6 +136,10 @@ pub struct AuthPhaseResult {
     /// `initializing`, `transitioning` or `operational`.
     pub phase: &'static str,
     pub auth_disabled: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shared_identity: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub remote_identity: bool,
     /// Checked by the backend, never a browser-stored value (design §6).
     pub has_admin: bool,
 }
@@ -177,6 +181,10 @@ pub struct Identity {
     pub id: String,
     pub name: String,
     pub role: String,
+    #[serde(rename = "alarmAck", skip_serializing_if = "Option::is_none")]
+    pub alarm_ack: Option<bool>,
+    #[serde(rename = "ackGeneration", skip_serializing_if = "Option::is_none")]
+    pub ack_generation: Option<u64>,
 }
 
 /// `auth_resolve`.
@@ -263,6 +271,46 @@ impl DesktopAuth {
         }
     }
 
+    /// Match the operator shown when ACK was pressed. A failed account
+    /// lookup never falls back to the terminal's anonymous permission.
+    pub async fn desktop_ack(
+        &self,
+        client: scada_server::TerminalClient,
+        request: scada_server::AlarmAckRequest,
+        expected: Option<u64>,
+    ) -> Result<scada_server::AlarmAckAnswer, scada_server::ServerError> {
+        use scada_server::{ErrorCode, ServerError, TerminalClient};
+        let changed =
+            || ServerError::new(ErrorCode::AlarmSessionChanged, "desktop identity changed");
+        let auth = self.auth();
+        let _guard = auth.gate().await;
+        let current = auth.auth().current().await.map_err(|_| changed())?;
+        let login = match (current, expected) {
+            (Some(c), Some(seq)) if c.seq == seq => match c.session {
+                DesktopSession::Shared(s) if s.alarm_ack => Some(s),
+                _ => return Err(changed()),
+            },
+            (None, None) => None,
+            (Some(c), None) if matches!(c.session, DesktopSession::AuthDisabledLocal(_)) => None,
+            _ => return Err(changed()),
+        };
+        match client {
+            TerminalClient::Shared(remote) => {
+                let handle = match login {
+                    Some(s) => Some(s.handle().ok_or_else(changed)?),
+                    None => None,
+                };
+                remote.desktop_ack(&request, handle.as_ref()).await
+            }
+            TerminalClient::Embedded(local) => {
+                let account = match login {
+                    Some(s) => Some(s.embedded_account().ok_or_else(changed)?),
+                    None => None,
+                };
+                local.desktop_ack(request, account).await
+            }
+        }
+    }
     /// The recording gate the auth commands go through, if this host has
     /// one: its slot holds the recording registry (product-owner design §4).
     pub fn recording_gate(&self) -> Option<&Arc<RecordingGate>> {
@@ -297,7 +345,9 @@ impl DesktopAuth {
         let guard = self.auth().gate().await;
         Ok(AuthPhaseResult {
             phase: guard.phase().as_str(),
-            auth_disabled: auth.settings().auth_config().await?.disabled,
+            auth_disabled: !auth.shared_active() && auth.settings().auth_config().await?.disabled,
+            shared_identity: auth.shared_active(),
+            remote_identity: auth.remote_active(),
             has_admin: auth.users().has_admin().await?,
         })
     }
@@ -316,11 +366,11 @@ impl DesktopAuth {
     }
 
     /// Alarm ACK is an operation (§6), with its own permission boundary.
-    /// The current policy requires Admin; local auth-disabled Admin stays login-free.
+    /// Admin and Editor may acknowledge. Settings remain Admin-only.
     pub async fn authorize_alarm_ack(&self) -> Result<(), CommandError> {
         self.auth()
             .auth()
-            .require_role(Role::Admin, "alarm")
+            .require_role(Role::Editor, "alarm")
             .await?;
         Ok(())
     }
@@ -419,9 +469,12 @@ impl DesktopAuth {
             }
         };
         Ok(AuthResolveResult {
-            identity: resolved.session.as_ref().map(identity_of),
+            identity: resolved
+                .session
+                .as_ref()
+                .map(|s| identity_of(s, resolved.checked)),
             kind: resolved.session.as_ref().map(|session| match session {
-                DesktopSession::Account(_) => "account",
+                DesktopSession::Shared(_) | DesktopSession::Account(_) => "account",
                 DesktopSession::AuthDisabledLocal(_) => "local",
             }),
             checked: resolved.checked,
@@ -613,6 +666,10 @@ impl DesktopAuth {
                 superseded: false,
                 seq: current.seq,
             },
+            LoginOutcome::InvalidCredentials if self.auth().auth().remote_active() => refused(
+                "共通認証に失敗しました。接続先、端末登録、Hub のログイン情報を確認してください。",
+                false,
+            ),
             LoginOutcome::InvalidCredentials => refused(INVALID_CREDENTIALS_MESSAGE, false),
             LoginOutcome::AuthDisabled => refused(AUTH_DISABLED_LOGIN_MESSAGE, false),
             LoginOutcome::Superseded => refused(SUPERSEDED_LOGIN_MESSAGE, true),
@@ -620,16 +677,21 @@ impl DesktopAuth {
     }
 }
 
-fn identity_of(session: &DesktopSession) -> Identity {
+fn identity_of(session: &DesktopSession, seq: u64) -> Identity {
     let identity = session.identity();
     let name = match session {
         DesktopSession::AuthDisabledLocal(_) => LOCAL_DISPLAY_NAME.to_owned(),
-        DesktopSession::Account(_) => identity.display_name.clone(),
+        DesktopSession::Shared(_) | DesktopSession::Account(_) => identity.display_name.clone(),
     };
     Identity {
         id: identity.username.clone(),
         name,
         role: identity.role.as_str().to_owned(),
+        ack_generation: matches!(session, DesktopSession::Shared(_)).then_some(seq),
+        alarm_ack: match session {
+            DesktopSession::Shared(s) => Some(s.alarm_ack),
+            _ => None,
+        },
     }
 }
 

@@ -125,6 +125,7 @@ describe("snapshotOf", () => {
       ]),
     );
     expect(snapshot.status).toBe("running");
+    expect(snapshot.server?.hubId).toBe("hub");
     expect(snapshot.monitored).toEqual({ projectId: PROJECT });
     expect(snapshot.applied?.displays.a1).toEqual({
       name: "名前 a1",
@@ -150,6 +151,29 @@ describe("snapshotOf", () => {
       ["a2", "名前 a2"],
     ]);
     expect(list.rows[1].unavailableText).toBe("更新停止");
+  });
+
+  it("allows ACK only on a current mirror, independently of PLC quality", () => {
+    const live = raw([
+      condition("a1", "active_unacked", { unavailable: "bad" }),
+    ]);
+    const canAck = (value: ServerAlarmSnapshot) =>
+      alarmListCurrent(snapshotOf(value), {
+        feed: true,
+        readError: null,
+        projectId: PROJECT,
+        projectRevision: 4,
+      }).canAck;
+    expect(canAck(live)).toBe(true);
+    expect(canAck({ ...live, connected: false })).toBe(false);
+    expect(canAck({ ...live, current: false })).toBe(false);
+    expect(canAck({ ...live, status: null })).toBe(false);
+    expect(
+      canAck({ ...live, status: { ...live.status!, current: false } }),
+    ).toBe(false);
+    expect(
+      canAck({ ...live, status: { ...live.status!, connectionId: null } }),
+    ).toBe(false);
   });
 
   it("shows a kept mirror that is not current as not monitored", () => {
