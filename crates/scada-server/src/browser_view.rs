@@ -54,17 +54,13 @@ pub enum BrowserCommand {
     History,
 }
 
+type OperationResult = Pin<Box<dyn Future<Output = Option<Value>> + Send>>;
+type InvokeOperation =
+    dyn Fn(BrowserOperator, BrowserCommand, Value) -> OperationResult + Send + Sync;
+
 pub(crate) struct Operations {
     pub digest: String,
-    pub invoke: Box<
-        dyn Fn(
-                BrowserOperator,
-                BrowserCommand,
-                Value,
-            ) -> Pin<Box<dyn Future<Output = Option<Value>> + Send>>
-            + Send
-            + Sync,
-    >,
+    pub invoke: Box<InvokeOperation>,
 }
 impl ServerCore {
     pub fn install_browser_operations<F, Fut>(&self, digest: String, invoke: F) -> bool
