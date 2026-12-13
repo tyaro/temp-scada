@@ -437,6 +437,15 @@ async fn exercise(scenario: Scenario) {
     if matches!(scenario, Scenario::Desktop) {
         core.set_alarm_source(scada_server::AlarmSource::AlarmServer)
             .unwrap();
+        #[cfg(windows)]
+        if std::env::var_os("I8_RELEASE_EDITOR").is_some() {
+            release_editor(&mut plant, &core, cid, key["key"].as_str().unwrap()).await;
+            drop(listener);
+            core.stop();
+            issuer_task.abort();
+            plant.shutdown().await;
+            return;
+        }
         desktop_alarm(&mut plant, &core, &client, listener).await;
         core.stop();
         issuer_task.abort();

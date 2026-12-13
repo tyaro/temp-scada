@@ -1,3 +1,5 @@
+import { spawn, execFileSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect as base } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,10 +20,22 @@ export function prepareEditors(root, project) {
   }
 }
 
-async function prepare(p, dir, user, name) {
+async function prepare(p, dir, user, name, nativePid, provisional = false) {
   p.setDefaultTimeout(15000);
   await button(p, "編集").click();
   await p.keyboard.press("Control+o");
+  if (nativePid)
+    execFileSync(
+      "pwsh",
+      [
+        "-NoProfile",
+        "-File",
+        "scripts/i8-acceptance/pick-project.ps1",
+        String(nativePid),
+        file(dir),
+      ],
+      { windowsHide: true, timeout: 25000 },
+    );
   await expect(p.getByTestId("project-status")).toContainText("読み込みました");
   const bar = p.getByRole("menubar", { name: "Designer メニューバー" });
   if (await bar.isVisible())
@@ -29,6 +43,11 @@ async function prepare(p, dir, user, name) {
   else await button(p, "メニュー").click();
   await p.getByRole("menuitem", { name: "警報の定義", exact: true }).click();
   const panel = p.getByRole("region", { name: "警報サーバー", exact: true });
+  if (provisional) {
+    await expect(panel.locator("[data-alarm-apply-provisional]")).toBeVisible();
+    await expect(button(panel, "警報サーバーへ適用")).toBeDisabled();
+    return;
+  }
   const revision = panel.locator("[data-alarm-apply-applied]");
   await expect(revision).toContainText("revision 1");
   await button(p, "炉 1 異常 を選ぶ").click();
@@ -107,4 +126,79 @@ export async function editorConflict(root, desktop, signal, waitFile, audit) {
       closeWindow(Number(readFileSync(join(dir, "pid"), "utf8")), desktop);
     }
   }
+}
+
+export async function releaseEditor(root, desktop, signal, waitFile, audit) {
+  await waitFile("prepared");
+  for (const provisional of [false, true]) {
+    const dir = join(root, provisional ? "local" : "server");
+    mkdirSync(dir);
+    const app = spawn(desktop, [], {
+      env: {
+        ...process.env,
+        LOCALAPPDATA: root,
+        APPDATA: join(root, "roaming"),
+        WEBVIEW2_USER_DATA_FOLDER: join(dir, "wv"),
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
+          "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    audit.child(app);
+    let browser;
+    try {
+      const result = await connect(chromium, dir, true);
+      browser = result.browser;
+      const p = result.p;
+      audit.page(p);
+      const b = await prepare(
+        p,
+        root,
+        "eng2",
+        "炉 1 変更 B",
+        app.pid,
+        provisional,
+      );
+      if (!provisional) {
+        signal("pending");
+        await waitFile("winner");
+        await b.send.click();
+        await expect(b.message).toContainText("ほかで適用されました");
+        await expect(b.revision).toContainText("revision 2");
+        await expect(b.comparison).toContainText("未適用の変更あり");
+        expect(
+          JSON.parse(readFileSync(file(root), "utf8")).alarms.definitions[0]
+            .name,
+        ).toBe("炉 1 変更 B");
+        console.log(
+          "PASS stock Editor rejected stale apply and reread revision 2, local B retained",
+        );
+      } else
+        console.log(
+          "PASS stock Editor disabled apply under provisional Engine",
+        );
+      checkText(await p.locator("body").innerText());
+      await button(p, "警報の定義を閉じる").click();
+    } catch (error) {
+      checkText(String(error));
+      throw error;
+    } finally {
+      await browser?.close();
+      if (app.exitCode === null) closeWindow(app.pid, desktop);
+      for (let i = 0; i < 100 && app.exitCode === null; i++) await delay(100);
+      if (app.exitCode === null) {
+        await new Promise((resolve) => {
+          app.once("exit", resolve);
+          app.kill();
+        });
+        throw Error("Editor did not close");
+      }
+    }
+    if (app.exitCode !== 0) throw Error("Editor failed");
+    signal(provisional ? "verified" : "closed");
+    await waitFile(provisional ? "confirmed" : "provisional");
+  }
+  console.log(
+    "PASS server retained A, generation 2 and temporary keys removed",
+  );
 }

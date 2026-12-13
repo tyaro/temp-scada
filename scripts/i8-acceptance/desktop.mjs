@@ -6,7 +6,7 @@ import {
   rejectedPassword,
   sessionShown,
 } from "./privacy.mjs";
-import { prepareEditors, editorConflict } from "./editors.mjs";
+import { prepareEditors, editorConflict, releaseEditor } from "./editors.mjs";
 import { closeWindow, connect, embedded, shared } from "./dual.mjs";
 import { chromium, expect } from "@playwright/test";
 import { spawn, execFileSync } from "node:child_process";
@@ -24,33 +24,52 @@ import { setTimeout as delay } from "node:timers/promises";
 
 if (process.platform !== "win32") throw Error("Windows only");
 const tauri = resolve("apps/banto-scada/src-tauri");
-const artifacts = execFileSync(
-  "cargo",
-  [
-    "test",
-    "--release",
-    "--locked",
-    "--features",
-    "tauri/custom-protocol",
-    "--no-run",
-    "--message-format=json",
-  ],
-  {
-    cwd: tauri,
-    encoding: "utf8",
-    maxBuffer: 32 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "inherit"],
-  },
-);
-const desktop = artifacts
-  .trim()
-  .split(/\r?\n/)
-  .map((line) => JSON.parse(line))
-  .find(
-    (a) =>
-      a.executable && a.profile.test && a.target.name === "banto-scada-desktop",
-  )?.executable;
-if (!desktop) throw Error("no desktop test binary");
+const stock = process.argv.includes("--release-editor");
+if (stock && (process.argv.length !== 3 || process.env.I8_WIFI_PAIR))
+  throw Error("use --release-editor alone");
+if (stock)
+  execFileSync(
+    "pwsh",
+    [
+      "-NoProfile",
+      "-Command",
+      "if (Get-Process -Name banto-scada-desktop -ErrorAction SilentlyContinue) { throw 'Close Editor and Runtime before testing' }",
+    ],
+    { windowsHide: true },
+  );
+const artifacts = stock
+  ? null
+  : execFileSync(
+      "cargo",
+      [
+        "test",
+        "--release",
+        "--locked",
+        "--features",
+        "tauri/custom-protocol",
+        "--no-run",
+        "--message-format=json",
+      ],
+      {
+        cwd: tauri,
+        encoding: "utf8",
+        maxBuffer: 32 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "inherit"],
+      },
+    );
+const desktop = stock
+  ? join(tauri, "target/release/banto-scada-desktop.exe")
+  : artifacts
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line))
+      .find(
+        (a) =>
+          a.executable &&
+          a.profile.test &&
+          a.target.name === "banto-scada-desktop",
+      )?.executable;
+if (!desktop || !existsSync(desktop)) throw Error("no desktop test binary");
 const root = mkdtempSync(resolve("target/i8-webview-"));
 // Use only a disposable copy. Keep the sample's project and bit alarm IDs.
 const project = JSON.parse(
@@ -119,6 +138,12 @@ if (process.argv.includes("--pack-peer")) {
 }
 const signal = (name) => writeFileSync(join(root, name), "", { flag: "wx" });
 const env = { ...process.env, I8_DESKTOP: root };
+delete env.I8_RELEASE_EDITOR;
+if (stock) {
+  env.I8_RELEASE_EDITOR = "1";
+  env.LOCALAPPDATA = root;
+  env.APPDATA = join(root, "roaming");
+}
 const attended = process.argv.includes("--attended");
 delete env.I8_ATTENDED;
 if (attended) {
@@ -498,7 +523,9 @@ async function runtime() {
   } else await exercise(page);
 }
 try {
-  if (editors) await editorConflict(root, desktop, signal, waitFile, audit);
+  if (stock) await releaseEditor(root, desktop, signal, waitFile, audit);
+  else if (editors)
+    await editorConflict(root, desktop, signal, waitFile, audit);
   else await runtime();
   await exited(server);
 } catch (error) {
