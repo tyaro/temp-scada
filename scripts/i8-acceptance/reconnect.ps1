@@ -1,11 +1,12 @@
 # Interactive Windows PowerShell on MSI-A13. Launch the client separately without elevation.
-param([switch]$RestartAlarm, [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
+param([switch]$RestartAlarm, [switch]$AfterLogout, [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$Hash,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeHash)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path "$PSScriptRoot\..\..").Path
 Set-Location $repo
-$case=if ($RestartAlarm) {'bf'} else {'bd'}
+if ($RestartAlarm -and $AfterLogout) { throw 'Choose one scenario' }
+$case=if ($AfterLogout) {'bg'} elseif ($RestartAlarm) {'bf'} else {'bd'}
 $log="$repo\target\i8-$case-$RunId.log"
 function Write-I8Result($line) {
     $line | Tee-Object -FilePath $log -Append
@@ -41,7 +42,15 @@ try {
         }
         if (!$peer) { throw 'No initial connection' }
         Write-I8Result "CONNECTED $($peer.Id)"
-        if ($RestartAlarm) {
+        if ($AfterLogout) {
+            if ((Read-Host 'Log in as i8admin on MSI, log out, then enter 1. Check history before ACK') -ne '1') { throw 'Skipped' }
+            if ($peer.HasExited -or (Get-I8Client).Id -ne $peer.Id) { throw 'Check client after logout' }
+            $g=[pscredential]::new($guest.UserName,$guest.Password.Copy())
+            $cycle=@()
+            & "$PSScriptRoot\accept-vm.ps1" -Hash $Hash -RuntimeHash $RuntimeHash -RunId $RunId -Mode cycle -GuestCredential $g -HubCredential $hub | ForEach-Object { $cycle+=$_; Write-I8Result $_ }
+            if ($cycle -notcontains 'PASS connected Runtime signal cycle' -or $peer.HasExited -or (Get-I8Client).Id -ne $peer.Id) { throw 'Check logout cycle' }
+            Write-I8Result "AFTER LOGOUT $($peer.Id)"
+        } elseif ($RestartAlarm) {
             if ((Read-Host 'Log in as i8admin on MSI. Enter 1 for trip, return and alarm service restart. Do not ACK yet') -ne '1') { throw 'Skipped' }
             $g=[pscredential]::new($guest.UserName,$guest.Password.Copy())
             $cycle=@()
@@ -68,7 +77,7 @@ try {
     $audit=@()
     & "$PSScriptRoot\shared-vm.ps1" @params -Mode Finish -Credential $guest | ForEach-Object { $audit+=$_; Write-I8Result $_ }
     if ($cycleFailed) { throw 'Cycle failed before cleanup' }
-    if (!$RestartAlarm -and (!$number -or ($audit -join ' ') -notmatch "PASS reconnect ack $number\b")) { throw 'Check occurrence' }
+    if (!$RestartAlarm -and !$AfterLogout -and (!$number -or ($audit -join ' ') -notmatch "PASS reconnect ack $number\b")) { throw 'Check occurrence' }
     Write-I8Result 'FINISHED'
 } catch {
     Write-I8Result ("ERROR "+$_.Exception.Message+" "+$_.InvocationInfo.ScriptLineNumber)

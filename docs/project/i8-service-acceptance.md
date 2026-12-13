@@ -1,5 +1,11 @@
 # P6b-6 配備済みサービスでの受入手順（I8y）
 
+## I8bg 個人ログアウト後の警報監視
+
+1. I8bf と同じ 2 台で新規の試験プロファイルを使い、管理者 Windows PowerShell で `scripts/i8-acceptance/reconnect.ps1 -AfterLogout -RunId $run -Hash $hash -RuntimeHash $runtime` を実行する。READY 後に I8am 手順 3 の方法で共有側を起動する。サービスは再起動しない。
+2. 両方のアラーム一覧を開く。MSI-A13 で i8admin として個人ログインし、名前を確認してログアウトする。端末名で記録する表示に戻ってから管理者画面に 1 を入力する。一覧を開いたまま発生・復帰を待つ。
+3. 共有側で復帰・未確認と、履歴に同じ回の発生・復帰があることを確認する。現在に戻り、ログインせず該当の 1 件だけを ACK する。両方の一覧が空になったら MSI-A13、VM の順に終了し、F で照合と後片付けを行う。履歴は今回の登録端末名で、個人 ID がないことを確認する。
+
 ## I8bf 警報サービス再起動と共有端末の個人 ACK
 
 1. I8bd と同じ 2 台と新規の試験プロファイルを使う。管理者 Windows PowerShell で `scripts/i8-acceptance/reconnect.ps1 -RestartAlarm -RunId $run -Hash $hash -RuntimeHash $runtime` を実行。READY 後は I8am 手順 3 と同じ方法で MSI-A13 を起動する。

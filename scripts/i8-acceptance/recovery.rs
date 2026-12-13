@@ -262,6 +262,29 @@ async fn recover(
         next_alarm(&mut stream, "returned").await.occurrence,
         held.occurrence
     );
+    // An explicit confirmation must refer to the occurrence observed after recovery.
+    let viewer_login = AlarmLoginRequest {
+        connection_id: cid,
+        username: String::new(),
+        password: AlarmPassword::new(""),
+    };
+    // The alarm server restart must not silently downgrade a personal SCADA grant.
+    assert_eq!(
+        client
+            .scada_ack_login(&viewer_login)
+            .await
+            .unwrap_err()
+            .code,
+        scada_server::ErrorCode::AlarmPermissionDenied
+    );
+    client
+        .alarm_logout(
+            &scada_server::AlarmLogoutRequest { connection_id: cid },
+            &renewed.token,
+        )
+        .await
+        .unwrap();
+    // Keep the original subscription open after personal logout.
     plant.plc_at(T_ON);
     let pending = next_alarm(&mut stream, "occurred").await;
     assert_ne!(pending.occurrence, held.occurrence);
@@ -304,29 +327,6 @@ async fn recover(
         .events
         .iter()
         .any(|e| e.occurrence == pending.occurrence && e.kind == "acked"));
-    // An explicit confirmation must refer to the occurrence observed after recovery.
-    let viewer_login = AlarmLoginRequest {
-        connection_id: cid,
-        username: String::new(),
-        password: AlarmPassword::new(""),
-    };
-    // The alarm server restart must not silently downgrade a personal SCADA grant.
-    assert_eq!(
-        client
-            .scada_ack_login(&viewer_login)
-            .await
-            .unwrap_err()
-            .code,
-        scada_server::ErrorCode::AlarmPermissionDenied
-    );
-    client
-        .alarm_logout(
-            &scada_server::AlarmLogoutRequest { connection_id: cid },
-            &renewed.token,
-        )
-        .await
-        .unwrap();
-    let viewer = client.scada_ack_login(&viewer_login).await.unwrap();
     let request = AlarmAckRequest {
         connection_id: cid,
         items: vec![AlarmAckItem {
@@ -335,6 +335,15 @@ async fn recover(
             recurrence: returned.recurrence.unwrap().try_into().unwrap(),
         }],
     };
+    assert_eq!(
+        client
+            .alarm_ack(&request, &renewed.token)
+            .await
+            .unwrap_err()
+            .code,
+        scada_server::ErrorCode::AlarmSessionExpired
+    );
+    let viewer = client.scada_ack_login(&viewer_login).await.unwrap();
     let result = client.alarm_ack(&request, &viewer.token).await.unwrap();
     assert_eq!(result.results[0].result, AlarmAckOutcome::Accepted);
     let ack = next_alarm(&mut stream, "acked").await;
@@ -342,6 +351,21 @@ async fn recover(
     assert_eq!(ack.actor_terminal.as_deref(), Some("試験端末"));
     assert_eq!(ack.actor.as_deref(), Some("閲覧者"));
     assert!(ack.actor_scada_id.is_none());
+    let history = client
+        .alarm_history(&AlarmHistoryQuery::default())
+        .await
+        .unwrap();
+    let round: Vec<_> = history
+        .events
+        .iter()
+        .filter(|e| e.occurrence == pending.occurrence)
+        .collect();
+    assert_eq!(
+        round.iter().map(|e| &e.event_id).collect::<Vec<_>>(),
+        [&ack.event_id, &returned.event_id, &pending.event_id]
+    );
+    assert_eq!(round[0].actor_terminal, ack.actor_terminal);
+    assert!(round[0].actor_scada_id.is_none());
     restored.abort();
     let _ = restored.await;
 }
