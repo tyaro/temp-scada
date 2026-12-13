@@ -426,6 +426,39 @@ test("a connection change closes the login dialog and discards an apply answer",
   );
 });
 
+test("a connection change closes an open definition confirmation and requires login to the new server", async ({
+  page,
+}) => {
+  await open(page);
+  await applyButton(page).click();
+  await login(page);
+  await applyButton(page).click();
+  await expect(confirmDialog(page)).toBeVisible();
+
+  await page.evaluate(() => {
+    const w = window as unknown as { __alarmApply: { state: any } };
+    w.__alarmApply.state.connection = "c2";
+    w.__alarmApply.state.applied = null;
+  });
+  await page.keyboard.press("Control+s");
+  await expect(confirmDialog(page)).toBeHidden();
+  expect(await mock<unknown[]>(page, "state.applies")).toHaveLength(0);
+
+  await applyButton(page).click();
+  await login(page);
+  expect(await mock<unknown[]>(page, "state.applies")).toHaveLength(0);
+  await applyButton(page).click();
+  await confirmDialog(page)
+    .getByRole("button", { name: "適用", exact: true })
+    .click();
+  await expect(
+    section(page).locator("[data-alarm-apply-message]"),
+  ).toContainText("revision 1 を適用しました");
+  expect(await mock<unknown[]>(page, "state.applies")).toEqual([
+    expect.objectContaining({ connectionId: "c2" }),
+  ]);
+});
+
 test("the provisional alarm source refuses and guides to the source switch", async ({
   page,
 }) => {

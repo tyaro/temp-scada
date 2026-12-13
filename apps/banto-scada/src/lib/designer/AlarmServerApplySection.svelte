@@ -84,6 +84,20 @@
     try {
       const next = await port.status(file);
       if (seq !== readSeq || file !== fileId) return;
+      if (
+        confirm &&
+        (confirm.status.definitions.connectionId !==
+          next.definitions.connectionId ||
+          confirm.status.definitions.hubId !== next.definitions.hubId)
+      ) {
+        confirm = null;
+        message = {
+          tone: "error",
+          text: alarmApplyErrorCodeText("alarm_connection_changed"),
+          problems: new Map(),
+        };
+        onproblems(new Map());
+      }
       status = next;
       statusFile = file;
       statusIssue = null;
