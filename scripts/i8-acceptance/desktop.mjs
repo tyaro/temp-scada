@@ -237,8 +237,20 @@ async function exercise(p) {
   await state("normal");
   await check(p.locator("[data-runtime-alarm]")).toHaveCount(0);
   await check(banner).toHaveAttribute("data-alarm-banner-kind", "none");
+  signal("tag-unavailable");
+  await state("unavailable");
+  const unavailable = banner.locator("[data-alarm-banner-unavailable]");
+  await check(unavailable).toContainText("評価不能 1 件");
+  await check(dialog.locator("[data-alarm-engine-row]")).toHaveCount(0);
+  await check(row).toContainText(/更新停止|不良/);
+  await check(all).toBeDisabled();
   signal("raise");
   await state("activeUnacked");
+  await check(unavailable).toHaveCount(0);
+  await check(row.locator("[data-changed-while-unavailable]")).toBeVisible();
+  console.log(
+    "PASS condition unavailability and marked recovery while monitoring stayed active",
+  );
   await check(banner).toHaveAttribute("data-alarm-banner-kind", "alarm");
   await check(banner.locator("[data-alarm-banner-main]")).toContainText(
     "炉 1 異常",
@@ -252,6 +264,7 @@ async function exercise(p) {
   signal("return");
   await check(row).toHaveAttribute("data-alarm-state", "returnedUnacked");
   await state("returnedUnacked");
+  await check(banner.locator("[data-alarm-banner-main]")).toContainText("復帰");
   console.log("PASS same-project banner, badge, occurrence and return");
   await p.getByRole("button", { name: "個人でログイン" }).click();
   const login = p.getByRole("dialog", { name: "SCADA の確認者" });
@@ -285,6 +298,8 @@ async function exercise(p) {
   await check(history).toContainText("op1");
   await check(history).toContainText("I8-WebView");
   await check(history).toContainText("SCADA 申告");
+  await check(history).toContainText("評価不能の開始");
+  await check(history).toContainText("評価不能の終了");
   await check(history).not.toContainText("個人 ID なし");
   console.log("PASS independent logout, personal ACK and terminal history");
   await dialog.getByRole("tab", { name: "現在" }).click();
@@ -334,6 +349,29 @@ async function exercise(p) {
   signal("history");
   console.log(
     "PASS history after list was closed during recurrence and return",
+  );
+
+  await dialog.getByRole("tab", { name: "現在" }).click();
+  await state("activeUnacked");
+  await p.getByRole("button", { name: "個人でログイン" }).click();
+  await login.getByLabel("利用者名").fill("op1");
+  await password.fill("op1-password-1");
+  await login.getByRole("button", { name: "ログイン", exact: true }).click();
+  await check(dialog.locator("[data-alarm-session]")).toContainText("op1");
+  await all.click();
+  await state("activeAcked");
+  await check(row).toHaveAttribute("data-alarm-state", "activeAcked");
+  await check(banner).toHaveAttribute("data-alarm-banner-kind", "alarm");
+  await check(banner.locator("[data-alarm-banner-count]")).toContainText(
+    "未確認 0 件",
+  );
+  signal("active-ack-shown");
+  await state("normal");
+  await check(banner).toHaveAttribute("data-alarm-banner-kind", "none");
+  await check(row).toHaveCount(0);
+  signal("active-ack-verified");
+  console.log(
+    "PASS active ACK and return on the shared banner, badge and list",
   );
 }
 async function pendingSwitch(embeddedPage, sharedPage) {

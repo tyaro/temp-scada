@@ -59,9 +59,39 @@ async fn desktop_alarm(
         })
         .await
         .unwrap();
+    wait("tag-unavailable").await;
+    plant.plc_at(T_HANG_OFF);
+    let lost = plant
+        .wait_snapshot("個別警報の評価不能", |s| {
+            s["engine"]["state"] == "running"
+                && condition(s, ALARM)["display"] == "normal"
+                && !condition(s, ALARM)["unavailable"].is_null()
+        })
+        .await;
+    assert!(matches!(
+        condition(&lost, ALARM)["unavailable"].as_str(),
+        Some("bad" | "stale")
+    ));
     wait("raise").await;
+    let last_attempt = plant.hub_last_attempt_ms().unwrap();
+    plant.plc_at(T_HANG_ON);
+    tokio::time::timeout(WAIT, async {
+        while plant.hub_last_attempt_ms().unwrap() <= last_attempt {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("Hub did not poll the unavailable tag");
+    plant
+        .wait_snapshot("評価不能中は未発報", |s| {
+            s["engine"]["state"] == "running"
+                && condition(s, ALARM)["display"] == "normal"
+                && !condition(s, ALARM)["unavailable"].is_null()
+        })
+        .await;
     plant.plc_at(T_ON);
     let event = next_alarm(&mut stream, "occurred").await;
+    assert!(event.changed_while_unavailable());
     assert_eq!(next_alarm(&mut local, "occurred").await, event);
     wait("return").await;
     plant.plc_at(T_OFF);
@@ -170,6 +200,18 @@ async fn desktop_alarm(
     assert_eq!(end.recurrence, again.recurrence);
     std::fs::write(root.join("cycle"), "").unwrap();
     wait("history").await;
+    plant.plc_at(T_ON);
+    let active = next_alarm(&mut local, "reoccurred").await;
+    assert_eq!(active.occurrence, offline.occurrence);
+    let confirmed = next_alarm(&mut local, "acked").await;
+    assert_eq!(confirmed.occurrence, active.occurrence);
+    assert_eq!(confirmed.recurrence, active.recurrence);
+    assert_eq!(confirmed.actor_terminal.as_deref(), Some("I8-WebView"));
+    wait("active-ack-shown").await;
+    plant.plc_at(T_OFF);
+    let cleared = next_alarm(&mut local, "returned").await;
+    assert_eq!(cleared.occurrence, active.occurrence);
+    wait("active-ack-verified").await;
     core.revoke_terminal(id).unwrap();
 }
 
