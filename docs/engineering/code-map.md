@@ -8,6 +8,8 @@
 
 警報ごとの ACK 設定は `designer/AlarmSettings.svelte` と `designer/forms/alarm-definition-form.ts` から編集する。復帰の状態遷移は `scada-alarm/src/engine.rs`、消音時の ACK 対象と確認者は `alarm-list/silence.ts`。端末用の `ackOnSilence` は `scada-server/src/alarm_server/sending.rs` で送信前に除く。回帰は `alarm-list.test.ts`、`e2e/alarm-settings.spec.ts`、`e2e/alarm-server-feed.spec.ts`、`scripts/i8-acceptance/definitions.rs`。
 
+[I8az](../project/i8-service-acceptance.md) の診断用機能 `i8-buzzer-trace` は、デスクトップの `server_alarm_feed.rs` で配信と消音操作を、`buzzer.rs` で Windows の再生・停止結果を記録する。`shared-vm.ps1 -Mixed -BuzzerTrace` で VM のログを回収する。
+
 [I8ay](../project/i8-service-acceptance.md) の混在試験は `scripts/i8-acceptance/accept-vm.ps1` の mixon・mixcycle・mixoff と `shared-vm.ps1 -Mixed` を使う。定義・復元前の照合と履歴判定は `runtime_guest.rs`、消音から復帰までの再生指示の検査は `buzzer.rs` にある。
 
 [I8aw](../project/i8-acceptance.md) の `scripts/i8-acceptance/buzzer.rs` は、デスクトップの `server_alarm_tests.rs` の端末を 2 台使い、配信・消音・ACK 履歴を照合する。配信の変更判定 `only_gate_changed` は `server_alarm.rs` にあり、`server_alarm_feed.rs` から呼ぶ。消音時の ACK 対象は `e2e/alarm-server-feed.spec.ts` で一覧とヘッダーから確認する。

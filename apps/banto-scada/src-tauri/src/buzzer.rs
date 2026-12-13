@@ -90,18 +90,24 @@ pub mod windows {
             // SAFETY: SND_MEMORY reads a complete WAV image (checked by the
             // host, or the bundled beep) from a pointer that stays valid until
             // `set_sound` or drop, which both stop the playback first.
-            unsafe {
+            let ok = unsafe {
                 PlaySoundW(
                     bytes.as_ptr().cast(),
                     std::ptr::null_mut(),
                     SND_MEMORY | SND_ASYNC | SND_NODEFAULT | flags,
                 ) != 0
-            }
+            };
+            #[cfg(feature = "i8-buzzer-trace")]
+            super::trace(format_args!("play flags={flags} ok={ok}"));
+            ok
         }
 
         pub fn silence() -> bool {
             // SAFETY: a null sound stops any sound playing for this process.
-            unsafe { PlaySoundW(std::ptr::null(), std::ptr::null_mut(), 0) != 0 }
+            let ok = unsafe { PlaySoundW(std::ptr::null(), std::ptr::null_mut(), 0) != 0 };
+            #[cfg(feature = "i8-buzzer-trace")]
+            super::trace(format_args!("stop ok={ok}"));
+            ok
         }
     }
 
@@ -186,5 +192,47 @@ mod tests {
         player.set_sound(None);
         assert_eq!(Arc::strong_count(&wav), 1, "the old buffer is released");
         assert!(PlaySoundPlayer::silence());
+    }
+}
+
+// Only in an instrumented acceptance binary and its disposable test projects.
+#[cfg(feature = "i8-buzzer-trace")]
+pub(crate) fn trace(message: std::fmt::Arguments<'_>) {
+    use std::{
+        fs::File,
+        io::Write,
+        sync::{Mutex, OnceLock},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    static OUT: OnceLock<Option<Mutex<File>>> = OnceLock::new();
+    let Some(out) = OUT.get_or_init(|| {
+        let mut args = std::env::args_os().skip(1);
+        if args.next()? != "--runtime" {
+            return None;
+        }
+        let path = std::path::PathBuf::from(args.next()?);
+        let base = path.parent()?;
+        let name = path.file_name()?.to_str()?;
+        let stem = std::env::current_exe().ok()?;
+        let id = match name {
+            "I8-mixed.project.json" => stem.file_stem()?.to_str()?.strip_prefix("i8-runtime-")?,
+            "I8-runtime.project.json" => base.file_name()?.to_str()?.strip_prefix("i8-peer-")?,
+            _ => return None,
+        };
+        if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        File::create_new(base.join(format!("i8-buzzer-{id}.log")))
+            .ok()
+            .map(Mutex::new)
+    }) else {
+        return;
+    };
+    if let Ok(mut file) = out.lock() {
+        let ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        let _ = writeln!(file, "{ms} {message}");
     }
 }

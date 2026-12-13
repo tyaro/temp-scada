@@ -2,9 +2,10 @@
 param([Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$Hash,
     [Parameter(Mandatory)][ValidateSet('Start','Finish')][string]$Mode,
-    [Parameter(Mandatory)][PSCredential]$Credential, [switch]$Viewer, [switch]$ActiveAck, [switch]$Mixed,
+    [Parameter(Mandatory)][PSCredential]$Credential, [switch]$Viewer, [switch]$ActiveAck, [switch]$Mixed, [switch]$BuzzerTrace,
     [ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeHash)
 $ErrorActionPreference='Stop'
+if ($BuzzerTrace -and !$Mixed) { throw "Trace only applies to mixed test" }
 if ($Mixed -and (!$RuntimeHash -or $ActiveAck -or $Viewer)) { throw "Check mixed mode" }
 if ($ActiveAck -and (!$RuntimeHash -or $Viewer)) { throw 'Use -ActiveAck only with RuntimeHash and without Viewer' }
 $vm='temp-scada-B'
@@ -13,6 +14,7 @@ $repo=(Resolve-Path "$PSScriptRoot\..\..").Path
 $file="$repo\target\i8-acceptance\target\x86_64-pc-windows-msvc\debug\i8-guest.exe"
 $desktopHash='4e4dde36d2816479439d45e433b22336a2e0a449a4f1a5be014171d64f1cf3e1'
 $release="$repo\apps\banto-scada\src-tauri\target\release\banto-scada-desktop.exe"
+if ($BuzzerTrace) { $release="$repo\target\i8-trace-runtime.exe" }
 $newExe="$dir\i8-runtime-$RunId.exe"
 if ($RuntimeHash -and ($Viewer -or ($Mode -eq 'Start' -and (Get-FileHash -LiteralPath $release).Hash -ne $RuntimeHash))) { throw 'Check new Runtime' }
 if ($env:COMPUTERNAME -ne 'MSI-A13' -or (Get-FileHash -LiteralPath $file).Hash -ne $Hash -or
@@ -124,6 +126,27 @@ try {
                     if (Test-Path -LiteralPath $desktop) { throw 'Staged Runtime remains' }
                     'PASS staged Runtime removed'
                 }
+            }
+        }
+        if ($BuzzerTrace) {
+            # Collect only this run's two test logs, after revocation and listener teardown.
+            $guestTrace=Invoke-Command -Session $session -ArgumentList $RunId -ScriptBlock {
+                param($rid)
+                $path="$env:LOCALAPPDATA\temp-scada\i8-buzzer-$rid.log"
+                $item=Get-Item -LiteralPath $path
+                if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 2MB) {throw 'Unexpected trace'}
+                [pscustomobject]@{Path=$path;Hash=(Get-FileHash -LiteralPath $path).Hash}
+            }
+            $copy="$repo\target\i8-vm-$RunId.log"
+            if (Test-Path -LiteralPath $copy) { throw 'Existing trace' }
+            Copy-Item -FromSession $session -LiteralPath $guestTrace.Path -Destination $copy
+            if ((Get-FileHash -LiteralPath $copy).Hash -ne $guestTrace.Hash) {throw 'Trace copy mismatch'}
+            Invoke-Command -Session $session -ArgumentList $RunId,$guestTrace.Hash -ScriptBlock {
+                param($rid,$expectedHash)
+                $path="$env:LOCALAPPDATA\temp-scada\i8-buzzer-$rid.log"
+                if ((Get-FileHash -LiteralPath $path).Hash -ne $expectedHash) {throw 'Trace changed'}
+                Remove-Item -LiteralPath $path -ErrorAction Stop
+                'PASS guest trace collected'
             }
         }
         $expected=if ($Mixed) {'PASS mixed history'} elseif ($ActiveAck) { 'PASS active ACK before recovery, terminals and occurrences' } elseif ($RuntimeHash) { 'PASS dual ACK, terminals and occurrences' } elseif ($Viewer) { 'PASS viewer ACK, terminal and occurrence' } else { 'PASS personal ACK, terminal and occurrence' }

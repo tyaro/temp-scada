@@ -112,6 +112,8 @@ struct Buzzer {
 
 impl Buzzer {
     fn run(&mut self, step: BuzzerStep, inner: &Mutex<Inner>) {
+        #[cfg(feature = "i8-buzzer-trace")]
+        crate::buzzer::trace(format_args!("before={:?} {step:?}", self.driver.status()));
         match step {
             BuzzerStep::Sync { session, seq, rows } => {
                 self.driver.sync_rows(self.token, &session, seq, rows);
@@ -132,6 +134,8 @@ impl Buzzer {
             }
             BuzzerStep::Stop => self.token = self.driver.begin(),
         }
+        #[cfg(feature = "i8-buzzer-trace")]
+        crate::buzzer::trace(format_args!("after={:?}", self.driver.status()));
     }
 }
 
@@ -334,5 +338,7 @@ pub async fn server_alarm_history(
 /// the server or the alarm server.
 #[tauri::command]
 pub fn server_alarm_buzzer_silence(alarm: State<'_, AlarmState>) -> Result<BuzzerStatus, String> {
+    #[cfg(feature = "i8-buzzer-trace")]
+    crate::buzzer::trace(format_args!("operator silence"));
     Ok(alarm.get()?.server_buzzer().silence())
 }
