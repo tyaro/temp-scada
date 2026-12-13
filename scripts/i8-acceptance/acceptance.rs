@@ -422,7 +422,7 @@ async fn exercise(scenario: Scenario) {
         return;
     }
     if matches!(scenario, Scenario::Definitions) {
-        apply_definitions(&plant, &core, cid).await;
+        apply_definitions(&mut plant, &core, cid).await;
         drop(listener);
         core.stop();
         issuer_task.abort();

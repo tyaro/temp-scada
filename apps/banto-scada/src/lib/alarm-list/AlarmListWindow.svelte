@@ -61,6 +61,7 @@
     onrefresh,
     focusFallback,
     onopensettings,
+    onstopbuzzer,
     gate,
     sharedProvisional = false,
     allowScadaAck = false,
@@ -81,6 +82,9 @@
     focusFallback?: () => HTMLElement | null | undefined;
     /** 「端末設定」（警報の端末設定の窓を開く）。host が無ければ押せない。 */
     onopensettings?: () => void;
+    onstopbuzzer: (
+      session: import("../alarm-server-session").AlarmServerSession | null,
+    ) => Promise<string | null>;
     /** この端末の暫定 Engine の扱いと「確かめ直す」（#480 P6b-5b）。 */
     gate?: ProvisionalGateState;
     /**
@@ -438,17 +442,11 @@
     if (restart) await loadHistory(false, restart);
   }
 
-  /** ブザー停止（§6）。ACK ではないので、ACK の可否・ログインに関わらず押せる。 */
+  /** 消音と任意の ACK に、画面が表示中の確認者を使う。 */
   async function silenceBuzzer() {
     if (!feed?.silenceBuzzer) return;
     buzzerIssue = null;
-    try {
-      await feed.silenceBuzzer();
-    } catch (error) {
-      buzzerIssue = `ブザーを止められませんでした（${reasonOf(error)}）`;
-    } finally {
-      onrefresh();
-    }
+    buzzerIssue = await onstopbuzzer(session);
   }
 
   function showTab(next: "current" | "history") {

@@ -34,6 +34,7 @@ export interface AlarmDefinition {
   onDelayMs?: number;
   offDelayMs?: number;
   ackMode?: AlarmAckMode;
+  ackOnSilence?: boolean;
 }
 export interface AlarmSettings {
   blinkUnacked?: boolean;
@@ -49,10 +50,9 @@ export const ALARM_SEVERITIES: readonly [AlarmSeverity, string][] = [
   ["low", "低"],
 ];
 export const ALARM_ACK_MODES: readonly [AlarmAckMode, string][] = [
-  ["manual", "手動で確認（既定）"],
-  ["autoOnReturn", "復帰で自動確認"],
-  ["none", "確認不要"],
-  ["noneWithSound", "確認不要（発生時に一度鳴らす）"],
+  ["manual", "必要"],
+  ["none", "不要（無音）"],
+  ["noneWithSound", "不要（発生時に一度鳴らす）"],
 ];
 const NUMERIC_TYPES = ["i16", "u16", "i32", "u32", "f32", "i64", "u64", "f64"];
 

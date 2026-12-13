@@ -6,7 +6,7 @@
 //! - The list sent ("送る列") is picked here, in Rust, from the **saved**
 //!   Project the webview names by `fileId`: the `source.kind = "bit"`
 //!   definitions of `alarms.definitions`, in order, each the saved JSON
-//!   unchanged (`scada_server::alarm_sending_list`, which also gives the
+//!   without the terminal-only ackOnSilence flag (`scada_server::alarm_sending_list`, which also gives the
 //!   RFC 8785 hash). The kept rows' Project indexes go back to the screen so
 //!   the alarm server's `problems[].index` can be shown on the Project's
 //!   rows; the threshold definitions left out are listed. No kept
@@ -49,7 +49,7 @@ use crate::server_alarm_session::{changed, end_lapsed, no_session, ServerAlarmSe
 #[serde(rename_all = "camelCase")]
 pub struct Sending {
     pub project_id: String,
-    /// The kept definitions, as saved.
+    /// The kept definitions without the terminal-only buzzer policy.
     pub definitions: Vec<Value>,
     /// The Project row (`alarms.definitions` index) of each kept one.
     pub indexes: Vec<usize>,

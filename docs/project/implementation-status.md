@@ -1,5 +1,7 @@
 # 現在の実装状況
 
+警報定義で [ACK の要否、ブザー停止での自動 ACK、自動復旧](../design/runtime/alarm-stage3-design.md#6-ack-とブザー停止) を選べる。消音時の自動 ACK は既定で無効。Runtime と Editor の一覧・画面ボタンで同じ設定を使う。
+
 2026-12-13 I8ap で上流の端末別許可から変更。共通認証に参加した Runtime はサーバー機と有効な登録クライアント全台で、未ログインでも端末名を残して 1 回で ACK できる。[I8aq](i8-service-acceptance.md) で新版の VM と MSI-A13 の双方向の個別消音、復帰後の未ログイン ACK、端末名の履歴照合に合格。[ブラウザ運転端末](../design/runtime/access-policy.md) は本体 Editor のログイン方式の保存と HTTPS の [登録画面と端末セッション](../design/runtime/scada-server-terminal-connection.md#6-ブラウザの端末の違い) を実装。既定は個人ログインで、承認済みブラウザのログインなし全運転操作も選べる。ブラウザで共通認証による個人ログイン、権限表示、Hub の接続状態と警報サーバーの現在警報の閲覧まで実装。本体 Runtime の工程図と Faceplate を ReadOnly でも閲覧できる。機器操作と警報 ACK は別々に認可する。操作可能な場合は Faceplate からの単体操作・設定値変更と機器操作履歴の照会、ACK 可能な場合は監視一覧からの個別 ACK に対応。ACK 履歴は ReadOnly でも参照できる。運用向け TLS 配備と実環境でのブラウザ受入は未完了。編集は対象外。
 
 ループバック HTTPS の Chromium 試験で、Editor とログインなしの登録ブラウザから本体の機器操作処理を通し、設定値変更・範囲外拒否を検証。操作 DB を開き直して利用者・端末名と結果を照合し、成功行の要求 ID と模擬 Hub の送信内容を突き合わせる。警報 ACK は模擬警報サーバーの受信内容まで確認。警報履歴の永続化と実機の鳴動はこの試験に含まない。[実行手順](../engineering/code-map.md)

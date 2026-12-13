@@ -1,0 +1,101 @@
+import type { AlarmServerSession } from "../alarm-server-session";
+import { alarmListCurrent, alarmAckTargets } from "../alarm-list";
+import type { AlarmSnapshot } from "../alarm-mirror";
+import type { AlarmFeed, AlarmAckTarget } from "../project-file-service";
+import type { Project } from "../project";
+
+export interface SilencePolicy {
+  project: Pick<Project, "alarms" | "manifest"> | undefined | null;
+  allowScadaAck?: boolean;
+  ackGeneration?: number;
+}
+
+// Freeze the displayed occurrences and actor before the asynchronous local stop.
+// Never turn a rejected personal ACK into a viewer ACK.
+export async function stopAlarmBuzzer(
+  feed: AlarmFeed,
+  snapshot: AlarmSnapshot | null,
+  policy: SilencePolicy,
+  session: AlarmServerSession | null,
+): Promise<string | null> {
+  if (!feed.silenceBuzzer) return null;
+  const { project, allowScadaAck, ackGeneration } = policy;
+  const enabled = new Set<string>();
+  for (const d of project?.alarms?.definitions ?? []) {
+    if (
+      !d.enabled ||
+      !d.ackOnSilence ||
+      d.ackMode === "none" ||
+      d.ackMode === "noneWithSound"
+    )
+      continue;
+    if (d.source.kind === "bit") enabled.add(d.id);
+    else
+      for (const key of Object.keys(d.source.limits))
+        enabled.add(d.id + ":" + key);
+  }
+  const manifest = project?.manifest;
+  const rows =
+    enabled.size &&
+    manifest &&
+    snapshot?.buzzer === "ringing" &&
+    snapshot.monitored?.projectId === manifest.projectId &&
+    snapshot.applied?.projectId === manifest.projectId
+      ? alarmListCurrent(snapshot, {
+          feed: true,
+          projectId: manifest.projectId,
+          projectRevision: manifest.projectRevision,
+        })
+      : null;
+  const items = alarmAckTargets(
+    rows?.rows.filter(
+      (row) => row.state === "activeUnacked" && enabled.has(row.conditionId),
+    ) ?? [],
+  );
+  const server = snapshot?.server;
+  const target: AlarmAckTarget | undefined = server
+    ? {
+        connectionId: server.connectionId,
+        sessionGeneration: session?.generation ?? null,
+        ...(server.scadaAck && !session
+          ? {
+              desktopActor:
+                ackGeneration === undefined
+                  ? ("viewer" as const)
+                  : { account: ackGeneration },
+            }
+          : {}),
+      }
+    : undefined;
+  await feed.silenceBuzzer();
+  if (!items.length) return null;
+  if (
+    !rows?.canAck ||
+    !feed.ack ||
+    snapshot?.pendingConditionChanges ||
+    snapshot?.pendingUnknown ||
+    (server &&
+      (!server.connectionId ||
+        !server.current ||
+        (server.scadaAck &&
+          (!allowScadaAck || (session && ackGeneration !== undefined))) ||
+        (!server.scadaAck && !session) ||
+        (session &&
+          (!session.canAck || session.connectionId !== server.connectionId))))
+  ) {
+    return "この端末のブザーを停止しました。自動 ACK は実行できません。権限と警報の状態を確認してください。";
+  }
+  try {
+    const results = await feed.ack(items, target);
+    if (
+      results.length === items.length &&
+      results.every(
+        (r) => r.result.kind === "accepted" || r.result.kind === "alreadyAcked",
+      )
+    )
+      return null;
+  } catch {
+    // An uncertain ACK must never be replayed.
+  }
+  return "この端末のブザーを停止しました。自動 ACK の結果をアラーム一覧と履歴で確認してください。";
+}

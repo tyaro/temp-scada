@@ -1577,6 +1577,7 @@
     () => projectFileService?.alarmGate,
   );
   const alarms = createAlarmFeedController({
+    silencePolicy: () => ({ project, allowScadaAck, ackGeneration }),
     feed: () => alarmFeed,
     projectId: () => project.manifest.projectId,
     onerror: (message) => report("error", message),
@@ -4146,6 +4147,7 @@
 {#snippet overlays()}
   {@render historyWorkspace()}
   <AlarmListWindow
+    onstopbuzzer={alarms.stopBuzzer}
     {allowScadaAck}
     {ackGeneration}
     open={runtimeWindows.alarmListOpen}

@@ -6,6 +6,8 @@
 
 ブラウザ運転の本体設定は `BrowserModeSection.svelte` → `server-status.ts` → Tauri の `server_browser_mode` → `scada-server/src/core.rs` と `browser_mode.rs`。HTTP 経由の変更は提供しない。保存の回帰は同モジュール、`server_tests.rs`、`e2e/native-server-terminals.spec.ts`。
 
+警報ごとの ACK 設定は `designer/AlarmSettings.svelte` と `designer/forms/alarm-definition-form.ts` から編集する。復帰の状態遷移は `scada-alarm/src/engine.rs`、消音時の ACK 対象と確認者は `alarm-list/silence.ts`。端末用の `ackOnSilence` は `scada-server/src/alarm_server/sending.rs` で送信前に除く。回帰は `alarm-list.test.ts`、`e2e/alarm-settings.spec.ts`、`e2e/alarm-server-feed.spec.ts`、`scripts/i8-acceptance/definitions.rs`。
+
 [I8au](../project/i8-acceptance.md) は `apps/banto-scada/src-tauri/src/server_alarm_session.rs` の `offline_app` を使い、Tauri の模擬環境で最終画面の破棄・再読込・アプリ終了時の警報セッションを検査する。画面の応答順序は `e2e/alarm-server-feed.spec.ts` を参照。
 
 [I8at](../project/i8-acceptance.md) の項目 10 は `scripts/i8-acceptance/sessions.rs`。標準の `run.ps1` で同じ TLS 待受に 2 端末を登録し、片方のログアウト・切断と、両端に届く ACK の本人情報を検証する。

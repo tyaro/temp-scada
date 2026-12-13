@@ -4,7 +4,11 @@ async fn i8_definition_acceptance() {
     exercise(Scenario::Definitions).await;
 }
 
-async fn apply_definitions(plant: &Plant, core: &ServerCore, cid: scada_server::AlarmConnectionId) {
+async fn apply_definitions(
+    plant: &mut Plant,
+    core: &ServerCore,
+    cid: scada_server::AlarmConnectionId,
+) {
     use scada_server::{
         AlarmApplyPrecondition as Pre, AlarmApplyRejection as Reject, AlarmDefinitionsPut,
         AlarmDefinitionsState, AlarmDefinitionsTakeover, AlarmSource, ErrorCode,
@@ -149,4 +153,69 @@ async fn apply_definitions(plant: &Plant, core: &ServerCore, cid: scada_server::
     assert_eq!(after.project_id, takeover.project_id);
     assert_eq!(after.hash, takeover.hash);
     assert_eq!(after.definitions, takeover.definitions);
+
+    // No client sends ACK. Verify the actual alarm service restores normal
+    // on the falling edge and preserves the history for each occurrence.
+    let mut version = after;
+    for mode in ["autoOnReturn", "none", "noneWithSound"] {
+        let mut defs = version.definitions.clone();
+        defs[0]["ackMode"] = json!(mode);
+        let change = AlarmDefinitionsPut {
+            connection_id: cid,
+            hub_id: takeover.hub_id.clone(),
+            project_id: version.project_id.clone(),
+            revision: version.revision + 1,
+            hash: definitions::definitions_hash(&defs).unwrap(),
+            definitions: defs,
+            precondition: Pre::IfMatch { etag: version.etag },
+        };
+        client
+            .alarm_definitions_put(&change, &other_editor.token)
+            .await
+            .unwrap();
+        let AlarmDefinitionsState::Applied(saved) = client.alarm_definitions().await.unwrap().state
+        else {
+            panic!("missing ACK mode")
+        };
+        assert_eq!(saved.definitions[0]["ackMode"], mode);
+        version = saved;
+        plant
+            .wait_snapshot("ready", |s| {
+                s["engine"]["state"] == "running"
+                    && condition(s, ALARM)["display"] == "normal"
+                    && condition(s, ALARM)["unavailable"].is_null()
+            })
+            .await;
+        plant.plc_at(T_ON);
+        let active = if mode == "autoOnReturn" {
+            "active_unacked"
+        } else {
+            "active_acked"
+        };
+        let snapshot = plant
+            .wait_snapshot(mode, |s| condition(s, ALARM)["display"] == active)
+            .await;
+        let occurrence = condition(&snapshot, ALARM)["occurrence"].as_str().unwrap();
+        plant.plc_at(T_OFF);
+        plant
+            .wait_snapshot("automatic return", |s| {
+                condition(s, ALARM)["display"] == "normal"
+            })
+            .await;
+        let history = client
+            .alarm_history(&AlarmHistoryQuery::default())
+            .await
+            .unwrap();
+        let events: Vec<_> = history
+            .events
+            .iter()
+            .filter(|e| e.occurrence.as_deref() == Some(occurrence))
+            .map(|e| e.kind.as_str())
+            .collect();
+        if mode == "autoOnReturn" {
+            assert_eq!(events, ["autoAcked", "returned", "occurred"]);
+        } else {
+            assert_eq!(events, ["returned", "occurred"]);
+        }
+    }
 }

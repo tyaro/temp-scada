@@ -60,9 +60,13 @@ test("alarm settings add, edit, duplicate, toggle, delete, undo and save", async
   await form.getByLabel("L の値", { exact: true }).fill("10");
   await form.getByLabel("deadband", { exact: true }).fill("2");
   await form.getByLabel("発生の遅延（ms）", { exact: true }).fill("500");
-  await form
-    .getByLabel("ACK の種類", { exact: true })
-    .selectOption("autoOnReturn");
+  await form.getByLabel("自動復旧", { exact: true }).selectOption("yes");
+  await form.getByLabel("ブザー停止で自動 ACK").selectOption("yes");
+  await form.getByLabel("ACK の要否").selectOption("none");
+  await expect(form.getByLabel("自動復旧")).toBeHidden();
+  await expect(form.getByLabel("ブザー停止で自動 ACK")).toBeHidden();
+  await expect(form.getByText(/ACK 不要の警報は復帰時/)).toBeVisible();
+  await form.getByLabel("ACK の要否").selectOption("manual");
   await apply(page);
   await expect(status(page)).toContainText("変更を適用しました");
   const added = (await save(page)).alarms.definitions[2];
@@ -81,6 +85,7 @@ test("alarm settings add, edit, duplicate, toggle, delete, undo and save", async
     },
     onDelayMs: 500,
     ackMode: "autoOnReturn",
+    ackOnSilence: true,
   });
   expect(added.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7/);
 

@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { stopAlarmBuzzer } from "./alarm-list/silence";
+import type { AlarmFeed } from "./project-file-service";
+import type { Project } from "./project";
 import type { AlarmConditionState, AlarmSnapshot } from "./alarm-mirror";
 import {
   alarmAckRefusalText,
@@ -406,5 +409,89 @@ describe("alarmBuzzerText", () => {
     expect(alarmBuzzerText(running("ringing"), false)).toBe(
       "ブザー: この版では鳴らしません",
     );
+  });
+});
+
+describe("ACK on buzzer stop", () => {
+  const project = {
+    manifest: { projectId: "p", projectRevision: 3 } as Project["manifest"],
+    alarms: {
+      definitions: [
+        {
+          id: "t",
+          name: "T",
+          enabled: true,
+          ackOnSilence: true,
+          source: {
+            kind: "threshold" as const,
+            tag: "T",
+            limits: {
+              h: { value: 2, severity: "high" as const },
+              hh: { value: 3, severity: "high" as const },
+            },
+          },
+        },
+      ],
+    },
+  };
+  const active = condition({
+    active: true,
+    acked: false,
+    seq: 2,
+    recurrence: 3,
+  });
+  const snap = snapshot(
+    { "t:h": active, "t:hh": condition({ acked: false }), pump: active },
+    { buzzer: "ringing" },
+  );
+  function fixture() {
+    const ack = vi
+      .fn<NonNullable<AlarmFeed["ack"]>>()
+      .mockResolvedValue([
+        { conditionId: "t:h", result: { kind: "accepted" } },
+      ]);
+    const silenceBuzzer = vi
+      .fn<NonNullable<AlarmFeed["silenceBuzzer"]>>()
+      .mockResolvedValue("silenced");
+    return {
+      ack,
+      silenceBuzzer,
+      snapshot: async () => snap,
+      subscribe: async () => () => {},
+    };
+  }
+  it("takes only enabled active occurrences, even with another returned or unconfigured alarm", async () => {
+    const feed = fixture();
+    expect(await stopAlarmBuzzer(feed, snap, { project }, null)).toBeNull();
+    expect(feed.ack).toHaveBeenCalledWith(
+      [{ conditionId: "t:h", occurrence: "occ-2", recurrence: 3 }],
+      undefined,
+    );
+  });
+  it("never retries an uncertain ACK, or sends one after a failed local stop", async () => {
+    const feed = fixture();
+    feed.silenceBuzzer.mockRejectedValueOnce(new Error("stop"));
+    await expect(
+      stopAlarmBuzzer(feed, snap, { project }, null),
+    ).rejects.toThrow("stop");
+    expect(feed.ack).not.toHaveBeenCalled();
+    feed.ack.mockRejectedValueOnce(new Error("uncertain"));
+    expect(await stopAlarmBuzzer(feed, snap, { project }, null)).toContain(
+      "履歴",
+    );
+    expect(feed.ack).toHaveBeenCalledTimes(1);
+  });
+  it("keeps silence local for stale data, another project or an idle buzzer", async () => {
+    const feed = fixture();
+    for (const state of [
+      null,
+      { ...snap, pendingConditionChanges: true },
+      { ...snap, monitored: { projectId: "q" } },
+      { ...snap, buzzer: "quiet" as const },
+    ]) {
+      await stopAlarmBuzzer(feed, state, { project }, null);
+    }
+    expect(feed.silenceBuzzer).toHaveBeenCalledTimes(4);
+    expect(feed.ack).not.toHaveBeenCalled();
   });
 });

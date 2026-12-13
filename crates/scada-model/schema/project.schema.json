@@ -1151,6 +1151,7 @@
         "message": { "$ref": "#/$defs/alarmMessage" },
         "onDelayMs": { "$ref": "#/$defs/alarmDelay" },
         "offDelayMs": { "$ref": "#/$defs/alarmDelay" },
+        "ackOnSilence": { "type": "boolean" },
         "ackMode": {
           "enum": ["manual", "autoOnReturn", "none", "noneWithSound"]
         }

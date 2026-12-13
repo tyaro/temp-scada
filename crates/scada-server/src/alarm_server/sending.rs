@@ -1,6 +1,6 @@
 //! The list sent to the alarm server ("送る列", design §4): from the saved
 //! Project's `alarms.definitions`, the definitions the alarm server accepts
-//! (for now `source.kind = "bit"` only, Q7), in their order and unchanged.
+//! (for now `source.kind = "bit"` only, Q7), in their order, excluding the terminal-only buzzer policy.
 //! The hash, the comparison with the applied version, the diff and the
 //! `PUT` body are all made from this one list, so a Project that still has
 //! threshold definitions compares equal after an apply.
@@ -34,7 +34,7 @@ pub struct ExcludedDefinition {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SendingList {
-    /// The kept definitions, as saved.
+    /// The kept definitions without the terminal-only buzzer policy.
     pub definitions: Vec<Value>,
     /// The position in `alarms.definitions` of each kept definition: the
     /// alarm server's `problems[].index` is a position in `definitions`,
@@ -87,7 +87,11 @@ pub fn sending_list(definitions: &Value) -> Result<SendingList, SendingError> {
             .and_then(|source| source.get("kind"))
             .and_then(Value::as_str);
         if kind == Some(SENT_SOURCE_KIND) {
-            kept.push(definition.clone());
+            let mut sent = definition.clone();
+            if let Some(fields) = sent.as_object_mut() {
+                fields.remove("ackOnSilence");
+            }
+            kept.push(sent);
             indexes.push(index);
         } else {
             excluded.push(ExcludedDefinition {
@@ -156,6 +160,17 @@ mod tests {
             definitions_hash(&[bit("a1"), bit("a2")]).unwrap(),
             "the hash is of the sent list, not of every definition"
         );
+    }
+
+    #[test]
+    fn terminal_buzzer_policy_does_not_change_the_upstream_payload_or_hash() {
+        let original = bit("a");
+        let mut local = original.clone();
+        local["ackOnSilence"] = Value::Bool(true);
+        let expected = sending_list(&Value::Array(vec![original])).unwrap();
+        let actual = sending_list(&Value::Array(vec![local])).unwrap();
+        assert_eq!(actual.definitions, expected.definitions);
+        assert_eq!(actual.hash, expected.hash);
     }
 
     #[test]

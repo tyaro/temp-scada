@@ -37,7 +37,7 @@ async function serverFeedEntry(
         session: null,
         logins: [],
         acks: [],
-        ackGenerations: [],
+        ackGenerations: [], silences: 0,
         ackError: null,
         // host のログインの番号と、server の今の警報サーバーの接続（#548 オーナー）。
         generation: 0,
@@ -65,7 +65,7 @@ async function serverFeedEntry(
           }
           return page;
         }
-        if (command === "server_alarm_buzzer_silence") return "quiet";
+        if (command === "server_alarm_buzzer_silence") {state.silences++; return "silenced";}
         // 警報サーバーのログインと ACK（#480 P6b-3）。トークンは host の外へ出ない。
         if (command === "server_alarm_session") {
           const read = state.session;
@@ -171,7 +171,7 @@ async function serverFeedEntry(
         logins: () => state.logins,
         acks: () => state.acks,
         expireNextAck(code) { state.ackError = code; },
-        ackGenerations: () => state.ackGenerations,
+        ackGenerations: () => state.ackGenerations, silences: () => state.silences,
         // 別の窓で別の人がログインした（画面への知らせはまだ届いていない）。
         switchUserQuietly(username) {
           state.session = { ...state.session, username, generation: ++state.generation };
@@ -804,14 +804,17 @@ async function openServerList(
   embedded = false,
   allowScadaAck = true,
   ackGeneration?: number,
+  ackOnSilence = false,
 ) {
   await serverFeedEntry(page, allowScadaAck, ackGeneration);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
+  const configured = project();
+  if (ackOnSilence) configured.alarms.definitions[1].ackOnSilence = true;
   await openProject(page, {
     name: "process.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(project())),
+    buffer: Buffer.from(JSON.stringify(configured)),
   });
   await page
     .getByRole("button", { name: "表示プレビュー", exact: true })
@@ -1258,4 +1261,90 @@ test("an ACK refusal whose session read outlives a switch is not shown (#548)", 
   await expect(dialog(page)).not.toContainText(
     "ログインしている人が変わりました",
   );
+});
+
+for (const [label, enabled, allowed] of [
+  ["default", false, true],
+  ["enabled", true, true],
+  ["read only", true, false],
+] as const) {
+  test("buzzer ACK policy " + label, async ({ page }) => {
+    await openServerList(
+      page,
+      [
+        condition(PUMP, "active_unacked", "P-01 server", 1),
+        condition(TEMP, "active_unacked", "other", 2),
+      ],
+      true,
+      false,
+      allowed,
+      undefined,
+      enabled,
+    );
+    const list = dialog(page);
+    await expect(list.locator("[data-alarm-buzzer]")).toContainText(
+      "鳴っています",
+    );
+    await list.getByRole("button", { name: "ブザー停止", exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => (window as any).__serverAlarm.silences()))
+      .toBe(1);
+    if (enabled && allowed) {
+      await expect
+        .poll(() =>
+          page.evaluate(() => (window as any).__serverAlarm.ackGenerations()),
+        )
+        .toEqual(["viewer"]);
+      const calls = await page.evaluate(() =>
+        (window as any).__serverAlarm.acks(),
+      );
+      expect(calls[0].items.map((item: { id: string }) => item.id)).toEqual([
+        PUMP,
+      ]);
+    } else {
+      expect(
+        await page.evaluate(() => (window as any).__serverAlarm.acks()),
+      ).toEqual([]);
+    }
+    expect(
+      await page.evaluate(() => (window as any).__serverAlarm.logins()),
+    ).toEqual([]);
+  });
+}
+
+test("automatic return removes only the restored alarm without an operator ACK", async ({
+  page,
+}) => {
+  const automatic = {
+    ...condition(PUMP, "active_unacked", "自動復旧ポンプ", 1),
+    ackMode: "autoOnReturn",
+  };
+  const manual = condition(TEMP, "active_unacked", "手動確認温度", 2);
+  await openServerList(page, [automatic, manual]);
+  const rows = dialog(page).locator("[data-alarm-row]");
+  await expect(rows).toHaveCount(2);
+  const next = snapshot([
+    {
+      ...automatic,
+      display: "normal",
+      active: false,
+      acked: true,
+      occurrence: null,
+      order_key: null,
+      occurred_at_ms: null,
+    },
+    { ...manual, display: "returned_unacked", active: false },
+  ]);
+  next.mirror.seq++;
+  next.buzzer = "quiet";
+  await page.evaluate(
+    (v) => (window as any).__serverAlarm.setSnapshot(v),
+    next,
+  );
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("手動確認温度");
+  await expect(rows).toContainText("復帰・未確認");
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.acks()),
+  ).toEqual([]);
 });

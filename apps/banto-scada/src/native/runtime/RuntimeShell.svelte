@@ -192,6 +192,11 @@
   /** `provisional` の共有の端末は警報を出さず、server の PC へ案内する（§5.1）。 */
   const sharedProvisional = $derived(shared && alarmSource === "provisional");
   const alarms = createAlarmFeedController({
+    silencePolicy: () => ({
+      project,
+      allowScadaAck: canRequestScadaAck(authSession.view),
+      ackGeneration: scadaAckGeneration(authSession.view),
+    }),
     feed: () => alarmFeed,
     projectId: () => project?.manifest.projectId ?? "",
     onerror: (text) => (message = text),
@@ -798,6 +803,7 @@
       }}
     />
     <AlarmListWindow
+      onstopbuzzer={alarms.stopBuzzer}
       allowScadaAck={canRequestScadaAck(authSession.view)}
       ackGeneration={scadaAckGeneration(authSession.view)}
       open={alarmListOpen}

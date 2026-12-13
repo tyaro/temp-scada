@@ -78,7 +78,12 @@ export function alarmDefinitionFormCommand(
   const offDelayMs = delay(data, "offDelayMs", "復帰の遅延");
   if (offDelayMs !== undefined) definition.offDelayMs = offDelayMs;
   const ackMode = text(data, "ackMode") as AlarmAckMode;
-  if (ackMode && ackMode !== "manual") definition.ackMode = ackMode;
+  if (ackMode === "none" || ackMode === "noneWithSound") {
+    definition.ackMode = ackMode;
+  } else {
+    if (text(data, "autoReturn") === "yes") definition.ackMode = "autoOnReturn";
+    if (text(data, "ackOnSilence") === "yes") definition.ackOnSilence = true;
+  }
   if (tags) validateAlarmTagType(definition, tags);
   return { type: "update-alarm-definition", definition };
 }
@@ -92,7 +97,12 @@ export function alarmDefinitionFormValues(
     tag: definition.source.tag,
     onDelayMs: definition.onDelayMs?.toString() ?? "",
     offDelayMs: definition.offDelayMs?.toString() ?? "",
-    ackMode: definition.ackMode ?? "manual",
+    ackMode:
+      definition.ackMode === "autoOnReturn"
+        ? "manual"
+        : (definition.ackMode ?? "manual"),
+    autoReturn: definition.ackMode === "autoOnReturn" ? "yes" : "no",
+    ackOnSilence: definition.ackOnSilence ? "yes" : "no",
   };
   if (definition.source.kind === "threshold") {
     for (const key of ALARM_LIMIT_KEYS) {
