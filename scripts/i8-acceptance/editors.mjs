@@ -20,6 +20,16 @@ export function prepareEditors(root, project) {
   }
 }
 
+async function loginAs(p, user) {
+  const login = p.getByRole("dialog", {
+    name: "警報サーバーへのログイン",
+    exact: true,
+  });
+  await login.getByLabel("利用者名").fill(user);
+  await login.getByLabel("パスワード").fill(user + "-password-1");
+  await button(login, "ログイン").click();
+}
+
 async function prepare(p, dir, user, name, nativePid, provisional = false) {
   p.setDefaultTimeout(15000);
   await button(p, "編集").click();
@@ -65,13 +75,7 @@ async function prepare(p, dir, user, name, nativePid, provisional = false) {
   await expect(comparison).toContainText("未適用の変更あり");
   const apply = button(panel, "警報サーバーへ適用");
   await apply.click();
-  const login = p.getByRole("dialog", {
-    name: "警報サーバーへのログイン",
-    exact: true,
-  });
-  await login.getByLabel("利用者名").fill(user);
-  await login.getByLabel("パスワード").fill(user + "-password-1");
-  await button(login, "ログイン").click();
+  await loginAs(p, user);
   await expect(panel.locator("[data-alarm-session]")).toContainText(user);
   await apply.click();
   const confirm = p.getByRole("dialog", { name: /警報サーバーへ適用しますか/ });
@@ -80,6 +84,8 @@ async function prepare(p, dir, user, name, nativePid, provisional = false) {
     send: button(confirm, "適用"),
     revision,
     comparison,
+    panel,
+    apply,
     message: panel.locator("[data-alarm-apply-message]"),
   };
 }
@@ -106,6 +112,19 @@ export async function editorConflict(root, desktop, signal, waitFile, audit) {
     await expect(b.message).toContainText("ほかで適用されました");
     await expect(b.revision).toContainText("revision 2");
     await expect(b.comparison).toContainText("未適用の変更あり");
+    const session = (panel) => panel.locator("[data-alarm-session]");
+    await expect(session(a.panel)).toContainText("eng");
+    await expect(session(b.panel)).toContainText("eng2");
+    await button(session(b.panel), "ログアウト").click();
+    await sessionShown(second.p, false);
+    await sessionShown(first.p, true);
+    await expect(session(a.panel)).toContainText("eng");
+    await b.apply.click();
+    await loginAs(second.p, "eng2");
+    await expect(session(b.panel)).toContainText("eng2");
+    console.log(
+      "PASS logging out the second Editor kept the first user's session",
+    );
     signal("verified");
     await waitFile("confirmed");
     console.log(
