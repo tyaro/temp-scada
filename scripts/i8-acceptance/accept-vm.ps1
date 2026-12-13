@@ -1,7 +1,7 @@
 # Elevated Windows PowerShell on MSI-A13. Fresh I8 guest only.
 param([Parameter(Mandatory)][ValidatePattern('^[0-9A-F]{64}$')][string]$Hash,
     [ValidateSet('initial','resume','verify','desktop','cycle','mixon','mixoff','mixcycle','conflict','closed','closedcheck')][string]$Mode='initial',
-    [PSCredential]$GuestCredential, [PSCredential]$HubCredential,
+    [switch]$Reconnect, [PSCredential]$GuestCredential, [PSCredential]$HubCredential,
     [ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
     [ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeHash)
 $ErrorActionPreference='Stop'
@@ -13,6 +13,7 @@ if ((Get-FileHash -LiteralPath $file).Hash -ne $Hash) { throw 'Build changed' }
 $dir='C:\Program Files\Banto-I8-4f0ce6dd-e1db6098'
 $dest=Join-Path $dir "i8-$Hash.exe"
 $closed=$Mode -in 'closed','closedcheck'
+if ($Reconnect -and !$closed) { throw 'Reconnect requires closed or closedcheck' }
 if ($closed) {
     $release=(Resolve-Path "$PSScriptRoot/../../apps/banto-scada/src-tauri/target/release/banto-scada-desktop.exe").Path
     if (!$RunId -or !$RuntimeHash -or (Get-FileHash -LiteralPath $release).Hash -ne $RuntimeHash) { throw 'Check closed Runtime build' }
@@ -63,7 +64,7 @@ try {
     Copy-Item -LiteralPath $file -Destination $dest -ToSession $session
     $copied=$false
     try {
-        if ($closed) {
+        if ($closed -and !$Reconnect) {
             Invoke-Command -Session $session -ArgumentList $staged -ScriptBlock {
                 param($path)
                 if (Test-Path -LiteralPath $path) { throw 'Runtime already staged' }
@@ -71,8 +72,8 @@ try {
             Copy-Item -LiteralPath $release -Destination $staged -ToSession $session
             $copied=$true
         }
-        Invoke-Command -Session $session -ArgumentList $dir,$dest,$Hash,$admin,$Mode,$RunId,$RuntimeHash -ScriptBlock {
-            param($dir,$dest,$hash,$admin,$mode,$run,$expected)
+        Invoke-Command -Session $session -ArgumentList $dir,$dest,$Hash,$admin,$Mode,$RunId,$RuntimeHash,([bool]$Reconnect) -ScriptBlock {
+            param($dir,$dest,$hash,$admin,$mode,$run,$expected,$reconnect)
             $ErrorActionPreference='Stop'
             function Invoke-I8Guest([string]$mode) {
                 if ((Get-FileHash -LiteralPath $dest).Hash -ne $hash) { throw 'Helper mismatch' }
@@ -166,6 +167,11 @@ try {
                 $exe=Join-Path $dir "i8-runtime-$run.exe"
                 if ((Get-FileHash -LiteralPath $exe).Hash -ne $expected -or
                     (Get-Process -Name 'i8-runtime-*' -ErrorAction SilentlyContinue)) { throw 'Check staged Runtime and processes' }
+                if ($reconnect) {
+                    if ((Get-NetTCPConnection -State Listen -LocalPort 18735 -ErrorAction SilentlyContinue) -or
+                        !(Get-NetFirewallRule -Name "I8-$run-desktop" -ErrorAction SilentlyContinue)) { throw 'Expected closed trial listener and existing trial rule' }
+                    'PASS trial listener offline'
+                }
                 $report=@()
                 Invoke-I8Guest $mode | ForEach-Object { $report+=$_; $_ }
                 $seq=@($report -match '^PASS (closed|pending) return [0-9]+$')
@@ -200,6 +206,19 @@ try {
                 'PASS temporary task removed'
             }
             if ($closed) {
+                if ($reconnect) {
+                    $gateway=(Get-NetRoute -DestinationPrefix '0.0.0.0/0').NextHop
+                    for ($n=0;$n -lt 90;$n++) {
+                        if ($runtime.HasExited) { throw 'Runtime closed before reconnect' }
+                        $tcp=@(Get-NetTCPConnection -LocalPort 18735 -OwningProcess $runtime.Id -State Established -ErrorAction SilentlyContinue)
+                        if ($tcp.Count -and !($tcp | Where-Object { $_.RemoteAddress -ne $gateway })) {
+                            'PASS shared connection restored'
+                            return
+                        }
+                        Start-Sleep -Seconds 1
+                    }
+                    throw 'Shared connection not restored'
+                }
                 if (!$runtime.WaitForExit(900000)) { throw 'Close test Runtime before cleanup' }
                 $audit=@()
                 Invoke-I8Guest 'closedaudit' | ForEach-Object { $audit+=$_; $_ }

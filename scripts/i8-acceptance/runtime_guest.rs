@@ -417,7 +417,7 @@ fn dual_requires_distinct_occurrences_and_expected_terminals() {
     assert!(!dual_ack(&rows, "server", "peer"));
 }
 
-pub(super) async fn audit(label: &str, viewer: bool) {
+pub(super) async fn audit(label: &str, viewer: bool) -> u64 {
     let c = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -429,11 +429,12 @@ pub(super) async fn audit(label: &str, viewer: bool) {
     if viewer {
         assert!(matches_ack(&events, None, label));
         println!("PASS viewer ACK, terminal and occurrence");
-        return;
+        return events[2]["seq"].as_u64().unwrap();
     }
     let old = history(&c, secret.expose(), ID).await;
     assert!(matches_ack(&events, Some(&old), label));
     println!("PASS personal ACK, terminal and occurrence");
+    events[2]["seq"].as_u64().unwrap()
 }
 #[test]
 fn checks_person_and_occurrence() {

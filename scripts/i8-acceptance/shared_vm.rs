@@ -111,7 +111,10 @@ pub(super) async fn run(mode: &str) {
     let backup = state.with_extension("identity");
     if mode == "audit" {
         assert_eq!(viewer, backup.exists());
-        if args.get(5).is_some_and(|a| a == "mixed") {
+        if args.get(5).is_some_and(|a| a == "reconnect") {
+            let seq = runtime_guest::audit(&label, true).await;
+            println!("PASS reconnect ack {seq}");
+        } else if args.get(5).is_some_and(|a| a == "mixed") {
             runtime_guest::audit_mixed(&label).await;
         } else if args.get(5).is_some_and(|a| a == "dual" || a == "active") {
             runtime_guest::audit_dual(&label, args[5] == "active").await;

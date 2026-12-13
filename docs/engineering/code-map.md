@@ -8,6 +8,8 @@
 
 警報ごとの ACK 設定は `designer/AlarmSettings.svelte` と `designer/forms/alarm-definition-form.ts` から編集する。復帰の状態遷移は `scada-alarm/src/engine.rs`、消音時の ACK 対象と確認者は `alarm-list/silence.ts`。端末用の `ackOnSilence` は `scada-server/src/alarm_server/sending.rs` で送信前に除く。回帰は `alarm-list.test.ts`、`e2e/alarm-settings.spec.ts`、`e2e/alarm-server-feed.spec.ts`、`scripts/i8-acceptance/definitions.rs`。
 
+[I8bd](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/reconnect.ps1` が同じ MSI-A13 プロセスの切断・再接続を照合する。`shared-vm.ps1 -Reconnect` は試験端末の登録と後片付け、`accept-vm.ps1 -Mode closed -Reconnect` は切断中の模擬発報・復帰と同じ VM 用 Runtime の再起動を担当する。
+
 [I8bc](../project/i8-service-acceptance.md) の `accept-vm.ps1 -Mode closed` は試験用 Runtime の起動前に `scripts/i8-acceptance/closed.rs` で一時プロファイルの接続だけを切断する。再接続後の写し、発報・復帰の履歴、Runtime 終了後の ACK を同じ発報回で照合する。
 
 [I8bb](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/accept-vm.ps1 -Mode conflict` が入口。`runtime_guest.rs` が模擬信号の停止と元定義を確認し、`conflict.rs` が別セッションの競合・再読込と条件付き復元を検証する。一時権限の付与と解除は `guest.rs` の `with_define` に集約。
