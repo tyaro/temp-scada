@@ -78,7 +78,9 @@ export function provisionalGateView(
       heading: GATE_PENDING_TEXT,
       detail:
         gateReasonText(status.reason) ??
-        "警報の元を警報サーバーへ切り替える途中です。Editor から警報サーバーへ定義を適用してください。",
+        (options.shared
+          ? "警報定義の適用状態を確認できていません。サーバー端末で警報サーバーとの接続と定義の適用状態を確認してください。"
+          : "警報定義の適用状態を確認できていません。警報サーバーとの接続を確認して「確かめ直す」を押してください。保留が続く場合は Editor で定義の適用状態を確認してください。"),
     };
   switch (status.gate) {
     case "pendingUnverified":

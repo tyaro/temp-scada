@@ -95,7 +95,13 @@ describe("暫定 Engine の扱いの表示（#480 P6b-5b）", () => {
   it("切替の保留（§7 ①〜③）も切替保留・判定状態未確認と出す", () => {
     const view = provisionalGateView(status("alarmServer", null, true));
     expect(view?.heading).toBe(GATE_PENDING_TEXT);
-    expect(view?.detail).toContain("警報サーバーへ定義を適用");
+    expect(view?.detail).toContain("「確かめ直す」");
+    expect(view?.detail).not.toContain("適用してください");
+    const peer = provisionalGateView(status("alarmServer", null, true), {
+      shared: true,
+    });
+    expect(peer?.detail).toContain("サーバー端末で");
+    expect(peer?.detail).not.toContain("確かめ直す");
     expect(
       provisionalGateView(status("alarmServer", "alarm_unreachable", true))
         ?.detail,

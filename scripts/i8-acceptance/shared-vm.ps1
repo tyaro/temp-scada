@@ -2,9 +2,10 @@
 param([Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$Hash,
     [Parameter(Mandatory)][ValidateSet('Start','Finish')][string]$Mode,
-    [Parameter(Mandatory)][PSCredential]$Credential, [switch]$Viewer, [switch]$ActiveAck, [switch]$Mixed, [switch]$BuzzerTrace, [switch]$Reconnect, [switch]$Personal,
+    [Parameter(Mandatory)][PSCredential]$Credential, [switch]$Viewer, [switch]$ActiveAck, [switch]$Mixed, [switch]$BuzzerTrace, [switch]$Reconnect, [switch]$Personal, [switch]$Pending,
     [ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeHash)
 $ErrorActionPreference='Stop'
+if ($Pending -and (!$RuntimeHash -or $Personal -or $Reconnect -or $Viewer -or $Mixed -or $ActiveAck)) { throw 'Check pending mode' }
 if ($Personal -and (!$RuntimeHash -or $Reconnect -or $Viewer -or $Mixed -or $ActiveAck)) { throw 'Check personal mode' }
 if ($Reconnect -and (!$RuntimeHash -or $Viewer -or $Mixed -or $ActiveAck)) { throw 'Check reconnect mode' }
 if ($BuzzerTrace -and !$Mixed) { throw "Trace only applies to mixed test" }
@@ -98,10 +99,12 @@ try {
         if ((Get-FileHash -LiteralPath $helper).Hash -ne $hash) { throw 'Guest hash mismatch' }
     }
     if ($Mode -eq 'Finish') {
-        $lines=Invoke-Command -Session $session -ScriptBlock {
+        $lines=Invoke-Command -Session $session -ArgumentList ([bool]$Pending) -ScriptBlock {
+            param($pending)
             Close-I8Port desktop
             Close-I8Port helper
             foreach ($verb in 'audit','undo') {
+                if ($pending -and $verb -eq 'audit') { continue }
                 $p=Start-I8Process $verb
                 if (!$p.WaitForExit(25000)) { $p.Kill(); if ($verb -eq 'undo') { throw 'Undo timeout' } }
                 $output=$p.StandardOutput.ReadToEnd().Trim()
@@ -151,7 +154,7 @@ try {
                 'PASS guest trace collected'
             }
         }
-        $expected=if ($Reconnect) {'PASS reconnect ack [0-9]+'} elseif ($Mixed) {'PASS mixed history'} elseif ($ActiveAck) { 'PASS active ACK before recovery, terminals and occurrences' } elseif ($RuntimeHash -and !$Personal) { 'PASS dual ACK, terminals and occurrences' } elseif ($Viewer) { 'PASS viewer ACK, terminal and occurrence' } else { 'PASS personal ACK, terminal and occurrence' }
+        $expected=if ($Pending) {'PASS listener restored'} elseif ($Reconnect) {'PASS reconnect ack [0-9]+'} elseif ($Mixed) {'PASS mixed history'} elseif ($ActiveAck) { 'PASS active ACK before recovery, terminals and occurrences' } elseif ($RuntimeHash -and !$Personal) { 'PASS dual ACK, terminals and occurrences' } elseif ($Viewer) { 'PASS viewer ACK, terminal and occurrence' } else { 'PASS personal ACK, terminal and occurrence' }
         if (($lines -join ' ') -notmatch $expected) { throw 'Review guest audit' }
         return
     }
@@ -191,8 +194,8 @@ try {
     if (!$peer.WaitForExit(25000)) { throw 'Peer storage timeout' }
     $stored=$peer.StandardOutput.ReadToEnd().Trim()
     if ($stored -notmatch '^STORED ([0-9a-f-]{36})$') { throw "Storage failed: $stored" }
-    Invoke-Command -Session $session -ArgumentList $Matches[1] -ScriptBlock {
-        param($tid)
+    Invoke-Command -Session $session -ArgumentList $Matches[1],([bool]$Pending) -ScriptBlock {
+        param($tid,$pending)
         $server.StandardInput.WriteLine($tid)
         if ((Read-I8Reply) -ne 'PASS pairing' -or !$server.WaitForExit(10000)) { throw 'Pairing incomplete' }
         Close-I8Port helper
@@ -205,15 +208,34 @@ try {
         $settings=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
         Register-ScheduledTask -TaskName $rule -Action $action -Principal $principal -Settings $settings | Out-Null
         try {
+            if ($pending) {
+                $service=Get-Service -Name BantoAlarmServer -ErrorAction Stop
+                if ($service.Status -ne 'Running') { throw 'Check test alarm service' }
+                Stop-Service -InputObject $service -ErrorAction Stop
+                'PASS alarm stopped before Runtime'
+            }
             Start-ScheduledTask -TaskName $rule
             for ($n=0;$n -lt 60;$n++) {
                 Start-Sleep -Milliseconds 500
                 $tcp=Get-NetTCPConnection -LocalPort 18735 -State Listen -LocalAddress $bind -ErrorAction SilentlyContinue
-                if ($tcp -and (Get-Process -Id $tcp.OwningProcess).Path -eq $desktop) { 'PASS guest Runtime listening'; return }
+                if ($tcp -and (Get-Process -Id $tcp.OwningProcess).Path -eq $desktop) {
+                    'PASS guest Runtime listening'
+                    if ($pending) { Start-Sleep -Seconds 60 }
+                    return
+                }
             }
             throw 'Guest Runtime not listening'
         } finally {
-            Unregister-ScheduledTask -TaskName $rule -Confirm:$false
+            try {
+                if ($pending -and $service) {
+                    $service.Refresh()
+                    if ($service.Status -ne 'Running') { Start-Service -InputObject $service -ErrorAction Stop }
+                    $service.WaitForStatus('Running',[TimeSpan]::FromSeconds(20))
+                    'PASS alarm service running'
+                }
+            } finally {
+                Unregister-ScheduledTask -TaskName $rule -Confirm:$false
+            }
             if (Get-ScheduledTask -TaskName $rule -ErrorAction SilentlyContinue) { throw 'Task remains' }
             'PASS task removed'
         }

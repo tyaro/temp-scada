@@ -1487,7 +1487,7 @@ test("a shared terminal shows the server PC's pending switch it was delivered, w
     alarmSource: "provisional",
     deliveredGate: {
       gate: "pendingUnverified",
-      switchPending: true,
+      switchPending: false,
       reason: "alarm_unreachable",
     },
     server: {
@@ -1537,6 +1537,52 @@ test("a shared terminal shows the server PC's pending switch it was delivered, w
   await expect(entry).toHaveText(
     "警報: 警報は scada-server の PC で確認してください",
   );
+  expect(await calls(page)).not.toContain("server_alarm_gate_recheck");
+});
+
+test("a shared Runtime waiting for alarmServer confirmation never reports 判定停止", async ({
+  page,
+}) => {
+  await mockRuntimeHost(page, {
+    alarmSource: "alarmServer",
+    deliveredGate: { gate: "alarmServer", switchPending: true, reason: null },
+    server: {
+      mode: "shared",
+      state: "connected",
+      target: {
+        url: "https://192.168.0.10:8740",
+        serviceId: SERVER_EMBEDDED.server.serviceId,
+      },
+      terminalId: "t-b",
+      server: SERVER_EMBEDDED.server,
+    },
+  });
+  await page.goto("/runtime.html");
+  const entry = page.locator("[data-runtime-alarm-entry]");
+  await expect(entry).toHaveText("警報: 切替保留・判定状態未確認");
+  await entry.click();
+  const dialog = alarmDialog(page);
+  await expect(dialog.locator("[data-provisional-gate-heading]")).toHaveText(
+    "切替保留・判定状態未確認",
+  );
+  await expect(dialog.locator("[data-provisional-gate-detail]")).toContainText(
+    "サーバー端末で",
+  );
+  await expect(dialog).not.toContainText("判定停止");
+  await expect(dialog.locator("[data-provisional-gate-recheck]")).toHaveCount(
+    0,
+  );
+  await page.evaluate(() =>
+    (window as any).__runtimeHost.emit("server_alarm_delivered_gate", {
+      gate: "alarmServer",
+      switchPending: false,
+      reason: null,
+    }),
+  );
+  await expect(dialog.locator("[data-provisional-gate-heading]")).toHaveCount(
+    0,
+  );
+  await expect(entry).not.toContainText("切替保留");
   expect(await calls(page)).not.toContain("server_alarm_gate_recheck");
 });
 

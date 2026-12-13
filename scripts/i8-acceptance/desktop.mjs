@@ -348,7 +348,7 @@ async function pendingSwitch(embeddedPage, sharedPage) {
       heading,
     );
     await check(list.locator("[data-provisional-gate-detail]")).toContainText(
-      "警報サーバーへ定義を適用",
+      shared ? "サーバー端末で" : "「確かめ直す」",
     );
     await check(list).not.toContainText("判定停止");
     await check(list.locator("[data-provisional-gate-recheck]")).toHaveCount(

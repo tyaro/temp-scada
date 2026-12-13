@@ -1,12 +1,12 @@
 # Interactive Windows PowerShell on MSI-A13. Launch the client separately without elevation.
-param([switch]$RestartAlarm, [switch]$AfterLogout, [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
+param([switch]$RestartAlarm, [switch]$AfterLogout, [switch]$Pending, [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$Hash,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeHash)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path "$PSScriptRoot\..\..").Path
 Set-Location $repo
-if ($RestartAlarm -and $AfterLogout) { throw 'Choose one scenario' }
-$case=if ($AfterLogout) {'bg'} elseif ($RestartAlarm) {'bf'} else {'bd'}
+if (($RestartAlarm -and $AfterLogout) -or ($Pending -and ($RestartAlarm -or $AfterLogout))) { throw 'Choose one scenario' }
+$case=if ($Pending) {'bh'} elseif ($AfterLogout) {'bg'} elseif ($RestartAlarm) {'bf'} else {'bd'}
 $log="$repo\target\i8-$case-$RunId.log"
 function Write-I8Result($line) {
     $line | Tee-Object -FilePath $log -Append
@@ -27,10 +27,12 @@ try {
         (Get-VMSnapshot -VMName temp-scada-B -Name before-I8-20261213).State -ne 'Off') { throw 'Check VM' }
     $guest=Get-Credential -Message 'temp-scada-B Windows sign-in (PowerShell Direct)'
     if (!$guest) { throw 'Cancelled' }
-    $hub=Get-Credential -UserName i8admin -Message 'Test Hub i8admin'
-    if (!$hub -or $hub.UserName -ne 'i8admin') { throw 'Expected test Hub user' }
+    if (!$Pending) {
+        $hub=Get-Credential -UserName i8admin -Message 'Test Hub i8admin'
+        if (!$hub -or $hub.UserName -ne 'i8admin') { throw 'Expected test Hub user' }
+    }
     $params=@{Hash=$Hash;RuntimeHash=$RuntimeHash;RunId=$RunId}
-    if ($RestartAlarm) { $params.Personal=$true } else { $params.Reconnect=$true }
+    if ($Pending) { $params.Pending=$true } elseif ($RestartAlarm) { $params.Personal=$true } else { $params.Reconnect=$true }
     & "$PSScriptRoot\shared-vm.ps1" @params -Mode Start -Credential $guest | ForEach-Object { Write-I8Result $_ }
     $cycleFailed=$false
     Write-I8Result 'READY'
@@ -42,7 +44,9 @@ try {
         }
         if (!$peer) { throw 'No initial connection' }
         Write-I8Result "CONNECTED $($peer.Id)"
-        if ($AfterLogout) {
+        if ($Pending) {
+            Write-I8Result 'Check both displays and recheck on VM if still pending'
+        } elseif ($AfterLogout) {
             if ((Read-Host 'Log in as i8admin on MSI, log out, then enter 1. Check history before ACK') -ne '1') { throw 'Skipped' }
             if ($peer.HasExited -or (Get-I8Client).Id -ne $peer.Id) { throw 'Check client after logout' }
             $g=[pscredential]::new($guest.UserName,$guest.Password.Copy())
@@ -77,7 +81,7 @@ try {
     $audit=@()
     & "$PSScriptRoot\shared-vm.ps1" @params -Mode Finish -Credential $guest | ForEach-Object { $audit+=$_; Write-I8Result $_ }
     if ($cycleFailed) { throw 'Cycle failed before cleanup' }
-    if (!$RestartAlarm -and !$AfterLogout -and (!$number -or ($audit -join ' ') -notmatch "PASS reconnect ack $number\b")) { throw 'Check occurrence' }
+    if (!$Pending -and !$RestartAlarm -and !$AfterLogout -and (!$number -or ($audit -join ' ') -notmatch "PASS reconnect ack $number\b")) { throw 'Check occurrence' }
     Write-I8Result 'FINISHED'
 } catch {
     Write-I8Result ("ERROR "+$_.Exception.Message+" "+$_.InvocationInfo.ScriptLineNumber)

@@ -1,5 +1,11 @@
 # P6b-6 配備済みサービスでの受入手順（I8y）
 
+## I8bh 起動時の切替保留
+
+1. I8bd と同じ 2 台で新しい試験プロファイルを用意し、管理者 Windows PowerShell で `scripts/i8-acceptance/reconnect.ps1 -Pending -RunId $run -Hash $hash -RuntimeHash $runtime` を実行する。VM の試験用 BantoAlarmServer だけを Runtime 起動直前に停止し、待受開始から約 60 秒後に起動し直す。管理者画面を閉じない。
+2. `PASS guest Runtime listening` が出た時点で I8am 手順 3 の方法で共有側を起動する。両端の上部と一覧で「切替保留・判定状態未確認」を確認し、「判定停止」が出ず、VM だけに「確かめ直す」があることを確認する。
+3. `PASS alarm service running` の後、保留が残っていれば VM で「確かめ直す」を押す。両端の監視再開後に MSI-A13、VM の順で終了し、F で後片付けする。発報、ACK、定義の適用は行わない。
+
 ## I8bg 個人ログアウト後の警報監視
 
 1. I8bf と同じ 2 台で新規の試験プロファイルを使い、管理者 Windows PowerShell で `scripts/i8-acceptance/reconnect.ps1 -AfterLogout -RunId $run -Hash $hash -RuntimeHash $runtime` を実行する。READY 後に I8am 手順 3 の方法で共有側を起動する。サービスは再起動しない。
