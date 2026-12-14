@@ -1,0 +1,130 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidateSet('Fresh', 'Cycle')][string]$Phase,
+    [Parameter(Mandatory)][string]$ExpectedComputerName
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]::new($identity)
+if (![Environment]::Is64BitProcess -or
+    !$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or
+    $env:COMPUTERNAME -ne $ExpectedComputerName -or
+    $env:COMPUTERNAME -eq 'MSI-A13' -or
+    (Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine') {
+    throw 'Use 64-bit Administrator Windows PowerShell in the named disposable Hyper-V guest.'
+}
+
+$serviceName = 'BantoAlarmServer'
+$alarmRoot = Join-Path $env:ProgramFiles $serviceName
+$dataRoot = Join-Path $env:ProgramData $serviceName
+$scadaRoot = Join-Path $env:ProgramFiles 'Banto SCADA'
+$alarm = Join-Path $alarmRoot 'banto-alarm-server.exe'
+$config = Join-Path $dataRoot 'banto-alarm-server.toml'
+$cert = Join-Path $dataRoot 'tls/alarm-server.crt'
+$db = Join-Path $dataRoot 'alarm-server.db'
+$manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'acceptance.json') -Raw | ConvertFrom-Json
+
+function Assert-Hash([string]$Path, [string]$Expected) {
+    if ((Get-FileHash -LiteralPath $Path).Hash -ne $Expected) { throw "SHA-256 mismatch: $Path" }
+}
+
+function Start-Setup([string]$Path, [string[]]$Arguments) {
+    $process = Start-Process -FilePath $Path -ArgumentList $Arguments -WindowStyle Hidden -PassThru
+    if (!$process.WaitForExit(300000)) { throw 'Setup still running. Inspect the setup before retrying.' }
+    $process.ExitCode
+}
+
+function Assert-Ready([string]$ExpectedHash) {
+    Assert-Hash $alarm $ExpectedHash
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    do {
+        $service = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+        if ($service.State -eq 'Running' -and
+            (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 9000 -State Listen -OwningProcess $service.ProcessId -ErrorAction SilentlyContinue)) {
+            try {
+                $status = Invoke-RestMethod -Uri 'http://127.0.0.1:9000/api/v1/status' -TimeoutSec 2
+                if ($status.version -eq $manifest.version -and $status.PSObject.Properties['engine']) { return }
+            } catch {
+                # Wait for the management API while the service is starting.
+            }
+        }
+        Start-Sleep -Seconds 1
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw 'Service status did not match the SCM listener PID and expected version.'
+}
+
+function Install-Setup([string]$Role) {
+    $name = "$Role-setup.exe"
+    $file = Join-Path $PSScriptRoot $name
+    Assert-Hash $file $manifest.setups.$Role
+    $setupArgs = if ($Role -eq 'old' -or $Phase -eq 'Fresh') { @('/S') } else { @('/S', '/UPDATE') }
+    Start-Setup $file $setupArgs
+}
+
+if ((Get-Service -Name $serviceName -ErrorAction SilentlyContinue) -or
+    (Test-Path -LiteralPath $alarmRoot) -or (Test-Path -LiteralPath $dataRoot) -or
+    (Test-Path -LiteralPath $scadaRoot)) {
+    throw 'Restore the clean checkpoint before starting this phase.'
+}
+if (Get-NetTCPConnection -LocalPort 1,9000 -State Listen -ErrorAction SilentlyContinue) {
+    throw 'The isolated fixture ports are in use.'
+}
+$first = if ($Phase -eq 'Fresh') { 'candidate' } else { 'old' }
+if ((Install-Setup $first) -ne 0) { throw 'Initial SCADA setup failed.' }
+$service = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+if ($service.State -ne 'Stopped' -or $service.StartMode -ne 'Manual' -or
+    $service.PathName -notlike "*$alarm*" -or (Test-Path -LiteralPath $config) -or
+    !(Test-Path -LiteralPath (Join-Path $dataRoot 'banto-alarm-server.toml.example')) -or
+    !(Test-Path -LiteralPath (Join-Path $scadaRoot 'banto-scada-desktop.exe'))) {
+    throw 'Fresh install failed the service registration or initial file checks.'
+}
+Assert-Hash $alarm $manifest.alarm.$first
+$tlsHash = (Get-FileHash -LiteralPath $cert).Hash
+$pem = (Get-Content -LiteralPath $cert -Raw).Trim()
+@"
+hub_id = "acceptance-hub"
+listen = "127.0.0.1:9000"
+[hub]
+url = "https://127.0.0.1:1"
+api_key = "bh_acceptance.test"
+tls_pinned_certs = ["""
+$pem
+"""]
+"@ | Set-Content -LiteralPath $config -Encoding ascii
+& $alarm prepare-place | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the isolated alarm configuration.' }
+Start-Service -Name $serviceName
+Assert-Ready $manifest.alarm.$first
+$configHash = (Get-FileHash -LiteralPath $config).Hash
+Write-Output "PASS $Phase initial install, manual start, configured HTTP listener and service PID"
+
+if ($Phase -eq 'Fresh') {
+    $uninstaller = Join-Path $scadaRoot 'uninstall.exe'
+    if ((Start-Setup $uninstaller @('/S')) -ne 0 -or
+        (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) -or
+        (Test-Path -LiteralPath $alarm) -or !(Test-Path -LiteralPath $db)) {
+        throw 'Uninstall failed the removal or preserved database checks.'
+    }
+    Assert-Hash $cert $tlsHash
+    Assert-Hash $config $configHash
+    Write-Output 'PASS Fresh uninstall preserved database, configuration and TLS certificate'
+    return
+}
+
+if ((Install-Setup 'rollback-test') -eq 0) { throw 'The intentionally mismatched setup unexpectedly succeeded.' }
+Assert-Ready $manifest.alarm.old
+Assert-Hash $cert $tlsHash
+Assert-Hash $config $configHash
+Write-Output 'PASS Cycle failed update restored the old executable, service, configuration and TLS certificate'
+
+if ((Install-Setup 'candidate') -ne 0) { throw 'Candidate SCADA update failed.' }
+Assert-Ready $manifest.alarm.candidate
+Assert-Hash $cert $tlsHash
+Assert-Hash $config $configHash
+if (!(Test-Path -LiteralPath $db) -or (Test-Path -LiteralPath "$alarm.previous") -or
+    (Test-Path -LiteralPath (Join-Path $alarmRoot 'update-in-progress'))) {
+    throw 'Database or update cleanup check failed.'
+}
+Write-Output 'PASS Cycle old-to-candidate update resumed the service with preserved database, configuration and TLS certificate'

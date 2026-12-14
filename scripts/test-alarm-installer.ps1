@@ -1,0 +1,43 @@
+$ErrorActionPreference = 'Stop'
+$source = "$PSScriptRoot/../apps/banto-scada/src-tauri/installer/alarm-service.ps1"
+$tokens = $null
+$errors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile($source, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw ($errors | Out-String) }
+
+# Load helper functions without taking the elevated installer entry point.
+$definitions = $ast.FindAll({
+    param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst]
+}, $false)
+. ([scriptblock]::Create(($definitions.Extent.Text -join "`n")))
+
+function Assert-InstallerResult($Expected, $Actual) {
+    if ($Expected -cne $Actual) { throw "Expected '$Expected', got '$Actual'." }
+}
+
+$check = @'
+banto-alarm-server: db-migration=apply
+banto-alarm-server: db-state=apply:7
+banto-alarm-server: rollback=restore
+banto-alarm-server: rollback-determined=yes
+'@
+Assert-InstallerResult 'apply' (Get-Field $check 'db-migration')
+Assert-InstallerResult 'apply:7' (Get-Field $check 'db-state')
+Assert-InstallerResult 'restore' (Get-Field $check 'rollback')
+Assert-InstallerResult 'yes' (Get-Field $check 'rollback-determined')
+Assert-InstallerResult 'exe-only' (Get-RollbackAction 'none' '' $false)
+Assert-InstallerResult 'set-aside' (Get-RollbackAction 'new-db' '' $false)
+Assert-InstallerResult 'restore' (Get-RollbackAction 'apply:7' '' $true)
+Assert-InstallerResult 'restore' (Get-RollbackAction 'unknown' '' $true)
+Assert-InstallerResult 'unrecoverable' (Get-RollbackAction 'apply:7' '' $false)
+Assert-InstallerResult 'unrecoverable' (Get-RollbackAction 'none' 'restore' $false)
+Assert-InstallerResult 'exe-only' (Get-RollbackAction 'apply:7' 'exe-only' $false)
+Assert-InstallerResult 'set-aside' (Get-RollbackAction 'none' 'set-aside' $false)
+Assert-InstallerResult 'unrecoverable' (Get-RollbackAction 'none' 'unexpected' $true)
+
+function Invoke-Checked {
+    'SHA-256: ' + ((@('AB') * 32) -join ':')
+}
+Assert-InstallerResult ('ab' * 32) (Get-AlarmFingerprint 'fixture')
+'PASS installer parsing, fingerprints and rollback decisions (14 checks)'
