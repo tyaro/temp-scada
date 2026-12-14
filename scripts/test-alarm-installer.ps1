@@ -26,6 +26,13 @@ Assert-InstallerResult 'apply' (Get-Field $check 'db-migration')
 Assert-InstallerResult 'apply:7' (Get-Field $check 'db-state')
 Assert-InstallerResult 'restore' (Get-Field $check 'rollback')
 Assert-InstallerResult 'yes' (Get-Field $check 'rollback-determined')
+function Invoke-Checked {
+    "banto-alarm-server: check: db-migration=none$([char]0xFF08)explanation$([char]0xFF09)`r`n" +
+        'banto-alarm-server: db-state=none'
+}
+$checked = Get-CheckedDb 'fixture'
+Assert-InstallerResult 'none' $checked.Migration
+Assert-InstallerResult 'none' $checked.State
 Assert-InstallerResult 'exe-only' (Get-RollbackAction 'none' '' $false)
 Assert-InstallerResult 'set-aside' (Get-RollbackAction 'new-db' '' $false)
 Assert-InstallerResult 'restore' (Get-RollbackAction 'apply:7' '' $true)
@@ -40,4 +47,4 @@ function Invoke-Checked {
     'SHA-256: ' + ((@('AB') * 32) -join ':')
 }
 Assert-InstallerResult ('ab' * 32) (Get-AlarmFingerprint 'fixture')
-'PASS installer parsing, fingerprints and rollback decisions (14 checks)'
+'PASS installer parsing, fingerprints and rollback decisions (16 checks)'

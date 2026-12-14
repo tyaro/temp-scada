@@ -48,13 +48,15 @@ function Invoke-Checked([string]$Executable, [string[]]$Arguments) {
 }
 
 function Get-Field([string]$Output, [string]$Field) {
-    $match = [regex]::Match($Output, '(?m)^(?:banto-alarm-server:[ \t]+)?' + [regex]::Escape($Field) + '=([^\r\n]+)')
+    $match = [regex]::Match($Output, '(?m)^(?:banto-alarm-server:[ \t]+)?(?:check:[ \t]+)?' +
+        [regex]::Escape($Field) + '=([^\r\n]+)')
     if ($match.Success) { $match.Groups[1].Value.Trim() }
 }
 
 function Get-CheckedDb([string]$Executable) {
     $output = Invoke-Checked $Executable @('check')
-    $migration = Get-Field $output 'db-migration'
+    # The CLI appends a localized explanation in full-width parentheses.
+    $migration = (Get-Field $output 'db-migration') -replace '\uFF08.*$', ''
     $state = Get-Field $output 'db-state'
     if ($migration -notin @('none', 'apply', 'unknown', 'new-db') -or
         $state -notmatch '^(none|apply:.+|unknown|new-db)$') {

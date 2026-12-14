@@ -45,7 +45,9 @@ function Assert-Ready([string]$ExpectedHash) {
             (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 9000 -State Listen -OwningProcess $service.ProcessId -ErrorAction SilentlyContinue)) {
             try {
                 $status = Invoke-RestMethod -Uri 'http://127.0.0.1:9000/api/v1/status' -TimeoutSec 2
-                if ($status.version -eq $manifest.version -and $status.PSObject.Properties['engine']) { return }
+                if ($status.version -eq $manifest.version -and $status.PSObject.Properties['engine']) {
+                    return $service.ProcessId
+                }
             } catch {
                 # Wait for the management API while the service is starting.
             }
@@ -96,7 +98,7 @@ $pem
 & $alarm prepare-place | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the isolated alarm configuration.' }
 Start-Service -Name $serviceName
-Assert-Ready $manifest.alarm.$first
+$initialPid = Assert-Ready $manifest.alarm.$first
 $configHash = (Get-FileHash -LiteralPath $config).Hash
 Write-Output "PASS $Phase initial install, manual start, configured HTTP listener and service PID"
 
@@ -129,13 +131,16 @@ if ($Phase -eq 'Fresh') {
 }
 
 if ((Install-Setup 'rollback-test') -eq 0) { throw 'The intentionally mismatched setup unexpectedly succeeded.' }
-Assert-Ready $manifest.alarm.old
+$restoredPid = Assert-Ready $manifest.alarm.old
+if ($restoredPid -eq $initialPid) {
+    throw 'The fault setup failed before the alarm service was restarted. Rollback has not been verified.'
+}
 Assert-Hash $cert $tlsHash
 Assert-Hash $config $configHash
 Write-Output 'PASS Cycle failed update restored the old executable, service, configuration and TLS certificate'
 
 if ((Install-Setup 'candidate') -ne 0) { throw 'Candidate SCADA update failed.' }
-Assert-Ready $manifest.alarm.candidate
+$null = Assert-Ready $manifest.alarm.candidate
 Assert-Hash $cert $tlsHash
 Assert-Hash $config $configHash
 if (!(Test-Path -LiteralPath $db) -or (Test-Path -LiteralPath "$alarm.previous") -or
