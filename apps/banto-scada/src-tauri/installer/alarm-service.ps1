@@ -55,8 +55,10 @@ function Get-Field([string]$Output, [string]$Field) {
 
 function Get-CheckedDb([string]$Executable) {
     $output = Invoke-Checked $Executable @('check')
-    # The CLI appends a localized explanation in full-width parentheses.
-    $migration = (Get-Field $output 'db-migration') -replace '\uFF08.*$', ''
+    # Read the ASCII token independently of how Windows PowerShell decodes the
+    # localized explanation that follows it.
+    $migrationField = [string](Get-Field $output 'db-migration')
+    $migration = [regex]::Match($migrationField, '^[a-z-]+').Value
     $state = Get-Field $output 'db-state'
     if ($migration -notin @('none', 'apply', 'unknown', 'new-db') -or
         $state -notmatch '^(none|apply:.+|unknown|new-db)$') {
