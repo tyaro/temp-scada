@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Fresh', 'Cycle', 'Migration')][string]$Phase,
+    [Parameter(Mandatory)][ValidateSet('Fresh', 'Cycle', 'Migration', 'MigrationResume')][string]$Phase,
     [Parameter(Mandatory)][string]$ExpectedComputerName
 )
 
@@ -63,6 +63,19 @@ function Install-Setup([string]$Role) {
     Assert-Hash $file $manifest.setups.$Role
     $setupArgs = if ($Role -eq 'old' -or $Phase -eq 'Fresh') { @('/S') } else { @('/S', '/UPDATE') }
     Start-Setup $file $setupArgs
+}
+
+if ($Phase -eq 'MigrationResume') {
+    $fixtureConfig = Get-Content -LiteralPath $config -Raw
+    if ($fixtureConfig -notmatch '(?m)^hub_id = "acceptance-hub"\r?$' -or
+        $fixtureConfig -notmatch '(?m)^url = "https://127\.0\.0\.1:1"\r?$') {
+        throw 'Resume requires the existing isolated migration fixture configuration.'
+    }
+    $null = Assert-Ready $manifest.alarm.old
+    $tlsHash = (Get-FileHash -LiteralPath $cert).Hash
+    $configHash = (Get-FileHash -LiteralPath $config).Hash
+    . (Join-Path $PSScriptRoot 'verify-migration.ps1')
+    return
 }
 
 if ((Get-Service -Name $serviceName -ErrorAction SilentlyContinue) -or

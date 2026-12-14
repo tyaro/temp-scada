@@ -59,25 +59,35 @@ function Assert-Db([string]$Path, [string]$Migrations, [string]$ExpectedHistory)
     }
 }
 
-$sentinel = [guid]::NewGuid().ToString('D')
 $sentinelQuery = 'SELECT value FROM acceptance_534_sentinel'
 $migrationQuery = "SELECT group_concat(version, ',') FROM (SELECT version FROM _sqlx_migrations ORDER BY version)"
 $historyQuery = 'SELECT history_id FROM history WHERE singleton=1'
 $migrationTableQuery = "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='update_test_fixture'"
 $backups = Join-Path $dataRoot 'backups/alarm-server.db'
 
-Stop-Service -Name $serviceName
-(Get-Service -Name $serviceName).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
-$null = [AlarmAcceptanceSqlite]::Query($db, @"
+if ($Phase -eq 'MigrationResume') {
+    $sentinel = Read-Db $db $sentinelQuery
+    if (@($sentinel).Count -ne 1 -or $sentinel -notmatch '^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or
+        @(Get-ChildItem -LiteralPath $backups -File -ErrorAction SilentlyContinue).Count -ne 0 -or
+        (Test-Path -LiteralPath "$alarm.previous") -or
+        (Test-Path -LiteralPath (Join-Path $alarmRoot 'update-in-progress'))) {
+        throw 'Resume requires the original seeded DB and no previous backup or unfinished update.'
+    }
+} else {
+    Stop-Service -Name $serviceName
+    (Get-Service -Name $serviceName).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
+    $sentinel = [guid]::NewGuid().ToString('D')
+    $null = [AlarmAcceptanceSqlite]::Query($db, @"
 CREATE TABLE acceptance_534_sentinel (value TEXT NOT NULL);
 INSERT INTO acceptance_534_sentinel VALUES ('$sentinel');
 "@, $true)
+    Start-Service -Name $serviceName
+}
 $originalMigrations = Read-Db $db $migrationQuery
 $originalHistory = Read-Db $db $historyQuery
 if (!$originalMigrations -or $originalMigrations -match '(^|,)9000001(,|$)' -or !$originalHistory -or
     (Read-Db $db $migrationTableQuery) -ne '0') { throw 'Unexpected baseline schema.' }
 Assert-Db $db $originalMigrations $originalHistory
-Start-Service -Name $serviceName
 $originalPid = Assert-Ready $manifest.alarm.old
 $previousBackups = @(Get-ChildItem -LiteralPath $backups -File -ErrorAction SilentlyContinue |
     Select-Object -ExpandProperty Name)

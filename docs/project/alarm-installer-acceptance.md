@@ -32,4 +32,8 @@ v5 の候補セットアップの SHA-256 は `C58F3FB69ED08F40B4AB060742AD29E05
 
 `e1db6098` と `a955fe21` の通常版にはこの試験で適用されるスキーマ差分がなかったため、候補側は `a955fe21` の `update-test-fixture` ビルドを使う。この feature は試験専用の migration 9000001 とテーブルを加える。セットアップの期待バージョンだけを故意に変え、実際に移行して起動した後の照合を失敗させる。
 
+試験用 exe は industrial リポジトリをカレントディレクトリにして `cargo build --locked -p banto-alarm-server-host --features update-test-fixture` で作る。ルートの `.cargo/config.toml` の `+crt-static` を適用し、PE の import に `VCRUNTIME140.dll` と `api-ms-win-crt-*` が無いことを確認する。初回の移行キットは SCADA 側から `--manifest-path` を指定してビルドしていたため、この設定が適用されずに組み込まれ、ゲストで `0xC0000135` により更新前の TLS 検査で停止した。
+
 クリーンな隔離 VM で旧版と試験用セットアップを含むキットを展開し、管理者 PowerShell で `guest.ps1 -Phase Migration -ExpectedComputerName $env:COMPUTERNAME` を実行する。旧版を一度停止して試験データを入れ、起動を確認してから更新する。切り戻し後に旧実行ファイルの SHA-256、サービス PID、更新前のバックアップ、移行後の `pre-restore-*` の控え、復元済み DB のマーカー・履歴 ID・migration 番号・整合性を照合する。無効な版を指定する故障試験用セットアップは隔離試験でのみ使用する。
+
+初回キットで更新前に止まったゲストでは、修正版キットの `-Phase MigrationResume` で既存の試験データを使う。旧版の SHA-256、ループバック専用の試験設定、元のマーカーとスキーマを照合し、既存のバックアップや未完了の更新がある場合は停止する。
