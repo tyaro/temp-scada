@@ -102,11 +102,26 @@ Write-Output "PASS $Phase initial install, manual start, configured HTTP listene
 
 if ($Phase -eq 'Fresh') {
     $uninstaller = Join-Path $scadaRoot 'uninstall.exe'
-    if ((Start-Setup $uninstaller @('/S')) -ne 0 -or
-        (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) -or
-        (Test-Path -LiteralPath $alarm) -or !(Test-Path -LiteralPath $db)) {
-        throw 'Uninstall failed the removal or preserved database checks.'
+    if (!(Test-Path -LiteralPath $db -PathType Leaf)) { throw 'Database is missing before uninstall.' }
+    $temp = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')))
+    $copy = Join-Path $temp.FullName 'uninstall.exe'
+    try {
+        Copy-Item -LiteralPath $uninstaller -Destination $copy
+        # Run the NSIS worker directly so Start-Setup gets its exit code.
+        $exitCode = Start-Setup $copy @('/S', "_?=$scadaRoot")
+        if ($exitCode -ne 0) { throw "SCADA uninstaller exited with code $exitCode." }
+    } finally {
+        if (Test-Path -LiteralPath $copy) { Remove-Item -LiteralPath $copy -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $temp.FullName -ErrorAction SilentlyContinue
     }
+    if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
+        throw 'Alarm service remains registered after uninstall.'
+    }
+    if ((Test-Path -LiteralPath $alarm) -or (Test-Path -LiteralPath $uninstaller) -or
+        (Test-Path -LiteralPath (Join-Path $scadaRoot 'banto-scada-desktop.exe'))) {
+        throw 'Installed SCADA or alarm executables remain after uninstall.'
+    }
+    if (!(Test-Path -LiteralPath $db -PathType Leaf)) { throw 'Database is missing after uninstall.' }
     Assert-Hash $cert $tlsHash
     Assert-Hash $config $configHash
     Write-Output 'PASS Fresh uninstall preserved database, configuration and TLS certificate'
