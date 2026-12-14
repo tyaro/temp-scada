@@ -4,6 +4,12 @@
 
 開発計画から日付付き記録を移した。元ファイルには従来の見出しanchorと、折りたたみ式の移動先案内を残している。
 
+## Hub 接続の段 4 連携検証（2026-12-14）
+
+- `banto-hub-bootstrap` と `banto-tagclient` を banto-industrial の `140b7d80` に揃えた。Editor の明示接続は `reconnect`、起動時と Runtime は `status`。Editor の接続欄に、新規発行・再発行したキーが公開済みの書込可能なタグへの書込みにも使える旨を表示した。[上流の申し送り](https://github.com/tyaro/banto-industrial/blob/140b7d80bbc14a68c94bed120ac2634683e9f8f1/docs/hub/hub-access-simplification-design.md#12-段-4-の申し送り)
+- ループバックの模擬 Hub とメモリ上のキーストアで、保存済みキーの再利用、Editor・Runtime の起動時の発行ゼロ、Editor の明示操作での新規発行・再発行の `scopes: []` を確認した。Windows ネイティブ 183 件（3 件は既定で対象外）、接続画面の Edge 12 件が通過した。
+- 上流リビジョンはドラフト PR #1543 の連携検証用。ステージング・実機での受入と配布は、上流の統合済みリビジョンに揃えてから行う。
+
 ## GitHub Pages のデモ 題材 1 排水処理設備（2026-11-18）
 
 2026-11-18 のユーザー指示で、トップページ（GitHub Pages）に SCADA の機能と表現力を見せるデモを作る。題材は 3 つ（排水処理・搬送・プレス工場の生産進捗）で、題材ごとに 1 PR に分ける。オーナー提供の実プラントの参照画面には寄せず、架空の工程にした。

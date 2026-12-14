@@ -1,7 +1,7 @@
 //! The production command owner, Tauri event bus and SDK run against a loopback Hub.
 use super::*;
 use banto_hub_bootstrap::state::memory::{MemoryKeyStore, MemoryState};
-use banto_hub_bootstrap::state::BootstrapState;
+use banto_hub_bootstrap::state::{BootstrapState, KeyStore};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -83,13 +83,17 @@ fn rows_of(quality: &str, time: i64, number: f64) -> Value {
     ])
 }
 
-async fn request(stream: &mut TcpStream) -> String {
+async fn request_head(stream: &mut TcpStream) -> String {
     let mut bytes = Vec::new();
     while !bytes.ends_with(b"\r\n\r\n") {
         bytes.push(stream.read_u8().await.unwrap());
         assert!(bytes.len() < 16_384);
     }
-    let request = String::from_utf8(bytes).unwrap();
+    String::from_utf8(bytes).unwrap()
+}
+
+async fn request(stream: &mut TcpStream) -> String {
+    let request = request_head(stream).await;
     let lower = request.to_lowercase();
     assert!(
         lower.contains(&format!("authorization: bearer {KEY}"))
@@ -99,11 +103,15 @@ async fn request(stream: &mut TcpStream) -> String {
 }
 
 async fn reply(stream: &mut TcpStream, body: &Value) {
+    reply_status(stream, "200 OK", body).await;
+}
+
+async fn reply_status(stream: &mut TcpStream, status: &str, body: &Value) {
     let body = body.to_string();
     stream
         .write_all(
             format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             )
             .as_bytes(),
@@ -250,6 +258,165 @@ impl Drop for MockHub {
     }
 }
 
+#[tokio::test]
+async fn editor_explicitly_issues_published_keys_and_runtime_never_issues() {
+    const PUBLISHED_KEY: &str = "local-stage4-test-published";
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let issued_scopes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let grants = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let recorded_scopes = issued_scopes.clone();
+    let recorded_grants = grants.clone();
+    let server_task = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let head = request_head(&mut stream).await;
+            let route = head.lines().next().unwrap().split_whitespace();
+            let request: Vec<_> = route.take(2).collect();
+            let header = |name: &str| {
+                head.lines().find_map(|line| {
+                    let (key, value) = line.split_once(':')?;
+                    key.eq_ignore_ascii_case(name).then(|| value.trim())
+                })
+            };
+            let body = match request.as_slice() {
+                ["GET", "/api/v1/tags"] => {
+                    let bearer = header("authorization").and_then(|h| h.strip_prefix("Bearer "));
+                    let authorized = matches!(bearer, Some(KEY | PUBLISHED_KEY));
+                    if !authorized {
+                        reply_status(&mut stream, "401 Unauthorized", &json!({})).await;
+                        continue;
+                    }
+                    catalog()
+                }
+                ["GET", "/api/local-admin/status"] => json!({"lockedDown": false}),
+                ["POST", "/api/auth/grant/localAdmin"] => {
+                    recorded_grants.fetch_add(1, Ordering::SeqCst);
+                    json!({"success": true, "token": "local-stage4-test-grant"})
+                }
+                ["POST", "/api/api-keys"] => {
+                    let size = header("content-length").unwrap().parse().unwrap();
+                    let mut bytes = vec![0; size];
+                    stream.read_exact(&mut bytes).await.unwrap();
+                    let request: Value =
+                        serde_json::from_slice(&bytes).expect("expected a JSON key request");
+                    let mut scopes = recorded_scopes.lock().unwrap();
+                    scopes.push(request["scopes"].clone());
+                    json!({"id": scopes.len(), "name": request["name"], "key": PUBLISHED_KEY})
+                }
+                ["POST", "/api/auth/logout"] => json!({}),
+                _ => {
+                    reply_status(&mut stream, "404 Not Found", &json!({})).await;
+                    continue;
+                }
+            };
+            reply(&mut stream, &body).await;
+        }
+    });
+
+    let keys = Arc::new(MemoryKeyStore::default());
+    let state = Arc::new(MemoryState::default());
+    let bootstrap = Arc::new(Bootstrapper::new(
+        "temp-scada",
+        "stage4-test",
+        keys.clone(),
+        state.clone(),
+    ));
+    let app = |mode| {
+        tauri::test::mock_builder()
+            .manage(mode)
+            .manage(no_server())
+            .manage(operation::OperationState::unavailable("test"))
+            .manage(alarm_gate::ProvisionalGateState::default())
+            .manage(alarm::AlarmState::unavailable())
+            .manage(NativeHost {
+                bootstrap: bootstrap.clone(),
+                read_keys: keys.clone(),
+                active: Mutex::new(Active::default()),
+                alarm_operation: Mutex::new(()),
+                exiting: AtomicBool::new(false),
+                read_revision: Default::default(),
+            })
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap()
+    };
+    let editor = app(AppMode::Editor);
+    let runtime = app(AppMode::Runtime {
+        project_path: "fixture.project.json".into(),
+    });
+    let editor_connect = |explicit| {
+        hub_connect(
+            editor.state(),
+            editor.state(),
+            editor.state(),
+            editor.state(),
+            endpoint.clone(),
+            explicit,
+        )
+    };
+    let runtime_check = || {
+        runtime_hub_connect(
+            runtime.state(),
+            runtime.state(),
+            runtime.state(),
+            runtime.state(),
+            runtime.state(),
+            runtime.state(),
+        )
+    };
+
+    // Starting either mode on a new installation cannot take a grant.
+    assert!(matches!(
+        editor_connect(None).await.unwrap(),
+        HubStatus::NotConfigured
+    ));
+    assert!(matches!(
+        runtime_check().await,
+        Err(app_mode::Guarded::Inner(
+            RuntimeHubFailure::ReconnectInEditor(HubStatus::NotConfigured)
+        ))
+    ));
+    assert_eq!(grants.load(Ordering::SeqCst), 0);
+    assert!(issued_scopes.lock().unwrap().is_empty());
+    assert!(editor_connect(Some(true)).await.unwrap().is_connected());
+    assert_eq!(*issued_scopes.lock().unwrap(), [json!([])]);
+
+    // An installed legacy key still works and even an explicit reconnect reuses it.
+    let adopted = bootstrap
+        .adopt_manual_key(&endpoint, KEY.to_owned())
+        .await
+        .unwrap();
+    assert!(adopted.status.is_connected());
+    let legacy = bootstrap.stored_credential().unwrap().unwrap();
+    assert!(editor_connect(None).await.unwrap().is_connected());
+    assert!(matches!(
+        runtime_check().await,
+        Ok(HubStatus::Connected { .. })
+    ));
+    assert!(editor_connect(Some(true)).await.unwrap().is_connected());
+    assert!(bootstrap.stored_credential().unwrap() == Some(legacy));
+    assert_eq!(grants.load(Ordering::SeqCst), 1);
+
+    let record = state.load().unwrap().unwrap();
+    keys.delete(&record.keyring_account).unwrap();
+    assert!(matches!(
+        editor_connect(None).await.unwrap(),
+        HubStatus::AuthFailed
+    ));
+    assert!(matches!(
+        runtime_check().await,
+        Err(app_mode::Guarded::Inner(
+            RuntimeHubFailure::ReconnectInEditor(HubStatus::AuthFailed)
+        ))
+    ));
+    assert_eq!(*issued_scopes.lock().unwrap(), [json!([])]);
+    assert_eq!(grants.load(Ordering::SeqCst), 1);
+    assert!(editor_connect(Some(true)).await.unwrap().is_connected());
+    assert_eq!(*issued_scopes.lock().unwrap(), [json!([]), json!([])]);
+    assert_eq!(grants.load(Ordering::SeqCst), 2);
+    server_task.abort();
+}
+
 async fn next_packet(
     receiver: &mut mpsc::UnboundedReceiver<Value>,
     predicate: impl Fn(&Value) -> bool,
@@ -309,6 +476,7 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
         app.state(),
         app.state(),
         hub.url.clone(),
+        Some(true),
     )
     .await
     .unwrap();
@@ -426,7 +594,8 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
         restarted.state(),
         restarted.state(),
         restarted.state(),
-        hub.url.clone()
+        hub.url.clone(),
+        Some(true),
     )
     .await
     .unwrap()
@@ -510,7 +679,8 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         app.state(),
         app.state(),
         app.state(),
-        hub.url.clone()
+        hub.url.clone(),
+        Some(true),
     )
     .await
     .unwrap()
@@ -561,7 +731,8 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         app.state(),
         app.state(),
         app.state(),
-        hub.url.clone()
+        hub.url.clone(),
+        Some(true),
     )
     .await
     .unwrap()
@@ -583,7 +754,8 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         app.state(),
         app.state(),
         app.state(),
-        hub.url.clone()
+        hub.url.clone(),
+        Some(true),
     )
     .await
     .unwrap()
@@ -603,7 +775,8 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         app.state(),
         app.state(),
         app.state(),
-        record.endpoint
+        record.endpoint,
+        Some(true),
     )
     .await
     .unwrap()
@@ -616,7 +789,8 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         app.state(),
         app.state(),
         app.state(),
-        hub.url.clone()
+        hub.url.clone(),
+        Some(true),
     )
     .await
     .unwrap()
@@ -628,7 +802,8 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         app.state(),
         app.state(),
         app.state(),
-        "http://127.0.0.1:1".into()
+        "http://127.0.0.1:1".into(),
+        Some(true),
     )
     .await
     .unwrap()
@@ -891,7 +1066,11 @@ fn trying_another_hub_in_editor_keeps_the_server_on_the_applied_hub() {
     let host = app.state::<NativeHost>();
     tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&b.url, KEY.to_owned()))
         .unwrap();
-    let tried = crate::mode_tests::invoke(&webview, "hub_connect", json!({"endpoint": b.url}));
+    let tried = crate::mode_tests::invoke(
+        &webview,
+        "hub_connect",
+        json!({"endpoint": b.url, "explicitReconnect": true}),
+    );
     let connected = tauri::async_runtime::block_on(host.bootstrap.status()).unwrap();
     assert!(connected.is_connected(), "{connected:?}");
     assert_eq!(tried, Ok(serde_json::to_value(connected).unwrap()));
@@ -999,7 +1178,12 @@ fn an_editor_server_relays_writes_to_the_applied_hub_only() {
     // Editor tries B: the record and the key saved are B's now.
     tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&b.url, KEY.to_owned()))
         .unwrap();
-    crate::mode_tests::invoke(&webview, "hub_connect", json!({"endpoint": b.url})).unwrap();
+    crate::mode_tests::invoke(
+        &webview,
+        "hub_connect",
+        json!({"endpoint": b.url, "explicitReconnect": true}),
+    )
+    .unwrap();
     assert_eq!(host.bootstrap.record().unwrap().unwrap().endpoint, b.url);
     // The writes still go to A, confirmed on A.
     let still = connected_to(&webview, HUB_ID);
@@ -1134,7 +1318,12 @@ fn an_editor_applies_the_saved_hub_on_request() {
     // Editor tries B: saved, not applied. The server stays on A.
     tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&b.url, KEY.to_owned()))
         .unwrap();
-    crate::mode_tests::invoke(&webview, "hub_connect", json!({"endpoint": b.url})).unwrap();
+    crate::mode_tests::invoke(
+        &webview,
+        "hub_connect",
+        json!({"endpoint": b.url, "explicitReconnect": true}),
+    )
+    .unwrap();
     assert_eq!(
         view("saved B"),
         json!({"appliedEndpoint": a.url, "savedEndpoint": b.url, "writeKeyEndpoint": a.url, "savedMatchesApplied": false})

@@ -150,7 +150,7 @@
     event.stopPropagation();
   }
 
-  async function connect() {
+  async function connect(explicitReconnect = false) {
     if (busy) return;
     busy = true;
     // The try saves a record: no application while it runs (#521 Codex).
@@ -161,7 +161,10 @@
     error = false;
     await tick();
     try {
-      const result = await invoke<HubStatus>("hub_connect", { endpoint });
+      const result = await invoke<HubStatus>("hub_connect", {
+        endpoint,
+        explicitReconnect,
+      });
       status =
         result.state === "connected"
           ? `Hub接続済み（タグ ${result.tagCount ?? 0} 件）`
@@ -287,8 +290,16 @@
             disabled={busy}
           />
         </label>
+        <p id="hub-key-access">
+          この操作で Hub
+          キーを新規発行・再発行する場合、新しいキーは公開済みの書込可能なタグにも使用できます。
+        </p>
         <div class="hub-actions">
-          <button disabled={busy} onclick={() => void connect()}>接続</button>
+          <button
+            aria-describedby="hub-key-access"
+            disabled={busy}
+            onclick={() => void connect(true)}>接続</button
+          >
           <button disabled={busy} onclick={() => void disconnect()}>切断</button
           >
         </div>

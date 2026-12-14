@@ -1,5 +1,7 @@
 # SCADA の独立開発と industrial への統合
 
+Hub 接続の方式変更は banto-industrial のドラフト PR #1543 と連携検証する。SCADA の Editor は明示的な接続操作でのみキーを発行・再発行し、発行前に公開済みの書込可能なタグにも使えることを表示する。Editor と Runtime の起動時は保存済みキーを照合する。新規発行の互換性が変わるため、配布版の Hub SDK は上流の統合済みリビジョンに揃えてから、Hub と SCADA を組み合わせて確認する。[上流の段 4 の申し送り](https://github.com/tyaro/banto-industrial/blob/140b7d80bbc14a68c94bed120ac2634683e9f8f1/docs/hub/hub-access-simplification-design.md#12-段-4-の申し送り)
+
 2026-12-13 I8ap で上流の端末別許可から変更。共通認証に参加した Runtime はサーバー機と有効な登録クライアント全台で、未ログインでも端末名を残して 1 回で ACK できる。[I8aq](i8-service-acceptance.md) で新版の VM と MSI-A13 の双方向の個別消音、復帰後の未ログイン ACK、端末名の履歴照合に合格。[ブラウザ運転端末](../design/runtime/access-policy.md) は本体 Editor のログイン方式の保存と HTTPS の [登録画面と端末セッション](../design/runtime/scada-server-terminal-connection.md#6-ブラウザの端末の違い) を実装。既定は個人ログインで、承認済みブラウザのログインなし全運転操作も選べる。ブラウザで共通認証による個人ログイン、権限表示、Hub の接続状態と警報サーバーの現在警報の閲覧まで実装。本体 Runtime の工程図と Faceplate を ReadOnly でも閲覧できる。機器操作と警報 ACK は別々に認可する。操作可能な場合は Faceplate からの単体操作・設定値変更と機器操作履歴の照会、ACK 可能な場合は監視一覧からの個別 ACK に対応。ACK 履歴は ReadOnly でも参照できる。運用向け TLS 配備と実環境でのブラウザ受入は未完了。編集は対象外。
 
 ブラウザ配備の次の確認点は、広告名と証明書の名前の一致。現在の `advertise.rs` は serviceId の末尾 8 桁を使う `scada-xxxxxxxx.local` を広告し、`tls.rs` は `temp-scada-server` 名で自己署名する。現在の Chromium 試験は一時サーバーの公開鍵を指定するため、通常のブラウザによる名前・信頼の確認は別途必要。配備時は既存の共有端末が照合する指紋への影響と更新手順を確認し、別の serviceId を持つ 2 台で名前と接続先を照合する。[端末のつなぎ方 §6](../design/runtime/scada-server-terminal-connection.md#6-ブラウザの端末の違い)
