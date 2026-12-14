@@ -34,9 +34,29 @@ function Assert-RegisteredPath($Registration) {
 }
 
 function Invoke-AlarmCommand([string]$Executable, [string[]]$Arguments) {
-    $ErrorActionPreference = 'Continue'
-    $output = & $Executable @Arguments 2>&1 | Out-String
-    [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+    $start = [Diagnostics.ProcessStartInfo]::new($Executable)
+    # Windows PowerShell 5.1 requires a Windows command-line string.
+    $start.Arguments = ($Arguments | ForEach-Object {
+        '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+    }) -join ' '
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $start.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        [pscustomobject]@{
+            ExitCode = $process.ExitCode
+            Output = $stdout.GetAwaiter().GetResult() + "`n" + $stderr.GetAwaiter().GetResult()
+        }
+    } finally {
+        $process.Dispose()
+    }
 }
 
 function Invoke-Checked([string]$Executable, [string[]]$Arguments) {

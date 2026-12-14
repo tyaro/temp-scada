@@ -28,6 +28,20 @@ Assert-InstallerResult 'restore' (Get-Field $check 'rollback')
 Assert-InstallerResult 'yes' (Get-Field $check 'rollback-determined')
 $fixture = "banto-alarm-server: check: db-migration=none$([char]0xFF08)explanation$([char]0xFF09)`r`n" +
     'banto-alarm-server: db-state=none'
+$nativeScript = @'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+[Console]::WriteLine(('line ending in Japanese ' + [char]0x3002))
+[Console]::WriteLine(('banto-alarm-server: check: db-migration=none' + [char]0xFF08 + 'text' + [char]0xFF09))
+[Console]::Error.WriteLine('banto-alarm-server: db-state=none')
+exit 7
+'@
+$encodedScript = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($nativeScript))
+$windowsPowerShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+$captured = Invoke-AlarmCommand $windowsPowerShell @('-NoProfile', '-EncodedCommand', $encodedScript)
+Assert-InstallerResult 7 $captured.ExitCode
+Assert-InstallerResult $true ($captured.Output.Contains([string][char]0x3002))
+Assert-InstallerResult ("none$([char]0xFF08)text$([char]0xFF09)") (Get-Field $captured.Output 'db-migration')
+Assert-InstallerResult 'none' (Get-Field $captured.Output 'db-state')
 function Invoke-Checked { $fixture }
 $checked = Get-CheckedDb 'fixture'
 Assert-InstallerResult 'none' $checked.Migration
@@ -50,4 +64,4 @@ function Invoke-Checked {
     'SHA-256: ' + ((@('AB') * 32) -join ':')
 }
 Assert-InstallerResult ('ab' * 32) (Get-AlarmFingerprint 'fixture')
-'PASS installer parsing, fingerprints and rollback decisions (18 checks)'
+'PASS installer parsing, fingerprints and rollback decisions (22 checks)'
