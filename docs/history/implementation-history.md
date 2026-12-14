@@ -10,6 +10,13 @@
 - ループバックの模擬 Hub とメモリ上のキーストアで、保存済みキーの再利用、Editor・Runtime の起動時の発行ゼロ、Editor の明示操作での新規発行・再発行の `scopes: []` を確認した。Windows ネイティブ 183 件（3 件は既定で対象外）、接続画面の Edge 12 件が通過した。
 - 上流リビジョンはドラフト PR #1543 の連携検証用。ステージング・実機での受入と配布は、上流の統合済みリビジョンに揃えてから行う。
 
+### 上流統合版への追従（2026-12-14）
+
+- PR #1543 の squash merge `8021908a` に両 SDK とルート・Tauri の lockfile を揃えた。[上流 PR](https://github.com/tyaro/banto-industrial/pull/1543)
+- 統合版でループバックの模擬 Hub 試験を再実行し、保存済みキーの再利用、Editor の新規発行・再発行の `scopes: []`、Runtime の発行ゼロを確認した。ルートと Tauri の `cargo metadata --locked`、Windows ネイティブ 183 件（3 件は既定で対象外）、接続前案内の Edge 1 件が通過した。
+- #480 の実環境受入は、最終版の物理ブザーと自動 ACK、運用向け TLS での操作・ACK 履歴・端末失効、実 Hub の C6 連続運用。PLC イベントリングは別段階として上流の検証構成が必要。[#480](https://github.com/tyaro/temp-scada/issues/480) · [上流 #1439](https://github.com/tyaro/banto-industrial/issues/1439)
+- #534 は実機認証 DB の移行と運用キー配備、警報サーバー同梱インストーラの新規・更新・切り戻しが残る。上流への依頼は、`8021908a` を含む Hub の検証版と対応バージョン・更新順の明示、警報サーバーの Windows x64 exe・設定例・SHA-256 の提供。[#534](https://github.com/tyaro/temp-scada/issues/534)
+
 ## GitHub Pages のデモ 題材 1 排水処理設備（2026-11-18）
 
 2026-11-18 のユーザー指示で、トップページ（GitHub Pages）に SCADA の機能と表現力を見せるデモを作る。題材は 3 つ（排水処理・搬送・プレス工場の生産進捗）で、題材ごとに 1 PR に分ける。オーナー提供の実プラントの参照画面には寄せず、架空の工程にした。

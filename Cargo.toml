@@ -13,8 +13,8 @@ publish = false
 serde_json = { version = "1", features = ["float_roundtrip"] }
 jsonschema = { version = "0.33", default-features = false }
 
-# banto-industrial draft PR #1543, for Hub integration testing. Use the merged Hub revision for distribution.
+# banto-industrial main 8021908a (squash merge of PR #1543).
 # Same rev in crates/scada-host and apps/banto-scada/src-tauri.
-banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "140b7d80bbc14a68c94bed120ac2634683e9f8f1" }
+banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "8021908af0ad7b73a0f013c9854aff4f8330987f" }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt", "net", "sync", "time", "io-util"] }

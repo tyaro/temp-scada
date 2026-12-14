@@ -435,7 +435,7 @@ dependencies = [
 [[package]]
 name = "banto-hub-bootstrap"
 version = "0.1.0"
-source = "git+https://github.com/tyaro/banto-industrial.git?rev=140b7d80bbc14a68c94bed120ac2634683e9f8f1#140b7d80bbc14a68c94bed120ac2634683e9f8f1"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=8021908af0ad7b73a0f013c9854aff4f8330987f#8021908af0ad7b73a0f013c9854aff4f8330987f"
 dependencies = [
  "banto-tagclient",
  "reqwest",
@@ -513,7 +513,7 @@ dependencies = [
 [[package]]
 name = "banto-tagclient"
 version = "0.3.0-alpha.7"
-source = "git+https://github.com/tyaro/banto-industrial.git?rev=140b7d80bbc14a68c94bed120ac2634683e9f8f1#140b7d80bbc14a68c94bed120ac2634683e9f8f1"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=8021908af0ad7b73a0f013c9854aff4f8330987f#8021908af0ad7b73a0f013c9854aff4f8330987f"
 dependencies = [
  "futures-util",
  "reqwest",
