@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Fresh', 'Cycle')][string]$Phase,
+    [Parameter(Mandatory)][ValidateSet('Fresh', 'Cycle', 'Migration')][string]$Phase,
     [Parameter(Mandatory)][string]$ExpectedComputerName
 )
 
@@ -127,6 +127,11 @@ if ($Phase -eq 'Fresh') {
     Assert-Hash $cert $tlsHash
     Assert-Hash $config $configHash
     Write-Output 'PASS Fresh uninstall preserved database, configuration and TLS certificate'
+    return
+}
+
+if ($Phase -eq 'Migration') {
+    . (Join-Path $PSScriptRoot 'verify-migration.ps1')
     return
 }
 
