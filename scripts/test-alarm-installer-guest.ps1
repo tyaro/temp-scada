@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Fresh', 'Cycle', 'GuiCycle', 'Migration', 'MigrationResume')][string]$Phase,
+    [Parameter(Mandatory)]
+    [ValidateSet('Fresh', 'Cycle', 'GuiCycle', 'Migration', 'MigrationResume', 'SetAside', 'SetAsideBlocked', 'VersionCycle')]
+    [string]$Phase,
     [Parameter(Mandatory)][string]$ExpectedComputerName
 )
 
@@ -40,7 +42,7 @@ function Start-Setup([string]$Path, [string[]]$Arguments) {
     $process.ExitCode
 }
 
-function Assert-Ready([string]$ExpectedHash) {
+function Assert-Ready([string]$ExpectedHash, [string]$ExpectedVersion = $manifest.version) {
     Assert-Hash $alarm $ExpectedHash
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     do {
@@ -49,7 +51,7 @@ function Assert-Ready([string]$ExpectedHash) {
             (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 9000 -State Listen -OwningProcess $service.ProcessId -ErrorAction SilentlyContinue)) {
             try {
                 $status = Invoke-RestMethod -Uri 'http://127.0.0.1:9000/api/v1/status' -TimeoutSec 2
-                if ($status.version -eq $manifest.version -and $status.PSObject.Properties['engine']) {
+                if ($status.version -eq $ExpectedVersion -and $status.PSObject.Properties['engine']) {
                     return $service.ProcessId
                 }
             } catch {
@@ -72,6 +74,43 @@ function Install-Setup([string]$Role) {
     $setupArgs = if ($Role -eq 'old' -or $Phase -eq 'Fresh') { @('/S') } else { @('/S', '/UPDATE') }
     Start-Setup $file $setupArgs
 }
+
+# Check everything the phase needs before the first setup changes the guest.
+function Assert-Kit([string]$Root) {
+    $roles = switch ($Phase) {
+        'Fresh' { 'candidate' }
+        'Migration' { 'old', 'migration-fault' }
+        'MigrationResume' { 'migration-fault' }
+        'VersionCycle' { 'old', 'candidate' }
+        { $_ -in 'SetAside', 'SetAsideBlocked' } { 'old' }
+        default { 'old', 'rollback-test', 'candidate' }
+    }
+    foreach ($role in $roles) {
+        $setup = Join-Path $Root "$role-setup.exe"
+        if (!(Test-Path -LiteralPath $setup -PathType Leaf)) { throw "The acceptance kit is missing $role-setup.exe." }
+        Assert-Hash $setup $manifest.setups.$role
+    }
+    if ($Phase -eq 'VersionCycle' -and
+        (!$manifest.candidateVersion -or $manifest.candidateVersion -eq $manifest.version -or
+            $manifest.alarm.candidate -eq $manifest.alarm.old)) {
+        throw 'Expected a candidate with a distinct alarm version and executable.'
+    }
+    $helper = switch ($Phase) {
+        { $_ -in 'Migration', 'MigrationResume' } { 'verify-migration.ps1', 'alarm-installer-migration-guest.ps1' }
+        { $_ -in 'SetAside', 'SetAsideBlocked' } { 'verify-set-aside.ps1', 'alarm-installer-set-aside-guest.ps1' }
+    }
+    if (!$helper) { return }
+    $helperPath = Join-Path $Root $helper[0]
+    if (!(Test-Path -LiteralPath $helperPath -PathType Leaf)) {
+        throw "The acceptance kit is missing $($helper[0]). Copy scripts/$($helper[1]) under that name."
+    }
+    if ($Phase -in 'SetAside', 'SetAsideBlocked') {
+        $kitPreflight = $true
+        . $helperPath
+    }
+}
+
+Assert-Kit $PSScriptRoot
 
 if ($Phase -eq 'MigrationResume') {
     $fixtureConfig = Get-Content -LiteralPath $config -Raw
@@ -153,6 +192,28 @@ if ($Phase -eq 'Fresh') {
 
 if ($Phase -eq 'Migration') {
     . (Join-Path $PSScriptRoot 'verify-migration.ps1')
+    return
+}
+
+if ($Phase -in @('SetAside', 'SetAsideBlocked')) {
+    $kitPreflight = $false
+    . (Join-Path $PSScriptRoot 'verify-set-aside.ps1')
+    return
+}
+
+if ($Phase -eq 'VersionCycle') {
+    $candidateVersion = $manifest.candidateVersion
+    if ((Install-Setup 'candidate') -ne 0) { throw 'Distinct-version update failed.' }
+    $newPid = Assert-Ready $manifest.alarm.candidate $candidateVersion
+    Assert-Hash $cert $tlsHash
+    Assert-Hash $config $configHash
+    $backups = Join-Path $dataRoot 'backups/alarm-server.db'
+    if ($newPid -eq $initialPid -or !(Test-Path -LiteralPath $db -PathType Leaf) -or
+        !(Get-ChildItem -LiteralPath $backups -File -Filter '*.sqlite3') -or
+        (Test-Path -LiteralPath "$alarm.previous") -or (Test-Path -LiteralPath (Join-Path $alarmRoot 'update-in-progress'))) {
+        throw 'Service restart, migration backup or update cleanup check failed.'
+    }
+    Write-Output "PASS $Phase alarm HTTP version changed from $($manifest.version) to $candidateVersion with DB backup and unchanged configuration/TLS"
     return
 }
 
