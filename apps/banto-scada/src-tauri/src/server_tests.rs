@@ -409,10 +409,14 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
     assert_eq!(invoke(&webview, "server_lan_set", off), Ok(json!({})));
     expect_event(&events, "disabling the LAN");
     assert!(!a_app.state::<ServerHost>().lan_serving());
+    // The browser CA is still shown: it stays trusted where it was installed.
     let lan = status(&webview)["lan"].clone();
+    let ca = lan["browser"].clone();
+    assert!(ca["caFingerprint"].is_string(), "{lan}");
+    assert!(ca.get("url").is_none(), "{lan}");
     assert_eq!(
         lan,
-        json!({"enabled": false, "address": "127.0.0.1", "port": 0})
+        json!({"enabled": false, "address": "127.0.0.1", "port": 0, "browser": ca})
     );
     tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
 

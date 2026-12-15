@@ -951,11 +951,11 @@ async fn pick_certificate_file<R: Runtime>(
     receiver.await.ok().flatten()?.into_path().ok()
 }
 
-async fn current_browser_access(
+fn current_browser_access(
     server: &ServerHost,
+    host: Option<&EmbeddedHost>,
 ) -> Result<BrowserAccess, Guarded<ServerError>> {
-    let host = server.host.read().await;
-    let host = host.as_ref().ok_or_else(|| guarded_host_error(server))?;
+    let host = host.ok_or_else(|| guarded_host_error(server))?;
     host.browser_access()
         .map_err(Guarded::Inner)?
         .ok_or_else(|| {
@@ -979,13 +979,19 @@ pub async fn server_browser_ca_export<R: Runtime>(
     server: State<'_, ServerHost>,
 ) -> Result<serde_json::Value, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
-    let asked = current_browser_access(&server).await?;
+    let asked = {
+        let host = server.host.read().await;
+        current_browser_access(&server, host.as_ref())?
+    };
     // The host is not held while the dialog is open.
     let name = format!("{}-ca.cer", asked.host.trim_end_matches(".local"));
     let Some(path) = pick_certificate_file(&window, &name).await else {
         return Ok(serde_json::json!({"status": "cancelled"}));
     };
-    let access = current_browser_access(&server).await?;
+    // Held until the file is written: a new CA takes the write lock, so what
+    // is said to be saved is the current one.
+    let host = server.host.read().await;
+    let access = current_browser_access(&server, host.as_ref())?;
     if access.ca_fingerprint != asked.ca_fingerprint {
         return Ok(serde_json::json!({"status": "changed"}));
     }
@@ -1012,7 +1018,8 @@ pub async fn server_browser_ca_regenerate<R: Runtime>(
 ) -> Result<CertificateFingerprint, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
     let access = {
-        let host = server.host.read().await;
+        // Not while an export writes the certificate (`server_browser_ca_export`).
+        let host = server.host.write().await;
         let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
         host.regenerate_browser_ca().map_err(Guarded::Inner)?
     };

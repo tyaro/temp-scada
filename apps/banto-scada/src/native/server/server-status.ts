@@ -100,7 +100,10 @@ export interface LanStatus extends LanListen {
   listenError?: { code: string; message: string };
   /** mDNS の広告（段階 2 D1）。host が広告しないときは無い。 */
   advertise?: LanAdvertise;
-  /** ブラウザの入口。有効で、認証局を作った後だけ（設計 §6）。 */
+  /**
+   * ブラウザの入口。認証局を作った後だけ（設計 §6）。LAN が無効でも、入れた証明書は
+   * PC に残るので出る（`url` は無い）。
+   */
   browser?: LanBrowser;
 }
 
@@ -1032,6 +1035,10 @@ export function browserNameIssueText(lan: LanStatus): string | null {
     ? null
     : "この名前の広告を確かめられていないので、ブラウザの PC から URL を開けないことがあります。上の「mDNS の広告」を確かめてください。";
 }
+
+/** 作り直しのボタンを出さないときの案内。 */
+export const BROWSER_CA_OPERATIONAL =
+  "運用のフェーズでは認証局を作り直せません（開発・初期設定のフェーズでだけ作り直せます）。";
 
 const CA_SOON_MS = 180 * 24 * 60 * 60 * 1000;
 

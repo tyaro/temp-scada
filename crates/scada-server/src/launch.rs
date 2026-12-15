@@ -491,8 +491,9 @@ pub struct LanStatus {
     /// ([`EmbeddedHost::set_advertise`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub advertise: Option<AdvertiseStatus>,
-    /// How a browser reaches and checks this server (design §6), while
-    /// enabled and once the browser CA was made.
+    /// How a browser reaches and checks this server (design §6), once the
+    /// browser CA was made. Also while the LAN is off: the computers that
+    /// installed the CA's certificate go on trusting it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser: Option<LanBrowser>,
 }
@@ -901,7 +902,7 @@ impl EmbeddedHost {
                     .map(Advertiser::status)
                     .unwrap_or_else(AdvertiseStatus::not_listening)
             }),
-            browser: setting.enabled.then(|| self.lan_browser(core)).flatten(),
+            browser: self.lan_browser(core),
         }
     }
 

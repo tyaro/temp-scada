@@ -3,6 +3,7 @@
   import { encode } from "uqr";
   import {
     BROWSER_CA_ACCEPTANCE,
+    BROWSER_CA_OPERATIONAL,
     browserCaErrorText,
     browserCaExportIssueText,
     browserCaExpiryText,
@@ -158,7 +159,11 @@
           条件を確かめた信頼ストアに証明書を入れます（Windows
           では「信頼されたルート証明機関」。PC ごとに 1 回）。
         </li>
-        <li>上の URL を開きます。IP アドレスでは開けません。</li>
+        <li>
+          {browser.url
+            ? "上の URL を開きます。IP アドレスでは開けません。"
+            : "LAN の待ち受けを始めると、ここに開く URL が出ます。今はブラウザから接続できません。"}
+        </li>
       </ol>
       <p class="detail">
         証明書の警告が出たら、先へ進まず接続をやめてください。本物の server
@@ -166,6 +171,11 @@
       </p>
     {/if}
 
+    {#if operational}
+      <p class="detail" data-server-browser-ca-operational>
+        {BROWSER_CA_OPERATIONAL}
+      </p>
+    {/if}
     {#if issue}
       <p class="notice" role="alert" data-server-browser-ca-error>{issue}</p>
     {/if}

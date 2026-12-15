@@ -790,4 +790,15 @@ async fn the_status_shows_the_browsers_entry() {
     let browser = host.status().await.lan.unwrap().browser.unwrap();
     assert_eq!(browser.ca_fingerprint, Some(access.ca_fingerprint));
     assert!(browser.url.is_some() && browser.error.is_none());
+
+    // Off: no page to open, but the CA is still trusted where installed.
+    let mut host = host;
+    let off = LanListen {
+        enabled: false,
+        ..LanListen::default()
+    };
+    host.set_lan_listen(off).await.unwrap();
+    let browser = host.status().await.lan.unwrap().browser.unwrap();
+    assert_eq!(browser.url, None);
+    assert_eq!(browser.ca_fingerprint, Some(access.ca_fingerprint));
 }

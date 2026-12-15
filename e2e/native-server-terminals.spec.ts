@@ -872,6 +872,45 @@ test("the server terminal tells how a browser reaches it, saves the CA certifica
   await expect(
     entry.locator("[data-server-browser-ca-regenerate]"),
   ).toBeVisible();
+
+  // In operation there is no button, and the section says why.
+  await expect(
+    entry.locator("[data-server-browser-ca-operational]"),
+  ).toHaveCount(0);
+  await page.evaluate(() => {
+    const host = (window as any).__serverHost;
+    host.status = {
+      ...host.status,
+      server: { ...host.status.server, phase: "operational" },
+    };
+    host.emit();
+  });
+  await expect(
+    entry.locator("[data-server-browser-ca-operational]"),
+  ).toContainText("運用のフェーズでは認証局を作り直せません");
+  await expect(
+    entry.locator("[data-server-browser-ca-regenerate]"),
+  ).toHaveCount(0);
+
+  // The LAN off: no page to open, but the warning stays with the CA.
+  await page.evaluate((caFingerprint) => {
+    const host = (window as any).__serverHost;
+    host.status = {
+      ...host.status,
+      lan: {
+        enabled: false,
+        address: "0.0.0.0",
+        port: 8740,
+        browser: { caFingerprint, caNotAfter: 4102444800 },
+      },
+    };
+    host.emit();
+  }, fingerprintOf(91));
+  await expect(entry).toContainText("LAN の待ち受けを始めると");
+  await expect(
+    entry.locator("[data-server-browser-ca-acceptance]"),
+  ).toBeVisible();
+  await expect(entry.locator("[data-server-browser-qr]")).toHaveCount(0);
 });
 
 test("an unreadable certificate can be regenerated from the screen after confirming (#498)", async ({
