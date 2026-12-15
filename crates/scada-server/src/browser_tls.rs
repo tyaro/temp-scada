@@ -122,6 +122,8 @@ fn ca_params(host: &str, now: OffsetDateTime) -> CertificateParams {
     params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    // A DNS constraint also covers the names below it (RFC 5280 §4.2.1.10)
+    // and has no portable way to leave them out.
     params.name_constraints = Some(NameConstraints {
         permitted_subtrees: vec![GeneralSubtree::DnsName(host.to_owned())],
         // A kind of name that is not mentioned is not constrained.
@@ -250,7 +252,13 @@ impl BrowserCa {
         }
         let full = now + Duration::days(LEAF_DAYS);
         let not_after = full.min(self.not_after);
-        let key = sign_leaf(&ca_params(&self.host, now), &self.key, name, now, not_after)?;
+        let key = sign_leaf(
+            &ca_params(&self.host, now),
+            &self.key,
+            &[name.to_owned()],
+            now,
+            not_after,
+        )?;
         let renew_at = if not_after < full {
             // Cut short by the CA: an earlier renewal would gain nothing.
             not_after
@@ -265,18 +273,20 @@ impl BrowserCa {
     }
 }
 
-/// A server certificate for `name`, signed by the CA of `ca` and `ca_key`.
+/// A server certificate for `names` (the first is its subject), signed by the CA of `ca` and `ca_key`.
 fn sign_leaf(
     ca: &CertificateParams,
     ca_key: &KeyPair,
-    name: &str,
+    names: &[String],
     now: OffsetDateTime,
     not_after: OffsetDateTime,
 ) -> Result<Arc<CertifiedKey>, ServerError> {
     let failed = |e: rcgen::Error| internal("cannot make the browser certificate", e);
-    let mut params = CertificateParams::new(vec![name.to_owned()]).map_err(failed)?;
+    let mut params = CertificateParams::new(names).map_err(failed)?;
     params.distinguished_name = DistinguishedName::new();
-    params.distinguished_name.push(DnType::CommonName, name);
+    params
+        .distinguished_name
+        .push(DnType::CommonName, names[0].as_str());
     params.not_before = now - Duration::days(BACKDATE_DAYS);
     params.not_after = not_after;
     params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
@@ -358,6 +368,14 @@ mod tests {
             let forged = ca.issue_for(other, now).unwrap();
             assert!(!verify(&ca, &forged, other, now), "{other}");
         }
+        // Known and accepted: the names below its own are covered too.
+        let below = format!("child.{HOST}");
+        assert!(verify(
+            &ca,
+            &ca.issue_for(&below, now).unwrap(),
+            &below,
+            now
+        ));
         let another = Dir::new();
         let another = BrowserCa::replace(&another.0, HOST, now).unwrap();
         assert!(!verify(&another, &ca.issue(now).unwrap(), HOST, now));
@@ -421,13 +439,16 @@ mod tests {
     struct Kit {
         host: String,
         cas: Vec<KitCa>,
-        names: [String; 3],
+        /// The name to open, and the names in its certificate. The last site
+        /// is opened by the server's own name and refused for the IPv6
+        /// address beside it, so the test needs no IPv6 network.
+        sites: [(String, Vec<String>); 4],
     }
 
     struct KitCa {
         label: &'static str,
         certificate: Vec<u8>,
-        /// For each of `names`.
+        /// For each of `sites`.
         leaves: Vec<Arc<CertifiedKey>>,
     }
 
@@ -436,7 +457,13 @@ mod tests {
     fn kit(ip: &str, now: OffsetDateTime) -> Kit {
         let id = uuid::Uuid::now_v7().simple().to_string();
         let host = format!("scada-{}.local", &id[24..]);
-        let names = [host.clone(), "other.scada-kit.test".into(), ip.into()];
+        let other = "other.scada-kit.test".to_owned();
+        let sites = [
+            (host.clone(), vec![host.clone()]),
+            (other.clone(), vec![other]),
+            (ip.to_owned(), vec![ip.to_owned()]),
+            (host.clone(), vec![host.clone(), "2001:db8::1".into()]),
+        ];
         let not_after = now + Duration::days(KIT_DAYS);
         let cas = ["limited", "control"].map(|label| {
             let mut ca = ca_params(&host, now);
@@ -451,9 +478,9 @@ mod tests {
             }
             let key = KeyPair::generate().unwrap();
             let certificate = ca.self_signed(&key).unwrap().der().to_vec();
-            let leaves = names
+            let leaves = sites
                 .iter()
-                .map(|name| sign_leaf(&ca, &key, name, now, not_after).unwrap())
+                .map(|(_, names)| sign_leaf(&ca, &key, names, now, not_after).unwrap())
                 .collect();
             KitCa {
                 label,
@@ -464,7 +491,7 @@ mod tests {
         Kit {
             host,
             cas: cas.into(),
-            names,
+            sites,
         }
     }
 
@@ -478,9 +505,15 @@ mod tests {
             leaves,
         } in &kit.cas
         {
-            for (name, leaf) in kit.names.iter().zip(leaves) {
-                let expected = *label == "control" || *name == kit.host;
-                assert_eq!(trusts(ca, leaf, name, now), expected, "{label} {name}");
+            for (site, (name, leaf)) in kit
+                .sites
+                .iter()
+                .map(|(name, _)| name)
+                .zip(leaves)
+                .enumerate()
+            {
+                let expected = *label == "control" || site == 0;
+                assert_eq!(trusts(ca, leaf, name, now), expected, "{label} {site}");
             }
         }
     }
@@ -499,7 +532,7 @@ mod tests {
             .expect("an IPv4 address");
         let kit = kit(&ip.to_string(), OffsetDateTime::now_utc());
         fs::create_dir_all(&dir).unwrap();
-        println!("hosts: {ip} {} {}", kit.names[0], kit.names[1]);
+        println!("hosts: {ip} {} {}", kit.host, kit.sites[1].0);
         let mut port = 9441;
         for KitCa {
             label,
@@ -514,7 +547,7 @@ mod tests {
                 file.display(),
                 encode_hex(&<sha2::Sha256 as sha2::Digest>::digest(ca),).to_uppercase()
             );
-            for (name, leaf) in kit.names.iter().zip(leaves) {
+            for (site, ((name, _), leaf)) in kit.sites.iter().zip(leaves).enumerate() {
                 let mut config = rustls::ServerConfig::builder_with_provider(provider())
                     .with_safe_default_protocol_versions()
                     .unwrap()
@@ -525,8 +558,8 @@ mod tests {
                 config.alpn_protocols = vec![b"http/1.1".to_vec()];
                 let tls = tokio_rustls::TlsAcceptor::from(Arc::new(config));
                 let listener = tokio::net::TcpListener::bind((ip, port)).await.unwrap();
-                println!("  https://{name}:{port}/");
-                let body = format!("SCADA KIT {label} {name}");
+                println!("  {} https://{name}:{port}/", site + 1);
+                let body = format!("SCADA KIT {label} {}", site + 1);
                 tokio::spawn(async move {
                     loop {
                         let Ok((stream, _)) = listener.accept().await else {

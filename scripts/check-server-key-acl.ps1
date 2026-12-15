@@ -5,7 +5,8 @@
 .DESCRIPTION
   許してよい相手は、server を動かすユーザー・SYSTEM・Administrators だけ。置き場の
   フォルダーと鍵のファイルの許可と所有者を SID で照合し、ほかがあれば終了コード 1。
-  ファイルの中身は読まない。見るのはこの 2 段の許可の一覧だけで、親のフォルダーの許可や、
+  ファイルの中身は読まない。親のフォルダーは、置き場ごと差し替えられる
+  許可（削除・許可の変更・所有権の取得）だけをドライブの直下まで調べる。
   ここが稼働中の server の置き場かどうかは確かめない。手順は docs/project/browser-terminal-acceptance.md §4。
 
 .PARAMETER Directory
@@ -28,10 +29,12 @@ if (-not $Directory) {
   }
   $Directory = Join-Path $env:LOCALAPPDATA 'temp-scada\server'
 }
-if ($Directory -notmatch '^([A-Za-z]:\\|\\\\)') {
-  Write-Host "NG: -Directory は絶対パスで指定してください: $Directory"
+if ($Directory -notmatch '^[A-Za-z]:\\') {
+  Write-Host "NG: -Directory はこの PC のドライブの絶対パスで指定してください: $Directory"
   exit 1
 }
+
+$Directory = [IO.Path]::GetFullPath($Directory)
 
 $sidType = [Security.Principal.SecurityIdentifier]
 $user = if ($ServerUser) {
@@ -80,8 +83,41 @@ foreach ($target in $targets) {
       (Get-AccountName $rule.IdentityReference), $rule.FileSystemRights)
   }
 }
+# 親を差し替えられる相手は、自分で読める置き場を作り、次に作られる鍵を読める。
+# TrustedInstaller は Windows のもの。S-1-15- はアプリのサンドボックスの識別子で、
+# そのアプリを動かすユーザー自身の許可も要るため、ほかのユーザーには何も許さない。
+$above = $allowed + 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+$change = 0x40 -bor 0x40000 -bor 0x80000 -bor 0x10000000
+for ($item = Get-Item -LiteralPath $Directory -Force; $item; $item = $item.Parent) {
+  if ($item.Parent -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    $bad++
+    Write-Host "$($item.FullName)`n  NG リンクです。実体のパスを指定してください"
+  }
+  if ($item.FullName -eq (Get-Item -LiteralPath $Directory -Force).FullName) { continue }
+  Write-Host "$($item.FullName)（差し替えの許可だけ）"
+  # ドライブの直下そのものは消せない。
+  $mask = if ($item.Parent) { $change -bor 0x10000 } else { $change }
+  $acl = Get-Acl -LiteralPath $item.FullName
+  $found = @()
+  $owner = $acl.GetOwner($sidType)
+  if ($above -notcontains $owner.Value) { $found += "所有者 $(Get-AccountName $owner)" }
+  $found += @($acl.GetAccessRules($true, $true, $sidType) | Where-Object {
+      $_.AccessControlType -eq 'Allow' -and
+      -not ($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+      ([int]$_.FileSystemRights -band $mask) -and
+      $_.IdentityReference.Value -notlike 'S-1-15-*' -and
+      $above -notcontains $_.IdentityReference.Value
+    } | ForEach-Object { "$(Get-AccountName $_.IdentityReference): $($_.FileSystemRights)" })
+  if ($found) {
+    $bad += $found.Count
+    $found | ForEach-Object { Write-Host "  NG $_" }
+  } else {
+    Write-Host '  OK'
+  }
+}
+
 if ($bad) {
-  Write-Host "不合格: 許していない相手が $bad 件あります"
+  Write-Host "不合格: NG が $bad 件あります"
   exit 1
 }
-Write-Host '合格: 検査先のフォルダーと鍵のファイルの許可は、server のユーザー・SYSTEM・Administrators だけです'
+Write-Host '合格: 鍵を読み書きできる、または置き場を差し替えられるのは、server のユーザー・SYSTEM・Administrators だけです'
