@@ -74,6 +74,8 @@ I8an の共通認証 ACK の役割判定は `crates/scada-host/src/shared_identi
 
 [I8x の立会い試験](../project/i8-acceptance.md) は `scripts/i8-acceptance/desktop.mjs --attended`。通知領域からの再表示を `server/desktop_acceptance.rs` が検出してから `dual.mjs` が発報を要求する。通常の `--tray` は自動復元する。
 
+[Hub の公開設定と新方式のキーの受入](../project/hub-publication-acceptance.md) は `scripts/hub-publication-acceptance.mjs` から起動する。`server/desktop_acceptance.rs` の `hub_publication` が、試験専用のフォルダーにキーを置いて Editor と Runtime を起動する。
+
 [I8w の切替保留](../project/i8-acceptance.md) は `scripts/i8-acceptance/desktop.mjs --pending` から起動する。`desktop.rs` が `recovery.rs` のループバック中継を使い、起動時の通信断と復旧を切り替える。
 
 [I8v の認証情報と通信断中の資格破棄](../project/i8-acceptance.md) は `scripts/i8-acceptance/privacy.mjs` と `privacy.test.mjs`。実画面は `desktop.mjs` の共有 Runtime と `--editors` で確認する。

@@ -296,3 +296,114 @@ fn editor() {
         },
     );
 }
+
+/// The read key and the Hub record of the publication acceptance, kept in
+/// its own folder so that Editor and Runtime, two processes, share them. The
+/// Windows credential store is never used.
+struct FolderStore(PathBuf);
+
+impl FolderStore {
+    fn keys(&self) -> std::collections::BTreeMap<String, String> {
+        match fs::read(self.0.join("keys.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    fn write_keys(&self, keys: &std::collections::BTreeMap<String, String>) {
+        fs::write(self.0.join("keys.json"), serde_json::to_vec(keys).unwrap()).unwrap();
+    }
+}
+
+impl scada_host::KeyStore for FolderStore {
+    fn get(&self, account: &str) -> banto_hub_bootstrap::Result<Option<String>> {
+        Ok(self.keys().remove(account))
+    }
+
+    fn set(&self, account: &str, secret: &str) -> banto_hub_bootstrap::Result<()> {
+        let mut keys = self.keys();
+        keys.insert(account.to_owned(), secret.to_owned());
+        self.write_keys(&keys);
+        Ok(())
+    }
+
+    fn delete(&self, account: &str) -> banto_hub_bootstrap::Result<()> {
+        let mut keys = self.keys();
+        keys.remove(account);
+        self.write_keys(&keys);
+        Ok(())
+    }
+}
+
+impl banto_hub_bootstrap::BootstrapState for FolderStore {
+    fn load(&self) -> banto_hub_bootstrap::Result<Option<banto_hub_bootstrap::HubRecord>> {
+        match fs::read(self.0.join("record.json")) {
+            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes).unwrap())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    fn save(&self, record: &banto_hub_bootstrap::HubRecord) -> banto_hub_bootstrap::Result<()> {
+        fs::write(
+            self.0.join("record.json"),
+            serde_json::to_vec(record).unwrap(),
+        )
+        .unwrap();
+        Ok(())
+    }
+
+    fn clear(&self) -> banto_hub_bootstrap::Result<()> {
+        let _ = fs::remove_file(self.0.join("record.json"));
+        Ok(())
+    }
+}
+
+/// Editor or Runtime (`HUB_ACCEPT_MODE`) against a separate local-admin Hub.
+#[test]
+#[ignore = "requires scripts/hub-publication-acceptance.mjs and an isolated Hub"]
+fn hub_publication() {
+    let root = PathBuf::from(std::env::var_os("HUB_ACCEPT").unwrap());
+    let dir = scada_host::local_data_dir().unwrap();
+    assert_eq!(dir, root.join("temp-scada"));
+    assert_eq!(
+        PathBuf::from(std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").unwrap()),
+        root.join("wv")
+    );
+    let project = root.join("hub.project.json");
+    let mode = match std::env::var("HUB_ACCEPT_MODE").unwrap().as_str() {
+        "editor" => AppMode::Editor,
+        "runtime" => AppMode::Runtime {
+            project_path: project.clone(),
+        },
+        other => panic!("unknown mode {other}"),
+    };
+    let hub = move || {
+        let keys: Arc<dyn scada_host::KeyStore> = Arc::new(FolderStore(root.clone()));
+        let bootstrap = scada_host::Bootstrapper::new(
+            "temp-scada",
+            scada_host::local_installation_id()?,
+            keys.clone(),
+            Arc::new(FolderStore(root)),
+        );
+        Ok((bootstrap, keys))
+    };
+    crate::run_desktop(
+        tauri::Builder::default()
+            .any_thread()
+            .manage(crate::project::FixtureProject(project)),
+        mode,
+        hub,
+        move |auth| {
+            ServerHost::launch_advertising(
+                Ok(dir),
+                Arc::new(MemoryKeyStore::default()),
+                Arc::new(MemoryAlarmKeys::default()),
+                0,
+                None,
+                auth.auth_host(),
+            )
+        },
+    );
+}
