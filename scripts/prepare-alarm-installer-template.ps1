@@ -42,7 +42,7 @@ $staged = @'
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
   {{#each resources_dirs}}
-    CreateDirectory "$PLUGINSDIR\{{this}}"
+    CreateDirectory "$PLUGINSDIR\\{{this}}"
   {{/each}}
   {{#each resources}}
     File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
