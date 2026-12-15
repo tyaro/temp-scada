@@ -7,6 +7,9 @@
 //! handshake, before a byte of HTTP is sent, so a wrong server never sees a
 //! terminal key, a subscription or a write (`certificate_mismatch`).
 //!
+//! A browser cannot pin: it asks for the server by name and gets the
+//! certificate of `browser_tls.rs` instead.
+//!
 //! Every TLS config here uses the aws-lc-rs provider explicitly: the
 //! workspace builds rustls with both aws-lc-rs and ring, so no process
 //! default can be relied on.
@@ -21,6 +24,8 @@ use std::sync::Arc;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{aws_lc_rs, CryptoProvider};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
+use rustls::server::{ClientHello, ResolvesServerCert};
+use rustls::sign::CertifiedKey;
 use rustls::{CertificateError, DigitallySignedStruct, SignatureScheme};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
@@ -177,7 +182,9 @@ impl ServerIdentity {
             decode_hex(&file.private_key).ok_or_else(|| corrupt("private key".into()))?;
         let identity = Self::new(certificate, private_key);
         // A pair that does not belong together is as unusable as a torn file.
-        identity.server_config().map_err(|e| corrupt(e.message))?;
+        identity
+            .server_config(None)
+            .map_err(|e| corrupt(e.message))?;
         Ok(Some(identity))
     }
 
@@ -233,23 +240,49 @@ impl ServerIdentity {
         self.fingerprint
     }
 
-    /// The TLS config of the LAN listener (TLS 1.2 and 1.3, HTTP/1.1).
-    pub(crate) fn server_config(&self) -> Result<Arc<rustls::ServerConfig>, ServerError> {
+    /// The TLS config of the LAN listener (TLS 1.2 and 1.3, HTTP/1.1). A
+    /// client that asks for the name of `browser` gets that certificate;
+    /// every other one, the native terminals included, gets this identity.
+    pub(crate) fn server_config(
+        &self,
+        browser: Option<(String, Arc<CertifiedKey>)>,
+    ) -> Result<Arc<rustls::ServerConfig>, ServerError> {
+        let unusable = |e: rustls::Error| {
+            ServerError::new(
+                ErrorCode::Internal,
+                format!("cannot use the certificate: {e}"),
+            )
+        };
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(self.private_key.clone()));
+        let pinned = CertifiedKey::from_der(vec![self.certificate.clone()], key, &provider())
+            .map_err(unusable)?;
         let mut config = rustls::ServerConfig::builder_with_provider(provider())
             .with_safe_default_protocol_versions()
-            .and_then(|b| {
-                b.with_no_client_auth()
-                    .with_single_cert(vec![self.certificate.clone()], key)
-            })
-            .map_err(|e| {
-                ServerError::new(
-                    ErrorCode::Internal,
-                    format!("cannot use the certificate: {e}"),
-                )
-            })?;
+            .map_err(unusable)?
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(CertificateByName {
+                pinned: Arc::new(pinned),
+                browser,
+            }));
         config.alpn_protocols = vec![ALPN_HTTP1.to_vec()];
         Ok(Arc::new(config))
+    }
+}
+
+#[derive(Debug)]
+struct CertificateByName {
+    pinned: Arc<CertifiedKey>,
+    browser: Option<(String, Arc<CertifiedKey>)>,
+}
+
+impl ResolvesServerCert for CertificateByName {
+    fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        let browser = self.browser.as_ref().filter(|(host, _)| {
+            hello
+                .server_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case(host))
+        });
+        Some(Arc::clone(browser.map_or(&self.pinned, |(_, key)| key)))
     }
 }
 
@@ -385,7 +418,7 @@ pub(crate) fn certificate_mismatch(base: &impl fmt::Display) -> ServerError {
     )
 }
 
-fn encode_hex(bytes: &[u8]) -> String {
+pub(crate) fn encode_hex(bytes: &[u8]) -> String {
     use fmt::Write;
     let mut text = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -394,7 +427,7 @@ fn encode_hex(bytes: &[u8]) -> String {
     text
 }
 
-fn decode_hex(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn decode_hex(text: &str) -> Option<Vec<u8>> {
     if !text.len().is_multiple_of(2) || !text.is_ascii() {
         return None;
     }

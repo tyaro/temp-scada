@@ -808,7 +808,7 @@ async fn another_certificate_mid_way_drops_the_pairing() {
     let (first, second) = (TempDir::new("cert-a"), TempDir::new("cert-b"));
     let a = ServerIdentity::replace(&first.0).unwrap();
     let b = ServerIdentity::replace(&second.0).unwrap();
-    let config = Arc::new(Mutex::new(a.server_config().unwrap()));
+    let config = Arc::new(Mutex::new(a.server_config(None).unwrap()));
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("https://{}", tcp.local_addr().unwrap());
     let fake = Fake::new(
@@ -836,7 +836,7 @@ async fn another_certificate_mid_way_drops_the_pairing() {
         PairingPhase::Comparing
     );
 
-    *config.lock().unwrap() = b.server_config().unwrap();
+    *config.lock().unwrap() = b.server_config(None).unwrap();
     let read = pairings.state().await.unwrap();
     assert_eq!(read.phase, PairingPhase::Failed);
     assert_eq!(read.error.unwrap().code, ErrorCode::CertificateMismatch);

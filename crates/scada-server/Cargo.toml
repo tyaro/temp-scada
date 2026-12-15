@@ -29,6 +29,8 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "=0.10.9"
+# The validity dates of the browser certificates (`browser_tls.rs`); rcgen's type.
+time = { version = "0.3", default-features = false, features = ["std"] }
 tokio.workspace = true
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 tokio-tungstenite = "0.29"
