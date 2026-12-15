@@ -24,7 +24,8 @@
     "@tauri-apps/api": "^2.12.1",
     "ajv": "8.20.0",
     "fflate": "0.8.3",
-    "svelte": "5.57.2"
+    "svelte": "5.57.2",
+    "uqr": "0.1.3"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.1",

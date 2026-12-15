@@ -363,14 +363,88 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
     assert_eq!(status(&webview)["lan"]["certificateFingerprint"], second);
     assert!(a_app.state::<ServerHost>().lan_serving());
 
+    // The browser's entry: its URL by name, and the CA certificate (only) to
+    // install. A new CA leaves the terminals' certificate alone.
+    let browser = || status(&webview)["lan"]["browser"].clone();
+    let shown = browser();
+    let port = url.rsplit_once(':').unwrap().1;
+    let page = shown["url"].as_str().unwrap();
+    assert!(page.starts_with("https://scada-"), "{shown}");
+    assert!(page.ends_with(&format!(".local:{port}/browser")), "{shown}");
+    let file = dir.0.join("exported-ca.cer");
+    let meanwhile = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stuck = std::sync::Arc::new(std::sync::Mutex::new(()));
+    let writing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    a_app.manage(crate::server::FixtureCertificate {
+        file: file.clone(),
+        regenerate_meanwhile: meanwhile.clone(),
+        stuck: stuck.clone(),
+        writing: writing.clone(),
+    });
+    let export = || invoke(&webview, "server_browser_ca_export", json!({})).unwrap();
+    let saved = export();
+    assert_eq!(saved["status"], json!("saved"));
+    assert_eq!(saved["fileName"], json!("exported-ca.cer"));
+    assert_eq!(saved["caFingerprint"], shown["caFingerprint"]);
+    let on_disk = || scada_server::CertificateFingerprint::of(&std::fs::read(&file).unwrap());
+    assert_eq!(json!(on_disk()), shown["caFingerprint"]);
+
+    let third = invoke(&webview, "server_browser_ca_regenerate", json!({})).unwrap();
+    assert_ne!(third, shown["caFingerprint"]);
+    expect_event(&events, "the new browser CA");
+    assert_eq!(browser()["caFingerprint"], third);
+    assert_eq!(browser()["url"], shown["url"]);
+    assert_eq!(status(&webview)["lan"]["certificateFingerprint"], second);
+    export();
+    assert_eq!(json!(on_disk()), third);
+
+    // A CA made while the dialog was open: nothing is written as if current.
+    meanwhile.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(export(), json!({"status": "changed"}));
+    assert_eq!(json!(on_disk()), third);
+    meanwhile.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(export()["caFingerprint"], browser()["caFingerprint"]);
+    // A place that does not answer holds up a new CA only, not the server.
+    let relaxed = std::sync::atomic::Ordering::Relaxed;
+    let current = browser()["caFingerprint"].clone();
+    writing.store(false, relaxed);
+    let held = stuck.lock().unwrap();
+    std::thread::scope(|scope| {
+        let exporting = scope.spawn(export);
+        wait_until(|| writing.load(relaxed), "the export writes");
+        let regenerating =
+            scope.spawn(|| invoke(&webview, "server_browser_ca_regenerate", json!({})).unwrap());
+        for enabled in [false, true] {
+            let setting = json!({"enabled": enabled, "address": "127.0.0.1", "port": 0});
+            invoke(&webview, "server_lan_set", json!({"setting": setting})).unwrap();
+        }
+        assert!(!exporting.is_finished() && !regenerating.is_finished());
+        assert_eq!(browser()["caFingerprint"], current);
+        drop(held);
+        assert_eq!(exporting.join().unwrap()["caFingerprint"], current);
+        let new = regenerating.join().unwrap();
+        assert_ne!(new, current);
+        assert_eq!(browser()["caFingerprint"], new);
+    });
+    assert_eq!(json!(on_disk()), current);
+    while events.try_recv().is_ok() {}
+    // The chosen place's failure is told apart from the server's store.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert_eq!(export()["status"], json!("write_failed"));
+
     let off = json!({"setting": {"enabled": false, "address": "127.0.0.1", "port": 0}});
     assert_eq!(invoke(&webview, "server_lan_set", off), Ok(json!({})));
     expect_event(&events, "disabling the LAN");
     assert!(!a_app.state::<ServerHost>().lan_serving());
+    // The browser CA is still shown: it stays trusted where it was installed.
     let lan = status(&webview)["lan"].clone();
+    let ca = lan["browser"].clone();
+    assert!(ca["caFingerprint"].is_string(), "{lan}");
+    assert!(ca.get("url").is_none(), "{lan}");
     assert_eq!(
         lan,
-        json!({"enabled": false, "address": "127.0.0.1", "port": 0})
+        json!({"enabled": false, "address": "127.0.0.1", "port": 0, "browser": ca})
     );
     tauri::async_runtime::block_on(a_app.state::<ServerHost>().stop());
 
@@ -394,6 +468,8 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
         ),
         ("server_lan_set", on.clone()),
         ("server_lan_certificate_regenerate", json!({})),
+        ("server_browser_ca_export", json!({})),
+        ("server_browser_ca_regenerate", json!({})),
     ] {
         let refused = invoke(&shared, command, args).unwrap_err();
         assert_eq!(refused["code"], json!("not_embedded"), "{command}");
@@ -410,6 +486,8 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
         ),
         ("server_lan_set", on),
         ("server_lan_certificate_regenerate", json!({})),
+        ("server_browser_ca_export", json!({})),
+        ("server_browser_ca_regenerate", json!({})),
     ] {
         let refused = invoke(&runtime, command, args).unwrap_err();
         assert_eq!(refused, json!("editorOnly"), "{command}");

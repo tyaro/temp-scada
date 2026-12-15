@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { Modal } from "@banto/ui";
+  import BrowserAccessSection from "./BrowserAccessSection.svelte";
   import BrowserModeSection from "./BrowserModeSection.svelte";
   import IdentityPreview from "./IdentityPreview.svelte";
   import ServerLanSection from "./ServerLanSection.svelte";
@@ -431,6 +432,13 @@
         {open}
         lan={status.lan}
         phase={server?.phase}
+        {settings}
+        {onrefresh}
+      />
+      <BrowserAccessSection
+        {open}
+        lan={status.lan}
+        operational={server?.phase === "operational"}
         {settings}
         {onrefresh}
       />

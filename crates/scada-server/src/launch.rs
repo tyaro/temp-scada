@@ -19,6 +19,7 @@ use crate::alarm_server::mirror::ProvisionalGateStatus;
 use crate::alarm_server::relay::AlarmServerStatus;
 use crate::alarm_setting::{AlarmKeyStore, AlarmSettingView, AlarmSource};
 use crate::api::StatusResponse;
+use crate::browser_tls::BrowserAccess;
 use crate::client::ServerClient;
 use crate::core::{ServerConfig, ServerCore};
 use crate::error::{ErrorCode, ServerError};
@@ -490,6 +491,30 @@ pub struct LanStatus {
     /// ([`EmbeddedHost::set_advertise`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub advertise: Option<AdvertiseStatus>,
+    /// How a browser reaches and checks this server (design §6), once the
+    /// browser CA was made. Also while the LAN is off: the computers that
+    /// installed the CA's certificate go on trusting it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser: Option<LanBrowser>,
+}
+
+/// The browser's entry of the LAN listener. Either the CA's fingerprint and
+/// expiry, or `error` when browsers get no certificate they can trust (the
+/// native terminals are served all the same).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanBrowser {
+    /// The page to open, while listening. By name only: the certificate is
+    /// not valid for the address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ca_fingerprint: Option<CertificateFingerprint>,
+    /// Seconds since the Unix epoch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ca_not_after: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<ServerError>,
 }
 
 /// What a change of the LAN setting did ([`EmbeddedHost::set_lan_listen`]).
@@ -813,6 +838,40 @@ impl EmbeddedHost {
         Ok(fingerprint)
     }
 
+    /// What a browser's computer needs to trust the server: the CA
+    /// certificate to export, never its key.
+    pub fn browser_access(&self) -> Result<Option<BrowserAccess>, ServerError> {
+        self.embedded()?.browser_access()
+    }
+
+    /// Makes a new browser CA (an operation of the server's terminal):
+    /// [`ServerCore::regenerate_browser_ca`].
+    pub fn regenerate_browser_ca(&self) -> Result<BrowserAccess, ServerError> {
+        self.embedded()?.regenerate_browser_ca()
+    }
+
+    fn lan_browser(&self, core: &ServerCore) -> Option<LanBrowser> {
+        match core.browser_access() {
+            Ok(None) => None,
+            Ok(Some(access)) => Some(LanBrowser {
+                url: self
+                    .lan_listener
+                    .as_ref()
+                    .and_then(|l| l.url().rsplit_once(':'))
+                    .map(|(_, port)| format!("https://{}:{port}/browser", access.host)),
+                ca_fingerprint: Some(access.ca_fingerprint),
+                ca_not_after: Some(access.ca_not_after),
+                error: None,
+            }),
+            Err(error) => Some(LanBrowser {
+                url: None,
+                ca_fingerprint: None,
+                ca_not_after: None,
+                error: Some(error),
+            }),
+        }
+    }
+
     /// The LAN listener's view, on the server's terminal.
     fn lan_status(&self, core: &ServerCore) -> LanStatus {
         let (setting, mut listen_error) = match core.lan_listen() {
@@ -843,6 +902,7 @@ impl EmbeddedHost {
                     .map(Advertiser::status)
                     .unwrap_or_else(AdvertiseStatus::not_listening)
             }),
+            browser: self.lan_browser(core),
         }
     }
 

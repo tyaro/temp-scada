@@ -753,3 +753,52 @@ async fn a_change_of_the_advertisement_is_told_once_per_change() {
     }
     host.stop();
 }
+
+/// Design §6: the status tells how a browser reaches the server by name; an
+/// unusable browser CA is told there and does not stop the LAN listener.
+#[tokio::test]
+async fn the_status_shows_the_browsers_entry() {
+    let dir = TempProfile::new();
+    let plain = server_terminal(&dir).await;
+    assert_eq!(plain.status().await.lan.unwrap().browser, None);
+    drop(plain);
+    let dir = TempProfile::new();
+    let (mut host, applied) = lan_server_terminal(&dir).await;
+    let browser = host.status().await.lan.unwrap().browser.unwrap();
+    let access = host.browser_access().unwrap().unwrap();
+    let url = applied.url.unwrap();
+    let port = url.rsplit_once(':').unwrap().1;
+    assert_eq!(
+        browser.url,
+        Some(format!("https://{}:{port}/browser", access.host))
+    );
+    assert_eq!(browser.ca_fingerprint, Some(access.ca_fingerprint));
+    assert_eq!(browser.ca_not_after, Some(access.ca_not_after));
+    assert_eq!(browser.error, None);
+    host.stop();
+    drop(host);
+
+    let ca = paths(&dir).profile_dir.join(scada_server::BROWSER_CA_FILE);
+    std::fs::write(&ca, "{").unwrap();
+    let host = server_terminal(&dir).await;
+    let lan = host.status().await.lan.unwrap();
+    assert!(lan.url.is_some() && lan.listen_error.is_none(), "{lan:?}");
+    let browser = lan.browser.unwrap();
+    assert_eq!(browser.error.unwrap().code, ErrorCode::ProfileCorrupt);
+    assert_eq!((browser.url, browser.ca_fingerprint), (None, None));
+    let access = host.regenerate_browser_ca().unwrap();
+    let browser = host.status().await.lan.unwrap().browser.unwrap();
+    assert_eq!(browser.ca_fingerprint, Some(access.ca_fingerprint));
+    assert!(browser.url.is_some() && browser.error.is_none());
+
+    // Off: no page to open, but the CA is still trusted where installed.
+    let mut host = host;
+    let off = LanListen {
+        enabled: false,
+        ..LanListen::default()
+    };
+    host.set_lan_listen(off).await.unwrap();
+    let browser = host.status().await.lan.unwrap().browser.unwrap();
+    assert_eq!(browser.url, None);
+    assert_eq!(browser.ca_fingerprint, Some(access.ca_fingerprint));
+}

@@ -154,8 +154,8 @@ pub use ids::{AlarmConnectionId, InstanceId, PairingId, RelayId, ServiceId, TagI
 pub use lan::{LanListen, DEFAULT_LAN_PORT, LAN_LISTEN_FILE};
 pub use launch::{
     load_connection_setting, plan_launch, save_connection_setting, ConnectionMode,
-    ConnectionSetting, EmbeddedHost, HoldReason, HostPaths, LanApplied, LanStatus, LaunchPlan,
-    NoServiceHost, ServiceProbe, ServiceState, SharedTarget, TerminalServerState,
+    ConnectionSetting, EmbeddedHost, HoldReason, HostPaths, LanApplied, LanBrowser, LanStatus,
+    LaunchPlan, NoServiceHost, ServiceProbe, ServiceState, SharedTarget, TerminalServerState,
     TerminalServerStatus, CONFIGURED_MARKER, CONNECTION_FILE, NOT_CONNECTED,
 };
 pub use link::{

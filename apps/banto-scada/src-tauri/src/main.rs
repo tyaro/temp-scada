@@ -662,6 +662,8 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             server::server_lan_set,
             server::server_browser_mode,
             server::server_lan_certificate_regenerate,
+            server::server_browser_ca_export,
+            server::server_browser_ca_regenerate,
             server::server_alarm_setting_get,
             server::server_alarm_server_save,
             server::server_alarm_server_remove,

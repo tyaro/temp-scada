@@ -53,6 +53,10 @@
 //!   [`STATUS_CHANGED_EVENT`]; `not_embedded` on a shared terminal,
 //!   `auth_unavailable` outside the commissioning phase.
 //!
+//! - `server_browser_ca_export` / `server_browser_ca_regenerate` (Editor
+//!   only): save the browser CA's certificate (never its key) where the user
+//!   says, and make a new CA. The same errors as the two above.
+//!
 //! S9b-5b: the terminal's writes go through this server ([`ServerHost::relay`]),
 //! and the server's Hub writer is the write key the server's terminal keeps
 //! ([`ServerHost::set_hub_writer`], given by `operation`).
@@ -81,17 +85,18 @@ mod desktop_acceptance;
 use scada_host::operation_write::{HubQuery, NoServer, WriteRelay};
 use scada_server::{
     load_connection_setting, AdvertiseSetup, AlarmKeyStore, AlarmServerStatus, AlarmSettingView,
-    AlarmSource, CertificateFingerprint, ConnectionMode, ConnectionSetting, EmbeddedHost,
-    HostPaths, HubReader, HubWriter, LanApplied, LanListen, NoServiceHost, PairingCancel,
-    PairingId, PairingView, PendingPairing, ServerError, ServiceId, SharedKeys, TagoutState,
-    TerminalClient, TerminalId, TerminalInfo, TerminalPairings, TerminalServerState,
+    AlarmSource, BrowserAccess, CertificateFingerprint, ConnectionMode, ConnectionSetting,
+    EmbeddedHost, ErrorCode, HostPaths, HubReader, HubWriter, LanApplied, LanListen, NoServiceHost,
+    PairingCancel, PairingId, PairingView, PendingPairing, ServerError, ServiceId, SharedKeys,
+    TagoutState, TerminalClient, TerminalId, TerminalInfo, TerminalPairings, TerminalServerState,
     TerminalServerStatus, WindowsAlarmKeys, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
 };
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 use tokio::sync::RwLock;
 
 use crate::app_mode::{AppMode, Guarded};
@@ -113,6 +118,10 @@ pub struct ServerHost {
     /// This terminal's pairing and the storing of its key and setting
     /// (段階 3 A2); `None` without a data directory.
     pairings: Option<TerminalPairings>,
+    /// Between an export writing the browser CA's certificate and a new CA.
+    /// Apart from `host`: the chosen place may not answer (a network drive),
+    /// and nothing else of the server waits for it. Taken before `host`.
+    browser_ca: tokio::sync::Mutex<()>,
 }
 
 impl ServerHost {
@@ -228,6 +237,7 @@ impl ServerHost {
                     terminal_dir: Some(dir),
                     unavailable: None,
                     applied: Default::default(),
+                    browser_ca: Default::default(),
                     pairings: Some(pairings),
                 }
             }
@@ -237,6 +247,7 @@ impl ServerHost {
                 unavailable: Some(reason),
                 lan_serving: AtomicBool::new(false),
                 applied: Default::default(),
+                browser_ca: Default::default(),
                 pairings: None,
             },
         }
@@ -909,6 +920,139 @@ pub async fn server_lan_certificate_regenerate<R: Runtime>(
     };
     let _ = app.emit(STATUS_CHANGED_EVENT, ());
     Ok(fingerprint)
+}
+
+/// Where a test saves the CA certificate instead of the dialog's answer,
+/// and whether a new CA is made while the dialog is open.
+#[cfg(test)]
+pub(crate) struct FixtureCertificate {
+    pub file: std::path::PathBuf,
+    pub regenerate_meanwhile: Arc<AtomicBool>,
+    /// Held by the test: the chosen place does not answer.
+    pub stuck: Arc<std::sync::Mutex<()>>,
+    pub writing: Arc<AtomicBool>,
+}
+
+async fn pick_certificate_file<R: Runtime>(
+    window: &WebviewWindow<R>,
+    name: &str,
+) -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    if let Some(fixture) = window.try_state::<FixtureCertificate>() {
+        if fixture.regenerate_meanwhile.load(Ordering::Relaxed) {
+            let server = window.state::<ServerHost>();
+            let host = server.host.read().await;
+            host.as_ref().unwrap().regenerate_browser_ca().unwrap();
+        }
+        return Some(fixture.file.clone());
+    }
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(window)
+        .set_title("認証局の証明書を保存")
+        .set_file_name(name)
+        .add_filter("証明書", &["cer"])
+        .save_file(move |path| {
+            let _ = sender.send(path);
+        });
+    receiver.await.ok().flatten()?.into_path().ok()
+}
+
+fn current_browser_access(
+    server: &ServerHost,
+    host: Option<&EmbeddedHost>,
+) -> Result<BrowserAccess, Guarded<ServerError>> {
+    let host = host.ok_or_else(|| guarded_host_error(server))?;
+    host.browser_access()
+        .map_err(Guarded::Inner)?
+        .ok_or_else(|| {
+            Guarded::Inner(ServerError::new(
+                ErrorCode::InvalidSetting,
+                "there is no browser CA until the LAN listener runs",
+            ))
+        })
+}
+
+/// Saves the browser CA's certificate (DER) where the user says, to install
+/// on the browsers' computers. Answers `{"status": "saved", "fileName",
+/// "caFingerprint"}` with the fingerprint of what was written,
+/// `{"status": "cancelled"}`, `{"status": "changed"}` when a new CA was made
+/// while the dialog was open (nothing is written), or `{"status":
+/// "write_failed", "message"}` for the chosen file; an error is the server's.
+#[tauri::command]
+pub async fn server_browser_ca_export<R: Runtime>(
+    window: WebviewWindow<R>,
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+) -> Result<serde_json::Value, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let asked = {
+        let host = server.host.read().await;
+        current_browser_access(&server, host.as_ref())?
+    };
+    // The host is not held while the dialog is open.
+    let name = format!("{}-ca.cer", asked.host.trim_end_matches(".local"));
+    let Some(path) = pick_certificate_file(&window, &name).await else {
+        return Ok(serde_json::json!({"status": "cancelled"}));
+    };
+    // Until the file is written, so what is said to be saved is the current
+    // one. The host is held only to read the certificate.
+    let _writing = server.browser_ca.lock().await;
+    let access = {
+        let host = server.host.read().await;
+        current_browser_access(&server, host.as_ref())?
+    };
+    if access.ca_fingerprint != asked.ca_fingerprint {
+        return Ok(serde_json::json!({"status": "changed"}));
+    }
+    #[cfg(test)]
+    let fixture = window
+        .try_state::<FixtureCertificate>()
+        .map(|f| (Arc::clone(&f.stuck), Arc::clone(&f.writing)));
+    let (file, certificate) = (path.clone(), access.ca_certificate);
+    let written = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(test)]
+        let _stuck = fixture.as_ref().map(|(stuck, writing)| {
+            writing.store(true, Ordering::Relaxed);
+            stuck.lock().unwrap()
+        });
+        std::fs::write(file, certificate)
+    })
+    .await
+    .map_err(|e| Guarded::Inner(ServerError::new(ErrorCode::Internal, e.to_string())))?;
+    if let Err(error) = written {
+        return Ok(serde_json::json!({
+            "status": "write_failed",
+            "message": error.to_string(),
+        }));
+    }
+    Ok(serde_json::json!({
+        "status": "saved",
+        "fileName": path.file_name().map(|n| n.to_string_lossy()),
+        "caFingerprint": access.ca_fingerprint,
+    }))
+}
+
+/// Makes a new browser CA and returns its fingerprint. The browsers refuse
+/// the server until the new certificate is installed on their computers.
+#[tauri::command]
+pub async fn server_browser_ca_regenerate<R: Runtime>(
+    app: AppHandle<R>,
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+) -> Result<CertificateFingerprint, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let access = {
+        // Not while an export writes the certificate.
+        let _writing = server.browser_ca.lock().await;
+        let host = server.host.read().await;
+        let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+        host.regenerate_browser_ca().map_err(Guarded::Inner)?
+    };
+    let _ = app.emit(STATUS_CHANGED_EVENT, ());
+    Ok(access.ca_fingerprint)
 }
 
 /// The alarm server's connection setting and the alarm source of the

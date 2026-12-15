@@ -22,6 +22,9 @@ async function mockHost(page: Page, initial: Status) {
       let nextId = 0;
       const host = {
         browserMode: "loginRequired",
+        /** The person closed the save dialog of the CA certificate. */
+        exportCancelled: false,
+        exportAnswer: null as unknown,
         status: initial as Record<string, unknown>,
         terminals: [] as Record<string, unknown>[],
         relayRecords: [] as Record<string, unknown>[],
@@ -228,6 +231,33 @@ async function mockHost(page: Page, initial: Status) {
                 };
                 setTimeout(() => host.emit());
                 return fingerprint;
+              }
+              case "server_browser_ca_export":
+                host.calls.push([command, null]);
+                if (host.exportCancelled) return { status: "cancelled" };
+                if (host.exportAnswer) return host.exportAnswer;
+                return {
+                  status: "saved",
+                  fileName: "scada-0a1b2c3d-ca.cer",
+                  caFingerprint: (host.status.lan as any).browser.caFingerprint,
+                };
+              case "server_browser_ca_regenerate": {
+                host.calls.push([command, null]);
+                const caFingerprint = host.fingerprint();
+                const lan = host.status.lan as Record<string, any>;
+                host.status = {
+                  ...host.status,
+                  lan: {
+                    ...lan,
+                    browser: {
+                      url: "https://scada-0a1b2c3d.local:8740/browser",
+                      caNotAfter: 4102444800,
+                      caFingerprint,
+                    },
+                  },
+                };
+                setTimeout(() => host.emit());
+                return caFingerprint;
               }
               case "server_alarm_setting_get":
                 return structuredClone(host.alarmSetting);
@@ -736,6 +766,151 @@ test("the server terminal listens on the LAN, shows the fingerprint and regenera
   );
   await expect(lan.locator("[data-server-lan-save]")).toBeDisabled();
   await expect(lan.locator("[data-server-lan-regenerate]")).toHaveCount(0);
+});
+
+test("the server terminal tells how a browser reaches it, saves the CA certificate and makes a new CA after confirming (設計 §6)", async ({
+  page,
+}) => {
+  const url = "https://scada-0a1b2c3d.local:8740/browser";
+  const lan = {
+    enabled: true,
+    address: "0.0.0.0",
+    port: 8740,
+    url: "https://0.0.0.0:8740",
+    certificateFingerprint: fingerprintOf(90),
+    advertise: { state: "advertising", interfaces: 1 },
+  };
+  await mockHost(page, {
+    ...embedded,
+    lan: {
+      ...lan,
+      browser: {
+        url,
+        caFingerprint: fingerprintOf(91),
+        caNotAfter: 4102444800,
+      },
+    },
+  });
+  await page.locator(".app-header [data-server-entry]").click();
+  const entry = page.locator("[data-server-browser-access]");
+  await expect(entry.locator("[data-server-browser-url]")).toHaveText(url);
+  await expect(entry.locator("[data-server-browser-qr]")).toBeVisible();
+  await expect(
+    entry.locator("[data-server-browser-ca-fingerprint]"),
+  ).toHaveText(fingerprintOf(91));
+  await expect(
+    entry.locator("[data-server-browser-ca-acceptance]"),
+  ).toContainText("信頼ストア");
+  await expect(entry.locator("[data-server-browser-name-issue]")).toHaveCount(
+    0,
+  );
+
+  // A closed dialog says nothing; a saved file says which certificate it is.
+  const exported = entry.locator("[data-server-browser-ca-exported]");
+  await page.evaluate(() => {
+    (window as any).__serverHost.exportCancelled = true;
+  });
+  await entry.locator("[data-server-browser-ca-export]").click();
+  await expect(entry.locator("[data-server-browser-ca-export]")).toBeEnabled();
+  await expect(exported).toHaveCount(0);
+  await page.evaluate(() => {
+    (window as any).__serverHost.exportCancelled = false;
+  });
+  await entry.locator("[data-server-browser-ca-export]").click();
+  await expect(exported).toContainText("scada-0a1b2c3d-ca.cer");
+  await expect(exported).toContainText(fingerprintOf(91));
+
+  // Nothing is said to be saved when a new CA was made meanwhile.
+  await page.evaluate(() => {
+    (window as any).__serverHost.exportAnswer = { status: "changed" };
+  });
+  await entry.locator("[data-server-browser-ca-export]").click();
+  await expect(entry.locator("[data-server-browser-ca-error]")).toContainText(
+    "保存していません",
+  );
+  await expect(exported).toHaveCount(0);
+
+  // A new CA asks first, and the file saved before no longer counts.
+  await entry.locator("[data-server-browser-ca-regenerate]").click();
+  await expect(entry.locator("[data-server-browser-ca-confirm]")).toContainText(
+    "新しい証明書を入れ直すまで接続できません",
+  );
+  expect((await calls(page)).map(([c]) => c)).not.toContain(
+    "server_browser_ca_regenerate",
+  );
+  await entry.locator("[data-server-browser-ca-regenerate-yes]").click();
+  await expect(
+    entry.locator("[data-server-browser-ca-fingerprint]"),
+  ).toHaveText(fingerprintOf(1));
+  await expect(
+    entry.locator("[data-server-browser-ca-regenerated]"),
+  ).toBeVisible();
+  await expect(exported).toHaveCount(0);
+
+  // An unusable CA is told without a URL to open or a certificate to save.
+  await page.evaluate((lan) => {
+    const host = (window as any).__serverHost;
+    host.status = {
+      ...host.status,
+      lan: {
+        ...lan,
+        browser: { error: { code: "profile_corrupt", message: "format" } },
+      },
+    };
+    host.emit();
+  }, lan);
+  await expect(entry.locator("[data-server-browser-ca-issue]")).toContainText(
+    "ほかの端末の接続には影響しません",
+  );
+  // Certificates installed before stay on their computers.
+  await expect(
+    entry.locator("[data-server-browser-ca-acceptance]"),
+  ).toBeVisible();
+  await expect(entry.locator("[data-server-browser-url]")).toHaveCount(0);
+  await expect(entry.locator("[data-server-browser-qr]")).toHaveCount(0);
+  await expect(entry.locator("[data-server-browser-ca-export]")).toHaveCount(0);
+  await expect(
+    entry.locator("[data-server-browser-ca-regenerate]"),
+  ).toBeVisible();
+
+  // In operation there is no button, and the section says why.
+  await expect(
+    entry.locator("[data-server-browser-ca-operational]"),
+  ).toHaveCount(0);
+  await page.evaluate(() => {
+    const host = (window as any).__serverHost;
+    host.status = {
+      ...host.status,
+      server: { ...host.status.server, phase: "operational" },
+    };
+    host.emit();
+  });
+  await expect(
+    entry.locator("[data-server-browser-ca-operational]"),
+  ).toContainText("運用のフェーズでは認証局を作り直せません");
+  await expect(
+    entry.locator("[data-server-browser-ca-regenerate]"),
+  ).toHaveCount(0);
+
+  // The LAN off: no page to open, but the warning stays with the CA.
+  await page.evaluate((caFingerprint) => {
+    const host = (window as any).__serverHost;
+    host.status = {
+      ...host.status,
+      lan: {
+        enabled: false,
+        address: "0.0.0.0",
+        port: 8740,
+        browser: { caFingerprint, caNotAfter: 4102444800 },
+      },
+    };
+    host.emit();
+  }, fingerprintOf(91));
+  await expect(entry).toContainText("LAN の待ち受けを始めると");
+  await expect(
+    entry.locator("[data-server-browser-ca-acceptance]"),
+  ).toBeVisible();
+  await expect(entry.locator("[data-server-browser-qr]")).toHaveCount(0);
 });
 
 test("an unreadable certificate can be regenerated from the screen after confirming (#498)", async ({

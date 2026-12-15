@@ -83,6 +83,8 @@
     "allow-server-browser-mode",
     "allow-server-lan-set",
     "allow-server-lan-certificate-regenerate",
+    "allow-server-browser-ca-export",
+    "allow-server-browser-ca-regenerate",
     "allow-server-alarm-setting-get",
     "allow-server-alarm-server-save",
     "allow-server-alarm-server-remove",

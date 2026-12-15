@@ -139,7 +139,9 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // P6b-5a).
     // I8d: offline identity preview (Editor only).
     // The embedded browser mode setting is Editor only.
-    assert_eq!(listed.len(), 128);
+    // So are the browser CA's 2 (`server_browser_ca_export`,
+    // `server_browser_ca_regenerate`).
+    assert_eq!(listed.len(), 130);
     // 段階 3 A5: the enrollment code's commands are neither listed nor
     // handled; a shared terminal registers by a pairing only.
     for gone in ["server_register", "server_enrollment_code_issue"] {
@@ -474,6 +476,8 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
             json!({"setting": {"enabled": true, "address": "127.0.0.1", "port": 0}}),
         ),
         ("server_lan_certificate_regenerate", json!({})),
+        ("server_browser_ca_export", json!({})),
+        ("server_browser_ca_regenerate", json!({})),
         (
             "server_browser_mode",
             json!({"serviceId": "0190a0b0-0000-7000-8000-000000000001"}),
