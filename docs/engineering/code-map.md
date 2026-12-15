@@ -8,6 +8,8 @@
 
 ブラウザ運転の本体設定は `BrowserModeSection.svelte` → `server-status.ts` → Tauri の `server_browser_mode` → `scada-server/src/core.rs` と `browser_mode.rs`。HTTP 経由の変更は提供しない。保存の回帰は同モジュール、`server_tests.rs`、`e2e/native-server-terminals.spec.ts`。
 
+ブラウザ向けの認証局と証明書は `crates/scada-server/src/browser_tls.rs`。接続の名前による出し分けは `tls.rs`、保持と作り直しは `core.rs`（`browser_access`・`regenerate_browser_ca`）。回帰は同モジュールと `crates/scada-server/tests/browser_tls.rs`。
+
 警報ごとの ACK 設定は `designer/AlarmSettings.svelte` と `designer/forms/alarm-definition-form.ts` から編集する。復帰の状態遷移は `scada-alarm/src/engine.rs`、消音時の ACK 対象と確認者は `alarm-list/silence.ts`。端末用の `ackOnSilence` は `scada-server/src/alarm_server/sending.rs` で送信前に除く。回帰は `alarm-list.test.ts`、`e2e/alarm-settings.spec.ts`、`e2e/alarm-server-feed.spec.ts`、`scripts/i8-acceptance/definitions.rs`。
 
 [I8bh](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/reconnect.ps1 -Pending` で起動し、`shared-vm.ps1` が警報サービスを一時停止して起動し直す。保留中の案内は `provisional-gate.ts`、端末別の表示確認は `e2e/runtime-mode.spec.ts` と `desktop.mjs --pending` を参照。

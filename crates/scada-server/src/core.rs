@@ -4,8 +4,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use time::OffsetDateTime;
 use tokio::sync::{broadcast, watch};
 
+use crate::advertise::lan_host_name;
 use crate::alarm_server::client::{AlarmRelayed, AlarmServerTarget, AlarmSessionToken, ReadKey};
 use crate::alarm_server::mirror::{
     AlarmConnection, AlarmMirror, MirrorStatus, MirrorSubscription, MirrorTiming,
@@ -18,6 +20,7 @@ use crate::alarm_setting::{
 use crate::api::{
     ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse, WriterStatus,
 };
+use crate::browser_tls::{BrowserAccess, BrowserCa, BrowserLeaf};
 use crate::client::InProcessClient;
 use crate::error::{ErrorCode, ServerError};
 use crate::exclusive::ProfileLock;
@@ -172,6 +175,11 @@ struct LanState {
     identity: Option<ServerIdentity>,
     // Built from `identity` on the first LAN connection.
     tls: Option<Arc<rustls::ServerConfig>>,
+    browser_ca: Option<BrowserCa>,
+    // The browsers' certificate inside `tls`.
+    browser_leaf: Option<BrowserLeaf>,
+    // Why `tls` has none. The native terminals are served all the same.
+    browser_error: Option<ServerError>,
     closed: bool,
 }
 
@@ -778,6 +786,21 @@ impl ServerCore {
         self.shared.regenerate_lan_certificate()
     }
 
+    /// What a browser's computer needs to trust this server (design §6),
+    /// `None` before the LAN listener first ran. An unusable CA is an error
+    /// here only: the native terminals do not depend on it.
+    pub fn browser_access(&self) -> Result<Option<BrowserAccess>, ServerError> {
+        self.shared.browser_access()
+    }
+
+    /// Makes a new browser CA in place of the old one. Every LAN connection is
+    /// cut; browsers refuse the server until the new CA is installed on their
+    /// computers, while the native terminals reconnect by themselves.
+    /// Commissioning only, like [`Self::set_lan_listen`].
+    pub fn regenerate_browser_ca(&self) -> Result<BrowserAccess, ServerError> {
+        self.shared.regenerate_browser_ca()
+    }
+
     pub(crate) fn shared(&self) -> Arc<Shared> {
         Arc::clone(&self.shared)
     }
@@ -1240,6 +1263,50 @@ impl Shared {
         Ok(fingerprint)
     }
 
+    fn browser_leaf(
+        &self,
+        lan: &mut LanState,
+        now: OffsetDateTime,
+    ) -> Result<BrowserLeaf, ServerError> {
+        if lan.browser_ca.is_none() {
+            let host = lan_host_name(self.profile.service_id());
+            lan.browser_ca = Some(BrowserCa::load_or_create(self.profile.dir(), &host, now)?);
+        }
+        match &lan.browser_ca {
+            Some(ca) => ca.issue(now),
+            None => Err(ServerError::new(ErrorCode::Internal, "no browser CA")),
+        }
+    }
+
+    fn browser_access(&self) -> Result<Option<BrowserAccess>, ServerError> {
+        let mut lan = self.open_lan()?;
+        if let Some(error) = &lan.browser_error {
+            return Err(error.clone());
+        }
+        if lan.browser_ca.is_none() {
+            let host = lan_host_name(self.profile.service_id());
+            lan.browser_ca = BrowserCa::load(self.profile.dir(), &host)?;
+        }
+        Ok(lan.browser_ca.as_ref().map(BrowserCa::access))
+    }
+
+    fn regenerate_browser_ca(&self) -> Result<BrowserAccess, ServerError> {
+        self.commissioning_only()?;
+        let mut lan = self.open_lan()?;
+        lan.tls = None;
+        lan.browser_ca = None;
+        lan.browser_leaf = None;
+        lan.browser_error = None;
+        let host = lan_host_name(self.profile.service_id());
+        let ca = BrowserCa::replace(self.profile.dir(), &host, OffsetDateTime::now_utc())?;
+        let access = ca.access();
+        lan.browser_ca = Some(ca);
+        // Before the lock is released, as in `regenerate_lan_certificate`.
+        self.certificate_changes.send_modify(|n| *n += 1);
+        drop(lan);
+        Ok(access)
+    }
+
     /// The TLS config of a new LAN connection (the current certificate, made
     /// now if the profile has none) and a watcher of the certificate that
     /// has already seen this one: it changes when this certificate is
@@ -1255,13 +1322,31 @@ impl Shared {
         let mut lan = self.open_lan()?;
         let mut certificates = self.certificate_changes.subscribe();
         certificates.borrow_and_update();
+        let now = OffsetDateTime::now_utc();
         if let Some(tls) = &lan.tls {
-            return Ok((Arc::clone(tls), certificates));
+            if lan.browser_leaf.as_ref().is_none_or(|l| l.is_fresh(now)) {
+                return Ok((Arc::clone(tls), certificates));
+            }
         }
+        // A renewed browser certificate cuts nothing: the old one is still
+        // valid for the connections made with it.
+        let browser = match self.browser_leaf(&mut lan, now) {
+            Ok(leaf) => {
+                let key = Arc::clone(&leaf.key);
+                lan.browser_leaf = Some(leaf);
+                lan.browser_error = None;
+                Some((lan_host_name(self.profile.service_id()), key))
+            }
+            Err(error) => {
+                lan.browser_leaf = None;
+                lan.browser_error = Some(error);
+                None
+            }
+        };
         let tls = self
             .lan_identity(&mut lan, true)?
             .ok_or_else(|| ServerError::new(ErrorCode::Internal, "no LAN certificate"))?
-            .server_config()?;
+            .server_config(browser)?;
         lan.tls = Some(Arc::clone(&tls));
         Ok((tls, certificates))
     }

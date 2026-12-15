@@ -190,6 +190,20 @@ fn select_by(interfaces: &[NetInterface], address_ok: impl Fn(&IpAddr) -> bool) 
     }
 }
 
+/// The last 8 hex digits: the random part of the UUID v7 (its first digits are
+/// the time it was made, shared by servers made together).
+fn short_service_id(service_id: ServiceId) -> String {
+    let id = service_id.to_string();
+    let hex: Vec<char> = id.chars().filter(|c| *c != '-').collect();
+    hex[hex.len().saturating_sub(8)..].iter().collect()
+}
+
+/// The name the server is advertised under and its browser certificate is
+/// made for: `scada-<last 8 of serviceId>.local`.
+pub(crate) fn lan_host_name(service_id: ServiceId) -> String {
+    format!("scada-{}.local", short_service_id(service_id))
+}
+
 /// What is advertised: the instance, the mDNS host name, the listener's
 /// address and port, and the TXT.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,13 +224,10 @@ impl ServiceRecord {
     /// only: never the certificate's fingerprint or a key.
     pub fn new(service_id: ServiceId, name: &str, listen: IpAddr, port: u16) -> Self {
         let id = service_id.to_string();
-        // The last 8 hex digits: the random part of the UUID v7 (its first
-        // digits are the time it was made, shared by servers made together).
-        let hex: Vec<char> = id.chars().filter(|c| *c != '-').collect();
-        let short: String = hex[hex.len().saturating_sub(8)..].iter().collect();
+        let short = short_service_id(service_id);
         Self {
             instance: format!("scada-server-{short}"),
-            host: format!("scada-{short}.local."),
+            host: format!("{}.", lan_host_name(service_id)),
             listen,
             port,
             txt: vec![

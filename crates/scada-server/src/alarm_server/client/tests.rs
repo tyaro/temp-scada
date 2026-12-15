@@ -581,7 +581,7 @@ async fn a_wrong_pin_fails_before_any_request_reaches_the_server() {
     let router = fake.router();
     let listener = Tls {
         tcp,
-        config: identity.server_config().unwrap(),
+        config: identity.server_config(None).unwrap(),
     };
     tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
