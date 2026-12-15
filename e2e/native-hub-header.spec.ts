@@ -6,10 +6,16 @@ test("native Hub controls stay in the header and reveal connection details", asy
   await page.addInitScript(() => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", {
       value: {
-        invoke: async (command: string) => {
+        invoke: async (
+          command: string,
+          args?: { explicitReconnect?: boolean },
+        ) => {
           if (command === "hub_saved_endpoint") return "http://127.0.0.1:8722";
           if (command === "hub_connect")
-            return { state: "offline", cause: "test" };
+            return {
+              state: "offline",
+              cause: args?.explicitReconnect ? "explicit" : "startup",
+            };
           if (command === "hub_disconnect") return null;
           throw new Error(`Unexpected command: ${command}`);
         },
@@ -37,7 +43,13 @@ test("native Hub controls stay in the header and reveal connection details", asy
     "http://127.0.0.1:8722",
   );
   await expect(
-    page.getByRole("status").filter({ hasText: "Hub接続: offline / test" }),
+    page.getByRole("status").filter({ hasText: "Hub接続: offline / startup" }),
+  ).toBeVisible();
+  const connect = page.getByRole("button", { name: "接続", exact: true });
+  await expect(connect).toHaveAccessibleDescription(/公開済みの書込可能なタグ/);
+  await connect.click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Hub接続: offline / explicit" }),
   ).toBeVisible();
   await page.locator(".app-header").click({ position: { x: 800, y: 4 } });
   await expect(page.locator("#hub-endpoint")).toBeHidden();

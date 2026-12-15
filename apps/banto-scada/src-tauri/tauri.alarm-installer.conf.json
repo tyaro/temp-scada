@@ -1,0 +1,22 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"],
+    "resources": {
+      "installer/alarm-service.ps1": "alarm-package/alarm-service.ps1",
+      "target/alarm-installer/payload/alarm-package.json": "alarm-package/alarm-package.json",
+      "target/alarm-installer/payload/banto-alarm-server.exe": "alarm-package/banto-alarm-server.exe",
+      "target/alarm-installer/payload/banto-alarm-server.toml.example": "alarm-package/banto-alarm-server.toml.example"
+    },
+    "windows": {
+      "nsis": {
+        "compression": "zlib",
+        "installMode": "perMachine",
+        "template": "target/alarm-installer/installer.nsi",
+        "installerHooks": "installer/alarm-hooks.nsh",
+        "languages": ["Japanese", "English"]
+      }
+    }
+  }
+}

@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 base64 = "0.22"
-banto-hub-bootstrap = { git = "https://github.com/tyaro/banto-industrial.git", rev = "2fdca231d6775fd7c18e5c130edf332d3f82c1eb" }
+banto-hub-bootstrap = { git = "https://github.com/tyaro/banto-industrial.git", rev = "8021908af0ad7b73a0f013c9854aff4f8330987f" }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 banto-tagclient.workspace = true

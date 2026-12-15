@@ -210,6 +210,7 @@ async fn hub_connect(
     alarm: State<'_, alarm::AlarmState>,
     gate: State<'_, alarm_gate::ProvisionalGateState>,
     endpoint: String,
+    explicit_reconnect: Option<bool>,
 ) -> Result<HubStatus, String> {
     mode.require_editor()?;
     // Trying a Hub here does not give the server's reader the new record:
@@ -217,11 +218,15 @@ async fn hub_connect(
     // owner). It is applied at the next start, Runtime's Hub connection or
     // Editor's explicit application (`server_hub_apply`, PR-E2).
     reconnect(&state, &alarm, &gate, |bootstrap| async move {
-        bootstrap
-            .connect(&endpoint)
-            .await
-            .map(|connection| connection.status)
-            .map_err(|error| error.kind().as_str().to_owned())
+        let status = if explicit_reconnect == Some(true) {
+            bootstrap
+                .reconnect(&endpoint)
+                .await
+                .map(|connection| connection.status)
+        } else {
+            bootstrap.status().await
+        };
+        status.map_err(|error| error.kind().as_str().to_owned())
     })
     .await
 }
@@ -248,7 +253,7 @@ impl Serialize for RuntimeHubFailure {
 }
 
 /// `runtime_hub_connect`: connects with the saved endpoint and the saved key
-/// and never issues a key (`Bootstrapper::status`, not `connect`, which may
+/// and never issues a key (`Bootstrapper::status`, not `reconnect`, which may
 /// re-issue through the local-admin grant). The saved record and the
 /// keyring are left as they are. An unconfigured Hub or a key Runtime cannot
 /// renew (`notConfigured`, `authFailed`, `forbidden`, `needsPairing`) is
