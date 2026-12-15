@@ -248,32 +248,45 @@ impl BrowserCa {
                 "the browser CA has expired; make a new one and install it on the browsers",
             ));
         }
-        let failed = |e: rcgen::Error| internal("cannot make the browser certificate", e);
-        let mut params = CertificateParams::new(vec![name.to_owned()]).map_err(failed)?;
-        params.distinguished_name = DistinguishedName::new();
-        params.distinguished_name.push(DnType::CommonName, name);
-        params.not_before = now - Duration::days(BACKDATE_DAYS);
         let full = now + Duration::days(LEAF_DAYS);
-        params.not_after = full.min(self.not_after);
-        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
-        params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-        params.use_authority_key_identifier_extension = true;
-        let key = KeyPair::generate().map_err(failed)?;
-        let issuer_params = ca_params(&self.host, now);
-        let issuer = Issuer::from_params(&issuer_params, &self.key);
-        let leaf = params.signed_by(&key, &issuer).map_err(failed)?;
-        let renew_at = if params.not_after < full {
+        let not_after = full.min(self.not_after);
+        let key = sign_leaf(&ca_params(&self.host, now), &self.key, name, now, not_after)?;
+        let renew_at = if not_after < full {
             // Cut short by the CA: an earlier renewal would gain nothing.
-            params.not_after
+            not_after
         } else {
             full - Duration::days(RENEW_BEFORE_DAYS)
         };
         Ok(BrowserLeaf {
-            key: certified(vec![leaf.der().to_vec()], key.serialize_der())?,
-            not_before: params.not_before,
+            key,
+            not_before: now - Duration::days(BACKDATE_DAYS),
             renew_at,
         })
     }
+}
+
+/// A server certificate for `name`, signed by the CA of `ca` and `ca_key`.
+fn sign_leaf(
+    ca: &CertificateParams,
+    ca_key: &KeyPair,
+    name: &str,
+    now: OffsetDateTime,
+    not_after: OffsetDateTime,
+) -> Result<Arc<CertifiedKey>, ServerError> {
+    let failed = |e: rcgen::Error| internal("cannot make the browser certificate", e);
+    let mut params = CertificateParams::new(vec![name.to_owned()]).map_err(failed)?;
+    params.distinguished_name = DistinguishedName::new();
+    params.distinguished_name.push(DnType::CommonName, name);
+    params.not_before = now - Duration::days(BACKDATE_DAYS);
+    params.not_after = not_after;
+    params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    params.use_authority_key_identifier_extension = true;
+    let key = KeyPair::generate().map_err(failed)?;
+    let leaf = params
+        .signed_by(&key, &Issuer::from_params(ca, ca_key))
+        .map_err(failed)?;
+    certified(vec![leaf.der().to_vec()], key.serialize_der())
 }
 
 fn certified(chain: Vec<Vec<u8>>, key: Vec<u8>) -> Result<Arc<CertifiedKey>, ServerError> {
@@ -310,14 +323,18 @@ mod tests {
     }
 
     fn verify(ca: &BrowserCa, leaf: &BrowserLeaf, name: &str, at: OffsetDateTime) -> bool {
+        trusts(&ca.certificate, &leaf.key, name, at)
+    }
+
+    fn trusts(ca: &[u8], leaf: &CertifiedKey, name: &str, at: OffsetDateTime) -> bool {
         let mut roots = RootCertStore::empty();
-        roots.add(ca.certificate.clone().into()).unwrap();
+        roots.add(ca.to_vec().into()).unwrap();
         let at = std::time::Duration::from_secs(at.unix_timestamp() as u64);
         WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider())
             .build()
             .unwrap()
             .verify_server_cert(
-                &leaf.key.cert[0],
+                &leaf.cert[0],
                 &[],
                 &ServerName::try_from(name.to_owned()).unwrap(),
                 &[],
@@ -394,5 +411,147 @@ mod tests {
             assert_eq!(error.code, ErrorCode::ProfileCorrupt);
             assert_eq!(fs::read_to_string(&path).unwrap(), bad);
         }
+    }
+
+    /// Two test CAs for the acceptance of the name constraints in a real
+    /// browser (`docs/project/browser-terminal-acceptance.md` §3): one as the
+    /// server makes it, and a control without the constraints. A browser that
+    /// takes a name from the control and not from the first refuses it for the
+    /// constraints and nothing else. Short-lived; the keys are never written.
+    struct Kit {
+        host: String,
+        cas: Vec<KitCa>,
+        names: [String; 3],
+    }
+
+    struct KitCa {
+        label: &'static str,
+        certificate: Vec<u8>,
+        /// For each of `names`.
+        leaves: Vec<Arc<CertifiedKey>>,
+    }
+
+    const KIT_DAYS: i64 = 3;
+
+    fn kit(ip: &str, now: OffsetDateTime) -> Kit {
+        let id = uuid::Uuid::now_v7().simple().to_string();
+        let host = format!("scada-{}.local", &id[24..]);
+        let names = [host.clone(), "other.scada-kit.test".into(), ip.into()];
+        let not_after = now + Duration::days(KIT_DAYS);
+        let cas = ["limited", "control"].map(|label| {
+            let mut ca = ca_params(&host, now);
+            ca.not_after = not_after;
+            ca.distinguished_name = DistinguishedName::new();
+            ca.distinguished_name.push(
+                DnType::CommonName,
+                format!("Banto SCADA ACCEPTANCE TEST ({label}) {host}"),
+            );
+            if label == "control" {
+                ca.name_constraints = None;
+            }
+            let key = KeyPair::generate().unwrap();
+            let certificate = ca.self_signed(&key).unwrap().der().to_vec();
+            let leaves = names
+                .iter()
+                .map(|name| sign_leaf(&ca, &key, name, now, not_after).unwrap())
+                .collect();
+            KitCa {
+                label,
+                certificate,
+                leaves,
+            }
+        });
+        Kit {
+            host,
+            cas: cas.into(),
+            names,
+        }
+    }
+
+    #[test]
+    fn the_acceptance_kit_differs_by_the_constraints_only() {
+        let now = OffsetDateTime::now_utc();
+        let kit = kit("192.0.2.1", now);
+        for KitCa {
+            label,
+            certificate: ca,
+            leaves,
+        } in &kit.cas
+        {
+            for (name, leaf) in kit.names.iter().zip(leaves) {
+                let expected = *label == "control" || *name == kit.host;
+                assert_eq!(trusts(ca, leaf, name, now), expected, "{label} {name}");
+            }
+        }
+    }
+
+    /// Serves the kit until stopped (Ctrl+C) and writes the two CA
+    /// certificates to `SCADA_KIT_DIR`. `SCADA_KIT_IP` is this computer's IPv4
+    /// address the browser's computer reaches.
+    #[tokio::test]
+    #[ignore = "serves the browser acceptance kit until stopped"]
+    async fn serve_the_acceptance_kit() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = std::path::PathBuf::from(std::env::var("SCADA_KIT_DIR").expect("SCADA_KIT_DIR"));
+        let ip: Ipv4Addr = std::env::var("SCADA_KIT_IP")
+            .expect("SCADA_KIT_IP")
+            .parse()
+            .expect("an IPv4 address");
+        let kit = kit(&ip.to_string(), OffsetDateTime::now_utc());
+        fs::create_dir_all(&dir).unwrap();
+        println!("hosts: {ip} {} {}", kit.names[0], kit.names[1]);
+        let mut port = 9441;
+        for KitCa {
+            label,
+            certificate: ca,
+            leaves,
+        } in &kit.cas
+        {
+            let file = dir.join(format!("scada-kit-{label}.cer"));
+            fs::write(&file, ca).unwrap();
+            println!(
+                "{label}: {} {}",
+                file.display(),
+                encode_hex(&<sha2::Sha256 as sha2::Digest>::digest(ca),).to_uppercase()
+            );
+            for (name, leaf) in kit.names.iter().zip(leaves) {
+                let mut config = rustls::ServerConfig::builder_with_provider(provider())
+                    .with_safe_default_protocol_versions()
+                    .unwrap()
+                    .with_no_client_auth()
+                    .with_cert_resolver(Arc::new(rustls::sign::SingleCertAndKey::from(
+                        Arc::clone(leaf),
+                    )));
+                config.alpn_protocols = vec![b"http/1.1".to_vec()];
+                let tls = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+                let listener = tokio::net::TcpListener::bind((ip, port)).await.unwrap();
+                println!("  https://{name}:{port}/");
+                let body = format!("SCADA KIT {label} {name}");
+                tokio::spawn(async move {
+                    loop {
+                        let Ok((stream, _)) = listener.accept().await else {
+                            continue;
+                        };
+                        let (tls, body) = (tls.clone(), body.clone());
+                        tokio::spawn(async move {
+                            let Ok(mut stream) = tls.accept(stream).await else {
+                                return;
+                            };
+                            let mut request = [0u8; 4096];
+                            let _ = stream.read(&mut request).await;
+                            let answer = format!(
+                                "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: {}\r\ncache-control: no-store\r\nconnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = stream.write_all(answer.as_bytes()).await;
+                            let _ = stream.shutdown().await;
+                        });
+                    }
+                });
+                port += 1;
+            }
+        }
+        println!("Ctrl+C to stop; the keys are gone with it");
+        std::future::pending::<()>().await;
     }
 }
