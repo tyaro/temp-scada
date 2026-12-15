@@ -45,3 +45,5 @@ v5 の候補セットアップの SHA-256 は `C58F3FB69ED08F40B4AB060742AD29E05
 移行試験のチェックポイントを保存し、別のクリーン状態で Hub と同梱版を新規導入する。Hub は industrial `5ad770ea` の一体インストーラー、SCADA と警報サーバーは同梱版 v5（`dc87b507`、警報サーバー `a955fe21`）を使用する。`scripts/alarm-installer-hub-guest.ps1` は両セットアップを照合して導入し、試験管理者を対話入力で作成して Hub のループバック TLS を起動する。
 
 準備後に、ゲスト内で演算タグ `calc.I8.Trip` を作成して REST・WebSocket に公開する。専用キーと Hub 証明書の pin を同梱した警報サーバーに設定し、TLS と認証、タグ購読、SCADA の発報・復帰表示と履歴まで照合する。試験の資格は VM 内で発行し、操作記録に含めない。
+
+ロックダウン後の新規 SCADA プロファイルでは接続操作が `needsPairing` で止まり、Editor には発行済みキーの登録欄がない。試験ではそのゲストの Hub 管理者が SCADA 専用キーを発行し、SCADA を閉じて同じ Windows ユーザーから `alarm-installer-hub-pair-guest.ps1` を実行する。補助ツール `pair_isolated_hub.exe` は `scada_host::local_bootstrap` と既存 SDK の `adopt_manual_key` で接続を検証して資格情報ストアに保存し、カタログに `calc.I8.Trip` が現れることを照合する。キーは標準入力から渡す。SCADA 再起動後は上部の接続表示を確認する。
