@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Fresh', 'Cycle', 'Migration', 'MigrationResume')][string]$Phase,
+    [Parameter(Mandatory)][ValidateSet('Fresh', 'Cycle', 'GuiCycle', 'Migration', 'MigrationResume')][string]$Phase,
     [Parameter(Mandatory)][string]$ExpectedComputerName
 )
 
@@ -31,7 +31,11 @@ function Assert-Hash([string]$Path, [string]$Expected) {
 }
 
 function Start-Setup([string]$Path, [string[]]$Arguments) {
-    $process = Start-Process -FilePath $Path -ArgumentList $Arguments -WindowStyle Hidden -PassThru
+    $process = if ($Arguments.Count) {
+        Start-Process -FilePath $Path -ArgumentList $Arguments -WindowStyle Hidden -PassThru
+    } else {
+        Start-Process -FilePath $Path -PassThru
+    }
     if (!$process.WaitForExit(300000)) { throw 'Setup still running. Inspect the setup before retrying.' }
     $process.ExitCode
 }
@@ -61,6 +65,10 @@ function Install-Setup([string]$Role) {
     $name = "$Role-setup.exe"
     $file = Join-Path $PSScriptRoot $name
     Assert-Hash $file $manifest.setups.$Role
+    if ($Phase -eq 'GuiCycle' -and $Role -ne 'old') {
+        Write-Host "Finish and close the $Role setup window without launching SCADA."
+        return Start-Setup $file @()
+    }
     $setupArgs = if ($Role -eq 'old' -or $Phase -eq 'Fresh') { @('/S') } else { @('/S', '/UPDATE') }
     Start-Setup $file $setupArgs
 }
@@ -148,6 +156,10 @@ if ($Phase -eq 'Migration') {
     return
 }
 
+$scadaExe = Join-Path $scadaRoot 'banto-scada-desktop.exe'
+$scadaBefore = (Get-FileHash -LiteralPath $scadaExe).Hash
+$uninstallKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Banto SCADA'
+$scadaVersionBefore = (Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion
 if ((Install-Setup 'rollback-test') -eq 0) { throw 'The intentionally mismatched setup unexpectedly succeeded.' }
 $restoredPid = Assert-Ready $manifest.alarm.old
 if ($restoredPid -eq $initialPid) {
@@ -155,14 +167,26 @@ if ($restoredPid -eq $initialPid) {
 }
 Assert-Hash $cert $tlsHash
 Assert-Hash $config $configHash
-Write-Output 'PASS Cycle failed update restored the old executable, service, configuration and TLS certificate'
+Assert-Hash $scadaExe $scadaBefore
+if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion -ne $scadaVersionBefore) {
+    throw 'The failed alarm update changed the installed SCADA version.'
+}
+Write-Output "PASS $Phase failed update restored the alarm service and preserved the old SCADA installation"
 
 if ((Install-Setup 'candidate') -ne 0) { throw 'Candidate SCADA update failed.' }
 $null = Assert-Ready $manifest.alarm.candidate
+if ($Phase -eq 'GuiCycle') {
+    Assert-Hash $scadaExe $manifest.scadaCandidate.sha256
+    if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion -ne $manifest.scadaCandidate.version -or
+        $manifest.scadaCandidate.version -eq $scadaVersionBefore -or
+        $manifest.scadaCandidate.sha256 -eq $scadaBefore) {
+        throw 'The GUI update did not install a distinct SCADA version and executable.'
+    }
+}
 Assert-Hash $cert $tlsHash
 Assert-Hash $config $configHash
 if (!(Test-Path -LiteralPath $db) -or (Test-Path -LiteralPath "$alarm.previous") -or
     (Test-Path -LiteralPath (Join-Path $alarmRoot 'update-in-progress'))) {
     throw 'Database or update cleanup check failed.'
 }
-Write-Output 'PASS Cycle old-to-candidate update resumed the service with preserved database, configuration and TLS certificate'
+Write-Output "PASS $Phase old-to-candidate update resumed the service with preserved database, configuration and TLS certificate"

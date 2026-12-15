@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 $source = (Resolve-Path -LiteralPath $AlarmRelease).Path
 $app = (Resolve-Path -LiteralPath "$PSScriptRoot/../apps/banto-scada").Path
 $payload = Join-Path $app 'src-tauri/target/alarm-installer/payload'
+& "$PSScriptRoot/prepare-alarm-installer-template.ps1" -OutputDirectory (Split-Path -Parent $payload)
 $manifest = @{}
 foreach ($line in Get-Content -LiteralPath (Join-Path $source 'SHA256SUMS.txt')) {
     if (!$line.Trim()) { continue }

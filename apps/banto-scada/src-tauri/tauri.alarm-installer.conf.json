@@ -13,6 +13,7 @@
       "nsis": {
         "compression": "zlib",
         "installMode": "perMachine",
+        "template": "target/alarm-installer/installer.nsi",
         "installerHooks": "installer/alarm-hooks.nsh",
         "languages": ["Japanese", "English"]
       }
