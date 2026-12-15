@@ -36,6 +36,19 @@ if ($Directory -notmatch '^[A-Za-z]:\\') {
 
 $Directory = [IO.Path]::GetFullPath($Directory)
 
+# ネットワークや subst のドライブでは、実際の親のフォルダーと共有の許可が見えない。
+# 固定ディスクで、ボリュームがそのドライブ文字に直接付いているときだけ調べる。
+$drive = $Directory.Substring(0, 2)
+$kind = try { ([IO.DriveInfo]$drive).DriveType } catch { 'Unknown' }
+$volume = ''
+if ($kind -eq 'Fixed') {
+  $volume = "$(& "$env:SystemRoot\System32\mountvol.exe" "$drive\" /L)".Trim()
+}
+if ($volume -notmatch '^\\\\\?\\Volume\{[0-9a-fA-F-]+\}\\$') {
+  Write-Host "NG: $drive がこの PC の固定ディスクだと確かめられません（種別 $kind）。ネットワークや subst のドライブは調べられません"
+  exit 1
+}
+
 $sidType = [Security.Principal.SecurityIdentifier]
 $user = if ($ServerUser) {
   ([Security.Principal.NTAccount]$ServerUser).Translate($sidType).Value
