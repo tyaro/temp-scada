@@ -12,7 +12,7 @@ $payload = Join-Path $app 'src-tauri/target/alarm-installer/payload'
 $manifest = @{}
 foreach ($line in Get-Content -LiteralPath (Join-Path $source 'SHA256SUMS.txt')) {
     if (!$line.Trim()) { continue }
-    if ($line -notmatch '^([0-9a-fA-F]{64})\s+\*?([A-Za-z0-9_.-]+)$' -or $manifest.ContainsKey($Matches[2])) {
+    if ($line -notmatch '^([0-9a-fA-F]{64})\s+\*?([A-Za-z0-9_.+-]+)$' -or $manifest.ContainsKey($Matches[2])) {
         throw 'Invalid SHA256SUMS.txt.'
     }
     $manifest[$Matches[2]] = $Matches[1]
