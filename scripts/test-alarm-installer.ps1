@@ -83,6 +83,7 @@ try {
     Copy-Item -LiteralPath $source -Destination (Join-Path $kit 'alarm-service.ps1')
     Copy-Item -LiteralPath "$PSScriptRoot/alarm-installer-set-aside-guest.ps1" -Destination (Join-Path $kit 'verify-set-aside.ps1')
     Copy-Item -LiteralPath "$PSScriptRoot/alarm-installer-migration-guest.ps1" -Destination (Join-Path $kit 'verify-migration.ps1')
+    Copy-Item -LiteralPath "$PSScriptRoot/alarm-installer-db-guest.ps1" -Destination (Join-Path $kit 'verify-db.ps1')
     function Get-KitHash([string]$Name) { (Get-FileHash -LiteralPath (Join-Path $kit $Name)).Hash }
     $manifest = [pscustomobject]@{
         version = '1.0.0'
@@ -105,7 +106,8 @@ try {
     $missing = @(
         @('SetAside', 'verify-set-aside.ps1'), @('SetAsideBlocked', 'alarm-service.ps1'),
         @('SetAside', 'banto-alarm-server.exe'), @('SetAside', 'banto-alarm-server.toml.example'),
-        @('SetAside', 'old-setup.exe'), @('Migration', 'verify-migration.ps1'), @('VersionCycle', 'candidate-setup.exe')
+        @('SetAside', 'old-setup.exe'), @('Migration', 'verify-migration.ps1'), @('VersionCycle', 'candidate-setup.exe'),
+        @('Migration', 'verify-db.ps1'), @('VersionCycle', 'verify-db.ps1')
     )
     foreach ($case in $missing) {
         $path = Join-Path $kit $case[1]
@@ -121,7 +123,47 @@ try {
     Assert-InstallerResult 'The production worker changed. Review both fixture injection points.' (Get-KitError 'SetAside')
     $manifest.candidateVersion = $manifest.version
     Assert-InstallerResult 'Expected a candidate with a distinct alarm version and executable.' (Get-KitError 'VersionCycle')
+
+    # Check the update decision against real SQLite files, without a service.
+    . (Join-Path $kit 'verify-db.ps1')
+    $sentinel = 'marker'
+    function New-TestDb([string]$Path, [string[]]$Versions, [string]$Marker = 'marker', [string]$History = 'h1') {
+        [IO.File]::WriteAllBytes($Path, [byte[]]@())
+        $rows = ($Versions | ForEach-Object { "INSERT INTO _sqlx_migrations VALUES ($_);" }) -join ''
+        $null = [AlarmAcceptanceSqlite]::Query($Path, "CREATE TABLE _sqlx_migrations (version INTEGER); $rows" +
+            "CREATE TABLE acceptance_534_sentinel (value TEXT); INSERT INTO acceptance_534_sentinel VALUES ('$Marker');" +
+            "CREATE TABLE history (singleton INTEGER, history_id TEXT); INSERT INTO history VALUES (1, '$History');", $true)
+    }
+    function Get-UpdateResult([string]$Name) {
+        $root = Join-Path $kit $Name
+        try {
+            'applied:' + (@(Assert-UpdatedDb (Join-Path $root 'live.db') (Join-Path $root 'backups') @('earlier.sqlite3') '1,2' 'h1') -join ',')
+        } catch { $_.Exception.Message }
+    }
+    $cases = @(
+        @{ Name = 'none'; Live = 1, 2; Expected = 'applied:' }
+        @{ Name = 'none-earlier'; Live = 1, 2; Backups = @{ 'earlier.sqlite3' = 1, 2 }; Expected = 'applied:' }
+        @{ Name = 'none-backup'; Live = 1, 2; Backups = @{ 'new.sqlite3' = 1, 2 }; Expected = 'The update created a backup although*' }
+        @{ Name = 'none-lost'; Live = 1, 2; Marker = 'other'; Expected = 'Database contents or integrity did not match*' }
+        @{ Name = 'none-history'; Live = 1, 2; History = 'h2'; Expected = 'Database contents or integrity did not match*' }
+        @{ Name = 'apply'; Live = 1, 2, 3; Backups = @{ 'earlier.sqlite3' = @(1); 'new.sqlite3' = 1, 2 }; Expected = 'applied:3' }
+        @{ Name = 'apply-missing'; Live = 1, 2, 3; Backups = @{ 'earlier.sqlite3' = 1, 2 }; Expected = 'Expected one new backup before migration, found 0.' }
+        @{ Name = 'apply-late'; Live = 1, 2, 3; Backups = @{ 'new.sqlite3' = 1, 2, 3 }; Expected = 'Database contents or integrity did not match*' }
+        @{ Name = 'removed'; Live = @(1); Expected = 'The update removed a recorded migration.' }
+    )
+    foreach ($case in $cases) {
+        $backupRoot = Join-Path (Join-Path $kit $case.Name) 'backups'
+        $null = New-Item -ItemType Directory -Path $backupRoot -Force
+        $marker = if ($case.ContainsKey('Marker')) { $case.Marker } else { 'marker' }
+        $history = if ($case.ContainsKey('History')) { $case.History } else { 'h1' }
+        New-TestDb (Join-Path (Join-Path $kit $case.Name) 'live.db') $case.Live $marker $history
+        if ($case.ContainsKey('Backups')) {
+            foreach ($name in $case.Backups.Keys) { New-TestDb (Join-Path $backupRoot $name) $case.Backups[$name] }
+        }
+        $actual = Get-UpdateResult $case.Name
+        if ($actual -notlike $case.Expected) { throw "$($case.Name): expected '$($case.Expected)', got '$actual'." }
+    }
 } finally {
     Remove-Item -LiteralPath $kit -Recurse -Force
 }
-'PASS installer parsing, fingerprints, rollback decisions and kit preflight (38 checks)'
+'PASS installer parsing, fingerprints, rollback decisions, kit preflight and update DB decisions (49 checks)'
