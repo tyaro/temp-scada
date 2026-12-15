@@ -66,13 +66,21 @@ v5 の候補セットアップの SHA-256 は `C58F3FB69ED08F40B4AB060742AD29E05
 | `banto-alarm-server.toml.example` | 同じビルドの設定例                                                               |
 | `acceptance.json`                 | 版と、`setups.old`・`alarm.old`・`alarm.fixture`・`worker`・`example` の SHA-256 |
 
-`guest.ps1` は、どのフェーズでも旧版を導入する前にそのフェーズに要るファイルの有無とセットアップの SHA-256 を調べる。退避の試験では、試験資材の SHA-256 と、更新スクリプトに試験処理を挿入できることも調べる。不足や不一致があれば、VM を変更せずに止まる。移行試験の補助ファイルは `scripts/alarm-installer-migration-guest.ps1` を `verify-migration.ps1` として置く。この事前検査は下記の合格後に追加したもので、VM では未実行。
+`guest.ps1` は、どのフェーズでも旧版を導入する前にそのフェーズに要るファイルの有無とセットアップの SHA-256 を調べる。退避の試験では、試験資材の SHA-256 と、更新スクリプトに試験処理を挿入できることも調べる。不足や不一致があれば、VM を変更せずに止まる。移行試験には `scripts/alarm-installer-migration-guest.ps1` を `verify-migration.ps1` として置く。移行試験と `VersionCycle` には、DB の照合に使う `scripts/alarm-installer-db-guest.ps1` も `verify-db.ps1` として置く。この事前検査は下記の合格後に追加したもので、VM では未実行。
 
 試験キット `fb964549` は `temp-scada-B` で両フェーズに合格した。`SetAside` では候補 DB が同じ SHA-256 のまま退避され、旧サービスが別の DB を作成して再開した。`SetAsideBlocked` では更新と退避が失敗し、候補 DB と復旧マーカーが残り、旧サービスは停止を維持した。
 
 ## 警報サーバーの版が変わる正常更新
 
 公開済みの industrial alpha.6 と alpha.7 には警報サーバーのバイナリが含まれていない。隔離確認では、旧通常版 `e1db6098`（`0.3.0-alpha.7`）と `a955fe21` の静的リンク試験版（`0.3.0-alpha.7+update-test-fixture`）を使用する。このセットアップは更新時の期待版に試験版の実際の版を指定し、失敗を注入しない。`VersionCycle` はサービス PID が変わり、HTTP 応答が新しい版を示すことと、DB の控え、設定・TLS の保持を照合する。通常配布の新旧版による組み合わせは別途確認する。
+
+本体の更新スクリプトは、候補版に新しく当てる migration があるとき（または判定できないとき）だけ DB のバックアップを作る。`VersionCycle` は更新前の DB に印を入れ、更新前後の migration 一覧を比べて判定を分ける。
+
+- 増えた migration があるとき: 今回新しく作られたバックアップが 1 つだけあり、更新前の migration 一覧・印・履歴 ID を持つこと。
+- 増えていないとき: 新しいバックアップが無いこと。判定できずにバックアップを作った場合も、調べるために不合格とする。
+- どちらの場合も: 更新後の DB に印と履歴 ID が残り、SQLite の整合性検査に通ること。更新前の migration が消えていないこと。
+
+合格時の出力に、当てた migration の番号か、移行が不要だったことを出す。この判定は下記の合格後に入れたもので、VM では未実行。ローカルでは `scripts/test-alarm-installer.ps1` が実際の SQLite ファイルで両方の分岐と異常系を確認する。
 
 `VersionCycle` は `temp-scada-B` で合格した。旧版の新規導入と手動起動、HTTP 待受とサービス PID の一致を確認した。正常更新後は新しい PID でサービスが再開し、HTTP 応答が `0.3.0-alpha.7+update-test-fixture` に変わった。DB と更新前の DB バックアップが存在し、設定と TLS 証明書の SHA-256 は更新前と一致した。試験キットは `a2623cfb` と `f0e5b222` を使用した。
 

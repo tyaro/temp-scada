@@ -95,18 +95,18 @@ function Assert-Kit([string]$Root) {
             $manifest.alarm.candidate -eq $manifest.alarm.old)) {
         throw 'Expected a candidate with a distinct alarm version and executable.'
     }
-    $helper = switch ($Phase) {
-        { $_ -in 'Migration', 'MigrationResume' } { 'verify-migration.ps1', 'alarm-installer-migration-guest.ps1' }
-        { $_ -in 'SetAside', 'SetAsideBlocked' } { 'verify-set-aside.ps1', 'alarm-installer-set-aside-guest.ps1' }
-    }
-    if (!$helper) { return }
-    $helperPath = Join-Path $Root $helper[0]
-    if (!(Test-Path -LiteralPath $helperPath -PathType Leaf)) {
-        throw "The acceptance kit is missing $($helper[0]). Copy scripts/$($helper[1]) under that name."
+    $helpers = [ordered]@{}
+    if ($Phase -in 'Migration', 'MigrationResume') { $helpers['verify-migration.ps1'] = 'alarm-installer-migration-guest.ps1' }
+    if ($Phase -in 'Migration', 'MigrationResume', 'VersionCycle') { $helpers['verify-db.ps1'] = 'alarm-installer-db-guest.ps1' }
+    if ($Phase -in 'SetAside', 'SetAsideBlocked') { $helpers['verify-set-aside.ps1'] = 'alarm-installer-set-aside-guest.ps1' }
+    foreach ($name in $helpers.Keys) {
+        if (!(Test-Path -LiteralPath (Join-Path $Root $name) -PathType Leaf)) {
+            throw "The acceptance kit is missing $name. Copy scripts/$($helpers[$name]) under that name."
+        }
     }
     if ($Phase -in 'SetAside', 'SetAsideBlocked') {
         $kitPreflight = $true
-        . $helperPath
+        . (Join-Path $Root 'verify-set-aside.ps1')
     }
 }
 
@@ -203,17 +203,29 @@ if ($Phase -in @('SetAside', 'SetAsideBlocked')) {
 
 if ($Phase -eq 'VersionCycle') {
     $candidateVersion = $manifest.candidateVersion
+    . (Join-Path $PSScriptRoot 'verify-db.ps1')
+    $sentinel = Add-DbMarker
+    $initialPid = Assert-Ready $manifest.alarm.old
+    $originalMigrations = Read-Db $db $migrationQuery
+    $originalHistory = Read-Db $db $historyQuery
+    if (!$originalMigrations -or !$originalHistory) { throw 'Unexpected baseline schema.' }
+    Assert-Db $db $originalMigrations $originalHistory
+    $backups = Join-Path $dataRoot 'backups/alarm-server.db'
+    $previousBackups = @(Get-ChildItem -LiteralPath $backups -File -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty Name)
     if ((Install-Setup 'candidate') -ne 0) { throw 'Distinct-version update failed.' }
     $newPid = Assert-Ready $manifest.alarm.candidate $candidateVersion
     Assert-Hash $cert $tlsHash
     Assert-Hash $config $configHash
-    $backups = Join-Path $dataRoot 'backups/alarm-server.db'
-    if ($newPid -eq $initialPid -or !(Test-Path -LiteralPath $db -PathType Leaf) -or
-        !(Get-ChildItem -LiteralPath $backups -File -Filter '*.sqlite3') -or
+    if ($newPid -eq $initialPid -or
         (Test-Path -LiteralPath "$alarm.previous") -or (Test-Path -LiteralPath (Join-Path $alarmRoot 'update-in-progress'))) {
-        throw 'Service restart, migration backup or update cleanup check failed.'
+        throw 'Service restart or update cleanup check failed.'
     }
-    Write-Output "PASS $Phase alarm HTTP version changed from $($manifest.version) to $candidateVersion with DB backup and unchanged configuration/TLS"
+    $applied = @(Assert-UpdatedDb $db $backups $previousBackups $originalMigrations $originalHistory)
+    $dbResult = if ($applied.Count) {
+        "migrations $($applied -join ',') applied, old DB backed up"
+    } else { 'no migration needed, no backup created' }
+    Write-Output "PASS $Phase alarm HTTP version changed from $($manifest.version) to $candidateVersion; $dbResult; DB contents and configuration/TLS preserved"
     return
 }
 
