@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Fresh', 'Cycle', 'GuiCycle', 'Migration', 'MigrationResume')][string]$Phase,
+    [Parameter(Mandatory)]
+    [ValidateSet('Fresh', 'Cycle', 'GuiCycle', 'Migration', 'MigrationResume', 'SetAside', 'SetAsideBlocked')]
+    [string]$Phase,
     [Parameter(Mandatory)][string]$ExpectedComputerName
 )
 
@@ -153,6 +155,11 @@ if ($Phase -eq 'Fresh') {
 
 if ($Phase -eq 'Migration') {
     . (Join-Path $PSScriptRoot 'verify-migration.ps1')
+    return
+}
+
+if ($Phase -in @('SetAside', 'SetAsideBlocked')) {
+    . (Join-Path $PSScriptRoot 'verify-set-aside.ps1')
     return
 }
 
