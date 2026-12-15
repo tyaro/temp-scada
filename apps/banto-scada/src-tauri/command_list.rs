@@ -42,6 +42,8 @@ pub const EDITOR_ONLY: &[&str] = &[
     "server_browser_mode",
     "server_lan_set",
     "server_lan_certificate_regenerate",
+    "server_browser_ca_export",
+    "server_browser_ca_regenerate",
     "server_alarm_setting_get",
     "server_alarm_server_save",
     "server_alarm_server_remove",

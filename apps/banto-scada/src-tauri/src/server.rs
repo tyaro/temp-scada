@@ -53,6 +53,10 @@
 //!   [`STATUS_CHANGED_EVENT`]; `not_embedded` on a shared terminal,
 //!   `auth_unavailable` outside the commissioning phase.
 //!
+//! - `server_browser_ca_export` / `server_browser_ca_regenerate` (Editor
+//!   only): save the browser CA's certificate (never its key) where the user
+//!   says, and make a new CA. The same errors as the two above.
+//!
 //! S9b-5b: the terminal's writes go through this server ([`ServerHost::relay`]),
 //! and the server's Hub writer is the write key the server's terminal keeps
 //! ([`ServerHost::set_hub_writer`], given by `operation`).
@@ -82,16 +86,17 @@ use scada_host::operation_write::{HubQuery, NoServer, WriteRelay};
 use scada_server::{
     load_connection_setting, AdvertiseSetup, AlarmKeyStore, AlarmServerStatus, AlarmSettingView,
     AlarmSource, CertificateFingerprint, ConnectionMode, ConnectionSetting, EmbeddedHost,
-    HostPaths, HubReader, HubWriter, LanApplied, LanListen, NoServiceHost, PairingCancel,
-    PairingId, PairingView, PendingPairing, ServerError, ServiceId, SharedKeys, TagoutState,
-    TerminalClient, TerminalId, TerminalInfo, TerminalPairings, TerminalServerState,
+    ErrorCode, HostPaths, HubReader, HubWriter, LanApplied, LanListen, NoServiceHost,
+    PairingCancel, PairingId, PairingView, PendingPairing, ServerError, ServiceId, SharedKeys,
+    TagoutState, TerminalClient, TerminalId, TerminalInfo, TerminalPairings, TerminalServerState,
     TerminalServerStatus, WindowsAlarmKeys, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
 };
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 use tokio::sync::RwLock;
 
 use crate::app_mode::{AppMode, Guarded};
@@ -909,6 +914,91 @@ pub async fn server_lan_certificate_regenerate<R: Runtime>(
     };
     let _ = app.emit(STATUS_CHANGED_EVENT, ());
     Ok(fingerprint)
+}
+
+/// Where a test saves the CA certificate instead of the dialog's answer.
+#[cfg(test)]
+pub(crate) struct FixtureCertificate(pub std::path::PathBuf);
+
+async fn pick_certificate_file<R: Runtime>(
+    window: &WebviewWindow<R>,
+    name: &str,
+) -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    if let Some(file) = window.try_state::<FixtureCertificate>() {
+        return Some(file.0.clone());
+    }
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(window)
+        .set_title("認証局の証明書を保存")
+        .set_file_name(name)
+        .add_filter("証明書", &["cer"])
+        .save_file(move |path| {
+            let _ = sender.send(path);
+        });
+    receiver.await.ok().flatten()?.into_path().ok()
+}
+
+/// Saves the browser CA's certificate (DER) where the user says, to install
+/// on the browsers' computers. Answers `{"status": "saved", "fileName",
+/// "caFingerprint"}` with the fingerprint of what was written, or
+/// `{"status": "cancelled"}`.
+#[tauri::command]
+pub async fn server_browser_ca_export<R: Runtime>(
+    window: WebviewWindow<R>,
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+) -> Result<serde_json::Value, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let access = {
+        let host = server.host.read().await;
+        let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+        host.browser_access()
+            .map_err(Guarded::Inner)?
+            .ok_or_else(|| {
+                Guarded::Inner(ServerError::new(
+                    ErrorCode::InvalidSetting,
+                    "there is no browser CA until the LAN listener runs",
+                ))
+            })?
+    };
+    // The host is not held while the dialog is open.
+    let name = format!("{}-ca.cer", access.host.trim_end_matches(".local"));
+    let Some(path) = pick_certificate_file(&window, &name).await else {
+        return Ok(serde_json::json!({"status": "cancelled"}));
+    };
+    std::fs::write(&path, &access.ca_certificate).map_err(|e| {
+        Guarded::Inner(ServerError::new(
+            ErrorCode::StorageFailed,
+            format!("cannot write the certificate: {e}"),
+        ))
+    })?;
+    Ok(serde_json::json!({
+        "status": "saved",
+        "fileName": path.file_name().map(|n| n.to_string_lossy()),
+        "caFingerprint": access.ca_fingerprint,
+    }))
+}
+
+/// Makes a new browser CA and returns its fingerprint. The browsers refuse
+/// the server until the new certificate is installed on their computers.
+#[tauri::command]
+pub async fn server_browser_ca_regenerate<R: Runtime>(
+    app: AppHandle<R>,
+    mode: State<'_, AppMode>,
+    server: State<'_, ServerHost>,
+) -> Result<CertificateFingerprint, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let access = {
+        let host = server.host.read().await;
+        let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
+        host.regenerate_browser_ca().map_err(Guarded::Inner)?
+    };
+    let _ = app.emit(STATUS_CHANGED_EVENT, ());
+    Ok(access.ca_fingerprint)
 }
 
 /// The alarm server's connection setting and the alarm source of the

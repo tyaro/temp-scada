@@ -30,6 +30,9 @@ import {
   settingFromDraft,
   targetName,
   uptimeText,
+  browserCaErrorText,
+  browserCaExpiryText,
+  browserNameIssueText,
   isAllInterfaces,
   lanConnectUrl,
   lanCertificateUnreadable,
@@ -285,6 +288,8 @@ describe("the connection setting form", () => {
     const lan = { enabled: true, address: "0.0.0.0", port: 8740 };
     await host.setLan(lan);
     await host.regenerateCertificate();
+    await host.exportBrowserCa?.();
+    await host.regenerateBrowserCa?.();
     expect(calls).toEqual([
       [
         "server_connection_set",
@@ -299,7 +304,51 @@ describe("the connection setting form", () => {
       ],
       ["server_lan_set", { setting: lan }],
       ["server_lan_certificate_regenerate", undefined],
+      ["server_browser_ca_export", undefined],
+      ["server_browser_ca_regenerate", undefined],
     ]);
+  });
+});
+
+describe("the browsers' entry (設計 §6)", () => {
+  const lan: LanStatus = {
+    enabled: true,
+    address: "0.0.0.0",
+    port: 8740,
+    url: "https://0.0.0.0:8740",
+    browser: { url: "https://scada-0a1b2c3d.local:8740/browser" },
+  };
+
+  it("warns while the name is not known to be advertised", () => {
+    expect(
+      browserNameIssueText({
+        ...lan,
+        advertise: { state: "advertising", interfaces: 1 },
+      }),
+    ).toBeNull();
+    for (const state of ["public_only", "unconfirmed", "failed"] as const)
+      expect(browserNameIssueText({ ...lan, advertise: { state } })).toContain(
+        "開けないことがあります",
+      );
+    expect(browserNameIssueText({ ...lan, browser: undefined })).toBeNull();
+  });
+
+  it("tells the CA's expiry ahead of time", () => {
+    const now = Date.UTC(2026, 11, 16);
+    const inDays = (days: number) => now / 1000 + days * 86400;
+    expect(browserCaExpiryText(undefined, now)).toBeNull();
+    expect(browserCaExpiryText(inDays(3650), now)?.soon).toBe(false);
+    expect(browserCaExpiryText(inDays(100), now)?.text).toContain("近づいて");
+    expect(browserCaExpiryText(inDays(-1), now)?.text).toContain("期限切れ");
+  });
+
+  it("says what failed without blaming the other terminals", () => {
+    expect(browserCaErrorText("export", { code: "storage_failed" })).toContain(
+      "保存先",
+    );
+    expect(
+      browserCaErrorText("regenerate", { code: "auth_unavailable" }),
+    ).toContain("運用のフェーズ");
   });
 });
 

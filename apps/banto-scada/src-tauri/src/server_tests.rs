@@ -363,6 +363,33 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
     assert_eq!(status(&webview)["lan"]["certificateFingerprint"], second);
     assert!(a_app.state::<ServerHost>().lan_serving());
 
+    // The browser's entry: its URL by name, and the CA certificate (only) to
+    // install. A new CA leaves the terminals' certificate alone.
+    let browser = || status(&webview)["lan"]["browser"].clone();
+    let shown = browser();
+    let port = url.rsplit_once(':').unwrap().1;
+    let page = shown["url"].as_str().unwrap();
+    assert!(page.starts_with("https://scada-"), "{shown}");
+    assert!(page.ends_with(&format!(".local:{port}/browser")), "{shown}");
+    let file = dir.0.join("exported-ca.cer");
+    a_app.manage(crate::server::FixtureCertificate(file.clone()));
+    let export = || invoke(&webview, "server_browser_ca_export", json!({})).unwrap();
+    let saved = export();
+    assert_eq!(saved["status"], json!("saved"));
+    assert_eq!(saved["fileName"], json!("exported-ca.cer"));
+    assert_eq!(saved["caFingerprint"], shown["caFingerprint"]);
+    let on_disk = || scada_server::CertificateFingerprint::of(&std::fs::read(&file).unwrap());
+    assert_eq!(json!(on_disk()), shown["caFingerprint"]);
+
+    let third = invoke(&webview, "server_browser_ca_regenerate", json!({})).unwrap();
+    assert_ne!(third, shown["caFingerprint"]);
+    expect_event(&events, "the new browser CA");
+    assert_eq!(browser()["caFingerprint"], third);
+    assert_eq!(browser()["url"], shown["url"]);
+    assert_eq!(status(&webview)["lan"]["certificateFingerprint"], second);
+    export();
+    assert_eq!(json!(on_disk()), third);
+
     let off = json!({"setting": {"enabled": false, "address": "127.0.0.1", "port": 0}});
     assert_eq!(invoke(&webview, "server_lan_set", off), Ok(json!({})));
     expect_event(&events, "disabling the LAN");
@@ -394,6 +421,8 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
         ),
         ("server_lan_set", on.clone()),
         ("server_lan_certificate_regenerate", json!({})),
+        ("server_browser_ca_export", json!({})),
+        ("server_browser_ca_regenerate", json!({})),
     ] {
         let refused = invoke(&shared, command, args).unwrap_err();
         assert_eq!(refused["code"], json!("not_embedded"), "{command}");
@@ -410,6 +439,8 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
         ),
         ("server_lan_set", on),
         ("server_lan_certificate_regenerate", json!({})),
+        ("server_browser_ca_export", json!({})),
+        ("server_browser_ca_regenerate", json!({})),
     ] {
         let refused = invoke(&runtime, command, args).unwrap_err();
         assert_eq!(refused, json!("editorOnly"), "{command}");

@@ -100,7 +100,24 @@ export interface LanStatus extends LanListen {
   listenError?: { code: string; message: string };
   /** mDNS の広告（段階 2 D1）。host が広告しないときは無い。 */
   advertise?: LanAdvertise;
+  /** ブラウザの入口。有効で、認証局を作った後だけ（設計 §6）。 */
+  browser?: LanBrowser;
 }
+
+/** ブラウザの入口（Rust の `LanBrowser`）。`error` のときはほかの欄が無い。 */
+export interface LanBrowser {
+  /** 開く URL。待ち受け中だけ。証明書は名前にだけ有効で、IP アドレスは使えない。 */
+  url?: string;
+  caFingerprint?: string;
+  /** Unix 時刻（秒）。 */
+  caNotAfter?: number;
+  error?: { code: string; message: string };
+}
+
+/** `server_browser_ca_export` の答え。指紋は書いたファイルのもの。 */
+export type BrowserCaExport =
+  | { status: "cancelled" }
+  | { status: "saved"; fileName: string; caFingerprint: string };
 
 /** mDNS の広告の状態（Rust の `AdvertiseStatus`、段階 2 D1）。 */
 export interface LanAdvertise {
@@ -254,6 +271,10 @@ export interface ServerSettingsHost {
   setLan(setting: LanListen): Promise<LanApplied>;
   /** LAN の証明書を作り直し、新しい指紋を返す（server の端末）。 */
   regenerateCertificate(): Promise<string>;
+  /** 認証局の証明書（鍵は含まない）を、host の保存ダイアログで選んだ所に書く。 */
+  exportBrowserCa?(): Promise<BrowserCaExport>;
+  /** ブラウザ用の認証局を作り直し、新しい指紋を返す。 */
+  regenerateBrowserCa?(): Promise<string>;
   /** LAN の server の探索（共有の端末の接続の設定、段階 2 D2）。無ければ探さない。 */
   discovery?: DiscoveryHost;
   /** 防火壁の許可に要る情報と規則の有無（段階 2 D3、読むだけ）。無ければ出さない。 */
@@ -406,6 +427,8 @@ export function createServerSettingsHost(
     setLan: (setting) => invoke<LanApplied>("server_lan_set", { setting }),
     regenerateCertificate: () =>
       invoke<string>("server_lan_certificate_regenerate"),
+    exportBrowserCa: () => invoke<BrowserCaExport>("server_browser_ca_export"),
+    regenerateBrowserCa: () => invoke<string>("server_browser_ca_regenerate"),
     discovery: createDiscoveryHost(invoke),
     firewall: createFirewallHost(invoke),
     pairing: createPairingHost(invoke),
@@ -993,6 +1016,67 @@ export function lanOutcomeText(outcome: LanOutcome): string {
 /** 運用のフェーズでは変えられない（認証の再開まで、設計 §3 の 5）。 */
 export const LAN_OPERATIONAL =
   "運用のフェーズでは LAN の待ち受けと証明書を変えられません（認証の再開までは、開発・初期設定のフェーズでだけ変えられます）。";
+
+/** 名前の制約が効くかはブラウザと信頼ストアによる（設計 §6 の配備前の受入条件）。 */
+export const BROWSER_CA_ACCEPTANCE =
+  "この証明書を入れた PC は、この認証局を信頼します。使う OS・ブラウザで認証局の名前の制約が効くことと、server の鍵ファイルを読める人が限られていることを確かめるまで、運用の PC に入れないでください。";
+
+/** 広告していない間は、ブラウザの PC が URL の名前を引けない。 */
+export function browserNameIssueText(lan: LanStatus): string | null {
+  if (!lan.browser?.url || lan.browser.error) return null;
+  return lan.advertise?.state === "advertising"
+    ? null
+    : "この名前の広告を確かめられていないので、ブラウザの PC から URL を開けないことがあります。上の「mDNS の広告」を確かめてください。";
+}
+
+const CA_SOON_MS = 180 * 24 * 60 * 60 * 1000;
+
+/** 認証局の期限。入れ直しに手間がかかるので、半年前から知らせる。 */
+export function browserCaExpiryText(
+  notAfter: number | undefined,
+  now: number,
+): { text: string; soon: boolean } | null {
+  if (notAfter === undefined) return null;
+  const at = notAfter * 1000;
+  const day = new Date(at).toLocaleDateString("ja-JP");
+  if (at <= now)
+    return {
+      text: `${day}（期限切れ。認証局を作り直してください）`,
+      soon: true,
+    };
+  return at - now < CA_SOON_MS
+    ? {
+        text: `${day}（期限が近づいています。認証局の作り直しを計画してください）`,
+        soon: true,
+      }
+    : { text: day, soon: false };
+}
+
+/** `server_browser_ca_export`・`server_browser_ca_regenerate` の誤り。 */
+export function browserCaErrorText(
+  operation: "export" | "regenerate",
+  error: unknown,
+): string {
+  const code = errorCode(error);
+  const what =
+    operation === "export"
+      ? "証明書を保存できませんでした"
+      : "認証局を作り直せませんでした";
+  switch (code) {
+    case "auth_unavailable":
+      return `${what}。運用のフェーズでは認証局を変えられません。`;
+    case "profile_corrupt":
+      return `${what}。認証局のファイルを読めないか、期限が切れています。`;
+    case "storage_failed":
+      return operation === "export"
+        ? `${what}。保存先に書き込めるか確かめてください。`
+        : `${what}。server の置き場に書き込めません。`;
+    case "not_embedded":
+      return `${what}。この操作は server の端末で行います。`;
+    default:
+      return `${what}（${code || String(error)}）。`;
+  }
+}
 
 /** `server_lan_set`・`server_lan_certificate_regenerate` の誤り（何も変えていない）。 */
 export function lanErrorText(
