@@ -64,4 +64,64 @@ function Invoke-Checked {
     'SHA-256: ' + ((@('AB') * 32) -join ':')
 }
 Assert-InstallerResult ('ab' * 32) (Get-AlarmFingerprint 'fixture')
-'PASS installer parsing, fingerprints and rollback decisions (22 checks)'
+
+# Exercise the guest kit preflight without running any setup.
+Set-StrictMode -Version Latest
+$guestAst = [Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot/test-alarm-installer-guest.ps1", [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw ($errors | Out-String) }
+$guestFunctions = $guestAst.FindAll({
+    param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in 'Assert-Hash', 'Assert-Kit'
+}, $false)
+. ([scriptblock]::Create(($guestFunctions.Extent.Text -join "`n")))
+$kit = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $kit
+try {
+    foreach ($name in 'old-setup.exe', 'candidate-setup.exe', 'migration-fault-setup.exe', 'banto-alarm-server.exe', 'banto-alarm-server.toml.example') {
+        Set-Content -LiteralPath (Join-Path $kit $name) -Value $name -Encoding ascii
+    }
+    Copy-Item -LiteralPath $source -Destination (Join-Path $kit 'alarm-service.ps1')
+    Copy-Item -LiteralPath "$PSScriptRoot/alarm-installer-set-aside-guest.ps1" -Destination (Join-Path $kit 'verify-set-aside.ps1')
+    Copy-Item -LiteralPath "$PSScriptRoot/alarm-installer-migration-guest.ps1" -Destination (Join-Path $kit 'verify-migration.ps1')
+    function Get-KitHash([string]$Name) { (Get-FileHash -LiteralPath (Join-Path $kit $Name)).Hash }
+    $manifest = [pscustomobject]@{
+        version = '1.0.0'
+        candidateVersion = '1.0.1'
+        worker = Get-KitHash 'alarm-service.ps1'
+        example = Get-KitHash 'banto-alarm-server.toml.example'
+        alarm = [pscustomobject]@{ old = 'old'; candidate = 'new'; fixture = Get-KitHash 'banto-alarm-server.exe' }
+        setups = [pscustomobject]@{
+            old = Get-KitHash 'old-setup.exe'
+            candidate = Get-KitHash 'candidate-setup.exe'
+            'migration-fault' = Get-KitHash 'migration-fault-setup.exe'
+        }
+    }
+    function Get-KitError([string]$Phase) {
+        try { Assert-Kit $kit; '' } catch { $_.Exception.Message }
+    }
+    foreach ($phaseName in 'Fresh', 'Migration', 'MigrationResume', 'SetAside', 'SetAsideBlocked', 'VersionCycle') {
+        Assert-InstallerResult '' (Get-KitError $phaseName)
+    }
+    $missing = @(
+        @('SetAside', 'verify-set-aside.ps1'), @('SetAsideBlocked', 'alarm-service.ps1'),
+        @('SetAside', 'banto-alarm-server.exe'), @('SetAside', 'banto-alarm-server.toml.example'),
+        @('SetAside', 'old-setup.exe'), @('Migration', 'verify-migration.ps1'), @('VersionCycle', 'candidate-setup.exe')
+    )
+    foreach ($case in $missing) {
+        $path = Join-Path $kit $case[1]
+        Move-Item -LiteralPath $path -Destination "$path.away"
+        Assert-InstallerResult $true ((Get-KitError $case[0]).StartsWith("The acceptance kit is missing $($case[1])."))
+        Move-Item -LiteralPath "$path.away" -Destination $path
+    }
+    Add-Content -LiteralPath (Join-Path $kit 'banto-alarm-server.exe') -Value 'changed' -Encoding ascii
+    Assert-InstallerResult $true ((Get-KitError 'SetAside').StartsWith('SHA-256 mismatch:'))
+    $manifest.alarm.fixture = Get-KitHash 'banto-alarm-server.exe'
+    Set-Content -LiteralPath (Join-Path $kit 'alarm-service.ps1') -Value 'changed' -Encoding ascii
+    $manifest.worker = Get-KitHash 'alarm-service.ps1'
+    Assert-InstallerResult 'The production worker changed. Review both fixture injection points.' (Get-KitError 'SetAside')
+    $manifest.candidateVersion = $manifest.version
+    Assert-InstallerResult 'Expected a candidate with a distinct alarm version and executable.' (Get-KitError 'VersionCycle')
+} finally {
+    Remove-Item -LiteralPath $kit -Recurse -Force
+}
+'PASS installer parsing, fingerprints, rollback decisions and kit preflight (38 checks)'

@@ -54,6 +54,20 @@ v5 の候補セットアップの SHA-256 は `C58F3FB69ED08F40B4AB060742AD29E05
 
 試験専用の処理は、サービスを止めた直後に元の試験 DB と付随ファイルを同じデータ領域の控えへ移す。これにより停止後の検査は実際に `new-db` を返す。試験専用候補が新規 DB を作って起動した後、期待版の不一致で更新を失敗させる。`SetAside` は移行済み候補 DB と `backups/set-aside-*` 内の DB の SHA-256 一致、旧実行ファイルへの復帰、旧サービスによる新規 DB 作成と起動を照合する。`SetAsideBlocked` は Windows のファイル共有で退避時の DB の移動を実際に拒否させ、候補 DB の保持、更新失敗、復旧マーカーの保持、旧サービスが停止したままであることを照合する。
 
+キットには次のファイルを同じフォルダーに置く。名前が元と違うものがあるので、組み直すときは表のとおりに変える。
+
+| キット内の名前                    | 元のファイル                                                                     |
+| --------------------------------- | -------------------------------------------------------------------------------- |
+| `guest.ps1`                       | `scripts/test-alarm-installer-guest.ps1`                                         |
+| `verify-set-aside.ps1`            | `scripts/alarm-installer-set-aside-guest.ps1`                                    |
+| `alarm-service.ps1`               | `apps/banto-scada/src-tauri/installer/alarm-service.ps1`                         |
+| `old-setup.exe`                   | 旧版の警報サーバーを同梱したセットアップ                                         |
+| `banto-alarm-server.exe`          | `update-test-fixture` ビルドの警報サーバー                                       |
+| `banto-alarm-server.toml.example` | 同じビルドの設定例                                                               |
+| `acceptance.json`                 | 版と、`setups.old`・`alarm.old`・`alarm.fixture`・`worker`・`example` の SHA-256 |
+
+`guest.ps1` は、どのフェーズでも旧版を導入する前にそのフェーズに要るファイルの有無とセットアップの SHA-256 を調べる。退避の試験では、試験資材の SHA-256 と、更新スクリプトに試験処理を挿入できることも調べる。不足や不一致があれば、VM を変更せずに止まる。移行試験の補助ファイルは `scripts/alarm-installer-migration-guest.ps1` を `verify-migration.ps1` として置く。この事前検査は下記の合格後に追加したもので、VM では未実行。
+
 試験キット `fb964549` は `temp-scada-B` で両フェーズに合格した。`SetAside` では候補 DB が同じ SHA-256 のまま退避され、旧サービスが別の DB を作成して再開した。`SetAsideBlocked` では更新と退避が失敗し、候補 DB と復旧マーカーが残り、旧サービスは停止を維持した。
 
 ## 警報サーバーの版が変わる正常更新

@@ -75,6 +75,43 @@ function Install-Setup([string]$Role) {
     Start-Setup $file $setupArgs
 }
 
+# Check everything the phase needs before the first setup changes the guest.
+function Assert-Kit([string]$Root) {
+    $roles = switch ($Phase) {
+        'Fresh' { 'candidate' }
+        'Migration' { 'old', 'migration-fault' }
+        'MigrationResume' { 'migration-fault' }
+        'VersionCycle' { 'old', 'candidate' }
+        { $_ -in 'SetAside', 'SetAsideBlocked' } { 'old' }
+        default { 'old', 'rollback-test', 'candidate' }
+    }
+    foreach ($role in $roles) {
+        $setup = Join-Path $Root "$role-setup.exe"
+        if (!(Test-Path -LiteralPath $setup -PathType Leaf)) { throw "The acceptance kit is missing $role-setup.exe." }
+        Assert-Hash $setup $manifest.setups.$role
+    }
+    if ($Phase -eq 'VersionCycle' -and
+        (!$manifest.candidateVersion -or $manifest.candidateVersion -eq $manifest.version -or
+            $manifest.alarm.candidate -eq $manifest.alarm.old)) {
+        throw 'Expected a candidate with a distinct alarm version and executable.'
+    }
+    $helper = switch ($Phase) {
+        { $_ -in 'Migration', 'MigrationResume' } { 'verify-migration.ps1', 'alarm-installer-migration-guest.ps1' }
+        { $_ -in 'SetAside', 'SetAsideBlocked' } { 'verify-set-aside.ps1', 'alarm-installer-set-aside-guest.ps1' }
+    }
+    if (!$helper) { return }
+    $helperPath = Join-Path $Root $helper[0]
+    if (!(Test-Path -LiteralPath $helperPath -PathType Leaf)) {
+        throw "The acceptance kit is missing $($helper[0]). Copy scripts/$($helper[1]) under that name."
+    }
+    if ($Phase -in 'SetAside', 'SetAsideBlocked') {
+        $kitPreflight = $true
+        . $helperPath
+    }
+}
+
+Assert-Kit $PSScriptRoot
+
 if ($Phase -eq 'MigrationResume') {
     $fixtureConfig = Get-Content -LiteralPath $config -Raw
     if ($fixtureConfig -notmatch '(?m)^hub_id = "acceptance-hub"\r?$' -or
@@ -159,15 +196,13 @@ if ($Phase -eq 'Migration') {
 }
 
 if ($Phase -in @('SetAside', 'SetAsideBlocked')) {
+    $kitPreflight = $false
     . (Join-Path $PSScriptRoot 'verify-set-aside.ps1')
     return
 }
 
 if ($Phase -eq 'VersionCycle') {
     $candidateVersion = $manifest.candidateVersion
-    if (!$candidateVersion -or $candidateVersion -eq $manifest.version -or $manifest.alarm.candidate -eq $manifest.alarm.old) {
-        throw 'Expected a candidate with a distinct alarm version and executable.'
-    }
     if ((Install-Setup 'candidate') -ne 0) { throw 'Distinct-version update failed.' }
     $newPid = Assert-Ready $manifest.alarm.candidate $candidateVersion
     Assert-Hash $cert $tlsHash

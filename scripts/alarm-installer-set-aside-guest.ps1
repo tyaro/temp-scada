@@ -1,7 +1,11 @@
-# Sourced only after the clean-guest checks, fixture configuration and old service start.
+# Kit name: verify-set-aside.ps1. Sourced twice: with $kitPreflight before any setup runs, to check
+# the kit, and again after the fixture configuration and old service start.
 $worker = Join-Path $PSScriptRoot 'alarm-service.ps1'
 $fixture = Join-Path $PSScriptRoot 'banto-alarm-server.exe'
 $example = Join-Path $PSScriptRoot 'banto-alarm-server.toml.example'
+foreach ($file in $worker, $fixture, $example) {
+    if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "The acceptance kit is missing $(Split-Path -Leaf $file)." }
+}
 Assert-Hash $worker $manifest.worker
 Assert-Hash $fixture $manifest.alarm.fixture
 Assert-Hash $example $manifest.example
@@ -47,6 +51,7 @@ $probe = @'
 if (!$source.Contains($offline) -or !$source.Contains($rollback)) {
     throw 'The production worker changed. Review both fixture injection points.'
 }
+if ($kitPreflight) { return }
 $source = $source.Replace($offline, $beforePlan).Replace($rollback, $probe)
 
 $fixtureRoot = Join-Path $alarmRoot 'acceptance-534-worker'
