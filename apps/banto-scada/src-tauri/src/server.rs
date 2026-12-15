@@ -118,6 +118,10 @@ pub struct ServerHost {
     /// This terminal's pairing and the storing of its key and setting
     /// (段階 3 A2); `None` without a data directory.
     pairings: Option<TerminalPairings>,
+    /// Between an export writing the browser CA's certificate and a new CA.
+    /// Apart from `host`: the chosen place may not answer (a network drive),
+    /// and nothing else of the server waits for it. Taken before `host`.
+    browser_ca: tokio::sync::Mutex<()>,
 }
 
 impl ServerHost {
@@ -233,6 +237,7 @@ impl ServerHost {
                     terminal_dir: Some(dir),
                     unavailable: None,
                     applied: Default::default(),
+                    browser_ca: Default::default(),
                     pairings: Some(pairings),
                 }
             }
@@ -242,6 +247,7 @@ impl ServerHost {
                 unavailable: Some(reason),
                 lan_serving: AtomicBool::new(false),
                 applied: Default::default(),
+                browser_ca: Default::default(),
                 pairings: None,
             },
         }
@@ -922,6 +928,9 @@ pub async fn server_lan_certificate_regenerate<R: Runtime>(
 pub(crate) struct FixtureCertificate {
     pub file: std::path::PathBuf,
     pub regenerate_meanwhile: Arc<AtomicBool>,
+    /// Held by the test: the chosen place does not answer.
+    pub stuck: Arc<std::sync::Mutex<()>>,
+    pub writing: Arc<AtomicBool>,
 }
 
 async fn pick_certificate_file<R: Runtime>(
@@ -988,14 +997,32 @@ pub async fn server_browser_ca_export<R: Runtime>(
     let Some(path) = pick_certificate_file(&window, &name).await else {
         return Ok(serde_json::json!({"status": "cancelled"}));
     };
-    // Held until the file is written: a new CA takes the write lock, so what
-    // is said to be saved is the current one.
-    let host = server.host.read().await;
-    let access = current_browser_access(&server, host.as_ref())?;
+    // Until the file is written, so what is said to be saved is the current
+    // one. The host is held only to read the certificate.
+    let _writing = server.browser_ca.lock().await;
+    let access = {
+        let host = server.host.read().await;
+        current_browser_access(&server, host.as_ref())?
+    };
     if access.ca_fingerprint != asked.ca_fingerprint {
         return Ok(serde_json::json!({"status": "changed"}));
     }
-    if let Err(error) = std::fs::write(&path, &access.ca_certificate) {
+    #[cfg(test)]
+    let fixture = window
+        .try_state::<FixtureCertificate>()
+        .map(|f| (Arc::clone(&f.stuck), Arc::clone(&f.writing)));
+    let (file, certificate) = (path.clone(), access.ca_certificate);
+    let written = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(test)]
+        let _stuck = fixture.as_ref().map(|(stuck, writing)| {
+            writing.store(true, Ordering::Relaxed);
+            stuck.lock().unwrap()
+        });
+        std::fs::write(file, certificate)
+    })
+    .await
+    .map_err(|e| Guarded::Inner(ServerError::new(ErrorCode::Internal, e.to_string())))?;
+    if let Err(error) = written {
         return Ok(serde_json::json!({
             "status": "write_failed",
             "message": error.to_string(),
@@ -1018,8 +1045,9 @@ pub async fn server_browser_ca_regenerate<R: Runtime>(
 ) -> Result<CertificateFingerprint, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
     let access = {
-        // Not while an export writes the certificate (`server_browser_ca_export`).
-        let host = server.host.write().await;
+        // Not while an export writes the certificate.
+        let _writing = server.browser_ca.lock().await;
+        let host = server.host.read().await;
         let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
         host.regenerate_browser_ca().map_err(Guarded::Inner)?
     };

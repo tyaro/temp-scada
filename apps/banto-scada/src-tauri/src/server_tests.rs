@@ -373,9 +373,13 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
     assert!(page.ends_with(&format!(".local:{port}/browser")), "{shown}");
     let file = dir.0.join("exported-ca.cer");
     let meanwhile = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stuck = std::sync::Arc::new(std::sync::Mutex::new(()));
+    let writing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     a_app.manage(crate::server::FixtureCertificate {
         file: file.clone(),
         regenerate_meanwhile: meanwhile.clone(),
+        stuck: stuck.clone(),
+        writing: writing.clone(),
     });
     let export = || invoke(&webview, "server_browser_ca_export", json!({})).unwrap();
     let saved = export();
@@ -400,6 +404,30 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
     assert_eq!(json!(on_disk()), third);
     meanwhile.store(false, std::sync::atomic::Ordering::Relaxed);
     assert_eq!(export()["caFingerprint"], browser()["caFingerprint"]);
+    // A place that does not answer holds up a new CA only, not the server.
+    let relaxed = std::sync::atomic::Ordering::Relaxed;
+    let current = browser()["caFingerprint"].clone();
+    writing.store(false, relaxed);
+    let held = stuck.lock().unwrap();
+    std::thread::scope(|scope| {
+        let exporting = scope.spawn(export);
+        wait_until(|| writing.load(relaxed), "the export writes");
+        let regenerating =
+            scope.spawn(|| invoke(&webview, "server_browser_ca_regenerate", json!({})).unwrap());
+        for enabled in [false, true] {
+            let setting = json!({"enabled": enabled, "address": "127.0.0.1", "port": 0});
+            invoke(&webview, "server_lan_set", json!({"setting": setting})).unwrap();
+        }
+        assert!(!exporting.is_finished() && !regenerating.is_finished());
+        assert_eq!(browser()["caFingerprint"], current);
+        drop(held);
+        assert_eq!(exporting.join().unwrap()["caFingerprint"], current);
+        let new = regenerating.join().unwrap();
+        assert_ne!(new, current);
+        assert_eq!(browser()["caFingerprint"], new);
+    });
+    assert_eq!(json!(on_disk()), current);
+    while events.try_recv().is_ok() {}
     // The chosen place's failure is told apart from the server's store.
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
