@@ -4,6 +4,7 @@
   import {
     BROWSER_CA_ACCEPTANCE,
     browserCaErrorText,
+    browserCaExportIssueText,
     browserCaExpiryText,
     browserNameIssueText,
     type LanStatus,
@@ -70,6 +71,8 @@
     try {
       const answer = await settings.exportBrowserCa();
       if (answer.status === "saved") exported = answer;
+      issue = browserCaExportIssueText(answer);
+      if (answer.status === "changed") onrefresh();
     } catch (error) {
       issue = browserCaErrorText("export", error);
     } finally {
@@ -99,6 +102,10 @@
 {#if browser}
   <section class="part" data-server-browser-access>
     <h3>ブラウザ運転端末の接続</h3>
+    <!-- 導入の手順より先に置く。認証局を使えない間も、入れた証明書は PC に残る。 -->
+    <p class="notice" data-server-browser-ca-acceptance>
+      {BROWSER_CA_ACCEPTANCE}
+    </p>
     {#if browser.error}
       <p class="notice" role="status" data-server-browser-ca-issue>
         ブラウザ用の認証局を使えません（{browser.error
@@ -142,21 +149,17 @@
         </p>
       {/if}
       <ol>
-        <li>認証局の証明書を保存し、ブラウザの PC へ運びます。</li>
+        <li>認証局の証明書を保存し、上の条件を確かめた PC へ運びます。</li>
         <li>
-          ブラウザの PC の PowerShell で <code
-            >Get-FileHash &lt;ファイル&gt;</code
-          >
-          を実行し、上の指紋と同じことを確かめます（区切りの「:」は出ません）。
+          その PC の PowerShell で <code>Get-FileHash &lt;ファイル&gt;</code>
+          を実行し、上の指紋と同じことを確かめます（区切りの「:」は出ません）。これは受け取ったファイルが同じことの確認で、上の条件の代わりにはなりません。
         </li>
         <li>
-          証明書を「信頼されたルート証明機関」に入れます（PC ごとに 1 回）。
+          条件を確かめた信頼ストアに証明書を入れます（Windows
+          では「信頼されたルート証明機関」。PC ごとに 1 回）。
         </li>
         <li>上の URL を開きます。IP アドレスでは開けません。</li>
       </ol>
-      <p class="notice" data-server-browser-ca-acceptance>
-        {BROWSER_CA_ACCEPTANCE}
-      </p>
       <p class="detail">
         証明書の警告が出たら、先へ進まず接続をやめてください。本物の server
         かどうかはブラウザの証明書の検証で確かめます。登録のときに見比べる番号は、申し込みの取り違えを防ぐためのものです。

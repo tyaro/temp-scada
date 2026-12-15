@@ -117,6 +117,10 @@ export interface LanBrowser {
 /** `server_browser_ca_export` の答え。指紋は書いたファイルのもの。 */
 export type BrowserCaExport =
   | { status: "cancelled" }
+  /** ダイアログの間に認証局が作り直された。何も書いていない。 */
+  | { status: "changed" }
+  /** 選んだ保存先に書けなかった（server の置き場の誤りは例外で届く）。 */
+  | { status: "write_failed"; message: string }
   | { status: "saved"; fileName: string; caFingerprint: string };
 
 /** mDNS の広告の状態（Rust の `AdvertiseStatus`、段階 2 D1）。 */
@@ -1019,7 +1023,7 @@ export const LAN_OPERATIONAL =
 
 /** 名前の制約が効くかはブラウザと信頼ストアによる（設計 §6 の配備前の受入条件）。 */
 export const BROWSER_CA_ACCEPTANCE =
-  "この証明書を入れた PC は、この認証局を信頼します。使う OS・ブラウザで認証局の名前の制約が効くことと、server の鍵ファイルを読める人が限られていることを確かめるまで、運用の PC に入れないでください。";
+  "認証局の証明書を入れてよいのは、次の 2 つを確かめ終えた PC だけです。(1) その PC と同じ OS・ブラウザ・信頼ストア（証明書を入れる場所）の組み合わせで、認証局の名前の制約が効くこと。別の信頼ストアで確かめた結果は使えません。(2) server の鍵ファイルを読める人が限られていること。確かめていない PC には入れず、すでに入れた証明書は削除してください。";
 
 /** 広告していない間は、ブラウザの PC が URL の名前を引けない。 */
 export function browserNameIssueText(lan: LanStatus): string | null {
@@ -1052,6 +1056,20 @@ export function browserCaExpiryText(
     : { text: day, soon: false };
 }
 
+/** 書き出せなかった答えの文。保存したか、取り消したときは null。 */
+export function browserCaExportIssueText(
+  answer: BrowserCaExport,
+): string | null {
+  switch (answer.status) {
+    case "changed":
+      return "証明書を保存していません。保存先を選ぶ間に認証局が作り直されました。画面の指紋を確かめて、もう一度保存してください。";
+    case "write_failed":
+      return `選んだ保存先に証明書を書けませんでした（${answer.message}）。別の場所を選んでください。`;
+    default:
+      return null;
+  }
+}
+
 /** `server_browser_ca_export`・`server_browser_ca_regenerate` の誤り。 */
 export function browserCaErrorText(
   operation: "export" | "regenerate",
@@ -1068,9 +1086,7 @@ export function browserCaErrorText(
     case "profile_corrupt":
       return `${what}。認証局のファイルを読めないか、期限が切れています。`;
     case "storage_failed":
-      return operation === "export"
-        ? `${what}。保存先に書き込めるか確かめてください。`
-        : `${what}。server の置き場に書き込めません。`;
+      return `${what}。server の置き場を読み書きできません。`;
     case "not_embedded":
       return `${what}。この操作は server の端末で行います。`;
     default:

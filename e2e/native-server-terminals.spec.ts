@@ -24,6 +24,7 @@ async function mockHost(page: Page, initial: Status) {
         browserMode: "loginRequired",
         /** The person closed the save dialog of the CA certificate. */
         exportCancelled: false,
+        exportAnswer: null as unknown,
         status: initial as Record<string, unknown>,
         terminals: [] as Record<string, unknown>[],
         relayRecords: [] as Record<string, unknown>[],
@@ -234,6 +235,7 @@ async function mockHost(page: Page, initial: Status) {
               case "server_browser_ca_export":
                 host.calls.push([command, null]);
                 if (host.exportCancelled) return { status: "cancelled" };
+                if (host.exportAnswer) return host.exportAnswer;
                 return {
                   status: "saved",
                   fileName: "scada-0a1b2c3d-ca.cer",
@@ -798,7 +800,7 @@ test("the server terminal tells how a browser reaches it, saves the CA certifica
   ).toHaveText(fingerprintOf(91));
   await expect(
     entry.locator("[data-server-browser-ca-acceptance]"),
-  ).toContainText("運用の PC に入れないでください");
+  ).toContainText("信頼ストア");
   await expect(entry.locator("[data-server-browser-name-issue]")).toHaveCount(
     0,
   );
@@ -817,6 +819,16 @@ test("the server terminal tells how a browser reaches it, saves the CA certifica
   await entry.locator("[data-server-browser-ca-export]").click();
   await expect(exported).toContainText("scada-0a1b2c3d-ca.cer");
   await expect(exported).toContainText(fingerprintOf(91));
+
+  // Nothing is said to be saved when a new CA was made meanwhile.
+  await page.evaluate(() => {
+    (window as any).__serverHost.exportAnswer = { status: "changed" };
+  });
+  await entry.locator("[data-server-browser-ca-export]").click();
+  await expect(entry.locator("[data-server-browser-ca-error]")).toContainText(
+    "保存していません",
+  );
+  await expect(exported).toHaveCount(0);
 
   // A new CA asks first, and the file saved before no longer counts.
   await entry.locator("[data-server-browser-ca-regenerate]").click();
@@ -850,6 +862,10 @@ test("the server terminal tells how a browser reaches it, saves the CA certifica
   await expect(entry.locator("[data-server-browser-ca-issue]")).toContainText(
     "ほかの端末の接続には影響しません",
   );
+  // Certificates installed before stay on their computers.
+  await expect(
+    entry.locator("[data-server-browser-ca-acceptance]"),
+  ).toBeVisible();
   await expect(entry.locator("[data-server-browser-url]")).toHaveCount(0);
   await expect(entry.locator("[data-server-browser-qr]")).toHaveCount(0);
   await expect(entry.locator("[data-server-browser-ca-export]")).toHaveCount(0);

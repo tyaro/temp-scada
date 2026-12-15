@@ -85,8 +85,8 @@ mod desktop_acceptance;
 use scada_host::operation_write::{HubQuery, NoServer, WriteRelay};
 use scada_server::{
     load_connection_setting, AdvertiseSetup, AlarmKeyStore, AlarmServerStatus, AlarmSettingView,
-    AlarmSource, CertificateFingerprint, ConnectionMode, ConnectionSetting, EmbeddedHost,
-    ErrorCode, HostPaths, HubReader, HubWriter, LanApplied, LanListen, NoServiceHost,
+    AlarmSource, BrowserAccess, CertificateFingerprint, ConnectionMode, ConnectionSetting,
+    EmbeddedHost, ErrorCode, HostPaths, HubReader, HubWriter, LanApplied, LanListen, NoServiceHost,
     PairingCancel, PairingId, PairingView, PendingPairing, ServerError, ServiceId, SharedKeys,
     TagoutState, TerminalClient, TerminalId, TerminalInfo, TerminalPairings, TerminalServerState,
     TerminalServerStatus, WindowsAlarmKeys, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
@@ -916,17 +916,26 @@ pub async fn server_lan_certificate_regenerate<R: Runtime>(
     Ok(fingerprint)
 }
 
-/// Where a test saves the CA certificate instead of the dialog's answer.
+/// Where a test saves the CA certificate instead of the dialog's answer,
+/// and whether a new CA is made while the dialog is open.
 #[cfg(test)]
-pub(crate) struct FixtureCertificate(pub std::path::PathBuf);
+pub(crate) struct FixtureCertificate {
+    pub file: std::path::PathBuf,
+    pub regenerate_meanwhile: Arc<AtomicBool>,
+}
 
 async fn pick_certificate_file<R: Runtime>(
     window: &WebviewWindow<R>,
     name: &str,
 ) -> Option<std::path::PathBuf> {
     #[cfg(test)]
-    if let Some(file) = window.try_state::<FixtureCertificate>() {
-        return Some(file.0.clone());
+    if let Some(fixture) = window.try_state::<FixtureCertificate>() {
+        if fixture.regenerate_meanwhile.load(Ordering::Relaxed) {
+            let server = window.state::<ServerHost>();
+            let host = server.host.read().await;
+            host.as_ref().unwrap().regenerate_browser_ca().unwrap();
+        }
+        return Some(fixture.file.clone());
     }
     let (sender, receiver) = tokio::sync::oneshot::channel();
     window
@@ -942,10 +951,27 @@ async fn pick_certificate_file<R: Runtime>(
     receiver.await.ok().flatten()?.into_path().ok()
 }
 
+async fn current_browser_access(
+    server: &ServerHost,
+) -> Result<BrowserAccess, Guarded<ServerError>> {
+    let host = server.host.read().await;
+    let host = host.as_ref().ok_or_else(|| guarded_host_error(server))?;
+    host.browser_access()
+        .map_err(Guarded::Inner)?
+        .ok_or_else(|| {
+            Guarded::Inner(ServerError::new(
+                ErrorCode::InvalidSetting,
+                "there is no browser CA until the LAN listener runs",
+            ))
+        })
+}
+
 /// Saves the browser CA's certificate (DER) where the user says, to install
 /// on the browsers' computers. Answers `{"status": "saved", "fileName",
-/// "caFingerprint"}` with the fingerprint of what was written, or
-/// `{"status": "cancelled"}`.
+/// "caFingerprint"}` with the fingerprint of what was written,
+/// `{"status": "cancelled"}`, `{"status": "changed"}` when a new CA was made
+/// while the dialog was open (nothing is written), or `{"status":
+/// "write_failed", "message"}` for the chosen file; an error is the server's.
 #[tauri::command]
 pub async fn server_browser_ca_export<R: Runtime>(
     window: WebviewWindow<R>,
@@ -953,29 +979,22 @@ pub async fn server_browser_ca_export<R: Runtime>(
     server: State<'_, ServerHost>,
 ) -> Result<serde_json::Value, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
-    let access = {
-        let host = server.host.read().await;
-        let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
-        host.browser_access()
-            .map_err(Guarded::Inner)?
-            .ok_or_else(|| {
-                Guarded::Inner(ServerError::new(
-                    ErrorCode::InvalidSetting,
-                    "there is no browser CA until the LAN listener runs",
-                ))
-            })?
-    };
+    let asked = current_browser_access(&server).await?;
     // The host is not held while the dialog is open.
-    let name = format!("{}-ca.cer", access.host.trim_end_matches(".local"));
+    let name = format!("{}-ca.cer", asked.host.trim_end_matches(".local"));
     let Some(path) = pick_certificate_file(&window, &name).await else {
         return Ok(serde_json::json!({"status": "cancelled"}));
     };
-    std::fs::write(&path, &access.ca_certificate).map_err(|e| {
-        Guarded::Inner(ServerError::new(
-            ErrorCode::StorageFailed,
-            format!("cannot write the certificate: {e}"),
-        ))
-    })?;
+    let access = current_browser_access(&server).await?;
+    if access.ca_fingerprint != asked.ca_fingerprint {
+        return Ok(serde_json::json!({"status": "changed"}));
+    }
+    if let Err(error) = std::fs::write(&path, &access.ca_certificate) {
+        return Ok(serde_json::json!({
+            "status": "write_failed",
+            "message": error.to_string(),
+        }));
+    }
     Ok(serde_json::json!({
         "status": "saved",
         "fileName": path.file_name().map(|n| n.to_string_lossy()),

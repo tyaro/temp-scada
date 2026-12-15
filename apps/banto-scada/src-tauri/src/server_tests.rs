@@ -372,7 +372,11 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
     assert!(page.starts_with("https://scada-"), "{shown}");
     assert!(page.ends_with(&format!(".local:{port}/browser")), "{shown}");
     let file = dir.0.join("exported-ca.cer");
-    a_app.manage(crate::server::FixtureCertificate(file.clone()));
+    let meanwhile = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    a_app.manage(crate::server::FixtureCertificate {
+        file: file.clone(),
+        regenerate_meanwhile: meanwhile.clone(),
+    });
     let export = || invoke(&webview, "server_browser_ca_export", json!({})).unwrap();
     let saved = export();
     assert_eq!(saved["status"], json!("saved"));
@@ -389,6 +393,17 @@ fn the_server_terminal_changes_its_lan_listener_at_once() {
     assert_eq!(status(&webview)["lan"]["certificateFingerprint"], second);
     export();
     assert_eq!(json!(on_disk()), third);
+
+    // A CA made while the dialog was open: nothing is written as if current.
+    meanwhile.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(export(), json!({"status": "changed"}));
+    assert_eq!(json!(on_disk()), third);
+    meanwhile.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(export()["caFingerprint"], browser()["caFingerprint"]);
+    // The chosen place's failure is told apart from the server's store.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert_eq!(export()["status"], json!("write_failed"));
 
     let off = json!({"setting": {"enabled": false, "address": "127.0.0.1", "port": 0}});
     assert_eq!(invoke(&webview, "server_lan_set", off), Ok(json!({})));

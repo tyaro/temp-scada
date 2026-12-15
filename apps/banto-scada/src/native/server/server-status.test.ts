@@ -31,6 +31,7 @@ import {
   targetName,
   uptimeText,
   browserCaErrorText,
+  browserCaExportIssueText,
   browserCaExpiryText,
   browserNameIssueText,
   isAllInterfaces,
@@ -344,8 +345,15 @@ describe("the browsers' entry (設計 §6)", () => {
 
   it("says what failed without blaming the other terminals", () => {
     expect(browserCaErrorText("export", { code: "storage_failed" })).toContain(
-      "保存先",
+      "server の置き場",
     );
+    expect(
+      browserCaExportIssueText({ status: "write_failed", message: "denied" }),
+    ).toContain("選んだ保存先");
+    expect(browserCaExportIssueText({ status: "changed" })).toContain(
+      "保存していません",
+    );
+    expect(browserCaExportIssueText({ status: "cancelled" })).toBeNull();
     expect(
       browserCaErrorText("regenerate", { code: "auth_unavailable" }),
     ).toContain("運用のフェーズ");
