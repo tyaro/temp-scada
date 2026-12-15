@@ -26,7 +26,7 @@
 
 v5 では日本語 Windows PowerShell が警報サーバー出力の改行を失う問題を修正した。標準出力と標準エラーを UTF-8 で読み、Windows PowerShell 5.1 のローカル検査 22 件と候補版 CLI の事前検査を通過した。
 
-v5 の候補セットアップの SHA-256 は `C58F3FB69ED08F40B4AB060742AD29E05D4979CEAA0751057D519C6ABE27CACB`。通常版の切り戻しは migration なしのケース。実 Hub との接続は未確認。
+v5 の候補セットアップの SHA-256 は `C58F3FB69ED08F40B4AB060742AD29E05D4979CEAA0751057D519C6ABE27CACB`。通常版の切り戻しは migration なしのケース。DB 移行と実 Hub 接続の結果は後述。
 
 ## DB 移行後の切り戻し試験
 
@@ -47,3 +47,7 @@ v5 の候補セットアップの SHA-256 は `C58F3FB69ED08F40B4AB060742AD29E05
 準備後に、ゲスト内で演算タグ `calc.I8.Trip` を作成して REST・WebSocket に公開する。専用キーと Hub 証明書の pin を同梱した警報サーバーに設定し、TLS と認証、タグ購読、SCADA の発報・復帰表示と履歴まで照合する。試験の資格は VM 内で発行し、操作記録に含めない。
 
 ロックダウン後の新規 SCADA プロファイルでは接続操作が `needsPairing` で止まり、Editor には発行済みキーの登録欄がない。試験ではそのゲストの Hub 管理者が SCADA 専用キーを発行し、SCADA を閉じて同じ Windows ユーザーから `alarm-installer-hub-pair-guest.ps1` を実行する。補助ツール `pair_isolated_hub.exe` は `scada_host::local_bootstrap` と既存 SDK の `adopt_manual_key` で接続を検証して資格情報ストアに保存し、カタログに `calc.I8.Trip` が現れることを照合する。キーは標準入力から渡す。SCADA 再起動後は上部の接続表示を確認する。
+
+2026-12-15、`temp-scada-B` でループバックの HTTPS に証明書を指定し、専用 API キーで Hub の状態と ID を取得した。同梱警報サーバーは同じ Hub の証明書を pin し、共通認証への参加とサービス起動を確認した。SCADA 専用キーは試験補助ツール（`35a64320`）で登録し、`calc.I8.Trip` がカタログに現れた。Editor の「表示 → 警報の定義 → 警報サーバーへ適用」で定義を適用し、上部が「警報: 監視中」になった。
+
+`calc.I8.Trip` の切替で、SCADA の現在一覧に `I8 Trip` が 11:09:11 に「未確認（発生中）」として表示され、同じ発生時刻のまま「復帰・未確認」へ変わった。実 Hub のタグ購読から同梱警報サーバーを経由した発報・復帰は合格。履歴タブの発生・復帰行と復帰時刻は未照合。ACK は今回の試験範囲外。
