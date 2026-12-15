@@ -5,19 +5,33 @@
 .DESCRIPTION
   許してよい相手は、server を動かすユーザー・SYSTEM・Administrators だけ。置き場の
   フォルダーと鍵のファイルの許可と所有者を SID で照合し、ほかがあれば終了コード 1。
-  ファイルの中身は読まない。手順は docs/project/browser-terminal-acceptance.md §4。
+  ファイルの中身は読まない。見るのはこの 2 段の許可の一覧だけで、親のフォルダーの許可や、
+  ここが稼働中の server の置き場かどうかは確かめない。手順は docs/project/browser-terminal-acceptance.md §4。
 
 .PARAMETER Directory
-  server の置き場。
+  server の置き場の絶対パス。省略すると、これを実行するユーザーの既定の置き場。
 
 .PARAMETER ServerUser
   server を動かすユーザー（例 PC\operator）。省略すると、これを実行するユーザー。
+  指定するときは -Directory も要る（既定の置き場は実行する人のもので、server のものではない）。
 #>
 param(
-  [string]$Directory = (Join-Path $env:LOCALAPPDATA 'temp-scada\server'),
+  [string]$Directory,
   [string]$ServerUser
 )
 $ErrorActionPreference = 'Stop'
+
+if (-not $Directory) {
+  if ($ServerUser) {
+    Write-Host 'NG: -ServerUser を指定するときは、server の実際の置き場を -Directory で指定してください'
+    exit 1
+  }
+  $Directory = Join-Path $env:LOCALAPPDATA 'temp-scada\server'
+}
+if ($Directory -notmatch '^([A-Za-z]:\\|\\\\)') {
+  Write-Host "NG: -Directory は絶対パスで指定してください: $Directory"
+  exit 1
+}
 
 $sidType = [Security.Principal.SecurityIdentifier]
 $user = if ($ServerUser) {
@@ -31,6 +45,9 @@ $allowed = @($user, 'S-1-5-18', 'S-1-5-32-544', 'S-1-3-0', 'S-1-3-4')
 function Get-AccountName([Security.Principal.SecurityIdentifier]$Sid) {
   try { $Sid.Translate([Security.Principal.NTAccount]).Value } catch { $Sid.Value }
 }
+
+Write-Host "検査先: $Directory"
+Write-Host "server を動かすユーザー: $(Get-AccountName $user)"
 
 $required = Join-Path $Directory 'browser-ca.json'
 if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
@@ -67,4 +84,4 @@ if ($bad) {
   Write-Host "不合格: 許していない相手が $bad 件あります"
   exit 1
 }
-Write-Host '合格: 読み書きできるのは server のユーザー・SYSTEM・Administrators だけです'
+Write-Host '合格: 検査先のフォルダーと鍵のファイルの許可は、server のユーザー・SYSTEM・Administrators だけです'
