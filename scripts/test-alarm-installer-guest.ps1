@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Fresh', 'Cycle', 'GuiCycle', 'Migration', 'MigrationResume', 'SetAside', 'SetAsideBlocked')]
+    [ValidateSet('Fresh', 'Cycle', 'GuiCycle', 'Migration', 'MigrationResume', 'SetAside', 'SetAsideBlocked', 'VersionCycle')]
     [string]$Phase,
     [Parameter(Mandatory)][string]$ExpectedComputerName
 )
@@ -42,7 +42,7 @@ function Start-Setup([string]$Path, [string[]]$Arguments) {
     $process.ExitCode
 }
 
-function Assert-Ready([string]$ExpectedHash) {
+function Assert-Ready([string]$ExpectedHash, [string]$ExpectedVersion = $manifest.version) {
     Assert-Hash $alarm $ExpectedHash
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     do {
@@ -51,7 +51,7 @@ function Assert-Ready([string]$ExpectedHash) {
             (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 9000 -State Listen -OwningProcess $service.ProcessId -ErrorAction SilentlyContinue)) {
             try {
                 $status = Invoke-RestMethod -Uri 'http://127.0.0.1:9000/api/v1/status' -TimeoutSec 2
-                if ($status.version -eq $manifest.version -and $status.PSObject.Properties['engine']) {
+                if ($status.version -eq $ExpectedVersion -and $status.PSObject.Properties['engine']) {
                     return $service.ProcessId
                 }
             } catch {
@@ -160,6 +160,25 @@ if ($Phase -eq 'Migration') {
 
 if ($Phase -in @('SetAside', 'SetAsideBlocked')) {
     . (Join-Path $PSScriptRoot 'verify-set-aside.ps1')
+    return
+}
+
+if ($Phase -eq 'VersionCycle') {
+    $candidateVersion = $manifest.candidateVersion
+    if (!$candidateVersion -or $candidateVersion -eq $manifest.version -or $manifest.alarm.candidate -eq $manifest.alarm.old) {
+        throw 'Expected a candidate with a distinct alarm version and executable.'
+    }
+    if ((Install-Setup 'candidate') -ne 0) { throw 'Distinct-version update failed.' }
+    $newPid = Assert-Ready $manifest.alarm.candidate $candidateVersion
+    Assert-Hash $cert $tlsHash
+    Assert-Hash $config $configHash
+    $backups = Join-Path $dataRoot 'backups/alarm-server.db'
+    if ($newPid -eq $initialPid -or !(Test-Path -LiteralPath $db -PathType Leaf) -or
+        !(Get-ChildItem -LiteralPath $backups -File -Filter '*.sqlite3') -or
+        (Test-Path -LiteralPath "$alarm.previous") -or (Test-Path -LiteralPath (Join-Path $alarmRoot 'update-in-progress'))) {
+        throw 'Service restart, migration backup or update cleanup check failed.'
+    }
+    Write-Output "PASS $Phase alarm HTTP version changed from $($manifest.version) to $candidateVersion with DB backup and unchanged configuration/TLS"
     return
 }
 
