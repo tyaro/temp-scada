@@ -3,10 +3,13 @@
 //!
 //! A browser cannot pin a fingerprint, so the server keeps a small CA of its
 //! own ([`BROWSER_CA_FILE`]) whose certificate is installed once on each
-//! browser's computer. The CA may only name this server
-//! (`scada-<last 8 of serviceId>.local`): its name constraints leave out
-//! every other DNS name and every IP address, and its extended key usage
-//! every use but a TLS server, so a leaked key cannot speak for other sites.
+//! browser's computer. Its certificate is limited to this server's name
+//! (`scada-<last 8 of serviceId>.local`): the name constraints leave out every
+//! other DNS name and every IP address, the extended key usage every use but a
+//! TLS server. Whether a browser applies the constraints of a root it trusts
+//! directly depends on the browser and its trust store (RFC 5280 §6.1 leaves
+//! the trust anchor out of the path), so the key must be guarded as if they
+//! did not hold until the acceptance test of the design has shown it.
 //!
 //! The certificate served under that name is made in memory and signed by the
 //! CA. It is renewed without a new installation and its key is never stored.
