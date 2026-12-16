@@ -388,7 +388,8 @@ try {
       (await p.locator("header.runtime-bar").innerText()).replace(/\s+/g, " "),
   );
   await shot(p, "4-runtime-revoked-running");
-  const usable = /Editor で Hub に接続してから/;
+  const usable =
+    /この窓を閉じ、Editor で Hub に接続してから Runtime を開き直してください/;
   // It must last through the server's retries.
   for (let i = 0; i < 10; i++) {
     await expect(p.locator("header [data-hub-status]")).toContainText(
@@ -407,6 +408,11 @@ try {
   await expect(p.locator("[data-runtime-hub-message]")).toHaveText(usable);
   await expect(value(p, 1)).not.toHaveText(/1\d{3}/);
   await delay(5000);
+  await expect(p.locator("header [data-hub-status]")).toContainText(
+    "Hub 未接続",
+  );
+  await expect(p.locator("[data-runtime-hub-message]")).toHaveText(usable);
+  say("a window opened with the revoked key asks for Editor too");
   const revoked = await keys();
   expect(revoked).toHaveLength(1);
   expect(revoked[0]).toMatchObject({ id: first[0].id, revoked: true });
@@ -437,7 +443,7 @@ try {
   await shot(p, "5-runtime-again");
   pass(
     5,
-    `new key ${JSON.stringify(second[0])}; Editor ${editorAgain}; Runtime ${runtimeAgain}`,
+    `new key ${JSON.stringify(second[0])}; Editor ${editorAgain}; Runtime opened anew ${runtimeAgain}`,
   );
   say(`keys at the end: ${JSON.stringify(await keys())}`);
   say(`write errors: ${writeErrors.length}`);

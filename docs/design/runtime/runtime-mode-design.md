@@ -112,7 +112,7 @@ Rust 側の検査:
    - 同じ Project で `file_hash` が違う: 警報の部分だけを比べ、違えば「警報の定義が、この Project と違います」。同じなら何も出さない。比べるのは、評価の hash（`condition_hashes`）だけでなく、表示の情報（`displays` の重さ・文言・名前）と無効の一覧（`disabled`）も含む。読んだ Project と適用の記録の警報の文書を同じ関数（`alarm_project.rs` の `parse_alarm_document`）で正規化し、3 つを比べる関数を `alarm_project.rs` に足す（適用はしない）。評価の hash だけだと、重さを「低」から「高」に変えただけの未適用が「同じ」になり、操作者は古い重さを見たまま警告も出ない。
 4. Runtime の画面（`RuntimeShell`）:
    - 運転表示（今の `OperatorView`）を窓いっぱいに出す。開始画面は Project の運転表示の設定（`operatorFrame`）に従う。
-   - 起動時に `runtime_hub_connect` で保存済みの接続先へつなぐ。接続先の入力欄は出さない。保存済みの接続先が無い端末は、Editor で 1 回接続してから Runtime を使う（画面にもそう出す）。
+   - 起動時に `runtime_hub_connect` で保存済みの接続先へつなぐ。接続先の入力欄は出さない。保存済みの接続先が無い端末は、Editor で 1 回接続してから Runtime を使う（画面にもそう出す）。キーが失効したとき（運転中を含む）も同じで、Runtime を閉じ、Editor で接続してから Runtime を開き直す。
    - 上端に、接続の状態・ログイン（今の `AuthControls`）・警報（一覧の窓）・履歴トレンドの窓の入口・記録の状態・§6 の 3 の表示を出す。
    - メニューバー・作業タブ・左右のペイン・ファイルの操作・表示プレビューへの切替は出さない。
 5. 入口を分ける: vite の入口を `index.html`（Editor、`main.ts`）と `runtime.html`（Runtime、`runtime.ts`）の 2 つにする。`runtime.ts` は `App.svelte`（Editor）を import しない。共有する部品（`OperatorView`・警報の窓・履歴の窓・`AuthControls`）が Editor の部品に依っていれば、O0b で依存を切る。Runtime の窓から Editor の画面へ移る経路（URL の切替・キー操作）は作らない。仮に `index.html` が開いても §4 の不変条件 4 で Editor の command は断られる。

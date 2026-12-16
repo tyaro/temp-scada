@@ -47,7 +47,7 @@ export interface RuntimeHubView {
 }
 
 export const RECONNECT_IN_EDITOR =
-  "Hub の接続先が保存されていないか、キーが使えません。Editor で Hub に接続してから Runtime を使ってください";
+  "Hub の接続先が保存されていないか、キーが使えません。この窓を閉じ、Editor で Hub に接続してから Runtime を開き直してください";
 
 /** The answer of `runtime_hub_connect`, or what it threw, in words. */
 export function runtimeHubView(
@@ -81,8 +81,10 @@ export function runtimeHubView(
 }
 
 /** Whether the Hub refuses the key scada-server reads with, after one frame of
- * the read. Runtime cannot renew the key, so the refusal holds through the
- * server's retries until values can be read again. */
+ * the read. The refusal holds through the server's retries until values can
+ * be read again, which here means the Hub took the same key again: a key
+ * Editor issues needs Runtime opened anew (one process per computer, and the
+ * server keeps the key it was given at the start). */
 export function hubKeyRefused(
   refused: boolean,
   state: { connection?: string; lastError?: string | null } | undefined,
