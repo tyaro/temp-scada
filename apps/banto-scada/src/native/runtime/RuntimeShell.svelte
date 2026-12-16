@@ -89,6 +89,8 @@
     alarmDefinitionNotice,
     loadRuntimeProject,
     projectFailureText,
+    hubKeyRefused,
+    KEY_REFUSED_VIEW,
     runtimeHubView,
     SECOND_INSTANCE_NOTICE,
     type HubStatus,
@@ -134,12 +136,16 @@
       : undefined,
   );
   let wrongMode = $state(false);
-  let hub = $state<RuntimeHubView>({
+  let hubAnswer = $state<RuntimeHubView>({
     connected: false,
     needsEditor: false,
     tagCount: 0,
     text: "未接続",
   });
+  // The key can be revoked while this window reads: only the read's frames
+  // say so, after `runtime_hub_connect` answered connected.
+  let keyRefused = $state(false);
+  const hub = $derived(keyRefused ? KEY_REFUSED_VIEW : hubAnswer);
   let hubBusy = $state(false);
   let streamStatus = $state("");
   let readSource = $state.raw<ReadSource>();
@@ -492,9 +498,9 @@
     readFailed = false;
     try {
       const status = await invoke<HubStatus>("runtime_hub_connect");
-      hub = runtimeHubView({ ok: true, status });
+      hubAnswer = runtimeHubView({ ok: true, status });
     } catch (error) {
-      hub = runtimeHubView({ ok: false, error });
+      hubAnswer = runtimeHubView({ ok: false, error });
     } finally {
       hubBusy = false;
     }
@@ -516,13 +522,15 @@
   /** A new source object makes the read presentation subscribe again. */
   function startReading() {
     readFailed = false;
+    keyRefused = false;
     streamStatus = "";
-    readSource = nativeReadSource(runtimeReadStart, (phase) => {
+    readSource = nativeReadSource(runtimeReadStart, (phase, state) => {
       streamStatus = phase;
+      keyRefused = hubKeyRefused(keyRefused, state);
       if (phase === "認証が必要") {
         readSource = undefined;
         readFailed = false;
-        hub = {
+        hubAnswer = {
           connected: false,
           needsEditor: false,
           tagCount: 0,
