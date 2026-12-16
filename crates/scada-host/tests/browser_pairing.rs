@@ -68,7 +68,15 @@ impl Account for Reader {
 fn install_view(core: &ServerCore) {
     use serde_json::{json, Value};
     let project = include_bytes!("../../../examples/instrument-faceplate.project.json");
-    let sample: Value = serde_json::from_slice(project).unwrap();
+    let mut sample: Value = serde_json::from_slice(project).unwrap();
+    let banner = json!({"id":"0199f900-0000-7000-8000-0000000009a1","order":14,
+        "x":20,"y":490,"width":900,"height":40,"rotation":0,
+        "shape":{"type":"alarmBanner","style":{"fontSize":18,"fontWeight":"bold"}}});
+    sample["screens"][0]["objects"]
+        .as_array_mut()
+        .unwrap()
+        .push(banner);
+    scada_model::Project::from_json(&sample.to_string()).expect("the sample with a banner");
     let cases: Vec<Value> =
         serde_json::from_str(include_str!("../../../examples/read-display-cases.json")).unwrap();
     let mut update = cases.iter().find(|c| c["name"] == "good").unwrap()["update"].clone();
@@ -103,7 +111,7 @@ fn install_view(core: &ServerCore) {
     let count = std::sync::atomic::AtomicUsize::new(0);
     let assets = std::path::Path::new("../../apps/banto-scada/dist/browser");
     assert!(core.install_browser_view(
-        project.to_vec(),
+        serde_json::to_vec(&sample).unwrap(),
         std::fs::read(assets.join("operator.js")).expect("pnpm --filter banto-scada build:browser"),
         std::fs::read(assets.join("operator.css")).unwrap(),
         move || {
@@ -155,6 +163,10 @@ async fn check_browser(anonymous: bool) {
         data["conditions"][0]["id"] = serde_json::json!("a2");
         data["conditions"][0]["occurrence"] = serde_json::json!("o2");
         data["conditions"][0]["name"] = serde_json::json!("I8 Trip");
+        // The banner shows alarms of the running Project only.
+        let project = "0199f900-0000-7000-8000-000000000001";
+        data["applied"]["project_id"] = serde_json::json!(project);
+        fake.set_project(project);
     }
     fake.connection(vec![step]);
     fake.answer("/api/v1/alarms/ack",200,serde_json::json!({"results":[{"id":"a2","occurrence":"o2","recurrence":0,"result":"accepted"}]}));

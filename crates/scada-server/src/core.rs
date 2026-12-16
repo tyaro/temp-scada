@@ -1105,6 +1105,18 @@ impl Shared {
         ))
     }
 
+    /// For the browser's diagram: why there is no snapshot, not only that there is none.
+    pub(crate) fn browser_alarm_display(
+        &self,
+    ) -> Result<Option<(crate::MirrorStatus, Option<crate::MirrorSnapshot>)>, ServerError> {
+        self.running()?;
+        Ok(self
+            .alarm_mirror()?
+            .mirror
+            .as_ref()
+            .map(|m| m.status_and_current_snapshot()))
+    }
+
     pub(crate) fn browser_alarms(&self) -> Result<Option<crate::MirrorSnapshot>, ServerError> {
         self.running()?;
         Ok(self

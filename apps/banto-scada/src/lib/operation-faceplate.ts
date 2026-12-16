@@ -48,6 +48,11 @@ export interface OperationHost {
    * 実の host で無い・null なら確認を開かない。Runtime の運転表示が付ける。
    */
   hub?: () => ReadHub | null;
+  /**
+   * ブラウザ運転端末。ログインの要否は本体のフェーズでなくブラウザの設定で決まり、
+   * 画面の上端に出すので、小窓に「ログインなしで書込みできます」を出さない。
+   */
+  browser?: boolean;
 }
 
 type Invoke = (
@@ -155,7 +160,7 @@ export function faceplateNotice(
   placement: OperationPlacement | null,
   sending: boolean,
   runtime: Pick<OperationHost, "projectId" | "projectDigest"> &
-    Partial<Pick<OperationHost, "simulated" | "hub">>,
+    Partial<Pick<OperationHost, "simulated" | "hub" | "browser">>,
 ): { disabled: string | null; banner: string | null } {
   if (state.status === "loading")
     return { disabled: LOADING_TEXT, banner: null };
@@ -181,7 +186,10 @@ export function faceplateNotice(
     confirmationBinding({ simulated: false, hub: runtime.hub }) === null
   )
     return { disabled: reasonText("hub_pending"), banner: null };
-  const banner = state.view.phase === "initializing" ? INITIALIZING_TEXT : null;
+  const banner =
+    state.view.phase === "initializing" && !runtime.browser
+      ? INITIALIZING_TEXT
+      : null;
   if (!placement) return { disabled: NO_PLACEMENT_TEXT, banner };
   // 送信中は小窓の操作をすべて止める（2 度押し。host も端末で 1 つに限る）。
   return { disabled: sending ? SENDING_TEXT : null, banner };

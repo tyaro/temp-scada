@@ -111,6 +111,14 @@ describe("faceplateNotice", () => {
       banner: null,
     });
   });
+  it("does not promise a login-free write in the browser", () => {
+    expect(
+      faceplateNotice(view({ phase: "initializing" }), placement, false, {
+        ...runtime,
+        browser: true,
+      }),
+    ).toEqual({ disabled: null, banner: null });
+  });
   it("needs the pressed placement and stops while sending", () => {
     expect(faceplateNotice(view(), null, false, runtime).disabled).toBe(
       NO_PLACEMENT_TEXT,

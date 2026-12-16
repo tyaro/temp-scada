@@ -68,6 +68,7 @@ struct Inner {
     relayed: Mutex<Vec<Relayed>>,
     history_queries: Mutex<Vec<String>>,
     not_applied: AtomicBool,
+    project: Mutex<Option<String>>,
     refused: Mutex<Option<StatusCode>>,
     hold: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
     answers: Mutex<std::collections::HashMap<String, (u16, Value)>>,
@@ -112,6 +113,12 @@ impl FakeAlarmServer {
     /// Makes the definitions answer 404 `not_applied` from now.
     pub fn set_not_applied(&self) {
         self.0.not_applied.store(true, Ordering::SeqCst);
+    }
+
+    /// The Project the definitions name instead of [`PROJECT`]; the script's
+    /// snapshot must name the same one.
+    pub fn set_project(&self, project: &str) {
+        *self.0.project.lock().unwrap() = Some(project.to_owned());
     }
 
     /// Makes the history, definitions and `status/detail` answer `status`
@@ -327,10 +334,12 @@ async fn definitions(State(fake): State<FakeAlarmServer>, Path(hub_id): Path<Str
         )
             .into_response();
     }
+    let project = fake.0.project.lock().unwrap().clone();
+    let project = project.as_deref().unwrap_or(PROJECT);
     (
         [("etag", "\"e\"")],
         Json(
-            json!({ "hub_id": hub_id, "project_id": PROJECT, "revision": REVISION,
+            json!({ "hub_id": hub_id, "project_id": project, "revision": REVISION,
                  "hash": HASH, "applied_at_ms": 1, "apply_generation": 1,
                  "definitions": [{ "id": "a1", "ackMode": "none" }] }),
         ),

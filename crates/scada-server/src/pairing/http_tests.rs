@@ -460,7 +460,11 @@ async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
         .json::<Value>()
         .await
         .unwrap();
-    assert!(response.get("display").is_none() && response.get("hasProject").is_none());
+    assert!(
+        response.get("display").is_none()
+            && response.get("alarmDisplay").is_none()
+            && response.get("hasProject").is_none()
+    );
     for request in [
         status.clone(),
         json!({"action":"login","username":"a","password":"test"}),
