@@ -156,6 +156,12 @@ impl Api<'_> {
         }
     }
 }
+/// 実機へつながり得る接続が 1 つでもあれば、収集も書込みも始めない。止めてある接続も後で動かせるので認めない。
+fn only_virtual(connections: &Value) -> bool {
+    connections
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty() && rows.iter().all(|r| r["protocol"] == "virtual"))
+}
 fn find(list: &Value, field: &str, name: &str) -> Value {
     let mut rows = list.as_array().unwrap().iter();
     rows.find(|r| r[field] == name).unwrap().clone()
@@ -424,6 +430,13 @@ async fn run() {
         .unwrap();
     let pw = line();
     let hub = Api::login(&c, HUB, &pw).await;
+    if mode != "audit" {
+        let virtual_only = only_virtual(&hub.get("plc-connections").await);
+        if !virtual_only {
+            println!("Hub に仮想でない接続があるか、接続が読めません。始めません。");
+        }
+        assert!(virtual_only);
+    }
     match mode.as_str() {
         "hub" => prepare_hub(&hub, &pem, &issuer(&c, &pem).await.iss, &pw).await,
         "hubrest" => join_alarm(&hub, &pem, &issuer(&c, &pem).await.iss, &pw).await,
@@ -456,6 +469,19 @@ async fn main() {
         println!("FAIL line {}", p.location().map_or(0, |l| l.line()))
     }));
     run().await;
+}
+
+#[test]
+fn a_hub_with_any_real_connection_is_refused() {
+    let mem = json!({"name":"mem","protocol":"virtual","enabled":true});
+    assert!(only_virtual(&json!([mem])));
+    for enabled in [true, false] {
+        let plc = json!({"name":"plc","protocol":"s7","enabled":enabled});
+        assert!(!only_virtual(&json!([mem, plc])));
+    }
+    assert!(!only_virtual(&json!([mem, {"name":"unknown"}])));
+    assert!(!only_virtual(&json!([])));
+    assert!(!only_virtual(&Value::Null));
 }
 
 #[test]

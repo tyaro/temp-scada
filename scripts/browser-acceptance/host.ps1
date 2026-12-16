@@ -21,8 +21,11 @@ $switch = 'PartC-Private'
 $base = 'before-browser-kit'
 $mark = 'before-partc'
 $place = 'D:\HyperV-PartC'
+. "$PSScriptRoot\switch-check.ps1"
 
 if ($Step -eq 'Create') {
+    # 同じ名前の外部・内部スイッチがあれば、何も作る前に止まる。
+    if (@(Get-VMSwitch -Name $switch -ErrorAction SilentlyContinue).Count) { Assert-PrivateSwitch $switch | Out-Null }
     if (Get-VM -Name $b -ErrorAction SilentlyContinue) { throw "$b は既にあります。" }
     if (Test-Path -LiteralPath $place) { throw "$place は既にあります。" }
     if (@(Get-VMSnapshot -VMName $a -Name $mark -ErrorAction SilentlyContinue).Count) { throw "$mark は既にあります。" }
@@ -31,6 +34,7 @@ if ($Step -eq 'Create') {
     "A のチェックポイント $mark を作ります。"
     Checkpoint-VM -Name $a -SnapshotName $mark
     if (!(Get-VMSwitch -Name $switch -ErrorAction SilentlyContinue)) { New-VMSwitch -Name $switch -SwitchType Private | Out-Null }
+    Assert-PrivateSwitch $switch | Out-Null
     "$base を書き出します（数分かかります）。"
     Export-VMSnapshot -VMName $a -Name $base -Path "$place\export"
     $config = @(Get-ChildItem "$place\export" -Recurse -Filter *.vmcx)
@@ -43,7 +47,9 @@ if ($Step -eq 'Create') {
     Set-VMMemory -VMName $b -DynamicMemoryEnabled $true -StartupBytes 3GB -MinimumBytes 2GB -MaximumBytes 4GB
     # 複製は元の MAC を引き継ぐことがある。同じスイッチで重ならないように決めて付ける。
     Get-VMNetworkAdapter -VMName $b | Set-VMNetworkAdapter -StaticMacAddress '00155DC0C002'
+    Assert-PrivateSwitch $switch | Out-Null
     foreach ($name in $a, $b) { Get-VMNetworkAdapter -VMName $name | Connect-VMNetworkAdapter -SwitchName $switch }
+    Assert-Isolated $switch $a, $b
     Start-VM -Name $b
     Get-VM -Name $a, $b | Format-Table Name, State, MemoryAssigned
     Get-VMNetworkAdapter -VMName $a, $b | Format-Table VMName, SwitchName, MacAddress
@@ -51,9 +57,7 @@ if ($Step -eq 'Create') {
     return
 }
 
-foreach ($name in $a, $b) {
-    if ((Get-VMNetworkAdapter -VMName $name).SwitchName -ne $switch) { throw "$name が $switch につながっていません。" }
-}
+Assert-Isolated $switch $a, $b
 $repo = (Resolve-Path "$PSScriptRoot\..\..").Path
 $files = @(
     "$repo\apps\banto-scada\src-tauri\target\release\banto-scada-desktop.exe"
