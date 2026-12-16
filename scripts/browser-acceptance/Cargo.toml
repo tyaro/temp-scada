@@ -1,0 +1,26 @@
+# ブラウザ運転端末の受入（部 C）で、使い捨ての VM を用意する道具。製品には入れない。
+[workspace]
+resolver = "2"
+
+[package]
+name = "browser-acceptance-guest"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[profile.dev]
+debug = 0
+
+[dependencies]
+scada-host = { path = "../../crates/scada-host" }
+scada-model = { path = "../../crates/scada-model" }
+scada-server = { path = "../../crates/scada-server" }
+futures-util = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+serde_json = "1"
+sha2 = "=0.10.9"
+base64 = "0.22"
+tokio = { version = "1", features = ["full"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
