@@ -388,15 +388,20 @@ try {
       (await p.locator("header.runtime-bar").innerText()).replace(/\s+/g, " "),
   );
   await shot(p, "4-runtime-revoked-running");
-  const again = button(p.locator("header.runtime-bar"), "再接続");
-  if (await again.count()) await again.click();
-  const message = p.locator("[data-runtime-hub-message]");
   const usable = /Editor で Hub に接続してから/;
-  if (await again.count().then((n) => n > 0))
-    say("note: 再接続 is still offered");
-  if (!usable.test((await message.allInnerTexts()).join()))
-    say("note: the running window has not asked for Editor yet");
-  else say("the running window asks for Editor");
+  // It must last through the server's retries.
+  for (let i = 0; i < 10; i++) {
+    await expect(p.locator("header [data-hub-status]")).toContainText(
+      "Hub 未接続",
+    );
+    await expect(p.locator("[data-runtime-hub-message]")).toHaveText(usable);
+    await expect(button(p.locator("header.runtime-bar"), "再接続")).toHaveCount(
+      0,
+    );
+    await delay(500);
+  }
+  expect((await keys()).filter((k) => !k.revoked)).toEqual([]);
+  say("the running window asks for Editor");
   await close();
   p = await open("runtime");
   await expect(p.locator("[data-runtime-hub-message]")).toHaveText(usable);

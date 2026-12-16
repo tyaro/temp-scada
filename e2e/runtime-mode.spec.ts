@@ -1271,6 +1271,86 @@ test("the authentication popover at the right of the bar stays inside the window
   expect(box!.x + box!.width).toBeLessThanOrEqual(width);
 });
 
+test("a key revoked while Runtime reads drops the Hub badge and asks for Editor", async ({
+  page,
+}) => {
+  await mockRuntimeHost(page);
+  await page.goto("/runtime.html");
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as any).__runtimeHost.starts.length),
+    )
+    .toBe(1);
+  const good = structuredClone(
+    fixtures.find((item) => item.name === "good")!.update,
+  ) as any;
+  good.sdkGeneration = 1;
+  const without = (connection: string, lastError: string | null) => {
+    const update = structuredClone(good);
+    update.sdkGeneration = null;
+    for (const view of [update.text, update.slots]) {
+      view.connection = connection;
+      view.lastError = lastError;
+      view.metadataReady = false;
+    }
+    for (const name of Object.keys(update.text.readings))
+      update.text.readings[name] = { state: "disconnected" };
+    update.text.provenance = {};
+    for (const slot of update.slots.slots) {
+      slot.provenance = null;
+      if (slot.externalName) slot.reading = { state: "disconnected" };
+    }
+    return update;
+  };
+  // Far above the sequence of any frame the mock itself sends.
+  let sequence = 1000;
+  const send = (update: any) =>
+    page.evaluate(
+      (update) => {
+        const host = (window as any).__runtimeHost;
+        host.emit("scada:read", {
+          subscriptionId: host.starts.at(-1).subscriptionId,
+          update,
+        });
+      },
+      { ...update, sequence: ++sequence },
+    );
+  const badge = page.locator("[data-hub-status]");
+  const message = page.locator("[data-runtime-hub-message]");
+  const stream = page.locator("[data-runtime-stream]");
+
+  await send(good);
+  await expect(stream).toHaveText("読取: 受信中");
+  await expect(badge).toContainText("Hub 接続中（3 件）");
+
+  await send(without("reconnecting", "hub_key_invalid"));
+  await expect(stream).toHaveText(
+    "読取: Hub が server の読み用キーを受け付けません",
+  );
+  await expect(badge).toContainText("Hub 未接続");
+  await expect(message).toContainText("Editor で Hub に接続してから");
+  await expect(
+    page.getByRole("button", { name: "再接続", exact: true }),
+  ).toHaveCount(0);
+
+  // The server's next try does not bring the connected badge back.
+  await send(without("handshaking", null));
+  await expect(stream).toHaveText("読取: 接続中");
+  await expect(badge).toContainText("Hub 未接続");
+
+  // Values that arrive again do.
+  await send({ ...good, sdkGeneration: 2 });
+  await expect(stream).toHaveText("読取: 受信中");
+  await expect(badge).toContainText("Hub 接続中（3 件）");
+  await expect(message).toHaveCount(0);
+  // Nothing was connected again for it.
+  expect(
+    (await calls(page)).filter(
+      (name: string) => name === "runtime_hub_connect",
+    ),
+  ).toHaveLength(1);
+});
+
 test("a failed read subscription start is shown and can be retried", async ({
   page,
 }) => {

@@ -45,11 +45,18 @@ export const runtimeReadStart: ReadStart = (_project, subscriptionId) => [
   { subscriptionId },
 ];
 
+/** The connection state and its reason code, as an accepted frame gives them. */
+export interface StreamState {
+  connection?: string;
+  lastError?: string | null;
+}
+
 /** The read source over the host's `scada:read` events; `start` picks the
- * command that begins a subscription. */
+ * command that begins a subscription. `onStream` gets the phase in words, and
+ * the state behind it when a frame gave it. */
 export function nativeReadSource(
   start: ReadStart,
-  onStream?: (phase: string) => void,
+  onStream?: (phase: string, state?: StreamState) => void,
 ): ReadSource {
   return {
     subscribe(project: Project, begin: () => ReadDelivery) {
@@ -64,7 +71,7 @@ export function nativeReadSource(
             if (active && event.payload.subscriptionId === subscriptionId) {
               const accepted = delivery.receive(event.payload.update);
               const update = event.payload.update as {
-                text?: { connection?: string; lastError?: string | null };
+                text?: StreamState;
               };
               const phase = update?.text?.connection;
               const why = update?.text?.lastError;
@@ -84,6 +91,7 @@ export function nativeReadSource(
                         unbound: "タグ待ち",
                         unauthorized: "認証が必要",
                       }[phase ?? ""] ?? "接続中"),
+                accepted ? update.text : undefined,
               );
             }
           });

@@ -3,6 +3,7 @@ import sample from "../../../../../examples/read-presentation.project.json";
 import { frame } from "../project-file";
 import {
   alarmDefinitionNotice,
+  hubKeyRefused,
   loadRuntimeProject,
   projectFailureText,
   RECONNECT_IN_EDITOR,
@@ -45,6 +46,22 @@ it("asks for Editor when the saved Hub cannot be used", () => {
   expect(
     runtimeHubView({ ok: true, status: { state: "connected", tagCount: 4 } }),
   ).toMatchObject({ connected: true, tagCount: 4 });
+});
+
+it("holds a refused key through the server's retries until values are read", () => {
+  const refused = { connection: "reconnecting", lastError: "hub_key_invalid" };
+  expect(hubKeyRefused(false, refused)).toBe(true);
+  expect(hubKeyRefused(true, { connection: "handshaking" })).toBe(true);
+  expect(hubKeyRefused(true, undefined)).toBe(true);
+  expect(hubKeyRefused(true, { connection: "live" })).toBe(false);
+  expect(hubKeyRefused(true, { connection: "unbound" })).toBe(false);
+  // Another reason alone is not a refused key.
+  expect(
+    hubKeyRefused(false, {
+      connection: "reconnecting",
+      lastError: "hub_unreachable",
+    }),
+  ).toBe(false);
 });
 
 it("words the failure reasons", () => {

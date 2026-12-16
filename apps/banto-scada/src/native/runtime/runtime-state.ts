@@ -71,12 +71,7 @@ export function runtimeHubView(
     error !== null &&
     (error as { reason?: unknown }).reason === "reconnectInEditor"
   )
-    return {
-      connected: false,
-      needsEditor: true,
-      tagCount: 0,
-      text: RECONNECT_IN_EDITOR,
-    };
+    return KEY_REFUSED_VIEW;
   return {
     connected: false,
     needsEditor: false,
@@ -84,6 +79,26 @@ export function runtimeHubView(
     text: `Hub接続に失敗しました${typeof error === "string" ? `（${error}）` : ""}`,
   };
 }
+
+/** Whether the Hub refuses the key scada-server reads with, after one frame of
+ * the read. Runtime cannot renew the key, so the refusal holds through the
+ * server's retries until values can be read again. */
+export function hubKeyRefused(
+  refused: boolean,
+  state: { connection?: string; lastError?: string | null } | undefined,
+): boolean {
+  if (state?.connection === "live" || state?.connection === "unbound")
+    return false;
+  return refused || state?.lastError === "hub_key_invalid";
+}
+
+/** The Hub view while the key is refused: the same as at a start with it. */
+export const KEY_REFUSED_VIEW: RuntimeHubView = {
+  connected: false,
+  needsEditor: true,
+  tagCount: 0,
+  text: RECONNECT_IN_EDITOR,
+};
 
 /** Why the startup Project is not shown, in words (design §6-1). */
 export function projectFailureText(reason: unknown): string {
