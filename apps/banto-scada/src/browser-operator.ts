@@ -5,6 +5,15 @@ import { createOperationHost } from "./lib/operation-faceplate";
 export { outcomeText } from "./lib/operation";
 import RuntimeOperator from "./native/runtime/RuntimeOperator.svelte";
 import { readProjectFile } from "./lib/project-package";
+import {
+  setAlarmViewOverride,
+  setAlarmViewProject,
+  setAlarmViewSnapshot,
+} from "./lib/alarm-view-state.svelte";
+import {
+  browserAlarmView,
+  type BrowserAlarmDisplay,
+} from "./lib/browser-alarms";
 import type { ReadSource } from "./lib/designer/controllers/read-presentation.svelte";
 
 // Supply only single-equipment operations when the server grants access.
@@ -24,6 +33,13 @@ export async function open(
   applyDensity("standard");
   applyPreset("standard");
   const candidate = await readProjectFile(file);
+  const showAlarms = (display?: BrowserAlarmDisplay) => {
+    const { snapshot, override } = browserAlarmView(display);
+    setAlarmViewSnapshot(snapshot);
+    setAlarmViewOverride(override);
+  };
+  setAlarmViewProject(candidate.project);
+  showAlarms();
   let latest: unknown;
   let receive: ((value: unknown) => void) | undefined;
   const readSource: ReadSource = {
@@ -48,17 +64,21 @@ export async function open(
         readSource,
         onmessage: message,
         operations: access
-          ? createOperationHost(
-              access.invoke,
-              candidate.project.manifest.projectId,
-              access.digest,
-            )
+          ? {
+              ...createOperationHost(
+                access.invoke,
+                candidate.project.manifest.projectId,
+                access.digest,
+              ),
+              browser: true,
+            }
           : undefined,
       },
     });
     return {
-      refresh(value: unknown) {
+      refresh(value: unknown, alarms?: BrowserAlarmDisplay) {
         latest = value;
+        showAlarms(alarms);
         receive?.(value);
       },
       picker(origin: HTMLElement) {

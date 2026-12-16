@@ -423,12 +423,17 @@ impl AlarmMirror {
 
     /// Read source, freshness and contents under the same lock.
     pub(crate) fn current_snapshot(&self) -> Option<MirrorSnapshot> {
+        self.status_and_current_snapshot().1
+    }
+
+    /// The same snapshot with the state that explains its absence.
+    pub(crate) fn status_and_current_snapshot(&self) -> (MirrorStatus, Option<MirrorSnapshot>) {
         let inner = self.shared.lock();
-        if inner.status.current && inner.status.alarm_source == AlarmSource::AlarmServer {
-            inner.mirror.clone()
-        } else {
-            None
-        }
+        let current = inner.status.current && inner.status.alarm_source == AlarmSource::AlarmServer;
+        (
+            inner.status.clone(),
+            current.then(|| inner.mirror.clone()).flatten(),
+        )
     }
 
     /// Last published snapshot, even when stale.

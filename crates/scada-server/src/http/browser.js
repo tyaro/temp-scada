@@ -313,7 +313,7 @@ async function run(action, fields) {
         monitor(data);
         view.hidden = !data.hasProject;
         if (operator) {
-          operator.refresh(data.display);
+          operator.refresh(data.display, data.alarmDisplay);
           find("#diagram-info").textContent = [
             data.name,
             data.access.username ?? "ログインなし・全操作可",

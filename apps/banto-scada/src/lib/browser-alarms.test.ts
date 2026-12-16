@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import { alarmBannerView } from "./alarm-banner";
+import { alarmConditionView } from "./alarm-view";
+import { browserAlarmView, type BrowserAlarmDisplay } from "./browser-alarms";
+import { SHARED_PROVISIONAL_TEXT } from "./provisional-gate";
+
+const display = (
+  patch: Partial<BrowserAlarmDisplay> = {},
+  condition = "active_unacked",
+): BrowserAlarmDisplay => ({
+  source: "alarmServer",
+  state: "live",
+  lastReceivedMs: 1_000,
+  provisionalGate: null,
+  mirror: {
+    session: { id: "s", generation: 1 },
+    seq: 3,
+    hubId: "hub",
+    engine: { state: "running" },
+    applied: {
+      project_id: "p",
+      revision: 1,
+      hash: "h",
+      applied_at_ms: 1,
+      alarms: 1,
+    },
+    conditions: [
+      {
+        id: "a",
+        display: condition,
+        active: true,
+        acked: false,
+        occurrence: "o",
+        recurrence: 0,
+        occurred_at_ms: 1,
+        name: "高温",
+        message: "温度が高い",
+        severity: "high",
+        ackMode: "manual",
+      },
+    ],
+  },
+  ...patch,
+});
+const banner = (value: BrowserAlarmDisplay | undefined, project = "p") => {
+  const { snapshot, override } = browserAlarmView(value);
+  return alarmBannerView(snapshot, project, override);
+};
+
+describe("browser alarm display", () => {
+  it("draws an alarm and its ACK like the main window", () => {
+    expect(banner(display())).toMatchObject({
+      kind: "alarm",
+      selected: { name: "高温", state: "activeUnacked", severity: "high" },
+      count: "警報 1 件（未確認 1 件）",
+    });
+    expect(banner(display({}, "active_acked")).count).toBe(
+      "警報 1 件（未確認 0 件）",
+    );
+    const { snapshot } = browserAlarmView(display());
+    expect(alarmConditionView(snapshot, "p", "a")).not.toEqual(
+      alarmConditionView(null, "p", "a"),
+    );
+  });
+  it("shows no alarm only while the mirror is current", () => {
+    expect(banner(display({}, "normal")).kind).toBe("none");
+    expect(banner(display({ state: "stale", mirror: null }))).toMatchObject({
+      kind: "unmonitored",
+      main: expect.stringContaining("受信が途絶えました"),
+    });
+    expect(banner(undefined).kind).toBe("unmonitored");
+    expect(banner(display(), "other").kind).toBe("otherProject");
+  });
+  it("points to the server PC while the provisional engine judges", () => {
+    expect(
+      banner(display({ source: "provisional", mirror: null })).main,
+    ).toContain(SHARED_PROVISIONAL_TEXT);
+  });
+});

@@ -8,6 +8,9 @@ use crate::{
     BrowserMode,
 };
 
+/// The actor sent upstream for an ACK without a personal login (access-policy).
+const NOT_LOGGED_IN_ACTOR: &str = "閲覧者";
+
 struct Person {
     account: Arc<dyn Account>,
     issuer: String,
@@ -132,6 +135,69 @@ fn overview(shared: &Shared) -> Result<serde_json::Value, ServerError> {
         })
     });
     Ok(json!({"hub":hub,"alarms":alarms}))
+}
+
+/// The alarm state the diagram's badge and banner draw, in the shape the
+/// desktop host gives the same screen code (`server-alarm-feed.ts`). Account
+/// names and the upstream's free text (reasons, storage errors) stay here.
+fn alarm_display(
+    status: &crate::MirrorStatus,
+    snapshot: Option<&crate::MirrorSnapshot>,
+) -> serde_json::Value {
+    json!({
+        "source": status.alarm_source,
+        "state": status.state,
+        "lastReceivedMs": status.last_received_ms,
+        "provisionalGate": status.provisional_gate,
+        "mirror": snapshot.map(|s| json!({
+            "session": {"id": s.session_id, "generation": s.generation},
+            "seq": s.seq,
+            "hubId": s.hub_id,
+            "engine": {
+                "state": s.engine.state,
+                "reason": s.engine.reason,
+                "pending_reconcile": s.engine.pending_reconcile
+            },
+            "applied": s.applied.as_ref().map(|a| json!({
+                "project_id": a.project_id,
+                "revision": a.revision,
+                "hash": a.hash,
+                "applied_at_ms": a.applied_at_ms,
+                "alarms": a.alarms
+            })),
+            "conditions": s.conditions
+        }))
+    })
+}
+
+/// One row of the ACK history. The alarm's name comes from the applied
+/// definitions of the same Project; another Project may reuse the id.
+fn acked_event(
+    e: crate::AlarmEventRow,
+    current: Option<&crate::MirrorSnapshot>,
+) -> serde_json::Value {
+    let same_project = |s: &&crate::MirrorSnapshot| {
+        e.project_id.is_some() && s.applied.as_ref().map(|a| &a.project_id) == e.project_id.as_ref()
+    };
+    let name = current
+        .filter(same_project)
+        .and_then(|s| {
+            s.conditions
+                .iter()
+                .find(|c| Some(&c.condition.id) == e.alarm_id.as_ref())
+        })
+        .and_then(|c| c.condition.name.clone());
+    // `閲覧者` without a personal id is what this server sends for nobody logged in.
+    let nobody = e.actor_source.as_deref() == Some("scada")
+        && e.actor_scada_id.is_none()
+        && e.actor.as_deref() == Some(NOT_LOGGED_IN_ACTOR);
+    json!({
+        "time": e.wall_time_ms,
+        "alarm": name.or(e.alarm_id),
+        "actor": if nobody { Some("未ログイン".to_owned()) } else { e.actor },
+        "terminal": e.actor_terminal,
+        "personalId": e.actor_scada_id
+    })
 }
 
 pub(super) async fn respond(
@@ -265,7 +331,9 @@ pub(super) async fn respond(
             Ok(Ok(Some((_, user)))) if permissions(user).1 => {
                 (user.username.as_str(), Some(user.sub.as_str()))
             }
-            Ok(Ok(None)) if mode == BrowserMode::FullOperationWithoutLogin => ("閲覧者", None),
+            Ok(Ok(None)) if mode == BrowserMode::FullOperationWithoutLogin => {
+                (NOT_LOGGED_IN_ACTOR, None)
+            }
             _ => return Ok(StatusCode::FORBIDDEN.into_response()),
         };
         let request = crate::AlarmAckRequest {
@@ -307,19 +375,14 @@ pub(super) async fn respond(
         .await?;
         current()?;
         shared.alarm_connection_of(page.connection_id)?;
+        let live = shared
+            .browser_alarms()?
+            .filter(|s| s.connection_id == page.connection_id);
         let events: Vec<_> = page
             .events
             .into_iter()
             .filter(|e| e.kind == "acked")
-            .map(|e| {
-                json!({
-                    "time": e.wall_time_ms,
-                    "alarm": e.alarm_id,
-                    "actor": e.actor,
-                    "terminal": e.actor_terminal,
-                    "personalId": e.actor_scada_id
-                })
-            })
+            .map(|e| acked_event(e, live.as_ref()))
             .collect();
         return Ok(Json(json!({"events":events})).into_response());
     }
@@ -359,6 +422,9 @@ pub(super) async fn respond(
         if let Some(view) = shared.browser_view.get() {
             answer["hasProject"] = json!(true);
             if monitor {
+                if let Some((status, snapshot)) = shared.browser_alarm_display()? {
+                    answer["alarmDisplay"] = alarm_display(&status, snapshot.as_ref());
+                }
                 let display = (view.read)();
                 let status = shared.status()?;
                 // A watch receiver may still hold the last snapshot while the Hub changes.
@@ -442,6 +508,86 @@ mod tests {
         for mode in ["none", "noneWithSound", "unknown"] {
             row.ack_mode = serde_json::json!(mode);
             assert!(target(&row, connection, 1).is_none());
+        }
+    }
+
+    fn mirror() -> crate::MirrorSnapshot {
+        serde_json::from_value(json!({
+            "instanceId": crate::InstanceId::generate(),
+            "mirrorGeneration": 1,
+            "connectionId": crate::AlarmConnectionId::generate(),
+            "generation": 7, "sessionId": "s1", "seq": 40, "version": 12, "hubId": "hub",
+            "engine": {"state": "running", "store_error": "disk text"},
+            "applied": {"project_id": "p1", "revision": 3, "hash": "h",
+                "applied_at_ms": 5, "applied_by": "someone", "alarms": 1},
+            "conditions": [{"id": "a1", "display": "active_unacked", "active": true,
+                "acked": false, "occurrence": "o", "name": "高温", "ackMode": "manual"}]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn the_diagram_gets_the_mirror_without_the_account_that_applied_it() {
+        let status: crate::MirrorStatus = serde_json::from_value(json!({
+            "instanceId": crate::InstanceId::generate(), "mirrorGeneration": 1,
+            "connectionId": null, "state": "stale", "hasMirror": true, "current": false,
+            "lastReceivedMs": 9, "reason": "upstream text", "alarmSource": "alarmServer"
+        }))
+        .unwrap();
+        let shown = alarm_display(&status, Some(&mirror()));
+        assert_eq!(
+            shown["mirror"]["session"],
+            json!({"id":"s1","generation":7})
+        );
+        assert_eq!(shown["mirror"]["applied"]["project_id"], "p1");
+        assert_eq!(shown["mirror"]["conditions"][0]["ackMode"], "manual");
+        let gone = alarm_display(&status, None);
+        assert_eq!(gone["mirror"], serde_json::Value::Null);
+        assert_eq!(
+            (&gone["state"], &gone["source"]),
+            (&json!("stale"), &json!("alarmServer"))
+        );
+        for text in [shown.to_string(), gone.to_string()] {
+            assert!(["someone", "upstream text", "disk text"]
+                .iter()
+                .all(|s| !text.contains(s)));
+        }
+    }
+
+    #[test]
+    fn ack_history_names_the_alarm_and_the_missing_login() {
+        let row = |patch: serde_json::Value| {
+            let mut e = json!({"seq": 1, "event_id": "e", "wall_time_ms": 1, "kind": "acked",
+                "alarm_id": "a1", "project_id": "p1", "actor": "閲覧者",
+                "actor_source": "scada", "actor_terminal": "[Web] t"});
+            e.as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            serde_json::from_value::<crate::AlarmEventRow>(e).unwrap()
+        };
+        let live = mirror();
+        let shown = acked_event(row(json!({})), Some(&live));
+        assert_eq!(
+            (&shown["alarm"], &shown["actor"]),
+            (&json!("高温"), &json!("未ログイン"))
+        );
+        // Another Project's alarm may carry the same id; without a mirror there is no name.
+        for (patch, live) in [
+            (json!({"project_id": "p2"}), Some(&live)),
+            (json!({"project_id": null}), Some(&live)),
+            (json!({"alarm_id": "gone"}), Some(&live)),
+            (json!({}), None),
+        ] {
+            let e = row(patch);
+            let id = json!(e.alarm_id);
+            assert_eq!(acked_event(e, live)["alarm"], id);
+        }
+        for patch in [
+            json!({"actor_scada_id": "id"}),
+            json!({"actor_source": "session"}),
+            json!({"actor_source": null}),
+        ] {
+            assert_eq!(acked_event(row(patch), None)["actor"], "閲覧者");
         }
     }
 

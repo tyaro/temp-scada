@@ -30,6 +30,7 @@ try {
     'g[data-object-id="0199f900-0000-7000-8000-000000000501"]',
   );
   const popup = page.locator('[data-popup-kind="equipment"]');
+  const banner = page.locator("[data-alarm-banner]");
   const anonymous = process.argv[4] === "anonymous";
   if (anonymous) {
     await expect(page.locator("#permissions")).toContainText(
@@ -109,6 +110,9 @@ try {
     await page.getByText("工程図を開く").click();
 
     await expect(tic).toContainText("72.4");
+    await expect(banner).toHaveAttribute("data-alarm-banner-kind", "alarm");
+    await expect(banner).toContainText("I8 Trip");
+    await expect(banner).toContainText("警報 1 件（未確認 1 件）");
     await tic.click();
 
     await expect(popup).toContainText("TIC-01");
@@ -186,6 +190,8 @@ try {
     .click();
   const sv = popup.locator("[data-operation-slot='sv']");
   await expect(sv.getByRole("textbox")).toBeEnabled();
+  await expect(popup).not.toContainText("ログインなしで書込みできます");
+  await expect(banner).toContainText("警報 1 件（未確認 1 件）");
   await sv.getByRole("textbox").fill("81");
   await sv.getByRole("button", { name: "設定", exact: true }).click();
   const sent = page.waitForResponse(
