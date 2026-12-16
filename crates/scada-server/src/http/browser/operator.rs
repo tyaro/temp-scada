@@ -171,16 +171,20 @@ fn alarm_display(
 }
 
 /// One row of the ACK history. The alarm's name comes from the applied
-/// definitions of the same Project; another Project may reuse the id.
+/// definitions only when the row is of that very Project and revision: another
+/// Project may reuse the id, and another revision may have renamed the alarm.
 fn acked_event(
     e: crate::AlarmEventRow,
     current: Option<&crate::MirrorSnapshot>,
 ) -> serde_json::Value {
-    let same_project = |s: &&crate::MirrorSnapshot| {
-        e.project_id.is_some() && s.applied.as_ref().map(|a| &a.project_id) == e.project_id.as_ref()
+    let same_definitions = |s: &&crate::MirrorSnapshot| {
+        s.applied.as_ref().is_some_and(|a| {
+            e.project_id.as_ref() == Some(&a.project_id)
+                && e.project_revision.and_then(|r| u64::try_from(r).ok()) == Some(a.revision)
+        })
     };
     let name = current
-        .filter(same_project)
+        .filter(same_definitions)
         .and_then(|s| {
             s.conditions
                 .iter()
@@ -558,7 +562,7 @@ mod tests {
     fn ack_history_names_the_alarm_and_the_missing_login() {
         let row = |patch: serde_json::Value| {
             let mut e = json!({"seq": 1, "event_id": "e", "wall_time_ms": 1, "kind": "acked",
-                "alarm_id": "a1", "project_id": "p1", "actor": "閲覧者",
+                "alarm_id": "a1", "project_id": "p1", "project_revision": 3, "actor": "閲覧者",
                 "actor_source": "scada", "actor_terminal": "[Web] t"});
             e.as_object_mut()
                 .unwrap()
@@ -571,10 +575,13 @@ mod tests {
             (&shown["alarm"], &shown["actor"]),
             (&json!("高温"), &json!("未ログイン"))
         );
-        // Another Project's alarm may carry the same id; without a mirror there is no name.
+        // Another Project's alarm may carry the same id, and another revision may
+        // have renamed it; without a mirror there is no name.
         for (patch, live) in [
             (json!({"project_id": "p2"}), Some(&live)),
             (json!({"project_id": null}), Some(&live)),
+            (json!({"project_revision": 2}), Some(&live)),
+            (json!({"project_revision": null}), Some(&live)),
             (json!({"alarm_id": "gone"}), Some(&live)),
             (json!({}), None),
         ] {
