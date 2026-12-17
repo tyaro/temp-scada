@@ -4,6 +4,7 @@ mod types;
 pub use types::*;
 pub mod evidence;
 pub mod maintenance;
+mod migration;
 pub mod query;
 pub mod recording_plan;
 pub mod recovery;
@@ -18,7 +19,7 @@ use std::time::Duration;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 
 pub type StoreResult<T> = Result<T, StoreError>;
-pub const STORE_FORMAT_VERSION: i64 = 7;
+pub const STORE_FORMAT_VERSION: i64 = 8;
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -34,7 +35,6 @@ pub enum StoreError {
     ManagedRecordingRequired,
     SessionInactive,
     NeedsReopen,
-    RetentionLimit,
     MaintenanceLimit,
     RetentionCutoff,
     CorruptData,
@@ -63,7 +63,6 @@ impl fmt::Display for StoreError {
                 Self::SessionInactive => "session inactive",
                 Self::Sequence { .. } => "non-contiguous sequence",
                 Self::MaintenanceLimit => "passive checkpoint WAL limit exceeded",
-                Self::RetentionLimit => "retention tick limit exceeded",
                 Self::RetentionCutoff => "sample precedes retention cutoff",
                 Self::CorruptData => "inconsistent stored data",
                 Self::Control(error) => return write!(f, "{error}"),
@@ -162,7 +161,8 @@ impl SqliteStore {
         })
     }
 
-    /// Never creates or migrates a DB. Interrupted sessions cannot accept new ticks.
+    /// Never creates a DB, and migrates only a format 7 one that never ran
+    /// retention (migration.rs). Interrupted sessions cannot accept new ticks.
     pub fn open_existing(
         directory: impl AsRef<Path>,
         expected: &StoreIdentity,
@@ -175,7 +175,9 @@ impl SqliteStore {
         let mut connection = connect(&path)?;
         let application: i64 = connection.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i64 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if application != 1_396_918_337 || version != STORE_FORMAT_VERSION {
+        if application != 1_396_918_337
+            || !matches!(version, STORE_FORMAT_VERSION | migration::FROM_VERSION)
+        {
             return Err(StoreError::UnsupportedStore);
         }
         let (format, store, deployment): (i64, String, String) = connection.query_row(
@@ -183,7 +185,7 @@ impl SqliteStore {
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        if format != STORE_FORMAT_VERSION {
+        if format != version {
             return Err(StoreError::UnsupportedStore);
         }
         if store != expected.store_id || deployment != expected.deployment_id {
@@ -198,6 +200,9 @@ impl SqliteStore {
             return Err(StoreError::UnsupportedStore);
         }
         configure(&connection)?;
+        if version == migration::FROM_VERSION {
+            migration::migrate(&mut connection)?;
+        }
         let tx = connection.transaction()?;
         if tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM sessions WHERE state = 'active')",
@@ -416,7 +421,9 @@ impl SqliteStore {
         };
         let (tick, payload) = tick.validated(&session.spec)?;
         let sequence = tick.sequence as i64; // H1 validation bounded this safe integer.
-        let previous: Option<(i64, String)> = tx.query_row("SELECT commit_version, payload_json FROM commits WHERE session_id = ?1 AND sequence = ?2",
+                                             // The last commit of a session outlives its expired values. It serves recovery
+                                             // only: without observations the resend is treated like any expired tick.
+        let previous: Option<(i64, String)> = tx.query_row("SELECT commit_version, payload_json FROM commits c WHERE session_id = ?1 AND sequence = ?2 AND EXISTS (SELECT 1 FROM observations o WHERE o.session_id = c.session_id AND o.sequence = c.sequence)",
             params![tick.session_id, sequence], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
         if let Some((commit, old_payload)) = previous {
             return if old_payload == payload {

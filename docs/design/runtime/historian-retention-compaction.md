@@ -1,6 +1,6 @@
 # Historian: 期限切れの本文も消し、製品から保持を実行する
 
-作成: 2026-12-17（日本時間）。状態: **設計。未実装**。[C6計画](../../project/real-hub-c6-plan.md)のC6-2。2026-12-17 にオーナーが「値の本文も消して、DB の増加が止まる形にする」を選び、§2 の 6 項目を推奨どおりに承認した。
+作成: 2026-12-17（日本時間）。状態: **DB（§3）は実装済み、期限の決め方と製品の操作（§4・§5）は未実装**。[C6計画](../../project/real-hub-c6-plan.md)のC6-2。2026-12-17 にオーナーが「値の本文も消して、DB の増加が止まる形にする」を選び、§2 の 6 項目を推奨どおりに承認した。
 
 [H2c 保持削除](historian-retention.md)・[H2c4 段階削除](historian-retention-jobs.md)・[H2c6 clock guard](historian-retention-clock-guard.md)・[H3d 保持操作](historian-recording-retention.md)の契約のうち、§3〜§6 に書いた所を改める。書いていない所は今の契約のまま使う。
 
@@ -39,7 +39,7 @@
 
 - job の step は、選んだ tick の `observations` を消した後、同じ transaction で、その `(session_id, sequence)` の `commits` の行を消す。
 - 例外: `sequence` がその session の `last_sequence` に当たる行は残す。`recovery.rs` と `recording_plan/activation/read.rs` が、session の最後の受付として本文まで照合している。残るのは 1 session に 1 行で、期限の後もその 1 tick の値は本文に残る。
-- **再送の契約を改める**。期限切れの tick の再送には元の receipt を返さず、`SessionInactive` を返す。削除は記録中には行えず、消える tick は終わった session のものだけなので、記録計が再送中の tick には当たらない。値は復活しない。
+- **再送の契約を改める**。期限切れの tick の再送には元の receipt を返さず、`SessionInactive` を返す。削除は記録中には行えず、消える tick は終わった session のものだけなので、記録計が再送中の tick には当たらない。値は復活しない。上の例外で `commits` の行が残る最後の tick も同じで、残した行は復旧にだけ使う。job の途中なら、すでに消えた tick の再送は `Busy`。
 - 期限内の tick の再送（元の receipt、内容が違えば `Conflict`）は変えない。
 - `source_epochs`・session・計画・欠測の証拠は残す。増えるのは再接続・停止のたびで、tick に比例しない。
 - この削除は値の期限を守るためのもので、媒体からの完全な消去は保証しない（空きページと WAL に旧い内容が残りうる）。
@@ -48,13 +48,13 @@
 
 `expired_samples` と `job_expired_samples` を、次の 1 表に替える。
 
-| 列                        | 内容                                                  |
-| ------------------------- | ----------------------------------------------------- |
-| `series_id`・`session_id` | 主キー。`session_members` を参照                      |
-| `from_ms`                 | その session で最初に消した tick の時刻               |
-| `to_ms`                   | 最後に消した tick の時刻 + 周期。job の期限を超えない |
-| `deleted_records`         | 累積の件数                                            |
-| `job_id`                  | 最後に広げた job                                      |
+| 列                        | 内容                                                                                |
+| ------------------------- | ----------------------------------------------------------------------------------- |
+| `series_id`・`session_id` | 主キー。`session_members` を参照                                                    |
+| `from_ms`                 | その session で最初に消した tick の時刻                                             |
+| `to_ms`                   | 最後に消した tick の時刻 + 周期。job の期限と、分かっている記録の終了時刻を超えない |
+| `deleted_records`         | 累積の件数                                                                          |
+| `job_id`                  | 最後に広げた job                                                                    |
 
 - 同じ session を次の job が続けて消したら、`to_ms` を進める。
 - **意味を改める**。今は「この時刻の記録を実際に消した」、改めた後は「この session のこの区間の記録は、期限で消した」。区間の中の記録が無かった所も含むので、`samplingMissed`・`storageLoss` は `expired` より優先する（今は逆）。`expired` は `unknownCoverage` だけを置き換える。
@@ -79,7 +79,15 @@
 
 - 開くときに `user_version` が 7 で、`retention_operations`・`retention_jobs` が空なら、1 つの transaction で新しい表を作り、古い表を消し、形式を 8 にする。記録の行は触らない。
 - どちらかに行があれば、今と同じ `UnsupportedStore` で、DB は変えない。
-- 形式 8 の DB は、前の版の SCADA では開けない（記録と履歴が使えない）。更新の前に、アプリを止めて `historian\` と `historian-store.json` を控える。`operations.db` と同じく、Editor を開いただけでも上がる。受入手順と PR の「更新するときの注意」に書く。
+- 形式 8 の DB は、前の版の SCADA では開けない（記録と履歴が使えない）。`operations.db` と同じく、Editor を開いただけでも上がる。
+
+更新の手順（形式 7 の DB がある端末）:
+
+1. 新しい版を Editor・Runtime の**どちらでも初めて開く前に**、SCADA をすべて止める。
+2. `%LOCALAPPDATA%\temp-scada` の `historian\` フォルダ（`store.sqlite3` と、あれば `-wal`・`-shm`）と `historian-store.json` を、まとめて別の場所へ写す。空きは DB の大きさと同じだけ要る。
+3. 新しい版を開き、「記録管理状態」の照会と、更新前の期間の履歴が出ることを確かめる。
+
+前の版へ戻すときは、SCADA を止め、新しい版が作った `historian\` と `historian-store.json` を別の場所へ移してから、控えの 2 つを戻す。更新の後に記録した分は、控えには入っていない。
 
 ### 3.6 期限の後も残る量
 
@@ -166,7 +174,13 @@
 | R3  | 確かめた期限と 24 時間ずつの前進（§4）、host の操作と command、試験用の保持期間（§5.1・§5.3） | 変わらない |
 | R4  | 画面と e2e、操作の案内（§5.2）                                                                | 変わらない |
 
-R1 は 2026-12-17 に済んだ（#577）。R2 は 2 つに分ける。R2a で、試験の下準備を単発の trim から job へ替え、trim だけにあった試験を job にも足す（製品のコードは変えない）。R2b で trim を取り除き、形式 8 にする。R4 の後に C6-1（計測補助）・C6-3（手順書）へ進む。
+R1 は 2026-12-17 に済んだ（#577）。R2 は 2 つに分けた。R2a（#578）で試験の下準備を単発の trim から job へ替え、R2b で trim を取り除いて形式 8 にした。R4 の後に C6-1（計測補助）・C6-3（手順書）へ進む。
+
+R2b の実測（2026-12-17、一時 DB、release、5 系列・1 秒周期、10,240 tick の記録と削除を 5 回）:
+
+- DB のファイルは 57,852 → 115,848 → 116,452 → 116,452 → 116,704 KiB、使用中は約 58,500 KiB のまま。WAL は最大約 6 MB。
+- 10,240 tick の削除は、512 tick ずつ 20 step で 1.5〜5.9 秒、最も長い step は 0.44 秒。1 日分（86,400 tick）に直すと 13〜50 秒。
+- 印を区間にまとめて文の数が減り、5 系列では 1 step 1,024 tick も通るようになった（§1 の 7）。8 系列では確かめていないので、§5.1 の 512 から始める決まりは変えない。
 
 ## 8. 範囲の外
 

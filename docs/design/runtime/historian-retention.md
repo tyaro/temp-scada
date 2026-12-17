@@ -2,6 +2,8 @@
 
 2026-11-01。状態: **Astra 主設計。H2c1実装・ローカル検証済み、全体CIはPRで確認**。[保存方式](historian-storage-decision.md)、[原子保存](historian-atomic-store.md)、[時刻付き証拠](historian-recording-evidence.md)、[coverage 投影](historian-coverage-projection.md)を前提とする。
 
+2026-12-17 改訂: DB の形式 8 で、単発 trim を取り除き、期限切れの tick の `commits` の行も消し、期限切れの印を系列・session ごとの 1 区間に替えた。違う所は[期限切れの本文の削除](historian-retention-compaction.md)の §3 が優先する。以下は当時の契約の記録である。
+
 ## 段階と今回の境界
 
 H2c 全体を一度に完成させない。最初の H2c1 は、記録 session が active でない保守時点で、明示 UTC cutoff より古い observations を小さな一括 transaction で除去する。その実削除証拠、単調な受入 fence、再送 receipt、query の expired を一貫して検証する。
@@ -121,7 +123,7 @@ COMMIT 前の失敗・取消は全 rollback。cleanup は progress handler 解�
 
 ## 後続で決める容量運用
 
-2026-12-17: 期限切れの本文も消し、製品から保持を実行する設計を[期限切れの本文の削除](historian-retention-compaction.md)に書いた（未実装）。
+2026-12-17: 製品から保持を実行する操作は[期限切れの本文の削除](historian-retention-compaction.md)の §4・§5（未実装）。
 
 DELETE は空き page を再利用可能にする処理で、DB file の縮小ではない。WAL には旧 page が残り、長寿命 reader は checkpoint を妨げる。H2c1 の成功を容量危機の解決と扱わない。
 

@@ -45,8 +45,8 @@ fn fenced(cutoff: i64) -> StoreRecoveryState {
         retention_fence: RetentionFence {
             cutoff_ms: Some(cutoff),
             revision_commit: 3,
-            source: FenceSource::SingleTrim {
-                request_id: "trim".into(),
+            source: FenceSource::CompletedJob {
+                job_id: "earlier".into(),
             },
         },
         ..initial()

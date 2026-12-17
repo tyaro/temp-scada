@@ -247,23 +247,13 @@
           "coverage": [
             {
               "fromMs": 0,
-              "toMs": 2,
-              "reason": "expired"
+              "reason": "expired",
+              "toMs": 10
             },
             {
-              "fromMs": 2,
-              "toMs": 3,
-              "reason": "unknownCoverage"
-            },
-            {
-              "fromMs": 3,
-              "toMs": 4,
-              "reason": "expired"
-            },
-            {
-              "fromMs": 4,
-              "toMs": 20,
-              "reason": "unknownCoverage"
+              "fromMs": 10,
+              "reason": "unknownCoverage",
+              "toMs": 20
             }
           ],
           "watermark": {
@@ -318,23 +308,13 @@
           "coverage": [
             {
               "fromMs": 0,
-              "toMs": 2,
-              "reason": "expired"
+              "reason": "expired",
+              "toMs": 10
             },
             {
-              "fromMs": 2,
-              "toMs": 3,
-              "reason": "unknownCoverage"
-            },
-            {
-              "fromMs": 3,
-              "toMs": 4,
-              "reason": "expired"
-            },
-            {
-              "fromMs": 4,
-              "toMs": 20,
-              "reason": "unknownCoverage"
+              "fromMs": 10,
+              "reason": "unknownCoverage",
+              "toMs": 20
             }
           ],
           "watermark": {
@@ -613,23 +593,13 @@
           "coverage": [
             {
               "fromMs": 0,
-              "toMs": 2,
-              "reason": "expired"
+              "reason": "expired",
+              "toMs": 10
             },
             {
-              "fromMs": 2,
-              "toMs": 3,
-              "reason": "unknownCoverage"
-            },
-            {
-              "fromMs": 3,
-              "toMs": 4,
-              "reason": "expired"
-            },
-            {
-              "fromMs": 4,
-              "toMs": 20,
-              "reason": "unknownCoverage"
+              "fromMs": 10,
+              "reason": "unknownCoverage",
+              "toMs": 20
             }
           ],
           "watermark": {
@@ -690,23 +660,13 @@
           "coverage": [
             {
               "fromMs": 0,
-              "toMs": 2,
-              "reason": "expired"
+              "reason": "expired",
+              "toMs": 10
             },
             {
-              "fromMs": 2,
-              "toMs": 3,
-              "reason": "unknownCoverage"
-            },
-            {
-              "fromMs": 3,
-              "toMs": 4,
-              "reason": "expired"
-            },
-            {
-              "fromMs": 4,
-              "toMs": 20,
-              "reason": "unknownCoverage"
+              "fromMs": 10,
+              "reason": "unknownCoverage",
+              "toMs": 20
             }
           ],
           "watermark": {

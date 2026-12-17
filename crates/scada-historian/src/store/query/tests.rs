@@ -632,7 +632,7 @@ fn retention_step_keeps_an_old_snapshot_consistent_while_new_expiry_is_published
                         JobStepRequest {
                             job_id: "job".into(),
                             step: 2,
-                            max_ticks: 1,
+                            max_ticks: 2,
                         },
                         &control(),
                     )
@@ -647,9 +647,9 @@ fn retention_step_keeps_an_old_snapshot_consistent_while_new_expiry_is_published
         json!([{"fromMs":0,"toMs":3000,"reason":"unknownCoverage"}])
     );
     let new = reader.query_raw(&q, &control()).unwrap();
-    assert_eq!(new["series"][0]["raw"].as_array().unwrap().len(), 1);
+    assert_eq!(new["series"][0]["raw"].as_array().unwrap().len(), 0);
     assert_eq!(
         new["series"][0]["coverage"][1],
-        json!({"fromMs":1000,"toMs":1001,"reason":"expired"})
+        json!({"fromMs":1000,"toMs":2000,"reason":"expired"})
     );
 }

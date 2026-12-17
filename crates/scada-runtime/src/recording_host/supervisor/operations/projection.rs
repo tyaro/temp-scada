@@ -93,9 +93,7 @@ pub(super) fn store_error(e: &StoreError) -> OperationErrorCode {
         CorruptData => OperationErrorCode::CorruptData,
         NeedsReopen => OperationErrorCode::NeedsReopen,
         Control(e) => query_error(*e),
-        RecordingPlanCapacity | RetentionLimit | MaintenanceLimit => {
-            OperationErrorCode::BudgetExceeded
-        }
+        RecordingPlanCapacity | MaintenanceLimit => OperationErrorCode::BudgetExceeded,
         Invalid(_) | Contract(_) => OperationErrorCode::InvalidRequest,
         _ => OperationErrorCode::Internal,
     }

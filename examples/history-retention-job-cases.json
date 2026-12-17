@@ -791,18 +791,18 @@
           "coverage": [
             {
               "fromMs": 0,
-              "toMs": 1000,
-              "reason": "unknownCoverage"
+              "reason": "unknownCoverage",
+              "toMs": 1000
             },
             {
               "fromMs": 1000,
-              "toMs": 1001,
-              "reason": "expired"
+              "reason": "expired",
+              "toMs": 2000
             },
             {
-              "fromMs": 1001,
-              "toMs": 4000,
-              "reason": "unknownCoverage"
+              "fromMs": 2000,
+              "reason": "unknownCoverage",
+              "toMs": 4000
             }
           ],
           "watermark": {
@@ -840,18 +840,18 @@
           "coverage": [
             {
               "fromMs": 0,
-              "toMs": 1000,
-              "reason": "unknownCoverage"
+              "reason": "unknownCoverage",
+              "toMs": 1000
             },
             {
               "fromMs": 1000,
-              "toMs": 1001,
-              "reason": "expired"
+              "reason": "expired",
+              "toMs": 2000
             },
             {
-              "fromMs": 1001,
-              "toMs": 4000,
-              "reason": "unknownCoverage"
+              "fromMs": 2000,
+              "reason": "unknownCoverage",
+              "toMs": 4000
             }
           ],
           "watermark": {
@@ -1098,18 +1098,18 @@
           "coverage": [
             {
               "fromMs": 0,
-              "toMs": 1000,
-              "reason": "unknownCoverage"
+              "reason": "unknownCoverage",
+              "toMs": 1000
             },
             {
               "fromMs": 1000,
-              "toMs": 1001,
-              "reason": "expired"
+              "reason": "expired",
+              "toMs": 2000
             },
             {
-              "fromMs": 1001,
-              "toMs": 4000,
-              "reason": "unknownCoverage"
+              "fromMs": 2000,
+              "reason": "unknownCoverage",
+              "toMs": 4000
             }
           ],
           "watermark": {
@@ -1170,18 +1170,18 @@
           "coverage": [
             {
               "fromMs": 0,
-              "toMs": 1000,
-              "reason": "unknownCoverage"
+              "reason": "unknownCoverage",
+              "toMs": 1000
             },
             {
               "fromMs": 1000,
-              "toMs": 1001,
-              "reason": "expired"
+              "reason": "expired",
+              "toMs": 2000
             },
             {
-              "fromMs": 1001,
-              "toMs": 4000,
-              "reason": "unknownCoverage"
+              "fromMs": 2000,
+              "reason": "unknownCoverage",
+              "toMs": 4000
             }
           ],
           "watermark": {
@@ -1212,7 +1212,7 @@
     }
   },
   {
-    "name": "raw-active-job-publishes-only-finished-timestamps",
+    "name": "raw-active-job-publishes-nothing-until-it-completes",
     "sessions": [
       {
         "spec": {
@@ -1438,18 +1438,8 @@
           "coverage": [
             {
               "fromMs": 0,
-              "toMs": 1000,
-              "reason": "unknownCoverage"
-            },
-            {
-              "fromMs": 1000,
-              "toMs": 1001,
-              "reason": "expired"
-            },
-            {
-              "fromMs": 1001,
-              "toMs": 4000,
-              "reason": "unknownCoverage"
+              "reason": "unknownCoverage",
+              "toMs": 4000
             }
           ],
           "watermark": {
@@ -1520,18 +1510,8 @@
           "coverage": [
             {
               "fromMs": 0,
-              "toMs": 1000,
-              "reason": "unknownCoverage"
-            },
-            {
-              "fromMs": 1000,
-              "toMs": 1001,
-              "reason": "expired"
-            },
-            {
-              "fromMs": 1001,
-              "toMs": 4000,
-              "reason": "unknownCoverage"
+              "reason": "unknownCoverage",
+              "toMs": 4000
             }
           ],
           "watermark": {
@@ -1773,28 +1753,18 @@
           "coverage": [
             {
               "fromMs": 0,
-              "toMs": 1000,
-              "reason": "unknownCoverage"
+              "reason": "unknownCoverage",
+              "toMs": 1000
             },
             {
               "fromMs": 1000,
-              "toMs": 1001,
-              "reason": "expired"
+              "reason": "expired",
+              "toMs": 2000
             },
             {
-              "fromMs": 1001,
-              "toMs": 1500,
-              "reason": "unknownCoverage"
-            },
-            {
-              "fromMs": 1500,
-              "toMs": 1501,
-              "reason": "expired"
-            },
-            {
-              "fromMs": 1501,
-              "toMs": 4000,
-              "reason": "unknownCoverage"
+              "fromMs": 2000,
+              "reason": "unknownCoverage",
+              "toMs": 4000
             }
           ],
           "watermark": {
@@ -1855,28 +1825,18 @@
           "coverage": [
             {
               "fromMs": 0,
-              "toMs": 1000,
-              "reason": "unknownCoverage"
+              "reason": "unknownCoverage",
+              "toMs": 1000
             },
             {
               "fromMs": 1000,
-              "toMs": 1001,
-              "reason": "expired"
+              "reason": "expired",
+              "toMs": 2000
             },
             {
-              "fromMs": 1001,
-              "toMs": 1500,
-              "reason": "unknownCoverage"
-            },
-            {
-              "fromMs": 1500,
-              "toMs": 1501,
-              "reason": "expired"
-            },
-            {
-              "fromMs": 1501,
-              "toMs": 4000,
-              "reason": "unknownCoverage"
+              "fromMs": 2000,
+              "reason": "unknownCoverage",
+              "toMs": 4000
             }
           ],
           "watermark": {

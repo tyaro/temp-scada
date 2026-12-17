@@ -139,6 +139,28 @@ pub(crate) fn expire(
         step += 1;
     }
 }
+/// What another connection would leave of a whole job: two commits and the fence.
+pub(crate) fn external_job(tx: &rusqlite::Transaction<'_>, cutoff_ms: i64) -> StoreResult<()> {
+    let head: i64 = tx.query_row("SELECT last_commit FROM store_meta", [], |r| r.get(0))?;
+    let payload = format!(
+        r#"{{"jobId":"external","cutoffMs":{cutoff_ms},"expectedCutoffMs":null,"policyAppliedRevision":null}}"#
+    );
+    let (begin, end) = (head + 1, head + 2);
+    tx.execute(
+        "INSERT INTO retention_jobs VALUES('external',?1,?2,NULL,'complete',?3,1,0,0,?4,NULL)",
+        params![payload, cutoff_ms, begin, end],
+    )?;
+    tx.execute(
+        "INSERT INTO retention_job_steps VALUES('external',1,?1,?2,0,0,1)",
+        params![r#"{"jobId":"external","step":1,"maxTicks":1}"#, end],
+    )?;
+    tx.execute(
+        "UPDATE retention_state SET cutoff_ms=?1,revision_commit=?2",
+        params![cutoff_ms, end],
+    )?;
+    tx.execute("UPDATE store_meta SET last_commit=?1", [end])?;
+    Ok(())
+}
 pub(crate) fn count(store: &SqliteStore, table: &str) -> i64 {
     assert!([
         "series",

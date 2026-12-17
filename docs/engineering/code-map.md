@@ -581,7 +581,7 @@ Project0.35.0の`Polyline.shape.connections`は同一画面の接続先4種の�
 
 `crates/scada-historian/src/store/mod.rs`の`SqliteStore`が専用directoryのOS writer lock、format／deployment照合、固定session開始・終了・interrupted検出、1tickのtransactionとreceipt再送を所有する。`store/types.rs`がRust入力型、全member・同周期・H1意味規則・同Hub世代の照合、型付きlogical payloadの正規化を所有し、source世代のu64は内部canonicalで10進文字列として保持する。
 
-`store/schema.sql`は独立DB format 4のDDLとidentity／record FK・値CHECK・時刻索引を規定する。`lib.rs`のprivate identity検査はH1 canonical定義を再利用し、空のsampleBatchへ変更しない。`store/tests.rs`は使い捨てDBとprivate fault hook／child processで原子性・冪等性・型・世代・排他・再openを確認する。H2a自体は保存コアに限定し、検索・coverage生成・保持は下記H2b／H2c1が担当する。UIのDB直読は追加せず、容量運用・常時recorderは後続へ残す。
+`store/schema.sql`は独立DB format 8のDDLとidentity／record FK・値CHECK・時刻索引を規定する。`lib.rs`のprivate identity検査はH1 canonical定義を再利用し、空のsampleBatchへ変更しない。`store/tests.rs`は使い捨てDBとprivate fault hook／child processで原子性・冪等性・型・世代・排他・再openを確認する。H2a自体は保存コアに限定し、検索・coverage生成・保持は下記H2b／H2c1が担当する。UIのDB直読は追加せず、容量運用・常時recorderは後続へ残す。
 
 ## Historianのraw snapshot検索（H2b1）
 
@@ -607,13 +607,15 @@ Project0.35.0の`Polyline.shape.connections`は同一画面の接続先4種の�
 
 `query/coverage/tests.rs`が他session・未確定終了・untimed、snapshot競合、端点、上限、破損参照・永久descriptor照合と取消後cleanupの14単体試験を担当する。`tests/query_fixtures.rs`はtimed開始／gap／終了を組み立て、`examples/history-coverage-cases.json`の6成功出力を実SQLiteと比較する。TS `history-contract.test.ts`も同じ期待resultを共有する。[H2b4設計](../design/runtime/historian-coverage-projection.md)を参照。保持・容量・復旧・recorder・製品API／画面接続は後続。
 
-## Historianの原子trimとexpired（H2c1）
+## Historianの保持の共通部とexpired（H2c1・形式8）
 
-`store/retention.rs`がTrimRequest／TrimReceipt、記録停止中のCAS付きcutoff、全member tick単位の候補・receipt照合、ledger／削除／fenceの原子commit、有限予算を所有する。cleanupは以下のmaintenance共通guardで、失敗時はpanic中もwriterをNeedsReopenへ固定する。同moduleのfence検証をappend／trim／queryで共有し、`store/mod.rs`は既存tick receipt再送の後で新tickのcutoffを検査する。`next_commit`は同transaction内のConnectionを受け、呼出側がSQLごとの予算を課金する。
+`store/retention.rs`が期限（fence）の検証、対象tickと全member・receiptの照合（`validate_ticks`）、系列・sessionごとに消す区間の集計を所有する。fence検証はappend／job／queryで共有し、`store/mod.rs`は既存tick receipt再送の後で新tickのcutoffを検査する。単発trimは形式8で取り除いた。
 
-`schema.sql`のformat 3はretention_state／retention_operations／expired_samplesと全store時刻・tick member検索の索引を追加する。`query/coverage/expired.rs`が同snapshotの実削除timestampの検証と優先overlay、`coverage.rs`が全証拠の最終coalesce／256区間・残存record確認を所有する。`query/control.rs`のBudgetはstore内部で共用し、公開APIを増やさない。
+`query/coverage/expired.sql`が`expired_ranges`のうち期間に掛かる区間と、完了jobの根拠の検証を、`expired.rs`が区間の結合・256区間の上限・unknownCoverageだけへのoverlayを所有する。`coverage.rs`が最終coalesce／256区間・残存record確認を所有する。`query/control.rs`のBudgetはstore内部で共用し、公開APIを増やさない。
 
-`retention/tests.rs`の13単体は原子性・receipt再送・fence・上限・異常時刻・SQL failure・process終了・取消／panic cleanupを担当する。`query/coverage/expired/tests.rs`の5単体がsnapshot競合とcoverage・上限・破損を検証する。`tests/query_fixtures.rs`は`examples/history-retention-cases.json`の6ケースを実SQLiteから照合し、TS／ブラウザも期待resultを共有する。自動保持・物理消去・receipt GC・容量運用は[後続](../design/runtime/historian-retention.md)。
+`store/migration.rs`と`migrate_7.sql`が、保持を実行したことのない形式7のDBだけを、openのときに1 transactionで形式8へ移す。`migration/tests.rs`が`format_7.sql`（当時のDDL、変更しない）から作ったDBで、行の不変・DDLの一致・拒否・途中失敗の巻戻しを確かめる。次に形式を上げるときもここを起点にする。
+
+`query/coverage/expired/tests.rs`がsnapshot競合とcoverage・上限・破損を検証する。`tests/query_fixtures.rs`は`examples/history-retention-cases.json`の6ケースを実SQLiteから照合し、TS／ブラウザも期待resultを共有する。自動保持・物理消去・receipt GC・容量運用は[後続](../design/runtime/historian-retention.md)。
 
 ## Historianの容量診断と明示checkpoint（H2c2）
 
@@ -627,13 +629,13 @@ Project0.35.0の`Polyline.shape.connections`は同一画面の接続先4種の�
 
 `store/maintenance.rs::sqlite_failure`がSQL原因と協調取消の境界を所有し、retention／maintenanceが共用する。primary OperationInterruptedかつ対応control失敗の場合だけControlへ変換する。FULL／I/O等を隠さず既存after_writeでwriterをNeedsReopenにする。公開error型とformat 3は維持する。
 
-`store/write_failure_tests.rs`の6単体が、通常append自然増大のFULL、TEMP triggerでのappend／plan／gap／close／trimの実FULL、rollbackとreceipt／session／fenceの復旧を担当する。pressure table／trigger／max_page_countはprivateな使い捨てDBだけへ適用する。`maintenance/tests.rs`が同writerのFULL＋取消と期限切れでの分類、`retention/tests.rs`がaux SQLiteの実FULLをhookから渡す取消併発を検証する。両者を本writer trimのFULL試験と混同しない。既存process終了とブラウザ契約5件を回帰し、[H2c3設計](../design/runtime/historian-write-failure-recovery.md)の未検証境界を維持する。
+`store/write_failure_tests.rs`の6単体が、通常append自然増大のFULL、TEMP triggerでのappend／plan／gap／close／保持stepの全書込みの実FULL、rollbackとreceipt／session／fenceの復旧を担当する。pressure table／trigger／max_page_countはprivateな使い捨てDBだけへ適用する。`maintenance/tests.rs`が同writerのFULL＋取消と期限切れでの分類、`retention/jobs/tests.rs`がaux SQLiteの実FULLをhookから渡す取消併発を検証する。両者を本writerのFULL試験と混同しない。既存process終了とブラウザ契約5件を回帰し、[H2c3設計](../design/runtime/historian-write-failure-recovery.md)の未検証境界を維持する。
 
 ## Historianの永続保持job（H2c4）
 
-`store/retention/jobs.rs`がJobRequest／JobStepRequest、begin／step／status、連番とstable receipt、quiescent gate、pendingから公開証拠への移動、完了fenceを所有する。`retention.rs::validate_ticks`は単発trimとjobで対象member／receiptの照合を共有する。begin／appendはreceipt再送を先に判定し、active jobがあれば新規操作を拒否する。共通run_maintenance／Operationで有限予算・取消・rollback・NeedsReopenを維持する。
+`store/retention/jobs.rs`がJobRequest／JobStepRequest、begin／step／status、連番とstable receipt、quiescent gate、本文（`commits`の行、sessionの最後の1行は残す）の削除、完了時のpendingから`expired_ranges`への公開、完了fenceを所有する。begin／appendはreceipt再送を先に判定し、active jobがあれば新規操作を拒否する。共通run_maintenance／Operationで有限予算・取消・rollback・NeedsReopenを維持する。
 
-format 4のretention_jobs／retention_job_steps／retention_job_pending／job_expired_samplesが進捗を保存する。`query/coverage/expired.sql`は単発／job両sourceの参照・最新step／累積件数・重複を検証し、連続msを最大256 islandへ集約する。`expired.rs`は有限行の検査とoverlayを担当し、最終coverage256区間と残存rawの拒否は既存coverage.rsへ残す。
+retention_jobs／retention_job_steps／retention_job_pending／expired_rangesが進捗と結果を保存する。`expired.rs`は有限行の検査とoverlayを担当し、最終coverage256区間と残存rawの拒否は既存coverage.rsへ残す。
 
 `retention/jobs/tests.rs`の18単体（child worker含む）が1025集中／連続、入場・再送・破損・FULL・process終了・取消とcleanupを確認する。`query/tests.rs`の追加1単体が途中stepとsnapshotを確認し、`tests/query_fixtures.rs`が`examples/history-retention-job-cases.json`の6ケースを実SQLiteと照合する。TS／ブラウザも同じ期待resultを共有する。[H2c4設計](../design/runtime/historian-retention-jobs.md)の後続範囲を維持する。
 

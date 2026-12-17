@@ -2,7 +2,7 @@ use super::*;
 use crate::store::{
     id,
     recovery::FenceSource,
-    retention::{jobs::JobState, MAX_TRIM_TICKS},
+    retention::{jobs::JobState, MAX_STEP_TICKS},
     MAX_SAFE,
 };
 
@@ -61,8 +61,6 @@ pub(in crate::store::retention) fn recovery(
     }
     match &fence.source {
         FenceSource::Initial if fence.cutoff_ms.is_none() && fence.revision_commit == 0 => {}
-        FenceSource::SingleTrim { request_id }
-            if id(request_id) && fence.cutoff_ms.is_some() && fence.revision_commit > 0 => {}
         FenceSource::CompletedJob { job_id }
             if id(job_id) && fence.cutoff_ms.is_some() && fence.revision_commit > 0 => {}
         _ => return Err(invalid),
@@ -111,7 +109,7 @@ pub(in crate::store::retention) fn recovery(
                 || receipt.job_id != job.job_id
                 || !(1..=MAX_SAFE).contains(&request.step)
                 || request.step != receipt.step
-                || !(1..=MAX_TRIM_TICKS as u32).contains(&request.max_ticks)
+                || !(1..=MAX_STEP_TICKS as u32).contains(&request.max_ticks)
                 || receipt.completed
                 || receipt.commit_version <= job.begin_commit
                 || receipt.commit_version > recovery.snapshot_commit
@@ -127,14 +125,14 @@ pub(in crate::store::retention) fn recovery(
             {
                 return Err(invalid);
             }
-            // Every preceding nonfinal step removed 1..=MAX_TRIM_TICKS whole
+            // Every preceding nonfinal step removed 1..=MAX_STEP_TICKS whole
             // ticks, each containing 1..=8 members. Step one has no prior work.
             let prior_steps = (request.step - 1) as u128;
             let prior_ticks = (job.deleted_ticks - receipt.deleted_ticks as u64) as u128;
             let prior_observations =
                 (job.deleted_observations - receipt.deleted_observations as u64) as u128;
             if prior_ticks < prior_steps
-                || prior_ticks > prior_steps * MAX_TRIM_TICKS as u128
+                || prior_ticks > prior_steps * MAX_STEP_TICKS as u128
                 || prior_observations < prior_ticks
                 || prior_observations > prior_ticks * 8
             {
