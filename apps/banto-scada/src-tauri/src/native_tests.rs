@@ -278,6 +278,11 @@ async fn editor_explicitly_issues_published_keys_and_runtime_never_issues() {
     let server_task = tokio::spawn(async move {
         loop {
             let (mut stream, _) = listener.accept().await.unwrap();
+            // The explicit connection first asks whether the endpoint
+            // answers (`hub_apply::reachable`): connected, nothing sent.
+            if stream.peek(&mut [0]).await.map_or(true, |read| read == 0) {
+                continue;
+            }
             let head = request_head(&mut stream).await;
             let route = head.lines().next().unwrap().split_whitespace();
             let request: Vec<_> = route.take(2).collect();
@@ -1510,6 +1515,120 @@ fn changing_the_hub_needs_an_admin_in_operation() {
     tauri::async_runtime::block_on(server.stop());
 }
 
+/// #584 review: the Admin is checked after the waits for the other locks
+/// and held until the Hub is changed. A change that waits while the Admin
+/// logs out or is demoted is refused and changes nothing; one that waits
+/// while the Admin stays goes through (the control of the same path).
+#[test]
+fn a_hub_change_waiting_while_the_admin_loses_the_right_changes_nothing() {
+    const PASSWORD: &str = "Passw0rd!Passw0rd";
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Meanwhile {
+        Nothing,
+        Logout,
+        Demotion,
+    }
+    let a = tauri::async_runtime::block_on(MockHub::start_as(HUB_ID, 0.0));
+    let b = tauri::async_runtime::block_on(MockHub::start_as(HUB_B, 42.0));
+    for meanwhile in [Meanwhile::Logout, Meanwhile::Demotion, Meanwhile::Nothing] {
+        let dir = crate::mode_tests::TempDir::new();
+        let (app, webview) =
+            crate::mode_tests::app(&dir, crate::app_mode::AppMode::Editor, "editor");
+        let host = app.state::<NativeHost>();
+        let operations = app.state::<operation::OperationState>();
+        let server = app.state::<crate::server::ServerHost>();
+        let auth = app.state::<crate::auth::AuthState>();
+        let desktop = auth.get().unwrap();
+        // A is applied, B is saved and connected; the Admin is signed in.
+        let chief = tauri::async_runtime::block_on(async {
+            host.bootstrap
+                .adopt_manual_key(&a.url, KEY.to_owned())
+                .await
+                .unwrap();
+            operation::apply_hub_record(&operations, &server, &host).await;
+            let chief = desktop
+                .users_create("chief", PASSWORD, "chief", scada_host::auth::Role::Admin)
+                .await
+                .unwrap();
+            // Another Admin, so that the first may be demoted.
+            desktop
+                .users_create("other", PASSWORD, "other", scada_host::auth::Role::Admin)
+                .await
+                .unwrap();
+            desktop
+                .transition_to_operational("chief", PASSWORD)
+                .await
+                .unwrap();
+            host.bootstrap
+                .adopt_manual_key(&b.url, KEY.to_owned())
+                .await
+                .unwrap();
+            chief
+        });
+        crate::mode_tests::invoke(&webview, "hub_connect", json!({"endpoint": b.url})).unwrap();
+        let stamp =
+            token(&crate::mode_tests::invoke(&webview, "server_hub_applied", json!({})).unwrap());
+        let key_before = host.bootstrap.stored_credential().unwrap();
+
+        // Both changes pass the early check and wait for their locks.
+        let held_alarm = tauri::async_runtime::block_on(host.alarm_operation.lock());
+        let held_keys = tauri::async_runtime::block_on(operations.hold_key_lock_for_test());
+        let (connected, applied) = std::thread::scope(|scope| {
+            let connecting = scope.spawn(|| {
+                crate::mode_tests::invoke(
+                    &webview,
+                    "hub_connect",
+                    json!({"endpoint": a.url, "explicitReconnect": true}),
+                )
+            });
+            let applying = scope.spawn(|| apply(&webview, &stamp));
+            std::thread::sleep(Duration::from_millis(500));
+            tauri::async_runtime::block_on(async {
+                match meanwhile {
+                    Meanwhile::Nothing => {}
+                    Meanwhile::Logout => {
+                        desktop.logout().await.unwrap();
+                    }
+                    Meanwhile::Demotion => {
+                        desktop
+                            .users_update(chief.id, "chief", scada_host::auth::Role::Viewer, None)
+                            .await
+                            .unwrap();
+                    }
+                }
+            });
+            // The application first: the connection saves another record.
+            drop(held_keys);
+            let applied = applying.join().unwrap();
+            drop(held_alarm);
+            (connecting.join().unwrap(), applied)
+        });
+        let saved = host.bootstrap.record().unwrap().unwrap().endpoint;
+        if meanwhile == Meanwhile::Nothing {
+            applied.unwrap();
+            connected.unwrap();
+            assert_eq!(server.applied().unwrap().endpoint(), b.url);
+            assert_eq!(saved, a.url);
+        } else {
+            for refused in [connected, applied] {
+                let reason = refused.unwrap_err();
+                assert!(
+                    reason == json!("unauthorized") || reason == json!("forbidden"),
+                    "{meanwhile:?}: {reason}"
+                );
+            }
+            assert_eq!(server.applied().unwrap().endpoint(), a.url, "{meanwhile:?}");
+            assert_eq!(saved, b.url, "{meanwhile:?}");
+            assert_eq!(host.bootstrap.stored_credential().unwrap(), key_before);
+            assert!(
+                tauri::async_runtime::block_on(host.active.lock()).connected,
+                "{meanwhile:?}"
+            );
+        }
+        tauri::async_runtime::block_on(server.stop());
+    }
+}
+
 /// PR-E2 (#521 Codex): a read key issued again for the same endpoint is a
 /// difference too, in both directions (a key missing at the capture, a key
 /// changed), and the key itself never leaves Rust.
@@ -1585,6 +1704,7 @@ fn the_hub_application_needs_a_saved_record_and_a_server() {
         .unwrap();
     assert_eq!(
         tauri::async_runtime::block_on(crate::hub_apply::apply_saved(
+            &app.state::<crate::auth::AuthState>(),
             &none,
             &host,
             &operations,

@@ -465,21 +465,38 @@ pub(crate) async fn apply_hub_record_between(
     host: &NativeHost,
     between: impl std::future::Future<Output = ()>,
 ) {
-    let _ = apply_hub_record_checked(operations, server, host, None, between).await;
+    let _keys = operations.key_lock.lock().await;
+    let _ = apply_hub_record_locked(operations, server, host, None, between).await;
 }
 
-/// [`apply_hub_record_between`], applying only when the record taken under
+/// [`apply_hub_record`] as the current Admin ([`as_admin`], checked after
+/// the wait for the key lock), applying only when the record taken under
 /// the key lock has the stamp `expect` (the record the window showed,
 /// #521 Codex). A record saved since (Editor's Hub try) applies nothing:
 /// the writer and the reader stay as they were, and `false` is answered.
+/// Nothing under the locks waits for a Hub.
 pub(crate) async fn apply_hub_record_checked(
+    auth: &AuthState,
+    operations: &OperationState,
+    server: &ServerHost,
+    host: &NativeHost,
+    expect: &str,
+) -> Result<bool, String> {
+    let _keys = operations.key_lock.lock().await;
+    as_admin(auth, || async {
+        Ok(apply_hub_record_locked(operations, server, host, Some(expect), async {}).await)
+    })
+    .await
+}
+
+/// The application itself; the caller holds the key lock.
+async fn apply_hub_record_locked(
     operations: &OperationState,
     server: &ServerHost,
     host: &NativeHost,
     expect: Option<&str>,
     between: impl std::future::Future<Output = ()>,
 ) -> bool {
-    let _keys = operations.key_lock.lock().await;
     let captured =
         scada_host::AppliedHubRead::capture(&host.bootstrap, host.read_keys.as_ref()).map(Arc::new);
     if let Some(expect) = expect {
@@ -638,7 +655,7 @@ fn read_endpoint(host: &NativeHost) -> Option<String> {
 /// logout, a user change or the move to operation is never between the
 /// check and the change. The lock order is the write's (transition lock,
 /// then the write state's).
-async fn as_admin<T, F, Fut>(auth: &AuthState, change: F) -> Result<T, String>
+pub(crate) async fn as_admin<T, F, Fut>(auth: &AuthState, change: F) -> Result<T, String>
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,

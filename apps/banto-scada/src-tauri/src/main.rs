@@ -174,10 +174,17 @@ async fn stop_read(state: &NativeHost, active: &mut Active) {
 /// `runtime_hub_connect`, which differ only in how they reach the Hub. The
 /// Engine stays held until the gate checks the Hub it reads now
 /// (`alarm_gate`, #551).
+///
+/// With `admin` the connection changes the Hub: after the waits for the
+/// other locks, the current session is checked and the auth's transition
+/// lock is held until the connection is done (`operation::as_admin`). A
+/// refusal leaves the read and the connection as they are. The lock order:
+/// `alarm_operation`, `active`, then the transition lock.
 async fn reconnect<F, Fut>(
     state: &NativeHost,
     alarm: &alarm::AlarmState,
     gate: &alarm_gate::ProvisionalGateState,
+    admin: Option<&AuthState>,
     connect: F,
 ) -> Result<HubStatus, String>
 where
@@ -189,9 +196,15 @@ where
         return Err("exiting".into());
     }
     let mut active = state.active.lock().await;
-    stop_read(state, &mut active).await;
-    active.connected = false;
-    let result = connect(state.bootstrap.clone()).await;
+    let change = async {
+        stop_read(state, &mut active).await;
+        active.connected = false;
+        connect(state.bootstrap.clone()).await
+    };
+    let result = match admin {
+        Some(auth) => operation::as_admin(auth, || async move { Ok(change.await) }).await?,
+        None => change.await,
+    };
     active.connected = result.as_ref().is_ok_and(HubStatus::is_connected);
     drop(active);
     // After the record changed, before the Engine restarts on it: a check
@@ -206,7 +219,8 @@ where
 /// `hub_connect`: connects Editor. Without `explicitReconnect` it uses the
 /// saved Hub and changes nothing, so it needs no login (the start of the
 /// window, a retry). An explicit reconnect may save another endpoint and
-/// issue the read key again: an Admin only, checked before the read stops.
+/// issue the read key again: an Admin only, checked before any wait and again
+/// where the Hub is changed ([`reconnect`]).
 #[tauri::command]
 async fn hub_connect(
     mode: State<'_, AppMode>,
@@ -218,23 +232,32 @@ async fn hub_connect(
     explicit_reconnect: Option<bool>,
 ) -> Result<HubStatus, String> {
     mode.require_editor()?;
-    if explicit_reconnect == Some(true) {
+    let explicit = explicit_reconnect == Some(true);
+    // Asked with no lock held, and only for an Admin. Nobody there: nothing
+    // can change, so the transition lock is not needed.
+    let answers = if explicit {
         hub_apply::authorize_hub_change(&auth).await?;
-    }
+        hub_apply::reachable(&endpoint).await
+    } else {
+        true
+    };
+    let admin = (explicit && answers).then_some(&*auth);
     // Trying a Hub here does not give the server's reader the new record:
     // the shared terminals keep the Hub applied before (§7.1 の 5, #516
     // owner). It is applied at the next start, Runtime's Hub connection or
     // Editor's explicit application (`server_hub_apply`, PR-E2).
-    reconnect(&state, &alarm, &gate, |bootstrap| async move {
-        let status = if explicit_reconnect == Some(true) {
-            bootstrap
-                .reconnect(&endpoint)
-                .await
-                .map(|connection| connection.status)
-        } else {
-            bootstrap.status().await
-        };
-        status.map_err(|error| error.kind().as_str().to_owned())
+    reconnect(&state, &alarm, &gate, admin, |bootstrap| async move {
+        if !answers {
+            return Ok(hub_apply::no_answer());
+        }
+        if explicit {
+            let limit = hub_apply::HUB_CHANGE_LIMIT;
+            return hub_apply::reconnect_within(&bootstrap, &endpoint, limit).await;
+        }
+        bootstrap
+            .status()
+            .await
+            .map_err(|error| error.kind().as_str().to_owned())
     })
     .await
 }
@@ -277,7 +300,7 @@ async fn runtime_hub_connect(
     operations: State<'_, operation::OperationState>,
 ) -> Result<HubStatus, app_mode::Guarded<RuntimeHubFailure>> {
     mode.require_runtime()?;
-    let status = reconnect(&state, &alarm, &gate, |bootstrap| async move {
+    let status = reconnect(&state, &alarm, &gate, None, |bootstrap| async move {
         bootstrap
             .status()
             .await

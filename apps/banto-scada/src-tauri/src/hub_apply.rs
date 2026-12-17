@@ -18,7 +18,10 @@
 //!   applied before instead of losing its reader).
 //! - An Admin only ([`authorize_hub_change`], the same check as an explicit
 //!   `hub_connect`): login-free in development / initial setup, a logged-in
-//!   Admin in operation (access policy). Checked before anything changes.
+//!   Admin in operation (access policy). Checked before any wait, and again
+//!   with the auth's transition lock held until the change is done
+//!   ([`operation::as_admin`]), so a logout, a demotion or the move to
+//!   operation is never between the check and the change.
 //! - The application is logged with its time and endpoint
 //!   (stderr, like the server's other notes); it is not in `operations.db`,
 //!   whose rows are writes.
@@ -32,7 +35,9 @@ use crate::auth::AuthState;
 use crate::operation::{self, OperationState};
 use crate::server::ServerHost;
 use crate::NativeHost;
+use scada_host::{Bootstrapper, HubStatus, UnreachableCause};
 use serde::Serialize;
+use std::time::Duration;
 use tauri::State;
 
 /// The terminal runs no server (a shared terminal, or none launched).
@@ -54,6 +59,55 @@ pub(crate) async fn authorize_hub_change(auth: &AuthState) -> Result<(), String>
         .authorize_hub_change()
         .await
         .map_err(operation::settings_refusal)
+}
+
+/// How long the explicit connection may hold the transition lock: the Hub's
+/// HTTP has no limit of its own, and a logout waits for the lock.
+pub(crate) const HUB_CHANGE_LIMIT: Duration = Duration::from_secs(20);
+/// How long the endpoint may take to accept a connection.
+const REACH_LIMIT: Duration = Duration::from_secs(5);
+
+const NO_ANSWER: HubStatus = HubStatus::Unreachable {
+    cause: UnreachableCause::Transport,
+};
+
+/// Whether something accepts a connection at `endpoint`, asked with no lock
+/// held: an address nobody answers is the usual long wait. An endpoint that
+/// cannot be read is left to the bootstrap, which refuses it unsent.
+pub(crate) async fn reachable(endpoint: &str) -> bool {
+    let Ok(url) = tauri::Url::parse(endpoint) else {
+        return true;
+    };
+    let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
+        return true;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    matches!(
+        tokio::time::timeout(REACH_LIMIT, tokio::net::TcpStream::connect((host, port))).await,
+        Ok(Ok(_))
+    )
+}
+
+/// The explicit connection within `limit`. Past it the Hub counts as
+/// unreachable: at most a key it issued and never answered with is left on
+/// it, as after a lost connection. The key and the record saved here are of
+/// one moment (no wait lies between the two).
+pub(crate) async fn reconnect_within(
+    bootstrap: &Bootstrapper,
+    endpoint: &str,
+    limit: Duration,
+) -> Result<HubStatus, String> {
+    match tokio::time::timeout(limit, bootstrap.reconnect(endpoint)).await {
+        Ok(connection) => connection
+            .map(|connection| connection.status)
+            .map_err(|error| error.kind().as_str().to_owned()),
+        Err(_) => Ok(NO_ANSWER),
+    }
+}
+
+/// The answer for an endpoint that is not [`reachable`].
+pub(crate) fn no_answer() -> HubStatus {
+    NO_ANSWER
 }
 
 /// The secret of the saved record's stamps: random per process, never
@@ -142,7 +196,7 @@ pub async fn server_hub_apply(
 ) -> Result<HubApplyView, String> {
     mode.require_editor()?;
     authorize_hub_change(&auth).await?;
-    apply_saved(&server, &host, &operations, &saved_token).await
+    apply_saved(&auth, &server, &host, &operations, &saved_token).await
 }
 
 /// The body of `server_hub_apply`: applies the saved record only while it
@@ -151,6 +205,7 @@ pub async fn server_hub_apply(
 /// tried meanwhile saves another record: `saved_hub_changed`, nothing
 /// applied, the server keeps the Hub it had).
 pub(crate) async fn apply_saved(
+    auth: &AuthState,
     server: &ServerHost,
     host: &NativeHost,
     operations: &OperationState,
@@ -164,9 +219,7 @@ pub(crate) async fn apply_saved(
         Ok(None) => return Err(NO_SAVED_HUB.to_owned()),
         Err(_) => return Err(SAVED_HUB_UNREADABLE.to_owned()),
     };
-    if !operation::apply_hub_record_checked(operations, server, host, Some(saved_token), async {})
-        .await
-    {
+    if !operation::apply_hub_record_checked(auth, operations, server, host, saved_token).await? {
         return Err(SAVED_HUB_CHANGED.to_owned());
     }
     let after = view(server, host, operations).await;
@@ -182,7 +235,6 @@ pub(crate) async fn apply_saved(
 mod tests {
     use super::*;
     use banto_hub_bootstrap::state::memory::{MemoryKeyStore, MemoryState};
-    use banto_hub_bootstrap::Bootstrapper;
     use std::sync::Arc;
 
     /// A copy of the record saved for `endpoint` with `key`, as `capture`
@@ -201,6 +253,32 @@ mod tests {
         state.save(&record).unwrap();
         let bootstrap = Bootstrapper::new("temp-scada", "t", keys.clone(), state);
         scada_host::AppliedHubRead::capture(&bootstrap, keys.as_ref()).unwrap()
+    }
+
+    /// A Hub that accepts and never answers holds the transition lock for the
+    /// limit only, and nothing is saved.
+    #[tokio::test]
+    async fn a_hub_that_never_answers_is_given_up() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", silent.local_addr().unwrap());
+        let state = Arc::new(MemoryState::new());
+        let bootstrap = Bootstrapper::new(
+            "temp-scada",
+            "t",
+            Arc::new(MemoryKeyStore::new()),
+            state.clone(),
+        );
+        assert!(reachable(&endpoint).await);
+        let answer = tokio::time::timeout(
+            Duration::from_secs(10),
+            reconnect_within(&bootstrap, &endpoint, Duration::from_millis(200)),
+        )
+        .await
+        .expect("given up within the limit");
+        assert_eq!(answer, Ok(no_answer()));
+        assert!(bootstrap.record().unwrap().is_none());
+        drop(silent);
+        assert!(!reachable(&endpoint).await);
     }
 
     /// The shown endpoint, the match and the stamp are all made from the one

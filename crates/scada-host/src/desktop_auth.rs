@@ -392,8 +392,9 @@ impl DesktopAuth {
     /// auth-disabled Admin. Connecting with the saved Hub changes nothing
     /// and is not asked here (monitoring needs no login).
     ///
-    /// Checked before the change, under the transition lock; the lock is not
-    /// held through it, as a Hub may take long to answer.
+    /// The early check only, before any wait: the lock is released here, so
+    /// the change itself runs in [`Self::with_operation_settings`], which
+    /// checks again and holds the lock until it is done.
     pub async fn authorize_hub_change(&self) -> Result<(), SettingsRefusal> {
         let guard = self.auth().gate().await;
         if !matches!(
