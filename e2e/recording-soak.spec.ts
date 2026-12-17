@@ -242,6 +242,10 @@ test("a clean day passes and each failure is told apart", () => {
   expect(other(1, 1000)).toMatchObject({ 行数: true, 運転条件: false });
   expect(other(5, 2000)).toMatchObject({ 行数: true, 運転条件: false });
   expect(verdicts(day().slice(0, 20))["運転条件"]).toBe(false);
+  // 24 hours exactly are enough, a moment less is not.
+  const cut = day();
+  cut[24].at -= 1;
+  expect(verdicts(cut)).toMatchObject({ 時間: false, 運転条件: false });
   const short = summarize(everyMinute(day().slice(0, 2)), 0, 1);
   expect(short.find((c: any) => c.name === "運転条件")!.ok).toBe(false);
 

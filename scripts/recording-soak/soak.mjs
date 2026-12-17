@@ -275,6 +275,7 @@ async function measure() {
         log(`  読めなかったもの ${key}: ${text}`);
     }
     appendFileSync(join(out, "samples.jsonl"), JSON.stringify(sample) + "\n");
+    return sample.at;
   }
 
   let ended = false;
@@ -284,12 +285,13 @@ async function measure() {
     wake();
   });
   log(`開始: ${hours} 時間、data ${data}、結果 ${out}`);
-  const end = started + hours * 60 * MINUTE;
-  await take("full");
+  // From the first measurement, so that the last one is not a moment short.
+  const begin = await take("full");
+  const end = begin + hours * 60 * MINUTE;
   for (let minute = 1; !ended; minute++) {
-    const next = Math.min(started + minute * MINUTE, end);
-    const wait = next - Date.now();
-    if (wait > 0)
+    const next = Math.min(begin + minute * MINUTE, end);
+    // A timer may fire a little early.
+    for (let wait; !ended && (wait = next - Date.now()) > 0;)
       await new Promise((done) => {
         const timer = setTimeout(done, wait);
         wake = () => (clearTimeout(timer), done());

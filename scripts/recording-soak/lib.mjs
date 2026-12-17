@@ -211,7 +211,7 @@ export function summarize(samples, alerts, hours = 24) {
   const span = last.at - first.at;
   add(
     "時間",
-    span >= hours * HOUR - 60_000,
+    span >= hours * HOUR,
     `${(span / HOUR).toFixed(2)} 時間（予定 ${hours} 時間、全項目の計測 ${full.length} 回）`,
   );
   add("警告", alerts === 0, `${alerts} 件`);
@@ -263,7 +263,7 @@ export function summarize(samples, alerts, hours = 24) {
     );
     const asked =
       hours >= REQUIRED.hours &&
-      span >= REQUIRED.hours * HOUR - 60_000 &&
+      span >= REQUIRED.hours * HOUR &&
       loads.length > 0 &&
       loads.every(
         (load) =>
