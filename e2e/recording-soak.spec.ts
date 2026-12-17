@@ -1,0 +1,204 @@
+import { expect, test } from "@playwright/test";
+import {
+  appProcesses,
+  fullest,
+  notRecording,
+  parseProbe,
+  readUsage,
+  slope,
+  summarize,
+  USAGE_LIMITS,
+} from "../scripts/recording-soak/lib.mjs";
+
+// The measurements of the 24-hour recording test
+// (docs/engineering/recording-soak.md).
+
+test("the usage of the ledger and the receiver is read from the page", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const cdp = await page.context().newCDPSession(page);
+  const send = (method: string, params: object) =>
+    cdp.send(method as never, params as never) as Promise<any>;
+  expect(await readUsage(send)).toEqual([]);
+
+  // The production native port over the controlled registry harness.
+  const published = await page.evaluate(async () => {
+    const load = (path: string) => import(path);
+    const { createNativeRecordingHost } = await load(
+      "/src/lib/__fixtures__/recording-native-host.ts",
+    );
+    const { createNativeRecordingPortV2 } = await load(
+      "/src/native/recording/port.ts",
+    );
+    const { DEFAULT_LIMITS: receiver } = await load(
+      "/src/lib/recording-wire-receiver/core.ts",
+    );
+    const { DEFAULT_LIMITS: ledger } = await load(
+      "/src/lib/recording-wire-delivery-ledger/core.ts",
+    );
+    const handlers: ((event: unknown) => void)[] = [];
+    const host = createNativeRecordingHost((_: string, payload: unknown) =>
+      handlers.forEach((h) => h({ payload })),
+    );
+    const slot = await host.invoke("recording_slot", {});
+    const native = createNativeRecordingPortV2({
+      invoke: host.invoke,
+      listen: async (_: string, handler: (event: unknown) => void) => {
+        handlers.push(handler);
+        return () => {};
+      },
+      scope: slot.scope,
+      access: "mutation",
+    });
+    await native.start();
+    (window as any).__soakPort = native;
+    const { usage, scope } = native.port.current();
+    return {
+      usage,
+      owner: scope.ownerEpoch,
+      limits: { receiver, ledger },
+    };
+  });
+  const roots = await readUsage(send);
+  expect(roots).toHaveLength(1);
+  expect(roots[0]).toMatchObject({
+    owner: String(published.owner),
+    receiver: published.usage.receiver,
+  });
+  expect(published.usage.receiver.snapshotBytes).toBeGreaterThan(0);
+  expect(fullest(roots)!.ratio).toBeGreaterThan(0);
+
+  // The script's limits are the app's.
+  const { receiver, ledger } = published.limits;
+  expect(USAGE_LIMITS.receiver).toEqual(receiver);
+  const { inspectionIdsUsed, inspectionAttemptsUsed, ...same } =
+    USAGE_LIMITS.ledger;
+  expect(ledger).toMatchObject({
+    ...same,
+    inspectionIds: inspectionIdsUsed,
+    inspectionAttempts: inspectionAttemptsUsed,
+  });
+});
+
+const probe = (rows: number, bytes: number, extra = "") =>
+  parseProbe(`file=store.sqlite3 bytes=${bytes}
+file=store.sqlite3-wal missing
+session=session:old state=closed ticks=5 plan=p@1 start=- frontier=- end=-
+session=session:a state=active ticks=${rows} plan=p@1 start=- frontier=- end=-
+series session=session:old series=s name=Old period_ms=1000 rows=5 valued=5 expected_ticks=50
+series session=session:a series=s name=Tank 1 Level type=number period_ms=1000 rows=${rows} valued=${rows} expected_ticks=${rows + 1}
+quality session=session:a series=s quality=good source=real reason=- rows=${rows}
+${extra}blank_runs=0
+gaps=0 gap_ms=0
+`);
+
+test("the probe's lines are read, names with spaces whole", () => {
+  const read = probe(10, 1000);
+  expect(read.files).toEqual({
+    "store.sqlite3": 1000,
+    "store.sqlite3-wal": 0,
+  });
+  expect(read.series[1]).toMatchObject({ name: "Tank 1 Level", rows: "10" });
+  expect(read).toMatchObject({ gaps: 0, gapMs: 0, blankRuns: 0 });
+  expect(
+    parseProbe("status session=s state=active ticks=3 frontier_ms=1 age_ms=250")
+      .status,
+  ).toMatchObject({ session: "s", state: "active", age_ms: "250" });
+});
+
+test("a recording that does not go on is told", () => {
+  const status = { session: "s", state: "active", age_ms: "900" };
+  expect(notRecording(status)).toBeNull();
+  expect(notRecording({ ...status, age_ms: "16000" })).toContain("16 秒");
+  expect(notRecording({ ...status, age_ms: "-16000" })).toContain("時計");
+  expect(notRecording({ ...status, state: "closed" })).toContain("止まって");
+  expect(notRecording({ ...status, age_ms: "-" })).not.toBeNull();
+  expect(notRecording({ session: "-", state: "none" })).not.toBeNull();
+  expect(notRecording(null)).not.toBeNull();
+});
+
+test("only the app's own WebView2 processes are counted", () => {
+  const p = (pid: number, parent: number, name: string, created: number) => ({
+    pid,
+    parent,
+    name,
+    created,
+    workingSet: 10,
+    handles: 1,
+  });
+  const app = p(1, 0, "banto-scada-desktop.exe", 100);
+  const all = [
+    app,
+    p(2, 1, "msedgewebview2.exe", 101),
+    p(3, 2, "msedgewebview2.exe", 102),
+    p(4, 9, "msedgewebview2.exe", 102),
+    // Its parent's ID was reused by the app.
+    p(5, 1, "msedgewebview2.exe", 50),
+    p(6, 1, "other.exe", 103),
+  ];
+  expect(appProcesses(all, app)).toEqual({
+    count: 3,
+    workingSet: 30,
+    handles: 3,
+  });
+});
+
+const HOUR = 3_600_000;
+const day = (change: (hour: number) => object = () => ({})) =>
+  Array.from({ length: 25 }, (_, hour) => ({
+    kind: "full",
+    at: hour * HOUR,
+    walBytes: 4e6,
+    probe: probe(1 + hour * 3600, 5000 + Math.round(hour * 3600 * 1174.4)),
+    app: { workingSet: 5e8 },
+    freeMemory: 8e9,
+    usage: [{ owner: "o", ledger: {}, receiver: { snapshotRevisions: 1 } }],
+    ...change(hour),
+  }));
+const verdicts = (samples: object[], alerts = 0) =>
+  Object.fromEntries(
+    summarize(samples, alerts).map((c: any) => [c.name, c.ok]),
+  );
+
+test("a clean day passes and each failure is told apart", () => {
+  expect(slope([[0, 1], [1, 3], [2, 5]])).toBe(2); // prettier-ignore
+  expect(verdicts(day())).toEqual({
+    時間: true,
+    警告: true,
+    行数: true,
+    欠測: true,
+    無値: true,
+    DBの増分: true,
+    WALの最大: null,
+    メモリ: true,
+    "receiver・台帳": true,
+  });
+  expect(verdicts(day(), 1)["警告"]).toBe(false);
+  expect(verdicts(day().slice(0, 20))["時間"]).toBe(false);
+  // 20 MB an hour in the later half passes 8 GB in 30 days.
+  const leak = day((h) => ({ app: { workingSet: 5e8 + h * 2e7 } }));
+  expect(verdicts(leak)["メモリ"]).toBe(false);
+  const big = day((h) => ({ probe: probe(1 + h * 3600, h * 3600 * 1500) }));
+  expect(verdicts(big)["DBの増分"]).toBe(false);
+  const full = day(() => ({
+    usage: [{ owner: "o", ledger: {}, receiver: { snapshotRevisions: 64 } }],
+  }));
+  expect(verdicts(full)["receiver・台帳"]).toBe(false);
+  // Unread measurements are not a pass.
+  const unread = verdicts(day(() => ({ usage: null, app: null, probe: null })));
+  expect(unread).toMatchObject({
+    記録: null,
+    DBの増分: null,
+    メモリ: null,
+    "receiver・台帳": null,
+  });
+
+  const last = day();
+  last[24].probe = probe(
+    1 + 24 * 3600,
+    5000 + Math.round(24 * 3600 * 1174.4),
+    "quality session=session:a series=s quality=bad source=real reason=sourceUnavailable rows=7\ngap session=session:a reason=samplingMissed from=x to=y ms=3000\n",
+  );
+  expect(verdicts(last)).toMatchObject({ 欠測: false, 無値: null });
+});

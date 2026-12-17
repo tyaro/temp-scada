@@ -657,6 +657,8 @@ retention_jobs／retention_job_steps／retention_job_pending／expired_rangesが
 
 その画面（R4、同設計 §5.2）は`lib/recording-management/retention.ts`がpreviewと結果の検査、押せない理由、確認した内容から作る要求、結果の文を持ち（「停止・削除・再開」の流れは`recording_control.rs`の`retention_run`が一つのlockの下で行う）、`RecordingManagementWorkspace.svelte`が表示と確認の小窓を、`native/recording-management.ts`がcommandの呼出しを受け持つ。試験は`retention.test.ts`と`e2e/native-recording-management.spec.ts`。
 
+24時間の連続記録試験の計測（C6-1、[手順](recording-soak.md)）は`scripts/recording-soak/`が持つ。`soak.mjs`が1分・1時間ごとの読取りと警告、`lib.mjs`がprobeの解釈・記録の停止の判定・プロセスの集計・画面からの使用量の読取り・基準との比較を受け持つ。DBは`crates/scada-host/examples/recording_db_stats.rs`（`--status`は最新sessionだけ）が読む。記録が終わった理由と時刻の1行は`recording_runtime/stop_log.rs`が標準エラーへ出す。試験は`e2e/recording-soak.spec.ts`と`stop_log.rs`、`setup_tests/live.rs`。
+
 `clock_guard/validate.rs`はpolicy／保存guard／recovery DTO／safe cutoffの構造・相互関係を検証する。jobの直近receiptを差し引いた過去tick・観測数の範囲もu128で検査する。新sampleの不正はInvalidInputへ逃がさず停止状態に残す。proposalは判断時点の説明で、実行tokenではない。
 
 `clock_guard/tests.rs`は状態・優先順位・算術境界、`tests/invalid.rs`は不正入力と累積件数、`tests/integration.rs`は隔離DBの無変更性・明示job実行・記録close・stale拒否を担当する。新規22単体のうちDB統合4件、既存ブラウザ契約6件を回帰する。自動host・製品policy／信頼時計・recorder調停は[後続](../design/runtime/historian-retention-clock-guard.md)。
