@@ -426,8 +426,14 @@ pub async fn slot(auth: &DesktopAuth, runtime: &RecordingRuntime) -> Result<Valu
 /// `recording_stop` (Admin): stop the recording without changing the plan
 /// (design §5). An installed root is taken back by its handoff first; while
 /// it holds unsettled work the stop is `busy` and nothing changes. Answers
-/// `{"phase": "joined"}`. Every accepted call is audited (`stop`).
-pub async fn stop(auth: &DesktopAuth, runtime: &RecordingRuntime) -> Result<Value, ControlError> {
+/// `{"phase": "joined"}`. With `expected_session` only that recording is
+/// stopped; any other state is `recording_changed` and nothing changes. Every
+/// accepted call is audited (`stop`).
+pub async fn stop(
+    auth: &DesktopAuth,
+    runtime: &RecordingRuntime,
+    expected_session: Option<&str>,
+) -> Result<Value, ControlError> {
     let host = auth.auth();
     let lock = host.gate().await;
     let actor = host.auth().require_role(Role::Admin, RESOURCE).await?;
@@ -439,7 +445,10 @@ pub async fn stop(auth: &DesktopAuth, runtime: &RecordingRuntime) -> Result<Valu
             runtime.unavailable_reason().unwrap_or(NO_RECORDING_RUN),
         ));
     };
-    let result = runtime.stop(gate, &lock).await;
+    let result = match expected_session {
+        Some(session) => runtime.stop_session(gate, &lock, session).await,
+        None => runtime.stop(gate, &lock).await,
+    };
     let identity = actor.session.identity();
     let (detail, outcome) = match &result {
         Ok(phase) => (json!({ "phase": phase }), "ok"),

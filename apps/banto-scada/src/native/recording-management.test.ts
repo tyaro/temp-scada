@@ -116,6 +116,10 @@ it("resumes, reconfigures and stops only for an administrator", async () => {
   invoke.mockResolvedValue({ phase: "joined" });
   await expect(service.stop!()).resolves.toEqual({ ok: true, phase: "joined" });
   expect(invoke).toHaveBeenLastCalledWith("recording_stop");
+  await service.stop!("session:a");
+  expect(invoke).toHaveBeenLastCalledWith("recording_stop", {
+    expectedSessionId: "session:a",
+  });
   // Stopping does not change History's series.
   expect(done).not.toHaveBeenCalled();
 

@@ -123,15 +123,17 @@ pub async fn recording_slot(
 }
 
 /// Stop the recording without changing the plan (Admin). An installed root
-/// is handed off first; while it is unsettled the stop is `busy`.
+/// is handed off first; while it is unsettled the stop is `busy`. With
+/// `expected_session_id` only that recording is stopped.
 #[tauri::command]
 pub async fn recording_stop(
     mode: State<'_, AppMode>,
     auth: State<'_, AuthState>,
     runtime: State<'_, RecordingRuntime>,
+    expected_session_id: Option<String>,
 ) -> Result<Value, Guarded<ControlError>> {
     mode.require_editor()?;
-    Ok(recording_control::stop(auth.get()?, &runtime).await?)
+    Ok(recording_control::stop(auth.get()?, &runtime, expected_session_id.as_deref()).await?)
 }
 
 /// What a deletion of the records past the retention period would cover now

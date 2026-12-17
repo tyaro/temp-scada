@@ -127,7 +127,7 @@ async fn the_slot_is_read_by_a_viewer_and_the_stop_needs_an_admin_and_a_recordin
         json!({"state": "empty", "reason": "no_recording_run"})
     );
     // The synthetic Admin: nothing records yet.
-    assert_eq!(kind(stop(&auth, &runtime).await), "not_allowed");
+    assert_eq!(kind(stop(&auth, &runtime, None).await), "not_allowed");
 
     auth.users_create("chief", PASSWORD, "管理者", Role::Admin)
         .await
@@ -140,10 +140,10 @@ async fn the_slot_is_read_by_a_viewer_and_the_stop_needs_an_admin_and_a_recordin
         .unwrap();
     auth.logout().await.unwrap();
     assert_eq!(kind(slot(&auth, &runtime).await), "unauthorized");
-    assert_eq!(kind(stop(&auth, &runtime).await), "unauthorized");
+    assert_eq!(kind(stop(&auth, &runtime, None).await), "unauthorized");
     assert!(auth.login("viewer", PASSWORD).await.unwrap().success);
     assert_eq!(slot(&auth, &runtime).await.unwrap()["state"], "empty");
-    assert_eq!(kind(stop(&auth, &runtime).await), "forbidden");
+    assert_eq!(kind(stop(&auth, &runtime, None).await), "forbidden");
 
     // Without a gate (no auth registry) the slot names the store's state.
     let (_dir, plain, _) = host().await;
@@ -153,7 +153,7 @@ async fn the_slot_is_read_by_a_viewer_and_the_stop_needs_an_admin_and_a_recordin
         json!({"state": "empty", "reason": "store_locked"})
     );
     assert_eq!(
-        serde_json::to_value(stop(&plain, &closed).await.unwrap_err()).unwrap(),
+        serde_json::to_value(stop(&plain, &closed, None).await.unwrap_err()).unwrap(),
         json!({"kind": "recordingUnavailable", "reason": "store_locked"})
     );
 }

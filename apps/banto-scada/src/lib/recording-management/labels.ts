@@ -111,6 +111,8 @@ const actionErrors: Record<RecordingControlAction, Record<string, string>> = {
   },
   stop: {
     not_allowed: "記録を停止できません（記録していません）",
+    recording_changed:
+      "確認した後に記録が止まったか、別の記録に替わったので、停止していません。状態を照会し直してください",
     failed: "記録の停止を確認できませんでした。状態を照会して確かめてください",
   },
   rebind: {

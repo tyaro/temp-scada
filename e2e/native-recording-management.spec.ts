@@ -78,6 +78,8 @@ async function mockNativeHost(
         retentionRequests: [] as unknown[],
         /** Answers the deletion; unset, it answers at once. */
         hold: false,
+        /** The resume is accepted, but the recording does not run. */
+        starting: false,
         release: undefined as (() => void) | undefined,
         outcome: undefined as Record<string, unknown> | undefined,
       };
@@ -213,6 +215,11 @@ async function mockNativeHost(
               case "recording_stop":
                 host.calls.push(command);
                 fail(command);
+                if (
+                  args.expectedSessionId !== undefined &&
+                  args.expectedSessionId !== `session:${host.activations}`
+                )
+                  throw { kind: "recording_changed" };
                 host.activation = "closed";
                 return { phase: "joined" };
               case "recording_reconfigure":
@@ -222,6 +229,8 @@ async function mockNativeHost(
               case "recording_resume":
                 host.calls.push(command);
                 fail(command);
+                if (host.starting)
+                  return { phase: "starting", owner: "installed" };
                 begin();
                 return { phase: "running", owner: "installed" };
               case "recording_retention_preview":
@@ -842,6 +851,35 @@ test("a recording that does not stop loses nothing, and one that does is resumed
     "recording_retention_run",
     "recording_resume",
   ]);
+});
+
+test("only the confirmed recording is stopped, and a resume that waits is not called done", async ({
+  page,
+}) => {
+  const root = await openRetention(page, { activation: "active", retention });
+  const section = root.locator("[data-recording-retention]");
+  const confirm = page.getByRole("dialog", { name: "古い記録を消しますか" });
+  const button = section.getByRole("button", { name: "古い記録を消す" });
+  await button.click();
+  // Recording a ended and recording b began after the confirmation opened.
+  await page.evaluate(() => (window as any).__recordingHost.activations++);
+  await confirm.getByRole("button", { name: "消す", exact: true }).click();
+  await expect(
+    section.locator('[data-recording-retention-result="failed"]'),
+  ).toContainText("別の記録に替わった");
+  expect((await host(page)).calls).toEqual(["recording_stop"]);
+
+  // Confirmed again for b; its resume does not reach running.
+  await page.evaluate(() => ((window as any).__recordingHost.starting = true));
+  await button.click();
+  await confirm.getByRole("button", { name: "消す", exact: true }).click();
+  const result = section.locator('[data-recording-retention-result="ok"]');
+  await expect(result).toContainText("まだ始まっていません");
+  await expect(result).not.toContainText("再開しました");
+  await expect(root.locator("[data-recording-summary]")).toHaveAttribute(
+    "data-recording-summary",
+    "stopped",
+  );
 });
 
 test("a viewer is not offered the deletion", async ({ page }) => {

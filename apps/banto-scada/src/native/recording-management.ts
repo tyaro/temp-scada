@@ -112,9 +112,12 @@ export function nativeRecordingManagementService(
         }),
         done,
       ),
-    stop: (): Promise<StopResult> =>
+    stop: (expectedSessionId?: string): Promise<StopResult> =>
       control(
-        () => invoke<unknown>("recording_stop"),
+        () =>
+          expectedSessionId === undefined
+            ? invoke<unknown>("recording_stop")
+            : invoke<unknown>("recording_stop", { expectedSessionId }),
         () => ({ phase: "joined" as const }),
         changed,
       ),

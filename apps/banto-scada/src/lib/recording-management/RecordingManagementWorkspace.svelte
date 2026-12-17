@@ -353,7 +353,8 @@
   let deleteConfirm = $state.raw<{
     owner: object;
     preview: RetentionPreview;
-    recording: boolean;
+    /** The recording that would be stopped, null when none runs. */
+    sessionId: string | null;
   }>();
   const deleteConfirmShown = $derived(
     deleteConfirm && deleteConfirm.owner === binding
@@ -365,7 +366,7 @@
     deleteConfirm = {
       owner: binding,
       preview: retentionShown.preview,
-      recording: !!database && database.activeSessionId !== null,
+      sessionId: database?.activeSessionId ?? null,
     };
   }
   async function confirmDelete() {
@@ -374,15 +375,14 @@
     deleteConfirm = undefined;
     const request = confirmed && retentionRequest(confirmed.preview);
     if (!current || !target || !request || operating) return;
-    const stages: RetentionStage[] = confirmed.recording
-      ? ["stop", "delete", "resume"]
-      : ["delete"];
+    const stages: RetentionStage[] =
+      confirmed.sessionId !== null ? ["stop", "delete", "resume"] : ["delete"];
     operation = undefined;
     deletion = { stage: stages[0], stages };
     const report = await runRetention(
       target.service,
       request,
-      confirmed.recording,
+      confirmed.sessionId,
       (stage) => (deletion = { stage, stages }),
     );
     deletion = { stages, result: retentionReportText(report) };
@@ -859,7 +859,7 @@
   onclose={() => (deleteConfirm = undefined)}
 >
   {#if deleteConfirmShown}
-    {@const { preview, recording } = deleteConfirmShown}
+    {@const { preview, sessionId } = deleteConfirmShown}
     <div class="stop-confirm" data-recording-retention-confirm>
       {#if preview.cutoffMs !== null}
         {#if preview.oldestMs !== null && preview.oldestMs < preview.cutoffMs}<p
@@ -877,7 +877,7 @@
         )} です。時計が合っていることを確かめてください。
       </p>
       <p>
-        {recording
+        {sessionId !== null
           ? "先に記録を止め、削除の後に再開します。止めている間の値は記録されず、履歴に欠測が残ります。"
           : "記録は止まっています。削除の後も止まったままです。"}
       </p>

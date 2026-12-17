@@ -17,6 +17,17 @@ async fn run(o: &Owned, request: RetentionRequest) -> Result<RetentionRun, Setup
         .await
 }
 
+async fn active_session(o: &Owned) -> Option<String> {
+    let ready = o.runtime.state.as_ref().ok().unwrap();
+    crate::recording_runtime::with_history_reader(ready, |reader, control| {
+        reader.recording_resume_state(control)
+    })
+    .await
+    .unwrap()
+    .recovery
+    .active_session_id
+}
+
 async fn resume(o: &Owned) -> Result<&'static str, SetupFailure> {
     let lock = o.auth.gate().await;
     o.runtime
@@ -78,8 +89,28 @@ async fn old_records_are_deleted_only_while_nothing_records() {
     );
     assert_eq!(o.gate.slot().map(|i| i.generation), Ok(1));
 
+    // Only the recording that was confirmed is stopped.
+    let session = active_session(&o).await.unwrap();
     let lock = o.auth.gate().await;
-    assert_eq!(o.runtime.stop(&o.gate, &lock).await, Ok("joined"));
+    assert_eq!(
+        o.runtime
+            .stop_session(&o.gate, &lock, "session:other")
+            .await,
+        Err(crate::recording_runtime::StopFailure::Changed)
+    );
+    assert_eq!(o.gate.slot().map(|i| i.generation), Ok(1));
+    drop(lock);
+    assert_eq!(active_session(&o).await.as_ref(), Some(&session));
+    let lock = o.auth.gate().await;
+    assert_eq!(
+        o.runtime.stop_session(&o.gate, &lock, &session).await,
+        Ok("joined")
+    );
+    // It ended: the same request no longer names a recording.
+    assert_eq!(
+        o.runtime.stop_session(&o.gate, &lock, &session).await,
+        Err(crate::recording_runtime::StopFailure::Changed)
+    );
     drop(lock);
     let done = run(&o, request.clone()).await.unwrap();
     assert_eq!(done.end, RetentionEnd::Completed);

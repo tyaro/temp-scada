@@ -72,8 +72,9 @@ export interface RecordingManagementService {
    * starting (product-owner design §5). Administrator only. */
   readonly reconfigure?: () => Promise<ReconfigureResult>;
   /** Stops recording without changing its settings (product-owner design §5).
-   * Administrator only. */
-  readonly stop?: () => Promise<StopResult>;
+   * With a session ID only that recording is stopped (`recording_changed`
+   * otherwise). Administrator only. */
+  readonly stop?: (expectedSessionId?: string) => Promise<StopResult>;
   /** Reads the registry slot. Administrator only, with `ownerRebind`. Never
    * throws. */
   readonly slot?: () => Promise<RecordingSlotView>;

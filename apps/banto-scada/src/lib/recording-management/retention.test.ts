@@ -110,6 +110,7 @@ describe("a run", () => {
   async function run(recording: boolean, answers: Answers = {}) {
     const calls: string[] = [];
     const stages: RetentionStage[] = [];
+    const stop = vi.fn();
     const answer = (name: string, value: object) =>
       vi.fn(async () => {
         calls.push(name);
@@ -118,7 +119,13 @@ describe("a run", () => {
     const retentionRun = answer("run", answers.run ?? { ok: true, ...done });
     const report = await runRetention(
       {
-        stop: answer("stop", answers.stop ?? { ok: true, phase: "joined" }),
+        stop: (session) => {
+          stop(session);
+          calls.push("stop");
+          return Promise.resolve(
+            (answers.stop ?? { ok: true, phase: "joined" }) as never,
+          );
+        },
         retentionRun,
         resume: answer(
           "resume",
@@ -126,9 +133,10 @@ describe("a run", () => {
         ),
       },
       request,
-      recording,
+      recording ? "session:a" : null,
       (stage) => stages.push(stage),
     );
+    if (recording) expect(stop).toHaveBeenCalledWith("session:a");
     if (calls.includes("run"))
       expect(retentionRun).toHaveBeenCalledWith(request);
     return { calls, stages, ...retentionReportText(report) };
@@ -156,6 +164,31 @@ describe("a run", () => {
     expect(seen.calls).toEqual(["stop"]);
     expect(seen.failed).toBe(true);
     expect(seen.lines).toContain("何も消していません");
+  });
+
+  it("neither deletes nor resumes when another recording runs", async () => {
+    const seen = await run(true, {
+      stop: { ok: false, error: "recording_changed" },
+    });
+    expect(seen.calls).toEqual(["stop"]);
+    expect(seen.failed).toBe(true);
+    expect(seen.lines[0]).toContain("別の記録に替わった");
+  });
+
+  it("does not call a recording resumed before it runs", async () => {
+    const starting = await run(true, {
+      resume: { ok: true, phase: "starting", owner: "owner_unavailable" },
+    });
+    expect(starting.failed).toBe(false);
+    expect(starting.lines.join()).not.toContain("再開しました");
+    expect(starting.lines[1]).toContain("まだ始まっていません");
+    expect(starting.lines[2]).toContain("記録操作の受付");
+    // Refused, maybe because something records: not "stopped".
+    const refused = await run(true, {
+      resume: { ok: false, error: "not_allowed" },
+    });
+    expect(refused.failed).toBe(true);
+    expect(refused.lines.join()).not.toContain("止まったまま");
   });
 
   it("resumes after a refused or failed deletion", async () => {

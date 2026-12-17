@@ -4,6 +4,7 @@
 import type {
   RecordingControlResult,
   RecordingManagementService,
+  ResumeResult,
 } from "./service";
 import { controlErrorLabel } from "./labels";
 
@@ -184,26 +185,27 @@ export interface RetentionReport {
   readonly recording: boolean;
   readonly stop?: RecordingControlResult<object>;
   readonly run?: RecordingControlResult<RetentionOutcome>;
-  readonly resume?: RecordingControlResult<object>;
+  readonly resume?: ResumeResult;
 }
 
-/** Stops the recording if it runs, deletes, and resumes what it stopped. A
+/** Stops the confirmed recording (`sessionId`, null when none ran), deletes, and resumes what it stopped. A
  * failed stop deletes nothing. A failed deletion resumes too, unless an
  * unfinished one is left, with which the host refuses to record. Runs to its
  * end whatever happens to the screen that started it. */
 export async function runRetention(
   service: Pick<RecordingManagementService, "stop" | "resume" | "retentionRun">,
   request: RetentionRequest,
-  recording: boolean,
+  sessionId: string | null,
   onstage: (stage: RetentionStage) => void,
 ): Promise<RetentionReport> {
   const { stop, resume, retentionRun } = service;
+  const recording = sessionId !== null;
   if (!retentionRun || (recording && !(stop && resume)))
     return { recording, run: { ok: false, error: "forbidden" } };
   let stopped: RecordingControlResult<object> | undefined;
   if (recording) {
     onstage("stop");
-    stopped = await stop!();
+    stopped = await stop!(sessionId);
     if (!stopped.ok) return { recording, stop: stopped };
   }
   onstage("delete");
@@ -263,11 +265,24 @@ export function retentionReportText(report: RetentionReport): {
   }
   if (resume && !resume.ok) {
     failed = true;
+    const reason = controlErrorLabel("resume", resume.error);
+    // Refused as it is: something else may be recording already.
     lines.push(
-      `記録は止まったままです。${controlErrorLabel("resume", resume.error)}`,
+      resume.error === "not_allowed"
+        ? `${reason}。記録しているかどうかは、状態を照会して確かめてください`
+        : `記録は止まったままです。${reason}`,
     );
-  } else if (resume) lines.push("記録を再開しました");
-  else if (!report.recording && run?.ok && !run.jobPending)
+  } else if (resume) {
+    lines.push(
+      resume.phase === "running"
+        ? "記録を再開しました"
+        : "記録の再開を受け付けましたが、まだ始まっていません。少し待ってから状態を照会し、記録中になったことを確かめてください",
+    );
+    if (resume.owner !== "installed")
+      lines.push(
+        "記録操作の受付を準備できませんでした（registryの変更は使えません）",
+      );
+  } else if (!report.recording && run?.ok && !run.jobPending)
     lines.push("記録は止まったままです。「記録を再開」で開始します");
   return { failed, lines };
 }

@@ -32,6 +32,8 @@ pub enum StopFailure {
     Busy,
     /// The stop was requested but the recording did not end within the wait.
     Failed,
+    /// Not the session the caller named: nothing was changed.
+    Changed,
 }
 
 impl StopFailure {
@@ -41,6 +43,7 @@ impl StopFailure {
             Self::NotAllowed => "not_allowed",
             Self::Busy => "busy",
             Self::Failed => "failed",
+            Self::Changed => "recording_changed",
         }
     }
 }
@@ -261,6 +264,27 @@ impl RecordingRuntime {
         let mut slot = ready.supervisor.lock().await;
         let supervisor = slot.as_mut().ok_or(StopFailure::Unavailable)?;
         stop_and_join(supervisor).await
+    }
+
+    /// [`Self::stop`] for the recording `session_id` alone, checked before
+    /// anything changes. A recording starts only under the transition lock
+    /// the caller holds, so no other one begins between the two.
+    pub async fn stop_session(
+        &self,
+        gate: &RecordingGate,
+        phase: &PhaseGuard<'_>,
+        session_id: &str,
+    ) -> Result<&'static str, StopFailure> {
+        let ready = self.state.as_ref().map_err(|_| StopFailure::Unavailable)?;
+        let state = super::with_history_reader(ready, |reader, control| {
+            reader.recording_resume_state(control)
+        })
+        .await
+        .map_err(|_| StopFailure::Busy)?;
+        if state.recovery.active_session_id.as_deref() != Some(session_id) {
+            return Err(StopFailure::Changed);
+        }
+        self.stop(gate, phase).await
     }
 
     /// The exit sequence (design §6): stop new registry work, take the
