@@ -83,14 +83,24 @@ test("the usage of the ledger and the receiver is read from the page", async ({
   });
 });
 
-const probe = (rows: number, bytes: number, extra = "") =>
+const load = (session: string, rows: number, series = 5, period = 1000) =>
+  Array.from(
+    { length: series },
+    (_, i) =>
+      `series session=${session} series=s${i} name=Tank 1 Level type=number period_ms=${period} rows=${rows} valued=${rows} expected_ticks=${rows + 1}\n`,
+  ).join("");
+const probe = (
+  rows: number,
+  bytes: number,
+  extra = "",
+  lines = load("session:a", rows),
+) =>
   parseProbe(`file=store.sqlite3 bytes=${bytes}
 file=store.sqlite3-wal missing
 session=session:old state=closed ticks=5 plan=p@1 start=- frontier=- end=-
 session=session:a state=active ticks=${rows} plan=p@1 start=- frontier=- end=-
 series session=session:old series=s name=Old period_ms=1000 rows=5 valued=5 expected_ticks=50
-series session=session:a series=s name=Tank 1 Level type=number period_ms=1000 rows=${rows} valued=${rows} expected_ticks=${rows + 1}
-quality session=session:a series=s quality=good source=real reason=- rows=${rows}
+${lines}quality session=session:a series=s quality=good source=real reason=- rows=${rows}
 ${extra}blank_runs=0
 gaps=0 gap_ms=0
 `);
@@ -159,7 +169,7 @@ const day = (change: (hour: number) => object = () => ({})) =>
     at: hour * HOUR,
     status: { session: "session:a" },
     walBytes: 4e6,
-    probe: probe(1 + hour * 3600, 5000 + Math.round(hour * 3600 * 1174.4)),
+    probe: probe(1 + hour * 3600, 5000 + Math.round(hour * 18000 * 1174.4)),
     app: { workingSet: 5e8 },
     freeMemory: 8e9,
     usage: used(1),
@@ -190,6 +200,7 @@ test("a clean day passes and each failure is told apart", () => {
     計測の抜け: true,
     記録の連続: true,
     行数: true,
+    運転条件: true,
     欠測: true,
     無値: true,
     DBの増分: true,
@@ -202,7 +213,7 @@ test("a clean day passes and each failure is told apart", () => {
   // 20 MB an hour in the later half passes 8 GB in 30 days.
   const leak = day((h) => ({ app: { workingSet: 5e8 + h * 2e7 } }));
   expect(verdicts(leak)["メモリ"]).toBe(false);
-  const big = day((h) => ({ probe: probe(1 + h * 3600, h * 3600 * 1500) }));
+  const big = day((h) => ({ probe: probe(1 + h * 3600, h * 18000 * 1500) }));
   expect(verdicts(big)["DBの増分"]).toBe(false);
   const full = day(() => ({
     usage: used(64),
@@ -216,6 +227,23 @@ test("a clean day passes and each failure is told apart", () => {
     メモリ: null,
     "receiver・台帳": null,
   });
+
+  // A clean run of another load, or a short one, is a rehearsal.
+  const other = (series: number, period: number) =>
+    verdicts(
+      day((h) => {
+        const rows = 1 + h * 3600;
+        return {
+          probe: probe(rows, 5000, "", load("session:a", rows, series, period)),
+        };
+      }),
+    );
+  expect(other(5, 1000)).toMatchObject({ 運転条件: true });
+  expect(other(1, 1000)).toMatchObject({ 行数: true, 運転条件: false });
+  expect(other(5, 2000)).toMatchObject({ 行数: true, 運転条件: false });
+  expect(verdicts(day().slice(0, 20))["運転条件"]).toBe(false);
+  const short = summarize(everyMinute(day().slice(0, 2)), 0, 1);
+  expect(short.find((c: any) => c.name === "運転条件")!.ok).toBe(false);
 
   // One later reading failed: what was read before is not a pass.
   const lost = (hour: number, change: object) =>
@@ -243,7 +271,7 @@ test("a clean day passes and each failure is told apart", () => {
   const last = day();
   last[24].probe = probe(
     1 + 24 * 3600,
-    5000 + Math.round(24 * 3600 * 1174.4),
+    5000 + Math.round(24 * 18000 * 1174.4),
     "quality session=session:a series=s quality=bad source=real reason=sourceUnavailable rows=7\ngap session=session:a reason=samplingMissed from=x to=y ms=3000\n",
   );
   expect(verdicts(last)).toMatchObject({ 欠測: false, 無値: null });

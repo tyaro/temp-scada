@@ -26,6 +26,9 @@ export const USAGE_LIMITS = {
 
 /** A tick older than this means that the recording does not go on (1 s period). */
 export const STALE_MS = 15_000;
+/** What C6 accepts (plan §2.1, §4.1): another load or a shorter run is a
+ * rehearsal, however clean it is. */
+export const REQUIRED = { hours: 24, series: 5, periodMs: 1000 };
 /** Measured in C5-6 §3.10: the basis of the plan's 507 MB a day. */
 export const BYTES_PER_ROW = 1174.4;
 
@@ -196,6 +199,7 @@ const mb = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
  * Compares the samples with the plan's criteria (§4.1). `ok` is null where the
  * samples cannot tell: a check whose measurements are missing in part never
  * passes, it fails or is null. `hours` is the length the test was to have.
+ * 「運転条件」 tells whether the run is the one C6 asks for at all.
  */
 export function summarize(samples, alerts, hours = 24) {
   const checks = [];
@@ -253,6 +257,27 @@ export function summarize(samples, alerts, hours = 24) {
       "行数",
       complete(series.length > 0 && off.every((n) => Math.abs(n) <= 2), whole),
       `${series.length} 系列、期待との差 ${off.join(", ")}${until}`,
+    );
+    const loads = sessions.map((session) =>
+      probe.series.filter((s) => s.session === session),
+    );
+    const asked =
+      hours >= REQUIRED.hours &&
+      span >= REQUIRED.hours * HOUR - 60_000 &&
+      loads.length > 0 &&
+      loads.every(
+        (load) =>
+          load.length === REQUIRED.series &&
+          load.every((s) => Number(s.period_ms) === REQUIRED.periodMs),
+      );
+    const seenLoads = loads.map(
+      (load) =>
+        `${load.length} 系列・周期 ${[...new Set(load.map((s) => s.period_ms))].join("と") || "?"} ms`,
+    );
+    add(
+      "運転条件",
+      complete(asked, whole),
+      `${[...new Set(seenLoads)].join("、")}、${(span / HOUR).toFixed(2)} 時間（C6 は ${REQUIRED.series} 系列・${REQUIRED.periodMs} ms・${REQUIRED.hours} 時間以上）${until}`,
     );
     const gaps = probe.gap.filter(mine);
     add(

@@ -325,6 +325,10 @@ function print(out) {
     console.log(
       `${ok === null ? "確認" : ok ? "合格" : "不合格"}  ${name}: ${text}`,
     );
+  if (!checks.find((c) => c.name === "運転条件")?.ok)
+    console.log(
+      "試し運転の結果です。C6 の運転条件を確かめられないので、受入には使えません。",
+    );
   console.log("合否はオーナーが受入記録で判断します。停止・joinは含みません。");
 }
 
