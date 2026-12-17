@@ -35,9 +35,7 @@
     retentionReportText,
     retentionRequest,
     retentionTime,
-    runRetention,
     type RetentionPreview,
-    type RetentionStage,
   } from "./retention";
   let {
     openOwner,
@@ -172,7 +170,7 @@
         : { owner: target, error: answer.error };
   }
   function load() {
-    if (current && binding && !deletion?.stage) {
+    if (current && binding && !deletion?.running) {
       controller.load(10000);
       void readSlot();
       void readRetention();
@@ -193,15 +191,15 @@
   const operationShown = $derived(
     operation?.owner === binding ? operation : undefined,
   );
-  // A deletion runs "stop, delete, resume" to its end even if this window
+  // The host runs "stop, delete, resume" to its end even if this window
   // closes or the Project changes, so it does not belong to one owner.
   let deletion = $state.raw<{
-    /** The stage it is in; absent once it ended. */
-    stage?: RetentionStage;
-    stages: readonly RetentionStage[];
+    running: boolean;
+    /** Whether it stops and resumes a recording. */
+    recording: boolean;
     result?: { failed: boolean; lines: string[] };
   }>();
-  const operating = $derived(!!operationShown?.running || !!deletion?.stage);
+  const operating = $derived(!!operationShown?.running || !!deletion?.running);
   const database = $derived(
     response?.database.state === "available" ? response.database : undefined,
   );
@@ -374,25 +372,25 @@
     const target = binding;
     deleteConfirm = undefined;
     const request = confirmed && retentionRequest(confirmed.preview);
-    if (!current || !target || !request || operating) return;
-    const stages: RetentionStage[] =
-      confirmed.sessionId !== null ? ["stop", "delete", "resume"] : ["delete"];
+    if (!current || !target?.service.retentionRun || !request || operating)
+      return;
+    const { sessionId } = confirmed;
+    const recording = sessionId !== null;
     operation = undefined;
-    deletion = { stage: stages[0], stages };
-    const report = await runRetention(
-      target.service,
-      request,
-      confirmed.sessionId,
-      (stage) => (deletion = { stage, stages }),
-    );
-    deletion = { stages, result: retentionReportText(report) };
+    deletion = { running: true, recording };
+    const answer = await target.service.retentionRun(request, sessionId);
+    deletion = {
+      running: false,
+      recording,
+      result: answer.ok
+        ? retentionReportText(answer.report)
+        : {
+            failed: true,
+            lines: [controlErrorLabel("retention", answer.error)],
+          },
+    };
     load();
   }
-  const stageLabel: Record<RetentionStage, string> = {
-    stop: "記録を停止しています",
-    delete: "古い記録を消しています",
-    resume: "記録を再開しています",
-  };
   const runningLabel: Record<RecordingControlAction, string> = {
     setup: "初回設定中…",
     resume: "再開中…",
@@ -607,7 +605,7 @@
             disabled={!canDelete}
             data-recording-retention-run
             onclick={askDelete}
-            >{deletion?.stage
+            >{deletion?.running
               ? "削除中…"
               : preview?.kind === "resume"
                 ? "前の削除を終える"
@@ -617,14 +615,13 @@
         {#if blocked}<p data-recording-retention-blocked>
             {blocked}。
           </p>{/if}
-        {#if deletion?.stage}<p
+        {#if deletion?.running}<p
             role="status"
-            data-recording-retention-stage={deletion.stage}
+            data-recording-retention-running
           >
-            {stageLabel[deletion.stage]}（{deletion.stages.indexOf(
-              deletion.stage,
-            ) + 1}/{deletion.stages
-              .length}）。数分かかることがあります。この窓を閉じても続きます。終わるまで、ほかの記録操作やログインの切替は待たされます。
+            {deletion.recording
+              ? "記録の停止・古い記録の削除・記録の再開を続けて行っています"
+              : "古い記録を消しています"}。数分かかることがあります。この窓を閉じても続きます。終わるまで、ほかの記録操作やログアウトは待たされます。
           </p>{/if}
         {#if deletion?.result}<div
             role={deletion.result.failed ? "alert" : "status"}

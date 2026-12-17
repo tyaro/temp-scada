@@ -655,7 +655,7 @@ retention_jobs／retention_job_steps／retention_job_pending／expired_rangesが
 
 製品から期限切れの記録を消す処理（C6-2 R3、[設計](../design/runtime/historian-retention-compaction.md) §5.1）は`crates/scada-host/src/recording_runtime/retention.rs`が持つ。previewの組立て、要求（新しい削除・未完了jobの再開）とDBの照合、jobの繰返し（4分・終了による取消）、stepの大きさの調整、storeの取出しと返却を所有し、`recording_control.rs`の`retention_preview`／`retention_run`が役割・lock・監査を受け持つ。試験は`retention/tests.rs`（偽の時計と一時DB）、`setup_tests/retention.rs`（模擬Hubの記録・再起動）、`recording_control/tests.rs`（役割・監査・終了）。試験用の保持期間`SCADA_TEST_RETENTION_MS`は`recording_runtime/setup.rs`が初回設定だけで読む。
 
-その画面（R4、同設計 §5.2）は`lib/recording-management/retention.ts`がpreviewと結果の検査、押せない理由、確認した内容から作る要求、「停止・削除・再開」の流れ、結果の文を持ち、`RecordingManagementWorkspace.svelte`が表示と確認の小窓を、`native/recording-management.ts`がcommandの呼出しを受け持つ。試験は`retention.test.ts`と`e2e/native-recording-management.spec.ts`。
+その画面（R4、同設計 §5.2）は`lib/recording-management/retention.ts`がpreviewと結果の検査、押せない理由、確認した内容から作る要求、結果の文を持ち（「停止・削除・再開」の流れは`recording_control.rs`の`retention_run`が一つのlockの下で行う）、`RecordingManagementWorkspace.svelte`が表示と確認の小窓を、`native/recording-management.ts`がcommandの呼出しを受け持つ。試験は`retention.test.ts`と`e2e/native-recording-management.spec.ts`。
 
 `clock_guard/validate.rs`はpolicy／保存guard／recovery DTO／safe cutoffの構造・相互関係を検証する。jobの直近receiptを差し引いた過去tick・観測数の範囲もu128で検査する。新sampleの不正はInvalidInputへ逃がさず停止状態に残す。proposalは判断時点の説明で、実行tokenではない。
 

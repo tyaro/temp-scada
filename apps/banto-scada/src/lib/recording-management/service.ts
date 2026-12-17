@@ -9,8 +9,8 @@ import {
   type RecordingInspectionRequest,
 } from "../recording-management-contract";
 import type {
-  RetentionOutcome,
   RetentionPreview,
+  RetentionReport,
   RetentionRequest,
 } from "./retention";
 export interface InspectionControl {
@@ -72,9 +72,8 @@ export interface RecordingManagementService {
    * starting (product-owner design §5). Administrator only. */
   readonly reconfigure?: () => Promise<ReconfigureResult>;
   /** Stops recording without changing its settings (product-owner design §5).
-   * With a session ID only that recording is stopped (`recording_changed`
-   * otherwise). Administrator only. */
-  readonly stop?: (expectedSessionId?: string) => Promise<StopResult>;
+   * Administrator only. */
+  readonly stop?: () => Promise<StopResult>;
   /** Reads the registry slot. Administrator only, with `ownerRebind`. Never
    * throws. */
   readonly slot?: () => Promise<RecordingSlotView>;
@@ -88,11 +87,14 @@ export interface RecordingManagementService {
   readonly retentionPreview?: () => Promise<
     RecordingControlResult<{ preview: RetentionPreview }>
   >;
-  /** Deletes exactly what was confirmed, while recording is stopped. Takes up
-   * to minutes. Administrator only. */
+  /** Deletes exactly what was confirmed. `sessionId` is the recording to stop
+   * first and to resume after, null when none runs; the host does it all in
+   * one call, so nothing comes between. Takes up to minutes. A failure of the
+   * call itself changed nothing. Administrator only. */
   readonly retentionRun?: (
     request: RetentionRequest,
-  ) => Promise<RecordingControlResult<RetentionOutcome>>;
+    sessionId: string | null,
+  ) => Promise<RecordingControlResult<{ report: RetentionReport }>>;
 }
 export interface RecordingManagementOwner {
   readonly project: Project;

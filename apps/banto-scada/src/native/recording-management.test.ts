@@ -116,10 +116,6 @@ it("resumes, reconfigures and stops only for an administrator", async () => {
   invoke.mockResolvedValue({ phase: "joined" });
   await expect(service.stop!()).resolves.toEqual({ ok: true, phase: "joined" });
   expect(invoke).toHaveBeenLastCalledWith("recording_stop");
-  await service.stop!("session:a");
-  expect(invoke).toHaveBeenLastCalledWith("recording_stop", {
-    expectedSessionId: "session:a",
-  });
   // Stopping does not change History's series.
   expect(done).not.toHaveBeenCalled();
 
@@ -390,20 +386,31 @@ it("reads and runs the deletion of old records for an administrator only", async
     fenceMs: 5,
     jobPending: false,
   };
-  invoke.mockResolvedValue({ ...outcome, elapsedMs: 1000 });
-  await expect(service.retentionRun!(request)).resolves.toEqual({
+  const run = { ok: true, ...outcome };
+  invoke.mockResolvedValue({
+    stop: null,
+    run: { ...run, elapsedMs: 1000 },
+    resume: null,
+  });
+  await expect(service.retentionRun!(request, null)).resolves.toEqual({
     ok: true,
-    ...outcome,
+    report: { recording: false, run },
   });
   expect(invoke).toHaveBeenLastCalledWith("recording_retention_run", {
     request,
+    recording: null,
   });
   expect(done).toHaveBeenCalledTimes(1);
   expect(changed).toHaveBeenCalledTimes(1);
   invoke.mockRejectedValueOnce({ kind: "retention_changed" });
-  await expect(service.retentionRun!(request)).resolves.toEqual({
+  await expect(service.retentionRun!(request, "session:a")).resolves.toEqual({
     ok: false,
     error: "retention_changed",
+  });
+  // The host stops and resumes the confirmed recording in the same call.
+  expect(invoke).toHaveBeenLastCalledWith("recording_retention_run", {
+    request,
+    recording: { sessionId: "session:a", projectJson: expect.any(String) },
   });
   expect(done).toHaveBeenCalledTimes(1);
 });

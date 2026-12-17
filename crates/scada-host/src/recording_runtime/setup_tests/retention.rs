@@ -123,6 +123,73 @@ async fn old_records_are_deleted_only_while_nothing_records() {
 }
 
 #[tokio::test]
+async fn one_call_stops_deletes_and_resumes_before_a_waiting_logout() {
+    use crate::auth::Role;
+    use crate::desktop_auth::DesktopAuth;
+    use crate::recording_control::{retention_run, RetentionRecording};
+    const PASSWORD: &str = "test-password-1";
+    let o = owned().await;
+    wait_points(&o.runtime, &o.project, 1).await;
+    let auth = DesktopAuth::with_gate(o.gate.clone());
+    auth.users_create("admin-a", PASSWORD, "admin-a", Role::Admin)
+        .await
+        .unwrap();
+    auth.transition_to_operational("admin-a", PASSWORD)
+        .await
+        .unwrap();
+    let cutoff = o.runtime.retention_preview().await.unwrap()["cutoffMs"].clone();
+    let request = json!({"kind": "new", "confirmedCutoffMs": cutoff, "expectedFenceMs": null});
+    let session = active_session(&o).await.unwrap();
+    let recording = |session_id, hub: bool| RetentionRecording {
+        session_id,
+        project: &o.project,
+        clients: hub.then(|| (o._hub.client(), o._hub.client())),
+    };
+
+    // Without a Hub to resume from, the recording is not stopped.
+    assert!(retention_run(
+        &auth,
+        &o.runtime,
+        request.clone(),
+        Some(recording(&session, false))
+    )
+    .await
+    .is_err());
+    // Another recording than the confirmed one: neither stopped nor deleted.
+    let other = Some(recording("session:other", true));
+    assert_eq!(
+        retention_run(&auth, &o.runtime, request.clone(), other)
+            .await
+            .unwrap(),
+        json!({"stop": {"ok": false, "error": "recording_changed"}, "run": null, "resume": null})
+    );
+    assert_eq!(active_session(&o).await.as_ref(), Some(&session));
+
+    // A logout asked during the call waits until the recording has resumed.
+    let (answer, _) = tokio::join!(
+        biased;
+        retention_run(&auth, &o.runtime, request.clone(), Some(recording(&session, true))),
+        o.gate.logout(),
+    );
+    let answer = answer.unwrap();
+    assert_eq!(answer["stop"], json!({"ok": true, "phase": "joined"}));
+    assert_eq!(answer["run"]["outcome"], "completed");
+    assert_eq!(
+        answer["resume"],
+        json!({"ok": true, "phase": "running", "owner": "installed"})
+    );
+    let resumed = active_session(&o).await.unwrap();
+    assert_ne!(resumed, session);
+    // The session has ended by now, and the recording goes on.
+    assert!(
+        retention_run(&auth, &o.runtime, request, Some(recording(&resumed, true)))
+            .await
+            .is_err()
+    );
+    assert_eq!(active_session(&o).await, Some(resumed));
+}
+
+#[tokio::test]
 async fn an_unfinished_deletion_is_ended_before_recording_again() {
     let o = owned().await;
     wait_points(&o.runtime, &o.project, 1).await;

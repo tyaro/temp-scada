@@ -11,9 +11,9 @@ import type {
 } from "../lib/recording-management/service";
 import {
   parseRetentionPreview,
-  retentionOutcome,
-  type RetentionOutcome,
+  retentionReport,
   type RetentionPreview,
+  type RetentionReport,
   type RetentionRequest,
 } from "../lib/recording-management/retention";
 import type { NativeInvoke } from "./history";
@@ -112,12 +112,9 @@ export function nativeRecordingManagementService(
         }),
         done,
       ),
-    stop: (expectedSessionId?: string): Promise<StopResult> =>
+    stop: (): Promise<StopResult> =>
       control(
-        () =>
-          expectedSessionId === undefined
-            ? invoke<unknown>("recording_stop")
-            : invoke<unknown>("recording_stop", { expectedSessionId }),
+        () => invoke<unknown>("recording_stop"),
         () => ({ phase: "joined" as const }),
         changed,
       ),
@@ -145,10 +142,16 @@ export function nativeRecordingManagementService(
     // Takes the recording root out, and History's older part away.
     retentionRun: (
       request: RetentionRequest,
-    ): Promise<RecordingControlResult<RetentionOutcome>> =>
+      sessionId: string | null,
+    ): Promise<RecordingControlResult<{ report: RetentionReport }>> =>
       control(
-        () => invoke<unknown>("recording_retention_run", { request }),
-        retentionOutcome,
+        () =>
+          invoke<unknown>("recording_retention_run", {
+            request,
+            recording:
+              sessionId === null ? null : { sessionId, ...projectArgs() },
+          }),
+        (value) => ({ report: retentionReport(value, sessionId !== null) }),
         done,
       ),
     ownerRebind: (): Promise<OwnerRebindResult> =>

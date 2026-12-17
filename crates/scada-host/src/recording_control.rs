@@ -121,24 +121,43 @@ pub async fn retention_preview(
         .map_err(|failure| inspect_error(runtime, failure))
 }
 
-/// `recording_retention_run(request)` (Admin): delete what was confirmed on
-/// the preview, while nothing records. Holds the transition lock until it
-/// ends (minutes): no login change or recording operation runs meanwhile.
-/// Answers `{"outcome": "completed" | "remaining" | "failed", "reason",
-/// "deletedTicks", "fenceMs", "jobPending", "elapsedMs"}`;
-/// `retention_changed` deleted nothing.
+/// The recording that a deletion of old records stops first and resumes
+/// after it: the one the administrator confirmed, and what a resume needs.
+pub struct RetentionRecording<'a> {
+    pub session_id: &'a str,
+    pub project: &'a Project,
+    pub clients: Option<(RestClient, RestClient)>,
+}
+
+/// `recording_retention_run(request, recording?)` (Admin): delete what was
+/// confirmed on the preview, while nothing records. With `recording`, that
+/// recording is stopped first and resumed after, all in this one call.
+///
+/// Holds the transition lock until it ends (minutes), so no logout, login
+/// change or recording operation comes between its parts: a logout asked
+/// meanwhile ends the session after the recording has resumed.
+///
+/// Answers `{"stop", "run", "resume"}`, each `null` when not reached, else
+/// `{"ok": true, ...}` with the answer or `{"ok": false, "error"}`; `run` is
+/// `{"outcome": "completed" | "remaining" | "failed", "reason",
+/// "deletedTicks", "fenceMs", "jobPending", "elapsedMs"}`. A failed stop
+/// deletes nothing; `retention_changed` deleted nothing. After a failed
+/// deletion the recording resumes too, unless an unfinished job is left,
+/// with which it could not. A refusal of the whole call changed nothing.
 ///
 /// Two audit rows with the same entity, the id of this run: the start
-/// (`retention_run_start`) before anything is deleted, and the outcome
+/// (`retention_run_start`) before anything changes, and the outcome
 /// (`retention_run`). A start alone only says that the outcome was not
 /// recorded: the process ended, or that best-effort row failed; the DB's job
-/// and fence tell how far it went. The run's jobs are named after it, so the request of a later
-/// resume names the run it ends. Without the start row nothing is deleted
-/// (`audit_unavailable`).
+/// and fence tell how far it went. The run's jobs are named after it, so the
+/// request of a later resume names the run it ends. Without the start row
+/// nothing is done (`audit_unavailable`). The stop and the resume have their
+/// own rows as always.
 pub async fn retention_run(
     auth: &DesktopAuth,
     runtime: &RecordingRuntime,
     request: Value,
+    recording: Option<RetentionRecording<'_>>,
 ) -> Result<Value, ControlError> {
     let host = auth.auth();
     let lock = host.gate().await;
@@ -148,25 +167,40 @@ pub async fn retention_run(
     }
     let confirmed = serde_json::from_value::<RetentionRequest>(request.clone())
         .map_err(|_| ControlError::Refused("invalid_request"))?;
+    // A recording that could not resume is not stopped.
+    if recording.as_ref().is_some_and(|r| r.clients.is_none()) {
+        return Err(ControlError::Refused("hub_not_configured"));
+    }
+    let identity = actor.session.identity();
     let run_id = new_retention_run_id();
-    if !retention_started(auth, actor.session.identity(), &run_id, &request).await {
+    if !retention_started(auth, identity, &run_id, &request).await {
         return Err(ControlError::Refused("audit_unavailable"));
     }
-    let gate = auth.recording_gate().map(|g| &**g);
-    let result = runtime.retention_run(gate, &lock, &run_id, confirmed).await;
-    let (detail, ok) = match &result {
-        Ok(run) => (
+    let stop = match &recording {
+        Some(r) => Some(stop_locked(auth, runtime, &lock, identity, Some(r.session_id)).await),
+        None => None,
+    };
+    let stopped = !matches!(&stop, Some(Err(_)));
+    let run = if stopped {
+        let gate = auth.recording_gate().map(|g| &**g);
+        Some(runtime.retention_run(gate, &lock, &run_id, confirmed).await)
+    } else {
+        None
+    };
+    let (detail, ok) = match &run {
+        Some(Ok(run)) => (
             json!({ "request": request, "result": run.to_json() }),
             !matches!(run.end, RetentionEnd::Failed(_)),
         ),
-        Err(failure) => (
+        Some(Err(failure)) => (
             json!({ "request": request, "error": failure.as_str() }),
             false,
         ),
+        None => (json!({ "request": request, "error": "not_stopped" }), false),
     };
     host.auth()
         .record(
-            actor.session.identity(),
+            identity,
             "retention_run",
             RESOURCE,
             Some(&run_id),
@@ -174,9 +208,34 @@ pub async fn retention_run(
             if ok { "ok" } else { "failed" },
         )
         .await;
-    result
-        .map(|run| run.to_json())
-        .map_err(|failure| setup_error(runtime, failure))
+    let pending = matches!(&run, Some(Ok(run)) if run.job_pending);
+    let resume = match recording {
+        // The process is about to exit: it would stop the recording again.
+        Some(r) if stopped && !pending && !runtime.retention_stopping() => {
+            Some(resume_locked(auth, runtime, &lock, identity, r.project, r.clients).await)
+        }
+        _ => None,
+    };
+    let run = run.map(|run| {
+        run.map(|run| run.to_json())
+            .map_err(|failure| setup_error(runtime, failure))
+    });
+    Ok(json!({ "stop": part(stop), "run": part(run), "resume": part(resume) }))
+}
+
+/// One part of the answer of [`retention_run`].
+fn part(result: Option<Result<Value, ControlError>>) -> Value {
+    match result {
+        None => Value::Null,
+        Some(Ok(mut value)) => {
+            value["ok"] = json!(true);
+            value
+        }
+        Some(Err(error)) => {
+            let error = serde_json::to_value(&error).unwrap_or_default();
+            json!({ "ok": false, "error": error["kind"] })
+        }
+    }
 }
 
 /// The audit row before a deletion; `false` when it was not written.
@@ -306,30 +365,35 @@ pub async fn resume(
     if !lock.phase().admits_registry() {
         return Err(ControlError::Refused("not_allowed"));
     }
+    let identity = actor.session.identity();
+    resume_locked(auth, runtime, &lock, identity, project, clients).await
+}
+
+/// [`resume`] for an administrator checked under the held `lock`.
+async fn resume_locked(
+    auth: &DesktopAuth,
+    runtime: &RecordingRuntime,
+    lock: &PhaseGuard<'_>,
+    identity: &crate::auth::UserIdentity,
+    project: &Project,
+    clients: Option<(RestClient, RestClient)>,
+) -> Result<Value, ControlError> {
     let result = match clients {
         None => Err(SetupFailure::HubNotConfigured),
         Some((resolve, record)) => {
             runtime
-                .resume(auth.recording_gate().map(|g| &**g), &lock, resolve, record)
+                .resume(auth.recording_gate().map(|g| &**g), lock, resolve, record)
                 .await
         }
     };
     let result = match result {
         Ok(phase) => {
-            let owner = install(auth, runtime, &lock, project, phase).await;
+            let owner = install(auth, runtime, lock, project, phase).await;
             Ok(json!({ "phase": phase, "owner": owner }))
         }
         Err(failure) => Err(failure),
     };
-    audited(
-        auth,
-        actor.session.identity(),
-        "resume",
-        None,
-        runtime,
-        result,
-    )
-    .await
+    audited(auth, identity, "resume", None, runtime, result).await
 }
 
 /// `recording_reconfigure(projectJson)` (Admin): apply the Project's plan
@@ -426,35 +490,42 @@ pub async fn slot(auth: &DesktopAuth, runtime: &RecordingRuntime) -> Result<Valu
 /// `recording_stop` (Admin): stop the recording without changing the plan
 /// (design §5). An installed root is taken back by its handoff first; while
 /// it holds unsettled work the stop is `busy` and nothing changes. Answers
-/// `{"phase": "joined"}`. With `expected_session` only that recording is
-/// stopped; any other state is `recording_changed` and nothing changes. Every
-/// accepted call is audited (`stop`).
-pub async fn stop(
-    auth: &DesktopAuth,
-    runtime: &RecordingRuntime,
-    expected_session: Option<&str>,
-) -> Result<Value, ControlError> {
+/// `{"phase": "joined"}`. Every accepted call is audited (`stop`).
+pub async fn stop(auth: &DesktopAuth, runtime: &RecordingRuntime) -> Result<Value, ControlError> {
     let host = auth.auth();
     let lock = host.gate().await;
     let actor = host.auth().require_role(Role::Admin, RESOURCE).await?;
     if !lock.phase().admits_registry() {
         return Err(ControlError::Refused("not_allowed"));
     }
+    stop_locked(auth, runtime, &lock, actor.session.identity(), None).await
+}
+
+/// [`stop`] for an administrator checked under the held `lock`. With
+/// `expected_session` only that recording is stopped; any other state is
+/// `recording_changed` and nothing changes.
+async fn stop_locked(
+    auth: &DesktopAuth,
+    runtime: &RecordingRuntime,
+    lock: &PhaseGuard<'_>,
+    identity: &crate::auth::UserIdentity,
+    expected_session: Option<&str>,
+) -> Result<Value, ControlError> {
     let Some(gate) = auth.recording_gate() else {
         return Err(ControlError::Unavailable(
             runtime.unavailable_reason().unwrap_or(NO_RECORDING_RUN),
         ));
     };
     let result = match expected_session {
-        Some(session) => runtime.stop_session(gate, &lock, session).await,
-        None => runtime.stop(gate, &lock).await,
+        Some(session) => runtime.stop_session(gate, lock, session).await,
+        None => runtime.stop(gate, lock).await,
     };
-    let identity = actor.session.identity();
     let (detail, outcome) = match &result {
         Ok(phase) => (json!({ "phase": phase }), "ok"),
         Err(failure) => (json!({ "error": failure.as_str() }), "failed"),
     };
-    host.auth()
+    auth.auth()
+        .auth()
         .record(identity, "stop", RESOURCE, None, Some(detail), outcome)
         .await;
     match result {

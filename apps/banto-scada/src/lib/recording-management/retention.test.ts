@@ -1,16 +1,15 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   parseRetentionPreview,
   retentionBlocked,
   retentionOutcome,
   retentionPeriod,
+  retentionReport,
   retentionReportText,
   retentionRequest,
   retentionTime,
-  runRetention,
   type RetentionOutcome,
   type RetentionPreview,
-  type RetentionStage,
 } from "./retention";
 
 const DAY = 86_400_000;
@@ -104,132 +103,102 @@ it("reads an unexpected answer as a failure that may have left a job", () => {
     });
 });
 
-describe("a run", () => {
-  const request = retentionRequest(preview(fresh))!;
-  type Answers = { stop?: object; run?: object; resume?: object };
-  async function run(recording: boolean, answers: Answers = {}) {
-    const calls: string[] = [];
-    const stages: RetentionStage[] = [];
-    const stop = vi.fn();
-    const answer = (name: string, value: object) =>
-      vi.fn(async () => {
-        calls.push(name);
-        return value as never;
-      });
-    const retentionRun = answer("run", answers.run ?? { ok: true, ...done });
-    const report = await runRetention(
-      {
-        stop: (session) => {
-          stop(session);
-          calls.push("stop");
-          return Promise.resolve(
-            (answers.stop ?? { ok: true, phase: "joined" }) as never,
-          );
-        },
-        retentionRun,
-        resume: answer(
-          "resume",
-          answers.resume ?? { ok: true, phase: "running", owner: "installed" },
-        ),
-      },
-      request,
-      recording ? "session:a" : null,
-      (stage) => stages.push(stage),
-    );
-    if (recording) expect(stop).toHaveBeenCalledWith("session:a");
-    if (calls.includes("run"))
-      expect(retentionRun).toHaveBeenCalledWith(request);
-    return { calls, stages, ...retentionReportText(report) };
-  }
+// What the host answers for one call (`recording_retention_run`).
+describe("the report of a run", () => {
+  const stopped = { ok: true, phase: "joined" };
+  const resumed = { ok: true, phase: "running", owner: "installed" };
+  const ran = { ok: true, ...done };
+  const text = (
+    stop: object | null,
+    run: object | null,
+    resume: object | null,
+    recording = true,
+  ) => retentionReportText(retentionReport({ stop, run, resume }, recording));
 
-  it("stops, deletes and resumes a running recording", async () => {
-    const seen = await run(true);
-    expect(seen.calls).toEqual(["stop", "run", "resume"]);
-    expect(seen.stages).toEqual(["stop", "delete", "resume"]);
-    expect(seen.failed).toBe(false);
-    expect(seen.lines).toEqual([
-      `1,234 回分の記録を消しました（${retentionTime(70 * DAY)} より前）`,
-      "記録を再開しました",
-    ]);
+  it("tells of a deletion between a stop and a resume", () => {
+    expect(text(stopped, ran, resumed)).toEqual({
+      failed: false,
+      lines: [
+        `1,234 回分の記録を消しました（${retentionTime(70 * DAY)} より前）`,
+        "記録を再開しました",
+      ],
+    });
   });
 
-  it("leaves a stopped recording stopped", async () => {
-    const seen = await run(false);
-    expect(seen.calls).toEqual(["run"]);
+  it("says that a stopped recording stays stopped", () => {
+    const seen = text(null, ran, null, false);
+    expect(seen.failed).toBe(false);
     expect(seen.lines.at(-1)).toContain("記録は止まったままです");
   });
 
-  it("deletes nothing when the recording does not stop", async () => {
-    const seen = await run(true, { stop: { ok: false, error: "failed" } });
-    expect(seen.calls).toEqual(["stop"]);
+  it("says that nothing was deleted when the recording did not stop", () => {
+    const seen = text({ ok: false, error: "failed" }, null, null);
     expect(seen.failed).toBe(true);
     expect(seen.lines).toContain("何も消していません");
+    const other = text({ ok: false, error: "recording_changed" }, null, null);
+    expect(other.failed).toBe(true);
+    expect(other.lines[0]).toContain("別の記録に替わった");
   });
 
-  it("neither deletes nor resumes when another recording runs", async () => {
-    const seen = await run(true, {
-      stop: { ok: false, error: "recording_changed" },
-    });
-    expect(seen.calls).toEqual(["stop"]);
-    expect(seen.failed).toBe(true);
-    expect(seen.lines[0]).toContain("別の記録に替わった");
-  });
-
-  it("does not call a recording resumed before it runs", async () => {
-    const starting = await run(true, {
-      resume: { ok: true, phase: "starting", owner: "owner_unavailable" },
+  it("does not call a recording resumed before it runs", () => {
+    const starting = text(stopped, ran, {
+      ok: true,
+      phase: "starting",
+      owner: "owner_unavailable",
     });
     expect(starting.failed).toBe(false);
     expect(starting.lines.join()).not.toContain("再開しました");
     expect(starting.lines[1]).toContain("まだ始まっていません");
     expect(starting.lines[2]).toContain("記録操作の受付");
     // Refused, maybe because something records: not "stopped".
-    const refused = await run(true, {
-      resume: { ok: false, error: "not_allowed" },
-    });
+    const refused = text(stopped, ran, { ok: false, error: "not_allowed" });
     expect(refused.failed).toBe(true);
     expect(refused.lines.join()).not.toContain("止まったまま");
   });
 
-  it("resumes after a refused or failed deletion", async () => {
-    const changed = await run(true, {
-      run: { ok: false, error: "retention_changed" },
-    });
-    expect(changed.calls).toEqual(["stop", "run", "resume"]);
+  it("tells of a refused or failed deletion before the resume", () => {
+    const changed = text(
+      stopped,
+      { ok: false, error: "retention_changed" },
+      resumed,
+    );
     expect(changed.failed).toBe(true);
     expect(changed.lines[0]).toContain("何も消していません");
     expect(changed.lines.at(-1)).toBe("記録を再開しました");
-    const clock = await run(true, {
-      run: { ok: true, ...done, outcome: "failed", reason: "clock_unstable" },
-    });
-    expect(clock.calls).toEqual(["stop", "run", "resume"]);
+    const clock = text(
+      stopped,
+      { ...ran, outcome: "failed", reason: "clock_unstable" },
+      resumed,
+    );
     expect(clock.lines[0]).toContain("時計");
     expect(clock.lines[1]).toContain("1,234 回分");
   });
 
-  it("does not resume over an unfinished deletion", async () => {
-    const seen = await run(true, {
-      run: {
-        ok: true,
-        ...done,
-        outcome: "failed",
-        reason: "store_failed",
-        jobPending: true,
-      },
-    });
-    expect(seen.calls).toEqual(["stop", "run"]);
+  it("asks to end an unfinished deletion", () => {
+    const seen = text(
+      stopped,
+      { ...ran, outcome: "failed", reason: "store_failed", jobPending: true },
+      null,
+    );
     expect(seen.failed).toBe(true);
     expect(seen.lines.at(-1)).toContain("前の削除を終える");
   });
 
-  it("says that more is left, and that the resume failed", async () => {
-    const seen = await run(true, {
-      run: { ok: true, ...done, outcome: "remaining", reason: "time" },
-      resume: { ok: false, error: "hub_unavailable" },
-    });
+  it("says that more is left, and that the resume failed", () => {
+    const seen = text(
+      stopped,
+      { ...ran, outcome: "remaining", reason: "time" },
+      { ok: false, error: "hub_unavailable" },
+    );
     expect(seen.failed).toBe(true);
     expect(seen.lines[1]).toContain("もう一度実行");
     expect(seen.lines.at(-1)).toContain("記録は止まったままです");
     expect(seen.lines.at(-1)).toContain("Hubから");
+  });
+
+  it("does not read an unexpected answer as a success", () => {
+    const seen = retentionReportText(retentionReport("?", true));
+    expect(seen.failed).toBe(true);
+    expect(seen.lines.join()).not.toContain("再開しました");
   });
 });

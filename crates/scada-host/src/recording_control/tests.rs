@@ -127,7 +127,7 @@ async fn the_slot_is_read_by_a_viewer_and_the_stop_needs_an_admin_and_a_recordin
         json!({"state": "empty", "reason": "no_recording_run"})
     );
     // The synthetic Admin: nothing records yet.
-    assert_eq!(kind(stop(&auth, &runtime, None).await), "not_allowed");
+    assert_eq!(kind(stop(&auth, &runtime).await), "not_allowed");
 
     auth.users_create("chief", PASSWORD, "管理者", Role::Admin)
         .await
@@ -140,10 +140,10 @@ async fn the_slot_is_read_by_a_viewer_and_the_stop_needs_an_admin_and_a_recordin
         .unwrap();
     auth.logout().await.unwrap();
     assert_eq!(kind(slot(&auth, &runtime).await), "unauthorized");
-    assert_eq!(kind(stop(&auth, &runtime, None).await), "unauthorized");
+    assert_eq!(kind(stop(&auth, &runtime).await), "unauthorized");
     assert!(auth.login("viewer", PASSWORD).await.unwrap().success);
     assert_eq!(slot(&auth, &runtime).await.unwrap()["state"], "empty");
-    assert_eq!(kind(stop(&auth, &runtime, None).await), "forbidden");
+    assert_eq!(kind(stop(&auth, &runtime).await), "forbidden");
 
     // Without a gate (no auth registry) the slot names the store's state.
     let (_dir, plain, _) = host().await;
@@ -153,7 +153,7 @@ async fn the_slot_is_read_by_a_viewer_and_the_stop_needs_an_admin_and_a_recordin
         json!({"state": "empty", "reason": "store_locked"})
     );
     assert_eq!(
-        serde_json::to_value(stop(&plain, &closed, None).await.unwrap_err()).unwrap(),
+        serde_json::to_value(stop(&plain, &closed).await.unwrap_err()).unwrap(),
         json!({"kind": "recordingUnavailable", "reason": "store_locked"})
     );
 }
@@ -317,7 +317,7 @@ async fn a_viewer_reads_the_retention_preview_and_only_an_admin_deletes() {
         "unauthorized"
     );
     assert_eq!(
-        kind(retention_run(&auth, &runtime, new.clone()).await),
+        kind(retention_run(&auth, &runtime, new.clone(), None).await),
         "unauthorized"
     );
     assert!(auth.login("viewer", PASSWORD).await.unwrap().success);
@@ -326,18 +326,19 @@ async fn a_viewer_reads_the_retention_preview_and_only_an_admin_deletes() {
     assert_eq!(seen["kind"], "new");
     assert_eq!(seen["cutoffMs"], json!(null));
     assert_eq!(
-        kind(retention_run(&auth, &runtime, new.clone()).await),
+        kind(retention_run(&auth, &runtime, new.clone(), None).await),
         "forbidden"
     );
     auth.logout().await.unwrap();
     assert!(auth.login("chief", PASSWORD).await.unwrap().success);
     assert_eq!(
-        kind(retention_run(&auth, &runtime, json!({"kind": "all"})).await),
+        kind(retention_run(&auth, &runtime, json!({"kind": "all"}), None).await),
         "invalid_request"
     );
+    let refused = retention_run(&auth, &runtime, new, None).await.unwrap();
     assert_eq!(
-        kind(retention_run(&auth, &runtime, new).await),
-        "not_allowed"
+        refused,
+        json!({"stop": null, "run": {"ok": false, "error": "not_allowed"}, "resume": null})
     );
     let pool = sqlx::SqlitePool::connect_with(
         sqlx::sqlite::SqliteConnectOptions::new().filename(_dir.0.join(crate::auth::AUTH_DB_FILE)),
@@ -361,7 +362,7 @@ async fn a_viewer_reads_the_retention_preview_and_only_an_admin_deletes() {
         .unwrap();
     let new = json!({"kind": "new", "confirmedCutoffMs": 5, "expectedFenceMs": null});
     assert_eq!(
-        kind(retention_run(&auth, &runtime, new).await),
+        kind(retention_run(&auth, &runtime, new, None).await),
         "audit_unavailable"
     );
 }

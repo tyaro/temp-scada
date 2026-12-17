@@ -123,17 +123,15 @@ pub async fn recording_slot(
 }
 
 /// Stop the recording without changing the plan (Admin). An installed root
-/// is handed off first; while it is unsettled the stop is `busy`. With
-/// `expected_session_id` only that recording is stopped.
+/// is handed off first; while it is unsettled the stop is `busy`.
 #[tauri::command]
 pub async fn recording_stop(
     mode: State<'_, AppMode>,
     auth: State<'_, AuthState>,
     runtime: State<'_, RecordingRuntime>,
-    expected_session_id: Option<String>,
 ) -> Result<Value, Guarded<ControlError>> {
     mode.require_editor()?;
-    Ok(recording_control::stop(auth.get()?, &runtime, expected_session_id.as_deref()).await?)
+    Ok(recording_control::stop(auth.get()?, &runtime).await?)
 }
 
 /// What a deletion of the records past the retention period would cover now
@@ -148,16 +146,38 @@ pub async fn recording_retention_preview(
     Ok(recording_control::retention_preview(auth.get()?, &runtime).await?)
 }
 
-/// Delete what was confirmed on the preview while nothing records (Admin).
+/// Delete what was confirmed on the preview (Admin). With `recording` that
+/// recording is stopped first and resumed after, under one transition lock.
 #[tauri::command]
 pub async fn recording_retention_run(
     mode: State<'_, AppMode>,
     auth: State<'_, AuthState>,
     runtime: State<'_, RecordingRuntime>,
+    native: State<'_, NativeHost>,
     request: Value,
+    recording: Option<RetentionRecordingArgs>,
 ) -> Result<Value, Guarded<ControlError>> {
     mode.require_editor()?;
-    Ok(recording_control::retention_run(auth.get()?, &runtime, request).await?)
+    let auth = auth.get()?;
+    let Some(recording) = recording else {
+        return Ok(recording_control::retention_run(auth, &runtime, request, None).await?);
+    };
+    let project = project(&recording.project_json)?;
+    let client = || native.bootstrap.rest_client().ok().flatten();
+    let recording = recording_control::RetentionRecording {
+        session_id: &recording.session_id,
+        project: &project,
+        clients: client().zip(client()),
+    };
+    Ok(recording_control::retention_run(auth, &runtime, request, Some(recording)).await?)
+}
+
+/// The recording [`recording_retention_run`] stops and resumes.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RetentionRecordingArgs {
+    session_id: String,
+    project_json: String,
 }
 
 /// Give the running recording a new root whose operations context is the

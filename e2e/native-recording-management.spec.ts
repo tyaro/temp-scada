@@ -215,11 +215,6 @@ async function mockNativeHost(
               case "recording_stop":
                 host.calls.push(command);
                 fail(command);
-                if (
-                  args.expectedSessionId !== undefined &&
-                  args.expectedSessionId !== `session:${host.activations}`
-                )
-                  throw { kind: "recording_changed" };
                 host.activation = "closed";
                 return { phase: "joined" };
               case "recording_reconfigure":
@@ -229,8 +224,6 @@ async function mockNativeHost(
               case "recording_resume":
                 host.calls.push(command);
                 fail(command);
-                if (host.starting)
-                  return { phase: "starting", owner: "installed" };
                 begin();
                 return { phase: "running", owner: "installed" };
               case "recording_retention_preview":
@@ -241,27 +234,58 @@ async function mockNativeHost(
                 host.retentionRequests.push(args.request);
                 if (host.hold)
                   await new Promise<void>((done) => (host.release = done));
-                fail(command);
-                if (running()) throw { kind: "not_allowed" };
-                const cutoff =
-                  args.request.confirmedCutoffMs ?? args.request.cutoffMs;
-                if (host.outcome) return host.outcome;
-                const { jobId, deletedTicks, ...rest } = host.retention as any;
-                host.retention = {
-                  ...rest,
-                  kind: "new",
-                  fenceMs: cutoff,
-                  cutoffMs: rest.nowMs - rest.retainForMs,
-                  oldestMs: cutoff,
+                // The host stops and resumes the recording in the same call.
+                const part = (name: string, run: () => object) => {
+                  try {
+                    fail(name);
+                    return { ok: true, ...run() };
+                  } catch (error) {
+                    return { ok: false, error: (error as any).kind };
+                  }
                 };
-                return {
-                  outcome: "completed",
-                  reason: null,
-                  deletedTicks: 1200,
-                  fenceMs: cutoff,
-                  jobPending: false,
-                  elapsedMs: 10,
-                };
+                const recording = args.recording;
+                const stop =
+                  recording &&
+                  part("recording_stop", () => {
+                    if (recording.sessionId !== `session:${host.activations}`)
+                      throw { kind: "recording_changed" };
+                    host.activation = "closed";
+                    return { phase: "joined" };
+                  });
+                if (stop && !stop.ok) return { stop, run: null, resume: null };
+                const run: any = part(command, () => {
+                  if (running()) throw { kind: "not_allowed" };
+                  const cutoff =
+                    args.request.confirmedCutoffMs ?? args.request.cutoffMs;
+                  if (host.outcome) return host.outcome;
+                  const { jobId, deletedTicks, ...rest } =
+                    host.retention as any;
+                  host.retention = {
+                    ...rest,
+                    kind: "new",
+                    fenceMs: cutoff,
+                    cutoffMs: rest.nowMs - rest.retainForMs,
+                    oldestMs: cutoff,
+                  };
+                  return {
+                    outcome: "completed",
+                    reason: null,
+                    deletedTicks: 1200,
+                    fenceMs: cutoff,
+                    jobPending: false,
+                    elapsedMs: 10,
+                  };
+                });
+                const resume =
+                  recording && !run.jobPending
+                    ? part("recording_resume", () => {
+                        if (host.starting)
+                          return { phase: "starting", owner: "installed" };
+                        begin();
+                        return { phase: "running", owner: "installed" };
+                      })
+                    : null;
+                return { stop, run, resume };
               }
               case "recording_slot":
                 return running() && host.slotRevision !== null
@@ -718,15 +742,15 @@ test("old records are deleted between a stop and a resume after a confirmation",
   await button.click();
   await confirm.getByRole("button", { name: "消す", exact: true }).click();
   await expect(
-    section.locator('[data-recording-retention-stage="delete"]'),
-  ).toContainText("2/3");
+    section.locator("[data-recording-retention-running]"),
+  ).toContainText("記録の停止・古い記録の削除・記録の再開");
   // Nothing else starts meanwhile, also after the window is reopened.
   await expect(root.locator("[data-recording-resume]")).toBeDisabled();
   await root.getByRole("button", { name: "閉じる" }).click();
   await expect(root).toBeHidden();
   await open(page);
   await expect(
-    section.locator('[data-recording-retention-stage="delete"]'),
+    section.locator("[data-recording-retention-running]"),
   ).toBeVisible();
   await expect(root.getByRole("button", { name: "状態を照会" })).toBeDisabled();
   await page.evaluate(() => (window as any).__recordingHost.release());
@@ -734,11 +758,7 @@ test("old records are deleted between a stop and a resume after a confirmation",
   const result = section.locator('[data-recording-retention-result="ok"]');
   await expect(result).toContainText("1,200 回分の記録を消しました");
   await expect(result).toContainText("記録を再開しました");
-  expect((await host(page)).calls).toEqual([
-    "recording_stop",
-    "recording_retention_run",
-    "recording_resume",
-  ]);
+  expect((await host(page)).calls).toEqual(["recording_retention_run"]);
   expect(await requests(page)).toEqual([
     {
       kind: "new",
@@ -786,10 +806,7 @@ test("a deletion left unfinished is ended by itself before recording again", asy
   await expect(
     section.locator('[data-recording-retention-result="failed"]'),
   ).toContainText("記録を再開できません");
-  expect((await host(page)).calls).toEqual([
-    "recording_stop",
-    "recording_retention_run",
-  ]);
+  expect((await host(page)).calls).toEqual(["recording_retention_run"]);
 
   await expect(
     section.locator("[data-recording-retention-pending]"),
@@ -842,15 +859,10 @@ test("a recording that does not stop loses nothing, and one that does is resumed
   };
   await start();
   await expect(result).toContainText("何も消していません");
-  expect((await host(page)).calls).toEqual(["recording_stop"]);
+  await expect(result).not.toContainText("再開しました");
   await start();
   await expect(result).toContainText("記録DBの状態が変わった");
   await expect(result).toContainText("記録を再開しました");
-  expect((await host(page)).calls.slice(1)).toEqual([
-    "recording_stop",
-    "recording_retention_run",
-    "recording_resume",
-  ]);
 });
 
 test("only the confirmed recording is stopped, and a resume that waits is not called done", async ({
@@ -867,7 +879,6 @@ test("only the confirmed recording is stopped, and a resume that waits is not ca
   await expect(
     section.locator('[data-recording-retention-result="failed"]'),
   ).toContainText("別の記録に替わった");
-  expect((await host(page)).calls).toEqual(["recording_stop"]);
 
   // Confirmed again for b; its resume does not reach running.
   await page.evaluate(() => ((window as any).__recordingHost.starting = true));

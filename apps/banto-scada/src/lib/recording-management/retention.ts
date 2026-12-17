@@ -1,11 +1,7 @@
 /** Deleting the records past the retention period (historian-retention-
  * compaction design §5): what the host says can be deleted, the request that
  * names exactly what was confirmed, and the run "stop, delete, resume". */
-import type {
-  RecordingControlResult,
-  RecordingManagementService,
-  ResumeResult,
-} from "./service";
+import type { RecordingControlResult, ResumeResult } from "./service";
 import { controlErrorLabel } from "./labels";
 
 interface RetentionReach {
@@ -49,7 +45,6 @@ export interface RetentionOutcome {
   /** An unfinished deletion is left: recording cannot resume before it ends. */
   readonly jobPending: boolean;
 }
-export type RetentionStage = "stop" | "delete" | "resume";
 
 const TEST_POLICY_ID = "retention:test";
 
@@ -180,40 +175,52 @@ export function retentionPeriod(preview: RetentionPreview): string {
     : text;
 }
 
-/** What each stage of one run answered; absent when it was not reached. */
+/** What each part of one run answered; absent when it was not reached. */
 export interface RetentionReport {
+  /** Whether a recording was to be stopped and resumed. */
   readonly recording: boolean;
   readonly stop?: RecordingControlResult<object>;
   readonly run?: RecordingControlResult<RetentionOutcome>;
   readonly resume?: ResumeResult;
 }
 
-/** Stops the confirmed recording (`sessionId`, null when none ran), deletes, and resumes what it stopped. A
- * failed stop deletes nothing. A failed deletion resumes too, unless an
- * unfinished one is left, with which the host refuses to record. Runs to its
- * end whatever happens to the screen that started it. */
-export async function runRetention(
-  service: Pick<RecordingManagementService, "stop" | "resume" | "retentionRun">,
-  request: RetentionRequest,
-  sessionId: string | null,
-  onstage: (stage: RetentionStage) => void,
-): Promise<RetentionReport> {
-  const { stop, resume, retentionRun } = service;
-  const recording = sessionId !== null;
-  if (!retentionRun || (recording && !(stop && resume)))
-    return { recording, run: { ok: false, error: "forbidden" } };
-  let stopped: RecordingControlResult<object> | undefined;
-  if (recording) {
-    onstage("stop");
-    stopped = await stop!(sessionId);
-    if (!stopped.ok) return { recording, stop: stopped };
-  }
-  onstage("delete");
-  const run = await retentionRun(request);
-  if (!recording || (run.ok && run.jobPending))
-    return { recording, stop: stopped, run };
-  onstage("resume");
-  return { recording, stop: stopped, run, resume: await resume!() };
+function reportPart<T extends object>(
+  value: unknown,
+  answer: (value: unknown) => T,
+): RecordingControlResult<T> | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (field(value, "ok") === true) return { ok: true, ...answer(value) };
+  const error = field(value, "error");
+  return { ok: false, error: typeof error === "string" ? error : "failed" };
+}
+
+/** The host's answer to `recording_retention_run`. */
+export function retentionReport(
+  value: unknown,
+  recording: boolean,
+): RetentionReport {
+  const stop = reportPart(field(value, "stop"), () => ({}));
+  const run = reportPart(field(value, "run"), retentionOutcome);
+  return {
+    recording,
+    stop,
+    // Not reached only after a stop that failed.
+    run:
+      run ??
+      (stop && !stop.ok
+        ? undefined
+        : reportPart({ ok: true }, retentionOutcome)),
+    resume: reportPart(field(value, "resume"), (resume) => ({
+      phase:
+        field(resume, "phase") === "running"
+          ? ("running" as const)
+          : ("starting" as const),
+      owner:
+        field(resume, "owner") === "installed"
+          ? ("installed" as const)
+          : ("owner_unavailable" as const),
+    })),
+  };
 }
 
 const failures: Record<string, string> = {
