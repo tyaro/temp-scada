@@ -154,13 +154,25 @@ export async function readUsage(send) {
   }
 }
 
-/** The fullest limit of `roots`: `{ name, used, limit, ratio }`, or null. */
+/** The limited items of `roots` that were not read, as `part.item`. */
+export function unreadUsage(roots) {
+  const missing = new Set();
+  for (const root of roots ?? [])
+    for (const part of ["receiver", "ledger"])
+      for (const key of Object.keys(USAGE_LIMITS[part]))
+        if (!Number.isFinite(root[part][key])) missing.add(`${part}.${key}`);
+  return [...missing];
+}
+
+/** The fullest limit of `roots`: `{ name, used, limit, ratio }`, or null.
+ * An item that was not read is left out ([`unreadUsage`]). */
 export function fullest(roots) {
   let top = null;
   for (const root of roots ?? [])
     for (const part of ["receiver", "ledger"])
       for (const [key, limit] of Object.entries(USAGE_LIMITS[part])) {
-        const used = root[part][key] ?? 0;
+        const used = root[part][key];
+        if (!Number.isFinite(used)) continue;
         if (!top || used / limit > top.ratio)
           top = { name: `${part}.${key}`, used, limit, ratio: used / limit };
       }
@@ -182,7 +194,8 @@ const mb = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
 
 /**
  * Compares the samples with the plan's criteria (§4.1). `ok` is null where the
- * samples cannot tell. `hours` is the length the test was meant to have.
+ * samples cannot tell: a check whose measurements are missing in part never
+ * passes, it fails or is null. `hours` is the length the test was to have.
  */
 export function summarize(samples, alerts, hours = 24) {
   const checks = [];
@@ -199,35 +212,65 @@ export function summarize(samples, alerts, hours = 24) {
   );
   add("警告", alerts === 0, `${alerts} 件`);
 
+  const waits = samples.slice(1).map((s, i) => s.at - samples[i].at);
+  const longest = Math.max(0, ...waits);
+  add(
+    "計測の抜け",
+    longest <= 3 * 60_000 ? true : null,
+    `計測の間隔は最大 ${(longest / 60_000).toFixed(1)} 分`,
+  );
+
   const probe = [...full].reverse().find((s) => s.probe?.series?.length)?.probe;
+  const complete = (ok, whole) => (ok ? (whole ? true : null) : false);
   if (!probe) add("記録", null, "DBを読めた計測がありません");
   else {
-    // The newest session; a second one means that the recording was resumed.
-    const session = probe.sessions?.at(-1)?.session;
-    const series = probe.series.filter((s) => s.session === session);
+    const whole = last.probe === probe;
+    const until = whole ? "" : "（最後の計測でDBを読めていません）";
+    // Every session from the one the test began with: a resumed recording is
+    // another session, and what the earlier ones lost counts too.
+    const began = samples.find((s) => s.status?.session)?.status.session;
+    const all = probe.sessions?.map((s) => s.session) ?? [];
+    const sessions = began ? all.slice(Math.max(0, all.indexOf(began))) : all;
+    const known = began && all.includes(began);
+    const seen = new Set(samples.map((s) => s.status?.session).filter(Boolean));
+    add(
+      "記録の連続",
+      sessions.length > 1 || seen.size > 1
+        ? false
+        : known
+          ? complete(true, whole)
+          : null,
+      sessions.length > 1 || seen.size > 1
+        ? `途中で記録が止まり、再開しています（session ${Math.max(sessions.length, seen.size)} 個）`
+        : known
+          ? `1 つの session のまま${until}`
+          : "始めの session が分かりません",
+    );
+    const mine = (row) => sessions.includes(row.session);
+    const series = probe.series.filter(mine);
     const off = series.map((s) => Number(s.rows) - Number(s.expected_ticks));
     add(
       "行数",
-      series.length > 0 && off.every((n) => Math.abs(n) <= 2),
-      `${series.length} 系列、期待との差 ${off.join(", ")}`,
+      complete(series.length > 0 && off.every((n) => Math.abs(n) <= 2), whole),
+      `${series.length} 系列、期待との差 ${off.join(", ")}${until}`,
     );
-    const gaps = probe.gap.filter((g) => g.session === session);
+    const gaps = probe.gap.filter(mine);
     add(
       "欠測",
-      gaps.length === 0,
-      `${gaps.length} 件、合計 ${gaps.reduce((n, g) => n + Number(g.ms), 0)} ms`,
+      complete(gaps.length === 0, whole),
+      `${gaps.length} 件、合計 ${gaps.reduce((n, g) => n + Number(g.ms), 0)} ms${until}`,
     );
     const blank = {};
     for (const q of probe.quality)
-      if (q.session === session && q.reason !== "-")
+      if (mine(q) && q.reason !== "-")
         blank[q.reason] = (blank[q.reason] ?? 0) + Number(q.rows);
     const reasons = Object.entries(blank);
     add(
       "無値",
-      reasons.length ? null : true,
+      reasons.length ? null : complete(true, whole),
       reasons.length
         ? `${reasons.map(([r, n]) => `${r} ${n} 行`).join("、")}（区間を Hub のログと突き合わせる）`
-        : "なし",
+        : `なし${until}`,
     );
   }
 
@@ -243,7 +286,10 @@ export function summarize(samples, alerts, hours = 24) {
     const expected = grown * BYTES_PER_ROW;
     add(
       "DBの増分",
-      Math.abs(bytes / expected - 1) <= 0.2,
+      complete(
+        Math.abs(bytes / expected - 1) <= 0.2,
+        a === first && b === last,
+      ),
       `${mb(bytes)}（${grown} 行の見込み ${mb(expected)} の ${((bytes / expected) * 100).toFixed(0)}%）`,
     );
   }
@@ -253,9 +299,8 @@ export function summarize(samples, alerts, hours = 24) {
     mb(Math.max(0, ...samples.map((s) => s.walBytes ?? 0))),
   );
 
-  const memory = full.filter(
-    (s) => s.app && s.at >= first.at + span / 2 && s.freeMemory,
-  );
+  const later = full.filter((s) => s.at >= first.at + span / 2);
+  const memory = later.filter((s) => s.app && s.freeMemory);
   const perMs =
     memory.length >= 3
       ? slope(memory.map((s) => [s.at, s.app.workingSet]))
@@ -266,18 +311,21 @@ export function summarize(samples, alerts, hours = 24) {
     const free = memory.at(-1).freeMemory;
     add(
       "メモリ",
-      month <= free,
-      `後半の傾き ${mb(perMs * HOUR)}/時、30日で ${mb(month)}（空き ${mb(free)}）`,
+      complete(month <= free, memory.length === later.length),
+      `後半の傾き ${mb(perMs * HOUR)}/時、30日で ${mb(month)}（空き ${mb(free)}）、読めた計測 ${memory.length} / ${later.length} 回`,
     );
   }
 
   const usages = full.map((s) => fullest(s.usage)).filter(Boolean);
+  const unread = unreadUsage(full.flatMap((s) => s.usage ?? []));
   const top = usages.sort((x, y) => y.ratio - x.ratio)[0];
   add(
     "receiver・台帳",
-    top ? top.ratio < 1 : null,
     top
-      ? `最大 ${top.name} ${top.used} / ${top.limit}（${(top.ratio * 100).toFixed(1)}%）、読めた計測 ${usages.length} / ${full.length} 回`
+      ? complete(top.ratio < 1, usages.length === full.length && !unread.length)
+      : null,
+    top
+      ? `最大 ${top.name} ${top.used} / ${top.limit}（${(top.ratio * 100).toFixed(1)}%）、読めた計測 ${usages.length} / ${full.length} 回${unread.length ? `、読めない項目 ${unread.join(", ")}` : ""}`
       : "使用量を読めた計測がありません",
   );
   return checks;

@@ -7,6 +7,7 @@ import {
   readUsage,
   slope,
   summarize,
+  unreadUsage,
   USAGE_LIMITS,
 } from "../scripts/recording-soak/lib.mjs";
 
@@ -62,6 +63,7 @@ test("the usage of the ledger and the receiver is read from the page", async ({
   });
   const roots = await readUsage(send);
   expect(roots).toHaveLength(1);
+  expect(unreadUsage(roots)).toEqual([]);
   expect(roots[0]).toMatchObject({
     owner: String(published.owner),
     receiver: published.usage.receiver,
@@ -145,20 +147,39 @@ test("only the app's own WebView2 processes are counted", () => {
 });
 
 const HOUR = 3_600_000;
+const used = (snapshotRevisions: number) => {
+  const zeros = (limits: object) =>
+    Object.fromEntries(Object.keys(limits).map((key) => [key, 0]));
+  const receiver = { ...zeros(USAGE_LIMITS.receiver), snapshotRevisions };
+  return [{ owner: "o", ledger: zeros(USAGE_LIMITS.ledger), receiver }];
+};
 const day = (change: (hour: number) => object = () => ({})) =>
   Array.from({ length: 25 }, (_, hour) => ({
     kind: "full",
     at: hour * HOUR,
+    status: { session: "session:a" },
     walBytes: 4e6,
     probe: probe(1 + hour * 3600, 5000 + Math.round(hour * 3600 * 1174.4)),
     app: { workingSet: 5e8 },
     freeMemory: 8e9,
-    usage: [{ owner: "o", ledger: {}, receiver: { snapshotRevisions: 1 } }],
+    usage: used(1),
     ...change(hour),
   }));
+/** The looks of every minute between the full measurements. */
+const everyMinute = (samples: any[]) =>
+  samples.flatMap((s, i) => [
+    s,
+    ...(i + 1 < samples.length
+      ? Array.from({ length: 59 }, (_, m) => ({
+          kind: "minute",
+          at: s.at + (m + 1) * 60_000,
+          status: s.status,
+        }))
+      : []),
+  ]);
 const verdicts = (samples: object[], alerts = 0) =>
   Object.fromEntries(
-    summarize(samples, alerts).map((c: any) => [c.name, c.ok]),
+    summarize(everyMinute(samples), alerts).map((c: any) => [c.name, c.ok]),
   );
 
 test("a clean day passes and each failure is told apart", () => {
@@ -166,6 +187,8 @@ test("a clean day passes and each failure is told apart", () => {
   expect(verdicts(day())).toEqual({
     時間: true,
     警告: true,
+    計測の抜け: true,
+    記録の連続: true,
     行数: true,
     欠測: true,
     無値: true,
@@ -182,7 +205,7 @@ test("a clean day passes and each failure is told apart", () => {
   const big = day((h) => ({ probe: probe(1 + h * 3600, h * 3600 * 1500) }));
   expect(verdicts(big)["DBの増分"]).toBe(false);
   const full = day(() => ({
-    usage: [{ owner: "o", ledger: {}, receiver: { snapshotRevisions: 64 } }],
+    usage: used(64),
   }));
   expect(verdicts(full)["receiver・台帳"]).toBe(false);
   // Unread measurements are not a pass.
@@ -194,6 +217,29 @@ test("a clean day passes and each failure is told apart", () => {
     "receiver・台帳": null,
   });
 
+  // One later reading failed: what was read before is not a pass.
+  const lost = (hour: number, change: object) =>
+    verdicts(day((h) => (h === hour ? change : {})));
+  expect(lost(24, { usage: null })["receiver・台帳"]).toBeNull();
+  const partial = used(1);
+  delete (partial[0].ledger as any).readBytes;
+  expect(lost(12, { usage: partial })["receiver・台帳"]).toBeNull();
+  // A limit known to be reached fails whatever else was not read.
+  const worst = day((h) => ({ usage: h === 3 ? used(64) : null }));
+  expect(verdicts(worst)["receiver・台帳"]).toBe(false);
+  expect(lost(20, { app: null })["メモリ"]).toBeNull();
+  expect(lost(24, { probe: null })).toMatchObject({
+    記録の連続: null,
+    行数: null,
+    欠測: null,
+    無値: null,
+    DBの増分: null,
+  });
+  // The PC slept: no look for an hour.
+  expect(
+    Object.fromEntries(summarize(day(), 0).map((c: any) => [c.name, c.ok])),
+  ).toMatchObject({ 計測の抜け: null });
+
   const last = day();
   last[24].probe = probe(
     1 + 24 * 3600,
@@ -201,4 +247,31 @@ test("a clean day passes and each failure is told apart", () => {
     "quality session=session:a series=s quality=bad source=real reason=sourceUnavailable rows=7\ngap session=session:a reason=samplingMissed from=x to=y ms=3000\n",
   );
   expect(verdicts(last)).toMatchObject({ 欠測: false, 無値: null });
+});
+
+test("a recording stopped and resumed between two looks is not continuous", () => {
+  // Both looks saw an active session with a fresh tick; the gap is in the
+  // session that ended.
+  const resumed = parseProbe(`file=store.sqlite3 bytes=100
+session=session:old state=closed ticks=5 plan=p@1 start=- frontier=- end=-
+session=session:a state=closed ticks=100 plan=p@1 start=- frontier=- end=-
+session=session:b state=active ticks=100 plan=p@1 start=- frontier=- end=-
+series session=session:old series=s name=Tank rows=5 expected_ticks=50
+series session=session:a series=s name=Tank rows=100 expected_ticks=100
+series session=session:b series=s name=Tank rows=100 expected_ticks=100
+blank_runs=0
+gaps=1 gap_ms=3000
+gap session=session:a reason=samplingMissed from=x to=y ms=3000
+`);
+  const samples = day((h) =>
+    h === 24 ? { probe: resumed, status: { session: "session:b" } } : {},
+  );
+  expect(verdicts(samples)).toMatchObject({
+    記録の連続: false,
+    行数: true,
+    欠測: false,
+  });
+  // Also when the sessions were never seen by a look.
+  samples[24].status = { session: "session:a" };
+  expect(verdicts(samples)["記録の連続"]).toBe(false);
 });

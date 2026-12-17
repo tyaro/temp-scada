@@ -20,6 +20,7 @@ import {
   parseProbe,
   readUsage,
   summarize,
+  unreadUsage,
 } from "./lib.mjs";
 
 const MINUTE = 60_000;
@@ -182,6 +183,7 @@ async function measure() {
     appendFileSync(join(out, "log.txt"), line + "\n");
   };
   const alerting = new Map();
+  let session;
   /** One loud line when `key` begins, again each hour, and when it ends. */
   const alert = (key, text) => {
     const before = alerting.get(key);
@@ -212,6 +214,16 @@ async function measure() {
     );
     sample.status = status?.status ?? null;
     alert("recording", notRecording(sample.status));
+    const now = sample.status?.session;
+    if (now && session && now !== session) {
+      // Stopped and resumed between two looks: told once for each.
+      alerting.delete("session");
+      alert(
+        "session",
+        `記録が止まり、別の session で再開しています（${session} → ${now}）`,
+      );
+    }
+    session = now ?? session;
     sample.dbBytes = size(join(store, "store.sqlite3"));
     sample.walBytes = size(join(store, "store.sqlite3-wal"));
     sample.freeDisk = await attempt(sample, "disk", async () => {
@@ -232,6 +244,9 @@ async function measure() {
         parseProbe(decode(await run(probe, [store]))),
       );
       sample.usage = await attempt(sample, "usage", usage);
+      const unread = unreadUsage(sample.usage);
+      if (unread.length)
+        (sample.errors ??= {}).usage = `無い項目 ${unread.join(", ")}`;
       const top = fullest(sample.usage);
       alert(
         "usage",
