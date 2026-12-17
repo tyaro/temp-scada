@@ -228,7 +228,8 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         // The terminal's own codes; the server never answers them.
         ErrorCode::PairingProtocol
         | ErrorCode::PairingCleanupPending
-        | ErrorCode::SavedSettingChanged => StatusCode::CONFLICT,
+        | ErrorCode::SavedSettingChanged
+        | ErrorCode::PairingNotPermitted => StatusCode::CONFLICT,
         ErrorCode::PairingLocked => StatusCode::TOO_MANY_REQUESTS,
         ErrorCode::PairingBusy => StatusCode::SERVICE_UNAVAILABLE,
         ErrorCode::AuthUnavailable => StatusCode::FORBIDDEN,

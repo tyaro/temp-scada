@@ -18,6 +18,12 @@ async function mockHost(page: Page) {
       const numbers = ["012345", "678901", "246802", "135791", "864200"];
       const host: any = {
         firewall,
+        /** "setup": development; otherwise operation as that role. */
+        role: "setup",
+        mode: "shared",
+        state: "disconnected",
+        /** Refuses the next save or pairing start with this reason. */
+        refusal: null as string | null,
         stored: { setting: { mode: "shared", url: "", serviceId: "" } },
         attempts: 0,
         pairing: null as any,
@@ -83,10 +89,31 @@ async function mockHost(page: Page) {
               case "server_terminals":
               case "server_pairings":
                 return [];
+              case "auth_phase":
+                return {
+                  phase: host.role === "setup" ? "initializing" : "operational",
+                  authDisabled: host.role === "setup",
+                  hasAdmin: host.role !== "setup",
+                };
+              case "auth_resolve":
+                return {
+                  identity:
+                    host.role === "nobody"
+                      ? null
+                      : {
+                          id: "tester",
+                          name: "tester",
+                          role: host.role === "setup" ? "admin" : host.role,
+                        },
+                  kind: host.role === "setup" ? "local" : "account",
+                  checked: 1,
+                  current: 1,
+                  stale: false,
+                };
               case "server_status":
                 return {
-                  mode: "shared",
-                  state: "disconnected",
+                  mode: host.mode,
+                  state: host.state,
                   reason: "not_registered",
                   message: "not registered",
                 };
@@ -96,6 +123,7 @@ async function mockHost(page: Page) {
                 // `PairingStorage::save_setting`: refused when the stored
                 // setting is not the one the draft was read from (#532 Codex).
                 host.sets.push(args);
+                if (host.refusal) throw host.refusal;
                 const now = host.stored.setting?.terminalId ?? null;
                 if ((args?.expectedTerminalId ?? null) !== now)
                   throw { code: "saved_setting_changed", message: "changed" };
@@ -131,6 +159,7 @@ async function mockHost(page: Page) {
                 return host.firewall.status;
               case "server_pairing_start": {
                 host.starts.push(args);
+                if (host.refusal) throw host.refusal;
                 if (host.startError) throw host.startError;
                 host.attempts += 1;
                 host.pairing = {
@@ -747,4 +776,106 @@ test("an https registration is not saved to http://, and the stored setting stay
   const stored = (await hostValue<any>(page, "stored")).setting;
   expect(stored.url).toBe(URL_A);
   expect(stored.certificateFingerprint).toBe(FINGERPRINT);
+});
+
+/** Opens the window in operation as `role`, with a stored registration. */
+async function openInOperation(page: Page, role: string, more = "") {
+  await page.addInitScript(
+    (body) => new Function("host", body)((window as any).__serverHost),
+    `host.role = ${JSON.stringify(role)}; ${storedWith(OLD_TERMINAL_ID)} ${more}`,
+  );
+  return openRequest(page);
+}
+
+for (const role of ["nobody", "viewer", "editor"])
+  test(`in operation ${role} changes the connection only with a local Admin's name and password, each time`, async ({
+    page,
+  }) => {
+    await mockHost(page);
+    const { win, request } = await openInOperation(page, role);
+    const save = win.locator("[data-server-save]");
+    const start = request.locator("[data-pairing-request-start]");
+    const recovery = win.locator("[data-server-recovery]");
+    const user = recovery.locator("[data-server-recovery-name]");
+    const password = recovery.locator("[data-server-recovery-password]");
+    await expect(win.locator("[data-server-setting-admin]")).toContainText(
+      "変更できるのは管理者だけです",
+    );
+    await expect(save).toBeDisabled();
+    await expect(start).toBeDisabled();
+    await expect(password).toHaveAttribute("type", "password");
+
+    // The server answers: nothing is changed, and the password is gone.
+    await user.fill("chief");
+    await password.fill("secret");
+    await password.press("Enter");
+    expect(await hostValue(page, "sets")).toEqual([]);
+    await onHost(page, `host.refusal = "recovery_server_answers";`);
+    await save.click();
+    await expect(win.locator("[data-server-save-issue]")).toContainText(
+      "この端末の登録を受け付けています",
+    );
+    await expect(password).toHaveValue("");
+    await expect(save).toBeDisabled();
+    await onHost(page, `host.refusal = null;`);
+
+    // A save, then a pairing, each with its own.
+    await password.fill("secret");
+    await save.click();
+    await expect(win.locator("[data-server-saved]")).toBeVisible();
+    const sets = await hostValue<any[]>(page, "sets");
+    expect(sets).toHaveLength(2);
+    expect(sets[1].recovery).toEqual({
+      username: "chief",
+      password: "secret",
+    });
+    await expect(start).toBeDisabled();
+    await password.fill("secret");
+    // Without a name nothing is asked, and the password stays.
+    await start.click();
+    await expect(request.locator("[data-pairing-request-issue]")).toContainText(
+      "この端末の名前",
+    );
+    await expect(password).toHaveValue("secret");
+    await request.locator("[data-pairing-request-name]").fill("2 号機");
+    await start.click();
+    const view = request.locator("[data-pairing-request-view]");
+    await expect(view).toBeVisible();
+    expect(await hostValue(page, "starts")).toEqual([
+      {
+        url: URL_A,
+        name: "2 号機",
+        recovery: { username: "chief", password: "secret" },
+      },
+    ]);
+    await expect(password).toHaveValue("");
+    // The pairing asked for goes on without another confirmation.
+    await reveal(page);
+    await view.locator("[data-pairing-request-confirm]").click();
+    expect(await hostValue(page, "confirms")).toEqual([1]);
+  });
+
+test("in operation an Admin changes the connection without the local confirmation", async ({
+  page,
+}) => {
+  await mockHost(page);
+  const { win } = await openInOperation(page, "admin");
+  await expect(win.locator("[data-server-recovery]")).toHaveCount(0);
+  await expect(win.locator("[data-server-setting-admin]")).toHaveCount(0);
+  await win.locator("[data-server-save]").click();
+  await expect(win.locator("[data-server-saved]")).toBeVisible();
+  const sets = await hostValue<any[]>(page, "sets");
+  expect(sets[0].recovery).toBeUndefined();
+});
+
+test("the server's terminal shows no local confirmation", async ({ page }) => {
+  await mockHost(page);
+  const { win } = await openInOperation(
+    page,
+    "nobody",
+    `host.mode = "local"; host.state = "embedded";`,
+  );
+  await expect(win.locator("[data-server-setting-admin]")).toBeVisible();
+  await expect(win.locator("[data-server-recovery]")).toHaveCount(0);
+  await expect(win.locator("[data-server-save]")).toBeDisabled();
 });

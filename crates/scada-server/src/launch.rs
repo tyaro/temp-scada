@@ -1019,6 +1019,15 @@ impl EmbeddedHost {
         }
     }
 
+    /// The client of the registration this shared terminal runs with, to ask
+    /// its server something now (its last known state is not looked at).
+    pub fn registered_client(&self) -> Option<crate::HttpClient> {
+        match &self.outcome {
+            Outcome::Linked(link) => link.registered_client(),
+            _ => None,
+        }
+    }
+
     /// Records that the tags were reconciled with the site (an operation of
     /// the server's terminal, #315 T1).
     pub fn confirm_tagout_reconciled(&self, note: &str, user: &str) -> Result<(), ServerError> {

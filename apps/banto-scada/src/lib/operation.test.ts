@@ -392,6 +392,8 @@ it("has a text for every host reason code and names an unknown code", async () =
     "pairing_cleanup_pending",
     // 接続の設定の手での保存だけの符号（#532 Codex）。書込みの答えには来ない。
     "saved_setting_changed",
+    // 申し込みの途中で権限を失ったときの、端末の側だけの符号。
+    "pairing_not_permitted",
     // 警報サーバーの中継（#480 P6b-1b-2b）だけの符号。書込みの答えには来ない。
     "alarm_connection_changed",
     "alarm_key_invalid",

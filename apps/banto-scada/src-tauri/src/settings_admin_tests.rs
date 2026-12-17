@@ -17,13 +17,13 @@ use std::time::Duration;
 use tauri::async_runtime::block_on;
 use tauri::Manager;
 
-const PASSWORD: &str = "Passw0rd!Passw0rd";
+pub(crate) const PASSWORD: &str = "Passw0rd!Passw0rd";
 const ID: &str = "0190a0b0-0000-7000-8000-000000000001";
 const REFUSALS: &[&str] = &["unauthorized", "forbidden", "auth_changed"];
 
 /// Moves `desktop` to operation with two Admins and one of each other role,
 /// and leaves nobody logged in. The id of `chief`.
-fn operate(desktop: &DesktopAuth) -> i64 {
+pub(crate) fn operate(desktop: &DesktopAuth) -> i64 {
     block_on(async {
         let mut chief = 0;
         for (name, role) in [

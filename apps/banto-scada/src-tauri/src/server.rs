@@ -86,7 +86,9 @@
 //! its certificate and the browser CA, the browsers' login setting, the
 //! approval and the revocation of a terminal, and the alarm server's
 //! connection and source. Refusing a pairing allows nothing and stays open
-//! to anyone; a shared terminal's own connection is not checked yet (PR 2).
+//! to anyone. A shared terminal's own connection (`server_connection_set`,
+//! `server_pairing_start` / `_confirm` and the storing of the registration)
+//! is an Admin's too, with the exception of `connection_admin` (§4).
 #[cfg(all(test, windows))]
 mod desktop_acceptance;
 
@@ -110,12 +112,13 @@ use tokio::sync::RwLock;
 
 use crate::app_mode::{AppMode, Guarded};
 use crate::auth::AuthState;
+use crate::connection_admin::{Connection, ConnectionAdmin, Recovery};
 use crate::settings_admin::SettingsAdmin;
 
 /// The launched host, or why it could not be placed (no data directory).
 pub struct ServerHost {
     terminal_dir: Option<PathBuf>,
-    host: RwLock<Option<EmbeddedHost>>,
+    host: Arc<RwLock<Option<EmbeddedHost>>>,
     unavailable: Option<&'static str>,
     /// Whether the embedded core's LAN listener is bound (S9b-4b3): read
     /// without the lock by the window's close request.
@@ -269,7 +272,7 @@ impl ServerHost {
                 });
                 Self {
                     lan_serving: AtomicBool::new(host.lan_url().is_some()),
-                    host: RwLock::new(Some(host)),
+                    host: Arc::new(RwLock::new(Some(host))),
                     terminal_dir: Some(dir),
                     unavailable: None,
                     applied: Default::default(),
@@ -279,7 +282,7 @@ impl ServerHost {
             }
             Err(reason) => Self {
                 terminal_dir: None,
-                host: RwLock::new(None),
+                host: Arc::new(RwLock::new(None)),
                 unavailable: Some(reason),
                 lan_serving: AtomicBool::new(false),
                 applied: Default::default(),
@@ -472,6 +475,13 @@ impl ServerHost {
         let core = host.as_ref().and_then(EmbeddedHost::core).unwrap();
         let first = core.pairings().unwrap()[0].pairing_id;
         core.approve_pairing(first).unwrap();
+    }
+
+    /// This terminal's connection, to ask whether it is broken (`None`
+    /// without a data directory).
+    pub(crate) fn connection(&self) -> Option<Connection> {
+        let storage = self.pairings.as_ref()?.storage().clone();
+        Some(Connection::new(self.host.clone(), storage))
     }
 
     fn pairings(&self) -> Result<&TerminalPairings, Guarded<ServerError>> {
@@ -688,38 +698,46 @@ pub fn server_connection_get(
 /// draft was read from (absent when it had none); when the stored setting
 /// names another terminal now (a pairing stored one meanwhile), the save is
 /// refused with `saved_setting_changed` and nothing is written (#532 Codex).
+/// `recovery`: a local Admin's name and password, for this save only
+/// (`connection_admin`).
 #[tauri::command]
 pub async fn server_connection_set(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
     setting: ConnectionSetting,
     expected_terminal_id: Option<TerminalId>,
+    recovery: Option<Recovery>,
 ) -> Result<(), Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
-    server
-        .pairings()?
-        .storage()
-        .save_setting(&setting, expected_terminal_id)
+    let admin = ConnectionAdmin::ask(&auth, &server, recovery).await?;
+    let storage = server.pairings()?.storage();
+    admin
+        .hold(storage.save_setting(&setting, expected_terminal_id))
         .await
-        .map_err(Guarded::Inner)
 }
 
 /// Asks the server at `url` for a pairing as `name` (段階 3 A2). Not while
 /// the last registration's clean-up is pending (`pairing_cleanup_pending`)
 /// or while connected to that server with an accepted key
-/// (`already_registered`).
+/// (`already_registered`). The permission it is asked with (`recovery` as
+/// in [`server_connection_set`]) is kept with this pairing until its
+/// registration is stored.
 #[tauri::command]
 pub async fn server_pairing_start(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
     url: String,
     name: String,
+    recovery: Option<Recovery>,
 ) -> Result<PairingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    let admin = ConnectionAdmin::ask(&auth, &server, recovery).await?;
     let connected = server.connected_service().await;
     server
         .pairings()?
-        .start(&url, &name, connected)
+        .start(&url, &name, connected, Arc::new(admin))
         .await
         .map_err(Guarded::Inner)
 }
@@ -764,11 +782,11 @@ pub async fn server_pairing_confirm(
     attempt: u64,
 ) -> Result<PairingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
-    server
-        .pairings()?
-        .confirm(attempt)
-        .await
-        .map_err(Guarded::Inner)
+    let pairings = server.pairings()?;
+    // Asked before the server is told, so a refusal registers nothing.
+    let permit = pairings.permit(attempt).await.map_err(Guarded::Inner)?;
+    permit.check().await.map_err(Guarded::Auth)?;
+    pairings.confirm(attempt).await.map_err(Guarded::Inner)
 }
 
 /// The user cancelled the pairing `attempt`, or the window closed. Another

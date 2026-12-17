@@ -109,6 +109,24 @@ pub enum PairingCancel {
 /// The time source of the terminal's 2 minutes (a fake one in tests).
 pub type PairingClock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
+pub type PermitFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// Who asked for a pairing, kept with it from the request to the storing of
+/// its registration (server-settings-permission design §4). The host gives
+/// it; this crate knows no logins.
+pub trait PairingPermit: Send + Sync {
+    /// Whether the pairing may still go on, or the host's reason.
+    fn check(&self) -> PermitFuture<'_, Result<(), String>>;
+
+    /// Runs `store` with the permission held until it is done, or answers
+    /// `pairing_not_permitted` without starting it. `store` makes no
+    /// request, so nothing waits for a server under the permission's lock.
+    fn store<'a>(
+        &'a self,
+        store: PermitFuture<'a, Result<(), ServerError>>,
+    ) -> PermitFuture<'a, Result<(), ServerError>>;
+}
+
 /// The pairing routes of one server, pinned to the received fingerprint.
 #[derive(Debug, Clone)]
 struct PairingHttp {
@@ -386,8 +404,14 @@ impl TerminalPairing {
 
     /// Reads the server's state. A registration (only after the
     /// confirmation) is returned to be stored. A confirmation the server
-    /// has not received (its POST was lost) is sent again.
-    pub async fn poll(&mut self, clock: &PairingClock) -> Option<StoredRegistration> {
+    /// has not received (its POST was lost) is sent again, only while
+    /// `permit` (none for a host without one) stands: otherwise the pairing
+    /// is cancelled on the server too, so it registers nothing.
+    pub async fn poll(
+        &mut self,
+        clock: &PairingClock,
+        permit: Option<&dyn PairingPermit>,
+    ) -> Option<StoredRegistration> {
         if !self.is_open() || self.time_out(clock()).await {
             return None;
         }
@@ -410,6 +434,13 @@ impl TerminalPairing {
             PairingState::AwaitingApproval | PairingState::Approved
         );
         if self.is_open() && self.confirmed && !self.server_confirmed && waiting {
+            if let Some(permit) = permit {
+                if let Err(reason) = permit.check().await {
+                    self.cancel().await;
+                    self.fail(ServerError::new(ErrorCode::PairingNotPermitted, reason));
+                    return None;
+                }
+            }
             let answer = self
                 .http
                 .post::<()>(self.pairing_id, &self.token, "confirm", None)
@@ -626,11 +657,17 @@ impl TerminalPairing {
     }
 }
 
+/// A pairing with the permission it was asked with.
+struct Permitted {
+    pairing: TerminalPairing,
+    permit: Arc<dyn PairingPermit>,
+}
+
 /// This terminal's one pairing and the storing of its registration (the
 /// commands `server_pairing_*`, Editor only).
 pub struct TerminalPairings {
     storage: PairingStorage,
-    current: tokio::sync::Mutex<Option<TerminalPairing>>,
+    current: tokio::sync::Mutex<Option<Permitted>>,
     /// The last [`PairingView::attempt`] given (counted under `current`'s
     /// lock).
     attempts: std::sync::atomic::AtomicU64,
@@ -674,16 +711,18 @@ impl TerminalPairings {
     /// (`pairing_cleanup_pending`), nor when this terminal is already
     /// registered with the same server and its key is accepted
     /// (`registered_with`: the `serviceId` of the running link while
-    /// connected; `already_registered`, design §5.4.8).
+    /// connected; `already_registered`, design §5.4.8). `permit` stays with
+    /// this pairing only.
     pub async fn start(
         &self,
         url: &str,
         name: &str,
         registered_with: Option<ServiceId>,
+        permit: Arc<dyn PairingPermit>,
     ) -> Result<PairingView, ServerError> {
         let mut current = self.current.lock().await;
         if let Some(open) = current.as_mut() {
-            open.cancel().await;
+            open.pairing.cancel().await;
         }
         *current = None;
         self.storage.settle().await?;
@@ -700,18 +739,29 @@ impl TerminalPairings {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             + 1;
         let view = pairing.view((self.clock)());
-        *current = Some(pairing);
+        *current = Some(Permitted { pairing, permit });
         Ok(view)
     }
 
     /// The pairing's state after reading the server's (`None` without one).
     pub async fn state(&self) -> Option<PairingView> {
         let mut current = self.current.lock().await;
-        let pairing = current.as_mut()?;
-        if let Some(registration) = pairing.poll(&self.clock).await {
-            self.keep(pairing, registration).await;
+        let Permitted { pairing, permit } = current.as_mut()?;
+        if let Some(registration) = pairing.poll(&self.clock, Some(permit.as_ref())).await {
+            self.keep(pairing, permit.as_ref(), registration).await;
         }
         Some(pairing.view((self.clock)()))
+    }
+
+    /// The permission of the pairing `attempt`, to check before its
+    /// confirmation is sent (`pairing_unknown` as in [`Self::confirm`]).
+    pub async fn permit(&self, attempt: u64) -> Result<Arc<dyn PairingPermit>, ServerError> {
+        let current = self.current.lock().await;
+        let open = current.as_ref().ok_or_else(no_pairing)?;
+        if open.pairing.attempt != attempt {
+            return Err(replaced());
+        }
+        Ok(open.permit.clone())
     }
 
     /// The terminal's user confirmed the number of the pairing `attempt`
@@ -720,12 +770,12 @@ impl TerminalPairings {
     /// (`pairing_unknown`).
     pub async fn confirm(&self, attempt: u64) -> Result<PairingView, ServerError> {
         let mut current = self.current.lock().await;
-        let pairing = current.as_mut().ok_or_else(no_pairing)?;
+        let Permitted { pairing, permit } = current.as_mut().ok_or_else(no_pairing)?;
         if pairing.attempt != attempt {
             return Err(replaced());
         }
         if let Some(registration) = pairing.confirm(&self.clock).await {
-            self.keep(pairing, registration).await;
+            self.keep(pairing, permit.as_ref(), registration).await;
         }
         Ok(pairing.view((self.clock)()))
     }
@@ -738,7 +788,7 @@ impl TerminalPairings {
     /// screen never shows a kept registration as cancelled.
     pub async fn cancel(&self, attempt: u64) -> Result<PairingCancel, ServerError> {
         let mut current = self.current.lock().await;
-        let Some(pairing) = current.as_mut() else {
+        let Some(Permitted { pairing, .. }) = current.as_mut() else {
             return Ok(PairingCancel::Cancelled);
         };
         if pairing.attempt != attempt {
@@ -754,7 +804,12 @@ impl TerminalPairings {
         Ok(outcome)
     }
 
-    async fn keep(&self, pairing: &mut TerminalPairing, registration: StoredRegistration) {
+    async fn keep(
+        &self,
+        pairing: &mut TerminalPairing,
+        permit: &dyn PairingPermit,
+        registration: StoredRegistration,
+    ) {
         let terminal = registration.terminal_id;
         let new = NewRegistration {
             url: pairing.url.clone(),
@@ -762,8 +817,11 @@ impl TerminalPairings {
             certificate_fingerprint: pairing.fingerprint,
             registration,
         };
-        match self.storage.store(&new).await {
+        match permit.store(Box::pin(self.storage.store(&new))).await {
             Ok(()) => pairing.registered(terminal),
+            Err(error) if error.code == ErrorCode::PairingNotPermitted => {
+                pairing.fail(error.with_terminal(terminal));
+            }
             Err(error) => pairing.fail(error),
         }
     }

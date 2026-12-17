@@ -26,7 +26,7 @@ use tauri::State;
 /// The auth of this host, or why it did not start. A failed start is not
 /// retried and nothing is re-created (design §6): every command answers
 /// `{"kind": "auth_unavailable", "reason": ...}`.
-pub struct AuthState(Result<DesktopAuth, &'static str>);
+pub struct AuthState(Result<Arc<DesktopAuth>, &'static str>);
 
 impl AuthState {
     /// The auth of `data_dir` and the recording commands, over one gate
@@ -39,7 +39,7 @@ impl AuthState {
             Ok(auth) => {
                 let gate = Arc::new(RecordingGate::empty(Arc::new(auth), empty_reason));
                 (
-                    Self(Ok(DesktopAuth::with_gate(gate.clone()))),
+                    Self(Ok(Arc::new(DesktopAuth::with_gate(gate.clone())))),
                     DesktopRecording::new(gate),
                 )
             }
@@ -59,7 +59,7 @@ impl AuthState {
     /// recording commands use the same gate.
     #[cfg(test)]
     pub fn with_gate(gate: Arc<RecordingGate>) -> Self {
-        Self(Ok(DesktopAuth::with_gate(gate)))
+        Self(Ok(Arc::new(DesktopAuth::with_gate(gate))))
     }
 
     pub fn unavailable(reason: &'static str) -> Self {
@@ -69,13 +69,19 @@ impl AuthState {
     /// The shared auth, or `None` when it did not start (the operation
     /// write's `auth_unavailable`, operation stage-3 design §4-2).
     pub(crate) fn auth_host(&self) -> Option<Arc<AuthHost>> {
-        self.0.as_ref().ok().map(DesktopAuth::auth_host)
+        self.0.as_ref().ok().map(|auth| auth.auth_host())
     }
 
     pub(crate) fn get(&self) -> Result<&DesktopAuth, CommandError> {
-        self.0
-            .as_ref()
-            .map_err(|reason| CommandError::Unavailable(reason))
+        match &self.0 {
+            Ok(auth) => Ok(auth),
+            Err(reason) => Err(CommandError::Unavailable(reason)),
+        }
+    }
+
+    /// [`Self::get`] for what outlives the command's borrow (a pairing).
+    pub(crate) fn shared(&self) -> Result<Arc<DesktopAuth>, CommandError> {
+        self.0.clone().map_err(CommandError::Unavailable)
     }
 }
 

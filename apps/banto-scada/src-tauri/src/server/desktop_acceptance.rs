@@ -71,7 +71,7 @@ fn shared_runtime() {
         let mut registration = pairing.confirm(&clock).await;
         while registration.is_none() && pairing.is_open() {
             tokio::time::sleep(Duration::from_millis(150)).await;
-            registration = pairing.poll(&clock).await;
+            registration = pairing.poll(&clock, None).await;
         }
         PairingStorage::new(dir.clone(), keys.clone())
             .store(&NewRegistration {

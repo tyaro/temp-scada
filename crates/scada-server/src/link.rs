@@ -283,6 +283,12 @@ impl SharedLink {
         self.tags.subscribe()
     }
 
+    /// The client of the registration this link runs with, whatever the last
+    /// answers were; `None` without a key.
+    pub(crate) fn registered_client(&self) -> Option<HttpClient> {
+        self.keyed.clone()
+    }
+
     pub(crate) fn keyed_client(&self) -> Result<HttpClient, ServerError> {
         match self.state() {
             LinkState::Revoked => return Err(crate::terminals::unknown_terminal()),
