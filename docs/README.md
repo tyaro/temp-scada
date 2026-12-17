@@ -35,6 +35,7 @@ docs/
 | 目標仕様・提供段階       | [統合設計](design/scada-integrated-design.md)。S9bはCore v1のserver基盤。v1.1のAlarm／Event／History／Trendはその上に追加 |
 | 今使える機能・残り       | [実装状況](project/implementation-status.md)。正式Runtime・serverは未完成                                                 |
 | 次の判断・上流待ち・統合 | [開発計画](project/development-plan.md)と[単体開発工程表](project/upstream-independent-plan.md)                           |
+| 起動・復旧・更新・停止   | [運用手順書](guides/operations-runbook.md)。初版。未確認の手順には試験の番号を付けている                                  |
 | 操作・ショートカット     | [操作ガイド](guides/user-guide.md)                                                                                        |
 | ブラウザのデモ（模擬値） | [GitHub Pages のデモ](guides/demo-pages.md)。題材の Project・模擬値の筋書き・配信                                         |
 | コード・責務・関連テスト | [コード対応表](engineering/code-map.md)                                                                                   |
@@ -224,6 +225,7 @@ docs/
 
 - [開発・運用フェーズとログイン](design/runtime/access-policy.md)
 - [実Hub・S7接続 C6 連続運用とリリース判断の計画](project/real-hub-c6-plan.md)：承認済み（2026-11-17）
+- [実Hub 連続運用の受入記録（C6）](project/real-hub-c6-acceptance.md)：ひな形。試験は未実施
 - [機器登録・図面からの機器化・画面再利用の詳細検討](design/proposals/equipment-authoring-detail-proposal.md)
 - [SCADA 作成支援・機器定義・プラント運用の追加検討](design/proposals/scada-authoring-plant-operations-proposal.md)
 - [画像・描画表現・Faceplate・画面展開・kioskの拡張検討](design/proposals/scada-graphics-runtime-extension-design.md)
