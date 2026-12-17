@@ -8,7 +8,6 @@ use scada_historian::{
             clock_guard::{ClockSample, CutoffRule, RetentionClockPolicy},
             coordinator::{CoordinatorIntent, CoordinatorOutcome},
             jobs::{JobRequest, JobStepRequest},
-            TrimRequest,
         },
         ObservationValue, Quality, Reason, Source, SourceEpoch, SqliteStore, StoreError,
         StoreIdentity, Tick, TickObservation,
@@ -151,15 +150,26 @@ async fn raw_minmax_nulls_unknown_series_and_snapshot_results_keep_the_h1_meanin
     assert_eq!(result["series"][1]["status"], "unknownSeries");
     let old = value.clone();
     store
-        .trim(
-            TrimRequest {
-                request_id: "trim".into(),
+        .begin_retention_job(
+            JobRequest {
+                job_id: "job".into(),
                 cutoff_ms: 2000,
                 expected_cutoff_ms: None,
             },
             &control(),
         )
         .unwrap();
+    let expired = store
+        .step_retention_job(
+            JobStepRequest {
+                job_id: "job".into(),
+                step: 1,
+                max_ticks: 512,
+            },
+            &control(),
+        )
+        .unwrap();
+    assert!(expired.completed);
     let after = execute(&mut host, query("raw", 4, 1000, 4000)).await;
     let after = after.result.as_ref().unwrap();
     assert_ne!(after["snapshotId"], value["snapshotId"]);

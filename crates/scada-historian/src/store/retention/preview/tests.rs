@@ -3,7 +3,6 @@ use crate::store::{
     retention::{
         clock_guard::CutoffRule,
         jobs::{JobRequest, JobStepRequest},
-        TrimRequest,
     },
     test_support::*,
     Reason,
@@ -175,25 +174,16 @@ fn active_recording_remains_active_and_later_appends_require_a_fresh_preview() {
 #[test]
 fn fence_and_partial_job_progress_are_visible_but_deleted_raw_is_never_recounted() {
     let (_directory, mut store) = fixture();
-    store
-        .trim(
-            TrimRequest {
-                request_id: "trim".into(),
-                cutoff_ms: 1000,
-                expected_cutoff_ms: None,
-            },
-            &control(),
-        )
-        .unwrap();
-    let after_trim = store
+    expire(&mut store, "first", 1000, None);
+    let after_expiry = store
         .preview_retention_change(&request(), &control())
         .unwrap();
-    assert_eq!(after_trim.recovery.retention_fence.cutoff_ms, Some(1000));
+    assert_eq!(after_expiry.recovery.retention_fence.cutoff_ms, Some(1000));
     assert_eq!(
-        after_trim.comparison.unwrap().targets,
+        after_expiry.comparison.unwrap().targets,
         TargetCounts::default()
     );
-    assert_eq!(after_trim.proposed.targets, expected(4, 7, 1000, 1999));
+    assert_eq!(after_expiry.proposed.targets, expected(4, 7, 1000, 1999));
     let earlier = RetentionPreviewRequest {
         proposed_policy: policy(2500),
         ..request()

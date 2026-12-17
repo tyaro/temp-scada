@@ -1,10 +1,7 @@
 use super::*;
 use crate::store::{
     query::QueryControl,
-    retention::{
-        jobs::{JobRequest, JobStepRequest},
-        TrimRequest,
-    },
+    retention::jobs::{JobRequest, JobStepRequest},
     test_support::*,
     StoreError,
 };
@@ -110,16 +107,7 @@ fn stale_proposal_is_rejected_after_the_retention_fence_changes() {
     let mut store = directory.create();
     let recovery = store.recovery_state(&control()).unwrap();
     let request = proposal_request(stable(&policy(), 1000, &recovery).action);
-    store
-        .trim(
-            TrimRequest {
-                request_id: "intervening".into(),
-                cutoff_ms: 500,
-                expected_cutoff_ms: None,
-            },
-            &control(),
-        )
-        .unwrap();
+    expire(&mut store, "intervening", 500, None);
     let before = counter(&store);
     assert!(matches!(
         store.begin_retention_job(request, &control()),

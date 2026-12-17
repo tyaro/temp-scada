@@ -56,7 +56,7 @@ fn preview_is_read_only_even_with_all_modifying_sql_denied() {
 fn aggregates_and_recovery_share_the_snapshot_pinned_before_an_external_commit() {
     let (_directory, mut store) = fixture();
     let mut other = Connection::open(&store.database_path).unwrap();
-    let payload = serde_json::to_string(&TrimRequest {
+    let payload = serde_json::to_string(&crate::store::retention::TrimRequest {
         request_id: "external".into(),
         cutoff_ms: 1000,
         expected_cutoff_ms: None,

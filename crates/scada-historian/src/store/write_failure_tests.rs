@@ -3,7 +3,10 @@ use super::*;
 use super::{
     evidence::{ClockStamp, GapEvidence, GapReason, PlanRef, TimedStart},
     query::QueryControl,
-    retention::TrimRequest,
+    retention::{
+        jobs::{JobRequest, JobStepRequest},
+        TrimRequest,
+    },
     test_support::*,
 };
 use serde_json::{json, Value};
@@ -39,6 +42,8 @@ fn table_rows(store: &SqliteStore, table: &str) -> i64 {
         "recording_gaps",
         "retention_operations",
         "expired_samples",
+        "retention_job_steps",
+        "job_expired_samples",
         "capacity_probe"
     ]
     .contains(&table));
@@ -302,6 +307,105 @@ fn full_trim_at_each_stage_restores_raw_ledger_fence_and_retry_identity() {
         let before = counter(&store);
         assert_eq!(store.trim(request, &control()).unwrap(), trimmed);
         assert_eq!(counter(&store), before);
+        assert_eq!(store.append_tick(tick).unwrap(), receipt);
+        assert_eq!(count(&store, "observations"), 0);
+        let mut reader = store.reader().unwrap();
+        assert_eq!(
+            query(&mut reader, "raw")["series"][0]["coverage"],
+            json!([{"fromMs":0,"toMs":1000,"reason":"unknownCoverage"},{"fromMs":1000,"toMs":1001,"reason":"expired"},{"fromMs":1001,"toMs":10000,"reason":"unknownCoverage"}])
+        );
+    }
+}
+
+#[test]
+fn full_job_step_at_each_stage_restores_raw_ledger_fence_and_retry_identity() {
+    // Every write of a completing step, in order. The second number is the steps
+    // done before it: only a later step adds to a pending row of the same time.
+    for (stage, done) in [
+        ("AFTER UPDATE ON store_meta", 0),
+        ("AFTER INSERT ON retention_job_steps", 0),
+        ("AFTER INSERT ON retention_job_pending", 0),
+        ("AFTER UPDATE ON retention_job_pending", 1),
+        ("AFTER DELETE ON observations", 0),
+        ("AFTER INSERT ON job_expired_samples", 0),
+        ("AFTER DELETE ON retention_job_pending", 0),
+        ("AFTER UPDATE ON retention_jobs", 0),
+        ("AFTER UPDATE ON retention_job_steps", 0),
+        ("AFTER UPDATE ON retention_state", 0),
+    ] {
+        let directory = TempStore::new();
+        let mut store = directory.create();
+        store.begin_session(spec("a")).unwrap();
+        let tick = tick("a", 1, 1000);
+        let receipt = store.append_tick(tick.clone()).unwrap();
+        for sequence in 2..=1 + done {
+            store
+                .append_tick(super::test_support::tick("a", sequence, 1000))
+                .unwrap();
+        }
+        store.close_session("a").unwrap();
+        let job = JobRequest {
+            job_id: "job".into(),
+            cutoff_ms: 2000,
+            expected_cutoff_ms: None,
+        };
+        store.begin_retention_job(job, &control()).unwrap();
+        let step = |step| JobStepRequest {
+            job_id: "job".into(),
+            step,
+            max_ticks: 1,
+        };
+        for n in 1..=done {
+            let receipt = store.step_retention_job(step(n), &control()).unwrap();
+            assert!(!receipt.completed);
+        }
+        let request = step(done + 1);
+        let recovery = store.recovery_state(&control()).unwrap();
+        assert!(recovery.active_job.is_some());
+        let maximum = inject_full(&mut store, stage);
+        let before = counter(&store);
+        let mut reader = store.reader().unwrap();
+        let raw = query(&mut reader, "raw");
+        let bins = query(&mut reader, "minmax");
+        full(store.step_retention_job(request.clone(), &control()));
+        assert!(store.needs_reopen);
+        assert!(store.connection.is_autocommit());
+        assert_eq!(counter(&store), before);
+        assert_eq!(count(&store, "observations"), 2);
+        assert_eq!(count(&store, "commits"), 1 + done as i64);
+        assert_eq!(table_rows(&store, "job_expired_samples"), 0);
+        assert_eq!(table_rows(&store, "retention_job_steps"), done as i64);
+        assert_eq!(retention::fence(&store.connection).unwrap(), (None, 0));
+        assert_eq!(query(&mut reader, "raw"), raw);
+        assert_eq!(query(&mut reader, "minmax"), bins);
+        restore_capacity(&mut store, maximum);
+        drop(reader);
+        drop(store);
+        let mut store = directory.open();
+        assert_eq!(
+            store.recovery_state(&control()).unwrap(),
+            recovery,
+            "{stage}"
+        );
+        let expired = store
+            .step_retention_job(request.clone(), &control())
+            .unwrap();
+        assert!(expired.completed);
+        assert_eq!(
+            (expired.deleted_ticks, expired.deleted_observations),
+            (1, 2)
+        );
+        let before = counter(&store);
+        assert_eq!(
+            store.step_retention_job(request, &control()).unwrap(),
+            expired
+        );
+        assert_eq!(counter(&store), before);
+        assert!(store
+            .recovery_state(&control())
+            .unwrap()
+            .active_job
+            .is_none());
         assert_eq!(store.append_tick(tick).unwrap(), receipt);
         assert_eq!(count(&store, "observations"), 0);
         let mut reader = store.reader().unwrap();

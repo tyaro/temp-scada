@@ -1,7 +1,5 @@
 use super::*;
-use crate::store::retention::{
-    clock_guard::DeferredReason, coordinator::CoordinatorError, TrimRequest,
-};
+use crate::store::retention::{clock_guard::DeferredReason, coordinator::CoordinatorError};
 
 fn input(
     policy: &RetentionClockPolicy,
@@ -183,16 +181,8 @@ fn coordinator_rejects_mode_bypass_and_reports_input_repair_without_writes() {
 fn derived_candidates_still_obey_fence_advance_and_initial_authorization_limits() {
     let directory = TempStore::new();
     let mut store = directory.create();
-    store
-        .trim(
-            TrimRequest {
-                request_id: "fence".into(),
-                cutoff_ms: 1000,
-                expected_cutoff_ms: None,
-            },
-            &control(),
-        )
-        .unwrap();
+    expire(&mut store, "fence", 1000, None);
+    let before = counter(&store);
     let p = policy(1000);
     for (wall, expected) in [
         (2000, RetentionAction::NoAdvance),
@@ -201,7 +191,7 @@ fn derived_candidates_still_obey_fence_advance_and_initial_authorization_limits(
             RetentionAction::ProposeJob {
                 cutoff_ms: 1500,
                 expected_cutoff_ms: Some(1000),
-                snapshot_commit: 1,
+                snapshot_commit: before as u64,
                 policy_id: p.policy_id.clone(),
                 revision: 1,
             },
@@ -220,7 +210,7 @@ fn derived_candidates_still_obey_fence_advance_and_initial_authorization_limits(
         );
         assert_eq!(report.assessment.unwrap().action, expected);
     }
-    assert_eq!(counter(&store), 1);
+    assert_eq!(counter(&store), before);
     let fresh = TempStore::new();
     let mut store = fresh.create();
     let mut unauthorized = p;

@@ -344,13 +344,20 @@
         }
       ]
     },
-    "trims": [
-      {
-        "requestId": "trim",
+    "job": {
+      "request": {
+        "jobId": "job",
         "cutoffMs": 10,
         "expectedCutoffMs": null
-      }
-    ]
+      },
+      "steps": [
+        {
+          "jobId": "job",
+          "step": 1,
+          "maxTicks": 512
+        }
+      ]
+    }
   },
   {
     "name": "minmax-expired-partial-bin-retains-zero-and-false",
@@ -709,13 +716,20 @@
         }
       ]
     },
-    "trims": [
-      {
-        "requestId": "trim",
+    "job": {
+      "request": {
+        "jobId": "job",
         "cutoffMs": 10,
         "expectedCutoffMs": null
-      }
-    ]
+      },
+      "steps": [
+        {
+          "jobId": "job",
+          "step": 1,
+          "maxTicks": 512
+        }
+      ]
+    }
   },
   {
     "name": "raw-expired-actual-point-preserves-sampling-and-storage-loss",
@@ -967,13 +981,20 @@
         }
       ]
     },
-    "trims": [
-      {
-        "requestId": "trim",
+    "job": {
+      "request": {
+        "jobId": "job",
         "cutoffMs": 1,
         "expectedCutoffMs": null
-      }
-    ]
+      },
+      "steps": [
+        {
+          "jobId": "job",
+          "step": 1,
+          "maxTicks": 512
+        }
+      ]
+    }
   },
   {
     "name": "interrupted-null-observation-becomes-expired-with-unknown-end",
@@ -1183,13 +1204,20 @@
         }
       ]
     },
-    "trims": [
-      {
-        "requestId": "trim",
+    "job": {
+      "request": {
+        "jobId": "job",
         "cutoffMs": 2501,
         "expectedCutoffMs": null
-      }
-    ]
+      },
+      "steps": [
+        {
+          "jobId": "job",
+          "step": 1,
+          "maxTicks": 512
+        }
+      ]
+    }
   },
   {
     "name": "minmax-safe-negative-edge-expired-point",
@@ -1370,16 +1398,23 @@
         }
       ]
     },
-    "trims": [
-      {
-        "requestId": "trim",
+    "job": {
+      "request": {
+        "jobId": "job",
         "cutoffMs": -9007199254740990,
         "expectedCutoffMs": null
-      }
-    ]
+      },
+      "steps": [
+        {
+          "jobId": "job",
+          "step": 1,
+          "maxTicks": 512
+        }
+      ]
+    }
   },
   {
-    "name": "empty-trim-advances-fence-without-inventing-expired",
+    "name": "empty-job-advances-fence-without-inventing-expired",
     "sessions": [
       {
         "spec": {
@@ -1543,12 +1578,19 @@
         }
       ]
     },
-    "trims": [
-      {
-        "requestId": "trim",
+    "job": {
+      "request": {
+        "jobId": "job",
         "cutoffMs": 5000,
         "expectedCutoffMs": null
-      }
-    ]
+      },
+      "steps": [
+        {
+          "jobId": "job",
+          "step": 1,
+          "maxTicks": 512
+        }
+      ]
+    }
   }
 ]
