@@ -224,7 +224,7 @@ docs/
 ### 運用・追加構想
 
 - [開発・運用フェーズとログイン](design/runtime/access-policy.md)
-- [運用での server の設定の権限（案）](design/runtime/server-settings-permission.md)
+- [運用での server の設定の権限](design/runtime/server-settings-permission.md)
 - [実Hub・S7接続 C6 連続運用とリリース判断の計画](project/real-hub-c6-plan.md)：承認済み（2026-11-17）
 - [実Hub 連続運用の受入記録（C6）](project/real-hub-c6-acceptance.md)：ひな形。試験は未実施
 - [機器登録・図面からの機器化・画面再利用の詳細検討](design/proposals/equipment-authoring-detail-proposal.md)
