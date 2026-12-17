@@ -47,6 +47,20 @@ async function mockNativeHost(page: Page) {
             return id;
           }
           if (command === "plugin:event|unlisten") return null;
+          if (command === "auth_phase")
+            return {
+              phase: "initializing",
+              authDisabled: true,
+              hasAdmin: false,
+            };
+          if (command === "auth_resolve")
+            return {
+              identity: { id: "local", name: "ローカル", role: "admin" },
+              kind: "local",
+              checked: 1,
+              current: 1,
+              stale: false,
+            };
           if (command === "hub_saved_endpoint") return "http://127.0.0.1:8722";
           if (command === "hub_connect") {
             host.connected = true;

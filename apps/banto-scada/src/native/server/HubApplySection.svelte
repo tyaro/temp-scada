@@ -7,7 +7,14 @@
   } from "./hub-apply";
   import type { HubApplyState } from "./hub-apply.svelte";
 
-  let { apply }: { apply: HubApplyState } = $props();
+  let {
+    apply,
+    allowed,
+  }: {
+    apply: HubApplyState;
+    /** 管理者か（断るのは host。ここは釦を押せるかだけ）。 */
+    allowed: boolean;
+  } = $props();
   const view = $derived(apply.view);
   const needed = $derived(hubApplyNeeded(view));
 </script>
@@ -25,7 +32,7 @@
       {/if}
       <button
         type="button"
-        disabled={apply.busy || apply.connecting}
+        disabled={!allowed || apply.busy || apply.connecting}
         onclick={() => apply.ask()}>運用に適用</button
       >
     {:else if view.appliedEndpoint}

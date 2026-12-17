@@ -220,8 +220,8 @@ impl From<UserIdentity> for CreatedUser {
     }
 }
 
-/// Why a change of the operation settings was refused
-/// (`DesktopAuth::with_operation_settings`).
+/// Why a change of the operation settings or of the Hub was refused
+/// (`DesktopAuth::with_operation_settings`, `authorize_hub_change`).
 #[derive(Debug)]
 pub enum SettingsRefusal {
     /// The auth phase is neither `initializing` nor `operational`.
@@ -383,6 +383,30 @@ impl DesktopAuth {
             .auth()
             .require_role(Role::Admin, "alarm")
             .await?;
+        Ok(())
+    }
+
+    /// Changing the saved Hub (its endpoint, its read key) or giving the
+    /// saved one to the server is a setting change: Admin only, in
+    /// `initializing` and `operational` only, login-free for the local
+    /// auth-disabled Admin. Connecting with the saved Hub changes nothing
+    /// and is not asked here (monitoring needs no login).
+    ///
+    /// Checked before the change, under the transition lock; the lock is not
+    /// held through it, as a Hub may take long to answer.
+    pub async fn authorize_hub_change(&self) -> Result<(), SettingsRefusal> {
+        let guard = self.auth().gate().await;
+        if !matches!(
+            guard.phase(),
+            AuthPhase::Initializing | AuthPhase::Operational
+        ) {
+            return Err(SettingsRefusal::Phase);
+        }
+        self.auth()
+            .auth()
+            .require_role(Role::Admin, "hub")
+            .await
+            .map_err(|error| SettingsRefusal::Auth(error.into()))?;
         Ok(())
     }
 

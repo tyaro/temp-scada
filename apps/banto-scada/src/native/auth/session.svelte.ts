@@ -45,6 +45,20 @@ export function canManageUsers(view: AuthView): boolean {
 }
 
 /**
+ * Whether the session may change the Hub (its endpoint, its read key, what
+ * operation reads and writes with): an Admin, login-free in initial setup.
+ * The host decides (`hub_connect`, `server_hub_apply`); this only chooses
+ * what the window offers.
+ */
+export function canChangeHub(view: AuthView): boolean {
+  return (
+    view.status === "ready" &&
+    view.phase.phase !== "transitioning" &&
+    view.session?.role === "admin"
+  );
+}
+
+/**
  * Banto's escape hatch: while the auth-disabled mode is on, the settings
  * are open to any role, so a lowered synthetic role can be raised again.
  */

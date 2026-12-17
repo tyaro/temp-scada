@@ -534,6 +534,41 @@ async fn the_auth_mode_is_not_switched_and_a_lowered_local_role_can_raise_itself
 }
 
 #[tokio::test]
+async fn only_an_admin_changes_the_hub_in_operation() {
+    use crate::desktop_auth::SettingsRefusal;
+    let refused = |result: Result<(), SettingsRefusal>| match result.unwrap_err() {
+        SettingsRefusal::Auth(error) => wire(&error),
+        SettingsRefusal::Phase => panic!("refused for the phase"),
+    };
+    // Development / initial setup: login-free.
+    let (_dir, desktop) = first_start().await;
+    desktop.authorize_hub_change().await.unwrap();
+
+    let (_dir, desktop) = operational().await;
+    desktop.authorize_hub_change().await.unwrap();
+    for (name, role) in [("viewer", Role::Viewer), ("editor", Role::Editor)] {
+        desktop
+            .users_create(name, PASSWORD, name, role)
+            .await
+            .unwrap();
+    }
+    desktop.logout().await.unwrap();
+    assert_eq!(
+        refused(desktop.authorize_hub_change().await),
+        wire(&CommandError::from(BantoError::Unauthorized))
+    );
+    for name in ["viewer", "editor"] {
+        login_as(&desktop, name, PASSWORD).await;
+        assert_eq!(
+            refused(desktop.authorize_hub_change().await),
+            wire(&CommandError::from(BantoError::Forbidden)),
+            "{name}"
+        );
+        desktop.logout().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn editor_can_ack_but_only_admin_saves_or_changes_alarm_settings() {
     // Development / initial setup: the auth-disabled session is the Admin.
     let (_dir, desktop) = first_start().await;

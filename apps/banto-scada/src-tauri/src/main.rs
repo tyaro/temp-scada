@@ -203,9 +203,14 @@ where
     result
 }
 
+/// `hub_connect`: connects Editor. Without `explicitReconnect` it uses the
+/// saved Hub and changes nothing, so it needs no login (the start of the
+/// window, a retry). An explicit reconnect may save another endpoint and
+/// issue the read key again: an Admin only, checked before the read stops.
 #[tauri::command]
 async fn hub_connect(
     mode: State<'_, AppMode>,
+    auth: State<'_, AuthState>,
     state: State<'_, NativeHost>,
     alarm: State<'_, alarm::AlarmState>,
     gate: State<'_, alarm_gate::ProvisionalGateState>,
@@ -213,6 +218,9 @@ async fn hub_connect(
     explicit_reconnect: Option<bool>,
 ) -> Result<HubStatus, String> {
     mode.require_editor()?;
+    if explicit_reconnect == Some(true) {
+        hub_apply::authorize_hub_change(&auth).await?;
+    }
     // Trying a Hub here does not give the server's reader the new record:
     // the shared terminals keep the Hub applied before (§7.1 の 5, #516
     // owner). It is applied at the next start, Runtime's Hub connection or

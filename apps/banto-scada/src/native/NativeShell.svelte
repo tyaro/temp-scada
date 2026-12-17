@@ -21,13 +21,18 @@
   import type { NativeAuthClient } from "./auth/client";
   import {
     AuthSession,
+    canChangeHub,
     canRequestScadaAck,
     scadaAckGeneration,
   } from "./auth/session.svelte";
   import ServerEntry from "./server/ServerEntry.svelte";
   import HubApplySection from "./server/HubApplySection.svelte";
   import HubApplyConfirm from "./server/HubApplyConfirm.svelte";
-  import { createHubApplyHost } from "./server/hub-apply";
+  import {
+    createHubApplyHost,
+    hubChangeRefusedText,
+    HUB_CHANGE_ADMIN_TEXT,
+  } from "./server/hub-apply";
   import { HubApplyState } from "./server/hub-apply.svelte";
   import {
     createServerHost,
@@ -53,11 +58,14 @@
     cause?: string;
   }
 
-  let endpoint = $state("http://127.0.0.1:8722");
+  const DEFAULT_ENDPOINT = "http://127.0.0.1:8722";
+  let endpoint = $state(DEFAULT_ENDPOINT);
   let status = $state("未接続");
   let streamStatus = $state("");
   let connected = $state(false);
   let error = $state(false);
+  /** Why the last change of the Hub was refused. */
+  let hubRefusal = $state("");
   let tagCount = $state(0);
   let busy = $state(false);
   let sources = $state.raw<ReturnType<typeof nativeSources>>();
@@ -128,6 +136,21 @@
         access,
       );
   });
+  // Others connect with the saved Hub only: monitoring needs no login.
+  const hubChangeable = $derived(canChangeHub(authSession.view));
+  // The field then names the Hub that 「接続」 uses, not an endpoint typed
+  // before the session ended.
+  $effect(() => {
+    if (hubChangeable) return;
+    let current = true;
+    void invoke<string | null>("hub_saved_endpoint").then(
+      (saved) => {
+        if (current) endpoint = saved || DEFAULT_ENDPOINT;
+      },
+      () => {},
+    );
+    return () => (current = false);
+  });
   let hubDetails: HTMLDetailsElement;
 
   function closeHubOnOutsidePointer(event: PointerEvent) {
@@ -153,8 +176,10 @@
   async function connect(explicitReconnect = false) {
     if (busy) return;
     busy = true;
+    const before = { sources, status, streamStatus, connected, error };
     // The try saves a record: no application while it runs (#521 Codex).
     hubApply.beginConnect();
+    hubRefusal = "";
     sources = undefined;
     streamStatus = "";
     connected = false;
@@ -183,9 +208,18 @@
             status = "Hubの読取認証が失効しました";
           }
         });
-    } catch {
-      status = "Hub接続に失敗しました";
-      error = true;
+    } catch (reason) {
+      const refused = explicitReconnect ? hubChangeRefusedText(reason) : null;
+      if (refused) {
+        // Nothing was changed and the host's connection is as it was: read
+        // on with it, and show why (the session ended meanwhile).
+        ({ sources, status, streamStatus, connected, error } = before);
+        hubRefusal = refused;
+        void authSession.refresh();
+      } else {
+        status = "Hub接続に失敗しました";
+        error = true;
+      }
     } finally {
       busy = false;
       // The try saved the record; the server keeps the applied one.
@@ -196,6 +230,7 @@
   async function disconnect() {
     if (busy) return;
     busy = true;
+    hubRefusal = "";
     sources = undefined;
     streamStatus = "";
     connected = false;
@@ -287,25 +322,30 @@
             class="banto-field-control"
             id="hub-endpoint"
             bind:value={endpoint}
-            disabled={busy}
+            disabled={busy || !hubChangeable}
           />
         </label>
         <p id="hub-key-access">
-          この操作で Hub
-          キーを新規発行・再発行する場合、新しいキーは公開済みの書込可能なタグにも使用できます。
+          {#if hubChangeable}
+            この操作で Hub
+            キーを新規発行・再発行する場合、新しいキーは公開済みの書込可能なタグにも使用できます。
+          {:else}
+            {HUB_CHANGE_ADMIN_TEXT}
+          {/if}
         </p>
         <div class="hub-actions">
           <button
             aria-describedby="hub-key-access"
             disabled={busy}
-            onclick={() => void connect(true)}>接続</button
+            onclick={() => void connect(hubChangeable)}>接続</button
           >
           <button disabled={busy} onclick={() => void disconnect()}>切断</button
           >
         </div>
         <p role="status">{status}</p>
+        {#if hubRefusal}<p role="alert">{hubRefusal}</p>{/if}
         {#if streamStatus}<p role="status">読取: {streamStatus}</p>{/if}
-        <HubApplySection apply={hubApply} />
+        <HubApplySection apply={hubApply} allowed={hubChangeable} />
       </div>
     </details>
     <ServerEntry host={serverHost} settings={serverSettings} />

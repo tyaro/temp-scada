@@ -16,8 +16,10 @@
 //! - No saved record answers `no_saved_hub`, an unreadable one
 //!   `saved_hub_unreadable`; nothing is applied (the server keeps the Hub
 //!   applied before instead of losing its reader).
-//! - No permission is checked (local editing stays login-free, the 2026-10-18
-//!   postponement). The application is logged with its time and endpoint
+//! - An Admin only ([`authorize_hub_change`], the same check as an explicit
+//!   `hub_connect`): login-free in development / initial setup, a logged-in
+//!   Admin in operation (access policy). Checked before anything changes.
+//! - The application is logged with its time and endpoint
 //!   (stderr, like the server's other notes); it is not in `operations.db`,
 //!   whose rows are writes.
 //! - `server_hub_applied` answers what the window shows: the endpoint applied
@@ -26,6 +28,7 @@
 //!   application, `no_writer`). Never a key.
 
 use crate::app_mode::AppMode;
+use crate::auth::AuthState;
 use crate::operation::{self, OperationState};
 use crate::server::ServerHost;
 use crate::NativeHost;
@@ -41,6 +44,17 @@ pub(crate) const SAVED_HUB_UNREADABLE: &str = "saved_hub_unreadable";
 /// The saved record is not the one the window showed (a Hub was tried
 /// since); nothing is applied (#521 Codex).
 pub(crate) const SAVED_HUB_CHANGED: &str = "saved_hub_changed";
+
+/// Whether the current session may change the Hub: what an explicit
+/// `hub_connect` (which saves another endpoint, or issues the read key
+/// again) and `server_hub_apply` ask first.
+pub(crate) async fn authorize_hub_change(auth: &AuthState) -> Result<(), String> {
+    auth.get()
+        .map_err(crate::alarm::refusal)?
+        .authorize_hub_change()
+        .await
+        .map_err(operation::settings_refusal)
+}
 
 /// The secret of the saved record's stamps: random per process, never
 /// leaving it (see [`scada_host::AppliedHubRead::stamp`]).
@@ -116,16 +130,18 @@ pub async fn server_hub_applied(
 }
 
 /// `server_hub_apply`: applies the saved Hub record to the server (Editor
-/// only), and answers the view after it.
+/// only, an Admin), and answers the view after it.
 #[tauri::command]
 pub async fn server_hub_apply(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
     host: State<'_, NativeHost>,
     operations: State<'_, OperationState>,
+    auth: State<'_, AuthState>,
     saved_token: String,
 ) -> Result<HubApplyView, String> {
     mode.require_editor()?;
+    authorize_hub_change(&auth).await?;
     apply_saved(&server, &host, &operations, &saved_token).await
 }
 

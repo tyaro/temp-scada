@@ -650,8 +650,15 @@ where
         .await
     {
         Ok(done) => done,
-        Err(SettingsRefusal::Phase) => Err("auth_phase_unavailable".into()),
-        Err(SettingsRefusal::Auth(error)) => Err(refusal(error)),
+        Err(refused) => Err(settings_refusal(refused)),
+    }
+}
+
+/// The reason string of a refused setting change.
+pub(crate) fn settings_refusal(refused: SettingsRefusal) -> String {
+    match refused {
+        SettingsRefusal::Phase => "auth_phase_unavailable".into(),
+        SettingsRefusal::Auth(error) => refusal(error),
     }
 }
 

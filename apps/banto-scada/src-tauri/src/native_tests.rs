@@ -42,6 +42,14 @@ fn apply(
     crate::mode_tests::invoke(webview, "server_hub_apply", json!({"savedToken": token}))
 }
 
+/// The auth of initial setup: the local Admin needs no login, so an explicit
+/// `hub_connect` passes.
+async fn initial_auth(dir: &crate::mode_tests::TempDir) -> crate::auth::AuthState {
+    crate::auth::AuthState::start(&dir.0, "no_recording_run")
+        .await
+        .0
+}
+
 /// A host without a server (no data directory): `set_hub_reader` sets
 /// nothing.
 fn no_server() -> crate::server::ServerHost {
@@ -322,9 +330,12 @@ async fn editor_explicitly_issues_published_keys_and_runtime_never_issues() {
         keys.clone(),
         state.clone(),
     ));
-    let app = |mode| {
+    let auth_dir = crate::mode_tests::TempDir::new();
+    let auth = initial_auth(&auth_dir).await;
+    let app = |mode, auth: crate::auth::AuthState| {
         tauri::test::mock_builder()
             .manage(mode)
+            .manage(auth)
             .manage(no_server())
             .manage(operation::OperationState::unavailable("test"))
             .manage(alarm_gate::ProvisionalGateState::default())
@@ -340,12 +351,16 @@ async fn editor_explicitly_issues_published_keys_and_runtime_never_issues() {
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap()
     };
-    let editor = app(AppMode::Editor);
-    let runtime = app(AppMode::Runtime {
-        project_path: "fixture.project.json".into(),
-    });
+    let editor = app(AppMode::Editor, auth);
+    let runtime = app(
+        AppMode::Runtime {
+            project_path: "fixture.project.json".into(),
+        },
+        crate::auth::AuthState::unavailable("test"),
+    );
     let editor_connect = |explicit| {
         hub_connect(
+            editor.state(),
             editor.state(),
             editor.state(),
             editor.state(),
@@ -435,6 +450,7 @@ async fn next_packet(
 
 #[tokio::test]
 async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values() {
+    let auth_dir = crate::mode_tests::TempDir::new();
     let mut hub = MockHub::start().await;
     let keys = Arc::new(MemoryKeyStore::new());
     let state = Arc::new(MemoryState::new());
@@ -451,6 +467,7 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
     assert!(adopted.status.is_connected(), "{:?}", adopted.status);
     let app = tauri::test::mock_builder()
         .manage(crate::app_mode::AppMode::Editor)
+        .manage(initial_auth(&auth_dir).await)
         .manage(no_server())
         .manage(crate::alarm_gate::ProvisionalGateState::default())
         .manage(alarm::AlarmState::unavailable())
@@ -471,6 +488,7 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
             .unwrap();
     });
     let status = hub_connect(
+        app.state(),
         app.state(),
         app.state(),
         app.state(),
@@ -563,8 +581,10 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
     drop(app);
 
     // A new native owner reuses the protected key and starts with no old stream.
+    let auth_dir = crate::mode_tests::TempDir::new();
     let restarted = tauri::test::mock_builder()
         .manage(crate::app_mode::AppMode::Editor)
+        .manage(initial_auth(&auth_dir).await)
         .manage(no_server())
         .manage(crate::alarm_gate::ProvisionalGateState::default())
         .manage(alarm::AlarmState::unavailable())
@@ -590,6 +610,7 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
             .unwrap();
     });
     assert!(hub_connect(
+        restarted.state(),
         restarted.state(),
         restarted.state(),
         restarted.state(),
@@ -645,6 +666,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&dir).unwrap();
+    let auth_dir = crate::mode_tests::TempDir::new();
     let saved_state = Arc::new(MemoryState::new());
     let keys = Arc::new(MemoryKeyStore::new());
     let bootstrap = Bootstrapper::new(
@@ -661,6 +683,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         .is_connected());
     let app = tauri::test::mock_builder()
         .manage(crate::app_mode::AppMode::Editor)
+        .manage(initial_auth(&auth_dir).await)
         .manage(no_server())
         .manage(crate::alarm_gate::ProvisionalGateState::default())
         .manage(alarm::AlarmState::open(Ok::<_, ()>(&dir)).await)
@@ -675,6 +698,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
     assert!(hub_connect(
+        app.state(),
         app.state(),
         app.state(),
         app.state(),
@@ -731,6 +755,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         app.state(),
         app.state(),
         app.state(),
+        app.state(),
         hub.url.clone(),
         Some(true),
     )
@@ -750,6 +775,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         .status
         .is_connected());
     assert!(hub_connect(
+        app.state(),
         app.state(),
         app.state(),
         app.state(),
@@ -775,6 +801,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         app.state(),
         app.state(),
         app.state(),
+        app.state(),
         record.endpoint,
         Some(true),
     )
@@ -789,6 +816,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         app.state(),
         app.state(),
         app.state(),
+        app.state(),
         hub.url.clone(),
         Some(true),
     )
@@ -798,6 +826,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
     assert!(service.snapshot().await.unwrap().engine.is_some());
     saved_state.clear().unwrap();
     assert!(!hub_connect(
+        app.state(),
         app.state(),
         app.state(),
         app.state(),
@@ -1389,6 +1418,94 @@ fn an_editor_applies_the_saved_hub_on_request() {
     assert_eq!(writes.len(), 1, "{writes:?}");
     assert_eq!(writes[0].1, WRITE_KEY);
     assert!(a.writes().is_empty(), "A got a write");
+
+    tauri::async_runtime::block_on(server.stop());
+}
+
+/// In operation, changing the Hub needs a logged-in Admin: a refused call
+/// changes neither the saved record nor what the server uses, and a
+/// connection with the saved Hub still needs no login.
+#[test]
+fn changing_the_hub_needs_an_admin_in_operation() {
+    const PASSWORD: &str = "Passw0rd!Passw0rd";
+    let a = tauri::async_runtime::block_on(MockHub::start_as(HUB_ID, 0.0));
+    let b = tauri::async_runtime::block_on(MockHub::start_as(HUB_B, 42.0));
+    let dir = crate::mode_tests::TempDir::new();
+    let (app, webview) = crate::mode_tests::app(&dir, crate::app_mode::AppMode::Editor, "editor");
+    let host = app.state::<NativeHost>();
+    let operations = app.state::<operation::OperationState>();
+    let server = app.state::<crate::server::ServerHost>();
+    let connect = |endpoint: &str, explicit: bool| {
+        crate::mode_tests::invoke(
+            &webview,
+            "hub_connect",
+            json!({"endpoint": endpoint, "explicitReconnect": explicit}),
+        )
+    };
+    tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&a.url, KEY.to_owned()))
+        .unwrap();
+    // Initial setup: login-free.
+    connect(&a.url, true).unwrap();
+    tauri::async_runtime::block_on(operation::apply_hub_record(&operations, &server, &host));
+    // B is saved and not applied, so there is something to apply.
+    tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&b.url, KEY.to_owned()))
+        .unwrap();
+    let stamp =
+        token(&crate::mode_tests::invoke(&webview, "server_hub_applied", json!({})).unwrap());
+
+    let auth = app.state::<crate::auth::AuthState>();
+    let desktop = auth.get().unwrap();
+    tauri::async_runtime::block_on(async {
+        for (name, role) in [
+            ("chief", scada_host::auth::Role::Admin),
+            ("viewer", scada_host::auth::Role::Viewer),
+        ] {
+            desktop
+                .users_create(name, PASSWORD, name, role)
+                .await
+                .unwrap();
+        }
+        desktop
+            .transition_to_operational("chief", PASSWORD)
+            .await
+            .unwrap();
+        desktop.logout().await.unwrap();
+    });
+    let unchanged = |who: &str| {
+        let saved = host.bootstrap.record().unwrap().unwrap();
+        assert_eq!(saved.endpoint, b.url, "{who}");
+        assert_eq!(server.applied().unwrap().endpoint(), a.url, "{who}");
+    };
+    // The saved Hub is connected without a login; the read goes on through
+    // the refusals that follow.
+    assert_eq!(connect(&a.url, false).unwrap()["state"], "connected");
+    unchanged("the saved Hub, not the endpoint given");
+    for (who, reason) in [("nobody", "unauthorized"), ("viewer", "forbidden")] {
+        if who == "viewer" {
+            let login = tauri::async_runtime::block_on(desktop.login(who, PASSWORD)).unwrap();
+            assert!(login.success);
+        }
+        assert_eq!(connect(&a.url, true), Err(json!(reason)), "{who}");
+        assert_eq!(apply(&webview, &stamp), Err(json!(reason)), "{who}");
+        unchanged(who);
+        assert!(
+            tauri::async_runtime::block_on(host.active.lock()).connected,
+            "a refusal leaves the connection: {who}"
+        );
+    }
+    // Auth that did not start refuses too.
+    assert_eq!(
+        tauri::async_runtime::block_on(crate::hub_apply::authorize_hub_change(
+            &crate::auth::AuthState::unavailable("test")
+        )),
+        Err("auth_unavailable".to_owned())
+    );
+    tauri::async_runtime::block_on(desktop.login("chief", PASSWORD)).unwrap();
+    connect(&b.url, true).unwrap();
+    let stamp =
+        token(&crate::mode_tests::invoke(&webview, "server_hub_applied", json!({})).unwrap());
+    apply(&webview, &stamp).unwrap();
+    assert_eq!(server.applied().unwrap().endpoint(), b.url);
 
     tauri::async_runtime::block_on(server.stop());
 }
