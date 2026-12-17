@@ -29,16 +29,24 @@
 ### 2.1 版とビルド
 
 1. `work`の最新を取り、commit IDを記録する。#333〜#335（記録の保持・操作履歴の窓・`operationList`）は2026-11-20にマージ済みで、それより後の版を使う。
-2. **起動は§2.2の退避の後にする**（新しいRuntimeを一度でも起動すると、`operations.db`は形式6へ移り、起動時の保持の処理も済んでしまう）。通常のterminalで、READMEの`--runtime <Projectのファイル>`で起動する（C5と同じ）。開発起動は`pnpm dev`と、`cd apps/banto-scada/src-tauri && cargo run --locked -- --runtime <Projectのファイル>`。
+2. **起動は§2.2の退避の後にする**（新しいSCADAを一度でも開くと、EditorでもRuntimeでも、`operations.db`は新しい形式（#561からは形式9）へ移り、起動時の保持の処理も済んでしまう）。通常のterminalで、READMEの`--runtime <Projectのファイル>`で起動する（C5と同じ）。開発起動は`pnpm dev`と、`cd apps/banto-scada/src-tauri && cargo run --locked -- --runtime <Projectのファイル>`。
 
 Hub が v0.3.0-alpha.7 以前なら、SCADA の更新後の**最初の操作の前に**、その Hub に書く経路（ほかの SCADA host・API の利用者・Hub の管理画面）と、設定の窓の「書込みの最小間隔」を確かめる。保存していない端末は、#561 から間隔なしになる。Hub は全経路の書込みを合わせて数える（60 秒にタグごと 10 回・全体 30 回）ので、間隔だけでは書き用キーの停止を防ぎ切れない（[設計](../design/runtime/operation-stage3-design.md) §11-10）。
 
-### 2.2 `operations.db`と認証DBの退避（新しいRuntimeの初回起動より前）
+### 2.2 `operations.db`と認証DBの退避（新しいSCADAをどちらのモードでも初めて開くより前）
 
-この版のRuntimeを**初めて起動する前に**、アプリを止めて、端末のデータフォルダー（`%LOCALAPPDATA%\temp-scada`）直下の次をコピーして別名で退避する。
+この版のSCADAを、**EditorとRuntimeのどちらのモードでも、初めて開く前に**、アプリをすべて止めて、端末のデータフォルダー（`%LOCALAPPDATA%\temp-scada`）直下の次をコピーして別名で退避する。
 
-- `operations.db`（`-wal`・`-shm`があれば一緒に）。**形式6（#333、O4a）は形式5までのRuntimeでは開けない**。受入後に前の版へ戻す場合は、この退避を戻す。
+- `operations.db`（`-wal`・`-shm`があれば一緒に）。**DBはアプリの初期化で開くので、Editorを開いただけでも形式が上がる**。#561からの形式9は、形式8までのSCADAでは開けない。前の版のアプリは起動するが、記録を開けず、操作は`record_failed`になる。受入後に前の版へ戻す場合は、下の「前の版へ戻すとき」で、この退避を戻す。
 - 認証DB（`scada-auth.sqlite3`）。`hub-read.json`・`installation-id`は触らない。
+
+**前の版へ戻すとき**:
+
+1. アプリをすべて止め、今の`operations.db`一式（`-wal`・`-shm`を含む）を別の場所へ移して保全する。新しい版で足した記録は、退避には無い。
+2. 退避した一式を戻す。新しい版の`-wal`・`-shm`を残したまま、`operations.db`だけを差し替えない。
+3. 合格は、前の版が起動することだけでは決めない。次の2つを確かめる。
+   - 退避の前の操作履歴と端末設定（最小間隔・記録の保持）が読める。
+   - 隔離した環境で、模擬Hubへの書込みが1件成立し、操作履歴に残る。実機へは書かない。
 
 **既存の書き用キーは、DBの退避では戻せない**。書き用キーの登録は、成功した後に旧キーをWindowsの資格情報（keyring）から消す（`crates/scada-host/src/operation_key.rs`の`register`）。DBを戻しても、消えた資格情報は戻らない。そのため、**この手順は既存の書き用キーが無い、隔離した端末・試験環境だけで行う**（#336のレビュー）。
 
