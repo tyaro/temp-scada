@@ -421,7 +421,9 @@ impl SqliteStore {
         };
         let (tick, payload) = tick.validated(&session.spec)?;
         let sequence = tick.sequence as i64; // H1 validation bounded this safe integer.
-        let previous: Option<(i64, String)> = tx.query_row("SELECT commit_version, payload_json FROM commits WHERE session_id = ?1 AND sequence = ?2",
+                                             // The last commit of a session outlives its expired values. It serves recovery
+                                             // only: without observations the resend is treated like any expired tick.
+        let previous: Option<(i64, String)> = tx.query_row("SELECT commit_version, payload_json FROM commits c WHERE session_id = ?1 AND sequence = ?2 AND EXISTS (SELECT 1 FROM observations o WHERE o.session_id = c.session_id AND o.sequence = c.sequence)",
             params![tick.session_id, sequence], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
         if let Some((commit, old_payload)) = previous {
             return if old_payload == payload {

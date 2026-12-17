@@ -39,7 +39,7 @@
 
 - job の step は、選んだ tick の `observations` を消した後、同じ transaction で、その `(session_id, sequence)` の `commits` の行を消す。
 - 例外: `sequence` がその session の `last_sequence` に当たる行は残す。`recovery.rs` と `recording_plan/activation/read.rs` が、session の最後の受付として本文まで照合している。残るのは 1 session に 1 行で、期限の後もその 1 tick の値は本文に残る。
-- **再送の契約を改める**。期限切れの tick の再送には元の receipt を返さず、`SessionInactive` を返す。削除は記録中には行えず、消える tick は終わった session のものだけなので、記録計が再送中の tick には当たらない。値は復活しない。
+- **再送の契約を改める**。期限切れの tick の再送には元の receipt を返さず、`SessionInactive` を返す。削除は記録中には行えず、消える tick は終わった session のものだけなので、記録計が再送中の tick には当たらない。値は復活しない。上の例外で `commits` の行が残る最後の tick も同じで、残した行は復旧にだけ使う。job の途中なら、すでに消えた tick の再送は `Busy`。
 - 期限内の tick の再送（元の receipt、内容が違えば `Conflict`）は変えない。
 - `source_epochs`・session・計画・欠測の証拠は残す。増えるのは再接続・停止のたびで、tick に比例しない。
 - この削除は値の期限を守るためのもので、媒体からの完全な消去は保証しない（空きページと WAL に旧い内容が残りうる）。

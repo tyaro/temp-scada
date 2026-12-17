@@ -790,7 +790,12 @@ fn the_commit_of_an_expired_tick_goes_and_the_last_of_a_session_stays() {
         .collect();
     assert_eq!(left, [("a".into(), 3), ("b".into(), 2)]);
     // A resend of a removed tick neither answers nor brings the value back.
-    for (session, sequence, time) in [("a", 1, 1000), ("a", 2, 1500), ("b", 1, 1900)] {
+    for (session, sequence, time) in [
+        ("a", 1, 1000),
+        ("a", 2, 1500),
+        ("a", 3, 1800), // Its commit is still there, for recovery.
+        ("b", 1, 1900),
+    ] {
         assert!(matches!(
             store.append_tick(tick(session, sequence, time)),
             Err(StoreError::SessionInactive)
@@ -811,6 +816,51 @@ fn the_commit_of_an_expired_tick_goes_and_the_last_of_a_session_stays() {
     );
     store.begin_session(spec("c")).unwrap();
     store.append_tick(tick("c", 1, 3000)).unwrap();
+}
+
+#[test]
+fn a_stopped_job_does_not_answer_the_last_tick_it_already_removed() {
+    let (directory, mut store) = setup([1000, 1500]);
+    store.begin_session(spec("b")).unwrap();
+    store.append_tick(tick("b", 1, 1800)).unwrap();
+    let kept = store.append_tick(tick("b", 2, 2500)).unwrap();
+    store.close_session("b").unwrap();
+    store
+        .begin_retention_job(
+            JobRequest {
+                job_id: "job".into(),
+                cutoff_ms: 2000,
+                expected_cutoff_ms: None,
+            },
+            &control(),
+        )
+        .unwrap();
+    let step = |step, max_ticks| JobStepRequest {
+        job_id: "job".into(),
+        step,
+        max_ticks,
+    };
+    // Removes both ticks of "a"; "b" still has one to go.
+    let first = store.step_retention_job(step(1, 2), &control()).unwrap();
+    assert!(!first.completed);
+    drop(store);
+    let mut store = directory.open();
+    assert!(matches!(
+        store.append_tick(tick("a", 2, 1500)),
+        Err(StoreError::Busy)
+    ));
+    assert_eq!(store.append_tick(tick("b", 2, 2500)).unwrap(), kept);
+    assert!(
+        store
+            .step_retention_job(step(2, 2), &control())
+            .unwrap()
+            .completed
+    );
+    assert!(matches!(
+        store.append_tick(tick("a", 2, 1500)),
+        Err(StoreError::SessionInactive)
+    ));
+    assert_eq!(store.append_tick(tick("b", 2, 2500)).unwrap(), kept);
 }
 
 #[test]
