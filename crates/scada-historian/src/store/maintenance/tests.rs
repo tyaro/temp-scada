@@ -49,8 +49,7 @@ fn diagnostic_read_transaction_is_coherent_with_a_concurrent_writer() {
 }
 
 #[test]
-fn trim_free_pages_and_passive_checkpoint_do_not_claim_file_shrinkage() {
-    use crate::store::retention::TrimRequest;
+fn expired_free_pages_and_passive_checkpoint_do_not_claim_file_shrinkage() {
     let directory = TempStore::new();
     let mut store = directory.create();
     store.begin_session(spec("a")).unwrap();
@@ -60,16 +59,7 @@ fn trim_free_pages_and_passive_checkpoint_do_not_claim_file_shrinkage() {
             .unwrap();
     }
     store.close_session("a").unwrap();
-    store
-        .trim(
-            TrimRequest {
-                request_id: "trim".into(),
-                cutoff_ms: 257,
-                expected_cutoff_ms: None,
-            },
-            &control(),
-        )
-        .unwrap();
+    expire(&mut store, "job", 257, None);
     let baseline = counter(&store);
     let before = store.storage_diagnostics(&control()).unwrap();
     assert!(before.freelist_count > 0);
@@ -402,8 +392,8 @@ fn unexpected_transaction_disables_maintenance_until_reopen() {
 }
 
 #[test]
-fn process_exit_around_checkpoint_preserves_trim_receipts_and_history() {
-    use crate::store::{query::QueryControl, retention::TrimRequest};
+fn process_exit_around_checkpoint_preserves_job_receipts_and_history() {
+    use crate::store::{query::QueryControl, retention::jobs::JobStepRequest};
     use serde_json::json;
     for phase in ["before", "after"] {
         let directory = TempStore::new();
@@ -413,12 +403,12 @@ fn process_exit_around_checkpoint_preserves_trim_receipts_and_history() {
         let receipt = store.append_tick(first.clone()).unwrap();
         store.append_tick(tick("a", 2, 10)).unwrap();
         store.close_session("a").unwrap();
-        let request = TrimRequest {
-            request_id: "trim".into(),
-            cutoff_ms: 1,
-            expected_cutoff_ms: None,
+        let expired = expire(&mut store, "job", 1, None);
+        let request = JobStepRequest {
+            job_id: "job".into(),
+            step: 1,
+            max_ticks: 512,
         };
-        let trimmed = store.trim(request.clone(), &control()).unwrap();
         let baseline = counter(&store);
         drop(store);
         let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -435,7 +425,10 @@ fn process_exit_around_checkpoint_preserves_trim_receipts_and_history() {
         let mut store = directory.open();
         assert_eq!(counter(&store), baseline);
         assert_eq!(store.append_tick(first).unwrap(), receipt);
-        assert_eq!(store.trim(request, &control()).unwrap(), trimmed);
+        assert_eq!(
+            store.step_retention_job(request, &control()).unwrap(),
+            expired
+        );
         let mut reader = store.reader().unwrap();
         let q = json!({"version":1,"kind":"query","requestId":"q","seriesIds":["number"],"fromMs":0,"toMs":20,"mode":"raw","maxPointsPerSeries":10});
         let result = reader

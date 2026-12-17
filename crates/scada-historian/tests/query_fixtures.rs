@@ -114,16 +114,6 @@ fn check_cases(source: &str, mode: &str) {
                     .unwrap();
             }
         }
-        if let Some(trims) = case["trims"].as_array() {
-            for request in trims {
-                store
-                    .trim(
-                        serde_json::from_value(request.clone()).unwrap(),
-                        &QueryControl::with_timeout(Duration::from_secs(10)).unwrap(),
-                    )
-                    .unwrap();
-            }
-        }
         if !case["job"].is_null() {
             store
                 .begin_retention_job(

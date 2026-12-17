@@ -1,8 +1,5 @@
 use super::*;
-use crate::store::{
-    query::QueryError,
-    retention::{clock_guard::SuspendReason, TrimRequest},
-};
+use crate::store::{query::QueryError, retention::clock_guard::SuspendReason};
 
 #[test]
 fn discovery_failure_has_no_assessment_or_write_and_retains_the_input_state() {
@@ -157,14 +154,7 @@ fn intervening_fence_recording_or_job_still_uses_the_store_conflict_gates() {
             &mut |store| {
                 match kind {
                     0 => {
-                        store.trim(
-                            TrimRequest {
-                                request_id: "intervening".into(),
-                                cutoff_ms: 500,
-                                expected_cutoff_ms: None,
-                            },
-                            &control(),
-                        )?;
+                        expire(store, "intervening", 500, None);
                     }
                     1 => {
                         store.begin_session(spec("intervening"))?;
@@ -199,7 +189,8 @@ fn intervening_fence_recording_or_job_still_uses_the_store_conflict_gates() {
                 Err(CoordinatorError::Store(StoreError::Busy))
             )),
         }
-        assert_eq!(counter(&store), 2); // Initial policy plus the competing operation.
+        // Initial policy plus the competing operation (a whole job: begin and step).
+        assert_eq!(counter(&store), if kind == 0 { 3 } else { 2 });
         assert!(!store.needs_reopen);
     }
 }

@@ -111,6 +111,34 @@ pub(crate) fn tick(session: &str, sequence: u64, time: i64) -> Tick {
         observations,
     }
 }
+/// Runs one retention job to its end and returns the receipt of its last step.
+pub(crate) fn expire(
+    store: &mut SqliteStore,
+    job_id: &str,
+    cutoff_ms: i64,
+    expected_cutoff_ms: Option<i64>,
+) -> retention::jobs::JobStepReceipt {
+    let control = || query::QueryControl::with_timeout(Duration::from_secs(10)).unwrap();
+    let request = retention::jobs::JobRequest {
+        job_id: job_id.into(),
+        cutoff_ms,
+        expected_cutoff_ms,
+    };
+    store.begin_retention_job(request, &control()).unwrap();
+    let mut step = 1;
+    loop {
+        let request = retention::jobs::JobStepRequest {
+            job_id: job_id.into(),
+            step,
+            max_ticks: 512,
+        };
+        let receipt = store.step_retention_job(request, &control()).unwrap();
+        if receipt.completed {
+            return receipt;
+        }
+        step += 1;
+    }
+}
 pub(crate) fn count(store: &SqliteStore, table: &str) -> i64 {
     assert!([
         "series",

@@ -673,3 +673,157 @@ fn small_step_discovers_only_a_time_index_prefix_in_a_large_history() {
     assert_eq!(receipt.deleted_ticks, 1);
     assert!(!receipt.completed);
 }
+
+#[test]
+fn corrupt_target_members_receipts_and_state_are_never_erased_as_success() {
+    for corruption in [
+        "DELETE FROM observations WHERE series_id='bool'",
+        "UPDATE observations SET sample_time_ms=2 WHERE series_id='bool'",
+        "DELETE FROM commits",
+        "UPDATE commits SET commit_version=999; UPDATE observations SET commit_version=999",
+        "UPDATE commits SET payload_json='{}'",
+        "DELETE FROM retention_state",
+        "UPDATE retention_state SET cutoff_ms=0,revision_commit=1",
+        "UPDATE sessions SET spec_json='{}'",
+    ] {
+        let (_directory, mut store) = setup([1000]);
+        store
+            .begin_retention_job(begin_request(), &control())
+            .unwrap();
+        store
+            .connection
+            .execute_batch("PRAGMA foreign_keys=OFF; PRAGMA ignore_check_constraints=ON")
+            .unwrap();
+        store.connection.execute_batch(corruption).unwrap();
+        let remaining = count(&store, "observations");
+        let before = counter(&store);
+        assert!(
+            matches!(
+                store.step_retention_job(step(1, 2), &control()),
+                Err(StoreError::CorruptData)
+            ),
+            "{corruption}"
+        );
+        assert_eq!(counter(&store), before);
+        assert_eq!(count(&store, "observations"), remaining);
+        assert_eq!(rows(&store, "retention_job_steps"), 0);
+        assert_eq!(rows(&store, "job_expired_samples"), 0);
+    }
+}
+
+#[test]
+fn duplicate_timestamps_and_null_members_are_removed_as_complete_ticks() {
+    let directory = TempStore::new();
+    let mut store = directory.create();
+    for s in ["a", "b"] {
+        store.begin_session(spec(s)).unwrap();
+        for sequence in 1..=2 {
+            let mut t = tick(s, sequence, 1000);
+            t.observations[0].value = None;
+            t.observations[0].quality = Some(crate::store::Quality::Bad);
+            t.observations[0].reason = Some(crate::store::Reason::Bad);
+            store.append_tick(t).unwrap();
+        }
+        store.close_session(s).unwrap();
+    }
+    let result = expire(&mut store, "job", 1001, None);
+    assert_eq!((result.deleted_ticks, result.deleted_observations), (4, 8));
+    assert_eq!(rows(&store, "job_expired_samples"), 2);
+    assert_eq!(count(&store, "observations"), 0);
+}
+
+#[test]
+fn the_highest_safe_cutoff_keeps_the_sample_at_the_cutoff() {
+    let (_directory, mut store) = setup([0]);
+    store.begin_session(spec("b")).unwrap();
+    let mut high = tick("b", 1, MAX_SAFE as i64);
+    high.ingested_at_ms = MAX_SAFE as i64;
+    store.append_tick(high).unwrap();
+    store.close_session("b").unwrap();
+    assert_eq!(
+        expire(&mut store, "job", MAX_SAFE as i64, None).deleted_ticks,
+        1
+    );
+    assert_eq!(count(&store, "observations"), 2);
+}
+
+#[test]
+fn cleanup_failure_during_unwind_persistently_poison_the_writer() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization, TransactionOperation};
+    let (directory, mut store) = setup([1000]);
+    store
+        .begin_retention_job(begin_request(), &control())
+        .unwrap();
+    store
+        .connection
+        .authorizer(Some(|context: AuthContext<'_>| {
+            if matches!(
+                context.action,
+                AuthAction::Transaction {
+                    operation: TransactionOperation::Rollback
+                }
+            ) {
+                Authorization::Deny
+            } else {
+                Authorization::Allow
+            }
+        }))
+        .unwrap();
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = store.step_job_with_hook(step(1, 1), &control(), &mut |at| {
+            if at == Boundary::Observation {
+                panic!("test unwind")
+            }
+            Ok(())
+        });
+    }));
+    assert!(panic.is_err());
+    assert!(store.needs_reopen);
+    assert!(matches!(
+        store.step_retention_job(step(1, 1), &control()),
+        Err(StoreError::NeedsReopen)
+    ));
+    drop(store);
+    let mut store = directory.open();
+    assert_eq!(count(&store, "observations"), 2);
+    assert!(
+        store
+            .step_retention_job(step(1, 1), &control())
+            .unwrap()
+            .completed
+    );
+}
+
+#[test]
+fn sqlite_full_from_a_fault_hook_survives_concurrent_cancellation() {
+    let auxiliary = Connection::open_in_memory().unwrap();
+    auxiliary.pragma_update(None, "max_page_count", 1).unwrap();
+    let mut error = Some(
+        auxiliary
+            .execute_batch("CREATE TABLE capacity_probe (value BLOB)")
+            .unwrap_err(),
+    );
+    let (_directory, mut store) = setup([1000]);
+    store
+        .begin_retention_job(begin_request(), &control())
+        .unwrap();
+    let before = counter(&store);
+    let c = control();
+    let result = store.step_job_with_hook(step(1, 1), &c, &mut |at| {
+        if at == Boundary::Metadata {
+            c.cancellation.cancel();
+            return Err(StoreError::Sqlite(error.take().unwrap()));
+        }
+        Ok(())
+    });
+    let result = store.after_write(result);
+    assert!(
+        matches!(&result, Err(StoreError::Sqlite(e)) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)),
+        "{result:?}"
+    );
+    assert!(store.needs_reopen);
+    assert!(store.connection.is_autocommit());
+    assert_eq!(counter(&store), before);
+    assert_eq!(count(&store, "observations"), 2);
+    assert_eq!(rows(&store, "job_expired_samples"), 0);
+}

@@ -367,16 +367,7 @@ fn active_job_and_retention_fence_block_new_activation_without_clamping_clock() 
         Err(StoreError::Busy)
     ));
     let (_d, mut store) = setup();
-    store
-        .trim(
-            retention::TrimRequest {
-                request_id: "trim".into(),
-                cutoff_ms: 1000,
-                expected_cutoff_ms: None,
-            },
-            &control(),
-        )
-        .unwrap();
+    expire(&mut store, "job", 1000, None);
     let mut r = request("first");
     r.start.at_ms = 999;
     assert!(matches!(
