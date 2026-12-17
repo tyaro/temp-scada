@@ -788,7 +788,8 @@ pub async fn operation_write_resume(
 }
 
 /// `operation_min_interval_set`: save the minimum interval between writes
-/// (§7, §11-10; O2c-4b) as `minIntervalMs`: 100–60,000 ms in steps of 100
+/// (§7, §11-10; O2c-4b) as `minIntervalMs`: 0 (none) or
+/// 100–60,000 ms in steps of 100
 /// (`operation_db::valid_min_interval`). The next write's check uses it; a
 /// write already checked keeps the interval it was checked with. Admin only;
 /// the errors are the auth refusals, `invalid_interval` and `record_failed`.

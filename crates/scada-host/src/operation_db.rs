@@ -37,9 +37,10 @@ pub use write_state::{KeyRef, WriteState, WriteStatus};
 /// write key entries still to remove (`write_key_deleting`; S9b-5b),
 /// format 8 the Hub the server checked for the row (`hub_id`,
 /// `hub_generation`; #517) in place of the terminal's own connection
-/// setting (`hub_endpoint`, kept only in older rows); an older file is
-/// brought up to date when opened.
-const FORMAT: i64 = 8;
+/// setting (`hub_endpoint`, kept only in older rows), format 9 a minimum
+/// interval of zero (none; #561); an older file is brought up to date when
+/// opened.
+const FORMAT: i64 = 9;
 /// The stored word of a row whose outcome is not in the record yet.
 pub const PENDING: &str = "pending";
 
@@ -239,12 +240,11 @@ const HISTORY_INDEX: &str =
 const ADD_HUB_ID: &str = "ALTER TABLE operation ADD COLUMN hub_id TEXT;
      ALTER TABLE operation ADD COLUMN hub_generation INTEGER;";
 
-/// Bring a format 0 (just created), 1, 2, 3, 4, 5, 6 or 7 file to
+/// Bring a format 0 (just created) to 8 file to
 /// [`FORMAT`]: the write state's table (O2c-2) or its write key (O2c-3a),
-/// then the terminal settings (O2c-4b), or their table again with the
-/// integer CHECK (format 4), or their retention columns (format 5), the
-/// indexes of the retention (O4a) and the history (O4b), and the checked
-/// Hub's columns (format 8).
+/// then the terminal settings (O2c-4b) or their table again (format 4 to 8),
+/// the indexes of the retention (O4a) and the history (O4b), and the
+/// checked Hub's columns (format 8).
 async fn upgrade(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     version: i64,
@@ -258,25 +258,21 @@ async fn upgrade(
             .execute(&mut **tx)
             .await?;
     }
-    if version == 4 {
+    if version >= 4 {
         sqlx::raw_sql(terminal_settings::REBUILD_TABLE)
             .execute(&mut **tx)
             .await?;
     }
-    if version <= 4 {
-        sqlx::raw_sql(terminal_settings::CREATE_TABLE)
-            .execute(&mut **tx)
-            .await?;
-    }
-    if version == 4 {
-        sqlx::raw_sql(terminal_settings::COPY_FROM_4)
-            .execute(&mut **tx)
-            .await?;
-    }
-    if version == 5 {
-        sqlx::raw_sql(terminal_settings::ADD_RETENTION)
-            .execute(&mut **tx)
-            .await?;
+    sqlx::raw_sql(terminal_settings::CREATE_TABLE)
+        .execute(&mut **tx)
+        .await?;
+    if version >= 4 {
+        let copy = if version <= 5 {
+            terminal_settings::COPY_FROM_4_OR_5
+        } else {
+            terminal_settings::COPY_FROM_6
+        };
+        sqlx::raw_sql(copy).execute(&mut **tx).await?;
     }
     sqlx::raw_sql(retention::CREATE_INDEX)
         .execute(&mut **tx)
@@ -295,7 +291,7 @@ async fn upgrade(
     if version <= 7 && has_hub_id == 0 {
         sqlx::raw_sql(ADD_HUB_ID).execute(&mut **tx).await?;
     }
-    sqlx::raw_sql("PRAGMA user_version = 8;")
+    sqlx::raw_sql("PRAGMA user_version = 9;")
         .execute(&mut **tx)
         .await?;
     Ok(())

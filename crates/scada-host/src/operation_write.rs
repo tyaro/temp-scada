@@ -168,8 +168,8 @@ pub mod reason {
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The default minimum interval between two sends of the terminal (§7,
-/// §11-10): writes inside it are refused with `too_soon`, so the Hub's rate
-/// limit does not trip the write key.
+/// §11-10): none. Writes inside a set one are refused with `too_soon`, so an
+/// older Hub's rate limit does not trip the write key.
 pub const MIN_WRITE_INTERVAL: Duration =
     Duration::from_millis(crate::operation_db::DEFAULT_MIN_INTERVAL_MS as u64);
 

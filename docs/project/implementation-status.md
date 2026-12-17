@@ -130,6 +130,8 @@ O2c-1（2026-11-20、[設計](../design/runtime/operation-stage3-design.md) §7�
 
 O2c-2（2026-11-20、[設計](../design/runtime/operation-stage3-design.md) §7）: 端末の書込み状態（`ready`・`stopped`・`key_invalid`）を `operations.db`（形式 2）に保ち、Hub の 403 `key_tripped` で停止、401 でキー無効にする。再開（`stopped` だけ）とキー再登録の口を host に足した。書込みの最小間隔（既定 1 秒、`too_soon`）を足した。画面の再開ボタン・間隔の端末設定・書き用キー（O2c-3・4）は未実装で、製品は書き用キーなしで送らない。
 
+書込みの最小間隔の見直し（2026-12-17、#561、[設計](../design/runtime/operation-stage3-design.md) §11-10）: 既定をなしにした（O2c-2 では 1 秒）。0（なし）も保存できるよう `operations.db` を形式 9 にした。旧版の Hub につなぐ端末は、設定の窓で入れられる。自動の Action の上限（#561 の 1）は S10b と一緒に行う。
+
 O2c-3a（2026-11-20、[設計](../design/runtime/operation-stage3-design.md) §7）: host に書き用キーを足した。秘密は keyring（`temp-scada-hub-write`）、組にした接続先は `operations.db`（形式 3）に持ち、読み用の接続先と違えば `hub_mismatch`。登録・削除・読込みの関数まで。Tauri の command・権限・画面（O2c-3b・O2c-4）は未実装で、製品はまだ書き用キーを読まず送らない。
 
 O2c-3b-1（2026-11-20、[設計](../design/runtime/operation-stage3-design.md) §7）: 送信に使った書き用キーの世代（keyring の項目 id）を送信枠に持たせ、結果で書込み状態を変えるのはそのキーがまだ登録されているときだけにした（登録し直した後に返った前のキーの 401・trip が `ready` を上書きしない）。確かめた後、送信のタスクを起動する前にキーが変わったら（送信枠を取るときと起動の直前の 2 回照合する）`key_changed` で送らない。Tauri の command・権限・画面（O2c-3b-2・O2c-4）は未実装。

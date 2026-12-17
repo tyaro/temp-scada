@@ -117,7 +117,7 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
             state: "ready" as string,
             changedAtMs: null as null | number,
           },
-          minIntervalMs: 1000,
+          minIntervalMs: 0,
           retention: { days: 365, count: 100_000 },
         },
         /** What `operation_record_size` answers (O4a). */
@@ -4330,7 +4330,7 @@ test.describe("the write terminal settings (operation stage 3, O2c-4a)", () => {
     await page.locator(entry).click();
     const dialog = page.getByRole("dialog", { name: "書込みの端末設定" });
     const input = dialog.getByLabel("前の書込みからの最小の間隔（秒）");
-    await expect(input).toHaveValue("1");
+    await expect(input).toHaveValue("0");
     const save = dialog
       .locator("[data-operation-interval]")
       .getByRole("button", { name: "保存" });
@@ -4338,13 +4338,13 @@ test.describe("the write terminal settings (operation stage 3, O2c-4a)", () => {
     await input.fill("0.05");
     await save.click();
     await expect(dialog.locator("[data-operation-settings-issue]")).toHaveText(
-      "最小間隔は 0.1〜60 秒（0.1 秒刻み）で入れてください。",
+      "最小間隔は 0（なし）か 0.1〜60 秒（0.1 秒刻み）で入れてください。",
     );
     expect(
       await page.evaluate(
         () => (window as any).__runtimeHost.keyStatus.minIntervalMs,
       ),
-    ).toBe(1000);
+    ).toBe(0);
 
     await input.fill("2.5");
     await save.click();
@@ -4360,6 +4360,12 @@ test.describe("the write terminal settings (operation stage 3, O2c-4a)", () => {
     await page.keyboard.press("Escape");
     await page.locator(entry).click();
     await expect(input).toHaveValue("2.5");
+    // Zero takes the interval away again (#561).
+    await input.fill("0");
+    await save.click();
+    await expect(dialog.locator("[data-operation-settings-done]")).toHaveText(
+      "最小間隔をなしにしました。次の書込みから使います。",
+    );
   });
 
   test("the record's retention is saved as days and a count (O4a)", async ({
