@@ -24,10 +24,13 @@
   let {
     host,
     settings,
+    allowed = false,
   }: {
     host: ServerHost;
     /** Editor だけが渡す（接続の設定の変更）。 */
     settings?: ServerSettingsHost;
+    /** server の設定を変えてよい人か（Editor が渡す）。決めるのは host。 */
+    allowed?: boolean;
   } = $props();
 
   let status = $state.raw<TerminalServerStatus | null>(null);
@@ -136,6 +139,7 @@
   {host}
   {changes}
   {settings}
+  {allowed}
   onclose={() => (open = false)}
   onrefresh={() => void refresh()}
   focusFallback={() => {

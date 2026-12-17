@@ -1,5 +1,9 @@
 <script lang="ts">
   import type { BrowserMode, ServerSettingsHost } from "./server-status";
+  import {
+    SERVER_SETTINGS_ADMIN_TEXT,
+    serverSettingsRefusedText,
+  } from "./settings-permission";
   let {
     serviceId,
     change,
@@ -13,6 +17,7 @@
   let full = $state(false);
   let busy = $state(false);
   let error = $state(false);
+  let refused = $state<string | null>(null);
   const selected = $derived<BrowserMode>(
     full ? "fullOperationWithoutLogin" : "loginRequired",
   );
@@ -20,13 +25,20 @@
     if (busy || (value && !editable)) return;
     busy = true;
     error = false;
+    refused = null;
     try {
       const mode = await change(serviceId, value);
       if (mode !== "loginRequired" && mode !== "fullOperationWithoutLogin")
         throw new Error();
       saved = mode;
       full = mode === "fullOperationWithoutLogin";
-    } catch {
+    } catch (reason) {
+      // 権限で断られた保存は何も変えていない: 保存済みの設定の表示に戻す。
+      refused = value ? serverSettingsRefusedText(reason) : null;
+      if (refused) {
+        full = saved === "fullOperationWithoutLogin";
+        return;
+      }
       error = true;
       saved = undefined;
       full = false;
@@ -49,6 +61,9 @@
     <p role="alert">保存状態を確認できません。設定を読み直してください。</p>
     <button type="button" onclick={() => request()}>設定を読み直す</button>
   {:else if saved}
+    {#if refused}<p role="alert" data-server-browser-mode-refused>
+        {refused}
+      </p>{/if}
     <p role="status">
       保存済みの設定は「{saved === "loginRequired"
         ? "個人ログイン必須"
@@ -80,7 +95,7 @@
         onclick={() => request(selected)}>ログイン設定を保存</button
       >
     {:else}
-      <p>運用中は設定を変更できません。</p>
+      <p data-server-browser-mode-admin>{SERVER_SETTINGS_ADMIN_TEXT}</p>
     {/if}
   {/if}
 </details>

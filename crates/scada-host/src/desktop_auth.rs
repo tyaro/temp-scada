@@ -220,8 +220,9 @@ impl From<UserIdentity> for CreatedUser {
     }
 }
 
-/// Why a change of the operation settings or of the Hub was refused
-/// (`DesktopAuth::with_operation_settings`, `authorize_hub_change`).
+/// Why a change of the operation settings, of the Hub or of the server's
+/// settings was refused (`DesktopAuth::with_operation_settings`,
+/// `authorize_hub_change`, `authorize_server_settings`).
 #[derive(Debug)]
 pub enum SettingsRefusal {
     /// The auth phase is neither `initializing` nor `operational`.
@@ -229,22 +230,32 @@ pub enum SettingsRefusal {
     /// The current session is not an Admin (or the auth could not answer).
     Auth(CommandError),
     /// An Admin is there, but not the session or the phase the change was
-    /// permitted for ([`HubPermit`]).
+    /// permitted for ([`SettingsPermit`]).
     Changed,
 }
 
-/// The Admin session and the phase a Hub change was permitted for
-/// ([`DesktopAuth::authorize_hub_change`]): the change is made only while
-/// both are the same ([`DesktopAuth::with_hub_change`]).
+/// The Admin session and the phase a change of the Hub or of the server's
+/// settings was permitted for ([`DesktopAuth::authorize_hub_change`],
+/// [`DesktopAuth::authorize_server_settings`]): the change is made only
+/// while both are the same ([`DesktopAuth::with_permitted_change`]).
 #[derive(Debug)]
-pub struct HubPermit {
+pub struct SettingsPermit {
+    resource: &'static str,
+    /// The Admin's username, `None` for the login-free local Admin.
+    username: Option<String>,
     phase: AuthPhase,
     /// The session slot's generation: any login, logout, role or password
     /// change advances it.
     seq: u64,
 }
 
-impl HubPermit {
+impl SettingsPermit {
+    /// The username of the Admin who logged in, for the records of the
+    /// change; `None` when no login was needed.
+    pub fn username(&self) -> Option<&str> {
+        self.username.as_deref()
+    }
+
     /// The permit as text, the same for the same session and phase of one
     /// run of the host: ties the commands of one operation of the window
     /// together. It grants nothing (the session is checked each time).
@@ -416,20 +427,27 @@ impl DesktopAuth {
     /// and is not asked here (monitoring needs no login).
     ///
     /// The early check only, before any wait: the lock is released here, so
-    /// the change itself runs in [`Self::with_hub_change`] with the permit
+    /// the change itself runs in [`Self::with_permitted_change`] with the permit
     /// answered here.
-    pub async fn authorize_hub_change(&self) -> Result<HubPermit, SettingsRefusal> {
+    pub async fn authorize_hub_change(&self) -> Result<SettingsPermit, SettingsRefusal> {
         let guard = self.auth().gate().await;
         self.settings_admin(guard.phase(), "hub").await
     }
 
-    /// Run `change` as the Hub change `permit` was given for: checked again
+    /// Changing the scada-server's settings (its LAN listener, terminals,
+    /// alarm server, ...) asks the same as [`Self::authorize_hub_change`].
+    pub async fn authorize_server_settings(&self) -> Result<SettingsPermit, SettingsRefusal> {
+        let guard = self.auth().gate().await;
+        self.settings_admin(guard.phase(), "server").await
+    }
+
+    /// Run `change` as the change `permit` was given for: checked again
     /// and run under the transition lock like
     /// [`Self::with_operation_settings`], and only for the same session and
     /// phase. Another Admin who logged in meanwhile did not ask for it.
-    pub async fn with_hub_change<F, Fut>(
+    pub async fn with_permitted_change<F, Fut>(
         &self,
-        permit: &HubPermit,
+        permit: &SettingsPermit,
         change: F,
     ) -> Result<Fut::Output, SettingsRefusal>
     where
@@ -437,7 +455,7 @@ impl DesktopAuth {
         Fut: std::future::Future,
     {
         let guard = self.auth().gate().await;
-        let now = self.settings_admin(guard.phase(), "hub").await?;
+        let now = self.settings_admin(guard.phase(), permit.resource).await?;
         if now.phase != permit.phase || now.seq != permit.seq {
             return Err(SettingsRefusal::Changed);
         }
@@ -450,8 +468,8 @@ impl DesktopAuth {
     async fn settings_admin(
         &self,
         phase: AuthPhase,
-        resource: &str,
-    ) -> Result<HubPermit, SettingsRefusal> {
+        resource: &'static str,
+    ) -> Result<SettingsPermit, SettingsRefusal> {
         if !matches!(phase, AuthPhase::Initializing | AuthPhase::Operational) {
             return Err(SettingsRefusal::Phase);
         }
@@ -461,7 +479,13 @@ impl DesktopAuth {
             .require_role(Role::Admin, resource)
             .await
             .map_err(|error| SettingsRefusal::Auth(error.into()))?;
-        Ok(HubPermit {
+        let username = match &current.session {
+            DesktopSession::AuthDisabledLocal(_) => None,
+            session => Some(session.identity().username.clone()),
+        };
+        Ok(SettingsPermit {
+            resource,
+            username,
             phase,
             seq: current.seq,
         })

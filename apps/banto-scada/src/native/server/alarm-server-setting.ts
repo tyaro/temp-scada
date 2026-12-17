@@ -10,6 +10,7 @@
  * 「警報の元」だけの切替は鍵を入れずにでき、接続の id と鍵はそのまま。
  */
 
+import { serverSettingsRefusedText } from "./settings-permission";
 import type { Invoke } from "./server-status";
 import {
   provisionalGatePort,
@@ -336,6 +337,8 @@ export function alarmKeyReapplyErrorText(error: unknown): string {
 
 /** 警報サーバーの設定の操作の誤りの文（どれも何も変えていない）。 */
 export function alarmSettingErrorText(error: unknown): string {
+  const refused = serverSettingsRefusedText(error);
+  if (refused) return refused;
   const code = errorCode(error);
   switch (code) {
     case "invalid_setting":

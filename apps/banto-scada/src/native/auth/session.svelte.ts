@@ -46,11 +46,11 @@ export function canManageUsers(view: AuthView): boolean {
 
 /**
  * Whether the session may change the Hub (its endpoint, its read key, what
- * operation reads and writes with): an Admin, login-free in initial setup.
- * The host decides (`hub_connect`, `server_hub_apply`); this only chooses
- * what the window offers.
+ * operation reads and writes with) and the server's settings: an Admin,
+ * login-free in initial setup. The host decides at each command; this only
+ * chooses what the window offers.
  */
-export function canChangeHub(view: AuthView): boolean {
+export function canChangeSettings(view: AuthView): boolean {
   return (
     view.status === "ready" &&
     view.phase.phase !== "transitioning" &&

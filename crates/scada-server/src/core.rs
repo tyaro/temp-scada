@@ -85,6 +85,20 @@ pub struct ServerCore {
     lock: Option<ProfileLock>,
 }
 
+/// The write gate held for the tag-out's restore entry
+/// ([`ServerCore::tagout_restore_turn`]).
+pub struct TagoutRestoreTurn {
+    shared: Arc<Shared>,
+    _pass: GatePass,
+}
+
+impl TagoutRestoreTurn {
+    /// The restore entry: see [`ServerCore::mark_tagout_restore`].
+    pub fn mark(self) -> Result<TagoutState, ServerError> {
+        self.shared.mark_tagout_restore()
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Shared {
     profile: ServerProfile,
@@ -702,8 +716,10 @@ impl ServerCore {
     /// Records that the tags were reconciled with the site after they were
     /// lost or restored; writes are checked again from now on. An operation
     /// of the server's terminal.
-    pub fn confirm_tagout_reconciled(&self, note: &str) -> Result<(), ServerError> {
-        self.shared.confirm_tagout_reconciled(note)
+    /// `user` is the operator's name the host checked, or
+    /// [`UNAUTHENTICATED_USER`] when nobody had to log in.
+    pub fn confirm_tagout_reconciled(&self, note: &str, user: &str) -> Result<(), ServerError> {
+        self.shared.confirm_tagout_reconciled(note, user)
     }
 
     /// The restore entry (#490 owner): the profile is restored (or about
@@ -714,7 +730,17 @@ impl ServerCore {
     /// it is answered, before every waiting write), so once it returns no
     /// write starts a Hub request (#505 Codex).
     pub async fn mark_tagout_restore(&self) -> Result<TagoutState, ServerError> {
-        self.shared.mark_tagout_restore().await
+        self.tagout_restore_turn().await.mark()
+    }
+
+    /// The wait of [`Self::mark_tagout_restore`] apart from its change: the
+    /// write holding the gate may wait for its Hub. No write starts until
+    /// the turn is dropped.
+    pub async fn tagout_restore_turn(&self) -> TagoutRestoreTurn {
+        TagoutRestoreTurn {
+            _pass: self.shared.tag_turn().await,
+            shared: Arc::clone(&self.shared),
+        }
     }
 
     /// The newest `limit` rows of the tag history, at most
@@ -1499,8 +1525,8 @@ impl Shared {
         self.open_tagout()?.history(limit)
     }
 
-    async fn mark_tagout_restore(&self) -> Result<TagoutState, ServerError> {
-        let _pass = self.tag_turn().await;
+    /// The caller holds the write gate ([`TagoutRestoreTurn`]).
+    fn mark_tagout_restore(&self) -> Result<TagoutState, ServerError> {
         let mut tagout = self.open_tagout()?;
         tagout.mark_restore()?;
         let state = tagout.state().clone();
@@ -1510,10 +1536,10 @@ impl Shared {
         Ok(state)
     }
 
-    fn confirm_tagout_reconciled(&self, note: &str) -> Result<(), ServerError> {
+    fn confirm_tagout_reconciled(&self, note: &str, user: &str) -> Result<(), ServerError> {
         let terminal = self.tag_terminal(&Caller::Embedded)?;
         let mut tagout = self.open_tagout()?;
-        tagout.confirm_reconciled(note, UNAUTHENTICATED_USER, self.phase(), &terminal)?;
+        tagout.confirm_reconciled(note, user, self.phase(), &terminal)?;
         let _ = self.change(StateChange::Tagout {
             tagout: tagout.state().clone(),
         });

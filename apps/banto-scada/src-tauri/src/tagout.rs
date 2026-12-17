@@ -20,6 +20,10 @@
 //!   write, across restarts, until `server_tagout_reconcile`. An operation
 //!   of the server's terminal (`not_embedded` on a shared terminal).
 //!
+//! The last two are an Admin's in operation, login-free before it
+//! (`settings_admin`); the reconciliation records the Admin's name.
+//! Placing and removing ask no login yet (server-settings-permission §5).
+//!
 //! A placement or removal that ends `unreachable` may still have been
 //! recorded: the window reads the list again before it says the tag holds
 //! or not (#489 owner).
@@ -31,8 +35,10 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::app_mode::{AppMode, Guarded};
+use crate::auth::AuthState;
 use crate::runtime::StartupProject;
 use crate::server::ServerHost;
+use crate::settings_admin::SettingsAdmin;
 
 /// `tagout_place`: the equipment of the applied Project and the reason.
 #[derive(Debug, Deserialize)]
@@ -85,19 +91,23 @@ pub async fn tagout_remove(
 pub async fn server_tagout_reconcile(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
     note: String,
 ) -> Result<(), Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
-    server.reconcile(&note).await.map_err(Guarded::Inner)
+    let admin = SettingsAdmin::server(&auth).await?;
+    server.reconcile(&admin, &note).await
 }
 
 #[tauri::command]
 pub async fn server_tagout_restore(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
 ) -> Result<TagoutState, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
-    server.mark_restore().await.map_err(Guarded::Inner)
+    let admin = SettingsAdmin::server(&auth).await?;
+    server.mark_restore(&admin).await
 }
 
 /// The placement the server records: the equipment's code and targets as

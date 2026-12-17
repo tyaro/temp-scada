@@ -1021,15 +1021,16 @@ impl EmbeddedHost {
 
     /// Records that the tags were reconciled with the site (an operation of
     /// the server's terminal, #315 T1).
-    pub fn confirm_tagout_reconciled(&self, note: &str) -> Result<(), ServerError> {
-        self.embedded()?.confirm_tagout_reconciled(note)
+    pub fn confirm_tagout_reconciled(&self, note: &str, user: &str) -> Result<(), ServerError> {
+        self.embedded()?.confirm_tagout_reconciled(note, user)
     }
 
     /// The tag-out's restore entry (an operation of the server's terminal,
     /// #315 T2, #490 owner): writes answer `tag_unknown` until a
     /// reconciliation, across restarts.
-    pub async fn mark_tagout_restore(&self) -> Result<crate::TagoutState, ServerError> {
-        self.embedded()?.mark_tagout_restore().await
+    /// Waits for the write in flight; the caller marks it on the turn.
+    pub async fn tagout_restore_turn(&self) -> Result<crate::TagoutRestoreTurn, ServerError> {
+        Ok(self.embedded()?.tagout_restore_turn().await)
     }
 
     /// Gives the embedded core the store of the alarm server's read key and

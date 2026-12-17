@@ -8,7 +8,7 @@ import {
 } from "./client";
 import {
   AuthSession,
-  canChangeHub,
+  canChangeSettings,
   canEditSettings,
   canRequestScadaAck,
   canManageUsers,
@@ -283,14 +283,16 @@ describe("AuthSession", () => {
         kind: phase === "initializing" ? "local" : "account",
       },
     });
-    expect(canChangeHub(view("initializing", "admin"))).toBe(true);
-    expect(canChangeHub(view("operational", "admin"))).toBe(true);
-    expect(canChangeHub(view("operational", null))).toBe(false);
-    expect(canChangeHub(view("operational", "editor"))).toBe(false);
-    expect(canChangeHub(view("operational", "viewer"))).toBe(false);
-    expect(canChangeHub(view("transitioning", "admin"))).toBe(false);
-    expect(canChangeHub({ status: "loading" })).toBe(false);
-    expect(canChangeHub({ status: "unavailable", message: "" })).toBe(false);
+    expect(canChangeSettings(view("initializing", "admin"))).toBe(true);
+    expect(canChangeSettings(view("operational", "admin"))).toBe(true);
+    expect(canChangeSettings(view("operational", null))).toBe(false);
+    expect(canChangeSettings(view("operational", "editor"))).toBe(false);
+    expect(canChangeSettings(view("operational", "viewer"))).toBe(false);
+    expect(canChangeSettings(view("transitioning", "admin"))).toBe(false);
+    expect(canChangeSettings({ status: "loading" })).toBe(false);
+    expect(canChangeSettings({ status: "unavailable", message: "" })).toBe(
+      false,
+    );
   });
 
   it("offers the move only after an administrator is made in user management", async () => {

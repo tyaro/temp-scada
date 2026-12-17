@@ -16,11 +16,11 @@
 //! - No saved record answers `no_saved_hub`, an unreadable one
 //!   `saved_hub_unreadable`; nothing is applied (the server keeps the Hub
 //!   applied before instead of losing its reader).
-//! - An Admin only ([`authorize_hub_change`], the same check as an explicit
+//! - An Admin only ([`SettingsAdmin::hub`], the same check as an explicit
 //!   `hub_connect`): login-free in development / initial setup, a logged-in
 //!   Admin in operation (access policy). Checked before any wait, and again
 //!   with the auth's transition lock held until the change is done
-//!   ([`HubAdmin::run`]), so a logout, a demotion or the move to operation is
+//!   ([`SettingsAdmin::run`]), so a logout, a demotion or the move to operation is
 //!   never between the check and the change. The second check is for the
 //!   session of the first: another Admin there by then changes nothing.
 //! - The application is logged with its time and endpoint
@@ -35,6 +35,7 @@ use crate::app_mode::AppMode;
 use crate::auth::AuthState;
 use crate::operation::{self, OperationState};
 use crate::server::ServerHost;
+use crate::settings_admin::SettingsAdmin;
 use crate::NativeHost;
 use scada_host::{Bootstrapper, HubStatus, UnreachableCause};
 use serde::Serialize;
@@ -51,46 +52,9 @@ pub(crate) const SAVED_HUB_UNREADABLE: &str = "saved_hub_unreadable";
 /// since); nothing is applied (#521 Codex).
 pub(crate) const SAVED_HUB_CHANGED: &str = "saved_hub_changed";
 
-/// Whether the current session may change the Hub: what an explicit
-/// `hub_connect` (which saves another endpoint, or issues the read key
-/// again) and `server_hub_apply` ask first.
-pub(crate) async fn authorize_hub_change(auth: &AuthState) -> Result<HubAdmin<'_>, String> {
-    let permit = auth
-        .get()
-        .map_err(crate::alarm::refusal)?
-        .authorize_hub_change()
-        .await
-        .map_err(operation::settings_refusal)?;
-    Ok(HubAdmin { auth, permit })
-}
-
-/// The Admin who asked for a Hub change.
-pub(crate) struct HubAdmin<'a> {
-    auth: &'a AuthState,
-    permit: scada_host::desktop_auth::HubPermit,
-}
-
-impl HubAdmin<'_> {
-    /// What `hub_change_check` answers for `endpoint`.
-    fn change_permit(&self, endpoint: &str) -> String {
-        format!("{} {endpoint}", self.permit.stamp())
-    }
-
-    /// Run `change` while that Admin's session is still the current one
-    /// (`auth_changed` when another took its place), with the transition
-    /// lock held until it is done. The caller takes its own locks before.
-    pub(crate) async fn run<T, F, Fut>(&self, change: F) -> Result<T, String>
-    where
-        F: FnOnce() -> Fut,
-        Fut: std::future::Future<Output = Result<T, String>>,
-    {
-        self.auth
-            .get()
-            .map_err(crate::alarm::refusal)?
-            .with_hub_change(&self.permit, change)
-            .await
-            .map_err(operation::settings_refusal)?
-    }
+/// What `hub_change_check` answers for `endpoint`.
+fn change_permit(admin: &SettingsAdmin<'_>, endpoint: &str) -> String {
+    format!("{} {endpoint}", admin.stamp())
 }
 
 /// Nothing answers at the endpoint: refused before anything is touched, so
@@ -112,11 +76,11 @@ pub async fn hub_change_check(
     endpoint: String,
 ) -> Result<String, String> {
     mode.require_editor()?;
-    let admin = authorize_hub_change(&auth).await?;
+    let admin = SettingsAdmin::hub(&auth).await?;
     if !reachable(&endpoint).await {
         return Err(HUB_NO_ANSWER.to_owned());
     }
-    Ok(admin.change_permit(&endpoint))
+    Ok(change_permit(&admin, &endpoint))
 }
 
 /// The checks of an explicit `hub_connect`, asked with no lock held: the
@@ -126,9 +90,9 @@ pub(crate) async fn admit_connection<'a>(
     auth: &'a AuthState,
     permit: Option<&str>,
     endpoint: &str,
-) -> Result<HubAdmin<'a>, String> {
-    let admin = authorize_hub_change(auth).await?;
-    if permit != Some(admin.change_permit(endpoint).as_str()) {
+) -> Result<SettingsAdmin<'a>, String> {
+    let admin = SettingsAdmin::hub(auth).await?;
+    if permit != Some(change_permit(&admin, endpoint).as_str()) {
         return Err(operation::settings_refusal(
             scada_host::desktop_auth::SettingsRefusal::Changed,
         ));
@@ -268,7 +232,7 @@ pub async fn server_hub_apply(
     saved_token: String,
 ) -> Result<HubApplyView, String> {
     mode.require_editor()?;
-    let admin = authorize_hub_change(&auth).await?;
+    let admin = SettingsAdmin::hub(&auth).await?;
     apply_saved(&admin, &server, &host, &operations, &saved_token).await
 }
 
@@ -278,7 +242,7 @@ pub async fn server_hub_apply(
 /// tried meanwhile saves another record: `saved_hub_changed`, nothing
 /// applied, the server keeps the Hub it had).
 pub(crate) async fn apply_saved(
-    admin: &HubAdmin<'_>,
+    admin: &SettingsAdmin<'_>,
     server: &ServerHost,
     host: &NativeHost,
     operations: &OperationState,

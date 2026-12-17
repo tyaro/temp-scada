@@ -79,6 +79,14 @@
 //! terminal ([`ServerHost::set_hub_reader`], given by
 //! `operation::give_server_reader`), and Runtime reads its values through
 //! the server's values relay (`runtime_read_start`).
+//!
+//! The commands that change the server's settings are an Admin's in
+//! operation and login-free before it ([`SettingsAdmin::server`],
+//! docs/design/runtime/server-settings-permission.md §3): the LAN listener,
+//! its certificate and the browser CA, the browsers' login setting, the
+//! approval and the revocation of a terminal, and the alarm server's
+//! connection and source. Refusing a pairing allows nothing and stays open
+//! to anyone; a shared terminal's own connection is not checked yet (PR 2).
 #[cfg(all(test, windows))]
 mod desktop_acceptance;
 
@@ -90,6 +98,7 @@ use scada_server::{
     PairingCancel, PairingId, PairingView, PendingPairing, ServerError, ServiceId, SharedKeys,
     TagoutState, TerminalClient, TerminalId, TerminalInfo, TerminalPairings, TerminalServerState,
     TerminalServerStatus, WindowsAlarmKeys, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
+    UNAUTHENTICATED_USER,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -100,6 +109,8 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::RwLock;
 
 use crate::app_mode::{AppMode, Guarded};
+use crate::auth::AuthState;
+use crate::settings_admin::SettingsAdmin;
 
 /// The launched host, or why it could not be placed (no data directory).
 pub struct ServerHost {
@@ -122,6 +133,31 @@ pub struct ServerHost {
     /// Apart from `host`: the chosen place may not answer (a network drive),
     /// and nothing else of the server waits for it. Taken before `host`.
     browser_ca: tokio::sync::Mutex<()>,
+}
+
+/// [`ServerHost::held`]. Without an embedded core (a shared terminal, none
+/// launched) nothing is set.
+pub(crate) struct HeldHost<'a>(tokio::sync::RwLockReadGuard<'a, Option<EmbeddedHost>>);
+
+impl HeldHost<'_> {
+    fn core(&self) -> Option<&scada_server::ServerCore> {
+        self.0.as_ref().and_then(EmbeddedHost::core)
+    }
+
+    /// Gives the embedded core its Hub writer (`None` clears it).
+    pub(crate) fn set_hub_writer(&self, writer: Option<Arc<dyn HubWriter>>) {
+        if let Some(core) = self.core() {
+            core.set_hub_writer(writer);
+        }
+    }
+
+    /// Gives the embedded core its Hub reader (PR-R3; `None` clears it).
+    /// Call inside the Tokio runtime: the core's Hub watch starts on it.
+    pub(crate) fn set_hub_reader(&self, reader: Option<Arc<dyn HubReader>>) {
+        if let Some(core) = self.core() {
+            core.set_hub_reader(reader);
+        }
+    }
 }
 
 impl ServerHost {
@@ -330,29 +366,11 @@ impl ServerHost {
         }
     }
 
-    /// Gives the embedded core its Hub writer (`None` clears it). `false`
-    /// when this terminal does not run the server (nothing is set).
-    pub(crate) async fn set_hub_writer(&self, writer: Option<Arc<dyn HubWriter>>) -> bool {
-        match self.host.read().await.as_ref().and_then(EmbeddedHost::core) {
-            Some(core) => {
-                core.set_hub_writer(writer);
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// Gives the embedded core its Hub reader (PR-R3; `None` clears it).
-    /// Call inside the Tokio runtime: the core's Hub watch starts on it.
-    /// `false` when this terminal does not run the server.
-    pub(crate) async fn set_hub_reader(&self, reader: Option<Arc<dyn HubReader>>) -> bool {
-        match self.host.read().await.as_ref().and_then(EmbeddedHost::core) {
-            Some(core) => {
-                core.set_hub_reader(reader);
-                true
-            }
-            None => false,
-        }
+    /// The host kept from changing while the Hub record is applied to it.
+    /// Taken before the auth's transition lock, never under it
+    /// (`settings_admin`).
+    pub(crate) async fn held(&self) -> HeldHost<'_> {
+        HeldHost(self.host.read().await)
     }
 
     /// Keeps `applied` as the record applied to the server (PR-E1).
@@ -366,6 +384,13 @@ impl ServerHost {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// Holds the host as a change of the LAN does (tests keep others
+    /// waiting with it).
+    #[cfg(test)]
+    pub(crate) async fn hold_for_test(&self) -> impl Drop + '_ {
+        self.host.write().await
     }
 
     /// Whether this terminal runs the server (the embedded core): `false` on
@@ -385,20 +410,32 @@ impl ServerHost {
         self.host.read().await.as_ref().and_then(EmbeddedHost::mode) == Some(ConnectionMode::Shared)
     }
 
-    /// Records a reconciliation of the tags (the server's terminal).
-    pub(crate) async fn reconcile(&self, note: &str) -> Result<(), ServerError> {
-        match self.host.read().await.as_ref() {
-            Some(host) => host.confirm_tagout_reconciled(note),
-            None => Err(self.missing()),
-        }
+    /// Records a reconciliation of the tags (the server's terminal) with
+    /// the Admin's name.
+    pub(crate) async fn reconcile(
+        &self,
+        admin: &SettingsAdmin<'_>,
+        note: &str,
+    ) -> Result<(), Guarded<ServerError>> {
+        let host = self.host.read().await;
+        let host = host.as_ref().ok_or_else(|| guarded_host_error(self))?;
+        let user = admin.username().unwrap_or(UNAUTHENTICATED_USER);
+        admin
+            .hold(async { host.confirm_tagout_reconciled(note, user) })
+            .await
     }
 
     /// The tag-out's restore entry (the server's terminal, #490 owner).
-    pub(crate) async fn mark_restore(&self) -> Result<TagoutState, ServerError> {
-        match self.host.read().await.as_ref() {
-            Some(host) => host.mark_tagout_restore().await,
-            None => Err(self.missing()),
-        }
+    pub(crate) async fn mark_restore(
+        &self,
+        admin: &SettingsAdmin<'_>,
+    ) -> Result<TagoutState, Guarded<ServerError>> {
+        let host = self.host.read().await;
+        let host = host.as_ref().ok_or_else(|| guarded_host_error(self))?;
+        // The write in flight may wait for its Hub: waited for before the
+        // transition lock, not under it.
+        let turn = host.tagout_restore_turn().await.map_err(Guarded::Inner)?;
+        admin.hold(async { turn.mark() }).await
     }
 
     /// Registers a terminal named `name` with this (the server's) terminal by
@@ -485,6 +522,17 @@ impl ServerHost {
         host.as_ref()
             .ok_or_else(|| self.missing())?
             .set_alarm_source(source)
+    }
+
+    /// [`Self::set_alarm_source`] as the Admin who asked.
+    pub(crate) async fn change_alarm_source(
+        &self,
+        admin: &SettingsAdmin<'_>,
+        source: AlarmSource,
+    ) -> Result<AlarmSettingView, Guarded<ServerError>> {
+        let host = self.host.read().await;
+        let host = host.as_ref().ok_or_else(|| guarded_host_error(self))?;
+        admin.hold(async { host.set_alarm_source(source) }).await
     }
 
     /// Hands the provisional-Engine gate to the embedded core, which
@@ -752,10 +800,16 @@ fn guarded_host_error(server: &ServerHost) -> Guarded<ServerError> {
 pub async fn server_browser_mode(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
     service_id: scada_server::ServiceId,
     setting: Option<scada_server::BrowserMode>,
 ) -> Result<scada_server::BrowserMode, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    // Reading the setting asks nothing.
+    let admin = match setting {
+        Some(_) => Some(SettingsAdmin::server(&auth).await?),
+        None => None,
+    };
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
     let core = host.core().ok_or_else(|| {
@@ -764,9 +818,10 @@ pub async fn server_browser_mode(
             "this terminal does not run the server",
         ))
     })?;
-    if let Some(value) = setting {
-        core.set_browser_mode(service_id, value)
-            .map_err(Guarded::Inner)?;
+    if let (Some(value), Some(admin)) = (setting, &admin) {
+        admin
+            .hold(async { core.set_browser_mode(service_id, value) })
+            .await?;
         return Ok(value);
     }
     if core.service_id() != service_id {
@@ -799,12 +854,14 @@ pub async fn server_identity_preview(
 pub async fn server_terminal_revoke(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
     id: TerminalId,
 ) -> Result<scada_server::Revocation, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    let admin = SettingsAdmin::server(&auth).await?;
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
-    host.revoke_terminal(id).map_err(Guarded::Inner)
+    admin.hold(async { host.revoke_terminal(id) }).await
 }
 
 #[tauri::command]
@@ -843,12 +900,14 @@ pub async fn server_pairings(
 pub async fn server_pairing_approve(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
     pairing_id: PairingId,
 ) -> Result<(), Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    let admin = SettingsAdmin::server(&auth).await?;
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
-    host.approve_pairing(pairing_id).map_err(Guarded::Inner)
+    admin.hold(async { host.approve_pairing(pairing_id) }).await
 }
 
 /// Refuses the pairing the screen shows (`pairingId`), and no other.
@@ -887,15 +946,17 @@ pub async fn server_lan_set<R: Runtime>(
     app: AppHandle<R>,
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
     setting: LanListen,
 ) -> Result<LanApplied, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    let admin = SettingsAdmin::server(&auth).await?;
     let applied = {
         let mut host = server.host.write().await;
         let host = host.as_mut().ok_or_else(|| guarded_host_error(&server))?;
-        let applied = host.set_lan_listen(setting).await;
+        let applied = admin.hold(host.set_lan_listen(setting)).await;
         server.note_lan(host);
-        applied.map_err(Guarded::Inner)?
+        applied?
     };
     let _ = app.emit(STATUS_CHANGED_EVENT, ());
     Ok(applied)
@@ -909,14 +970,16 @@ pub async fn server_lan_certificate_regenerate<R: Runtime>(
     app: AppHandle<R>,
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
 ) -> Result<CertificateFingerprint, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    let admin = SettingsAdmin::server(&auth).await?;
     let fingerprint = {
         let mut host = server.host.write().await;
         let host = host.as_mut().ok_or_else(|| guarded_host_error(&server))?;
-        let fingerprint = host.regenerate_lan_certificate().await;
+        let fingerprint = admin.hold(host.regenerate_lan_certificate()).await;
         server.note_lan(host);
-        fingerprint.map_err(Guarded::Inner)?
+        fingerprint?
     };
     let _ = app.emit(STATUS_CHANGED_EVENT, ());
     Ok(fingerprint)
@@ -1042,14 +1105,16 @@ pub async fn server_browser_ca_regenerate<R: Runtime>(
     app: AppHandle<R>,
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
 ) -> Result<CertificateFingerprint, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    let admin = SettingsAdmin::server(&auth).await?;
     let access = {
         // Not while an export writes the certificate.
         let _writing = server.browser_ca.lock().await;
         let host = server.host.read().await;
         let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
-        host.regenerate_browser_ca().map_err(Guarded::Inner)?
+        admin.hold(async { host.regenerate_browser_ca() }).await?
     };
     let _ = app.emit(STATUS_CHANGED_EVENT, ());
     Ok(access.ca_fingerprint)
@@ -1078,11 +1143,13 @@ pub async fn server_alarm_server_save<R: Runtime>(
     app: AppHandle<R>,
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
     url: String,
     certificate_fingerprint: Option<CertificateFingerprint>,
     read_key: String,
 ) -> Result<AlarmSettingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    let admin = SettingsAdmin::server(&auth).await?;
     // Under the alarm apply lock from before the setting is written until the
     // Engine is held: a provisional apply cannot run in between on the old
     // setting (#551 owner).
@@ -1090,9 +1157,9 @@ pub async fn server_alarm_server_save<R: Runtime>(
     let _alarm_operation = native.alarm_operation.lock().await;
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
-    let saved = host
-        .save_alarm_server(&url, certificate_fingerprint, &read_key)
-        .map_err(Guarded::Inner)?;
+    let saved = admin
+        .hold(async { host.save_alarm_server(&url, certificate_fingerprint, &read_key) })
+        .await?;
     // The provisional Engine follows the new connection (or its removal) at
     // once, not only once the mirror reaches it (#551).
     crate::alarm_gate::connection_changed_locked(&app).await;
@@ -1105,8 +1172,10 @@ pub async fn server_alarm_server_remove<R: Runtime>(
     app: AppHandle<R>,
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
 ) -> Result<AlarmSettingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    let admin = SettingsAdmin::server(&auth).await?;
     // Under the alarm apply lock from before the setting is written until the
     // Engine is held: a provisional apply cannot run in between on the old
     // setting (#551 owner).
@@ -1114,7 +1183,7 @@ pub async fn server_alarm_server_remove<R: Runtime>(
     let _alarm_operation = native.alarm_operation.lock().await;
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
-    let saved = host.remove_alarm_server().map_err(Guarded::Inner)?;
+    let saved = admin.hold(async { host.remove_alarm_server() }).await?;
     // The provisional Engine follows the new connection (or its removal) at
     // once, not only once the mirror reaches it (#551).
     crate::alarm_gate::connection_changed_locked(&app).await;
@@ -1129,8 +1198,10 @@ pub async fn server_alarm_server_reapply<R: Runtime>(
     app: AppHandle<R>,
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
 ) -> Result<(), Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    let admin = SettingsAdmin::server(&auth).await?;
     // Under the alarm apply lock from before the setting is written until the
     // Engine is held: a provisional apply cannot run in between on the old
     // setting (#551 owner).
@@ -1138,7 +1209,7 @@ pub async fn server_alarm_server_reapply<R: Runtime>(
     let _alarm_operation = native.alarm_operation.lock().await;
     let host = server.host.read().await;
     let host = host.as_ref().ok_or_else(|| guarded_host_error(&server))?;
-    host.reapply_alarm_server().map_err(Guarded::Inner)?;
+    admin.hold(async { host.reapply_alarm_server() }).await?;
     // The provisional Engine follows the new connection (or its removal) at
     // once, not only once the mirror reaches it (#551).
     crate::alarm_gate::connection_changed_locked(&app).await;
@@ -1155,15 +1226,15 @@ pub async fn server_alarm_source_set<R: Runtime>(
     app: AppHandle<R>,
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
     source: AlarmSource,
 ) -> Result<AlarmSettingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    let admin = SettingsAdmin::server(&auth).await?;
     if server.host.read().await.is_none() {
         return Err(guarded_host_error(&server));
     }
-    crate::alarm_gate::set_source(&app, source)
-        .await
-        .map_err(Guarded::Inner)
+    crate::alarm_gate::set_source(&app, &admin, source).await
 }
 
 /// The mirror's state and the alarm server's `status/detail`, as the

@@ -316,8 +316,21 @@ pub(crate) fn app_with_keys(
     label: &str,
     keys: scada_server::SharedKeys,
 ) -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
+    app_with_auth_in(dir, &dir.0, mode, label, keys)
+}
+
+/// [`app_with_keys`] with the auth's files in `auth_dir`: a second start on
+/// `dir` in one test needs another one, as the first app's auth is not
+/// released within the process (`in_use`).
+pub(crate) fn app_with_auth_in(
+    dir: &TempDir,
+    auth_dir: &Path,
+    mode: AppMode,
+    label: &str,
+    keys: scada_server::SharedKeys,
+) -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
     let (auth, recording) =
-        tauri::async_runtime::block_on(AuthState::start(&dir.0, "no_recording_run"));
+        tauri::async_runtime::block_on(AuthState::start(auth_dir, "no_recording_run"));
     let alarm = tauri::async_runtime::block_on(alarm::AlarmState::open(Ok::<_, ()>(&dir.0)));
     let operations = tauri::async_runtime::block_on(operation::OperationState::open(
         Ok::<_, ()>(&dir.0),

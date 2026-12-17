@@ -62,9 +62,9 @@ use tauri::State;
 use crate::alarm::refusal;
 use crate::app_mode::AppMode;
 use crate::auth::AuthState;
-use crate::hub_apply::HubAdmin;
 use crate::runtime::StartupProject;
-use crate::server::ServerHost;
+use crate::server::{HeldHost, ServerHost};
+use crate::settings_admin::SettingsAdmin;
 use crate::NativeHost;
 
 /// The bound of the view's status fetch: shorter than a write's, so a Hub
@@ -420,12 +420,23 @@ pub struct OperationKeyStatus {
 /// (`hub_unavailable`). Called with the key lock held, or at the start
 /// before any command.
 async fn give_server_key(operations: &OperationState, server: &ServerHost, log: &OperationLog) {
+    let held = server.held().await;
+    give_held_server_key(operations, server, &held, log);
+}
+
+/// [`give_server_key`] to a host already held.
+fn give_held_server_key(
+    operations: &OperationState,
+    server: &ServerHost,
+    held: &HeldHost<'_>,
+    log: &OperationLog,
+) {
     let applied = server.applied();
     let writer = applied.and_then(|applied| {
         let endpoint = applied.endpoint().to_owned();
         operations.hub_writer(log, Some(&endpoint), hub_status_client(applied))
     });
-    server.set_hub_writer(writer).await;
+    held.set_hub_writer(writer);
 }
 
 /// The server writer's way to its Hub's status (S9b-5b): a client of the
@@ -467,34 +478,43 @@ pub(crate) async fn apply_hub_record_between(
     between: impl std::future::Future<Output = ()>,
 ) {
     let _keys = operations.key_lock.lock().await;
-    let _ = apply_hub_record_locked(operations, server, host, None, between).await;
+    let held = server.held().await;
+    let _ = apply_hub_record_locked(operations, server, &held, host, None, between).await;
 }
 
-/// [`apply_hub_record`] as the Admin who asked ([`HubAdmin::run`], checked
-/// after the wait for the key lock), applying only when the record taken under
+/// [`apply_hub_record`] as the Admin who asked ([`SettingsAdmin::run`],
+/// checked after the waits for the key lock and the server's host), applying only when the record taken under
 /// the key lock has the stamp `expect` (the record the window showed,
 /// #521 Codex). A record saved since (Editor's Hub try) applies nothing:
 /// the writer and the reader stay as they were, and `false` is answered.
 /// Nothing under the locks waits for a Hub.
 pub(crate) async fn apply_hub_record_checked(
-    admin: &HubAdmin<'_>,
+    admin: &SettingsAdmin<'_>,
     operations: &OperationState,
     server: &ServerHost,
     host: &NativeHost,
     expect: &str,
 ) -> Result<bool, String> {
     let _keys = operations.key_lock.lock().await;
+    // Before the transition lock, as every change of the server's settings
+    // takes the two (`settings_admin`).
+    let held = server.held().await;
     admin
         .run(|| async {
-            Ok(apply_hub_record_locked(operations, server, host, Some(expect), async {}).await)
+            Ok(
+                apply_hub_record_locked(operations, server, &held, host, Some(expect), async {})
+                    .await,
+            )
         })
         .await
 }
 
-/// The application itself; the caller holds the key lock.
+/// The application itself; the caller holds the key lock and the server's
+/// host (not taken again here: a writer waiting for it would come between).
 async fn apply_hub_record_locked(
     operations: &OperationState,
     server: &ServerHost,
+    held: &HeldHost<'_>,
     host: &NativeHost,
     expect: Option<&str>,
     between: impl std::future::Future<Output = ()>,
@@ -509,14 +529,12 @@ async fn apply_hub_record_locked(
             return false;
         }
     }
-    server.set_hub_writer(None).await;
-    give_server_reader_from(server, captured).await;
+    held.set_hub_writer(None);
+    give_server_reader_from(server, held, captured);
     between.await;
     match operations.log() {
-        Ok(log) => give_server_key(operations, server, &log).await,
-        Err(_) => {
-            server.set_hub_writer(None).await;
-        }
+        Ok(log) => give_held_server_key(operations, server, held, &log),
+        Err(_) => held.set_hub_writer(None),
     }
     true
 }
@@ -548,12 +566,13 @@ async fn apply_hub_record_locked(
 pub(crate) async fn give_server_reader(server: &ServerHost, host: &NativeHost) {
     let applied =
         scada_host::AppliedHubRead::capture(&host.bootstrap, host.read_keys.as_ref()).map(Arc::new);
-    give_server_reader_from(server, applied).await;
+    give_server_reader_from(server, &server.held().await, applied);
 }
 
 /// [`give_server_reader`] from a copy already taken.
-async fn give_server_reader_from(
+fn give_server_reader_from(
     server: &ServerHost,
+    held: &HeldHost<'_>,
     applied: Option<Arc<scada_host::AppliedHubRead>>,
 ) {
     server.set_applied(applied.clone());
@@ -564,7 +583,7 @@ async fn give_server_reader_from(
         Arc::new(scada_server::RestHubReader::new(client).with_feed(feed))
             as Arc<dyn scada_server::HubReader>
     });
-    server.set_hub_reader(reader).await;
+    held.set_hub_reader(reader);
 }
 
 /// At the start of Runtime (S9b-5b): the terminal that runs the server

@@ -29,12 +29,15 @@
     open,
     host,
     settings,
+    allowed,
     changes,
   }: {
     open: boolean;
     host: ServerHost;
     /** Editor だけが渡す（承認・拒否）。 */
     settings?: ServerSettingsHost;
+    /** 承認してよい人か。拒否は誰でもできる（何も許さない操作）。 */
+    allowed: boolean;
     /** host の変化の知らせの回数。変わると一覧を読み直す。 */
     changes: number;
   } = $props();
@@ -255,6 +258,9 @@
               承認済みです。端末で「一致」が押されると登録されます。
             </p>{/if}
         {/if}
+        {#if !allowed}<p class="notice" role="status" data-pairing-admin>
+            承認できるのは管理者だけです。拒否は、ログインしなくてもできます。
+          </p>{/if}
         {#if decideIssue}<p class="notice" role="alert" data-pairing-issue>
             {decideIssue}
           </p>{/if}
@@ -270,6 +276,7 @@
           <Button
             variant="primary"
             disabled={deciding ||
+              !allowed ||
               !selected ||
               !canApprove(selected, selectedLeft)}
             onclick={() => void decide(true)}

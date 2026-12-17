@@ -20,6 +20,7 @@ mod server_alarm;
 mod server_alarm_apply;
 mod server_alarm_feed;
 mod server_alarm_session;
+mod settings_admin;
 mod tagout;
 
 use app_mode::AppMode;
@@ -177,14 +178,14 @@ async fn stop_read(state: &NativeHost, active: &mut Active) {
 ///
 /// With `admin` the connection changes the Hub: after the waits for the
 /// other locks, that Admin's session is checked and the auth's transition
-/// lock is held until the connection is done (`HubAdmin::run`). A
+/// lock is held until the connection is done (`SettingsAdmin::run`). A
 /// refusal leaves the read and the connection as they are. The lock order:
 /// `alarm_operation`, `active`, then the transition lock.
 async fn reconnect<F, Fut>(
     state: &NativeHost,
     alarm: &alarm::AlarmState,
     gate: &alarm_gate::ProvisionalGateState,
-    admin: Option<hub_apply::HubAdmin<'_>>,
+    admin: Option<settings_admin::SettingsAdmin<'_>>,
     connect: F,
 ) -> Result<HubStatus, String>
 where
@@ -593,6 +594,8 @@ mod operation_tests;
 
 #[cfg(test)]
 mod server_tests;
+#[cfg(test)]
+mod settings_admin_tests;
 #[cfg(test)]
 mod tagout_tests;
 

@@ -19,6 +19,7 @@
  * 短い形・状態・残りの秒だけが来る（乱数・token・鍵・指紋は来ない）。
  */
 
+import { serverSettingsRefusedText } from "./settings-permission";
 import { reasonText, type ServerWriter } from "../../lib/operation";
 import {
   createAlarmServerSettingHost,
@@ -571,8 +572,14 @@ export function modeText(mode: ConnectionMode | null | undefined): string {
   }
 }
 
+/**
+ * server 自身のフェーズ（今の版では常に開発・初期設定）。認証を運用へ移しても
+ * 変わらないので、移行が済んでいないと読まれないように断る。
+ */
 export function phaseText(phase: ServerStatusResponse["phase"]): string {
-  return phase === "operational" ? "運用" : "開発・初期設定";
+  return phase === "operational"
+    ? "運用"
+    : "開発・初期設定（認証の運用への移行とは別です）";
 }
 
 /** 起動からの経過（「1 時間 2 分」など）。 */
@@ -772,6 +779,8 @@ export function operationErrorText(
   operation: "revoke" | "list",
   error: unknown,
 ): string {
+  const refused = serverSettingsRefusedText(error);
+  if (refused) return refused;
   const code = errorCode(error);
   switch (code) {
     case "unreachable":
@@ -813,7 +822,10 @@ const REVOKE_NOT_APPLIED = new Set([
 
 /** 失効の誤りから、失効が効いたかが分からないか（一覧で確かめる）。 */
 export function revokeOutcomeUnknown(error: unknown): boolean {
-  return !REVOKE_NOT_APPLIED.has(errorCode(error));
+  return (
+    serverSettingsRefusedText(error) === null &&
+    !REVOKE_NOT_APPLIED.has(errorCode(error))
+  );
 }
 
 /**
@@ -1082,6 +1094,8 @@ export function browserCaErrorText(
   operation: "export" | "regenerate",
   error: unknown,
 ): string {
+  const refused = serverSettingsRefusedText(error);
+  if (refused) return refused;
   const code = errorCode(error);
   const what =
     operation === "export"
@@ -1106,6 +1120,8 @@ export function lanErrorText(
   operation: "set" | "regenerate",
   error: unknown,
 ): string {
+  const refused = serverSettingsRefusedText(error);
+  if (refused) return refused;
   const code = errorCode(error);
   const nothing =
     operation === "set"

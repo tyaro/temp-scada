@@ -127,7 +127,7 @@ pub use client::{
     AlarmEvents, EventStream, InProcessAlarms, InProcessClient, InProcessEvents, InProcessValues,
     ServerClient, ValueStream,
 };
-pub use core::{ServerConfig, ServerCore, Subscription, DEFAULT_EVENT_CAPACITY};
+pub use core::{ServerConfig, ServerCore, Subscription, TagoutRestoreTurn, DEFAULT_EVENT_CAPACITY};
 pub use cursor::{CursorStep, ResnapshotReason, SubscriptionCursor};
 pub use discover::{
     build_candidates, mdns_browse_starter, rank_addresses, BrowseEvent, BrowseHandle,

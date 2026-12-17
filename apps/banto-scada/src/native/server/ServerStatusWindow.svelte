@@ -73,6 +73,7 @@
     host,
     changes,
     settings,
+    allowed,
     onclose,
     onrefresh,
     focusFallback,
@@ -85,6 +86,8 @@
     /** host の変化の知らせの回数。変わると端末の一覧を読み直す。 */
     changes: number;
     settings?: ServerSettingsHost;
+    /** server の設定を変えてよい人か（初期設定ではログイン不要、運用では管理者）。 */
+    allowed: boolean;
     onclose: () => void;
     onrefresh: () => void;
     focusFallback?: () => HTMLElement | null | undefined;
@@ -380,7 +383,7 @@
           <dd>{server.version}</dd>
           <dt>起動からの経過</dt>
           <dd>{uptimeText(server.uptimeMs)}</dd>
-          <dt>フェーズ</dt>
+          <dt>server のフェーズ</dt>
           <dd>{phaseText(server.phase)}</dd>
           <dt>待ち受け</dt>
           <dd data-server-listen>
@@ -433,6 +436,7 @@
         lan={status.lan}
         phase={server?.phase}
         {settings}
+        {allowed}
         {onrefresh}
       />
       <BrowserAccessSection
@@ -440,12 +444,13 @@
         lan={status.lan}
         operational={server?.phase === "operational"}
         {settings}
+        {allowed}
         {onrefresh}
       />
     {/if}
 
     {#if embedded && settings?.alarmServer}
-      <AlarmServerSection {open} host={settings.alarmServer} />
+      <AlarmServerSection {open} host={settings.alarmServer} {allowed} />
     {/if}
 
     {#if embedded}
@@ -454,7 +459,7 @@
           <BrowserModeSection
             serviceId={server.serviceId}
             change={settings.browserMode}
-            editable={server.phase === "commissioning"}
+            editable={allowed && server.phase === "commissioning"}
           />
         {/key}
       {/if}
@@ -470,11 +475,15 @@
         {open}
         {host}
         {settings}
+        {allowed}
         changes={changes + pairingReloads}
       />
 
       <section class="part" data-server-terminals>
         <h3>登録した端末</h3>
+        {#if settings && !allowed}<p class="detail" data-server-revoke-admin>
+            失効させられるのは管理者だけです。
+          </p>{/if}
         {#if revokeDone}<p class="notice" role="status" data-server-revoke-done>
             「{revokeDone.name}」を{revokeDone.text}
           </p>{/if}
@@ -526,6 +535,7 @@
                       {#if terminal.revokedAtMs == null && confirming !== terminal.id}
                         <button
                           type="button"
+                          disabled={!allowed}
                           onclick={() => {
                             confirming = terminal.id;
                             revokeIssue = null;
@@ -549,7 +559,7 @@
                         <button
                           type="button"
                           class="danger"
-                          disabled={revoking}
+                          disabled={revoking || !allowed}
                           onclick={() => void revoke(terminal.id)}
                           data-server-revoke-yes>失効させる</button
                         >

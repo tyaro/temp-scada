@@ -460,7 +460,7 @@ async fn a_tag_placed_after_the_backup_is_placed_again_before_the_reconciliation
     let result = fx.run(&button("command", 0, json!(true))).await;
     assert_eq!(result.reason.as_deref(), Some(reason::TAG_UNKNOWN));
     fx.server
-        .confirm_tagout_reconciled("現場の札と照合した")
+        .confirm_tagout_reconciled("現場の札と照合した", "chief")
         .unwrap();
 
     // Only the pump is refused, with the tag placed again.

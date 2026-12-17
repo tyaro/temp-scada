@@ -37,7 +37,9 @@ use tokio::sync::{Mutex, Notify};
 
 use crate::alarm::{self, AlarmState};
 use crate::app_mode::{AppMode, Guarded};
+use crate::auth::AuthState;
 use crate::server::ServerHost;
+use crate::settings_admin::SettingsAdmin;
 use crate::NativeHost;
 use scada_host::alarm_service::HELD_ALARM_SERVER_JUDGING;
 
@@ -293,6 +295,13 @@ pub(crate) trait Ports {
     /// The [`ProvisionalGateState::hub_changed`] count when this check
     /// began; a `Release` is not acted on once it moved.
     fn hub_epoch(&self) -> u64;
+    /// Stores the source the Admin asked for; refused, nothing changed.
+    async fn change_source(
+        &self,
+        source: AlarmSource,
+    ) -> Result<AlarmSettingView, Guarded<ServerError>>;
+    /// Puts the source back when the switch is refused: the end of a change
+    /// already permitted, so the login is not asked again.
     async fn set_source(&self, source: AlarmSource) -> Result<AlarmSettingView, ServerError>;
     /// Holds the Engine, then counts its unacked (after the stop).
     /// `None` when it has not judged since the alarm server was confirmed
@@ -349,12 +358,12 @@ pub(crate) async fn switch(
     gate: &mut Gate,
     ports: &impl Ports,
     source: AlarmSource,
-) -> Result<AlarmSettingView, ServerError> {
+) -> Result<AlarmSettingView, Guarded<ServerError>> {
     let from = match ports.setting().await {
         Setting::Stored { source, .. } => Some(source),
         _ => None,
     };
-    let view = ports.set_source(source).await?;
+    let view = ports.change_source(source).await?;
     if source != AlarmSource::AlarmServer || from != Some(AlarmSource::Provisional) {
         check(gate, ports).await;
         return Ok(view);
@@ -368,7 +377,7 @@ pub(crate) async fn switch(
     };
     let back = ports.set_source(AlarmSource::Provisional).await;
     check(gate, ports).await;
-    back?;
+    back.map_err(Guarded::Inner)?;
     let mut refusal = ServerError::new(
         ErrorCode::ProvisionalUnackedRemain,
         match left {
@@ -379,7 +388,7 @@ pub(crate) async fn switch(
         },
     );
     refusal.unacked_count = left;
-    Err(refusal)
+    Err(Guarded::Inner(refusal))
 }
 
 /// Puts the source back to `provisional` after a failed apply (§7 ③):
@@ -388,7 +397,7 @@ pub(crate) async fn switch(
 pub(crate) async fn revert(
     gate: &mut Gate,
     ports: &impl Ports,
-) -> Result<AlarmSettingView, ServerError> {
+) -> Result<AlarmSettingView, Guarded<ServerError>> {
     let read = ports.read().await;
     let found = match &read {
         Ok(AlarmDefinitions {
@@ -404,12 +413,12 @@ pub(crate) async fn revert(
     };
     if let Some(found) = found {
         check(gate, ports).await;
-        return Err(ServerError::new(
+        return Err(Guarded::Inner(ServerError::new(
             ErrorCode::ProvisionalRevertUnconfirmed,
             format!("the alarm server's definitions were not confirmed not applied ({found})"),
-        ));
+        )));
     }
-    let view = ports.set_source(AlarmSource::Provisional).await?;
+    let view = ports.change_source(AlarmSource::Provisional).await?;
     check(gate, ports).await;
     Ok(view)
 }
@@ -523,6 +532,8 @@ pub(crate) fn unless_stale(action: GateAction, stale: bool) -> Option<GateAction
 struct AppPorts<'a, R: Runtime> {
     app: &'a AppHandle<R>,
     hub_epoch: u64,
+    /// The Admin of a switch or a revert; a check has none.
+    admin: Option<&'a SettingsAdmin<'a>>,
 }
 
 impl<'a, R: Runtime> AppPorts<'a, R> {
@@ -531,7 +542,18 @@ impl<'a, R: Runtime> AppPorts<'a, R> {
             .state::<ProvisionalGateState>()
             .hub_epoch
             .load(Ordering::SeqCst);
-        Self { app, hub_epoch }
+        Self {
+            app,
+            hub_epoch,
+            admin: None,
+        }
+    }
+
+    fn changing(app: &'a AppHandle<R>, admin: &'a SettingsAdmin<'a>) -> Self {
+        Self {
+            admin: Some(admin),
+            ..Self::new(app)
+        }
     }
 }
 
@@ -568,6 +590,19 @@ impl<R: Runtime> Ports for AppPorts<'_, R> {
 
     fn hub_epoch(&self) -> u64 {
         self.hub_epoch
+    }
+
+    async fn change_source(
+        &self,
+        source: AlarmSource,
+    ) -> Result<AlarmSettingView, Guarded<ServerError>> {
+        let Some(admin) = self.admin else {
+            return Err(Guarded::Auth("unauthorized".into()));
+        };
+        self.app
+            .state::<ServerHost>()
+            .change_alarm_source(admin, source)
+            .await
     }
 
     async fn set_source(&self, source: AlarmSource) -> Result<AlarmSettingView, ServerError> {
@@ -737,13 +772,14 @@ pub async fn server_alarm_gate_recheck<R: Runtime>(
 }
 
 /// Stores the alarm source with the switch's checks ([`switch`]).
-pub async fn set_source<R: Runtime>(
+pub(crate) async fn set_source<R: Runtime>(
     app: &AppHandle<R>,
+    admin: &SettingsAdmin<'_>,
     source: AlarmSource,
-) -> Result<AlarmSettingView, ServerError> {
+) -> Result<AlarmSettingView, Guarded<ServerError>> {
     let state = app.state::<ProvisionalGateState>();
     let mut gate = state.gate.lock().await;
-    let answer = switch(&mut gate, &AppPorts::new(app), source).await;
+    let answer = switch(&mut gate, &AppPorts::changing(app, admin), source).await;
     publish(app, gate.status());
     answer
 }
@@ -754,13 +790,15 @@ pub async fn set_source<R: Runtime>(
 pub async fn server_alarm_source_revert<R: Runtime>(
     app: AppHandle<R>,
     mode: State<'_, AppMode>,
+    auth: State<'_, AuthState>,
     state: State<'_, ProvisionalGateState>,
 ) -> Result<AlarmSettingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    let admin = SettingsAdmin::server(&auth).await?;
     let mut gate = state.gate.lock().await;
-    let answer = revert(&mut gate, &AppPorts::new(&app)).await;
+    let answer = revert(&mut gate, &AppPorts::changing(&app, &admin)).await;
     publish(&app, gate.status());
-    answer.map_err(Guarded::Inner)
+    answer
 }
 
 #[cfg(test)]
