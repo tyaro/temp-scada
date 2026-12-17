@@ -47,7 +47,25 @@ async function mockNativeHost(page: Page) {
             return id;
           }
           if (command === "plugin:event|unlisten") return null;
+          if (command === "auth_phase")
+            return {
+              phase: "initializing",
+              authDisabled: true,
+              hasAdmin: false,
+            };
+          if (command === "auth_resolve")
+            return {
+              identity: { id: "local", name: "ローカル", role: "admin" },
+              kind: "local",
+              checked: 1,
+              current: 1,
+              stale: false,
+            };
           if (command === "hub_saved_endpoint") return "http://127.0.0.1:8722";
+          if (command === "hub_change_check") {
+            if (host.noAnswer) throw "hub_no_answer";
+            return "permit";
+          }
           if (command === "hub_connect") {
             host.connected = true;
             return { state: "connected", tagCount: 3 };
@@ -215,7 +233,30 @@ test("native shell delivers mock Hub values and retires old IPC sessions", async
   const third = await currentSubscription(page);
   await publish(page, third, "good", 1);
   await expect(number).toHaveAttribute("data-tag-state", "good");
-  await publish(page, third, "unauthorized", 2);
+
+  // #584 review: a Hub that does not answer ends nothing. The same
+  // subscription delivers on, and only the notice tells of the failure.
+  const before = await page.evaluate(() => {
+    const host = (window as any).__nativeReadHost;
+    host.noAnswer = true;
+    return { starts: host.starts.length, stops: host.stops.length };
+  });
+  await page.getByRole("button", { name: "接続", exact: true }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "応答がないため" }),
+  ).toBeVisible();
+  await expect(number).toHaveAttribute("data-tag-state", "good");
+  await expect(hub).toContainText("3 件");
+  await publish(page, third, "bad", 2);
+  await expect(number).toHaveAttribute("data-tag-state", "bad");
+  expect(
+    await page.evaluate(() => {
+      const host = (window as any).__nativeReadHost;
+      host.noAnswer = false;
+      return { starts: host.starts.length, stops: host.stops.length };
+    }),
+  ).toEqual(before);
+  await publish(page, third, "unauthorized", 3);
   await expect(number).toHaveAttribute("data-tag-state", "disconnected");
   await expect(hub).toContainText("要確認");
   await expect(

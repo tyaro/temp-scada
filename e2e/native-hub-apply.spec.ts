@@ -18,6 +18,16 @@ interface Mock {
   holdConnect?: boolean;
   /** The saved record changes just before the apply reaches the server. */
   changeBeforeApply?: boolean;
+  /** In operation: who is signed in. Absent: initial setup, login-free. */
+  role?: "admin" | "editor" | "viewer" | "none";
+  /** The check before a change is refused so; the read must go on. */
+  refuseCheck?: string;
+  /** hub_change_check waits until `__releaseCheck()` is called. */
+  holdCheck?: boolean;
+  /** Who is signed in, for `hub_change_check`'s permit. */
+  person?: string;
+  /** An explicit hub_connect is refused so (the session ended meanwhile). */
+  refuseConnect?: string;
 }
 
 async function open(page: Page, mock: Mock) {
@@ -25,18 +35,29 @@ async function open(page: Page, mock: Mock) {
     const state = { ...initial, version: 0 };
     const calls: string[] = [];
     const args: unknown[] = [];
+    const connects: unknown[] = [];
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
+    let releaseCheck: () => void = () => {};
+    const checked = new Promise<void>((resolve) => (releaseCheck = resolve));
     Object.assign(window, {
       __hubApplyCalls: calls,
       __hubApplyArgs: args,
+      __hubConnectArgs: connects,
       __releaseConnect: () => release(),
+      __releaseCheck: () => releaseCheck(),
+      /** Another Admin takes the session. */
+      __handOver: (person: string) => (state.person = person),
       /** Saves another record, as a Hub tried elsewhere would. */
       __saveOther: (endpoint: string) => {
         state.saved = endpoint;
         state.version++;
       },
     });
+    const session = () =>
+      state.role === "none"
+        ? null
+        : { id: "user", name: "利用者", role: state.role ?? "admin" };
     const view = () => ({
       appliedEndpoint: state.applied,
       savedEndpoint: state.saved,
@@ -46,11 +67,50 @@ async function open(page: Page, mock: Mock) {
     });
     Object.defineProperty(window, "__TAURI_INTERNALS__", {
       value: {
-        invoke: async (command: string, payload?: { savedToken?: string }) => {
+        invoke: async (
+          command: string,
+          payload?: {
+            savedToken?: string;
+            explicitReconnect?: boolean;
+            endpoint?: string;
+            changePermit?: string;
+          },
+        ) => {
           calls.push(command);
+          if (command === "auth_phase")
+            return {
+              phase: state.role ? "operational" : "initializing",
+              authDisabled: !state.role,
+              hasAdmin: false,
+            };
+          if (command === "auth_resolve")
+            return {
+              identity: session(),
+              kind: state.role ? "account" : "local",
+              checked: 1,
+              current: 1,
+              stale: false,
+            };
           if (command === "hub_saved_endpoint") return state.saved;
+          if (command === "hub_change_check") {
+            const asked = `permit-${state.person}-${payload?.endpoint}`;
+            if (state.holdCheck) await checked;
+            if (state.refuseCheck) throw state.refuseCheck;
+            return asked;
+          }
           if (command === "hub_connect") {
             if (state.holdConnect) await held;
+            connects.push(payload);
+            if (
+              payload?.explicitReconnect &&
+              payload.changePermit !==
+                `permit-${state.person}-${payload.endpoint}`
+            )
+              throw "auth_changed";
+            if (payload?.explicitReconnect && state.refuseConnect) {
+              state.role = "none";
+              throw state.refuseConnect;
+            }
             return { state: "offline", cause: "test" };
           }
           if (command === "hub_disconnect") return null;
@@ -301,4 +361,130 @@ test("a read again while the confirmation is open does not change it", async ({
     () => (window as unknown as { __hubApplyArgs: unknown[] }).__hubApplyArgs,
   );
   expect(args).toEqual([{ savedToken: `stamp-${B}-0` }]);
+});
+
+test("in operation only an Admin changes the Hub; others connect with the saved one", async ({
+  page,
+}) => {
+  await open(page, { applied: A, saved: B, key: A, role: "viewer" });
+  const endpoint = page.getByLabel("Hub 接続先");
+  await expect(endpoint).toHaveValue(B);
+  await expect(endpoint).toBeDisabled();
+  await expect(applyButton(page)).toBeDisabled();
+  await expect(page.locator("#hub-key-access")).toContainText(
+    "管理者だけが行えます",
+  );
+  await page.getByRole("button", { name: "接続", exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__hubConnectArgs.map((a: any) => a.explicitReconnect),
+      ),
+    )
+    .toEqual([false, false]);
+});
+
+test("an Admin signed in changes the Hub in operation", async ({ page }) => {
+  await open(page, { applied: A, saved: B, key: A, role: "admin" });
+  await expect(page.getByLabel("Hub 接続先")).toBeEnabled();
+  await expect(applyButton(page)).toBeEnabled();
+});
+
+test("a refused change says why and keeps the connection shown", async ({
+  page,
+}) => {
+  await open(page, {
+    applied: A,
+    saved: B,
+    key: A,
+    role: "admin",
+    refuseConnect: "unauthorized",
+  });
+  const endpoint = page.getByLabel("Hub 接続先");
+  await endpoint.fill("http://hub-c:8722");
+  await page.getByRole("button", { name: "接続", exact: true }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "管理者のログインが必要" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Hub接続: offline / test" }),
+  ).toBeVisible();
+  // The session ended: the field names the saved Hub again.
+  await expect(endpoint).toHaveValue(B);
+  await expect(endpoint).toBeDisabled();
+});
+
+test("a Hub that does not answer leaves the connection and the input", async ({
+  page,
+}) => {
+  await open(page, {
+    applied: A,
+    saved: B,
+    key: A,
+    role: "admin",
+    refuseCheck: "hub_no_answer",
+  });
+  const endpoint = page.getByLabel("Hub 接続先");
+  await endpoint.fill("http://hub-c:8722");
+  await page.getByRole("button", { name: "接続", exact: true }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "応答がないため" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Hub接続: offline / test" }),
+  ).toBeVisible();
+  await expect(endpoint).toHaveValue("http://hub-c:8722");
+  // Only the start of the window connected: the change never began.
+  expect(
+    await page.evaluate(() =>
+      (window as any).__hubConnectArgs.map((a: any) => a.explicitReconnect),
+    ),
+  ).toEqual([false]);
+});
+
+test("a press whose Admin was replaced during the check changes nothing", async ({
+  page,
+}) => {
+  const C = "http://hub-c:8722";
+  await open(page, {
+    applied: A,
+    saved: B,
+    key: A,
+    role: "admin",
+    person: "first",
+    holdCheck: true,
+  });
+  const endpoint = page.getByLabel("Hub 接続先");
+  const connect = page.getByRole("button", { name: "接続", exact: true });
+  await endpoint.fill(C);
+  await connect.click();
+  await expect(connect).toBeDisabled();
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__handOver("second");
+    w.__releaseCheck();
+  });
+  await expect(
+    page.getByRole("alert").filter({ hasText: "途中でログインの状態" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Hub接続: offline / test" }),
+  ).toBeVisible();
+  // The connection went with the first Admin's permit, and only once.
+  const explicit = () =>
+    page.evaluate(() =>
+      (window as any).__hubConnectArgs
+        .filter((a: any) => a.explicitReconnect)
+        .map((a: any) => [a.endpoint, a.changePermit]),
+    );
+  expect(await explicit()).toEqual([[C, `permit-first-${C}`]]);
+  // Pressed again, it is the second Admin's own operation.
+  await connect.click();
+  await expect.poll(explicit).toEqual([
+    [C, `permit-first-${C}`],
+    [C, `permit-second-${C}`],
+  ]);
+  await expect(
+    page.getByRole("alert").filter({ hasText: "途中でログインの状態" }),
+  ).toHaveCount(0);
 });

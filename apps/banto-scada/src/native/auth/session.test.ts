@@ -8,11 +8,13 @@ import {
 } from "./client";
 import {
   AuthSession,
+  canChangeHub,
   canEditSettings,
   canRequestScadaAck,
   canManageUsers,
   canTransition,
   needsAdminAccount,
+  type AuthView,
 } from "./session.svelte";
 
 interface Account {
@@ -266,6 +268,29 @@ describe("AuthSession", () => {
     expect(canTransition(session.view)).toBe(true);
     expect(canManageUsers(session.view)).toBe(true);
     expect(canEditSettings(session.view)).toBe(true);
+  });
+
+  it("offers a Hub change to an Admin only, login-free in initial setup", () => {
+    const view = (
+      phase: "initializing" | "transitioning" | "operational",
+      role: Role | null,
+    ): AuthView => ({
+      status: "ready",
+      phase: { phase, authDisabled: phase === "initializing", hasAdmin: true },
+      session: role && {
+        identity: { id: "x", name: "x" },
+        role,
+        kind: phase === "initializing" ? "local" : "account",
+      },
+    });
+    expect(canChangeHub(view("initializing", "admin"))).toBe(true);
+    expect(canChangeHub(view("operational", "admin"))).toBe(true);
+    expect(canChangeHub(view("operational", null))).toBe(false);
+    expect(canChangeHub(view("operational", "editor"))).toBe(false);
+    expect(canChangeHub(view("operational", "viewer"))).toBe(false);
+    expect(canChangeHub(view("transitioning", "admin"))).toBe(false);
+    expect(canChangeHub({ status: "loading" })).toBe(false);
+    expect(canChangeHub({ status: "unavailable", message: "" })).toBe(false);
   });
 
   it("offers the move only after an administrator is made in user management", async () => {

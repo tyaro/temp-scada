@@ -93,8 +93,39 @@ export function hubApplyConfirmText(view: HubApplyView): string {
   return lines.join("\n");
 }
 
+/**
+ * Hub の変更（接続先の変更・読み用キーの取り直し・運用への適用）を権限で
+ * 断られた理由と、接続先が応答しないので始めなかった理由。どちらも今の接続は
+ * そのまま続く。ほかの理由なら null。
+ */
+export function hubChangeRefusedText(reason: unknown): string | null {
+  switch (reason) {
+    case "unauthorized":
+      return "Hub の変更には、管理者のログインが必要です。変更していません。";
+    case "forbidden":
+      return "Hub を変更できるのは管理者だけです。変更していません。";
+    case "auth_unavailable":
+    case "auth_failed":
+      return "認証の状態を確かめられないため、Hub を変更していません。";
+    case "auth_phase_unavailable":
+      return "運用への移行が終わっていないため、Hub を変更していません。";
+    case "auth_changed":
+      return "操作の途中でログインの状態が変わったため、Hub を変更していません。確かめてから、もう一度操作してください。";
+    case "hub_no_answer":
+      return "入力した接続先から応答がないため、変更していません。今の接続はそのままです。";
+    default:
+      return null;
+  }
+}
+
+/** 管理者でないときに、Hub の接続の窓へ出す案内。 */
+export const HUB_CHANGE_ADMIN_TEXT =
+  "接続先の変更・キーの取り直し・運用への適用は、管理者だけが行えます。「接続」は、保存済みの接続先とキーで接続します。";
+
 /** 適用しなかった理由（命令の答え）。 */
 export function hubApplyReasonText(reason: unknown): string {
+  const refused = hubChangeRefusedText(reason);
+  if (refused) return refused;
   switch (reason) {
     case "no_server":
       return "この端末は server を持たないため、運用に適用できません。";

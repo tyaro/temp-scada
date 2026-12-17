@@ -220,14 +220,37 @@ impl From<UserIdentity> for CreatedUser {
     }
 }
 
-/// Why a change of the operation settings was refused
-/// (`DesktopAuth::with_operation_settings`).
+/// Why a change of the operation settings or of the Hub was refused
+/// (`DesktopAuth::with_operation_settings`, `authorize_hub_change`).
 #[derive(Debug)]
 pub enum SettingsRefusal {
     /// The auth phase is neither `initializing` nor `operational`.
     Phase,
     /// The current session is not an Admin (or the auth could not answer).
     Auth(CommandError),
+    /// An Admin is there, but not the session or the phase the change was
+    /// permitted for ([`HubPermit`]).
+    Changed,
+}
+
+/// The Admin session and the phase a Hub change was permitted for
+/// ([`DesktopAuth::authorize_hub_change`]): the change is made only while
+/// both are the same ([`DesktopAuth::with_hub_change`]).
+#[derive(Debug)]
+pub struct HubPermit {
+    phase: AuthPhase,
+    /// The session slot's generation: any login, logout, role or password
+    /// change advances it.
+    seq: u64,
+}
+
+impl HubPermit {
+    /// The permit as text, the same for the same session and phase of one
+    /// run of the host: ties the commands of one operation of the window
+    /// together. It grants nothing (the session is checked each time).
+    pub fn stamp(&self) -> String {
+        format!("{}:{}", self.phase.as_str(), self.seq)
+    }
 }
 
 /// The desktop auth commands of one host.
@@ -386,6 +409,64 @@ impl DesktopAuth {
         Ok(())
     }
 
+    /// Changing the saved Hub (its endpoint, its read key) or giving the
+    /// saved one to the server is a setting change: Admin only, in
+    /// `initializing` and `operational` only, login-free for the local
+    /// auth-disabled Admin. Connecting with the saved Hub changes nothing
+    /// and is not asked here (monitoring needs no login).
+    ///
+    /// The early check only, before any wait: the lock is released here, so
+    /// the change itself runs in [`Self::with_hub_change`] with the permit
+    /// answered here.
+    pub async fn authorize_hub_change(&self) -> Result<HubPermit, SettingsRefusal> {
+        let guard = self.auth().gate().await;
+        self.settings_admin(guard.phase(), "hub").await
+    }
+
+    /// Run `change` as the Hub change `permit` was given for: checked again
+    /// and run under the transition lock like
+    /// [`Self::with_operation_settings`], and only for the same session and
+    /// phase. Another Admin who logged in meanwhile did not ask for it.
+    pub async fn with_hub_change<F, Fut>(
+        &self,
+        permit: &HubPermit,
+        change: F,
+    ) -> Result<Fut::Output, SettingsRefusal>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future,
+    {
+        let guard = self.auth().gate().await;
+        let now = self.settings_admin(guard.phase(), "hub").await?;
+        if now.phase != permit.phase || now.seq != permit.seq {
+            return Err(SettingsRefusal::Changed);
+        }
+        let done = change().await;
+        drop(guard);
+        Ok(done)
+    }
+
+    /// The current Admin in `phase`; the caller holds the transition lock.
+    async fn settings_admin(
+        &self,
+        phase: AuthPhase,
+        resource: &str,
+    ) -> Result<HubPermit, SettingsRefusal> {
+        if !matches!(phase, AuthPhase::Initializing | AuthPhase::Operational) {
+            return Err(SettingsRefusal::Phase);
+        }
+        let current = self
+            .auth()
+            .auth()
+            .require_role(Role::Admin, resource)
+            .await
+            .map_err(|error| SettingsRefusal::Auth(error.into()))?;
+        Ok(HubPermit {
+            phase,
+            seq: current.seq,
+        })
+    }
+
     /// Run `change` as a change of the operation settings: registering or
     /// deleting the write key, resuming writes (operation design §7). They
     /// are terminal settings, not equipment operations: Admin only,
@@ -407,17 +488,7 @@ impl DesktopAuth {
         Fut: std::future::Future,
     {
         let guard = self.auth().gate().await;
-        if !matches!(
-            guard.phase(),
-            AuthPhase::Initializing | AuthPhase::Operational
-        ) {
-            return Err(SettingsRefusal::Phase);
-        }
-        self.auth()
-            .auth()
-            .require_role(Role::Admin, "operation")
-            .await
-            .map_err(|error| SettingsRefusal::Auth(error.into()))?;
+        self.settings_admin(guard.phase(), "operation").await?;
         let done = change().await;
         drop(guard);
         Ok(done)

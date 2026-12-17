@@ -534,6 +534,100 @@ async fn the_auth_mode_is_not_switched_and_a_lowered_local_role_can_raise_itself
 }
 
 #[tokio::test]
+async fn only_an_admin_changes_the_hub_in_operation() {
+    use crate::desktop_auth::SettingsRefusal;
+    let refused = |result: Result<_, SettingsRefusal>| match result.map(|_| ()).unwrap_err() {
+        SettingsRefusal::Auth(error) => wire(&error),
+        other => panic!("refused for {other:?}"),
+    };
+    // Development / initial setup: login-free.
+    let (_dir, desktop) = first_start().await;
+    desktop.authorize_hub_change().await.unwrap();
+
+    let (_dir, desktop) = operational().await;
+    desktop.authorize_hub_change().await.unwrap();
+    for (name, role) in [("viewer", Role::Viewer), ("editor", Role::Editor)] {
+        desktop
+            .users_create(name, PASSWORD, name, role)
+            .await
+            .unwrap();
+    }
+    desktop.logout().await.unwrap();
+    assert_eq!(
+        refused(desktop.authorize_hub_change().await),
+        wire(&CommandError::from(BantoError::Unauthorized))
+    );
+    for name in ["viewer", "editor"] {
+        login_as(&desktop, name, PASSWORD).await;
+        assert_eq!(
+            refused(desktop.authorize_hub_change().await),
+            wire(&CommandError::from(BantoError::Forbidden)),
+            "{name}"
+        );
+        desktop.logout().await.unwrap();
+    }
+}
+
+/// #584 review: a Hub change is made only for the session and the phase it
+/// was permitted for, not for whichever Admin is there when the waits end.
+#[tokio::test]
+async fn a_hub_permit_is_for_one_session_and_phase() {
+    use crate::desktop_auth::{HubPermit, SettingsRefusal};
+    async fn run(
+        desktop: &crate::desktop_auth::DesktopAuth,
+        permit: &HubPermit,
+    ) -> (bool, Result<(), SettingsRefusal>) {
+        let mut ran = false;
+        let result = desktop
+            .with_hub_change(permit, || async { ran = true })
+            .await;
+        (ran, result)
+    }
+
+    let (_dir, desktop) = operational().await;
+    let permit = desktop.authorize_hub_change().await.unwrap();
+    assert!(matches!(run(&desktop, &permit).await, (true, Ok(()))));
+    // Another Admin takes over; then the first logs in again.
+    desktop
+        .users_create("second", PASSWORD, "second", Role::Admin)
+        .await
+        .unwrap();
+    desktop.logout().await.unwrap();
+    login_as(&desktop, "second", PASSWORD).await;
+    assert!(matches!(
+        run(&desktop, &permit).await,
+        (false, Err(SettingsRefusal::Changed))
+    ));
+    let permit = desktop.authorize_hub_change().await.unwrap();
+    desktop.logout().await.unwrap();
+    assert!(matches!(
+        run(&desktop, &permit).await,
+        (false, Err(SettingsRefusal::Auth(_)))
+    ));
+    login_as(&desktop, "second", PASSWORD).await;
+    assert!(matches!(
+        run(&desktop, &permit).await,
+        (false, Err(SettingsRefusal::Changed))
+    ));
+
+    // Permitted in initial setup, then moved to operation.
+    let (_dir, desktop) = first_start().await;
+    desktop
+        .users_create("chief", PASSWORD, "chief", Role::Admin)
+        .await
+        .unwrap();
+    let permit = desktop.authorize_hub_change().await.unwrap();
+    desktop
+        .transition_to_operational("chief", PASSWORD)
+        .await
+        .unwrap();
+    assert!(matches!(
+        run(&desktop, &permit).await,
+        (false, Err(SettingsRefusal::Changed))
+    ));
+}
+
+#[tokio::test]
 async fn editor_can_ack_but_only_admin_saves_or_changes_alarm_settings() {
     // Development / initial setup: the auth-disabled session is the Admin.
     let (_dir, desktop) = first_start().await;

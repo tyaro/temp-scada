@@ -60,6 +60,7 @@ pub const EDITOR_ONLY: &[&str] = &[
     "server_tagout_restore",
     "server_hub_applied",
     "server_hub_apply",
+    "hub_change_check",
     "server_discover_start",
     "server_discover_list",
     "server_discover_stop",

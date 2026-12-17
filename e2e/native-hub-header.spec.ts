@@ -10,7 +10,22 @@ test("native Hub controls stay in the header and reveal connection details", asy
           command: string,
           args?: { explicitReconnect?: boolean },
         ) => {
+          if (command === "auth_phase")
+            return {
+              phase: "initializing",
+              authDisabled: true,
+              hasAdmin: false,
+            };
+          if (command === "auth_resolve")
+            return {
+              identity: { id: "local", name: "ローカル", role: "admin" },
+              kind: "local",
+              checked: 1,
+              current: 1,
+              stale: false,
+            };
           if (command === "hub_saved_endpoint") return "http://127.0.0.1:8722";
+          if (command === "hub_change_check") return "permit";
           if (command === "hub_connect")
             return {
               state: "offline",

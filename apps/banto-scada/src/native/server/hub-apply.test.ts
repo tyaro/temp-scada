@@ -5,6 +5,7 @@ import {
   hubApplyDiffText,
   hubApplyNeeded,
   hubApplyReasonText,
+  hubChangeRefusedText,
   hubAppliedText,
   writeKeyMissing,
   type HubApplyView,
@@ -68,6 +69,20 @@ describe("hub apply (PR-E2)", () => {
     expect(hubApplyReasonText("no_saved_hub")).toContain("接続先が無い");
     expect(hubApplyReasonText("saved_hub_unreadable")).toContain("読めない");
     expect(hubApplyReasonText("other")).toContain("other");
+    expect(hubApplyReasonText("unauthorized")).toContain(
+      "管理者のログインが必要",
+    );
+  });
+
+  it("names a refusal of a Hub change, and nothing else", () => {
+    expect(hubChangeRefusedText("unauthorized")).toContain("ログイン");
+    expect(hubChangeRefusedText("forbidden")).toContain("管理者だけ");
+    expect(hubChangeRefusedText("auth_unavailable")).toContain("認証の状態");
+    expect(hubChangeRefusedText("auth_phase_unavailable")).toContain("移行");
+    expect(hubChangeRefusedText("auth_changed")).toContain("途中で");
+    expect(hubChangeRefusedText("hub_no_answer")).toContain("応答がない");
+    expect(hubChangeRefusedText("offline")).toBeNull();
+    expect(hubChangeRefusedText(new Error("x"))).toBeNull();
   });
 
   it("calls the commands by name", async () => {
