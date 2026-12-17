@@ -266,6 +266,58 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The way out of a pending switch when the terminal still monitors
+    /// another Project (the gate compares it with the one applied at the
+    /// alarm server).
+    #[tokio::test]
+    async fn a_confirmed_apply_switches_the_monitored_project_while_held_without_starting() {
+        let hub = Hub::new(&[("PLANT.FLAG", "bit")]).await;
+        let dir = std::env::temp_dir().join(format!("alarm-hold-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let service = AlarmService::open(&dir).await.unwrap();
+        service.hold("alarmServer").await.unwrap();
+        let [old, new] = ["old", "new"].map(|name| {
+            let id = uuid::Uuid::now_v7().to_string();
+            let path = dir.join(format!("{name}.json"));
+            std::fs::write(&path, serde_json::to_vec(&project(&id)).unwrap()).unwrap();
+            (id, path)
+        });
+        let apply = |path: std::path::PathBuf, confirmed: Option<String>| {
+            let (service, hub) = (&service, &hub);
+            async move {
+                service
+                    .apply(
+                        &path,
+                        &hub.url,
+                        hub.clients(),
+                        "未ログイン",
+                        &[],
+                        ApplyMode::Explicit {
+                            confirmed_switch_from: confirmed.as_deref(),
+                        },
+                    )
+                    .await
+                    .unwrap()
+            }
+        };
+        apply(old.1, None).await;
+        assert_eq!(service.monitored_project_id().unwrap(), Some(old.0.clone()));
+        assert!(matches!(
+            apply(new.1.clone(), None).await,
+            ApplyResult::SwitchConfirmationRequired { monitored_project_id } if monitored_project_id == old.0
+        ));
+        assert!(matches!(
+            apply(new.1, Some(old.0)).await,
+            ApplyResult::Applied { .. }
+        ));
+        assert_eq!(service.monitored_project_id().unwrap(), Some(new.0));
+        let held = service.snapshot().await.unwrap();
+        assert_eq!(held.status, "alarmServer");
+        assert!(held.engine.is_none());
+        drop(service);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[tokio::test]
     async fn an_engine_held_unconfirmed_keeps_its_unacked_counted_until_the_alarm_server_judges() {
         let hub = Hub::new(&[("PLANT.FLAG", "bit")]).await;
