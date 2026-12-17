@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::recovery::{FenceSource, RetentionFence};
+mod confirmed;
 mod integration;
 mod invalid;
 fn policy() -> RetentionClockPolicy {

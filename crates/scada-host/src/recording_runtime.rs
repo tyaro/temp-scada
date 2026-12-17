@@ -15,7 +15,7 @@ use crate::durable;
 use crate::live_trend::{LiveFeed, LivePump, LIVE_SERIES_LIMIT};
 use banto_tagclient::RestClient;
 use scada_historian::store::evidence::PlanRef;
-use scada_historian::store::query::{CancellationToken, QueryControl, QueryError};
+use scada_historian::store::query::{CancellationToken, HistoryReader, QueryControl, QueryError};
 use scada_historian::store::recording_plan::{RecordingMapping, RecordingPlanState};
 use scada_historian::store::{IdentityDescriptor, SqliteStore, StoreError, StoreIdentity};
 use scada_model::recording_management::{RecordingInspectionRequest, RecordingInspectionResponse};
@@ -34,10 +34,12 @@ use tokio::sync::Mutex;
 mod inspection;
 mod owner;
 mod resume;
+mod retention;
 mod sdk;
 mod setup;
 pub use owner::{ExitOutcome, RebindFailure, StopFailure};
 pub use resume::Reconfigured;
+pub use retention::{RetentionEnd, RetentionRequest, RetentionRun};
 pub use setup::{
     default_retention_policy, SetupFailure, DEFAULT_RETENTION_MS, DEFAULT_RETENTION_POLICY_ID,
     MAX_CLOCK_SKEW_MS,
@@ -294,6 +296,8 @@ struct Ready {
     runs: std::sync::Mutex<inspection::RunRefs>,
     /// The live delivery: the tap of every Supervisor of this store.
     live: std::sync::Arc<LiveFeed>,
+    /// The process exits: a running deletion starts no further job.
+    retention_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 type StatusWatch = tokio::sync::watch::Receiver<
@@ -652,7 +656,22 @@ impl RecordingRuntime {
 /// reader, while the Supervisor is lent to an installed root (its own reader
 /// is the owner's). Waits for a running history query.
 async fn lent_database(ready: &Ready) -> Value {
-    let unavailable = |error: &str| json!({"state": "unavailable", "error": error});
+    match with_history_reader(ready, |reader, control| {
+        reader.recording_resume_state(control)
+    })
+    .await
+    {
+        Ok(state) => inspection::database(&state),
+        Err(error) => json!({"state": "unavailable", "error": error}),
+    }
+}
+
+/// One bounded read with the History host's reader. The error is the
+/// inspection code of the failure.
+async fn with_history_reader<T: Send + 'static>(
+    ready: &Ready,
+    read: impl FnOnce(&mut HistoryReader, &QueryControl) -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, &'static str> {
     // A running `history_query` holds this lock until it joins, so it is
     // waited for, not cancelled. A query left in flight by a caller that
     // went away is joined (it ends by its own deadline), never cancelled
@@ -663,27 +682,24 @@ async fn lent_database(ready: &Ready) -> Value {
         let _ = host.join_query(&stale).await;
     }
     let Ok(mut reader) = host.take_reader() else {
-        return unavailable("readerUnusable");
+        return Err("readerUnusable");
     };
     let Ok(control) = QueryControl::with_timeout(START_READ_TIMEOUT) else {
         *host = HistoryHost::new(reader);
-        return unavailable("internal");
+        return Err("internal");
     };
     match tokio::task::spawn_blocking(move || {
-        let outcome = reader.recording_resume_state(&control);
+        let outcome = read(&mut reader, &control);
         (reader, outcome)
     })
     .await
     {
         Ok((reader, outcome)) => {
             *host = HistoryHost::new(reader);
-            match outcome {
-                Ok(state) => inspection::database(&state),
-                Err(error) => unavailable(inspection::store_error(&error)),
-            }
+            outcome.map_err(|error| inspection::store_error(&error))
         }
         // The reader was lost with the task: history reads stay unavailable.
-        Err(_) => unavailable("readerUnusable"),
+        Err(_) => Err("readerUnusable"),
     }
 }
 
@@ -850,6 +866,7 @@ fn open_locked(data_dir: &Path, deployment_id: &str) -> Result<Ready, &'static s
     supervisor.set_commit_tap(live.clone());
     Ok(Ready {
         live,
+        retention_stop: Default::default(),
         data_dir: data_dir.to_owned(),
         lent: std::sync::Mutex::default(),
         identity,

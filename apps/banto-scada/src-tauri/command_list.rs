@@ -22,6 +22,8 @@ pub const EDITOR_ONLY: &[&str] = &[
     "recording_owner_rebind",
     "recording_resume",
     "recording_stop",
+    "recording_retention_preview",
+    "recording_retention_run",
     "recording_workflow_reserve",
     "recording_workflow_resumption",
     "recording_workflow_lease",

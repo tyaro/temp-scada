@@ -27,6 +27,12 @@ use std::time::Duration;
 /// The default retention (design §8-4): 30 days of elapsed time.
 pub const DEFAULT_RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const DEFAULT_RETENTION_POLICY_ID: &str = "retention:default";
+/// Acceptance tests only (historian-retention-compaction design §5.3): the
+/// retention period in ms that the first setup applies instead of the default.
+/// A DB that has a retention policy already ignores it.
+const TEST_RETENTION_ENV: &str = "SCADA_TEST_RETENTION_MS";
+/// Shown on the screen as a test period.
+pub const TEST_RETENTION_POLICY_ID: &str = "retention:test";
 /// The recorder's bound on the drift between adjacent wall and monotonic
 /// clock readings; a larger step stops the recording.
 pub const MAX_CLOCK_SKEW_MS: u64 = 1000;
@@ -64,6 +70,10 @@ pub enum SetupFailure {
     PlanConflict,
     /// Recording was accepted but stopped before running.
     StartFailed,
+    /// An unfinished deletion of old records must end before recording.
+    RetentionPending,
+    /// The DB does not hold what was confirmed: nothing was deleted.
+    RetentionChanged,
 }
 
 impl SetupFailure {
@@ -83,6 +93,8 @@ impl SetupFailure {
             Self::StoreFailed => "store_failed",
             Self::PlanConflict => "plan_conflict",
             Self::StartFailed => "start_failed",
+            Self::RetentionPending => "retention_pending",
+            Self::RetentionChanged => "retention_changed",
         }
     }
 }
@@ -117,6 +129,20 @@ pub fn default_retention_policy() -> RetentionClockPolicy {
         max_cutoff_advance_ms: 24 * 60 * 60 * 1000,
         initial_cutoff_ceiling_ms: None,
     }
+}
+
+/// The policy of a first setup; `test_ms` is the value of
+/// [`TEST_RETENTION_ENV`]. A value that is not a period keeps the default.
+pub(super) fn first_retention_policy(test_ms: Option<&str>) -> RetentionClockPolicy {
+    let mut policy = default_retention_policy();
+    let test_ms = test_ms.and_then(|v| v.parse::<u32>().ok());
+    if let Some(retain_for_ms) = test_ms.filter(|ms| *ms > 0) {
+        policy.policy_id = TEST_RETENTION_POLICY_ID.into();
+        policy.cutoff_rule = CutoffRule::Elapsed {
+            retain_for_ms: retain_for_ms.into(),
+        };
+    }
+    policy
 }
 
 /// `desired` with its members in `memberId` order, as the store keeps it.
@@ -338,7 +364,7 @@ pub(super) fn save(
     let retention_revision = match found.retention_revision {
         Some(revision) => revision,
         None => {
-            let policy = default_retention_policy();
+            let policy = first_retention_policy(std::env::var(TEST_RETENTION_ENV).ok().as_deref());
             let reference_wall_ms = now_ms();
             let preview = store
                 .preview_retention_policy_application(

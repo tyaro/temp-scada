@@ -22,6 +22,8 @@
     "allow-recording-owner-rebind",
     "allow-recording-resume",
     "allow-recording-stop",
+    "allow-recording-retention-preview",
+    "allow-recording-retention-run",
     "allow-recording-workflow-reserve",
     "allow-recording-workflow-resumption",
     "allow-recording-workflow-lease",

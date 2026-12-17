@@ -3,6 +3,7 @@ pub mod application;
 pub mod clock_guard;
 pub mod coordinator;
 pub mod jobs;
+pub mod overview;
 pub mod policy;
 pub mod preview;
 use rusqlite::{params, Connection, OptionalExtension};

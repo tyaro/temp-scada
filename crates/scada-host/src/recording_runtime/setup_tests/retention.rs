@@ -1,0 +1,152 @@
+//! Deleting old records through the runtime
+//! (historian-retention-compaction design §5.1): only while nothing records,
+//! and an unfinished job keeps recording from starting until it is ended.
+use super::owner::{owned, Owned};
+use super::*;
+use crate::auth_phase::AuthHost;
+use crate::recording_gate::{RecordingGate, NO_RECORDING_RUN};
+use crate::recording_runtime::{RetentionEnd, RetentionRequest, RetentionRun};
+use scada_historian::store::retention::clock_guard::CutoffRule;
+use scada_historian::store::retention::jobs::JobRequest;
+
+async fn run(o: &Owned, request: RetentionRequest) -> Result<RetentionRun, SetupFailure> {
+    let lock = o.auth.gate().await;
+    o.runtime.retention_run(Some(&o.gate), &lock, request).await
+}
+
+async fn resume(o: &Owned) -> Result<&'static str, SetupFailure> {
+    let lock = o.auth.gate().await;
+    o.runtime
+        .resume(Some(&o.gate), &lock, o._hub.client(), o._hub.client())
+        .await
+}
+
+/// The host after a restart; `between` changes the DB while no host runs.
+async fn restart(o: Owned, between: impl FnOnce(&mut SqliteStore)) -> Owned {
+    let lock = o.auth.gate().await;
+    o.runtime
+        .exit(Some(&o.gate), &lock, Duration::from_secs(10))
+        .await;
+    drop(lock);
+    let identity = o.runtime.identity().unwrap().store_identity();
+    let Owned {
+        dir,
+        _hub,
+        project,
+        runtime,
+        gate,
+        auth,
+    } = o;
+    drop((gate, auth, runtime));
+    let mut store = SqliteStore::open_existing(dir.0.join(STORE_DIR), &identity).unwrap();
+    between(&mut store);
+    drop(store);
+    let auth = Arc::new(AuthHost::start(&dir.0).await.unwrap());
+    let gate = Arc::new(RecordingGate::empty(auth.clone(), NO_RECORDING_RUN));
+    let runtime = RecordingRuntime::start(&dir.0, "deployment-a");
+    Owned {
+        dir,
+        _hub,
+        project,
+        runtime,
+        gate,
+        auth,
+    }
+}
+
+#[tokio::test]
+async fn old_records_are_deleted_only_while_nothing_records() {
+    let o = owned().await;
+    wait_points(&o.runtime, &o.project, 1).await;
+    // The preview reads while the recording runs under its root.
+    let seen = o.runtime.retention_preview().await.unwrap();
+    assert_eq!(seen["kind"], "new");
+    assert_eq!(seen["retainForMs"], setup::DEFAULT_RETENTION_MS);
+    assert_eq!(seen["fenceMs"], Value::Null);
+    let cutoff = seen["cutoffMs"].as_i64().unwrap();
+    assert!(seen["oldestMs"].as_i64().unwrap() > cutoff);
+    let request = RetentionRequest::New {
+        confirmed_cutoff_ms: cutoff,
+        expected_fence_ms: None,
+    };
+    assert_eq!(
+        run(&o, request.clone()).await,
+        Err(SetupFailure::NotAllowed)
+    );
+    assert_eq!(o.gate.slot().map(|i| i.generation), Ok(1));
+
+    let lock = o.auth.gate().await;
+    assert_eq!(o.runtime.stop(&o.gate, &lock).await, Ok("joined"));
+    drop(lock);
+    let done = run(&o, request.clone()).await.unwrap();
+    assert_eq!(done.end, RetentionEnd::Completed);
+    assert_eq!((done.deleted_ticks, done.fence_ms), (0, Some(cutoff)));
+    // The same confirmation again: the fence moved.
+    assert_eq!(run(&o, request).await, Err(SetupFailure::RetentionChanged));
+    // The writer is back: the recording starts again and is read again.
+    assert_eq!(resume(&o).await, Ok("running"));
+    wait_points(&o.runtime, &o.project, 1).await;
+}
+
+#[tokio::test]
+async fn an_unfinished_deletion_is_ended_before_recording_again() {
+    let o = owned().await;
+    wait_points(&o.runtime, &o.project, 1).await;
+    let cutoff = setup::now_ms() + 1;
+    let o = restart(o, |store| {
+        store
+            .begin_retention_job(
+                JobRequest {
+                    job_id: "job".into(),
+                    cutoff_ms: cutoff,
+                    expected_cutoff_ms: None,
+                },
+                &setup::control(),
+            )
+            .unwrap();
+    })
+    .await;
+    let seen = o.runtime.retention_preview().await.unwrap();
+    assert_eq!(
+        (&seen["kind"], &seen["jobId"]),
+        (&json!("resume"), &json!("job"))
+    );
+    assert_eq!(seen["cutoffMs"], cutoff);
+    assert!(seen["oldestMs"].as_i64().unwrap() < cutoff);
+
+    assert_eq!(resume(&o).await, Err(SetupFailure::RetentionPending));
+    let new = RetentionRequest::New {
+        confirmed_cutoff_ms: cutoff,
+        expected_fence_ms: None,
+    };
+    assert_eq!(run(&o, new).await, Err(SetupFailure::RetentionChanged));
+    assert_eq!(resume(&o).await, Err(SetupFailure::RetentionPending));
+
+    let end = RetentionRequest::Resume {
+        job_id: "job".into(),
+        cutoff_ms: cutoff,
+    };
+    let done = run(&o, end).await.unwrap();
+    assert_eq!(done.end, RetentionEnd::Completed);
+    assert!(done.deleted_ticks > 0);
+    assert!(!done.job_pending);
+    assert_eq!(resume(&o).await, Ok("running"));
+}
+
+#[test]
+fn a_test_period_applies_only_when_it_is_one() {
+    for kept in [None, Some(""), Some("0"), Some("-5"), Some("1 day")] {
+        assert_eq!(
+            setup::first_retention_policy(kept),
+            default_retention_policy()
+        );
+    }
+    let test = setup::first_retention_policy(Some("60000"));
+    assert_eq!(test.policy_id, setup::TEST_RETENTION_POLICY_ID);
+    assert_eq!(
+        test.cutoff_rule,
+        CutoffRule::Elapsed {
+            retain_for_ms: 60_000
+        }
+    );
+}

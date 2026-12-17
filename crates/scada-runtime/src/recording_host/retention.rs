@@ -149,6 +149,7 @@ impl RecordingHost {
             guard_state: self.retention.guard_state.clone(),
             sample: input.sample,
             candidate_cutoff_ms: input.candidate_cutoff_ms,
+            confirmed_cutoff_ms: None,
             intent: input.intent,
         };
         let mut store = self.store.take().expect("paused writer checked above");

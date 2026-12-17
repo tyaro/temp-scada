@@ -2,8 +2,8 @@
 //! This is a library entry point, not a scheduler or a recorder controller.
 use super::{
     clock_guard::{
-        assess_retention, Assessment, ClockSample, GuardState, InvalidInput, RetentionAction,
-        RetentionClockPolicy,
+        assess_confirmed_retention, assess_retention, Assessment, ClockSample, ConfirmedCutoff,
+        GuardState, InvalidInput, RetentionAction, RetentionClockPolicy,
     },
     jobs::{JobBeginReceipt, JobRequest, JobStepReceipt, JobStepRequest},
 };
@@ -29,6 +29,9 @@ pub struct CoordinatorInput {
     pub sample: ClockSample,
     /// Some for ExplicitCandidate; None for Elapsed, derived from this sample.
     pub candidate_cutoff_ms: Option<i64>,
+    /// The cutoff a person confirmed, for Elapsed only. None keeps the rules
+    /// of an unattended turn (no first cutoff, no long advance).
+    pub confirmed_cutoff_ms: Option<i64>,
     pub intent: CoordinatorIntent,
 }
 
@@ -113,13 +116,36 @@ impl SqliteStore {
                 return report;
             }
         };
-        let assessment = assess_retention(
-            &input.policy,
-            &input.guard_state,
-            &input.sample,
-            input.candidate_cutoff_ms,
-            &recovery,
-        );
+        let assessment = match input.confirmed_cutoff_ms {
+            None => assess_retention(
+                &input.policy,
+                &input.guard_state,
+                &input.sample,
+                input.candidate_cutoff_ms,
+                &recovery,
+            ),
+            Some(_) if input.candidate_cutoff_ms.is_some() => Err(InvalidInput::Cutoff),
+            Some(cutoff_ms) => {
+                // This store is the only writer, so the two reads agree.
+                let oldest_sample_ms = match self.retention_overview(control) {
+                    Ok(overview) => overview.oldest_sample_ms,
+                    Err(error) => {
+                        report.outcome = Err(CoordinatorError::Store(error));
+                        return report;
+                    }
+                };
+                assess_confirmed_retention(
+                    &input.policy,
+                    &input.guard_state,
+                    &input.sample,
+                    ConfirmedCutoff {
+                        cutoff_ms,
+                        oldest_sample_ms,
+                    },
+                    &recovery,
+                )
+            }
+        };
         report.recovery = Some(recovery);
         let assessment = match assessment {
             Ok(assessment) => assessment,

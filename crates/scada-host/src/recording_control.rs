@@ -23,7 +23,8 @@ use crate::auth_phase::PhaseGuard;
 use crate::desktop_auth::{CommandError, DesktopAuth};
 use crate::recording_gate::{CloseCheck, NO_RECORDING_RUN, OWNER_UNAVAILABLE};
 use crate::recording_runtime::{
-    InspectFailure, RebindFailure, RecordingRuntime, SetupFailure, StopFailure,
+    InspectFailure, RebindFailure, RecordingRuntime, RetentionEnd, RetentionRequest, SetupFailure,
+    StopFailure,
 };
 
 /// The audit resource of the recording control commands.
@@ -90,14 +91,82 @@ pub async fn status(
     runtime
         .inspect(request)
         .await
-        .map_err(|failure| match failure {
-            InspectFailure::Unavailable => ControlError::Unavailable(
-                runtime
-                    .unavailable_reason()
-                    .unwrap_or(crate::recording_runtime::STORE_UNAVAILABLE),
-            ),
-            failure => ControlError::Refused(failure.as_str()),
-        })
+        .map_err(|failure| inspect_error(runtime, failure))
+}
+
+fn inspect_error(runtime: &RecordingRuntime, failure: InspectFailure) -> ControlError {
+    match failure {
+        InspectFailure::Unavailable => ControlError::Unavailable(
+            runtime
+                .unavailable_reason()
+                .unwrap_or(crate::recording_runtime::STORE_UNAVAILABLE),
+        ),
+        failure => ControlError::Refused(failure.as_str()),
+    }
+}
+
+/// `recording_retention_preview` (Viewer): what a deletion of old records
+/// would cover now (`{"kind": "new", ...}`), or the unfinished one to end
+/// first (`{"kind": "resume", ...}`). Changes nothing.
+pub async fn retention_preview(
+    auth: &DesktopAuth,
+    runtime: &RecordingRuntime,
+) -> Result<Value, ControlError> {
+    let host = auth.auth();
+    let _lock = host.gate().await;
+    host.auth().require_role(Role::Viewer, RESOURCE).await?;
+    runtime
+        .retention_preview()
+        .await
+        .map_err(|failure| inspect_error(runtime, failure))
+}
+
+/// `recording_retention_run(request)` (Admin): delete what was confirmed on
+/// the preview, while nothing records. Holds the transition lock until it
+/// ends (minutes): no login change or recording operation runs meanwhile.
+/// Answers `{"outcome": "completed" | "remaining" | "failed", "reason",
+/// "deletedTicks", "fenceMs", "jobPending", "elapsedMs"}`;
+/// `retention_changed` deleted nothing. Every accepted call is audited
+/// (`retention_run`).
+pub async fn retention_run(
+    auth: &DesktopAuth,
+    runtime: &RecordingRuntime,
+    request: Value,
+) -> Result<Value, ControlError> {
+    let host = auth.auth();
+    let lock = host.gate().await;
+    let actor = host.auth().require_role(Role::Admin, RESOURCE).await?;
+    if !lock.phase().admits_registry() {
+        return Err(ControlError::Refused("not_allowed"));
+    }
+    let confirmed = serde_json::from_value::<RetentionRequest>(request.clone())
+        .map_err(|_| ControlError::Refused("invalid_request"))?;
+    let result = runtime
+        .retention_run(auth.recording_gate().map(|g| &**g), &lock, confirmed)
+        .await;
+    let (detail, ok) = match &result {
+        Ok(run) => (
+            json!({ "request": request, "result": run.to_json() }),
+            !matches!(run.end, RetentionEnd::Failed(_)),
+        ),
+        Err(failure) => (
+            json!({ "request": request, "error": failure.as_str() }),
+            false,
+        ),
+    };
+    host.auth()
+        .record(
+            actor.session.identity(),
+            "retention_run",
+            RESOURCE,
+            None,
+            Some(detail),
+            if ok { "ok" } else { "failed" },
+        )
+        .await;
+    result
+        .map(|run| run.to_json())
+        .map_err(|failure| setup_error(runtime, failure))
 }
 
 /// `recording_initial_setup(projectJson)` (Admin): the first setup and
@@ -424,15 +493,22 @@ pub fn close_check(auth: Option<&DesktopAuth>) -> CloseCheck {
 
 /// The exit sequence (design §6) within `limit`, under the transition lock
 /// so no registry or control command runs meanwhile. Without a recording
-/// gate or store there is nothing to stop.
+/// gate or store there is nothing to stop. A running deletion of old records
+/// is asked to stop after its current job; past `limit` the process exits
+/// during the job, which is finished after the next start.
 pub async fn exit(
     auth: &DesktopAuth,
     runtime: &RecordingRuntime,
     limit: std::time::Duration,
 ) -> crate::recording_runtime::ExitOutcome {
-    let lock = auth.auth().gate().await;
+    runtime.stop_retention();
+    let started = std::time::Instant::now();
+    let Ok(lock) = tokio::time::timeout(limit, auth.auth().gate()).await else {
+        return crate::recording_runtime::ExitOutcome::Interrupted;
+    };
+    let left = limit.saturating_sub(started.elapsed());
     runtime
-        .exit(auth.recording_gate().map(|gate| &**gate), &lock, limit)
+        .exit(auth.recording_gate().map(|gate| &**gate), &lock, left)
         .await
 }
 
