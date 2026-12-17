@@ -751,6 +751,34 @@ async fn a_lost_confirmation_is_sent_again_by_the_next_read() {
     assert_eq!(keys.names().len(), 1);
 }
 
+/// #587 Codex: the confirmation is not sent again after the permission
+/// ended; the server is told to drop the pairing and registers nothing.
+#[tokio::test]
+async fn a_lost_confirmation_is_not_sent_again_after_the_permission_ended() {
+    let fake = Stateful::new();
+    fake.approved.store(true, Ordering::SeqCst);
+    fake.lose_next_confirm.store(true, Ordering::SeqCst);
+    let url = serve_stateful(&fake).await;
+    let dir = TempDir::new("pairing-lost-confirm-ended");
+    let keys = Arc::new(FakeKeys::default());
+    let pairings = terminal(&dir.0, &keys);
+    let view = pairings
+        .start(&url, "panel-1", None, Arc::new(Ended))
+        .await
+        .unwrap();
+    pairings.confirm(view.attempt).await.unwrap();
+    assert_eq!(fake.count("/confirm"), 1);
+    let ended = pairings.state().await.unwrap();
+    assert_eq!(ended.phase, PairingPhase::Failed);
+    assert_eq!(ended.error.unwrap().code, ErrorCode::PairingNotPermitted);
+    assert_eq!(ended.terminal_id, None);
+    pairings.state().await.unwrap();
+    assert_eq!(fake.count("/confirm"), 1);
+    assert_eq!(fake.count("/cancel"), 1);
+    assert!(!fake.confirmed.load(Ordering::SeqCst));
+    nothing_stored(&dir.0, &keys);
+}
+
 /// #532 P2: a read already under way when the user cancels takes the lock
 /// first and stores the registration; the cancel that follows takes
 /// nothing back and says the pairing is registered (not cancelled), and

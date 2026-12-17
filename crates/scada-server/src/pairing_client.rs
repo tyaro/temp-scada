@@ -404,8 +404,14 @@ impl TerminalPairing {
 
     /// Reads the server's state. A registration (only after the
     /// confirmation) is returned to be stored. A confirmation the server
-    /// has not received (its POST was lost) is sent again.
-    pub async fn poll(&mut self, clock: &PairingClock) -> Option<StoredRegistration> {
+    /// has not received (its POST was lost) is sent again, only while
+    /// `permit` (none for a host without one) stands: otherwise the pairing
+    /// is cancelled on the server too, so it registers nothing.
+    pub async fn poll(
+        &mut self,
+        clock: &PairingClock,
+        permit: Option<&dyn PairingPermit>,
+    ) -> Option<StoredRegistration> {
         if !self.is_open() || self.time_out(clock()).await {
             return None;
         }
@@ -428,6 +434,13 @@ impl TerminalPairing {
             PairingState::AwaitingApproval | PairingState::Approved
         );
         if self.is_open() && self.confirmed && !self.server_confirmed && waiting {
+            if let Some(permit) = permit {
+                if let Err(reason) = permit.check().await {
+                    self.cancel().await;
+                    self.fail(ServerError::new(ErrorCode::PairingNotPermitted, reason));
+                    return None;
+                }
+            }
             let answer = self
                 .http
                 .post::<()>(self.pairing_id, &self.token, "confirm", None)
@@ -734,7 +747,7 @@ impl TerminalPairings {
     pub async fn state(&self) -> Option<PairingView> {
         let mut current = self.current.lock().await;
         let Permitted { pairing, permit } = current.as_mut()?;
-        if let Some(registration) = pairing.poll(&self.clock).await {
+        if let Some(registration) = pairing.poll(&self.clock, Some(permit.as_ref())).await {
             self.keep(pairing, permit.as_ref(), registration).await;
         }
         Some(pairing.view((self.clock)()))
