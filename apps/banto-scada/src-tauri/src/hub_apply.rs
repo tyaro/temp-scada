@@ -71,6 +71,11 @@ pub(crate) struct HubAdmin<'a> {
 }
 
 impl HubAdmin<'_> {
+    /// What `hub_change_check` answers for `endpoint`.
+    fn change_permit(&self, endpoint: &str) -> String {
+        format!("{} {endpoint}", self.permit.stamp())
+    }
+
     /// Run `change` while that Admin's session is still the current one
     /// (`auth_changed` when another took its place), with the transition
     /// lock held until it is done. The caller takes its own locks before.
@@ -95,24 +100,39 @@ pub(crate) const HUB_NO_ANSWER: &str = "hub_no_answer";
 /// `hub_change_check`: whether an explicit `hub_connect` to `endpoint` would
 /// start: the Admin, then whether the endpoint answers (`hub_no_answer`).
 /// The window asks it with its read going on, which it ends only for a
-/// change that starts. It changes nothing; `hub_connect` checks by itself.
+/// change that starts. It changes nothing.
+///
+/// The answer is the `changePermit` of that `hub_connect`: the two commands
+/// are one operation of one person, so the second goes on only for the
+/// session, the phase and the endpoint of the first.
 #[tauri::command]
 pub async fn hub_change_check(
     mode: State<'_, AppMode>,
     auth: State<'_, AuthState>,
     endpoint: String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     mode.require_editor()?;
-    permitted_and_reachable(&auth, &endpoint).await.map(|_| ())
+    let admin = authorize_hub_change(&auth).await?;
+    if !reachable(&endpoint).await {
+        return Err(HUB_NO_ANSWER.to_owned());
+    }
+    Ok(admin.change_permit(&endpoint))
 }
 
-/// The checks before an explicit connection, asked with no lock held; an
-/// endpoint is tried only for an Admin.
-pub(crate) async fn permitted_and_reachable<'a>(
+/// The checks of an explicit `hub_connect`, asked with no lock held: the
+/// Admin, that `permit` is of the same session and endpoint (`auth_changed`
+/// otherwise, or with none), then whether the endpoint answers.
+pub(crate) async fn admit_connection<'a>(
     auth: &'a AuthState,
+    permit: Option<&str>,
     endpoint: &str,
 ) -> Result<HubAdmin<'a>, String> {
     let admin = authorize_hub_change(auth).await?;
+    if permit != Some(admin.change_permit(endpoint).as_str()) {
+        return Err(operation::settings_refusal(
+            scada_host::desktop_auth::SettingsRefusal::Changed,
+        ));
+    }
     if !reachable(endpoint).await {
         return Err(HUB_NO_ANSWER.to_owned());
     }

@@ -34,6 +34,49 @@ fn token(view: &Value) -> String {
         .to_owned()
 }
 
+/// The window's change of the Hub: the check, then the connection with the
+/// permit it answered.
+fn change_hub(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    endpoint: &str,
+) -> Result<Value, Value> {
+    let permit =
+        crate::mode_tests::invoke(webview, "hub_change_check", json!({"endpoint": endpoint}))?;
+    connect_permitted(webview, endpoint, &permit)
+}
+
+fn connect_permitted(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    endpoint: &str,
+    permit: &Value,
+) -> Result<Value, Value> {
+    crate::mode_tests::invoke(
+        webview,
+        "hub_connect",
+        json!({"endpoint": endpoint, "explicitReconnect": true, "changePermit": permit}),
+    )
+}
+
+/// [`change_hub`] without a window.
+async fn connect_explicitly(
+    app: &tauri::App<tauri::test::MockRuntime>,
+    endpoint: &str,
+) -> Result<HubStatus, String> {
+    let permit =
+        crate::hub_apply::hub_change_check(app.state(), app.state(), endpoint.to_owned()).await?;
+    hub_connect(
+        app.state(),
+        app.state(),
+        app.state(),
+        app.state(),
+        app.state(),
+        endpoint.to_owned(),
+        Some(true),
+        Some(permit),
+    )
+    .await
+}
+
 /// `server_hub_apply` with the stamp the window showed.
 fn apply(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
@@ -363,7 +406,12 @@ async fn editor_explicitly_issues_published_keys_and_runtime_never_issues() {
         },
         crate::auth::AuthState::unavailable("test"),
     );
-    let editor_connect = |explicit| {
+    let (editor_ref, endpoint_ref) = (&editor, &endpoint);
+    let editor_connect = |explicit: Option<bool>| async move {
+        let (editor, endpoint) = (editor_ref, endpoint_ref);
+        if explicit == Some(true) {
+            return connect_explicitly(editor, endpoint).await;
+        }
         hub_connect(
             editor.state(),
             editor.state(),
@@ -371,8 +419,10 @@ async fn editor_explicitly_issues_published_keys_and_runtime_never_issues() {
             editor.state(),
             editor.state(),
             endpoint.clone(),
-            explicit,
+            None,
+            None,
         )
+        .await
     };
     let runtime_check = || {
         runtime_hub_connect(
@@ -492,17 +542,7 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
             .send(serde_json::from_str(event.payload()).unwrap())
             .unwrap();
     });
-    let status = hub_connect(
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        hub.url.clone(),
-        Some(true),
-    )
-    .await
-    .unwrap();
+    let status = connect_explicitly(&app, &hub.url).await.unwrap();
     assert!(status.is_connected());
     let project = include_str!("../../../../examples/read-presentation.project.json").to_owned();
     let catalog = hub_catalog(app.state(), app.state(), project.clone())
@@ -614,18 +654,10 @@ async fn real_tauri_commands_and_events_reach_mock_hub_and_clear_denied_values()
             .send(serde_json::from_str(event.payload()).unwrap())
             .unwrap();
     });
-    assert!(hub_connect(
-        restarted.state(),
-        restarted.state(),
-        restarted.state(),
-        restarted.state(),
-        restarted.state(),
-        hub.url.clone(),
-        Some(true),
-    )
-    .await
-    .unwrap()
-    .is_connected());
+    assert!(connect_explicitly(&restarted, &hub.url)
+        .await
+        .unwrap()
+        .is_connected());
     hub_read_start(
         restarted.handle().clone(),
         restarted.state(),
@@ -702,18 +734,10 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         })
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
-    assert!(hub_connect(
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        hub.url.clone(),
-        Some(true),
-    )
-    .await
-    .unwrap()
-    .is_connected());
+    assert!(connect_explicitly(&app, &hub.url)
+        .await
+        .unwrap()
+        .is_connected());
 
     let mut project: Value = serde_json::from_str(include_str!(
         "../../../../examples/read-presentation.project.json"
@@ -755,18 +779,10 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
     ));
     let first = service.snapshot().await.unwrap().engine.unwrap().session;
 
-    assert!(hub_connect(
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        hub.url.clone(),
-        Some(true),
-    )
-    .await
-    .unwrap()
-    .is_connected());
+    assert!(connect_explicitly(&app, &hub.url)
+        .await
+        .unwrap()
+        .is_connected());
     assert_eq!(
         service.snapshot().await.unwrap().engine.unwrap().session,
         first
@@ -779,18 +795,10 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         .unwrap()
         .status
         .is_connected());
-    assert!(hub_connect(
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        hub.url.clone(),
-        Some(true),
-    )
-    .await
-    .unwrap()
-    .is_connected());
+    assert!(connect_explicitly(&app, &hub.url)
+        .await
+        .unwrap()
+        .is_connected());
     let rotated = service.snapshot().await.unwrap().engine.unwrap().session;
     assert_ne!(rotated.id, first.id);
     assert!(rotated.generation > first.generation);
@@ -811,6 +819,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         app.state(),
         record.endpoint,
         Some(false),
+        None,
     )
     .await
     .unwrap()
@@ -818,18 +827,10 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
     assert!(service.snapshot().await.unwrap().engine.is_none());
 
     saved_state.save(&previous_record).unwrap();
-    assert!(hub_connect(
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        app.state(),
-        hub.url.clone(),
-        Some(true),
-    )
-    .await
-    .unwrap()
-    .is_connected());
+    assert!(connect_explicitly(&app, &hub.url)
+        .await
+        .unwrap()
+        .is_connected());
     assert!(service.snapshot().await.unwrap().engine.is_some());
     saved_state.clear().unwrap();
     assert!(!hub_connect(
@@ -840,6 +841,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         app.state(),
         "http://127.0.0.1:1".into(),
         Some(false),
+        None,
     )
     .await
     .unwrap()
@@ -1102,11 +1104,7 @@ fn trying_another_hub_in_editor_keeps_the_server_on_the_applied_hub() {
     let host = app.state::<NativeHost>();
     tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&b.url, KEY.to_owned()))
         .unwrap();
-    let tried = crate::mode_tests::invoke(
-        &webview,
-        "hub_connect",
-        json!({"endpoint": b.url, "explicitReconnect": true}),
-    );
+    let tried = change_hub(&webview, &b.url);
     let connected = tauri::async_runtime::block_on(host.bootstrap.status()).unwrap();
     assert!(connected.is_connected(), "{connected:?}");
     assert_eq!(tried, Ok(serde_json::to_value(connected).unwrap()));
@@ -1214,12 +1212,7 @@ fn an_editor_server_relays_writes_to_the_applied_hub_only() {
     // Editor tries B: the record and the key saved are B's now.
     tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&b.url, KEY.to_owned()))
         .unwrap();
-    crate::mode_tests::invoke(
-        &webview,
-        "hub_connect",
-        json!({"endpoint": b.url, "explicitReconnect": true}),
-    )
-    .unwrap();
+    change_hub(&webview, &b.url).unwrap();
     assert_eq!(host.bootstrap.record().unwrap().unwrap().endpoint, b.url);
     // The writes still go to A, confirmed on A.
     let still = connected_to(&webview, HUB_ID);
@@ -1354,12 +1347,7 @@ fn an_editor_applies_the_saved_hub_on_request() {
     // Editor tries B: saved, not applied. The server stays on A.
     tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&b.url, KEY.to_owned()))
         .unwrap();
-    crate::mode_tests::invoke(
-        &webview,
-        "hub_connect",
-        json!({"endpoint": b.url, "explicitReconnect": true}),
-    )
-    .unwrap();
+    change_hub(&webview, &b.url).unwrap();
     assert_eq!(
         view("saved B"),
         json!({"appliedEndpoint": a.url, "savedEndpoint": b.url, "writeKeyEndpoint": a.url, "savedMatchesApplied": false})
@@ -1443,11 +1431,11 @@ fn changing_the_hub_needs_an_admin_in_operation() {
     let operations = app.state::<operation::OperationState>();
     let server = app.state::<crate::server::ServerHost>();
     let connect = |endpoint: &str, explicit: bool| {
-        crate::mode_tests::invoke(
-            &webview,
-            "hub_connect",
-            json!({"endpoint": endpoint, "explicitReconnect": explicit}),
-        )
+        if explicit {
+            change_hub(&webview, endpoint)
+        } else {
+            crate::mode_tests::invoke(&webview, "hub_connect", json!({"endpoint": endpoint}))
+        }
     };
     tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&a.url, KEY.to_owned()))
         .unwrap();
@@ -1465,6 +1453,7 @@ fn changing_the_hub_needs_an_admin_in_operation() {
     tauri::async_runtime::block_on(async {
         for (name, role) in [
             ("chief", scada_host::auth::Role::Admin),
+            ("second", scada_host::auth::Role::Admin),
             ("viewer", scada_host::auth::Role::Viewer),
         ] {
             desktop
@@ -1509,6 +1498,37 @@ fn changing_the_hub_needs_an_admin_in_operation() {
         Err("auth_unavailable".to_owned())
     );
     tauri::async_runtime::block_on(desktop.login("chief", PASSWORD)).unwrap();
+    // One press of the window is the check and the connection: a permit of
+    // the Admin before, of another endpoint or none at all changes nothing
+    // (#584 review).
+    let check = |endpoint: &str| {
+        crate::mode_tests::invoke(&webview, "hub_change_check", json!({"endpoint": endpoint}))
+            .unwrap()
+    };
+    let before = check(&a.url);
+    let key = host.bootstrap.stored_credential().unwrap();
+    tauri::async_runtime::block_on(async {
+        desktop.logout().await.unwrap();
+        assert!(desktop.login("second", PASSWORD).await.unwrap().success);
+    });
+    let elsewhere = check(&b.url);
+    for (what, permit) in [
+        ("the Admin before", before),
+        ("another endpoint", elsewhere),
+        ("none", Value::Null),
+    ] {
+        assert_eq!(
+            connect_permitted(&webview, &a.url, &permit),
+            Err(json!("auth_changed")),
+            "{what}"
+        );
+        unchanged(what);
+        assert_eq!(host.bootstrap.stored_credential().unwrap(), key, "{what}");
+        assert!(
+            tauri::async_runtime::block_on(host.active.lock()).connected,
+            "{what}"
+        );
+    }
     connect(&b.url, true).unwrap();
     let stamp =
         token(&crate::mode_tests::invoke(&webview, "server_hub_applied", json!({})).unwrap());
@@ -1524,10 +1544,8 @@ fn changing_the_hub_needs_an_admin_in_operation() {
 #[test]
 fn a_hub_that_does_not_answer_leaves_the_read_going() {
     let a = tauri::async_runtime::block_on(MockHub::start_as(HUB_ID, 0.0));
-    let closed = {
-        let listener = tauri::async_runtime::block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
-        format!("http://{}", listener.local_addr().unwrap())
-    };
+    let listener = tauri::async_runtime::block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+    let closed = format!("http://{}", listener.local_addr().unwrap());
     let dir = crate::mode_tests::TempDir::new();
     let (app, webview) = crate::mode_tests::app(&dir, crate::app_mode::AppMode::Editor, "editor");
     let host = app.state::<NativeHost>();
@@ -1541,11 +1559,16 @@ fn a_hub_that_does_not_answer_leaves_the_read_going() {
         active.owner = Some("read-1".to_owned());
         active.pump = Some(tokio::spawn(std::future::pending::<()>()));
     });
+    // It answers the check and is gone by the connection.
+    let permit =
+        crate::mode_tests::invoke(&webview, "hub_change_check", json!({"endpoint": closed}))
+            .unwrap();
+    drop(listener);
     for (command, args) in [
         ("hub_change_check", json!({"endpoint": closed})),
         (
             "hub_connect",
-            json!({"endpoint": closed, "explicitReconnect": true}),
+            json!({"endpoint": closed, "explicitReconnect": true, "changePermit": permit}),
         ),
     ] {
         assert_eq!(
@@ -1638,13 +1661,7 @@ fn a_hub_change_waiting_while_the_admin_loses_the_right_changes_nothing() {
         let held_alarm = tauri::async_runtime::block_on(host.alarm_operation.lock());
         let held_keys = tauri::async_runtime::block_on(operations.hold_key_lock_for_test());
         let (connected, applied) = std::thread::scope(|scope| {
-            let connecting = scope.spawn(|| {
-                crate::mode_tests::invoke(
-                    &webview,
-                    "hub_connect",
-                    json!({"endpoint": a.url, "explicitReconnect": true}),
-                )
-            });
+            let connecting = scope.spawn(|| change_hub(&webview, &a.url));
             let applying = scope.spawn(|| apply(&webview, &stamp));
             std::thread::sleep(Duration::from_millis(500));
             tauri::async_runtime::block_on(async {

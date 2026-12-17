@@ -22,6 +22,10 @@ interface Mock {
   role?: "admin" | "editor" | "viewer" | "none";
   /** The check before a change is refused so; the read must go on. */
   refuseCheck?: string;
+  /** hub_change_check waits until `__releaseCheck()` is called. */
+  holdCheck?: boolean;
+  /** Who is signed in, for `hub_change_check`'s permit. */
+  person?: string;
   /** An explicit hub_connect is refused so (the session ended meanwhile). */
   refuseConnect?: string;
 }
@@ -34,11 +38,16 @@ async function open(page: Page, mock: Mock) {
     const connects: unknown[] = [];
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
+    let releaseCheck: () => void = () => {};
+    const checked = new Promise<void>((resolve) => (releaseCheck = resolve));
     Object.assign(window, {
       __hubApplyCalls: calls,
       __hubApplyArgs: args,
       __hubConnectArgs: connects,
       __releaseConnect: () => release(),
+      __releaseCheck: () => releaseCheck(),
+      /** Another Admin takes the session. */
+      __handOver: (person: string) => (state.person = person),
       /** Saves another record, as a Hub tried elsewhere would. */
       __saveOther: (endpoint: string) => {
         state.saved = endpoint;
@@ -60,7 +69,12 @@ async function open(page: Page, mock: Mock) {
       value: {
         invoke: async (
           command: string,
-          payload?: { savedToken?: string; explicitReconnect?: boolean },
+          payload?: {
+            savedToken?: string;
+            explicitReconnect?: boolean;
+            endpoint?: string;
+            changePermit?: string;
+          },
         ) => {
           calls.push(command);
           if (command === "auth_phase")
@@ -79,12 +93,20 @@ async function open(page: Page, mock: Mock) {
             };
           if (command === "hub_saved_endpoint") return state.saved;
           if (command === "hub_change_check") {
+            const asked = `permit-${state.person}-${payload?.endpoint}`;
+            if (state.holdCheck) await checked;
             if (state.refuseCheck) throw state.refuseCheck;
-            return null;
+            return asked;
           }
           if (command === "hub_connect") {
             if (state.holdConnect) await held;
             connects.push(payload);
+            if (
+              payload?.explicitReconnect &&
+              payload.changePermit !==
+                `permit-${state.person}-${payload.endpoint}`
+            )
+              throw "auth_changed";
             if (payload?.explicitReconnect && state.refuseConnect) {
               state.role = "none";
               throw state.refuseConnect;
@@ -418,4 +440,51 @@ test("a Hub that does not answer leaves the connection and the input", async ({
       (window as any).__hubConnectArgs.map((a: any) => a.explicitReconnect),
     ),
   ).toEqual([false]);
+});
+
+test("a press whose Admin was replaced during the check changes nothing", async ({
+  page,
+}) => {
+  const C = "http://hub-c:8722";
+  await open(page, {
+    applied: A,
+    saved: B,
+    key: A,
+    role: "admin",
+    person: "first",
+    holdCheck: true,
+  });
+  const endpoint = page.getByLabel("Hub 接続先");
+  const connect = page.getByRole("button", { name: "接続", exact: true });
+  await endpoint.fill(C);
+  await connect.click();
+  await expect(connect).toBeDisabled();
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__handOver("second");
+    w.__releaseCheck();
+  });
+  await expect(
+    page.getByRole("alert").filter({ hasText: "途中でログインの状態" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Hub接続: offline / test" }),
+  ).toBeVisible();
+  // The connection went with the first Admin's permit, and only once.
+  const explicit = () =>
+    page.evaluate(() =>
+      (window as any).__hubConnectArgs
+        .filter((a: any) => a.explicitReconnect)
+        .map((a: any) => [a.endpoint, a.changePermit]),
+    );
+  expect(await explicit()).toEqual([[C, `permit-first-${C}`]]);
+  // Pressed again, it is the second Admin's own operation.
+  await connect.click();
+  await expect.poll(explicit).toEqual([
+    [C, `permit-first-${C}`],
+    [C, `permit-second-${C}`],
+  ]);
+  await expect(
+    page.getByRole("alert").filter({ hasText: "途中でログインの状態" }),
+  ).toHaveCount(0);
 });

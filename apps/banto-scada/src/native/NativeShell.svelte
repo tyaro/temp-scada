@@ -177,6 +177,10 @@
     if (busy) return;
     busy = true;
     const before = { sources, status, streamStatus, connected, error };
+    // The operation is for what was pressed: the field may change when the
+    // session does, and the permit ties the two commands to one Admin.
+    const target = endpoint;
+    let changePermit: string | null = null;
     // The try saves a record: no application while it runs (#521 Codex).
     hubApply.beginConnect();
     hubRefusal = "";
@@ -184,7 +188,9 @@
       // The read goes on while the change is checked, and after it when the
       // change does not start (no Admin, nothing answers at the endpoint).
       try {
-        await invoke("hub_change_check", { endpoint });
+        changePermit = await invoke<string>("hub_change_check", {
+          endpoint: target,
+        });
       } catch (reason) {
         hubRefusal =
           hubChangeRefusedText(reason) ??
@@ -210,8 +216,9 @@
     await tick();
     try {
       const result = await invoke<HubStatus>("hub_connect", {
-        endpoint,
+        endpoint: target,
         explicitReconnect,
+        changePermit,
       });
       status =
         result.state === "connected"

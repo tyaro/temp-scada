@@ -25,7 +25,7 @@ test("native Hub controls stay in the header and reveal connection details", asy
               stale: false,
             };
           if (command === "hub_saved_endpoint") return "http://127.0.0.1:8722";
-          if (command === "hub_change_check") return null;
+          if (command === "hub_change_check") return "permit";
           if (command === "hub_connect")
             return {
               state: "offline",

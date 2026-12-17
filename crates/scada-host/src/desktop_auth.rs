@@ -244,6 +244,15 @@ pub struct HubPermit {
     seq: u64,
 }
 
+impl HubPermit {
+    /// The permit as text, the same for the same session and phase of one
+    /// run of the host: ties the commands of one operation of the window
+    /// together. It grants nothing (the session is checked each time).
+    pub fn stamp(&self) -> String {
+        format!("{}:{}", self.phase.as_str(), self.seq)
+    }
+}
+
 /// The desktop auth commands of one host.
 pub struct DesktopAuth {
     host: Host,

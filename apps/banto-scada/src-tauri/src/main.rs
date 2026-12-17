@@ -220,10 +220,13 @@ where
 /// saved Hub and changes nothing, so it needs no login (the start of the
 /// window, a retry). An explicit reconnect may save another endpoint and
 /// issue the read key again: an Admin only, checked before any wait and again
-/// where the Hub is changed ([`reconnect`]). When nothing answers at the
+/// where the Hub is changed ([`reconnect`]). It takes the `changePermit` that
+/// `hub_change_check` answered for the same operation of the window: another
+/// session or endpoint by now is refused (`auth_changed`). When nothing answers at the
 /// endpoint it is refused (`hub_no_answer`) and the connection, the read and
 /// the alarm Engine go on as they are.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn hub_connect(
     mode: State<'_, AppMode>,
     auth: State<'_, AuthState>,
@@ -232,11 +235,12 @@ async fn hub_connect(
     gate: State<'_, alarm_gate::ProvisionalGateState>,
     endpoint: String,
     explicit_reconnect: Option<bool>,
+    change_permit: Option<String>,
 ) -> Result<HubStatus, String> {
     mode.require_editor()?;
     let explicit = explicit_reconnect == Some(true);
     let admin = if explicit {
-        Some(hub_apply::permitted_and_reachable(&auth, &endpoint).await?)
+        Some(hub_apply::admit_connection(&auth, change_permit.as_deref(), &endpoint).await?)
     } else {
         None
     };

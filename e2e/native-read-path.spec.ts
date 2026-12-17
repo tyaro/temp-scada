@@ -64,7 +64,7 @@ async function mockNativeHost(page: Page) {
           if (command === "hub_saved_endpoint") return "http://127.0.0.1:8722";
           if (command === "hub_change_check") {
             if (host.noAnswer) throw "hub_no_answer";
-            return null;
+            return "permit";
           }
           if (command === "hub_connect") {
             host.connected = true;
