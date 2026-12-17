@@ -8,8 +8,10 @@ use crate::app_mode::{AppMode, Guarded};
 use crate::auth::AuthState;
 use crate::runtime::StartupProject;
 use crate::NativeHost;
+use banto_tagclient::RestClient;
 use scada_host::recording_control::{self, ControlError};
 use scada_host::recording_runtime::{ExitOutcome, RecordingRuntime};
+use scada_host::{Bootstrapper, KeyStore};
 use scada_model::Project;
 use serde_json::Value;
 use std::time::Duration;
@@ -17,6 +19,15 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 fn project(project_json: &str) -> Result<Project, ControlError> {
     Project::from_json(project_json).map_err(|_| ControlError::Refused("invalid_project"))
+}
+
+/// The clients of one resolution and the recording that follows it, both
+/// from one reading of the saved Hub: a reconnection saved between two
+/// readings would give them different keys or Hubs. `None` without a saved
+/// Hub or its key.
+fn hub_clients(bootstrap: &Bootstrapper, keys: &dyn KeyStore) -> Option<(RestClient, RestClient)> {
+    let saved = scada_host::AppliedHubRead::capture(bootstrap, keys)?;
+    saved.rest_client().zip(saved.rest_client())
 }
 
 /// The RecordingManagementContext v1 of this host for the Project (Viewer).
@@ -71,8 +82,7 @@ pub async fn recording_initial_setup(
 ) -> Result<Value, Guarded<ControlError>> {
     mode.require_editor()?;
     let project = project(&project_json)?;
-    let client = || native.bootstrap.rest_client().ok().flatten();
-    let clients = client().zip(client());
+    let clients = hub_clients(&native.bootstrap, native.read_keys.as_ref());
     Ok(recording_control::initial_setup(auth.get()?, &runtime, &project, clients).await?)
 }
 
@@ -90,8 +100,7 @@ pub async fn recording_resume(
 ) -> Result<Value, Guarded<ControlError>> {
     mode.require_editor()?;
     let project = project(&project_json)?;
-    let client = || native.bootstrap.rest_client().ok().flatten();
-    let clients = client().zip(client());
+    let clients = hub_clients(&native.bootstrap, native.read_keys.as_ref());
     Ok(recording_control::resume(auth.get()?, &runtime, &project, clients).await?)
 }
 
@@ -163,11 +172,10 @@ pub async fn recording_retention_run(
         return Ok(recording_control::retention_run(auth, &runtime, request, None).await?);
     };
     let project = project(&recording.project_json)?;
-    let client = || native.bootstrap.rest_client().ok().flatten();
     let recording = recording_control::RetentionRecording {
         session_id: &recording.session_id,
         project: &project,
-        clients: &|| client().zip(client()),
+        clients: &|| hub_clients(&native.bootstrap, native.read_keys.as_ref()),
     };
     Ok(recording_control::retention_run(auth, &runtime, request, Some(recording)).await?)
 }
@@ -207,4 +215,49 @@ pub async fn exit<R: Runtime>(app: &AppHandle<R>) -> Option<ExitOutcome> {
     let runtime = app.state::<RecordingRuntime>();
     let auth = auth.get().ok()?;
     Some(recording_control::exit(auth, &runtime, EXIT_LIMIT).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use banto_hub_bootstrap::state::memory::{MemoryKeyStore, MemoryState};
+    use banto_hub_bootstrap::state::{BootstrapState, HubRecord};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// Counts the readings of the key.
+    struct Counted(MemoryKeyStore, AtomicUsize);
+
+    impl KeyStore for Counted {
+        fn get(&self, account: &str) -> banto_hub_bootstrap::Result<Option<String>> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            self.0.get(account)
+        }
+        fn set(&self, account: &str, secret: &str) -> banto_hub_bootstrap::Result<()> {
+            self.0.set(account, secret)
+        }
+        fn delete(&self, account: &str) -> banto_hub_bootstrap::Result<()> {
+            self.0.delete(account)
+        }
+    }
+
+    #[test]
+    fn both_clients_come_from_one_reading_of_the_saved_hub() {
+        let keys = Arc::new(Counted(MemoryKeyStore::new(), AtomicUsize::new(0)));
+        let state = Arc::new(MemoryState::new());
+        let bootstrap = Bootstrapper::new("temp-scada", "t", keys.clone(), state.clone());
+        assert!(hub_clients(&bootstrap, keys.as_ref()).is_none());
+        let record = HubRecord {
+            endpoint: "http://127.0.0.1:1".to_owned(),
+            installation_id: "t".to_owned(),
+            keyring_account: "hub:t".to_owned(),
+            ..HubRecord::default()
+        };
+        state.save(&record).unwrap();
+        assert!(hub_clients(&bootstrap, keys.as_ref()).is_none());
+        keys.set(&record.keyring_account, "bh_test_only").unwrap();
+        keys.1.store(0, Ordering::SeqCst);
+        assert!(hub_clients(&bootstrap, keys.as_ref()).is_some());
+        assert_eq!(keys.1.load(Ordering::SeqCst), 1);
+    }
 }
