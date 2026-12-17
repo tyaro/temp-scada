@@ -778,7 +778,7 @@ DBの適用設定・最新activation／session、別時点のHost、保持／回
 
 ## 記録の開始・停止・再開（デスクトップ版）
 
-デスクトップ版は、Projectの記録希望設定に従ってHubのタグを周期で読み、アプリのdata dir（Windowsでは`%LOCALAPPDATA%\temp-scada`）の`historian\`と`historian-store.json`へ記録します。保持方針は経過30日です。操作はAdmin（認証無効モードを含む）だけで、照会はViewer以上で使えます。各操作の前に「記録管理状態」で「状態を照会」してください。
+デスクトップ版は、Projectの記録希望設定に従ってHubのタグを周期で読み、アプリのdata dir（Windowsでは`%LOCALAPPDATA%\temp-scada`）の`historian\`と`historian-store.json`へ記録します。保持方針は経過30日です。操作はAdmin（認証無効モードを含む）だけで、照会はViewer以上で使えます。各操作の前に「記録管理状態」で「状態を照会」してください。起動・終了・復旧・更新の順番は[運用手順書](operations-runbook.md)にまとめています。
 
 2026-12-17 より前の版から更新するときは、新しい版を初めて開く前に、アプリを止めて`historian\`と`historian-store.json`を控えてください。開くと記録DBの形式が上がり、前の版では開けなくなります。[手順と戻し方](../design/runtime/historian-retention-compaction.md#35-形式-7-から)
 
