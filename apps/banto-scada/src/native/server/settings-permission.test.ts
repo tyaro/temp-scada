@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { alarmSettingErrorText } from "./alarm-server-setting";
 import { pairingErrorText } from "./pairing-approval";
+import { requestErrorText } from "./pairing-request";
 import {
   browserCaErrorText,
   lanErrorText,
   operationErrorText,
   revokeOutcomeUnknown,
+  settingErrorText,
 } from "./server-status";
 import {
   serverSettingsRefusedText,
@@ -19,6 +21,10 @@ const REASONS = [
   "auth_failed",
   "auth_phase_unavailable",
   "auth_changed",
+  "recovery_server_answers",
+  "recovery_unclear",
+  "recovery_not_shared",
+  "recovery_credentials",
 ];
 
 describe("server の設定の権限", () => {
@@ -31,9 +37,20 @@ describe("server の設定の権限", () => {
       expect(pairingErrorText("approve", reason)).toBe(text);
       expect(operationErrorText("revoke", reason)).toBe(text);
       expect(alarmSettingErrorText(reason)).toBe(text);
+      expect(settingErrorText(reason)).toBe(text);
+      expect(requestErrorText(reason)).toBe(text);
       // 失効は始まっていないので、一覧で確かめ直さない。
       expect(revokeOutcomeUnknown(reason)).toBe(false);
     }
+  });
+
+  it("途中で権限を失った登録は、失効する端末を出す", () => {
+    expect(
+      requestErrorText({
+        code: "pairing_not_permitted",
+        terminalId: "0190a0b0-0000-7000-8000-0000000012ef",
+      }),
+    ).toContain("server で端末 000012ef を失効");
   });
 
   it("server 自身の誤りは権限の理由にしない", () => {

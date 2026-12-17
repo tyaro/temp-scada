@@ -19,7 +19,10 @@
  * 短い形・状態・残りの秒だけが来る（乱数・token・鍵・指紋は来ない）。
  */
 
-import { serverSettingsRefusedText } from "./settings-permission";
+import {
+  serverSettingsRefusedText,
+  type Recovery,
+} from "./settings-permission";
 import { reasonText, type ServerWriter } from "../../lib/operation";
 import {
   createAlarmServerSettingHost,
@@ -258,7 +261,11 @@ export interface ServerSettingsHost {
    * `terminalId`、無ければ null）。今の保存が別の端末の id を指していれば（承認の
    * 登録が保存した）、host は `saved_setting_changed` で断り何も書かない（#532 Codex）。
    */
-  set(setting: ConnectionSetting, readFrom: string | null): Promise<void>;
+  set(
+    setting: ConnectionSetting,
+    readFrom: string | null,
+    recovery?: Recovery,
+  ): Promise<void>;
   /**
    * 登録した端末を失効させる（server の端末）。記録（`terminal-log.db`）が
    * 使えなくても失効は効き、`logged: false` で答える（#527 オーナー。
@@ -354,7 +361,7 @@ export interface PairingSnapshot {
 /** 申し込みの命令（Editor だけ）。 */
 export interface PairingHost {
   /** `url` の server に `name` で申し込む。開いている申し込みは先に中止する。 */
-  start(url: string, name: string): Promise<PairingView>;
+  start(url: string, name: string, recovery?: Recovery): Promise<PairingView>;
   /** server の状態を読む（1 秒ごと）。 */
   state(): Promise<PairingSnapshot>;
   /**
@@ -378,8 +385,12 @@ export type PairingCancelOutcome =
 
 export function createPairingHost(invoke: Invoke): PairingHost {
   return {
-    start: (url, name) =>
-      invoke<PairingView>("server_pairing_start", { url, name }),
+    start: (url, name, recovery) =>
+      invoke<PairingView>("server_pairing_start", {
+        url,
+        name,
+        ...(recovery ? { recovery } : {}),
+      }),
     state: () => invoke<PairingSnapshot>("server_pairing_state"),
     confirm: (attempt) =>
       invoke<PairingView>("server_pairing_confirm", { attempt }),
@@ -417,10 +428,11 @@ export function createServerSettingsHost(
 ): ServerSettingsHost {
   return {
     get: () => invoke<ConnectionSettingView>("server_connection_get"),
-    set: async (setting, readFrom) => {
+    set: async (setting, readFrom, recovery) => {
       await invoke("server_connection_set", {
         setting,
         expectedTerminalId: readFrom,
+        ...(recovery ? { recovery } : {}),
       });
     },
     revoke: (id) => invoke<Revocation>("server_terminal_revoke", { id }),
@@ -743,6 +755,8 @@ export function savedSettingChanged(error: unknown): boolean {
 
 /** `server_connection_set`・`server_connection_get` の誤りの文。 */
 export function settingErrorText(error: unknown): string {
+  const refused = serverSettingsRefusedText(error);
+  if (refused) return refused;
   const code = errorCode(error);
   switch (code) {
     case "invalid_setting":

@@ -170,7 +170,8 @@ pub use pairing::{
     PAIRING_LOCKOUT_FAILURES, PAIRING_LOCKOUT_WINDOW, PAIRING_PROTO, PAIRING_RETENTION,
 };
 pub use pairing_client::{
-    PairingCancel, PairingClock, PairingPhase, PairingView, TerminalPairing, TerminalPairings,
+    PairingCancel, PairingClock, PairingPermit, PairingPhase, PairingView, PermitFuture,
+    TerminalPairing, TerminalPairings,
 };
 pub use pairing_keys::{short_id, NewRegistration, PairingStorage, KEY_NOTE_FILE};
 pub use profile::{default_profile_dir, ServerProfile, SERVICE_FILE};

@@ -21,6 +21,10 @@ import {
   type PairingServerState,
   type PairingView,
 } from "./server-status";
+import {
+  serverSettingsRefusedText,
+  type Recovery,
+} from "./settings-permission";
 
 /** 読み直しの間隔（host の `state` は server の状態を読み、届いた登録を保存する）。 */
 export const PAIRING_POLL_MS = 1000;
@@ -160,6 +164,8 @@ export function requestErrorText(
   error: unknown,
   serverState?: PairingServerState,
 ): string {
+  const refused = serverSettingsRefusedText(error);
+  if (refused) return refused;
   const code = errorCode(error);
   const terminal = terminalOf(error);
   switch (code) {
@@ -177,6 +183,10 @@ export function requestErrorText(
       if (serverState === "cancelled")
         return `server の側でこの申し込みが中止されました。${AGAIN}`;
       return `この申し込みはもうありません（差し替わったか、中止されました）。${AGAIN}`;
+    case "pairing_not_permitted":
+      return terminal
+        ? `申し込みの途中でログインの状態が変わったため、登録を保存しませんでした。server で端末 ${terminal} を失効してから申し込み直してください。`
+        : `申し込みの途中でログインの状態が変わったため、登録を保存しませんでした。${AGAIN}`;
     case "pairing_locked": {
       const secs = errorField(error, "retryAfterSecs");
       const wait =
@@ -411,7 +421,7 @@ export class PairingRequest {
     }
   }
 
-  async start(url: string, name: string): Promise<void> {
+  async start(url: string, name: string, recovery?: Recovery): Promise<void> {
     if (this.#state.starting) return;
     const issue = requestInputIssue(url, name);
     if (issue) {
@@ -430,7 +440,7 @@ export class PairingRequest {
       issue: null,
     });
     try {
-      const view = await this.host.start(url.trim(), name.trim());
+      const view = await this.host.start(url.trim(), name.trim(), recovery);
       if (win !== this.#window) {
         // 閉じた後に始まった申し込みは中止する（読み直す画面が無い）。
         this.host.cancel(view.attempt).catch(() => {});

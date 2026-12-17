@@ -23,8 +23,11 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ErrorCode, ServerError};
+use crate::http_client::HttpClient;
 use crate::ids::{ServiceId, TerminalId};
-use crate::launch::{read_connection_setting, save_connection_setting, ConnectionSetting};
+use crate::launch::{
+    read_connection_setting, save_connection_setting, ConnectionSetting, SharedTarget,
+};
 use crate::link::{KeyName, SharedKeys, StoredRegistration, TerminalKeyStore};
 use crate::tls::CertificateFingerprint;
 
@@ -124,6 +127,41 @@ impl PairingStorage {
     pub async fn store(&self, new: &NewRegistration) -> Result<(), ServerError> {
         let _guard = self.lock.lock().await;
         store_until(&self.dir, self.keys.as_ref(), new, self.stop)
+    }
+
+    /// The client of the stored registration, to ask its server something
+    /// now: `None` for a local setting, `not_registered` without its key,
+    /// `setting_corrupt` / `setting_missing` when the setting or the key
+    /// cannot be read. It makes no request itself.
+    pub async fn registered_client(&self) -> Result<Option<HttpClient>, ServerError> {
+        let _guard = self.lock.lock().await;
+        let setting = read_connection_setting(&self.dir)?.unwrap_or_default();
+        let name = setting.key_name();
+        let ConnectionSetting::Shared {
+            url,
+            service_id,
+            certificate_fingerprint,
+            ..
+        } = setting
+        else {
+            return Ok(None);
+        };
+        let key = match &name {
+            Some(name) => self.keys.get(name)?,
+            None => None,
+        }
+        .ok_or_else(|| {
+            ServerError::new(
+                ErrorCode::NotRegistered,
+                "this terminal has no key for the server of its connection setting",
+            )
+        })?;
+        let target = SharedTarget {
+            url,
+            service_id,
+            certificate_fingerprint,
+        };
+        Ok(Some(HttpClient::new(&target)?.with_key(key.terminal_key)))
     }
 
     /// Stores a setting typed by hand (`server_connection_set`), under the

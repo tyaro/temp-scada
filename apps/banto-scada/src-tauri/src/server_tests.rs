@@ -3,7 +3,7 @@
 //! terminal embeds nothing and is not connected, and a saved setting takes
 //! effect only at the next start.
 use crate::app_mode::AppMode;
-use crate::mode_tests::{app, app_with_keys, invoke, runtime_mode, TempDir};
+use crate::mode_tests::{app, app_with_auth_in, app_with_keys, invoke, runtime_mode, TempDir};
 use crate::server::ServerHost;
 use serde_json::{json, Value};
 use std::sync::mpsc;
@@ -139,9 +139,17 @@ fn a_shared_terminal_that_lost_its_setting_embeds_nothing_until_it_is_stored_aga
         assert!(status.get("server").is_none(), "{label}");
     }
 
-    // Stored again explicitly in Editor: the next start follows it.
+    // Stored again explicitly in Editor: the next start follows it. Saving
+    // asks the auth, whose files the first app still holds in this process.
     {
-        let (_app, webview) = app(&dir, AppMode::Editor, "editor");
+        let auth_dir = TempDir::new();
+        let (_app, webview) = app_with_auth_in(
+            &dir,
+            &auth_dir.0,
+            AppMode::Editor,
+            "editor",
+            std::sync::Arc::new(scada_server::MemoryKeyStore::default()),
+        );
         let view = invoke(&webview, "server_connection_get", json!({})).unwrap();
         assert_eq!(view["error"]["code"], json!("setting_missing"));
         assert_eq!(

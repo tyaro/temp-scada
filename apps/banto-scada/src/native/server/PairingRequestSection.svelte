@@ -19,8 +19,10 @@
     serverStateText,
     unfinishedText,
     type RequestState,
+    requestInputIssue,
   } from "./pairing-request";
   import { MAX_TERMINAL_NAME_CHARS, type PairingHost } from "./server-status";
+  import type { Recovery } from "./settings-permission";
 
   /**
    * 共有の端末の承認の申し込み（段階 3 A4、設計 §5.4.5・§5.4.7）。探索の候補か手入力の
@@ -33,6 +35,8 @@
     host,
     url,
     disabled = false,
+    allowed,
+    takeRecovery,
     onregistered,
     onholding,
   }: {
@@ -41,6 +45,10 @@
     /** 接続の設定の URL の欄（探索の候補を選ぶと入る）。 */
     url: string;
     disabled?: boolean;
+    /** 申し込んでよいか（管理者か、この端末の管理者の確認を入れてある）。 */
+    allowed: boolean;
+    /** 入れてある確認を 1 回分だけ取り出す（欄のパスワードは消える）。 */
+    takeRecovery: () => Recovery | undefined;
     /** 登録（鍵と設定の保存）が済んだ。設定を読み直す。 */
     onregistered: () => void;
     /** 手での保存を止めるか（申し込みの間。#532 Codex）が変わった。 */
@@ -142,8 +150,14 @@
   <div class="actions">
     <Button
       variant="secondary"
-      disabled={disabled || current?.starting || current?.acting}
-      onclick={() => void request.start(url, name)}
+      disabled={disabled || !allowed || current?.starting || current?.acting}
+      onclick={() => {
+        // 入力の誤りでは確認を使わない（パスワードを消さない）。
+        const recovery = requestInputIssue(url, name)
+          ? undefined
+          : takeRecovery();
+        void request.start(url, name, recovery);
+      }}
       data-pairing-request-start
       >{shown || current?.cancelled || current?.replaced
         ? "申し込み直す"

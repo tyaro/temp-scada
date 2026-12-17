@@ -264,6 +264,26 @@ impl SettingsPermit {
     }
 }
 
+/// A local administrator whose name and password were checked for one change
+/// of a shared terminal's connection ([`DesktopAuth::confirm_local_admin`]).
+/// It is no session: nothing else accepts it.
+#[derive(Debug)]
+pub struct LocalAdminPermit {
+    admin: UserIdentity,
+}
+
+/// Why a local administrator was not confirmed.
+#[derive(Debug)]
+pub enum LocalAdminRefusal {
+    /// The auth phase is not `operational`.
+    Phase,
+    /// The credentials are wrong, the account is disabled or not an Admin
+    /// (one answer, so it does not tell which).
+    Credentials,
+    /// The auth DB could not answer.
+    Auth(CommandError),
+}
+
 /// The desktop auth commands of one host.
 pub struct DesktopAuth {
     host: Host,
@@ -457,6 +477,88 @@ impl DesktopAuth {
         let guard = self.auth().gate().await;
         let now = self.settings_admin(guard.phase(), permit.resource).await?;
         if now.phase != permit.phase || now.seq != permit.seq {
+            return Err(SettingsRefusal::Changed);
+        }
+        let done = change().await;
+        drop(guard);
+        Ok(done)
+    }
+
+    /// Checks the name and password of an Admin of this terminal's own auth
+    /// DB, for one change of a shared terminal's connection while its server
+    /// cannot log anyone in (server-settings-permission design §4). Opens no
+    /// session, also when the login is the shared identity's. The caller has
+    /// asked the server first. Recorded in the audit log either way.
+    pub async fn confirm_local_admin(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> Result<LocalAdminPermit, LocalAdminRefusal> {
+        let failed = |error: BantoError| LocalAdminRefusal::Auth(error.into());
+        if self.auth().gate().await.phase() != AuthPhase::Operational {
+            return Err(LocalAdminRefusal::Phase);
+        }
+        let auth = self.auth().auth();
+        // Not under the transition lock: hashing the password takes a while.
+        let found = auth
+            .users()
+            .verify(username, password)
+            .await
+            .map_err(failed)?;
+        match found {
+            Some(admin) if admin.role == Role::Admin => {
+                auth.record_ok(&admin, "connection_recovery", "server", None, None)
+                    .await;
+                Ok(LocalAdminPermit { admin })
+            }
+            Some(other) => {
+                auth.record(
+                    &other,
+                    "connection_recovery",
+                    "server",
+                    None,
+                    None,
+                    "denied",
+                )
+                .await;
+                Err(LocalAdminRefusal::Credentials)
+            }
+            None => {
+                auth.record_failed_login(username).await;
+                Err(LocalAdminRefusal::Credentials)
+            }
+        }
+    }
+
+    /// Run `change` as the change `permit` was confirmed for, under the
+    /// transition lock: only in operation and while that account is still
+    /// the same enabled Admin with the same password.
+    pub async fn with_local_admin_change<F, Fut>(
+        &self,
+        permit: &LocalAdminPermit,
+        change: F,
+    ) -> Result<Fut::Output, SettingsRefusal>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future,
+    {
+        let guard = self.auth().gate().await;
+        if guard.phase() != AuthPhase::Operational {
+            return Err(SettingsRefusal::Phase);
+        }
+        let now = self
+            .auth()
+            .auth()
+            .users()
+            .get_by_username(&permit.admin.username)
+            .await
+            .map_err(|error| SettingsRefusal::Auth(error.into()))?;
+        let same = now.is_some_and(|now| {
+            now.id == permit.admin.id
+                && now.auth_epoch == permit.admin.auth_epoch
+                && now.role == Role::Admin
+        });
+        if !same {
             return Err(SettingsRefusal::Changed);
         }
         let done = change().await;

@@ -5,6 +5,7 @@ mod app_mode;
 mod auth;
 mod buzzer;
 mod close;
+mod connection_admin;
 mod control;
 mod discover;
 mod firewall;

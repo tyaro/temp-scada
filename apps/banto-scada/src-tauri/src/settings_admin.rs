@@ -49,6 +49,11 @@ impl<'a> SettingsAdmin<'a> {
         Ok(Self { auth, permit })
     }
 
+    /// The permit alone, for a change that outlives this borrow of the auth.
+    pub(crate) fn into_permit(self) -> SettingsPermit {
+        self.permit
+    }
+
     /// The same text for the same session and phase of one run of the host.
     pub(crate) fn stamp(&self) -> String {
         self.permit.stamp()

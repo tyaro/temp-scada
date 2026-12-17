@@ -55,6 +55,20 @@ async function mockHost(
               case "plugin:event|listen":
               case "plugin:event|unlisten":
                 return null;
+              case "auth_phase":
+                return {
+                  phase: "initializing",
+                  authDisabled: true,
+                  hasAdmin: false,
+                };
+              case "auth_resolve":
+                return {
+                  identity: { id: "local", name: "local", role: "admin" },
+                  kind: "local",
+                  checked: 1,
+                  current: 1,
+                  stale: false,
+                };
               case "server_terminals":
               case "server_pairings":
                 return [];

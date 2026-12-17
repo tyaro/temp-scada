@@ -431,19 +431,24 @@ impl HostAuth {
             return Ok(Verified::Refused(LoginOutcome::AuthDisabled));
         }
         let Some(identity) = verified else {
-            let bounded = bound_username_for_audit(username);
-            self.audit
-                .record(AuditEntry {
-                    actor_username: Some(&bounded),
-                    ..AuditEntry::by(None, "tauri", "login_failed", "auth", None, None, "failed")
-                })
-                .await;
+            self.record_failed_login(username).await;
             return Ok(Verified::Refused(LoginOutcome::InvalidCredentials));
         };
         Ok(Verified::Account {
             identity: DesktopSession::Account(identity),
             seq_at_entry,
         })
+    }
+
+    /// Record credentials that were refused, best effort.
+    pub(crate) async fn record_failed_login(&self, username: &str) {
+        let bounded = bound_username_for_audit(username);
+        self.audit
+            .record(AuditEntry {
+                actor_username: Some(&bounded),
+                ..AuditEntry::by(None, "tauri", "login_failed", "auth", None, None, "failed")
+            })
+            .await;
     }
 
     /// The second half of [`Self::login`]: install what

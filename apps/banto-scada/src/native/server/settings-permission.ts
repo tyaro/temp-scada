@@ -18,11 +18,28 @@ const REFUSED: Record<string, string> = {
     "運用への移行が終わっていないため、変更していません。",
   auth_changed:
     "操作の途中でログインの状態が変わったため、変更していません。確かめてから、もう一度操作してください。",
+  recovery_server_answers:
+    "接続先の server は、この端末の登録を受け付けています。この端末の管理者の確認では変えられません。管理者でログインしてください（ログインできないときは、アプリを起動し直すか、server か Hub の状態を確かめてください）。変更していません。",
+  recovery_unclear:
+    "接続が壊れているのかを確かめられないため、変更していません。server の状態を確かめてから、もう一度操作してください。",
+  recovery_not_shared:
+    "server を動かす端末では、この端末の管理者の確認では変えられません。管理者でログインしてください。変更していません。",
+  recovery_credentials:
+    "この端末の管理者の名前かパスワードが違います（管理者でない利用者も使えません）。変更していません。",
 };
 
 /** 権限で断られた理由（何も変えていない）。ほかの誤りなら null。 */
 export function serverSettingsRefusedText(error: unknown): string | null {
   return typeof error === "string" ? (REFUSED[error] ?? null) : null;
+}
+
+/**
+ * 共有の端末が server に届かず、誰もログインできないときの、この端末の管理者の確認
+ * （設計 §4）。操作 1 回（申し込みは申請から登録まで）だけに効き、ログインはしない。
+ */
+export interface Recovery {
+  username: string;
+  password: string;
 }
 
 type Invoke = <T>(

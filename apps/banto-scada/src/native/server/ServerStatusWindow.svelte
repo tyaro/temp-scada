@@ -4,6 +4,11 @@
   import BrowserAccessSection from "./BrowserAccessSection.svelte";
   import BrowserModeSection from "./BrowserModeSection.svelte";
   import IdentityPreview from "./IdentityPreview.svelte";
+  import ConnectionRecovery from "./ConnectionRecovery.svelte";
+  import {
+    SERVER_SETTINGS_ADMIN_TEXT,
+    type Recovery,
+  } from "./settings-permission";
   import ServerLanSection from "./ServerLanSection.svelte";
   import AlarmServerSection from "./AlarmServerSection.svelte";
   import ServerDiscovery from "./ServerDiscovery.svelte";
@@ -123,6 +128,29 @@
    */
   let pendingSave: Promise<unknown> | null = null;
 
+  /**
+   * この端末の管理者の確認（設計 §4）。管理者でなく、server を動かしていない端末で
+   * だけ欄を出す。操作ごとに入れ直す。
+   */
+  let recoveryName = $state("");
+  let recoveryPassword = $state("");
+  const canRecover = $derived(
+    !allowed && status !== null && status.state !== "embedded",
+  );
+  const canChangeConnection = $derived(
+    allowed ||
+      (canRecover && recoveryName.trim() !== "" && recoveryPassword !== ""),
+  );
+  function takeRecovery(): Recovery | undefined {
+    if (allowed || !canRecover) return undefined;
+    const taken = {
+      username: recoveryName.trim(),
+      password: recoveryPassword,
+    };
+    recoveryPassword = "";
+    return taken;
+  }
+
   const reason = $derived(status ? serverReasonText(status) : null);
   const listenIssue = $derived(status ? listenErrorText(status) : null);
   /** server には届くが、server から Hub に届かない理由（§3.3）。 */
@@ -215,6 +243,8 @@
       revokeIssue = null;
       revokeDone = null;
       revokeChecked = null;
+      recoveryName = "";
+      recoveryPassword = "";
     });
   });
 
@@ -323,7 +353,7 @@
     event.preventDefault();
     if (!settings || busy || loading) return;
     // Enter in a field submits too; the reason is shown by the button.
-    if (pairingHolds) return;
+    if (pairingHolds || !canChangeConnection) return;
     saved = false;
     staleSave = false;
     const built = settingFromDraft(draft);
@@ -336,7 +366,11 @@
     const opened = generation;
     busy = true;
     saveIssue = null;
-    const request = settings.set(built.setting, draftReadFrom(draft));
+    const request = settings.set(
+      built.setting,
+      draftReadFrom(draft),
+      takeRecovery(),
+    );
     pendingSave = request;
     try {
       await request;
@@ -635,6 +669,14 @@
     {#if settings}
       <form class="setting" onsubmit={save} data-server-setting>
         <h3>接続の設定（次の起動から）</h3>
+        {#if !allowed}<p class="detail" data-server-setting-admin>
+            {SERVER_SETTINGS_ADMIN_TEXT}
+          </p>{/if}
+        {#if canRecover}<ConnectionRecovery
+            bind:username={recoveryName}
+            bind:password={recoveryPassword}
+            disabled={loading || busy || pairingHolds}
+          />{/if}
         {#if loadIssue}<p class="notice" role="alert" data-server-setting-issue>
             {loadIssue}
           </p>{/if}
@@ -692,6 +734,8 @@
               host={settings.pairing}
               url={draft.url}
               disabled={loading || busy}
+              allowed={canChangeConnection}
+              {takeRecovery}
               onregistered={() => {
                 onrefresh();
                 void loadSetting();
@@ -759,7 +803,11 @@
         <div class="actions">
           <button
             type="submit"
-            disabled={busy || loading || pairingHolds || draft.mode === null}
+            disabled={busy ||
+              loading ||
+              pairingHolds ||
+              !canChangeConnection ||
+              draft.mode === null}
             data-server-save>保存</button
           >
         </div>

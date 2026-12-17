@@ -86,7 +86,9 @@
 //! its certificate and the browser CA, the browsers' login setting, the
 //! approval and the revocation of a terminal, and the alarm server's
 //! connection and source. Refusing a pairing allows nothing and stays open
-//! to anyone; a shared terminal's own connection is not checked yet (PR 2).
+//! to anyone. A shared terminal's own connection (`server_connection_set`,
+//! `server_pairing_start` / `_confirm` and the storing of the registration)
+//! is an Admin's too, with the exception of `connection_admin` (§4).
 #[cfg(all(test, windows))]
 mod desktop_acceptance;
 
@@ -110,6 +112,7 @@ use tokio::sync::RwLock;
 
 use crate::app_mode::{AppMode, Guarded};
 use crate::auth::AuthState;
+use crate::connection_admin::{ConnectionAdmin, Recovery};
 use crate::settings_admin::SettingsAdmin;
 
 /// The launched host, or why it could not be placed (no data directory).
@@ -474,7 +477,13 @@ impl ServerHost {
         core.approve_pairing(first).unwrap();
     }
 
-    fn pairings(&self) -> Result<&TerminalPairings, Guarded<ServerError>> {
+    /// The client of the registration this shared terminal runs with, taken
+    /// out of the lock; `None` when it runs none.
+    pub(crate) async fn running_registration(&self) -> Option<scada_server::HttpClient> {
+        self.host.read().await.as_ref()?.registered_client()
+    }
+
+    pub(crate) fn pairings(&self) -> Result<&TerminalPairings, Guarded<ServerError>> {
         self.pairings
             .as_ref()
             .ok_or_else(|| guarded_host_error(self))
@@ -688,38 +697,46 @@ pub fn server_connection_get(
 /// draft was read from (absent when it had none); when the stored setting
 /// names another terminal now (a pairing stored one meanwhile), the save is
 /// refused with `saved_setting_changed` and nothing is written (#532 Codex).
+/// `recovery`: a local Admin's name and password, for this save only
+/// (`connection_admin`).
 #[tauri::command]
 pub async fn server_connection_set(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
     setting: ConnectionSetting,
     expected_terminal_id: Option<TerminalId>,
+    recovery: Option<Recovery>,
 ) -> Result<(), Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
-    server
-        .pairings()?
-        .storage()
-        .save_setting(&setting, expected_terminal_id)
+    let admin = ConnectionAdmin::ask(&auth, &server, recovery).await?;
+    let storage = server.pairings()?.storage();
+    admin
+        .hold(storage.save_setting(&setting, expected_terminal_id))
         .await
-        .map_err(Guarded::Inner)
 }
 
 /// Asks the server at `url` for a pairing as `name` (段階 3 A2). Not while
 /// the last registration's clean-up is pending (`pairing_cleanup_pending`)
 /// or while connected to that server with an accepted key
-/// (`already_registered`).
+/// (`already_registered`). The permission it is asked with (`recovery` as
+/// in [`server_connection_set`]) is kept with this pairing until its
+/// registration is stored.
 #[tauri::command]
 pub async fn server_pairing_start(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
     url: String,
     name: String,
+    recovery: Option<Recovery>,
 ) -> Result<PairingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
+    let admin = ConnectionAdmin::ask(&auth, &server, recovery).await?;
     let connected = server.connected_service().await;
     server
         .pairings()?
-        .start(&url, &name, connected)
+        .start(&url, &name, connected, Arc::new(admin))
         .await
         .map_err(Guarded::Inner)
 }
@@ -764,11 +781,11 @@ pub async fn server_pairing_confirm(
     attempt: u64,
 ) -> Result<PairingView, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
-    server
-        .pairings()?
-        .confirm(attempt)
-        .await
-        .map_err(Guarded::Inner)
+    let pairings = server.pairings()?;
+    // Asked before the server is told, so a refusal registers nothing.
+    let permit = pairings.permit(attempt).await.map_err(Guarded::Inner)?;
+    permit.check().await.map_err(Guarded::Auth)?;
+    pairings.confirm(attempt).await.map_err(Guarded::Inner)
 }
 
 /// The user cancelled the pairing `attempt`, or the window closed. Another

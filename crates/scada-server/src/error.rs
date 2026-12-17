@@ -133,6 +133,11 @@ pub enum ErrorCode {
     /// setting is not the one a setting typed by hand was read from (a
     /// pairing stored a new one meanwhile). Nothing was written.
     SavedSettingChanged,
+    /// The terminal side (server-settings-permission design §4): the one who
+    /// asked for the pairing may not store its registration any more (a
+    /// logout, a demotion, another login). Nothing was stored; the terminal
+    /// the server registered is named, to revoke.
+    PairingNotPermitted,
     /// The alarm server's connection setting changed since the terminal
     /// read what it acts on (the `connectionId` it sent is not the current
     /// one); nothing was sent to the alarm server (#480, alarm design
@@ -243,6 +248,7 @@ impl ErrorCode {
             Self::PairingProtocol => "pairing_protocol",
             Self::PairingCleanupPending => "pairing_cleanup_pending",
             Self::SavedSettingChanged => "saved_setting_changed",
+            Self::PairingNotPermitted => "pairing_not_permitted",
             Self::AlarmConnectionChanged => "alarm_connection_changed",
             Self::AlarmKeyInvalid => "alarm_key_invalid",
             Self::AlarmNotConfigured => "alarm_not_configured",
