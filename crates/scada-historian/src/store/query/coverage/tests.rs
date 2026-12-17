@@ -358,7 +358,46 @@ fn adjacent_input_gaps_coalesce_before_final_limit_but_evidence_input_has_a_cap(
 }
 
 #[test]
-fn session_limit_applies_before_an_untimed_fallback() {
+fn session_limit_counts_only_the_sessions_of_the_window() {
+    let directory = TempStore::new();
+    let mut store = directory.create();
+    for i in 0..1000 {
+        let s = format!("s{i}");
+        begin(&mut store, &s, i * 10);
+        store.append_tick(tick(&s, 1, i * 10 + 1)).unwrap();
+        // One in ten was cut off, as by a stopped process.
+        if i % 10 == 9 {
+            store.interrupt_session(&s).unwrap();
+        } else {
+            close(&mut store, &s, i * 10 + 5);
+        }
+    }
+    let mut reader = store.reader().unwrap();
+    for mode in ["raw", "minmax"] {
+        // The oldest, a middle and the newest recording, and after them all.
+        for (from, points) in [(0, 1), (5000, 1), (9990, 1), (20_000, 0)] {
+            let result = query(&mut reader, from, from + 5, mode).unwrap();
+            assert_eq!(result["status"], "ready");
+            assert_eq!(
+                result["series"][0]["coverage"],
+                json!([span(from, from + 5, "unknownCoverage")])
+            );
+            if mode == "raw" {
+                assert_eq!(result["series"][0]["raw"].as_array().unwrap().len(), points);
+            }
+        }
+    }
+    // A window with more than 256 recordings is still refused. (A raw query
+    // would exceed its point limit first.)
+    assert_eq!(
+        query(&mut reader, 0, 10_000, "minmax"),
+        Err(QueryError::EvidenceLimit)
+    );
+    assert!(reader.connection.as_ref().unwrap().is_autocommit());
+}
+
+#[test]
+fn many_untimed_sessions_leave_the_series_unknown() {
     let directory = TempStore::new();
     let mut store = directory.create();
     for i in 0..257 {
@@ -368,10 +407,77 @@ fn session_limit_applies_before_an_untimed_fallback() {
     }
     let mut reader = store.reader().unwrap();
     assert_eq!(
-        query(&mut reader, 0, 1000, "raw"),
-        Err(QueryError::EvidenceLimit)
+        query(&mut reader, 0, 1000, "raw").unwrap()["series"][0]["coverage"],
+        json!([span(0, 1000, "unknownCoverage")])
     );
-    assert!(reader.connection.as_ref().unwrap().is_autocommit());
+}
+
+/// The projection's rule itself, per millisecond and over every session: a gap
+/// shows unless another domain covers it, and a domain without an end covers
+/// everything from its start on.
+#[test]
+fn reading_only_the_sessions_of_the_window_never_changes_the_coverage() {
+    let mut seed = 20261217u64;
+    let mut random = |n: u64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((seed >> 33) % n) as i64
+    };
+    for _ in 0..40 {
+        let directory = TempStore::new();
+        let mut store = directory.create();
+        // (start, end, gap): the clock may have been set back between sessions.
+        let mut sessions: Vec<(i64, Option<i64>, (i64, i64))> = Vec::new();
+        for i in 0..1 + random(7) {
+            let s = format!("s{i}");
+            let start = random(50);
+            let from = start + random(6);
+            let to = from + 1 + random(6);
+            begin(&mut store, &s, start);
+            gap(&mut store, &s, "g", from, to, GapReason::SamplingMissed);
+            let end = if random(3) == 0 {
+                store.interrupt_session(&s).unwrap();
+                None
+            } else {
+                let end = to + 1 + random(8);
+                close(&mut store, &s, end);
+                Some(end)
+            };
+            sessions.push((start, end, (from, to)));
+        }
+        let mut reader = store.reader().unwrap();
+        for _ in 0..12 {
+            let from = random(70);
+            let to = from + 1 + random(20);
+            let reason = |t: i64| {
+                let shown = sessions.iter().enumerate().any(|(i, (_, _, gap))| {
+                    (gap.0..gap.1).contains(&t)
+                        && !sessions.iter().enumerate().any(|(j, (start, end, _))| {
+                            i != j && *start <= t && end.is_none_or(|end| t < end)
+                        })
+                });
+                if shown {
+                    "samplingMissed"
+                } else {
+                    "unknownCoverage"
+                }
+            };
+            let mut expected: Vec<(i64, i64, &str)> = Vec::new();
+            for t in from..to {
+                match expected.last_mut() {
+                    Some(last) if last.2 == reason(t) => last.1 = t + 1,
+                    _ => expected.push((t, t + 1, reason(t))),
+                }
+            }
+            let expected: Vec<Value> = expected.iter().map(|(a, b, r)| span(*a, *b, r)).collect();
+            assert_eq!(
+                query(&mut reader, from, to, "raw").unwrap()["series"][0]["coverage"],
+                json!(expected),
+                "[{from}, {to}) of {sessions:?}"
+            );
+        }
+    }
 }
 
 #[test]

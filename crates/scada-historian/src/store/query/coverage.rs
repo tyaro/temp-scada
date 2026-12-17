@@ -69,7 +69,7 @@ fn base(
 ) -> Result<Vec<Span>, QueryError> {
     let from = crate::integer(&query["fromMs"]);
     let to = crate::integer(&query["toMs"]);
-    let (domains, untimed) = domains(connection, series, budget)?;
+    let (domains, untimed) = domains(connection, series, from, to, budget)?;
     if untimed {
         return Ok(vec![Span {
             from,
@@ -206,23 +206,19 @@ fn required<T: FromSql>(row: &Row<'_>, field: &str) -> Result<T, QueryError> {
     row.get(field).map_err(|_| QueryError::CorruptData)
 }
 
+/// The domains that can decide the coverage of `[from, to)` (domains.sql), and
+/// whether the series has an untimed session. `SESSION_LIMIT` bounds these, not
+/// all recordings the store ever made.
 fn domains(
     connection: &Connection,
     series: &str,
+    from: i64,
+    to: i64,
     budget: &mut Budget,
 ) -> Result<(HashMap<String, Domain>, bool), QueryError> {
     budget.work.statement()?;
-    let mut statement = connection.prepare(
-        "SELECT s.session_id, s.spec_json, s.state, s.last_sequence, s.begin_commit, s.end_commit, m.segment_id,
-         e.session_id AS evidence_id, e.clock_epoch, e.start_ms, e.observed_frontier_ms, e.end_ms, e.plan_id, e.plan_revision,
-         p.members_json, p.created_commit, meta.last_commit, d.descriptor_json AS member_descriptor
-         FROM session_members AS m LEFT JOIN sessions AS s ON s.session_id = m.session_id
-         LEFT JOIN session_evidence AS e ON e.session_id = s.session_id
-         LEFT JOIN recording_plans AS p ON p.plan_id = e.plan_id AND p.revision = e.plan_revision
-         LEFT JOIN segments AS d ON d.series_id = m.series_id AND d.segment_id = m.segment_id
-         CROSS JOIN store_meta AS meta
-         WHERE m.series_id = ?1 AND meta.singleton = 1 ORDER BY s.begin_commit, s.session_id LIMIT 257")?;
-    let mut rows = statement.query([series])?;
+    let mut statement = connection.prepare(include_str!("coverage/domains.sql"))?;
+    let mut rows = statement.query(params![series, from, to])?;
     let mut result = HashMap::new();
     let mut untimed = false;
     let mut count = 0;
@@ -325,7 +321,17 @@ fn domains(
         }
     }
     if count == 0 {
-        return Err(QueryError::CorruptData);
+        // No recording in the window, unless the series has no session at all.
+        budget.work.statement()?;
+        let recorded: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM session_members WHERE series_id = ?1)",
+            [series],
+            |r| r.get(0),
+        )?;
+        budget.row()?;
+        if !recorded {
+            return Err(QueryError::CorruptData);
+        }
     }
     Ok((result, untimed))
 }
