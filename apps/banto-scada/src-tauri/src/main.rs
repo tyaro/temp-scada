@@ -176,15 +176,15 @@ async fn stop_read(state: &NativeHost, active: &mut Active) {
 /// (`alarm_gate`, #551).
 ///
 /// With `admin` the connection changes the Hub: after the waits for the
-/// other locks, the current session is checked and the auth's transition
-/// lock is held until the connection is done (`operation::as_admin`). A
+/// other locks, that Admin's session is checked and the auth's transition
+/// lock is held until the connection is done (`HubAdmin::run`). A
 /// refusal leaves the read and the connection as they are. The lock order:
 /// `alarm_operation`, `active`, then the transition lock.
 async fn reconnect<F, Fut>(
     state: &NativeHost,
     alarm: &alarm::AlarmState,
     gate: &alarm_gate::ProvisionalGateState,
-    admin: Option<&AuthState>,
+    admin: Option<hub_apply::HubAdmin<'_>>,
     connect: F,
 ) -> Result<HubStatus, String>
 where
@@ -202,7 +202,7 @@ where
         connect(state.bootstrap.clone()).await
     };
     let result = match admin {
-        Some(auth) => operation::as_admin(auth, || async move { Ok(change.await) }).await?,
+        Some(admin) => admin.run(|| async move { Ok(change.await) }).await?,
         None => change.await,
     };
     active.connected = result.as_ref().is_ok_and(HubStatus::is_connected);
@@ -220,7 +220,9 @@ where
 /// saved Hub and changes nothing, so it needs no login (the start of the
 /// window, a retry). An explicit reconnect may save another endpoint and
 /// issue the read key again: an Admin only, checked before any wait and again
-/// where the Hub is changed ([`reconnect`]).
+/// where the Hub is changed ([`reconnect`]). When nothing answers at the
+/// endpoint it is refused (`hub_no_answer`) and the connection, the read and
+/// the alarm Engine go on as they are.
 #[tauri::command]
 async fn hub_connect(
     mode: State<'_, AppMode>,
@@ -233,23 +235,16 @@ async fn hub_connect(
 ) -> Result<HubStatus, String> {
     mode.require_editor()?;
     let explicit = explicit_reconnect == Some(true);
-    // Asked with no lock held, and only for an Admin. Nobody there: nothing
-    // can change, so the transition lock is not needed.
-    let answers = if explicit {
-        hub_apply::authorize_hub_change(&auth).await?;
-        hub_apply::reachable(&endpoint).await
+    let admin = if explicit {
+        Some(hub_apply::permitted_and_reachable(&auth, &endpoint).await?)
     } else {
-        true
+        None
     };
-    let admin = (explicit && answers).then_some(&*auth);
     // Trying a Hub here does not give the server's reader the new record:
     // the shared terminals keep the Hub applied before (§7.1 の 5, #516
     // owner). It is applied at the next start, Runtime's Hub connection or
     // Editor's explicit application (`server_hub_apply`, PR-E2).
     reconnect(&state, &alarm, &gate, admin, |bootstrap| async move {
-        if !answers {
-            return Ok(hub_apply::no_answer());
-        }
         if explicit {
             let limit = hub_apply::HUB_CHANGE_LIMIT;
             return hub_apply::reconnect_within(&bootstrap, &endpoint, limit).await;
@@ -686,6 +681,7 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             server::server_status,
             hub_apply::server_hub_applied,
             hub_apply::server_hub_apply,
+            hub_apply::hub_change_check,
             server::server_connection_get,
             server::server_connection_set,
             server::server_terminal_revoke,

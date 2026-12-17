@@ -64,7 +64,7 @@
   let streamStatus = $state("");
   let connected = $state(false);
   let error = $state(false);
-  /** Why the last change of the Hub was refused. */
+  /** Why the last change of the Hub was not made. */
   let hubRefusal = $state("");
   let tagCount = $state(0);
   let busy = $state(false);
@@ -180,6 +180,29 @@
     // The try saves a record: no application while it runs (#521 Codex).
     hubApply.beginConnect();
     hubRefusal = "";
+    if (explicitReconnect) {
+      // The read goes on while the change is checked, and after it when the
+      // change does not start (no Admin, nothing answers at the endpoint).
+      try {
+        await invoke("hub_change_check", { endpoint });
+      } catch (reason) {
+        hubRefusal =
+          hubChangeRefusedText(reason) ??
+          "接続先を確かめられないため、Hub を変更していません。";
+        if (reason !== "hub_no_answer") void authSession.refresh();
+        busy = false;
+        void hubApply.endConnect();
+        return;
+      }
+      // What the read did meanwhile (its key may have expired).
+      Object.assign(before, {
+        sources,
+        status,
+        streamStatus,
+        connected,
+        error,
+      });
+    }
     sources = undefined;
     streamStatus = "";
     connected = false;

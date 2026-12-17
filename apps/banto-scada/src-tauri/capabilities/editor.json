@@ -112,6 +112,7 @@
     "allow-server-pairing-approve",
     "allow-server-pairing-refuse",
     "allow-server-hub-apply",
+    "allow-hub-change-check",
     "allow-server-status",
     "allow-server-terminals",
     "allow-server-pairings",

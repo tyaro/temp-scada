@@ -20,6 +20,8 @@ interface Mock {
   changeBeforeApply?: boolean;
   /** In operation: who is signed in. Absent: initial setup, login-free. */
   role?: "admin" | "editor" | "viewer" | "none";
+  /** The check before a change is refused so; the read must go on. */
+  refuseCheck?: string;
   /** An explicit hub_connect is refused so (the session ended meanwhile). */
   refuseConnect?: string;
 }
@@ -76,6 +78,10 @@ async function open(page: Page, mock: Mock) {
               stale: false,
             };
           if (command === "hub_saved_endpoint") return state.saved;
+          if (command === "hub_change_check") {
+            if (state.refuseCheck) throw state.refuseCheck;
+            return null;
+          }
           if (command === "hub_connect") {
             if (state.holdConnect) await held;
             connects.push(payload);
@@ -384,4 +390,32 @@ test("a refused change says why and keeps the connection shown", async ({
   // The session ended: the field names the saved Hub again.
   await expect(endpoint).toHaveValue(B);
   await expect(endpoint).toBeDisabled();
+});
+
+test("a Hub that does not answer leaves the connection and the input", async ({
+  page,
+}) => {
+  await open(page, {
+    applied: A,
+    saved: B,
+    key: A,
+    role: "admin",
+    refuseCheck: "hub_no_answer",
+  });
+  const endpoint = page.getByLabel("Hub 接続先");
+  await endpoint.fill("http://hub-c:8722");
+  await page.getByRole("button", { name: "接続", exact: true }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "応答がないため" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Hub接続: offline / test" }),
+  ).toBeVisible();
+  await expect(endpoint).toHaveValue("http://hub-c:8722");
+  // Only the start of the window connected: the change never began.
+  expect(
+    await page.evaluate(() =>
+      (window as any).__hubConnectArgs.map((a: any) => a.explicitReconnect),
+    ),
+  ).toEqual([false]);
 });

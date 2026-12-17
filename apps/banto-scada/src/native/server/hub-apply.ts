@@ -95,7 +95,8 @@ export function hubApplyConfirmText(view: HubApplyView): string {
 
 /**
  * Hub の変更（接続先の変更・読み用キーの取り直し・運用への適用）を権限で
- * 断られた理由。権限の理由でなければ null。
+ * 断られた理由と、接続先が応答しないので始めなかった理由。どちらも今の接続は
+ * そのまま続く。ほかの理由なら null。
  */
 export function hubChangeRefusedText(reason: unknown): string | null {
   switch (reason) {
@@ -108,6 +109,10 @@ export function hubChangeRefusedText(reason: unknown): string | null {
       return "認証の状態を確かめられないため、Hub を変更していません。";
     case "auth_phase_unavailable":
       return "運用への移行が終わっていないため、Hub を変更していません。";
+    case "auth_changed":
+      return "操作の途中でログインの状態が変わったため、Hub を変更していません。確かめてから、もう一度操作してください。";
+    case "hub_no_answer":
+      return "入力した接続先から応答がないため、変更していません。今の接続はそのままです。";
     default:
       return null;
   }

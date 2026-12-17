@@ -20,8 +20,9 @@
 //!   `hub_connect`): login-free in development / initial setup, a logged-in
 //!   Admin in operation (access policy). Checked before any wait, and again
 //!   with the auth's transition lock held until the change is done
-//!   ([`operation::as_admin`]), so a logout, a demotion or the move to
-//!   operation is never between the check and the change.
+//!   ([`HubAdmin::run`]), so a logout, a demotion or the move to operation is
+//!   never between the check and the change. The second check is for the
+//!   session of the first: another Admin there by then changes nothing.
 //! - The application is logged with its time and endpoint
 //!   (stderr, like the server's other notes); it is not in `operations.db`,
 //!   whose rows are writes.
@@ -53,12 +54,69 @@ pub(crate) const SAVED_HUB_CHANGED: &str = "saved_hub_changed";
 /// Whether the current session may change the Hub: what an explicit
 /// `hub_connect` (which saves another endpoint, or issues the read key
 /// again) and `server_hub_apply` ask first.
-pub(crate) async fn authorize_hub_change(auth: &AuthState) -> Result<(), String> {
-    auth.get()
+pub(crate) async fn authorize_hub_change(auth: &AuthState) -> Result<HubAdmin<'_>, String> {
+    let permit = auth
+        .get()
         .map_err(crate::alarm::refusal)?
         .authorize_hub_change()
         .await
-        .map_err(operation::settings_refusal)
+        .map_err(operation::settings_refusal)?;
+    Ok(HubAdmin { auth, permit })
+}
+
+/// The Admin who asked for a Hub change.
+pub(crate) struct HubAdmin<'a> {
+    auth: &'a AuthState,
+    permit: scada_host::desktop_auth::HubPermit,
+}
+
+impl HubAdmin<'_> {
+    /// Run `change` while that Admin's session is still the current one
+    /// (`auth_changed` when another took its place), with the transition
+    /// lock held until it is done. The caller takes its own locks before.
+    pub(crate) async fn run<T, F, Fut>(&self, change: F) -> Result<T, String>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<T, String>>,
+    {
+        self.auth
+            .get()
+            .map_err(crate::alarm::refusal)?
+            .with_hub_change(&self.permit, change)
+            .await
+            .map_err(operation::settings_refusal)?
+    }
+}
+
+/// Nothing answers at the endpoint: refused before anything is touched, so
+/// the connection and the read there are go on.
+pub(crate) const HUB_NO_ANSWER: &str = "hub_no_answer";
+
+/// `hub_change_check`: whether an explicit `hub_connect` to `endpoint` would
+/// start: the Admin, then whether the endpoint answers (`hub_no_answer`).
+/// The window asks it with its read going on, which it ends only for a
+/// change that starts. It changes nothing; `hub_connect` checks by itself.
+#[tauri::command]
+pub async fn hub_change_check(
+    mode: State<'_, AppMode>,
+    auth: State<'_, AuthState>,
+    endpoint: String,
+) -> Result<(), String> {
+    mode.require_editor()?;
+    permitted_and_reachable(&auth, &endpoint).await.map(|_| ())
+}
+
+/// The checks before an explicit connection, asked with no lock held; an
+/// endpoint is tried only for an Admin.
+pub(crate) async fn permitted_and_reachable<'a>(
+    auth: &'a AuthState,
+    endpoint: &str,
+) -> Result<HubAdmin<'a>, String> {
+    let admin = authorize_hub_change(auth).await?;
+    if !reachable(endpoint).await {
+        return Err(HUB_NO_ANSWER.to_owned());
+    }
+    Ok(admin)
 }
 
 /// How long the explicit connection may hold the transition lock: the Hub's
@@ -74,7 +132,7 @@ const NO_ANSWER: HubStatus = HubStatus::Unreachable {
 /// Whether something accepts a connection at `endpoint`, asked with no lock
 /// held: an address nobody answers is the usual long wait. An endpoint that
 /// cannot be read is left to the bootstrap, which refuses it unsent.
-pub(crate) async fn reachable(endpoint: &str) -> bool {
+async fn reachable(endpoint: &str) -> bool {
     let Ok(url) = tauri::Url::parse(endpoint) else {
         return true;
     };
@@ -103,11 +161,6 @@ pub(crate) async fn reconnect_within(
             .map_err(|error| error.kind().as_str().to_owned()),
         Err(_) => Ok(NO_ANSWER),
     }
-}
-
-/// The answer for an endpoint that is not [`reachable`].
-pub(crate) fn no_answer() -> HubStatus {
-    NO_ANSWER
 }
 
 /// The secret of the saved record's stamps: random per process, never
@@ -195,8 +248,8 @@ pub async fn server_hub_apply(
     saved_token: String,
 ) -> Result<HubApplyView, String> {
     mode.require_editor()?;
-    authorize_hub_change(&auth).await?;
-    apply_saved(&auth, &server, &host, &operations, &saved_token).await
+    let admin = authorize_hub_change(&auth).await?;
+    apply_saved(&admin, &server, &host, &operations, &saved_token).await
 }
 
 /// The body of `server_hub_apply`: applies the saved record only while it
@@ -205,7 +258,7 @@ pub async fn server_hub_apply(
 /// tried meanwhile saves another record: `saved_hub_changed`, nothing
 /// applied, the server keeps the Hub it had).
 pub(crate) async fn apply_saved(
-    auth: &AuthState,
+    admin: &HubAdmin<'_>,
     server: &ServerHost,
     host: &NativeHost,
     operations: &OperationState,
@@ -219,7 +272,7 @@ pub(crate) async fn apply_saved(
         Ok(None) => return Err(NO_SAVED_HUB.to_owned()),
         Err(_) => return Err(SAVED_HUB_UNREADABLE.to_owned()),
     };
-    if !operation::apply_hub_record_checked(auth, operations, server, host, saved_token).await? {
+    if !operation::apply_hub_record_checked(admin, operations, server, host, saved_token).await? {
         return Err(SAVED_HUB_CHANGED.to_owned());
     }
     let after = view(server, host, operations).await;
@@ -275,7 +328,7 @@ mod tests {
         )
         .await
         .expect("given up within the limit");
-        assert_eq!(answer, Ok(no_answer()));
+        assert_eq!(answer, Ok(NO_ANSWER));
         assert!(bootstrap.record().unwrap().is_none());
         drop(silent);
         assert!(!reachable(&endpoint).await);

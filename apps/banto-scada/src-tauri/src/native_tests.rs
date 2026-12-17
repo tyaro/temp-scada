@@ -797,6 +797,8 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
 
     // A failed connection can leave a newly saved Hub record behind. The old
     // alarm session must stop even though the new Hub is unreachable.
+    // Connected with the saved record: an explicit change to a Hub that does
+    // not answer is refused before it (`hub_no_answer`) and stops nothing.
     let mut record = saved_state.load().unwrap().unwrap();
     let previous_record = record.clone();
     record.endpoint = "http://127.0.0.1:1".into();
@@ -808,7 +810,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         app.state(),
         app.state(),
         record.endpoint,
-        Some(true),
+        Some(false),
     )
     .await
     .unwrap()
@@ -837,7 +839,7 @@ async fn hub_reconnect_keeps_alarm_session_until_the_credential_changes() {
         app.state(),
         app.state(),
         "http://127.0.0.1:1".into(),
-        Some(true),
+        Some(false),
     )
     .await
     .unwrap()
@@ -1502,7 +1504,8 @@ fn changing_the_hub_needs_an_admin_in_operation() {
     assert_eq!(
         tauri::async_runtime::block_on(crate::hub_apply::authorize_hub_change(
             &crate::auth::AuthState::unavailable("test")
-        )),
+        ))
+        .map(|_| ()),
         Err("auth_unavailable".to_owned())
     );
     tauri::async_runtime::block_on(desktop.login("chief", PASSWORD)).unwrap();
@@ -1513,6 +1516,59 @@ fn changing_the_hub_needs_an_admin_in_operation() {
     assert_eq!(server.applied().unwrap().endpoint(), b.url);
 
     tauri::async_runtime::block_on(server.stop());
+}
+
+/// #584 review: an explicit connection to an endpoint where nothing answers
+/// is refused before anything is touched: the read there is delivers on, and
+/// the record, the key and the connection stay.
+#[test]
+fn a_hub_that_does_not_answer_leaves_the_read_going() {
+    let a = tauri::async_runtime::block_on(MockHub::start_as(HUB_ID, 0.0));
+    let closed = {
+        let listener = tauri::async_runtime::block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
+    let dir = crate::mode_tests::TempDir::new();
+    let (app, webview) = crate::mode_tests::app(&dir, crate::app_mode::AppMode::Editor, "editor");
+    let host = app.state::<NativeHost>();
+    tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&a.url, KEY.to_owned()))
+        .unwrap();
+    crate::mode_tests::invoke(&webview, "hub_connect", json!({"endpoint": a.url})).unwrap();
+    let key = host.bootstrap.stored_credential().unwrap();
+    // A pump that only waits stands for the read of the window.
+    tauri::async_runtime::block_on(async {
+        let mut active = host.active.lock().await;
+        active.owner = Some("read-1".to_owned());
+        active.pump = Some(tokio::spawn(std::future::pending::<()>()));
+    });
+    for (command, args) in [
+        ("hub_change_check", json!({"endpoint": closed})),
+        (
+            "hub_connect",
+            json!({"endpoint": closed, "explicitReconnect": true}),
+        ),
+    ] {
+        assert_eq!(
+            crate::mode_tests::invoke(&webview, command, args),
+            Err(json!("hub_no_answer")),
+            "{command}"
+        );
+        let active = tauri::async_runtime::block_on(host.active.lock());
+        assert!(active.connected, "{command}");
+        assert_eq!(active.owner.as_deref(), Some("read-1"), "{command}");
+        assert!(
+            active.pump.as_ref().is_some_and(|p| !p.is_finished()),
+            "{command}"
+        );
+        drop(active);
+        assert_eq!(host.bootstrap.record().unwrap().unwrap().endpoint, a.url);
+        assert_eq!(host.bootstrap.stored_credential().unwrap(), key);
+    }
+    // The check alone changes nothing for a Hub that answers either.
+    crate::mode_tests::invoke(&webview, "hub_change_check", json!({"endpoint": a.url})).unwrap();
+    assert!(tauri::async_runtime::block_on(host.active.lock())
+        .pump
+        .is_some());
 }
 
 /// #584 review: the Admin is checked after the waits for the other locks
@@ -1527,10 +1583,18 @@ fn a_hub_change_waiting_while_the_admin_loses_the_right_changes_nothing() {
         Nothing,
         Logout,
         Demotion,
+        /// Another Admin signs in: the first one's change is not made with
+        /// the second one's session.
+        Handover,
     }
     let a = tauri::async_runtime::block_on(MockHub::start_as(HUB_ID, 0.0));
     let b = tauri::async_runtime::block_on(MockHub::start_as(HUB_B, 42.0));
-    for meanwhile in [Meanwhile::Logout, Meanwhile::Demotion, Meanwhile::Nothing] {
+    for meanwhile in [
+        Meanwhile::Logout,
+        Meanwhile::Demotion,
+        Meanwhile::Handover,
+        Meanwhile::Nothing,
+    ] {
         let dir = crate::mode_tests::TempDir::new();
         let (app, webview) =
             crate::mode_tests::app(&dir, crate::app_mode::AppMode::Editor, "editor");
@@ -1589,6 +1653,10 @@ fn a_hub_change_waiting_while_the_admin_loses_the_right_changes_nothing() {
                     Meanwhile::Logout => {
                         desktop.logout().await.unwrap();
                     }
+                    Meanwhile::Handover => {
+                        desktop.logout().await.unwrap();
+                        assert!(desktop.login("other", PASSWORD).await.unwrap().success);
+                    }
                     Meanwhile::Demotion => {
                         desktop
                             .users_update(chief.id, "chief", scada_host::auth::Role::Viewer, None)
@@ -1612,8 +1680,12 @@ fn a_hub_change_waiting_while_the_admin_loses_the_right_changes_nothing() {
         } else {
             for refused in [connected, applied] {
                 let reason = refused.unwrap_err();
+                let expected: &[&str] = match meanwhile {
+                    Meanwhile::Handover => &["auth_changed"],
+                    _ => &["unauthorized", "forbidden"],
+                };
                 assert!(
-                    reason == json!("unauthorized") || reason == json!("forbidden"),
+                    expected.iter().any(|code| reason == json!(code)),
                     "{meanwhile:?}: {reason}"
                 );
             }
@@ -1703,13 +1775,11 @@ fn the_hub_application_needs_a_saved_record_and_a_server() {
     tauri::async_runtime::block_on(host.bootstrap.adopt_manual_key(&a.url, KEY.to_owned()))
         .unwrap();
     assert_eq!(
-        tauri::async_runtime::block_on(crate::hub_apply::apply_saved(
-            &app.state::<crate::auth::AuthState>(),
-            &none,
-            &host,
-            &operations,
-            "x"
-        )),
+        tauri::async_runtime::block_on(async {
+            let auth = app.state::<crate::auth::AuthState>();
+            let admin = crate::hub_apply::authorize_hub_change(&auth).await?;
+            crate::hub_apply::apply_saved(&admin, &none, &host, &operations, "x").await
+        }),
         Err("no_server".to_owned())
     );
     assert!(none.applied().is_none());
