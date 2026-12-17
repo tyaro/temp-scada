@@ -98,7 +98,11 @@ describe("暫定 Engine の扱いの表示（#480 P6b-5b）", () => {
     expect(view?.detail).toContain("「確かめ直す」");
     expect(view?.detail).not.toContain("適用してください");
     // 監視先が別の Project のままのときに抜ける操作。
-    expect(view?.detail).toContain("「警報を適用」で監視先を切り替えて");
+    expect(view?.detail).toContain("Editor 上端の「警報を適用」で切り替えて");
+    // 影響と、似た名前のボタンとの違いも書く（#573 オーナー）。
+    expect(view?.detail).toContain("「警報サーバーへ適用」とは別");
+    expect(view?.detail).toContain("未確認の警報");
+    expect(view?.detail).toContain("監視先と警報の記録が切り替わります");
     const peer = provisionalGateView(status("alarmServer", null, true), {
       shared: true,
     });
