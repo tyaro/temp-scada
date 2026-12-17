@@ -183,10 +183,17 @@ export function requestErrorText(
       if (serverState === "cancelled")
         return `server の側でこの申し込みが中止されました。${AGAIN}`;
       return `この申し込みはもうありません（差し替わったか、中止されました）。${AGAIN}`;
-    case "pairing_not_permitted":
-      return terminal
-        ? `申し込みの途中でログインの状態が変わったため、登録を保存しませんでした。server で端末 ${terminal} を失効してから申し込み直してください。`
-        : `申し込みの途中でログインの状態が変わったため、登録を保存しませんでした。${AGAIN}`;
+    case "pairing_not_permitted": {
+      const revoke = terminal
+        ? `server で端末 ${terminal} を失効してください。`
+        : "";
+      // 例外（この端末の管理者の確認）の前提がなくなった。申し込み直さなくてよい。
+      if (errorField(error, "message") === "recovery_server_answers")
+        return `申し込みの途中で元の接続が戻ったため、登録を保存しませんでした。${revoke}元の接続のまま、管理者でログインしてください（ログインできないときは、アプリを起動し直してください）。`;
+      if (errorField(error, "message") === "recovery_unclear")
+        return `元の接続が壊れているのかを確かめられなくなったため、登録を保存しませんでした。${revoke}server の状態を確かめてから申し込み直してください。`;
+      return `申し込みの途中でログインの状態が変わったため、登録を保存しませんでした。${revoke}${AGAIN}`;
+    }
     case "pairing_locked": {
       const secs = errorField(error, "retryAfterSecs");
       const wait =

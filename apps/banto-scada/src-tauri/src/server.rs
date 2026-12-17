@@ -112,13 +112,13 @@ use tokio::sync::RwLock;
 
 use crate::app_mode::{AppMode, Guarded};
 use crate::auth::AuthState;
-use crate::connection_admin::{ConnectionAdmin, Recovery};
+use crate::connection_admin::{Connection, ConnectionAdmin, Recovery};
 use crate::settings_admin::SettingsAdmin;
 
 /// The launched host, or why it could not be placed (no data directory).
 pub struct ServerHost {
     terminal_dir: Option<PathBuf>,
-    host: RwLock<Option<EmbeddedHost>>,
+    host: Arc<RwLock<Option<EmbeddedHost>>>,
     unavailable: Option<&'static str>,
     /// Whether the embedded core's LAN listener is bound (S9b-4b3): read
     /// without the lock by the window's close request.
@@ -272,7 +272,7 @@ impl ServerHost {
                 });
                 Self {
                     lan_serving: AtomicBool::new(host.lan_url().is_some()),
-                    host: RwLock::new(Some(host)),
+                    host: Arc::new(RwLock::new(Some(host))),
                     terminal_dir: Some(dir),
                     unavailable: None,
                     applied: Default::default(),
@@ -282,7 +282,7 @@ impl ServerHost {
             }
             Err(reason) => Self {
                 terminal_dir: None,
-                host: RwLock::new(None),
+                host: Arc::new(RwLock::new(None)),
                 unavailable: Some(reason),
                 lan_serving: AtomicBool::new(false),
                 applied: Default::default(),
@@ -477,13 +477,14 @@ impl ServerHost {
         core.approve_pairing(first).unwrap();
     }
 
-    /// The client of the registration this shared terminal runs with, taken
-    /// out of the lock; `None` when it runs none.
-    pub(crate) async fn running_registration(&self) -> Option<scada_server::HttpClient> {
-        self.host.read().await.as_ref()?.registered_client()
+    /// This terminal's connection, to ask whether it is broken (`None`
+    /// without a data directory).
+    pub(crate) fn connection(&self) -> Option<Connection> {
+        let storage = self.pairings.as_ref()?.storage().clone();
+        Some(Connection::new(self.host.clone(), storage))
     }
 
-    pub(crate) fn pairings(&self) -> Result<&TerminalPairings, Guarded<ServerError>> {
+    fn pairings(&self) -> Result<&TerminalPairings, Guarded<ServerError>> {
         self.pairings
             .as_ref()
             .ok_or_else(|| guarded_host_error(self))

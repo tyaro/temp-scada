@@ -229,9 +229,7 @@ fn a_local_admin_registers_a_revoked_terminal_again_with_the_servers_approval() 
     let b_dir = TempDir::new();
     let (b_app, b) = terminal(&b_dir, &shared(&url, &id), paired_keys(&a_app, "B"));
     let auth = b_app.state::<AuthState>();
-    let client = block_on(b_app.state::<ServerHost>().running_registration());
     block_on(auth.auth_host().unwrap().configure_remote(None));
-    assert!(client.is_some());
     let desktop = auth.get().unwrap();
     assert!(block_on(desktop.phase()).unwrap().shared_identity);
     let listed = invoke(&a, "server_terminals", json!({})).unwrap();
@@ -262,6 +260,92 @@ fn a_local_admin_registers_a_revoked_terminal_again_with_the_servers_approval() 
     assert_eq!(start(&b, &url, None), Err(json!("unauthorized")));
     block_on(b_app.state::<ServerHost>().stop());
     block_on(a_app.state::<ServerHost>().stop());
+}
+
+/// A server's address that answers nothing until it is opened, then passes
+/// everything on to the server at `url`.
+fn closed_address(url: &str) -> (String, Arc<std::sync::atomic::AtomicBool>) {
+    use std::net::{TcpListener, TcpStream};
+    let target = url.strip_prefix("http://").unwrap().to_owned();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let opened = open.clone();
+    std::thread::spawn(move || {
+        for incoming in listener.incoming().flatten() {
+            if !opened.load(std::sync::atomic::Ordering::SeqCst) {
+                continue;
+            }
+            let Ok(server) = TcpStream::connect(&target) else {
+                continue;
+            };
+            let ways = [
+                (incoming.try_clone().unwrap(), server.try_clone().unwrap()),
+                (server, incoming),
+            ];
+            for (mut from, mut to) in ways {
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut from, &mut to);
+                    let _ = to.shutdown(std::net::Shutdown::Write);
+                });
+            }
+        }
+    });
+    (address, open)
+}
+
+/// #587 owner: the exception ends when the connection it was for is back,
+/// also in the middle of a pairing.
+#[test]
+fn a_local_admins_pairing_ends_when_the_connection_is_back() {
+    for confirmed_first in [false, true] {
+        let a_dir = TempDir::new();
+        let (a_app, a, url, id) = server(&a_dir);
+        let keys = paired_keys(&a_app, "B");
+        let (address, open) = closed_address(&url);
+        let b_dir = TempDir::new();
+        let (b_app, b) = terminal(&b_dir, &shared(&address, &id), keys);
+        let before = stored(&b_dir);
+        let terminals = || {
+            let listed = invoke(&a, "server_terminals", json!({})).unwrap();
+            listed.as_array().unwrap().clone()
+        };
+        let known = terminals();
+        let asked = start(&b, &url, Some(recovery("chief", PASSWORD))).unwrap();
+        let attempt = json!({"attempt": asked["attempt"]});
+        let confirm = || invoke(&b, "server_pairing_confirm", attempt.clone());
+        let approve = || {
+            a_app
+                .state::<ServerHost>()
+                .approve_first_pairing_for_tests()
+        };
+        let back = || open.store(true, std::sync::atomic::Ordering::SeqCst);
+        if confirmed_first {
+            // The registration that comes is not stored, and named.
+            assert_eq!(confirm().unwrap()["phase"], json!("confirmed"));
+            back();
+            approve();
+            let read = invoke(&b, "server_pairing_state", json!({})).unwrap();
+            let error = &read["pairing"]["error"];
+            assert_eq!(error["code"], json!("pairing_not_permitted"), "{read}");
+            assert_eq!(error["message"], json!(ANSWERS));
+            let now = terminals();
+            assert_eq!(now.len(), known.len() + 1);
+            assert!(now.iter().any(|one| one["id"] == error["terminalId"]));
+            assert!(known.iter().all(|one| one["id"] != error["terminalId"]));
+        } else {
+            // The server is told nothing.
+            back();
+            approve();
+            assert_eq!(confirm(), Err(json!(ANSWERS)));
+            let read = invoke(&b, "server_pairing_state", json!({})).unwrap();
+            assert_eq!(read["pairing"]["phase"], json!("comparing"), "{read}");
+            assert_eq!(terminals().len(), known.len());
+        }
+        assert_eq!(stored(&b_dir), before);
+        block_on(b_app.state::<ServerHost>().stop());
+        block_on(a_app.state::<ServerHost>().stop());
+    }
 }
 
 /// The pairing belongs to the Admin who asked for it, to its end.

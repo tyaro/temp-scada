@@ -9,17 +9,24 @@
 //! save, or for one pairing from its request to its registration.
 //!
 //! Whether the connection is broken is asked of the server at that moment
-//! ([`broken`]), never taken from the window or an earlier answer.
+//! ([`Connection::broken`]), never taken from the window or an earlier
+//! answer. A pairing takes a while, so it is asked again before the
+//! confirmation is sent and before the registration is stored: once the
+//! connection is back, an Admin logs in as usual.
 use crate::app_mode::Guarded;
 use crate::auth::AuthState;
 use crate::operation::settings_refusal;
 use crate::server::ServerHost;
 use crate::settings_admin::SettingsAdmin;
 use scada_host::desktop_auth::{DesktopAuth, LocalAdminPermit, LocalAdminRefusal, SettingsPermit};
-use scada_server::{ErrorCode, HttpClient, PairingPermit, PermitFuture, ServerError};
+use scada_server::{
+    ConnectionMode, EmbeddedHost, ErrorCode, HttpClient, PairingPermit, PairingStorage,
+    PermitFuture, ServerError,
+};
 use serde::Deserialize;
 use std::future::Future;
 use std::sync::Arc;
+use tokio::sync::RwLock;
 
 /// The server answers with this terminal's registration: log in as usual.
 const ANSWERS: &str = "recovery_server_answers";
@@ -39,7 +46,8 @@ pub struct Recovery {
 
 enum Permit {
     Session(SettingsPermit),
-    Local(LocalAdminPermit),
+    /// Good only while the connection it was confirmed for stays broken.
+    Local(LocalAdminPermit, Connection),
 }
 
 /// The one who asked for a change of the connection.
@@ -66,9 +74,9 @@ impl ConnectionAdmin {
         let Some(recovery) = recovery else {
             return Err(refused);
         };
-        broken(server)
-            .await
-            .map_err(|reason| Guarded::Auth(reason.to_owned()))?;
+        let refused = |reason: &str| Guarded::Auth(reason.to_owned());
+        let connection = server.connection().ok_or_else(|| refused(UNCLEAR))?;
+        connection.broken().await.map_err(refused)?;
         let desktop = auth
             .get()
             .map_err(|error| Guarded::Auth(crate::alarm::refusal(error)))?;
@@ -83,7 +91,7 @@ impl ConnectionAdmin {
                     LocalAdminRefusal::Auth(error) => crate::alarm::refusal(error),
                 })
             })?;
-        Self::with(auth, Permit::Local(permit))
+        Self::with(auth, Permit::Local(permit, connection))
     }
 
     fn with(auth: &AuthState, permit: Permit) -> Result<Self, Guarded<ServerError>> {
@@ -108,15 +116,29 @@ impl ConnectionAdmin {
     async fn permitted<F: Future>(&self, change: F) -> Result<F::Output, String> {
         match &self.permit {
             Permit::Session(permit) => self.auth.with_permitted_change(permit, || change).await,
-            Permit::Local(permit) => self.auth.with_local_admin_change(permit, || change).await,
+            Permit::Local(permit, _) => self.auth.with_local_admin_change(permit, || change).await,
         }
         .map_err(settings_refusal)
     }
 }
 
+impl ConnectionAdmin {
+    /// The reason of the exception, asked again; an Admin's session needs
+    /// none. Before the transition lock, as it waits for servers.
+    async fn still_broken(&self) -> Result<(), String> {
+        match &self.permit {
+            Permit::Session(_) => Ok(()),
+            Permit::Local(_, connection) => connection.broken().await.map_err(str::to_owned),
+        }
+    }
+}
+
 impl PairingPermit for ConnectionAdmin {
     fn check(&self) -> PermitFuture<'_, Result<(), String>> {
-        Box::pin(self.permitted(async {}))
+        Box::pin(async {
+            self.still_broken().await?;
+            self.permitted(async {}).await
+        })
     }
 
     fn store<'a>(
@@ -124,48 +146,68 @@ impl PairingPermit for ConnectionAdmin {
         store: PermitFuture<'a, Result<(), ServerError>>,
     ) -> PermitFuture<'a, Result<(), ServerError>> {
         Box::pin(async move {
-            match self.permitted(store).await {
-                Ok(stored) => stored,
-                Err(reason) => Err(ServerError::new(ErrorCode::PairingNotPermitted, reason)),
-            }
+            let refused = |reason| ServerError::new(ErrorCode::PairingNotPermitted, reason);
+            self.still_broken().await.map_err(refused)?;
+            self.permitted(store).await.map_err(refused)?
         })
     }
 }
 
-/// Whether this shared terminal's registration cannot reach a login now
-/// (the table of §4). Both the stored registration and the one this run
-/// uses are asked: they differ after a change that waits for the next
-/// start, and either one that answers leaves a way to log in.
-async fn broken(server: &ServerHost) -> Result<(), &'static str> {
-    if server.runs_server().await {
-        return Err(NOT_SHARED);
+/// This terminal's connection, to ask at any time whether it is broken. Kept
+/// with a local Admin's pairing, so it borrows nothing of the host.
+pub(crate) struct Connection {
+    host: Arc<RwLock<Option<EmbeddedHost>>>,
+    storage: PairingStorage,
+}
+
+impl Connection {
+    pub(crate) fn new(host: Arc<RwLock<Option<EmbeddedHost>>>, storage: PairingStorage) -> Self {
+        Self { host, storage }
     }
-    let pairings = server.pairings().map_err(|_| UNCLEAR)?;
-    let stored = pairings.storage().registered_client().await;
-    let (stored, running) = tokio::join!(
-        async {
-            match stored {
-                Ok(Some(client)) => Some(asked(&client).await),
-                // A local setting names no server to ask.
-                Ok(None) => None,
-                Err(error) => Some(judged(Err(error))),
+
+    /// Whether this shared terminal's registration cannot reach a login now
+    /// (the table of §4). Both the stored registration and the one this run
+    /// uses are asked: they differ after a change that waits for the next
+    /// start, and either one that answers leaves a way to log in.
+    ///
+    /// It waits for servers: never under the auth's transition lock.
+    async fn broken(&self) -> Result<(), &'static str> {
+        let (running, shared) = {
+            let host = self.host.read().await;
+            let host = host.as_ref();
+            if host.and_then(EmbeddedHost::core).is_some() {
+                return Err(NOT_SHARED);
             }
-        },
-        async {
-            match server.running_registration().await {
-                Some(client) => Some(asked(&client).await),
-                None => None,
+            (
+                host.and_then(EmbeddedHost::registered_client),
+                host.and_then(EmbeddedHost::mode) == Some(ConnectionMode::Shared),
+            )
+        };
+        let stored = self.storage.registered_client().await;
+        let (stored, running) = tokio::join!(
+            async {
+                match stored {
+                    Ok(Some(client)) => Some(asked(&client).await),
+                    // A local setting names no server to ask.
+                    Ok(None) => None,
+                    Err(error) => Some(judged(Err(error))),
+                }
+            },
+            async {
+                match running {
+                    Some(client) => Some(asked(&client).await),
+                    None => None,
+                }
             }
+        );
+        match (stored, running) {
+            (Some(Err(ANSWERS)), _) | (_, Some(Err(ANSWERS))) => Err(ANSWERS),
+            (Some(Err(reason)), _) | (_, Some(Err(reason))) => Err(reason),
+            (Some(Ok(())), _) | (_, Some(Ok(()))) => Ok(()),
+            // Launched as a shared terminal without a key, then set to local.
+            (None, None) if shared => Ok(()),
+            (None, None) => Err(NOT_SHARED),
         }
-    );
-    let shared = server.is_shared().await;
-    match (stored, running) {
-        (Some(Err(ANSWERS)), _) | (_, Some(Err(ANSWERS))) => Err(ANSWERS),
-        (Some(Err(reason)), _) | (_, Some(Err(reason))) => Err(reason),
-        (Some(Ok(())), _) | (_, Some(Ok(()))) => Ok(()),
-        // Launched as a shared terminal without a key, then set to local.
-        (None, None) if shared => Ok(()),
-        (None, None) => Err(NOT_SHARED),
     }
 }
 
