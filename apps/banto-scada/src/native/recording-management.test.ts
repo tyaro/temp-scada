@@ -338,3 +338,79 @@ it("asks Runtime's context without a Project, tells a failure and asks again on 
     expect.anything(),
   );
 });
+
+it("reads and runs the deletion of old records for an administrator only", async () => {
+  const context = { kind: "recordingManagementContext" };
+  const plain = nativeRecordingManagementService(invoke, context);
+  expect(plain.retentionPreview).toBeUndefined();
+  expect(plain.retentionRun).toBeUndefined();
+  const done = vi.fn();
+  const changed = vi.fn();
+  const service = nativeRecordingManagementService(invoke, context, {
+    project: project(),
+    done,
+    changed,
+  });
+  const preview = {
+    kind: "new",
+    nowMs: 9,
+    cutoffMs: 5,
+    fenceMs: null,
+    oldestMs: 1,
+    latestMs: 8,
+    policyId: "retention:default",
+    retainForMs: 4,
+  };
+  invoke.mockResolvedValue(preview);
+  await expect(service.retentionPreview!()).resolves.toEqual({
+    ok: true,
+    preview,
+  });
+  expect(invoke).toHaveBeenLastCalledWith("recording_retention_preview");
+  invoke.mockResolvedValue({ kind: "new" });
+  await expect(service.retentionPreview!()).resolves.toEqual({
+    ok: false,
+    error: "invalid_response",
+  });
+  expect(done).not.toHaveBeenCalled();
+
+  const request = {
+    kind: "new",
+    confirmedCutoffMs: 5,
+    expectedFenceMs: null,
+  } as const;
+  const outcome = {
+    outcome: "completed",
+    reason: null,
+    deletedTicks: 3,
+    fenceMs: 5,
+    jobPending: false,
+  };
+  const run = { ok: true, ...outcome };
+  invoke.mockResolvedValue({
+    stop: null,
+    run: { ...run, elapsedMs: 1000 },
+    resume: null,
+  });
+  await expect(service.retentionRun!(request, null)).resolves.toEqual({
+    ok: true,
+    report: { recording: false, run },
+  });
+  expect(invoke).toHaveBeenLastCalledWith("recording_retention_run", {
+    request,
+    recording: null,
+  });
+  expect(done).toHaveBeenCalledTimes(1);
+  expect(changed).toHaveBeenCalledTimes(1);
+  invoke.mockRejectedValueOnce({ kind: "retention_changed" });
+  await expect(service.retentionRun!(request, "session:a")).resolves.toEqual({
+    ok: false,
+    error: "retention_changed",
+  });
+  // The host stops and resumes the confirmed recording in the same call.
+  expect(invoke).toHaveBeenLastCalledWith("recording_retention_run", {
+    request,
+    recording: { sessionId: "session:a", projectJson: expect.any(String) },
+  });
+  expect(done).toHaveBeenCalledTimes(1);
+});

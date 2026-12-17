@@ -54,6 +54,8 @@ pub(crate) struct Hub {
     /// While set, the tags are recreated under the same names (new stable
     /// IDs) and the open subscriptions are closed, so the SDK rebinds.
     pub(crate) recreated: Arc<std::sync::atomic::AtomicBool>,
+    /// While set, every new request with another key is refused with 401.
+    pub(crate) only_key: Arc<std::sync::Mutex<Option<String>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -92,14 +94,19 @@ impl Hub {
             rest_reads: rest.reads,
             stream_fail: rest.stream_fail,
             recreated: rest.recreated,
+            only_key: rest.only_key,
             task,
         }
     }
 
     pub(crate) fn client(&self) -> RestClient {
+        self.client_with_key(KEY)
+    }
+
+    pub(crate) fn client_with_key(&self, key: &str) -> RestClient {
         RestClient::with_request_timeout(
             Endpoint::new(&self.url).unwrap(),
-            SecretApiKey::new(KEY.into()).unwrap(),
+            SecretApiKey::new(key.into()).unwrap(),
             Duration::from_secs(2),
         )
         .unwrap()
@@ -127,6 +134,7 @@ struct Rest {
     reads: Arc<AtomicUsize>,
     stream_fail: Arc<std::sync::atomic::AtomicBool>,
     recreated: Arc<std::sync::atomic::AtomicBool>,
+    only_key: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 fn rows(tags: &[(String, String)]) -> Vec<Value> {
@@ -168,6 +176,13 @@ async fn serve(
         seen = n;
     }
     let text = String::from_utf8_lossy(&head[..seen]).to_string();
+    let only_key = rest.only_key.lock().unwrap().clone();
+    if only_key.is_some_and(|key| !text.contains(&key)) {
+        let refusal = b"HTTP/1.1 401 test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let _ = stream.read_exact(&mut vec![0u8; seen]).await;
+        let _ = stream.write_all(refusal).await;
+        return;
+    }
     let mut status = "200 test";
     let recreated = rest.recreated.load(Ordering::SeqCst);
     let body = if text.starts_with("GET /api/v1/tags ") {

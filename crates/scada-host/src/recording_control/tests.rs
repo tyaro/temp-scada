@@ -317,7 +317,7 @@ async fn a_viewer_reads_the_retention_preview_and_only_an_admin_deletes() {
         "unauthorized"
     );
     assert_eq!(
-        kind(retention_run(&auth, &runtime, new.clone()).await),
+        kind(retention_run(&auth, &runtime, new.clone(), None).await),
         "unauthorized"
     );
     assert!(auth.login("viewer", PASSWORD).await.unwrap().success);
@@ -326,18 +326,19 @@ async fn a_viewer_reads_the_retention_preview_and_only_an_admin_deletes() {
     assert_eq!(seen["kind"], "new");
     assert_eq!(seen["cutoffMs"], json!(null));
     assert_eq!(
-        kind(retention_run(&auth, &runtime, new.clone()).await),
+        kind(retention_run(&auth, &runtime, new.clone(), None).await),
         "forbidden"
     );
     auth.logout().await.unwrap();
     assert!(auth.login("chief", PASSWORD).await.unwrap().success);
     assert_eq!(
-        kind(retention_run(&auth, &runtime, json!({"kind": "all"})).await),
+        kind(retention_run(&auth, &runtime, json!({"kind": "all"}), None).await),
         "invalid_request"
     );
+    let refused = retention_run(&auth, &runtime, new, None).await.unwrap();
     assert_eq!(
-        kind(retention_run(&auth, &runtime, new).await),
-        "not_allowed"
+        refused,
+        json!({"stop": null, "run": {"ok": false, "error": "not_allowed"}, "resume": null})
     );
     let pool = sqlx::SqlitePool::connect_with(
         sqlx::sqlite::SqliteConnectOptions::new().filename(_dir.0.join(crate::auth::AUTH_DB_FILE)),
@@ -361,7 +362,7 @@ async fn a_viewer_reads_the_retention_preview_and_only_an_admin_deletes() {
         .unwrap();
     let new = json!({"kind": "new", "confirmedCutoffMs": 5, "expectedFenceMs": null});
     assert_eq!(
-        kind(retention_run(&auth, &runtime, new).await),
+        kind(retention_run(&auth, &runtime, new, None).await),
         "audit_unavailable"
     );
 }

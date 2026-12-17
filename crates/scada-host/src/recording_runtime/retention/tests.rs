@@ -527,10 +527,10 @@ async fn a_deletion_cut_off_by_the_exit_keeps_who_started_it() {
         .unwrap();
     assert_eq!(seen["jobId"], json!(job));
     let resume = json!({"kind": "resume", "jobId": job, "cutoffMs": 1500});
-    let done = recording_control::retention_run(&auth, &runtime, resume.clone())
+    let done = recording_control::retention_run(&auth, &runtime, resume.clone(), None)
         .await
         .unwrap();
-    assert_eq!(done["outcome"], "completed");
+    assert_eq!(done["run"]["outcome"], "completed");
 
     let rows = audit_rows(dir).await;
     let seen: Vec<_> = rows

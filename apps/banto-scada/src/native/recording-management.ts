@@ -9,6 +9,13 @@ import type {
   ResumeResult,
   StopResult,
 } from "../lib/recording-management/service";
+import {
+  parseRetentionPreview,
+  retentionReport,
+  type RetentionPreview,
+  type RetentionReport,
+  type RetentionRequest,
+} from "../lib/recording-management/retention";
 import type { NativeInvoke } from "./history";
 
 /** The error kinds of the host's recording control commands. */
@@ -46,7 +53,9 @@ async function control<T extends object>(
  * `initialSetup`, `resume` and `reconfigure` are `recording_initial_setup`,
  * `recording_resume` and `recording_reconfigure` of the Project it was made
  * for, `stop` is `recording_stop`, `slot` is `recording_slot` and
- * `ownerRebind` is `recording_owner_rebind` of the Project. `done` runs after a successful first
+ * `ownerRebind` is `recording_owner_rebind` of the Project;
+ * `retentionPreview` and `retentionRun` are `recording_retention_preview` and
+ * `recording_retention_run`. `done` runs after a successful first
  * setup, resume or reconfiguration, which may change History's series. The
  * host answers an inspection only after its read has finished, so an
  * aborted inspection still settles on the host's reply.
@@ -118,6 +127,33 @@ export function nativeRecordingManagementService(
       }
       return slotView(value);
     },
+    retentionPreview: async (): Promise<
+      RecordingControlResult<{ preview: RetentionPreview }>
+    > => {
+      const answer = await control(
+        () => invoke<unknown>("recording_retention_preview"),
+        (value) => ({ preview: parseRetentionPreview(value) }),
+      );
+      if (!answer.ok) return answer;
+      return answer.preview
+        ? { ok: true, preview: answer.preview }
+        : { ok: false, error: "invalid_response" };
+    },
+    // Takes the recording root out, and History's older part away.
+    retentionRun: (
+      request: RetentionRequest,
+      sessionId: string | null,
+    ): Promise<RecordingControlResult<{ report: RetentionReport }>> =>
+      control(
+        () =>
+          invoke<unknown>("recording_retention_run", {
+            request,
+            recording:
+              sessionId === null ? null : { sessionId, ...projectArgs() },
+          }),
+        (value) => ({ report: retentionReport(value, sessionId !== null) }),
+        done,
+      ),
     ownerRebind: (): Promise<OwnerRebindResult> =>
       control(
         () => invoke<unknown>("recording_owner_rebind", projectArgs()),

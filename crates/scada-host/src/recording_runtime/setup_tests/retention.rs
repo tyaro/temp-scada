@@ -17,6 +17,17 @@ async fn run(o: &Owned, request: RetentionRequest) -> Result<RetentionRun, Setup
         .await
 }
 
+async fn active_session(o: &Owned) -> Option<String> {
+    let ready = o.runtime.state.as_ref().ok().unwrap();
+    crate::recording_runtime::with_history_reader(ready, |reader, control| {
+        reader.recording_resume_state(control)
+    })
+    .await
+    .unwrap()
+    .recovery
+    .active_session_id
+}
+
 async fn resume(o: &Owned) -> Result<&'static str, SetupFailure> {
     let lock = o.auth.gate().await;
     o.runtime
@@ -78,8 +89,28 @@ async fn old_records_are_deleted_only_while_nothing_records() {
     );
     assert_eq!(o.gate.slot().map(|i| i.generation), Ok(1));
 
+    // Only the recording that was confirmed is stopped.
+    let session = active_session(&o).await.unwrap();
     let lock = o.auth.gate().await;
-    assert_eq!(o.runtime.stop(&o.gate, &lock).await, Ok("joined"));
+    assert_eq!(
+        o.runtime
+            .stop_session(&o.gate, &lock, "session:other")
+            .await,
+        Err(crate::recording_runtime::StopFailure::Changed)
+    );
+    assert_eq!(o.gate.slot().map(|i| i.generation), Ok(1));
+    drop(lock);
+    assert_eq!(active_session(&o).await.as_ref(), Some(&session));
+    let lock = o.auth.gate().await;
+    assert_eq!(
+        o.runtime.stop_session(&o.gate, &lock, &session).await,
+        Ok("joined")
+    );
+    // It ended: the same request no longer names a recording.
+    assert_eq!(
+        o.runtime.stop_session(&o.gate, &lock, &session).await,
+        Err(crate::recording_runtime::StopFailure::Changed)
+    );
     drop(lock);
     let done = run(&o, request.clone()).await.unwrap();
     assert_eq!(done.end, RetentionEnd::Completed);
@@ -89,6 +120,96 @@ async fn old_records_are_deleted_only_while_nothing_records() {
     // The writer is back: the recording starts again and is read again.
     assert_eq!(resume(&o).await, Ok("running"));
     wait_points(&o.runtime, &o.project, 1).await;
+}
+
+#[tokio::test]
+async fn one_call_stops_deletes_and_resumes_before_a_waiting_logout() {
+    use crate::auth::Role;
+    use crate::desktop_auth::DesktopAuth;
+    use crate::recording_control::{retention_run, RetentionRecording};
+    const PASSWORD: &str = "test-password-1";
+    let o = owned().await;
+    wait_points(&o.runtime, &o.project, 1).await;
+    let auth = DesktopAuth::with_gate(o.gate.clone());
+    auth.users_create("admin-a", PASSWORD, "admin-a", Role::Admin)
+        .await
+        .unwrap();
+    auth.transition_to_operational("admin-a", PASSWORD)
+        .await
+        .unwrap();
+    let cutoff = o.runtime.retention_preview().await.unwrap()["cutoffMs"].clone();
+    let request = json!({"kind": "new", "confirmedCutoffMs": cutoff, "expectedFenceMs": null});
+    let session = active_session(&o).await.unwrap();
+    let hub = || Some((o._hub.client(), o._hub.client()));
+    let recording = |session_id| RetentionRecording {
+        session_id,
+        project: &o.project,
+        clients: &hub,
+    };
+
+    // Without a Hub to resume from, the recording is not stopped.
+    assert!(retention_run(
+        &auth,
+        &o.runtime,
+        request.clone(),
+        Some(RetentionRecording {
+            clients: &|| None,
+            ..recording(&session)
+        })
+    )
+    .await
+    .is_err());
+    // Another recording than the confirmed one: neither stopped nor deleted.
+    let other = Some(recording("session:other"));
+    assert_eq!(
+        retention_run(&auth, &o.runtime, request.clone(), other)
+            .await
+            .unwrap(),
+        json!({"stop": {"ok": false, "error": "recording_changed"}, "run": null, "resume": null})
+    );
+    assert_eq!(active_session(&o).await.as_ref(), Some(&session));
+
+    // A logout asked during the call waits until the recording has resumed.
+    // The Hub's key is replaced, and the old one revoked, after the call began:
+    // the resume takes the key saved by then.
+    const NEW_KEY: &str = "recording-setup-test-only-key-2";
+    let before = o.runtime.retention_preview().await.unwrap()["latestMs"].clone();
+    let asked = AtomicUsize::new(0);
+    let replaced = || {
+        let first = asked.fetch_add(1, Ordering::SeqCst) == 0;
+        let key = if first { KEY } else { NEW_KEY };
+        *o._hub.only_key.lock().unwrap() = Some(NEW_KEY.into());
+        Some((o._hub.client_with_key(key), o._hub.client_with_key(key)))
+    };
+    let running = RetentionRecording {
+        clients: &replaced,
+        ..recording(&session)
+    };
+    let (answer, _) = tokio::join!(
+        biased;
+        retention_run(&auth, &o.runtime, request.clone(), Some(running)),
+        o.gate.logout(),
+    );
+    let answer = answer.unwrap();
+    assert_eq!(answer["stop"], json!({"ok": true, "phase": "joined"}));
+    assert_eq!(answer["run"]["outcome"], "completed");
+    assert_eq!(
+        answer["resume"],
+        json!({"ok": true, "phase": "running", "owner": "installed"})
+    );
+    let resumed = active_session(&o).await.unwrap();
+    assert_ne!(resumed, session);
+    // New values are stored with the new key.
+    wait_points(&o.runtime, &o.project, 1).await;
+    let latest = o.runtime.retention_preview().await.unwrap()["latestMs"].clone();
+    assert!(latest.as_i64() > before.as_i64(), "{before} -> {latest}");
+    // The session has ended by now, and the recording goes on.
+    assert!(
+        retention_run(&auth, &o.runtime, request, Some(recording(&resumed)))
+            .await
+            .is_err()
+    );
+    assert_eq!(active_session(&o).await, Some(resumed));
 }
 
 #[tokio::test]

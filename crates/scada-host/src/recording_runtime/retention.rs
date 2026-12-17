@@ -131,6 +131,12 @@ impl RecordingRuntime {
         }
     }
 
+    /// Whether [`Self::stop_retention`] was asked.
+    pub fn retention_stopping(&self) -> bool {
+        let stopping = |r: &super::Ready| r.retention_stop.load(Ordering::SeqCst);
+        self.state.as_ref().is_ok_and(stopping)
+    }
+
     /// `recording_retention_run` (design §5.1), while nothing records. A root
     /// left over an ended recording is taken back first. What was confirmed
     /// is compared after the store is taken, before the first write. The
