@@ -344,12 +344,26 @@ async fn a_viewer_reads_the_retention_preview_and_only_an_admin_deletes() {
     )
     .await
     .unwrap();
-    let rows: Vec<(String,)> =
-        sqlx::query_as("SELECT result FROM audit_log WHERE action = 'retention_run'")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-    assert_eq!(rows, vec![("failed".to_string(),)]);
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT action || ':' || result FROM audit_log \
+             WHERE action LIKE 'retention_run%' ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let rows: Vec<_> = rows.iter().map(|(row,)| row.as_str()).collect();
+    assert_eq!(rows, ["retention_run_start:ok", "retention_run:failed"]);
+
+    // Without the start row nothing is asked of the store.
+    sqlx::query("ALTER TABLE audit_log RENAME TO audit_log_gone")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let new = json!({"kind": "new", "confirmedCutoffMs": 5, "expectedFenceMs": null});
+    assert_eq!(
+        kind(retention_run(&auth, &runtime, new).await),
+        "audit_unavailable"
+    );
 }
 
 #[tokio::test]

@@ -11,7 +11,10 @@ use scada_historian::store::retention::jobs::JobRequest;
 
 async fn run(o: &Owned, request: RetentionRequest) -> Result<RetentionRun, SetupFailure> {
     let lock = o.auth.gate().await;
-    o.runtime.retention_run(Some(&o.gate), &lock, request).await
+    let run_id = crate::recording_runtime::new_retention_run_id();
+    o.runtime
+        .retention_run(Some(&o.gate), &lock, &run_id, request)
+        .await
 }
 
 async fn resume(o: &Owned) -> Result<&'static str, SetupFailure> {

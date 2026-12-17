@@ -179,6 +179,7 @@ fn go(
 ) -> Result<RetentionRun, Refused> {
     run(
         store.store.as_mut().unwrap(),
+        &new_retention_run_id(),
         request,
         clock,
         &AtomicBool::new(false),
@@ -352,6 +353,7 @@ fn time_and_exit_stop_between_two_jobs() {
     let mut db = store(&times);
     let done = run(
         db.store.as_mut().unwrap(),
+        &new_retention_run_id(),
         new(4 * DAY, None),
         &mut TestClock::at(5 * DAY),
         &AtomicBool::new(true),
@@ -435,4 +437,119 @@ fn a_step_past_the_stores_limits_is_retried_with_fewer_ticks() {
         (after.oldest_sample_ms, after.recovery.active_job),
         (None, None)
     );
+}
+
+/// The audit rows of the deletions, oldest first: actor, action, entity and
+/// the detail.
+async fn audit_rows(dir: &std::path::Path) -> Vec<(String, String, String, Value)> {
+    let options =
+        sqlx::sqlite::SqliteConnectOptions::new().filename(dir.join(crate::auth::AUTH_DB_FILE));
+    let pool = sqlx::SqlitePool::connect_with(options).await.unwrap();
+    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT actor_username, action, entity_id, detail FROM audit_log \
+         WHERE action LIKE 'retention_run%' ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    rows.into_iter()
+        .map(|(who, action, entity, detail)| {
+            (who, action, entity, serde_json::from_str(&detail).unwrap())
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_deletion_cut_off_by_the_exit_keeps_who_started_it() {
+    use crate::auth::Role;
+    use crate::auth_phase::AuthHost;
+    use crate::desktop_auth::DesktopAuth;
+    use crate::recording_control;
+    use std::sync::Arc;
+    const PASSWORD: &str = "test-password-1";
+
+    let temp = TempStore {
+        dir: std::env::temp_dir().join(format!("scada-host-retention-{}", uuid::Uuid::new_v4())),
+        store: None,
+    };
+    let dir = &temp.dir;
+    std::fs::create_dir_all(dir).unwrap();
+    let runtime = RecordingRuntime::start(dir, "deployment");
+    let identity = runtime.identity().unwrap().store_identity();
+    drop(runtime);
+
+    // Admin a confirms; one step is committed and the process ends.
+    let auth = DesktopAuth::new(Arc::new(AuthHost::start(dir).await.unwrap()));
+    for name in ["admin-a", "admin-b"] {
+        auth.users_create(name, PASSWORD, name, Role::Admin)
+            .await
+            .unwrap();
+    }
+    auth.transition_to_operational("admin-a", PASSWORD)
+        .await
+        .unwrap();
+    let confirmed = json!({"kind": "new", "confirmedCutoffMs": 1500, "expectedFenceMs": null});
+    let run_a = new_retention_run_id();
+    let actor = auth
+        .auth()
+        .auth()
+        .require_role(Role::Admin, "recording")
+        .await
+        .unwrap();
+    let who = actor.session.identity();
+    assert!(recording_control::retention_started(&auth, who, &run_a, &confirmed).await);
+    let store_dir = dir.join(crate::recording_runtime::STORE_DIR);
+    let mut store = SqliteStore::open_existing(&store_dir, &identity).unwrap();
+    record(&mut store, "recording", &[0, 1000, 2000]);
+    store.close_session("recording").unwrap();
+    let job = job_id(&run_a, 1);
+    let begin = JobRequest {
+        job_id: job.clone(),
+        cutoff_ms: 1500,
+        expected_cutoff_ms: None,
+    };
+    store.begin_retention_job(begin, &setup::control()).unwrap();
+    let step = JobStepRequest {
+        job_id: job.clone(),
+        step: 1,
+        max_ticks: 1,
+    };
+    store.step_retention_job(step, &setup::control()).unwrap();
+    drop((store, actor, auth));
+
+    // After the restart admin b ends it.
+    let auth = DesktopAuth::new(Arc::new(AuthHost::start(dir).await.unwrap()));
+    assert!(auth.login("admin-b", PASSWORD).await.unwrap().success);
+    let runtime = RecordingRuntime::start(dir, "deployment");
+    let seen = recording_control::retention_preview(&auth, &runtime)
+        .await
+        .unwrap();
+    assert_eq!(seen["jobId"], json!(job));
+    let resume = json!({"kind": "resume", "jobId": job, "cutoffMs": 1500});
+    let done = recording_control::retention_run(&auth, &runtime, resume.clone())
+        .await
+        .unwrap();
+    assert_eq!(done["outcome"], "completed");
+
+    let rows = audit_rows(dir).await;
+    let seen: Vec<_> = rows
+        .iter()
+        .map(|(who, action, _, _)| (who.as_str(), action.as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("admin-a", "retention_run_start"),
+            ("admin-b", "retention_run_start"),
+            ("admin-b", "retention_run"),
+        ]
+    );
+    // a's run has no outcome; b's request names the job of a's run.
+    assert_eq!((&rows[0].2, &rows[0].3["request"]), (&run_a, &confirmed));
+    assert_eq!(rows[1].3["request"], resume);
+    assert!(job.starts_with(&run_a));
+    assert_eq!(rows[1].2, rows[2].2);
+    assert_ne!(rows[1].2, run_a);
+    drop((runtime, auth));
 }

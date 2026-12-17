@@ -23,8 +23,8 @@ use crate::auth_phase::PhaseGuard;
 use crate::desktop_auth::{CommandError, DesktopAuth};
 use crate::recording_gate::{CloseCheck, NO_RECORDING_RUN, OWNER_UNAVAILABLE};
 use crate::recording_runtime::{
-    InspectFailure, RebindFailure, RecordingRuntime, RetentionEnd, RetentionRequest, SetupFailure,
-    StopFailure,
+    new_retention_run_id, InspectFailure, RebindFailure, RecordingRuntime, RetentionEnd,
+    RetentionRequest, SetupFailure, StopFailure,
 };
 
 /// The audit resource of the recording control commands.
@@ -126,8 +126,14 @@ pub async fn retention_preview(
 /// ends (minutes): no login change or recording operation runs meanwhile.
 /// Answers `{"outcome": "completed" | "remaining" | "failed", "reason",
 /// "deletedTicks", "fenceMs", "jobPending", "elapsedMs"}`;
-/// `retention_changed` deleted nothing. Every accepted call is audited
-/// (`retention_run`).
+/// `retention_changed` deleted nothing.
+///
+/// Two audit rows with the same entity, the id of this run: the start
+/// (`retention_run_start`) before anything is deleted, and the outcome
+/// (`retention_run`). A start without an outcome was cut off by the process
+/// ending. The run's jobs are named after it, so the request of a later
+/// resume names the run it ends. Without the start row nothing is deleted
+/// (`audit_unavailable`).
 pub async fn retention_run(
     auth: &DesktopAuth,
     runtime: &RecordingRuntime,
@@ -141,9 +147,12 @@ pub async fn retention_run(
     }
     let confirmed = serde_json::from_value::<RetentionRequest>(request.clone())
         .map_err(|_| ControlError::Refused("invalid_request"))?;
-    let result = runtime
-        .retention_run(auth.recording_gate().map(|g| &**g), &lock, confirmed)
-        .await;
+    let run_id = new_retention_run_id();
+    if !retention_started(auth, actor.session.identity(), &run_id, &request).await {
+        return Err(ControlError::Refused("audit_unavailable"));
+    }
+    let gate = auth.recording_gate().map(|g| &**g);
+    let result = runtime.retention_run(gate, &lock, &run_id, confirmed).await;
     let (detail, ok) = match &result {
         Ok(run) => (
             json!({ "request": request, "result": run.to_json() }),
@@ -159,7 +168,7 @@ pub async fn retention_run(
             actor.session.identity(),
             "retention_run",
             RESOURCE,
-            None,
+            Some(&run_id),
             Some(detail),
             if ok { "ok" } else { "failed" },
         )
@@ -167,6 +176,20 @@ pub async fn retention_run(
     result
         .map(|run| run.to_json())
         .map_err(|failure| setup_error(runtime, failure))
+}
+
+/// The audit row before a deletion; `false` when it was not written.
+pub(crate) async fn retention_started(
+    auth: &DesktopAuth,
+    identity: &crate::auth::UserIdentity,
+    run_id: &str,
+    request: &Value,
+) -> bool {
+    let detail = json!({ "request": request });
+    auth.auth()
+        .auth()
+        .record_start(identity, "retention_run_start", RESOURCE, run_id, detail)
+        .await
 }
 
 /// `recording_initial_setup(projectJson)` (Admin): the first setup and

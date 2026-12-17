@@ -38,6 +38,16 @@ const SAMPLE_PAUSE: Duration = Duration::from_secs(1);
 /// 512 ticks of the most series a session may have (8) fit.
 const STEP_TICKS: u32 = 512;
 
+/// The id of one `recording_retention_run`, for its audit rows and jobs.
+pub fn new_retention_run_id() -> String {
+    setup::new_id("retention")
+}
+
+/// The `number`th job of a run, from 1.
+fn job_id(run_id: &str, number: u32) -> String {
+    format!("{run_id}:{number}")
+}
+
 /// What an administrator confirmed.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(
@@ -123,23 +133,14 @@ impl RecordingRuntime {
 
     /// `recording_retention_run` (design §5.1), while nothing records. A root
     /// left over an ended recording is taken back first. What was confirmed
-    /// is compared after the store is taken, before the first write.
+    /// is compared after the store is taken, before the first write. The
+    /// caller has recorded the start of `run_id`; its jobs are named after it.
     pub async fn retention_run(
         &self,
         gate: Option<&RecordingGate>,
         phase: &PhaseGuard<'_>,
+        run_id: &str,
         request: RetentionRequest,
-    ) -> Result<RetentionRun, SetupFailure> {
-        self.retention_run_with(gate, phase, request, SystemClock::new)
-            .await
-    }
-
-    async fn retention_run_with<C: RetentionClock>(
-        &self,
-        gate: Option<&RecordingGate>,
-        phase: &PhaseGuard<'_>,
-        request: RetentionRequest,
-        clock: impl FnOnce() -> C + Send + 'static,
     ) -> Result<RetentionRun, SetupFailure> {
         let ready = self.state.as_ref().map_err(|_| SetupFailure::Unavailable)?;
         // A root over a running recording stays installed.
@@ -158,8 +159,11 @@ impl RecordingRuntime {
         let store = supervisor.take_store().map_err(|_| SetupFailure::Busy)?;
         *slot = None;
         let stop = ready.retention_stop.clone();
-        let Some((store, result)) =
-            blocking(store, move |store| run(store, request, &mut clock(), &stop)).await
+        let run_id = run_id.to_owned();
+        let Some((store, result)) = blocking(store, move |store| {
+            run(store, &run_id, request, &mut SystemClock::new(), &stop)
+        })
+        .await
         else {
             return Err(SetupFailure::StoreFailed);
         };
@@ -261,6 +265,7 @@ fn overview(store: &mut SqliteStore) -> Result<RetentionOverview, Refused> {
 
 fn run(
     store: &mut SqliteStore,
+    run_id: &str,
     request: RetentionRequest,
     clock: &mut impl RetentionClock,
     stop: &AtomicBool,
@@ -312,7 +317,7 @@ fn run(
                 confirmed_cutoff_ms: Some(confirmed_cutoff_ms),
                 intent: CoordinatorIntent::Observe,
             };
-            advance(store, input, clock, stop, &mut deleted_ticks)
+            advance(store, run_id, input, clock, stop, &mut deleted_ticks)
         }
     }
     .unwrap_or_else(RetentionEnd::Failed);
@@ -330,6 +335,7 @@ fn run(
 /// compared with the one before.
 fn advance(
     store: &mut SqliteStore,
+    run_id: &str,
     mut input: CoordinatorInput,
     clock: &mut impl RetentionClock,
     stop: &AtomicBool,
@@ -341,6 +347,7 @@ fn advance(
     primed.outcome.map_err(|_| "store_failed")?;
     input.guard_state = primed.next_state;
     clock.pause(SAMPLE_PAUSE);
+    let mut number = 0;
     loop {
         if stop.load(Ordering::SeqCst) {
             return Ok(RetentionEnd::Remaining("cancelled"));
@@ -368,7 +375,8 @@ fn advance(
             Some(RetentionAction::WaitForClock) => return Err("clock_unstable"),
             _ => return Err("refused"),
         };
-        let job_id = setup::new_id("job");
+        number += 1;
+        let job_id = job_id(run_id, number);
         input.intent = CoordinatorIntent::Begin(JobRequest {
             job_id: job_id.clone(),
             cutoff_ms,
