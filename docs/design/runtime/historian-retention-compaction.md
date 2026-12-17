@@ -48,13 +48,13 @@
 
 `expired_samples` と `job_expired_samples` を、次の 1 表に替える。
 
-| 列                        | 内容                                                  |
-| ------------------------- | ----------------------------------------------------- |
-| `series_id`・`session_id` | 主キー。`session_members` を参照                      |
-| `from_ms`                 | その session で最初に消した tick の時刻               |
-| `to_ms`                   | 最後に消した tick の時刻 + 周期。job の期限を超えない |
-| `deleted_records`         | 累積の件数                                            |
-| `job_id`                  | 最後に広げた job                                      |
+| 列                        | 内容                                                                                |
+| ------------------------- | ----------------------------------------------------------------------------------- |
+| `series_id`・`session_id` | 主キー。`session_members` を参照                                                    |
+| `from_ms`                 | その session で最初に消した tick の時刻                                             |
+| `to_ms`                   | 最後に消した tick の時刻 + 周期。job の期限と、分かっている記録の終了時刻を超えない |
+| `deleted_records`         | 累積の件数                                                                          |
+| `job_id`                  | 最後に広げた job                                                                    |
 
 - 同じ session を次の job が続けて消したら、`to_ms` を進める。
 - **意味を改める**。今は「この時刻の記録を実際に消した」、改めた後は「この session のこの区間の記録は、期限で消した」。区間の中の記録が無かった所も含むので、`samplingMissed`・`storageLoss` は `expired` より優先する（今は逆）。`expired` は `unknownCoverage` だけを置き換える。

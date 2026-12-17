@@ -77,10 +77,11 @@ type TargetRow = (
     i64,
     Option<i64>,
     i64,
+    Option<i64>,
 );
 
 /// What a step removes of one series in one session. `to` is the end of the last
-/// tick's period, never past the cutoff.
+/// tick's period, never past the cutoff or the known end of the recording.
 struct Removed {
     from: i64,
     to: i64,
@@ -99,9 +100,9 @@ fn validate_ticks(
     let mut observations = 0;
     for (session_id, sequence) in ticks {
         budget.work.statement()?;
-        let (text, state, last_sequence, receipt_commit, payload, begin, end, snapshot): TargetRow = connection.query_row(
-            "SELECT s.spec_json, s.state, s.last_sequence, c.commit_version, c.payload_json, s.begin_commit, s.end_commit, m.last_commit FROM sessions s LEFT JOIN commits c ON c.session_id = s.session_id AND c.sequence = ?2 CROSS JOIN store_meta m WHERE s.session_id = ?1 AND m.singleton = 1",
-            params![session_id, sequence], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
+        let (text, state, last_sequence, receipt_commit, payload, begin, end, snapshot, ended_ms): TargetRow = connection.query_row(
+            "SELECT s.spec_json, s.state, s.last_sequence, c.commit_version, c.payload_json, s.begin_commit, s.end_commit, m.last_commit, e.end_ms FROM sessions s LEFT JOIN commits c ON c.session_id = s.session_id AND c.sequence = ?2 LEFT JOIN session_evidence e ON e.session_id = s.session_id CROSS JOIN store_meta m WHERE s.session_id = ?1 AND m.singleton = 1",
+            params![session_id, sequence], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)),
         ).optional()?.ok_or(StoreError::CorruptData)?;
         budget.row()?;
         budget.evidence_text(&text)?;
@@ -145,6 +146,7 @@ fn validate_ticks(
                 || member.segment_id != segment
                 || !safe(time)
                 || time >= cutoff_ms
+                || ended_ms.is_some_and(|end| time >= end)
                 || !id(&clock)
                 || Some(commit) != receipt_commit
                 || payload["sampleTimeMs"].as_i64() != Some(time)
@@ -157,7 +159,12 @@ fn validate_ticks(
                 return Err(StoreError::CorruptData);
             }
             stamp = Some((time, clock, commit));
-            let to = time.saturating_add(member.period_ms as i64).min(cutoff_ms);
+            // Time after the recording stopped was never recorded, so it cannot
+            // expire.
+            let to = time
+                .saturating_add(member.period_ms as i64)
+                .min(cutoff_ms)
+                .min(ended_ms.unwrap_or(i64::MAX));
             let range = removed
                 .entry((series, session_id.clone()))
                 .or_insert(Removed {

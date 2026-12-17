@@ -266,6 +266,31 @@ fn expiry_keeps_recorded_gaps_and_the_time_between_recordings() {
 }
 
 #[test]
+fn expiry_ends_where_the_recording_stopped() {
+    // The last tick is at 1000, so its period would end at 2000.
+    for (stopped, expired_to) in [(1001, 1001), (1500, 1500), (3000, 2000)] {
+        let directory = TempStore::new();
+        let mut store = directory.create();
+        begin(&mut store, "a", 0);
+        store.append_tick(tick("a", 1, 0)).unwrap();
+        store.append_tick(tick("a", 2, 1000)).unwrap();
+        close(&mut store, "a", stopped);
+        expire(&mut store, "job", 5000, None);
+        let mut reader = store.reader().unwrap();
+        for mode in ["raw", "minmax"] {
+            assert_eq!(
+                query(&mut reader, &request(0, 4000, mode, 4)).unwrap()["series"][0]["coverage"],
+                json!([
+                    range(0, expired_to, "expired"),
+                    range(expired_to, 4000, "unknownCoverage")
+                ]),
+                "{mode} stopped at {stopped}"
+            );
+        }
+    }
+}
+
+#[test]
 fn corrupt_job_ledger_state_and_remaining_records_fail_both_query_modes() {
     for corrupt in [
         "DELETE FROM retention_state",
