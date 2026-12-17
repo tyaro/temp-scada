@@ -141,7 +141,9 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // The embedded browser mode setting is Editor only.
     // So are the browser CA's 2 (`server_browser_ca_export`,
     // `server_browser_ca_regenerate`).
-    assert_eq!(listed.len(), 130);
+    // Deleting the records past the retention period has 2
+    // (`recording_retention_preview`, `recording_retention_run`, C6-2 R3).
+    assert_eq!(listed.len(), 132);
     // 段階 3 A5: the enrollment code's commands are neither listed nor
     // handled; a shared terminal registers by a pairing only.
     for gone in ["server_register", "server_enrollment_code_issue"] {
@@ -431,6 +433,8 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         ("recording_owner_rebind", json!({"projectJson": project})),
         ("recording_resume", json!({"projectJson": project})),
         ("recording_stop", json!({})),
+        ("recording_retention_preview", json!({})),
+        ("recording_retention_run", json!({"request": request})),
         ("recording_workflow_reserve", json!({"request": request})),
         ("recording_workflow_resumption", json!({})),
         (

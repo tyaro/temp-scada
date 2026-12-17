@@ -649,7 +649,11 @@ retention_jobs／retention_job_steps／retention_job_pending／expired_rangesが
 
 ## Historianの保持候補の時刻安全判定（H2c6）
 
-`store/retention/clock_guard.rs`がRetentionClockPolicy／ClockSample／GuardStateと純粋関数`assess_retention`を所有する。full policy snapshot、2 sampleのwarmup、wall／monotonic連続性、sticky Suspendedと明示rearmを扱い、候補上限・既存job・記録停止待ちからactionを返す。OS時計やtimezoneを読まず、job ID生成・DB操作をしない。
+`store/retention/clock_guard.rs`がRetentionClockPolicy／ClockSample／GuardStateと純粋関数`assess_retention`を所有する。full policy snapshot、2 sampleのwarmup、wall／monotonic連続性、sticky Suspendedと明示rearmを扱い、候補上限・既存job・記録停止待ちからactionを返す。OS時計やtimezoneを読まず、job ID生成・DB操作をしない。人が確かめた期限で進めるときは`assess_confirmed_retention`（`ConfirmedCutoff`）を使い、coordinatorは`confirmed_cutoff_ms`で選ぶ。試験は`clock_guard/tests/confirmed.rs`。
+
+`store/retention/overview.rs`の`retention_overview`（`SqliteStore`・`HistoryReader`）は、復旧の状態と最も古い・最後の記録の時刻を一つのsnapshotで返す。
+
+製品から期限切れの記録を消す処理（C6-2 R3、[設計](../design/runtime/historian-retention-compaction.md) §5.1）は`crates/scada-host/src/recording_runtime/retention.rs`が持つ。previewの組立て、要求（新しい削除・未完了jobの再開）とDBの照合、jobの繰返し（4分・終了による取消）、stepの大きさの調整、storeの取出しと返却を所有し、`recording_control.rs`の`retention_preview`／`retention_run`が役割・lock・監査を受け持つ。試験は`retention/tests.rs`（偽の時計と一時DB）、`setup_tests/retention.rs`（模擬Hubの記録・再起動）、`recording_control/tests.rs`（役割・監査・終了）。試験用の保持期間`SCADA_TEST_RETENTION_MS`は`recording_runtime/setup.rs`が初回設定だけで読む。
 
 `clock_guard/validate.rs`はpolicy／保存guard／recovery DTO／safe cutoffの構造・相互関係を検証する。jobの直近receiptを差し引いた過去tick・観測数の範囲もu128で検査する。新sampleの不正はInvalidInputへ逃がさず停止状態に残す。proposalは判断時点の説明で、実行tokenではない。
 

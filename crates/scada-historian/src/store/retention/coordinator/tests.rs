@@ -64,6 +64,7 @@ fn input(state: GuardState, mono: u64, intent: CoordinatorIntent) -> Coordinator
         guard_state: state,
         sample: sample(2000 + mono as i64, mono),
         candidate_cutoff_ms: None,
+        confirmed_cutoff_ms: None,
         intent,
     }
 }

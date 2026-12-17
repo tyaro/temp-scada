@@ -59,8 +59,11 @@ impl RecordingRuntime {
         let supervisor = slot.as_mut().ok_or(SetupFailure::Unavailable)?;
         join_ended(supervisor).await?;
         let state = resume_state(supervisor).await?;
-        if state.recovery.active_session_id.is_some() || state.recovery.active_job.is_some() {
+        if state.recovery.active_session_id.is_some() {
             return Err(SetupFailure::NotAllowed);
+        }
+        if state.recovery.active_job.is_some() {
+            return Err(SetupFailure::RetentionPending);
         }
         let applied = state
             .plan
@@ -205,13 +208,13 @@ fn update_catalog(
 }
 
 /// A recording phase in which no recording runs or is about to.
-fn settled(phase: RecordingPhase) -> bool {
+pub(super) fn settled(phase: RecordingPhase) -> bool {
     matches!(phase, RecordingPhase::Idle | RecordingPhase::Joined)
 }
 
 /// Collect a recording that ended by itself, so the writer is back; refuse
 /// one that runs or is starting or stopping.
-async fn join_ended(supervisor: &mut RecordingSupervisor) -> Result<(), SetupFailure> {
+pub(super) async fn join_ended(supervisor: &mut RecordingSupervisor) -> Result<(), SetupFailure> {
     let status = supervisor.state().recording;
     match status.phase {
         RecordingPhase::Idle | RecordingPhase::Joined => Ok(()),

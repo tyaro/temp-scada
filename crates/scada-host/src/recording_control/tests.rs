@@ -297,3 +297,84 @@ async fn the_owner_rebind_needs_an_admin_and_an_installed_root() {
         vec![("owner_rebind", "failed"), ("owner_rebind", "failed")]
     );
 }
+
+#[tokio::test]
+async fn a_viewer_reads_the_retention_preview_and_only_an_admin_deletes() {
+    let (_dir, auth, runtime) = gated().await;
+    let new = json!({"kind": "new", "confirmedCutoffMs": 5, "expectedFenceMs": null});
+    auth.users_create("chief", PASSWORD, "管理者", Role::Admin)
+        .await
+        .unwrap();
+    auth.transition_to_operational("chief", PASSWORD)
+        .await
+        .unwrap();
+    auth.users_create("viewer", PASSWORD, "閲覧者", Role::Viewer)
+        .await
+        .unwrap();
+    auth.logout().await.unwrap();
+    assert_eq!(
+        kind(retention_preview(&auth, &runtime).await),
+        "unauthorized"
+    );
+    assert_eq!(
+        kind(retention_run(&auth, &runtime, new.clone()).await),
+        "unauthorized"
+    );
+    assert!(auth.login("viewer", PASSWORD).await.unwrap().success);
+    // Before the first setup there is no period, so no cutoff.
+    let seen = retention_preview(&auth, &runtime).await.unwrap();
+    assert_eq!(seen["kind"], "new");
+    assert_eq!(seen["cutoffMs"], json!(null));
+    assert_eq!(
+        kind(retention_run(&auth, &runtime, new.clone()).await),
+        "forbidden"
+    );
+    auth.logout().await.unwrap();
+    assert!(auth.login("chief", PASSWORD).await.unwrap().success);
+    assert_eq!(
+        kind(retention_run(&auth, &runtime, json!({"kind": "all"})).await),
+        "invalid_request"
+    );
+    assert_eq!(
+        kind(retention_run(&auth, &runtime, new).await),
+        "not_allowed"
+    );
+    let pool = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(_dir.0.join(crate::auth::AUTH_DB_FILE)),
+    )
+    .await
+    .unwrap();
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT action || ':' || result FROM audit_log \
+             WHERE action LIKE 'retention_run%' ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let rows: Vec<_> = rows.iter().map(|(row,)| row.as_str()).collect();
+    assert_eq!(rows, ["retention_run_start:ok", "retention_run:failed"]);
+
+    // Without the start row nothing is asked of the store.
+    sqlx::query("ALTER TABLE audit_log RENAME TO audit_log_gone")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let new = json!({"kind": "new", "confirmedCutoffMs": 5, "expectedFenceMs": null});
+    assert_eq!(
+        kind(retention_run(&auth, &runtime, new).await),
+        "audit_unavailable"
+    );
+}
+
+#[tokio::test]
+async fn the_exit_does_not_wait_past_its_limit_for_the_transition_lock() {
+    let (_dir, auth, runtime) = gated().await;
+    let _held = auth.auth().gate().await;
+    let started = std::time::Instant::now();
+    let limit = std::time::Duration::from_millis(100);
+    assert_eq!(
+        exit(&auth, &runtime, limit).await,
+        crate::recording_runtime::ExitOutcome::Interrupted
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}

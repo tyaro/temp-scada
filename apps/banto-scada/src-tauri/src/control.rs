@@ -134,6 +134,30 @@ pub async fn recording_stop(
     Ok(recording_control::stop(auth.get()?, &runtime).await?)
 }
 
+/// What a deletion of the records past the retention period would cover now
+/// (Viewer), or the unfinished deletion to end first. Changes nothing.
+#[tauri::command]
+pub async fn recording_retention_preview(
+    mode: State<'_, AppMode>,
+    auth: State<'_, AuthState>,
+    runtime: State<'_, RecordingRuntime>,
+) -> Result<Value, Guarded<ControlError>> {
+    mode.require_editor()?;
+    Ok(recording_control::retention_preview(auth.get()?, &runtime).await?)
+}
+
+/// Delete what was confirmed on the preview while nothing records (Admin).
+#[tauri::command]
+pub async fn recording_retention_run(
+    mode: State<'_, AppMode>,
+    auth: State<'_, AuthState>,
+    runtime: State<'_, RecordingRuntime>,
+    request: Value,
+) -> Result<Value, Guarded<ControlError>> {
+    mode.require_editor()?;
+    Ok(recording_control::retention_run(auth.get()?, &runtime, request).await?)
+}
+
 /// Give the running recording a new root whose operations context is the
 /// Project's current ID and revision (Admin, design §7.2). The recording is
 /// not stopped; an unsettled root is `busy`.

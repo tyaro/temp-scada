@@ -642,6 +642,32 @@ impl HostAuth {
             .await;
     }
 
+    /// Record an actor-attributed start of something that may be cut off by
+    /// the process ending. Not best effort: `false` when the row was not
+    /// written, and then the caller must not start.
+    pub async fn record_start(
+        &self,
+        actor: &UserIdentity,
+        action: &str,
+        resource: &str,
+        entity_id: &str,
+        detail: serde_json::Value,
+    ) -> bool {
+        let actor = audit_actor(actor);
+        self.audit
+            .try_record(AuditEntry::by(
+                Some(&actor),
+                "tauri",
+                action,
+                resource,
+                Some(entity_id),
+                Some(detail),
+                "ok",
+            ))
+            .await
+            .is_ok()
+    }
+
     /// Move the session validated at `validated` to the account's new epoch
     /// after its own password change, and return the slot generation. Only
     /// that session: a logout and a new login of the same account meanwhile

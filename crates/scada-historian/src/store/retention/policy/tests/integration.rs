@@ -13,6 +13,7 @@ fn input(
         guard_state: state,
         sample: sample(wall, mono),
         candidate_cutoff_ms: None,
+        confirmed_cutoff_ms: None,
         intent,
     }
 }

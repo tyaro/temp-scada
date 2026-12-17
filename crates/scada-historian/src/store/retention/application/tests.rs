@@ -255,6 +255,7 @@ fn coordinator_new_job_requires_current_full_applied_policy_and_persists_its_gen
             trusted: true,
         },
         candidate_cutoff_ms: None,
+        confirmed_cutoff_ms: None,
         intent: CoordinatorIntent::Begin(JobRequest {
             job_id: "bound".into(),
             cutoff_ms: wall - 1000,

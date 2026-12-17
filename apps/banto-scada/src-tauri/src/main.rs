@@ -741,6 +741,8 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             control::recording_initial_setup,
             control::recording_slot,
             control::recording_stop,
+            control::recording_retention_preview,
+            control::recording_retention_run,
             control::recording_resume,
             control::recording_reconfigure,
             control::recording_owner_rebind,

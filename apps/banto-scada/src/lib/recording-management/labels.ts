@@ -99,6 +99,8 @@ const actionErrors: Record<RecordingControlAction, Record<string, string>> = {
       "記録を再開できません（記録中か、記録の操作を切り替えている途中か、認証の移行中です）",
     no_recording_plan:
       "DBに適用済みの記録計画がありません。初回設定を使ってください",
+    retention_pending:
+      "古い記録の削除が途中で止まっています。先に削除を終えてから再開してください",
     plan_disabled:
       "DBに適用済みの計画が無効（enabled: false）です。Projectで有効にし、「停止中に計画を適用」を先に実行してください",
   },

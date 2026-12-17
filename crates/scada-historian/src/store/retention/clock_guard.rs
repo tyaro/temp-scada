@@ -142,6 +142,39 @@ pub fn assess_retention(
     candidate_cutoff_ms: Option<i64>,
     recovery: &StoreRecoveryState,
 ) -> Result<Assessment, InvalidInput> {
+    assess(policy, state, sample, candidate_cutoff_ms, None, recovery)
+}
+
+/// A cutoff that a person confirmed on a screen, with the oldest record left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConfirmedCutoff {
+    pub cutoff_ms: i64,
+    pub oldest_sample_ms: Option<i64>,
+}
+
+/// [`assess_retention`] for an elapsed policy whose cutoff a person confirmed:
+/// the first cutoff needs no ceiling in the policy, and a longer advance is
+/// shortened to `max_cutoff_advance_ms` (from the fence, or the oldest record
+/// without one) instead of deferred. The candidate never passes the confirmed
+/// cutoff, the policy's own, or that advance. The clock rules are the same.
+pub fn assess_confirmed_retention(
+    policy: &RetentionClockPolicy,
+    state: &GuardState,
+    sample: &ClockSample,
+    confirmed: ConfirmedCutoff,
+    recovery: &StoreRecoveryState,
+) -> Result<Assessment, InvalidInput> {
+    assess(policy, state, sample, None, Some(confirmed), recovery)
+}
+
+fn assess(
+    policy: &RetentionClockPolicy,
+    state: &GuardState,
+    sample: &ClockSample,
+    candidate_cutoff_ms: Option<i64>,
+    confirmed: Option<ConfirmedCutoff>,
+    recovery: &StoreRecoveryState,
+) -> Result<Assessment, InvalidInput> {
     validate::policy(policy)?;
     validate::state(state)?;
     validate::recovery(recovery)?;
@@ -149,6 +182,13 @@ pub fn assess_retention(
         (CutoffRule::ExplicitCandidate, Some(t)) if validate::safe(t) => {}
         (CutoffRule::Elapsed { .. }, None) => {}
         _ => return Err(InvalidInput::Cutoff),
+    }
+    if confirmed.is_some_and(|c| {
+        !matches!(policy.cutoff_rule, CutoffRule::Elapsed { .. })
+            || !validate::safe(c.cutoff_ms)
+            || c.oldest_sample_ms.is_some_and(|t| !validate::safe(t))
+    }) {
+        return Err(InvalidInput::Cutoff);
     }
     let (mut next_state, stable) = advance(policy, state, sample);
     let action = if let Some(job) = &recovery.active_job {
@@ -160,12 +200,17 @@ pub fn assess_retention(
     } else {
         let cutoff = match policy.cutoff_rule {
             CutoffRule::ExplicitCandidate => candidate_cutoff_ms,
-            CutoffRule::Elapsed { .. } => derive_cutoff(policy, sample.wall_time_ms)
-                .ok()
-                .map(|d| d.cutoff_ms),
+            CutoffRule::Elapsed { .. } => {
+                derive_cutoff(policy, sample.wall_time_ms)
+                    .ok()
+                    .map(|d| match confirmed {
+                        Some(confirmed) => confirmed.limit(d.cutoff_ms, policy, recovery),
+                        None => d.cutoff_ms,
+                    })
+            }
         };
         match cutoff {
-            Some(cutoff) => candidate(policy, sample, cutoff, recovery),
+            Some(cutoff) => candidate(policy, sample, cutoff, confirmed.is_some(), recovery),
             None => {
                 next_state = GuardState::Suspended {
                     reason: SuspendReason::CutoffComputationFailed,
@@ -175,6 +220,23 @@ pub fn assess_retention(
         }
     };
     Ok(Assessment { next_state, action })
+}
+
+impl ConfirmedCutoff {
+    fn limit(
+        self,
+        derived_ms: i64,
+        policy: &RetentionClockPolicy,
+        recovery: &StoreRecoveryState,
+    ) -> i64 {
+        let cutoff = derived_ms.min(self.cutoff_ms);
+        match recovery.retention_fence.cutoff_ms.or(self.oldest_sample_ms) {
+            Some(origin) => {
+                cutoff.min(origin.saturating_add_unsigned(policy.max_cutoff_advance_ms))
+            }
+            None => cutoff,
+        }
+    }
 }
 
 fn suspended(reason: SuspendReason) -> (GuardState, bool) {
@@ -253,6 +315,7 @@ fn candidate(
     policy: &RetentionClockPolicy,
     sample: &ClockSample,
     cutoff: i64,
+    confirmed: bool,
     recovery: &StoreRecoveryState,
 ) -> RetentionAction {
     if cutoff > sample.wall_time_ms {
@@ -269,7 +332,7 @@ fn candidate(
                 reason: DeferredReason::CutoffAdvanceLimit,
             };
         }
-    } else {
+    } else if !confirmed {
         let Some(ceiling) = policy.initial_cutoff_ceiling_ms else {
             return RetentionAction::Deferred {
                 reason: DeferredReason::InitialCutoffNotAuthorized,

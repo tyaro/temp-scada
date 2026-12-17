@@ -2,6 +2,8 @@
 
 2026-11-01。状態: **Astra 主設計の採用契約、Rust library実装・ローカル受入済み**。[保持 job](historian-retention-jobs.md)、[復旧状態照会](historian-recovery-state.md)を前提とする。
 
+2026-12-17: 人が画面で確かめた期限を渡す入口`assess_confirmed_retention`を足した。初回の上限を要さず、24時間を超える前進は保留せずに24時間分へ縮める。既存の`assess_retention`と時計の条件は変えない（[設計](historian-retention-compaction.md) §4）。
+
 ## 自動保持へ進むための具体的な単位
 
 H2c6 は、caller が明示した保持候補を、信頼状態付き clock sample と単調時計の変化から評価する純粋 Rust 契約とする。従来の「異常時刻では掃除を保留する」を、テスト可能な状態遷移と数値比較へ具体化する。
