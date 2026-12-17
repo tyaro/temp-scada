@@ -140,10 +140,11 @@ async fn one_call_stops_deletes_and_resumes_before_a_waiting_logout() {
     let cutoff = o.runtime.retention_preview().await.unwrap()["cutoffMs"].clone();
     let request = json!({"kind": "new", "confirmedCutoffMs": cutoff, "expectedFenceMs": null});
     let session = active_session(&o).await.unwrap();
-    let recording = |session_id, hub: bool| RetentionRecording {
+    let hub = || Some((o._hub.client(), o._hub.client()));
+    let recording = |session_id| RetentionRecording {
         session_id,
         project: &o.project,
-        clients: hub.then(|| (o._hub.client(), o._hub.client())),
+        clients: &hub,
     };
 
     // Without a Hub to resume from, the recording is not stopped.
@@ -151,12 +152,15 @@ async fn one_call_stops_deletes_and_resumes_before_a_waiting_logout() {
         &auth,
         &o.runtime,
         request.clone(),
-        Some(recording(&session, false))
+        Some(RetentionRecording {
+            clients: &|| None,
+            ..recording(&session)
+        })
     )
     .await
     .is_err());
     // Another recording than the confirmed one: neither stopped nor deleted.
-    let other = Some(recording("session:other", true));
+    let other = Some(recording("session:other"));
     assert_eq!(
         retention_run(&auth, &o.runtime, request.clone(), other)
             .await
@@ -166,9 +170,24 @@ async fn one_call_stops_deletes_and_resumes_before_a_waiting_logout() {
     assert_eq!(active_session(&o).await.as_ref(), Some(&session));
 
     // A logout asked during the call waits until the recording has resumed.
+    // The Hub's key is replaced, and the old one revoked, after the call began:
+    // the resume takes the key saved by then.
+    const NEW_KEY: &str = "recording-setup-test-only-key-2";
+    let before = o.runtime.retention_preview().await.unwrap()["latestMs"].clone();
+    let asked = AtomicUsize::new(0);
+    let replaced = || {
+        let first = asked.fetch_add(1, Ordering::SeqCst) == 0;
+        let key = if first { KEY } else { NEW_KEY };
+        *o._hub.only_key.lock().unwrap() = Some(NEW_KEY.into());
+        Some((o._hub.client_with_key(key), o._hub.client_with_key(key)))
+    };
+    let running = RetentionRecording {
+        clients: &replaced,
+        ..recording(&session)
+    };
     let (answer, _) = tokio::join!(
         biased;
-        retention_run(&auth, &o.runtime, request.clone(), Some(recording(&session, true))),
+        retention_run(&auth, &o.runtime, request.clone(), Some(running)),
         o.gate.logout(),
     );
     let answer = answer.unwrap();
@@ -180,9 +199,13 @@ async fn one_call_stops_deletes_and_resumes_before_a_waiting_logout() {
     );
     let resumed = active_session(&o).await.unwrap();
     assert_ne!(resumed, session);
+    // New values are stored with the new key.
+    wait_points(&o.runtime, &o.project, 1).await;
+    let latest = o.runtime.retention_preview().await.unwrap()["latestMs"].clone();
+    assert!(latest.as_i64() > before.as_i64(), "{before} -> {latest}");
     // The session has ended by now, and the recording goes on.
     assert!(
-        retention_run(&auth, &o.runtime, request, Some(recording(&resumed, true)))
+        retention_run(&auth, &o.runtime, request, Some(recording(&resumed)))
             .await
             .is_err()
     );

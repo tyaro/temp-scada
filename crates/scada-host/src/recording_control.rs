@@ -126,7 +126,10 @@ pub async fn retention_preview(
 pub struct RetentionRecording<'a> {
     pub session_id: &'a str,
     pub project: &'a Project,
-    pub clients: Option<(RestClient, RestClient)>,
+    /// Makes the Hub clients of the resolution and the recording from the
+    /// saved Hub, `None` when there is none. Asked before the stop, and again
+    /// right before the resume: the Hub's key may be replaced meanwhile.
+    pub clients: &'a (dyn Fn() -> Option<(RestClient, RestClient)> + Send + Sync),
 }
 
 /// `recording_retention_run(request, recording?)` (Admin): delete what was
@@ -168,7 +171,7 @@ pub async fn retention_run(
     let confirmed = serde_json::from_value::<RetentionRequest>(request.clone())
         .map_err(|_| ControlError::Refused("invalid_request"))?;
     // A recording that could not resume is not stopped.
-    if recording.as_ref().is_some_and(|r| r.clients.is_none()) {
+    if recording.as_ref().is_some_and(|r| (r.clients)().is_none()) {
         return Err(ControlError::Refused("hub_not_configured"));
     }
     let identity = actor.session.identity();
@@ -212,7 +215,8 @@ pub async fn retention_run(
     let resume = match recording {
         // The process is about to exit: it would stop the recording again.
         Some(r) if stopped && !pending && !runtime.retention_stopping() => {
-            Some(resume_locked(auth, runtime, &lock, identity, r.project, r.clients).await)
+            let clients = (r.clients)();
+            Some(resume_locked(auth, runtime, &lock, identity, r.project, clients).await)
         }
         _ => None,
     };

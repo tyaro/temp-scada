@@ -167,7 +167,7 @@ pub async fn recording_retention_run(
     let recording = recording_control::RetentionRecording {
         session_id: &recording.session_id,
         project: &project,
-        clients: client().zip(client()),
+        clients: &|| client().zip(client()),
     };
     Ok(recording_control::retention_run(auth, &runtime, request, Some(recording)).await?)
 }
