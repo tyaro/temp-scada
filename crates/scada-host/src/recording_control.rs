@@ -130,8 +130,9 @@ pub async fn retention_preview(
 ///
 /// Two audit rows with the same entity, the id of this run: the start
 /// (`retention_run_start`) before anything is deleted, and the outcome
-/// (`retention_run`). A start without an outcome was cut off by the process
-/// ending. The run's jobs are named after it, so the request of a later
+/// (`retention_run`). A start alone only says that the outcome was not
+/// recorded: the process ended, or that best-effort row failed; the DB's job
+/// and fence tell how far it went. The run's jobs are named after it, so the request of a later
 /// resume names the run it ends. Without the start row nothing is deleted
 /// (`audit_unavailable`).
 pub async fn retention_run(
