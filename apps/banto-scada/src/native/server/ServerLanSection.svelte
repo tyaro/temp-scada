@@ -18,6 +18,7 @@
     type ServerSettingsHost,
     type ServerStatusResponse,
   } from "./server-status";
+  import { SERVER_SETTINGS_ADMIN_TEXT } from "./settings-permission";
 
   /**
    * server の端末の LAN の待ち受け（scada-server core 設計 §3 の 5・12、§5.1、
@@ -33,12 +34,15 @@
     lan,
     phase,
     settings,
+    allowed,
     onrefresh,
   }: {
     open: boolean;
     lan: LanStatus;
     phase: ServerStatusResponse["phase"] | undefined;
     settings?: ServerSettingsHost;
+    /** 設定を変えてよい人か（初期設定ではログイン不要、運用では管理者）。 */
+    allowed: boolean;
     onrefresh: () => void;
   } = $props();
 
@@ -55,6 +59,7 @@
   let firewallOpen = $state(false);
 
   const operational = $derived(phase === "operational");
+  const locked = $derived(operational || !allowed);
   const connectUrl = $derived(lanConnectUrl(lan));
   const listening = $derived(lan.enabled && !!lan.url);
   const unreadable = $derived(lanCertificateUnreadable(lan));
@@ -170,9 +175,13 @@
       <p class="notice" role="status" data-server-lan-operational>
         {LAN_OPERATIONAL}
       </p>
+    {:else if !allowed}
+      <p class="notice" role="status" data-server-settings-admin>
+        {SERVER_SETTINGS_ADMIN_TEXT}
+      </p>
     {/if}
     <form class="lan-form" onsubmit={save} data-server-lan-form>
-      <fieldset disabled={saving || operational}>
+      <fieldset disabled={saving || locked}>
         <legend>LAN の設定（保存するとすぐ効きます）</legend>
         <label class="check"
           ><input
@@ -217,16 +226,13 @@
           {savedText}
         </p>{/if}
       <div class="actions">
-        <button
-          type="submit"
-          disabled={saving || operational}
-          data-server-lan-save
+        <button type="submit" disabled={saving || locked} data-server-lan-save
           >{saving ? "保存しています…" : "LAN の設定を保存"}</button
         >
       </div>
     </form>
 
-    {#if lan.enabled && (lan.certificateFingerprint || unreadable) && !operational}
+    {#if lan.enabled && (lan.certificateFingerprint || unreadable) && !locked}
       {#if regenerated}
         <p role="status" data-server-lan-regenerated>
           証明書を作り直しました。新しい指紋を各端末の接続の設定に入れ直してください。

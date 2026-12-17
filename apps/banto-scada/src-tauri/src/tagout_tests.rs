@@ -4,10 +4,12 @@
 //! terminal reads its server's tags with its key, and the server's terminal
 //! records a reconciliation after the tags were lost.
 use crate::app_mode::AppMode;
-use crate::mode_tests::{app, invoke, runtime_mode, TempDir};
+use crate::mode_tests::{app, app_with_auth_in, invoke, runtime_mode, TempDir};
 use crate::operation_tests::{project_bytes, COMMAND_TAG, PUMP};
 use crate::server::ServerHost;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use tauri::Manager;
 
 /// Writes the startup Project and returns its id and digest.
@@ -22,6 +24,21 @@ fn startup(mode: &AppMode) -> (Value, String) {
         doc["manifest"]["projectId"].clone(),
         scada_host::alarm_project::file_hash(&bytes),
     )
+}
+
+/// The server's terminal started again as Editor on the same directory.
+fn editor_again(
+    dir: &TempDir,
+) -> (
+    tauri::App<tauri::test::MockRuntime>,
+    tauri::WebviewWindow<tauri::test::MockRuntime>,
+) {
+    static STARTS: AtomicUsize = AtomicUsize::new(0);
+    let start = STARTS.fetch_add(1, Ordering::Relaxed);
+    let auth_dir = dir.0.join(format!("auth-{start}"));
+    std::fs::create_dir(&auth_dir).unwrap();
+    let keys = Arc::new(scada_server::MemoryKeyStore::default());
+    app_with_auth_in(dir, &auth_dir, AppMode::Editor, "editor", keys)
 }
 
 fn place(project_id: &Value, digest: &str, equipment: &str) -> Value {
@@ -156,7 +173,7 @@ fn the_server_terminal_records_a_reconciliation_after_the_tags_were_lost() {
     }
     std::fs::remove_file(dir.0.join("server").join(scada_server::TAGOUT_DB)).unwrap();
 
-    let (app, editor) = app(&dir, AppMode::Editor, "editor");
+    let (app, editor) = editor_again(&dir);
     let list = invoke(&editor, "tagout_list", json!({})).unwrap();
     assert_eq!(
         list["tagout"],
@@ -198,7 +215,7 @@ fn the_restore_entry_keeps_a_restored_pair_unknown_until_reconciled() {
     }
     {
         // The restore entry on the server's terminal, before the restore.
-        let (app, editor) = app(&dir, AppMode::Editor, "editor");
+        let (app, editor) = editor_again(&dir);
         let state = invoke(&editor, "server_tagout_restore", json!({})).unwrap();
         assert_eq!(
             state,
@@ -210,7 +227,7 @@ fn the_restore_entry_keeps_a_restored_pair_unknown_until_reconciled() {
         std::fs::copy(backup.0.join(file), server_dir.join(file)).unwrap();
     }
     for _ in 0..2 {
-        let (app, editor) = app(&dir, AppMode::Editor, "editor");
+        let (app, editor) = editor_again(&dir);
         let list = invoke(&editor, "tagout_list", json!({})).unwrap();
         assert_eq!(
             list["tagout"],
@@ -218,7 +235,7 @@ fn the_restore_entry_keeps_a_restored_pair_unknown_until_reconciled() {
         );
         tauri::async_runtime::block_on(app.state::<ServerHost>().stop());
     }
-    let (app, editor) = app(&dir, AppMode::Editor, "editor");
+    let (app, editor) = editor_again(&dir);
     assert_eq!(
         invoke(
             &editor,

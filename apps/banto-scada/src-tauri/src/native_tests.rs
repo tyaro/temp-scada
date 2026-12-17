@@ -1491,7 +1491,7 @@ fn changing_the_hub_needs_an_admin_in_operation() {
     }
     // Auth that did not start refuses too.
     assert_eq!(
-        tauri::async_runtime::block_on(crate::hub_apply::authorize_hub_change(
+        tauri::async_runtime::block_on(crate::settings_admin::SettingsAdmin::hub(
             &crate::auth::AuthState::unavailable("test")
         ))
         .map(|_| ()),
@@ -1794,7 +1794,7 @@ fn the_hub_application_needs_a_saved_record_and_a_server() {
     assert_eq!(
         tauri::async_runtime::block_on(async {
             let auth = app.state::<crate::auth::AuthState>();
-            let admin = crate::hub_apply::authorize_hub_change(&auth).await?;
+            let admin = crate::settings_admin::SettingsAdmin::hub(&auth).await?;
             crate::hub_apply::apply_saved(&admin, &none, &host, &operations, "x").await
         }),
         Err("no_server".to_owned())

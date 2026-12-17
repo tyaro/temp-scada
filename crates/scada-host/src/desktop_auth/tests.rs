@@ -572,14 +572,14 @@ async fn only_an_admin_changes_the_hub_in_operation() {
 /// was permitted for, not for whichever Admin is there when the waits end.
 #[tokio::test]
 async fn a_hub_permit_is_for_one_session_and_phase() {
-    use crate::desktop_auth::{HubPermit, SettingsRefusal};
+    use crate::desktop_auth::{SettingsPermit, SettingsRefusal};
     async fn run(
         desktop: &crate::desktop_auth::DesktopAuth,
-        permit: &HubPermit,
+        permit: &SettingsPermit,
     ) -> (bool, Result<(), SettingsRefusal>) {
         let mut ran = false;
         let result = desktop
-            .with_hub_change(permit, || async { ran = true })
+            .with_permitted_change(permit, || async { ran = true })
             .await;
         (ran, result)
     }

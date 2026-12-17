@@ -7,6 +7,7 @@
  * 効かせ、終わった・差し替わった申し込みなら何も変えずに誤りで答える（古い画面の
  * 操作が別の申し込みに効かない）。
  */
+import { serverSettingsRefusedText } from "./settings-permission";
 import {
   formatPairingNumber,
   type PairingServerState,
@@ -140,6 +141,8 @@ export function pairingErrorText(
   operation: "approve" | "refuse" | "list",
   error: unknown,
 ): string {
+  const refused = serverSettingsRefusedText(error);
+  if (refused) return refused;
   const code = errorCode(error);
   switch (code) {
     case "pairing_unknown":

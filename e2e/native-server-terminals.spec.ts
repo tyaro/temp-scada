@@ -76,6 +76,10 @@ async function mockHost(page: Page, initial: Status) {
         /** #480 P6b-5b: the provisional Engine's gate and the switch's answers. */
         gate: ((window as any).__initialGate ?? null) as unknown,
         recheckAnswer: null as unknown,
+        /** Who is logged in; `setup`: initial setup, login-free. */
+        role: ((window as any).__role ?? "setup") as string,
+        resolves: 0,
+        browserModeError: null as unknown,
         switchRefusal: null as unknown,
         revertError: null as unknown,
         fire(event: string, payload: unknown) {
@@ -114,6 +118,28 @@ async function mockHost(page: Page, initial: Status) {
               case "plugin:event|unlisten":
               case "hub_saved_endpoint":
                 return null;
+              case "auth_phase":
+                return {
+                  phase: host.role === "setup" ? "initializing" : "operational",
+                  authDisabled: host.role === "setup",
+                  hasAdmin: host.role !== "setup",
+                };
+              case "auth_resolve":
+                host.resolves += 1;
+                return {
+                  identity:
+                    host.role === "nobody"
+                      ? null
+                      : {
+                          id: 1,
+                          name: "tester",
+                          role: host.role === "setup" ? "admin" : host.role,
+                        },
+                  kind: host.role === "setup" ? "local" : "account",
+                  checked: 1,
+                  current: 1,
+                  stale: false,
+                };
               case "server_status":
                 return host.status;
               case "server_connection_get":
@@ -129,6 +155,8 @@ async function mockHost(page: Page, initial: Status) {
                 };
               case "server_browser_mode":
                 host.calls.push([command, args]);
+                if (args?.setting && host.browserModeError)
+                  throw host.browserModeError;
                 if (args?.setting) host.browserMode = String(args.setting);
                 return host.browserMode;
               case "server_identity_preview":
@@ -1907,4 +1935,125 @@ test("a pending switch offers 暫定に戻す, which stays pending until not app
   ).toBeChecked();
   await expect(revert).toHaveCount(0);
   await expect(section.locator("[data-provisional-gate]")).toHaveCount(0);
+});
+
+/** Starts in operation with `role` logged in (`nobody`: no login). */
+async function withRole(page: Page, role: string) {
+  await page.addInitScript((role) => {
+    (window as any).__role = role;
+  }, role);
+}
+
+const LISTENING = {
+  ...embedded,
+  lan: {
+    enabled: true,
+    address: "0.0.0.0",
+    port: 8740,
+    url: "https://0.0.0.0:8740",
+    certificateFingerprint: Array(32).fill("AB").join(":"),
+    browser: {
+      url: "https://scada-0a1b2c3d.local:8740/browser",
+      caFingerprint: Array(32).fill("CD").join(":"),
+      caNotAfter: 4102444800,
+    },
+  },
+};
+
+for (const role of ["nobody", "viewer", "editor"]) {
+  test(`in operation ${role} reads the server's settings and changes none (server-settings-permission §3)`, async ({
+    page,
+  }) => {
+    await withRole(page, role);
+    await mockHost(page, LISTENING);
+    await hostChanges(
+      page,
+      `host.terminals = [{ id: "t1", name: "A 端末", registeredAtMs: 1, connections: 1 }];
+       host.pairings.push(${pairingRow("p1")});`,
+    );
+    await page.locator(".app-header [data-server-entry]").click();
+    const win = page.locator("[data-server-status-window]");
+    await expect(win).toContainText("認証の運用への移行とは別です");
+
+    const lan = win.locator("[data-server-lan]");
+    await expect(lan.locator("[data-server-settings-admin]")).toContainText(
+      "管理者だけ",
+    );
+    await expect(lan.locator("[data-server-lan-enabled]")).toBeDisabled();
+    await expect(lan.locator("[data-server-lan-save]")).toBeDisabled();
+    await expect(lan.locator("[data-server-lan-regenerate]")).toHaveCount(0);
+    // The certificate (no key) is still saved by anyone.
+    await expect(win.locator("[data-server-browser-ca-export]")).toBeEnabled();
+    await expect(
+      win.locator("[data-server-browser-ca-regenerate]"),
+    ).toHaveCount(0);
+    const alarm = win.locator("[data-alarm-server]");
+    await expect(alarm.locator("[data-server-settings-admin]")).toBeVisible();
+    await expect(alarm.locator("[data-alarm-server-url]")).toBeDisabled();
+    await expect(alarm.locator("[data-alarm-server-save]")).toBeDisabled();
+    await expect(alarm.locator("[data-alarm-source-save]")).toBeDisabled();
+    await win.getByText("ブラウザ運転のログイン設定").click();
+    await expect(win.locator("[data-server-browser-mode-admin]")).toContainText(
+      "管理者",
+    );
+    await expect(win.locator("[data-server-revoke-admin]")).toBeVisible();
+    await expect(win.locator("[data-server-revoke]")).toBeDisabled();
+
+    // A pairing is not approved, and refused by anyone.
+    await win.locator('[data-server-pairing="p1"] [data-pairing-open]').click();
+    const dialog = page.locator("[data-pairing-dialog]");
+    await expect(dialog.locator("[data-pairing-admin]")).toBeVisible();
+    await expect(dialog.locator("[data-pairing-approve]")).toBeDisabled();
+    await dialog.locator("[data-pairing-refuse]").click();
+    await expect(dialog).toHaveCount(0);
+    expect(
+      (await calls(page))
+        .filter(
+          ([name, args]) =>
+            /_(set|save|remove|regenerate|approve|refuse|revoke)$/.test(name) ||
+            args?.setting,
+        )
+        .map(([name]) => name),
+    ).toEqual(["server_pairing_refuse"]);
+  });
+}
+
+test("an Admin in operation changes the server's settings, and a login that ended meanwhile says so", async ({
+  page,
+}) => {
+  await withRole(page, "admin");
+  await mockHost(page, LISTENING);
+  await page.locator(".app-header [data-server-entry]").click();
+  const win = page.locator("[data-server-status-window]");
+  const lan = win.locator("[data-server-lan]");
+  await expect(win.locator("[data-server-settings-admin]")).toHaveCount(0);
+  await lan.locator("[data-server-lan-save]").click();
+  await expect(lan.locator("[data-server-lan-saved]")).toBeVisible();
+
+  // The setting shown stays the saved one when the login is refused.
+  await win.getByText("ブラウザ運転のログイン設定").click();
+  await win.getByLabel("ログインなしで全運転操作を許可する").check();
+  await page.evaluate(() => {
+    (window as any).__serverHost.browserModeError = "auth_changed";
+  });
+  await win.getByRole("button", { name: "ログイン設定を保存" }).click();
+  await expect(win.locator("[data-server-browser-mode-refused]")).toContainText(
+    "途中で",
+  );
+  await expect(
+    win.getByText(/保存済みの設定は「個人ログイン必須」/),
+  ).toBeVisible();
+
+  // The host refuses; the window reads the login again and follows it.
+  await page.evaluate(() => {
+    const host = (window as any).__serverHost;
+    host.role = "nobody";
+    host.lanSetError = "unauthorized";
+  });
+  await lan.locator("[data-server-lan-save]").click();
+  await expect(lan.locator("[data-server-lan-save-issue]")).toContainText(
+    "管理者のログインが必要です。変更していません",
+  );
+  await expect(lan.locator("[data-server-lan-save]")).toBeDisabled();
+  await expect(lan.locator("[data-server-settings-admin]")).toBeVisible();
 });

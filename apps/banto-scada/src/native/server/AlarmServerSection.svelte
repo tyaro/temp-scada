@@ -19,6 +19,7 @@
     type AlarmSettingView,
     type AlarmSource,
   } from "./alarm-server-setting";
+  import { SERVER_SETTINGS_ADMIN_TEXT } from "./settings-permission";
   import ProvisionalGateNotice from "../../lib/ProvisionalGateNotice.svelte";
   import { createProvisionalGateState } from "../../lib/provisional-gate-state.svelte";
   import {
@@ -34,8 +35,16 @@
    * （P6b-5a）で、ここは断られた理由・切替の保留・「確かめ直す」・「暫定に戻す」を出す
    * （P6b-5b、§7）。
    */
-  let { open, host }: { open: boolean; host: AlarmServerSettingHost } =
-    $props();
+  let {
+    open,
+    host,
+    allowed,
+  }: {
+    open: boolean;
+    host: AlarmServerSettingHost;
+    /** 設定を変えてよい人か（初期設定ではログイン不要、運用では管理者）。 */
+    allowed: boolean;
+  } = $props();
 
   let view = $state.raw<AlarmSettingView | null>(null);
   let draft = $state<AlarmServerDraft | null>(null);
@@ -252,7 +261,7 @@
     {#if status && offersAlarmKeyReapply(status.mirror.state)}
       <button
         type="button"
-        disabled={busy}
+        disabled={busy || !allowed}
         onclick={() => void reapply()}
         data-alarm-server-reapply>鍵を読み直して当て直す</button
       >
@@ -260,8 +269,13 @@
   </div>
 
   {#if draft && view}
+    {#if !allowed}
+      <p class="notice" role="status" data-server-settings-admin>
+        {SERVER_SETTINGS_ADMIN_TEXT}
+      </p>
+    {/if}
     <form class="form" onsubmit={save} data-alarm-server-form>
-      <fieldset disabled={busy}>
+      <fieldset disabled={busy || !allowed}>
         <legend>接続（保存するとすぐ切り替わります）</legend>
         <label class="banto-field banto-field--stacked"
           ><span class="banto-field-label">URL</span><input
@@ -325,13 +339,13 @@
         </p>
       </fieldset>
       <div class="actions">
-        <button type="submit" disabled={busy} data-alarm-server-save
+        <button type="submit" disabled={busy || !allowed} data-alarm-server-save
           >{busy ? "保存しています…" : "保存"}</button
         >
         {#if view.server && !confirmingRemove}
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || !allowed}
             onclick={() => {
               confirmingRemove = true;
               saveIssue = null;
@@ -352,7 +366,7 @@
           <button
             type="button"
             class="danger"
-            disabled={busy}
+            disabled={busy || !allowed}
             onclick={() =>
               void run(() => host.remove(), "警報サーバーの設定を消しました。")}
             data-alarm-server-remove-yes>消す</button
@@ -367,7 +381,7 @@
     {/if}
 
     <form class="form" onsubmit={saveSource} data-alarm-source-form>
-      <fieldset disabled={busy}>
+      <fieldset disabled={busy || !allowed}>
         <legend>警報の元</legend>
         {#each ["provisional", "alarmServer"] as const as option (option)}
           <label class="check"
@@ -390,13 +404,13 @@
       <div class="actions">
         <button
           type="submit"
-          disabled={busy || source === view.alarmSource}
+          disabled={busy || !allowed || source === view.alarmSource}
           data-alarm-source-save>警報の元を保存</button
         >
         {#if offersRevert}
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || !allowed}
             onclick={revert}
             data-alarm-source-revert>暫定に戻す</button
           >

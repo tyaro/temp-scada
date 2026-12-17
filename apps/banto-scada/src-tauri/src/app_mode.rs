@@ -133,10 +133,13 @@ impl From<ModeRefusal> for String {
 
 /// The error of a mode-checked command whose own errors are not strings:
 /// a refusal is the plain string `"editorOnly"` / `"runtimeOnly"` like the
-/// string-error commands, and any other error is serialized unchanged.
+/// string-error commands, the refusal of a setting change by the login
+/// (`SettingsAdmin`) is its reason string, and any other error is serialized
+/// unchanged.
 #[derive(Debug)]
 pub enum Guarded<E> {
     Mode(ModeRefusal),
+    Auth(String),
     Inner(E),
 }
 
@@ -144,6 +147,7 @@ impl<E: Serialize> Serialize for Guarded<E> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Mode(refusal) => refusal.serialize(serializer),
+            Self::Auth(reason) => serializer.serialize_str(reason),
             Self::Inner(error) => error.serialize(serializer),
         }
     }

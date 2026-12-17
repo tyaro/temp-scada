@@ -22,12 +22,15 @@
     lan,
     operational,
     settings,
+    allowed,
     onrefresh,
   }: {
     open: boolean;
     lan: LanStatus;
     operational: boolean;
     settings?: ServerSettingsHost;
+    /** 認証局を作り直してよい人か。証明書の保存は誰でもできる。 */
+    allowed: boolean;
     onrefresh: () => void;
   } = $props();
 
@@ -175,6 +178,10 @@
       <p class="detail" data-server-browser-ca-operational>
         {BROWSER_CA_OPERATIONAL}
       </p>
+    {:else if settings?.regenerateBrowserCa && !allowed}
+      <p class="detail" data-server-browser-ca-admin>
+        認証局を作り直せるのは管理者だけです。証明書の保存は、ログインしなくてもできます。
+      </p>
     {/if}
     {#if issue}
       <p class="notice" role="alert" data-server-browser-ca-error>{issue}</p>
@@ -203,7 +210,7 @@
             <button
               type="button"
               class="danger"
-              disabled={busy}
+              disabled={busy || !allowed}
               onclick={() => void regenerate()}
               data-server-browser-ca-regenerate-yes>認証局を作り直す</button
             >
@@ -227,7 +234,7 @@
               data-server-browser-ca-export>認証局の証明書を保存…</button
             >
           {/if}
-          {#if !operational}
+          {#if !operational && allowed}
             <button
               type="button"
               disabled={busy}

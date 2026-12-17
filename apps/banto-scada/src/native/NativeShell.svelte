@@ -21,7 +21,7 @@
   import type { NativeAuthClient } from "./auth/client";
   import {
     AuthSession,
-    canChangeHub,
+    canChangeSettings,
     canRequestScadaAck,
     scadaAckGeneration,
   } from "./auth/session.svelte";
@@ -34,6 +34,7 @@
     HUB_CHANGE_ADMIN_TEXT,
   } from "./server/hub-apply";
   import { HubApplyState } from "./server/hub-apply.svelte";
+  import { watchRefusals } from "./server/settings-permission";
   import {
     createServerHost,
     createServerSettingsHost,
@@ -48,7 +49,10 @@
   const serverHost = createServerHost(invoke, (event, handler) =>
     listen(event, () => handler()),
   );
-  const serverSettings = createServerSettingsHost(invoke, listen);
+  const serverSettings = createServerSettingsHost(
+    watchRefusals(invoke, () => void authSession.refresh()),
+    listen,
+  );
   // PR-E2: the saved Hub is applied to operation only on request.
   const hubApply = new HubApplyState(createHubApplyHost(invoke));
 
@@ -137,11 +141,11 @@
       );
   });
   // Others connect with the saved Hub only: monitoring needs no login.
-  const hubChangeable = $derived(canChangeHub(authSession.view));
+  const settingsChangeable = $derived(canChangeSettings(authSession.view));
   // The field then names the Hub that 「接続」 uses, not an endpoint typed
   // before the session ended.
   $effect(() => {
-    if (hubChangeable) return;
+    if (settingsChangeable) return;
     let current = true;
     void invoke<string | null>("hub_saved_endpoint").then(
       (saved) => {
@@ -352,11 +356,11 @@
             class="banto-field-control"
             id="hub-endpoint"
             bind:value={endpoint}
-            disabled={busy || !hubChangeable}
+            disabled={busy || !settingsChangeable}
           />
         </label>
         <p id="hub-key-access">
-          {#if hubChangeable}
+          {#if settingsChangeable}
             この操作で Hub
             キーを新規発行・再発行する場合、新しいキーは公開済みの書込可能なタグにも使用できます。
           {:else}
@@ -367,7 +371,7 @@
           <button
             aria-describedby="hub-key-access"
             disabled={busy}
-            onclick={() => void connect(hubChangeable)}>接続</button
+            onclick={() => void connect(settingsChangeable)}>接続</button
           >
           <button disabled={busy} onclick={() => void disconnect()}>切断</button
           >
@@ -375,10 +379,14 @@
         <p role="status">{status}</p>
         {#if hubRefusal}<p role="alert">{hubRefusal}</p>{/if}
         {#if streamStatus}<p role="status">読取: {streamStatus}</p>{/if}
-        <HubApplySection apply={hubApply} allowed={hubChangeable} />
+        <HubApplySection apply={hubApply} allowed={settingsChangeable} />
       </div>
     </details>
-    <ServerEntry host={serverHost} settings={serverSettings} />
+    <ServerEntry
+      host={serverHost}
+      settings={serverSettings}
+      allowed={settingsChangeable}
+    />
   </div>
 {/snippet}
 <App

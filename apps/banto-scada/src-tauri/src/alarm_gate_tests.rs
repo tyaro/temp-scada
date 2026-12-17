@@ -274,6 +274,14 @@ fn the_status_keeps_the_wire_shape_the_webview_reads() {
     );
 }
 
+/// The server's own error of a refused switch or revert.
+fn inner(error: &Guarded<ServerError>) -> &ServerError {
+    match error {
+        Guarded::Inner(error) => error,
+        other => panic!("not the server's error: {other:?}"),
+    }
+}
+
 /// The app's states, recorded.
 struct Fake {
     source: StdMutex<AlarmSource>,
@@ -285,6 +293,8 @@ struct Fake {
     connection: StdMutex<Option<AlarmConnectionId>>,
     /// Changes the setting's connection while the `GET` is out.
     reconnect_during_read: Option<AlarmConnectionId>,
+    /// The login refuses the Admin's store of the source.
+    refuse_change: Option<&'static str>,
 }
 
 impl Fake {
@@ -297,6 +307,7 @@ impl Fake {
             engine_hub: HUB.map(str::to_owned),
             connection: StdMutex::new(Some(id())),
             reconnect_during_read: None,
+            refuse_change: None,
         }
     }
 
@@ -331,6 +342,16 @@ impl Ports for Fake {
 
     fn hub_epoch(&self) -> u64 {
         0
+    }
+
+    async fn change_source(
+        &self,
+        source: AlarmSource,
+    ) -> Result<AlarmSettingView, Guarded<ServerError>> {
+        if let Some(reason) = self.refuse_change {
+            return Err(Guarded::Auth(reason.to_owned()));
+        }
+        self.set_source(source).await.map_err(Guarded::Inner)
     }
 
     async fn set_source(&self, source: AlarmSource) -> Result<AlarmSettingView, ServerError> {
@@ -415,8 +436,8 @@ async fn unacked_left_after_the_stop_put_the_provisional_source_back_and_refuse(
     let error = switch(&mut gate, &fake, AlarmSource::AlarmServer)
         .await
         .unwrap_err();
-    assert_eq!(error.code, ErrorCode::ProvisionalUnackedRemain);
-    assert_eq!(error.unacked_count, Some(2));
+    assert_eq!(inner(&error).code, ErrorCode::ProvisionalUnackedRemain);
+    assert_eq!(inner(&error).unacked_count, Some(2));
     assert_eq!(fake.source(), AlarmSource::Provisional);
     // Back to provisional, the check restarts the Engine (not applied).
     assert_eq!(
@@ -437,8 +458,8 @@ async fn unacked_left_after_the_stop_put_the_provisional_source_back_and_refuse(
     let error = switch(&mut gate, &fake, AlarmSource::AlarmServer)
         .await
         .unwrap_err();
-    assert_eq!(error.code, ErrorCode::ProvisionalUnackedRemain);
-    assert_eq!(error.unacked_count, None);
+    assert_eq!(inner(&error).code, ErrorCode::ProvisionalUnackedRemain);
+    assert_eq!(inner(&error).unacked_count, None);
     assert_eq!(fake.source(), AlarmSource::Provisional);
 }
 
@@ -491,7 +512,7 @@ async fn the_revert_needs_a_confirmed_not_applied() {
         gate.switched();
         let error = revert(&mut gate, &fake).await.unwrap_err();
         assert_eq!(
-            error.code,
+            inner(&error).code,
             ErrorCode::ProvisionalRevertUnconfirmed,
             "{read:?}"
         );
@@ -513,6 +534,24 @@ async fn the_revert_needs_a_confirmed_not_applied() {
     );
     assert_eq!(gate.status().gate, ProvisionalGate::Running);
     assert!(!gate.status().switch_pending);
+}
+
+/// A login refused at the store leaves the Engine and the source as they
+/// were: nothing is held, counted or put back.
+#[tokio::test]
+async fn a_source_change_refused_by_the_login_touches_nothing() {
+    let mut fake = Fake::new(AlarmSource::Provisional, not_applied());
+    fake.refuse_change = Some("auth_changed");
+    let mut gate = Gate::default();
+    let before = gate.status();
+    let refused = switch(&mut gate, &fake, AlarmSource::AlarmServer).await;
+    assert!(matches!(refused, Err(Guarded::Auth(reason)) if reason == "auth_changed"));
+    assert!(fake.calls().is_empty());
+    let refused = revert(&mut gate, &fake).await;
+    assert!(matches!(refused, Err(Guarded::Auth(_))));
+    assert_eq!(fake.calls(), ["read"]);
+    assert_eq!(fake.source(), AlarmSource::Provisional);
+    assert_eq!(gate.status(), before);
 }
 
 #[tokio::test]
@@ -622,8 +661,8 @@ async fn an_engine_held_unconfirmed_after_judging_is_counted_and_the_switch_refu
     let error = switch(&mut gate, &fake, AlarmSource::AlarmServer)
         .await
         .unwrap_err();
-    assert_eq!(error.code, ErrorCode::ProvisionalUnackedRemain);
-    assert_eq!(error.unacked_count, Some(1));
+    assert_eq!(inner(&error).code, ErrorCode::ProvisionalUnackedRemain);
+    assert_eq!(inner(&error).unacked_count, Some(1));
     assert_eq!(fake.source(), AlarmSource::Provisional);
     assert_eq!(
         fake.calls(),

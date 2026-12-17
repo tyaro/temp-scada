@@ -233,7 +233,7 @@ async fn the_servers_reason_comes_before_the_hubs_in_the_view() {
     // Only the reconciliation is done here; a placed tag under the same
     // Hub block is checked in `tagout_acceptance_tests`.
     fx.server
-        .confirm_tagout_reconciled("現場の札と照合した")
+        .confirm_tagout_reconciled("現場の札と照合した", "chief")
         .unwrap();
     assert_eq!(fx.view().await.blocked, Some(reason::HUB_UNREACHABLE));
 }
@@ -247,7 +247,7 @@ async fn the_restore_entry_refuses_writes_until_reconciled() {
     let result = fx.run(&button("command", 0, json!(true))).await;
     assert_refused_unsent(&fx, &result, reason::TAG_UNKNOWN).await;
     fx.server
-        .confirm_tagout_reconciled("現場の札と照合した")
+        .confirm_tagout_reconciled("現場の札と照合した", "chief")
         .unwrap();
     let result = fx.run(&button("command", 0, json!(true))).await;
     assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
