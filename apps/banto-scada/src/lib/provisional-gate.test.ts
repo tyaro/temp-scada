@@ -97,11 +97,14 @@ describe("暫定 Engine の扱いの表示（#480 P6b-5b）", () => {
     expect(view?.heading).toBe(GATE_PENDING_TEXT);
     expect(view?.detail).toContain("「確かめ直す」");
     expect(view?.detail).not.toContain("適用してください");
+    // 監視先が別の Project のままのときに抜ける操作。
+    expect(view?.detail).toContain("「警報を適用」で監視先を切り替えて");
     const peer = provisionalGateView(status("alarmServer", null, true), {
       shared: true,
     });
     expect(peer?.detail).toContain("サーバー端末で");
     expect(peer?.detail).not.toContain("確かめ直す");
+    expect(peer?.detail).toContain("監視先の Project");
     expect(
       provisionalGateView(status("alarmServer", "alarm_unreachable", true))
         ?.detail,
