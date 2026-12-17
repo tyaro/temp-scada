@@ -2,7 +2,6 @@ use super::*;
 use crate::store::{
     evidence::{ClockStamp, GapEvidence, GapReason, PlanRef, TimedStart},
     query::{Boundary, QueryControl},
-    retention::TrimRequest,
     test_support::*,
     SqliteStore,
 };
@@ -52,7 +51,7 @@ fn close(store: &mut SqliteStore, session: &str, at: i64) {
 }
 
 #[test]
-fn expiry_explains_only_actual_deleted_times_even_with_untimed_sessions() {
+fn expiry_is_one_range_per_session_even_with_untimed_sessions() {
     let directory = TempStore::new();
     let mut store = directory.create();
     store.begin_session(spec("a")).unwrap();
@@ -64,10 +63,8 @@ fn expiry_explains_only_actual_deleted_times_even_with_untimed_sessions() {
     let mut reader = store.reader().unwrap();
     let expected = json!([
         range(0, 10, "unknownCoverage"),
-        range(10, 12, "expired"),
-        range(12, 13, "unknownCoverage"),
-        range(13, 14, "expired"),
-        range(14, 30, "unknownCoverage")
+        range(10, 20, "expired"),
+        range(20, 30, "unknownCoverage")
     ]);
     for mode in ["raw", "minmax"] {
         let result = query(&mut reader, &request(0, 30, mode, 1)).unwrap();
@@ -157,25 +154,25 @@ fn expired_overrides_a_later_local_gap_without_inventing_other_expired_times() {
 fn final_interval_limit_and_input_evidence_limit_are_separate() {
     let directory = TempStore::new();
     let mut store = directory.create();
-    store.begin_session(spec("a")).unwrap();
-    // 128 disjoint expired instants plus 128 unknown intervals: exactly 256.
-    for sequence in 1..=128 {
-        store
-            .append_tick(tick("a", sequence, (sequence as i64 - 1) * 2))
-            .unwrap();
+    // 128 recordings of one 1000 ms period each, 1000 ms apart: with the unknown
+    // time between them exactly 256 intervals.
+    for n in 0..128 {
+        let session = format!("s{n}");
+        store.begin_session(spec(&session)).unwrap();
+        store.append_tick(tick(&session, 1, n * 2000)).unwrap();
+        store.close_session(&session).unwrap();
     }
-    store.close_session("a").unwrap();
-    expire(&mut store, "job", 256, None);
+    expire(&mut store, "job", 256_000, None);
     let mut reader = store.reader().unwrap();
     assert_eq!(
-        query(&mut reader, &request(0, 256, "raw", 1)).unwrap()["series"][0]["coverage"]
+        query(&mut reader, &request(0, 256_000, "raw", 1)).unwrap()["series"][0]["coverage"]
             .as_array()
             .unwrap()
             .len(),
         256
     );
     assert_eq!(
-        query(&mut reader, &request(-1, 256, "raw", 1)),
+        query(&mut reader, &request(-1, 256_000, "raw", 1)),
         Err(QueryError::CoverageLimit)
     );
     assert!(reader.connection.as_ref().unwrap().is_autocommit());
@@ -207,17 +204,65 @@ fn final_interval_limit_and_input_evidence_limit_are_separate() {
 }
 
 #[test]
-fn corrupt_ledger_state_and_remaining_records_fail_both_query_modes() {
-    for corrupt in ["DELETE FROM retention_state", "DELETE FROM retention_operations", "UPDATE expired_samples SET deleted_records=999", "UPDATE expired_samples SET sample_time_ms=11", "UPDATE retention_state SET revision_commit=1", "INSERT INTO observations SELECT series_id,session_id,sequence,segment_id,clock_epoch,10,source_time_ms,ingested_at_ms,quality,source,number_value,bool_value,reason,source_epoch_id,commit_version FROM observations WHERE sample_time_ms=20"] {
-        let directory = TempStore::new(); let mut store = directory.create();
-        store.begin_session(spec("a")).unwrap();store.append_tick(tick("a",1,10)).unwrap();store.append_tick(tick("a",2,20)).unwrap();store.close_session("a").unwrap();store.trim(TrimRequest{request_id:"trim".into(),cutoff_ms:11,expected_cutoff_ms:None},&control()).unwrap();
-        store.connection.execute_batch("PRAGMA foreign_keys=OFF; PRAGMA ignore_check_constraints=ON").unwrap();
-        // Move retained rows rather than violate their primary keys.
-        if corrupt.starts_with("INSERT") { store.connection.execute_batch("UPDATE observations SET sample_time_ms=10 WHERE sample_time_ms=20").unwrap(); }
-        else { store.connection.execute_batch(corrupt).unwrap(); }
-        let mut reader = store.reader().unwrap();
-        for mode in ["raw","minmax"] { assert_eq!(query(&mut reader,&request(0,30,mode,10)),Err(QueryError::CorruptData),"{corrupt}"); assert!(reader.connection.as_ref().unwrap().is_autocommit()); }
+fn expiry_keeps_recorded_gaps_and_the_time_between_recordings() {
+    let directory = TempStore::new();
+    let mut store = directory.create();
+    let missed = |session: &str, from_ms, to_ms| GapEvidence {
+        session_id: session.into(),
+        gap_id: "g".into(),
+        clock_epoch: "clock-a".into(),
+        from_ms,
+        to_ms,
+        observed_at_ms: to_ms,
+        reason: GapReason::SamplingMissed,
+    };
+    begin(&mut store, "a", 0);
+    store.append_tick(tick("a", 1, 0)).unwrap();
+    store.record_gap(missed("a", 1000, 3000)).unwrap();
+    store.append_tick(tick("a", 2, 3000)).unwrap();
+    close(&mut store, "a", 4000);
+    begin(&mut store, "b", 10_000);
+    for (sequence, time) in [(1, 10_000), (2, 11_000), (3, 12_000)] {
+        store.append_tick(tick("b", sequence, time)).unwrap();
     }
+    close(&mut store, "b", 13_000);
+    let coverage = |store: &SqliteStore| {
+        let mut reader = store.reader().unwrap();
+        let raw = query(&mut reader, &request(0, 13_000, "raw", 10)).unwrap();
+        let bins = query(&mut reader, &request(0, 13_000, "minmax", 10)).unwrap();
+        assert_eq!(raw["series"][0]["coverage"], bins["series"][0]["coverage"]);
+        raw["series"][0]["coverage"].clone()
+    };
+    // The cutoff falls inside the period of a tick of "b".
+    expire(&mut store, "first", 11_500, None);
+    assert_eq!(
+        coverage(&store),
+        json!([
+            range(0, 1000, "expired"),
+            range(1000, 3000, "samplingMissed"),
+            range(3000, 4000, "expired"),
+            range(4000, 10_000, "unknownCoverage"),
+            range(10_000, 11_500, "expired"),
+            range(11_500, 13_000, "unknownCoverage"),
+        ])
+    );
+    // The next job extends the range of the same session.
+    expire(&mut store, "second", 20_000, Some(11_500));
+    assert_eq!(
+        coverage(&store),
+        json!([
+            range(0, 1000, "expired"),
+            range(1000, 3000, "samplingMissed"),
+            range(3000, 4000, "expired"),
+            range(4000, 10_000, "unknownCoverage"),
+            range(10_000, 13_000, "expired"),
+        ])
+    );
+    let rows: i64 = store
+        .connection
+        .query_row("SELECT count(*) FROM expired_ranges", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 4); // Two series in two sessions, however many jobs ran.
 }
 
 #[test]
@@ -226,8 +271,11 @@ fn corrupt_job_ledger_state_and_remaining_records_fail_both_query_modes() {
         "DELETE FROM retention_state",
         "DELETE FROM retention_jobs",
         "DELETE FROM retention_job_steps",
-        "UPDATE job_expired_samples SET deleted_records=999",
-        "UPDATE job_expired_samples SET sample_time_ms=11",
+        "UPDATE expired_ranges SET deleted_records=999",
+        "UPDATE expired_ranges SET to_ms=12",
+        "UPDATE expired_ranges SET job_id='other'",
+        "UPDATE expired_ranges SET session_id='other'",
+        "UPDATE retention_job_steps SET completed=0",
         "UPDATE retention_state SET revision_commit=1",
         // A record that remains before the cutoff.
         "UPDATE observations SET sample_time_ms=10 WHERE sample_time_ms=20",

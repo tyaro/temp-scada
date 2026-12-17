@@ -75,7 +75,7 @@ fn expired_free_pages_and_passive_checkpoint_do_not_claim_file_shrinkage() {
     assert_eq!(before.wal_file_bytes, after.wal_file_bytes);
     assert_eq!(counter(&store), baseline);
     assert_eq!(count(&store, "observations"), 0);
-    assert_eq!(count(&store, "commits"), 256);
+    assert_eq!(count(&store, "commits"), 1); // The last tick of the session.
 }
 
 #[test]
@@ -400,8 +400,8 @@ fn process_exit_around_checkpoint_preserves_job_receipts_and_history() {
         let mut store = directory.create();
         store.begin_session(spec("a")).unwrap();
         let first = tick("a", 1, 0);
-        let receipt = store.append_tick(first.clone()).unwrap();
-        store.append_tick(tick("a", 2, 10)).unwrap();
+        store.append_tick(first.clone()).unwrap();
+        let receipt = store.append_tick(tick("a", 2, 10)).unwrap();
         store.close_session("a").unwrap();
         let expired = expire(&mut store, "job", 1, None);
         let request = JobStepRequest {
@@ -424,7 +424,12 @@ fn process_exit_around_checkpoint_preserves_job_receipts_and_history() {
         assert_eq!(status.code(), Some(83));
         let mut store = directory.open();
         assert_eq!(counter(&store), baseline);
-        assert_eq!(store.append_tick(first).unwrap(), receipt);
+        // The removed record is not taken back; one that is kept still answers.
+        assert!(matches!(
+            store.append_tick(first),
+            Err(StoreError::SessionInactive)
+        ));
+        assert_eq!(store.append_tick(tick("a", 2, 10)).unwrap(), receipt);
         assert_eq!(
             store.step_retention_job(request, &control()).unwrap(),
             expired

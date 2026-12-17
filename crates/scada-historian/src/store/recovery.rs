@@ -5,7 +5,6 @@ use super::{
     retention::{
         self,
         jobs::{self, JobStatus, JobStepReceipt, JobStepRequest},
-        TrimRequest,
     },
     SessionSpec, SqliteStore, StoreError, StoreResult, MAX_SAFE,
 };
@@ -20,7 +19,6 @@ use serde::{Deserialize, Serialize};
 )]
 pub enum FenceSource {
     Initial,
-    SingleTrim { request_id: String },
     CompletedJob { job_id: String },
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -165,16 +163,15 @@ fn fence_source(
     budget: &mut Budget,
 ) -> StoreResult<FenceSource> {
     budget.work.statement()?;
-    let mut statement=connection.prepare("SELECT 'trim' AS kind,request_id AS id,cutoff_ms,commit_version FROM retention_operations UNION ALL SELECT 'job' AS kind,job_id AS id,cutoff_ms,completion_commit AS commit_version FROM retention_jobs WHERE state='complete' ORDER BY commit_version DESC LIMIT 2")?;
+    let mut statement = connection.prepare("SELECT job_id,cutoff_ms,completion_commit FROM retention_jobs WHERE state='complete' ORDER BY completion_commit DESC LIMIT 2")?;
     let mut rows = statement.query([])?;
     let mut sources = Vec::new();
     while let Some(row) = rows.next()? {
         budget.row()?;
         sources.push((
             row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
+            row.get::<_, i64>(1)?,
             row.get::<_, i64>(2)?,
-            row.get::<_, i64>(3)?,
         ));
     }
     drop(rows);
@@ -186,58 +183,21 @@ fn fence_source(
             Err(StoreError::CorruptData)
         };
     }
-    let Some((kind, key, time, commit)) = sources.first() else {
+    let Some((key, time, commit)) = sources.first() else {
         return Err(StoreError::CorruptData);
     };
     budget.evidence_text(key)?;
     if !id(key)
         || *commit != revision
         || Some(*time) != cutoff
-        || sources.get(1).is_some_and(|s| s.3 == revision)
+        || sources.get(1).is_some_and(|s| s.2 == revision)
     {
         return Err(StoreError::CorruptData);
     }
-    match kind.as_str() {
-        "trim" => {
-            validate_trim(connection, key, *time, budget)?;
-            Ok(FenceSource::SingleTrim {
-                request_id: key.clone(),
-            })
-        }
-        "job" => {
-            jobs::validate_completed_source(connection, key, *time, revision, budget)?;
-            Ok(FenceSource::CompletedJob {
-                job_id: key.clone(),
-            })
-        }
-        _ => Err(StoreError::CorruptData),
-    }
-}
-
-fn validate_trim(
-    connection: &Connection,
-    key: &str,
-    cutoff: i64,
-    budget: &mut Budget,
-) -> StoreResult<()> {
-    budget.work.statement()?;
-    let (payload,ticks,observations):(String,i64,i64)=connection.query_row("SELECT payload_json,deleted_ticks,deleted_observations FROM retention_operations WHERE request_id=?1",[key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-    budget.row()?;
-    budget.evidence_text(&payload)?;
-    let request: TrimRequest =
-        serde_json::from_str(&payload).map_err(|_| StoreError::CorruptData)?;
-    if request.request_id != key
-        || request.cutoff_ms != cutoff
-        || request
-            .expected_cutoff_ms
-            .is_some_and(|t| t < -(MAX_SAFE as i64) || t >= cutoff)
-        || !(0..=1024).contains(&ticks)
-        || observations < ticks
-        || observations > ticks * 8
-    {
-        return Err(StoreError::CorruptData);
-    }
-    Ok(())
+    jobs::validate_completed_source(connection, key, *time, revision, budget)?;
+    Ok(FenceSource::CompletedJob {
+        job_id: key.clone(),
+    })
 }
 
 type SessionRow = (String, String, i64, i64, Option<i64>);

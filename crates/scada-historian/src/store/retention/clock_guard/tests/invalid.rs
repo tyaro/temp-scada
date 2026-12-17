@@ -187,8 +187,8 @@ fn contradictory_recovery_sources_and_active_sessions_are_rejected() {
     r.retention_fence.cutoff_ms = Some(i64::MAX);
     cases.push(r);
     let mut r = fenced(0);
-    r.retention_fence.source = FenceSource::SingleTrim {
-        request_id: "bad id".into(),
+    r.retention_fence.source = FenceSource::CompletedJob {
+        job_id: "bad id".into(),
     };
     cases.push(r);
     let mut r = fenced(0);

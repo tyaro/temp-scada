@@ -91,7 +91,7 @@ fn rows(store: &SqliteStore, table: &str) -> i64 {
         "retention_jobs",
         "retention_job_steps",
         "retention_job_pending",
-        "job_expired_samples"
+        "expired_ranges"
     ]
     .contains(&table));
     store
@@ -103,17 +103,6 @@ fn rows(store: &SqliteStore, table: &str) -> i64 {
 #[test]
 fn same_timestamp_1025_ticks_progress_without_publishing_expiry_over_remaining_raw() {
     let (_directory, mut store) = setup(std::iter::repeat_n(1000, 1025));
-    assert!(matches!(
-        store.trim(
-            TrimRequest {
-                request_id: "single".into(),
-                cutoff_ms: 2000,
-                expected_cutoff_ms: None
-            },
-            &control()
-        ),
-        Err(StoreError::RetentionLimit)
-    ));
     store
         .begin_retention_job(begin_request(), &control())
         .unwrap();
@@ -121,7 +110,7 @@ fn same_timestamp_1025_ticks_progress_without_publishing_expiry_over_remaining_r
     assert_eq!(first.deleted_ticks, 1024);
     assert!(!first.completed);
     assert_eq!(rows(&store, "retention_job_pending"), 2);
-    assert_eq!(rows(&store, "job_expired_samples"), 0);
+    assert_eq!(rows(&store, "expired_ranges"), 0);
     for mode in ["raw", "minmax"] {
         let result = query(&store, mode).unwrap();
         assert_eq!(
@@ -133,11 +122,11 @@ fn same_timestamp_1025_ticks_progress_without_publishing_expiry_over_remaining_r
     assert!(last.completed);
     assert_eq!(last.deleted_ticks, 1);
     assert_eq!(rows(&store, "retention_job_pending"), 0);
-    assert_eq!(rows(&store, "job_expired_samples"), 2);
+    assert_eq!(rows(&store, "expired_ranges"), 2);
     let records: i64 = store
         .connection
         .query_row(
-            "SELECT deleted_records FROM job_expired_samples WHERE series_id='number'",
+            "SELECT deleted_records FROM expired_ranges WHERE series_id='number'",
             [],
             |r| r.get(0),
         )
@@ -147,7 +136,7 @@ fn same_timestamp_1025_ticks_progress_without_publishing_expiry_over_remaining_r
         let result = query(&store, mode).unwrap();
         assert_eq!(
             result["series"][0]["coverage"],
-            serde_json::json!([{"fromMs":0,"toMs":1000,"reason":"unknownCoverage"},{"fromMs":1000,"toMs":1001,"reason":"expired"},{"fromMs":1001,"toMs":4000,"reason":"unknownCoverage"}])
+            serde_json::json!([{"fromMs":0,"toMs":1000,"reason":"unknownCoverage"},{"fromMs":1000,"toMs":2000,"reason":"expired"},{"fromMs":2000,"toMs":4000,"reason":"unknownCoverage"}])
         );
     }
     let status = store
@@ -160,7 +149,7 @@ fn same_timestamp_1025_ticks_progress_without_publishing_expiry_over_remaining_r
 }
 
 #[test]
-fn dense_1025_times_are_sql_coalesced_and_completed_jobs_compose_with_single_trim() {
+fn dense_1025_times_are_sql_coalesced_and_completed_jobs_compose() {
     let (_directory, mut store) = setup(1..=1025);
     store
         .begin_retention_job(begin_request(), &control())
@@ -172,21 +161,12 @@ fn dense_1025_times_are_sql_coalesced_and_completed_jobs_compose_with_single_tri
     let result = query(&store, "minmax").unwrap();
     assert_eq!(
         result["series"][0]["coverage"],
-        serde_json::json!([{"fromMs":0,"toMs":1,"reason":"unknownCoverage"},{"fromMs":1,"toMs":1026,"reason":"expired"},{"fromMs":1026,"toMs":4000,"reason":"unknownCoverage"}])
+        serde_json::json!([{"fromMs":0,"toMs":1,"reason":"unknownCoverage"},{"fromMs":1,"toMs":2000,"reason":"expired"},{"fromMs":2000,"toMs":4000,"reason":"unknownCoverage"}])
     );
     store.begin_session(spec("b")).unwrap();
     store.append_tick(tick("b", 1, 2500)).unwrap();
     store.close_session("b").unwrap();
-    store
-        .trim(
-            TrimRequest {
-                request_id: "after-job".into(),
-                cutoff_ms: 3000,
-                expected_cutoff_ms: Some(2000),
-            },
-            &control(),
-        )
-        .unwrap();
+    expire(&mut store, "after-job", 3000, Some(2000));
     let result = query(&store, "raw").unwrap();
     assert_eq!(result["series"][0]["coverage"].as_array().unwrap().len(), 5);
 }
@@ -217,17 +197,6 @@ fn job_admission_sequence_payload_and_no_active_recording_are_enforced() {
     ));
     assert!(matches!(
         store.begin_session(spec("b")),
-        Err(StoreError::Busy)
-    ));
-    assert!(matches!(
-        store.trim(
-            TrimRequest {
-                request_id: "trim".into(),
-                cutoff_ms: 2000,
-                expected_cutoff_ms: None
-            },
-            &control()
-        ),
         Err(StoreError::Busy)
     ));
     assert_eq!(store.append_tick(tick("a", 1, 1000)).unwrap(), original);
@@ -261,22 +230,6 @@ fn job_admission_sequence_payload_and_no_active_recording_are_enforced() {
 }
 
 #[test]
-fn expired_source_must_reference_the_latest_step_even_when_published_earlier() {
-    use crate::store::query::QueryError;
-    let (_directory, mut store) = setup([1000, 1500]);
-    store
-        .begin_retention_job(begin_request(), &control())
-        .unwrap();
-    store.step_retention_job(step(1, 1), &control()).unwrap();
-    assert!(query(&store, "raw").is_ok());
-    store
-        .connection
-        .execute("UPDATE retention_jobs SET last_step=2", [])
-        .unwrap();
-    assert_eq!(query(&store, "raw"), Err(QueryError::CorruptData));
-}
-
-#[test]
 fn failed_chunks_are_fully_atomic_and_postcommit_retry_is_stable() {
     for boundary in [
         Boundary::Metadata,
@@ -303,7 +256,7 @@ fn failed_chunks_are_fully_atomic_and_postcommit_retry_is_stable() {
             assert_eq!(count(&store, "observations"), 4);
             assert_eq!(rows(&store, "retention_job_steps"), 0);
             assert_eq!(rows(&store, "retention_job_pending"), 0);
-            assert_eq!(rows(&store, "job_expired_samples"), 0);
+            assert_eq!(rows(&store, "expired_ranges"), 0);
             assert_eq!(fence(&store.connection).unwrap(), (None, 0));
         }
         drop(store);
@@ -329,7 +282,7 @@ fn empty_job_finishes_without_expiry_and_format_three_is_refused() {
     let receipt = store.step_retention_job(step(1, 1), &control()).unwrap();
     assert!(receipt.completed);
     assert_eq!(receipt.deleted_ticks, 0);
-    assert_eq!(rows(&store, "job_expired_samples"), 0);
+    assert_eq!(rows(&store, "expired_ranges"), 0);
     drop(store);
     let path = directory.0.join("store.sqlite3");
     let connection = Connection::open(&path).unwrap();
@@ -437,7 +390,7 @@ fn full_and_capacity_recovery_keep_the_job_resumable_without_partial_expiry() {
     assert_eq!(counter(&store), before);
     assert_eq!(count(&store, "observations"), 2);
     assert_eq!(rows(&store, "retention_job_steps"), 0);
-    assert_eq!(rows(&store, "job_expired_samples"), 0);
+    assert_eq!(rows(&store, "expired_ranges"), 0);
     assert_eq!(rows(&store, "retention_job_pending"), 0);
     store
         .connection
@@ -585,25 +538,38 @@ fn job_process_worker() {
 }
 
 #[test]
-fn completed_job_expiry_requires_a_valid_latest_receipt_and_unique_source() {
+fn completed_job_expiry_requires_a_valid_latest_receipt() {
     use crate::store::query::QueryError;
-    for corruption in ["PRAGMA foreign_keys=OFF; DELETE FROM retention_job_steps WHERE step=2", "UPDATE job_expired_samples SET deleted_records=999999", "INSERT INTO retention_operations VALUES('duplicate','{}',2000,1,1,1); INSERT INTO expired_samples VALUES('number',1000,'duplicate',1)"] {
- let (_directory,mut store)=setup([1000,1500]);store.begin_retention_job(begin_request(),&control()).unwrap();store.step_retention_job(step(1,1),&control()).unwrap();store.step_retention_job(step(2,1),&control()).unwrap();
- store.connection.execute_batch(corruption).unwrap();assert_eq!(query(&store,"raw"),Err(QueryError::CorruptData),"{corruption}");
- }
+    for corruption in [
+        "PRAGMA foreign_keys=OFF; DELETE FROM retention_job_steps WHERE step=2",
+        "UPDATE expired_ranges SET deleted_records=999999",
+        "UPDATE retention_job_steps SET deleted_ticks=3,deleted_observations=3 WHERE step=2",
+        "UPDATE retention_jobs SET last_step=1",
+    ] {
+        let (_directory, mut store) = setup([1000, 1500]);
+        store
+            .begin_retention_job(begin_request(), &control())
+            .unwrap();
+        store.step_retention_job(step(1, 1), &control()).unwrap();
+        store.step_retention_job(step(2, 1), &control()).unwrap();
+        store.connection.execute_batch(corruption).unwrap();
+        assert_eq!(
+            query(&store, "raw"),
+            Err(QueryError::CorruptData),
+            "{corruption}"
+        );
+    }
 }
 
 #[test]
-fn sparse_job_expiry_still_has_a_finite_final_interval_limit() {
-    use crate::store::query::QueryError;
+fn sparse_ticks_of_one_session_expire_as_one_range() {
     let (_directory, mut store) = setup((0..257).map(|n| n * 2 + 1));
-    store
-        .begin_retention_job(begin_request(), &control())
-        .unwrap();
-    for n in 1..=3 {
-        store.step_retention_job(step(n, 128), &control()).unwrap();
-    }
-    assert_eq!(query(&store, "raw"), Err(QueryError::CoverageLimit));
+    let last = expire(&mut store, "job", 2000, None);
+    assert_eq!(last.deleted_ticks, 257);
+    assert_eq!(
+        query(&store, "minmax").unwrap()["series"][0]["coverage"],
+        serde_json::json!([{"fromMs":0,"toMs":1,"reason":"unknownCoverage"},{"fromMs":1,"toMs":1513,"reason":"expired"},{"fromMs":1513,"toMs":4000,"reason":"unknownCoverage"}])
+    );
 }
 
 #[test]
@@ -635,30 +601,6 @@ fn negative_safe_integer_cutoff_and_expired_end_are_exact() {
         result["series"][0]["coverage"][0],
         serde_json::json!({"fromMs":time,"toMs":time+1,"reason":"expired"})
     );
-}
-
-#[test]
-fn narrow_expiry_queries_validate_latest_and_past_step_counts() {
-    use crate::store::query::QueryError;
-    for corruption in [
-        "UPDATE retention_job_steps SET deleted_ticks=0,deleted_observations=0 WHERE step=2",
-        "UPDATE retention_job_steps SET deleted_ticks=3,deleted_observations=3 WHERE step=1",
-    ] {
-        let (_directory, mut store) = setup([1000, 1500, 1800]);
-        store
-            .begin_retention_job(begin_request(), &control())
-            .unwrap();
-        store.step_retention_job(step(1, 1), &control()).unwrap();
-        store.step_retention_job(step(2, 1), &control()).unwrap();
-        store.connection.execute_batch(corruption).unwrap();
-        let mut reader = store.reader().unwrap();
-        let q = serde_json::json!({"version":1,"kind":"query","requestId":"q","seriesIds":["number"],"fromMs":1000,"toMs":1001,"mode":"raw","maxPointsPerSeries":1});
-        assert_eq!(
-            reader.query_raw(&q, &control()),
-            Err(QueryError::CorruptData),
-            "{corruption}"
-        );
-    }
 }
 
 #[test]
@@ -707,7 +649,7 @@ fn corrupt_target_members_receipts_and_state_are_never_erased_as_success() {
         assert_eq!(counter(&store), before);
         assert_eq!(count(&store, "observations"), remaining);
         assert_eq!(rows(&store, "retention_job_steps"), 0);
-        assert_eq!(rows(&store, "job_expired_samples"), 0);
+        assert_eq!(rows(&store, "expired_ranges"), 0);
     }
 }
 
@@ -728,7 +670,7 @@ fn duplicate_timestamps_and_null_members_are_removed_as_complete_ticks() {
     }
     let result = expire(&mut store, "job", 1001, None);
     assert_eq!((result.deleted_ticks, result.deleted_observations), (4, 8));
-    assert_eq!(rows(&store, "job_expired_samples"), 2);
+    assert_eq!(rows(&store, "expired_ranges"), 4); // Two series in two sessions.
     assert_eq!(count(&store, "observations"), 0);
 }
 
@@ -825,5 +767,76 @@ fn sqlite_full_from_a_fault_hook_survives_concurrent_cancellation() {
     assert!(store.connection.is_autocommit());
     assert_eq!(counter(&store), before);
     assert_eq!(count(&store, "observations"), 2);
-    assert_eq!(rows(&store, "job_expired_samples"), 0);
+    assert_eq!(rows(&store, "expired_ranges"), 0);
+}
+
+#[test]
+fn the_commit_of_an_expired_tick_goes_and_the_last_of_a_session_stays() {
+    let (directory, mut store) = setup([1000, 1500, 1800]);
+    store.begin_session(spec("b")).unwrap();
+    store.append_tick(tick("b", 1, 1900)).unwrap();
+    let kept = store.append_tick(tick("b", 2, 2500)).unwrap();
+    store.close_session("b").unwrap();
+    let before = count(&store, "commits");
+    assert_eq!(expire(&mut store, "job", 2000, None).deleted_ticks, 4);
+    assert_eq!(before, 5);
+    let left: Vec<(String, i64)> = store
+        .connection
+        .prepare("SELECT session_id, sequence FROM commits ORDER BY 1, 2")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(left, [("a".into(), 3), ("b".into(), 2)]);
+    // A resend of a removed tick neither answers nor brings the value back.
+    for (session, sequence, time) in [("a", 1, 1000), ("a", 2, 1500), ("b", 1, 1900)] {
+        assert!(matches!(
+            store.append_tick(tick(session, sequence, time)),
+            Err(StoreError::SessionInactive)
+        ));
+    }
+    assert_eq!(store.append_tick(tick("b", 2, 2500)).unwrap(), kept);
+    assert_eq!(count(&store, "observations"), 2);
+    drop(store);
+    let mut store = directory.open();
+    store.recovery_state(&control()).unwrap();
+    assert_eq!(
+        store
+            .session_status("a")
+            .unwrap()
+            .unwrap()
+            .committed_through,
+        3
+    );
+    store.begin_session(spec("c")).unwrap();
+    store.append_tick(tick("c", 1, 3000)).unwrap();
+}
+
+#[test]
+fn repeated_recording_and_expiry_keep_the_database_at_one_window() {
+    let directory = TempStore::new();
+    let mut store = directory.create();
+    let mut pages = Vec::new();
+    let mut fence = None;
+    for cycle in 0..6i64 {
+        let session = format!("s{cycle}");
+        store.begin_session(spec(&session)).unwrap();
+        for n in 0..600 {
+            let at = (cycle * 600 + n) * 1000;
+            store.append_tick(tick(&session, n as u64 + 1, at)).unwrap();
+        }
+        store.close_session(&session).unwrap();
+        // Keeps the recording of this cycle only.
+        let cutoff = cycle * 600_000;
+        if cycle > 0 {
+            expire(&mut store, &format!("job{cycle}"), cutoff, fence);
+            fence = Some(cutoff);
+        }
+        assert_eq!(count(&store, "observations"), 1200);
+        assert_eq!(count(&store, "commits"), 600 + cycle);
+        pages.push(store.storage_diagnostics(&control()).unwrap().page_count);
+    }
+    // From the second cycle on, freed pages carry the next recording.
+    assert!(pages[5] <= pages[1] + 8, "{pages:?}");
 }

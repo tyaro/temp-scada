@@ -223,7 +223,7 @@ fn recording_process_worker() {
 }
 #[test]
 fn format_five_six_and_unknown_formats_are_rejected_without_migration() {
-    for version in [5, 6, 8] {
+    for version in [5, 6, 9] {
         let directory = TempStore::new();
         drop(directory.create());
         let path = directory.0.join("store.sqlite3");

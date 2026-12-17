@@ -2,6 +2,8 @@
 
 2026-11-01。状態: **Astra 主設計。実装・ローカル検証済み、全体CIはPRで確認**。[単発 trim](historian-retention.md)、[容量診断](historian-maintenance.md)、[容量不足時の復旧](historian-write-failure-recovery.md)を前提とする。
 
+2026-12-17 改訂: DB の形式 8 で、単発 trim を取り除き、期限切れの tick の `commits` の行も消し、期限切れの印を系列・session ごとの 1 区間に替えた。違う所は[期限切れの本文の削除](historian-retention-compaction.md)の §3 が優先する。以下は当時の契約の記録である。
+
 ## 今回進める実用性
 
 単発 trim は1024 tickを超えると全体を拒否する。同 timestamp に1025 tickあれば cutoff を小さくしても進行できない。H2c4 では、明示 cutoff に対する保持処理を永続 job と小さい step に分け、この場合にも有限 transaction を繰返して完了できるようにする。

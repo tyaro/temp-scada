@@ -56,29 +56,23 @@ fn preview_is_read_only_even_with_all_modifying_sql_denied() {
 fn aggregates_and_recovery_share_the_snapshot_pinned_before_an_external_commit() {
     let (_directory, mut store) = fixture();
     let mut other = Connection::open(&store.database_path).unwrap();
-    let payload = serde_json::to_string(&crate::store::retention::TrimRequest {
-        request_id: "external".into(),
-        cutoff_ms: 1000,
-        expected_cutoff_ms: None,
-    })
-    .unwrap();
     let before = counter(&store);
-    let old = store.preview_with_hook(&request(),&control(),&mut || {
-        let tx = other.transaction()?;
-        tx.execute("UPDATE store_meta SET last_commit=last_commit+1",[])?;
-        tx.execute("INSERT INTO retention_operations VALUES('external',?1,1000,(SELECT last_commit FROM store_meta),1,2)",[&payload])?;
-        tx.execute("INSERT INTO expired_samples SELECT series_id,sample_time_ms,'external',count(*) FROM observations WHERE sample_time_ms<1000 GROUP BY series_id,sample_time_ms",[])?;
-        tx.execute("DELETE FROM observations WHERE sample_time_ms<1000",[])?;
-        tx.execute("UPDATE retention_state SET cutoff_ms=1000,revision_commit=(SELECT last_commit FROM store_meta)",[])?;
-        tx.commit()?; Ok(())
-    }).unwrap();
+    let old = store
+        .preview_with_hook(&request(), &control(), &mut || {
+            let tx = other.transaction()?;
+            external_job(&tx, 1000)?;
+            tx.execute("DELETE FROM observations WHERE sample_time_ms<1000", [])?;
+            tx.commit()?;
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(old.recovery.snapshot_commit, before as u64);
     assert_eq!(old.recovery.retention_fence.cutoff_ms, None);
     assert_eq!(old.proposed.targets, expected(5, 9, 999, 1999));
     let fresh = store
         .preview_retention_change(&request(), &control())
         .unwrap();
-    assert_eq!(fresh.recovery.snapshot_commit, before as u64 + 1);
+    assert_eq!(fresh.recovery.snapshot_commit, before as u64 + 2);
     assert_eq!(fresh.recovery.retention_fence.cutoff_ms, Some(1000));
     assert_eq!(fresh.proposed.targets, expected(4, 7, 1000, 1999));
     assert_eq!(fresh.comparison.unwrap().targets, TargetCounts::default());

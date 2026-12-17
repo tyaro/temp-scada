@@ -191,7 +191,7 @@ impl SqliteStore {
     ) -> StoreResult<JobStepReceipt> {
         if !id(&request.job_id)
             || !(1..=MAX_SAFE).contains(&request.step)
-            || !(1..=MAX_TRIM_TICKS as u32).contains(&request.max_ticks)
+            || !(1..=MAX_STEP_TICKS as u32).contains(&request.max_ticks)
         {
             return invalid("invalid retention job step");
         }
@@ -210,19 +210,17 @@ impl SqliteStore {
             let (cutoff,_)=checked_fence(connection,budget)?;
             if cutoff!=job.request.expected_cutoff_ms {return Err(StoreError::CorruptData);}
             let ticks=candidates(connection,job.request.cutoff_ms,request.max_ticks,budget)?;
-            let (points,observations)=validate_ticks(connection,&ticks,job.request.cutoff_ms,budget)?;
+            let (removed,observations)=validate_ticks(connection,&ticks,job.request.cutoff_ms,budget)?;
             let total_ticks=add(job.ticks,ticks.len())?;
             let total_observations=add(job.observations,observations)?;
             let commit=commit(connection,budget)?;
-            // Create the FK target in this transaction before expiry publication.
             budget.work.statement()?;
             connection.execute("INSERT INTO retention_job_steps VALUES (?1,?2,?3,?4,?5,?6,0)",params![request.job_id,request.step as i64,serde_json::to_string(&request)?,commit,ticks.len() as i64,observations as i64])?;
-            for ((series,time),count) in &points {
+            for ((series,session),range) in &removed {
                 budget.work.statement()?;
-                let cumulative: Option<i64> = connection.query_row("INSERT INTO retention_job_pending SELECT ?1,?2,?3,?4 WHERE NOT EXISTS(SELECT 1 FROM expired_samples WHERE series_id=?2 AND sample_time_ms=?3 UNION ALL SELECT 1 FROM job_expired_samples WHERE series_id=?2 AND sample_time_ms=?3) ON CONFLICT (job_id,series_id,sample_time_ms) DO UPDATE SET deleted_records=deleted_records+excluded.deleted_records WHERE deleted_records BETWEEN 1 AND ?5 RETURNING deleted_records",params![request.job_id,series,time,*count as i64,job.ticks as i64],|r|r.get(0)).optional()?;
+                let cumulative: i64 = connection.query_row("INSERT INTO retention_job_pending VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT (job_id,series_id,session_id) DO UPDATE SET from_ms=min(from_ms,excluded.from_ms),to_ms=max(to_ms,excluded.to_ms),deleted_records=deleted_records+excluded.deleted_records RETURNING deleted_records",params![request.job_id,series,session,range.from,range.to,range.records as i64],|r|r.get(0))?;
                 budget.row()?;
-                if cumulative.is_none_or(|n| n<=0 || n as u64>total_ticks) {return Err(StoreError::CorruptData);}
-
+                if cumulative<=0 || cumulative as u64>total_ticks {return Err(StoreError::CorruptData);}
             }
             hook(Boundary::Metadata)?;
             let mut deleted=0;
@@ -231,24 +229,24 @@ impl SqliteStore {
                 deleted+=connection.execute("DELETE FROM observations WHERE session_id=?1 AND sequence=?2",params![session,sequence])?;
             }
             if deleted!=observations {return Err(StoreError::CorruptData);}
-            hook(Boundary::Observation)?;
-            for (series,time) in points.keys() {
+            // The recorded values are also in the commit. The last one of a session
+            // stays: recovery and the next start check the session against it.
+            for (session,sequence) in &ticks {
                 budget.work.statement()?;
-                connection.execute("INSERT INTO job_expired_samples SELECT series_id,sample_time_ms,job_id,?4,deleted_records FROM retention_job_pending WHERE job_id=?1 AND series_id=?2 AND sample_time_ms=?3 AND NOT EXISTS(SELECT 1 FROM observations WHERE series_id=?2 AND sample_time_ms=?3)",params![request.job_id,series,time,request.step as i64])?;
-                budget.work.statement()?;
-                connection.execute("DELETE FROM retention_job_pending WHERE job_id=?1 AND series_id=?2 AND sample_time_ms=?3 AND EXISTS(SELECT 1 FROM job_expired_samples WHERE job_id=?1 AND series_id=?2 AND sample_time_ms=?3 AND published_step=?4)",params![request.job_id,series,time,request.step as i64])?;
+                connection.execute("DELETE FROM commits WHERE session_id=?1 AND sequence=?2 AND sequence<(SELECT last_sequence FROM sessions WHERE session_id=?1)",params![session,sequence])?;
             }
+            hook(Boundary::Observation)?;
             budget.work.statement()?;
             let remaining:bool=connection.query_row("SELECT EXISTS(SELECT 1 FROM observations WHERE sample_time_ms<?1)",[job.request.cutoff_ms],|r|r.get(0))?;budget.row()?;
             let completed=!remaining;
-            if completed {
-                budget.work.statement()?;
-                let pending:bool=connection.query_row("SELECT EXISTS(SELECT 1 FROM retention_job_pending WHERE job_id=?1)",[&request.job_id],|r|r.get(0))?;budget.row()?;
-                if pending {return Err(StoreError::CorruptData);}
-            }
             budget.work.statement()?;
             connection.execute("UPDATE retention_jobs SET last_step=?2,deleted_ticks=?3,deleted_observations=?4,state=?5,completion_commit=?6 WHERE job_id=?1",params![request.job_id,request.step as i64,total_ticks as i64,total_observations as i64,if completed {"complete"}else{"active"},completed.then_some(commit)])?;
             if completed {
+                budget.work.statement()?;
+                // Nothing is left before the cutoff, so no range can overlap a record.
+                connection.execute("INSERT INTO expired_ranges SELECT series_id,session_id,from_ms,to_ms,deleted_records,job_id FROM retention_job_pending WHERE job_id=?1 ON CONFLICT (series_id,session_id) DO UPDATE SET from_ms=min(from_ms,excluded.from_ms),to_ms=max(to_ms,excluded.to_ms),deleted_records=deleted_records+excluded.deleted_records,job_id=excluded.job_id",[&request.job_id])?;
+                budget.work.statement()?;
+                connection.execute("DELETE FROM retention_job_pending WHERE job_id=?1",[&request.job_id])?;
                 budget.work.statement()?;
                 connection.execute("UPDATE retention_job_steps SET completed=1 WHERE job_id=?1 AND step=?2",params![request.job_id,request.step as i64])?;
                 budget.work.statement()?;
@@ -556,7 +554,7 @@ fn saved_step(
         serde_json::from_str(&payload).map_err(|_| StoreError::CorruptData)?;
     if saved.job_id != job
         || saved.step != step
-        || !(1..=MAX_TRIM_TICKS as u32).contains(&saved.max_ticks)
+        || !(1..=MAX_STEP_TICKS as u32).contains(&saved.max_ticks)
         || commit <= 0
         || ticks < 0
         || ticks > saved.max_ticks as i64

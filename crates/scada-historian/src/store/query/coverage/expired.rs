@@ -1,4 +1,5 @@
-//! Expiry is proof of actual observation removal, independent of clock domains.
+//! Expiry: within a range, the records of a session were removed by retention.
+//! It explains only what is otherwise unknown; a recorded gap stays a gap.
 use super::*;
 
 pub(super) fn overlay(
@@ -21,7 +22,7 @@ pub(super) fn overlay(
     budget.work.statement()?;
     let mut statement = connection.prepare(include_str!("expired.sql"))?;
     let mut rows = statement.query(params![series, from, to, fence, revision])?;
-    let mut expired = Vec::new();
+    let mut expired: Vec<Span> = Vec::new();
     while let Some(row) = rows.next()? {
         budget.row()?;
         let start: i64 = required(row, "from_ms")?;
@@ -29,6 +30,11 @@ pub(super) fn overlay(
         let corrupt: i64 = required(row, "corrupt")?;
         if corrupt != 0 || start < from || end > to || start >= end {
             return Err(QueryError::CorruptData);
+        }
+        // Ranges of different sessions may touch or overlap.
+        if let Some(last) = expired.last_mut().filter(|last| start <= last.to) {
+            last.to = last.to.max(end);
+            continue;
         }
         if expired.len() == COVERAGE_LIMIT {
             return Err(QueryError::CoverageLimit);
@@ -42,6 +48,10 @@ pub(super) fn overlay(
     let mut result = Vec::new();
     for span in base {
         budget.work.check()?;
+        if span.reason != Reason::Unknown {
+            append(&mut result, span)?;
+            continue;
+        }
         let mut cursor = span.from;
         for expiry in &expired {
             budget.work.check()?;

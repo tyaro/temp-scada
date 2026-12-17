@@ -1,8 +1,8 @@
 PRAGMA application_id = 1396918337;
-PRAGMA user_version = 7;
+PRAGMA user_version = 8;
 CREATE TABLE store_meta (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    format_version INTEGER NOT NULL CHECK (format_version = 7),
+    format_version INTEGER NOT NULL CHECK (format_version = 8),
     store_id TEXT NOT NULL,
     deployment_id TEXT NOT NULL,
     last_commit INTEGER NOT NULL CHECK (last_commit >= 0)
@@ -156,22 +156,6 @@ CREATE TABLE retention_state (
     CHECK ((cutoff_ms IS NULL) = (revision_commit = 0))
 ) STRICT;
 INSERT INTO retention_state VALUES (1, NULL, 0);
-CREATE TABLE retention_operations (
-    request_id TEXT PRIMARY KEY NOT NULL,
-    payload_json TEXT NOT NULL,
-    cutoff_ms INTEGER NOT NULL CHECK (cutoff_ms BETWEEN -9007199254740991 AND 9007199254740991),
-    commit_version INTEGER UNIQUE NOT NULL CHECK (commit_version > 0),
-    deleted_ticks INTEGER NOT NULL CHECK (deleted_ticks BETWEEN 0 AND 1024),
-    deleted_observations INTEGER NOT NULL CHECK (deleted_observations BETWEEN 0 AND 8192)
-) STRICT;
-CREATE TABLE expired_samples (
-    series_id TEXT NOT NULL REFERENCES series,
-    sample_time_ms INTEGER NOT NULL CHECK (sample_time_ms BETWEEN -9007199254740991 AND 9007199254740990),
-    operation_id TEXT NOT NULL REFERENCES retention_operations (request_id),
-    deleted_records INTEGER NOT NULL CHECK (deleted_records > 0),
-    PRIMARY KEY (series_id, sample_time_ms)
-) STRICT;
-
 CREATE TABLE retention_jobs (
     job_id TEXT PRIMARY KEY NOT NULL,
     payload_json TEXT NOT NULL,
@@ -199,19 +183,23 @@ CREATE TABLE retention_job_steps (
 ) STRICT;
 CREATE TABLE retention_job_pending (
     job_id TEXT NOT NULL REFERENCES retention_jobs,
-    series_id TEXT NOT NULL REFERENCES series,
-    sample_time_ms INTEGER NOT NULL CHECK (sample_time_ms BETWEEN -9007199254740991 AND 9007199254740990),
+    series_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    from_ms INTEGER NOT NULL CHECK (from_ms BETWEEN -9007199254740991 AND 9007199254740990),
+    to_ms INTEGER NOT NULL CHECK (to_ms > from_ms AND to_ms <= 9007199254740991),
     deleted_records INTEGER NOT NULL CHECK (deleted_records BETWEEN 1 AND 9007199254740991),
-    PRIMARY KEY (job_id, series_id, sample_time_ms)
+    PRIMARY KEY (job_id, series_id, session_id),
+    FOREIGN KEY (session_id, series_id) REFERENCES session_members
 ) STRICT;
-CREATE TABLE job_expired_samples (
-    series_id TEXT NOT NULL REFERENCES series,
-    sample_time_ms INTEGER NOT NULL CHECK (sample_time_ms BETWEEN -9007199254740991 AND 9007199254740990),
-    job_id TEXT NOT NULL,
-    published_step INTEGER NOT NULL,
+CREATE TABLE expired_ranges (
+    series_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    from_ms INTEGER NOT NULL CHECK (from_ms BETWEEN -9007199254740991 AND 9007199254740990),
+    to_ms INTEGER NOT NULL CHECK (to_ms > from_ms AND to_ms <= 9007199254740991),
     deleted_records INTEGER NOT NULL CHECK (deleted_records BETWEEN 1 AND 9007199254740991),
-    PRIMARY KEY (series_id, sample_time_ms),
-    FOREIGN KEY (job_id, published_step) REFERENCES retention_job_steps
+    job_id TEXT NOT NULL REFERENCES retention_jobs,
+    PRIMARY KEY (series_id, session_id),
+    FOREIGN KEY (session_id, series_id) REFERENCES session_members
 ) STRICT;
 
 -- H5b1 managed configuration; commit numbers share store_meta, not tick commits.

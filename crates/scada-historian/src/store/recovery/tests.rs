@@ -31,10 +31,7 @@ fn initial_and_active_recording_are_observed_without_writes() {
     assert_eq!(counter(&store), before);
 }
 
-use crate::store::retention::{
-    jobs::{JobRequest, JobState},
-    TrimRequest,
-};
+use crate::store::retention::jobs::{JobRequest, JobState};
 fn request() -> JobRequest {
     JobRequest {
         job_id: "lost-job-id".into(),
@@ -135,75 +132,33 @@ fn pending_same_timestamp_restores_the_exact_last_request_and_receipt() {
 }
 
 #[test]
-fn fence_origin_tracks_trim_job_and_a_later_trim() {
+fn fence_origin_tracks_the_latest_completed_job() {
     let directory = TempStore::new();
     let mut store = directory.create();
-    store
-        .trim(
-            TrimRequest {
-                request_id: "first".into(),
-                cutoff_ms: 100,
-                expected_cutoff_ms: None,
-            },
-            &control(),
+    let source = |store: &mut SqliteStore| {
+        let state = store.recovery_state(&control()).unwrap();
+        (
+            state.retention_fence.cutoff_ms,
+            state.retention_fence.source,
         )
-        .unwrap();
-    assert_eq!(
-        store
-            .recovery_state(&control())
-            .unwrap()
-            .retention_fence
-            .source,
-        FenceSource::SingleTrim {
-            request_id: "first".into()
-        }
-    );
+    };
+    let job = |job_id: &str| FenceSource::CompletedJob {
+        job_id: job_id.into(),
+    };
+    expire(&mut store, "first", 100, None);
+    assert_eq!(source(&mut store), (Some(100), job("first")));
     store.begin_session(spec("a")).unwrap();
     store.append_tick(tick("a", 1, 1000)).unwrap();
     store.append_tick(tick("a", 2, 2500)).unwrap();
     store.close_session("a").unwrap();
-    let mut job = request();
-    job.expected_cutoff_ms = Some(100);
-    store.begin_retention_job(job, &control()).unwrap();
-    assert_eq!(
-        store
-            .recovery_state(&control())
-            .unwrap()
-            .retention_fence
-            .source,
-        FenceSource::SingleTrim {
-            request_id: "first".into()
-        }
-    );
+    let mut second = request();
+    second.expected_cutoff_ms = Some(100);
+    store.begin_retention_job(second, &control()).unwrap();
+    assert_eq!(source(&mut store), (Some(100), job("first")));
     store.step_retention_job(step(1, 1), &control()).unwrap();
-    assert_eq!(
-        store
-            .recovery_state(&control())
-            .unwrap()
-            .retention_fence
-            .source,
-        FenceSource::CompletedJob {
-            job_id: "lost-job-id".into()
-        }
-    );
-    store
-        .trim(
-            TrimRequest {
-                request_id: "last".into(),
-                cutoff_ms: 3000,
-                expected_cutoff_ms: Some(2000),
-            },
-            &control(),
-        )
-        .unwrap();
-    let state = store.recovery_state(&control()).unwrap();
-    assert_eq!(
-        state.retention_fence.source,
-        FenceSource::SingleTrim {
-            request_id: "last".into()
-        }
-    );
-    assert_eq!(state.retention_fence.cutoff_ms, Some(3000));
+    assert_eq!(source(&mut store), (Some(2000), job("lost-job-id")));
+    expire(&mut store, "last", 3000, Some(2000));
+    assert_eq!(source(&mut store), (Some(3000), job("last")));
 }
 
 #[test]
@@ -255,23 +210,22 @@ fn recovery_pins_fence_and_source_with_the_first_commit_read() {
     let directory = TempStore::new();
     let mut store = directory.create();
     let mut other = Connection::open(&store.database_path).unwrap();
-    let payload = serde_json::to_string(&TrimRequest {
-        request_id: "external".into(),
-        cutoff_ms: 100,
-        expected_cutoff_ms: None,
-    })
-    .unwrap();
-    let old=store.recovery_with_hook(&control(),&mut || {
-  let tx=other.transaction()?;tx.execute("UPDATE store_meta SET last_commit=last_commit+1",[])?;tx.execute("INSERT INTO retention_operations VALUES('external',?1,100,(SELECT last_commit FROM store_meta),0,0)",[&payload])?;tx.execute("UPDATE retention_state SET cutoff_ms=100,revision_commit=(SELECT last_commit FROM store_meta)",[])?;tx.commit()?;Ok(())
- }).unwrap();
+    let old = store
+        .recovery_with_hook(&control(), &mut || {
+            let tx = other.transaction()?;
+            external_job(&tx, 100)?;
+            tx.commit()?;
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(old.snapshot_commit, 0);
     assert_eq!(old.retention_fence.source, FenceSource::Initial);
     let new = store.recovery_state(&control()).unwrap();
-    assert_eq!(new.snapshot_commit, 1);
+    assert_eq!(new.snapshot_commit, 2);
     assert_eq!(
         new.retention_fence.source,
-        FenceSource::SingleTrim {
-            request_id: "external".into()
+        FenceSource::CompletedJob {
+            job_id: "external".into()
         }
     );
     assert_eq!(new.retention_fence.cutoff_ms, Some(100));
@@ -300,9 +254,9 @@ fn reads_are_possible_with_all_logical_writes_denied() {
 }
 
 #[test]
-fn missing_singletons_or_malformed_trim_origin_are_not_normal_initial_state() {
-    for corruption in ["DELETE FROM store_meta","DELETE FROM retention_state","UPDATE retention_operations SET payload_json='{}'","PRAGMA ignore_check_constraints=ON; UPDATE retention_operations SET deleted_ticks=1025,deleted_observations=1025"] {
- let directory=TempStore::new();let mut store=directory.create();store.trim(TrimRequest{request_id:"trim".into(),cutoff_ms:100,expected_cutoff_ms:None},&control()).unwrap();store.connection.execute_batch(corruption).unwrap();assert!(matches!(store.recovery_state(&control()),Err(StoreError::CorruptData)),"{corruption}");assert!(store.connection.is_autocommit());
+fn missing_singletons_or_malformed_job_origin_are_not_normal_initial_state() {
+    for corruption in ["DELETE FROM store_meta","DELETE FROM retention_state","UPDATE retention_jobs SET payload_json='{}'","PRAGMA ignore_check_constraints=ON; UPDATE retention_job_steps SET deleted_ticks=1025,deleted_observations=1025"] {
+ let directory=TempStore::new();let mut store=directory.create();expire(&mut store,"job",100,None);store.connection.execute_batch(corruption).unwrap();assert!(matches!(store.recovery_state(&control()),Err(StoreError::CorruptData)),"{corruption}");assert!(store.connection.is_autocommit());
  }
 }
 
@@ -353,18 +307,10 @@ fn applied_origin_ties_missing_final_steps_and_rolled_back_heads_are_corrupt() {
         store.begin_retention_job(request(), &control()).unwrap();
         let last = store.step_retention_job(step(1, 1), &control()).unwrap();
         if duplicate {
-            let payload = serde_json::to_string(&TrimRequest {
-                request_id: "tie".into(),
-                cutoff_ms: 2000,
-                expected_cutoff_ms: None,
-            })
-            .unwrap();
+            // A second job that claims the same completion commit.
             store
                 .connection
-                .execute(
-                    "INSERT INTO retention_operations VALUES('tie',?1,2000,?2,0,0)",
-                    rusqlite::params![payload, last.commit_version as i64],
-                )
+                .execute_batch(&format!("DROP TABLE IF EXISTS zz; CREATE TABLE zz AS SELECT * FROM retention_jobs; PRAGMA foreign_keys=OFF; DROP TABLE retention_jobs; ALTER TABLE zz RENAME TO retention_jobs; INSERT INTO retention_jobs SELECT 'tie',payload_json,cutoff_ms,expected_cutoff_ms,state,begin_commit,last_step,deleted_ticks,deleted_observations,{},policy_applied_revision FROM retention_jobs", last.commit_version))
                 .unwrap();
         } else {
             store
