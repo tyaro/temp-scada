@@ -224,18 +224,20 @@ receiverと配送台帳はwebview側のTSにあり、hostは持たない（`apps
 - 手順: 試験専用のdata dir（§4の共通の前提、`hub-read.json`・`installation-id`を写す）で行う（確認事項6の案）。運用への移行は記録workflowの静止が要り、未静止なら`busy`で拒否される（host gate設計§6）ので、「記録の停止→移行→記録の明示再開」の順に行う。各roleでログインし、表の各操作を試す。降格・削除・logoutで記録の購読が切れることも確かめる。設備への書込みは未実装で、PLCへの書込みは試さない（§2.2）。
 - 期待値（2026-12-17、C6-3で設計書と実装に突き合わせて確定した。警報ACKはEditorも可、に直し、Editorの列と、記録の状態の照会・Hubの接続先の行を足した）:
 
-| 操作                                   | 未ログイン   | Viewer       | Editor       | Admin | 根拠                                                                                                                                                               |
-| -------------------------------------- | ------------ | ------------ | ------------ | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 監視画面の閲覧（現在値・履歴）         | 許可         | 許可         | 許可         | 許可  | [access-policy](../design/runtime/access-policy.md)                                                                                                                |
-| 記録の状態の照会                       | 拒否         | 許可         | 許可         | 許可  | host gate設計§9                                                                                                                                                    |
-| 記録の開始・停止・再開・古い記録の削除 | 拒否         | 拒否         | 拒否         | 許可  | host gate設計§9、`crates/scada-host/src/recording_control.rs`                                                                                                      |
-| Projectの保存・警報の端末設定の変更    | 拒否         | 拒否         | 拒否         | 許可  | access-policy、`crates/scada-host/src/desktop_auth.rs`の`authorize_project_save`・`authorize_alarm_settings`                                                       |
-| Hubの接続先・キーの変更                | 許可（現状） | 許可（現状） | 許可（現状） | 許可  | 方針は「拒否」だが、`hub_connect`・`server_hub_apply`は権限を検査しない。扱いはC6-8の前に決める                                                                    |
-| ユーザー管理                           | 拒否         | 拒否         | 拒否         | 許可  | host gate設計§9、`crates/scada-host/src/user_admin.rs`                                                                                                             |
-| 警報ACK（端末の暫定Engine）            | 拒否         | 拒否         | 許可         | 許可  | `apps/banto-scada/src-tauri/src/alarm.rs`・`crates/scada-host/src/desktop_auth.rs`の`authorize_alarm_ack`。警報サーバーを使う構成は、access-policyの冒頭の表に従う |
-| ブザー停止                             | 許可         | 許可         | 許可         | 許可  | [警報一覧](../design/graphics/alarm-list.md)（ACKではなく、ログインに関わらず押せる）                                                                              |
+| 操作                                   | 未ログイン | Viewer | Editor | Admin | 根拠                                                                                                                                                                                              |
+| -------------------------------------- | ---------- | ------ | ------ | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 監視画面の閲覧（現在値・履歴）         | 許可       | 許可   | 許可   | 許可  | [access-policy](../design/runtime/access-policy.md)                                                                                                                                               |
+| 記録の状態の照会                       | 拒否       | 許可   | 許可   | 許可  | host gate設計§9                                                                                                                                                                                   |
+| 記録の開始・停止・再開・古い記録の削除 | 拒否       | 拒否   | 拒否   | 許可  | host gate設計§9、`crates/scada-host/src/recording_control.rs`                                                                                                                                     |
+| Projectの保存・警報の端末設定の変更    | 拒否       | 拒否   | 拒否   | 許可  | access-policy、`crates/scada-host/src/desktop_auth.rs`の`authorize_project_save`・`authorize_alarm_settings`                                                                                      |
+| Hubの接続先・キーの変更                | 拒否       | 拒否   | 拒否   | 許可  | access-policy（2026-12-17のユーザー決定）。[PR #584](https://github.com/tyaro/temp-scada/pull/584)で直す。対象は接続先の変更・キーの取り直し・運用への適用で、保存済みのHubへの接続はログイン不要 |
+| ユーザー管理                           | 拒否       | 拒否   | 拒否   | 許可  | host gate設計§9、`crates/scada-host/src/user_admin.rs`                                                                                                                                            |
+| 警報ACK（端末の暫定Engine）            | 拒否       | 拒否   | 許可   | 許可  | `apps/banto-scada/src-tauri/src/alarm.rs`・`crates/scada-host/src/desktop_auth.rs`の`authorize_alarm_ack`。警報サーバーを使う構成は、access-policyの冒頭の表に従う                                |
+| ブザー停止                             | 許可       | 許可   | 許可   | 許可  | [警報一覧](../design/graphics/alarm-list.md)（ACKではなく、ログインに関わらず押せる）                                                                                                             |
 
-- 測る値: 操作ごとの許可・拒否と画面の文言、Rust側で拒否されたか（UIの非表示だけでないか）。
+- 測る値: 操作ごとの許可・拒否と画面の文言、Rust側で拒否されたか（UIの非表示だけでないか）。実際に起きたことは観測の欄に書き、合否は表の期待値だけで付ける。「現状どおり」は合格の理由にしない。
+- Hubの接続先・キーの変更は、試験用の接続先と資格情報だけで試す。本番のHubの記録と鍵は変えない。
+- PR #584を含まない版では、Hubの行を合格にしない。期待と違う結果が出た行は不合格か保留とし、例外を認めるならオーナーが範囲を決めるまで、その行と運用の可否を保留にする。
 - 合格の基準: 表のとおりに許可・拒否される。未ログインで監視画面を閲覧できる。移行の後、明示再開で記録が続く。
 - 戻し方: アプリを止め、`LOCALAPPDATA`を外したterminalに戻る（確認事項6の案。本来のdata dirは初期設定のまま）。退避と書き戻しで戻す場合は、アプリ停止中に認証DBの`-wal`・`-shm`も含めて扱う。書き戻しは設計が想定する操作ではない（運用から初期設定へ戻す手順は未設計、§1.3）。
 
@@ -257,7 +259,7 @@ receiverと配送台帳はwebview側のTSにあり、hostは持たない（`apps
 | receiverの返却・世代の退役      | §4.1で上限（§3.2）に達するか。達しないなら作らず、上限と運転条件を手順書に書く                                                                                                                                                                 |
 | VACUUMなどDBの縮小              | §4.8の削除後のファイルの大きさと空きの余裕                                                                                                                                                                                                     |
 | Runtimeでの記録の再開・停止     | 2026-12-17追加。記録はEditorだけで始められ、Runtimeと同時に開けないので、Runtimeの運転中は記録されない（[mode設計](../design/runtime/runtime-mode-design.md)§8・§10-3）。運用の形に合うかで決める（[受入記録](real-hub-c6-acceptance.md)§6.1） |
-| Hubの接続操作の権限             | 2026-12-17追加。運用のフェーズでも未ログインでHubの接続先を変えられる（§4.10の表）。方針に合わせて管理者だけにするか                                                                                                                           |
+| Hubの接続操作の権限             | 決定済み（2026-12-17）: 管理者だけにする。[PR #584](https://github.com/tyaro/temp-scada/pull/584)                                                                                                                                              |
 | 記録の自動再開                  | §4.6・§4.7で、明示再開の手順が運用に耐えるか。自動再開は誤った時計・二重ownerの危険があるため、要るときだけ設計する                                                                                                                            |
 | サービスhost（Windowsサービス） | アプリを閉じても記録を続ける要件があるか（確認事項9）。要るなら別工程として設計する（接続計画の方針）                                                                                                                                          |
 | 保存済みProjectの自動起動       | §4.9の結果と確認事項9                                                                                                                                                                                                                          |
