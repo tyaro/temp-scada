@@ -31,6 +31,8 @@
 1. `work`の最新を取り、commit IDを記録する。#333〜#335（記録の保持・操作履歴の窓・`operationList`）は2026-11-20にマージ済みで、それより後の版を使う。
 2. **起動は§2.2の退避の後にする**（新しいRuntimeを一度でも起動すると、`operations.db`は形式6へ移り、起動時の保持の処理も済んでしまう）。通常のterminalで、READMEの`--runtime <Projectのファイル>`で起動する（C5と同じ）。開発起動は`pnpm dev`と、`cd apps/banto-scada/src-tauri && cargo run --locked -- --runtime <Projectのファイル>`。
 
+Hub が v0.3.0-alpha.7 以前なら、SCADA の更新後の**最初の操作の前に**、その Hub に書く経路（ほかの SCADA host・API の利用者・Hub の管理画面）と、設定の窓の「書込みの最小間隔」を確かめる。保存していない端末は、#561 から間隔なしになる。Hub は全経路の書込みを合わせて数える（60 秒にタグごと 10 回・全体 30 回）ので、間隔だけでは書き用キーの停止を防ぎ切れない（[設計](../design/runtime/operation-stage3-design.md) §11-10）。
+
 ### 2.2 `operations.db`と認証DBの退避（新しいRuntimeの初回起動より前）
 
 この版のRuntimeを**初めて起動する前に**、アプリを止めて、端末のデータフォルダー（`%LOCALAPPDATA%\temp-scada`）直下の次をコピーして別名で退避する。
