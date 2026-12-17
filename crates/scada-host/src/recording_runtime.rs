@@ -37,6 +37,7 @@ mod resume;
 mod retention;
 mod sdk;
 mod setup;
+mod stop_log;
 pub use owner::{ExitOutcome, RebindFailure, StopFailure};
 pub use resume::Reconfigured;
 pub use retention::{new_retention_run_id, RetentionEnd, RetentionRequest, RetentionRun};
@@ -770,6 +771,9 @@ async fn start(
     let recording = supervisor
         .resume(&ticket, setup::control(), client)
         .map_err(|_| SetupFailure::StartFailed)?;
+    tokio::spawn(stop_log::watch(status.clone(), recording.clone(), |line| {
+        eprintln!("{line}")
+    }));
     let settled = tokio::time::timeout(START_WAIT, async {
         loop {
             let phase = status.borrow_and_update().phase;

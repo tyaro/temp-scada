@@ -1,6 +1,10 @@
-//! Read-only probe of the recording store for the C5-6 Windows acceptance.
+//! Read-only probe of the recording store for the C5 and C6 Windows
+//! acceptance.
 //!
-//! `cargo run --locked -p scada-host --example recording_db_stats [-- <store dir>]`
+//! `cargo run --locked -p scada-host --example recording_db_stats [-- [--status] <store dir>]`
+//!
+//! `--status` prints only the newest session and how old its last tick is:
+//! cheap enough to ask every minute (`scripts/recording-soak.mjs`).
 //!
 //! Without an argument it reads `%LOCALAPPDATA%\temp-scada\historian`. The
 //! store is opened read-only (`mode=ro`), so it may run while the desktop app
@@ -26,7 +30,9 @@ macro_rules! utc {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = match std::env::args().nth(1) {
+    let mut args = std::env::args().skip(1).peekable();
+    let status_only = args.next_if(|arg| arg == "--status").is_some();
+    let dir = match args.next() {
         Some(path) => PathBuf::from(path),
         None => local_data_dir()?.join(STORE_DIR),
     };
@@ -45,6 +51,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .connect()
         .await?;
     let mut tx = c.begin().await?;
+    if status_only {
+        let newest = sqlx::query(
+            "SELECT s.session_id, s.state, s.last_sequence, e.observed_frontier_ms,
+                    cast(unixepoch('subsec') * 1000 AS INTEGER) - e.observed_frontier_ms
+               FROM sessions s LEFT JOIN session_evidence e USING (session_id)
+              ORDER BY s.begin_commit DESC LIMIT 1",
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        match newest {
+            None => println!("status session=- state=none"),
+            Some(s) => println!(
+                "status session={} state={} ticks={} frontier_ms={} age_ms={}",
+                s.get::<String, _>(0),
+                s.get::<String, _>(1),
+                s.get::<i64, _>(2),
+                opt_int(&s, 3),
+                opt_int(&s, 4)
+            ),
+        }
+        tx.rollback().await?;
+        return Ok(());
+    }
 
     let meta =
         sqlx::query("SELECT format_version, store_id, deployment_id, last_commit FROM store_meta")
@@ -158,6 +187,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+    // Runs of consecutive ticks without a value for one reason: to compare
+    // with the Hub's and the app's logs (C6 plan §4.1).
+    let blanks = sqlx::query(concat!(
+        "SELECT session_id, series_id, reason, count(*), ",
+        utc!("min(sample_time_ms)"),
+        ", ",
+        utc!("max(sample_time_ms)"),
+        ", count(*) OVER ()
+           FROM (SELECT session_id, series_id, reason, sample_time_ms,
+                        sequence - row_number() OVER (
+                            PARTITION BY session_id, series_id, reason ORDER BY sequence) AS run
+                   FROM observations WHERE reason IS NOT NULL)
+          GROUP BY session_id, series_id, reason, run
+          ORDER BY min(sample_time_ms), 1, 2 LIMIT 1000"
+    ))
+    .fetch_all(&mut *tx)
+    .await?;
+    // All of them are counted, at most 1000 listed.
+    println!(
+        "blank_runs={}",
+        blanks.first().map_or(0, |b| b.get::<i64, _>(6))
+    );
+    for b in &blanks {
+        println!(
+            "blank session={} series={} reason={} ticks={} from={} to={}",
+            b.get::<String, _>(0),
+            b.get::<String, _>(1),
+            b.get::<String, _>(2),
+            b.get::<i64, _>(3),
+            b.get::<String, _>(4),
+            b.get::<String, _>(5)
+        );
+    }
+
     let gaps = sqlx::query(concat!(
         "SELECT session_id, reason, ",
         utc!("from_ms"),
@@ -168,7 +231,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     ))
     .fetch_all(&mut *tx)
     .await?;
-    println!("gaps={}", gaps.len());
+    let gap_ms: i64 = gaps.iter().map(|g| g.get::<i64, _>(4)).sum();
+    println!("gaps={} gap_ms={gap_ms}", gaps.len());
     for g in &gaps {
         println!(
             "gap session={} reason={} from={} to={} ms={}",

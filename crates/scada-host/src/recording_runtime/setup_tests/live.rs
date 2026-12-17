@@ -154,6 +154,26 @@ async fn the_recorded_ticks_are_delivered_and_a_recreated_tag_ends_the_line() {
         }
     }
 
+    // The line the log gets when this recording ends (C6-1).
+    let ended = {
+        let ready = runtime.state.as_ref().ok().unwrap();
+        let watch = ready
+            .supervisor
+            .lock()
+            .await
+            .as_ref()
+            .unwrap()
+            .recording_watch();
+        let run = watch.borrow().run.clone().unwrap();
+        let (send, line) = tokio::sync::oneshot::channel();
+        tokio::spawn(crate::recording_runtime::stop_log::watch(
+            watch,
+            run,
+            |line| send.send(line).unwrap(),
+        ));
+        line
+    };
+
     // The tags are recreated under the same names: the recorder stops on
     // the pin mismatch, and the line breaks instead of going on.
     hub.recreated.store(true, Ordering::SeqCst);
@@ -178,6 +198,12 @@ async fn the_recorded_ticks_are_delivered_and_a_recreated_tag_ends_the_line() {
             "SDK recording identity changed"
         )),
         "{status:?}"
+    );
+    let line = ended.await.unwrap();
+    assert!(
+        line.contains(&format!("session={session_id} requested=false"))
+            && line.contains("reason=\"source:SDK recording identity changed\""),
+        "{line}"
     );
     let context = runtime.history_context(&project).unwrap().unwrap();
     for series in context["series"].as_array().unwrap() {
