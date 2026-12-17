@@ -382,7 +382,7 @@ fn the_write_key_commands_work_login_free_before_operation() {
         status,
         json!({"keyEndpoint": null, "hubEndpoint": null,
             "write": {"state": "ready", "changedAtMs": null},
-            "minIntervalMs": 1_000,
+            "minIntervalMs": 0,
             "retention": {"days": 365, "count": 100_000}})
     );
     // The record size is its own command, not part of the polled status.
@@ -413,7 +413,7 @@ fn the_write_key_commands_work_login_free_before_operation() {
     );
     // The minimum interval (O2c-4b): out of the range or off its step is
     // refused and changes nothing; a valid one is answered and kept.
-    for ms in [0, 99, 150, 60_100] {
+    for ms in [50, 99, 150, 60_100] {
         assert_eq!(
             invoke(
                 &webview,

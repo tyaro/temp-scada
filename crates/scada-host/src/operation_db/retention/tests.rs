@@ -216,7 +216,7 @@ async fn the_retention_is_the_default_until_saved_and_survives_a_restart() {
     let (db, _) = OperationDb::open(&temp_file(), 0).await.unwrap();
     let log = OperationLog::new(db);
     log.set_retention(limit(1, 10_000_000)).await.unwrap();
-    assert_eq!(log.min_interval(), Duration::from_secs(1));
+    assert_eq!(log.min_interval(), Duration::ZERO);
     log.set_min_interval(3_000).await.unwrap();
     assert_eq!(log.retention(), limit(1, 10_000_000));
     log.close().await;

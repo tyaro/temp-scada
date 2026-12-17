@@ -151,26 +151,17 @@ describe("texts", () => {
 });
 
 describe("parseIntervalSeconds", () => {
-  it("takes 0.1 to 60 seconds in steps of 0.1 (the host's range)", () => {
+  it("takes none (0) or 0.1 to 60 seconds in steps of 0.1 (the host's range)", () => {
     expect(parseIntervalSeconds("1")).toBe(1000);
     expect(parseIntervalSeconds(" 2.5 ")).toBe(2500);
+    expect(parseIntervalSeconds("0")).toBe(0);
     expect(parseIntervalSeconds("0.1")).toBe(100);
     expect(parseIntervalSeconds("60")).toBe(60000);
     expect(parseIntervalSeconds("0.3")).toBe(300);
   });
 
   it("refuses what the host would refuse", () => {
-    for (const input of [
-      "",
-      "0",
-      "0.05",
-      "0.15",
-      "60.1",
-      "-1",
-      "1e3",
-      "abc",
-      "1,5",
-    ])
+    for (const input of ["", "0.05", "0.15", "60.1", "-1", "1e3", "abc", "1,5"])
       expect(parseIntervalSeconds(input), input).toBeNull();
   });
 
@@ -178,6 +169,9 @@ describe("parseIntervalSeconds", () => {
     expect(
       changeDoneText("interval", { ...status(HUB), minIntervalMs: 2500 }),
     ).toBe("最小間隔を 2.5 秒にしました。次の書込みから使います。");
+    expect(
+      changeDoneText("interval", { ...status(HUB), minIntervalMs: 0 }),
+    ).toBe("最小間隔をなしにしました。次の書込みから使います。");
   });
 });
 

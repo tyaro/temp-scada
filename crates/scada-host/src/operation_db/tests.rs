@@ -163,7 +163,7 @@ async fn reopening_finishes_rows_an_earlier_process_left_pending() {
 async fn a_file_of_another_format_is_refused_without_changing_it() {
     // A file of a later format, and a foreign SQLite file without our
     // version, both in rollback-journal mode.
-    for setup in ["PRAGMA user_version = 9", "CREATE TABLE foreign_data (x)"] {
+    for setup in ["PRAGMA user_version = 10", "CREATE TABLE foreign_data (x)"] {
         let file = temp_file();
         let mut connection = <sqlx::sqlite::SqliteConnection as sqlx::Connection>::connect_with(
             &SqliteConnectOptions::new()
@@ -817,7 +817,7 @@ async fn a_format_1_file_gets_the_write_state_and_keeps_its_rows() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     let log = OperationLog::new(db);
     assert_eq!(log.write_status(), WriteStatus::default());
     assert_eq!(log.key_endpoint(), None);
@@ -1004,7 +1004,7 @@ async fn the_minimum_interval_is_the_default_until_saved_and_survives_a_restart(
     let file = temp_file();
     let (db, _) = OperationDb::open(&file, 0).await.unwrap();
     let log = OperationLog::new(db);
-    assert_eq!(log.min_interval(), Duration::from_millis(1_000));
+    assert_eq!(log.min_interval(), Duration::ZERO);
     log.set_min_interval(2_500).await.unwrap();
     assert_eq!(log.min_interval(), Duration::from_millis(2_500));
     let status = log.write_status();
@@ -1023,14 +1023,15 @@ async fn a_minimum_interval_out_of_range_or_off_its_step_changes_nothing() {
     let file = temp_file();
     let (db, _) = OperationDb::open(&file, 0).await.unwrap();
     let log = OperationLog::new(db);
-    for ms in [0, 99, 150, 60_100, -100] {
+    for ms in [50, 99, 150, 60_100, -100] {
         assert!(matches!(
             log.set_min_interval(ms).await,
             Err(OperationDbError::InvalidSetting)
         ));
     }
-    log.set_min_interval(100).await.unwrap();
-    log.set_min_interval(60_000).await.unwrap();
+    for ms in [0, 100, 60_000] {
+        log.set_min_interval(ms).await.unwrap();
+    }
     assert_eq!(log.min_interval(), Duration::from_secs(60));
     // The table refuses the same values (#324 owner's review), and a REAL
     // that `%` would truncate.
@@ -1064,10 +1065,10 @@ async fn a_format_3_file_gets_the_terminal_settings_and_keeps_its_key() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     let log = OperationLog::new(db);
     assert_eq!(log.key(), Some(key_ref("k1")));
-    assert_eq!(log.min_interval(), Duration::from_millis(1_000));
+    assert_eq!(log.min_interval(), Duration::ZERO);
     log.set_min_interval(3_000).await.unwrap();
     log.close().await;
 }
@@ -1083,7 +1084,7 @@ async fn a_format_4_file_gets_the_integer_check_and_keeps_a_valid_interval() {
            min_interval_ms INTEGER NOT NULL
              CHECK (min_interval_ms BETWEEN 100 AND 60000 AND min_interval_ms % 100 = 0));
          PRAGMA user_version = 4;";
-    for (saved, kept) in [("2500", 2_500), ("100.5", 1_000)] {
+    for (saved, kept) in [("2500", 2_500), ("100.5", 0)] {
         let file = temp_file();
         let (db, _) = OperationDb::open(&file, 0).await.unwrap();
         let log = OperationLog::new(db);
@@ -1101,7 +1102,7 @@ async fn a_format_4_file_gets_the_integer_check_and_keeps_a_valid_interval() {
             .fetch_one(&db.pool)
             .await
             .unwrap();
-        assert_eq!(version, 8, "{saved}");
+        assert_eq!(version, 9, "{saved}");
         let log = OperationLog::new(db);
         assert_eq!(log.key(), Some(key_ref("k1")), "{saved}");
         assert_eq!(log.min_interval(), Duration::from_millis(kept), "{saved}");
@@ -1151,7 +1152,7 @@ async fn a_format_5_file_gets_the_retention_and_keeps_its_interval() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     let index: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index'
            AND name IN ('operation_requested', 'operation_project_seq')",
@@ -1184,6 +1185,44 @@ async fn a_format_5_file_gets_the_retention_and_keeps_its_interval() {
     log.close().await;
 }
 
+/// Format 8 to 9 (#561): the table is made again so it takes no interval
+/// (zero); a saved interval and the retention are kept.
+#[tokio::test]
+async fn a_format_8_file_takes_no_interval_and_keeps_its_settings() {
+    const FORMAT_8: &str = "DROP TABLE terminal_settings;
+         CREATE TABLE terminal_settings (
+           id INTEGER PRIMARY KEY CHECK (id = 1),
+           min_interval_ms INTEGER NOT NULL
+             CHECK (typeof(min_interval_ms) = 'integer'
+                    AND min_interval_ms BETWEEN 100 AND 60000
+                    AND min_interval_ms % 100 = 0),
+           retention_days INTEGER,
+           retention_count INTEGER);
+         INSERT INTO terminal_settings VALUES (1, 2500, 30, NULL);
+         PRAGMA user_version = 8;";
+    let file = temp_file();
+    let (db, _) = OperationDb::open(&file, 0).await.unwrap();
+    db.execute_for_test(FORMAT_8).await;
+    db.close().await;
+
+    let (db, _) = OperationDb::open(&file, 0).await.unwrap();
+    let log = OperationLog::new(db);
+    let kept = OperationRetention {
+        days: 30,
+        ..OperationRetention::default()
+    };
+    assert_eq!(log.min_interval(), Duration::from_millis(2_500));
+    assert_eq!(log.retention(), kept);
+    log.set_min_interval(0).await.unwrap();
+    log.close().await;
+
+    let (db, _) = OperationDb::open(&file, 0).await.unwrap();
+    let log = OperationLog::new(db);
+    assert_eq!(log.min_interval(), Duration::ZERO);
+    assert_eq!(log.retention(), kept);
+    log.close().await;
+}
+
 /// Format 7 to 8 (#517): the row's Hub is the `hubId` the server checked,
 /// in columns of its own. An older row keeps its `hub_endpoint` (the
 /// terminal's setting then) and reads with no `hub_id`; a new refusal is
@@ -1209,7 +1248,7 @@ async fn a_format_7_file_gets_the_checked_hub_and_keeps_its_old_rows_apart() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     let mut legacy = request("command");
     legacy.hub_id = None;
     legacy.hub_generation = None;

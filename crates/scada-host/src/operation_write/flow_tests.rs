@@ -1649,6 +1649,20 @@ async fn a_write_inside_the_minimum_interval_is_too_soon() {
     assert_eq!(fx.run(&command).await.outcome, Outcome::Ok);
 }
 
+/// With nothing set, a stop right after another operation goes (#561): the
+/// terminal, shared by every operator of this host, has no interval.
+#[tokio::test]
+async fn a_stop_right_after_another_write_goes_by_default() {
+    let mut fx = Fixture::new().await;
+    fx.min_interval = None;
+    let sent = fx.hub.writes().len();
+    for (index, value) in [(0, true), (1, false)] {
+        let command = button("command", index, json!(value));
+        assert_eq!(fx.run(&command).await.outcome, Outcome::Ok, "{value}");
+    }
+    assert_eq!(fx.hub.writes().len(), sent + 2);
+}
+
 /// The product reads the terminal setting at the check (O2c-4b, #324
 /// owner's review): an interval saved while a write waits for the catalog
 /// applies to that write, which has not been checked yet.

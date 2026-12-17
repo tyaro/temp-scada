@@ -35,8 +35,8 @@ export interface OperationRecordSize {
   oldestRequestedAtMs: number | null;
 }
 
-/** 最小間隔の範囲（host の `operation_db::valid_min_interval` と同じ）。 */
-export const MIN_INTERVAL_RANGE_MS = [100, 60_000] as const;
+/** 最小間隔の範囲。0 は間隔なし（host の `operation_db::valid_min_interval` と同じ）。 */
+export const MIN_INTERVAL_RANGE_MS = [0, 60_000] as const;
 export const MIN_INTERVAL_STEP_MS = 100;
 
 /** 記録の保持の範囲（host の `operation_db::RETENTION_*_RANGE` と同じ）。 */
@@ -254,7 +254,7 @@ export function operationSettingsReasonText(code: string): string {
     case "invalid_endpoint":
       return "Hub の接続先が http ではないため、書き用キーを登録できません。";
     case "invalid_interval":
-      return "最小間隔は 0.1〜60 秒（0.1 秒刻み）で入れてください。";
+      return "最小間隔は 0（なし）か 0.1〜60 秒（0.1 秒刻み）で入れてください。";
     case "invalid_retention":
       return "記録の保持は 1〜3650 日、10000〜10000000 件の整数で入れてください。";
     case "not_embedded":
@@ -277,7 +277,9 @@ export function changeDoneText(
     case "retention":
       return `記録の保持を ${status.retention.days} 日・${status.retention.count} 件にしました。古い記録はどちらかを超えたものから消します。`;
     case "interval":
-      return `最小間隔を ${intervalSecondsText(status.minIntervalMs)} 秒にしました。次の書込みから使います。`;
+      return status.minIntervalMs === 0
+        ? "最小間隔をなしにしました。次の書込みから使います。"
+        : `最小間隔を ${intervalSecondsText(status.minIntervalMs)} 秒にしました。次の書込みから使います。`;
     case "register":
       return "server の書き用キーを登録しました。最初の書込みで Hub がキーを確かめます。";
     case "remove":
