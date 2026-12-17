@@ -79,13 +79,14 @@ export const knownFlag = (value: boolean | null) =>
 
 /** The administrator's recording control actions (product-owner design §5). */
 export type RecordingControlAction =
-  "setup" | "resume" | "reconfigure" | "stop" | "rebind";
+  "setup" | "resume" | "reconfigure" | "stop" | "rebind" | "retention";
 const actionNames: Record<RecordingControlAction, string> = {
   setup: "初回設定",
   resume: "記録の再開",
   reconfigure: "停止中の計画の適用",
   stop: "記録の停止",
   rebind: "記録操作の対象の付け替え",
+  retention: "古い記録の削除",
 };
 /** The host's error kinds of the recording control commands (product-owner
  * design §5); the ones whose meaning differs by command come first. */
@@ -116,6 +117,18 @@ const actionErrors: Record<RecordingControlAction, Record<string, string>> = {
     not_allowed:
       "記録操作の対象を付け替えられません（記録中でないか、記録操作の受付がないか、認証の移行中です）",
     busy: "記録操作画面の変更が終わっていません。変更を確定するか破棄してからやり直してください",
+  },
+  retention: {
+    retention_changed:
+      "確認した後に記録DBの状態が変わったので、何も消していません。内容を確かめ直してください",
+    not_allowed:
+      "記録が止まっていないか、保持期間が決まっていないか、認証の移行中なので、何も消していません",
+    busy: "別の記録操作の実行中か、記録の変更が終わっていないので、何も消していません。少し待ってからやり直してください",
+    audit_unavailable:
+      "実行の記録（監査）を残せないので、何も消していません。ディスクの空きを確かめてください",
+    store_failed:
+      "記録DBを使えなくなりました。アプリを再起動し、ここで削除の状態を確かめてください",
+    invalid_response: "削除できる範囲を確認できませんでした",
   },
 };
 const controlErrors: Record<string, string> = {

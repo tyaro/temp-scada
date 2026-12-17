@@ -8,6 +8,11 @@ import {
   type RecordingManagementContext,
   type RecordingInspectionRequest,
 } from "../recording-management-contract";
+import type {
+  RetentionOutcome,
+  RetentionPreview,
+  RetentionRequest,
+} from "./retention";
 export interface InspectionControl {
   readonly signal: AbortSignal;
   /** Absolute deadline in the same JS realm's performance.now() clock. */
@@ -76,6 +81,17 @@ export interface RecordingManagementService {
    * revision) after the Project was edited, without stopping the recording
    * (product-owner design §7.2). Administrator only. */
   readonly ownerRebind?: () => Promise<OwnerRebindResult>;
+  /** Reads what a deletion of the records past the retention period would
+   * cover now, or the unfinished one (retention design §5.1). Offered to an
+   * administrator, with `retentionRun`. Never throws. */
+  readonly retentionPreview?: () => Promise<
+    RecordingControlResult<{ preview: RetentionPreview }>
+  >;
+  /** Deletes exactly what was confirmed, while recording is stopped. Takes up
+   * to minutes. Administrator only. */
+  readonly retentionRun?: (
+    request: RetentionRequest,
+  ) => Promise<RecordingControlResult<RetentionOutcome>>;
 }
 export interface RecordingManagementOwner {
   readonly project: Project;

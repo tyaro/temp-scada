@@ -44,6 +44,8 @@ async function mockNativeHost(
     failures?: Record<string, string[]>;
     /** The Project revision of the installed owner's context. */
     slotRevision?: number;
+    /** What `recording_retention_preview` answers. */
+    retention?: Record<string, unknown>;
   } = {},
 ) {
   await page.addInitScript(
@@ -63,6 +65,21 @@ async function mockNativeHost(
         statuses: 0,
         historyContexts: 0,
         slotRevision: start.slotRevision ?? null,
+        retention: start.retention ?? {
+          kind: "new",
+          nowMs: 1000,
+          cutoffMs: null,
+          fenceMs: null,
+          oldestMs: null,
+          latestMs: null,
+          policyId: null,
+          retainForMs: null,
+        },
+        retentionRequests: [] as unknown[],
+        /** Answers the deletion; unset, it answers at once. */
+        hold: false,
+        release: undefined as (() => void) | undefined,
+        outcome: undefined as Record<string, unknown> | undefined,
       };
       const fail = (command: string) => {
         const kind = host.failures[command]?.shift();
@@ -207,6 +224,36 @@ async function mockNativeHost(
                 fail(command);
                 begin();
                 return { phase: "running", owner: "installed" };
+              case "recording_retention_preview":
+                fail(command);
+                return { ...host.retention };
+              case "recording_retention_run": {
+                host.calls.push(command);
+                host.retentionRequests.push(args.request);
+                if (host.hold)
+                  await new Promise<void>((done) => (host.release = done));
+                fail(command);
+                if (running()) throw { kind: "not_allowed" };
+                const cutoff =
+                  args.request.confirmedCutoffMs ?? args.request.cutoffMs;
+                if (host.outcome) return host.outcome;
+                const { jobId, deletedTicks, ...rest } = host.retention as any;
+                host.retention = {
+                  ...rest,
+                  kind: "new",
+                  fenceMs: cutoff,
+                  cutoffMs: rest.nowMs - rest.retainForMs,
+                  oldestMs: cutoff,
+                };
+                return {
+                  outcome: "completed",
+                  reason: null,
+                  deletedTicks: 1200,
+                  fenceMs: cutoff,
+                  jobPending: false,
+                  elapsedMs: 10,
+                };
+              }
               case "recording_slot":
                 return running() && host.slotRevision !== null
                   ? {
@@ -601,4 +648,207 @@ test("the desktop header keeps the recording badge to its content and clear of t
           b.bottom <= a.top,
       ).toBe(true);
   }
+});
+
+// Deleting the records past the retention period (historian-retention-
+// compaction design §5.2).
+const DAY = 86_400_000;
+const NOW = Date.UTC(2026, 11, 17, 3);
+const retention = {
+  kind: "new",
+  nowMs: NOW,
+  cutoffMs: NOW - 30 * DAY,
+  fenceMs: null,
+  oldestMs: NOW - 40 * DAY,
+  latestMs: NOW,
+  policyId: "retention:default",
+  retainForMs: 30 * DAY,
+};
+const local = (page: Page, ms: number) =>
+  page.evaluate((ms) => new Date(ms).toLocaleString("ja-JP"), ms);
+const requests = (page: Page) =>
+  page.evaluate(() => (window as any).__recordingHost.retentionRequests);
+
+async function openRetention(
+  page: Page,
+  start: Parameters<typeof mockNativeHost>[2],
+  role: "admin" | "viewer" = "admin",
+) {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await mockNativeHost(page, role, start);
+  await page.goto("/");
+  await openProject(page, file(planned));
+  await open(page);
+  const root = dialog(page);
+  await root.getByRole("button", { name: "状態を照会", exact: true }).click();
+  await expect(root.locator("[data-comparison]")).toBeVisible();
+  return root;
+}
+
+test("old records are deleted between a stop and a resume after a confirmation", async ({
+  page,
+}) => {
+  const root = await openRetention(page, { activation: "active", retention });
+  const section = root.locator("[data-recording-retention]");
+  await expect(section).toContainText("30日");
+  await expect(
+    section.locator("[data-recording-retention-reach]"),
+  ).toContainText(await local(page, retention.oldestMs));
+  const button = section.getByRole("button", { name: "古い記録を消す" });
+  await button.click();
+  const confirm = page.getByRole("dialog", { name: "古い記録を消しますか" });
+  await expect(confirm).toContainText(
+    `${await local(page, retention.oldestMs)} から ${await local(page, retention.cutoffMs)} の前まで`,
+  );
+  await expect(confirm).toContainText("元に戻せません");
+  await expect(confirm).toContainText("先に記録を止め、削除の後に再開します");
+  await confirm.getByRole("button", { name: "キャンセル" }).click();
+  expect((await host(page)).calls).toEqual([]);
+
+  await page.evaluate(() => ((window as any).__recordingHost.hold = true));
+  await button.click();
+  await confirm.getByRole("button", { name: "消す", exact: true }).click();
+  await expect(
+    section.locator('[data-recording-retention-stage="delete"]'),
+  ).toContainText("2/3");
+  // Nothing else starts meanwhile, also after the window is reopened.
+  await expect(root.locator("[data-recording-resume]")).toBeDisabled();
+  await root.getByRole("button", { name: "閉じる" }).click();
+  await expect(root).toBeHidden();
+  await open(page);
+  await expect(
+    section.locator('[data-recording-retention-stage="delete"]'),
+  ).toBeVisible();
+  await expect(root.getByRole("button", { name: "状態を照会" })).toBeDisabled();
+  await page.evaluate(() => (window as any).__recordingHost.release());
+
+  const result = section.locator('[data-recording-retention-result="ok"]');
+  await expect(result).toContainText("1,200 回分の記録を消しました");
+  await expect(result).toContainText("記録を再開しました");
+  expect((await host(page)).calls).toEqual([
+    "recording_stop",
+    "recording_retention_run",
+    "recording_resume",
+  ]);
+  expect(await requests(page)).toEqual([
+    {
+      kind: "new",
+      confirmedCutoffMs: retention.cutoffMs,
+      expectedFenceMs: null,
+    },
+  ]);
+  // Read again: nothing is left to delete.
+  await expect(
+    section.locator("[data-recording-retention-blocked]"),
+  ).toContainText("保持期間を過ぎた記録はありません");
+  await expect(section.getByRole("button")).toBeDisabled();
+});
+
+test("a deletion left unfinished is ended by itself before recording again", async ({
+  page,
+}) => {
+  const root = await openRetention(page, { activation: "active", retention });
+  const section = root.locator("[data-recording-retention]");
+  const unfinished = {
+    ...retention,
+    kind: "resume",
+    jobId: "retention:a:1",
+    cutoffMs: retention.oldestMs + DAY,
+    deletedTicks: 512,
+  };
+  // The deletion fails with its job unfinished: no resume.
+  await page.evaluate((unfinished) => {
+    const h = (window as any).__recordingHost;
+    h.outcome = {
+      outcome: "failed",
+      reason: "store_failed",
+      deletedTicks: 512,
+      fenceMs: null,
+      jobPending: true,
+      elapsedMs: 10,
+    };
+    h.retention = unfinished;
+  }, unfinished);
+  await section.getByRole("button", { name: "古い記録を消す" }).click();
+  await page
+    .getByRole("dialog", { name: "古い記録を消しますか" })
+    .getByRole("button", { name: "消す", exact: true })
+    .click();
+  await expect(
+    section.locator('[data-recording-retention-result="failed"]'),
+  ).toContainText("記録を再開できません");
+  expect((await host(page)).calls).toEqual([
+    "recording_stop",
+    "recording_retention_run",
+  ]);
+
+  await expect(
+    section.locator("[data-recording-retention-pending]"),
+  ).toContainText("512 回分");
+  await page.evaluate(
+    () => ((window as any).__recordingHost.outcome = undefined),
+  );
+  await section.getByRole("button", { name: "前の削除を終える" }).click();
+  const confirm = page.getByRole("dialog", { name: "前の削除を終えますか" });
+  await expect(confirm).toContainText(await local(page, unfinished.cutoffMs));
+  await expect(confirm).toContainText("削除の後も止まったままです");
+  await confirm.getByRole("button", { name: "前の削除を終える" }).click();
+  await expect(
+    section.locator('[data-recording-retention-result="ok"]'),
+  ).toContainText("記録は止まったままです");
+  expect((await requests(page)).at(-1)).toEqual({
+    kind: "resume",
+    jobId: unfinished.jobId,
+    cutoffMs: unfinished.cutoffMs,
+  });
+  // A new deletion is offered again, and asks again.
+  await expect(
+    section.getByRole("button", { name: "古い記録を消す" }),
+  ).toBeEnabled();
+  await root.locator("[data-recording-resume]").click();
+  await expect(
+    root.locator('[data-recording-control-action="resume"]'),
+  ).toContainText("記録を再開しました");
+});
+
+test("a recording that does not stop loses nothing, and one that does is resumed", async ({
+  page,
+}) => {
+  const root = await openRetention(page, {
+    activation: "active",
+    retention,
+    failures: {
+      recording_stop: ["failed"],
+      recording_retention_run: ["retention_changed"],
+    },
+  });
+  const section = root.locator("[data-recording-retention]");
+  const result = section.locator('[data-recording-retention-result="failed"]');
+  const start = async () => {
+    await section.getByRole("button", { name: "古い記録を消す" }).click();
+    await page
+      .getByRole("dialog", { name: "古い記録を消しますか" })
+      .getByRole("button", { name: "消す", exact: true })
+      .click();
+  };
+  await start();
+  await expect(result).toContainText("何も消していません");
+  expect((await host(page)).calls).toEqual(["recording_stop"]);
+  await start();
+  await expect(result).toContainText("記録DBの状態が変わった");
+  await expect(result).toContainText("記録を再開しました");
+  expect((await host(page)).calls.slice(1)).toEqual([
+    "recording_stop",
+    "recording_retention_run",
+    "recording_resume",
+  ]);
+});
+
+test("a viewer is not offered the deletion", async ({ page }) => {
+  const root = await openRetention(
+    page,
+    { activation: "active", retention },
+    "viewer",
+  );
+  await expect(root.locator("[data-recording-retention]")).toHaveCount(0);
 });

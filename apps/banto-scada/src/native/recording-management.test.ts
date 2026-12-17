@@ -338,3 +338,68 @@ it("asks Runtime's context without a Project, tells a failure and asks again on 
     expect.anything(),
   );
 });
+
+it("reads and runs the deletion of old records for an administrator only", async () => {
+  const context = { kind: "recordingManagementContext" };
+  const plain = nativeRecordingManagementService(invoke, context);
+  expect(plain.retentionPreview).toBeUndefined();
+  expect(plain.retentionRun).toBeUndefined();
+  const done = vi.fn();
+  const changed = vi.fn();
+  const service = nativeRecordingManagementService(invoke, context, {
+    project: project(),
+    done,
+    changed,
+  });
+  const preview = {
+    kind: "new",
+    nowMs: 9,
+    cutoffMs: 5,
+    fenceMs: null,
+    oldestMs: 1,
+    latestMs: 8,
+    policyId: "retention:default",
+    retainForMs: 4,
+  };
+  invoke.mockResolvedValue(preview);
+  await expect(service.retentionPreview!()).resolves.toEqual({
+    ok: true,
+    preview,
+  });
+  expect(invoke).toHaveBeenLastCalledWith("recording_retention_preview");
+  invoke.mockResolvedValue({ kind: "new" });
+  await expect(service.retentionPreview!()).resolves.toEqual({
+    ok: false,
+    error: "invalid_response",
+  });
+  expect(done).not.toHaveBeenCalled();
+
+  const request = {
+    kind: "new",
+    confirmedCutoffMs: 5,
+    expectedFenceMs: null,
+  } as const;
+  const outcome = {
+    outcome: "completed",
+    reason: null,
+    deletedTicks: 3,
+    fenceMs: 5,
+    jobPending: false,
+  };
+  invoke.mockResolvedValue({ ...outcome, elapsedMs: 1000 });
+  await expect(service.retentionRun!(request)).resolves.toEqual({
+    ok: true,
+    ...outcome,
+  });
+  expect(invoke).toHaveBeenLastCalledWith("recording_retention_run", {
+    request,
+  });
+  expect(done).toHaveBeenCalledTimes(1);
+  expect(changed).toHaveBeenCalledTimes(1);
+  invoke.mockRejectedValueOnce({ kind: "retention_changed" });
+  await expect(service.retentionRun!(request)).resolves.toEqual({
+    ok: false,
+    error: "retention_changed",
+  });
+  expect(done).toHaveBeenCalledTimes(1);
+});

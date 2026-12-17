@@ -29,6 +29,16 @@
     type RecordingSummary,
   } from "./summary";
   import { expectedRevisionsFrom, type ExpectedRevisions } from "./expected";
+  import {
+    retentionBlocked,
+    retentionPeriod,
+    retentionReportText,
+    retentionRequest,
+    retentionTime,
+    runRetention,
+    type RetentionPreview,
+    type RetentionStage,
+  } from "./retention";
   let {
     openOwner,
     project,
@@ -142,10 +152,30 @@
     const view = await read();
     if (binding === target) slot = { owner: target, view };
   }
+  // What a deletion of old records would cover, read with each inspection.
+  let retention = $state.raw<{
+    owner: object;
+    preview?: RetentionPreview;
+    error?: string;
+  }>();
+  const retentionShown = $derived(
+    retention && retention.owner === binding ? retention : undefined,
+  );
+  async function readRetention() {
+    const target = binding;
+    const read = target?.service.retentionPreview;
+    if (!current || !target || !read) return;
+    const answer = await read();
+    if (binding === target)
+      retention = answer.ok
+        ? { owner: target, preview: answer.preview }
+        : { owner: target, error: answer.error };
+  }
   function load() {
-    if (current && binding) {
+    if (current && binding && !deletion?.stage) {
       controller.load(10000);
       void readSlot();
+      void readRetention();
     }
   }
   // The administrator's control (design §5, §8-5): the first setup while the
@@ -163,7 +193,15 @@
   const operationShown = $derived(
     operation?.owner === binding ? operation : undefined,
   );
-  const operating = $derived(!!operationShown?.running);
+  // A deletion runs "stop, delete, resume" to its end even if this window
+  // closes or the Project changes, so it does not belong to one owner.
+  let deletion = $state.raw<{
+    /** The stage it is in; absent once it ended. */
+    stage?: RetentionStage;
+    stages: readonly RetentionStage[];
+    result?: { failed: boolean; lines: string[] };
+  }>();
+  const operating = $derived(!!operationShown?.running || !!deletion?.stage);
   const database = $derived(
     response?.database.state === "available" ? response.database : undefined,
   );
@@ -224,6 +262,7 @@
     const run = target && pick(target.service);
     if (!current || !target || !run || !allowed) return;
     operation = { owner: target, action, running: true };
+    deletion = undefined;
     const result = await run();
     if (binding !== target) return;
     operation = result.ok
@@ -303,12 +342,64 @@
           ? "記録操作の対象を現在のProjectに合わせました。記録は続いています"
           : "記録は続いていますが、記録操作の受付を準備できませんでした（registryの変更は使えません）",
     );
+  const canDelete = $derived(
+    !!binding?.service.retentionRun &&
+      !!database &&
+      !!retentionShown?.preview &&
+      retentionRequest(retentionShown.preview) !== undefined &&
+      !operating,
+  );
+  // What the confirmation shows is what is requested.
+  let deleteConfirm = $state.raw<{
+    owner: object;
+    preview: RetentionPreview;
+    recording: boolean;
+  }>();
+  const deleteConfirmShown = $derived(
+    deleteConfirm && deleteConfirm.owner === binding
+      ? deleteConfirm
+      : undefined,
+  );
+  function askDelete() {
+    if (!current || !binding || !canDelete || !retentionShown?.preview) return;
+    deleteConfirm = {
+      owner: binding,
+      preview: retentionShown.preview,
+      recording: !!database && database.activeSessionId !== null,
+    };
+  }
+  async function confirmDelete() {
+    const confirmed = deleteConfirmShown;
+    const target = binding;
+    deleteConfirm = undefined;
+    const request = confirmed && retentionRequest(confirmed.preview);
+    if (!current || !target || !request || operating) return;
+    const stages: RetentionStage[] = confirmed.recording
+      ? ["stop", "delete", "resume"]
+      : ["delete"];
+    operation = undefined;
+    deletion = { stage: stages[0], stages };
+    const report = await runRetention(
+      target.service,
+      request,
+      confirmed.recording,
+      (stage) => (deletion = { stage, stages }),
+    );
+    deletion = { stages, result: retentionReportText(report) };
+    load();
+  }
+  const stageLabel: Record<RetentionStage, string> = {
+    stop: "記録を停止しています",
+    delete: "古い記録を消しています",
+    resume: "記録を再開しています",
+  };
   const runningLabel: Record<RecordingControlAction, string> = {
     setup: "初回設定中…",
     resume: "再開中…",
     reconfigure: "適用中…",
     stop: "停止中…",
     rebind: "付け替え中…",
+    retention: "削除中…",
   };
   const buttonLabel = (action: RecordingControlAction, idle: string) =>
     operationShown?.running && operationShown.action === action
@@ -316,6 +407,7 @@
       : idle;
   function close() {
     stopConfirmOpen = false;
+    deleteConfirm = undefined;
     owner = undefined;
     controller.setOwner({ phase: "offline" });
     onclose();
@@ -363,7 +455,7 @@
       {/if}
     </div>
     <div class="actions">
-      <button type="button" disabled={!binding} onclick={load}
+      <button type="button" disabled={!binding || operating} onclick={load}
         >状態を照会</button
       ><button
         type="button"
@@ -467,6 +559,81 @@
                 onclick={onopenplan}>記録希望設定を開く</button
               >
             </div>{/if}{/if}
+      </section>
+    {/if}
+    {#if binding?.service.retentionRun}
+      {@const preview = retentionShown?.preview}
+      {@const blocked = preview && retentionBlocked(preview)}
+      <section aria-label="古い記録の削除" data-recording-retention>
+        <h3>古い記録の削除</h3>
+        <p>
+          保持期間を過ぎた記録を消します。自動では消えません。記録中なら、停止・削除・再開を続けて行います。
+        </p>
+        {#if preview}
+          <dl>
+            <dt>保持期間</dt>
+            <dd>{retentionPeriod(preview)}</dd>
+            <dt>端末の今の時刻</dt>
+            <dd>{retentionTime(preview.nowMs)}</dd>
+            <dt>残っている記録</dt>
+            <dd data-recording-retention-reach>
+              {preview.oldestMs === null || preview.latestMs === null
+                ? "なし"
+                : `${retentionTime(preview.oldestMs)} から ${retentionTime(preview.latestMs)} まで`}
+            </dd>
+            {#if preview.cutoffMs !== null}
+              <dt>
+                {preview.kind === "resume"
+                  ? "途中の削除の期限"
+                  : "今消せる期限"}
+              </dt>
+              <dd>{retentionTime(preview.cutoffMs)} より前</dd>
+            {/if}
+          </dl>
+          {#if preview.kind === "resume"}<p
+              role="status"
+              data-recording-retention-pending
+            >
+              前の削除が途中で止まっています（{preview.deletedTicks.toLocaleString(
+                "ja-JP",
+              )} 回分を削除済み）。終えるまで記録を再開できません。
+            </p>{/if}
+        {:else if retentionShown?.error}<p role="alert">
+            {controlErrorLabel("retention", retentionShown.error)}
+          </p>{:else}<p>実行する前に状態を照会してください。</p>{/if}
+        <div class="actions">
+          <button
+            type="button"
+            disabled={!canDelete}
+            data-recording-retention-run
+            onclick={askDelete}
+            >{deletion?.stage
+              ? "削除中…"
+              : preview?.kind === "resume"
+                ? "前の削除を終える"
+                : "古い記録を消す"}</button
+          >
+        </div>
+        {#if blocked}<p data-recording-retention-blocked>
+            {blocked}。
+          </p>{/if}
+        {#if deletion?.stage}<p
+            role="status"
+            data-recording-retention-stage={deletion.stage}
+          >
+            {stageLabel[deletion.stage]}（{deletion.stages.indexOf(
+              deletion.stage,
+            ) + 1}/{deletion.stages
+              .length}）。数分かかることがあります。この窓を閉じても続きます。終わるまで、ほかの記録操作やログインの切替は待たされます。
+          </p>{/if}
+        {#if deletion?.result}<div
+            role={deletion.result.failed ? "alert" : "status"}
+            data-recording-retention-result={deletion.result.failed
+              ? "failed"
+              : "ok"}
+          >
+            {#each deletion.result.lines as line}<p>{line}。</p>{/each}
+          </div>{/if}
       </section>
     {/if}
     {#if binding?.service.ownerRebind}
@@ -681,6 +848,52 @@
       >
     </div>
   </div>
+</Modal>
+
+<Modal
+  open={!!deleteConfirmShown}
+  title={deleteConfirmShown?.preview.kind === "resume"
+    ? "前の削除を終えますか"
+    : "古い記録を消しますか"}
+  width="520px"
+  onclose={() => (deleteConfirm = undefined)}
+>
+  {#if deleteConfirmShown}
+    {@const { preview, recording } = deleteConfirmShown}
+    <div class="stop-confirm" data-recording-retention-confirm>
+      {#if preview.cutoffMs !== null}
+        {#if preview.oldestMs !== null && preview.oldestMs < preview.cutoffMs}<p
+          >
+            消す範囲: {retentionTime(preview.oldestMs)} から {retentionTime(
+              preview.cutoffMs,
+            )} の前まで
+          </p>{:else}<p>
+            {retentionTime(preview.cutoffMs)} より前の記録は、もう残っていません。削除の後始末だけを行います。
+          </p>{/if}
+      {/if}
+      <p>
+        <strong>消した記録は元に戻せません。</strong>端末の今の時刻は {retentionTime(
+          preview.nowMs,
+        )} です。時計が合っていることを確かめてください。
+      </p>
+      <p>
+        {recording
+          ? "先に記録を止め、削除の後に再開します。止めている間の値は記録されず、履歴に欠測が残ります。"
+          : "記録は止まっています。削除の後も止まったままです。"}
+      </p>
+      <div class="actions">
+        <button
+          type="button"
+          class="danger"
+          onclick={() => void confirmDelete()}
+          >{preview.kind === "resume" ? "前の削除を終える" : "消す"}</button
+        >
+        <button type="button" onclick={() => (deleteConfirm = undefined)}
+          >キャンセル</button
+        >
+      </div>
+    </div>
+  {/if}
 </Modal>
 
 <style>
