@@ -46,7 +46,7 @@ frontier、最後の sample、最後の commit を終了時刻に置き換えな
 
 SQL の取得手順は次を基準とする。
 
-1. session_members を当該 series で絞り、sessions／segments／session_evidence／recording_plans は LEFT JOIN する。欠けた参照を INNER JOIN で消さない。begin commit と session ID で決定的に整列し LIMIT 257。session ごとの spec／plan を検証する。
+1. session_members を当該 series で絞り、sessions／segments／session_evidence／recording_plans は LEFT JOIN する。欠けた参照を INNER JOIN で消さない。読むのは問い合わせの期間の答えを変えうる session だけにする（下の「読む session」）。begin commit と session ID で決定的に整列し LIMIT 257。読んだ session ごとの spec／plan を検証する。
 2. 同系列の member session に属する gap を `from_ms < query.to AND to_ms > query.from` で絞り、session ID・開始時刻・gap ID で整列し LIMIT 1025。参照を検証した上で候補へ変換する。
 3. Rust の区間演算で妨害区間の union と差引を行う。query へ先に clip し、無限大の sentinel や end+1 を使わない。safe integer 上下端でも半開比較だけで処理できる。
 4. 残存欠測に対し `observations WHERE series_id=? AND sample_time_ms>=? AND sample_time_ms<? LIMIT 1` 相当の EXISTS を実施する。既存 observation_time 索引を使い、raw 全件を Rust へ読み込まない。
@@ -54,9 +54,21 @@ SQL の取得手順は次を基準とする。
 
 既存索引のままで実装し、DB format を進めない。SQL の走査量は VM／deadline の対象であり、LIMIT は DB 内の走査が一定であるという保証ではない。session_members の系列選択を将来高速化する索引追加は、別途 format 運用と性能測定に基づき判断する。
 
+### 読む session（2026-12-17 改訂）
+
+以前は系列の全 session を読み、通算 257 個になると、期間に関わらずすべての履歴の問い合わせが `EvidenceLimit` で失敗した。次だけを読むように改めた（`coverage/domains.sql`）。公開する coverage は変わらない。
+
+- 終わりのある timed session: 期間に重なるもの。
+- 終わりの無い timed session（active／interrupted）: 期間の終わりより前に始まったもののうち、開始の早い 2 つ。1 つ目の妨害区間がほかのすべてを含み、2 つ目は、候補 gap の持ち主が 1 つ目自身のときに要る。
+- 期間に掛かる gap を持つ session: すべて。
+- untimed session: 1 つ。有れば全域 unknownCoverage になる。
+- sessions の行が無い member: すべて。破損として拒否する。
+
+読まなかった session の行の破損は、その問い合わせでは見つけない。
+
 ## 仕事量と資源寿命
 
-系列ごとの初期安全上限を最大256 session、最大1024候補 gap とする。各 LIMIT の1件余分で超過を検出し EvidenceLimit。これらは製品の保持容量や実測性能を保証する値ではない。
+系列ごとの初期安全上限を、期間に関わるものだけで最大256 session、最大1024候補 gap とする。各 LIMIT の1件余分で超過を検出し EvidenceLimit。これらは製品の保持容量や実測性能を保証する値ではない。
 
 最終 coalesce 後の coverage は unknownCoverage の補集合込み最大256件。257件以上なら CoverageLimit で全要求を拒否し、先頭256件だけ返したり黙って全域 unknownCoverage へ戻したりしない。中間候補数と最終公開区間数は別に数える。
 
