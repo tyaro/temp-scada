@@ -2,6 +2,8 @@
 
 2026-11-01。状態: **Astra 主設計、ローカル実装・受入済み。全体CIはPRで確認する**。[RecordingHost](historian-recording-host.md)、[保持coordinator](historian-retention-coordinator.md)、[policy原子適用](historian-retention-policy-application.md)、[clock guard](historian-retention-clock-guard.md)を接続する。
 
+2026-12-17: 製品からの保持の実行は[期限切れの本文の削除](historian-retention-compaction.md)の §5 の経路で行う（設計、未実装）。この文書の入口は変えない。
+
 ## 小工程の目的と境界
 
 単一active recording sessionというstore制約の下で、記録を止めずに保持jobを開始することはできない。H3dは既存hostがwriterを外へ失わずに、**明示stop／join→clean pause検査→最大一回の保持job操作→明示new session再開**を行うlibrary境界を閉じる。

@@ -121,6 +121,8 @@ COMMIT 前の失敗・取消は全 rollback。cleanup は progress handler 解�
 
 ## 後続で決める容量運用
 
+2026-12-17: 期限切れの本文も消し、製品から保持を実行する設計を[期限切れの本文の削除](historian-retention-compaction.md)に書いた（未実装）。
+
 DELETE は空き page を再利用可能にする処理で、DB file の縮小ではない。WAL には旧 page が残り、長寿命 reader は checkpoint を妨げる。H2c1 の成功を容量危機の解決と扱わない。
 
 後続では DB/WAL の byte 計測、空き容量、checkpoint の busy／進捗、有限 snapshot pin、記録停止時の物理縮小、disk-full 時の degraded と再開手順を検証する。記録中の無条件 VACUUM や、容量のための保持期限内削除を追加しない。receipt の本文を消すには、再送可能期間、tombstone／digest の扱い、古い ID の再利用禁止、衝突時判定を別契約にする。metadata／expired ledger の増大も残るため、これらを含む容量設計を完了して初めて H2c 全体の完了とする。
