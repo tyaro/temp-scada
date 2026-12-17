@@ -170,6 +170,7 @@ docs/
 - [Historianの専用SDK所有者とsnapshot入力（H3b）](design/runtime/historian-sdk-source.md)
 - [Historianの単一group実行Hostと開始・停止・join（H3c）](design/runtime/historian-recording-host.md)
 - [Historianの記録pause・保持turn・明示再開（H3d）](design/runtime/historian-recording-retention.md)
+- [Historianの期限切れの本文の削除と製品からの保持の実行（C6-2、設計）](design/runtime/historian-retention-compaction.md)
 - [Historianの非同期History読取Host（H4a）](design/runtime/historian-history-host.md)
 - [History応答の配送制御と共通Trend表示（H4b1）](design/runtime/historian-history-presentation.md)
 - [通常Appの履歴トレンド入口と明示検索（H4b2）](design/runtime/historian-history-workspace.md)
