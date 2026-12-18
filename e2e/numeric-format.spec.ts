@@ -122,24 +122,20 @@ test("the Inspector applies and removes a format, starting from the tag list uni
   await page
     .locator(`button[data-layer-id="${sample.screens[0].objects[1].id}"]`)
     .click();
-  const form = page.getByRole("form", { name: "数値の書式", exact: true });
+  const form = page.getByRole("form", { name: "値の表示", exact: true });
   await expect(form).toHaveCount(0);
   await page.locator(`button[data-layer-id="${bound.id}"]`).click();
   await expect(form.getByLabel("単位", { exact: true })).toHaveValue("°C");
   await expect(form.getByLabel("小数桁", { exact: true })).toHaveValue("");
   await expect(form).toContainText("タグ一覧の単位（°C）を初期値");
   await form.getByLabel("小数桁", { exact: true }).selectOption("1");
-  await form
-    .getByRole("button", { name: "数値の書式を適用", exact: true })
-    .click();
+  await form.getByRole("button", { name: "表示を適用", exact: true }).click();
   await expect(form).not.toContainText("タグ一覧の単位");
   await expect(form.getByLabel("小数桁", { exact: true })).toHaveValue("1");
   await expect(form.getByLabel("単位", { exact: true })).toHaveValue("°C");
 
   await form.getByLabel("単位", { exact: true }).fill("K");
-  await form
-    .getByRole("button", { name: "数値の書式を適用", exact: true })
-    .click();
+  await form.getByRole("button", { name: "表示を適用", exact: true }).click();
   await expect(form.getByLabel("単位", { exact: true })).toHaveValue("K");
 
   await page.keyboard.press("Control+z");
@@ -147,9 +143,7 @@ test("the Inspector applies and removes a format, starting from the tag list uni
 
   await form.getByLabel("小数桁", { exact: true }).selectOption("");
   await form.getByLabel("単位", { exact: true }).fill("");
-  await form
-    .getByRole("button", { name: "数値の書式を適用", exact: true })
-    .click();
+  await form.getByRole("button", { name: "表示を適用", exact: true }).click();
   await expect(form).toContainText("タグ一覧の単位（°C）を初期値");
 });
 

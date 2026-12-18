@@ -7,6 +7,7 @@
     form,
     texts = true,
     modeLabel = "bool の表示を使う",
+    mode = true,
     onmodechange,
   }: {
     /** フォームの項目名（表のセルごとに別の名前にする）。 */
@@ -17,24 +18,28 @@
     texts?: boolean;
     /** 「使用」の欄の読み上げ名。 */
     modeLabel?: string;
+    /** 「使用」の欄を出すか（Text の「表示」の選択は呼び元が持つ。#598 D5）。 */
+    mode?: boolean;
     onmodechange?: (
       event: Event & { currentTarget: HTMLSelectElement },
     ) => void;
   } = $props();
 </script>
 
-<label class="banto-field banto-field--stacked"
-  ><span class="banto-field-label">使用</span><select
-    class="banto-field-control"
-    {form}
-    name={name("boolDisplayMode")}
-    aria-label={modeLabel}
-    onchange={onmodechange}
-    ><option value="disabled">使用しない</option><option value="enabled"
-      >使用する</option
-    ></select
-  ></label
->
+{#if mode}
+  <label class="banto-field banto-field--stacked"
+    ><span class="banto-field-label">使用</span><select
+      class="banto-field-control"
+      {form}
+      name={name("boolDisplayMode")}
+      aria-label={modeLabel}
+      onchange={onmodechange}
+      ><option value="disabled">使用しない</option><option value="enabled"
+        >使用する</option
+      ></select
+    ></label
+  >
+{/if}
 <div class="rows">
   {#if texts}
     <label

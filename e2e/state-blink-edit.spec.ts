@@ -98,10 +98,8 @@ for (const theme of ["light", "dark"] as const) {
     const bound = presentation.screens[0].objects[6];
     await selectPanel(page, "レイヤー");
     await page.locator(`button[data-layer-id="${bound.id}"]`).click();
-    const form = page.getByRole("form", { name: "bool の表示", exact: true });
-    await form
-      .getByLabel("bool の表示を使う", { exact: true })
-      .selectOption("enabled");
+    const form = page.getByRole("form", { name: "値の表示", exact: true });
+    await form.getByLabel("表示の種類", { exact: true }).selectOption("bool");
     await form.getByLabel("true の文字", { exact: true }).fill("故障");
     await form.getByLabel("true の色", { exact: true }).fill("#dc2626");
     const trueSecond = form.getByLabel("true の点滅の2つめの色", {
@@ -128,7 +126,7 @@ for (const theme of ["light", "dark"] as const) {
       path: test.info().outputPath(`state-blink-edit-text-${theme}.png`),
     });
     const apply = form.getByRole("button", {
-      name: "bool の表示を適用",
+      name: "表示を適用",
       exact: true,
     });
     await apply.click();

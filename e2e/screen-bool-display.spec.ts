@@ -76,7 +76,8 @@ test("the Inspector sets a bool display and the Text follows the bit tag", async
     buffer: Buffer.from(JSON.stringify(sample)),
   });
   await selectPanel(page, "レイヤー");
-  const form = page.getByRole("form", { name: "bool の表示", exact: true });
+  const form = page.getByRole("form", { name: "値の表示", exact: true });
+  const fields = form.getByRole("group", { name: "真偽の欄", exact: true });
   // A static Text has no tag to read.
   await page
     .locator(`button[data-layer-id="${sample.screens[0].objects[1].id}"]`)
@@ -84,21 +85,15 @@ test("the Inspector sets a bool display and the Text follows the bit tag", async
   await expect(form).toHaveCount(0);
 
   await page.locator(`button[data-layer-id="${bound.id}"]`).click();
-  await form
-    .getByLabel("bool の表示を使う", { exact: true })
-    .selectOption("enabled");
-  await form.getByLabel("true の文字", { exact: true }).fill("運転");
-  await form.getByLabel("true の色", { exact: true }).fill("#16a34a");
-  await form.getByLabel("false の文字", { exact: true }).fill("停止");
-  await form.getByLabel("false の色", { exact: true }).fill("#64748b");
-  await form.getByLabel("取得不能の色", { exact: true }).fill("#d97706");
-  await form
-    .getByRole("button", { name: "bool の表示を適用", exact: true })
-    .click();
-  // The numeric format is not offered for a Text that shows a bool.
-  await expect(
-    page.getByRole("form", { name: "数値の書式", exact: true }),
-  ).toHaveCount(0);
+  await form.getByLabel("表示の種類", { exact: true }).selectOption("bool");
+  await fields.getByLabel("true の文字", { exact: true }).fill("運転");
+  await fields.getByLabel("true の色", { exact: true }).fill("#16a34a");
+  await fields.getByLabel("false の文字", { exact: true }).fill("停止");
+  await fields.getByLabel("false の色", { exact: true }).fill("#64748b");
+  await fields.getByLabel("取得不能の色", { exact: true }).fill("#d97706");
+  await form.getByRole("button", { name: "表示を適用", exact: true }).click();
+  // The numeric format fields are hidden while the Text shows a bool.
+  await expect(form.getByLabel("小数桁", { exact: true })).toBeHidden();
 
   await page
     .getByRole("button", { name: "表示プレビュー", exact: true })
@@ -133,16 +128,16 @@ test("the Inspector sets a bool display and the Text follows the bit tag", async
   // Undo removes the whole display in one step.
   await page.getByRole("button", { name: "編集", exact: true }).click();
   await page.locator(`button[data-layer-id="${bound.id}"]`).click();
-  await expect(
-    form.getByLabel("bool の表示を使う", { exact: true }),
-  ).toHaveValue("enabled");
+  await expect(form.getByLabel("表示の種類", { exact: true })).toHaveValue(
+    "bool",
+  );
   await page.keyboard.press("Control+z");
-  await expect(
-    form.getByLabel("bool の表示を使う", { exact: true }),
-  ).toHaveValue("disabled");
+  await expect(form.getByLabel("表示の種類", { exact: true })).toHaveValue(
+    "format",
+  );
 });
 
-test("a Text with a numeric format cannot use the bool display", async ({
+test("choosing the bool display replaces a numeric format in one step", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -157,10 +152,16 @@ test("a Text with a numeric format cannot use the bool display", async ({
   });
   await selectPanel(page, "レイヤー");
   await page.locator(`button[data-layer-id="${bound.id}"]`).click();
-  await expect(
-    page.getByRole("form", { name: "bool の表示", exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByRole("region", { name: "bool の表示", exact: true }),
-  ).toContainText("数値の書式を持つTextでは使えません");
+  const form = page.getByRole("form", { name: "値の表示", exact: true });
+  const mode = form.getByLabel("表示の種類", { exact: true });
+  await expect(mode).toHaveValue("format");
+  await expect(form.getByLabel("小数桁", { exact: true })).toHaveValue("1");
+  await mode.selectOption("bool");
+  await expect(form.getByLabel("小数桁", { exact: true })).toBeHidden();
+  await form.getByRole("button", { name: "表示を適用", exact: true }).click();
+  await expect(mode).toHaveValue("bool");
+  // One Undo brings the format back.
+  await page.keyboard.press("Control+z");
+  await expect(mode).toHaveValue("format");
+  await expect(form.getByLabel("小数桁", { exact: true })).toHaveValue("1");
 });

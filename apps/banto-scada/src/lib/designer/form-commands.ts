@@ -55,7 +55,7 @@ import { stateColorCommand } from "./forms/state-color";
 import { boolColorCommand } from "./forms/bool-color";
 import { stateTextColorCommand } from "./forms/state-text-color";
 import { numericFormatCommand } from "./forms/numeric-format";
-import { boolDisplayCommand } from "./forms/bool-display";
+import { textDisplayCommand } from "./forms/text-display";
 import { alarmColorCommand } from "./forms/alarm-color";
 import { symbolColorModeCommand } from "./forms/symbol-color-mode";
 import { backgroundCropCommand } from "./forms/background-crop";
@@ -88,7 +88,7 @@ export const COMMAND_FORM_KINDS = [
   "bool-color",
   "numeric-format",
   "alarm-color",
-  "bool-display",
+  "text-display",
   "state-text-color",
   "symbol-color-mode",
   "selection-outline",
@@ -303,8 +303,11 @@ export const FORM_COMMANDS: Record<CommandFormKind, FormCommandHandler> = {
     numericFormatCommand(objectTarget(form, data), selectedContext(c)),
   "alarm-color": (form, data, c) =>
     alarmColorCommand(objectTarget(form, data), selectedContext(c)),
-  "bool-display": (form, data, c) =>
-    boolDisplayCommand(objectTarget(form, data), selectedContext(c)),
+  "text-display": (form, data, c) =>
+    textDisplayCommand(objectTarget(form, data), {
+      ...selectedContext(c),
+      owner: c.screen,
+    }),
   "state-text-color": (form, data, c) =>
     stateTextColorCommand(objectTarget(form, data), {
       ...selectedContext(c),

@@ -14,6 +14,7 @@ import type {
   EquipmentPropertyField,
   StateTextColors,
   TextBoolDisplay,
+  TextStateDisplay,
   NumericFormat,
   StateColor,
   BoolColor,
@@ -84,6 +85,8 @@ export interface ObjectPatch {
   format?: NumericFormat | null;
   /** Screen-level bool display of a tag-bound Text; null removes it. */
   boolDisplay?: TextBoolDisplay | null;
+  /** 画面直下のタグを結合した Text の状態の表（#598）。null は削除。 */
+  stateDisplay?: TextStateDisplay | null;
   /**
    * 画面直下のタグを結合した Text の警報の色（指す警報の定義）。null は削除。
    * 仕様: docs/design/graphics/alarm-value-color.md
