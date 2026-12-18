@@ -289,6 +289,11 @@ async fn the_role_and_the_permission_decide_for_every_role() {
             .place_tag(&place("e1"), &TagOperator::Desktop(handle))
             .await;
         assert_eq!(code(refused), ErrorCode::AlarmPermissionDenied, "{role}");
+        // The proof still names the person: the refusal keeps them (§5).
+        let row = site.last();
+        assert_eq!(row.kind, TagEventKind::Refused, "{role}");
+        assert_eq!(row.user_source, TagUserSource::Verified, "{role}");
+        assert_eq!(row.user, "運転員", "{role}");
     }
     assert!(site.core.tags().unwrap().tags.is_empty());
     assert_eq!(site.revision(), 0);
@@ -502,6 +507,28 @@ async fn without_the_shared_identity_the_statement_is_recorded_as_claimed() {
         Some(format!("{}/4", site.a.terminal_id).as_str())
     );
     assert_eq!(site.last().phase, ServerPhase::Operational);
+    // Refused by the tags themselves (already tagged, a stale tag), the
+    // row names nobody: a statement is not a verified user (§5).
+    for refused in [
+        code(site.ca.place_tag(&place("e1"), &claimed).await),
+        code(
+            site.ca
+                .remove_tag(
+                    &remove("e1", scada_server::TagId::generate(), None),
+                    &claimed,
+                )
+                .await,
+        ),
+    ] {
+        assert!(
+            matches!(refused, ErrorCode::AlreadyTagged | ErrorCode::TagChanged),
+            "{refused:?}"
+        );
+        let row = site.last();
+        assert_eq!(row.kind, TagEventKind::Refused);
+        assert_eq!(row.user_source, TagUserSource::None);
+        assert_eq!(row.user_id, None);
+    }
     // Another row of the same name on the terminal is another person.
     let other = TagOperator::Claimed(ClaimedUser {
         name: "佐藤".into(),
@@ -592,11 +619,17 @@ async fn a_refusal_after_the_proof_matched_records_the_verified_user() {
 #[tokio::test]
 async fn a_second_check_records_the_user_only_when_the_same_proof_still_matches() {
     type Change = fn(&Site);
-    let cases: [(&str, Change, TagUserSource); 3] = [
+    let cases: [(&str, Change, TagUserSource); 4] = [
         // The same person, the permission revoked while waiting.
         (
             "revoked permission",
             |site| site.people.change("op", |p| p.operate = false),
+            TagUserSource::Verified,
+        ),
+        // The same person, demoted to a guest while waiting.
+        (
+            "demoted to a guest",
+            |site| site.people.change("op", |p| p.role = "guest".into()),
             TagUserSource::Verified,
         ),
         // Logged out: no proof now.

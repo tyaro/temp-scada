@@ -1025,6 +1025,18 @@ impl Tagout {
         terminal: &TagTerminal,
         error: ServerError,
     ) -> ServerError {
+        // A refusal names only a user the server verified (design
+        // `tagout-operator-identity.md` §5): a shared terminal's statement
+        // is recorded as nobody logged in, whatever refused it (the
+        // permission, an equipment already tagged, a stale tag). A placed or
+        // removed tag keeps the statement.
+        let unauthenticated;
+        let user = if user.source == TagUserSource::Claimed {
+            unauthenticated = TagUser::unauthenticated();
+            &unauthenticated
+        } else {
+            user
+        };
         let at_ms = now_ms();
         let recorded = self.transaction(false, |tx| {
             insert_event(

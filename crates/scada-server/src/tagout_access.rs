@@ -304,7 +304,7 @@ impl Shared {
             TagOperator::Desktop(handle) => {
                 let checked = tokio::time::timeout(
                     TAG_CHECK_BOUND,
-                    self.ack_access.desktop_check(self, id, handle),
+                    self.ack_access.desktop_person(self, id, handle),
                 )
                 .await
                 .map_err(|_| Refused::unverified(auth_unavailable()))?
