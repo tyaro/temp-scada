@@ -95,6 +95,32 @@ Automation（処理 1 つ）
 - 書込みが結果不明（`write_uncertain`）なら、残りを書かずに止め、`ng` も書かず、要求が落ちるまで待つ（何を書いたか分からないまま次へ進まない）。利用者には**警報サーバーの警報で知らせる**（2026-12-19 オーナー）。SCADA から警報サーバーへ警報を出す口はまだ無いので、それまでは実行記録と Runtime の上端の表示で知らせ（A3 で作る）、口ができたら警報に替える。
 - `handshake` が無いものは、合図ごとに処理を 1 回するだけ（画面の切替、周期の書込みなど）。処理ごとに同時に 1 件までで、前の 1 件が終わる前に来た合図は捨てて記録する。
 
+#### 保存の形（A1、2026-12-19）
+
+Project 直下の任意の `automations`（最大 1000 件）。schema は `crates/scada-model/schema/project.schema.json` の `$defs/automation`、検査は `crates/scada-model/src/automations.rs` と `apps/banto-scada/src/lib/automations.ts`、共通の契約は `examples/automation-cases.json`。
+
+```jsonc
+{
+  "id": "UUIDv7", "name": "1〜100 文字", "enabled": true,
+  "trigger": { "kind": "risingEdge" | "fallingEdge" | "valueChanged", "tag": "外部名" }
+           | { "kind": "timer", "periodMs": 100〜86400000 }
+           | { "kind": "timer", "at": "HH:MM" },             // server の現地時刻、1 日 1 回
+  "handshake": { "done": "外部名", "ng"?: "外部名", "errorCode"?: "外部名",
+                 "requestOffTimeoutMs": 1000〜3600000 },       // 任意
+  "action": { "kind": "write", "target": "外部名",
+              "value": { "constant": 数 | 真偽 } | { "tag": "外部名" } }
+          | { "kind": "showScreen", "screenId": "画面の id",
+              "terminals": "all" | ["端末の名前", ...], "expiresMs"?: 1000〜600000 }, // 既定 10000
+  "limit": { "perMinute": 1〜6000 }                          // 任意、既定 60
+}
+```
+
+- 外部名は警報の定義と同じ形（1〜1024 文字、空白だけ・タブ・改行を含まない）。
+- `batchRecord`・`recipeWrite` は A 段では schema が断る（B・C 段で `action` の種類として足す）。小窓の表示の要求は小窓が Project に入ってから足す。
+- 断る（Rust と TS が同じ順・同じ文言）: id・名前の重複／`handshake` が `risingEdge` 以外／同じ処理の要求・`done`・`ng`・`errorCode` の重複／タイマの周期の 1 分の起動回数（`ceil(60000 / periodMs)`）が `limit.perMinute` を超える／`showScreen` の画面が Project に無い／要求のタグを別の処理が合図に使う／`done`・`ng`・`errorCode` が別の処理のハンドシェイクのタグと重なる／書込先がどれかの処理のハンドシェイクのタグ。
+- 警告（断らない）: 書込先がどれかの処理の合図のタグ（自分の合図も含む）。`{ automationId, tag, triggeredAutomationId }` の並び。
+- 型（Hub のカタログを引数に取る別の関数、A2 の適用で呼ぶ）: カタログに無いタグは断る。立ち上がり・立ち下がりの合図（要求を含む）と `done`・`ng` は `bit`、値の変化の合図は数値型、`errorCode` は整数型。書込みの定数は宛先の型に収まること（真偽は `bit`、整数型は範囲内の整数で 64 bit は ±(2^53 − 1)、`f32` は範囲内）、別のタグの値は `bit` 同士か数値型同士。
+
 ### 4.2 定義の保存と適用
 
 - Project に `automations`（上の形の配列）を足す。Rust と TS で同じ検証をする。

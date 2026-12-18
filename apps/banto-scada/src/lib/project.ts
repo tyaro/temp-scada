@@ -1,5 +1,6 @@
 import { validateOperatorFrame } from "./operator-frame";
 import { validateAlarms, type AlarmSettings } from "./alarms";
+import { validateAutomations, type Automation } from "./automations";
 import { validateConnections, type LineConnections } from "./connections";
 import { imageAssetReferences } from "./asset-references";
 import { normalizeProjectText } from "./text-content";
@@ -548,6 +549,8 @@ export interface Project {
   alarms?: AlarmSettings;
   recordingPlan?: DesiredRecordingPlan;
   trends?: TrendDefinition[];
+  /** server の自動の処理。仕様: docs/design/runtime/server-automation.md §4.1 */
+  automations?: Automation[];
   equipmentTypes?: EquipmentType[];
   equipment?: EquipmentInstance[];
   assets: ImageAsset[];
@@ -669,6 +672,7 @@ export function parseProject(json: string): Project {
   validateAlarms(project.alarms);
   validateAlarmBadges(project);
   validateAlarmColors(project);
+  validateAutomations(project);
   const ids = new Set([project.manifest.projectId]);
   const symbolIds = new Set(project.symbols.map((s) => s.id));
   const hashes = new Set<string>(),

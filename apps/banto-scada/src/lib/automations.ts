@@ -1,0 +1,245 @@
+import type { Project } from "./project";
+
+/**
+ * Project 直下の `automations`（server の自動の処理の定義）の純関数。
+ * 仕様: docs/design/runtime/server-automation.md §4.1・§4.2（S10b A1）
+ * 形は schema（A 段で作らない `batchRecord`・`recipeWrite` も schema が断る）、
+ * 重複・付け先・上限・参照はここと Rust（crates/scada-model/src/automations.rs）の同じ規則・同じ順・同じ文言。
+ * 共通の契約: examples/automation-cases.json
+ */
+
+export type AutomationTrigger =
+  | { kind: "risingEdge" | "fallingEdge" | "valueChanged"; tag: string }
+  | { kind: "timer"; periodMs: number }
+  | { kind: "timer"; at: string };
+export interface AutomationHandshake {
+  done: string;
+  ng?: string;
+  errorCode?: string;
+  requestOffTimeoutMs: number;
+}
+export type AutomationAction =
+  | {
+      kind: "write";
+      target: string;
+      value: { constant: number | boolean } | { tag: string };
+    }
+  | {
+      kind: "showScreen";
+      screenId: string;
+      terminals: "all" | string[];
+      expiresMs?: number;
+    };
+export interface Automation {
+  id: string;
+  name: string;
+  enabled: boolean;
+  trigger: AutomationTrigger;
+  /** risingEdge のときだけ。 */
+  handshake?: AutomationHandshake;
+  action: AutomationAction;
+  /** 省略で 1 分に {@link DEFAULT_PER_MINUTE} 回。 */
+  limit?: { perMinute: number };
+}
+/** 書込先が処理の合図のタグになっている（処理が処理を呼ぶ）ことの警告。断らない。 */
+export interface AutomationWarning {
+  /** 書込む側の処理の id。 */
+  automationId: string;
+  /** 書込先＝合図のタグの外部名。 */
+  tag: string;
+  /** そのタグを合図にする処理の id（書込む処理と同じこともある）。 */
+  triggeredAutomationId: string;
+}
+
+export const DEFAULT_PER_MINUTE = 60;
+export const DEFAULT_SHOW_SCREEN_EXPIRES_MS = 10_000;
+
+function triggerTag(automation: Automation): string | undefined {
+  return "tag" in automation.trigger ? automation.trigger.tag : undefined;
+}
+function handshakeTags(automation: Automation): string[] {
+  const handshake = automation.handshake;
+  if (!handshake) return [];
+  return [
+    triggerTag(automation)!,
+    handshake.done,
+    ...(handshake.ng === undefined ? [] : [handshake.ng]),
+    ...(handshake.errorCode === undefined ? [] : [handshake.errorCode]),
+  ];
+}
+function writeTarget(automation: Automation): string | undefined {
+  return automation.action.kind === "write"
+    ? automation.action.target
+    : undefined;
+}
+
+/** schema の検査の後に呼ぶ（Rust と同じ規則）。違反は最初の 1 件の Error。 */
+export function validateAutomations(
+  project: Pick<Project, "automations" | "screens">,
+): void {
+  const automations = project.automations ?? [];
+  const screens = new Set(project.screens.map((screen) => screen.id));
+  const ids = new Set<string>(),
+    names = new Set<string>();
+  for (const automation of automations) {
+    if (ids.has(automation.id)) throw new Error("処理の id が重複しています");
+    ids.add(automation.id);
+    if (names.has(automation.name))
+      throw new Error("処理の名前が重複しています");
+    names.add(automation.name);
+    const trigger = automation.trigger;
+    if (automation.handshake) {
+      if (trigger.kind !== "risingEdge")
+        throw new Error(
+          "ハンドシェイクは bit の立ち上がりの合図にだけ付けられます",
+        );
+      const tags = handshakeTags(automation);
+      if (new Set(tags).size !== tags.length)
+        throw new Error(
+          "ハンドシェイクの要求・done・ng・errorCode は別々のタグにしてください",
+        );
+    }
+    if ("periodMs" in trigger) {
+      const perMinute = automation.limit?.perMinute ?? DEFAULT_PER_MINUTE;
+      const starts = Math.ceil(60_000 / trigger.periodMs);
+      if (starts > perMinute)
+        throw new Error(
+          `タイマの周期では 1 分に ${starts} 回起動し、上限の ${perMinute} 回を超えます`,
+        );
+    }
+    const action = automation.action;
+    if (action.kind === "showScreen" && automation.handshake)
+      throw new Error("画面の切替の処理にはハンドシェイクを付けられません");
+    if (action.kind === "showScreen" && !screens.has(action.screenId))
+      throw new Error("表示の要求の画面が見つかりません");
+  }
+  automations.forEach((automation, index) => {
+    const others = automations.filter((_, other) => other !== index);
+    if (automation.handshake) {
+      const request = triggerTag(automation)!;
+      if (others.some((other) => triggerTag(other) === request))
+        throw new Error("要求のタグを 2 つの処理が使っています");
+      const otherTags = new Set(others.flatMap(handshakeTags));
+      if (
+        handshakeTags(automation)
+          .slice(1)
+          .some((tag) => otherTags.has(tag))
+      )
+        throw new Error(
+          "ハンドシェイクの done・ng・errorCode を処理の間で共有しています",
+        );
+    }
+    const target = writeTarget(automation);
+    if (
+      target !== undefined &&
+      automations.some((other) => handshakeTags(other).includes(target))
+    )
+      throw new Error(
+        "書込先にハンドシェイクの要求・done・ng・errorCode のタグは使えません",
+      );
+  });
+}
+
+/** 書込先が処理の合図のタグになっている組。書込む処理の順、その中は合図にする処理の順。 */
+export function automationWarnings(
+  automations: readonly Automation[],
+): AutomationWarning[] {
+  const out: AutomationWarning[] = [];
+  for (const writer of automations) {
+    const target = writeTarget(writer);
+    if (target === undefined) continue;
+    for (const triggered of automations)
+      if (triggerTag(triggered) === target)
+        out.push({
+          automationId: writer.id,
+          tag: target,
+          triggeredAutomationId: triggered.id,
+        });
+  }
+  return out;
+}
+
+const NUMERIC_TYPES = ["i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"];
+const F32_MAX = 3.4028234663852886e38;
+const INTEGER_RANGES: Readonly<Record<string, readonly [number, number]>> = {
+  i16: [-32768, 32767],
+  u16: [0, 65535],
+  i32: [-2147483648, 2147483647],
+  u32: [0, 4294967295],
+  // 64 bit の整数のタグへの定数は ±(2^53 − 1) に収める。
+  i64: [-Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
+  u64: [0, Number.MAX_SAFE_INTEGER],
+};
+function constantFits(dataType: string, constant: number | boolean): boolean {
+  if (typeof constant === "boolean") return dataType === "bit";
+  const range = Object.hasOwn(INTEGER_RANGES, dataType)
+    ? INTEGER_RANGES[dataType]
+    : undefined;
+  if (range)
+    return (
+      Number.isInteger(constant) && constant >= range[0] && constant <= range[1]
+    );
+  if (dataType === "f32") return Math.abs(constant) <= F32_MAX;
+  return dataType === "f64" && Number.isFinite(constant);
+}
+
+/**
+ * Hub のカタログ（外部名 → `dataType`。語彙は `bit`・`i16`〜`f64`・`string`）でタグの型を確かめる。
+ * カタログに無いタグは断る。`validateAutomations` の後（A2 の適用のとき）に呼ぶ。違反は最初の 1 件の Error。
+ */
+export function validateAutomationTypes(
+  automations: readonly Automation[],
+  catalog: ReadonlyMap<string, string>,
+): void {
+  const lookup = (tag: string): string => {
+    const dataType = catalog.get(tag);
+    if (dataType === undefined)
+      throw new Error(`カタログにタグがありません: ${tag}`);
+    return dataType;
+  };
+  for (const automation of automations) {
+    const tag = triggerTag(automation);
+    if (tag !== undefined) {
+      const dataType = lookup(tag);
+      if (automation.trigger.kind === "valueChanged") {
+        if (!NUMERIC_TYPES.includes(dataType))
+          throw new Error(
+            "値の変化の合図には数値型（i16〜f64）のタグを指定してください",
+          );
+      } else if (dataType !== "bit")
+        throw new Error(
+          "立ち上がり・立ち下がりの合図には bit 型のタグを指定してください",
+        );
+    }
+    const handshake = automation.handshake;
+    if (handshake) {
+      for (const result of [handshake.done, handshake.ng])
+        if (result !== undefined && lookup(result) !== "bit")
+          throw new Error(
+            "ハンドシェイクの done・ng には bit 型のタグを指定してください",
+          );
+      if (
+        handshake.errorCode !== undefined &&
+        !Object.hasOwn(INTEGER_RANGES, lookup(handshake.errorCode))
+      )
+        throw new Error(
+          "ハンドシェイクの errorCode には整数型（i16〜u64）のタグを指定してください",
+        );
+    }
+    const action = automation.action;
+    if (action.kind !== "write") continue;
+    const targetType = lookup(action.target);
+    if ("constant" in action.value) {
+      if (!constantFits(targetType, action.value.constant))
+        throw new Error("書込みの定数が書込先のタグの型に合いません");
+    } else {
+      const sourceType = lookup(action.value.tag);
+      const same =
+        (sourceType === "bit" && targetType === "bit") ||
+        (NUMERIC_TYPES.includes(sourceType) &&
+          NUMERIC_TYPES.includes(targetType));
+      if (!same)
+        throw new Error("書込みの元のタグと書込先のタグの型が合いません");
+    }
+  }
+}

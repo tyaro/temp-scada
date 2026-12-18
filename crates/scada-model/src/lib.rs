@@ -2,6 +2,7 @@
 //! Hub 接続・Tauri・式評価・正式な .bantoscada package には依存しない。
 use serde_json::Value;
 mod alarms;
+pub mod automations;
 mod connections;
 mod equipment;
 mod json_contract;
@@ -809,6 +810,7 @@ impl Project {
         validate_screen_text_displays(&value)?;
         validate_operator_frame(&value)?;
         alarms::validate(&value)?;
+        automations::validate(&value)?;
         Ok(Self(value))
     }
 

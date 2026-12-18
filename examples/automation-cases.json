@@ -1,0 +1,2385 @@
+{
+  "project": [
+    {
+      "name": "empty list",
+      "expect": "valid",
+      "automations": [],
+      "warnings": []
+    },
+    {
+      "name": "every trigger and action kind",
+      "expect": "valid",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.SETPOINT",
+            "value": {
+              "tag": "PLC.SOURCE"
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000002",
+          "name": "処理2",
+          "enabled": true,
+          "trigger": {
+            "kind": "fallingEdge",
+            "tag": "PLC.ALARM"
+          },
+          "action": {
+            "kind": "showScreen",
+            "screenId": "0199f200-0000-7000-8000-000000000002",
+            "terminals": ["端末1", "端末2"],
+            "expiresMs": 10000
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000003",
+          "name": "処理3",
+          "enabled": true,
+          "trigger": {
+            "kind": "valueChanged",
+            "tag": "PLC.MODE"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.MODE.ACK",
+            "value": {
+              "tag": "PLC.MODE"
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000004",
+          "name": "処理4",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 1000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 0
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000005",
+          "name": "処理5",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "at": "23:59"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 0
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000006",
+          "name": "処理6",
+          "enabled": false,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.PULSE"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.COUNT",
+            "value": {
+              "constant": 2.5
+            }
+          },
+          "limit": {
+            "perMinute": 6000
+          }
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "handshake without ng and errorCode",
+      "expect": "valid",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "write target is another automation's trigger (warning)",
+      "expect": "valid",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.A"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.B",
+            "value": {
+              "constant": 1
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000002",
+          "name": "処理2",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.B"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.C",
+            "value": {
+              "constant": 1
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000003",
+          "name": "処理3",
+          "enabled": true,
+          "trigger": {
+            "kind": "fallingEdge",
+            "tag": "PLC.B"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.D",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ],
+      "warnings": [
+        {
+          "automationId": "0199f900-0000-7000-8000-000000000001",
+          "tag": "PLC.B",
+          "triggeredAutomationId": "0199f900-0000-7000-8000-000000000002"
+        },
+        {
+          "automationId": "0199f900-0000-7000-8000-000000000001",
+          "tag": "PLC.B",
+          "triggeredAutomationId": "0199f900-0000-7000-8000-000000000003"
+        }
+      ]
+    },
+    {
+      "name": "write target is its own trigger (warning)",
+      "expect": "valid",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "valueChanged",
+            "tag": "PLC.X"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.X",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ],
+      "warnings": [
+        {
+          "automationId": "0199f900-0000-7000-8000-000000000001",
+          "tag": "PLC.X",
+          "triggeredAutomationId": "0199f900-0000-7000-8000-000000000001"
+        }
+      ]
+    },
+    {
+      "name": "timer at the limit",
+      "expect": "valid",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 500
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 0
+            }
+          },
+          "limit": {
+            "perMinute": 120
+          }
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "batchRecord is not built in stage A",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "recordName": "lot",
+            "tags": ["PLC.A"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "recipeWrite is not built in stage A",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "action": {
+            "kind": "recipeWrite",
+            "numberTag": "PLC.NO"
+          }
+        }
+      ]
+    },
+    {
+      "name": "blank external name",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "   "
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "empty external name",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.A"
+          },
+          "action": {
+            "kind": "write",
+            "target": "",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "external name over 1024 characters",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.A"
+          },
+          "action": {
+            "kind": "write",
+            "target": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "external name with a line break",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.A\nB"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "edge trigger without a tag",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "timer with both period and time",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 1000,
+            "at": "08:00"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "timer at an impossible time",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "at": "24:00"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "timer period under 100 ms",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 99
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 0
+            }
+          },
+          "limit": {
+            "perMinute": 6000
+          }
+        }
+      ]
+    },
+    {
+      "name": "handshake without done",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "terminals neither all nor names",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 60000
+          },
+          "action": {
+            "kind": "showScreen",
+            "screenId": "0199f200-0000-7000-8000-000000000002",
+            "terminals": "some"
+          }
+        }
+      ]
+    },
+    {
+      "name": "empty terminal list",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 60000
+          },
+          "action": {
+            "kind": "showScreen",
+            "screenId": "0199f200-0000-7000-8000-000000000002",
+            "terminals": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "limit of zero",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.A"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 1
+            }
+          },
+          "limit": {
+            "perMinute": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "string constant",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.A"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": "1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "duplicate id",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.A"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 1
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "別の名前",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.B"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ],
+      "error": "処理の id が重複しています"
+    },
+    {
+      "name": "duplicate name",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.A"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 1
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000002",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.B"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ],
+      "error": "処理の名前が重複しています"
+    },
+    {
+      "name": "handshake on falling edge",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "fallingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "ハンドシェイクは bit の立ち上がりの合図にだけ付けられます"
+    },
+    {
+      "name": "handshake on value change",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "valueChanged",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "ハンドシェイクは bit の立ち上がりの合図にだけ付けられます"
+    },
+    {
+      "name": "handshake on timer",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 60000
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "ハンドシェイクは bit の立ち上がりの合図にだけ付けられます"
+    },
+    {
+      "name": "done equals request",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.REQ",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "ハンドシェイクの要求・done・ng・errorCode は別々のタグにしてください"
+    },
+    {
+      "name": "ng equals done",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.DONE"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "ハンドシェイクの要求・done・ng・errorCode は別々のタグにしてください"
+    },
+    {
+      "name": "errorCode equals ng",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.NG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "ハンドシェイクの要求・done・ng・errorCode は別々のタグにしてください"
+    },
+    {
+      "name": "timer over the default limit",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 500
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 0
+            }
+          }
+        }
+      ],
+      "error": "タイマの周期では 1 分に 120 回起動し、上限の 60 回を超えます"
+    },
+    {
+      "name": "timer over its own limit",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 1000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 0
+            }
+          },
+          "limit": {
+            "perMinute": 30
+          }
+        }
+      ],
+      "error": "タイマの周期では 1 分に 60 回起動し、上限の 30 回を超えます"
+    },
+    {
+      "name": "timer period rounds up",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 7000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 0
+            }
+          },
+          "limit": {
+            "perMinute": 8
+          }
+        }
+      ],
+      "error": "タイマの周期では 1 分に 9 回起動し、上限の 8 回を超えます"
+    },
+    {
+      "name": "handshake on show screen",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": { "kind": "risingEdge", "tag": "PLC.A" },
+          "handshake": { "done": "PLC.DONE", "requestOffTimeoutMs": 30000 },
+          "action": {
+            "kind": "showScreen",
+            "screenId": "0199f200-0000-7000-8000-000000000002",
+            "terminals": "all"
+          }
+        }
+      ],
+      "error": "画面の切替の処理にはハンドシェイクを付けられません"
+    },
+    {
+      "name": "timer period written as 500.0 is checked against the default limit",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": { "kind": "timer", "periodMs": 500.0 },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": { "constant": 0 }
+          }
+        }
+      ],
+      "error": "タイマの周期では 1 分に 120 回起動し、上限の 60 回を超えます"
+    },
+    {
+      "name": "per minute written as 1.0 is not replaced by the default",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": { "kind": "timer", "periodMs": 30000 },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": { "constant": 0 }
+          },
+          "limit": { "perMinute": 1.0 }
+        }
+      ],
+      "error": "タイマの周期では 1 分に 2 回起動し、上限の 1 回を超えます"
+    },
+    {
+      "name": "per minute written as 1.0 accepts one start",
+      "expect": "valid",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": { "kind": "timer", "periodMs": 60000.0 },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": { "constant": 0 }
+          },
+          "limit": { "perMinute": 1.0 }
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "timer period written as 1e2 is checked",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": { "kind": "timer", "periodMs": 1e2 },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": { "constant": 0 }
+          }
+        }
+      ],
+      "error": "タイマの周期では 1 分に 600 回起動し、上限の 60 回を超えます"
+    },
+    {
+      "name": "timer period written as 1e3 fits the default limit",
+      "expect": "valid",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": { "kind": "timer", "periodMs": 1e3 },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": { "constant": 0 }
+          }
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "show request for a missing screen",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.A"
+          },
+          "action": {
+            "kind": "showScreen",
+            "screenId": "0199f200-0000-7000-8000-0000000000ff",
+            "terminals": "all"
+          }
+        }
+      ],
+      "error": "表示の要求の画面が見つかりません"
+    },
+    {
+      "name": "request tag used by two handshakes",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE1",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000002",
+          "name": "処理2",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE2",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "要求のタグを 2 つの処理が使っています"
+    },
+    {
+      "name": "request tag also triggers a plain automation",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000002",
+          "name": "処理2",
+          "enabled": true,
+          "trigger": {
+            "kind": "fallingEdge",
+            "tag": "PLC.REQ"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ],
+      "error": "要求のタグを 2 つの処理が使っています"
+    },
+    {
+      "name": "done shared between automations",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ1"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000002",
+          "name": "処理2",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ2"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "ハンドシェイクの done・ng・errorCode を処理の間で共有しています"
+    },
+    {
+      "name": "errorCode shared between automations",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ1"
+          },
+          "handshake": {
+            "done": "PLC.DONE1",
+            "requestOffTimeoutMs": 30000,
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000002",
+          "name": "処理2",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ2"
+          },
+          "handshake": {
+            "done": "PLC.DONE2",
+            "requestOffTimeoutMs": 30000,
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "ハンドシェイクの done・ng・errorCode を処理の間で共有しています"
+    },
+    {
+      "name": "done is another automation's request",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ1"
+          },
+          "handshake": {
+            "done": "PLC.REQ2",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000002",
+          "name": "処理2",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ2"
+          },
+          "handshake": {
+            "done": "PLC.DONE2",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "ハンドシェイクの done・ng・errorCode を処理の間で共有しています"
+    },
+    {
+      "name": "write to its own done",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.DONE",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "書込先にハンドシェイクの要求・done・ng・errorCode のタグは使えません"
+    },
+    {
+      "name": "write to its own request",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.REQ",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "書込先にハンドシェイクの要求・done・ng・errorCode のタグは使えません"
+    },
+    {
+      "name": "write to another automation's request",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.A"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.REQ",
+            "value": {
+              "constant": 1
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000002",
+          "name": "処理2",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "書込先にハンドシェイクの要求・done・ng・errorCode のタグは使えません"
+    },
+    {
+      "name": "write to another automation's errorCode",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 60000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.ERR",
+            "value": {
+              "constant": 0
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000002",
+          "name": "処理2",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "書込先にハンドシェイクの要求・done・ng・errorCode のタグは使えません"
+    }
+  ],
+  "types": [
+    {
+      "name": "matching types",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.SETPOINT",
+            "value": {
+              "tag": "PLC.SOURCE"
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000002",
+          "name": "処理2",
+          "enabled": true,
+          "trigger": {
+            "kind": "fallingEdge",
+            "tag": "PLC.ALARM"
+          },
+          "action": {
+            "kind": "showScreen",
+            "screenId": "0199f200-0000-7000-8000-000000000002",
+            "terminals": "all"
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000003",
+          "name": "処理3",
+          "enabled": true,
+          "trigger": {
+            "kind": "valueChanged",
+            "tag": "PLC.MODE"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.MODE.ACK",
+            "value": {
+              "tag": "PLC.MODE"
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000004",
+          "name": "処理4",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 60000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 0
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000005",
+          "name": "処理5",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.FLAG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.COUNT",
+            "value": {
+              "constant": 3.5
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000006",
+          "name": "処理6",
+          "enabled": true,
+          "trigger": {
+            "kind": "fallingEdge",
+            "tag": "PLC.FLAG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.BIG",
+            "value": {
+              "constant": 9007199254740991
+            }
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000007",
+          "name": "処理7",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.ALARM"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.FLAG",
+            "value": {
+              "constant": false
+            }
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "name": "tag missing from the catalog",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.NOPE"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ],
+      "error": "カタログにタグがありません: PLC.NOPE"
+    },
+    {
+      "name": "write target missing from the catalog",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 60000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.NOPE",
+            "value": {
+              "constant": 0
+            }
+          }
+        }
+      ],
+      "error": "カタログにタグがありません: PLC.NOPE"
+    },
+    {
+      "name": "rising edge on a word",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.MODE"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ],
+      "error": "立ち上がり・立ち下がりの合図には bit 型のタグを指定してください"
+    },
+    {
+      "name": "falling edge on a string",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "fallingEdge",
+            "tag": "PLC.TEXT"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ],
+      "error": "立ち上がり・立ち下がりの合図には bit 型のタグを指定してください"
+    },
+    {
+      "name": "value change on a bit",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "valueChanged",
+            "tag": "PLC.FLAG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ],
+      "error": "値の変化の合図には数値型（i16〜f64）のタグを指定してください"
+    },
+    {
+      "name": "handshake request on a word",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.MODE"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "立ち上がり・立ち下がりの合図には bit 型のタグを指定してください"
+    },
+    {
+      "name": "done on a word",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.MODE",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "ハンドシェイクの done・ng には bit 型のタグを指定してください"
+    },
+    {
+      "name": "ng on a word",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.MODE.ACK"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "ハンドシェイクの done・ng には bit 型のタグを指定してください"
+    },
+    {
+      "name": "errorCode on a float",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "errorCode": "PLC.SETPOINT"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "ハンドシェイクの errorCode には整数型（i16〜u64）のタグを指定してください"
+    },
+    {
+      "name": "errorCode on a bit",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "errorCode": "PLC.NG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "ハンドシェイクの errorCode には整数型（i16〜u64）のタグを指定してください"
+    },
+    {
+      "name": "boolean constant to a word",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.FLAG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "書込みの定数が書込先のタグの型に合いません"
+    },
+    {
+      "name": "number constant to a bit",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.FLAG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.REQ",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ],
+      "error": "書込みの定数が書込先のタグの型に合いません"
+    },
+    {
+      "name": "fraction to an integer",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.FLAG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 1.5
+            }
+          }
+        }
+      ],
+      "error": "書込みの定数が書込先のタグの型に合いません"
+    },
+    {
+      "name": "out of i16 range",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.FLAG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "constant": 32768
+            }
+          }
+        }
+      ],
+      "error": "書込みの定数が書込先のタグの型に合いません"
+    },
+    {
+      "name": "negative to unsigned",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.FLAG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.MODE.ACK",
+            "value": {
+              "constant": -1
+            }
+          }
+        }
+      ],
+      "error": "書込みの定数が書込先のタグの型に合いません"
+    },
+    {
+      "name": "u64 beyond 2^53 - 1",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.FLAG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.BIG",
+            "value": {
+              "constant": 9007199254740992
+            }
+          }
+        }
+      ],
+      "error": "書込みの定数が書込先のタグの型に合いません"
+    },
+    {
+      "name": "f32 beyond its range",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.FLAG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.SETPOINT",
+            "value": {
+              "constant": 1e39
+            }
+          }
+        }
+      ],
+      "error": "書込みの定数が書込先のタグの型に合いません"
+    },
+    {
+      "name": "number to a string tag",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.FLAG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.TEXT",
+            "value": {
+              "constant": 1
+            }
+          }
+        }
+      ],
+      "error": "書込みの定数が書込先のタグの型に合いません"
+    },
+    {
+      "name": "bit source to a word",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.FLAG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "tag": "PLC.ALARM"
+            }
+          }
+        }
+      ],
+      "error": "書込みの元のタグと書込先のタグの型が合いません"
+    },
+    {
+      "name": "string source to a word",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.FLAG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "tag": "PLC.TEXT"
+            }
+          }
+        }
+      ],
+      "error": "書込みの元のタグと書込先のタグの型が合いません"
+    },
+    {
+      "name": "source missing from the catalog",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.SETPOINT": "f32",
+        "PLC.SOURCE": "i32",
+        "PLC.ALARM": "bit",
+        "PLC.MODE": "i16",
+        "PLC.MODE.ACK": "u16",
+        "PLC.OUT": "i16",
+        "PLC.FLAG": "bit",
+        "PLC.COUNT": "f64",
+        "PLC.BIG": "u64",
+        "PLC.TEXT": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.FLAG"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": {
+              "tag": "PLC.NOPE"
+            }
+          }
+        }
+      ],
+      "error": "カタログにタグがありません: PLC.NOPE"
+    }
+  ]
+}
