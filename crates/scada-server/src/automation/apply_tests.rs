@@ -364,6 +364,20 @@ async fn the_tags_of_an_open_execution_are_reserved() {
         }
         other => panic!("{other}"),
     }
+    // The same request kept with the handshake taken away is not the row's
+    // own handshake: the trigger is still the reserved request.
+    let mut bare = handshake(A1, "REQ", "DONE", "OUT");
+    bare.as_object_mut().unwrap().remove("handshake");
+    match fixture.apply(json!([bare])).await.unwrap_err() {
+        AutomationApplyError::Reserved { tags } => {
+            assert_eq!(tags.len(), 1);
+            assert_eq!(
+                (tags[0].tag.as_str(), tags[0].role),
+                ("REQ", TagRole::Request)
+            );
+        }
+        other => panic!("{other}"),
+    }
     assert_eq!(*core.automation_revision().borrow(), 1);
 
     // The row's own handshake, and an apply that does not touch its tags,
@@ -381,6 +395,15 @@ async fn the_tags_of_an_open_execution_are_reserved() {
     assert_eq!(applied.revision, 3);
     assert_eq!(applied.open_executions.len(), 1);
     assert_eq!(core.open_automation_executions().unwrap().len(), 1);
+
+    // A trigger without a handshake only reads its tag: it may watch the
+    // row's done, which A1 does not keep to one automation.
+    let watcher = json!({
+        "id": A2, "name": "見る", "enabled": true,
+        "trigger": { "kind": "risingEdge", "tag": "DONE" },
+        "action": { "kind": "write", "target": "OUT", "value": { "constant": 1 } },
+    });
+    assert_eq!(fixture.apply(json!([watcher])).await.unwrap().revision, 4);
 }
 
 #[tokio::test]

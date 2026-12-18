@@ -206,8 +206,13 @@ pub(crate) fn reservations(automations: &Value, open: &[OpenExecution]) -> Vec<R
             if same_handshake(automation, execution) {
                 continue;
             }
-            for (role, tag) in &uses {
-                if execution.tags.all().any(|reserved| reserved == *tag) {
+            for (role, tag, only_request) in &uses {
+                let hit = if *only_request {
+                    execution.tags.request == *tag
+                } else {
+                    execution.tags.all().any(|reserved| reserved == *tag)
+                };
+                if hit {
                     out.push(ReservedTag {
                         tag: (*tag).to_owned(),
                         automation_id: id.to_owned(),
@@ -222,27 +227,31 @@ pub(crate) fn reservations(automations: &Value, open: &[OpenExecution]) -> Vec<R
 }
 
 /// The request, `done`, `ng`, `errorCode` and write target of an
-/// automation, those present.
-fn uses(automation: &Value) -> Vec<(TagRole, &str)> {
+/// automation, those present. The third field is true for the trigger tag
+/// of an automation without a handshake: it only reads the tag, so it
+/// conflicts with an execution's request (A1 keeps a handshake's request
+/// to one automation) but not with its `done`, `ng` or `errorCode`.
+fn uses(automation: &Value) -> Vec<(TagRole, &str, bool)> {
     let mut out = Vec::new();
-    if let Some(handshake) = automation.get("handshake") {
-        if let Some(request) = automation["trigger"]["tag"].as_str() {
-            out.push((TagRole::Request, request));
-        }
+    let handshake = automation.get("handshake");
+    if let Some(trigger) = automation["trigger"]["tag"].as_str() {
+        out.push((TagRole::Request, trigger, handshake.is_none()));
+    }
+    if let Some(handshake) = handshake {
         for (role, key) in [
             (TagRole::Done, "done"),
             (TagRole::Ng, "ng"),
             (TagRole::ErrorCode, "errorCode"),
         ] {
             if let Some(tag) = handshake[key].as_str() {
-                out.push((role, tag));
+                out.push((role, tag, false));
             }
         }
     }
     let action = &automation["action"];
     if action["kind"] == "write" {
         if let Some(target) = action["target"].as_str() {
-            out.push((TagRole::WriteTarget, target));
+            out.push((TagRole::WriteTarget, target, false));
         }
     }
     out
