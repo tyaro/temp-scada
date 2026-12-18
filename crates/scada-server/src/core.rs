@@ -20,6 +20,8 @@ use crate::alarm_setting::{
 use crate::api::{
     ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse, WriterStatus,
 };
+use crate::automation::apply::{AutomationApplyError, AutomationsApplied};
+use crate::automation::ledger::{AppliedDefinition, OpenExecution, RunRecord, StoppedAutomation};
 use crate::browser_tls::{BrowserAccess, BrowserCa, BrowserLeaf};
 use crate::client::InProcessClient;
 use crate::error::{ErrorCode, ServerError};
@@ -133,6 +135,9 @@ pub(crate) struct Shared {
     write_gate: Arc<WriteGate>,
     // The relay record (`relay.db`).
     relay: Mutex<RelayLog>,
+    // The automations' ledger (`automation.db`) and applied revision
+    // (S10b A2-1).
+    pub(crate) automation: crate::automation::AutomationSide,
     // The server's Hub writer; none refuses writes with `hub_unavailable`.
     hub_writer: WriterSlot,
     // The server's Hub reader, its watch and the link (PR-R1). Taken
@@ -222,6 +227,8 @@ impl ServerCore {
         let tagout = Tagout::open(profile.dir());
         // Never fails: a record that cannot be used refuses writes.
         let relay = RelayLog::open(profile.dir());
+        // Never fails: a ledger that cannot be used refuses applies.
+        let automation = crate::automation::AutomationSide::open(profile.dir());
         let state = ServerState {
             tagout: tagout.state().clone(),
             tags: tagout.tags().to_vec(),
@@ -249,6 +256,7 @@ impl ServerCore {
             tag_changes: watch::channel(0).0,
             write_gate: Arc::new(WriteGate::default()),
             relay: Mutex::new(relay),
+            automation,
             hub_writer: WriterSlot::default(),
             hub: HubSide::default(),
             values: ValuesHub::new(config.values_grace, hub_read::initial_link()),
@@ -428,6 +436,48 @@ impl ServerCore {
     /// `POST /api/v1/hub/read` of the server's terminal.
     pub async fn hub_read(&self, request: &HubReadRequest) -> Result<HubRead, ServerError> {
         self.shared.hub_read(request).await
+    }
+
+    /// Applies the automations of `project_json` (S10b A2-1,
+    /// server-automation design §4.2): A1's check, the types against the
+    /// Hub's catalog, the reservations of the open executions, then the
+    /// ledger with the next revision. `applied_by` is the user the host
+    /// checked with `as_admin` (§4 の 13); `project_digest` is kept as
+    /// given. Nothing is stored when refused.
+    pub async fn apply_automations(
+        &self,
+        project_json: &str,
+        project_digest: &str,
+        applied_by: &str,
+    ) -> Result<AutomationsApplied, AutomationApplyError> {
+        crate::automation::apply::apply(&self.shared, project_json, project_digest, applied_by)
+            .await
+    }
+
+    /// The applied automations' definition in effect, if any.
+    pub fn applied_automations(&self) -> Result<Option<AppliedDefinition>, ServerError> {
+        self.shared.automation.lock().current()
+    }
+
+    /// The open executions (§4.9), by request tag.
+    pub fn open_automation_executions(&self) -> Result<Vec<OpenExecution>, ServerError> {
+        self.shared.automation.lock().open_executions()
+    }
+
+    /// The newest runs of the automations (§4.8), at most
+    /// [`crate::MAX_AUTOMATION_RUN_ROWS`].
+    pub fn automation_runs(&self, limit: u32) -> Result<Vec<RunRecord>, ServerError> {
+        self.shared.automation.lock().runs(limit)
+    }
+
+    /// The stopped automations (§4.10).
+    pub fn stopped_automations(&self) -> Result<Vec<StoppedAutomation>, ServerError> {
+        self.shared.automation.lock().stopped()
+    }
+
+    /// Follows the applied revision (0 before the first apply).
+    pub fn automation_revision(&self) -> watch::Receiver<u64> {
+        self.shared.automation.revision()
     }
 
     /// The newest rows of the relay record, at most
@@ -863,6 +913,7 @@ impl ServerCore {
         self.shared.lock_terminals().close();
         self.shared.lock_tagout().close();
         self.shared.lock_relay().close();
+        self.shared.automation.close();
         self.shared.hub.close();
         self.shared.values.close();
         self.shared.close_alarms();
