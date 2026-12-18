@@ -730,6 +730,7 @@ async fn a_tagged_row_is_refused_and_the_batch_goes_on() {
     scada_server::ServerClient::place_tag(
         &fx.server.client(),
         &tag_of(PROJECT_ID, OTHER_PUMP, &[OTHER_COMMAND_TAG]),
+        &scada_server::TagOperator::Unauthenticated,
     )
     .await
     .unwrap();

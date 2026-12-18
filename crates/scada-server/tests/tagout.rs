@@ -36,7 +36,11 @@ async fn tags_are_mirrored_by_the_subscription_in_order() {
     let core = ServerCore::start(profile.config()).unwrap();
     let client = core.client();
     let tag = core
-        .place_tag(&Caller::Embedded, &place("e1", &["T1"]))
+        .place_tag(
+            &Caller::Embedded,
+            &place("e1", &["T1"]),
+            &scada_server::TagUser::unauthenticated(),
+        )
         .await
         .unwrap();
     assert_eq!(tag.placed_by, UNAUTHENTICATED_USER);
@@ -54,7 +58,11 @@ async fn tags_are_mirrored_by_the_subscription_in_order() {
     }
 
     let second = core
-        .place_tag(&Caller::Embedded, &place("e2", &[]))
+        .place_tag(
+            &Caller::Embedded,
+            &place("e2", &[]),
+            &scada_server::TagUser::unauthenticated(),
+        )
         .await
         .unwrap();
     core.remove_tag(
@@ -65,6 +73,7 @@ async fn tags_are_mirrored_by_the_subscription_in_order() {
             tag_id: tag.id,
             reason: None,
         },
+        &scada_server::TagUser::unauthenticated(),
     )
     .await
     .unwrap();
@@ -101,13 +110,24 @@ async fn a_registered_terminal_is_recorded_by_its_name_and_a_revoked_one_is_refu
     let registered = support::register(&core, &url, "B 端末").await;
     let caller = Caller::Terminal(registered.terminal_id);
 
-    let tag = core.place_tag(&caller, &place("e1", &[])).await.unwrap();
+    let tag = core
+        .place_tag(
+            &caller,
+            &place("e1", &[]),
+            &scada_server::TagUser::unauthenticated(),
+        )
+        .await
+        .unwrap();
     assert_eq!(tag.placed_from.id, Some(registered.terminal_id));
     assert_eq!(tag.placed_from.name, "B 端末");
 
     core.revoke_terminal(registered.terminal_id).unwrap();
     let error = core
-        .place_tag(&caller, &place("e2", &[]))
+        .place_tag(
+            &caller,
+            &place("e2", &[]),
+            &scada_server::TagUser::unauthenticated(),
+        )
         .await
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::UnknownTerminal);
@@ -120,7 +140,11 @@ async fn tags_survive_a_restart_of_the_core_and_a_stopped_core_refuses() {
     let profile = TempProfile::new();
     let core = ServerCore::start(profile.config()).unwrap();
     let tag = core
-        .place_tag(&Caller::Embedded, &place("e1", &["T1"]))
+        .place_tag(
+            &Caller::Embedded,
+            &place("e1", &["T1"]),
+            &scada_server::TagUser::unauthenticated(),
+        )
         .await
         .unwrap();
     core.stop();
@@ -176,7 +200,13 @@ async fn the_tagout_routes_need_an_active_key_and_record_nothing_without_one() {
     let client = HttpClient::new(&target(&core, &url)).unwrap();
 
     // No key: refused by the client before anything is sent.
-    let error = client.place_tag(&place("e1", &[])).await.unwrap_err();
+    let error = client
+        .place_tag(
+            &place("e1", &[]),
+            &scada_server::TagOperator::Unauthenticated,
+        )
+        .await
+        .unwrap_err();
     assert_eq!(error.code, ErrorCode::UnknownTerminal);
     assert_eq!(
         client.tags().await.unwrap_err().code,
@@ -196,24 +226,45 @@ async fn the_tagout_routes_need_an_active_key_and_record_nothing_without_one() {
     assert_eq!(body["error"]["code"], "unknown_terminal");
     let unknown = client.clone().with_key(TerminalKey::new("0".repeat(64)));
     assert_eq!(
-        unknown.place_tag(&place("e1", &[])).await.unwrap_err().code,
+        unknown
+            .place_tag(
+                &place("e1", &[]),
+                &scada_server::TagOperator::Unauthenticated
+            )
+            .await
+            .unwrap_err()
+            .code,
         ErrorCode::UnknownTerminal
     );
 
     // A revoked key places, removes and reads nothing.
     let registered = support::register(&core, &url, "B 端末").await;
     let b = client.clone().with_key(registered.terminal_key.clone());
-    let tag = b.place_tag(&place("e1", &["T1"])).await.unwrap();
+    let tag = b
+        .place_tag(
+            &place("e1", &["T1"]),
+            &scada_server::TagOperator::Unauthenticated,
+        )
+        .await
+        .unwrap();
     assert_eq!(tag.placed_from.id, Some(registered.terminal_id));
     core.revoke_terminal(registered.terminal_id).unwrap();
     for error in [
-        b.place_tag(&place("e2", &[])).await.unwrap_err(),
-        b.remove_tag(&RemoveTag {
-            project_id: "project-1".into(),
-            equipment_id: "e1".into(),
-            tag_id: tag.id,
-            reason: None,
-        })
+        b.place_tag(
+            &place("e2", &[]),
+            &scada_server::TagOperator::Unauthenticated,
+        )
+        .await
+        .unwrap_err(),
+        b.remove_tag(
+            &RemoveTag {
+                project_id: "project-1".into(),
+                equipment_id: "e1".into(),
+                tag_id: tag.id,
+                reason: None,
+            },
+            &scada_server::TagOperator::Unauthenticated,
+        )
         .await
         .unwrap_err(),
         b.tags().await.unwrap_err(),
@@ -293,7 +344,13 @@ async fn a_wrong_service_gets_no_key_for_the_tagout_routes() {
     })
     .unwrap()
     .with_key(registered.terminal_key);
-    let error = wrong.place_tag(&place("e1", &[])).await.unwrap_err();
+    let error = wrong
+        .place_tag(
+            &place("e1", &[]),
+            &scada_server::TagOperator::Unauthenticated,
+        )
+        .await
+        .unwrap_err();
     assert_eq!(error.code, ErrorCode::WrongService);
     assert!(b.tags().unwrap().tags.is_empty());
     assert!(b.tag_history(10).unwrap().is_empty());

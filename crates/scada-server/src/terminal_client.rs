@@ -22,6 +22,7 @@ use crate::http_client::{HttpAlarms, HttpClient, HttpValues};
 use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
 use crate::relay::{WriteRequest, WriteResult};
 use crate::tagout::{CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck};
+use crate::tagout_access::TagOperator;
 use crate::values::ValuesMessage;
 
 /// The embedded or the shared client, with the same tag-out calls.
@@ -41,17 +42,27 @@ impl TerminalClient {
         }
     }
 
-    pub async fn place_tag(&self, request: &PlaceTag) -> Result<EquipmentTag, ServerError> {
+    /// Places a tag as `operator` (design `tagout-operator-identity.md` §4).
+    pub async fn place_tag(
+        &self,
+        request: &PlaceTag,
+        operator: &TagOperator,
+    ) -> Result<EquipmentTag, ServerError> {
         match self {
-            Self::Embedded(client) => client.place_tag(request).await,
-            Self::Shared(client) => client.place_tag(request).await,
+            Self::Embedded(client) => client.place_tag(request, operator).await,
+            Self::Shared(client) => client.place_tag(request, operator).await,
         }
     }
 
-    pub async fn remove_tag(&self, request: &RemoveTag) -> Result<EquipmentTag, ServerError> {
+    /// Removes a tag as `operator`.
+    pub async fn remove_tag(
+        &self,
+        request: &RemoveTag,
+        operator: &TagOperator,
+    ) -> Result<EquipmentTag, ServerError> {
         match self {
-            Self::Embedded(client) => client.remove_tag(request).await,
-            Self::Shared(client) => client.remove_tag(request).await,
+            Self::Embedded(client) => client.remove_tag(request, operator).await,
+            Self::Shared(client) => client.remove_tag(request, operator).await,
         }
     }
 

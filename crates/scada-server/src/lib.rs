@@ -64,6 +64,7 @@ mod profile;
 mod relay;
 mod relay_log;
 mod tagout;
+mod tagout_access;
 mod terminal_client;
 mod terminal_log;
 mod terminals;
@@ -188,6 +189,7 @@ pub use tagout::{
     MAX_TAG_FIELD_CHARS, MAX_TAG_HISTORY_ROWS, MAX_TAG_REASON_CHARS, MAX_TAG_TARGETS, TAGOUT_DB,
     TAGOUT_RESTORE_MARKER, TAGOUT_REVISION_FILE, UNAUTHENTICATED_USER,
 };
+pub use tagout_access::{may_operate, ClaimedUser, TagOperator, TagTurn, TAG_CHECK_BOUND};
 pub use terminal_client::{TerminalAlarms, TerminalClient, TerminalValues};
 pub use terminal_log::TERMINAL_LOG_DB;
 pub use terminals::{

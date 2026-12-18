@@ -304,6 +304,7 @@ async fn both_terminals_hear_of_tag_changes_and_not_of_notices() {
             targets: vec!["T1".into()],
             reason: "点検中".into(),
         },
+        &scada_server::TagUser::unauthenticated(),
     )
     .await
     .unwrap();

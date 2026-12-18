@@ -162,6 +162,8 @@ export function tagRefusalText(code: TagoutErrorCode): string {
     case "tag_changed":
     case "record_failed":
     case "auth_unavailable":
+    case "alarm_permission_denied":
+    case "alarm_session_expired":
     case "unknown_equipment":
     case "project_changed":
     case "tag_unknown":

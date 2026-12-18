@@ -101,6 +101,7 @@ use crate::relay::{relay_write, WriteRequest, WriteResult};
 use crate::tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck,
 };
+use crate::tagout_access::{ClaimedUser, TagChange, TagOperator, CLAIMED_BY};
 use crate::terminals::unknown_terminal;
 use crate::values::{self as relay_values, ValuesRequest, ValuesSession};
 use crate::ServerCore;
@@ -663,22 +664,76 @@ async fn tag_list(
     Ok(Json(shared.tag_list()?))
 }
 
+/// Places a tag for a registered terminal (design
+/// `tagout-operator-identity.md` §4): the user is the proof in
+/// `X-Scada-Desktop`, the statement in `claimedBy`, or nobody logged in.
 async fn place_tag(
     State(shared): State<Arc<Shared>>,
     Authenticated(terminal): Authenticated,
-    body: Result<Json<PlaceTag>, JsonRejection>,
+    headers: HeaderMap,
+    body: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Result<Json<EquipmentTag>, ApiError> {
-    let caller = Caller::Terminal(terminal);
-    Ok(Json(shared.place_tag(&caller, &json_body(body)?).await?))
+    let (request, operator) = tag_request::<PlaceTag>(&headers, json_body(body)?)?;
+    Ok(Json(
+        shared
+            .terminal_tag_change(terminal, TagChange::Place(&request), &operator)
+            .await?,
+    ))
 }
 
 async fn remove_tag(
     State(shared): State<Arc<Shared>>,
     Authenticated(terminal): Authenticated,
-    body: Result<Json<RemoveTag>, JsonRejection>,
+    headers: HeaderMap,
+    body: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Result<Json<EquipmentTag>, ApiError> {
-    let caller = Caller::Terminal(terminal);
-    Ok(Json(shared.remove_tag(&caller, &json_body(body)?).await?))
+    let (request, operator) = tag_request::<RemoveTag>(&headers, json_body(body)?)?;
+    Ok(Json(
+        shared
+            .terminal_tag_change(terminal, TagChange::Remove(&request), &operator)
+            .await?,
+    ))
+}
+
+/// The tag request of a body and who asks: a proof and a statement
+/// together are refused.
+fn tag_request<T: serde::de::DeserializeOwned>(
+    headers: &HeaderMap,
+    mut body: serde_json::Value,
+) -> Result<(T, TagOperator), ServerError> {
+    let invalid = |e: serde_json::Error| ServerError::new(ErrorCode::InvalidRequest, e.to_string());
+    let claimed = body
+        .as_object_mut()
+        .and_then(|fields| fields.remove(CLAIMED_BY))
+        .map(serde_json::from_value::<ClaimedUser>)
+        .transpose()
+        .map_err(invalid)?;
+    let request = serde_json::from_value(body).map_err(invalid)?;
+    let operator = match (desktop_handle(headers)?, claimed) {
+        (Some(_), Some(_)) => {
+            return Err(ServerError::new(
+                ErrorCode::InvalidRequest,
+                "a tag request carries a proof or a statement of its user, not both",
+            ))
+        }
+        (Some(handle), None) => TagOperator::Desktop(handle),
+        (None, Some(claimed)) => TagOperator::Claimed(claimed),
+        (None, None) => TagOperator::Unauthenticated,
+    };
+    Ok((request, operator))
+}
+
+/// The shared-identity login of `X-Scada-Desktop`, if any.
+fn desktop_handle(headers: &HeaderMap) -> Result<Option<desktop::Handle>, ServerError> {
+    headers
+        .get(desktop::HEADER)
+        .map(|value| {
+            let raw = value.to_str().map_err(|_| {
+                ServerError::new(ErrorCode::InvalidRequest, "invalid desktop handle")
+            })?;
+            AlarmSessionToken::new(raw).map(desktop::Handle)
+        })
+        .transpose()
 }
 
 async fn check_write(
@@ -699,15 +754,7 @@ async fn write(
 ) -> Result<Json<WriteResult>, ApiError> {
     let caller = Caller::Terminal(terminal);
     let request = json_body(body)?;
-    let handle = headers
-        .get(desktop::HEADER)
-        .map(|value| {
-            let raw = value.to_str().map_err(|_| {
-                ServerError::new(ErrorCode::InvalidRequest, "invalid desktop handle")
-            })?;
-            AlarmSessionToken::new(raw).map(desktop::Handle)
-        })
-        .transpose()?;
+    let handle = desktop_handle(&headers)?;
     Ok(Json(relay_write(shared, &caller, request, handle).await?))
 }
 

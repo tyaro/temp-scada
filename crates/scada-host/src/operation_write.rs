@@ -27,7 +27,9 @@ use scada_server::{CheckWrite, EquipmentTag, HubCatalog, HubRead, WriteCheck, Wr
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::auth::{CurrentSession, EQUIPMENT_OPERATE};
+use crate::auth::CurrentSession;
+#[cfg(test)]
+use crate::auth::EQUIPMENT_OPERATE;
 use crate::auth_phase::{AuthHost, AuthPhase};
 use crate::operation_db::{
     BeginError, Finish, Gate, OperationDbError, OperationLog, Outcome, RequestRecord, INTERRUPTED,
@@ -1055,14 +1057,15 @@ async fn recheck(
 }
 
 /// Whether `session` may write in the operational phase (§6, O5): an
-/// account holding `scada.equipment.operate`. `Err` when the auth DB did not
-/// answer.
+/// account of a named role holding `scada.equipment.operate`, the rule the
+/// tags share ([`crate::auth::HostAuth::may_operate`]). `Err` when the auth
+/// DB did not answer.
 async fn operates(auth: &AuthHost, session: Option<&CurrentSession>) -> Result<bool, ()> {
     let Some(current) = session else {
         return Ok(false);
     };
     auth.auth()
-        .holds(&current.session, EQUIPMENT_OPERATE)
+        .may_operate(&current.session)
         .await
         .map_err(|_| ())
 }

@@ -66,7 +66,7 @@ impl Principal {
         }
     }
 }
-fn label(s: &str) -> bool {
+pub(crate) fn label(s: &str) -> bool {
     !s.is_empty()
         && s.trim() == s
         && s.chars().count() <= 64

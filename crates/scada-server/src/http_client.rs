@@ -71,6 +71,7 @@ use crate::ids::ServiceId;
 use crate::launch::SharedTarget;
 use crate::relay::{WriteRequest, WriteResult, WRITE_SECTION_BOUND};
 use crate::tagout::{CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck};
+use crate::tagout_access::{TagOperator, CLAIMED_BY};
 use crate::terminals::{unknown_terminal, TerminalKey};
 use crate::tls::{
     certificate_mismatch, is_certificate_refusal, pinned_client_config, CertificateFingerprint,
@@ -336,32 +337,22 @@ impl ServerClient for HttpClient {
             .await
     }
 
-    async fn place_tag(&self, request: &PlaceTag) -> Result<EquipmentTag, ServerError> {
-        // A tag operation waits behind the write holding the server's gate
-        // (#315 T2b, #506 owner): the write's limit, so the 10 s limit does
-        // not run out first. A longer wait settles nothing: past it the
-        // change is still `unreachable` (result unknown).
-        self.keyed_within(
-            self.write_timeout,
-            reqwest::Method::POST,
-            self.url(TAGOUT_PLACE_PATH),
-            Some(request),
-        )
-        .await
+    async fn place_tag(
+        &self,
+        request: &PlaceTag,
+        operator: &TagOperator,
+    ) -> Result<EquipmentTag, ServerError> {
+        self.tag_change(self.url(TAGOUT_PLACE_PATH), request, operator)
+            .await
     }
 
-    async fn remove_tag(&self, request: &RemoveTag) -> Result<EquipmentTag, ServerError> {
-        // A tag operation waits behind the write holding the server's gate
-        // (#315 T2b, #506 owner): the write's limit, so the 10 s limit does
-        // not run out first. A longer wait settles nothing: past it the
-        // change is still `unreachable` (result unknown).
-        self.keyed_within(
-            self.write_timeout,
-            reqwest::Method::POST,
-            self.url(TAGOUT_REMOVE_PATH),
-            Some(request),
-        )
-        .await
+    async fn remove_tag(
+        &self,
+        request: &RemoveTag,
+        operator: &TagOperator,
+    ) -> Result<EquipmentTag, ServerError> {
+        self.tag_change(self.url(TAGOUT_REMOVE_PATH), request, operator)
+            .await
     }
 
     async fn check_write(&self, request: &CheckWrite) -> Result<WriteCheck, ServerError> {
@@ -468,6 +459,57 @@ impl ServerClient for HttpClient {
     }
 }
 impl HttpClient {
+    /// A tag operation with its user (design `tagout-operator-identity.md`
+    /// §4): the proof in `X-Scada-Desktop`, or the statement in the body's
+    /// `claimedBy`. A host-checked user is the server's PC's, never sent.
+    ///
+    /// A tag operation waits behind the write holding the server's gate
+    /// (#315 T2b, #506 owner): the write's limit, so the 10 s limit does
+    /// not run out first. A longer wait settles nothing: past it the
+    /// change is still `unreachable` (result unknown).
+    async fn tag_change<B: Serialize>(
+        &self,
+        url: Url,
+        request: &B,
+        operator: &TagOperator,
+    ) -> Result<EquipmentTag, ServerError> {
+        let key = self.key.as_ref().ok_or_else(unknown_terminal)?;
+        let mut body = serde_json::to_value(request)
+            .map_err(|e| ServerError::new(ErrorCode::InvalidRequest, e.to_string()))?;
+        let mut header = None;
+        match operator {
+            TagOperator::Unauthenticated => {}
+            TagOperator::Desktop(handle) => header = Some(handle.0.header_value()?),
+            TagOperator::Claimed(claimed) => {
+                let claimed = serde_json::to_value(claimed)
+                    .map_err(|e| ServerError::new(ErrorCode::InvalidRequest, e.to_string()))?;
+                if let Some(fields) = body.as_object_mut() {
+                    fields.insert(CLAIMED_BY.to_owned(), claimed);
+                }
+            }
+            TagOperator::Host(_) => {
+                return Err(ServerError::new(
+                    ErrorCode::InvalidRequest,
+                    "a host-checked user is not sent to a shared server",
+                ))
+            }
+        }
+        self.bounded_by(self.write_timeout, async {
+            self.verify_identity().await?;
+            let mut builder = self.http.post(url).bearer_auth(key.as_str());
+            if let Some(header) = header {
+                builder = builder.header(desktop::HEADER, header);
+            }
+            let response = builder
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| self.send_error(e))?;
+            read_json(response).await
+        })
+        .await
+    }
+
     pub async fn write_as(
         &self,
         request: &WriteRequest,

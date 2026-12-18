@@ -225,9 +225,22 @@ impl Access {
         let current = self
             .desktop_check(shared, *id, handle.ok_or_else(permission_denied)?)
             .await?;
-        if !current.operate || current.username != username {
+        // The rule shared with the tags (tagout-operator-identity §2): a
+        // guest or an unknown role never writes, whatever its permissions.
+        if !crate::tagout_access::may_operate(&current.role, current.operate)
+            || current.username != username
+        {
             return Err(permission_denied());
         }
         Ok(())
+    }
+    /// Whether `handle` is still the terminal's login, without asking the
+    /// issuer: the last look before a tag change is recorded.
+    pub(crate) fn desktop_current(&self, id: TerminalId, handle: &Handle) -> bool {
+        self.desktops
+            .lock()
+            .unwrap()
+            .get(&id)
+            .is_some_and(|g| g.handle == *handle)
     }
 }

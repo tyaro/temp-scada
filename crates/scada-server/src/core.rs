@@ -40,6 +40,7 @@ use crate::tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, TagTerminal, TagUser,
     Tagout, TagoutState, WriteCheck, EMBEDDED_TERMINAL_NAME, MAX_TAG_HISTORY_ROWS,
 };
+use crate::tagout_access::TagTurn;
 use crate::terminal_log::TerminalBook;
 use crate::terminals::{Registry, TerminalInfo};
 use crate::tls::{CertificateFingerprint, ServerIdentity};
@@ -357,28 +358,38 @@ impl ServerCore {
         self.shared.tag_changes.subscribe()
     }
 
-    /// Places a tag on an equipment (#315 T1). The request carries what the
+    /// Places a tag on an equipment (#315 T1) as `user`, whom the embedding
+    /// host checked (design `tagout-operator-identity.md` §4: the in-process
+    /// entries take the user, never a default). The request carries what the
     /// caller's host resolved from its applied Project (2026-12-07 owner).
-    /// Only the commissioning phase places tags (`auth_unavailable`
-    /// otherwise), as the user `未ログイン`. The tag is established under
-    /// the write gate: after the write holding it is answered, before every
-    /// waiting write (S9b-5a, design §6-8).
+    /// The tag is established under the write gate: after the write holding
+    /// it is answered, before every waiting write (S9b-5a, design §6-8).
+    /// A host that checks its user again after the wait uses
+    /// [`Self::tag_turn`].
     pub async fn place_tag(
         &self,
         caller: &Caller,
         request: &PlaceTag,
+        user: &TagUser,
     ) -> Result<EquipmentTag, ServerError> {
-        self.shared.place_tag(caller, request).await
+        self.tag_turn(caller).await?.place(request, user)
     }
 
     /// Removes the tag shown to the caller (`tag_changed` if it is not the
-    /// equipment's tag any more).
+    /// equipment's tag any more) as `user`.
     pub async fn remove_tag(
         &self,
         caller: &Caller,
         request: &RemoveTag,
+        user: &TagUser,
     ) -> Result<EquipmentTag, ServerError> {
-        self.shared.remove_tag(caller, request).await
+        self.tag_turn(caller).await?.remove(request, user)
+    }
+
+    /// The write gate for one tag operation of `caller`: the host checks its
+    /// user again once it holds it, then records (§4, the server's PC).
+    pub async fn tag_turn(&self, caller: &Caller) -> Result<TagTurn, ServerError> {
+        self.shared.tag_turn_of(caller.clone()).await
     }
 
     /// Relays a write to the Hub (S9b-5a, design §6): the tag-out check,
@@ -1409,7 +1420,7 @@ impl Shared {
         self.tagout.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn open_tagout(&self) -> Result<MutexGuard<'_, Tagout>, ServerError> {
+    pub(crate) fn open_tagout(&self) -> Result<MutexGuard<'_, Tagout>, ServerError> {
         let tagout = self.lock_tagout();
         if self.stopped.load(Ordering::SeqCst) {
             return Err(ServerError::stopped());
@@ -1470,52 +1481,8 @@ impl Shared {
 
     /// The write gate for a tag operation: after the write holding it,
     /// before every waiting write (design §6-8).
-    async fn tag_turn(&self) -> GatePass {
+    pub(crate) async fn tag_turn(&self) -> GatePass {
         self.write_gate.enter(Turn::Tag).await
-    }
-
-    pub(crate) async fn place_tag(
-        &self,
-        caller: &Caller,
-        request: &PlaceTag,
-    ) -> Result<EquipmentTag, ServerError> {
-        self.tag_terminal(caller)?;
-        let _pass = self.tag_turn().await;
-        // Checked again under the gate: a terminal revoked (or a core
-        // stopped) while waiting changes no tag.
-        self.running()?;
-        let terminal = self.tag_terminal(caller)?;
-        let mut tagout = self.open_tagout()?;
-        let tag = tagout.place(
-            request,
-            &TagUser::unauthenticated(),
-            self.phase(),
-            &terminal,
-        )?;
-        let _ = self.change(StateChange::TagPlaced {
-            tag: Box::new(tag.clone()),
-        });
-        Ok(tag)
-    }
-
-    pub(crate) async fn remove_tag(
-        &self,
-        caller: &Caller,
-        request: &RemoveTag,
-    ) -> Result<EquipmentTag, ServerError> {
-        self.tag_terminal(caller)?;
-        let _pass = self.tag_turn().await;
-        self.running()?;
-        let terminal = self.tag_terminal(caller)?;
-        let mut tagout = self.open_tagout()?;
-        let tag = tagout.remove(
-            request,
-            &TagUser::unauthenticated(),
-            self.phase(),
-            &terminal,
-        )?;
-        let _ = self.change(StateChange::TagRemoved { tag_id: tag.id });
-        Ok(tag)
     }
 
     pub(crate) fn tag_list(&self) -> Result<TagList, ServerError> {

@@ -22,12 +22,16 @@
 //!
 //! The last two are an Admin's in operation, login-free before it
 //! (`settings_admin`); the reconciliation records the Admin's name.
-//! Placing and removing ask no login yet (server-settings-permission §5).
+//! Placing and removing ask, in operation, a logged-in user holding the
+//! equipment operation permission (tagout-operator-identity §3, PR 3b),
+//! checked by [`scada_host::tagout_access::change_tag`]: in this host for
+//! the server's terminal, here and in the server for a shared terminal.
 //!
 //! A placement or removal that ends `unreachable` may still have been
 //! recorded: the window reads the list again before it says the tag holds
 //! or not (#489 owner).
 use scada_host::operation_write::{reason, tag_targets};
+use scada_host::tagout_access::{change_tag, TagChange};
 use scada_server::{
     EquipmentTag, ErrorCode, PlaceTag, RemoveTag, ServerError, TagEvent, TagList, TagoutState,
 };
@@ -68,23 +72,37 @@ pub async fn tagout_place(
     mode: State<'_, AppMode>,
     startup: State<'_, StartupProject>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
     request: TagoutPlaceRequest,
 ) -> Result<EquipmentTag, Guarded<ServerError>> {
     mode.require_runtime().map_err(Guarded::Mode)?;
     let place = place_request(&startup, request).map_err(Guarded::Inner)?;
     let client = server.client().await.map_err(Guarded::Inner)?;
-    client.place_tag(&place).await.map_err(Guarded::Inner)
+    change_tag(
+        auth.auth_host().as_deref(),
+        &client,
+        TagChange::Place(place),
+    )
+    .await
+    .map_err(Guarded::Inner)
 }
 
 #[tauri::command]
 pub async fn tagout_remove(
     mode: State<'_, AppMode>,
     server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
     request: RemoveTag,
 ) -> Result<EquipmentTag, Guarded<ServerError>> {
     mode.require_runtime().map_err(Guarded::Mode)?;
     let client = server.client().await.map_err(Guarded::Inner)?;
-    client.remove_tag(&request).await.map_err(Guarded::Inner)
+    change_tag(
+        auth.auth_host().as_deref(),
+        &client,
+        TagChange::Remove(request),
+    )
+    .await
+    .map_err(Guarded::Inner)
 }
 
 #[tauri::command]

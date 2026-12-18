@@ -1710,6 +1710,10 @@ mod tagout_flow_tests;
 #[path = "tagout_acceptance_tests.rs"]
 mod tagout_acceptance_tests;
 
+// Who places and removes tags (tagout-operator-identity §3, §4, PR 3b).
+#[path = "tagout_access_flow_tests.rs"]
+mod tagout_access_flow_tests;
+
 // The Hub read through the terminal's server (PR-R4).
 #[path = "hub_query_flow_tests.rs"]
 mod hub_query_flow_tests;

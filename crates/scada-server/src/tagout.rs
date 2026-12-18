@@ -598,12 +598,44 @@ impl Tagout {
         })
     }
 
+    /// Places a tag as `user`, recording `phase` (design
+    /// `tagout-operator-identity.md` §5: the phase of the operation, the
+    /// server's own phase stays as it is). Who may place it was checked by
+    /// the caller.
     pub(crate) fn place(
         &mut self,
         request: &PlaceTag,
         user: &TagUser,
         phase: ServerPhase,
         terminal: &TagTerminal,
+    ) -> Result<EquipmentTag, ServerError> {
+        self.place_or_refuse(request, user, phase, terminal, None)
+    }
+
+    /// Records a placement the server refused for its user (`refused`) and
+    /// returns `error`. A request of the wrong form is answered
+    /// `invalid_request` and not recorded.
+    pub(crate) fn refuse_place(
+        &mut self,
+        request: &PlaceTag,
+        user: &TagUser,
+        phase: ServerPhase,
+        terminal: &TagTerminal,
+        error: ServerError,
+    ) -> ServerError {
+        match self.place_or_refuse(request, user, phase, terminal, Some(error)) {
+            Ok(_) => unreachable!("a refusal places no tag"),
+            Err(error) => error,
+        }
+    }
+
+    fn place_or_refuse(
+        &mut self,
+        request: &PlaceTag,
+        user: &TagUser,
+        phase: ServerPhase,
+        terminal: &TagTerminal,
+        denied: Option<ServerError>,
     ) -> Result<EquipmentTag, ServerError> {
         self.usable()?;
         let project_id = valid_field("projectId", &request.project_id)?;
@@ -620,8 +652,8 @@ impl Tagout {
             tag_id: None,
             reason: Some(&reason),
         };
-        if phase != ServerPhase::Commissioning {
-            return Err(self.refuse(&refusal, user, phase, terminal, auth_unavailable()));
+        if let Some(error) = denied {
+            return Err(self.refuse(&refusal, user, phase, terminal, error));
         }
         if let Some(tag) = self.find(project_id, equipment_id) {
             let error = ServerError::new(
@@ -685,12 +717,39 @@ impl Tagout {
         Ok(tag)
     }
 
+    /// Removes a tag as `user` (see [`Self::place`]).
     pub(crate) fn remove(
         &mut self,
         request: &RemoveTag,
         user: &TagUser,
         phase: ServerPhase,
         terminal: &TagTerminal,
+    ) -> Result<EquipmentTag, ServerError> {
+        self.remove_or_refuse(request, user, phase, terminal, None)
+    }
+
+    /// [`Self::refuse_place`] for a removal.
+    pub(crate) fn refuse_remove(
+        &mut self,
+        request: &RemoveTag,
+        user: &TagUser,
+        phase: ServerPhase,
+        terminal: &TagTerminal,
+        error: ServerError,
+    ) -> ServerError {
+        match self.remove_or_refuse(request, user, phase, terminal, Some(error)) {
+            Ok(_) => unreachable!("a refusal removes no tag"),
+            Err(error) => error,
+        }
+    }
+
+    fn remove_or_refuse(
+        &mut self,
+        request: &RemoveTag,
+        user: &TagUser,
+        phase: ServerPhase,
+        terminal: &TagTerminal,
+        denied: Option<ServerError>,
     ) -> Result<EquipmentTag, ServerError> {
         self.usable()?;
         let project_id = valid_field("projectId", &request.project_id)?;
@@ -707,8 +766,8 @@ impl Tagout {
             tag_id: Some(request.tag_id),
             reason: reason.as_deref(),
         };
-        if phase != ServerPhase::Commissioning {
-            return Err(self.refuse(&refusal, user, phase, terminal, auth_unavailable()));
+        if let Some(error) = denied {
+            return Err(self.refuse(&refusal, user, phase, terminal, error));
         }
         let Some(tag) = current.clone().filter(|t| t.id == request.tag_id) else {
             let error = ServerError::new(
@@ -1289,7 +1348,7 @@ fn invalid(message: impl Into<String>) -> ServerError {
 fn auth_unavailable() -> ServerError {
     ServerError::new(
         ErrorCode::AuthUnavailable,
-        "tags are placed and removed only in the commissioning phase until the server can verify users",
+        "a reconciliation is recorded only in the commissioning phase of the server",
     )
 }
 
@@ -1517,26 +1576,49 @@ mod tests {
     }
 
     #[test]
-    fn outside_commissioning_placing_and_removing_are_refused_and_recorded() {
+    fn a_refused_user_changes_no_tag_and_is_recorded_with_the_phase_given() {
         let dir = Dir::new();
         let mut tagout = Tagout::open(&dir.0);
         let tag = tagout
             .place(&place("p", "e1", &[]), &user("u"), P, &here())
             .unwrap();
         let operational = ServerPhase::Operational;
-        let error = tagout
-            .place(&place("p", "e2", &[]), &user("u"), operational, &here())
-            .unwrap_err();
-        assert_eq!(error.code, ErrorCode::AuthUnavailable);
-        let error = tagout
-            .remove(&remove("p", "e1", tag.id), &user("u"), operational, &here())
-            .unwrap_err();
-        assert_eq!(error.code, ErrorCode::AuthUnavailable);
+        let denied = || ServerError::new(ErrorCode::AlarmPermissionDenied, "denied");
+        let none = TagUser::unauthenticated();
+        let error = tagout.refuse_place(
+            &place("p", "e2", &[]),
+            &none,
+            operational,
+            &here(),
+            denied(),
+        );
+        assert_eq!(error.code, ErrorCode::AlarmPermissionDenied);
+        let error = tagout.refuse_remove(
+            &remove("p", "e1", tag.id),
+            &none,
+            operational,
+            &here(),
+            denied(),
+        );
+        assert_eq!(error.code, ErrorCode::AlarmPermissionDenied);
         assert_eq!(tagout.list().unwrap().tags.len(), 1);
+        assert_eq!(tagout.revision, 1);
         let history = tagout.history(1).unwrap();
         assert_eq!(history[0].phase, operational);
-        assert_eq!(history[0].refusal, Some(ErrorCode::AuthUnavailable));
+        assert_eq!(history[0].refusal, Some(ErrorCode::AlarmPermissionDenied));
         assert_eq!(history[0].tag_id, Some(tag.id));
+        // A request of the wrong form is not recorded.
+        let mut empty = place("p", "e3", &[]);
+        empty.reason = " ".into();
+        let error = tagout.refuse_place(&empty, &none, operational, &here(), denied());
+        assert_eq!(error.code, ErrorCode::InvalidRequest);
+        assert_eq!(tagout.history(10).unwrap().len(), 3);
+        // The phase recorded is the operation's.
+        let placed = tagout
+            .place(&place("p", "e4", &[]), &user("v"), operational, &here())
+            .unwrap();
+        assert_eq!(tagout.history(1).unwrap()[0].phase, operational);
+        assert_eq!(placed.placed_by, "v");
     }
 
     #[test]

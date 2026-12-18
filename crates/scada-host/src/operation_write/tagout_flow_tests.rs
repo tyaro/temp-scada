@@ -41,7 +41,12 @@ impl WriteRelay for TagBeforeSend {
         let tag = (request.equipment_id == self.equipment).then(|| self.tag.clone());
         Box::pin(async move {
             if let Some(tag) = tag {
-                let _ = ServerClient::place_tag(&server, &tag).await;
+                let _ = ServerClient::place_tag(
+                    &server,
+                    &tag,
+                    &scada_server::TagOperator::Unauthenticated,
+                )
+                .await;
             }
             inner.write(request).await
         })
@@ -81,9 +86,13 @@ impl WriteRelay for UnknownAtSend {
 
 impl Fixture {
     pub(super) async fn place(&self, tag: &PlaceTag) -> scada_server::EquipmentTag {
-        ServerClient::place_tag(&self.server.client(), tag)
-            .await
-            .unwrap()
+        ServerClient::place_tag(
+            &self.server.client(),
+            tag,
+            &scada_server::TagOperator::Unauthenticated,
+        )
+        .await
+        .unwrap()
     }
 
     pub(super) async fn run_via(
