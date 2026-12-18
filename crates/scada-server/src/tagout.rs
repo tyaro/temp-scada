@@ -492,12 +492,7 @@ impl Tagout {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(|e| corrupt("cannot read", e))?;
         if version == 1 {
-            migrate_from_1(&mut conn).map_err(|e| {
-                ServerError::new(
-                    ErrorCode::ProfileCorrupt,
-                    format!("{TAGOUT_DB} could not be moved to schema {SCHEMA_VERSION}, so it was left as it was: {e}"),
-                )
-            })?;
+            migrate_from_1(&mut conn)?;
             version = SCHEMA_VERSION;
         }
         if version != SCHEMA_VERSION {
@@ -1127,18 +1122,37 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
 /// Moves a database of schema 1 to 2 in one transaction (design
 /// `tagout-operator-identity.md` §5): the tags placed now and the history
 /// stay, all by nobody logged in. The revision, the pending reconciliation
-/// and the restore marker are not touched. A move that fails leaves the
-/// database as it was, and the store is unavailable (writes stop).
-fn migrate_from_1(conn: &mut Connection) -> rusqlite::Result<()> {
-    let tx = conn.transaction()?;
+/// and the restore marker are not touched. What the store reads when it
+/// opens (the revision, the pending state and the tags) is read in the same
+/// transaction before it commits (#590 owner): a move that fails, or a
+/// database whose rows cannot then be read, is left as it was (schema 1,
+/// still opened by the version before), and the store is unavailable
+/// (writes stop).
+fn migrate_from_1(conn: &mut Connection) -> Result<(), ServerError> {
+    let left = |e: &dyn std::fmt::Display| {
+        ServerError::new(
+            ErrorCode::ProfileCorrupt,
+            format!(
+                "{TAGOUT_DB} could not be moved to schema {SCHEMA_VERSION}, so it was left as it was: {e}"
+            ),
+        )
+    };
+    let tx = conn.transaction().map_err(|e| left(&e))?;
     tx.execute_batch(&format!(
         "ALTER TABLE equipment_tags ADD COLUMN placed_by_source TEXT NOT NULL DEFAULT 'none';
          ALTER TABLE equipment_tags ADD COLUMN placed_by_id TEXT;
          ALTER TABLE tag_events ADD COLUMN user_source TEXT NOT NULL DEFAULT 'none';
          ALTER TABLE tag_events ADD COLUMN user_id TEXT;
          PRAGMA user_version = {SCHEMA_VERSION};"
-    ))?;
-    tx.commit()
+    ))
+    .map_err(|e| left(&e))?;
+    meta(&tx, "revision")
+        .map_err(|e| left(&e.message))?
+        .and_then(|v| v.parse::<i64>().ok())
+        .ok_or_else(|| left(&"no tag-out revision"))?;
+    meta(&tx, "state").map_err(|e| left(&e.message))?;
+    load_tags(&tx).map_err(|e| left(&e.message))?;
+    tx.commit().map_err(|e| left(&e))
 }
 
 /// A user read from the database: a source the server does not know, or a
@@ -2201,6 +2215,37 @@ mod tests {
             .unwrap();
         assert!(!columns.iter().any(|c| c == "placed_by_source"));
         assert_eq!(read_revision(&dir.0).unwrap(), Some(4));
+    }
+
+    #[test]
+    fn a_database_whose_rows_cannot_be_read_is_left_at_schema_1() {
+        let broken: [&str; 3] = [
+            "UPDATE meta SET value = 'x' WHERE key = 'revision';",
+            "DELETE FROM meta WHERE key = 'revision';",
+            "UPDATE equipment_tags SET placed_from = 'not json';",
+        ];
+        for statement in broken {
+            let dir = Dir::new();
+            let conn = schema_1(&dir.0, false);
+            conn.execute_batch(statement).unwrap();
+            drop(conn);
+            let tagout = Tagout::open(&dir.0);
+            assert!(
+                matches!(tagout.state(), TagoutState::Unavailable { .. }),
+                "{statement}"
+            );
+            drop(tagout);
+            assert_eq!(version(&dir.0), 1, "{statement}");
+            let columns: Vec<String> = Connection::open(dir.0.join(TAGOUT_DB))
+                .unwrap()
+                .prepare("SELECT name FROM pragma_table_info('tag_events')")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert!(!columns.iter().any(|c| c == "user_source"), "{statement}");
+        }
     }
 
     #[test]
