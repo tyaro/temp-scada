@@ -195,21 +195,30 @@ describe("createTagoutHost", () => {
     expect(host.simulated).toBe(false);
     await host.list();
     await expect(
-      host.place({
-        projectId: "p1",
-        projectDigest: "sha256:0",
-        equipmentId: "e1",
-        reason: "r",
-      }),
+      host.place(
+        {
+          projectId: "p1",
+          projectDigest: "sha256:0",
+          equipmentId: "e1",
+          reason: "r",
+        },
+        "local:7",
+      ),
     ).rejects.toEqual({ code: "auth_unavailable", message: "x" });
-    await host.remove({ projectId: "p1", equipmentId: "e1", tagId: "t" });
+    await host.remove(
+      { projectId: "p1", equipmentId: "e1", tagId: "t" },
+      "local:7",
+    );
     expect(calls.map(([c]) => c)).toEqual([
       "tagout_list",
       "tagout_place",
       "tagout_remove",
     ]);
+    // The user the dialog showed goes with the request (§7, #594 owner).
+    expect(calls[1][1]).toMatchObject({ operator: "local:7" });
     expect(calls[2][1]).toEqual({
       request: { projectId: "p1", equipmentId: "e1", tagId: "t" },
+      operator: "local:7",
     });
     const stop = await host.onChange(() => {});
     expect(listened).toEqual([TAGOUT_CHANGED_EVENT, "server_status_changed"]);
@@ -580,7 +589,7 @@ describe("requestTagChange (#492 owner)", () => {
     expect(
       tagoutErrorText({ code: "alarm_session_expired", message: "" }),
     ).toBe(
-      "ログインを確かめられません。ログインし直してから、もう一度操作してください",
+      "ログインが切れたか、利用者が替わったため、札は変えていません。ログインを確かめてから、もう一度操作してください",
     );
     expect(tagoutErrorText({ code: "auth_unavailable", message: "" })).toBe(
       "利用者を確かめられないため、札は変えていません",
@@ -609,12 +618,15 @@ describe("requestTagChange (#492 owner)", () => {
     };
     const outcome = await requestTagChange(
       () =>
-        host.place({
-          projectId: "p1",
-          projectDigest: "d",
-          equipmentId: "e1",
-          reason: "r",
-        }),
+        host.place(
+          {
+            projectId: "p1",
+            projectDigest: "d",
+            equipmentId: "e1",
+            reason: "r",
+          },
+          "none",
+        ),
       reread,
     );
     // 読み直せたが、まだ札は見えない。不成立とは言わない。
@@ -725,6 +737,7 @@ describe("the user of a tag operation (tagout-operator-identity §5, §7)", () =
     id: "yamada",
     name: "山田",
     mayOperate: true,
+    operatorKey: "local:7",
   };
 
   it("needs no login in development and initial setup", () => {
@@ -742,7 +755,7 @@ describe("the user of a tag operation (tagout-operator-identity §5, §7)", () =
   it("names the user who may operate in operation", () => {
     expect(tagOperator(ready("operational", yamada))).toEqual({
       name: "山田",
-      key: "account::yamada",
+      key: "local:7",
       blocked: null,
     });
   });
@@ -764,6 +777,10 @@ describe("the user of a tag operation (tagout-operator-identity §5, §7)", () =
     expect(
       tagOperator(ready("operational", { ...yamada, mayOperate: undefined })),
     ).toMatchObject({ blocked: TAG_OPERATOR_UNKNOWN_TEXT });
+    // No key from the host: the host could not be told who it was.
+    expect(
+      tagOperator(ready("operational", { ...yamada, operatorKey: undefined })),
+    ).toMatchObject({ key: null, blocked: TAG_OPERATOR_UNKNOWN_TEXT });
     expect(tagOperator(ready("transitioning", null)).blocked).toBe(
       TAG_OPERATOR_TRANSITIONING_TEXT,
     );
@@ -774,7 +791,7 @@ describe("the user of a tag operation (tagout-operator-identity §5, §7)", () =
       });
   });
 
-  it("closes the dialog when the user changes, by kind and id, not by name", () => {
+  it("closes the dialog when the user changes, by the host's key, not by name", () => {
     const keyOf = (session: typeof yamada | null) =>
       tagOperator(ready("operational", session)).key;
     const a = keyOf(yamada);
@@ -784,9 +801,13 @@ describe("the user of a tag operation (tagout-operator-identity §5, §7)", () =
     expect(tagOperatorChanged(a, keyOf({ ...yamada, mayOperate: false }))).toBe(
       false,
     );
+    // A renamed login keeps the host's key; another user has another.
     expect(tagOperatorChanged(a, keyOf({ ...yamada, id: "yamada2" }))).toBe(
-      true,
+      false,
     );
+    expect(
+      tagOperatorChanged(a, keyOf({ ...yamada, operatorKey: "local:8" })),
+    ).toBe(true);
     expect(tagOperatorChanged(a, keyOf(null))).toBe(true);
     // Moving to operation changes nobody into a user.
     expect(

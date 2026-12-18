@@ -14,7 +14,7 @@ use super::super::tests::{COMMAND_TAG, PROJECT_ID, PUMP};
 use super::tagout_acceptance_tests::Lan;
 use super::tagout_flow_tests::tag_of;
 use super::*;
-use crate::tagout_access::{change_tag, TagChange};
+use crate::tagout_access::{change_tag, operator_key, TagChange, NO_OPERATOR_KEY};
 
 fn place() -> TagChange {
     TagChange::Place(tag_of(PROJECT_ID, PUMP, &[COMMAND_TAG]))
@@ -26,7 +26,18 @@ impl Fixture {
         client: &TerminalClient,
         change: TagChange,
     ) -> Result<EquipmentTag, ServerError> {
-        change_tag(Some(&self.auth), client, change).await
+        let expected = self.operator_now().await;
+        change_tag(Some(&self.auth), client, change, &expected).await
+    }
+
+    /// The key the tag dialog keeps when it opens on an up-to-date screen
+    /// (`auth_resolve`'s `operatorKey`; nobody before operation).
+    async fn operator_now(&self) -> String {
+        if self.auth.phase().await != crate::auth_phase::AuthPhase::Operational {
+            return NO_OPERATOR_KEY.to_owned();
+        }
+        let current = self.auth.auth().current().await.unwrap();
+        operator_key(current.as_ref().map(|current| &current.session))
     }
 
     fn embedded(&self) -> TerminalClient {
@@ -125,7 +136,9 @@ async fn a_change_while_the_server_terminal_waits_for_the_gate_changes_no_tag() 
         let held = fx.server.tag_turn(&Caller::Embedded).await.unwrap();
         let client = fx.embedded();
         let auth = fx.auth.clone();
-        let waiting = tokio::spawn(async move { change_tag(Some(&auth), &client, place()).await });
+        let expected = fx.operator_now().await;
+        let waiting =
+            tokio::spawn(async move { change_tag(Some(&auth), &client, place(), &expected).await });
         tokio::time::timeout(Duration::from_secs(5), async {
             while fx.server.write_gate_waiting() != (1, 0) {
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -160,6 +173,48 @@ async fn a_change_while_the_server_terminal_waits_for_the_gate_changes_no_tag() 
         assert!(fx.server.tags().unwrap().tags.is_empty(), "{case}");
         assert_eq!(fx.tag_rows(), 0, "{case}");
     }
+}
+
+/// #594 owner: the login changed on the host while the screen still showed
+/// the user who opened the dialog. The dialog sends the key it kept; the
+/// host admits another user and refuses it, changing nothing.
+#[tokio::test]
+async fn a_dialog_opened_by_another_user_changes_no_tag() {
+    let fx = Fixture::new().await;
+    let lan = Lan::bind(&fx.server).await;
+    let shared = lan.terminal(&fx.server, "B 端末").await;
+    // Before operation: only nobody, as the dialog shows it.
+    for client in [fx.embedded(), shared.clone()] {
+        let refused = change_tag(Some(&fx.auth), &client, place(), "local:1")
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::AlarmSessionExpired);
+    }
+    fx.transition().await;
+    fx.add_operator("op", Role::Viewer, true).await;
+    fx.add_operator("op2", Role::Viewer, true).await;
+    fx.login_as("op").await;
+    let opened = fx.operator_now().await;
+    assert!(opened.starts_with("local:"), "{opened}");
+    // The host logs in another user; the screen has not caught up.
+    fx.login_as("op2").await;
+    let rows = fx.tag_rows();
+    let revision =
+        || std::fs::read_to_string(fx.server_dir().join(scada_server::TAGOUT_REVISION_FILE)).ok();
+    let before = revision();
+    for client in [fx.embedded(), shared.clone()] {
+        let refused = change_tag(Some(&fx.auth), &client, place(), &opened)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::AlarmSessionExpired);
+        // Neither the tags, the revision nor the history changed.
+        assert!(fx.server.tags().unwrap().tags.is_empty());
+        assert_eq!(revision(), before);
+        assert_eq!(fx.tag_rows(), rows);
+    }
+    // The dialog opened again by the user now: placed as before.
+    let tag = fx.change(&fx.embedded(), place()).await.unwrap();
+    assert_eq!(tag.placed_by, "op2");
 }
 
 #[tokio::test]
@@ -220,7 +275,9 @@ async fn an_auth_lock_held_past_the_bound_refuses_the_tag_and_frees_the_write_ga
     let held = fx.server.tag_turn(&Caller::Embedded).await.unwrap();
     let client = fx.embedded();
     let auth = fx.auth.clone();
-    let waiting = tokio::spawn(async move { change_tag(Some(&auth), &client, place()).await });
+    let expected = fx.operator_now().await;
+    let waiting =
+        tokio::spawn(async move { change_tag(Some(&auth), &client, place(), &expected).await });
     let server = &fx.server;
     let queued = |tags: usize| async move {
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -315,7 +372,9 @@ async fn a_logout_before_a_shared_terminal_starts_the_send_sends_nothing() {
     // answer before the tag request is sent.
     let client = shared.clone();
     let auth = fx.auth.clone();
-    let sending = tokio::spawn(async move { change_tag(Some(&auth), &client, place()).await });
+    let expected = fx.operator_now().await;
+    let sending =
+        tokio::spawn(async move { change_tag(Some(&auth), &client, place(), &expected).await });
     tokio::time::sleep(Duration::from_millis(300)).await;
     // A logout under the transition lock before the send starts.
     {

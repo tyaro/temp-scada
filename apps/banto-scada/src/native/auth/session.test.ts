@@ -313,17 +313,33 @@ describe("AuthSession", () => {
           name: "山田",
           role: "viewer",
           mayOperate: true,
+          operatorKey: "local:7",
         }),
       ),
     ).toEqual({
       status: "ready",
       phase: "operational",
-      session: { kind: "account", id: "y", name: "山田", mayOperate: true },
+      session: {
+        kind: "account",
+        id: "y",
+        name: "山田",
+        mayOperate: true,
+        operatorKey: "local:7",
+      },
     });
     // Not read: left out, so the dialog does not send.
     expect(
       tagOperatorAuth(operational({ id: "y", name: "山田", mayOperate: "x" })),
     ).toMatchObject({ session: { id: "y" } });
+    // The host's key not read: left out, so the dialog does not send.
+    const keyless = tagOperatorAuth(
+      operational({ id: "y", name: "山田", operatorKey: 7 }),
+    );
+    expect(
+      keyless.status === "ready" && keyless.session !== null
+        ? "operatorKey" in keyless.session
+        : null,
+    ).toBe(false);
     expect(tagOperatorAuth(operational({ id: "y", name: "山田" })).status).toBe(
       "ready",
     );

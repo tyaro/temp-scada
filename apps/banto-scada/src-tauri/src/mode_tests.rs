@@ -748,13 +748,14 @@ fn runtime_only_calls() -> Vec<(&'static str, Value)> {
             "tagout_place",
             json!({"request": {
                 "projectId": "p", "projectDigest": "d", "equipmentId": "e",
-                "reason": "点検"}}),
+                "reason": "点検"}, "operator": "none"}),
         ),
         (
             "tagout_remove",
             json!({"request": {
                 "projectId": "p", "equipmentId": "e",
-                "tagId": "0190a0b0-0000-7000-8000-000000000001"}}),
+                "tagId": "0190a0b0-0000-7000-8000-000000000001"},
+                "operator": "none"}),
         ),
     ];
     let named: BTreeSet<&str> = calls.iter().map(|(name, _)| *name).collect();

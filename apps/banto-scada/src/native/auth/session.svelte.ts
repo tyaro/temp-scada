@@ -128,17 +128,22 @@ export function tagOperatorAuth(view: AuthView): TagOperatorAuth {
   if (view.status !== "ready") return { status: view.status };
   const s = view.session;
   if (!s) return { status: "ready", phase: view.phase.phase, session: null };
-  const identity = s.identity as typeof s.identity & { mayOperate?: unknown };
+  const identity = s.identity as typeof s.identity & {
+    mayOperate?: unknown;
+    operatorKey?: unknown;
+  };
   return {
     status: "ready",
     phase: view.phase.phase,
     session: {
       kind: s.kind,
       id: identity.id,
-      ...(identity.accountId ? { accountId: identity.accountId } : {}),
       name: identity.name,
       ...(typeof identity.mayOperate === "boolean"
         ? { mayOperate: identity.mayOperate }
+        : {}),
+      ...(typeof identity.operatorKey === "string" && identity.operatorKey
+        ? { operatorKey: identity.operatorKey }
         : {}),
     },
   };

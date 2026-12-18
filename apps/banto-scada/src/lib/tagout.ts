@@ -102,8 +102,12 @@ export interface TagoutHost {
   /** Editor の模擬の札（§8）。小窓に「模擬」と出し、server には触れない。 */
   simulated: boolean;
   list(): Promise<TagList>;
-  place(input: PlaceTagInput): Promise<EquipmentTag>;
-  remove(input: RemoveTagInput): Promise<EquipmentTag>;
+  /**
+   * `operator` は小窓を開いたときの利用者の鍵（`TagOperator.key`）。host は
+   * 受付時の利用者と照らし、違えば断る（§7）。模擬の札は使わない。
+   */
+  place(input: PlaceTagInput, operator: string): Promise<EquipmentTag>;
+  remove(input: RemoveTagInput, operator: string): Promise<EquipmentTag>;
   /** 札が変わったかもしれないときに呼ぶ。止める関数を返す。 */
   onChange(handler: () => void): Promise<() => void>;
   /**
@@ -182,9 +186,10 @@ export function createTagoutHost(
     ...(operator ? { operator } : {}),
     list: () => call<TagList>(invoke, "tagout_list"),
     history: (limit) => call<TagEvent[]>(invoke, "tagout_history", { limit }),
-    place: (request) => call<EquipmentTag>(invoke, "tagout_place", { request }),
-    remove: (request) =>
-      call<EquipmentTag>(invoke, "tagout_remove", { request }),
+    place: (request, operator) =>
+      call<EquipmentTag>(invoke, "tagout_place", { request, operator }),
+    remove: (request, operator) =>
+      call<EquipmentTag>(invoke, "tagout_remove", { request, operator }),
     async onChange(handler) {
       // 片方だけ登録できたときは、それを解いてから失敗を返す（#491 オーナー）。
       const results = await Promise.allSettled([
@@ -239,7 +244,10 @@ export interface SimulatedTagoutOptions {
  */
 export function createSimulatedTagoutHost(
   options: SimulatedTagoutOptions,
-): TagoutHost & {
+): Omit<TagoutHost, "place" | "remove"> & {
+  /** 模擬の札は利用者を確かめない（§8）。利用者の鍵は受け取らない。 */
+  place(input: PlaceTagInput): Promise<EquipmentTag>;
+  remove(input: RemoveTagInput): Promise<EquipmentTag>;
   tags(): EquipmentTag[];
   /** 機器に模擬の札が掛かっているか（模擬の書込みの拒否に使う）。 */
   tagged(projectId: string, equipmentId: string): boolean;
@@ -458,14 +466,17 @@ export type TagOperatorAuth =
         kind?: string;
         /** ログイン名。 */
         id: string;
-        /** 作り直されない利用者の ID（あれば）。 */
-        accountId?: string;
         name: string;
         /**
          * 運用で機器を操作できるか（host の `may_operate`。書込みと札で同じ
          * 規則）。読めなかったときは無い。
          */
         mayOperate?: boolean;
+        /**
+         * host が作る利用者の照合の鍵（`auth_resolve` の `operatorKey`。区分と
+         * ID から作り、名前を含めない）。読めなかったときは無い。
+         */
+        operatorKey?: string;
       } | null;
     };
 
@@ -474,8 +485,10 @@ export interface TagOperator {
   /** 小窓に出す名前。開発・初期設定とログインなしは「未ログイン」。 */
   name: string;
   /**
-   * 利用者の区分と ID（名前は含めない）。開いた後に替わったら送らずに閉じる。
-   * 確かめられないときは `null`（閉じずに、送信だけを止める）。
+   * 利用者の照合の鍵（host の `operatorKey`。区分と ID から作り、名前は含め
+   * ない。未ログインは `none`）。開いた後に替わったら送らずに閉じる。開いた
+   * ときの鍵を札の命令に添え、host が受付時の利用者と照らす。確かめられない
+   * ときは `null`（閉じずに、送信だけを止める）。
    */
   key: string | null;
   /** 送れない理由。送れるなら `null`。 */
@@ -518,14 +531,15 @@ export function tagOperator(auth: TagOperatorAuth): TagOperator {
       key: NOBODY,
       blocked: TAG_OPERATOR_DENIED_TEXT,
     };
+  const key = session.operatorKey ?? null;
   return {
     name: session.name || session.id,
-    key: `${session.kind ?? ""}:${session.accountId ?? ""}:${session.id}`,
+    key,
     blocked:
-      session.mayOperate === true
-        ? null
-        : session.mayOperate === false
-          ? TAG_OPERATOR_DENIED_TEXT
+      session.mayOperate === false
+        ? TAG_OPERATOR_DENIED_TEXT
+        : session.mayOperate === true && key !== null
+          ? null
           : TAG_OPERATOR_UNKNOWN_TEXT,
   };
 }
@@ -572,7 +586,7 @@ export function tagoutErrorText(error: TagoutError): string {
     case "alarm_permission_denied":
       return TAG_OPERATOR_DENIED_TEXT;
     case "alarm_session_expired":
-      return "ログインを確かめられません。ログインし直してから、もう一度操作してください";
+      return "ログインが切れたか、利用者が替わったため、札は変えていません。ログインを確かめてから、もう一度操作してください";
     case "auth_unavailable":
       return "利用者を確かめられないため、札は変えていません";
     case "unknown_equipment":

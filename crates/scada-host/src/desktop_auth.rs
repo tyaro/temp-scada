@@ -192,6 +192,12 @@ pub struct Identity {
     /// operation checks again. Left out when it could not be read.
     #[serde(rename = "mayOperate", skip_serializing_if = "Option::is_none")]
     pub may_operate: Option<bool>,
+    /// The opaque key of the user a tag operation is made as
+    /// ([`crate::tagout_access::operator_key`]): the tag dialog keeps it
+    /// when it opens and sends it with the operation, so a login changed
+    /// before the screen caught up is refused (design §7). Not the name.
+    #[serde(rename = "operatorKey")]
+    pub operator_key: String,
 }
 
 /// `auth_resolve`.
@@ -923,6 +929,7 @@ fn identity_of(session: &DesktopSession, seq: u64, may_operate: Option<bool>) ->
             _ => None,
         },
         may_operate,
+        operator_key: crate::tagout_access::operator_key(Some(session)),
     }
 }
 

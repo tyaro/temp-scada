@@ -139,6 +139,10 @@
       dialog = null;
       return;
     }
+    // host が受付時の利用者と照らす鍵。画面の反映が遅れていても、開いたとき
+    // の人と違えば host が断る（#594 オーナー）。模擬の札は確かめない。
+    const expected = openedBy ?? operator?.key ?? null;
+    if (!host.simulated && expected === null) return;
     const normalized = normalizeTagReason(reason);
     if (!normalized.ok) {
       problem = normalized.problem;
@@ -157,20 +161,26 @@
       // 答え（成立・拒否・応答なし）を受けたら待ちの文を消す。読み直しの間は出さない。
       () =>
         (current.kind === "place"
-          ? host.place({
-              projectId,
-              projectDigest,
-              equipmentId: current.equipmentId,
-              reason: normalized.value ?? "",
-            })
-          : host.remove({
-              projectId: current.tag.projectId,
-              equipmentId: current.tag.equipmentId,
-              tagId: current.tag.id,
-              ...(normalized.value === null
-                ? {}
-                : { reason: normalized.value }),
-            })
+          ? host.place(
+              {
+                projectId,
+                projectDigest,
+                equipmentId: current.equipmentId,
+                reason: normalized.value ?? "",
+              },
+              expected ?? "",
+            )
+          : host.remove(
+              {
+                projectId: current.tag.projectId,
+                equipmentId: current.tag.equipmentId,
+                tagId: current.tag.id,
+                ...(normalized.value === null
+                  ? {}
+                  : { reason: normalized.value }),
+              },
+              expected ?? "",
+            )
         ).finally(() => (waiting = false)),
       refresh,
     );

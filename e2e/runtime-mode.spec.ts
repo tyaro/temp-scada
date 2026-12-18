@@ -671,6 +671,10 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                 return [...host.tagHistory];
               case "tagout_place": {
                 if (host.tagoutChangeHold) await host.tagoutChangeHold;
+                // The dialog sends the user it opened for; the host refuses
+                // another (#594 owner).
+                if (args!.operator !== "none")
+                  throw { code: "alarm_session_expired", message: "" };
                 if (host.tagoutError)
                   throw { code: host.tagoutError, message: "" };
                 const request = args!.request;
@@ -691,6 +695,10 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
               }
               case "tagout_remove": {
                 if (host.tagoutChangeHold) await host.tagoutChangeHold;
+                // The dialog sends the user it opened for; the host refuses
+                // another (#594 owner).
+                if (args!.operator !== "none")
+                  throw { code: "alarm_session_expired", message: "" };
                 if (host.tagoutError)
                   throw { code: host.tagoutError, message: "" };
                 const index = host.tags.findIndex(
@@ -755,6 +763,9 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                     name: "ローカル",
                     role: options.auth ? "admin" : "viewer",
                     mayOperate: options.mayOperate ?? true,
+                    // The auth-disabled local user is recorded as nobody
+                    // (tagout-operator-identity §7).
+                    operatorKey: "none",
                   },
                   kind: "local",
                   checked: 1,
