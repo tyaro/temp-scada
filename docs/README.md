@@ -100,6 +100,7 @@ docs/
 - [配管の交差のまたぎ](design/graphics/line-hop.md)
 - [塗りつぶした多角形（polygon）](design/graphics/polygon.md)
 - [図形の中の文字（面の図形の label）](design/graphics/shape-label.md)
+- [図形の上の文字と単独の文字の文言・色をタグの状態で替える（#598、提案）](design/graphics/state-text.md)
 - [矩形・楕円の2色線形グラデーション](design/graphics/linear-gradient-design.md)
 - [静的Textの明示改行](design/graphics/multiline-text-design.md)
 - [配置全体の不透明度](design/graphics/opacity-design.md)
