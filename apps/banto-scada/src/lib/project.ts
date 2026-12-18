@@ -15,11 +15,13 @@ import type { AlarmLimitKey } from "./alarms";
 import {
   validateEquipment,
   type EquipmentType,
+  type SlotStateDisplay,
   type SlotStateLabel,
   type SymbolReadSlot,
   type EquipmentInstance,
 } from "./equipment";
 import { validateGroups } from "./geometric-groups";
+import { validateScreenTextDisplays } from "./screen-bool-display";
 import { projectScreenReferences } from "./screen-references";
 import { patternGeometry, type PatternKind } from "./pattern-paint";
 import { linearGradientEndpoints } from "./linear-gradient";
@@ -97,6 +99,15 @@ export interface StateTextColors {
 export interface TextBoolDisplay {
   true: SlotStateLabel;
   false: SlotStateLabel;
+  unknownColor: string;
+}
+/**
+ * A screen-level Text bound to a tag shows the tag's integer state (or bits) as
+ * the matching row's text and color. Rows and `otherwise` have the form of an
+ * equipment-type state slot's `stateDisplay`; `unknownColor` is used for every
+ * reading that is not a Good integer (#598, docs/design/graphics/state-text.md).
+ */
+export interface TextStateDisplay extends SlotStateDisplay {
   unknownColor: string;
 }
 export interface TagBinding {
@@ -355,6 +366,8 @@ export interface LayoutObject extends BaseObject {
         stateColors?: StateTextColors;
         format?: NumericFormat;
         boolDisplay?: TextBoolDisplay;
+        /** 状態（整数・bit）で文言と色を替える（#598）。`binding` が要り、`boolDisplay` とは一緒に持てない。 */
+        stateDisplay?: TextStateDisplay;
         /**
          * 指す警報の定義の状態で数値の文字色を変える（画面直下のタグを結合した Text だけ。
          * `binding` が要り、`boolDisplay` とは一緒に持てない）。
@@ -795,6 +808,7 @@ export function parseProject(json: string): Project {
   validateSymbolSlots(project);
   validateStateColors(project);
   validateBoolColors(project);
+  validateScreenTextDisplays(project);
   projectScreenReferences(project);
   validateConnections(project);
   return project;

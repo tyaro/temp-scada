@@ -28,6 +28,7 @@
     livePath,
     onopentrend,
     tagout,
+    readless = false,
   }: {
     source: Screen;
     width: number;
@@ -49,6 +50,8 @@
     onopentrend?: (objectId: string) => void;
     /** 札の写し（#315 T4b）。札の機器の Symbol に印を重ねる（押せないが見える）。 */
     tagout?: TagoutDisplay;
+    /** 読取の無い所（編集画面）の描画。真偽・状態の表示を持つ Text は元の文言を出す（#598 D3）。 */
+    readless?: boolean;
   } = $props();
   const clipId = $props.id();
   const junctions = $derived(screenJunctions(source.objects, readings));
@@ -90,6 +93,7 @@
           {equipmentContext}
           {trends}
           {onopentrend}
+          {readless}
           live={livePath !== undefined ? live : undefined}
           livePath={livePath !== undefined
             ? liveEmbeddedPath(livePath, child.id)

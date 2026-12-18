@@ -5,7 +5,11 @@
   } from "./equipment-property";
   import { slotPresentation, type SlotPresentation } from "./symbol-slots";
   import { slotStateText, type SlotStateEvaluation } from "./slot-state";
-  import { presentScreenBool } from "./screen-bool-display";
+  import {
+    presentScreenBool,
+    presentScreenState,
+    readlessScreenDisplay,
+  } from "./screen-bool-display";
   import { stateBlink, type StateBlink } from "./state-blink";
   import {
     BOOL_COLOR_MARK_DASH,
@@ -54,6 +58,7 @@
     hopPath,
     labelFlip,
     background = "#0b1220",
+    readless = false,
   }: {
     object: ScreenObject;
     color?: string;
@@ -85,6 +90,11 @@
     labelFlip?: { flipX: boolean; flipY: boolean };
     /** この配置を描く画面の背景色。数値の警報の色（`alarmColor`）の組を選ぶ。 */
     background?: string;
+    /**
+     * 読取の無い所（編集画面の本体・ミニマップ）の描画。真偽・状態の表示を持つ Text は
+     * 読取の値の代わりに元の文言を `unknownColor` で出す（#598 D3 の C）。
+     */
+    readless?: boolean;
   } = $props();
   const gradientId = $props.id();
   const fill = $derived(
@@ -147,17 +157,23 @@
    * reading cannot be a state (e.g. a fractional word reads as invalid).
    * Other unknown readings keep their own text and reason.
    */
-  const screenBool = $derived(
-    object.shape.type === "text" && object.shape.boolDisplay && binding
-      ? presentScreenBool(
-          object.shape.boolDisplay,
-          readings?.get(binding.externalName),
-        )
-      : undefined,
+  const readlessDisplay = $derived(
+    readless ? readlessScreenDisplay(object.shape) : undefined,
   );
+  /** 画面直下の Text の真偽（`boolDisplay`）・状態（`stateDisplay`、#598）の表示。 */
+  const screenDisplay = $derived.by(() => {
+    if (object.shape.type !== "text" || !binding || readlessDisplay)
+      return undefined;
+    const reading = readings?.get(binding.externalName);
+    if (object.shape.boolDisplay)
+      return presentScreenBool(object.shape.boolDisplay, reading);
+    if (object.shape.stateDisplay)
+      return presentScreenState(object.shape.stateDisplay, reading);
+    return undefined;
+  });
   const definedState = $derived(
-    screenBool
-      ? screenBool.evaluation
+    screenDisplay
+      ? screenDisplay.evaluation
       : slotBinding &&
           slotState &&
           (slotState.state === "known" || presentation.state === "good")
@@ -182,7 +198,11 @@
     return value ? alarmTextPaint(value, background) : undefined;
   });
   const textColor = $derived(
-    stateColor ?? screenBool?.color ?? color ?? object.fill!,
+    stateColor ??
+      readlessDisplay?.color ??
+      screenDisplay?.color ??
+      color ??
+      object.fill!,
   );
   const lineColor = $derived(stateColor ?? color ?? object.fill!);
   /** 状態色に従う図形・線の点滅。追従していないときは点滅しない。 */
@@ -192,7 +212,7 @@
   /** 状態の文字の点滅。表示している既知の状態が点滅を持つとき。 */
   const textBlink = $derived(
     stateColorBlink ??
-      screenBool?.blink ??
+      screenDisplay?.blink ??
       (definedState?.state === "known" ? definedState.blink : undefined),
   );
   const shape = $derived("width" in object ? null : object.shape);
@@ -350,7 +370,7 @@
       stroke-miterlimit={String(POLYGON_MITER_LIMIT)}
     />
   {:else if object.shape.type === "text"}
-    {#if !bound && !metadata && (object.shape.text.includes("\n") || (object.shape.style.wrap === "word" && object.shape.text.length > 0))}
+    {#if (!bound || readlessDisplay) && !metadata && (object.shape.text.includes("\n") || (object.shape.style.wrap === "word" && object.shape.text.length > 0))}
       <MultilineTextPrimitive
         text={object.shape.text}
         width={object.width}
@@ -362,11 +382,13 @@
     {:else}<TextPrimitive
         text={metadata
           ? metadata.text
-          : bound
-            ? definedState
-              ? slotStateText(definedState)
-              : presentation.text
-            : object.shape.text}
+          : readlessDisplay
+            ? readlessDisplay.text
+            : bound
+              ? definedState
+                ? slotStateText(definedState)
+                : presentation.text
+              : object.shape.text}
         equipmentProperty={metadata}
         width={object.width}
         height={object.height}
@@ -374,23 +396,29 @@
         color={textColor}
         blink={textBlink}
         alarm={alarmPaint}
-        numeric={bound}
+        numeric={bound && !readlessDisplay}
         tagName={slotBinding?.slotName ?? binding?.externalName}
-        tagState={bound
-          ? definedState?.state === "unknown"
-            ? definedState.reason
-            : presentation.state
-          : undefined}
-        tagLabel={bound
-          ? definedState?.state === "known" && definedState.none
-            ? "未割付（なしとして表示）"
-            : definedState?.state === "unknown"
-              ? slotPresentation(definedState.reason).label
-              : presentation.label
-          : undefined}
-        provenance={slotBinding
-          ? slotDisplay?.provenance
-          : presentation.provenance}
+        tagState={readlessDisplay
+          ? undefined
+          : bound
+            ? definedState?.state === "unknown"
+              ? definedState.reason
+              : presentation.state
+            : undefined}
+        tagLabel={readlessDisplay
+          ? "読取なし（編集画面は元の文言）"
+          : bound
+            ? definedState?.state === "known" && definedState.none
+              ? "未割付（なしとして表示）"
+              : definedState?.state === "unknown"
+                ? slotPresentation(definedState.reason).label
+                : presentation.label
+            : undefined}
+        provenance={readlessDisplay
+          ? undefined
+          : slotBinding
+            ? slotDisplay?.provenance
+            : presentation.provenance}
         tagDetail={slotBinding ? slotDisplay?.reason : undefined}
         {onsummary}
       />{/if}

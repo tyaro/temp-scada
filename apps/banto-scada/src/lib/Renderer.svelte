@@ -183,7 +183,8 @@
     editable?: boolean;
     /**
      * 状態の点滅（#310）を止めて枠の印で示す。編集画面の描画（本体・ミニマップ）で渡す。
-     * 編集操作の可否（`editable`）とは別の指定。
+     * 編集操作の可否（`editable`）とは別の指定。読取の無い所として、真偽・状態の表示を
+     * 持つ Text の元の文言も出す（#598 D3 の C）。
      */
     blinkStill?: boolean;
     selectedIds?: string[];
@@ -1129,6 +1130,7 @@
               {readings}
               {equipmentContext}
               {trends}
+              readless={blinkStill}
               tagout={editable ? undefined : tagout}
               onopentrend={!editable && embeddedTrendLinks && onopentrend
                 ? (childId) => onopentrend(childId, source.id)
@@ -1151,6 +1153,7 @@
             {navHistory}
             {buzzerAvailable}
             preview={!editable}
+            readless={blinkStill}
             hopPath={hops.get(object.id)}
             ownerDefinition={"background" in screen ? undefined : screen}
             screenObjects={"background" in screen ? screen.objects : undefined}

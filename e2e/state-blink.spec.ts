@@ -74,11 +74,14 @@ const RED = "rgb(220, 38, 38)";
 const YELLOW = "rgb(253, 224, 71)";
 const BLUE = "rgb(37, 99, 235)";
 const UNKNOWN = "rgb(217, 119, 6)";
+/** 編集画面に出る Text 自身の文言（#598 D3 の C）。 */
+const OWN = "ポンプ1";
 
 /** 故障（true）は赤 ⇄ 黄の 2 色、表のセルの true は青 ⇄ 薄い青。 */
 function project() {
   const value = structuredClone(sample) as any;
   const screen = value.screens[0];
+  screen.objects[6].shape.text = OWN;
   screen.objects[6].shape.boolDisplay = {
     true: {
       text: "故障",
@@ -210,31 +213,36 @@ for (const theme of ["light", "dark"] as const) {
     });
     const { text, rect, pipe, cell } = painted(page);
     await sendBit(page, 1, { quality: "good", boolValue: true });
-    await expect(text).toHaveText("故障");
+    await expect(rect).toHaveAttribute("data-state-blink", "fill");
 
+    // 編集画面の bool 表示の Text は読取の値でなく元の文言を取得不能の色で出し、
+    // 点滅しない（#598 D3 の C）。
+    await expect(text).toHaveText(OWN);
+    await expect(text).not.toHaveAttribute("data-state-blink", /.*/);
+    await expect.poll(() => style(text, "fill")).toBe(UNKNOWN);
     // 編集モードでは点滅を止め、枠の印だけを出す。
-    for (const node of [text, rect, pipe, cell]) {
+    for (const node of [rect, pipe, cell]) {
       await expect(node).toHaveAttribute("data-state-blink", /fill|stroke/);
       await expect.poll(() => style(node, "animation-name")).toBe("none");
       await expect.poll(() => style(node, "outline-style")).toBe("dashed");
     }
-    await expect.poll(() => style(text, "fill")).toBe(RED);
+    await expect.poll(() => style(rect, "fill")).toBe(RED);
     // 編集画面のミニマップも本体と同じく止める（編集操作の可否とは別の指定）。
     const map = page.locator(".minimap");
     const mapText = map.locator(
       `[data-object-id="${source.id}"] [data-text-content]`,
     );
     const mapRect = map.locator(`[data-object-id="${RECT}"] rect`).first();
-    for (const node of [mapText, mapRect]) {
-      await expect(node).toHaveAttribute("data-state-blink", "fill");
-      await expect.poll(() => style(node, "animation-name")).toBe("none");
-    }
-    await expect.poll(() => style(mapText, "fill")).toBe(RED);
+    await expect(mapRect).toHaveAttribute("data-state-blink", "fill");
+    await expect.poll(() => style(mapRect, "animation-name")).toBe("none");
+    await expect(mapText).toHaveText(OWN);
+    await expect.poll(() => style(mapText, "fill")).toBe(UNKNOWN);
 
     // 表示プレビューでは点滅し、すべてが同じ拍（開始時刻 0）に揃う。
     await page
       .getByRole("button", { name: "表示プレビュー", exact: true })
       .click();
+    await expect(text).toHaveText("故障");
     await expect
       .poll(() =>
         page.evaluate(() =>

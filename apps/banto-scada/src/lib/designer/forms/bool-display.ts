@@ -124,6 +124,15 @@ export function boolDisplayCommand(
     throw new Error(
       "数値の書式を持つTextには bool の表示を設定できません。先に書式を解除してください。",
     );
+  // 画面直下の Text は図形の bit の色（#343）と同じく、取得不能を真・偽と見分ける（#598 S1）。
+  const unknown = boolDisplay?.unknownColor.toLowerCase();
+  if (
+    boolDisplay &&
+    [boolDisplay.true, boolDisplay.false].some(
+      (label) => label.color.toLowerCase() === unknown,
+    )
+  )
+    throw new Error("取得不能の色は真・偽の色と別の色にしてください。");
   return {
     type: "update",
     screenId: context.screenId,

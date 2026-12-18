@@ -424,7 +424,11 @@ export function applySingleObjectCommand(
       if (object.shape.type !== "text" || definitionId)
         throw new Error("bool の表示は画面直下のTextにだけ設定できます");
       if (boolDisplay === null) delete object.shape.boolDisplay;
-      else object.shape.boolDisplay = structuredClone(boolDisplay);
+      else {
+        object.shape.boolDisplay = structuredClone(boolDisplay);
+        // 真偽と状態の表示は 1 つの選択（#598 D5）。真偽を選ぶと状態の表は外れる。
+        delete object.shape.stateDisplay;
+      }
     }
     if (alarmColor !== undefined) {
       if (object.shape.type !== "text" || definitionId)
@@ -452,6 +456,21 @@ export function applySingleObjectCommand(
         throw new Error("警報の色はタグを表示するTextだけに設定できます");
       delete object.shape.alarmColor;
     }
+    // A Text that no longer reads a tag has no state to show (#598).
+    if (
+      object.shape.type === "text" &&
+      object.shape.stateDisplay &&
+      !object.shape.binding
+    )
+      delete object.shape.stateDisplay;
+    if (
+      object.shape.type === "text" &&
+      object.shape.stateDisplay &&
+      (object.shape.format || object.shape.alarmColor)
+    )
+      throw new Error(
+        "状態の表示を持つ Text には数値の書式・警報の色を設定できません",
+      );
     // A Text that no longer reads a tag has no bool to show.
     if (
       object.shape.type === "text" &&
