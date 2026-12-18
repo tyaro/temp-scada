@@ -85,10 +85,11 @@ pub(crate) fn validate(project: &Value) -> Result<(), String> {
                 );
             }
         }
-        if let Some(period) = trigger["periodMs"].as_u64() {
+        // schema の integer は 500.0・1e3 も受けるので、as_f64 で読んでから整数にする
+        if let Some(period) = trigger["periodMs"].as_f64().map(|n| n as u64) {
             let per_minute = automation["limit"]["perMinute"]
-                .as_u64()
-                .unwrap_or(DEFAULT_PER_MINUTE);
+                .as_f64()
+                .map_or(DEFAULT_PER_MINUTE, |n| n as u64);
             let starts = 60_000u64.div_ceil(period);
             if starts > per_minute {
                 return Err(format!(
@@ -97,6 +98,9 @@ pub(crate) fn validate(project: &Value) -> Result<(), String> {
             }
         }
         let action = &automation["action"];
+        if action["kind"] == "showScreen" && automation.get("handshake").is_some() {
+            return Err("画面の切替の処理にはハンドシェイクを付けられません".into());
+        }
         if action["kind"] == "showScreen" && !screens.contains(action["screenId"].as_str().unwrap())
         {
             return Err("表示の要求の画面が見つかりません".into());

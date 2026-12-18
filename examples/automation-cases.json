@@ -914,6 +914,117 @@
       "error": "タイマの周期では 1 分に 9 回起動し、上限の 8 回を超えます"
     },
     {
+      "name": "handshake on show screen",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": { "kind": "risingEdge", "tag": "PLC.A" },
+          "handshake": { "done": "PLC.DONE", "requestOffTimeoutMs": 30000 },
+          "action": {
+            "kind": "showScreen",
+            "screenId": "0199f200-0000-7000-8000-000000000002",
+            "terminals": "all"
+          }
+        }
+      ],
+      "error": "画面の切替の処理にはハンドシェイクを付けられません"
+    },
+    {
+      "name": "timer period written as 500.0 is checked against the default limit",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": { "kind": "timer", "periodMs": 500.0 },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": { "constant": 0 }
+          }
+        }
+      ],
+      "error": "タイマの周期では 1 分に 120 回起動し、上限の 60 回を超えます"
+    },
+    {
+      "name": "per minute written as 1.0 is not replaced by the default",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": { "kind": "timer", "periodMs": 30000 },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": { "constant": 0 }
+          },
+          "limit": { "perMinute": 1.0 }
+        }
+      ],
+      "error": "タイマの周期では 1 分に 2 回起動し、上限の 1 回を超えます"
+    },
+    {
+      "name": "per minute written as 1.0 accepts one start",
+      "expect": "valid",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": { "kind": "timer", "periodMs": 60000.0 },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": { "constant": 0 }
+          },
+          "limit": { "perMinute": 1.0 }
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "timer period written as 1e2 is checked",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": { "kind": "timer", "periodMs": 1e2 },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": { "constant": 0 }
+          }
+        }
+      ],
+      "error": "タイマの周期では 1 分に 600 回起動し、上限の 60 回を超えます"
+    },
+    {
+      "name": "timer period written as 1e3 fits the default limit",
+      "expect": "valid",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": { "kind": "timer", "periodMs": 1e3 },
+          "action": {
+            "kind": "write",
+            "target": "PLC.OUT",
+            "value": { "constant": 0 }
+          }
+        }
+      ],
+      "warnings": []
+    },
+    {
       "name": "show request for a missing screen",
       "expect": "error",
       "automations": [

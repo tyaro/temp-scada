@@ -108,6 +108,8 @@ export function validateAutomations(
         );
     }
     const action = automation.action;
+    if (action.kind === "showScreen" && automation.handshake)
+      throw new Error("画面の切替の処理にはハンドシェイクを付けられません");
     if (action.kind === "showScreen" && !screens.has(action.screenId))
       throw new Error("表示の要求の画面が見つかりません");
   }
