@@ -49,6 +49,8 @@ scada-runtime = { path = "../scada-runtime", features = ["test-support"] }
 # A loopback Hub for the recording setup tests.
 futures-util = { version = "0.3", features = ["sink"] }
 tokio-tungstenite = "0.29"
+# Paused time for the bounds of the tag checks.
+tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }

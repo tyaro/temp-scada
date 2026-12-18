@@ -13,6 +13,8 @@ import {
   recheckTagChange,
   requestTagChange,
   equipmentTagView,
+  isOutcomeUnknown,
+  tagoutErrorText,
   MAX_TAG_REASON_CHARS,
   normalizeTagReason,
   SIMULATED_TAG_USER,
@@ -554,6 +556,26 @@ describe("requestTagChange (#492 owner)", () => {
     }, reread);
     expect(auth).toMatchObject({ kind: "refused" });
     expect(rereads).toBe(2);
+    // 利用者の断り（tagout-operator-identity §6）は、何も変えていない断り。
+    for (const code of ["alarm_permission_denied", "alarm_session_expired"]) {
+      const refused = await requestTagChange(async () => {
+        throw { code, message: "" };
+      }, reread);
+      expect(refused).toMatchObject({ kind: "refused" });
+      expect(isOutcomeUnknown({ code, message: "" })).toBe(false);
+    }
+    expect(rereads).toBe(2);
+    expect(
+      tagoutErrorText({ code: "alarm_permission_denied", message: "" }),
+    ).toBe("札の掛け外しには、機器操作の権限を持つ利用者のログインが必要です");
+    expect(
+      tagoutErrorText({ code: "alarm_session_expired", message: "" }),
+    ).toBe(
+      "ログインを確かめられません。ログインし直してから、もう一度操作してください",
+    );
+    expect(tagoutErrorText({ code: "auth_unavailable", message: "" })).toBe(
+      "利用者を確かめられないため、札は変えていません",
+    );
   });
 
   it("a placement recorded late arrives through the change notice", async () => {

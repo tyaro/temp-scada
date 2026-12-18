@@ -71,6 +71,7 @@ use crate::ids::ServiceId;
 use crate::launch::SharedTarget;
 use crate::relay::{WriteRequest, WriteResult, WRITE_SECTION_BOUND};
 use crate::tagout::{CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck};
+use crate::tagout_access::{TagOperator, CLAIMED_BY, TAG_CHECK_BOUND};
 use crate::terminals::{unknown_terminal, TerminalKey};
 use crate::tls::{
     certificate_mismatch, is_certificate_refusal, pinned_client_config, CertificateFingerprint,
@@ -336,30 +337,30 @@ impl ServerClient for HttpClient {
             .await
     }
 
-    async fn place_tag(&self, request: &PlaceTag) -> Result<EquipmentTag, ServerError> {
-        // A tag operation waits behind the write holding the server's gate
-        // (#315 T2b, #506 owner): the write's limit, so the 10 s limit does
-        // not run out first. A longer wait settles nothing: past it the
-        // change is still `unreachable` (result unknown).
-        self.keyed_within(
-            self.write_timeout,
-            reqwest::Method::POST,
+    async fn place_tag(
+        &self,
+        request: &PlaceTag,
+        operator: &TagOperator,
+    ) -> Result<EquipmentTag, ServerError> {
+        self.tag_change(
             self.url(TAGOUT_PLACE_PATH),
-            Some(request),
+            request,
+            operator,
+            std::future::ready(Ok(())),
         )
         .await
     }
 
-    async fn remove_tag(&self, request: &RemoveTag) -> Result<EquipmentTag, ServerError> {
-        // A tag operation waits behind the write holding the server's gate
-        // (#315 T2b, #506 owner): the write's limit, so the 10 s limit does
-        // not run out first. A longer wait settles nothing: past it the
-        // change is still `unreachable` (result unknown).
-        self.keyed_within(
-            self.write_timeout,
-            reqwest::Method::POST,
+    async fn remove_tag(
+        &self,
+        request: &RemoveTag,
+        operator: &TagOperator,
+    ) -> Result<EquipmentTag, ServerError> {
+        self.tag_change(
             self.url(TAGOUT_REMOVE_PATH),
-            Some(request),
+            request,
+            operator,
+            std::future::ready(Ok(())),
         )
         .await
     }
@@ -468,6 +469,109 @@ impl ServerClient for HttpClient {
     }
 }
 impl HttpClient {
+    /// A tag operation with its user (design `tagout-operator-identity.md`
+    /// §4): the proof in `X-Scada-Desktop`, or the statement in the body's
+    /// `claimedBy`. A host-checked user is the server's PC's, never sent.
+    ///
+    /// A tag operation waits behind the write holding the server's gate
+    /// (#315 T2b, #506 owner): the write's limit, so the 10 s limit does
+    /// not run out first. A longer wait settles nothing: past it the
+    /// change is still `unreachable` (result unknown).
+    /// Places a tag as [`ServerClient::place_tag`], started only once
+    /// `start` answers (design `tagout-operator-identity.md` §4 2).
+    ///
+    /// `start` is awaited just before the request is handed to the
+    /// connection, after the server's identity was checked; its guard (the
+    /// terminal's auth lock, say) is held until the request has been handed
+    /// over and released before the answer is awaited. A refusal of `start`
+    /// sends nothing. So a change the guard orders (a logout) is either
+    /// before the decision, and nothing is sent, or after the send started.
+    pub async fn place_tag_started<G>(
+        &self,
+        request: &PlaceTag,
+        operator: &TagOperator,
+        start: impl std::future::Future<Output = Result<G, ServerError>>,
+    ) -> Result<EquipmentTag, ServerError> {
+        self.tag_change(self.url(TAGOUT_PLACE_PATH), request, operator, start)
+            .await
+    }
+
+    /// Removes a tag as [`ServerClient::remove_tag`], started only once
+    /// `start` answers ([`Self::place_tag_started`]).
+    pub async fn remove_tag_started<G>(
+        &self,
+        request: &RemoveTag,
+        operator: &TagOperator,
+        start: impl std::future::Future<Output = Result<G, ServerError>>,
+    ) -> Result<EquipmentTag, ServerError> {
+        self.tag_change(self.url(TAGOUT_REMOVE_PATH), request, operator, start)
+            .await
+    }
+
+    async fn tag_change<B: Serialize, G>(
+        &self,
+        url: Url,
+        request: &B,
+        operator: &TagOperator,
+        start: impl std::future::Future<Output = Result<G, ServerError>>,
+    ) -> Result<EquipmentTag, ServerError> {
+        let key = self.key.as_ref().ok_or_else(unknown_terminal)?;
+        let mut body = serde_json::to_value(request)
+            .map_err(|e| ServerError::new(ErrorCode::InvalidRequest, e.to_string()))?;
+        let mut header = None;
+        match operator {
+            TagOperator::Unauthenticated => {}
+            TagOperator::Desktop(handle) => header = Some(handle.0.header_value()?),
+            TagOperator::Claimed(claimed) => {
+                let claimed = serde_json::to_value(claimed)
+                    .map_err(|e| ServerError::new(ErrorCode::InvalidRequest, e.to_string()))?;
+                if let Some(fields) = body.as_object_mut() {
+                    fields.insert(CLAIMED_BY.to_owned(), claimed);
+                }
+            }
+            TagOperator::Host(_) => {
+                return Err(ServerError::new(
+                    ErrorCode::InvalidRequest,
+                    "a host-checked user is not sent to a shared server",
+                ))
+            }
+        }
+        self.bounded_by(self.write_timeout, async {
+            self.verify_identity().await?;
+            let mut builder = self.http.post(url).bearer_auth(key.as_str());
+            if let Some(header) = header {
+                builder = builder.header(desktop::HEADER, header);
+            }
+            let bytes = serde_json::to_vec(&body)
+                .map_err(|e| ServerError::new(ErrorCode::InvalidRequest, e.to_string()))?;
+            let (body, handed) = HandOffBody::new(bytes);
+            let builder = builder
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(reqwest::Body::wrap(body));
+            // The decision to send and the hand-over of the whole request to
+            // the connection under `start`'s guard (§4-2); the answer awaited
+            // without it. The guard is released once the connection took the
+            // body's only chunk after the headers (it asks for more, or drops
+            // the body at the declared length), or when the send ended first
+            // (failed, or answered). Not at the first poll of the send, which
+            // may still be connecting (3b review). A hand-over that does not
+            // come within TAG_CHECK_BOUND is abandoned before the guard is
+            // released, so a logout never waits longer.
+            let guard = start.await?;
+            let (sending, early) =
+                hand_over(Box::pin(builder.send()), handed, TAG_CHECK_BOUND).await;
+            drop(guard);
+            let response = match (sending, early) {
+                (_, Some(sent)) => sent,
+                (Some(sending), None) => sending.await,
+                (None, None) => return Err(hand_over_lost(&self.base)),
+            }
+            .map_err(|e| self.send_error(e))?;
+            read_json(response).await
+        })
+        .await
+    }
+
     pub async fn write_as(
         &self,
         request: &WriteRequest,
@@ -938,4 +1042,189 @@ fn write_uncertain(e: impl std::fmt::Display) -> ServerError {
 
 pub(crate) fn unreachable(e: impl std::fmt::Display) -> ServerError {
     ServerError::new(ErrorCode::Unreachable, e.to_string())
+}
+
+/// Waits, within `bound`, for the body to be handed over or the send to end
+/// first. Answers the send still to await (`None` once abandoned) and its
+/// result if it ended. Past `bound` the send is dropped here, before the
+/// caller releases its guard: whether part of it reached the server is not
+/// known ([`hand_over_lost`]).
+async fn hand_over<F, T>(
+    mut sending: std::pin::Pin<Box<F>>,
+    handed: tokio::sync::oneshot::Receiver<()>,
+    bound: Duration,
+) -> (Option<std::pin::Pin<Box<F>>>, Option<T>)
+where
+    F: std::future::Future<Output = T>,
+{
+    let waited = tokio::time::timeout(bound, async {
+        tokio::select! {
+            biased;
+            sent = sending.as_mut() => Some(sent),
+            _ = handed => None,
+        }
+    })
+    .await;
+    match waited {
+        Ok(Some(sent)) => (None, Some(sent)),
+        Ok(None) => (Some(sending), None),
+        Err(_) => {
+            drop(sending);
+            (None, None)
+        }
+    }
+}
+
+/// A tag change whose request was not handed to the connection in time and
+/// was abandoned: the result is not known (the window reads the tags again).
+fn hand_over_lost(base: &Url) -> ServerError {
+    ServerError::new(
+        ErrorCode::Unreachable,
+        format!("the request to {base} was not handed over in time and was abandoned; read the tags again"),
+    )
+}
+
+/// The body of a tag change: one chunk of a known length, and a signal that
+/// resolves (sent, or dropped with the body) once the connection took the
+/// chunk, that is, when the whole request is handed to the connection (design `tagout-operator-identity.md`
+/// §4-2).
+struct HandOffBody {
+    chunk: Option<bytes::Bytes>,
+    len: u64,
+    handed: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl HandOffBody {
+    fn new(bytes: Vec<u8>) -> (Self, tokio::sync::oneshot::Receiver<()>) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let len = bytes.len() as u64;
+        (
+            Self {
+                chunk: Some(bytes.into()),
+                len,
+                handed: Some(tx),
+            },
+            rx,
+        )
+    }
+}
+
+impl http_body::Body for HandOffBody {
+    type Data = bytes::Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        if let Some(chunk) = self.chunk.take() {
+            return std::task::Poll::Ready(Some(Ok(http_body::Frame::data(chunk))));
+        }
+        if let Some(handed) = self.handed.take() {
+            let _ = handed.send(());
+        }
+        std::task::Poll::Ready(None)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.chunk.is_none() && self.handed.is_none()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        http_body::SizeHint::with_exact(if self.chunk.is_some() { self.len } else { 0 })
+    }
+}
+
+#[cfg(test)]
+mod hand_off_tests {
+    use super::HandOffBody;
+    use tokio::io::AsyncReadExt;
+    use tokio::sync::oneshot::error::TryRecvError;
+
+    /// Polls the body for one frame: `true` a chunk, `false` the end.
+    fn poll_once(body: &mut HandOffBody) -> bool {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        match http_body::Body::poll_frame(std::pin::Pin::new(body), &mut cx) {
+            std::task::Poll::Ready(Some(Ok(_))) => true,
+            std::task::Poll::Ready(None) => false,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Not handed over before the connection takes the chunk; handed over
+    /// when it asks for more, or drops the body once its declared length
+    /// is reached (hyper does), never before.
+    #[test]
+    fn the_hand_over_follows_the_connection_taking_the_chunk() {
+        let (mut body, mut handed) = HandOffBody::new(b"{}".to_vec());
+        assert_eq!(http_body::Body::size_hint(&body).exact(), Some(2));
+        assert_eq!(handed.try_recv(), Err(TryRecvError::Empty));
+        assert!(poll_once(&mut body));
+        assert_eq!(handed.try_recv(), Err(TryRecvError::Empty));
+        assert!(!poll_once(&mut body));
+        assert_eq!(handed.try_recv(), Ok(()));
+
+        let (mut body, mut handed) = HandOffBody::new(b"{}".to_vec());
+        assert!(poll_once(&mut body));
+        drop(body);
+        assert_eq!(handed.try_recv(), Err(TryRecvError::Closed));
+    }
+
+    /// A hand-over that does not come within the bound drops the send
+    /// before the guard is released (3b review).
+    #[tokio::test(start_paused = true)]
+    async fn a_stuck_hand_over_drops_the_send_within_the_bound() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        struct Dropped(Arc<AtomicBool>);
+        impl Drop for Dropped {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let dropped = Arc::new(AtomicBool::new(false));
+        let marker = Dropped(Arc::clone(&dropped));
+        let sending = Box::pin(async move {
+            let _marker = marker;
+            std::future::pending::<()>().await
+        });
+        let (_tx, handed) = tokio::sync::oneshot::channel();
+        let started = tokio::time::Instant::now();
+        let (rest, early) =
+            super::hand_over(sending, handed, std::time::Duration::from_secs(5)).await;
+        assert!(rest.is_none() && early.is_none());
+        assert!(dropped.load(Ordering::SeqCst), "the send is dropped");
+        assert_eq!(started.elapsed(), std::time::Duration::from_secs(5));
+    }
+
+    /// Over a connection, the hand-over resolves and the peer receives the
+    /// whole declared body.
+    #[tokio::test]
+    async fn a_handed_over_body_reaches_the_peer_whole() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let (body, handed) = HandOffBody::new(b"{\"a\":1}".to_vec());
+        let send = tokio::spawn(async move {
+            reqwest::Client::new()
+                .post(url)
+                .body(reqwest::Body::wrap(body))
+                .send()
+                .await
+        });
+        let (mut socket, _) = listener.accept().await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), handed)
+            .await
+            .expect("handed over")
+            .ok();
+        let mut request = Vec::new();
+        let mut buf = [0; 1024];
+        while !request.ends_with(b"{\"a\":1}") {
+            let n = socket.read(&mut buf).await.unwrap();
+            assert!(n > 0);
+            request.extend_from_slice(&buf[..n]);
+        }
+        let text = String::from_utf8_lossy(&request).to_ascii_lowercase();
+        assert!(text.contains("content-length: 7"), "{text}");
+        send.abort();
+    }
 }

@@ -21,6 +21,8 @@ export type TagoutErrorCode =
   | "tag_changed"
   | "record_failed"
   | "auth_unavailable"
+  | "alarm_permission_denied"
+  | "alarm_session_expired"
   | "unknown_equipment"
   | "project_changed"
   | "invalid_request"
@@ -437,8 +439,12 @@ export function tagoutErrorText(error: TagoutError): string {
       return "札が変わりました。一覧を読み直してから操作してください";
     case "record_failed":
       return "札の記録に書けなかったため、変えていません";
+    case "alarm_permission_denied":
+      return "札の掛け外しには、機器操作の権限を持つ利用者のログインが必要です";
+    case "alarm_session_expired":
+      return "ログインを確かめられません。ログインし直してから、もう一度操作してください";
     case "auth_unavailable":
-      return "運用のフェーズでは、利用者を確かめられないため札を掛け外しできません";
+      return "利用者を確かめられないため、札は変えていません";
     case "unknown_equipment":
       return "この機器は適用中の Project にありません";
     case "project_changed":

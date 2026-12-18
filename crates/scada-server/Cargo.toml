@@ -14,6 +14,10 @@ banto-tagclient.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.3"
+# 3b: the body of a tag change tells when the request is handed to the
+# connection (`http_client.rs`, `HandOffBody`). Both already in the lock.
+bytes = "1"
+http-body = "1"
 # 段階 2 D1: the LAN advertisement over mDNS／DNS-SD (`advertise.rs`; D0 tried
 # the same version in examples/mdns_probe.rs).
 mdns-sd = "0.22"
@@ -45,4 +49,4 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Network
 windows = { version = "0.62", features = ["Win32_Networking_NetworkListManager", "Win32_System_Com"] }
 
 [dev-dependencies]
-tokio.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

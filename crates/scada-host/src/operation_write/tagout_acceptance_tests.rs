@@ -23,13 +23,13 @@ use super::tagout_flow_tests::tag_of;
 use super::*;
 
 /// The LAN listener of the fixture's core, for shared terminals.
-struct Lan {
+pub(super) struct Lan {
     _listener: LanListener,
-    target: SharedTarget,
+    pub(super) target: SharedTarget,
 }
 
 impl Lan {
-    async fn bind(server: &ServerCore) -> Self {
+    pub(super) async fn bind(server: &ServerCore) -> Self {
         let fingerprint = server
             .set_lan_listen(LanListen {
                 enabled: true,
@@ -52,7 +52,19 @@ impl Lan {
 
     /// A shared terminal registered as `name` by a pairing (段階 3:
     /// approved on the server, confirmed on the terminal), holding its key.
-    async fn terminal(&self, server: &ServerCore, name: &str) -> TerminalClient {
+    pub(super) async fn terminal(&self, server: &ServerCore, name: &str) -> TerminalClient {
+        let url = self.target.url.clone();
+        self.terminal_through(server, name, &url).await
+    }
+
+    /// [`Self::terminal`], its requests sent to `url` (a proxy in front of
+    /// the listener).
+    pub(super) async fn terminal_through(
+        &self,
+        server: &ServerCore,
+        name: &str,
+        url: &str,
+    ) -> TerminalClient {
         let clock: scada_server::PairingClock = std::sync::Arc::new(std::time::Instant::now);
         let mut pairing = scada_server::TerminalPairing::start(&self.target.url, name, clock())
             .await
@@ -65,7 +77,11 @@ impl Lan {
             .await
             .expect("registered")
             .terminal_key;
-        let client = HttpClient::new(&self.target).unwrap();
+        let target = SharedTarget {
+            url: url.to_owned(),
+            ..self.target.clone()
+        };
+        let client = HttpClient::new(&target).unwrap();
         TerminalClient::Shared(client.with_key(key))
     }
 }
@@ -131,7 +147,10 @@ async fn a_tag_from_the_other_terminal_stops_the_faceplate_the_screen_entry_and_
         let lan = Lan::bind(&fx.server).await;
         let (b, relay) = pair.terminals(&fx, &lan).await;
         let tag = b
-            .place_tag(&tag_of(PROJECT_ID, PUMP, &[COMMAND_TAG]))
+            .place_tag(
+                &tag_of(PROJECT_ID, PUMP, &[COMMAND_TAG]),
+                &scada_server::TagOperator::Unauthenticated,
+            )
             .await
             .unwrap();
 
@@ -193,12 +212,15 @@ async fn a_tag_from_the_other_terminal_stops_the_faceplate_the_screen_entry_and_
         assert_only_written(&fx, &[OTHER_COMMAND_TAG]);
 
         // B removes the tag: A writes again.
-        b.remove_tag(&RemoveTag {
-            project_id: tag.project_id.clone(),
-            equipment_id: tag.equipment_id.clone(),
-            tag_id: tag.id,
-            reason: None,
-        })
+        b.remove_tag(
+            &RemoveTag {
+                project_id: tag.project_id.clone(),
+                equipment_id: tag.equipment_id.clone(),
+                tag_id: tag.id,
+                reason: None,
+            },
+            &scada_server::TagOperator::Unauthenticated,
+        )
         .await
         .unwrap();
         let result = operation_write(
@@ -306,7 +328,10 @@ async fn another_projects_tag_on_a_common_target_names_its_content() {
     let b = lan.terminal(&fx.server, "B 端末").await;
     let other_project = "0199d300-0000-7000-8000-0000000000ee";
     let tag = b
-        .place_tag(&tag_of(other_project, "other-pump", &[COMMAND_TAG]))
+        .place_tag(
+            &tag_of(other_project, "other-pump", &[COMMAND_TAG]),
+            &scada_server::TagOperator::Unauthenticated,
+        )
         .await
         .unwrap();
     let relay: Arc<dyn WriteRelay> = Arc::new(fx.server.client());
@@ -375,7 +400,10 @@ async fn a_tag_comes_before_the_hubs_reason_when_the_hub_cannot_be_read() {
     let b = lan.terminal(&fx.server, "B 端末").await;
     let other_project = "0199d300-0000-7000-8000-0000000000ee";
     let tag = b
-        .place_tag(&tag_of(other_project, "other-pump", &[COMMAND_TAG]))
+        .place_tag(
+            &tag_of(other_project, "other-pump", &[COMMAND_TAG]),
+            &scada_server::TagOperator::Unauthenticated,
+        )
         .await
         .unwrap();
     let relay: Arc<dyn WriteRelay> = Arc::new(fx.server.client());
@@ -423,6 +451,7 @@ async fn a_tag_placed_after_the_backup_is_placed_again_before_the_reconciliation
             tag_id: before.id,
             reason: None,
         },
+        &scada_server::TagOperator::Unauthenticated,
     )
     .await
     .unwrap();

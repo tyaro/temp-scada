@@ -62,7 +62,13 @@ async fn a_tag_placed_during_a_write_is_established_only_after_the_hub_answers()
     until_entered(&hub).await;
 
     let b = core.client();
-    let mut tag = tokio::spawn(async move { b.place_tag(&place("e1", &["T1"])).await });
+    let mut tag = tokio::spawn(async move {
+        b.place_tag(
+            &place("e1", &["T1"]),
+            &scada_server::TagOperator::Unauthenticated,
+        )
+        .await
+    });
     until_waiting(&core, 1, 0).await;
     // Not established while A waits for the Hub.
     assert!(
@@ -143,7 +149,13 @@ async fn a_write_stopped_before_the_gate_sends_nothing_after_the_tag() {
     let a = tokio::spawn(async move { a.write(&seen.request("e1", "T1", "a-1")).await });
     until_waiting(&core, 0, 1).await;
     let b = core.client();
-    let tag = tokio::spawn(async move { b.place_tag(&place("e1", &["T1"])).await });
+    let tag = tokio::spawn(async move {
+        b.place_tag(
+            &place("e1", &["T1"]),
+            &scada_server::TagOperator::Unauthenticated,
+        )
+        .await
+    });
     until_waiting(&core, 1, 1).await;
 
     let held_since = tokio::time::Instant::now();
@@ -176,10 +188,22 @@ async fn tag_operations_are_established_in_the_order_they_came() {
     until_entered(&hub).await;
 
     let c1 = core.client();
-    let c1 = tokio::spawn(async move { c1.place_tag(&place("e1", &[])).await });
+    let c1 = tokio::spawn(async move {
+        c1.place_tag(
+            &place("e1", &[]),
+            &scada_server::TagOperator::Unauthenticated,
+        )
+        .await
+    });
     until_waiting(&core, 1, 0).await;
     let c2 = core.client();
-    let c2 = tokio::spawn(async move { c2.place_tag(&place("e2", &[])).await });
+    let c2 = tokio::spawn(async move {
+        c2.place_tag(
+            &place("e2", &[]),
+            &scada_server::TagOperator::Unauthenticated,
+        )
+        .await
+    });
     until_waiting(&core, 2, 0).await;
     hub.release();
     write.await.unwrap().unwrap();
@@ -205,7 +229,13 @@ async fn a_write_past_the_section_bound_is_uncertain_and_frees_the_gate() {
     let write = tokio::spawn(async move { a.write(&seen.request("e1", "T1", "a-1")).await });
     until_entered(&hub).await;
     let b = core.client();
-    let tag = tokio::spawn(async move { b.place_tag(&place("e1", &[])).await });
+    let tag = tokio::spawn(async move {
+        b.place_tag(
+            &place("e1", &[]),
+            &scada_server::TagOperator::Unauthenticated,
+        )
+        .await
+    });
 
     let result = write.await.unwrap().expect("an answer");
     assert_eq!(result.outcome, RelayOutcome::Uncertain);
@@ -264,9 +294,13 @@ async fn tagged_out_and_tag_unknown_writes_are_refused_without_a_hub_call() {
     let (_hub, seen) = support::seen(&core, support::HUB_A).await;
     let hub = MockHub::accepting();
     core.set_hub_writer(Some(hub.writer()));
-    core.place_tag(&Caller::Embedded, &place("e1", &["T1"]))
-        .await
-        .unwrap();
+    core.place_tag(
+        &Caller::Embedded,
+        &place("e1", &["T1"]),
+        &scada_server::TagUser::unauthenticated(),
+    )
+    .await
+    .unwrap();
     let client = core.client();
     // By the equipment, and by the target of another equipment.
     for (equipment, target, id) in [("e1", "T5", "r-1"), ("e2", "T1", "r-2")] {
@@ -602,7 +636,14 @@ async fn an_http_tag_operation_waits_for_the_write_past_the_request_limit() {
     let write = tokio::spawn(async move { a.write(&seen.request("e1", "T1", "a-1")).await });
     until_entered(&hub).await;
 
-    let tag = tokio::spawn(async move { client.place_tag(&place("e1", &["T1"])).await });
+    let tag = tokio::spawn(async move {
+        client
+            .place_tag(
+                &place("e1", &["T1"]),
+                &scada_server::TagOperator::Unauthenticated,
+            )
+            .await
+    });
     until_waiting(&core, 1, 0).await;
     // Longer than the request limit, then the write is answered.
     tokio::time::sleep(Duration::from_millis(400)).await;
@@ -680,7 +721,14 @@ async fn a_tag_operation_whose_terminal_is_revoked_while_waiting_changes_no_tag(
     let Caller::Terminal(terminal_id) = caller.clone() else {
         unreachable!()
     };
-    let placed = core.place_tag(&caller, &place("e1", &[])).await.unwrap();
+    let placed = core
+        .place_tag(
+            &caller,
+            &place("e1", &[]),
+            &scada_server::TagUser::unauthenticated(),
+        )
+        .await
+        .unwrap();
     let hub = MockHub::holding();
     core.set_hub_writer(Some(hub.writer()));
     let first = core.client();
@@ -690,7 +738,14 @@ async fn a_tag_operation_whose_terminal_is_revoked_while_waiting_changes_no_tag(
     let place_queued = {
         let core = std::sync::Arc::clone(&core);
         let caller = caller.clone();
-        tokio::spawn(async move { core.place_tag(&caller, &place("e2", &[])).await })
+        tokio::spawn(async move {
+            core.place_tag(
+                &caller,
+                &place("e2", &[]),
+                &scada_server::TagUser::unauthenticated(),
+            )
+            .await
+        })
     };
     let remove_queued = {
         let core = std::sync::Arc::clone(&core);
@@ -700,7 +755,10 @@ async fn a_tag_operation_whose_terminal_is_revoked_while_waiting_changes_no_tag(
             tag_id: placed.id,
             reason: None,
         };
-        tokio::spawn(async move { core.remove_tag(&caller, &remove).await })
+        tokio::spawn(async move {
+            core.remove_tag(&caller, &remove, &scada_server::TagUser::unauthenticated())
+                .await
+        })
     };
     until_waiting(&core, 2, 0).await;
     core.revoke_terminal(terminal_id).unwrap();
@@ -757,7 +815,13 @@ async fn the_gate_is_free_while_the_closing_record_is_written() {
     let mut write = tokio::spawn(async move { a.write(&seen.request("e1", "T1", "a-1")).await });
     until_entered(&hub).await;
     let b = core.client();
-    let tag = tokio::spawn(async move { b.place_tag(&place("e2", &[])).await });
+    let tag = tokio::spawn(async move {
+        b.place_tag(
+            &place("e2", &[]),
+            &scada_server::TagOperator::Unauthenticated,
+        )
+        .await
+    });
     until_waiting(&core, 1, 0).await;
 
     hub.release();

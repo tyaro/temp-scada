@@ -375,6 +375,17 @@ impl HostAuth {
         Ok(self.users.session_permissions(identity.id).await?.has(&key))
     }
 
+    /// Whether `session` may operate equipment in operation: the writes and
+    /// the tags ask this one rule (design `tagout-operator-identity.md` §2,
+    /// [`scada_server::may_operate`]): a named role holding
+    /// [`EQUIPMENT_OPERATE`], a guest or an unknown role never. Banto's
+    /// local roles are all named; a shared-identity guest cannot log in,
+    /// but the rule is asked of every session all the same.
+    pub async fn may_operate(&self, session: &DesktopSession) -> Result<bool, BantoError> {
+        let holds = self.holds(session, EQUIPMENT_OPERATE).await?;
+        Ok(scada_server::may_operate(session.role().as_str(), holds))
+    }
+
     /// Require a session with at least `min`. No session is `Unauthorized`;
     /// a lower role is `Forbidden` and recorded as `denied` (best effort).
     pub async fn require_role(

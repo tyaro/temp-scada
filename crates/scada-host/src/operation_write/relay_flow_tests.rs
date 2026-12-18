@@ -186,6 +186,7 @@ async fn a_tagged_out_equipment_is_not_sent() {
             targets: vec![COMMAND_TAG.into()],
             reason: "点検中".into(),
         },
+        &scada_server::TagOperator::Unauthenticated,
     )
     .await
     .unwrap();

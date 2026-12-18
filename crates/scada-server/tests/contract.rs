@@ -356,7 +356,10 @@ async fn tags_are_placed_checked_and_removed<F: Fixture>(fixture: &F) {
         targets: vec!["T1".into()],
         reason: "  点検中 ".into(),
     };
-    let tag = client.place_tag(&place).await.expect("place");
+    let tag = client
+        .place_tag(&place, &scada_server::TagOperator::Unauthenticated)
+        .await
+        .expect("place");
     assert_eq!(tag.reason, "点検中");
     assert_eq!(tag.placed_from.name, fixture.terminal_name());
 
@@ -400,14 +403,22 @@ async fn tags_are_placed_checked_and_removed<F: Fixture>(fixture: &F) {
     }
 
     // Refusals come back with their code, the same over every client.
-    let error = refused(client.place_tag(&place).await, "placed twice");
+    let error = refused(
+        client
+            .place_tag(&place, &scada_server::TagOperator::Unauthenticated)
+            .await,
+        "placed twice",
+    );
     assert_eq!(error.code, ErrorCode::AlreadyTagged);
     let error = refused(
         client
-            .place_tag(&PlaceTag {
-                reason: " ".into(),
-                ..place.clone()
-            })
+            .place_tag(
+                &PlaceTag {
+                    reason: " ".into(),
+                    ..place.clone()
+                },
+                &scada_server::TagOperator::Unauthenticated,
+            )
             .await,
         "empty reason",
     );
@@ -419,10 +430,18 @@ async fn tags_are_placed_checked_and_removed<F: Fixture>(fixture: &F) {
         reason: None,
     };
     let other = scada_server::TagId::generate();
-    let error = refused(client.remove_tag(&remove(other)).await, "another tag");
+    let error = refused(
+        client
+            .remove_tag(&remove(other), &scada_server::TagOperator::Unauthenticated)
+            .await,
+        "another tag",
+    );
     assert_eq!(error.code, ErrorCode::TagChanged);
 
-    let removed = client.remove_tag(&remove(tag.id)).await.expect("remove");
+    let removed = client
+        .remove_tag(&remove(tag.id), &scada_server::TagOperator::Unauthenticated)
+        .await
+        .expect("remove");
     assert_eq!(removed.id, tag.id);
     assert!(client.tags().await.expect("list").tags.is_empty());
     assert_eq!(
@@ -499,14 +518,17 @@ async fn writes_are_relayed_or_refused<F: Fixture>(fixture: &F) {
     assert_eq!(error.code, ErrorCode::HubMismatch);
 
     client
-        .place_tag(&PlaceTag {
-            project_id: "project-1".into(),
-            project_digest: "sha256:0".into(),
-            equipment_id: "e1".into(),
-            equipment_code: "P-101".into(),
-            targets: vec!["T1".into()],
-            reason: "点検中".into(),
-        })
+        .place_tag(
+            &PlaceTag {
+                project_id: "project-1".into(),
+                project_digest: "sha256:0".into(),
+                equipment_id: "e1".into(),
+                equipment_code: "P-101".into(),
+                targets: vec!["T1".into()],
+                reason: "点検中".into(),
+            },
+            &scada_server::TagOperator::Unauthenticated,
+        )
         .await
         .expect("place");
     let error = refused(

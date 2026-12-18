@@ -49,8 +49,18 @@ pub struct Identity {
 
 impl Identity {
     pub(crate) fn validate(&self) -> Result<(), ServerError> {
-        if !matches!(self.role.as_str(), "admin" | "editor" | "viewer")
-            || !label(&self.username)
+        if !matches!(self.role.as_str(), "admin" | "editor" | "viewer") {
+            return Err(permission_denied());
+        }
+        self.validate_person()
+    }
+
+    /// [`Self::validate`] without the role: the identity names a person,
+    /// whatever role the person has now. A tag operation keeps that person
+    /// on its refusal of a guest or an unknown role (design
+    /// `tagout-operator-identity.md` §5).
+    pub(crate) fn validate_person(&self) -> Result<(), ServerError> {
+        if !label(&self.username)
             || self.issuer.is_empty()
             || self.issuer.contains('\0')
             || self.sub.is_empty()
@@ -126,6 +136,20 @@ impl Access {
         id: TerminalId,
         handle: &Handle,
     ) -> Result<Identity, ServerError> {
+        let identity = self.desktop_person(shared, id, handle).await?;
+        identity.validate()?;
+        Ok(identity)
+    }
+
+    /// [`Self::desktop_check`] without the role check: the proof matched
+    /// the terminal's current login, whatever its role. The caller decides
+    /// the role ([`crate::tagout_access::may_operate`]).
+    pub(crate) async fn desktop_person(
+        &self,
+        shared: &Shared,
+        id: TerminalId,
+        handle: &Handle,
+    ) -> Result<Identity, ServerError> {
         shared.ack_terminal(id)?;
         let grant = self
             .desktops
@@ -136,7 +160,7 @@ impl Access {
             .cloned()
             .ok_or_else(session_expired)?;
         let identity = grant.account.desktop().await?;
-        identity.validate()?;
+        identity.validate_person()?;
         shared.ack_terminal(id)?;
         if grant.sub != identity.sub
             || grant.issuer != identity.issuer
@@ -225,9 +249,22 @@ impl Access {
         let current = self
             .desktop_check(shared, *id, handle.ok_or_else(permission_denied)?)
             .await?;
-        if !current.operate || current.username != username {
+        // The rule shared with the tags (tagout-operator-identity §2): a
+        // guest or an unknown role never writes, whatever its permissions.
+        if !crate::tagout_access::may_operate(&current.role, current.operate)
+            || current.username != username
+        {
             return Err(permission_denied());
         }
         Ok(())
+    }
+    /// Whether `handle` is still the terminal's login, without asking the
+    /// issuer: the last look before a tag change is recorded.
+    pub(crate) fn desktop_current(&self, id: TerminalId, handle: &Handle) -> bool {
+        self.desktops
+            .lock()
+            .unwrap()
+            .get(&id)
+            .is_some_and(|g| g.handle == *handle)
     }
 }

@@ -99,7 +99,13 @@ async fn acceptance_1_a_write_held_before_the_gate_sends_nothing_after_the_tag()
         until(&hub.entered).await;
         let a = tokio::spawn(async move { a.write(&seen.request("e1", "T1", "a-1")).await });
         until_waiting(&core, 0, 1).await;
-        let tag = tokio::spawn(async move { b.place_tag(&place("e1", &["T1"])).await });
+        let tag = tokio::spawn(async move {
+            b.place_tag(
+                &place("e1", &["T1"]),
+                &scada_server::TagOperator::Unauthenticated,
+            )
+            .await
+        });
         until_waiting(&core, 1, 1).await;
 
         hub.release();
@@ -128,7 +134,13 @@ async fn acceptance_2_a_tag_is_not_established_while_a_waits_just_before_the_hub
         };
         // A holds the gate after its record, reading the Hub's id.
         until(&hub.id_entered).await;
-        let mut tag = tokio::spawn(async move { b.place_tag(&place("e1", &["T1"])).await });
+        let mut tag = tokio::spawn(async move {
+            b.place_tag(
+                &place("e1", &["T1"]),
+                &scada_server::TagOperator::Unauthenticated,
+            )
+            .await
+        });
         until_waiting(&core, 1, 0).await;
         assert!(
             tokio::time::timeout(Duration::from_millis(200), &mut tag)
@@ -174,7 +186,13 @@ async fn acceptance_3_a_tag_goes_after_the_write_in_flight_and_before_the_waitin
             tokio::spawn(async move { b.write(&seen.request("e1", "T1", "b-1")).await })
         };
         until_waiting(&core, 0, 1).await;
-        let c = tokio::spawn(async move { a.place_tag(&place("e1", &["T1"])).await });
+        let c = tokio::spawn(async move {
+            a.place_tag(
+                &place("e1", &["T1"]),
+                &scada_server::TagOperator::Unauthenticated,
+            )
+            .await
+        });
         until_waiting(&core, 1, 1).await;
 
         let held_since = tokio::time::Instant::now();
@@ -213,9 +231,21 @@ async fn acceptance_4_tags_from_two_terminals_are_established_in_the_order_they_
         });
         until(&hub.entered).await;
 
-        let c1 = tokio::spawn(async move { a.place_tag(&place("e1", &[])).await });
+        let c1 = tokio::spawn(async move {
+            a.place_tag(
+                &place("e1", &[]),
+                &scada_server::TagOperator::Unauthenticated,
+            )
+            .await
+        });
         until_waiting(&core, 1, 0).await;
-        let mut c2 = tokio::spawn(async move { b.place_tag(&place("e2", &[])).await });
+        let mut c2 = tokio::spawn(async move {
+            b.place_tag(
+                &place("e2", &[]),
+                &scada_server::TagOperator::Unauthenticated,
+            )
+            .await
+        });
         until_waiting(&core, 2, 0).await;
         // C2 is not established until it is answered.
         assert!(

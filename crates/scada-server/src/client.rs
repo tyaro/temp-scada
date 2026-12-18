@@ -25,8 +25,9 @@ use crate::error::{ErrorBody, ErrorCode, ServerError};
 use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
 use crate::relay::{relay_write, WriteRequest, WriteResult};
 use crate::tagout::{
-    Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck,
+    Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, TagUser, WriteCheck,
 };
+use crate::tagout_access::{TagOperator, TagTurn};
 use crate::values::{self, ValuesMessage, ValuesRequest, ValuesSession};
 
 /// What a terminal can ask of the server. Implemented in process
@@ -48,16 +49,21 @@ pub trait ServerClient: Send + Sync {
     fn tags(&self) -> impl Future<Output = Result<TagList, ServerError>> + Send;
 
     /// `POST /api/v1/tagout/place`. The server records this terminal by its
-    /// own name for it (the embedded terminal, or the registered name).
+    /// own name for it (the embedded terminal, or the registered name), and
+    /// the user `operator` names (design `tagout-operator-identity.md` §4):
+    /// in process, the host's user; over HTTP, the proof or the statement
+    /// the server checks.
     fn place_tag(
         &self,
         request: &PlaceTag,
+        operator: &TagOperator,
     ) -> impl Future<Output = Result<EquipmentTag, ServerError>> + Send;
 
-    /// `POST /api/v1/tagout/remove`.
+    /// `POST /api/v1/tagout/remove`, as [`Self::place_tag`].
     fn remove_tag(
         &self,
         request: &RemoveTag,
+        operator: &TagOperator,
     ) -> impl Future<Output = Result<EquipmentTag, ServerError>> + Send;
 
     /// `POST /api/v1/tagout/check`: may this write be sent?
@@ -206,6 +212,26 @@ impl InProcessClient {
     pub(crate) fn new(shared: Arc<Shared>) -> Self {
         Self { shared }
     }
+
+    /// The write gate for one tag operation of the server's terminal (design
+    /// `tagout-operator-identity.md` §4): the host checks its user again
+    /// once it holds it, then records with the turn.
+    pub async fn tag_turn(&self) -> Result<TagTurn, ServerError> {
+        self.shared.tag_turn_of(Caller::Embedded).await
+    }
+}
+
+/// The user of an in-process tag operation: the host's, or nobody logged
+/// in. A shared terminal's proof or statement is for HTTP only.
+fn in_process_user(operator: &TagOperator) -> Result<TagUser, ServerError> {
+    match operator {
+        TagOperator::Unauthenticated => Ok(TagUser::unauthenticated()),
+        TagOperator::Host(user) => Ok(user.clone()),
+        TagOperator::Desktop(_) | TagOperator::Claimed(_) => Err(ServerError::new(
+            ErrorCode::InvalidRequest,
+            "a shared terminal's user is not accepted in process",
+        )),
+    }
 }
 
 impl ServerClient for InProcessClient {
@@ -225,14 +251,26 @@ impl ServerClient for InProcessClient {
         wire_result(self.shared.tag_list())
     }
 
-    async fn place_tag(&self, request: &PlaceTag) -> Result<EquipmentTag, ServerError> {
+    async fn place_tag(
+        &self,
+        request: &PlaceTag,
+        operator: &TagOperator,
+    ) -> Result<EquipmentTag, ServerError> {
         let request = through_wire(request)?;
-        wire_result(self.shared.place_tag(&Caller::Embedded, &request).await)
+        let user = in_process_user(operator)?;
+        let turn = self.shared.tag_turn_of(Caller::Embedded).await;
+        wire_result(turn.and_then(|turn| turn.place(&request, &user)))
     }
 
-    async fn remove_tag(&self, request: &RemoveTag) -> Result<EquipmentTag, ServerError> {
+    async fn remove_tag(
+        &self,
+        request: &RemoveTag,
+        operator: &TagOperator,
+    ) -> Result<EquipmentTag, ServerError> {
         let request = through_wire(request)?;
-        wire_result(self.shared.remove_tag(&Caller::Embedded, &request).await)
+        let user = in_process_user(operator)?;
+        let turn = self.shared.tag_turn_of(Caller::Embedded).await;
+        wire_result(turn.and_then(|turn| turn.remove(&request, &user)))
     }
 
     async fn check_write(&self, request: &CheckWrite) -> Result<WriteCheck, ServerError> {
