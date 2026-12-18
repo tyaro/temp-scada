@@ -495,6 +495,21 @@ describe("フロー図のサンプル（#305 L3）", () => {
     ).toHaveLength(4);
     expect(objects.filter((o) => o.shape.type === "text")).toHaveLength(0);
     expect(objects.filter((o) => o.shape.type === "polyline")).toHaveLength(15);
+    // #598 S5: 「バーナ 点火」の箱の文字だけが、塗りと別の状態のタグで文言と色を替える。
+    const stated = objects.filter(
+      (o) =>
+        "label" in o.shape &&
+        typeof o.shape.label === "object" &&
+        "stateDisplay" in o.shape.label,
+    );
+    expect(stated.map((o) => o.name)).toEqual(["工程 バーナ 点火"]);
+    expect(stated[0].shape).toMatchObject({
+      binding: { externalName: "PLC01.Step.Ignition" },
+      label: {
+        binding: { externalName: "PLC01.Burner.Status" },
+        stateDisplay: { source: "value" },
+      },
+    });
   });
   // #306 E2: 15 本の矢印は両端とも図形の anchor へ接続済みで、箱を動かすと離れない。
   it("矢印は両端とも図形へ接続し、箱を動かすと前後の矢印が追従する", () => {

@@ -15,8 +15,13 @@ import {
 // フロー図のサンプル（#305 L3）: 工程の箱 10・ひし形 3・手入力の箱 1・端子 2 を、Text を別に置かずに文言つきで描く。
 const objects = sample.screens[0].objects;
 const shapes = objects.filter((o) => o.shape.type !== "polyline");
-const firstLine = (o: (typeof shapes)[number]) =>
-  (o.shape as { label: { text: string } }).label.text.split("\n")[0];
+// #598 S5: 「バーナ 点火」の箱の文字は状態のタグを持つ。編集を押さない初期の画面では読取が
+// 届かないので、元の文言でなく理由の文字（未接続）を出す。
+const firstLine = (o: (typeof shapes)[number]) => {
+  const label = (o.shape as { label: { text: string; stateDisplay?: unknown } })
+    .label;
+  return label.stateDisplay ? "-- · 未接続" : label.text.split("\n")[0];
+};
 
 for (const theme of ["light", "dark"] as const)
   test(`flow sample draws every label without separate Text objects in ${theme}`, async ({
