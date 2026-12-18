@@ -556,3 +556,75 @@ async fn without_the_shared_identity_a_terminal_revoked_while_waiting_changes_no
     assert_eq!(code(answer), ErrorCode::UnknownTerminal);
     assert!(site.core.tags().unwrap().tags.is_empty());
 }
+
+#[tokio::test]
+async fn a_refusal_after_the_proof_matched_records_the_verified_user() {
+    let profile = TempProfile::new();
+    let site = site(&profile, true).await;
+    // The proof matches, the permission is missing: the row names the user.
+    site.people.change("op", |p| p.operate = false);
+    let op = TagOperator::Desktop(site.login("op").await);
+    let refused = site.ca.place_tag(&place("e1"), &op).await;
+    assert_eq!(code(refused), ErrorCode::AlarmPermissionDenied);
+    let row = site.last();
+    assert_eq!(row.kind, TagEventKind::Refused);
+    assert_eq!(row.user, "運転員");
+    assert_eq!(row.user_source, TagUserSource::Verified);
+    let refused_id = row.user_id.clone().expect("the verified user's id");
+    // The same id as the user's own placement.
+    site.people.change("op", |p| p.operate = true);
+    let tag = site.ca.place_tag(&place("e1"), &op).await.unwrap();
+    assert_eq!(tag.placed_by_id, Some(refused_id));
+    // A proof that does not match: nobody logged in.
+    let (_, _) = site
+        .raw(
+            "/api/v1/tagout/place",
+            serde_json::to_value(place("e2")).unwrap(),
+            Some("desktop_unknown"),
+        )
+        .await;
+    let row = site.last();
+    assert_eq!(row.kind, TagEventKind::Refused);
+    assert_eq!(row.user_source, TagUserSource::None);
+    assert_eq!(row.user_id, None);
+}
+
+#[tokio::test]
+async fn a_second_check_records_the_user_only_when_the_same_proof_still_matches() {
+    type Change = fn(&Site);
+    let cases: [(&str, Change, TagUserSource); 3] = [
+        // The same person, the permission revoked while waiting.
+        (
+            "revoked permission",
+            |site| site.people.change("op", |p| p.operate = false),
+            TagUserSource::Verified,
+        ),
+        // Logged out: no proof now.
+        (
+            "logout",
+            |site| site.people.people.lock().unwrap().clear(),
+            TagUserSource::None,
+        ),
+        // Another person behind the proof: neither is known to be asking.
+        (
+            "another user",
+            |site| site.people.change("op", |p| p.sub = "uid-other".into()),
+            TagUserSource::None,
+        ),
+    ];
+    for (name, change, source) in cases {
+        let profile = TempProfile::new();
+        let site = site(&profile, true).await;
+        let handle = site.login("op").await;
+        let answer = waiting_tag(&site, TagOperator::Desktop(handle), || change(&site)).await;
+        assert!(answer.is_err(), "{name}");
+        let row = site.last();
+        assert_eq!(row.kind, TagEventKind::Refused, "{name}");
+        assert_eq!(row.user_source, source, "{name}");
+        assert_eq!(
+            row.user_id.is_some(),
+            source == TagUserSource::Verified,
+            "{name}"
+        );
+    }
+}

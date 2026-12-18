@@ -342,8 +342,13 @@ impl ServerClient for HttpClient {
         request: &PlaceTag,
         operator: &TagOperator,
     ) -> Result<EquipmentTag, ServerError> {
-        self.tag_change(self.url(TAGOUT_PLACE_PATH), request, operator)
-            .await
+        self.tag_change(
+            self.url(TAGOUT_PLACE_PATH),
+            request,
+            operator,
+            std::future::ready(Ok(())),
+        )
+        .await
     }
 
     async fn remove_tag(
@@ -351,8 +356,13 @@ impl ServerClient for HttpClient {
         request: &RemoveTag,
         operator: &TagOperator,
     ) -> Result<EquipmentTag, ServerError> {
-        self.tag_change(self.url(TAGOUT_REMOVE_PATH), request, operator)
-            .await
+        self.tag_change(
+            self.url(TAGOUT_REMOVE_PATH),
+            request,
+            operator,
+            std::future::ready(Ok(())),
+        )
+        .await
     }
 
     async fn check_write(&self, request: &CheckWrite) -> Result<WriteCheck, ServerError> {
@@ -467,11 +477,43 @@ impl HttpClient {
     /// (#315 T2b, #506 owner): the write's limit, so the 10 s limit does
     /// not run out first. A longer wait settles nothing: past it the
     /// change is still `unreachable` (result unknown).
-    async fn tag_change<B: Serialize>(
+    /// Places a tag as [`ServerClient::place_tag`], started only once
+    /// `start` answers (design `tagout-operator-identity.md` §4 2).
+    ///
+    /// `start` is awaited just before the request is handed to the
+    /// connection, after the server's identity was checked; its guard (the
+    /// terminal's auth lock, say) is held until the request has been handed
+    /// over and released before the answer is awaited. A refusal of `start`
+    /// sends nothing. So a change the guard orders (a logout) is either
+    /// before the decision, and nothing is sent, or after the send started.
+    pub async fn place_tag_started<G>(
+        &self,
+        request: &PlaceTag,
+        operator: &TagOperator,
+        start: impl std::future::Future<Output = Result<G, ServerError>>,
+    ) -> Result<EquipmentTag, ServerError> {
+        self.tag_change(self.url(TAGOUT_PLACE_PATH), request, operator, start)
+            .await
+    }
+
+    /// Removes a tag as [`ServerClient::remove_tag`], started only once
+    /// `start` answers ([`Self::place_tag_started`]).
+    pub async fn remove_tag_started<G>(
+        &self,
+        request: &RemoveTag,
+        operator: &TagOperator,
+        start: impl std::future::Future<Output = Result<G, ServerError>>,
+    ) -> Result<EquipmentTag, ServerError> {
+        self.tag_change(self.url(TAGOUT_REMOVE_PATH), request, operator, start)
+            .await
+    }
+
+    async fn tag_change<B: Serialize, G>(
         &self,
         url: Url,
         request: &B,
         operator: &TagOperator,
+        start: impl std::future::Future<Output = Result<G, ServerError>>,
     ) -> Result<EquipmentTag, ServerError> {
         let key = self.key.as_ref().ok_or_else(unknown_terminal)?;
         let mut body = serde_json::to_value(request)
@@ -500,11 +542,21 @@ impl HttpClient {
             if let Some(header) = header {
                 builder = builder.header(desktop::HEADER, header);
             }
-            let response = builder
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| self.send_error(e))?;
+            let builder = builder.json(&body);
+            // The decision to send and the hand-over to the connection
+            // under `start`'s guard; the answer awaited without it.
+            let guard = start.await?;
+            let mut sending = std::pin::pin!(builder.send());
+            let first = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(std::future::Future::poll(sending.as_mut(), cx))
+            })
+            .await;
+            drop(guard);
+            let response = match first {
+                std::task::Poll::Ready(response) => response,
+                std::task::Poll::Pending => sending.await,
+            }
+            .map_err(|e| self.send_error(e))?;
             read_json(response).await
         })
         .await

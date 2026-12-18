@@ -25,7 +25,7 @@ use super::*;
 /// The LAN listener of the fixture's core, for shared terminals.
 pub(super) struct Lan {
     _listener: LanListener,
-    target: SharedTarget,
+    pub(super) target: SharedTarget,
 }
 
 impl Lan {
@@ -53,6 +53,18 @@ impl Lan {
     /// A shared terminal registered as `name` by a pairing (段階 3:
     /// approved on the server, confirmed on the terminal), holding its key.
     pub(super) async fn terminal(&self, server: &ServerCore, name: &str) -> TerminalClient {
+        let url = self.target.url.clone();
+        self.terminal_through(server, name, &url).await
+    }
+
+    /// [`Self::terminal`], its requests sent to `url` (a proxy in front of
+    /// the listener).
+    pub(super) async fn terminal_through(
+        &self,
+        server: &ServerCore,
+        name: &str,
+        url: &str,
+    ) -> TerminalClient {
         let clock: scada_server::PairingClock = std::sync::Arc::new(std::time::Instant::now);
         let mut pairing = scada_server::TerminalPairing::start(&self.target.url, name, clock())
             .await
@@ -65,7 +77,11 @@ impl Lan {
             .await
             .expect("registered")
             .terminal_key;
-        let client = HttpClient::new(&self.target).unwrap();
+        let target = SharedTarget {
+            url: url.to_owned(),
+            ..self.target.clone()
+        };
+        let client = HttpClient::new(&target).unwrap();
         TerminalClient::Shared(client.with_key(key))
     }
 }

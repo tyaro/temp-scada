@@ -209,3 +209,127 @@ async fn a_shared_terminal_states_its_user_to_a_server_without_the_shared_identi
         .placed_by_user()
         .is_same_person(&TagUser::local("op", id)));
 }
+
+#[tokio::test]
+async fn an_auth_lock_held_past_the_bound_refuses_the_tag_and_frees_the_write_gate() {
+    let fx = Fixture::new().await;
+    fx.transition().await;
+    fx.add_operator("op", Role::Viewer, true).await;
+    fx.login_as("op").await;
+    // Another caller holds the write gate; the tag waits for it.
+    let held = fx.server.tag_turn(&Caller::Embedded).await.unwrap();
+    let client = fx.embedded();
+    let auth = fx.auth.clone();
+    let waiting = tokio::spawn(async move { change_tag(Some(&auth), &client, place()).await });
+    let server = &fx.server;
+    let queued = |tags: usize| async move {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while server.write_gate_waiting() != (tags, 0) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap()
+    };
+    queued(1).await;
+    // An auth change holds the transition lock (waiting for its database,
+    // say), and a later caller waits for the write gate behind the tag.
+    let lock = fx.auth.gate().await;
+    let later = fx.server.client();
+    let next = tokio::spawn(async move { later.tag_turn().await.map(drop) });
+    queued(2).await;
+    drop(held);
+    // The tag has the gate and waits for the lock: past the bound, it is
+    // refused without changing anything, and the gate passes on.
+    tokio::time::pause();
+    tokio::time::advance(scada_server::TAG_CHECK_BOUND + Duration::from_millis(1)).await;
+    let refused = tokio::time::timeout(Duration::from_secs(30), waiting)
+        .await
+        .expect("refused within the bound")
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::AuthUnavailable);
+    next.await
+        .unwrap()
+        .expect("the later caller has the write gate");
+    tokio::time::resume();
+    drop(lock);
+    assert!(fx.server.tags().unwrap().tags.is_empty());
+    assert_eq!(fx.tag_rows(), 0);
+}
+
+/// A TCP proxy in front of `upstream` whose answers to the terminal are
+/// held until `release` is set (the server's answer to the identity check,
+/// say, before the tag request is sent).
+async fn holding_proxy(upstream: &str) -> (String, tokio::sync::watch::Sender<bool>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let upstream = url::Url::parse(upstream).unwrap();
+    let to = format!(
+        "{}:{}",
+        upstream.host_str().unwrap(),
+        upstream.port().unwrap()
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut url = upstream.clone();
+    url.set_port(Some(listener.local_addr().unwrap().port()))
+        .unwrap();
+    let (release, released) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        while let Ok((inbound, _)) = listener.accept().await {
+            let outbound = tokio::net::TcpStream::connect(&to).await.unwrap();
+            let (mut in_read, mut in_write) = inbound.into_split();
+            let (mut out_read, mut out_write) = outbound.into_split();
+            tokio::spawn(async move { tokio::io::copy(&mut in_read, &mut out_write).await });
+            let mut released = released.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16 * 1024];
+                loop {
+                    let n = match out_read.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
+                    if released.wait_for(|r| *r).await.is_err() {
+                        break;
+                    }
+                    if in_write.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    (url.to_string(), release)
+}
+
+#[tokio::test]
+async fn a_logout_before_a_shared_terminal_starts_the_send_sends_nothing() {
+    let fx = Fixture::new().await;
+    let lan = Lan::bind(&fx.server).await;
+    let (url, release) = holding_proxy(&lan.target.url).await;
+    let shared = lan.terminal_through(&fx.server, "B 端末", &url).await;
+    fx.transition().await;
+    fx.add_operator("op", Role::Viewer, true).await;
+    fx.login_as("op").await;
+    let rows = fx.tag_rows();
+    // Admitted and checked again; the terminal then waits for its server's
+    // answer before the tag request is sent.
+    let client = shared.clone();
+    let auth = fx.auth.clone();
+    let sending = tokio::spawn(async move { change_tag(Some(&auth), &client, place()).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // A logout under the transition lock before the send starts.
+    {
+        let _lock = fx.auth.gate().await;
+        fx.auth.auth().logout().await;
+    }
+    release.send_replace(true);
+    let refused = tokio::time::timeout(Duration::from_secs(10), sending)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::AlarmSessionExpired);
+    // The server never saw it: no tag, no refusal row.
+    assert!(fx.server.tags().unwrap().tags.is_empty());
+    assert_eq!(fx.tag_rows(), rows);
+}

@@ -17,13 +17,18 @@
 //!   waited for outside the auth's transition lock ([`scada_server::TagTurn`]);
 //!   then, under the transition lock, the same phase, session, role and
 //!   permission checked again and the change recorded before the lock is
-//!   released. The lock order is the server's host, the write gate, the
+//!   released. Taking the lock and the check again share one
+//!   [`TAG_CHECK_BOUND`]: an auth change holding the lock longer refuses
+//!   the tag (`auth_unavailable`) and releases the write gate. The lock order is the server's host, the write gate, the
 //!   auth; the writes release the auth's lock before they wait for the gate,
 //!   so the order is never reversed.
 //! - A shared terminal: the check at the entry, the same checked again
-//!   under the transition lock, and the request started there (the proof in
+//!   under the transition lock just before the request is handed to the
+//!   connection, and the lock held until it has been (the proof in
 //!   `X-Scada-Desktop`, or the statement of the user when its server has no
-//!   shared identity) without waiting for the answer under the lock. The
+//!   shared identity), never while the answer is awaited. A logout is
+//!   either before the check again (nothing sent) or after the send
+//!   started. The
 //!   server checks the proof again under its gate; a statement it cannot
 //!   check (a logout here after the send is not seen there).
 use scada_server::{
@@ -32,7 +37,7 @@ use scada_server::{
 };
 
 use crate::auth::{CurrentSession, DesktopSession};
-use crate::auth_phase::{AuthHost, AuthPhase};
+use crate::auth_phase::{AuthHost, AuthPhase, PhaseGuard};
 
 /// A tag operation of the terminal.
 #[derive(Debug, Clone)]
@@ -65,8 +70,12 @@ pub async fn change_tag(
             // Waited for outside the transition lock: the write holding the
             // gate may wait for its Hub.
             let turn = in_process.tag_turn().await?;
-            let gate = auth.gate().await;
-            bounded(recheck(gate.phase(), auth, &admitted)).await?;
+            // The transition lock and the check again within one bound: an
+            // auth change holding the lock while it waits for its database
+            // or credentials must not hold the write gate past it. Out of
+            // time, nothing is changed and the gate is released with
+            // `turn` (`auth_unavailable`).
+            let gate = locked(auth, &admitted).await?;
             let user = match &operator {
                 TagOperator::Host(user) => user.clone(),
                 _ => TagUser::unauthenticated(),
@@ -78,26 +87,36 @@ pub async fn change_tag(
             drop(gate);
             done
         }
-        TerminalClient::Shared(_) => {
-            let gate = auth.gate().await;
-            bounded(recheck(gate.phase(), auth, &admitted)).await?;
-            let client = client.clone();
-            // Started under the lock, answered outside it.
-            let sending = tokio::spawn(async move {
-                match change {
-                    TagChange::Place(request) => client.place_tag(&request, &operator).await,
-                    TagChange::Remove(request) => client.remove_tag(&request, &operator).await,
+        TerminalClient::Shared(http) => {
+            // The lock taken and the check made again just before the
+            // request is handed to the connection, held until it has been
+            // (a logout either refuses the send or comes after it started),
+            // and released before the answer is awaited.
+            let start = locked(auth, &admitted);
+            match &change {
+                TagChange::Place(request) => {
+                    http.place_tag_started(request, &operator, start).await
                 }
-            });
-            drop(gate);
-            sending.await.unwrap_or_else(|_| {
-                Err(ServerError::new(
-                    ErrorCode::Unreachable,
-                    "the tag request stopped unexpectedly; whether it was recorded is unknown",
-                ))
-            })
+                TagChange::Remove(request) => {
+                    http.remove_tag_started(request, &operator, start).await
+                }
+            }
         }
     }
+}
+
+/// The transition lock taken and the admitted user checked again under it,
+/// both within [`TAG_CHECK_BOUND`]; the lock is returned held.
+async fn locked<'a>(
+    auth: &'a AuthHost,
+    admitted: &Admitted,
+) -> Result<PhaseGuard<'a>, ServerError> {
+    bounded(async {
+        let gate = auth.gate().await;
+        recheck(gate.phase(), auth, admitted).await?;
+        Ok(gate)
+    })
+    .await
 }
 
 /// The checks of the entry: the phase, then in operation the session and
