@@ -405,8 +405,8 @@ dependencies = [
 
 [[package]]
 name = "banto-admin-services"
-version = "13.0.0"
-source = "git+https://github.com/tyaro/banto.git?rev=d7b9e2c402e4c1ad2007485f76913769d1c91d8b#d7b9e2c402e4c1ad2007485f76913769d1c91d8b"
+version = "14.0.0"
+source = "git+https://github.com/tyaro/banto.git?rev=22da88a61624b12b0f8b2814b4ef4b5e315a47d0#22da88a61624b12b0f8b2814b4ef4b5e315a47d0"
 dependencies = [
  "argon2",
  "banto-core",
@@ -423,8 +423,8 @@ dependencies = [
 
 [[package]]
 name = "banto-core"
-version = "13.0.0"
-source = "git+https://github.com/tyaro/banto.git?rev=d7b9e2c402e4c1ad2007485f76913769d1c91d8b#d7b9e2c402e4c1ad2007485f76913769d1c91d8b"
+version = "14.0.0"
+source = "git+https://github.com/tyaro/banto.git?rev=22da88a61624b12b0f8b2814b4ef4b5e315a47d0#22da88a61624b12b0f8b2814b4ef4b5e315a47d0"
 dependencies = [
  "chrono",
  "serde",
@@ -447,8 +447,8 @@ dependencies = [
 
 [[package]]
 name = "banto-identity"
-version = "13.0.0"
-source = "git+https://github.com/tyaro/banto.git?rev=d7b9e2c402e4c1ad2007485f76913769d1c91d8b#d7b9e2c402e4c1ad2007485f76913769d1c91d8b"
+version = "14.0.0"
+source = "git+https://github.com/tyaro/banto.git?rev=22da88a61624b12b0f8b2814b4ef4b5e315a47d0#22da88a61624b12b0f8b2814b4ef4b5e315a47d0"
 dependencies = [
  "ed25519-dalek",
  "serde",
@@ -481,8 +481,8 @@ dependencies = [
 
 [[package]]
 name = "banto-server"
-version = "13.0.0"
-source = "git+https://github.com/tyaro/banto.git?rev=d7b9e2c402e4c1ad2007485f76913769d1c91d8b#d7b9e2c402e4c1ad2007485f76913769d1c91d8b"
+version = "14.0.0"
+source = "git+https://github.com/tyaro/banto.git?rev=22da88a61624b12b0f8b2814b4ef4b5e315a47d0#22da88a61624b12b0f8b2814b4ef4b5e315a47d0"
 dependencies = [
  "async-stream",
  "axum",
@@ -491,7 +491,7 @@ dependencies = [
  "banto-identity",
  "banto-storage",
  "futures-util",
- "if-addrs 0.13.4",
+ "if-addrs 0.16.0",
  "serde",
  "serde_json",
  "tokio",
@@ -501,8 +501,8 @@ dependencies = [
 
 [[package]]
 name = "banto-storage"
-version = "13.0.0"
-source = "git+https://github.com/tyaro/banto.git?rev=d7b9e2c402e4c1ad2007485f76913769d1c91d8b#d7b9e2c402e4c1ad2007485f76913769d1c91d8b"
+version = "14.0.0"
+source = "git+https://github.com/tyaro/banto.git?rev=22da88a61624b12b0f8b2814b4ef4b5e315a47d0#22da88a61624b12b0f8b2814b4ef4b5e315a47d0"
 dependencies = [
  "banto-core",
  "serde_json",
@@ -2409,19 +2409,19 @@ dependencies = [
 
 [[package]]
 name = "if-addrs"
-version = "0.13.4"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69b2eeee38fef3aa9b4cc5f1beea8a2444fc00e7377cafae396de3f5c2065e24"
+checksum = "c0a05c691e1fae256cf7013d99dad472dc52d5543322761f83ec8d47eab40d2b"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "if-addrs"
-version = "0.15.0"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0a05c691e1fae256cf7013d99dad472dc52d5543322761f83ec8d47eab40d2b"
+checksum = "66e27d2dfde140aa27f47efd755d684f7149e8144084b1ccca0c09870b1fca05"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -6337,15 +6337,6 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
-dependencies = [
- "windows-targets 0.52.6",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.59.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets 0.52.6",
 ]

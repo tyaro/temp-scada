@@ -70,7 +70,7 @@ macOS のプライバシー制限により、headless Chrome から `~/Documents
 
 ## Banto 基盤
 
-**Banto v13.0.0** を git サブディレクトリ依存で利用します。`pnpm-lock.yaml` は参照先コミット `d7b9e2c402e4c1ad2007485f76913769d1c91d8b` を固定しています。
+**Banto v14.0.0** を git サブディレクトリ依存で利用します。`pnpm-lock.yaml` は参照先コミット `22da88a61624b12b0f8b2814b4ef4b5e315a47d0` を固定しています。
 
 - `@banto/admin-core`: 起動時の `initBanto`、通知の接続、ローカル UI 設定の保存。
 - `@banto/theme`: アプリ外枠のカラートークン、ダーク / ライト / OS 連動。

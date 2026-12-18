@@ -542,7 +542,7 @@ DB format 2へ明示更新し、format 1や版不一致は自動変更せず拒�
 
 | 項目       | 現在の契約                                                                                                                              |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| アプリ基盤 | Banto v13.0.0（Rust・画面のパッケージ）を固定。Svelte 5／TypeScript／Vite。共通認証は I8 の ACK で対応                                  |
+| アプリ基盤 | Banto v14.0.0（Rust・画面のパッケージ）を固定。Svelte 5／TypeScript／Vite。共通認証は I8 の ACK で対応                                  |
 | Project    | `schemaVersion`／`minRuntimeVersion`は**0.36.0**。TS／Rustで共通JSON Schemaと参照・幾何・予算の意味検証                                 |
 | 保存       | 資産なしはJSON。PNG／JPEG原本付きは最小`.bantoscada` ZIP（`banto-scada.image-project` profile 1）。設計上の正式directory／ZIP全体は後続 |
 | 旧形式     | 0.1.0のみ既存の検証付き読込経路で現行へ移行。0.2.0〜0.34.0や未知の形式は拒否。リリース前の互換性を保証しない                            |
@@ -551,6 +551,8 @@ DB format 2へ明示更新し、format 1や版不一致は自動変更せず拒�
 | 共有SDK    | industrialの固定revを使う読取投影とモックHub検証。PLC直接接続・SDKや式評価の複製はしない                                                |
 
 2026-12-04に続けてBanto v11.1.0へ更新した（minor、APIの削除・改名とmigrationなし）。追加の`sharePanelSession`・dock-svelteのcaps `popOut`は使わず、`banto-tauri-panel`とテンプレートの添付は使っていないので該当しない。既定のフォントスタックに日本語のフォント（Yu Gothic UIなど）が足されたので、Banto の既定の字体を使う画面の見た目が変わりうる（SCADAのe2eは画像の比較をしていない）。Cargo.lockはBantoの3 crateの行だけを書き換えた（`cargo update -p`はwindows-sysの選び直しまで動かしたので使わない）。コード変更なし。型検査・cargo check（ワークスペースとsrc-tauri）・単体11826件・scada-host 411件。実WebView2は未確認。
+
+2026-12-18にBanto v13.0.0からv14.0.0へ更新した（v13.1.0・v13.1.1・v13.2.0を含む）。v14のmajorの理由の2点（表のグループ化の空のキー `EMPTY_GROUP_KEY`、`MessageOverrideList` の項目の追加）は、このアプリが`@banto/grid-svelte`も`message_overrides`も使っていないので該当しない。v13.2・v14の画面の文言の変更と表示言語の追加（テンプレートの配線とmigration 0018・0019）は取り込まない。認証DBのmigrationは`crates/scada-host/migrations-sqlite/`の写しだけを適用するので、認証DBは変わらない。Cargo.lockは、Bantoの5 crateの行と、`banto-server`が上げた`if-addrs`（0.13→0.16。不要になった0.13とwindows-sys 0.59を外した）だけが変わった。
 
 2026-12-12にBanto v11.6.0からv13.0.0へ更新した。v12で追加されたSQLiteの移行SQL 0017を取り込み、アカウントによる操作の監査ログに `account_uid` を `actor_uid` として保存する。既存行・ログイン失敗・ログイン不要時のローカル操作はNULLのまま。v13で保存手順が変わる共通利用者管理への参加は行わず、従来のローカル認証を維持する。
 

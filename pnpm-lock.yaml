@@ -24,20 +24,20 @@ importers:
         specifier: github:tyaro/banto-industrial#trend-v0.3.0&path:packages/trend
         version: https://codeload.github.com/tyaro/banto-industrial/tar.gz/994e35c1b5a1a4051f7e6cbdde2e2dd6d1996dad#path:packages/trend(svelte@5.57.2)
       '@banto/admin-core':
-        specifier: github:tyaro/banto#v13.0.0&path:packages/admin-core
-        version: https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b#path:packages/admin-core
+        specifier: github:tyaro/banto#v14.0.0&path:packages/admin-core
+        version: https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0#path:packages/admin-core
       '@banto/dock-svelte':
-        specifier: github:tyaro/banto#v13.0.0&path:packages/dock-svelte
-        version: https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b#path:packages/dock-svelte
+        specifier: github:tyaro/banto#v14.0.0&path:packages/dock-svelte
+        version: https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0#path:packages/dock-svelte
       '@banto/image-assets':
-        specifier: github:tyaro/banto#v13.0.0&path:packages/image-assets
-        version: https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b#path:packages/image-assets
+        specifier: github:tyaro/banto#v14.0.0&path:packages/image-assets
+        version: https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0#path:packages/image-assets
       '@banto/theme':
-        specifier: github:tyaro/banto#v13.0.0&path:packages/theme
-        version: https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b#path:packages/theme
+        specifier: github:tyaro/banto#v14.0.0&path:packages/theme
+        version: https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0#path:packages/theme
       '@banto/ui':
-        specifier: github:tyaro/banto#v13.0.0&path:packages/ui
-        version: https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b#path:packages/ui
+        specifier: github:tyaro/banto#v14.0.0&path:packages/ui
+        version: https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0#path:packages/ui
       '@tauri-apps/api':
         specifier: ^2.12.1
         version: 2.12.4
@@ -78,29 +78,29 @@ packages:
     peerDependencies:
       svelte: ^5.57.2
 
-  '@banto/admin-core@https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b#path:packages/admin-core':
-    resolution: {path: packages/admin-core, tarball: https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b}
-    version: 13.0.0
+  '@banto/admin-core@https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0#path:packages/admin-core':
+    resolution: {path: packages/admin-core, tarball: https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0}
+    version: 14.0.0
 
   '@banto/charts@https://codeload.github.com/tyaro/banto/tar.gz/8943a02035d4d92d98607eb0367e60cbd56f660f#path:packages/charts':
     resolution: {path: packages/charts, tarball: https://codeload.github.com/tyaro/banto/tar.gz/8943a02035d4d92d98607eb0367e60cbd56f660f}
     version: 11.1.0
 
-  '@banto/dock-svelte@https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b#path:packages/dock-svelte':
-    resolution: {path: packages/dock-svelte, tarball: https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b}
-    version: 13.0.0
+  '@banto/dock-svelte@https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0#path:packages/dock-svelte':
+    resolution: {path: packages/dock-svelte, tarball: https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0}
+    version: 14.0.0
 
-  '@banto/image-assets@https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b#path:packages/image-assets':
-    resolution: {path: packages/image-assets, tarball: https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b}
-    version: 13.0.0
+  '@banto/image-assets@https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0#path:packages/image-assets':
+    resolution: {path: packages/image-assets, tarball: https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0}
+    version: 14.0.0
 
-  '@banto/theme@https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b#path:packages/theme':
-    resolution: {path: packages/theme, tarball: https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b}
-    version: 13.0.0
+  '@banto/theme@https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0#path:packages/theme':
+    resolution: {path: packages/theme, tarball: https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0}
+    version: 14.0.0
 
-  '@banto/ui@https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b#path:packages/ui':
-    resolution: {path: packages/ui, tarball: https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b}
-    version: 13.0.0
+  '@banto/ui@https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0#path:packages/ui':
+    resolution: {path: packages/ui, tarball: https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0}
+    version: 14.0.0
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -656,17 +656,17 @@ snapshots:
       '@banto/charts': https://codeload.github.com/tyaro/banto/tar.gz/8943a02035d4d92d98607eb0367e60cbd56f660f#path:packages/charts
       svelte: 5.57.2
 
-  '@banto/admin-core@https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b#path:packages/admin-core': {}
+  '@banto/admin-core@https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0#path:packages/admin-core': {}
 
   '@banto/charts@https://codeload.github.com/tyaro/banto/tar.gz/8943a02035d4d92d98607eb0367e60cbd56f660f#path:packages/charts': {}
 
-  '@banto/dock-svelte@https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b#path:packages/dock-svelte': {}
+  '@banto/dock-svelte@https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0#path:packages/dock-svelte': {}
 
-  '@banto/image-assets@https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b#path:packages/image-assets': {}
+  '@banto/image-assets@https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0#path:packages/image-assets': {}
 
-  '@banto/theme@https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b#path:packages/theme': {}
+  '@banto/theme@https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0#path:packages/theme': {}
 
-  '@banto/ui@https://codeload.github.com/tyaro/banto/tar.gz/d7b9e2c402e4c1ad2007485f76913769d1c91d8b#path:packages/ui': {}
+  '@banto/ui@https://codeload.github.com/tyaro/banto/tar.gz/22da88a61624b12b0f8b2814b4ef4b5e315a47d0#path:packages/ui': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

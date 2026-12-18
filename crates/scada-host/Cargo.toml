@@ -22,15 +22,15 @@ scada-runtime = { path = "../scada-runtime" }
 scada-server = { path = "../scada-server" }
 uuid = { version = "1", features = ["v4", "v7"] }
 getrandom = "0.3"
-# Banto v13.0.0 (tag commit). The admin services own users / settings / audit;
+# Banto v14.0.0 (tag commit). The admin services own users / settings / audit;
 # the host only re-validates the desktop session and maps roles.
-banto-admin-services = { git = "https://github.com/tyaro/banto.git", rev = "d7b9e2c402e4c1ad2007485f76913769d1c91d8b" }
-banto-core = { git = "https://github.com/tyaro/banto.git", rev = "d7b9e2c402e4c1ad2007485f76913769d1c91d8b" }
-banto-identity = { git = "https://github.com/tyaro/banto.git", rev = "d7b9e2c402e4c1ad2007485f76913769d1c91d8b" }
-banto-server = { git = "https://github.com/tyaro/banto.git", rev = "d7b9e2c402e4c1ad2007485f76913769d1c91d8b", features = ["identity"] }
+banto-admin-services = { git = "https://github.com/tyaro/banto.git", rev = "22da88a61624b12b0f8b2814b4ef4b5e315a47d0" }
+banto-core = { git = "https://github.com/tyaro/banto.git", rev = "22da88a61624b12b0f8b2814b4ef4b5e315a47d0" }
+banto-identity = { git = "https://github.com/tyaro/banto.git", rev = "22da88a61624b12b0f8b2814b4ef4b5e315a47d0" }
+banto-server = { git = "https://github.com/tyaro/banto.git", rev = "22da88a61624b12b0f8b2814b4ef4b5e315a47d0", features = ["identity"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 zeroize = "1"
-banto-storage = { git = "https://github.com/tyaro/banto.git", rev = "d7b9e2c402e4c1ad2007485f76913769d1c91d8b", features = ["sqlite"] }
+banto-storage = { git = "https://github.com/tyaro/banto.git", rev = "22da88a61624b12b0f8b2814b4ef4b5e315a47d0", features = ["sqlite"] }
 tokio.workspace = true
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
 
