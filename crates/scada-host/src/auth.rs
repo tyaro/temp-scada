@@ -88,6 +88,19 @@ impl DesktopSession {
             Self::AuthDisabledLocal(_) => RecordingPrincipal::auth_disabled_local(),
         }
     }
+
+    /// The user a tag operation records (design `tagout-operator-identity.md`
+    /// §5): bound to the shared identity or to `users.id`, never the
+    /// username alone. Auth-disabled mode is nobody logged in.
+    pub fn tag_user(&self) -> scada_server::TagUser {
+        match self {
+            Self::Shared(s) => s.tag_user(),
+            Self::Account(identity) => {
+                scada_server::TagUser::local(identity.username.clone(), identity.id)
+            }
+            Self::AuthDisabledLocal(_) => scada_server::TagUser::unauthenticated(),
+        }
+    }
 }
 
 /// A re-validated session and the slot generation it was validated under.

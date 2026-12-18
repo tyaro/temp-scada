@@ -100,7 +100,6 @@ use scada_server::{
     PairingCancel, PairingId, PairingView, PendingPairing, ServerError, ServiceId, SharedKeys,
     TagoutState, TerminalClient, TerminalId, TerminalInfo, TerminalPairings, TerminalServerState,
     TerminalServerStatus, WindowsAlarmKeys, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
-    UNAUTHENTICATED_USER,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -422,7 +421,7 @@ impl ServerHost {
     ) -> Result<(), Guarded<ServerError>> {
         let host = self.host.read().await;
         let host = host.as_ref().ok_or_else(|| guarded_host_error(self))?;
-        let user = admin.username().unwrap_or(UNAUTHENTICATED_USER);
+        let user = admin.tag_user();
         admin
             .hold(async { host.confirm_tagout_reconciled(note, user) })
             .await

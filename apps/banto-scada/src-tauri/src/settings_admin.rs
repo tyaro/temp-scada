@@ -59,9 +59,9 @@ impl<'a> SettingsAdmin<'a> {
         self.permit.stamp()
     }
 
-    /// The Admin's username; `None` when no login was needed.
-    pub(crate) fn username(&self) -> Option<&str> {
-        self.permit.username()
+    /// The Admin as the tag-out records them.
+    pub(crate) fn tag_user(&self) -> &scada_server::TagUser {
+        self.permit.tag_user()
     }
 
     /// Run the Hub change `change` while that Admin's session is still the

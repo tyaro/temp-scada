@@ -160,6 +160,9 @@ fn changing_the_server_settings_needs_an_admin_in_operation() {
     let history = invoke(&webview, "tagout_history", json!({"limit": 1})).unwrap();
     assert_eq!(history[0]["kind"], json!("reconciled"));
     assert_eq!(history[0]["user"], json!("chief"));
+    // By the account's row, not the name alone (tagout-operator-identity §5).
+    assert_eq!(history[0]["userSource"], json!("local"));
+    assert!(history[0]["userId"].is_string());
     block_on(server.stop());
 }
 

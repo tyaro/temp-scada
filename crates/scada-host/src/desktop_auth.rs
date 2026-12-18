@@ -243,6 +243,8 @@ pub struct SettingsPermit {
     resource: &'static str,
     /// The Admin's username, `None` for the login-free local Admin.
     username: Option<String>,
+    /// The Admin as a tag operation records them (a reconciliation).
+    tag_user: scada_server::TagUser,
     phase: AuthPhase,
     /// The session slot's generation: any login, logout, role or password
     /// change advances it.
@@ -254,6 +256,12 @@ impl SettingsPermit {
     /// change; `None` when no login was needed.
     pub fn username(&self) -> Option<&str> {
         self.username.as_deref()
+    }
+
+    /// The Admin as the tag-out records them: nobody logged in for the
+    /// login-free local Admin.
+    pub fn tag_user(&self) -> &scada_server::TagUser {
+        &self.tag_user
     }
 
     /// The permit as text, the same for the same session and phase of one
@@ -588,6 +596,7 @@ impl DesktopAuth {
         Ok(SettingsPermit {
             resource,
             username,
+            tag_user: current.session.tag_user(),
             phase,
             seq: current.seq,
         })

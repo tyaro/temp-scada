@@ -35,6 +35,10 @@ impl SharedSession {
     pub(crate) fn principal(&self) -> RecordingPrincipal {
         RecordingPrincipal::shared_account(self.binding)
     }
+    /// The user of a tag operation: the same binding as the owner of records.
+    pub(crate) fn tag_user(&self) -> scada_server::TagUser {
+        scada_server::TagUser::verified(self.identity.username.clone(), &self.binding)
+    }
 }
 pub(crate) enum Provider {
     Embedded(Arc<Participant>),

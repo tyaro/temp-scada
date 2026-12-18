@@ -69,7 +69,10 @@ const TAGOUT_REVISION_TMP: &str = "tagout.revision.tmp";
 /// owner). Its content is not read; an empty file is enough.
 pub const TAGOUT_RESTORE_MARKER: &str = "tagout.restore";
 const TAGOUT_RESTORE_TMP: &str = "tagout.restore.tmp";
-const SCHEMA_VERSION: i64 = 1;
+/// The schema of `tagout.db`. 2 added who the users are (design
+/// `tagout-operator-identity.md` §5); a database of 1 is moved to 2 when it
+/// opens ([`migrate_from_1`]).
+const SCHEMA_VERSION: i64 = 2;
 
 /// The longest reason of a tag or of its removal (design §6).
 pub const MAX_TAG_REASON_CHARS: usize = 200;
@@ -85,6 +88,129 @@ pub const MAX_TAG_HISTORY_ROWS: u32 = 1000;
 pub const UNAUTHENTICATED_USER: &str = "未ログイン";
 /// The terminal name recorded for the terminal that embeds the server.
 pub const EMBEDDED_TERMINAL_NAME: &str = "server の端末";
+
+/// How the user of a tag operation was established (design
+/// `tagout-operator-identity.md` §5). A peer that sends no source is read
+/// as [`TagUserSource::None`] (an older version, §6).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TagUserSource {
+    /// Nobody logged in.
+    #[default]
+    None,
+    /// A shared-identity user: proved to the server, or the shared identity
+    /// of the PC running the server.
+    Verified,
+    /// A local account of the PC running the server.
+    Local,
+    /// What a shared terminal without the shared identity stated: the server
+    /// did not check the user.
+    Claimed,
+}
+
+impl TagUserSource {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Verified => "verified",
+            Self::Local => "local",
+            Self::Claimed => "claimed",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "none" => Self::None,
+            "verified" => Self::Verified,
+            "local" => Self::Local,
+            "claimed" => Self::Claimed,
+            _ => return None,
+        })
+    }
+}
+
+/// The user of a tag operation: the name recorded and shown, and who it is.
+/// Whether two are the same person goes by the source and the id, never by
+/// the name ([`TagUser::is_same_person`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagUser {
+    name: String,
+    source: TagUserSource,
+    /// `None` exactly when the source is [`TagUserSource::None`].
+    id: Option<String>,
+}
+
+impl TagUser {
+    /// Nobody logged in ([`UNAUTHENTICATED_USER`]).
+    pub fn unauthenticated() -> Self {
+        Self {
+            name: UNAUTHENTICATED_USER.to_owned(),
+            source: TagUserSource::None,
+            id: None,
+        }
+    }
+
+    /// A shared-identity user. `binding` is the SHA-256 of the issuer id, a
+    /// zero byte and the subject, as the owners of records are named
+    /// (access policy, shared identity).
+    pub fn verified(name: impl Into<String>, binding: &[u8; 32]) -> Self {
+        Self {
+            name: name.into(),
+            source: TagUserSource::Verified,
+            id: Some(binding.iter().map(|b| format!("{b:02x}")).collect()),
+        }
+    }
+
+    /// A local account of the PC running the server, by its row id.
+    pub fn local(name: impl Into<String>, row_id: impl std::fmt::Display) -> Self {
+        Self {
+            name: name.into(),
+            source: TagUserSource::Local,
+            id: Some(row_id.to_string()),
+        }
+    }
+
+    /// The user a shared terminal stated: its registration and the row id of
+    /// the user on that terminal.
+    pub fn claimed(
+        name: impl Into<String>,
+        terminal: TerminalId,
+        row_id: impl std::fmt::Display,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            source: TagUserSource::Claimed,
+            id: Some(format!("{terminal}/{row_id}")),
+        }
+    }
+
+    /// Reads a stored or received user. A source without an id (or the
+    /// other way round) is not a user the server records.
+    fn from_parts(name: String, source: TagUserSource, id: Option<String>) -> Option<Self> {
+        ((source == TagUserSource::None) == id.is_none()).then_some(Self { name, source, id })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn source(&self) -> TagUserSource {
+        self.source
+    }
+
+    pub fn id(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
+
+    /// Whether `self` and `other` are the same person (design §5): the same
+    /// source and id. Two operations without a login count as the same (the
+    /// reason stays optional, as before); a login never matches no login,
+    /// and the names are not compared (two people may share a name, and a
+    /// name may change).
+    pub fn is_same_person(&self, other: &TagUser) -> bool {
+        self.source == other.source && self.id == other.id
+    }
+}
 
 /// Who asks: the terminal embedding the server, or a registered terminal
 /// (its id from its key).
@@ -113,13 +239,35 @@ pub struct EquipmentTag {
     pub equipment_id: String,
     /// The equipment code when placed, for display.
     pub equipment_code: String,
+    /// The name of the user who placed it ([`TagUser::name`]).
     pub placed_by: String,
+    #[serde(default)]
+    pub placed_by_source: TagUserSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placed_by_id: Option<String>,
     pub placed_at_ms: u64,
     pub placed_from: TagTerminal,
     pub reason: String,
     /// The external names the equipment's writable slots resolved to when
     /// placed, as stated by the placing terminal.
     pub targets: Vec<String>,
+}
+
+impl EquipmentTag {
+    /// The user who placed it. A source and id that do not go together (from
+    /// a peer) read as nobody logged in, which never matches a login.
+    pub fn placed_by_user(&self) -> TagUser {
+        TagUser::from_parts(
+            self.placed_by.clone(),
+            self.placed_by_source,
+            self.placed_by_id.clone(),
+        )
+        .unwrap_or_else(|| TagUser {
+            name: self.placed_by.clone(),
+            source: TagUserSource::None,
+            id: None,
+        })
+    }
 }
 
 /// Whether the tag state can be trusted for the write check.
@@ -217,7 +365,12 @@ pub struct TagEvent {
     pub kind: TagEventKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_id: Option<TagId>,
+    /// The name of the user ([`TagUser::name`]).
     pub user: String,
+    #[serde(default)]
+    pub user_source: TagUserSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<String>,
     pub phase: ServerPhase,
     pub terminal: TagTerminal,
     pub at_ms: u64,
@@ -330,14 +483,18 @@ impl Tagout {
             }
             return Ok(());
         }
-        let conn = Connection::open_with_flags(
+        let mut conn = Connection::open_with_flags(
             &path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
         .map_err(|e| corrupt("cannot open", e))?;
-        let version: i64 = conn
+        let mut version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(|e| corrupt("cannot read", e))?;
+        if version == 1 {
+            migrate_from_1(&mut conn)?;
+            version = SCHEMA_VERSION;
+        }
         if version != SCHEMA_VERSION {
             return Err(ServerError::new(
                 ErrorCode::ProfileCorrupt,
@@ -444,7 +601,7 @@ impl Tagout {
     pub(crate) fn place(
         &mut self,
         request: &PlaceTag,
-        user: &str,
+        user: &TagUser,
         phase: ServerPhase,
         terminal: &TagTerminal,
     ) -> Result<EquipmentTag, ServerError> {
@@ -478,7 +635,9 @@ impl Tagout {
             project_id: project_id.to_owned(),
             equipment_id: equipment_id.to_owned(),
             equipment_code: equipment_code.to_owned(),
-            placed_by: user.to_owned(),
+            placed_by: user.name.clone(),
+            placed_by_source: user.source,
+            placed_by_id: user.id.clone(),
             placed_at_ms: now_ms(),
             placed_from: terminal.clone(),
             reason,
@@ -487,14 +646,17 @@ impl Tagout {
         self.transaction(true, |tx| {
             tx.execute(
                 "INSERT INTO equipment_tags (id, project_id, equipment_id, equipment_code, \
-                 placed_by, placed_at_ms, placed_from, reason, targets) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 placed_by, placed_by_source, placed_by_id, placed_at_ms, placed_from, \
+                 reason, targets) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     tag.id.to_string(),
                     tag.project_id,
                     tag.equipment_id,
                     tag.equipment_code,
                     tag.placed_by,
+                    tag.placed_by_source.as_str(),
+                    tag.placed_by_id,
                     ms(tag.placed_at_ms),
                     json(&tag.placed_from),
                     tag.reason,
@@ -526,7 +688,7 @@ impl Tagout {
     pub(crate) fn remove(
         &mut self,
         request: &RemoveTag,
-        user: &str,
+        user: &TagUser,
         phase: ServerPhase,
         terminal: &TagTerminal,
     ) -> Result<EquipmentTag, ServerError> {
@@ -555,7 +717,7 @@ impl Tagout {
             );
             return Err(self.refuse(&refusal, user, phase, terminal, error));
         };
-        if tag.placed_by != user && reason.is_none() {
+        if !tag.placed_by_user().is_same_person(user) && reason.is_none() {
             return Err(invalid(
                 "a reason is required to remove a tag placed by another user",
             ));
@@ -639,7 +801,7 @@ impl Tagout {
     pub(crate) fn confirm_reconciled(
         &mut self,
         note: &str,
-        user: &str,
+        user: &TagUser,
         phase: ServerPhase,
         terminal: &TagTerminal,
     ) -> Result<(), ServerError> {
@@ -711,8 +873,8 @@ impl Tagout {
         let conn = self.conn.as_ref().ok_or_else(unavailable)?;
         let mut statement = conn
             .prepare(
-                "SELECT seq, kind, tag_id, user, phase, terminal, at_ms, project_id, \
-                 equipment_id, equipment_code, reason, refusal \
+                "SELECT seq, kind, tag_id, user, user_source, user_id, phase, terminal, at_ms, \
+                 project_id, equipment_id, equipment_code, reason, refusal \
                  FROM tag_events ORDER BY seq DESC LIMIT ?1",
             )
             .map_err(|e| corrupt("cannot read", e))?;
@@ -724,13 +886,15 @@ impl Tagout {
                     row.get::<_, Option<String>>(2)?,
                     row.get::<_, String>(3)?,
                     row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, i64>(6)?,
-                    row.get::<_, Option<String>>(7)?,
-                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, i64>(8)?,
                     row.get::<_, Option<String>>(9)?,
                     row.get::<_, Option<String>>(10)?,
                     row.get::<_, Option<String>>(11)?,
+                    row.get::<_, Option<String>>(12)?,
+                    row.get::<_, Option<String>>(13)?,
                 ))
             })
             .map_err(|e| corrupt("cannot read", e))?;
@@ -741,6 +905,8 @@ impl Tagout {
                 kind,
                 tag_id,
                 user,
+                user_source,
+                user_id,
                 phase,
                 terminal,
                 at_ms,
@@ -750,6 +916,7 @@ impl Tagout {
                 reason,
                 refusal,
             ) = row.map_err(|e| corrupt("cannot read", e))?;
+            let user = stored_user(user, &user_source, user_id)?;
             events.push(TagEvent {
                 seq,
                 kind: from_text(&kind)?,
@@ -757,7 +924,9 @@ impl Tagout {
                     .map(|t| t.parse())
                     .transpose()
                     .map_err(|_| bad_row())?,
-                user,
+                user: user.name,
+                user_source: user.source,
+                user_id: user.id,
                 phase: from_text(&phase)?,
                 terminal: serde_json::from_str(&terminal).map_err(|_| bad_row())?,
                 at_ms: u64::try_from(at_ms).unwrap_or(0),
@@ -792,7 +961,7 @@ impl Tagout {
     fn refuse(
         &mut self,
         refusal: &Refusal<'_>,
-        user: &str,
+        user: &TagUser,
         phase: ServerPhase,
         terminal: &TagTerminal,
         error: ServerError,
@@ -875,7 +1044,7 @@ fn store_revision(dir: &Path, revision: i64) -> std::io::Result<()> {
 struct EventRow<'a> {
     kind: TagEventKind,
     tag_id: Option<TagId>,
-    user: &'a str,
+    user: &'a TagUser,
     phase: ServerPhase,
     terminal: &'a TagTerminal,
     at_ms: u64,
@@ -888,13 +1057,15 @@ struct EventRow<'a> {
 
 fn insert_event(tx: &rusqlite::Transaction<'_>, row: &EventRow<'_>) -> rusqlite::Result<usize> {
     tx.execute(
-        "INSERT INTO tag_events (kind, tag_id, user, phase, terminal, at_ms, project_id, \
-         equipment_id, equipment_code, reason, refusal) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO tag_events (kind, tag_id, user, user_source, user_id, phase, terminal, \
+         at_ms, project_id, equipment_id, equipment_code, reason, refusal) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             text(&row.kind),
             row.tag_id.map(|t| t.to_string()),
-            row.user,
+            row.user.name,
+            row.user.source.as_str(),
+            row.user.id,
             text(&row.phase),
             json(row.terminal),
             ms(row.at_ms),
@@ -917,6 +1088,8 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
              equipment_id TEXT NOT NULL,
              equipment_code TEXT NOT NULL,
              placed_by TEXT NOT NULL,
+             placed_by_source TEXT NOT NULL,
+             placed_by_id TEXT,
              placed_at_ms INTEGER NOT NULL,
              placed_from TEXT NOT NULL,
              reason TEXT NOT NULL,
@@ -928,6 +1101,8 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
              kind TEXT NOT NULL,
              tag_id TEXT,
              user TEXT NOT NULL,
+             user_source TEXT NOT NULL,
+             user_id TEXT,
              phase TEXT NOT NULL,
              terminal TEXT NOT NULL,
              at_ms INTEGER NOT NULL,
@@ -944,6 +1119,49 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
     .map_err(|e| ServerError::storage("cannot create the tag-out database", e))
 }
 
+/// Moves a database of schema 1 to 2 in one transaction (design
+/// `tagout-operator-identity.md` §5): the tags placed now and the history
+/// stay, all by nobody logged in. The revision, the pending reconciliation
+/// and the restore marker are not touched. What the store reads when it
+/// opens (the revision, the pending state and the tags) is read in the same
+/// transaction before it commits (#590 owner): a move that fails, or a
+/// database whose rows cannot then be read, is left as it was (schema 1,
+/// still opened by the version before), and the store is unavailable
+/// (writes stop).
+fn migrate_from_1(conn: &mut Connection) -> Result<(), ServerError> {
+    let left = |e: &dyn std::fmt::Display| {
+        ServerError::new(
+            ErrorCode::ProfileCorrupt,
+            format!(
+                "{TAGOUT_DB} could not be moved to schema {SCHEMA_VERSION}, so it was left as it was: {e}"
+            ),
+        )
+    };
+    let tx = conn.transaction().map_err(|e| left(&e))?;
+    tx.execute_batch(&format!(
+        "ALTER TABLE equipment_tags ADD COLUMN placed_by_source TEXT NOT NULL DEFAULT 'none';
+         ALTER TABLE equipment_tags ADD COLUMN placed_by_id TEXT;
+         ALTER TABLE tag_events ADD COLUMN user_source TEXT NOT NULL DEFAULT 'none';
+         ALTER TABLE tag_events ADD COLUMN user_id TEXT;
+         PRAGMA user_version = {SCHEMA_VERSION};"
+    ))
+    .map_err(|e| left(&e))?;
+    meta(&tx, "revision")
+        .map_err(|e| left(&e.message))?
+        .and_then(|v| v.parse::<i64>().ok())
+        .ok_or_else(|| left(&"no tag-out revision"))?;
+    meta(&tx, "state").map_err(|e| left(&e.message))?;
+    load_tags(&tx).map_err(|e| left(&e.message))?;
+    tx.commit().map_err(|e| left(&e))
+}
+
+/// A user read from the database: a source the server does not know, or a
+/// source and an id that do not go together, is a corrupt row.
+fn stored_user(name: String, source: &str, id: Option<String>) -> Result<TagUser, ServerError> {
+    let source = TagUserSource::parse(source).ok_or_else(bad_row)?;
+    TagUser::from_parts(name, source, id).ok_or_else(bad_row)
+}
+
 fn meta(conn: &Connection, key: &str) -> Result<Option<String>, ServerError> {
     conn.query_row(
         "SELECT value FROM meta WHERE key = ?1",
@@ -957,8 +1175,9 @@ fn meta(conn: &Connection, key: &str) -> Result<Option<String>, ServerError> {
 fn load_tags(conn: &Connection) -> Result<Vec<EquipmentTag>, ServerError> {
     let mut statement = conn
         .prepare(
-            "SELECT id, project_id, equipment_id, equipment_code, placed_by, placed_at_ms, \
-             placed_from, reason, targets FROM equipment_tags ORDER BY placed_at_ms, id",
+            "SELECT id, project_id, equipment_id, equipment_code, placed_by, placed_by_source, \
+             placed_by_id, placed_at_ms, placed_from, reason, targets \
+             FROM equipment_tags ORDER BY placed_at_ms, id",
         )
         .map_err(|e| corrupt("cannot read", e))?;
     let rows = statement
@@ -969,23 +1188,39 @@ fn load_tags(conn: &Connection) -> Result<Vec<EquipmentTag>, ServerError> {
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, String>(4)?,
-                row.get::<_, i64>(5)?,
-                row.get::<_, String>(6)?,
-                row.get::<_, String>(7)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, i64>(7)?,
                 row.get::<_, String>(8)?,
+                row.get::<_, String>(9)?,
+                row.get::<_, String>(10)?,
             ))
         })
         .map_err(|e| corrupt("cannot read", e))?;
     let mut tags = Vec::new();
     for row in rows {
-        let (id, project_id, equipment_id, equipment_code, placed_by, at, from, reason, targets) =
-            row.map_err(|e| corrupt("cannot read", e))?;
+        let (
+            id,
+            project_id,
+            equipment_id,
+            equipment_code,
+            placed_by,
+            source,
+            user_id,
+            at,
+            from,
+            reason,
+            targets,
+        ) = row.map_err(|e| corrupt("cannot read", e))?;
+        let placed_by = stored_user(placed_by, &source, user_id)?;
         tags.push(EquipmentTag {
             id: id.parse().map_err(|_| bad_row())?,
             project_id,
             equipment_id,
             equipment_code,
-            placed_by,
+            placed_by: placed_by.name,
+            placed_by_source: placed_by.source,
+            placed_by_id: placed_by.id,
             placed_at_ms: u64::try_from(at).unwrap_or(0),
             placed_from: serde_json::from_str(&from).map_err(|_| bad_row())?,
             reason,
@@ -1147,6 +1382,10 @@ mod tests {
 
     const P: ServerPhase = ServerPhase::Commissioning;
 
+    fn user(name: &str) -> TagUser {
+        TagUser::local(name, name)
+    }
+
     fn here() -> TagTerminal {
         TagTerminal {
             id: None,
@@ -1193,7 +1432,7 @@ mod tests {
         let tag = tagout
             .place(
                 &place("p", "e1", &["PLANT.A", "PLANT.A", "PLANT.B"]),
-                "u",
+                &user("u"),
                 P,
                 &here(),
             )
@@ -1214,16 +1453,21 @@ mod tests {
         );
 
         let again = tagout
-            .place(&place("p", "e1", &[]), "u", P, &here())
+            .place(&place("p", "e1", &[]), &user("u"), P, &here())
             .unwrap_err();
         assert_eq!(again.code, ErrorCode::AlreadyTagged);
         let stale = tagout
-            .remove(&remove("p", "e1", TagId::generate()), "u", P, &here())
+            .remove(
+                &remove("p", "e1", TagId::generate()),
+                &user("u"),
+                P,
+                &here(),
+            )
             .unwrap_err();
         assert_eq!(stale.code, ErrorCode::TagChanged);
 
         tagout
-            .remove(&remove("p", "e1", tag.id), "u", P, &here())
+            .remove(&remove("p", "e1", tag.id), &user("u"), P, &here())
             .unwrap();
         assert_eq!(
             tagout.check_write("p", "e1", "PLANT.A").unwrap(),
@@ -1254,22 +1498,22 @@ mod tests {
         let empty_target = place("p", "e1", &[""]);
         let empty_id = place("p", "", &[]);
         for request in [blank, long, control, empty_target, empty_id] {
-            let error = tagout.place(&request, "u", P, &here()).unwrap_err();
+            let error = tagout.place(&request, &user("u"), P, &here()).unwrap_err();
             assert_eq!(error.code, ErrorCode::InvalidRequest, "{request:?}");
         }
         assert!(kinds(&tagout).is_empty());
 
         // Removing another user's tag needs a reason.
         let tag = tagout
-            .place(&place("p", "e1", &[]), "a", P, &here())
+            .place(&place("p", "e1", &[]), &user("a"), P, &here())
             .unwrap();
         let error = tagout
-            .remove(&remove("p", "e1", tag.id), "b", P, &here())
+            .remove(&remove("p", "e1", tag.id), &user("b"), P, &here())
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidRequest);
         let mut with_reason = remove("p", "e1", tag.id);
         with_reason.reason = Some("交代".into());
-        tagout.remove(&with_reason, "b", P, &here()).unwrap();
+        tagout.remove(&with_reason, &user("b"), P, &here()).unwrap();
     }
 
     #[test]
@@ -1277,15 +1521,15 @@ mod tests {
         let dir = Dir::new();
         let mut tagout = Tagout::open(&dir.0);
         let tag = tagout
-            .place(&place("p", "e1", &[]), "u", P, &here())
+            .place(&place("p", "e1", &[]), &user("u"), P, &here())
             .unwrap();
         let operational = ServerPhase::Operational;
         let error = tagout
-            .place(&place("p", "e2", &[]), "u", operational, &here())
+            .place(&place("p", "e2", &[]), &user("u"), operational, &here())
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::AuthUnavailable);
         let error = tagout
-            .remove(&remove("p", "e1", tag.id), "u", operational, &here())
+            .remove(&remove("p", "e1", tag.id), &user("u"), operational, &here())
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::AuthUnavailable);
         assert_eq!(tagout.list().unwrap().tags.len(), 1);
@@ -1301,7 +1545,7 @@ mod tests {
         let tag = {
             let mut tagout = Tagout::open(&dir.0);
             tagout
-                .place(&place("p", "e1", &["T"]), "u", P, &here())
+                .place(&place("p", "e1", &["T"]), &user("u"), P, &here())
                 .unwrap()
         };
         let tagout = Tagout::open(&dir.0);
@@ -1316,7 +1560,7 @@ mod tests {
         {
             let mut tagout = Tagout::open(&dir.0);
             tagout
-                .place(&place("p", "e1", &["T"]), "u", P, &here())
+                .place(&place("p", "e1", &["T"]), &user("u"), P, &here())
                 .unwrap();
         }
         fs::remove_file(dir.0.join(TAGOUT_DB)).unwrap();
@@ -1331,9 +1575,11 @@ mod tests {
         assert_eq!(error.code, ErrorCode::TagUnknown);
         // Placing a tag is allowed meanwhile (it is the safer side).
         tagout
-            .place(&place("p", "e1", &["T"]), "u", P, &here())
+            .place(&place("p", "e1", &["T"]), &user("u"), P, &here())
             .unwrap();
-        assert!(tagout.confirm_reconciled("  ", "u", P, &here()).is_err());
+        assert!(tagout
+            .confirm_reconciled("  ", &user("u"), P, &here())
+            .is_err());
         drop(tagout);
 
         // Still pending after a restart.
@@ -1345,7 +1591,7 @@ mod tests {
             }
         );
         tagout
-            .confirm_reconciled("現場の札と照合した", "u", P, &here())
+            .confirm_reconciled("現場の札と照合した", &user("u"), P, &here())
             .unwrap();
         assert_eq!(tagout.state(), &TagoutState::Ready);
         assert!(matches!(
@@ -1367,14 +1613,14 @@ mod tests {
         {
             let mut tagout = Tagout::open(&dir.0);
             tagout
-                .place(&place("p", "e1", &[]), "u", P, &here())
+                .place(&place("p", "e1", &[]), &user("u"), P, &here())
                 .unwrap();
         }
         fs::copy(dir.0.join(TAGOUT_DB), &backup).unwrap();
         {
             let mut tagout = Tagout::open(&dir.0);
             tagout
-                .place(&place("p", "e2", &[]), "u", P, &here())
+                .place(&place("p", "e2", &[]), &user("u"), P, &here())
                 .unwrap();
         }
         fs::copy(&backup, dir.0.join(TAGOUT_DB)).unwrap();
@@ -1400,7 +1646,7 @@ mod tests {
         {
             let mut tagout = Tagout::open(&dir.0);
             tagout
-                .place(&place("p", "e1", &["T1"]), "u", P, &here())
+                .place(&place("p", "e1", &["T1"]), &user("u"), P, &here())
                 .unwrap();
         }
         for file in [TAGOUT_DB, TAGOUT_REVISION_FILE] {
@@ -1409,7 +1655,7 @@ mod tests {
         {
             let mut tagout = Tagout::open(&dir.0);
             tagout
-                .place(&place("p", "e2", &["T2"]), "u", P, &here())
+                .place(&place("p", "e2", &["T2"]), &user("u"), P, &here())
                 .unwrap();
             // The restore entry on the running server: writes stop now.
             tagout.mark_restore().unwrap();
@@ -1447,7 +1693,7 @@ mod tests {
         }
         let mut tagout = Tagout::open(&dir.0);
         tagout
-            .confirm_reconciled("現場の札と照合した", "u", P, &here())
+            .confirm_reconciled("現場の札と照合した", &user("u"), P, &here())
             .unwrap();
         assert!(!dir.0.join(TAGOUT_RESTORE_MARKER).exists());
         assert_eq!(tagout.state(), &TagoutState::Ready);
@@ -1463,7 +1709,7 @@ mod tests {
         {
             let mut tagout = Tagout::open(&dir.0);
             tagout
-                .place(&place("p", "e1", &["T1"]), "u", P, &here())
+                .place(&place("p", "e1", &["T1"]), &user("u"), P, &here())
                 .unwrap();
         }
         fs::write(dir.0.join(TAGOUT_RESTORE_MARKER), b"").unwrap();
@@ -1483,7 +1729,7 @@ mod tests {
         fs::create_dir(dir.0.join(TAGOUT_RESTORE_MARKER)).unwrap();
         fs::write(dir.0.join(TAGOUT_RESTORE_MARKER).join("x"), b"").unwrap();
         let error = tagout
-            .confirm_reconciled("照合した", "u", P, &here())
+            .confirm_reconciled("照合した", &user("u"), P, &here())
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::RecordFailed);
         assert!(matches!(tagout.state(), TagoutState::NeedsReconcile { .. }));
@@ -1493,7 +1739,7 @@ mod tests {
         );
         fs::remove_dir_all(dir.0.join(TAGOUT_RESTORE_MARKER)).unwrap();
         tagout
-            .confirm_reconciled("照合した", "u", P, &here())
+            .confirm_reconciled("照合した", &user("u"), P, &here())
             .unwrap();
         assert_eq!(tagout.state(), &TagoutState::Ready);
     }
@@ -1508,7 +1754,7 @@ mod tests {
         {
             let mut tagout = Tagout::open(&dir.0);
             tagout
-                .place(&place("p", "e1", &["T1"]), "u", P, &here())
+                .place(&place("p", "e1", &["T1"]), &user("u"), P, &here())
                 .unwrap();
         }
         fs::write(dir.0.join(TAGOUT_RESTORE_MARKER), b"").unwrap();
@@ -1528,7 +1774,7 @@ mod tests {
         fs::create_dir(&blocker).unwrap();
         fs::write(blocker.join("x"), b"").unwrap();
         assert!(tagout
-            .confirm_reconciled("照合した", "u", P, &here())
+            .confirm_reconciled("照合した", &user("u"), P, &here())
             .is_err());
         // The marker is gone: what stops writes after the restart is the
         // database's pending state stored first.
@@ -1566,7 +1812,7 @@ mod tests {
         let blocker = dir.0.join(TAGOUT_REVISION_TMP);
         fs::create_dir(&blocker).unwrap();
         let error = tagout
-            .place(&place("p", "e1", &["T"]), "u", P, &here())
+            .place(&place("p", "e1", &["T"]), &user("u"), P, &here())
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::RecordFailed);
         assert!(tagout.list().unwrap().tags.is_empty());
@@ -1577,7 +1823,7 @@ mod tests {
         let mut tagout = Tagout::open(&dir.0);
         assert_eq!(tagout.state(), &TagoutState::Ready);
         tagout
-            .place(&place("p", "e1", &["T"]), "u", P, &here())
+            .place(&place("p", "e1", &["T"]), &user("u"), P, &here())
             .unwrap();
     }
 
@@ -1590,19 +1836,19 @@ mod tests {
         {
             let mut tagout = Tagout::open(&dir.0);
             tagout
-                .place(&place("p", "e1", &[]), "u", P, &here())
+                .place(&place("p", "e1", &[]), &user("u"), P, &here())
                 .unwrap();
             drop(tagout);
             fs::copy(&db, &older).unwrap();
             let mut tagout = Tagout::open(&dir.0);
             tagout
-                .place(&place("p", "e2", &[]), "u", P, &here())
+                .place(&place("p", "e2", &[]), &user("u"), P, &here())
                 .unwrap();
             drop(tagout);
             fs::copy(&db, &newer).unwrap();
             let mut tagout = Tagout::open(&dir.0);
             tagout
-                .place(&place("p", "e3", &[]), "u", P, &here())
+                .place(&place("p", "e3", &[]), &user("u"), P, &here())
                 .unwrap();
         }
         // Restored to the older backup and reconciled.
@@ -1610,7 +1856,7 @@ mod tests {
         let mut tagout = Tagout::open(&dir.0);
         assert!(matches!(tagout.state(), TagoutState::NeedsReconcile { .. }));
         tagout
-            .confirm_reconciled("照合した", "u", P, &here())
+            .confirm_reconciled("照合した", &user("u"), P, &here())
             .unwrap();
         assert_eq!(tagout.state(), &TagoutState::Ready);
         drop(tagout);
@@ -1636,10 +1882,10 @@ mod tests {
         {
             let mut tagout = Tagout::open(&dir.0);
             tagout
-                .place(&place("p", "e1", &[]), "u", P, &here())
+                .place(&place("p", "e1", &[]), &user("u"), P, &here())
                 .unwrap();
             tagout
-                .place(&place("p", "e2", &[]), "u", P, &here())
+                .place(&place("p", "e2", &[]), &user("u"), P, &here())
                 .unwrap();
         }
         let file = dir.0.join(TAGOUT_REVISION_FILE);
@@ -1672,7 +1918,7 @@ mod tests {
         );
         assert_eq!(
             tagout
-                .place(&place("p", "e1", &[]), "u", P, &here())
+                .place(&place("p", "e1", &[]), &user("u"), P, &here())
                 .unwrap_err()
                 .code,
             ErrorCode::TagUnknown
@@ -1693,5 +1939,325 @@ mod tests {
             tagout.check_write("p", "e1", "T").unwrap_err().code,
             ErrorCode::ServerStopped
         );
+    }
+
+    #[test]
+    fn the_same_person_goes_by_the_source_and_the_id_not_the_name() {
+        let none = TagUser::unauthenticated();
+        assert!(none.is_same_person(&TagUser::unauthenticated()));
+        // The same name, another person.
+        assert!(!TagUser::local("佐藤", 1).is_same_person(&TagUser::local("佐藤", 2)));
+        // A renamed person.
+        assert!(TagUser::local("佐藤", 1).is_same_person(&TagUser::local("鈴木", 1)));
+        // The same id under another source.
+        let terminal = TerminalId::generate();
+        assert!(!TagUser::local("佐藤", 1).is_same_person(&TagUser::claimed("佐藤", terminal, 1)));
+        assert!(TagUser::claimed("佐藤", terminal, 1)
+            .is_same_person(&TagUser::claimed("佐藤", terminal, 1)));
+        assert!(
+            !TagUser::claimed("佐藤", terminal, 1).is_same_person(&TagUser::claimed(
+                "佐藤",
+                TerminalId::generate(),
+                1
+            ))
+        );
+        // A login never matches nobody logged in.
+        assert!(!none.is_same_person(&TagUser::local(UNAUTHENTICATED_USER, 1)));
+        let binding = [7u8; 32];
+        let verified = TagUser::verified("佐藤", &binding);
+        assert_eq!(verified.id(), Some("07".repeat(32).as_str()));
+        assert!(verified.is_same_person(&TagUser::verified("鈴木", &binding)));
+    }
+
+    #[test]
+    fn removing_a_tag_of_another_person_of_the_same_name_needs_a_reason() {
+        let dir = Dir::new();
+        let mut tagout = Tagout::open(&dir.0);
+        let tag = tagout
+            .place(
+                &place("p", "e1", &[]),
+                &TagUser::local("佐藤", 1),
+                P,
+                &here(),
+            )
+            .unwrap();
+        let error = tagout
+            .remove(
+                &remove("p", "e1", tag.id),
+                &TagUser::local("佐藤", 2),
+                P,
+                &here(),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidRequest);
+        // The person who placed it, renamed since, needs none.
+        tagout
+            .remove(
+                &remove("p", "e1", tag.id),
+                &TagUser::local("鈴木", 1),
+                P,
+                &here(),
+            )
+            .unwrap();
+        // A tag placed without a login, removed after a login, needs one.
+        let tag = tagout
+            .place(
+                &place("p", "e1", &[]),
+                &TagUser::unauthenticated(),
+                P,
+                &here(),
+            )
+            .unwrap();
+        assert!(tagout
+            .remove(
+                &remove("p", "e1", tag.id),
+                &TagUser::local("佐藤", 1),
+                P,
+                &here()
+            )
+            .is_err());
+        tagout
+            .remove(
+                &remove("p", "e1", tag.id),
+                &TagUser::unauthenticated(),
+                P,
+                &here(),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn the_users_are_recorded_with_their_source_and_id_across_restarts() {
+        let dir = Dir::new();
+        let terminal = TerminalId::generate();
+        let placer = TagUser::claimed("佐藤", terminal, 3);
+        let tag = {
+            let mut tagout = Tagout::open(&dir.0);
+            let tag = tagout
+                .place(&place("p", "e1", &["T"]), &placer, P, &here())
+                .unwrap();
+            assert_eq!(tag.placed_by_user(), placer);
+            tagout
+                .place(
+                    &place("p", "e1", &[]),
+                    &TagUser::verified("鈴木", &[1; 32]),
+                    P,
+                    &here(),
+                )
+                .unwrap_err();
+            tag
+        };
+        let tagout = Tagout::open(&dir.0);
+        assert_eq!(tagout.tags(), std::slice::from_ref(&tag));
+        assert_eq!(tagout.tags()[0].placed_by_user(), placer);
+        let history = tagout.history(10).unwrap();
+        let users: Vec<_> = history
+            .iter()
+            .map(|e| (e.kind, e.user.as_str(), e.user_source, e.user_id.clone()))
+            .collect();
+        assert_eq!(
+            users,
+            [
+                (
+                    TagEventKind::Refused,
+                    "鈴木",
+                    TagUserSource::Verified,
+                    Some("01".repeat(32))
+                ),
+                (
+                    TagEventKind::Placed,
+                    "佐藤",
+                    TagUserSource::Claimed,
+                    Some(format!("{terminal}/3"))
+                ),
+            ]
+        );
+        // On the wire the source is a field of its own; a peer without it
+        // reads as nobody logged in (design §6).
+        let wire = serde_json::to_value(&tag).unwrap();
+        assert_eq!(wire["placedBySource"], "claimed");
+        assert_eq!(wire["placedById"], format!("{terminal}/3"));
+        let mut old = wire;
+        let old = old.as_object_mut().unwrap();
+        old.remove("placedBySource");
+        old.remove("placedById");
+        let read: EquipmentTag = serde_json::from_value(old.clone().into()).unwrap();
+        assert_eq!(read.placed_by_source, TagUserSource::None);
+        assert_eq!(read.placed_by_user().source(), TagUserSource::None);
+    }
+
+    /// A `tagout.db` of schema 1 as the version before 2 created it.
+    fn schema_1(dir: &Path, pending: bool) -> Connection {
+        let conn = Connection::open(dir.join(TAGOUT_DB)).unwrap();
+        conn.execute_batch(&format!(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE equipment_tags (
+                 id TEXT PRIMARY KEY, project_id TEXT NOT NULL, equipment_id TEXT NOT NULL,
+                 equipment_code TEXT NOT NULL, placed_by TEXT NOT NULL,
+                 placed_at_ms INTEGER NOT NULL, placed_from TEXT NOT NULL,
+                 reason TEXT NOT NULL, targets TEXT NOT NULL,
+                 UNIQUE (project_id, equipment_id));
+             CREATE TABLE tag_events (
+                 seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, tag_id TEXT,
+                 user TEXT NOT NULL, phase TEXT NOT NULL, terminal TEXT NOT NULL,
+                 at_ms INTEGER NOT NULL, project_id TEXT, equipment_id TEXT,
+                 equipment_code TEXT, reason TEXT, refusal TEXT);
+             INSERT INTO meta (key, value) VALUES ('revision', '4'), ('state', '{}');
+             INSERT INTO equipment_tags VALUES ('{}', 'p', 'e1', 'P-1', '未ログイン', 10,
+                 '{{\"name\":\"server の端末\"}}', '点検中', '[\"T\"]');
+             INSERT INTO tag_events (kind, tag_id, user, phase, terminal, at_ms, project_id,
+                 equipment_id, equipment_code, reason)
+                 VALUES ('placed', NULL, '未ログイン', 'commissioning',
+                 '{{\"name\":\"server の端末\"}}', 10, 'p', 'e1', 'P-1', '点検中');
+             PRAGMA user_version = 1;",
+            if pending { "needs_reconcile" } else { "ready" },
+            TagId::generate(),
+        ))
+        .unwrap();
+        store_revision(dir, 4).unwrap();
+        conn
+    }
+
+    fn version(dir: &Path) -> i64 {
+        Connection::open(dir.join(TAGOUT_DB))
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_database_of_schema_1_is_moved_to_2_keeping_its_tags_and_history() {
+        let dir = Dir::new();
+        drop(schema_1(&dir.0, false));
+        let mut tagout = Tagout::open(&dir.0);
+        assert_eq!(tagout.state(), &TagoutState::Ready);
+        assert_eq!(version(&dir.0), SCHEMA_VERSION);
+        let tag = tagout.tags()[0].clone();
+        assert_eq!(
+            (tag.equipment_code.as_str(), tag.placed_by.as_str()),
+            ("P-1", UNAUTHENTICATED_USER)
+        );
+        assert_eq!(tag.placed_by_user(), TagUser::unauthenticated());
+        assert!(matches!(
+            tagout.check_write("p", "e1", "T").unwrap(),
+            WriteCheck::TaggedOut { .. }
+        ));
+        let history = tagout.history(10).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].user_source, TagUserSource::None);
+        assert_eq!(history[0].user_id, None);
+        // Nobody logged in placed it: removing it without a login needs no
+        // reason, as before. The revision follows the moved one.
+        tagout
+            .remove(
+                &remove("p", "e1", tag.id),
+                &TagUser::unauthenticated(),
+                P,
+                &here(),
+            )
+            .unwrap();
+        assert_eq!(read_revision(&dir.0).unwrap(), Some(5));
+        // A database of 2 opens as it is.
+        let tagout = Tagout::open(&dir.0);
+        assert_eq!(tagout.state(), &TagoutState::Ready);
+        assert_eq!(tagout.history(10).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn moving_to_schema_2_keeps_a_pending_reconciliation_and_the_restore_marker() {
+        let dir = Dir::new();
+        drop(schema_1(&dir.0, true));
+        let tagout = Tagout::open(&dir.0);
+        assert_eq!(
+            tagout.state(),
+            &TagoutState::NeedsReconcile {
+                cause: ReconcileCause::Pending
+            }
+        );
+        assert_eq!(version(&dir.0), SCHEMA_VERSION);
+
+        let dir = Dir::new();
+        drop(schema_1(&dir.0, false));
+        fs::write(dir.0.join(TAGOUT_RESTORE_MARKER), b"").unwrap();
+        let tagout = Tagout::open(&dir.0);
+        assert_eq!(
+            tagout.state(),
+            &TagoutState::NeedsReconcile {
+                cause: ReconcileCause::Restored
+            }
+        );
+        assert!(dir.0.join(TAGOUT_RESTORE_MARKER).exists());
+        assert_eq!(tagout.tags().len(), 1);
+    }
+
+    #[test]
+    fn a_move_that_fails_leaves_the_database_as_it_was_and_stops_writes() {
+        let dir = Dir::new();
+        let conn = schema_1(&dir.0, false);
+        // The last step of the move fails: the earlier ones are undone.
+        conn.execute_batch("ALTER TABLE tag_events ADD COLUMN user_id TEXT;")
+            .unwrap();
+        drop(conn);
+        let tagout = Tagout::open(&dir.0);
+        assert!(matches!(tagout.state(), TagoutState::Unavailable { .. }));
+        assert_eq!(
+            tagout.check_write("p", "e9", "OTHER").unwrap_err().code,
+            ErrorCode::TagUnknown
+        );
+        assert_eq!(version(&dir.0), 1);
+        let columns: Vec<String> = Connection::open(dir.0.join(TAGOUT_DB))
+            .unwrap()
+            .prepare("SELECT name FROM pragma_table_info('equipment_tags')")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(!columns.iter().any(|c| c == "placed_by_source"));
+        assert_eq!(read_revision(&dir.0).unwrap(), Some(4));
+    }
+
+    #[test]
+    fn a_database_whose_rows_cannot_be_read_is_left_at_schema_1() {
+        let broken: [&str; 3] = [
+            "UPDATE meta SET value = 'x' WHERE key = 'revision';",
+            "DELETE FROM meta WHERE key = 'revision';",
+            "UPDATE equipment_tags SET placed_from = 'not json';",
+        ];
+        for statement in broken {
+            let dir = Dir::new();
+            let conn = schema_1(&dir.0, false);
+            conn.execute_batch(statement).unwrap();
+            drop(conn);
+            let tagout = Tagout::open(&dir.0);
+            assert!(
+                matches!(tagout.state(), TagoutState::Unavailable { .. }),
+                "{statement}"
+            );
+            drop(tagout);
+            assert_eq!(version(&dir.0), 1, "{statement}");
+            let columns: Vec<String> = Connection::open(dir.0.join(TAGOUT_DB))
+                .unwrap()
+                .prepare("SELECT name FROM pragma_table_info('tag_events')")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert!(!columns.iter().any(|c| c == "user_source"), "{statement}");
+        }
+    }
+
+    #[test]
+    fn a_database_of_a_later_schema_is_not_opened() {
+        let dir = Dir::new();
+        drop(Tagout::open(&dir.0));
+        Connection::open(dir.0.join(TAGOUT_DB))
+            .unwrap()
+            .execute_batch("PRAGMA user_version = 3;")
+            .unwrap();
+        let tagout = Tagout::open(&dir.0);
+        assert!(matches!(tagout.state(), TagoutState::Unavailable { .. }));
+        assert_eq!(version(&dir.0), 3);
     }
 }

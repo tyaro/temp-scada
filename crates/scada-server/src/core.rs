@@ -37,8 +37,8 @@ use crate::relay::{
 };
 use crate::relay_log::{RelayLog, RelayRecord};
 use crate::tagout::{
-    Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, TagTerminal, Tagout,
-    TagoutState, WriteCheck, EMBEDDED_TERMINAL_NAME, MAX_TAG_HISTORY_ROWS, UNAUTHENTICATED_USER,
+    Caller, CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, TagTerminal, TagUser,
+    Tagout, TagoutState, WriteCheck, EMBEDDED_TERMINAL_NAME, MAX_TAG_HISTORY_ROWS,
 };
 use crate::terminal_log::TerminalBook;
 use crate::terminals::{Registry, TerminalInfo};
@@ -716,9 +716,9 @@ impl ServerCore {
     /// Records that the tags were reconciled with the site after they were
     /// lost or restored; writes are checked again from now on. An operation
     /// of the server's terminal.
-    /// `user` is the operator's name the host checked, or
-    /// [`UNAUTHENTICATED_USER`] when nobody had to log in.
-    pub fn confirm_tagout_reconciled(&self, note: &str, user: &str) -> Result<(), ServerError> {
+    /// `user` is the operator the host checked, or
+    /// [`TagUser::unauthenticated`] when nobody had to log in.
+    pub fn confirm_tagout_reconciled(&self, note: &str, user: &TagUser) -> Result<(), ServerError> {
         self.shared.confirm_tagout_reconciled(note, user)
     }
 
@@ -1486,8 +1486,15 @@ impl Shared {
         self.running()?;
         let terminal = self.tag_terminal(caller)?;
         let mut tagout = self.open_tagout()?;
-        let tag = tagout.place(request, UNAUTHENTICATED_USER, self.phase(), &terminal)?;
-        let _ = self.change(StateChange::TagPlaced { tag: tag.clone() });
+        let tag = tagout.place(
+            request,
+            &TagUser::unauthenticated(),
+            self.phase(),
+            &terminal,
+        )?;
+        let _ = self.change(StateChange::TagPlaced {
+            tag: Box::new(tag.clone()),
+        });
         Ok(tag)
     }
 
@@ -1501,7 +1508,12 @@ impl Shared {
         self.running()?;
         let terminal = self.tag_terminal(caller)?;
         let mut tagout = self.open_tagout()?;
-        let tag = tagout.remove(request, UNAUTHENTICATED_USER, self.phase(), &terminal)?;
+        let tag = tagout.remove(
+            request,
+            &TagUser::unauthenticated(),
+            self.phase(),
+            &terminal,
+        )?;
         let _ = self.change(StateChange::TagRemoved { tag_id: tag.id });
         Ok(tag)
     }
@@ -1536,7 +1548,7 @@ impl Shared {
         Ok(state)
     }
 
-    fn confirm_tagout_reconciled(&self, note: &str, user: &str) -> Result<(), ServerError> {
+    fn confirm_tagout_reconciled(&self, note: &str, user: &TagUser) -> Result<(), ServerError> {
         let terminal = self.tag_terminal(&Caller::Embedded)?;
         let mut tagout = self.open_tagout()?;
         tagout.confirm_reconciled(note, user, self.phase(), &terminal)?;

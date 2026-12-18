@@ -141,7 +141,7 @@ impl ServerState {
     pub fn apply(&mut self, change: &StateChange) {
         match change {
             StateChange::Notice { text } => self.notice = text.clone(),
-            StateChange::TagPlaced { tag } => self.tags.push(tag.clone()),
+            StateChange::TagPlaced { tag } => self.tags.push(EquipmentTag::clone(tag)),
             StateChange::TagRemoved { tag_id } => self.tags.retain(|t| t.id != *tag_id),
             StateChange::Tagout { tagout } => self.tagout = tagout.clone(),
             StateChange::Hub { hub } => self.hub = hub.clone(),
@@ -157,7 +157,9 @@ pub enum StateChange {
         text: Option<String>,
     },
     TagPlaced {
-        tag: EquipmentTag,
+        /// Boxed: a tag is far larger than the other changes (the JSON is
+        /// the same).
+        tag: Box<EquipmentTag>,
     },
     #[serde(rename_all = "camelCase")]
     TagRemoved {

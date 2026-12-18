@@ -13,6 +13,7 @@ import {
   tagoutErrorText,
   type TagoutErrorCode,
   type TagTerminal,
+  type TagUserSource,
 } from "./tagout";
 import {
   HISTORY_OUTCOMES,
@@ -34,6 +35,9 @@ export interface TagEvent {
   kind: TagEventKind;
   tagId?: string;
   user: string;
+  /** 利用者の区分。無ければ未ログインと読む（旧い版の相手）。 */
+  userSource?: TagUserSource;
+  userId?: string;
   phase: string;
   terminal: TagTerminal;
   atMs: number;
