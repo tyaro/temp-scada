@@ -52,6 +52,7 @@ import {
   acknowledgeSelectionColor,
 } from "./forms/selection-color";
 import { stateColorCommand } from "./forms/state-color";
+import { shapeLabelDisplayCommand } from "./forms/shape-label-display";
 import { boolColorCommand } from "./forms/bool-color";
 import { stateTextColorCommand } from "./forms/state-text-color";
 import { numericFormatCommand } from "./forms/numeric-format";
@@ -84,6 +85,7 @@ export const COMMAND_FORM_KINDS = [
   "image-crop",
   "shape-paint",
   "shape-label",
+  "shape-label-display",
   "state-color",
   "bool-color",
   "numeric-format",
@@ -292,6 +294,8 @@ export const FORM_COMMANDS: Record<CommandFormKind, FormCommandHandler> = {
       ...selectedContext(c),
       background: labelCanvasBackground(c.screen),
     }),
+  "shape-label-display": (form, data, c) =>
+    shapeLabelDisplayCommand(objectTarget(form, data), selectedContext(c)),
   "state-color": (form, data, c) =>
     stateColorCommand(objectTarget(form, data), {
       ...selectedContext(c),

@@ -25,6 +25,7 @@
   import ImageCrop from "./ImageCrop.svelte";
   import ShapePaint from "./ShapePaint.svelte";
   import ShapeLabel from "./ShapeLabel.svelte";
+  import ShapeLabelDisplay from "./ShapeLabelDisplay.svelte";
   import { labelCanvasBackground } from "../shape-label";
   import SelectionColor from "./SelectionColor.svelte";
   import SelectionOutline from "./SelectionOutline.svelte";
@@ -233,6 +234,8 @@
     label: string;
     /** 図形のタグの色（#343 B3）は bit、Text・液位は数値。 */
     expected: "number" | "bool";
+    /** 図形の中の文字の状態表示のタグ（#598 S4）。 */
+    labelDisplay?: boolean;
   } | null>(null);
   const pickerKey = $derived(
     `${generation}:${screen.id}:${selected?.id ?? ""}:${!!selected?.locked}:${visible}:${activeDefinition}`,
@@ -247,8 +250,11 @@
       pickerOpen = false;
   });
   /** 「タグを選択」の窓の対象が今も有効か。図形のタグの色は bit、Text・液位は数値。 */
-  function pickerTarget(expected: "number" | "bool") {
+  function pickerTarget(expected: "number" | "bool", labelDisplay = false) {
     if (!selected) return false;
+    // 図形の中の文字の状態表示（#598 S4）は文字のある画面直下の面の図形。
+    if (labelDisplay)
+      return isAreaShape(selected.shape) && !!selected.shape.label;
     return expected === "bool"
       ? supportsBoolColorShape(selected)
       : selected.shape.type === "text" || selected.shape.type === "level";
@@ -274,6 +280,34 @@
       revision: catalogSelection.catalog.revision,
       label: `${screen.name} ／ ${selected.name ? `${selected.name}（${selected.order}）` : `${selected.shape.type} · ${selected.order}`} ／ タグの色`,
       expected: "bool",
+    };
+    pickerOpen = true;
+  }
+  /** 図形の中の文字の状態表示の欄から開く（#598 S4）。真偽は bit、状態は数値のタグ。 */
+  function openLabelTagPicker(
+    input: HTMLInputElement,
+    expected: "number" | "bool",
+  ) {
+    if (
+      !catalogSelection.available ||
+      !catalogSelection.isCurrent() ||
+      !selected ||
+      selected.locked ||
+      !pickerTarget(expected, true) ||
+      activeDefinition ||
+      !visible ||
+      drafts.pending
+    )
+      return;
+    tagInput = input;
+    pickerRequest = {
+      key: pickerKey,
+      input,
+      catalog: catalogSelection.catalog,
+      revision: catalogSelection.catalog.revision,
+      label: `${screen.name} ／ ${selected.name ? `${selected.name}（${selected.order}）` : `${selected.shape.type} · ${selected.order}`} ／ 文字の状態表示`,
+      expected,
+      labelDisplay: true,
     };
     pickerOpen = true;
   }
@@ -305,7 +339,7 @@
     const request = pickerRequest;
     if (
       !request ||
-      !pickerTarget(request.expected) ||
+      !pickerTarget(request.expected, request.labelDisplay) ||
       !selected ||
       selected.locked ||
       activeDefinition ||
@@ -2024,6 +2058,20 @@
             {drafts}
             onsubmit={properties}
           />
+          <!-- 文字の状態表示（#598 S4）。文字（label）がある画面直下の図形だけ。 -->
+          {#if selected.shape.label && !activeDefinition}
+            <ShapeLabelDisplay
+              object={selected}
+              background={labelCanvasBackground(screen)}
+              targetKey={`${generation}:${screen.id}:${activeDefinition}`}
+              locked={selectionLocked}
+              catalogAvailable={catalogSelection.available}
+              catalogNotice={catalogSelection.notice}
+              {drafts}
+              onsubmit={properties}
+              onpicktag={openLabelTagPicker}
+            />
+          {/if}
         {/if}
         <!-- 図形・線のタグの色（#343 B3）。文字と同じく適用バーを押し下げないよう後ろに置く。 -->
         {#if supportsBoolColorShape(selected) && !activeDefinition}
