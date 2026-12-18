@@ -67,8 +67,8 @@ pub use history::{
 };
 pub use hub_query::{query_reason, HubCatalogFuture, HubQuery, HubReadFuture};
 pub use relay::{
-    classify_rejected, classify_relay_error, finish_of_relay, CheckFuture, NoServer, RelayFuture,
-    WriteRelay,
+    classify_rejected, classify_relay_error, finish_of_relay, started_in_task, CheckFuture,
+    NoServer, RelayFuture, StartGuard, StartSend, StartedFuture, WriteRelay,
 };
 use resolve::resolve_target_for;
 pub use resolve::{
@@ -905,63 +905,58 @@ impl Sending {
         if !checked_is_bound(&last.0, &last.1, last.2, &self.hub) {
             return self.finish(refused(reason::HUB_MISMATCH, &*self.env)).await;
         }
-        // Re-check and start the send under the transition lock; release
-        // it once the send has started, never waiting for the Hub.
-        let started = match self.auth.as_deref() {
-            None => Err(reason::AUTH_CHANGED),
-            Some(auth) => {
-                let gate = auth.gate().await;
-                let started = match recheck(
-                    gate.phase(),
-                    auth,
-                    &*self.env,
-                    &self.admitted,
-                    &self.project_digest,
-                )
-                .await
-                {
-                    Err(code) => Err(code),
-                    // The send starts under the lock, never waiting for
-                    // the server: the request is handed to a task of its
-                    // own (the row is `pending` already, log-before-write).
-                    Ok(()) => match relay::relay_value(&self.value) {
-                        None => Err(reason::INVALID_REQUEST),
-                        Some(value) => {
-                            let request = WriteRequest {
-                                project_id: self.project_id.clone(),
-                                project_digest: self.project_digest.clone(),
-                                equipment_id: self.equipment_id.clone(),
-                                target: self.tag.clone(),
-                                value,
-                                correlation_id: self.id.clone(),
-                                user: self.user.clone(),
-                                instance_id: self.hub.instance_id,
-                                hub_id: self.hub.hub_id.clone(),
-                                hub_generation: self.hub.generation,
-                            };
-                            let handle =
-                                self.admitted.session.as_ref().and_then(|user| {
-                                    match &user.session {
-                                        crate::auth::DesktopSession::Shared(session) => {
-                                            session.handle()
-                                        }
-                                        _ => None,
-                                    }
-                                });
-                            Ok(tokio::spawn(self.relay.write_as(request, handle)))
-                        }
-                    },
-                };
-                drop(gate);
-                started
-            }
-        };
-        let finish = match started {
-            Err(code) => refused(code, &*self.env),
-            Ok(sending) => match sending.await {
-                Ok(result) => relay::finish_of_relay(&result, self.env.now_ms()),
-                // The send task panicked: whether it reached the Hub is unknown.
-                Err(_) => interrupted(&*self.env),
+        // Re-check under the transition lock and start the send (§4-8).
+        let finish = match self.auth.as_deref() {
+            None => refused(reason::AUTH_CHANGED, &*self.env),
+            Some(auth) => match relay::relay_value(&self.value) {
+                None => refused(reason::INVALID_REQUEST, &*self.env),
+                Some(value) => {
+                    let request = WriteRequest {
+                        project_id: self.project_id.clone(),
+                        project_digest: self.project_digest.clone(),
+                        equipment_id: self.equipment_id.clone(),
+                        target: self.tag.clone(),
+                        value,
+                        correlation_id: self.id.clone(),
+                        user: self.user.clone(),
+                        instance_id: self.hub.instance_id,
+                        hub_id: self.hub.hub_id.clone(),
+                        hub_generation: self.hub.generation,
+                    };
+                    let handle =
+                        self.admitted
+                            .session
+                            .as_ref()
+                            .and_then(|user| match &user.session {
+                                crate::auth::DesktopSession::Shared(session) => session.handle(),
+                                _ => None,
+                            });
+                    let (env, admitted, digest) =
+                        (&*self.env, &self.admitted, self.project_digest.as_str());
+                    let start: relay::StartSend<'_> = Box::pin(async move {
+                        let gate = auth.gate().await;
+                        recheck(gate.phase(), auth, env, admitted, digest).await?;
+                        Ok(Box::new(gate) as relay::StartGuard<'_>)
+                    });
+                    // In operation, the relay decides when the lock is
+                    // released: a shared terminal's client holds it until
+                    // the request was handed to the connection, after its
+                    // server's identity was checked (design
+                    // `tagout-operator-identity.md` §4 2), so a logout or a
+                    // revoked permission never lets an older login's write
+                    // start. Before operation (no login), the send starts
+                    // in a task of its own under the lock as before (the
+                    // row is `pending` already, log-before-write).
+                    let answer = if self.admitted.phase == AuthPhase::Operational {
+                        self.relay.write_started(request, handle, start).await
+                    } else {
+                        relay::started_in_task(&*self.relay, request, handle, start).await
+                    };
+                    match answer {
+                        Err(code) => refused(code, &*self.env),
+                        Ok(result) => relay::finish_of_relay(&result, self.env.now_ms()),
+                    }
+                }
             },
         };
         self.finish(finish).await

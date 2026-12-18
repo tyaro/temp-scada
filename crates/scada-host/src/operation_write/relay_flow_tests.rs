@@ -596,3 +596,80 @@ async fn a_shared_terminals_record_names_the_hub_the_server_sent_to() {
     assert_eq!(fx.hub.writes().len(), 2);
     assert!(old_a.writes().is_empty());
 }
+
+/// A shared terminal's writes, its tag-out check asked of the server in
+/// process: only the write itself goes through the proxy in front of the
+/// shared server.
+struct SharedWrites {
+    shared: scada_server::TerminalClient,
+    check: scada_server::InProcessClient,
+}
+
+impl WriteRelay for SharedWrites {
+    fn write(&self, request: WriteRequest) -> RelayFuture {
+        WriteRelay::write(&self.shared, request)
+    }
+
+    fn write_started<'a>(
+        &'a self,
+        request: WriteRequest,
+        handle: Option<scada_server::ack_access::desktop::Handle>,
+        start: StartSend<'a>,
+    ) -> StartedFuture<'a> {
+        self.shared.write_started(request, handle, start)
+    }
+
+    fn check(&self, request: scada_server::CheckWrite) -> CheckFuture {
+        WriteRelay::check(&self.check, request)
+    }
+}
+
+/// A logout after the write was checked again but before its send started
+/// (the server's identity answer held) sends nothing (design
+/// `tagout-operator-identity.md` §4 2): the shared terminal takes the lock
+/// and checks again only once the identity answered, just before the
+/// request is handed to the connection. Logged in again, the same terminal
+/// writes.
+#[tokio::test]
+async fn a_logout_before_a_shared_terminal_starts_the_write_sends_nothing() {
+    use super::tagout_acceptance_tests::Lan;
+    use super::tagout_access_flow_tests::holding_proxy;
+    let fx = Fixture::new().await;
+    let lan = Lan::bind(&fx.server).await;
+    let (url, release) = holding_proxy(&lan.target.url).await;
+    let shared = lan.terminal_through(&fx.server, "B 端末", &url).await;
+    fx.transition().await;
+    fx.grant("chief", &[crate::auth::EQUIPMENT_OPERATE]).await;
+    let relay: Arc<dyn WriteRelay> = Arc::new(SharedWrites {
+        shared,
+        check: fx.server.client(),
+    });
+    let command = button("command", 0, json!(true));
+    let (result, ()) = tokio::join!(fx.run_through(relay.clone(), &command), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        // A logout under the transition lock before the send starts.
+        {
+            let _lock = fx.auth.gate().await;
+            fx.auth.auth().logout().await;
+        }
+        release.send_replace(true);
+    });
+    assert_eq!(result.outcome, Outcome::Refused, "{result:?}");
+    assert_eq!(result.reason.as_deref(), Some(reason::AUTH_CHANGED));
+    // The server never saw it: no relay record, nothing at the Hub.
+    assert!(fx.relay_records().is_empty());
+    assert!(fx.hub.writes().is_empty());
+
+    assert!(matches!(
+        fx.auth
+            .auth()
+            .login("chief", "correct-horse-1")
+            .await
+            .unwrap(),
+        crate::auth::LoginOutcome::LoggedIn(_)
+    ));
+    let result = fx.run_through(relay, &command).await;
+    assert_eq!(result.outcome, Outcome::Ok, "{result:?}");
+    assert_eq!(fx.relay_records().len(), 1);
+    assert_eq!(fx.hub.writes().len(), 1);
+}
