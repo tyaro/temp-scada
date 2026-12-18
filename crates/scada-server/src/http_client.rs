@@ -71,7 +71,7 @@ use crate::ids::ServiceId;
 use crate::launch::SharedTarget;
 use crate::relay::{WriteRequest, WriteResult, WRITE_SECTION_BOUND};
 use crate::tagout::{CheckWrite, EquipmentTag, PlaceTag, RemoveTag, TagEvent, TagList, WriteCheck};
-use crate::tagout_access::{TagOperator, CLAIMED_BY};
+use crate::tagout_access::{TagOperator, CLAIMED_BY, TAG_CHECK_BOUND};
 use crate::terminals::{unknown_terminal, TerminalKey};
 use crate::tls::{
     certificate_mismatch, is_certificate_refusal, pinned_client_config, CertificateFingerprint,
@@ -554,18 +554,17 @@ impl HttpClient {
             // body's only chunk after the headers (it asks for more, or drops
             // the body at the declared length), or when the send ended first
             // (failed, or answered). Not at the first poll of the send, which
-            // may still be connecting (3b review).
+            // may still be connecting (3b review). A hand-over that does not
+            // come within TAG_CHECK_BOUND is abandoned before the guard is
+            // released, so a logout never waits longer.
             let guard = start.await?;
-            let mut sending = std::pin::pin!(builder.send());
-            let early = tokio::select! {
-                biased;
-                sent = sending.as_mut() => Some(sent),
-                _ = handed => None,
-            };
+            let (sending, early) =
+                hand_over(Box::pin(builder.send()), handed, TAG_CHECK_BOUND).await;
             drop(guard);
-            let response = match early {
-                Some(sent) => sent,
-                None => sending.await,
+            let response = match (sending, early) {
+                (_, Some(sent)) => sent,
+                (Some(sending), None) => sending.await,
+                (None, None) => return Err(hand_over_lost(&self.base)),
             }
             .map_err(|e| self.send_error(e))?;
             read_json(response).await
@@ -1045,6 +1044,46 @@ pub(crate) fn unreachable(e: impl std::fmt::Display) -> ServerError {
     ServerError::new(ErrorCode::Unreachable, e.to_string())
 }
 
+/// Waits, within `bound`, for the body to be handed over or the send to end
+/// first. Answers the send still to await (`None` once abandoned) and its
+/// result if it ended. Past `bound` the send is dropped here, before the
+/// caller releases its guard: whether part of it reached the server is not
+/// known ([`hand_over_lost`]).
+async fn hand_over<F, T>(
+    mut sending: std::pin::Pin<Box<F>>,
+    handed: tokio::sync::oneshot::Receiver<()>,
+    bound: Duration,
+) -> (Option<std::pin::Pin<Box<F>>>, Option<T>)
+where
+    F: std::future::Future<Output = T>,
+{
+    let waited = tokio::time::timeout(bound, async {
+        tokio::select! {
+            biased;
+            sent = sending.as_mut() => Some(sent),
+            _ = handed => None,
+        }
+    })
+    .await;
+    match waited {
+        Ok(Some(sent)) => (None, Some(sent)),
+        Ok(None) => (Some(sending), None),
+        Err(_) => {
+            drop(sending);
+            (None, None)
+        }
+    }
+}
+
+/// A tag change whose request was not handed to the connection in time and
+/// was abandoned: the result is not known (the window reads the tags again).
+fn hand_over_lost(base: &Url) -> ServerError {
+    ServerError::new(
+        ErrorCode::Unreachable,
+        format!("the request to {base} was not handed over in time and was abandoned; read the tags again"),
+    )
+}
+
 /// The body of a tag change: one chunk of a known length, and a signal that
 /// resolves (sent, or dropped with the body) once the connection took the
 /// chunk, that is, when the whole request is handed to the connection (design `tagout-operator-identity.md`
@@ -1129,6 +1168,33 @@ mod hand_off_tests {
         assert!(poll_once(&mut body));
         drop(body);
         assert_eq!(handed.try_recv(), Err(TryRecvError::Closed));
+    }
+
+    /// A hand-over that does not come within the bound drops the send
+    /// before the guard is released (3b review).
+    #[tokio::test(start_paused = true)]
+    async fn a_stuck_hand_over_drops_the_send_within_the_bound() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        struct Dropped(Arc<AtomicBool>);
+        impl Drop for Dropped {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let dropped = Arc::new(AtomicBool::new(false));
+        let marker = Dropped(Arc::clone(&dropped));
+        let sending = Box::pin(async move {
+            let _marker = marker;
+            std::future::pending::<()>().await
+        });
+        let (_tx, handed) = tokio::sync::oneshot::channel();
+        let started = tokio::time::Instant::now();
+        let (rest, early) =
+            super::hand_over(sending, handed, std::time::Duration::from_secs(5)).await;
+        assert!(rest.is_none() && early.is_none());
+        assert!(dropped.load(Ordering::SeqCst), "the send is dropped");
+        assert_eq!(started.elapsed(), std::time::Duration::from_secs(5));
     }
 
     /// Over a connection, the hand-over resolves and the peer receives the
