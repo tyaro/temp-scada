@@ -587,27 +587,101 @@ impl HttpClient {
             if let Some(handle) = handle {
                 builder = builder.header(desktop::HEADER, handle.0.header_value()?)
             }
-            let response = builder.json(request).send().await.map_err(|e| {
-                if is_certificate_refusal(&e) {
-                    certificate_mismatch(&self.base)
-                } else if e.is_connect() {
-                    unreachable(e)
-                } else {
-                    write_uncertain(e)
-                }
-            })?;
-            let status = response.status();
-            let body = response.bytes().await.map_err(write_uncertain)?;
-            if status == StatusCode::OK {
-                return serde_json::from_slice(&body).map_err(write_uncertain);
-            }
-            match serde_json::from_slice::<ErrorBody>(&body) {
-                Ok(ErrorBody { error }) => Err(error),
-                Err(_) => Err(write_uncertain(format!(
-                    "HTTP {status} without the server's error envelope"
-                ))),
-            }
+            let response = builder
+                .json(request)
+                .send()
+                .await
+                .map_err(|e| self.write_send_error(e))?;
+            read_write_answer(response).await
         };
+        self.write_answer_within(sent).await
+    }
+
+    /// A write as [`Self::write_as`], started only once `start` answers:
+    /// the order of a tag change ([`Self::place_tag_started`], design
+    /// `tagout-operator-identity.md` §4 2) for the shared terminal's write
+    /// in operation, so a logout, a role change or a revoked permission
+    /// either comes before the decision to send, and nothing is sent, or
+    /// after the request was handed to the connection.
+    ///
+    /// The outer `Err` is `start`'s refusal: nothing was sent. Before it,
+    /// the server's identity is checked (unsent on failure, as
+    /// [`Self::write_as`]). `start`'s guard is held until the whole request
+    /// was handed to the connection or the send ended, at most
+    /// [`TAG_CHECK_BOUND`]; a hand-over not made by then is abandoned before
+    /// the guard is released and is `write_uncertain` (part of the request
+    /// may have reached the server). The answer is awaited without the
+    /// guard, within the write's limit counted from the send's start.
+    pub async fn write_started<G, E>(
+        &self,
+        request: &WriteRequest,
+        handle: Option<&desktop::Handle>,
+        start: impl std::future::Future<Output = Result<G, E>>,
+    ) -> Result<Result<WriteResult, ServerError>, E> {
+        let prepared = async {
+            let key = self.key.as_ref().ok_or_else(unknown_terminal)?;
+            let mut builder = self
+                .http
+                .post(self.url(WRITES_PATH))
+                .bearer_auth(key.as_str());
+            if let Some(handle) = handle {
+                builder = builder.header(desktop::HEADER, handle.0.header_value()?)
+            }
+            let bytes = serde_json::to_vec(request)
+                .map_err(|e| ServerError::new(ErrorCode::InvalidRequest, e.to_string()))?;
+            self.bounded(self.verify_identity()).await?;
+            let (body, handed) = HandOffBody::new(bytes);
+            let builder = builder
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(reqwest::Body::wrap(body));
+            Ok((builder, handed))
+        };
+        let (builder, handed) = match prepared.await {
+            Ok(prepared) => prepared,
+            Err(error) => return Ok(Err(error)),
+        };
+        let guard = start.await?;
+        Ok(self
+            .handed_write(Box::pin(builder.send()), handed, guard)
+            .await)
+    }
+
+    /// The send of [`Self::write_started`] once `start` answered: `guard`
+    /// released at the hand-over (or the send's end), or after the send was
+    /// abandoned past [`TAG_CHECK_BOUND`] (`write_uncertain`).
+    async fn handed_write<F, G>(
+        &self,
+        sending: std::pin::Pin<Box<F>>,
+        handed: tokio::sync::oneshot::Receiver<()>,
+        guard: G,
+    ) -> Result<WriteResult, ServerError>
+    where
+        F: std::future::Future<Output = reqwest::Result<reqwest::Response>>,
+    {
+        let sent = async {
+            let (sending, early) = hand_over(sending, handed, TAG_CHECK_BOUND).await;
+            drop(guard);
+            let response = match (sending, early) {
+                (_, Some(sent)) => sent,
+                (Some(sending), None) => sending.await,
+                (None, None) => {
+                    return Err(write_uncertain(format!(
+                        "the write to {} was not handed over in time and was abandoned",
+                        self.base
+                    )))
+                }
+            }
+            .map_err(|e| self.write_send_error(e))?;
+            read_write_answer(response).await
+        };
+        self.write_answer_within(sent).await
+    }
+
+    /// `sent` within the write's limit; past it, `write_uncertain`.
+    async fn write_answer_within(
+        &self,
+        sent: impl std::future::Future<Output = Result<WriteResult, ServerError>>,
+    ) -> Result<WriteResult, ServerError> {
         tokio::time::timeout(self.write_timeout, sent)
             .await
             .unwrap_or_else(|_| {
@@ -616,6 +690,34 @@ impl HttpClient {
                     self.base
                 )))
             })
+    }
+
+    /// A write's send that failed: refused certificate and no connection
+    /// are unsent; anything later may have reached the server.
+    fn write_send_error(&self, e: reqwest::Error) -> ServerError {
+        if is_certificate_refusal(&e) {
+            certificate_mismatch(&self.base)
+        } else if e.is_connect() {
+            unreachable(e)
+        } else {
+            write_uncertain(e)
+        }
+    }
+}
+
+/// The server's answer to a write: its result, its error envelope, or
+/// `write_uncertain` when it cannot be read.
+async fn read_write_answer(response: reqwest::Response) -> Result<WriteResult, ServerError> {
+    let status = response.status();
+    let body = response.bytes().await.map_err(write_uncertain)?;
+    if status == StatusCode::OK {
+        return serde_json::from_slice(&body).map_err(write_uncertain);
+    }
+    match serde_json::from_slice::<ErrorBody>(&body) {
+        Ok(ErrorBody { error }) => Err(error),
+        Err(_) => Err(write_uncertain(format!(
+            "HTTP {status} without the server's error envelope"
+        ))),
     }
 }
 
@@ -1048,7 +1150,8 @@ pub(crate) fn unreachable(e: impl std::fmt::Display) -> ServerError {
 /// first. Answers the send still to await (`None` once abandoned) and its
 /// result if it ended. Past `bound` the send is dropped here, before the
 /// caller releases its guard: whether part of it reached the server is not
-/// known ([`hand_over_lost`]).
+/// known ([`hand_over_lost`] for a tag change, `write_uncertain` for a
+/// write).
 async fn hand_over<F, T>(
     mut sending: std::pin::Pin<Box<F>>,
     handed: tokio::sync::oneshot::Receiver<()>,
@@ -1084,10 +1187,11 @@ fn hand_over_lost(base: &Url) -> ServerError {
     )
 }
 
-/// The body of a tag change: one chunk of a known length, and a signal that
-/// resolves (sent, or dropped with the body) once the connection took the
-/// chunk, that is, when the whole request is handed to the connection (design `tagout-operator-identity.md`
-/// §4-2).
+/// The body of a tag change or a shared terminal's write started under a
+/// guard: one chunk of a known length, and a signal that resolves (sent, or
+/// dropped with the body) once the connection took the chunk, that is,
+/// when the whole request is handed to the connection (design
+/// `tagout-operator-identity.md` §4-2).
 struct HandOffBody {
     chunk: Option<bytes::Bytes>,
     len: u64,
@@ -1195,6 +1299,53 @@ mod hand_off_tests {
         assert!(rest.is_none() && early.is_none());
         assert!(dropped.load(Ordering::SeqCst), "the send is dropped");
         assert_eq!(started.elapsed(), std::time::Duration::from_secs(5));
+    }
+
+    /// A write whose request is not handed over within the bound is dropped
+    /// before the guard is released, and its result is not known
+    /// (`write_uncertain`: part of it may have reached the server).
+    #[tokio::test(start_paused = true)]
+    async fn a_write_not_handed_over_in_time_is_dropped_before_the_guard_and_uncertain() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        struct Dropped(Arc<AtomicBool>);
+        impl Drop for Dropped {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        /// Released only after the send was dropped.
+        struct Guard(Arc<AtomicBool>, Arc<AtomicBool>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                assert!(self.0.load(Ordering::SeqCst), "the send dropped first");
+                self.1.store(true, Ordering::SeqCst);
+            }
+        }
+        let client = super::HttpClient::new(&crate::launch::SharedTarget {
+            url: "http://127.0.0.1:9/".into(),
+            service_id: crate::ids::ServiceId::generate(),
+            certificate_fingerprint: None,
+        })
+        .unwrap();
+        let dropped = Arc::new(AtomicBool::new(false));
+        let released = Arc::new(AtomicBool::new(false));
+        let marker = Dropped(Arc::clone(&dropped));
+        let sending = Box::pin(async move {
+            let _marker = marker;
+            std::future::pending::<reqwest::Result<reqwest::Response>>().await
+        });
+        let (_tx, handed) = tokio::sync::oneshot::channel();
+        let guard = Guard(Arc::clone(&dropped), Arc::clone(&released));
+        let started = tokio::time::Instant::now();
+        let error = client
+            .handed_write(sending, handed, guard)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, crate::error::ErrorCode::WriteUncertain);
+        assert!(released.load(Ordering::SeqCst));
+        assert_eq!(started.elapsed(), super::TAG_CHECK_BOUND);
+        assert!(super::TAG_CHECK_BOUND < super::WRITE_REQUEST_TIMEOUT);
     }
 
     /// Over a connection, the hand-over resolves and the peer receives the

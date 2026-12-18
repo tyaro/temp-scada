@@ -260,8 +260,8 @@ async fn an_auth_lock_held_past_the_bound_refuses_the_tag_and_frees_the_write_ga
 
 /// A TCP proxy in front of `upstream` whose answers to the terminal are
 /// held until `release` is set (the server's answer to the identity check,
-/// say, before the tag request is sent).
-async fn holding_proxy(upstream: &str) -> (String, tokio::sync::watch::Sender<bool>) {
+/// say, before the tag request or the write is sent).
+pub(super) async fn holding_proxy(upstream: &str) -> (String, tokio::sync::watch::Sender<bool>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let upstream = url::Url::parse(upstream).unwrap();
     let to = format!(
