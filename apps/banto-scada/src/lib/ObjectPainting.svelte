@@ -45,6 +45,7 @@
     background,
     live,
     livePath,
+    readless = false,
   }: {
     object: ScreenObject;
     symbols?: SymbolDefinition[];
@@ -75,6 +76,8 @@
     live?: LiveTrendHost;
     /** 常時表示の配置の展開済みの path（`live` と組で渡す）。 */
     livePath?: string;
+    /** 読取の無い所（編集画面）の描画。真偽・状態の表示を持つ Text は元の文言を出す（#598 D3）。 */
+    readless?: boolean;
   } = $props();
   /** 画面直下・Symbol 定義の直下の配置の状態色と点滅（#310）。 */
   const ownPaint = $derived(
@@ -254,6 +257,7 @@
         )
       : undefined}
     {readings}
+    {readless}
     tableSlots={!ownerDefinition && object.shape.type === "table"
       ? (slotName, equipmentId) =>
           resolveTableEquipmentSlot(equipmentId, slotName, equipmentContext)

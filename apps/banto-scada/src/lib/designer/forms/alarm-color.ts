@@ -9,7 +9,7 @@ import type { ScreenObject } from "../../project";
 
 export const ALARM_COLOR_NO_DEFINITIONS = "警報の定義がありません";
 
-/** フォームを出すか。画面直下のタグ結合の Text で boolDisplay が無い、または解除のため alarmColor を持つもの。 */
+/** フォームを出すか。画面直下のタグ結合の Text で boolDisplay・stateDisplay が無い、または解除のため alarmColor を持つもの。 */
 export function showsAlarmColorForm(
   shape: ScreenObject["shape"],
   inDefinition: boolean,
@@ -18,7 +18,7 @@ export function showsAlarmColorForm(
     shape.type === "text" &&
     !inDefinition &&
     !!shape.binding &&
-    (!shape.boolDisplay || !!shape.alarmColor)
+    ((!shape.boolDisplay && !shape.stateDisplay) || !!shape.alarmColor)
   );
 }
 

@@ -2,7 +2,11 @@
   import type { TextBoolDisplay } from "../project";
   import type { createDraftGuard } from "./drafts.svelte";
   import BoolDisplayFields from "./BoolDisplayFields.svelte";
-  import { blinkFieldValues, DEFAULT_BOOL_DISPLAY } from "./forms/bool-display";
+  import {
+    blinkFieldValues,
+    boolDisplayUnknownColorWarning,
+    DEFAULT_BOOL_DISPLAY,
+  } from "./forms/bool-display";
   let {
     display,
     hasFormat,
@@ -25,6 +29,7 @@
     onsubmit: (event: SubmitEvent) => void;
   } = $props();
   const shown = $derived(display ?? DEFAULT_BOOL_DISPLAY);
+  const warning = $derived(boolDisplayUnknownColorWarning(display));
 </script>
 
 {#if hasAlarmColor}
@@ -68,6 +73,7 @@
         bit タグがGoodのときだけ true / false
         の文字と色を表示し、配置の単色指定より優先します。未接続・不良・更新停止・数値タグなどは理由の文字と取得不能の色にします（直前の色は使いません）。「使用しない」を適用すると指定を解除します。
       </p>
+      {#if warning}<p class="warn" role="status">{warning}</p>{/if}
       <button type="submit">bool の表示を適用</button>
     </fieldset>
   </form>
@@ -100,6 +106,9 @@
     color: var(--banto-text-muted);
     font-size: 12px;
     line-height: 1.6;
+  }
+  .warn {
+    color: var(--banto-warning, #d97706);
   }
   button {
     padding: 7px;

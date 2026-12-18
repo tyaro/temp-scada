@@ -790,6 +790,7 @@ impl Project {
         equipment::validate(&value, &mut ids)?;
         validate_screen_views(&value)?;
         validate_nav_buttons(&value)?;
+        validate_screen_text_displays(&value)?;
         validate_operator_frame(&value)?;
         alarms::validate(&value)?;
         Ok(Self(value))
@@ -837,6 +838,43 @@ fn validate_groups<'a>(project: &'a Value, ids: &mut HashSet<&'a str>) -> Result
                 if objects[start + index].get("folderId") != folder {
                     return Err("グループは同じフォルダーの配置を指定してください".into());
                 }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 画面直下の Text の `boolDisplay`・`stateDisplay`（#598）の意味の検査。schema の後に呼ぶ。
+/// `stateDisplay` の取得不能の色は状態の色と別の色（大文字小文字を区別しない）、
+/// 状態の行の値（ビット）は重複しない。TS の `validateScreenTextDisplays` と同じ理由で拒否する。
+/// 既存の `boolDisplay` の同じ色は、保存済みプロジェクトを開けるよう拒否しない（Inspector で警告）。
+/// 仕様: docs/design/graphics/state-text.md
+fn validate_screen_text_displays(project: &Value) -> Result<(), String> {
+    for screen in project["screens"].as_array().unwrap() {
+        for object in screen["objects"].as_array().unwrap() {
+            let shape = &object["shape"];
+            if shape["type"] != "text" {
+                continue;
+            }
+            let color = |label: &Value| label["color"].as_str().unwrap().to_lowercase();
+            let Some(display) = shape.get("stateDisplay") else {
+                continue;
+            };
+            let rows = display["rows"].as_array().unwrap();
+            let mut matches = HashSet::new();
+            for row in rows {
+                // JSON 1.0 is a schema integer too, so compare by numeric value.
+                if !matches.insert(row["match"].as_f64().unwrap() as i64) {
+                    return Err("状態の行の値（ビット）が重複しています".into());
+                }
+            }
+            let unknown = display["unknownColor"].as_str().unwrap().to_lowercase();
+            if rows
+                .iter()
+                .chain([&display["otherwise"]])
+                .any(|label| color(label) == unknown)
+            {
+                return Err("取得不能の色は状態の行・該当なしの色と別の色にしてください".into());
             }
         }
     }
@@ -1081,6 +1119,42 @@ mod tests {
                 .unwrap();
             target.insert(case["key"].as_str().unwrap().into(), case["value"].clone());
             for (key, value) in case["also"].as_object().into_iter().flatten() {
+                target.insert(key.clone(), value.clone());
+            }
+            let parsed = Project::from_json(&input.to_string());
+            assert_eq!(
+                parsed.is_ok(),
+                case["valid"].as_bool().unwrap(),
+                "{} {:?}",
+                case["name"],
+                parsed.as_ref().err()
+            );
+            if let Ok(project) = parsed {
+                assert_eq!(
+                    Project::from_json(&project.to_json()).unwrap().0,
+                    project.0,
+                    "{}",
+                    case["name"]
+                );
+            }
+        }
+    }
+    #[test]
+    fn shared_state_text_contract() {
+        let base: Value = serde_json::from_str(include_str!(
+            "../../../examples/read-presentation.project.json"
+        ))
+        .unwrap();
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../../../examples/state-text-cases.json")).unwrap();
+        for case in cases {
+            let mut input = base.clone();
+            let target = input
+                .pointer_mut(case["target"].as_str().unwrap())
+                .unwrap()
+                .as_object_mut()
+                .unwrap();
+            for (key, value) in case["set"].as_object().unwrap() {
                 target.insert(key.clone(), value.clone());
             }
             let parsed = Project::from_json(&input.to_string());

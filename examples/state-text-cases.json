@@ -1,0 +1,1238 @@
+[
+  {
+    "name": "tag-bound text with a value state table",
+    "target": "/screens/0/objects/6/shape",
+    "valid": true,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "tag-bound text with a bits state table",
+    "target": "/screens/0/objects/6/shape",
+    "valid": true,
+    "set": {
+      "stateDisplay": {
+        "source": "bits",
+        "rows": [
+          {
+            "match": 2,
+            "text": "故障",
+            "color": "#dc2626",
+            "blink": true
+          },
+          {
+            "match": 0,
+            "text": "運転",
+            "color": "#16a34a"
+          }
+        ],
+        "otherwise": {
+          "text": "停止",
+          "color": "#64748b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "blink row without a second color",
+    "target": "/screens/0/objects/6/shape",
+    "valid": true,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "only otherwise (no rows)",
+    "target": "/screens/0/objects/6/shape",
+    "valid": true,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "empty labels are allowed",
+    "target": "/screens/0/objects/6/shape",
+    "valid": true,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "negative and 32-bit unsigned values",
+    "target": "/screens/0/objects/6/shape",
+    "valid": true,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": -2147483648,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 4294967295,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "uppercase unknownColor different from the states",
+    "target": "/screens/0/objects/6/shape",
+    "valid": true,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#D97706"
+      }
+    }
+  },
+  {
+    "name": "bool display still accepted",
+    "target": "/screens/0/objects/6/shape",
+    "valid": true,
+    "set": {
+      "boolDisplay": {
+        "true": {
+          "text": "運転",
+          "color": "#16a34a"
+        },
+        "false": {
+          "text": "停止",
+          "color": "#64748b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "static text (no binding) refused",
+    "target": "/screens/0/objects/1/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "bool display and state display together refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      },
+      "boolDisplay": {
+        "true": {
+          "text": "運転",
+          "color": "#16a34a"
+        },
+        "false": {
+          "text": "停止",
+          "color": "#64748b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "with a numeric format refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      },
+      "format": {
+        "decimals": 1
+      }
+    }
+  },
+  {
+    "name": "in a symbol definition refused",
+    "target": "/symbols/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "symbol placement refused",
+    "target": "/screens/0/objects/0/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "duplicate value rows refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 0,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "duplicate bit rows refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "bits",
+        "rows": [
+          {
+            "match": 2,
+            "text": "故障",
+            "color": "#dc2626",
+            "blink": true
+          },
+          {
+            "match": 2,
+            "text": "運転",
+            "color": "#16a34a"
+          }
+        ],
+        "otherwise": {
+          "text": "停止",
+          "color": "#64748b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "bit above 31 refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "bits",
+        "rows": [
+          {
+            "match": 2,
+            "text": "故障",
+            "color": "#dc2626",
+            "blink": true
+          },
+          {
+            "match": 32,
+            "text": "運転",
+            "color": "#16a34a"
+          }
+        ],
+        "otherwise": {
+          "text": "停止",
+          "color": "#64748b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "value above 32-bit unsigned refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 4294967296,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "fractional match refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0.5,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "blinkColor without blink refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "blinkColor without blink in otherwise refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b",
+          "blinkColor": "#ffffff"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "unknownColor same as a row color refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#16A34A"
+      }
+    }
+  },
+  {
+    "name": "unknownColor same as otherwise color refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#f59e0b"
+      }
+    }
+  },
+  {
+    "name": "saved bool display with unknownColor same as true color still opens (regression, compat with older versions)",
+    "description": "An older version saved a boolDisplay whose unknownColor equals the true/false color (case-insensitive). Loading must not refuse it; only the Inspector warns. stateDisplay still refuses it.",
+    "target": "/screens/0/objects/6/shape",
+    "valid": true,
+    "set": {
+      "boolDisplay": {
+        "true": {
+          "text": "運転",
+          "color": "#16a34a"
+        },
+        "false": {
+          "text": "停止",
+          "color": "#64748b"
+        },
+        "unknownColor": "#16A34A"
+      }
+    }
+  },
+  {
+    "name": "missing unknownColor refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        }
+      }
+    }
+  },
+  {
+    "name": "missing otherwise refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "unknown source refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "mask",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "row label with a line break refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停\n止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  },
+  {
+    "name": "unknown key refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "停止",
+            "color": "#64748b"
+          },
+          {
+            "match": 1,
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "異常",
+            "color": "#dc2626",
+            "blink": true,
+            "blinkColor": "#fde047"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706",
+        "extra": 1
+      }
+    }
+  },
+  {
+    "name": "more than 64 rows refused",
+    "target": "/screens/0/objects/6/shape",
+    "valid": false,
+    "set": {
+      "stateDisplay": {
+        "source": "value",
+        "rows": [
+          {
+            "match": 0,
+            "text": "s0",
+            "color": "#16a34a"
+          },
+          {
+            "match": 1,
+            "text": "s1",
+            "color": "#16a34a"
+          },
+          {
+            "match": 2,
+            "text": "s2",
+            "color": "#16a34a"
+          },
+          {
+            "match": 3,
+            "text": "s3",
+            "color": "#16a34a"
+          },
+          {
+            "match": 4,
+            "text": "s4",
+            "color": "#16a34a"
+          },
+          {
+            "match": 5,
+            "text": "s5",
+            "color": "#16a34a"
+          },
+          {
+            "match": 6,
+            "text": "s6",
+            "color": "#16a34a"
+          },
+          {
+            "match": 7,
+            "text": "s7",
+            "color": "#16a34a"
+          },
+          {
+            "match": 8,
+            "text": "s8",
+            "color": "#16a34a"
+          },
+          {
+            "match": 9,
+            "text": "s9",
+            "color": "#16a34a"
+          },
+          {
+            "match": 10,
+            "text": "s10",
+            "color": "#16a34a"
+          },
+          {
+            "match": 11,
+            "text": "s11",
+            "color": "#16a34a"
+          },
+          {
+            "match": 12,
+            "text": "s12",
+            "color": "#16a34a"
+          },
+          {
+            "match": 13,
+            "text": "s13",
+            "color": "#16a34a"
+          },
+          {
+            "match": 14,
+            "text": "s14",
+            "color": "#16a34a"
+          },
+          {
+            "match": 15,
+            "text": "s15",
+            "color": "#16a34a"
+          },
+          {
+            "match": 16,
+            "text": "s16",
+            "color": "#16a34a"
+          },
+          {
+            "match": 17,
+            "text": "s17",
+            "color": "#16a34a"
+          },
+          {
+            "match": 18,
+            "text": "s18",
+            "color": "#16a34a"
+          },
+          {
+            "match": 19,
+            "text": "s19",
+            "color": "#16a34a"
+          },
+          {
+            "match": 20,
+            "text": "s20",
+            "color": "#16a34a"
+          },
+          {
+            "match": 21,
+            "text": "s21",
+            "color": "#16a34a"
+          },
+          {
+            "match": 22,
+            "text": "s22",
+            "color": "#16a34a"
+          },
+          {
+            "match": 23,
+            "text": "s23",
+            "color": "#16a34a"
+          },
+          {
+            "match": 24,
+            "text": "s24",
+            "color": "#16a34a"
+          },
+          {
+            "match": 25,
+            "text": "s25",
+            "color": "#16a34a"
+          },
+          {
+            "match": 26,
+            "text": "s26",
+            "color": "#16a34a"
+          },
+          {
+            "match": 27,
+            "text": "s27",
+            "color": "#16a34a"
+          },
+          {
+            "match": 28,
+            "text": "s28",
+            "color": "#16a34a"
+          },
+          {
+            "match": 29,
+            "text": "s29",
+            "color": "#16a34a"
+          },
+          {
+            "match": 30,
+            "text": "s30",
+            "color": "#16a34a"
+          },
+          {
+            "match": 31,
+            "text": "s31",
+            "color": "#16a34a"
+          },
+          {
+            "match": 32,
+            "text": "s32",
+            "color": "#16a34a"
+          },
+          {
+            "match": 33,
+            "text": "s33",
+            "color": "#16a34a"
+          },
+          {
+            "match": 34,
+            "text": "s34",
+            "color": "#16a34a"
+          },
+          {
+            "match": 35,
+            "text": "s35",
+            "color": "#16a34a"
+          },
+          {
+            "match": 36,
+            "text": "s36",
+            "color": "#16a34a"
+          },
+          {
+            "match": 37,
+            "text": "s37",
+            "color": "#16a34a"
+          },
+          {
+            "match": 38,
+            "text": "s38",
+            "color": "#16a34a"
+          },
+          {
+            "match": 39,
+            "text": "s39",
+            "color": "#16a34a"
+          },
+          {
+            "match": 40,
+            "text": "s40",
+            "color": "#16a34a"
+          },
+          {
+            "match": 41,
+            "text": "s41",
+            "color": "#16a34a"
+          },
+          {
+            "match": 42,
+            "text": "s42",
+            "color": "#16a34a"
+          },
+          {
+            "match": 43,
+            "text": "s43",
+            "color": "#16a34a"
+          },
+          {
+            "match": 44,
+            "text": "s44",
+            "color": "#16a34a"
+          },
+          {
+            "match": 45,
+            "text": "s45",
+            "color": "#16a34a"
+          },
+          {
+            "match": 46,
+            "text": "s46",
+            "color": "#16a34a"
+          },
+          {
+            "match": 47,
+            "text": "s47",
+            "color": "#16a34a"
+          },
+          {
+            "match": 48,
+            "text": "s48",
+            "color": "#16a34a"
+          },
+          {
+            "match": 49,
+            "text": "s49",
+            "color": "#16a34a"
+          },
+          {
+            "match": 50,
+            "text": "s50",
+            "color": "#16a34a"
+          },
+          {
+            "match": 51,
+            "text": "s51",
+            "color": "#16a34a"
+          },
+          {
+            "match": 52,
+            "text": "s52",
+            "color": "#16a34a"
+          },
+          {
+            "match": 53,
+            "text": "s53",
+            "color": "#16a34a"
+          },
+          {
+            "match": 54,
+            "text": "s54",
+            "color": "#16a34a"
+          },
+          {
+            "match": 55,
+            "text": "s55",
+            "color": "#16a34a"
+          },
+          {
+            "match": 56,
+            "text": "s56",
+            "color": "#16a34a"
+          },
+          {
+            "match": 57,
+            "text": "s57",
+            "color": "#16a34a"
+          },
+          {
+            "match": 58,
+            "text": "s58",
+            "color": "#16a34a"
+          },
+          {
+            "match": 59,
+            "text": "s59",
+            "color": "#16a34a"
+          },
+          {
+            "match": 60,
+            "text": "s60",
+            "color": "#16a34a"
+          },
+          {
+            "match": 61,
+            "text": "s61",
+            "color": "#16a34a"
+          },
+          {
+            "match": 62,
+            "text": "s62",
+            "color": "#16a34a"
+          },
+          {
+            "match": 63,
+            "text": "s63",
+            "color": "#16a34a"
+          },
+          {
+            "match": 64,
+            "text": "s64",
+            "color": "#16a34a"
+          }
+        ],
+        "otherwise": {
+          "text": "不明",
+          "color": "#f59e0b"
+        },
+        "unknownColor": "#d97706"
+      }
+    }
+  }
+]

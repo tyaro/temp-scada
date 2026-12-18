@@ -98,6 +98,22 @@ export function parseBoolDisplay(
   };
 }
 
+/**
+ * 取得不能の色が真・偽の色と同じなら注意の文（適用と読込みは拒否しない。旧版の保存を開けるため。#598 S1）。
+ * 同じでないなら null。
+ */
+export function boolDisplayUnknownColorWarning(
+  display: TextBoolDisplay | null | undefined,
+): string | null {
+  if (!display) return null;
+  const unknown = display.unknownColor.toLowerCase();
+  return [display.true, display.false].some(
+    (label) => label.color.toLowerCase() === unknown,
+  )
+    ? "取得不能の色が真（偽）の色と同じです。取得不能を色で見分けられません。"
+    : null;
+}
+
 /** One history entry: the display (or its removal) of a tag-bound screen Text. */
 export function boolDisplayCommand(
   input: BoolDisplayInput,

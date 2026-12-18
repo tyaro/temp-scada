@@ -838,6 +838,10 @@
           {#if screenFollowers.length}<p class="numeric-hint">
               状態色の追従先 {screenFollowers.length}件。bool表示の削除・タグの解除・Textの削除は先に追従を解除してください。
             </p>{/if}
+          {#if selected.shape.stateDisplay}<p class="numeric-hint">
+              状態の表で文言と色を替える表示があります（編集欄は未対応）。bool
+              の表示を適用すると置き換わります。
+            </p>{/if}
           <BoolDisplay
             display={selected.shape.boolDisplay}
             hasFormat={!!selected.shape.format}
@@ -849,7 +853,7 @@
             onsubmit={properties}
           />
         {/if}
-        {#if selected.shape.type === "text" && !selected.shape.boolDisplay && (selected.shape.binding || (selected.shape.slotBinding && (selected.shape.format || ("readSlots" in screen ? screen.readSlots : [])?.some((slot) => slot.name === (selected.shape.type === "text" ? selected.shape.slotBinding?.slotName : undefined) && slot.type === "number"))))}
+        {#if selected.shape.type === "text" && !selected.shape.boolDisplay && !selected.shape.stateDisplay && (selected.shape.binding || (selected.shape.slotBinding && (selected.shape.format || ("readSlots" in screen ? screen.readSlots : [])?.some((slot) => slot.name === (selected.shape.type === "text" ? selected.shape.slotBinding?.slotName : undefined) && slot.type === "number"))))}
           {@const externalName = selected.shape.binding?.externalName}
           <NumericFormat
             format={selected.shape.format}

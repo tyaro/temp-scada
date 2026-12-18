@@ -416,6 +416,9 @@
                 "boolDisplay": {
                   "$ref": "#/$defs/textBoolDisplay"
                 },
+                "stateDisplay": {
+                  "$ref": "#/$defs/textStateDisplay"
+                },
                 "alarmColor": {
                   "type": "object",
                   "properties": {
@@ -470,6 +473,24 @@
                   },
                   {
                     "required": ["alarmColor", "boolDisplay"]
+                  },
+                  {
+                    "required": ["boolDisplay", "stateDisplay"]
+                  },
+                  {
+                    "required": ["stateDisplay", "format"]
+                  },
+                  {
+                    "required": ["stateDisplay", "slotBinding"]
+                  },
+                  {
+                    "required": ["stateDisplay", "stateColors"]
+                  },
+                  {
+                    "required": ["stateDisplay", "equipmentProperty"]
+                  },
+                  {
+                    "required": ["alarmColor", "stateDisplay"]
                   }
                 ]
               },
@@ -477,6 +498,7 @@
                 "stateColors": ["slotBinding"],
                 "press": ["slotBinding"],
                 "boolDisplay": ["binding"],
+                "stateDisplay": ["binding"],
                 "alarmColor": ["binding"]
               },
               "if": {
@@ -2198,6 +2220,51 @@
       },
       "required": ["true", "false", "unknownColor"],
       "additionalProperties": false
+    },
+    "textStateDisplay": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/slotStateDisplay/properties/source"
+        },
+        "rows": {
+          "$ref": "#/$defs/slotStateDisplay/properties/rows"
+        },
+        "otherwise": {
+          "$ref": "#/$defs/slotStateLabel"
+        },
+        "unknownColor": {
+          "$ref": "#/$defs/color",
+          "maxLength": 7,
+          "type": "string"
+        }
+      },
+      "required": ["source", "rows", "otherwise", "unknownColor"],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "source": {
+            "const": "bits"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "match": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 31
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "slotStateDisplay": {
       "type": "object",

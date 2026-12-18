@@ -1,6 +1,6 @@
 # 図形の上の文字と単独の文字を、タグの真偽・状態で文言と色ごと替える（#598）
 
-作成: 2026-12-18（日本時間）。状態: **決定（2026-12-18）。未実装**。Issue #598 の「決めること」のうち、文言も替えること・載せ方を両方持つことは 2026-12-18 にオーナーが決めた（下の「決まったこと」）。残りの D1〜D6 も、同日にオーナーが推奨どおりと決めた。
+作成: 2026-12-18（日本時間）。状態: **決定（2026-12-18）。S1 実装（2026-12-18、画面直下の Text の `stateDisplay` の保存形式・評価・運転画面と表示プレビューの描画・編集画面の元の文言）**。Issue #598 の「決めること」のうち、文言も替えること・載せ方を両方持つことは 2026-12-18 にオーナーが決めた（下の「決まったこと」）。残りの D1〜D6 も、同日にオーナーが推奨どおりと決めた。
 
 ## 問題と目的
 
@@ -176,7 +176,7 @@ grep で確かめた範囲。この設計はこれらを使い回し、足りな
 - `label` に任意の `binding`（`$defs/tagBinding`）・`boolDisplay`（`$defs/textBoolDisplay`）・`stateDisplay`（`$defs/textStateDisplay`）を足す。`binding` と「`boolDisplay` か `stateDisplay` のどちらか」は両方あるか両方ないか。`boolDisplay` と `stateDisplay` は同時に持てない。`label.text`・`label.color` は今のまま必須（D3 の C で読取の無い所に出す文言、表示を外したときの文言と色）。
 - Text に任意の `stateDisplay` を足す。条件は今の `boolDisplay` と同じ（`binding` が要る、`format`・`slotBinding`・`stateColors`・`equipmentProperty`・`alarmColor` と同時に持てない）に、`boolDisplay` との排他を足す。
 - 画面の直下の配置だけ。Symbol 定義の中の `label` の `binding`・表示と、Symbol 定義の中の Text の `stateDisplay` は、TS・Rust の検査で理由つきで拒否する（D2 の A）。
-- 保存の検査で、`unknownColor` が真・偽の色（状態なら行と `otherwise` の色）と同じなら拒否するかは #343 にそろえて拒否する（大文字小文字を区別しない）。ただし今の Text の `boolDisplay` はこの検査を持たないので、同じ検査を足すかは S1 で決める（足すと既存のサンプルの見直しが要るかを grep で確かめる）。
+- 保存の検査で、`stateDisplay` は `unknownColor` が行と `otherwise` の色と同じなら拒否する（#343 にそろえ、大文字小文字を区別しない）。今の Text の `boolDisplay` は、旧版で保存した同じ色のプロジェクトを開けなくしないため、**読込み・保存では拒否しない**（S1 の初版で足した拒否は、レビューで互換を壊すとして外した）。代わりに Inspector の bool の表示のフォームで「取得不能の色が真（偽）の色と同じです」と警告する（適用はできる）。契約ケース `examples/state-text-cases.json` に「旧版で保存した同じ色の `boolDisplay` を TS・Rust の両方で開ける」回帰ケースを置く。表のセルの `boolDisplay` には足していない。
 - schemaVersion は 0.37.0 のまま（任意の項目の追加。リリース前の Project は後方互換を保証しない、AGENTS.md 2026-10-18）。旧形式の読込・移行は作らない。現行形式の TS 型（`project.ts` の `ShapeLabel`・Text の shape）・Rust（`scada-model`）・schema・サンプル・検査をそろえる。
 - 共通の契約ケースは新しい `examples/state-text-cases.json`（TS・Rust の両方で通す）。受理: 文字の真偽・状態、Text の状態、`bits` の状態、点滅の行。拒否: `binding` だけ・表示だけ、`boolDisplay` と `stateDisplay` の両方、Text の `format` との同時、Symbol 定義の中、行の `match` の重複（機器種別の `stateDisplay` と同じ検査）、`blinkColor` だけ。
 

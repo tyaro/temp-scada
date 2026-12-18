@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import sample from "../../../../examples/read-presentation.project.json";
 import cases from "../../../../examples/screen-bool-display-cases.json";
-import { parseProject, serializeProject, type Project } from "./project";
+import {
+  parseProject,
+  serializeProject,
+  type Project,
+  type TextBoolDisplay,
+} from "./project";
 import { applyCommand } from "./editor";
 import { emptyHistory, recordEdit, travelHistory } from "./history";
 import { copyObjects } from "./clipboard";
@@ -11,6 +16,7 @@ import type { NumericReading } from "./tag-presentation";
 import type { SlotProvenance } from "./read-slot-session";
 import {
   boolDisplayCommand,
+  boolDisplayUnknownColorWarning,
   parseBoolDisplay,
 } from "./designer/forms/bool-display";
 
@@ -279,6 +285,21 @@ describe("bool display edit command", () => {
       /改行/,
     );
     expect(() => parseBoolDisplay(form({}))).toThrow(/使用/);
+  });
+  it("applies a same unknown color and only warns (older saves keep opening)", () => {
+    const project = fresh();
+    const applied = applyCommand(
+      project,
+      command(project, { ...enabled, unknownColor: "#16A34A" }),
+      "edit",
+    );
+    const display = (shape(applied) as { boolDisplay: TextBoolDisplay })
+      .boolDisplay;
+    expect(boolDisplayUnknownColorWarning(display)).toMatch(/同じです/);
+    expect(
+      boolDisplayUnknownColorWarning({ ...display, unknownColor: "#d97706" }),
+    ).toBeNull();
+    expect(boolDisplayUnknownColorWarning(undefined)).toBeNull();
   });
   it("reads each row's blink: none, faded, or with a second color (#310)", () => {
     expect(
