@@ -36,6 +36,12 @@ export interface TagoutError {
   message: string;
 }
 
+/**
+ * 札の利用者の区分（Rust の `TagUserSource`）。本人かどうかは区分と ID で比べ、
+ * 名前では比べない。
+ */
+export type TagUserSource = "none" | "verified" | "local" | "claimed";
+
 export interface TagTerminal {
   /** server の端末（埋め込み）では無い。 */
   id?: string;
@@ -50,6 +56,9 @@ export interface EquipmentTag {
   /** 掛けたときの機器番号（表示用）。 */
   equipmentCode: string;
   placedBy: string;
+  /** 掛けた人の区分。無ければ未ログインと読む（旧い版の相手）。 */
+  placedBySource?: TagUserSource;
+  placedById?: string;
   placedAtMs: number;
   placedFrom: TagTerminal;
   reason: string;

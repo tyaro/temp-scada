@@ -1030,7 +1030,11 @@ impl EmbeddedHost {
 
     /// Records that the tags were reconciled with the site (an operation of
     /// the server's terminal, #315 T1).
-    pub fn confirm_tagout_reconciled(&self, note: &str, user: &str) -> Result<(), ServerError> {
+    pub fn confirm_tagout_reconciled(
+        &self,
+        note: &str,
+        user: &crate::TagUser,
+    ) -> Result<(), ServerError> {
         self.embedded()?.confirm_tagout_reconciled(note, user)
     }
 
