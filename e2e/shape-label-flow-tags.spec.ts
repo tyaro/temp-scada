@@ -21,10 +21,13 @@ const GREEN = "rgb(22, 163, 74)";
 const PALE_BLUE = "rgb(219, 234, 254)";
 const SLATE = "rgb(71, 85, 105)";
 const AMBER = "rgb(217, 119, 6)";
+// 文字の取得不能の色。塗りの取得不能の橙と違う色で、理由の文字が塗りに溶けない。
+const LABEL_UNKNOWN = "#111827";
 
 /**
  * 工程のタグを 1 つだけ真、ほかを偽にし、条件のタグ（矢印）を `condition`、バーナの状態の
  * タグを `burner`（null は取得不能）にした読取を届ける（Project の版は 1 のまま）。
+ * `stepBad` なら今の工程のタグ（`step`）を取得不能にする。
  */
 async function sendStep(
   page: Page,
@@ -32,6 +35,7 @@ async function sendStep(
   step: string | null,
   condition: boolean,
   burner: number | null = 1,
+  stepBad = false,
 ) {
   const update = structuredClone(
     fixtures.find((fixture) => fixture.name === "good")!.update,
@@ -44,12 +48,15 @@ async function sendStep(
   update.text.readings = {};
   update.text.provenance = {};
   for (const name of [...boxes.map(tagOf), tagOf(line)] as string[]) {
-    update.text.readings[name] = {
-      state: "resolved",
-      quality: "good",
-      numericValue: null,
-      boolValue: name === tagOf(line) ? condition : name === step,
-    };
+    update.text.readings[name] =
+      stepBad && name === step
+        ? { state: "resolved", quality: "bad", numericValue: null }
+        : {
+            state: "resolved",
+            quality: "good",
+            numericValue: null,
+            boolValue: name === tagOf(line) ? condition : name === step,
+          };
     update.text.provenance[name] = provenance;
   }
   update.text.readings[BURNER] =
@@ -136,7 +143,7 @@ for (const theme of ["light", "dark"] as const)
     // 編集画面の文字は元の文言を取得不能の色で出す（state-text.md の D3 の C）。
     const label = labelOf(page);
     await expect(label).toHaveText("バーナ 点火");
-    await expect(label).toHaveAttribute("fill", "#d97706");
+    await expect(label).toHaveAttribute("fill", LABEL_UNKNOWN);
     // 編集画面では点滅を止め、表示プレビューで点滅する。
     const currentFill = fillOf(page, current.id);
     await expect(currentFill).toHaveAttribute("data-state-blink", "fill");
@@ -159,25 +166,30 @@ for (const theme of ["light", "dark"] as const)
     await expect(label).toHaveAttribute("data-state-blink", "fill");
     await sendStep(page, 3, "PLC01.Step.Ignition", true, null);
     await expect(label).toHaveText("-- · 不良");
-    await expect(label).toHaveAttribute("fill", "#d97706");
+    await expect(label).toHaveAttribute("fill", LABEL_UNKNOWN);
     await expect(label).not.toHaveAttribute("data-state-blink", /.*/);
     // 文字のタグだけ取得不能でも、塗りは自分の bit のまま。
     await expect.poll(() => style(currentFill, "fill")).toBe(GREEN);
-    await sendStep(page, 4, "PLC01.Step.Ignition", true, 0);
+    // 塗りも文字も取得不能: 塗りは橙、文字は理由を別の色で出す（橙に溶けない）。
+    await sendStep(page, 4, "PLC01.Step.Ignition", true, null, true);
+    await expect.poll(() => style(currentFill, "fill")).toBe(AMBER);
+    await expect(label).toHaveText("-- · 不良");
+    await expect(label).toHaveAttribute("fill", LABEL_UNKNOWN);
+    await sendStep(page, 5, "PLC01.Step.Ignition", true, 0);
     await expect(label).toHaveText("バーナ 停止");
     await expect(label).toHaveAttribute("fill", "#0f172a");
 
     // 工程が進むと、緑の箱が次へ移る。
-    await sendStep(page, 5, "PLC01.Step.HeatUp", true);
+    await sendStep(page, 6, "PLC01.Step.HeatUp", true);
     const next = boxes.find((o) => tagOf(o) === "PLC01.Step.HeatUp")!;
     await expect.poll(() => style(fillOf(page, next.id), "fill")).toBe(GREEN);
     await expect.poll(() => style(currentFill, "fill")).toBe(PALE_BLUE);
     // 条件だけが外れると、工程の箱はそのままで矢印だけ元の色へ戻る（工程と条件は別のタグ）。
-    await sendStep(page, 6, "PLC01.Step.HeatUp", false);
+    await sendStep(page, 7, "PLC01.Step.HeatUp", false);
     await expect.poll(() => style(stroke, "stroke")).toBe(SLATE);
     await expect.poll(() => style(fillOf(page, next.id), "fill")).toBe(GREEN);
     // 工程がすべて偽なら、箱はすべて元の色。条件は真に戻せば矢印だけ緑になる。
-    await sendStep(page, 7, null, true);
+    await sendStep(page, 8, null, true);
     await expect.poll(() => style(stroke, "stroke")).toBe(GREEN);
     for (const box of boxes)
       await expect
