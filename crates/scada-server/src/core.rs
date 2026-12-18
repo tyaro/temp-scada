@@ -1492,7 +1492,9 @@ impl Shared {
             self.phase(),
             &terminal,
         )?;
-        let _ = self.change(StateChange::TagPlaced { tag: tag.clone() });
+        let _ = self.change(StateChange::TagPlaced {
+            tag: Box::new(tag.clone()),
+        });
         Ok(tag)
     }
 

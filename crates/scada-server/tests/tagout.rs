@@ -72,7 +72,7 @@ async fn tags_are_mirrored_by_the_subscription_in_order() {
         ServerEvent::Change {
             change: StateChange::TagPlaced { tag: placed },
             ..
-        } => assert_eq!(placed, second),
+        } => assert_eq!(*placed, second),
         other => panic!("expected the placement, got {other:?}"),
     }
     match next(&mut events).await {
