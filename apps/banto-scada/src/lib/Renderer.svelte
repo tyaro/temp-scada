@@ -81,6 +81,7 @@
   import BoolColorBadge from "./BoolColorBadge.svelte";
   import { screenJunctions } from "./line-junction";
   import { resolveScreenStatePaint } from "./state-color";
+  import { presentShapeLabel } from "./screen-bool-display";
   import { screenHopPaths } from "./line-hop";
   import type { TagReadings } from "./tag-presentation";
   import {
@@ -1062,6 +1063,11 @@
       "background" in screen
         ? resolveScreenStatePaint(object, screen.objects, readings).unavailable
         : undefined}
+    {@const labelUnavailable =
+      "background" in screen && isAreaShape(visual.shape) && visual.shape.label
+        ? presentShapeLabel(visual.shape.label, readings, blinkStill)
+            .unavailable
+        : undefined}
     {@const description =
       (visual.shape.type === "text" ||
         (isAreaShape(visual.shape) && visual.shape.label)) &&
@@ -1102,8 +1108,15 @@
       {#if linked}<title>{`${linked.code} ${linked.name}`}</title>{/if}
       <!-- Text と、文字（label）付きの面の図形の説明（省略の全文）。文字は pointer-events: none なので当たり判定の側に置く。 -->
       <!-- 図形・線が bit の色を取得不能で出しているときの理由（#343）。文字の省略の全文があれば同じ <title> の次の行に並べる（<title> は先頭の 1 つしか出ない）。 -->
-      {#if description || unavailable}<title
-          >{[description, unavailable && `取得不能: ${unavailable.text}`]
+      <!-- 図形の中の文字の状態表示の取得不能（#598 S3）も次の行に。塗りと文字の両方なら「（塗り）」「（文字）」で 2 行に分ける。 -->
+      {#if description || unavailable || labelUnavailable}<title
+          >{[
+            description,
+            unavailable &&
+              `取得不能${labelUnavailable ? "（塗り）" : ""}: ${unavailable.text}`,
+            labelUnavailable &&
+              `取得不能${unavailable ? "（文字）" : ""}: ${labelUnavailable}`,
+          ]
             .filter(Boolean)
             .join("\n")}</title
         >{/if}

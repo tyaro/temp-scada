@@ -1234,5 +1234,674 @@
         "unknownColor": "#d97706"
       }
     }
+  },
+  {
+    "name": "shape label with a bool display",
+    "target": "/screens/0/objects/7",
+    "valid": true,
+    "set": {
+      "shape": {
+        "type": "rectangle",
+        "paint": {
+          "fill": {
+            "enabled": true,
+            "paint": {
+              "type": "solid",
+              "color": "#334155",
+              "alpha": 1
+            }
+          },
+          "stroke": null
+        },
+        "label": {
+          "text": "加熱",
+          "style": {
+            "fontSize": 16,
+            "fontWeight": "normal",
+            "align": "center",
+            "wrap": "word"
+          },
+          "color": "#ffffff",
+          "binding": {
+            "externalName": "Demo.Status"
+          },
+          "boolDisplay": {
+            "true": {
+              "text": "運転",
+              "color": "#4ade80"
+            },
+            "false": {
+              "text": "停止",
+              "color": "#cbd5e1"
+            },
+            "unknownColor": "#d97706"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "shape label with a value state table and a blinking row",
+    "target": "/screens/0/objects/7",
+    "valid": true,
+    "set": {
+      "shape": {
+        "type": "rectangle",
+        "paint": {
+          "fill": {
+            "enabled": true,
+            "paint": {
+              "type": "solid",
+              "color": "#334155",
+              "alpha": 1
+            }
+          },
+          "stroke": null
+        },
+        "label": {
+          "text": "加熱",
+          "style": {
+            "fontSize": 16,
+            "fontWeight": "normal",
+            "align": "center",
+            "wrap": "word"
+          },
+          "color": "#ffffff",
+          "binding": {
+            "externalName": "Demo.Status"
+          },
+          "stateDisplay": {
+            "source": "value",
+            "rows": [
+              {
+                "match": 0,
+                "text": "停止",
+                "color": "#cbd5e1"
+              },
+              {
+                "match": 1,
+                "text": "運転中",
+                "color": "#4ade80"
+              },
+              {
+                "match": 2,
+                "text": "異常",
+                "color": "#f87171",
+                "blink": true,
+                "blinkColor": "#fde047"
+              }
+            ],
+            "otherwise": {
+              "text": "不明",
+              "color": "#fbbf24"
+            },
+            "unknownColor": "#d97706"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "ellipse label with a bits state table",
+    "target": "/screens/0/objects/7",
+    "valid": true,
+    "set": {
+      "shape": {
+        "type": "ellipse",
+        "paint": {
+          "fill": {
+            "enabled": true,
+            "paint": {
+              "type": "solid",
+              "color": "#334155",
+              "alpha": 1
+            }
+          },
+          "stroke": null
+        },
+        "label": {
+          "text": "加熱",
+          "style": {
+            "fontSize": 16,
+            "fontWeight": "normal",
+            "align": "center",
+            "wrap": "word"
+          },
+          "color": "#ffffff",
+          "binding": {
+            "externalName": "Demo.Status"
+          },
+          "stateDisplay": {
+            "source": "bits",
+            "rows": [
+              {
+                "match": 3,
+                "text": "故障",
+                "color": "#f87171",
+                "blink": true
+              },
+              {
+                "match": 0,
+                "text": "運転中",
+                "color": "#4ade80"
+              }
+            ],
+            "otherwise": {
+              "text": "不明",
+              "color": "#fbbf24"
+            },
+            "unknownColor": "#d97706"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "polygon label and the shape fill bound to different tags",
+    "target": "/screens/0/objects/7",
+    "valid": true,
+    "set": {
+      "shape": {
+        "type": "polygon",
+        "points": [
+          {
+            "x": 0,
+            "y": 0
+          },
+          {
+            "x": 1,
+            "y": 0
+          },
+          {
+            "x": 0.5,
+            "y": 1
+          }
+        ],
+        "paint": {
+          "fill": {
+            "enabled": true,
+            "paint": {
+              "type": "solid",
+              "color": "#334155",
+              "alpha": 1
+            }
+          },
+          "stroke": null
+        },
+        "label": {
+          "text": "加熱",
+          "style": {
+            "fontSize": 16,
+            "fontWeight": "normal",
+            "align": "center",
+            "wrap": "word"
+          },
+          "color": "#ffffff",
+          "binding": {
+            "externalName": "Demo.Status"
+          },
+          "stateDisplay": {
+            "source": "value",
+            "rows": [
+              {
+                "match": 0,
+                "text": "停止",
+                "color": "#cbd5e1"
+              },
+              {
+                "match": 1,
+                "text": "運転中",
+                "color": "#4ade80"
+              },
+              {
+                "match": 2,
+                "text": "異常",
+                "color": "#f87171",
+                "blink": true,
+                "blinkColor": "#fde047"
+              }
+            ],
+            "otherwise": {
+              "text": "不明",
+              "color": "#fbbf24"
+            },
+            "unknownColor": "#d97706"
+          }
+        },
+        "binding": {
+          "externalName": "Demo.Run"
+        },
+        "boolColor": {
+          "true": {
+            "color": "#16a34a"
+          },
+          "false": {
+            "color": "#64748b"
+          },
+          "unknownColor": "#d97706"
+        }
+      }
+    }
+  },
+  {
+    "name": "shape label with a binding only refused",
+    "target": "/screens/0/objects/7",
+    "valid": false,
+    "set": {
+      "shape": {
+        "type": "rectangle",
+        "paint": {
+          "fill": {
+            "enabled": true,
+            "paint": {
+              "type": "solid",
+              "color": "#334155",
+              "alpha": 1
+            }
+          },
+          "stroke": null
+        },
+        "label": {
+          "text": "加熱",
+          "style": {
+            "fontSize": 16,
+            "fontWeight": "normal",
+            "align": "center",
+            "wrap": "word"
+          },
+          "color": "#ffffff",
+          "binding": {
+            "externalName": "Demo.Status"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "shape label with a display only refused",
+    "target": "/screens/0/objects/7",
+    "valid": false,
+    "set": {
+      "shape": {
+        "type": "rectangle",
+        "paint": {
+          "fill": {
+            "enabled": true,
+            "paint": {
+              "type": "solid",
+              "color": "#334155",
+              "alpha": 1
+            }
+          },
+          "stroke": null
+        },
+        "label": {
+          "text": "加熱",
+          "style": {
+            "fontSize": 16,
+            "fontWeight": "normal",
+            "align": "center",
+            "wrap": "word"
+          },
+          "color": "#ffffff",
+          "stateDisplay": {
+            "source": "value",
+            "rows": [
+              {
+                "match": 0,
+                "text": "停止",
+                "color": "#cbd5e1"
+              },
+              {
+                "match": 1,
+                "text": "運転中",
+                "color": "#4ade80"
+              },
+              {
+                "match": 2,
+                "text": "異常",
+                "color": "#f87171",
+                "blink": true,
+                "blinkColor": "#fde047"
+              }
+            ],
+            "otherwise": {
+              "text": "不明",
+              "color": "#fbbf24"
+            },
+            "unknownColor": "#d97706"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "shape label with a bool display and a state display refused",
+    "target": "/screens/0/objects/7",
+    "valid": false,
+    "set": {
+      "shape": {
+        "type": "rectangle",
+        "paint": {
+          "fill": {
+            "enabled": true,
+            "paint": {
+              "type": "solid",
+              "color": "#334155",
+              "alpha": 1
+            }
+          },
+          "stroke": null
+        },
+        "label": {
+          "text": "加熱",
+          "style": {
+            "fontSize": 16,
+            "fontWeight": "normal",
+            "align": "center",
+            "wrap": "word"
+          },
+          "color": "#ffffff",
+          "binding": {
+            "externalName": "Demo.Status"
+          },
+          "boolDisplay": {
+            "true": {
+              "text": "運転",
+              "color": "#4ade80"
+            },
+            "false": {
+              "text": "停止",
+              "color": "#cbd5e1"
+            },
+            "unknownColor": "#d97706"
+          },
+          "stateDisplay": {
+            "source": "value",
+            "rows": [
+              {
+                "match": 0,
+                "text": "停止",
+                "color": "#cbd5e1"
+              },
+              {
+                "match": 1,
+                "text": "運転中",
+                "color": "#4ade80"
+              },
+              {
+                "match": 2,
+                "text": "異常",
+                "color": "#f87171",
+                "blink": true,
+                "blinkColor": "#fde047"
+              }
+            ],
+            "otherwise": {
+              "text": "不明",
+              "color": "#fbbf24"
+            },
+            "unknownColor": "#d97706"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "shape label display in a symbol definition refused",
+    "target": "/symbols/0/objects/7/shape",
+    "valid": false,
+    "set": {
+      "label": {
+        "text": "加熱",
+        "style": {
+          "fontSize": 16,
+          "fontWeight": "normal",
+          "align": "center",
+          "wrap": "word"
+        },
+        "color": "#ffffff",
+        "binding": {
+          "externalName": "Demo.Status"
+        },
+        "stateDisplay": {
+          "source": "value",
+          "rows": [
+            {
+              "match": 0,
+              "text": "停止",
+              "color": "#cbd5e1"
+            },
+            {
+              "match": 1,
+              "text": "運転中",
+              "color": "#4ade80"
+            },
+            {
+              "match": 2,
+              "text": "異常",
+              "color": "#f87171",
+              "blink": true,
+              "blinkColor": "#fde047"
+            }
+          ],
+          "otherwise": {
+            "text": "不明",
+            "color": "#fbbf24"
+          },
+          "unknownColor": "#d97706"
+        }
+      }
+    }
+  },
+  {
+    "name": "shape label with duplicate value rows refused",
+    "target": "/screens/0/objects/7",
+    "valid": false,
+    "set": {
+      "shape": {
+        "type": "rectangle",
+        "paint": {
+          "fill": {
+            "enabled": true,
+            "paint": {
+              "type": "solid",
+              "color": "#334155",
+              "alpha": 1
+            }
+          },
+          "stroke": null
+        },
+        "label": {
+          "text": "加熱",
+          "style": {
+            "fontSize": 16,
+            "fontWeight": "normal",
+            "align": "center",
+            "wrap": "word"
+          },
+          "color": "#ffffff",
+          "binding": {
+            "externalName": "Demo.Status"
+          },
+          "stateDisplay": {
+            "source": "value",
+            "rows": [
+              {
+                "match": 1,
+                "text": "運転中",
+                "color": "#4ade80"
+              },
+              {
+                "match": 1,
+                "text": "異常",
+                "color": "#f87171"
+              }
+            ],
+            "otherwise": {
+              "text": "不明",
+              "color": "#fbbf24"
+            },
+            "unknownColor": "#d97706"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "shape label state unknownColor same as a row color refused",
+    "target": "/screens/0/objects/7",
+    "valid": false,
+    "set": {
+      "shape": {
+        "type": "rectangle",
+        "paint": {
+          "fill": {
+            "enabled": true,
+            "paint": {
+              "type": "solid",
+              "color": "#334155",
+              "alpha": 1
+            }
+          },
+          "stroke": null
+        },
+        "label": {
+          "text": "加熱",
+          "style": {
+            "fontSize": 16,
+            "fontWeight": "normal",
+            "align": "center",
+            "wrap": "word"
+          },
+          "color": "#ffffff",
+          "binding": {
+            "externalName": "Demo.Status"
+          },
+          "stateDisplay": {
+            "source": "value",
+            "rows": [
+              {
+                "match": 0,
+                "text": "停止",
+                "color": "#cbd5e1"
+              },
+              {
+                "match": 1,
+                "text": "運転中",
+                "color": "#4ade80"
+              },
+              {
+                "match": 2,
+                "text": "異常",
+                "color": "#f87171",
+                "blink": true,
+                "blinkColor": "#fde047"
+              }
+            ],
+            "otherwise": {
+              "text": "不明",
+              "color": "#fbbf24"
+            },
+            "unknownColor": "#4ADE80"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "shape label bool unknownColor same as the true color refused (new field, unlike a Text's saved boolDisplay)",
+    "target": "/screens/0/objects/7",
+    "valid": false,
+    "set": {
+      "shape": {
+        "type": "rectangle",
+        "paint": {
+          "fill": {
+            "enabled": true,
+            "paint": {
+              "type": "solid",
+              "color": "#334155",
+              "alpha": 1
+            }
+          },
+          "stroke": null
+        },
+        "label": {
+          "text": "加熱",
+          "style": {
+            "fontSize": 16,
+            "fontWeight": "normal",
+            "align": "center",
+            "wrap": "word"
+          },
+          "color": "#ffffff",
+          "binding": {
+            "externalName": "Demo.Status"
+          },
+          "boolDisplay": {
+            "true": {
+              "text": "運転",
+              "color": "#4ade80"
+            },
+            "false": {
+              "text": "停止",
+              "color": "#cbd5e1"
+            },
+            "unknownColor": "#4ADE80"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "shape label blinkColor without blink refused",
+    "target": "/screens/0/objects/7",
+    "valid": false,
+    "set": {
+      "shape": {
+        "type": "rectangle",
+        "paint": {
+          "fill": {
+            "enabled": true,
+            "paint": {
+              "type": "solid",
+              "color": "#334155",
+              "alpha": 1
+            }
+          },
+          "stroke": null
+        },
+        "label": {
+          "text": "加熱",
+          "style": {
+            "fontSize": 16,
+            "fontWeight": "normal",
+            "align": "center",
+            "wrap": "word"
+          },
+          "color": "#ffffff",
+          "binding": {
+            "externalName": "Demo.Status"
+          },
+          "stateDisplay": {
+            "source": "value",
+            "rows": [
+              {
+                "match": 0,
+                "text": "停止",
+                "color": "#cbd5e1",
+                "blinkColor": "#fde047"
+              }
+            ],
+            "otherwise": {
+              "text": "不明",
+              "color": "#fbbf24"
+            },
+            "unknownColor": "#d97706"
+          }
+        }
+      }
+    }
   }
 ]

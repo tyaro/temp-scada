@@ -8,6 +8,7 @@
   import {
     presentScreenBool,
     presentScreenState,
+    presentShapeLabel,
     readlessScreenDisplay,
   } from "./screen-bool-display";
   import { stateBlink, type StateBlink } from "./state-blink";
@@ -218,7 +219,8 @@
   const shape = $derived("width" in object ? null : object.shape);
   /**
    * 面の図形の文字（#305）。文字の領域は矩形・多角形は枠、楕円は内接矩形。中心は枠の中心。
-   * 色は常に `label.color`（単色モード・状態色でも変えない）。
+   * 色は `label.color`（単色モード・状態色でも変えない）。文字の状態表示（#598 S3）があれば、
+   * 解決した文言・色・点滅（`presentShapeLabel`、読取の無い所は元の文言と取得不能の色）。
    */
   const labelLayout = $derived.by(() => {
     if (!("width" in object) || !isAreaShape(object.shape)) return undefined;
@@ -234,6 +236,7 @@
     const ey = object.height / 2;
     return {
       label,
+      shown: presentShapeLabel(label, readings, readless),
       width,
       height,
       transform: `${sx === 1 && sy === 1 ? "" : `matrix(${sx} 0 0 ${sy} ${(1 - sx) * ex} ${(1 - sy) * ey}) `}translate(${(object.width - width) / 2} ${(object.height - height) / 2})`,
@@ -532,12 +535,16 @@
       data-shape-label
       transform={labelLayout.transform}
       style="pointer-events:none"
+      data-label-unavailable={labelLayout.shown.unavailable === undefined
+        ? undefined
+        : ""}
       ><MultilineTextPrimitive
-        text={labelLayout.label.text}
+        text={labelLayout.shown.text}
         width={labelLayout.width}
         height={labelLayout.height}
         style={labelLayout.label.style}
-        color={labelLayout.label.color}
+        color={labelLayout.shown.color}
+        blink={labelLayout.shown.blink}
         {onsummary}
       /></g
     >{/if}

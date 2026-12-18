@@ -100,6 +100,10 @@ export function shapeLabelCommand(
               saved && saved.color.toLowerCase() === color.toLowerCase()
                 ? saved.color
                 : color)(String(data.get("labelColor") ?? "")),
+      // 文字の状態表示（#598 S3、欄は S4）は文字のフォームに無いので、保存のまま保つ。
+      ...(saved?.binding ? { binding: saved.binding } : {}),
+      ...(saved?.boolDisplay ? { boolDisplay: saved.boolDisplay } : {}),
+      ...(saved?.stateDisplay ? { stateDisplay: saved.stateDisplay } : {}),
     }),
   );
 }

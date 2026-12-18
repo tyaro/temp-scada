@@ -2,7 +2,11 @@
   import { tick } from "svelte";
   import type { Project } from "../project";
   import type { EditCommand } from "../editor";
-  import { usageLabel } from "../binding-references";
+  import {
+    usageKey,
+    usageLabel,
+    usageObjectCount,
+  } from "../binding-references";
   import {
     previewBindingReplacement,
     type BindingReplacementPreview,
@@ -152,8 +156,9 @@
   {#if preview}
     <section aria-label="置換の差分">
       <p role="status">
-        対象 {preview.usages.length} 配置 · 既存の置換先 {preview
-          .existingDestinationUsages.length} 配置
+        対象 {usageObjectCount(preview.usages)} 配置 · 既存の置換先 {usageObjectCount(
+          preview.existingDestinationUsages,
+        )} 配置
       </p>
       <p>旧: {preview.from} → 新: {preview.to}</p>
       {#if !preview.changed}<p>同じ参照名のため変更はありません。</p>{/if}
@@ -161,7 +166,7 @@
           Projectまたは編集対象が変わりました。差分を再確認してください。
         </p>{/if}
       <ul>
-        {#each preview.usages as usage (usage.objectId)}
+        {#each preview.usages as usage (usageKey(usage))}
           <li>
             {usage.screenName} / {usageLabel(usage)} · {usage.objectId}{usage.visible ===
             false
@@ -173,7 +178,7 @@
       {#if preview.existingDestinationUsages.length}
         <p>次の既存使用先と同じ参照名になります。</p>
         <ul>
-          {#each preview.existingDestinationUsages as usage (usage.objectId)}<li
+          {#each preview.existingDestinationUsages as usage (usageKey(usage))}<li
             >
               {usage.screenName} / {usageLabel(usage)} · {usage.objectId}
             </li>{/each}
@@ -195,7 +200,7 @@
           stale ||
           !preview.changed ||
           preview.blocked.length > 0}
-        onclick={apply}>全{preview.usages.length}配置を置換</button
+        onclick={apply}>全{usageObjectCount(preview.usages)}配置を置換</button
       >
     </section>
   {/if}

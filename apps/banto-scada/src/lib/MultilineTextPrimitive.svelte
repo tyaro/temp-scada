@@ -8,12 +8,14 @@
     type StaticLine,
   } from "./multiline-text-layout";
   import type { TextStyle } from "./project";
+  import { stateBlink, type StateBlink } from "./state-blink";
   let {
     text,
     width,
     height,
     style,
     color,
+    blink,
     onsummary,
   }: {
     text: string;
@@ -21,6 +23,8 @@
     height: number;
     style: TextStyle;
     color: string;
+    /** 図形の中の文字の状態表示の点滅（#598 S3）。 */
+    blink?: StateBlink;
     onsummary?: (description: string) => void;
   } = $props();
   let viewport = $state<SVGSVGElement>(),
@@ -143,6 +147,7 @@
           font-size={style.fontSize}
           font-weight={style.fontWeight}
           fill={color}
+          {@attach stateBlink("fill", color, blink)}
           style="white-space:pre">{line.text}</text
         >
       {/each}

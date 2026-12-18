@@ -7,6 +7,7 @@
   import {
     searchReferences,
     usageAccessibleLabel,
+    usageKey,
     usageLabel,
     type BindingReference,
     type BindingUsage,
@@ -100,7 +101,7 @@
                   </th>
                   <td
                     ><div class="usages">
-                      {#each reference.usages as usage (usage.objectId)}
+                      {#each reference.usages as usage (usageKey(usage))}
                         <button
                           aria-label={`${usage.screenName} の ${usageAccessibleLabel(usage)} を編集`}
                           title={usage.name}
