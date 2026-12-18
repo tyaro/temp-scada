@@ -167,8 +167,10 @@ pub(crate) async fn apply(
             automations: &automations,
         })
         .map_err(ledger_error)?;
-    drop(ledger);
+    // 錠を持ったまま知らせる。並んだ適用で、古い revision が後から知らされて
+    // 台帳の版より前に戻らないため（知らせる順を書いた順にそろえる）。
     shared.automation.applied(revision);
+    drop(ledger);
     Ok(AutomationsApplied {
         revision,
         hub_id: catalog.hub_id,
