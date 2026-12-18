@@ -1,0 +1,432 @@
+//! The ledger `automation.db` (S10b A2-1): its schema version, the
+//! revision, the open executions' changes across a reopen, the starts in
+//! the window, the stopped automations and the timers.
+
+use super::*;
+use std::path::PathBuf;
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "scada-automation-{}",
+            crate::ids::InstanceId::generate()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn open(&self) -> Ledger {
+        Ledger::open(&self.0)
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn definition(automations: &Value) -> NewDefinition<'_> {
+    NewDefinition {
+        applied_by: "管理者",
+        hub_id: "hub-1",
+        project_id: "p1",
+        project_digest: "sha256:0",
+        automations,
+    }
+}
+
+fn run<'a>(id: &'a str, automation: &'a str, at: u64) -> NewRun<'a> {
+    NewRun {
+        id,
+        automation_id: automation,
+        automation_name: "処理1",
+        revision: 1,
+        trigger_value: Some(1.0),
+        triggered_at_ms: at,
+        correlation_id: id,
+    }
+}
+
+fn tags(request: &str) -> HandshakeTags {
+    HandshakeTags {
+        request: request.into(),
+        done: format!("{request}.DONE"),
+        ng: Some(format!("{request}.NG")),
+        error_code: None,
+    }
+}
+
+#[test]
+fn an_unsupported_ledger_is_left_untouched_and_refuses() {
+    let dir = Dir::new();
+    let conn = Connection::open(dir.0.join(AUTOMATION_DB)).unwrap();
+    conn.execute_batch("PRAGMA user_version = 99;").unwrap();
+    drop(conn);
+    let mut ledger = dir.open();
+    assert_eq!(ledger.revision().unwrap_err().code, ErrorCode::RecordFailed);
+    let automations = serde_json::json!([]);
+    assert_eq!(
+        ledger
+            .append_definition(&definition(&automations))
+            .unwrap_err()
+            .code,
+        ErrorCode::RecordFailed
+    );
+    let conn = Connection::open(dir.0.join(AUTOMATION_DB)).unwrap();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 99);
+}
+
+#[test]
+fn a_new_ledger_has_this_schema_version() {
+    let dir = Dir::new();
+    drop(dir.open());
+    let conn = Connection::open(dir.0.join(AUTOMATION_DB)).unwrap();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+}
+
+#[test]
+fn the_revision_goes_up_and_survives_a_reopen() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    assert_eq!(ledger.revision().unwrap(), 0);
+    assert!(ledger.current().unwrap().is_none());
+    let first = serde_json::json!([{ "id": "a" }]);
+    let second = serde_json::json!([]);
+    assert_eq!(ledger.append_definition(&definition(&first)).unwrap(), 1);
+    assert_eq!(ledger.append_definition(&definition(&second)).unwrap(), 2);
+    drop(ledger);
+
+    let mut ledger = dir.open();
+    assert_eq!(ledger.revision().unwrap(), 2);
+    let current = ledger.current().unwrap().unwrap();
+    assert_eq!(current.revision, 2);
+    assert_eq!(current.automations, second);
+    assert_eq!(current.applied_by, "管理者");
+    assert_eq!(current.hub_id, "hub-1");
+    assert_eq!(ledger.append_definition(&definition(&first)).unwrap(), 3);
+}
+
+#[test]
+fn a_stopped_ledger_refuses() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    ledger.close();
+    assert_eq!(ledger.revision().unwrap_err().code, ErrorCode::RecordFailed);
+}
+
+#[test]
+fn an_execution_goes_through_its_states_and_each_survives_a_reopen() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    ledger
+        .begin_execution(&run("r1", "a1", 1000), "hub-1", &tags("REQ"))
+        .unwrap();
+    // One open execution per request tag.
+    assert_eq!(
+        ledger
+            .begin_execution(&run("r2", "a1", 1001), "hub-1", &tags("REQ"))
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidRequest
+    );
+    let reopen = |ledger: Ledger| {
+        drop(ledger);
+        dir.open()
+    };
+    let ledger = reopen(ledger);
+    let open = ledger.open_execution("REQ").unwrap().unwrap();
+    assert_eq!(open.state, ExecutionState::Running);
+    assert_eq!(open.result_write, None);
+    assert_eq!(open.run_id, "r1");
+    assert_eq!(open.tags, tags("REQ"));
+    assert_eq!(open.hub_id, "hub-1");
+    assert_eq!(ledger.runs(10).unwrap()[0].outcome, RunOutcome::Running);
+
+    // Not before a result.
+    assert!(ledger.set_clearing("REQ", "r1").is_err());
+    assert!(ledger
+        .set_result_write("REQ", "r1", ResultWrite::Sending)
+        .is_err());
+    ledger.set_result("REQ", "r1", false).unwrap();
+    let ledger = reopen(ledger);
+    let open = ledger.open_execution("REQ").unwrap().unwrap();
+    assert_eq!(open.state, ExecutionState::Ng);
+    assert_eq!(open.result_write, Some(ResultWrite::Unsent));
+
+    // unsent → sending → an answer, once.
+    assert!(ledger
+        .set_result_write("REQ", "r1", ResultWrite::Accepted)
+        .is_err());
+    ledger
+        .set_result_write("REQ", "r1", ResultWrite::Sending)
+        .unwrap();
+    let mut ledger = reopen(ledger);
+    assert_eq!(
+        ledger.open_execution("REQ").unwrap().unwrap().result_write,
+        Some(ResultWrite::Sending)
+    );
+    ledger
+        .set_result_write("REQ", "r1", ResultWrite::Unknown)
+        .unwrap();
+    assert!(ledger
+        .set_result_write("REQ", "r1", ResultWrite::Accepted)
+        .is_err());
+    assert!(ledger.set_result("REQ", "r1", true).is_err());
+
+    // Not closed before clearing.
+    assert!(ledger
+        .close_execution("REQ", "r1", CloseNote::Cleared)
+        .is_err());
+    ledger.set_clearing("REQ", "r1").unwrap();
+    ledger
+        .set_clear_failed("REQ", "r1", "読み直して 1")
+        .unwrap();
+    let mut ledger = reopen(ledger);
+    let open = ledger.open_execution("REQ").unwrap().unwrap();
+    assert_eq!(open.state, ExecutionState::ClearFailed);
+    assert_eq!(open.result_write, Some(ResultWrite::Unknown));
+    assert_eq!(open.reason.as_deref(), Some("読み直して 1"));
+    // The administrator's retry.
+    ledger.set_clearing("REQ", "r1").unwrap();
+    ledger
+        .close_execution("REQ", "r1", CloseNote::Cleared)
+        .unwrap();
+    ledger
+        .finish_run("r1", RunOutcome::Failed, 2, Some("札"))
+        .unwrap();
+    let ledger = reopen(ledger);
+    assert!(ledger.open_execution("REQ").unwrap().is_none());
+    assert!(ledger.open_executions().unwrap().is_empty());
+    let record = &ledger.runs(10).unwrap()[0];
+    assert_eq!(record.close_note, Some(CloseNote::Cleared));
+    assert_eq!(record.outcome, RunOutcome::Failed);
+    assert_eq!(record.writes, 2);
+    assert_eq!(record.reason.as_deref(), Some("札"));
+    // Finished once.
+    assert!(ledger
+        .finish_run("r1", RunOutcome::Succeeded, 0, None)
+        .is_err());
+}
+
+#[test]
+fn an_uncertain_execution_and_a_hub_change() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    ledger
+        .begin_execution(&run("r1", "a1", 1000), "hub-1", &tags("A"))
+        .unwrap();
+    ledger
+        .begin_execution(&run("r2", "a2", 1000), "hub-1", &tags("B"))
+        .unwrap();
+    ledger.set_uncertain("A", "r1", "write_uncertain").unwrap();
+    assert!(ledger.set_uncertain("A", "r1", "again").is_err());
+    assert!(ledger.set_result("A", "r1", true).is_err());
+    ledger.set_clearing("A", "r1").unwrap();
+    ledger
+        .close_execution("A", "r1", CloseNote::ClearedAfterChange)
+        .unwrap();
+    // A changed Hub closes from any state.
+    ledger
+        .close_execution("B", "r2", CloseNote::HubChanged)
+        .unwrap();
+    drop(ledger);
+    let ledger = dir.open();
+    assert!(ledger.open_executions().unwrap().is_empty());
+    let notes: Vec<_> = ledger
+        .runs(10)
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.id, r.close_note))
+        .collect();
+    assert_eq!(
+        notes,
+        vec![
+            ("r2".to_owned(), Some(CloseNote::HubChanged)),
+            ("r1".to_owned(), Some(CloseNote::ClearedAfterChange)),
+        ]
+    );
+}
+
+#[test]
+fn the_starts_are_counted_from_the_record_within_60_seconds() {
+    let dir = Dir::new();
+    let ledger = dir.open();
+    let now = 1_000_000;
+    for (i, at) in [now - 60_000, now - 59_999, now - 1, now]
+        .iter()
+        .enumerate()
+    {
+        let id = format!("r{i}");
+        ledger
+            .insert_run(&run(&id, "a1", *at), RunOutcome::Running, None)
+            .unwrap();
+    }
+    ledger
+        .insert_run(
+            &run("s1", "a1", now - 10),
+            RunOutcome::Skipped,
+            Some("前の実行が終わっていない"),
+        )
+        .unwrap();
+    ledger
+        .insert_run(&run("o1", "other", now), RunOutcome::Running, None)
+        .unwrap();
+    // The row exactly 60 s old is out; the skipped one counts.
+    assert_eq!(ledger.starts_within("a1", now).unwrap(), 4);
+    drop(ledger);
+    // A restart keeps them.
+    let ledger = dir.open();
+    assert_eq!(ledger.starts_within("a1", now).unwrap(), 4);
+    assert_eq!(ledger.starts_within("a1", now + 59_999).unwrap(), 1);
+    assert_eq!(ledger.starts_within("other", now).unwrap(), 1);
+    let skipped = ledger
+        .runs(10)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == "s1")
+        .unwrap();
+    assert_eq!(skipped.outcome, RunOutcome::Skipped);
+    assert!(skipped.finished_at_ms.is_some());
+}
+
+#[test]
+fn a_stopped_automation_stays_stopped_by_id_or_request_across_a_reopen() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    let stopped = StoppedAutomation {
+        automation_id: "a1".into(),
+        automation_name: "処理1".into(),
+        request_tag: Some("REQ".into()),
+        stopped_at_ms: 5000,
+        starts: 61,
+        stopped_by: None,
+    };
+    assert_eq!(ledger.stop(&stopped).unwrap(), stopped);
+    // Stopping again keeps the first.
+    let again = StoppedAutomation {
+        stopped_at_ms: 9000,
+        stopped_by: Some("管理者".into()),
+        starts: 0,
+        ..stopped.clone()
+    };
+    assert_eq!(ledger.stop(&again).unwrap(), stopped);
+    drop(ledger);
+
+    let ledger = dir.open();
+    assert_eq!(ledger.stopped().unwrap(), vec![stopped.clone()]);
+    assert!(ledger.stopped_of("a1", None).unwrap().is_some());
+    // The id made again, the same request tag: still stopped.
+    assert_eq!(
+        ledger.stopped_of("a1-new", Some("REQ")).unwrap(),
+        Some(stopped)
+    );
+    assert!(ledger.stopped_of("a2", Some("OTHER")).unwrap().is_none());
+    assert!(ledger.stopped_of("a2", None).unwrap().is_none());
+    assert!(ledger.resume("a1-new", Some("REQ")).unwrap());
+    assert!(!ledger.resume("a1", Some("REQ")).unwrap());
+    assert!(ledger.stopped().unwrap().is_empty());
+}
+
+#[test]
+fn a_timer_fires_once_per_scheduled_time_across_a_reopen() {
+    let dir = Dir::new();
+    let ledger = dir.open();
+    assert_eq!(ledger.last_timer_fire("t1").unwrap(), None);
+    assert!(ledger.record_timer_fire("t1", 10_000).unwrap());
+    drop(ledger);
+    let ledger = dir.open();
+    assert_eq!(ledger.last_timer_fire("t1").unwrap(), Some(10_000));
+    // The clock went back: the same or an earlier time does not fire.
+    assert!(!ledger.record_timer_fire("t1", 10_000).unwrap());
+    assert!(!ledger.record_timer_fire("t1", 9_000).unwrap());
+    assert_eq!(ledger.last_timer_fire("t1").unwrap(), Some(10_000));
+    assert!(ledger.record_timer_fire("t1", 11_000).unwrap());
+    assert_eq!(ledger.last_timer_fire("t1").unwrap(), Some(11_000));
+    assert_eq!(ledger.last_timer_fire("t2").unwrap(), None);
+}
+
+#[test]
+fn a_stale_run_cannot_change_or_close_a_newer_execution_of_the_same_request() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    // Row A (run a) is closed by a Hub change; row B (run b) takes its tag.
+    ledger
+        .begin_execution(&run("a", "a1", 1000), "hub-1", &tags("REQ"))
+        .unwrap();
+    ledger
+        .close_execution("REQ", "a", CloseNote::HubChanged)
+        .unwrap();
+    ledger
+        .begin_execution(&run("b", "a1", 1001), "hub-2", &tags("REQ"))
+        .unwrap();
+
+    let assert_untouched = |ledger: &Ledger, state: ExecutionState, write| {
+        let open = ledger.open_execution("REQ").unwrap().unwrap();
+        assert_eq!(open.run_id, "b");
+        assert_eq!(open.state, state);
+        assert_eq!(open.result_write, write);
+    };
+    let refused = |result: Result<(), ServerError>| {
+        assert_eq!(result.unwrap_err().code, ErrorCode::InvalidRequest);
+    };
+
+    // running
+    refused(ledger.set_result("REQ", "a", true));
+    refused(ledger.set_uncertain("REQ", "a", "x"));
+    refused(ledger.set_clearing("REQ", "a"));
+    refused(ledger.close_execution("REQ", "a", CloseNote::HubChanged));
+    assert_untouched(&ledger, ExecutionState::Running, None);
+
+    // done / unsent
+    ledger.set_result("REQ", "b", true).unwrap();
+    refused(ledger.set_result_write("REQ", "a", ResultWrite::Sending));
+    refused(ledger.set_clearing("REQ", "a"));
+    assert_untouched(&ledger, ExecutionState::Done, Some(ResultWrite::Unsent));
+    ledger
+        .set_result_write("REQ", "b", ResultWrite::Sending)
+        .unwrap();
+    refused(ledger.set_result_write("REQ", "a", ResultWrite::Accepted));
+    assert_untouched(&ledger, ExecutionState::Done, Some(ResultWrite::Sending));
+    ledger
+        .set_result_write("REQ", "b", ResultWrite::Accepted)
+        .unwrap();
+
+    // clearing
+    ledger.set_clearing("REQ", "b").unwrap();
+    refused(ledger.set_clear_failed("REQ", "a", "x"));
+    refused(ledger.close_execution("REQ", "a", CloseNote::Cleared));
+    refused(ledger.close_execution("REQ", "a", CloseNote::HubChanged));
+    assert_untouched(
+        &ledger,
+        ExecutionState::Clearing,
+        Some(ResultWrite::Accepted),
+    );
+
+    // clear_failed
+    ledger.set_clear_failed("REQ", "b", "y").unwrap();
+    refused(ledger.set_clearing("REQ", "a"));
+    refused(ledger.close_execution("REQ", "a", CloseNote::HubChanged));
+    assert_untouched(
+        &ledger,
+        ExecutionState::ClearFailed,
+        Some(ResultWrite::Accepted),
+    );
+    assert_eq!(
+        ledger
+            .open_execution("REQ")
+            .unwrap()
+            .unwrap()
+            .reason
+            .as_deref(),
+        Some("y")
+    );
+}

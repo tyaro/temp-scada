@@ -36,10 +36,20 @@ mod alarm_setting;
 mod browser_mode;
 mod browser_tls;
 mod browser_view;
+pub use automation::apply::{
+    AutomationApplyError, AutomationApplyWarning, AutomationsApplied, ReservedTag, TagRole,
+    MAX_APPLY_FIELD_CHARS,
+};
+pub use automation::ledger::{
+    AppliedDefinition, CloseNote, ExecutionState, HandshakeTags, OpenExecution, ResultWrite,
+    RunOutcome, RunRecord, StoppedAutomation, AUTOMATION_DB, MAX_AUTOMATION_RUN_ROWS,
+    START_WINDOW_MS,
+};
 pub use browser_mode::BrowserMode;
 pub use browser_tls::{BrowserAccess, BROWSER_CA_FILE};
 pub use browser_view::{BrowserCommand, BrowserOperator};
 mod api;
+mod automation;
 mod client;
 mod core;
 mod cursor;

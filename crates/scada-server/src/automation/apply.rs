@@ -1,0 +1,285 @@
+//! The apply of the automations' definition (S10b A2-1, server-automation
+//! design §4.2, §4.9 の予約, §4 の 13).
+//!
+//! In order: the Project's check (schema and `scada_model::automations`,
+//! A1) → the Hub's catalog and the tags' types → the reservations of the
+//! open executions → the ledger, with the next revision. Nothing is stored
+//! unless every step passes. The ledger's lock is held from the
+//! reservations' check to the store, so no execution opens in between.
+//!
+//! The entry is the server host's Tauri command only (A3), checked there
+//! with `as_admin` (server-settings-permission design §3); there is no
+//! HTTP route. The host names the user who applied, kept in the ledger.
+
+use std::collections::HashMap;
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::ledger::{NewDefinition, OpenExecution};
+use crate::core::Shared;
+use crate::error::{ErrorCode, ServerError};
+
+/// The longest user name and Project digest the ledger keeps.
+pub const MAX_APPLY_FIELD_CHARS: usize = 256;
+
+/// An apply that was stored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationsApplied {
+    pub revision: u64,
+    pub hub_id: String,
+    /// A1's warnings: a write target that is a trigger.
+    pub warnings: Vec<AutomationApplyWarning>,
+    /// The open executions left (§4.9), for the apply screen (A3).
+    pub open_executions: Vec<OpenExecution>,
+}
+
+/// `scada_model::automations::AutomationWarning` on the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationApplyWarning {
+    pub automation_id: String,
+    pub tag: String,
+    pub triggered_automation_id: String,
+}
+
+/// The role a tag has in the new definition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TagRole {
+    Request,
+    Done,
+    Ng,
+    ErrorCode,
+    WriteTarget,
+}
+
+/// One use of a reserved tag by the new definition (§4.9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReservedTag {
+    pub tag: String,
+    /// The automation of the new definition that uses it, and how.
+    pub automation_id: String,
+    pub role: TagRole,
+    /// The open execution that reserves it.
+    pub execution: OpenExecution,
+}
+
+/// Why an apply was refused; nothing was stored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AutomationApplyError {
+    /// The request or the Project is not valid (schema, A1's check, the
+    /// user name or the digest). The message is A1's text.
+    Invalid { message: String },
+    /// A tag is not in the Hub's catalog or not of its type (A1's
+    /// `validate_types`).
+    Types { message: String, hub_id: String },
+    /// The Hub's catalog could not be read (`hub_unreachable`,
+    /// `hub_no_reader`, …): the types are not checked without it.
+    Hub { error: ServerError },
+    /// Tags the open executions reserve.
+    Reserved { tags: Vec<ReservedTag> },
+    /// The ledger could not store it (`record_failed`, `server_stopped`).
+    Ledger { error: ServerError },
+}
+
+impl fmt::Display for AutomationApplyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid { message } => write!(f, "invalid: {message}"),
+            Self::Types { message, hub_id } => write!(f, "types ({hub_id}): {message}"),
+            Self::Hub { error } => write!(f, "hub: {error}"),
+            Self::Reserved { tags } => {
+                let names: Vec<&str> = tags.iter().map(|t| t.tag.as_str()).collect();
+                write!(f, "reserved: {}", names.join(", "))
+            }
+            Self::Ledger { error } => write!(f, "ledger: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for AutomationApplyError {}
+
+/// See the module. `project_json` is the whole Project (its screens are
+/// needed by A1's check); its `automations` are stored.
+pub(crate) async fn apply(
+    shared: &Shared,
+    project_json: &str,
+    project_digest: &str,
+    applied_by: &str,
+) -> Result<AutomationsApplied, AutomationApplyError> {
+    let invalid = |message: String| AutomationApplyError::Invalid { message };
+    field("applied_by", applied_by).map_err(invalid)?;
+    field("project_digest", project_digest).map_err(invalid)?;
+    // A ledger that cannot be used (or a stopped core) does not ask the Hub.
+    if let Err(error) = shared.automation.lock().revision() {
+        return Err(AutomationApplyError::Ledger { error });
+    }
+    let project = scada_model::Project::from_json(project_json).map_err(invalid)?;
+    let value = project.as_value();
+    let automations = value
+        .get("automations")
+        .cloned()
+        .unwrap_or_else(|| Value::Array(Vec::new()));
+
+    let catalog = shared
+        .hub_catalog()
+        .await
+        .map_err(|error| AutomationApplyError::Hub { error })?;
+    let types: HashMap<String, String> = catalog
+        .catalog
+        .tags
+        .iter()
+        .map(|tag| (tag.external_name.clone(), tag.data_type.clone()))
+        .collect();
+    scada_model::automations::validate_types(value, &types).map_err(|message| {
+        AutomationApplyError::Types {
+            message,
+            hub_id: catalog.hub_id.clone(),
+        }
+    })?;
+    let warnings = scada_model::automations::warnings(value)
+        .into_iter()
+        .map(|w| AutomationApplyWarning {
+            automation_id: w.automation_id,
+            tag: w.tag,
+            triggered_automation_id: w.triggered_automation_id,
+        })
+        .collect();
+
+    let ledger_error = |error| AutomationApplyError::Ledger { error };
+    let mut ledger = shared.automation.lock();
+    let open = ledger.open_executions().map_err(ledger_error)?;
+    let reserved = reservations(&automations, &open);
+    if !reserved.is_empty() {
+        return Err(AutomationApplyError::Reserved { tags: reserved });
+    }
+    let revision = ledger
+        .append_definition(&NewDefinition {
+            applied_by,
+            hub_id: &catalog.hub_id,
+            project_id: project.id(),
+            project_digest,
+            automations: &automations,
+        })
+        .map_err(ledger_error)?;
+    // 錠を持ったまま知らせる。並んだ適用で、古い revision が後から知らされて
+    // 台帳の版より前に戻らないため（知らせる順を書いた順にそろえる）。
+    shared.automation.applied(revision);
+    drop(ledger);
+    Ok(AutomationsApplied {
+        revision,
+        hub_id: catalog.hub_id,
+        warnings,
+        open_executions: open,
+    })
+}
+
+fn field(name: &str, value: &str) -> Result<(), String> {
+    if value.trim().is_empty() {
+        return Err(format!("{name} is empty"));
+    }
+    if value.chars().count() > MAX_APPLY_FIELD_CHARS {
+        return Err(format!(
+            "{name} is longer than {MAX_APPLY_FIELD_CHARS} characters"
+        ));
+    }
+    Ok(())
+}
+
+/// The tags of the new definition that open executions reserve (§4.9):
+/// used as a request, `done`, `ng`, `errorCode` or write target. An
+/// automation whose handshake is the execution's own (the same request,
+/// `done`, `ng` and `errorCode`) does not break the reservation: the
+/// execution is closed with the same tags the new definition then uses.
+/// In the order of the definition, then of the executions.
+pub(crate) fn reservations(automations: &Value, open: &[OpenExecution]) -> Vec<ReservedTag> {
+    let mut out = Vec::new();
+    for automation in automations.as_array().map(Vec::as_slice).unwrap_or(&[]) {
+        let id = automation["id"].as_str().unwrap_or_default();
+        let uses = uses(automation);
+        for execution in open {
+            if same_handshake(automation, execution) {
+                continue;
+            }
+            for (role, tag, only_request) in &uses {
+                let hit = if *only_request {
+                    execution.tags.request == *tag
+                } else {
+                    execution.tags.all().any(|reserved| reserved == *tag)
+                };
+                if hit {
+                    out.push(ReservedTag {
+                        tag: (*tag).to_owned(),
+                        automation_id: id.to_owned(),
+                        role: *role,
+                        execution: execution.clone(),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The request, `done`, `ng`, `errorCode` and write target of an
+/// automation, those present. The third field is true for the trigger tag
+/// of an automation without a handshake: it only reads the tag, so it
+/// conflicts with an execution's request (A1 keeps a handshake's request
+/// to one automation) but not with its `done`, `ng` or `errorCode`.
+fn uses(automation: &Value) -> Vec<(TagRole, &str, bool)> {
+    let mut out = Vec::new();
+    let handshake = automation.get("handshake");
+    if let Some(trigger) = automation["trigger"]["tag"].as_str() {
+        out.push((TagRole::Request, trigger, handshake.is_none()));
+    }
+    if let Some(handshake) = handshake {
+        for (role, key) in [
+            (TagRole::Done, "done"),
+            (TagRole::Ng, "ng"),
+            (TagRole::ErrorCode, "errorCode"),
+        ] {
+            if let Some(tag) = handshake[key].as_str() {
+                out.push((role, tag, false));
+            }
+        }
+    }
+    let action = &automation["action"];
+    if action["kind"] == "write" {
+        if let Some(target) = action["target"].as_str() {
+            out.push((TagRole::WriteTarget, target, false));
+        }
+    }
+    out
+}
+
+fn same_handshake(automation: &Value, execution: &OpenExecution) -> bool {
+    let Some(handshake) = automation.get("handshake") else {
+        return false;
+    };
+    let tags = &execution.tags;
+    automation["trigger"]["tag"].as_str() == Some(tags.request.as_str())
+        && handshake["done"].as_str() == Some(tags.done.as_str())
+        && handshake["ng"].as_str() == tags.ng.as_deref()
+        && handshake["errorCode"].as_str() == tags.error_code.as_deref()
+}
+
+/// The code a refusal maps to, for a host that answers one code.
+impl AutomationApplyError {
+    pub fn code(&self) -> ErrorCode {
+        match self {
+            Self::Invalid { .. } | Self::Types { .. } | Self::Reserved { .. } => {
+                ErrorCode::InvalidRequest
+            }
+            Self::Hub { error } | Self::Ledger { error } => error.code,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "apply_tests.rs"]
+mod tests;

@@ -21,6 +21,9 @@ http-body = "1"
 # 段階 2 D1: the LAN advertisement over mDNS／DNS-SD (`advertise.rs`; D0 tried
 # the same version in examples/mdns_probe.rs).
 mdns-sd = "0.22"
+# S10b A2-1: the apply of the automations checks the Project with A1's
+# rules (`scada_model::automations`).
+scada-model = { path = "../scada-model" }
 rusqlite = { version = "=0.42.0", default-features = false, features = ["bundled"] }
 # S9b-4a: the `rustls` feature selects the aws-lc-rs provider already used by
 # the workspace (banto-tagclient); the LAN route hands reqwest a preconfigured
