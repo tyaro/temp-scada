@@ -522,14 +522,19 @@ impl Ledger {
 
     /// Step 2 of §4.9: the result (`done` or `ng`) with its result bit
     /// `unsent`. Only from `running`.
-    pub(crate) fn set_result(&self, request: &str, succeeded: bool) -> Result<(), ServerError> {
+    pub(crate) fn set_result(
+        &self,
+        request: &str,
+        run_id: &str,
+        succeeded: bool,
+    ) -> Result<(), ServerError> {
         let state = if succeeded {
             ExecutionState::Done
         } else {
             ExecutionState::Ng
         };
         self.transition(
-            request,
+            (request, run_id),
             &[ExecutionState::Running],
             false,
             state,
@@ -545,6 +550,7 @@ impl Ledger {
     pub(crate) fn set_result_write(
         &self,
         request: &str,
+        run_id: &str,
         write: ResultWrite,
     ) -> Result<(), ServerError> {
         let from = match write {
@@ -558,8 +564,9 @@ impl Ledger {
         let changed = conn
             .execute(
                 "UPDATE executions SET result_write = ?1, updated_at_ms = ?2 \
-                 WHERE request_tag = ?3 AND state IN ('done', 'ng') AND result_write = ?4",
-                params![write.as_str(), ms(now_ms()), request, from.as_str()],
+                 WHERE request_tag = ?3 AND run_id = ?5 AND state IN ('done', 'ng') \
+                 AND result_write = ?4",
+                params![write.as_str(), ms(now_ms()), request, from.as_str(), run_id],
             )
             .map_err(|e| record_failed(&e))?;
         if changed == 1 {
@@ -570,9 +577,14 @@ impl Ledger {
     }
 
     /// The result is not known (§4.9): only from `running`.
-    pub(crate) fn set_uncertain(&self, request: &str, reason: &str) -> Result<(), ServerError> {
+    pub(crate) fn set_uncertain(
+        &self,
+        request: &str,
+        run_id: &str,
+        reason: &str,
+    ) -> Result<(), ServerError> {
         self.transition(
-            request,
+            (request, run_id),
             &[ExecutionState::Running],
             false,
             ExecutionState::Uncertain,
@@ -584,9 +596,9 @@ impl Ledger {
     /// Step 3 of §4.9: the request was seen off; written before `done`／`ng`
     /// are cleared. From `done`・`ng`・`uncertain`, and from `clear_failed`
     /// for an administrator's retry (§4 の 13).
-    pub(crate) fn set_clearing(&self, request: &str) -> Result<(), ServerError> {
+    pub(crate) fn set_clearing(&self, request: &str, run_id: &str) -> Result<(), ServerError> {
         self.transition(
-            request,
+            (request, run_id),
             &[
                 ExecutionState::Done,
                 ExecutionState::Ng,
@@ -602,9 +614,14 @@ impl Ledger {
 
     /// Step 5 of §4.9: `done`／`ng` could not be cleared. Only from
     /// `clearing`.
-    pub(crate) fn set_clear_failed(&self, request: &str, reason: &str) -> Result<(), ServerError> {
+    pub(crate) fn set_clear_failed(
+        &self,
+        request: &str,
+        run_id: &str,
+        reason: &str,
+    ) -> Result<(), ServerError> {
         self.transition(
-            request,
+            (request, run_id),
             &[ExecutionState::Clearing],
             true,
             ExecutionState::ClearFailed,
@@ -618,29 +635,33 @@ impl Ledger {
     pub(crate) fn close_execution(
         &mut self,
         request: &str,
+        run_id: &str,
         note: CloseNote,
     ) -> Result<(), ServerError> {
         let tx = self
             .conn_mut()?
             .transaction()
             .map_err(|e| record_failed(&e))?;
-        let row: Option<(String, String)> = tx
+        let row: Option<String> = tx
             .query_row(
-                "SELECT run_id, state FROM executions WHERE request_tag = ?1",
-                [request],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                "SELECT state FROM executions WHERE request_tag = ?1 AND run_id = ?2",
+                params![request, run_id],
+                |row| row.get(0),
             )
             .optional()
             .map_err(|e| record_failed(&e))?;
-        let Some((run_id, state)) = row else {
+        let Some(state) = row else {
             return Err(wrong_state(request));
         };
         if note != CloseNote::HubChanged && state != ExecutionState::Clearing.as_str() {
             return Err(wrong_state(request));
         }
         let now = ms(now_ms());
-        tx.execute("DELETE FROM executions WHERE request_tag = ?1", [request])
-            .map_err(|e| record_failed(&e))?;
+        tx.execute(
+            "DELETE FROM executions WHERE request_tag = ?1 AND run_id = ?2",
+            params![request, run_id],
+        )
+        .map_err(|e| record_failed(&e))?;
         tx.execute(
             "UPDATE runs SET close_note = ?1, closed_at_ms = ?2 WHERE id = ?3",
             params![note.as_str(), now, run_id],
@@ -653,7 +674,7 @@ impl Ledger {
     /// `keep_write`: the result bit's write is kept as it is.
     fn transition(
         &self,
-        request: &str,
+        (request, run_id): (&str, &str),
         from: &[ExecutionState],
         keep_write: bool,
         to: ExecutionState,
@@ -672,14 +693,15 @@ impl Ledger {
                 &format!(
                     "UPDATE executions SET state = ?1, result_write = {write_set}, \
                      updated_at_ms = ?3, reason = COALESCE(?4, reason) \
-                     WHERE request_tag = ?5 AND state IN ({states})"
+                     WHERE request_tag = ?5 AND run_id = ?6 AND state IN ({states})"
                 ),
                 params![
                     to.as_str(),
                     write.map(ResultWrite::as_str),
                     ms(now_ms()),
                     reason,
-                    request
+                    request,
+                    run_id
                 ],
             )
             .map_err(|e| record_failed(&e))?;

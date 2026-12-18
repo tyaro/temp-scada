@@ -395,3 +395,45 @@ async fn a_stopped_core_refuses_without_asking_the_hub() {
     assert!(matches!(error, AutomationApplyError::Ledger { .. }));
     assert_eq!(error.code(), ErrorCode::RecordFailed);
 }
+
+#[test]
+fn concurrent_applies_leave_the_notified_revision_equal_to_the_ledger() {
+    const THREADS: usize = 8;
+    const APPLIES: usize = 6;
+    let fixture = Fixture::new();
+    let revision = fixture.core().automation_revision();
+    let mut seen: Vec<u64> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..THREADS)
+            .map(|_| {
+                scope.spawn(|| {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap();
+                    (0..APPLIES)
+                        .map(|_| {
+                            runtime
+                                .block_on(
+                                    fixture.apply(json!([handshake(A1, "REQ", "DONE", "OUT")])),
+                                )
+                                .unwrap()
+                                .revision
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap())
+            .collect()
+    });
+    // Every apply took its own revision, and the notified one is the
+    // ledger's newest, not an older value written late.
+    seen.sort_unstable();
+    let total = (THREADS * APPLIES) as u64;
+    assert_eq!(seen, (1..=total).collect::<Vec<_>>());
+    let stored = fixture.core().applied_automations().unwrap().unwrap();
+    assert_eq!(stored.revision, total);
+    assert_eq!(*revision.borrow(), stored.revision);
+}
