@@ -185,6 +185,13 @@ pub struct Identity {
     pub alarm_ack: Option<bool>,
     #[serde(rename = "ackGeneration", skip_serializing_if = "Option::is_none")]
     pub ack_generation: Option<u64>,
+    /// Whether the session may operate equipment in operation (the one rule
+    /// of the writes and the tags, [`crate::auth::HostAuth::may_operate`]),
+    /// for the tag dialog to tell why it cannot send (design
+    /// `tagout-operator-identity.md` §7). Display only: every write and tag
+    /// operation checks again. Left out when it could not be read.
+    #[serde(rename = "mayOperate", skip_serializing_if = "Option::is_none")]
+    pub may_operate: Option<bool>,
 }
 
 /// `auth_resolve`.
@@ -674,11 +681,16 @@ impl DesktopAuth {
                 self.auth().auth().resolve().await?
             }
         };
+        let identity = match resolved.session.as_ref() {
+            Some(session) => Some(identity_of(
+                session,
+                resolved.checked,
+                self.may_operate_of(session).await,
+            )),
+            None => None,
+        };
         Ok(AuthResolveResult {
-            identity: resolved
-                .session
-                .as_ref()
-                .map(|s| identity_of(s, resolved.checked)),
+            identity,
             kind: resolved.session.as_ref().map(|session| match session {
                 DesktopSession::Shared(_) | DesktopSession::Account(_) => "account",
                 DesktopSession::AuthDisabledLocal(_) => "local",
@@ -687,6 +699,18 @@ impl DesktopAuth {
             current: resolved.current,
             stale: resolved.stale,
         })
+    }
+
+    /// [`Identity::may_operate`]. A shared-identity session carries the
+    /// permission its proof gave, so no second ask of the Hub here.
+    async fn may_operate_of(&self, session: &DesktopSession) -> Option<bool> {
+        match session {
+            DesktopSession::Shared(s) => Some(scada_server::may_operate(
+                session.role().as_str(),
+                s.operate,
+            )),
+            _ => self.auth().auth().may_operate(session).await.ok(),
+        }
     }
 
     /// `auth_change_password`: the logged-in account's own password.
@@ -883,7 +907,7 @@ impl DesktopAuth {
     }
 }
 
-fn identity_of(session: &DesktopSession, seq: u64) -> Identity {
+fn identity_of(session: &DesktopSession, seq: u64, may_operate: Option<bool>) -> Identity {
     let identity = session.identity();
     let name = match session {
         DesktopSession::AuthDisabledLocal(_) => LOCAL_DISPLAY_NAME.to_owned(),
@@ -898,6 +922,7 @@ fn identity_of(session: &DesktopSession, seq: u64) -> Identity {
             DesktopSession::Shared(s) => Some(s.alarm_ack),
             _ => None,
         },
+        may_operate,
     }
 }
 

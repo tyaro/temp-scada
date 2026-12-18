@@ -140,7 +140,7 @@ fn the_auth_commands_answer_over_ipc_from_first_start_to_operation() {
     assert_eq!(account["kind"], "account");
     assert_eq!(
         account["identity"],
-        json!({"id": "chief", "name": "管理者", "role": "admin"})
+        json!({"id": "chief", "name": "管理者", "role": "admin", "mayOperate": false})
     );
     assert_eq!(account["current"], moved["seq"]);
 
