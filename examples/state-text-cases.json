@@ -709,9 +709,10 @@
     }
   },
   {
-    "name": "bool display unknownColor same as true color refused",
+    "name": "saved bool display with unknownColor same as true color still opens (regression, compat with older versions)",
+    "description": "An older version saved a boolDisplay whose unknownColor equals the true/false color (case-insensitive). Loading must not refuse it; only the Inspector warns. stateDisplay still refuses it.",
     "target": "/screens/0/objects/6/shape",
-    "valid": false,
+    "valid": true,
     "set": {
       "boolDisplay": {
         "true": {

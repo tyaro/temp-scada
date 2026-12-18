@@ -168,21 +168,16 @@ export function readlessScreenDisplay(
 
 /**
  * Meaning checks of a screen Text's `boolDisplay` / `stateDisplay` after the
- * schema, with the same reasons as Rust's `Project::from_json`. `unknownColor`
- * must differ from every state color (as the shape's `boolColor`, #343;
- * case-insensitive), and state rows must not repeat a value (bit).
+ * schema, with the same reasons as Rust's `Project::from_json`. A `stateDisplay`'s
+ * `unknownColor` must differ from every state color (case-insensitive) and its
+ * rows must not repeat a value (bit). The older `boolDisplay` is not rejected
+ * for a same color (saved projects keep opening); the Inspector warns instead.
  */
 export function validateScreenTextDisplays(project: Project) {
   for (const screen of project.screens)
     for (const object of screen.objects) {
       const shape = object.shape;
       if (shape.type !== "text") continue;
-      if (shape.boolDisplay) {
-        const { true: on, false: off, unknownColor } = shape.boolDisplay;
-        const unknown = unknownColor.toLowerCase();
-        if ([on, off].some((label) => label.color.toLowerCase() === unknown))
-          throw new Error("取得不能の色は真・偽の色と別の色にしてください");
-      }
       const state = shape.stateDisplay;
       if (!state) continue;
       const matches = new Set(state.rows.map((row) => row.match));

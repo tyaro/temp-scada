@@ -845,8 +845,9 @@ fn validate_groups<'a>(project: &'a Value, ids: &mut HashSet<&'a str>) -> Result
 }
 
 /// 画面直下の Text の `boolDisplay`・`stateDisplay`（#598）の意味の検査。schema の後に呼ぶ。
-/// 取得不能の色は状態の色と別の色（図形の `boolColor` と同じ、大文字小文字を区別しない）、
+/// `stateDisplay` の取得不能の色は状態の色と別の色（大文字小文字を区別しない）、
 /// 状態の行の値（ビット）は重複しない。TS の `validateScreenTextDisplays` と同じ理由で拒否する。
+/// 既存の `boolDisplay` の同じ色は、保存済みプロジェクトを開けるよう拒否しない（Inspector で警告）。
 /// 仕様: docs/design/graphics/state-text.md
 fn validate_screen_text_displays(project: &Value) -> Result<(), String> {
     for screen in project["screens"].as_array().unwrap() {
@@ -856,15 +857,6 @@ fn validate_screen_text_displays(project: &Value) -> Result<(), String> {
                 continue;
             }
             let color = |label: &Value| label["color"].as_str().unwrap().to_lowercase();
-            if let Some(display) = shape.get("boolDisplay") {
-                let unknown = display["unknownColor"].as_str().unwrap().to_lowercase();
-                if ["true", "false"]
-                    .iter()
-                    .any(|key| color(&display[key]) == unknown)
-                {
-                    return Err("取得不能の色は真・偽の色と別の色にしてください".into());
-                }
-            }
             let Some(display) = shape.get("stateDisplay") else {
                 continue;
             };
