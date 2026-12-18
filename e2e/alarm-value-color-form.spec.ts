@@ -144,27 +144,28 @@ test("disables the select when the Project has no alarm definitions", async ({
 
 test("alarm color and bool display exclude each other", async ({ page }) => {
   await open(page, buildProject());
+  const form = page.getByRole("form", { name: "値の表示", exact: true });
+  const option = (value: string) =>
+    form.locator(`select[name="displayMode"] option[value="${value}"]`);
   // boolDisplay の Text には警報の色のフォームを出さない。
   await pick(page, BOOL);
   await expect(colorForm(page)).toHaveCount(0);
-  await expect(
-    page.getByRole("form", { name: "bool の表示", exact: true }),
-  ).toBeVisible();
-  // alarmColor の Text は bool の表示を使えず、解除の案内を出す。解除すると使える。
+  await expect(form.getByLabel("表示の種類", { exact: true })).toHaveValue(
+    "bool",
+  );
+  // alarmColor の Text は真偽・状態の表示を選べず、解除の案内を出す。解除すると選べる。
   await pick(page, COLORED);
-  await expect(
-    page.getByRole("form", { name: "bool の表示", exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByRole("region", { name: "bool の表示", exact: true }),
-  ).toContainText("警報の色を持つTextでは使えません");
+  await expect(option("bool")).toHaveJSProperty("disabled", true);
+  await expect(option("state")).toHaveJSProperty("disabled", true);
+  await expect(form).toContainText(
+    "警報の色を持つTextでは真偽・状態の表示を使えません",
+  );
   await expect(select(page)).toHaveValue(PUMP_DEF);
   await select(page).selectOption("");
   await apply(page).click();
   expect(await saved(page, COLORED)).toBeUndefined();
-  await expect(
-    page.getByRole("form", { name: "bool の表示", exact: true }),
-  ).toBeVisible();
+  await expect(option("bool")).toHaveJSProperty("disabled", false);
+  await expect(option("state")).toHaveJSProperty("disabled", false);
 });
 
 test("is not offered while editing a Symbol definition", async ({ page }) => {

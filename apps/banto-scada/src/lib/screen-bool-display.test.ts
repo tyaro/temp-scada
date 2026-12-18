@@ -15,10 +15,10 @@ import { presentScreenBool } from "./screen-bool-display";
 import type { NumericReading } from "./tag-presentation";
 import type { SlotProvenance } from "./read-slot-session";
 import {
-  boolDisplayCommand,
   boolDisplayUnknownColorWarning,
   parseBoolDisplay,
 } from "./designer/forms/bool-display";
+import { textDisplayCommand } from "./designer/forms/text-display";
 
 it.each(cases)(
   "screen bool display contract: $name",
@@ -146,6 +146,7 @@ describe("bool display edit command", () => {
   const form = (values: Record<string, string>) =>
     new Map(Object.entries(values)) as unknown as Pick<FormData, "get">;
   const enabled = {
+    displayMode: "bool",
     boolDisplayMode: "enabled",
     trueText: "運転",
     trueColor: "#16a34a",
@@ -158,13 +159,14 @@ describe("bool display edit command", () => {
     screenId: project.screens[0].id,
     definition: false,
     selected: project.screens[0].objects[index],
+    owner: project.screens[0],
   });
   const command = (
     project: Project,
     values: Record<string, string>,
     index = 6,
   ) =>
-    boolDisplayCommand(
+    textDisplayCommand(
       {
         data: form(values),
         objectId: project.screens[0].objects[index].id,
@@ -192,7 +194,7 @@ describe("bool display edit command", () => {
     const removed = recordEdit(
       applied.project,
       applied.history,
-      command(applied.project, { boolDisplayMode: "disabled" }),
+      command(applied.project, { displayMode: "format" }),
       "edit",
     );
     expect("boolDisplay" in shape(removed.project)).toBe(false);
@@ -265,7 +267,7 @@ describe("bool display edit command", () => {
   it("refuses a stale target, a Text without a tag and bad input", () => {
     const project = fresh();
     expect(() =>
-      boolDisplayCommand(
+      textDisplayCommand(
         {
           data: form(enabled),
           objectId: project.screens[0].objects[6].id,
@@ -334,13 +336,15 @@ describe("bool display edit command", () => {
       parseBoolDisplay(form({ ...enabled, falseBlink: "fast" })),
     ).toThrow(/点滅/);
   });
-  it("refuses a Text with a numeric format without changing the Project", () => {
+  it("replaces a numeric format in one step, and the patch alone refuses both", () => {
     const project = fresh();
     const text = project.screens[0].objects[6].shape;
     if (text.type !== "text") throw new Error("text expected");
     text.format = { decimals: 1 };
     const before = serializeProject(project);
-    expect(() => command(project, enabled)).toThrow(/書式/);
+    const replaced = applyCommand(project, command(project, enabled), "edit");
+    expect("format" in shape(replaced)).toBe(false);
+    expect(shape(replaced)).toMatchObject({ boolDisplay: display });
     expect(() =>
       applyCommand(
         project,

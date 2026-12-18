@@ -147,6 +147,7 @@ export function applySingleObjectCommand(
       stateColors,
       format,
       boolDisplay,
+      stateDisplay,
       alarmColor,
       level,
       table,
@@ -428,6 +429,18 @@ export function applySingleObjectCommand(
         object.shape.boolDisplay = structuredClone(boolDisplay);
         // 真偽と状態の表示は 1 つの選択（#598 D5）。真偽を選ぶと状態の表は外れる。
         delete object.shape.stateDisplay;
+      }
+    }
+    if (stateDisplay !== undefined) {
+      if (object.shape.type !== "text" || definitionId)
+        throw new Error("状態の表示は画面直下のTextにだけ設定できます");
+      if (stateDisplay === null) delete object.shape.stateDisplay;
+      else {
+        if (!object.shape.binding)
+          throw new Error("状態の表示はタグを表示するTextだけに設定できます");
+        object.shape.stateDisplay = structuredClone(stateDisplay);
+        // 真偽と状態の表示は 1 つの選択（#598 D5）。状態を選ぶと真偽は外れる。
+        delete object.shape.boolDisplay;
       }
     }
     if (alarmColor !== undefined) {
