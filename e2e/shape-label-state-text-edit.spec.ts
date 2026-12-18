@@ -320,3 +320,51 @@ test("the same-tag button is disabled with a reason when the shape has no tag", 
   ).toBeDisabled();
   await expect(form.locator("[data-same-tag-reason]")).toBeVisible();
 });
+
+test("clearing the words and editing their display together is rejected before any history entry", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  await openProject(page, {
+    name: "shape-label-remove-with-display.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(plain())),
+  });
+  await selectPanel(page, "レイヤー");
+  await page.locator(`button[data-layer-id="${box.id}"]`).click();
+  const words = page.getByRole("form", { name: "図形の文字", exact: true });
+  const form = page.getByRole("form", {
+    name: "図形の文字の状態表示",
+    exact: true,
+  });
+  const mode = form.getByLabel("文字の表示の種類", { exact: true });
+  await mode.selectOption("bool");
+  await form
+    .getByRole("button", { name: "図形と同じタグ", exact: true })
+    .click();
+  await words.getByLabel("図形の文言", { exact: true }).fill("");
+  // 離れたら確定: 文字を消すと状態表示のフォームが外れるので、両方を先に断る。
+  await page
+    .locator(
+      `button[data-layer-id="${sample.screens[0].objects.find((o) => o.id !== box.id)!.id}"]`,
+    )
+    .click();
+  await page
+    .getByRole("dialog", { name: "未適用の入力があります" })
+    .getByRole("button", { name: "適用して続行", exact: true })
+    .click();
+  await expect(
+    page
+      .getByRole("alert")
+      .getByText("文字の削除と文字の状態表示の変更は同時に適用できません。", {
+        exact: false,
+      }),
+  ).toBeVisible();
+  await expect(form).toBeVisible();
+  await expect(mode).toHaveValue("bool");
+  await expect(
+    page.getByRole("button", { name: "元に戻す", exact: true }),
+  ).toBeDisabled();
+});

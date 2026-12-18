@@ -195,7 +195,9 @@ function textRows(
 
 /**
  * 各行の文字色を図形の塗りの色の上に置いたときのコントラスト比（見本と注記用）。
- * 塗りは α（配置の不透明度を含む）で背景へ重ね、文字は配置の不透明度で重ねる。
+ * Renderer は塗りと文字を 1 つのグループに描いてから配置の不透明度を 1 度だけ掛ける。
+ * そのため、塗りの画素は塗りの α×不透明度で、文字の画素（グループ内では不透明）は
+ * 不透明度で、それぞれ背景へ 1 度だけ重ねて比べる。
  */
 export function labelContrastNotes(
   object: ScreenObject,
@@ -211,7 +213,7 @@ export function labelContrastNotes(
     if (!COLOR.test(text.color)) continue;
     for (const fill of fills) {
       const seenFill = over(fill.color, fill.alpha * opacity, background);
-      const seenText = over(text.color, opacity, seenFill);
+      const seenText = over(text.color, opacity, background);
       const ratio = contrastRatio(seenText, seenFill);
       notes.push({
         row: text.row,

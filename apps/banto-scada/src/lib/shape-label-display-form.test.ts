@@ -282,6 +282,26 @@ describe("見本とコントラストの注記", () => {
       ),
     ).not.toThrow();
   });
+  it("半透明の配置は Renderer と同じく、塗りと文字をそれぞれ背景へ 1 度だけ重ねて比べる", () => {
+    // 白背景・#a5a5a5 の塗り・黒文字・不透明度 60%: 実画面の合成順では約 3.5（4.5 未満）。
+    const object = rect(fresh());
+    if (!isAreaShape(object.shape)) throw new Error("area");
+    object.shape.paint.fill = {
+      enabled: true,
+      paint: { type: "solid", color: "#a5a5a5", alpha: 1 },
+    };
+    object.opacity = 0.6;
+    const notes = labelContrastNotes(
+      object,
+      {
+        state: { ...state, rows: [{ match: 0, text: "x", color: "#000000" }] },
+      },
+      "#ffffff",
+    );
+    const row = notes.find((n) => n.row === "行1")!;
+    expect(row.ratio).toBeCloseTo(3.46, 1);
+    expect(row.low).toBe(true);
+  });
   it("#343 の真・偽・取得不能の塗りがあればそのすべての上に置く", () => {
     const project = applyCommand(fresh(), {
       type: "update",

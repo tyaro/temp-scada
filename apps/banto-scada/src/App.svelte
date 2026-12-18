@@ -2379,6 +2379,24 @@
           );
         }
       }
+      // Clearing the label text removes the label (and its display) before the
+      // display form submits; reject both dirty forms before any history entry.
+      const labelDisplayDraft = forms.find(
+        (form) => form.isConnected && isEditorForm(form, "shape-label-display"),
+      );
+      const labelDraft = forms.find(
+        (form) => form.isConnected && isEditorForm(form, "shape-label"),
+      );
+      if (
+        labelDisplayDraft &&
+        labelDraft &&
+        !String(new FormData(labelDraft).get("labelText") ?? "")
+      ) {
+        validatingForm = labelDraft;
+        throw new Error(
+          "文字の削除と文字の状態表示の変更は同時に適用できません。状態表示の入力を戻してから文字を消してください。",
+        );
+      }
       let candidate = project;
       for (const form of forms) {
         validatingForm = form;
