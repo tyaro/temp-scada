@@ -1,6 +1,6 @@
 # 図形の上の文字と単独の文字を、タグの真偽・状態で文言と色ごと替える（#598）
 
-作成: 2026-12-18（日本時間）。状態: **決定（2026-12-18）。S1 実装（2026-12-18、画面直下の Text の `stateDisplay` の保存形式・評価・運転画面と表示プレビューの描画・編集画面の元の文言）。S2 実装（2026-12-18、画面直下の Text の Inspector の「表示」の選択と状態の表の欄）**。Issue #598 の「決めること」のうち、文言も替えること・載せ方を両方持つことは 2026-12-18 にオーナーが決めた（下の「決まったこと」）。残りの D1〜D6 も、同日にオーナーが推奨どおりと決めた。
+作成: 2026-12-18（日本時間）。状態: **決定（2026-12-18）。S1 実装（2026-12-18、画面直下の Text の `stateDisplay` の保存形式・評価・運転画面と表示プレビューの描画・編集画面の元の文言）。S2 実装（2026-12-18、画面直下の Text の Inspector の「表示」の選択と状態の表の欄）。S3 実装（2026-12-18、図形の中の文字の保存形式・検査・読取・参照の一覧と置換・描画）**。Issue #598 の「決めること」のうち、文言も替えること・載せ方を両方持つことは 2026-12-18 にオーナーが決めた（下の「決まったこと」）。残りの D1〜D6 も、同日にオーナーが推奨どおりと決めた。
 
 ## 問題と目的
 
@@ -176,7 +176,7 @@ grep で確かめた範囲。この設計はこれらを使い回し、足りな
 - `label` に任意の `binding`（`$defs/tagBinding`）・`boolDisplay`（`$defs/textBoolDisplay`）・`stateDisplay`（`$defs/textStateDisplay`）を足す。`binding` と「`boolDisplay` か `stateDisplay` のどちらか」は両方あるか両方ないか。`boolDisplay` と `stateDisplay` は同時に持てない。`label.text`・`label.color` は今のまま必須（D3 の C で読取の無い所に出す文言、表示を外したときの文言と色）。
 - Text に任意の `stateDisplay` を足す。条件は今の `boolDisplay` と同じ（`binding` が要る、`format`・`slotBinding`・`stateColors`・`equipmentProperty`・`alarmColor` と同時に持てない）に、`boolDisplay` との排他を足す。
 - 画面の直下の配置だけ。Symbol 定義の中の `label` の `binding`・表示と、Symbol 定義の中の Text の `stateDisplay` は、TS・Rust の検査で理由つきで拒否する（D2 の A）。
-- 保存の検査で、`stateDisplay` は `unknownColor` が行と `otherwise` の色と同じなら拒否する（#343 にそろえ、大文字小文字を区別しない）。今の Text の `boolDisplay` は、旧版で保存した同じ色のプロジェクトを開けなくしないため、**読込み・保存では拒否しない**（S1 の初版で足した拒否は、レビューで互換を壊すとして外した）。代わりに Inspector の bool の表示のフォームで「取得不能の色が真（偽）の色と同じです」と警告する（適用はできる）。契約ケース `examples/state-text-cases.json` に「旧版で保存した同じ色の `boolDisplay` を TS・Rust の両方で開ける」回帰ケースを置く。表のセルの `boolDisplay` には足していない。
+- 保存の検査で、`stateDisplay` は `unknownColor` が行と `otherwise` の色と同じなら拒否する（#343 にそろえ、大文字小文字を区別しない）。今の Text の `boolDisplay` は、旧版で保存した同じ色のプロジェクトを開けなくしないため、**読込み・保存では拒否しない**（S1 の初版で足した拒否は、レビューで互換を壊すとして外した）。代わりに Inspector の bool の表示のフォームで「取得不能の色が真（偽）の色と同じです」と警告する（適用はできる）。契約ケース `examples/state-text-cases.json` に「旧版で保存した同じ色の `boolDisplay` を TS・Rust の両方で開ける」回帰ケースを置く。表のセルの `boolDisplay` には足していない。図形の中の文字の `label.boolDisplay` は新しい項目で旧版の保存が無いので、図形の `boolColor`（#343）と同じく同じ色を**拒否する**（S3。S4 の欄は警告でなく適用を止める）。
 - schemaVersion は 0.37.0 のまま（任意の項目の追加。リリース前の Project は後方互換を保証しない、AGENTS.md 2026-10-18）。旧形式の読込・移行は作らない。現行形式の TS 型（`project.ts` の `ShapeLabel`・Text の shape）・Rust（`scada-model`）・schema・サンプル・検査をそろえる。
 - 共通の契約ケースは新しい `examples/state-text-cases.json`（TS・Rust の両方で通す）。受理: 文字の真偽・状態、Text の状態、`bits` の状態、点滅の行。拒否: `binding` だけ・表示だけ、`boolDisplay` と `stateDisplay` の両方、Text の `format` との同時、Symbol 定義の中、行の `match` の重複（機器種別の `stateDisplay` と同じ検査）、`blinkColor` だけ。
 
@@ -197,7 +197,7 @@ grep で確かめた範囲。この設計はこれらを使い回し、足りな
 
 - 文言の折返しと省略: 解決した文言を、今の文字の計測（`fitStaticLines`、`label` は文字の領域、Text は枠）にそのまま通す。行の `text` の改行は `normalizeTextNewlines` で正規化して保存し、複数行を許す（`label.text` と同じ）。省略したときの全文の `<title>` は、解決した文言の全文にする。
 - 文字の自動の色（#305 L2・#343 の「編集」の既定の文字色）との関係: 表示を持つ文字の色は行が決めるので、自動の色は表示を外したときの `label.color` の既定にだけ使う。Inspector の見本で、各行の文字色を塗りの色（#343 の真・偽・取得不能の塗りがあればそのすべて）の上に置いて見せ、コントラスト比が低い組（4.5 未満）に注記を出す（保存は拒否しない）。
-- 取得不能の印: 図形の塗りの破線の印と「!」は #343 のまま（塗りの `binding` の取得不能だけ）。文字の取得不能は、理由の文字（D3）と配置の `<title>` の「取得不能: 理由」で示す。塗りと文字の両方が取得不能なら `<title>` に 2 行で並べる。
+- 取得不能の印: 図形の塗りの破線の印と「!」は #343 のまま（塗りの `binding` の取得不能だけ）。文字の取得不能は、理由の文字（D3）と配置の `<title>` の「取得不能: 理由」で示す。塗りと文字の両方が取得不能なら `<title>` に 2 行で並べる（S3 の実装は「取得不能（塗り）: 理由」「取得不能（文字）: 理由」。片方だけなら「取得不能: 理由」）。
 - 点滅は `stateBlink` を文字の `fill` に付ける（今の Text と同じ）。
 - 通す画面は `label`・Text と同じ（`Primitive.svelte`）: 主画面・表示プレビュー・運転表示・小窓・埋め込み・ミニマップ。
 - 反転・回転は #305 のまま（文言が替わっても読める向き）。
