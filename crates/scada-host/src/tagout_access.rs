@@ -33,7 +33,7 @@
 //!   check (a logout here after the send is not seen there).
 use scada_server::{
     ClaimedUser, EquipmentTag, ErrorCode, PlaceTag, RemoveTag, ServerError, TagOperator, TagUser,
-    TerminalClient, TAG_CHECK_BOUND,
+    TagUserSource, TerminalClient, TAG_CHECK_BOUND,
 };
 
 use crate::auth::{CurrentSession, DesktopSession};
@@ -54,16 +54,44 @@ struct Admitted {
     session: Option<CurrentSession>,
 }
 
+/// The key of who places and removes tags (design §7): [`operator_key`] of
+/// nobody logged in (development / initial setup, or no session).
+pub const NO_OPERATOR_KEY: &str = "none";
+
+/// The opaque key of the user a tag operation would be made as, for the tag
+/// dialog to hand back as the user it showed (`auth_resolve`'s
+/// `operatorKey`, design §7). Built from the recorded user's source and id
+/// ([`DesktopSession::tag_user`]), never the name: a renamed user keeps it.
+/// Auth-disabled mode and no session are [`NO_OPERATOR_KEY`]. Not a proof:
+/// it only tells whether the user the entry admits is the one the dialog
+/// showed; every other check stays.
+pub fn operator_key(session: Option<&DesktopSession>) -> String {
+    let Some(user) = session.map(DesktopSession::tag_user) else {
+        return NO_OPERATOR_KEY.to_owned();
+    };
+    let source = match user.source() {
+        TagUserSource::None => return NO_OPERATOR_KEY.to_owned(),
+        TagUserSource::Verified => "verified",
+        TagUserSource::Local => "local",
+        TagUserSource::Claimed => "claimed",
+    };
+    format!("{source}:{}", user.id().unwrap_or_default())
+}
+
 /// Places or removes a tag through `client`, as the user `auth` has now
 /// (see the module). `auth` is `None` when the host has no auth.
+/// `expected` is the [`operator_key`] the tag dialog showed when it opened:
+/// another user admitted now (a login changed before the screen caught up)
+/// is refused `alarm_session_expired`, nothing sent and nothing recorded.
 pub async fn change_tag(
     auth: Option<&AuthHost>,
     client: &TerminalClient,
     change: TagChange,
+    expected: &str,
 ) -> Result<EquipmentTag, ServerError> {
     let auth = auth.ok_or_else(auth_unavailable)?;
     let embedded = matches!(client, TerminalClient::Embedded(_));
-    let admitted = bounded(admit(auth)).await?;
+    let admitted = bounded(admit(auth, expected)).await?;
     let operator = operator(&admitted, embedded)?;
     match client {
         TerminalClient::Embedded(in_process) => {
@@ -119,21 +147,32 @@ async fn locked<'a>(
     .await
 }
 
-/// The checks of the entry: the phase, then in operation the session and
-/// whether it may operate.
-async fn admit(auth: &AuthHost) -> Result<Admitted, ServerError> {
+/// The checks of the entry: the phase, the user the dialog showed
+/// (`expected`), then in operation whether the session may operate. The
+/// check again under the lock ([`recheck`]) compares the same session, so
+/// it is still the user expected.
+async fn admit(auth: &AuthHost, expected: &str) -> Result<Admitted, ServerError> {
     let phase = auth.phase().await;
     match phase {
-        AuthPhase::Initializing => Ok(Admitted {
-            phase,
-            session: None,
-        }),
+        AuthPhase::Initializing => {
+            // No login asked: nobody, as the dialog shows it.
+            if expected != NO_OPERATOR_KEY {
+                return Err(operator_changed());
+            }
+            Ok(Admitted {
+                phase,
+                session: None,
+            })
+        }
         AuthPhase::Operational => {
             let session = auth
                 .auth()
                 .current()
                 .await
                 .map_err(|_| auth_unavailable())?;
+            if operator_key(session.as_ref().map(|current| &current.session)) != expected {
+                return Err(operator_changed());
+            }
             operates(auth, session.as_ref()).await?;
             Ok(Admitted { phase, session })
         }
@@ -213,6 +252,13 @@ fn session_expired() -> ServerError {
     ServerError::new(
         ErrorCode::AlarmSessionExpired,
         "the login changed while the tag operation waited; nothing was changed",
+    )
+}
+
+fn operator_changed() -> ServerError {
+    ServerError::new(
+        ErrorCode::AlarmSessionExpired,
+        "the login is not the user the tag dialog showed; nothing was changed",
     )
 }
 

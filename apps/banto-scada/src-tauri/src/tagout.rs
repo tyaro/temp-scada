@@ -26,6 +26,9 @@
 //! equipment operation permission (tagout-operator-identity §3, PR 3b),
 //! checked by [`scada_host::tagout_access::change_tag`]: in this host for
 //! the server's terminal, here and in the server for a shared terminal.
+//! `operator` is the user the tag dialog showed when it opened
+//! (`auth_resolve`'s `operatorKey`): another user admitted now is refused
+//! `alarm_session_expired` (tagout-operator-identity §7).
 //!
 //! A placement or removal that ends `unreachable` may still have been
 //! recorded: the window reads the list again before it says the tag holds
@@ -74,6 +77,7 @@ pub async fn tagout_place(
     server: State<'_, ServerHost>,
     auth: State<'_, AuthState>,
     request: TagoutPlaceRequest,
+    operator: String,
 ) -> Result<EquipmentTag, Guarded<ServerError>> {
     mode.require_runtime().map_err(Guarded::Mode)?;
     let place = place_request(&startup, request).map_err(Guarded::Inner)?;
@@ -82,6 +86,7 @@ pub async fn tagout_place(
         auth.auth_host().as_deref(),
         &client,
         TagChange::Place(place),
+        &operator,
     )
     .await
     .map_err(Guarded::Inner)
@@ -93,6 +98,7 @@ pub async fn tagout_remove(
     server: State<'_, ServerHost>,
     auth: State<'_, AuthState>,
     request: RemoveTag,
+    operator: String,
 ) -> Result<EquipmentTag, Guarded<ServerError>> {
     mode.require_runtime().map_err(Guarded::Mode)?;
     let client = server.client().await.map_err(Guarded::Inner)?;
@@ -100,6 +106,7 @@ pub async fn tagout_remove(
         auth.auth_host().as_deref(),
         &client,
         TagChange::Remove(request),
+        &operator,
     )
     .await
     .map_err(Guarded::Inner)

@@ -44,7 +44,8 @@ fn editor_again(
 fn place(project_id: &Value, digest: &str, equipment: &str) -> Value {
     json!({"request": {
         "projectId": project_id, "projectDigest": digest,
-        "equipmentId": equipment, "reason": "点検中"}})
+        "equipmentId": equipment, "reason": "点検中"},
+        "operator": scada_host::tagout_access::NO_OPERATOR_KEY})
 }
 
 #[test]
@@ -81,12 +82,19 @@ fn the_runtime_places_and_removes_a_tag_resolved_from_its_project() {
     // The server's refusals come back with their code (and are recorded).
     let refused = invoke(&webview, "tagout_place", place(&project_id, &digest, PUMP));
     assert_eq!(refused.unwrap_err()["code"], json!("already_tagged"));
+    // Not the user the dialog showed (nobody before operation): refused,
+    // nothing changed (tagout-operator-identity §7).
+    let mut other = place(&project_id, &digest, PUMP);
+    other["operator"] = json!("local:1");
+    let refused = invoke(&webview, "tagout_place", other);
+    assert_eq!(refused.unwrap_err()["code"], json!("alarm_session_expired"));
 
     let removed = invoke(
         &webview,
         "tagout_remove",
         json!({"request": {
-            "projectId": project_id, "equipmentId": PUMP, "tagId": tag["id"]}}),
+            "projectId": project_id, "equipmentId": PUMP, "tagId": tag["id"]},
+            "operator": scada_host::tagout_access::NO_OPERATOR_KEY}),
     )
     .unwrap();
     assert_eq!(removed["id"], tag["id"]);
@@ -97,6 +105,7 @@ fn the_runtime_places_and_removes_a_tag_resolved_from_its_project() {
         .iter()
         .map(|e| e["kind"].clone())
         .collect();
+    // The mismatch is refused before the server is asked: no row.
     assert_eq!(kinds, [json!("removed"), json!("refused"), json!("placed")]);
     tauri::async_runtime::block_on(app.state::<ServerHost>().stop());
 }

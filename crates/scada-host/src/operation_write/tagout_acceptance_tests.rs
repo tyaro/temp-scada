@@ -358,7 +358,7 @@ async fn another_projects_tag_on_a_common_target_names_its_content() {
 }
 
 impl Fixture {
-    fn server_dir(&self) -> std::path::PathBuf {
+    pub(super) fn server_dir(&self) -> std::path::PathBuf {
         self._dir.0.join("server")
     }
 

@@ -11,6 +11,7 @@
     AuthSession,
     canRequestScadaAck,
     scadaAckGeneration,
+    tagOperatorAuth,
   } from "../auth/session.svelte";
   import { nativeReadSource, runtimeReadStart } from "../sources";
   import type { ReadSource } from "../../lib/designer/controllers/read-presentation.svelte";
@@ -54,6 +55,7 @@
   import { createBatchHost } from "../../lib/operation-batch";
   import {
     createTagoutHost,
+    tagOperator,
     createTagoutMirror,
     type TagoutMirror,
     type TagoutSnapshot,
@@ -115,6 +117,8 @@
   const tagoutHost = createTagoutHost(
     (command, args) => invoke(command, args),
     (event, handler) => listen(event, handler),
+    // 掛け外しの小窓の利用者と送れない理由（tagout-operator-identity §7）。
+    () => tagOperator(tagOperatorAuth(authSession.view)),
   );
   // The faceplate's operation rows (operation stage 3 §8) for the startup Project.
   const operations = $derived(

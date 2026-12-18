@@ -68,7 +68,8 @@ async fn the_first_start_serves_the_synthetic_admin_and_refuses_logins() {
     assert_eq!(
         wire(&resolved),
         json!({
-            "identity": {"id": "local", "name": "ローカルユーザー", "role": "admin"},
+            "identity": {"id": "local", "name": "ローカルユーザー", "role": "admin",
+                "mayOperate": false, "operatorKey": "none"},
             "kind": "local", "checked": resolved.checked, "current": resolved.current,
             "stale": false
         })
@@ -143,6 +144,8 @@ async fn the_move_to_operation_needs_an_admin_made_in_user_management() {
             role: "admin".into(),
             alarm_ack: None,
             ack_generation: None,
+            may_operate: Some(false),
+            operator_key: "local:2".into(),
         })
     );
     assert_eq!((resolved.checked, resolved.current), (moved.seq, moved.seq));

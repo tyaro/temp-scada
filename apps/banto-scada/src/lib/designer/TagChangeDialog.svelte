@@ -31,6 +31,8 @@
     tagChangePendingText,
     lostTagChangeSettled,
     MAX_TAG_REASON_CHARS,
+    tagOperatorChanged,
+    tagPlacedByText,
     type Reread,
     type TagChangeOutcome,
     type TagChangeTarget,
@@ -88,6 +90,25 @@
   );
   let opener: HTMLElement | null = null;
 
+  /**
+   * 操作する利用者（tagout-operator-identity §7）。Editor の模擬の札は確かめない。
+   * 運用でログイン・権限が無ければ、小窓は開くが送らせない（`locked` の欄に出す）。
+   */
+  const operator = $derived(
+    host.simulated ? null : (host.operator?.() ?? null),
+  );
+  /** 送れない理由。呼び出し元の理由（模擬）を先に出す。 */
+  const blocked = $derived(locked ?? operator?.blocked ?? null);
+  /** 開いたときの利用者（区分と ID）。確かめられなければ、最初に分かった人。 */
+  let openedBy: string | null = null;
+  $effect(() => {
+    const now = operator?.key ?? null;
+    if (!dialog || busy) return;
+    if (openedBy === null) openedBy = now;
+    // 替わったら送らずに閉じる。前の人の操作を次の人の名前で送らない。
+    else if (tagOperatorChanged(openedBy, now)) dialog = null;
+  });
+
   const targetOf = (request: TagDialogRequest): TagChangeTarget =>
     request.kind === "place"
       ? { kind: "place", projectId, equipmentId: request.equipmentId }
@@ -100,6 +121,7 @@
     reason = "";
     problem = null;
     error = null;
+    openedBy = operator?.key ?? null;
     // 前に応答を失った同じ掛け外しは、開き直しても送らせない（#492）。
     unknown = lostChanges.lost(keyOf(next))
       ? { kind: "unknown", confirmed: false, text: LOST_TAG_CHANGE_REOPEN_TEXT }
@@ -112,7 +134,15 @@
   }
 
   async function submit() {
-    if (!dialog || busy || unknown || locked !== null) return;
+    if (!dialog || busy || unknown || blocked !== null) return;
+    if (tagOperatorChanged(openedBy, operator?.key ?? null)) {
+      dialog = null;
+      return;
+    }
+    // host が受付時の利用者と照らす鍵。画面の反映が遅れていても、開いたとき
+    // の人と違えば host が断る（#594 オーナー）。模擬の札は確かめない。
+    const expected = openedBy ?? operator?.key ?? null;
+    if (!host.simulated && expected === null) return;
     const normalized = normalizeTagReason(reason);
     if (!normalized.ok) {
       problem = normalized.problem;
@@ -131,20 +161,26 @@
       // 答え（成立・拒否・応答なし）を受けたら待ちの文を消す。読み直しの間は出さない。
       () =>
         (current.kind === "place"
-          ? host.place({
-              projectId,
-              projectDigest,
-              equipmentId: current.equipmentId,
-              reason: normalized.value ?? "",
-            })
-          : host.remove({
-              projectId: current.tag.projectId,
-              equipmentId: current.tag.equipmentId,
-              tagId: current.tag.id,
-              ...(normalized.value === null
-                ? {}
-                : { reason: normalized.value }),
-            })
+          ? host.place(
+              {
+                projectId,
+                projectDigest,
+                equipmentId: current.equipmentId,
+                reason: normalized.value ?? "",
+              },
+              expected ?? "",
+            )
+          : host.remove(
+              {
+                projectId: current.tag.projectId,
+                equipmentId: current.tag.equipmentId,
+                tagId: current.tag.id,
+                ...(normalized.value === null
+                  ? {}
+                  : { reason: normalized.value }),
+              },
+              expected ?? "",
+            )
         ).finally(() => (waiting = false)),
       refresh,
     );
@@ -195,6 +231,8 @@
           模擬: scada-server へは送らず、この画面の中だけで札を掛け外しします
         </p>{/if}
       <dl>
+        {#if operator}<dt>操作する人</dt>
+          <dd data-tagout-operator>{operator.name}</dd>{/if}
         <dt>機器</dt>
         <dd>
           {dialog.equipment.code}{dialog.equipment.name
@@ -203,7 +241,7 @@
         </dd>
         {#if dialog.kind === "remove"}
           <dt>掛けた人</dt>
-          <dd>{dialog.tag.placedBy}</dd>
+          <dd>{tagPlacedByText(dialog.tag)}</dd>
           <dt>掛けた端末</dt>
           <dd>{dialog.tag.placedFrom.name}</dd>
           <dt>時刻</dt>
@@ -228,11 +266,11 @@
           {problem}
         </p>{/if}
       <!-- 送れないときは注記を出さず理由だけを出す。 -->
-      {#if !locked}<p class="note" data-tagout-note>
+      {#if !blocked}<p class="note" data-tagout-note>
           {host.simulated ? SIMULATED_SCOPE_NOTE : SCOPE_NOTE}
         </p>{/if}
-      {#if locked}<p class="locked" role="status" data-tagout-locked>
-          {locked}
+      {#if blocked}<p class="locked" role="status" data-tagout-locked>
+          {blocked}
         </p>{/if}
       {#if waiting && !host.simulated}<p
           class="pending"
@@ -264,7 +302,7 @@
           >{:else}<button
             type="submit"
             class="execute"
-            disabled={busy || locked !== null}
+            disabled={busy || blocked !== null}
             >{dialog.kind === "place" ? "掛ける" : "外す"}</button
           >{/if}
       </div>

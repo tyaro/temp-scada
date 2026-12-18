@@ -28,6 +28,8 @@ function event(patch: Partial<TagEvent> = {}): TagEvent {
     kind: "placed",
     tagId: "t-1",
     user: "山田",
+    userSource: "verified",
+    userId: "h-1",
     phase: "commissioning",
     terminal: { id: "term-b", name: "B 端末" },
     atMs: 10_000,
@@ -172,6 +174,20 @@ describe("tagHistoryLine", () => {
       value: "",
       auditId: "",
     });
+  });
+
+  it("marks a terminal's statement and reads no source as nobody (tagout-operator-identity §5, §6)", () => {
+    const userOf = (patch: Partial<TagEvent>) =>
+      tagHistoryLine(event(patch), project).user;
+    expect(userOf({ userSource: "local" })).toBe("山田");
+    expect(userOf({ userSource: "claimed" })).toBe("山田（端末の申告）");
+    expect(userOf({ user: "未ログイン", userSource: "none" })).toBe(
+      "未ログイン",
+    );
+    // An older peer sends no source: read as nobody logged in.
+    expect(userOf({ userSource: undefined, userId: undefined })).toBe(
+      "未ログイン",
+    );
   });
 
   it("shows the code alone for equipment the Project lacks", () => {

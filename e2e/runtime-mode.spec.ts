@@ -15,6 +15,11 @@ interface RuntimeHostOptions {
   readStart?: "ok" | "failOnce";
   /** `setup`: initial setup with no administrator account yet. */
   auth?: "operational" | "setup" | "transitioning";
+  /**
+   * `auth_resolve`'s `mayOperate` (the host's `may_operate`, the tag dialog's
+   * gate in operation; tagout-operator-identity §7). Defaults to `true`.
+   */
+  mayOperate?: boolean;
   /** What `recording_status` answers: no applied plan, or recording. */
   recording?: "unconfigured" | "running";
   /** `blocked`: listening to `alarm_changed` fails until the test sets `alarmListenBlocked = false`. */
@@ -666,6 +671,10 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                 return [...host.tagHistory];
               case "tagout_place": {
                 if (host.tagoutChangeHold) await host.tagoutChangeHold;
+                // The dialog sends the user it opened for; the host refuses
+                // another (#594 owner).
+                if (args!.operator !== "none")
+                  throw { code: "alarm_session_expired", message: "" };
                 if (host.tagoutError)
                   throw { code: host.tagoutError, message: "" };
                 const request = args!.request;
@@ -686,6 +695,10 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
               }
               case "tagout_remove": {
                 if (host.tagoutChangeHold) await host.tagoutChangeHold;
+                // The dialog sends the user it opened for; the host refuses
+                // another (#594 owner).
+                if (args!.operator !== "none")
+                  throw { code: "alarm_session_expired", message: "" };
                 if (host.tagoutError)
                   throw { code: host.tagoutError, message: "" };
                 const index = host.tags.findIndex(
@@ -749,6 +762,10 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                     id: "local",
                     name: "ローカル",
                     role: options.auth ? "admin" : "viewer",
+                    mayOperate: options.mayOperate ?? true,
+                    // The auth-disabled local user is recorded as nobody
+                    // (tagout-operator-identity §7).
+                    operatorKey: "none",
                   },
                   kind: "local",
                   checked: 1,
@@ -3387,6 +3404,28 @@ test.describe("the faceplate's tag-out (#315 T3b)", () => {
     ).toBeEnabled();
   });
 
+  test("in operation the dialog names the user and does not send without the permission (tagout-operator-identity §7)", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", mayOperate: false });
+    await page.goto("/runtime.html");
+    await page.locator(pump).first().click();
+    const rows = page.getByRole("region", { name: "機器の操作" });
+    await rows.getByRole("button", { name: "札を掛ける" }).click();
+    const place = page.getByRole("dialog", { name: "札を掛ける" });
+    await expect(place.locator("[data-tagout-operator]")).toHaveText(
+      "ローカル",
+    );
+    await expect(place.locator("[data-tagout-locked]")).toHaveText(
+      "札の掛け外しには、機器操作の権限を持つ利用者のログインが必要です",
+    );
+    await expect(place.locator("[data-tagout-note]")).toHaveCount(0);
+    await place.locator("[data-tagout-reason]").fill("ポンプの点検");
+    await expect(place.getByRole("button", { name: "掛ける" })).toBeDisabled();
+    await place.getByRole("button", { name: "取消" }).click();
+    await expect(rows.locator("[data-tagout-tag]")).toHaveCount(0);
+  });
+
   test("a lost place is never sent again from its dialog, also after reopening it (#492, #489)", async ({
     page,
   }) => {
@@ -3489,6 +3528,8 @@ test.describe("the faceplate's tag-out (#315 T3b)", () => {
       equipmentId: "x",
       equipmentCode: "P-201",
       placedBy: "山田",
+      placedBySource: "verified",
+      placedById: "h-yamada",
       placedAtMs: Date.UTC(2026, 11, 8, 1, 2, 3),
       placedFrom: { id: "t-b", name: "B 端末" },
       reason: "共通の書込先の点検",

@@ -102,10 +102,19 @@ export interface TagoutHost {
   /** Editor の模擬の札（§8）。小窓に「模擬」と出し、server には触れない。 */
   simulated: boolean;
   list(): Promise<TagList>;
-  place(input: PlaceTagInput): Promise<EquipmentTag>;
-  remove(input: RemoveTagInput): Promise<EquipmentTag>;
+  /**
+   * `operator` は小窓を開いたときの利用者の鍵（`TagOperator.key`）。host は
+   * 受付時の利用者と照らし、違えば断る（§7）。模擬の札は使わない。
+   */
+  place(input: PlaceTagInput, operator: string): Promise<EquipmentTag>;
+  remove(input: RemoveTagInput, operator: string): Promise<EquipmentTag>;
   /** 札が変わったかもしれないときに呼ぶ。止める関数を返す。 */
   onChange(handler: () => void): Promise<() => void>;
+  /**
+   * 掛け外しを操作する利用者（tagout-operator-identity §7）。Runtime だけが
+   * 持つ。Editor の模擬の札は利用者を確かめない（無い）。
+   */
+  operator?: () => TagOperator;
 }
 
 /** 掛ける理由の上限（Rust の `MAX_TAG_REASON_CHARS`）。 */
@@ -116,8 +125,10 @@ export const TAGOUT_CHANGED_EVENT = "tagout_changed";
 /** server の接続が変わると、札を読めるかも変わる。 */
 const SERVER_STATUS_CHANGED_EVENT = "server_status_changed";
 
+/** 利用者の区分が `none`（または区分の欄が無い旧い相手）のときの名前。 */
+export const UNAUTHENTICATED_TAG_USER = "未ログイン";
 /** Editor の模擬の札の掛けた人・端末（server の未ログインと同じ名前）。 */
-export const SIMULATED_TAG_USER = "未ログイン";
+export const SIMULATED_TAG_USER = UNAUTHENTICATED_TAG_USER;
 export const SIMULATED_TAG_TERMINAL = "この端末（模擬）";
 
 type Invoke = (
@@ -168,14 +179,17 @@ async function call<T>(
 export function createTagoutHost(
   invoke: Invoke,
   listen: Listen,
+  operator?: () => TagOperator,
 ): TagoutHost & TagHistoryHost {
   return {
     simulated: false,
+    ...(operator ? { operator } : {}),
     list: () => call<TagList>(invoke, "tagout_list"),
     history: (limit) => call<TagEvent[]>(invoke, "tagout_history", { limit }),
-    place: (request) => call<EquipmentTag>(invoke, "tagout_place", { request }),
-    remove: (request) =>
-      call<EquipmentTag>(invoke, "tagout_remove", { request }),
+    place: (request, operator) =>
+      call<EquipmentTag>(invoke, "tagout_place", { request, operator }),
+    remove: (request, operator) =>
+      call<EquipmentTag>(invoke, "tagout_remove", { request, operator }),
     async onChange(handler) {
       // 片方だけ登録できたときは、それを解いてから失敗を返す（#491 オーナー）。
       const results = await Promise.allSettled([
@@ -230,7 +244,10 @@ export interface SimulatedTagoutOptions {
  */
 export function createSimulatedTagoutHost(
   options: SimulatedTagoutOptions,
-): TagoutHost & {
+): Omit<TagoutHost, "place" | "remove"> & {
+  /** 模擬の札は利用者を確かめない（§8）。利用者の鍵は受け取らない。 */
+  place(input: PlaceTagInput): Promise<EquipmentTag>;
+  remove(input: RemoveTagInput): Promise<EquipmentTag>;
   tags(): EquipmentTag[];
   /** 機器に模擬の札が掛かっているか（模擬の書込みの拒否に使う）。 */
   tagged(projectId: string, equipmentId: string): boolean;
@@ -405,10 +422,137 @@ export function tagBlockText(view: EquipmentTagView): string | null {
   }
 }
 
+/**
+ * 札の利用者の名前（tagout-operator-identity §5）。端末の申告（`claimed`）だけ
+ * 「（端末の申告）」を添え、`verified`・`local` は名前だけにする。`none` と、
+ * 区分の欄が無い旧い相手（知らない区分も）は「未ログイン」と読む（§6）。
+ */
+export function tagUserText(
+  name: string,
+  source: TagUserSource | undefined,
+): string {
+  switch (source) {
+    case "verified":
+    case "local":
+      return name;
+    case "claimed":
+      return `${name}（端末の申告）`;
+    default:
+      return UNAUTHENTICATED_TAG_USER;
+  }
+}
+
+/** 札を掛けた人の名前（`tagUserText`）。 */
+export function tagPlacedByText(tag: EquipmentTag): string {
+  return tagUserText(tag.placedBy, tag.placedBySource);
+}
+
 /** 掛けた人・時刻・理由の最初の行（§7 の札の印）。 */
 export function tagSummary(tag: EquipmentTag): string {
   const firstLine = tag.reason.split(/\r?\n/, 1)[0];
-  return `${tag.placedBy}・${formatTagTime(tag.placedAtMs)}・${firstLine}`;
+  return `${tagPlacedByText(tag)}・${formatTagTime(tag.placedAtMs)}・${firstLine}`;
+}
+
+/**
+ * 掛け外しを操作する利用者を決める材料（端末の認証の状態）。Runtime の
+ * `AuthView` から作る（`tagOperatorAuth`）。
+ */
+export type TagOperatorAuth =
+  | { status: "loading" | "unavailable" }
+  | {
+      status: "ready";
+      phase: "initializing" | "transitioning" | "operational";
+      session: {
+        kind?: string;
+        /** ログイン名。 */
+        id: string;
+        name: string;
+        /**
+         * 運用で機器を操作できるか（host の `may_operate`。書込みと札で同じ
+         * 規則）。読めなかったときは無い。
+         */
+        mayOperate?: boolean;
+        /**
+         * host が作る利用者の照合の鍵（`auth_resolve` の `operatorKey`。区分と
+         * ID から作り、名前を含めない）。読めなかったときは無い。
+         */
+        operatorKey?: string;
+      } | null;
+    };
+
+/** 掛ける・外す小窓に出す、操作する利用者（tagout-operator-identity §7）。 */
+export interface TagOperator {
+  /** 小窓に出す名前。開発・初期設定とログインなしは「未ログイン」。 */
+  name: string;
+  /**
+   * 利用者の照合の鍵（host の `operatorKey`。区分と ID から作り、名前は含め
+   * ない。未ログインは `none`）。開いた後に替わったら送らずに閉じる。開いた
+   * ときの鍵を札の命令に添え、host が受付時の利用者と照らす。確かめられない
+   * ときは `null`（閉じずに、送信だけを止める）。
+   */
+  key: string | null;
+  /** 送れない理由。送れるなら `null`。 */
+  blocked: string | null;
+}
+
+/** 運用で、ログイン・権限なし・ゲスト（知らないロールも）のときの文（§6）。 */
+export const TAG_OPERATOR_DENIED_TEXT =
+  "札の掛け外しには、機器操作の権限を持つ利用者のログインが必要です";
+export const TAG_OPERATOR_UNKNOWN_TEXT =
+  "利用者を確かめられないため、札を掛け外しできません";
+export const TAG_OPERATOR_TRANSITIONING_TEXT =
+  "運用への移行中は、札を掛け外しできません";
+const NOBODY = "none";
+
+/**
+ * 操作する利用者と、送れない理由（tagout-operator-identity §3・§7）。開発・
+ * 初期設定はログイン不要で「未ログイン」。運用では、host の書込みと同じ判定
+ * （`mayOperate`）が無ければ送らせない。最後に決めるのは host と server。
+ */
+export function tagOperator(auth: TagOperatorAuth): TagOperator {
+  if (auth.status !== "ready")
+    return {
+      name: auth.status === "loading" ? "確かめています" : "確かめられません",
+      key: null,
+      blocked: TAG_OPERATOR_UNKNOWN_TEXT,
+    };
+  if (auth.phase === "initializing")
+    return { name: UNAUTHENTICATED_TAG_USER, key: NOBODY, blocked: null };
+  if (auth.phase === "transitioning")
+    return {
+      name: UNAUTHENTICATED_TAG_USER,
+      key: NOBODY,
+      blocked: TAG_OPERATOR_TRANSITIONING_TEXT,
+    };
+  const session = auth.session;
+  if (!session)
+    return {
+      name: UNAUTHENTICATED_TAG_USER,
+      key: NOBODY,
+      blocked: TAG_OPERATOR_DENIED_TEXT,
+    };
+  const key = session.operatorKey ?? null;
+  return {
+    name: session.name || session.id,
+    key,
+    blocked:
+      session.mayOperate === false
+        ? TAG_OPERATOR_DENIED_TEXT
+        : session.mayOperate === true && key !== null
+          ? null
+          : TAG_OPERATOR_UNKNOWN_TEXT,
+  };
+}
+
+/**
+ * 小窓を開いた後に利用者が替わったか。前の人の操作を次の人の名前で送らない
+ * よう閉じる（§7）。確かめられない間（`null`）は替わったと言わない。
+ */
+export function tagOperatorChanged(
+  opened: string | null,
+  now: string | null,
+): boolean {
+  return opened !== null && now !== null && opened !== now;
 }
 
 /** 札の時刻（端末の地方時、秒まで）。 */
@@ -440,9 +584,9 @@ export function tagoutErrorText(error: TagoutError): string {
     case "record_failed":
       return "札の記録に書けなかったため、変えていません";
     case "alarm_permission_denied":
-      return "札の掛け外しには、機器操作の権限を持つ利用者のログインが必要です";
+      return TAG_OPERATOR_DENIED_TEXT;
     case "alarm_session_expired":
-      return "ログインを確かめられません。ログインし直してから、もう一度操作してください";
+      return "ログインが切れたか、利用者が替わったため、札は変えていません。ログインを確かめてから、もう一度操作してください";
     case "auth_unavailable":
       return "利用者を確かめられないため、札は変えていません";
     case "unknown_equipment":

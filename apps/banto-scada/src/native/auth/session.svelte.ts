@@ -13,6 +13,7 @@ import {
   type NativeAuthClient,
   type Role,
 } from "./client";
+import type { TagOperatorAuth } from "../../lib/tagout";
 
 export interface SessionInfo {
   identity: Identity;
@@ -118,6 +119,36 @@ export function scadaAckGeneration(view: AuthView): number | undefined {
   )
     return identity.ackGeneration;
 }
+/**
+ * The auth state the tag dialog needs (tagout-operator-identity §7): the
+ * phase, and the user with the host's `may_operate` answer (`mayOperate` of
+ * `auth_resolve`, the one rule of the writes and the tags).
+ */
+export function tagOperatorAuth(view: AuthView): TagOperatorAuth {
+  if (view.status !== "ready") return { status: view.status };
+  const s = view.session;
+  if (!s) return { status: "ready", phase: view.phase.phase, session: null };
+  const identity = s.identity as typeof s.identity & {
+    mayOperate?: unknown;
+    operatorKey?: unknown;
+  };
+  return {
+    status: "ready",
+    phase: view.phase.phase,
+    session: {
+      kind: s.kind,
+      id: identity.id,
+      name: identity.name,
+      ...(typeof identity.mayOperate === "boolean"
+        ? { mayOperate: identity.mayOperate }
+        : {}),
+      ...(typeof identity.operatorKey === "string" && identity.operatorKey
+        ? { operatorKey: identity.operatorKey }
+        : {}),
+    },
+  };
+}
+
 export class AuthSession {
   view: AuthView = $state({ status: "loading" });
   #client: NativeAuthClient;

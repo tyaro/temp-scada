@@ -11,6 +11,7 @@ import { operationTimeText } from "./operation-faceplate";
 import {
   asTagoutError,
   tagoutErrorText,
+  tagUserText,
   type TagoutErrorCode,
   type TagTerminal,
   type TagUserSource,
@@ -218,7 +219,7 @@ export function tagHistoryLine(
   return {
     seq: event.seq,
     time: operationTimeText(event.atMs),
-    user: event.user,
+    user: tagUserText(event.user, event.userSource),
     terminal: event.terminal.name,
     equipment: equipment?.name ? `${code} ${equipment.name}` : code,
     operation,
