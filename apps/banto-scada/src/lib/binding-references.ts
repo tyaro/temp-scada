@@ -11,6 +11,11 @@ export interface BindingUsage {
   kind: string;
   /** Text の文字、または面の図形の文字（検索に使う）。 */
   text: string;
+  /**
+   * 面の図形が文字のタグ（`label.binding`、#598 S3）を持つときの、図形の中の使い先。
+   * 塗りと文字が同じタグでも 2 件に分ける。文字のタグが無い図形には付けない。
+   */
+  part?: "塗り" | "文字";
 }
 const KIND: Partial<Record<Shape["type"], string>> = {
   text: "Text",
@@ -31,15 +36,46 @@ export function usageKindLabel(usage: BindingUsage): string {
     ? `${base}「${usage.text}」`
     : base;
 }
+function partSuffix(usage: BindingUsage): string {
+  return usage.part ? ` · ${usage.part}` : "";
+}
 /** 参照の一覧・置換の差分の表示名。 */
 export function usageLabel(usage: BindingUsage): string {
-  return usage.name ?? usageKindLabel(usage);
+  return (usage.name ?? usageKindLabel(usage)) + partSuffix(usage);
 }
 /** 読み上げ名。名前があれば種類と順序を括弧で添える。 */
 export function usageAccessibleLabel(usage: BindingUsage): string {
-  return usage.name
-    ? `${usage.name}（${usageKindLabel(usage)}）`
-    : usageKindLabel(usage);
+  return (
+    (usage.name
+      ? `${usage.name}（${usageKindLabel(usage)}）`
+      : usageKindLabel(usage)) + partSuffix(usage)
+  );
+}
+/** 一覧の行の key。同じ配置の塗りと文字（#598 S3）を別の行にする。 */
+export function usageKey(usage: BindingUsage): string {
+  return usage.part ? `${usage.objectId}:${usage.part}` : usage.objectId;
+}
+/** 使い先の配置の数（塗りと文字の 2 件は 1 配置）。 */
+export function usageObjectCount(usages: BindingUsage[]): number {
+  return new Set(usages.map((usage) => usage.objectId)).size;
+}
+/**
+ * 配置が読むタグを使い先ごとに。表は同じタグを複数のセルで読むことがあるので配置ごとに 1 件、
+ * 文字のタグを持つ面の図形は塗りと文字を別に出す（#598 S3）。
+ */
+function objectTagUsages(
+  shape: Shape,
+): { externalName: string; part?: BindingUsage["part"] }[] {
+  if (isAreaShape(shape) && shape.label?.binding)
+    return [
+      ...(shape.binding
+        ? [{ externalName: shape.binding.externalName, part: "塗り" as const }]
+        : []),
+      { externalName: shape.label.binding.externalName, part: "文字" as const },
+    ];
+  return [
+    ...new Set(shapeTagBindings(shape).map((binding) => binding.externalName)),
+  ].map((externalName) => ({ externalName }));
 }
 export interface BindingReference {
   externalName: string;
@@ -52,11 +88,7 @@ export function bindingReferences(project: Project): BindingReference[] {
     for (const object of [...screen.objects].sort(
       (a, b) => a.order - b.order,
     )) {
-      // 表は同じタグを複数のセルで読むことがある。配置ごとに1件にする。
-      const names = new Set(
-        shapeTagBindings(object.shape).map((binding) => binding.externalName),
-      );
-      for (const externalName of names) {
+      for (const { externalName, part } of objectTagUsages(object.shape)) {
         let group = groups.get(externalName);
         if (!group) {
           group = { externalName, usages: [] };
@@ -76,6 +108,7 @@ export function bindingReferences(project: Project): BindingReference[] {
               : isAreaShape(object.shape)
                 ? (object.shape.label?.text ?? "")
                 : "",
+          ...(part ? { part } : {}),
         });
       }
     }

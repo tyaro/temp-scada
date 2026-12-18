@@ -1,5 +1,10 @@
 import type { EquipmentSlot } from "./equipment";
-import type { Project, TextBoolDisplay, TextStateDisplay } from "./project";
+import type {
+  Project,
+  ShapeLabel,
+  TextBoolDisplay,
+  TextStateDisplay,
+} from "./project";
 import type { SlotProvenance } from "./read-slot-session";
 import { slotPresentation, type SlotPresentation } from "./slot-presentation";
 import {
@@ -7,7 +12,7 @@ import {
   slotStateText,
   type SlotStateEvaluation,
 } from "./slot-state";
-import type { NumericReading } from "./tag-presentation";
+import type { NumericReading, TagReadings } from "./tag-presentation";
 import type { StateBlink } from "./state-blink";
 
 /** A Good reading without a recorded origin is a real one, never simulated. */
@@ -166,31 +171,91 @@ export function readlessScreenDisplay(
     : undefined;
 }
 
+/** An area shape's label as drawn (#598 S3). */
+export interface ShapeLabelPresentation {
+  text: string;
+  color: string;
+  /** The known state's blink; never present for an unknown or readless label. */
+  blink?: StateBlink;
+  /** The reason text (e.g. "-- · 未接続") when the label's tag cannot be shown. */
+  unavailable?: string;
+}
+
 /**
- * Meaning checks of a screen Text's `boolDisplay` / `stateDisplay` after the
- * schema, with the same reasons as Rust's `Project::from_json`. A `stateDisplay`'s
- * `unknownColor` must differ from every state color (case-insensitive) and its
- * rows must not repeat a value (bit). The older `boolDisplay` is not rejected
- * for a same color (saved projects keep opening); the Inspector warns instead.
+ * Resolves an area shape's label in the same order as a screen Text (#598):
+ * without a display it is `label.text` in `label.color`; where nothing is read
+ * (`readless`: the edit canvas, minimap, thumbnails, D3 C) it is `label.text`
+ * in `unknownColor`; otherwise `presentScreenBool` / `presentScreenState`. The
+ * display's color wins over `label.color` (and over a placement's single color,
+ * which never paints a label).
+ */
+export function presentShapeLabel(
+  label: ShapeLabel,
+  readings: TagReadings | undefined,
+  readless: boolean,
+): ShapeLabelPresentation {
+  const display = label.boolDisplay ?? label.stateDisplay;
+  if (!label.binding || !display)
+    return { text: label.text, color: label.color };
+  if (readless) return { text: label.text, color: display.unknownColor };
+  const reading = readings?.get(label.binding.externalName);
+  const shown = label.boolDisplay
+    ? presentScreenBool(label.boolDisplay, reading)
+    : presentScreenState(label.stateDisplay!, reading);
+  return {
+    text: shown.text,
+    color: shown.color,
+    ...(shown.blink ? { blink: shown.blink } : {}),
+    ...(shown.evaluation.state === "unknown"
+      ? { unavailable: shown.text }
+      : {}),
+  };
+}
+
+/**
+ * Meaning checks of a screen Text's `boolDisplay` / `stateDisplay` and of an
+ * area shape label's displays (#598 S3) after the schema, with the same reasons
+ * as Rust's `Project::from_json`. A `stateDisplay`'s `unknownColor` must differ
+ * from every state color (case-insensitive) and its rows must not repeat a value
+ * (bit). A Text's older `boolDisplay` is not rejected for a same color (saved
+ * projects keep opening; the Inspector warns), but a label's `boolDisplay` is
+ * new, so it is rejected like the shape's `boolColor` (#343).
  */
 export function validateScreenTextDisplays(project: Project) {
   for (const screen of project.screens)
     for (const object of screen.objects) {
       const shape = object.shape;
-      if (shape.type !== "text") continue;
-      const state = shape.stateDisplay;
-      if (!state) continue;
-      const matches = new Set(state.rows.map((row) => row.match));
-      if (matches.size !== state.rows.length)
-        throw new Error("状態の行の値（ビット）が重複しています");
-      const unknown = state.unknownColor.toLowerCase();
-      if (
-        [...state.rows, state.otherwise].some(
-          (label) => label.color.toLowerCase() === unknown,
+      if (shape.type === "text") {
+        if (shape.stateDisplay) validateStateDisplay(shape.stateDisplay);
+        continue;
+      }
+      const label = "label" in shape ? shape.label : undefined;
+      if (!label || typeof label !== "object") continue;
+      if (label.stateDisplay) validateStateDisplay(label.stateDisplay);
+      const bool = label.boolDisplay;
+      if (bool) {
+        const unknown = bool.unknownColor.toLowerCase();
+        if (
+          [bool.true, bool.false].some(
+            (state) => state.color.toLowerCase() === unknown,
+          )
         )
-      )
-        throw new Error(
-          "取得不能の色は状態の行・該当なしの色と別の色にしてください",
-        );
+          throw new Error("取得不能の色は真・偽の色と別の色にしてください");
+      }
     }
+}
+
+function validateStateDisplay(state: TextStateDisplay) {
+  const matches = new Set(state.rows.map((row) => row.match));
+  if (matches.size !== state.rows.length)
+    throw new Error("状態の行の値（ビット）が重複しています");
+  const unknown = state.unknownColor.toLowerCase();
+  if (
+    [...state.rows, state.otherwise].some(
+      (label) => label.color.toLowerCase() === unknown,
+    )
+  )
+    throw new Error(
+      "取得不能の色は状態の行・該当なしの色と別の色にしてください",
+    );
 }

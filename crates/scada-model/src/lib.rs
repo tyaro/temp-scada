@@ -297,7 +297,12 @@ impl Project {
                                 .filter_map(|cell| cell.get("binding"))
                                 .collect()
                         } else {
-                            shape.get("binding").into_iter().collect()
+                            // 図形の塗りの `binding` と、図形の中の文字の `label.binding`（#598 S3）。
+                            shape
+                                .get("binding")
+                                .into_iter()
+                                .chain(shape.get("label").and_then(|label| label.get("binding")))
+                                .collect()
                         };
                         bindings.into_iter().map(move |binding| TextBinding {
                             screen_id: screen["id"].as_str().unwrap().into(),
@@ -543,6 +548,17 @@ impl Project {
                     && shape.get("boolColor").is_some()
                 {
                     return Err("Symbol 定義内の図形にはタグの色を設定できません".into());
+                }
+                // 図形の中の文字の状態表示は画面直下だけ（#598 D2=A）。schema で binding と表示は揃う。
+                if symbols.contains(screen["id"].as_str().unwrap())
+                    && shape
+                        .get("label")
+                        .and_then(|label| label.get("binding"))
+                        .is_some()
+                {
+                    return Err(
+                        "Symbol 定義内の図形の文字にはタグの状態表示を設定できません".into(),
+                    );
                 }
                 if symbols.contains(screen["id"].as_str().unwrap())
                     && shape.get("binding").is_some()
@@ -844,37 +860,56 @@ fn validate_groups<'a>(project: &'a Value, ids: &mut HashSet<&'a str>) -> Result
     Ok(())
 }
 
-/// 画面直下の Text の `boolDisplay`・`stateDisplay`（#598）の意味の検査。schema の後に呼ぶ。
-/// `stateDisplay` の取得不能の色は状態の色と別の色（大文字小文字を区別しない）、
-/// 状態の行の値（ビット）は重複しない。TS の `validateScreenTextDisplays` と同じ理由で拒否する。
-/// 既存の `boolDisplay` の同じ色は、保存済みプロジェクトを開けるよう拒否しない（Inspector で警告）。
+/// 画面直下の Text の `boolDisplay`・`stateDisplay` と、図形の中の文字（`label`）の表示（#598）の
+/// 意味の検査。schema の後に呼ぶ。`stateDisplay` の取得不能の色は状態の色と別の色（大文字小文字を
+/// 区別しない）、状態の行の値（ビット）は重複しない。TS の `validateScreenTextDisplays` と同じ理由で拒否する。
+/// 既存の Text の `boolDisplay` の同じ色は、保存済みプロジェクトを開けるよう拒否しない（Inspector で警告）。
+/// `label.boolDisplay` は新しい項目なので、図形の `boolColor`（#343）と同じく同じ色を拒否する。
 /// 仕様: docs/design/graphics/state-text.md
 fn validate_screen_text_displays(project: &Value) -> Result<(), String> {
+    let color = |label: &Value| label["color"].as_str().unwrap().to_lowercase();
+    let state_display = |display: &Value| -> Result<(), String> {
+        let rows = display["rows"].as_array().unwrap();
+        let mut matches = HashSet::new();
+        for row in rows {
+            // JSON 1.0 is a schema integer too, so compare by numeric value.
+            if !matches.insert(row["match"].as_f64().unwrap() as i64) {
+                return Err("状態の行の値（ビット）が重複しています".into());
+            }
+        }
+        let unknown = display["unknownColor"].as_str().unwrap().to_lowercase();
+        if rows
+            .iter()
+            .chain([&display["otherwise"]])
+            .any(|label| color(label) == unknown)
+        {
+            return Err("取得不能の色は状態の行・該当なしの色と別の色にしてください".into());
+        }
+        Ok(())
+    };
     for screen in project["screens"].as_array().unwrap() {
         for object in screen["objects"].as_array().unwrap() {
             let shape = &object["shape"];
-            if shape["type"] != "text" {
+            if shape["type"] == "text" {
+                if let Some(display) = shape.get("stateDisplay") {
+                    state_display(display)?;
+                }
                 continue;
             }
-            let color = |label: &Value| label["color"].as_str().unwrap().to_lowercase();
-            let Some(display) = shape.get("stateDisplay") else {
+            let Some(label) = shape.get("label").filter(|label| label.is_object()) else {
                 continue;
             };
-            let rows = display["rows"].as_array().unwrap();
-            let mut matches = HashSet::new();
-            for row in rows {
-                // JSON 1.0 is a schema integer too, so compare by numeric value.
-                if !matches.insert(row["match"].as_f64().unwrap() as i64) {
-                    return Err("状態の行の値（ビット）が重複しています".into());
-                }
+            if let Some(display) = label.get("stateDisplay") {
+                state_display(display)?;
             }
-            let unknown = display["unknownColor"].as_str().unwrap().to_lowercase();
-            if rows
-                .iter()
-                .chain([&display["otherwise"]])
-                .any(|label| color(label) == unknown)
-            {
-                return Err("取得不能の色は状態の行・該当なしの色と別の色にしてください".into());
+            if let Some(display) = label.get("boolDisplay") {
+                let unknown = display["unknownColor"].as_str().unwrap().to_lowercase();
+                if [&display["true"], &display["false"]]
+                    .iter()
+                    .any(|state| color(state) == unknown)
+                {
+                    return Err("取得不能の色は真・偽の色と別の色にしてください".into());
+                }
             }
         }
     }
@@ -1479,6 +1514,37 @@ mod tests {
                 external_name: name.into(),
             })
         );
+    }
+    #[test]
+    fn text_bindings_include_shape_label_bindings() {
+        // #598 S3: 図形の塗りのタグの後に、図形の中の文字のタグ（label.binding）を返す。
+        let mut input: Value = serde_json::from_str(include_str!(
+            "../../../examples/read-presentation.project.json"
+        ))
+        .unwrap();
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../../../examples/state-text-cases.json")).unwrap();
+        let case = cases
+            .iter()
+            .find(|case| case["name"] == "polygon label and the shape fill bound to different tags")
+            .unwrap();
+        let target = input
+            .pointer_mut(case["target"].as_str().unwrap())
+            .unwrap()
+            .as_object_mut()
+            .unwrap();
+        for (key, value) in case["set"].as_object().unwrap() {
+            target.insert(key.clone(), value.clone());
+        }
+        let object_id = target["id"].as_str().unwrap().to_string();
+        let names: Vec<String> = Project::from_json(&input.to_string())
+            .unwrap()
+            .text_bindings()
+            .into_iter()
+            .filter(|binding| binding.object_id == object_id)
+            .map(|binding| binding.external_name)
+            .collect();
+        assert_eq!(names, ["Demo.Run", "Demo.Status"]);
     }
     #[test]
     fn shared_symbol_read_slot_contract() {

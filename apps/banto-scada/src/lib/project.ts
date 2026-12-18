@@ -174,6 +174,15 @@ export interface ShapeLabel {
   text: string;
   style: TextStyle;
   color: string;
+  /**
+   * 文字の状態表示のタグ（#598 D1=B、図形の塗りの `binding` とは別）。`boolDisplay` か
+   * `stateDisplay` のどちらか一方と両方あるか両方ないか。画面直下の図形だけ（D2=A）。
+   */
+  binding?: TagBinding;
+  /** 真偽で文言と色を替える（#598）。`text`・`color` は読取の無い所と表示を外したときに使う。 */
+  boolDisplay?: TextBoolDisplay;
+  /** 状態（整数・bit）で文言と色を替える（#598）。`boolDisplay` とは一緒に持てない。 */
+  stateDisplay?: TextStateDisplay;
 }
 export type EquipmentPropertyField = "code" | "name" | "typeName";
 /**
@@ -767,6 +776,15 @@ export function parseProject(json: string): Project {
       // Rust の `Project::from_json` と同じ順で、タグの色を先に断る（#343）。
       if (project.symbols.includes(owner) && "boolColor" in shape)
         throw new Error("Symbol 定義内の図形にはタグの色を設定できません");
+      // 図形の中の文字の状態表示は画面直下だけ（#598 D2=A）。schema の後なので binding と表示は揃う。
+      if (
+        project.symbols.includes(owner) &&
+        isAreaShape(shape) &&
+        shape.label?.binding
+      )
+        throw new Error(
+          "Symbol 定義内の図形の文字にはタグの状態表示を設定できません",
+        );
       if (
         project.symbols.includes(owner) &&
         "binding" in shape &&

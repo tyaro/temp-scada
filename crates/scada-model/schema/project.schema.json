@@ -1373,10 +1373,31 @@
         },
         "color": {
           "$ref": "#/$defs/color"
+        },
+        "binding": {
+          "$ref": "#/$defs/tagBinding"
+        },
+        "boolDisplay": {
+          "$ref": "#/$defs/textBoolDisplay"
+        },
+        "stateDisplay": {
+          "$ref": "#/$defs/textStateDisplay"
         }
       },
       "required": ["text", "style", "color"],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "dependentRequired": {
+        "boolDisplay": ["binding"],
+        "stateDisplay": ["binding"]
+      },
+      "not": { "required": ["boolDisplay", "stateDisplay"] },
+      "if": { "required": ["binding"] },
+      "then": {
+        "anyOf": [
+          { "required": ["boolDisplay"] },
+          { "required": ["stateDisplay"] }
+        ]
+      }
     },
     "lineStyle": {
       "enum": ["solid", "dashed", "dotted"]

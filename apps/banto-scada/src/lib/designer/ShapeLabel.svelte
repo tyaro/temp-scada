@@ -21,6 +21,10 @@
   // 面の図形の中の文字（#305 L2）。塗り・状態色と同じく独立した draft を持つ。
   const values = $derived(shapeLabelFormValues(object, background));
   const hasLabel = $derived(isAreaShape(object.shape) && !!object.shape.label);
+  /** 文字の状態表示（#598 S3）。編集欄は S4。適用しても保存のまま保つ。 */
+  const hasDisplay = $derived(
+    isAreaShape(object.shape) && !!object.shape.label?.binding,
+  );
   let composing = false;
   /** Text の文言の欄と同じ: Enter は改行、Ctrl／⌘＋Enter で確定。IME 変換中は確定しない。 */
   function textAreaKey(event: KeyboardEvent) {
@@ -143,6 +147,9 @@
         ? ""
         : "書式は文言と一緒に入ります。"}
     </p>
+    {#if hasDisplay}<p data-shape-label-display-note>
+        文字の状態表示があります（編集欄は未対応）。文字を適用しても保たれ、文言を空にして消すと一緒に消えます。
+      </p>{/if}
     <button type="submit">文字を適用</button>
   </fieldset>
 </form>
