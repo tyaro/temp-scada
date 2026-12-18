@@ -4,6 +4,7 @@
  */
 import {
   formatTagTime,
+  tagPlacedByText,
   tagoutErrorText,
   tagoutStateText,
   type EquipmentTag,
@@ -118,7 +119,7 @@ export function tagListRows(
         kindText: KIND_TEXT[kind],
         code: tag.equipmentCode,
         name: kind === "current" ? (names.get(tag.equipmentId) ?? "") : "",
-        placedBy: tag.placedBy,
+        placedBy: tagPlacedByText(tag),
         placedFrom: tag.placedFrom.name,
         time: formatTagTime(tag.placedAtMs),
         reason: tag.reason,

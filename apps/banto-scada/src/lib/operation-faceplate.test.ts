@@ -384,6 +384,8 @@ describe("the tag of the host's check (#315 T2b)", () => {
     equipmentId: "x",
     equipmentCode: "P-201",
     placedBy: "山田",
+    placedBySource: "verified",
+    placedById: "h-yamada",
     placedAtMs: Date.UTC(2026, 11, 8, 1, 2, 3),
     placedFrom: { id: "t-b", name: "B 端末" },
     reason: ["点検中", "二行目"].join("\n"),

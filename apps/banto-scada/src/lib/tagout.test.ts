@@ -21,6 +21,15 @@ import {
   tagBlockText,
   tagChangePendingText,
   TAGOUT_CHANGED_EVENT,
+  TAG_OPERATOR_DENIED_TEXT,
+  TAG_OPERATOR_TRANSITIONING_TEXT,
+  TAG_OPERATOR_UNKNOWN_TEXT,
+  tagOperator,
+  tagOperatorChanged,
+  tagPlacedByText,
+  tagSummary,
+  tagUserText,
+  type TagOperatorAuth,
   type EquipmentTag,
   type TagList,
   type TagoutHost,
@@ -687,5 +696,120 @@ describe("lost tag changes (#492 owner, #315 T2b, #506 owner)", () => {
     expect(LOST_TAG_CHANGE_SETTLED_TEXT).toContain(
       "前の要求で外れたかは分かりません",
     );
+  });
+});
+
+describe("the user of a tag operation (tagout-operator-identity §5, §7)", () => {
+  it("adds the terminal's statement to a claimed user only", () => {
+    expect(tagUserText("山田", "verified")).toBe("山田");
+    expect(tagUserText("山田", "local")).toBe("山田");
+    expect(tagUserText("山田", "claimed")).toBe("山田（端末の申告）");
+    expect(tagUserText("未ログイン", "none")).toBe("未ログイン");
+    // An older peer leaves the source out: nobody logged in (§6).
+    expect(tagUserText("未ログイン", undefined)).toBe("未ログイン");
+    const claimed = tag({
+      placedBy: "山田",
+      placedBySource: "claimed",
+      placedById: "term-a:3",
+    });
+    expect(tagPlacedByText(claimed)).toBe("山田（端末の申告）");
+    expect(tagSummary(claimed)).toMatch(/^山田（端末の申告）・/);
+  });
+
+  const ready = (
+    phase: "initializing" | "transitioning" | "operational",
+    session: Extract<TagOperatorAuth, { status: "ready" }>["session"],
+  ): TagOperatorAuth => ({ status: "ready", phase, session });
+  const yamada = {
+    kind: "account",
+    id: "yamada",
+    name: "山田",
+    mayOperate: true,
+  };
+
+  it("needs no login in development and initial setup", () => {
+    expect(tagOperator(ready("initializing", null))).toEqual({
+      name: "未ログイン",
+      key: "none",
+      blocked: null,
+    });
+    // A session there is not recorded: the tag reads nobody logged in.
+    expect(
+      tagOperator(ready("initializing", { ...yamada, mayOperate: false })),
+    ).toMatchObject({ name: "未ログイン", blocked: null });
+  });
+
+  it("names the user who may operate in operation", () => {
+    expect(tagOperator(ready("operational", yamada))).toEqual({
+      name: "山田",
+      key: "account::yamada",
+      blocked: null,
+    });
+  });
+
+  it("opens but does not send without a login or the permission (§6)", () => {
+    expect(tagOperator(ready("operational", null))).toEqual({
+      name: "未ログイン",
+      key: "none",
+      blocked: TAG_OPERATOR_DENIED_TEXT,
+    });
+    // No permission, a guest or an unknown role: the host's may_operate is false.
+    expect(
+      tagOperator(ready("operational", { ...yamada, mayOperate: false })),
+    ).toMatchObject({ name: "山田", blocked: TAG_OPERATOR_DENIED_TEXT });
+    expect(TAG_OPERATOR_DENIED_TEXT).toBe(
+      tagoutErrorText({ code: "alarm_permission_denied", message: "" }),
+    );
+    // The host could not read the permission.
+    expect(
+      tagOperator(ready("operational", { ...yamada, mayOperate: undefined })),
+    ).toMatchObject({ blocked: TAG_OPERATOR_UNKNOWN_TEXT });
+    expect(tagOperator(ready("transitioning", null)).blocked).toBe(
+      TAG_OPERATOR_TRANSITIONING_TEXT,
+    );
+    for (const status of ["loading", "unavailable"] as const)
+      expect(tagOperator({ status })).toMatchObject({
+        key: null,
+        blocked: TAG_OPERATOR_UNKNOWN_TEXT,
+      });
+  });
+
+  it("closes the dialog when the user changes, by kind and id, not by name", () => {
+    const keyOf = (session: typeof yamada | null) =>
+      tagOperator(ready("operational", session)).key;
+    const a = keyOf(yamada);
+    expect(tagOperatorChanged(a, keyOf({ ...yamada, name: "山田 太郎" }))).toBe(
+      false,
+    );
+    expect(tagOperatorChanged(a, keyOf({ ...yamada, mayOperate: false }))).toBe(
+      false,
+    );
+    expect(tagOperatorChanged(a, keyOf({ ...yamada, id: "yamada2" }))).toBe(
+      true,
+    );
+    expect(tagOperatorChanged(a, keyOf(null))).toBe(true);
+    // Moving to operation changes nobody into a user.
+    expect(
+      tagOperatorChanged(tagOperator(ready("initializing", null)).key, a),
+    ).toBe(true);
+    // While the user cannot be read, nothing is said to have changed.
+    expect(tagOperatorChanged(a, null)).toBe(false);
+    expect(tagOperatorChanged(null, a)).toBe(false);
+  });
+
+  it("passes the operator through the Runtime's host", () => {
+    const operator = () => tagOperator(ready("operational", yamada));
+    const host = createTagoutHost(
+      async () => undefined,
+      async () => () => {},
+      operator,
+    );
+    expect(host.operator?.().name).toBe("山田");
+    expect(
+      createTagoutHost(
+        async () => undefined,
+        async () => () => {},
+      ).operator,
+    ).toBeUndefined();
   });
 });

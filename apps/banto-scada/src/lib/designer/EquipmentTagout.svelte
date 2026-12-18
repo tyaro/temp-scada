@@ -1,6 +1,7 @@
 <script lang="ts">
   import TagChangeDialog from "./TagChangeDialog.svelte";
   import {
+    tagPlacedByText,
     tagSummary,
     type Reread,
     type EquipmentTag,
@@ -71,7 +72,7 @@
   }
 
   const tagLabel = (tag: EquipmentTag) =>
-    `札: ${tag.placedBy}・${tag.reason.split(/\r?\n/, 1)[0]}`;
+    `札: ${tagPlacedByText(tag)}・${tag.reason.split(/\r?\n/, 1)[0]}`;
 </script>
 
 {#if view.kind === "clear"}
@@ -95,7 +96,7 @@
     ><svg class="tag-shape" viewBox="0 0 12 14" aria-hidden="true"
       ><path d="M2 1h8v12l-4-3-4 3z" /></svg
     ><span class="tag-text"
-      >{view.tag.placedBy}・{view.tag.reason.split(/\r?\n/, 1)[0]}</span
+      >{tagPlacedByText(view.tag)}・{view.tag.reason.split(/\r?\n/, 1)[0]}</span
     ></button
   >
 {:else if view.kind === "unknown"}

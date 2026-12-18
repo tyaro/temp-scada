@@ -168,6 +168,8 @@ describe("batch row views", () => {
       equipmentId: "a",
       equipmentCode: "TIC-01",
       placedBy: "山田",
+      placedBySource: "verified",
+      placedById: "h-yamada",
       placedAtMs: Date.UTC(2026, 11, 8, 1, 2, 3),
       placedFrom: { id: "t-b", name: "B 端末" },
       reason: "点検中",

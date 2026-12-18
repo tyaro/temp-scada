@@ -6,6 +6,7 @@
  */
 import {
   equipmentTagView,
+  tagPlacedByText,
   tagBlockText,
   type EquipmentTag,
   type EquipmentTagView,
@@ -31,7 +32,7 @@ export interface DiagramTagMark {
 
 /** 札の印の `aria-label`（小窓の札の欄 T3b と同じ）。 */
 export function tagMarkLabel(tag: EquipmentTag): string {
-  return `札: ${tag.placedBy}・${tag.reason.split(/\r?\n/, 1)[0]}`;
+  return `札: ${tagPlacedByText(tag)}・${tag.reason.split(/\r?\n/, 1)[0]}`;
 }
 
 /**
@@ -53,7 +54,7 @@ export function diagramTagMark(
   return {
     tagId: view.tag.id,
     label: tagMarkLabel(view.tag),
-    title: `操作禁止の札（${view.tag.placedBy}・${view.tag.reason.split(/\r?\n/, 1)[0]}）`,
+    title: `操作禁止の札（${tagPlacedByText(view.tag)}・${view.tag.reason.split(/\r?\n/, 1)[0]}）`,
   };
 }
 

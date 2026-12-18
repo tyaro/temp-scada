@@ -14,6 +14,7 @@ import {
   canManageUsers,
   canTransition,
   needsAdminAccount,
+  tagOperatorAuth,
   type AuthView,
 } from "./session.svelte";
 
@@ -293,6 +294,42 @@ describe("AuthSession", () => {
     expect(canChangeSettings({ status: "unavailable", message: "" })).toBe(
       false,
     );
+  });
+
+  it("hands the tag dialog the phase and the host's mayOperate (tagout-operator-identity §7)", () => {
+    const operational = (identity: Record<string, unknown>): AuthView => ({
+      status: "ready",
+      phase: { phase: "operational", authDisabled: false, hasAdmin: true },
+      session: {
+        identity: identity as { id: string; name: string },
+        role: "viewer",
+        kind: "account",
+      },
+    });
+    expect(
+      tagOperatorAuth(
+        operational({
+          id: "y",
+          name: "山田",
+          role: "viewer",
+          mayOperate: true,
+        }),
+      ),
+    ).toEqual({
+      status: "ready",
+      phase: "operational",
+      session: { kind: "account", id: "y", name: "山田", mayOperate: true },
+    });
+    // Not read: left out, so the dialog does not send.
+    expect(
+      tagOperatorAuth(operational({ id: "y", name: "山田", mayOperate: "x" })),
+    ).toMatchObject({ session: { id: "y" } });
+    expect(tagOperatorAuth(operational({ id: "y", name: "山田" })).status).toBe(
+      "ready",
+    );
+    expect(tagOperatorAuth({ status: "unavailable", message: "x" })).toEqual({
+      status: "unavailable",
+    });
   });
 
   it("offers the move only after an administrator is made in user management", async () => {
