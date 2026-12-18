@@ -286,7 +286,36 @@
                 "fontWeight": "normal",
                 "align": "center"
               },
-              "color": "#0f172a"
+              "color": "#0f172a",
+              "binding": {
+                "externalName": "PLC01.Burner.Status"
+              },
+              "stateDisplay": {
+                "source": "value",
+                "rows": [
+                  {
+                    "match": 0,
+                    "text": "バーナ 停止",
+                    "color": "#0f172a"
+                  },
+                  {
+                    "match": 1,
+                    "text": "バーナ 運転中",
+                    "color": "#052e16"
+                  },
+                  {
+                    "match": 2,
+                    "text": "バーナ 異常",
+                    "color": "#450a0a",
+                    "blink": true
+                  }
+                ],
+                "otherwise": {
+                  "text": "バーナ 不明",
+                  "color": "#3b0764"
+                },
+                "unknownColor": "#111827"
+              }
             },
             "binding": {
               "externalName": "PLC01.Step.Ignition"

@@ -1547,6 +1547,21 @@ mod tests {
         assert_eq!(names, ["Demo.Run", "Demo.Status"]);
     }
     #[test]
+    fn flow_sample_burner_box_reads_its_label_state_tag() {
+        // #598 S5: フロー図のサンプルの「バーナ 点火」の箱は、塗りの bit と文字の状態を別のタグで読む。
+        let project = Project::from_json(include_str!(
+            "../../../examples/shape-label-flow.project.json"
+        ))
+        .unwrap();
+        let names: Vec<String> = project
+            .text_bindings()
+            .into_iter()
+            .filter(|binding| binding.object_id == "0199f306-0000-7000-8000-000000000006")
+            .map(|binding| binding.external_name)
+            .collect();
+        assert_eq!(names, ["PLC01.Step.Ignition", "PLC01.Burner.Status"]);
+    }
+    #[test]
     fn shared_symbol_read_slot_contract() {
         let base: Value =
             serde_json::from_str(include_str!("../../../examples/symbol-slots.project.json"))

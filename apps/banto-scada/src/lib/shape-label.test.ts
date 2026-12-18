@@ -16,6 +16,7 @@ import {
 } from "./project";
 import { emptyHistory, recordEdit, travelHistory } from "./history";
 import { objectToWorld } from "./rotation";
+import { contrastRatio } from "./canvas-colors";
 import { copyObjects } from "./clipboard";
 import { AssetStore } from "./image-assets";
 import { readProjectFile, writeProjectPackage } from "./project-package";
@@ -495,6 +496,57 @@ describe("フロー図のサンプル（#305 L3）", () => {
     ).toHaveLength(4);
     expect(objects.filter((o) => o.shape.type === "text")).toHaveLength(0);
     expect(objects.filter((o) => o.shape.type === "polyline")).toHaveLength(15);
+    // #598 S5: 「バーナ 点火」の箱の文字だけが、塗りと別の状態のタグで文言と色を替える。
+    const stated = objects.filter(
+      (o) =>
+        "label" in o.shape &&
+        typeof o.shape.label === "object" &&
+        "stateDisplay" in o.shape.label,
+    );
+    expect(stated.map((o) => o.name)).toEqual(["工程 バーナ 点火"]);
+    expect(stated[0].shape).toMatchObject({
+      binding: { externalName: "PLC01.Step.Ignition" },
+      label: {
+        binding: { externalName: "PLC01.Burner.Status" },
+        stateDisplay: { source: "value" },
+      },
+    });
+  });
+  it("バーナの箱の文字はどの行も取得不能も、塗りの真・偽・取得不能のどの上でも読める（#598 S5）", () => {
+    // 塗りと文字は別のタグなので、文字の色（取得不能を含む）と塗りのすべての色の組を比べる。
+    // 塗りも文字も取得不能のとき、理由の文字が橙の塗りに溶けないこと（レビュー P2）。
+    const box = flowSample.screens[0].objects.find(
+      (o) => o.name === "工程 バーナ 点火",
+    )!.shape as unknown as {
+      boolColor: Record<"true" | "false", { color: string }> & {
+        unknownColor: string;
+      };
+      label: {
+        stateDisplay: {
+          rows: { color: string }[];
+          otherwise: { color: string };
+          unknownColor: string;
+        };
+      };
+    };
+    const fills = [
+      box.boolColor.true.color,
+      box.boolColor.false.color,
+      box.boolColor.unknownColor,
+    ];
+    const display = box.label.stateDisplay;
+    const texts = [
+      ...display.rows.map((row) => row.color),
+      display.otherwise.color,
+      display.unknownColor,
+    ];
+    expect(display.unknownColor).not.toBe(box.boolColor.unknownColor);
+    for (const text of texts)
+      for (const fill of fills)
+        expect(
+          contrastRatio(text, fill),
+          `${text} on ${fill}`,
+        ).toBeGreaterThanOrEqual(4.5);
   });
   // #306 E2: 15 本の矢印は両端とも図形の anchor へ接続済みで、箱を動かすと離れない。
   it("矢印は両端とも図形へ接続し、箱を動かすと前後の矢印が追従する", () => {

@@ -83,8 +83,15 @@ const labelOf = (root: Locator) =>
     )
     .first();
 
-/** 文字のタグを持たない工程の箱の Project。 */
-const plain = () => structuredClone(sample) as any;
+/** 文字のタグを持たない工程の箱の Project（サンプルの文字の状態表示（#598 S5）を外す）。 */
+const plain = () => {
+  const value = structuredClone(sample) as any;
+  const label = value.screens[0].objects.find((o: any) => o.id === box.id).shape
+    .label;
+  delete label.binding;
+  delete label.stateDisplay;
+  return value;
+};
 
 for (const theme of ["light", "dark"] as const)
   test(`the Inspector sets a state display on a process box's words, and it survives Undo, save and reload in ${theme}`, async ({
