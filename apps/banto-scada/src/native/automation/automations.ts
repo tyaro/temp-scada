@@ -87,6 +87,14 @@ type Invoke = <T>(
   args?: Record<string, unknown>,
 ) => Promise<T>;
 
+/** 再開の確かめに出したもの（Rust の `ResumeConfirmed`）。違っていれば server が断る。 */
+export interface ResumeConfirmed {
+  /** 適用中の版。何も適用していなければ 0。 */
+  revision: number;
+  /** 再開で外れる、すべての停止の記録。 */
+  stops: { automationId: string; stoppedAtMs: number }[];
+}
+
 /** 窓に出す実行記録の行数（host の上限も 200）。 */
 export const AUTOMATION_RUNS_SHOWN = 200;
 
@@ -95,7 +103,7 @@ export interface AutomationHost {
   runs(limit: number): Promise<RunRecord[]>;
   stop(automationId: string): Promise<void>;
   /** 止まっていなければ false。 */
-  resume(automationId: string): Promise<boolean>;
+  resume(automationId: string, confirmed: ResumeConfirmed): Promise<boolean>;
   retryCleanup(requestTag: string, runId: string): Promise<void>;
 }
 
@@ -106,11 +114,70 @@ export function createAutomationHost(invoke: Invoke): AutomationHost {
     stop: async (automationId) => {
       await invoke("server_automation_stop", { automationId });
     },
-    resume: (automationId) =>
-      invoke<boolean>("server_automation_resume", { automationId }),
+    resume: (automationId, confirmed) =>
+      invoke<boolean>("server_automation_resume", { automationId, confirmed }),
     retryCleanup: async (requestTag, runId) => {
       await invoke("server_automation_cleanup_retry", { requestTag, runId });
     },
+  };
+}
+
+/** 答えを待つ長さ。過ぎたら、前に読めたものを今の状態として出さない。 */
+export const ANSWER_TIMEOUT_MS = 5000;
+/** 答えの無い読みを同時に持つ上限。 */
+export const MAX_UNANSWERED = 3;
+const NO_ANSWER = { code: "no_answer" };
+
+export interface Reader {
+  /** 読み始める。前の読みの答えは、後から届いても採らない。 */
+  ask(): void;
+  /** 最後に始めた読みの答えを待っているか。 */
+  waiting(): boolean;
+  /** 待っている読みの答えを採らない。 */
+  cancel(): void;
+}
+
+/** 期限つきの読み。答え・誤り・期限切れ（`no_answer`）を 1 回だけ知らせる。 */
+export function createReader<T>(
+  read: () => Promise<T>,
+  answered: (answer: { value: T } | { error: unknown }) => void,
+): Reader {
+  let current: object | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unanswered = 0;
+  function cancel() {
+    clearTimeout(timer);
+    current = null;
+  }
+  return {
+    ask() {
+      cancel();
+      if (unanswered >= MAX_UNANSWERED) {
+        answered({ error: NO_ANSWER });
+        return;
+      }
+      const mine = {};
+      current = mine;
+      unanswered += 1;
+      const settle = (answer: { value: T } | { error: unknown }) => {
+        if (current !== mine) return;
+        cancel();
+        answered(answer);
+      };
+      timer = setTimeout(() => settle({ error: NO_ANSWER }), ANSWER_TIMEOUT_MS);
+      read().then(
+        (value) => {
+          unanswered -= 1;
+          settle({ value });
+        },
+        (error: unknown) => {
+          unanswered -= 1;
+          settle({ error });
+        },
+      );
+    },
+    waiting: () => current !== null,
+    cancel,
   };
 }
 
@@ -144,10 +211,12 @@ export function automationErrorText(
       return "server の処理の台帳（automation.db）を読み書きできません。";
     case "server_stopped":
       return "server は停止しました。";
+    case "no_answer":
+      return "server から答えがありません。";
     case "not_embedded":
       return "この端末は server を動かしていません。";
     case "invalid_request":
-      return "処理の状態が変わっていたため、操作していません。";
+      return "確かめた後に処理の状態が変わっていたため、操作していません。";
     default: {
       const detail = code || String(error);
       return operation === "read"
@@ -160,10 +229,10 @@ export function automationErrorText(
 /** 読めた答え・誤りから、次に画面が持つもの。 */
 export function nextSnapshot(
   before: AutomationSnapshot,
-  answer: { status: AutomationStatus } | { error: unknown },
+  answer: { value: AutomationStatus } | { error: unknown },
 ): AutomationSnapshot {
-  if ("status" in answer)
-    return { kind: "loaded", status: answer.status, stale: null };
+  if ("value" in answer)
+    return { kind: "loaded", status: answer.value, stale: null };
   if (errorCode(answer.error) === "not_embedded") return { kind: "absent" };
   const reason = automationErrorText("read", answer.error);
   return before.kind === "loaded"
@@ -219,7 +288,12 @@ export function issueLabel(kind: IssueKind): string {
 
 /** 管理者がその行からできること。 */
 export type IssueAction =
-  | { kind: "resume"; automationId: string; name: string }
+  | {
+      kind: "resume";
+      automationId: string;
+      name: string;
+      confirmed: ResumeConfirmed;
+    }
   | { kind: "cleanup"; requestTag: string; runId: string; name: string };
 
 export interface AutomationIssue {
@@ -241,6 +315,47 @@ function resultNotGiven(open: OpenExecution): boolean {
 }
 const withReason = (text: string, reason?: string) =>
   reason ? `${text}（${reasonText(reason)}）` : text;
+
+/** ハンドシェイク付きの処理の要求のタグ。 */
+function requestTag(automation: Automation | undefined): string | undefined {
+  return automation?.handshake && "tag" in automation.trigger
+    ? automation.trigger.tag
+    : undefined;
+}
+
+/** 処理を止めている記録。id か要求のタグで当たる（設計 §4.10）。 */
+function stopsOf(
+  status: AutomationStatus,
+  automationId: string,
+): StoppedAutomation[] {
+  const request = requestTag(
+    status.applied?.automations.find((a) => a.id === automationId),
+  );
+  return status.stopped.filter(
+    (row) =>
+      row.automationId === automationId ||
+      (request !== undefined && row.requestTag === request),
+  );
+}
+
+function resumeOf(
+  status: AutomationStatus,
+  automationId: string,
+  name: string,
+): IssueAction {
+  return {
+    kind: "resume",
+    automationId,
+    name,
+    confirmed: {
+      revision: status.applied?.revision ?? 0,
+      stops: stopsOf(status, automationId).map((row) => ({
+        automationId: row.automationId,
+        stoppedAtMs: row.stoppedAtMs,
+      })),
+    },
+  };
+}
 
 /** 人が確かめることの一覧。重い順、その中は server の順。 */
 export function automationIssues(status: AutomationStatus): AutomationIssue[] {
@@ -315,11 +430,7 @@ export function automationIssues(status: AutomationStatus): AutomationIssue[] {
           ? `1 分に ${stopped.starts} 回起動して上限に達したため、止まりました。`
           : `${stopped.stoppedBy} が止めました。`,
       atMs: stopped.stoppedAtMs,
-      action: {
-        kind: "resume",
-        automationId: stopped.automationId,
-        name: stopped.automationName,
-      },
+      action: resumeOf(status, stopped.automationId, stopped.automationName),
     });
   for (const standing of status.standingRequests)
     out.push({
@@ -437,24 +548,30 @@ export interface AutomationRow {
   trigger: string;
   state: string;
   stopped: boolean;
+  change: AutomationChange;
+}
+
+/**
+ * 今の定義の処理が受けた実行か。id が同じでもハンドシェイクのタグを変えて適用した
+ * 後は、前の実行と新しい実行が並ぶので、タグも比べる。
+ */
+function takenBy(automation: Automation, open: OpenExecution): boolean {
+  const own = automation.handshake;
+  return (
+    own !== undefined &&
+    open.automationId === automation.id &&
+    open.tags.request === requestTag(automation) &&
+    open.tags.done === own.done &&
+    open.tags.ng === own.ng &&
+    open.tags.errorCode === own.errorCode
+  );
 }
 
 /** 適用中の処理の一覧。定義の順。 */
 export function automationRows(status: AutomationStatus): AutomationRow[] {
   return (status.applied?.automations ?? []).map((automation) => {
-    const request =
-      automation.handshake && "tag" in automation.trigger
-        ? automation.trigger.tag
-        : undefined;
-    // 止まった印は id か要求のタグで当たる（設計 §4.10）。
-    const stopped = status.stopped.some(
-      (row) =>
-        row.automationId === automation.id ||
-        (request !== undefined && row.requestTag === request),
-    );
-    const open = status.openExecutions.find(
-      (row) => row.automationId === automation.id,
-    );
+    const stopped = stopsOf(status, automation.id).length > 0;
+    const open = status.openExecutions.find((row) => takenBy(automation, row));
     const idle = stopped
       ? "止まっています"
       : !automation.enabled
@@ -472,14 +589,24 @@ export function automationRows(status: AutomationStatus): AutomationRow[] {
         ? `${stopped ? "止まっています。受付中の 1 回: " : ""}${executionText(open)}`
         : idle,
       stopped,
+      change: stopped
+        ? resumeOf(status, automation.id, automation.name)
+        : {
+            kind: "stop",
+            automationId: automation.id,
+            name: automation.name,
+            revision: status.applied!.revision,
+          },
     };
   });
 }
 
-/** 適用中の定義に処理が無い、閉じていない実行（定義の変更の前に受けたもの）。 */
+/** 適用中の定義のどの処理にも当たらない、閉じていない実行（定義の変更の前に受けたもの）。 */
 export function orphanExecutions(status: AutomationStatus): OpenExecution[] {
-  const ids = new Set(status.applied?.automations.map((a) => a.id));
-  return status.openExecutions.filter((open) => !ids.has(open.automationId));
+  const automations = status.applied?.automations ?? [];
+  return status.openExecutions.filter(
+    (open) => !automations.some((automation) => takenBy(automation, open)),
+  );
 }
 
 const outcomeTexts: Record<RunRecord["outcome"], string> = {
@@ -513,13 +640,31 @@ export const timeText = formatTagTime;
 
 /** 確かめてから送る操作。 */
 export type AutomationChange =
-  { kind: "stop"; automationId: string; name: string } | IssueAction;
+  | { kind: "stop"; automationId: string; name: string; revision: number }
+  | IssueAction;
 
 export function changeKey(change: AutomationChange): string {
   return change.kind === "cleanup"
     ? `cleanup:${change.runId}`
     : `${change.kind}:${change.automationId}`;
 }
+
+/**
+ * 確かめに出した操作が、その場所の今の操作と同じか。版・停止の記録・実行が
+ * 変わっていれば違う。
+ */
+export function stillAsked(
+  status: AutomationStatus,
+  at: string,
+  change: AutomationChange,
+): boolean {
+  const now =
+    automationIssues(status).find((issue) => issue.key === at)?.action ??
+    automationRows(status).find((row) => rowPlace(row.id) === at)?.change;
+  return JSON.stringify(now) === JSON.stringify(change);
+}
+/** 処理の一覧の行の、確かめを出す場所。 */
+export const rowPlace = (id: string) => `row:${id}`;
 
 export function changeText(change: AutomationChange): {
   open: string;
@@ -563,7 +708,7 @@ export async function runChange(
       await host.stop(change.automationId);
       break;
     case "resume":
-      if (!(await host.resume(change.automationId)))
+      if (!(await host.resume(change.automationId, change.confirmed)))
         return `「${change.name}」は止まっていませんでした。`;
       break;
     case "cleanup":

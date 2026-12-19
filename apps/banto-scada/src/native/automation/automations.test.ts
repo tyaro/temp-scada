@@ -1,16 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Automation } from "../../lib/automations";
 import {
+  ANSWER_TIMEOUT_MS,
+  MAX_UNANSWERED,
   automationBadge,
   automationErrorText,
   automationIssues,
   automationRows,
   createAutomationHost,
+  createReader,
   executionText,
   nextSnapshot,
   orphanExecutions,
   runChange,
+  rowPlace,
   runOutcomeText,
+  stillAsked,
   triggerText,
   type AutomationSnapshot,
   type AutomationStatus,
@@ -197,7 +202,7 @@ describe("the top bar", () => {
     expect(nextSnapshot(before, { error: { code: "not_embedded" } })).toEqual({
       kind: "absent",
     });
-    expect(nextSnapshot(lost, { status: status() })).toEqual(before);
+    expect(nextSnapshot(lost, { value: status() })).toEqual(before);
   });
 });
 
@@ -214,6 +219,24 @@ describe("the rows", () => {
     expect(orphanExecutions(value).map((row) => row.runId)).toEqual([
       "run-gone",
     ]);
+  });
+
+  it("keeps an execution of other tags apart, also under the same id", () => {
+    const before = open("a", {
+      runId: "run-before",
+      state: "done",
+      resultWrite: "accepted",
+      tags: { request: "OLD", done: "OLD.DONE" },
+    });
+    const value = status({ openExecutions: [before, open("a")] });
+    expect(automationRows(value)[0].state).toBe("処理中");
+    expect(orphanExecutions(value)).toEqual([before]);
+    const errorCode = open("a", {
+      tags: { ...open("a").tags, errorCode: "CODE" },
+    });
+    expect(
+      orphanExecutions(status({ openExecutions: [errorCode] })),
+    ).toHaveLength(1);
   });
 
   it("says why an automation does not run", () => {
@@ -250,9 +273,19 @@ describe("the changes", () => {
       calls.push([command, args]);
       return false as never;
     });
-    await runChange(host, { kind: "stop", automationId: "a", name: "A" });
+    await runChange(host, {
+      kind: "stop",
+      automationId: "a",
+      name: "A",
+      revision: 1,
+    });
     expect(
-      await runChange(host, { kind: "resume", automationId: "a", name: "A" }),
+      await runChange(host, {
+        kind: "resume",
+        automationId: "a",
+        name: "A",
+        confirmed: { revision: 1, stops: [] },
+      }),
     ).toContain("止まっていませんでした");
     await runChange(host, {
       kind: "cleanup",
@@ -262,7 +295,10 @@ describe("the changes", () => {
     });
     expect(calls).toEqual([
       ["server_automation_stop", { automationId: "a" }],
-      ["server_automation_resume", { automationId: "a" }],
+      [
+        "server_automation_resume",
+        { automationId: "a", confirmed: { revision: 1, stops: [] } },
+      ],
       ["server_automation_cleanup_retry", { requestTag: "REQ", runId: "r" }],
     ]);
   });
@@ -272,5 +308,101 @@ describe("the changes", () => {
     expect(automationErrorText("change", "unauthorized")).toContain(
       "変更していません",
     );
+  });
+});
+
+describe("what a confirmation was about", () => {
+  const place = rowPlace("b");
+  const value = status({
+    stopped: [stopped("old", { requestTag: "REQ.b" }), stopped("x")],
+  });
+  const change = automationRows(value)[1].change;
+
+  it("names the definition and every stop the resume drops", () => {
+    expect(change).toEqual({
+      kind: "resume",
+      automationId: "b",
+      name: "処理 b",
+      confirmed: {
+        revision: 1,
+        stops: [{ automationId: "old", stoppedAtMs: 3 }],
+      },
+    });
+    expect(stillAsked(value, place, change)).toBe(true);
+  });
+
+  it("is over once the definition or the stop is another one", () => {
+    const applied = { ...value.applied!, revision: 2 };
+    expect(stillAsked({ ...value, applied }, place, change)).toBe(false);
+    const again = [stopped("old", { requestTag: "REQ.b", stoppedAtMs: 4 })];
+    expect(stillAsked({ ...value, stopped: again }, place, change)).toBe(false);
+    expect(stillAsked({ ...value, stopped: [] }, place, change)).toBe(false);
+  });
+});
+
+describe("a read without an answer", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  function held() {
+    const answers: ((value: string) => void)[] = [];
+    const heard: unknown[] = [];
+    const reader = createReader<string>(
+      () => new Promise((done) => answers.push(done)),
+      (answer) => heard.push("value" in answer ? answer.value : "none"),
+    );
+    return { answers, heard, reader };
+  }
+  const flush = () => vi.advanceTimersByTimeAsync(0);
+
+  it("is told once the time is over, and its late answer is not taken", async () => {
+    const { answers, heard, reader } = held();
+    reader.ask();
+    await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS - 1);
+    expect(heard).toEqual([]);
+    expect(reader.waiting()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(heard).toEqual(["none"]);
+    expect(reader.waiting()).toBe(false);
+    reader.ask();
+    answers[0]("late");
+    await flush();
+    expect(heard).toEqual(["none"]);
+    answers[1]("now");
+    await flush();
+    expect(heard).toEqual(["none", "now"]);
+    await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS);
+    expect(heard).toEqual(["none", "now"]);
+  });
+
+  it("is not asked again without end, and is once one answers", async () => {
+    const { answers, heard, reader } = held();
+    for (let i = 0; i < MAX_UNANSWERED + 3; i += 1) {
+      reader.ask();
+      await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS);
+    }
+    expect(answers).toHaveLength(MAX_UNANSWERED);
+    expect(heard).toEqual(Array(MAX_UNANSWERED + 3).fill("none"));
+    answers[0]("late");
+    await flush();
+    reader.ask();
+    expect(answers).toHaveLength(MAX_UNANSWERED + 1);
+    answers[MAX_UNANSWERED]("now");
+    await flush();
+    expect(heard.at(-1)).toBe("now");
+  });
+
+  it("takes only the answer of the last one asked", async () => {
+    const { answers, heard, reader } = held();
+    reader.ask();
+    reader.ask();
+    answers[0]("before");
+    answers[1]("after");
+    await flush();
+    expect(heard).toEqual(["after"]);
+    reader.ask();
+    reader.cancel();
+    answers[2]("cancelled");
+    await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS);
+    expect(heard).toEqual(["after"]);
   });
 });

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { Modal } from "@banto/ui";
   import {
     AUTOMATION_RUNS_SHOWN,
@@ -8,12 +8,15 @@
     automationRows,
     changeKey,
     changeText,
+    createReader,
     executionText,
     issueLabel,
     orphanExecutions,
+    rowPlace,
     runChange,
     runOutcomeText,
     runTriggerText,
+    stillAsked,
     timeText,
     type AutomationChange,
     type AutomationHost,
@@ -38,7 +41,7 @@
     host: AutomationHost;
     snapshot: AutomationSnapshot;
     allowed: boolean;
-    refresh: () => Promise<void>;
+    refresh: () => void;
     onclose: () => void;
     focusFallback?: () => HTMLElement | null | undefined;
   } = $props();
@@ -57,25 +60,21 @@
 
   let runs = $state.raw<RunRecord[] | null>(null);
   let runsIssue = $state<string | null>(null);
-  let runsGeneration = 0;
-  async function loadRuns() {
-    const mine = ++runsGeneration;
-    try {
-      const read = await host.runs(AUTOMATION_RUNS_SHOWN);
-      if (mine !== runsGeneration) return;
-      runs = read;
-      runsIssue = null;
-    } catch (error) {
-      if (mine === runsGeneration)
-        runsIssue = automationErrorText("read", error);
-    }
-  }
+  const runsReader = createReader<RunRecord[]>(
+    () => host.runs(AUTOMATION_RUNS_SHOWN),
+    (answer) => {
+      if ("value" in answer) runs = answer.value;
+      runsIssue =
+        "error" in answer ? automationErrorText("read", answer.error) : null;
+    },
+  );
   // 開いている間、状態を読み直すたびに記録も読む。
   $effect(() => {
     void snapshot;
-    if (open) untrack(() => void loadRuns());
-    else runsGeneration += 1;
+    if (!open) runsReader.cancel();
+    else if (!runsReader.waiting()) untrack(() => runsReader.ask());
   });
+  onDestroy(() => runsReader.cancel());
 
   /** 確かめている操作。押した釦の場所（`at`）にだけ出す。 */
   let asking = $state.raw<{ change: AutomationChange; at: string } | null>(
@@ -95,6 +94,28 @@
     });
   });
 
+  // 確かめている間に版・停止の記録・実行が変わったら、古い確かめを閉じる
+  // （server も送られた内容を照合する）。
+  $effect(() => {
+    if (!status || busy || !asking) return;
+    if (stillAsked(status, asking.at, asking.change)) return;
+    untrack(() =>
+      say({
+        text: "確かめている間に処理の状態が変わったため、確かめを閉じました。今の状態を見てから、もう一度操作してください。",
+        failed: true,
+      }),
+    );
+  });
+
+  /** 確かめを閉じて、結果の文を出す。 */
+  async function say(next: { text: string; failed: boolean }) {
+    asking = null;
+    message = next;
+    // 押した釦は無くなるので、結果の文へ移す。
+    await tick();
+    messageBox?.focus();
+  }
+
   function ask(change: AutomationChange, at: string) {
     asking = { change, at };
     message = null;
@@ -111,13 +132,8 @@
     } finally {
       busy = false;
     }
-    void refresh();
-    if (mine !== shown) return;
-    asking = null;
-    message = next;
-    // 押した釦は無くなるので、結果の文へ移す。
-    await tick();
-    messageBox?.focus();
+    refresh();
+    if (mine === shown) await say(next);
   }
 </script>
 
@@ -229,21 +245,12 @@
             </thead>
             <tbody>
               {#each rows as row (row.id)}
-                {@const at = `row:${row.id}`}
+                {@const at = rowPlace(row.id)}
                 <tr data-automation-row={row.id}>
                   <td>{row.name}</td>
                   <td>{row.trigger}</td>
                   <td data-automation-state>{row.state}</td>
-                  <td
-                    >{@render changeButton(
-                      {
-                        kind: row.stopped ? "resume" : "stop",
-                        automationId: row.id,
-                        name: row.name,
-                      },
-                      at,
-                    )}</td
-                  >
+                  <td>{@render changeButton(row.change, at)}</td>
                 </tr>
                 {#if asking?.at === at}
                   <tr><td colspan="4">{@render confirm(asking.change)}</td></tr>

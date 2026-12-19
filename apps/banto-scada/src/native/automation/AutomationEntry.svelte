@@ -4,15 +4,18 @@
   import AutomationWindow from "./AutomationWindow.svelte";
   import {
     automationBadge,
+    createReader,
     nextSnapshot,
     type AutomationHost,
     type AutomationSnapshot,
+    type AutomationStatus,
   } from "./automations";
 
   /**
    * 上端の自動の処理の表示と、押すと開く一覧の窓（server-automation 設計 §5 の
    * A3-2）。server の端末だけに出す。立ったままの要求はタグの値で決まり、変化の
-   * 知らせが無いので、数秒ごとに読み直す。
+   * 知らせが無いので、数秒ごとに読み直す。答えが期限までに無ければ、前の状態を
+   * 今のものとして出さない。
    */
   let {
     host,
@@ -30,32 +33,20 @@
   let entry = $state<HTMLButtonElement>();
   const badge = $derived(automationBadge(snapshot));
 
-  let generation = 0;
-  let reading = false;
-  let gone = false;
-  async function refresh() {
-    const mine = ++generation;
-    reading = true;
-    let answer: Parameters<typeof nextSnapshot>[1];
-    try {
-      answer = { status: await host.status() };
-    } catch (error) {
-      answer = { error };
-    }
-    // 後から始めた読みがあれば、その答えを待つ（操作の前の答えを出さない）。
-    if (gone || mine !== generation) return;
-    reading = false;
-    snapshot = nextSnapshot(snapshot, answer);
-  }
+  // 操作の後に読み直すと、操作の前に始めた読みの答えは採らない。
+  const reader = createReader<AutomationStatus>(
+    () => host.status(),
+    (answer) => (snapshot = nextSnapshot(snapshot, answer)),
+  );
 
   onMount(() => {
-    void refresh();
+    reader.ask();
     const timer = setInterval(() => {
       // 共有の端末かは起動ごとに決まるので、もう聞かない。
-      if (!reading && snapshot.kind !== "absent") void refresh();
+      if (!reader.waiting() && snapshot.kind !== "absent") reader.ask();
     }, POLL_MS);
     return () => {
-      gone = true;
+      reader.cancel();
       clearInterval(timer);
     };
   });
@@ -77,7 +68,7 @@
   {host}
   {snapshot}
   {allowed}
-  {refresh}
+  refresh={reader.ask}
   onclose={() => (open = false)}
   focusFallback={() => entry}
 />

@@ -536,9 +536,14 @@ impl ServerCore {
     /// Resumes a stopped automation (the host checked the user with
     /// `as_admin`); `false` when it was not stopped. A trigger tag already
     /// on does not start it, and the starts of the last minute still count
-    /// against its limit.
-    pub fn resume_automation(&self, automation_id: &str) -> Result<bool, ServerError> {
-        crate::automation::resume(&self.shared, automation_id)
+    /// against its limit. `confirmed` is what the screen showed; refused
+    /// (`invalid_request`) when it is no longer so.
+    pub fn resume_automation(
+        &self,
+        automation_id: &str,
+        confirmed: &crate::ResumeConfirmed,
+    ) -> Result<bool, ServerError> {
+        crate::automation::resume(&self.shared, automation_id, confirmed)
     }
 
     /// Tries the clean-up of a `clear_failed` execution once more (the host
