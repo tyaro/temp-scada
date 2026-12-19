@@ -164,6 +164,9 @@ struct Engine {
     running: HashMap<Id, Task>,
     // The open executions (§4.9), by request tag.
     open: HashMap<String, Open>,
+    // The number of the state looked at last, told once the open executions
+    // know of it.
+    read: watch::Sender<u64>,
 }
 
 impl Engine {
@@ -178,6 +181,7 @@ impl Engine {
             tasks: JoinSet::new(),
             running: HashMap::new(),
             open: HashMap::new(),
+            read: watch::Sender::new(0),
         }
     }
 
@@ -344,6 +348,7 @@ impl Engine {
         let before = std::mem::replace(&mut self.source, view.source());
         let Some(now) = self.source else {
             self.forget();
+            self.read.send_replace(view.seq());
             return;
         };
         let continues = before.is_some_and(|before| before.continues_in(&now));
@@ -353,6 +358,7 @@ impl Engine {
         let switched = continues && before.is_some_and(|before| before.switched(&now));
         let triggered = self.triggered(view, switched);
         self.follow_open(view, switched);
+        self.read.send_replace(view.seq());
         for (automation, chosen, value) in triggered {
             self.trigger(
                 &automation,

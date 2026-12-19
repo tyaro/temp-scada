@@ -1019,43 +1019,70 @@ async fn an_answer_is_not_begun_before_every_state_is_read() {
     assert_eq!(core.write_records(10).unwrap().len(), 2);
 }
 
-/// The same once the answer waits in the relay: the state published last
-/// counts there, read by the engine or not.
+/// The same once the answer waits in the relay: what is published counts
+/// there, read by the engine or not, also when the next request is on
+/// already.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_answer_is_not_sent_on_a_state_the_engine_has_not_read() {
-    let (profile, plant) = (TempProfile::new(), Plant::new());
-    let core = plant.start(&profile);
-    let other = json!({
-        "id": A2, "name": "処理2", "enabled": true,
-        "trigger": { "kind": "risingEdge", "tag": "REQ2" },
-        "action": { "kind": "write", "target": "T2", "value": { "constant": 5 } },
-    });
-    apply_only(&core, &json!([automation(), other])).await;
-    until("subscribed", || !plant.reader.subscribed().is_empty()).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let permits = plant.hold("T1", true);
-    plant.put("REQ", 1.0);
-    until("acting", || plant.calls.lock().unwrap().len() == 1).await;
-    let send = Arc::new(Semaphore::new(0));
-    *plant.hold_send.lock().unwrap() = Some(Arc::clone(&send));
-    permits.add_permits(1);
-    let sending = Some((ExecutionState::Done, Some(ResultWrite::Sending)));
-    until("sending", || state(&core) == sending).await;
-    let (asked, release) = hold_engine(&core);
-    plant.put("REQ2", 1.0);
-    until("held", || asked.load(Ordering::SeqCst)).await;
-    plant.put("REQ", 0.0);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    plant.hold_send.lock().unwrap().take();
-    send.add_permits(1);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    release.send(()).unwrap();
-    until("closed", || state(&core).is_none()).await;
-    until("the other ran", || {
-        runs(&core).len() == 2 && runs(&core)[1].outcome == RunOutcome::Succeeded
-    })
-    .await;
-    assert_eq!(plant.writes(), ["T1=3", "T2=5"]);
+async fn an_answer_is_not_sent_before_the_engine_has_read_every_state() {
+    for again in [false, true] {
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let core = plant.start(&profile);
+        let other = json!({
+            "id": A2, "name": "処理2", "enabled": true,
+            "trigger": { "kind": "risingEdge", "tag": "REQ2" },
+            "action": { "kind": "write", "target": "T2", "value": { "constant": 5 } },
+        });
+        apply_only(&core, &json!([automation(), other])).await;
+        until("subscribed", || !plant.reader.subscribed().is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let permits = plant.hold("T1", true);
+        plant.put("REQ", 1.0);
+        until("acting", || plant.calls.lock().unwrap().len() == 1).await;
+        let send = Arc::new(Semaphore::new(0));
+        *plant.hold_send.lock().unwrap() = Some(Arc::clone(&send));
+        permits.add_permits(1);
+        let sending = Some((ExecutionState::Done, Some(ResultWrite::Sending)));
+        until("sending", || state(&core) == sending).await;
+        let (asked, release) = hold_engine(&core);
+        plant.put("REQ2", 1.0);
+        until("held", || asked.load(Ordering::SeqCst)).await;
+        // Each published on its own.
+        plant.put("REQ", 0.0);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if again {
+            plant.put("REQ", 1.0);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        plant.hold_send.lock().unwrap().take();
+        send.add_permits(1);
+        // Longer than the relay waits for the engine.
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        assert_eq!(plant.writes(), ["T1=3"], "again {again}");
+        release.send(()).unwrap();
+        let ran = if again { 3 } else { 2 };
+        until("the others", || runs(&core).len() == ran).await;
+        until("closed", || {
+            runs(&core)[0].close_note == Some(CloseNote::Cleared)
+        })
+        .await;
+        until("the writes", || {
+            plant.calls.lock().unwrap().len() == ran - 1
+        })
+        .await;
+        let mut writes = plant.writes();
+        writes.sort();
+        if !again {
+            assert_eq!(writes, ["T2=5"]);
+            continue;
+        }
+        // The next request runs, and has no answer until it has ended.
+        assert_eq!(writes, ["T1=3", "T2=5"]);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(plant.writes(), Vec::<String>::new());
+        permits.add_permits(1);
+        until("answered", || !plant.calls.lock().unwrap().is_empty()).await;
+        assert_eq!(plant.writes(), ["DONE=1"]);
+    }
 }
 
 /// On the real clock and several threads, as the engine is held in one: an

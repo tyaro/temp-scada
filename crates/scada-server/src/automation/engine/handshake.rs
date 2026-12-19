@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use banto_tagclient::ValueQuality;
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::{on_hub, Engine, Task, NOT_EXECUTING, SOURCE_NOT_GOOD};
@@ -69,22 +70,26 @@ struct Seen {
 }
 
 impl Seen {
-    /// Why the result is not sent now. The state published last is looked
-    /// at too: the engine may not have read it yet. What an off there means
-    /// is the engine's to say (it may be older than what it saw).
-    fn given_up(&self, shared: &Shared, request: &str) -> Option<ErrorCode> {
-        if self.fell.load(Ordering::SeqCst) {
-            return Some(ErrorCode::RequestWithdrawn);
+    /// Why the result is not sent now. Answered once the engine has read
+    /// every state published: a fall among the unread ones may be followed
+    /// by the next request, which the last state alone does not tell.
+    async fn given_up(&self, shared: &Shared, mut read: watch::Receiver<u64>) -> Option<ErrorCode> {
+        loop {
+            let published = values::published(shared);
+            if *read.borrow_and_update() >= published {
+                break;
+            }
+            if read.changed().await.is_err() {
+                return Some(ErrorCode::RequestUnknown);
+            }
         }
-        let view = values::latest(shared);
-        let on = self.on.load(Ordering::SeqCst)
-            && view.source().is_some()
-            && view
-                .entry(request)
-                .filter(|entry| entry.q == ValueQuality::Good)
-                .and_then(|entry| entry.v)
-                .is_some_and(|v| v != 0.0);
-        (!on).then_some(ErrorCode::RequestUnknown)
+        if self.fell.load(Ordering::SeqCst) {
+            Some(ErrorCode::RequestWithdrawn)
+        } else if self.on.load(Ordering::SeqCst) {
+            None
+        } else {
+            Some(ErrorCode::RequestUnknown)
+        }
     }
 }
 
@@ -489,8 +494,11 @@ impl Engine {
         let bit = open.bit(outcome).map(str::to_owned);
         let task = self.step_task(open, link);
         let (seen, shared) = (Arc::clone(&open.seen), Arc::clone(&self.shared));
-        let tag = request.to_owned();
-        let given_up: GivenUp = Arc::new(move || seen.given_up(&shared, &tag));
+        let read = self.read.subscribe();
+        let given_up: GivenUp = Arc::new(move || {
+            let (seen, shared, read) = (Arc::clone(&seen), Arc::clone(&shared), read.clone());
+            Box::pin(async move { seen.given_up(&shared, read).await })
+        });
         self.spawn(request, task.answer(code, bit, given_up));
     }
 

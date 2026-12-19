@@ -529,7 +529,11 @@ impl Authority {
 /// answer to a request that fell while it waited must not reach the PLC,
 /// which may raise the next one, nor one to a request no longer known to be
 /// on (S10b A2-4, server-automation design §4.9).
-pub(crate) type GivenUp = Arc<dyn Fn() -> Option<ErrorCode> + Send + Sync>;
+pub(crate) type GivenUp =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Option<ErrorCode>> + Send>> + Send + Sync>;
+
+/// How long the answer to [`GivenUp`] may take: the gate is held meanwhile.
+const GIVEN_UP_LIMIT: Duration = Duration::from_secs(1);
 
 /// Who asked the write the section runs.
 enum Source {
@@ -570,9 +574,14 @@ impl Source {
         }
     }
 
-    fn given_up(&self) -> Option<ErrorCode> {
+    /// Without an answer in time, whether the request is on is not known.
+    async fn given_up(&self, remaining: Duration) -> Option<ErrorCode> {
         match self {
-            Self::Automation(_, Some(given_up)) => given_up(),
+            Self::Automation(_, Some(given_up)) => {
+                tokio::time::timeout(remaining.min(GIVEN_UP_LIMIT), given_up())
+                    .await
+                    .unwrap_or(Some(ErrorCode::RequestUnknown))
+            }
             _ => None,
         }
     }
@@ -825,12 +834,14 @@ async fn section(
             )
         }
     }
+    let remaining = shared.section_bound().saturating_sub(started.elapsed());
+    let given_up = source.given_up(remaining).await;
     if !writes_to.is_some_and(|writes| same_hub_id(&request.hub_id, &writes))
         || !bound_to(&request, shared.instance_id(), &shared.hub_side().link())
     {
         return mismatch(pass);
     }
-    if let Some(code) = source.given_up() {
+    if let Some(code) = given_up {
         return close_unsent(
             pass,
             code,
