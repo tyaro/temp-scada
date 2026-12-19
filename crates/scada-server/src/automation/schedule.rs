@@ -9,7 +9,7 @@ use chrono::{DateTime, Days, NaiveTime, TimeZone, Utc};
 
 /// How late a scheduled time may still fire. Later than this the server was
 /// not running at it (suspended, or the clock was moved): it is dropped.
-const LATEST_MS: u64 = 10_000;
+pub(super) const LATEST_MS: u64 = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Schedule {

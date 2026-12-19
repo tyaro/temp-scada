@@ -110,6 +110,8 @@ server の自動の処理の命令 S10b A3-1（2026-12-19、[設計](../design/r
 
 自動の処理の Runtime の画面 S10b A3-2（2026-12-19、[設計](../design/runtime/server-automation.md) §5）: server の端末の Runtime の上端に、止まった処理・結果不明・後始末の失敗・要求が落ちない・受けていない要求・別の Hub を出し、押すと開く窓で、適用中の処理と実行記録を見て、管理者が停止・再開・後始末のやり直しをできる。適用する画面（A3-3）はまだ無い。実 Hub・PLC と Windows の実アプリでは未検証。
 
+自動の処理の実行記録の保持（2026-12-19、[設計](../design/runtime/server-automation.md) §4.8）: `automation.db` の `runs` は新しい 10 万件を残し、古い行を起動時と新しい 100 件ごとに消す。処理中・受付中の実行・起動の回数を数える間の行（約 2 分）・処理ごとの最後の結果の行は残す。
+
 札掛けの書込みの検査 T2a（#315、2026-12-08、[設計](../design/runtime/equipment-tagout.md) §10 の「T2a で決めたこと」）: server の復元の入口（置き場の印 `tagout.restore`、Editor の `server_tagout_restore`。印がある間は再起動しても照合済みまで `tag_unknown`、#490）、端末の host が機器と書込先を解決した後に server の `tagout/check` へ問い合わせ、`tagged_out`（札を添える）・`tag_unknown`（届かない・時間切れ）で送らずに拒む検査、一括の `tagged_out` は次の行へ・`tag_unknown` は残りを止める規則を足した（Rust だけ）。`RUNTIME_TAGOUT_ENFORCED` は `false` のままで、Runtime の掛け外し・小窓の文・オーナーの受入の試験と e2e は T2b。
 
 札掛けの書込みの検査 T2b（#315、2026-12-08、[設計](../design/runtime/equipment-tagout.md) §10 の「T2b で決めたこと」。T2 はこれで完了）: Runtime の札の掛け外しを有効にし（`RUNTIME_TAGOUT_ENFORCED` を消した）、小窓・一覧の注記を §7 の文にした。`operation_view` が書込みと同じ札の検査を割付の外部名ごとに行い、確認の小窓の前に札の行（`tagged_out` と札）・server を使えない理由（`tag_unknown` と `tagUnknownCause`）を出す。書込みの答え・一括の行に札の中身と元の理由を出す。応答を失った掛け外しは小窓を開き直しても送り直さない。オーナーの受入の試験（2 台の端末での 3 経路の送信 0 件、server を使えないとき、別 Project の共通の書込先、#505 の掛け直し、scada-server core §6 の (1)〜(4)）と e2e を足した。本物の Hub と 2 台の端末では、2026-12-08 に隔離した試験用のタグで機能確認をした（[記録](s9b-5-tagout-two-terminal-acceptance.md) §4）。受入は未完了: B から Hub に届かず、B からの実際の書込みの経路と札による送信の拒否の切り分けは未検証。別の停止の手段が無かったので、現場の受入・供用の判定には使えない。段 32 は、照合待ちの間に画面から札を掛け直す入口が無く不合格（server は受ける）。
