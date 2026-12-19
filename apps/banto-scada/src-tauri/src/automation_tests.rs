@@ -93,6 +93,16 @@ fn the_saved_automations_are_applied_stopped_and_resumed_by_name() {
         saved()["saved"]["projectDigest"]
     );
 
+    // Saved again while the Hub was asked: the older one is not stored.
+    let shown = saved();
+    let (later, newer) = (path.clone(), project(json!(5)).to_string());
+    hub.before_next_catalog(move || std::fs::write(later, newer).unwrap());
+    assert_eq!(
+        apply(&shown).unwrap(),
+        json!({"kind": "refused", "reason": "projectChanged"})
+    );
+    assert_eq!(status()["applied"]["revision"], json!(2));
+
     let id = json!({"automationId": ID});
     let stopped = call("server_automation_stop", id.clone()).unwrap();
     assert_eq!(stopped["stoppedBy"], json!("chief"));

@@ -434,13 +434,14 @@ fn concurrent_applies_leave_the_notified_revision_equal_to_the_ledger() {
                         .build()
                         .unwrap();
                     (0..APPLIES)
-                        .map(|_| {
-                            runtime
-                                .block_on(
-                                    fixture.apply(json!([handshake(A1, "REQ", "DONE", "OUT")])),
-                                )
-                                .unwrap()
-                                .revision
+                        .map(|_| loop {
+                            let automations = json!([handshake(A1, "REQ", "DONE", "OUT")]);
+                            match runtime.block_on(fixture.apply(automations)) {
+                                Ok(applied) => break applied.revision,
+                                // Another thread's was stored meanwhile.
+                                Err(AutomationApplyError::Superseded { .. }) => {}
+                                Err(other) => panic!("{other}"),
+                            }
                         })
                         .collect::<Vec<_>>()
                 })

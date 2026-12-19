@@ -68,3 +68,35 @@ async fn an_apply_is_kept_across_a_restart_and_refused_without_the_hub() {
     assert_eq!(core.applied_automations().unwrap().unwrap().revision, 1);
     core.stop();
 }
+
+/// The Hub's answer to A comes after B was applied: B stays.
+#[tokio::test]
+async fn a_late_answer_of_the_hub_does_not_put_an_older_definition_back() {
+    let profile = TempProfile::new();
+    let hub = hub();
+    let core = ServerCore::start(profile.config()).unwrap();
+    core.set_hub_reader(Some(hub.reader()));
+
+    let release = hub.hold_next_catalog();
+    let older = core.prepare_automations(project(automations()), "sha256:a".into());
+    let older = tokio::spawn(older);
+    while hub.script().held_catalog.is_some() {
+        tokio::task::yield_now().await;
+    }
+    let newer = core
+        .apply_automations(&project(json!([])), "sha256:b", "管理者")
+        .await
+        .unwrap();
+    assert_eq!(newer.revision, 1);
+    release.send(()).unwrap();
+
+    let older = older.await.unwrap().unwrap();
+    assert_eq!(
+        core.store_automations(older, "管理者").unwrap_err(),
+        AutomationApplyError::Superseded { revision: 1 }
+    );
+    let stored = core.applied_automations().unwrap().unwrap();
+    assert_eq!((stored.revision, stored.automations), (1, json!([])));
+    assert_eq!(stored.project_digest, "sha256:b");
+    core.stop();
+}

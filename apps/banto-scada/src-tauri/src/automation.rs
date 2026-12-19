@@ -12,7 +12,8 @@
 //!   read here again for the apply; a file that is not the one the screen
 //!   showed (`projectDigest`) is refused. An Admin's as above, whose name is
 //!   kept with the definition. The Hub is asked for its catalog with neither
-//!   the host's lock nor the auth's transition lock held.
+//!   the host's lock nor the auth's transition lock held; the file and the
+//!   applied revision are checked again before the definition is stored.
 
 use std::path::Path;
 
@@ -74,7 +75,7 @@ pub enum ApplyAnswer {
     Applied {
         applied: AutomationsApplied,
     },
-    /// The file gives nothing to apply; the server was not asked.
+    /// The file gives nothing to apply; nothing was stored.
     Refused {
         reason: SavedRefusal,
     },
@@ -204,6 +205,7 @@ pub async fn server_automations_apply(
         }
         Err(reason) => return Ok(ApplyAnswer::Refused { reason }),
     };
+    let shown = project_digest.clone();
     let preparing = server
         .with_core(|core| Ok(core.prepare_automations(text, project_digest)))
         .await
@@ -213,11 +215,21 @@ pub async fn server_automations_apply(
         Err(error) => return Ok(ApplyAnswer::Rejected { error }),
     };
     let user = admin.tag_user().name();
-    let stored = server
-        .change_core(&admin, |core| Ok(core.store_automations(prepared, user)))
-        .await?;
-    Ok(match stored {
-        Ok(applied) => ApplyAnswer::Applied { applied },
-        Err(error) => ApplyAnswer::Rejected { error },
-    })
+    server
+        .change_core(&admin, |core| {
+            // Saved again while the Hub was asked: not what is saved now.
+            let refusal = match saved_of(&files, file_id) {
+                Ok((_, saved)) if saved.project_digest == shown => None,
+                Ok(_) => Some(SavedRefusal::ProjectChanged),
+                Err(reason) => Some(reason),
+            };
+            if let Some(reason) = refusal {
+                return Ok(ApplyAnswer::Refused { reason });
+            }
+            Ok(match core.store_automations(prepared, user) {
+                Ok(applied) => ApplyAnswer::Applied { applied },
+                Err(error) => ApplyAnswer::Rejected { error },
+            })
+        })
+        .await
 }
