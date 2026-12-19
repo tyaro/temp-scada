@@ -2301,7 +2301,9 @@ name = "scada-model"
 version = "0.37.0"
 dependencies = [
  "jsonschema",
+ "serde",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

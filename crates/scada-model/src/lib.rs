@@ -1,11 +1,12 @@
 //! SCADA の初期 Project 契約。共通 JSON Schema をブラウザと CLI で使う。
-//! Hub 接続・Tauri・式評価・正式な .bantoscada package には依存しない。
+//! Hub 接続・Tauri・式評価には依存しない。package の版の照会も提供する。
 use serde_json::Value;
 mod alarms;
 pub mod automations;
 mod connections;
 mod equipment;
 mod json_contract;
+pub mod manifest;
 pub mod recording_admission;
 pub mod recording_management;
 pub mod recording_operations;
