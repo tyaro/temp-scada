@@ -97,5 +97,9 @@ fn read_json(input: impl Read) -> Result<Vec<u8>, String> {
     if bytes.len() as u64 > JSON_LIMIT {
         return Err("Project JSON or package manifest exceeds 1 MiB".into());
     }
+    // Match the Editor's UTF-8 TextDecoder for JSON and package manifests.
+    if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
+        bytes.drain(..3);
+    }
     Ok(bytes)
 }

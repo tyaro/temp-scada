@@ -91,3 +91,49 @@ fn reads_unknown_project_versions_and_rejects_an_unknown_package_envelope() {
     std::fs::remove_file(package).unwrap();
     std::fs::remove_dir(root).unwrap();
 }
+
+#[test]
+fn reads_utf8_bom_without_changing_the_saved_json_or_package() {
+    use std::io::Write;
+
+    let root = std::env::temp_dir().join(format!("scada-manifest-bom-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let json = root.join("with-bom.json");
+    let package = root.join("with-bom.bantoscada");
+    let mut source = vec![0xef, 0xbb, 0xbf];
+    source.extend(std::fs::read(example("minimal.project.json")).unwrap());
+    std::fs::write(&json, &source).unwrap();
+
+    let project: serde_json::Value = serde_json::from_slice(&source[3..]).unwrap();
+    let mut writer = zip::ZipWriter::new(std::fs::File::create(&package).unwrap());
+    writer
+        .start_file("manifest.json", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    writer.write_all(&source[..3]).unwrap();
+    writer
+        .write_all(
+            serde_json::json!({"profile": "banto-scada.image-project", "version": 1, "project": project["manifest"]})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+    writer.finish().unwrap();
+    let package_before = std::fs::read(&package).unwrap();
+
+    for path in [&json, &package] {
+        let result = Command::new(env!("CARGO_BIN_EXE_scada-model"))
+            .arg("manifest")
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        let versions: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(versions["schemaVersion"], "0.37.0");
+        assert_eq!(versions["minRuntimeVersion"], "0.37.0");
+    }
+    assert_eq!(std::fs::read(&json).unwrap(), source);
+    assert_eq!(std::fs::read(&package).unwrap(), package_before);
+    std::fs::remove_file(json).unwrap();
+    std::fs::remove_file(package).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}
