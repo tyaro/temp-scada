@@ -13,7 +13,13 @@ use super::definition::Trigger;
 
 /// The value an automation saw last, while it is known.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(crate) struct Signal(Option<Seen>);
+pub(crate) struct Signal {
+    seen: Option<Seen>,
+    // After another subscription took over: the time of the value seen
+    // before it. The new one's older values are not changes back, however
+    // often they are looked at, until the tag has caught up.
+    behind: Option<i64>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Seen {
@@ -24,7 +30,7 @@ struct Seen {
 impl Signal {
     /// Takes the tag's entry now and answers the value that triggers, if it
     /// does. `switched` says another subscription took over since the last
-    /// one: an entry of it older than the one seen is not a change back.
+    /// one.
     pub(crate) fn see(
         &mut self,
         trigger: &Trigger,
@@ -34,13 +40,16 @@ impl Signal {
         let now = entry
             .filter(|entry| entry.q == ValueQuality::Good)
             .and_then(|entry| entry.v.map(|v| Seen { v, t: entry.t }));
-        let before = self.0;
-        if let (true, Some(before), Some(now)) = (switched, before, now) {
-            if now.t < before.t {
+        if switched {
+            self.behind = self.seen.map(|seen| seen.t).or(self.behind);
+        }
+        if let (Some(behind), Some(now)) = (self.behind, now) {
+            if now.t < behind {
                 return None;
             }
+            self.behind = None;
         }
-        self.0 = now;
+        let before = std::mem::replace(&mut self.seen, now);
         let (before, now) = (before?.v, now?.v);
         let fires = match trigger {
             Trigger::RisingEdge { .. } => before == 0.0 && now != 0.0,
@@ -52,7 +61,7 @@ impl Signal {
     }
 
     pub(crate) fn forget(&mut self) {
-        self.0 = None;
+        *self = Self::default();
     }
 }
 
@@ -129,6 +138,27 @@ mod tests {
         assert!(signal.see(&rising, Some(&on), false).is_some());
         let older = entry(Some(0.0), "good", 4);
         assert_eq!(signal.see(&rising, Some(&older), true), None);
+        // Looked at again for another tag's change, then caught up.
+        assert_eq!(signal.see(&rising, Some(&older), false), None);
+        assert_eq!(signal.see(&rising, Some(&on), false), None);
+        // Caught up: the next change counts.
+        let off = entry(Some(0.0), "good", 6);
+        assert_eq!(signal.see(&rising, Some(&off), false), None);
+        let again = entry(Some(1.0), "good", 7);
+        assert!(signal.see(&rising, Some(&again), false).is_some());
+    }
+
+    #[test]
+    fn an_older_value_after_a_lost_one_is_not_compared_with() {
+        let rising = Trigger::RisingEdge { tag: "A".into() };
+        let mut signal = Signal::default();
+        let on = entry(Some(1.0), "good", 5);
+        signal.see(&rising, Some(&entry(Some(0.0), "good", 1)), false);
+        assert!(signal.see(&rising, Some(&on), false).is_some());
+        // The next subscription has no value of it yet.
+        assert_eq!(signal.see(&rising, None, true), None);
+        let older = entry(Some(0.0), "good", 4);
+        assert_eq!(signal.see(&rising, Some(&older), false), None);
         assert_eq!(signal.see(&rising, Some(&on), false), None);
     }
 }

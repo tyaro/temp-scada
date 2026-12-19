@@ -6,7 +6,7 @@
 mod support;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use banto_tagclient::TagClientConnectionState;
@@ -420,6 +420,116 @@ async fn only_the_server_that_may_execute_runs() {
     lease.0.store(true, Ordering::SeqCst);
     pulse(&reader, "B1").await;
     assert_eq!(runs(&core).len(), 1);
+}
+
+/// Holds the engine at its first question until released.
+struct HeldLease {
+    asked: Arc<AtomicBool>,
+    release: Mutex<Option<mpsc::Receiver<()>>>,
+}
+
+impl ExecutionLease for HeldLease {
+    fn may_execute(&self) -> bool {
+        let held = self.release.lock().unwrap().take();
+        if let Some(held) = held {
+            self.asked.store(true, Ordering::SeqCst);
+            let _ = held.recv_timeout(Duration::from_secs(20));
+        }
+        true
+    }
+}
+
+/// The engine is held at the next trigger: `asked` once it is, until the
+/// sender is used.
+fn hold_engine(core: &ServerCore) -> (Arc<AtomicBool>, mpsc::Sender<()>) {
+    let (release, held) = mpsc::channel();
+    let asked = Arc::new(AtomicBool::new(false));
+    core.set_execution_lease(Arc::new(HeldLease {
+        asked: Arc::clone(&asked),
+        release: Mutex::new(Some(held)),
+    }));
+    (asked, release)
+}
+
+async fn until(what: &str, mut holds: impl FnMut() -> bool) {
+    let wait = async {
+        while !holds() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), wait)
+        .await
+        .unwrap_or_else(|_| panic!("not in time: {what}"));
+}
+
+/// On the real clock and several threads, as the engine is held in one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pulse_published_while_the_engine_is_busy_is_not_lost() {
+    let (profile, reader, hub) = (TempProfile::new(), reader(), MockHub::accepting());
+    let core = start(&profile, &reader, &hub);
+    let automations = json!([rising(A1, "B1", "T1"), rising(A2, "B2", "T2")]);
+    core.apply_automations(&project(&automations), "sha256:1", "管理者")
+        .await
+        .unwrap();
+    until("subscribed", || !reader.subscribed().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (asked, release) = hold_engine(&core);
+    reader.set_value("B2", 1.0);
+    until("held", || asked.load(Ordering::SeqCst)).await;
+    // The relay publishes both while the engine reads nothing.
+    for v in [1.0, 0.0] {
+        reader.set_value("B1", v);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    release.send(()).unwrap();
+    until("both ran", || {
+        runs(&core)
+            .iter()
+            .filter(|run| run.outcome == RunOutcome::Succeeded)
+            .count()
+            == 2
+    })
+    .await;
+    assert_eq!(runs(&core)[1].automation_id, A1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_trigger_chosen_before_an_apply_is_not_taken_for_the_old_definition() {
+    // The automation goes on with another target, or is gone.
+    for (after, target) in [
+        (json!([rising(A1, "B1", "T2")]), Some("T2")),
+        (json!([rising(A2, "B2", "T3")]), None),
+    ] {
+        let (profile, reader, hub) = (TempProfile::new(), reader(), MockHub::accepting());
+        let core = start(&profile, &reader, &hub);
+        core.apply_automations(
+            &project(&json!([rising(A1, "B1", "T1")])),
+            "sha256:1",
+            "管理者",
+        )
+        .await
+        .unwrap();
+        until("subscribed", || !reader.subscribed().is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (asked, release) = hold_engine(&core);
+        reader.set_value("B1", 1.0);
+        until("held", || asked.load(Ordering::SeqCst)).await;
+        core.apply_automations(&project(&after), "sha256:2", "管理者")
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+        match target {
+            Some(target) => {
+                until("ran", || !hub.calls().is_empty()).await;
+                assert_eq!(hub.calls()[0].target, target);
+                assert_eq!(runs(&core)[0].revision, 2);
+            }
+            None => {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                assert!(runs(&core).is_empty() && hub.calls().is_empty());
+            }
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]

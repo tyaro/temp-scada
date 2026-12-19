@@ -48,7 +48,7 @@ use banto_tagclient::{
     ValuesSnapshot,
 };
 use serde::{Deserialize, Serialize};
-use tokio::sync::{watch, Notify};
+use tokio::sync::{broadcast, watch, Notify};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -180,6 +180,8 @@ pub struct ValuesRefused {
 /// The relay's state now, shared by every terminal.
 #[derive(Debug, Clone)]
 struct Feed {
+    // Counts the states published.
+    seq: u64,
     stopped: bool,
     link: HubLink,
     // The subscription's number (0: none) and the SDK generation.
@@ -239,6 +241,7 @@ impl Current {
 impl Feed {
     fn initial(link: HubLink) -> Self {
         Self {
+            seq: 0,
             stopped: false,
             link,
             sub: 0,
@@ -293,6 +296,9 @@ pub(crate) struct ValuesHub {
     wants: Mutex<Wants>,
     wake: Notify,
     feed: watch::Sender<Arc<Feed>>,
+    // Every state put in `feed`, in order, for the taps. Sent only while
+    // `feed` is locked for the change, so the two never disagree.
+    states: broadcast::Sender<TapView>,
     manager: Mutex<Option<JoinHandle<()>>>,
     grace: Duration,
 }
@@ -344,6 +350,7 @@ impl ValuesHub {
             wants: Mutex::default(),
             wake: Notify::new(),
             feed: watch::channel(Arc::new(Feed::initial(link))).0,
+            states: broadcast::channel(TAP_BACKLOG).0,
             manager: Mutex::default(),
             grace,
         }
@@ -368,7 +375,10 @@ impl ValuesHub {
         self.feed.send_modify(|feed| {
             let mut next = Feed::clone(&**feed);
             next.stopped = true;
+            next.seq += 1;
             *feed = Arc::new(next);
+            // Nobody may be listening.
+            let _ = self.states.send(TapView(Arc::clone(feed)));
         });
     }
 
@@ -497,12 +507,28 @@ fn join(shared: &Arc<Shared>) -> Result<u64, ServerError> {
 
 /// The automations' engine reading the same Hub subscription (S10b A2-3,
 /// server-automation design §4.3): its tags join the terminals' in the one
-/// subscription, and it sees every state the relay publishes, without the
-/// terminals' [`VALUES_SEND_INTERVAL`] and frames.
+/// subscription, and it is handed every state the relay publishes, in
+/// order, without the terminals' [`VALUES_SEND_INTERVAL`] and frames. A
+/// reader that falls [`TAP_BACKLOG`] states behind is told of the gap.
 pub(crate) struct ValuesTap {
     shared: Arc<Shared>,
     id: u64,
-    feed: watch::Receiver<Arc<Feed>>,
+    states: broadcast::Receiver<TapView>,
+    // The state handed out last; none right after a gap.
+    last: Option<TapView>,
+}
+
+/// The states kept for a [`ValuesTap`] that has not read them yet.
+pub(crate) const TAP_BACKLOG: usize = 256;
+
+/// What [`ValuesTap::next`] hands out.
+pub(crate) enum TapNext {
+    /// The state after the one before.
+    State(TapView),
+    /// States were dropped: the next one does not follow the last.
+    Gap,
+    /// The relay has ended.
+    Ended,
 }
 
 impl Drop for ValuesTap {
@@ -514,10 +540,16 @@ impl Drop for ValuesTap {
 /// Opens a [`ValuesTap`] that wants no tags yet.
 pub(crate) fn tap(shared: &Arc<Shared>) -> Result<ValuesTap, ServerError> {
     let id = join(shared)?;
+    let hub = shared.values();
+    // Under the feed's lock: the first state after `now` is the first one
+    // the receiver gets.
+    let now = hub.feed.borrow();
+    let states = hub.states.subscribe();
     Ok(ValuesTap {
         shared: Arc::clone(shared),
         id,
-        feed: shared.values().feed.subscribe(),
+        states,
+        last: Some(TapView(Arc::clone(&now))),
     })
 }
 
@@ -528,19 +560,34 @@ impl ValuesTap {
         self.shared.values().set_wanted(self.id, tags)
     }
 
-    /// Waits for the next state; `false` once the relay has ended.
-    /// Cancel-safe.
-    pub(crate) async fn changed(&mut self) -> bool {
-        self.feed.changed().await.is_ok() && !self.feed.borrow().stopped
+    /// Waits for the next state. Cancel-safe.
+    pub(crate) async fn next(&mut self) -> TapNext {
+        match self.states.recv().await {
+            Ok(view) if !view.0.stopped => {
+                self.last = Some(view.clone());
+                TapNext::State(view)
+            }
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                self.last = None;
+                TapNext::Gap
+            }
+            Ok(_) | Err(broadcast::error::RecvError::Closed) => TapNext::Ended,
+        }
     }
 
-    /// The state now.
-    pub(crate) fn view(&mut self) -> TapView {
-        TapView(Arc::clone(&*self.feed.borrow_and_update()))
+    /// The state handed out last (at first, the one when it was opened).
+    pub(crate) fn last(&self) -> Option<TapView> {
+        self.last.clone()
     }
 }
 
+/// The number of the state published last ([`TapView::seq`]).
+pub(crate) fn published(shared: &Shared) -> u64 {
+    shared.values().feed.borrow().seq
+}
+
 /// One state of the subscription, as a [`ValuesTap`] sees it.
+#[derive(Clone)]
 pub(crate) struct TapView(Arc<Feed>);
 
 /// Which stretch of the subscription a state belongs to. Within one (the
@@ -577,6 +624,11 @@ impl TapSource {
 }
 
 impl TapView {
+    /// The state's number, in the order published.
+    pub(crate) fn seq(&self) -> u64 {
+        self.0.seq
+    }
+
     pub(crate) fn link(&self) -> &HubLink {
         &self.0.link
     }
@@ -1356,6 +1408,7 @@ fn feed_of(active: &Sub, link_now: &hub_read::LinkNow, m: &Manager) -> Publish {
     let state = active.state.borrow().clone();
     let link = &link_now.link;
     let mut feed = Feed {
+        seq: 0,
         stopped: false,
         link: link.clone(),
         sub: active.number,
@@ -1403,12 +1456,14 @@ fn failure_reason(error: &HubReadError) -> String {
     }
 }
 
-fn publish(hub: &ValuesHub, feed: Feed) {
+fn publish(hub: &ValuesHub, mut feed: Feed) {
     hub.feed.send_if_modified(|now| {
         if now.stopped || same_feed(now, &feed) {
             return false;
         }
+        feed.seq = now.seq + 1;
         *now = Arc::new(feed);
+        let _ = hub.states.send(TapView(Arc::clone(now)));
         true
     });
 }
@@ -1462,6 +1517,14 @@ async fn sleep_until(at: Option<Instant>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_link() -> HubLink {
+        HubLink {
+            state: HubLinkState::Connected,
+            hub_id: Some("hub-a".into()),
+            generation: 1,
+        }
+    }
 
     fn row(name: &str) -> CatalogTag {
         serde_json::from_value(serde_json::json!({
@@ -1525,6 +1588,50 @@ mod tests {
 
     /// Long tag names make both the catalog rows and the values large, so
     /// neither array alone fits the bound, nor do they together.
+    #[tokio::test]
+    async fn a_tap_gets_every_state_in_order_and_is_told_of_a_gap() {
+        let dir = std::env::temp_dir().join(format!("scada-tap-{}", uuid::Uuid::now_v7()));
+        let core = crate::ServerCore::start(crate::ServerConfig::new(&dir)).unwrap();
+        // No manager: only what is published here.
+        let hub = ValuesHub::new(Duration::ZERO, test_link());
+        let mut tap = ValuesTap {
+            shared: Arc::clone(&core.shared),
+            id: 0,
+            states: hub.states.subscribe(),
+            last: None,
+        };
+        let state = |sub: u64| Feed {
+            sub,
+            ..Feed::initial(test_link())
+        };
+        for sub in [1, 2, 1] {
+            publish(&hub, state(sub));
+        }
+        for (seq, sub) in [(1, 1), (2, 2), (3, 1)] {
+            let TapNext::State(view) = tap.next().await else {
+                panic!("a state");
+            };
+            assert_eq!((view.seq(), view.0.sub), (seq, sub));
+        }
+        for sub in 0..TAP_BACKLOG as u64 + 1 {
+            publish(&hub, state(sub + 10));
+        }
+        assert!(matches!(tap.next().await, TapNext::Gap));
+        assert!(tap.last().is_none());
+        assert!(matches!(tap.next().await, TapNext::State(view) if view.seq() == 5));
+        hub.close();
+        // The close drops one more state, then the rest come.
+        loop {
+            match tap.next().await {
+                TapNext::State(_) | TapNext::Gap => {}
+                TapNext::Ended => break,
+            }
+        }
+        drop(tap);
+        core.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn values_follow_only_within_a_stretch_or_a_replaced_subscription() {
         let now = TapSource::of(1, 1, 101);

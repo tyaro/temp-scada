@@ -42,7 +42,7 @@ use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
 use crate::hub_read::{HubRead, HubReadRequest};
 use crate::relay::{same_hub_id, AutomationWrite, RelayOutcome, WriteValue};
-use crate::values::{self, TapSource, TapView, ValuesTap};
+use crate::values::{self, TapNext, TapSource, TapView, ValuesTap};
 
 /// Whether this server is the one that executes the automations (§4.11).
 /// Asked before a trigger is taken and before a run's write.
@@ -84,7 +84,8 @@ pub(crate) async fn run(shared: Arc<Shared>) {
     loop {
         match engine.next(&mut revision).await {
             Next::Definition => engine.load(),
-            Next::Values => engine.look(),
+            Next::Values(view) => engine.look(&view),
+            Next::Gap => engine.gap(),
             Next::Timers => engine.poll_timers(now_ms()),
             Next::Ended(ended) => engine.ended(ended),
             Next::Watch => engine.watch(),
@@ -95,7 +96,8 @@ pub(crate) async fn run(shared: Arc<Shared>) {
 
 enum Next {
     Definition,
-    Values,
+    Values(TapView),
+    Gap,
     Timers,
     Ended(Result<(Id, ()), JoinError>),
     Watch,
@@ -106,6 +108,9 @@ enum Next {
 #[derive(Debug, Default)]
 struct Watched {
     signal: Signal,
+    // The state published last when it started: a change up to it came
+    // before, and only moves the signal.
+    after: u64,
     timer: Option<Timer>,
 }
 
@@ -160,7 +165,7 @@ impl Engine {
         let tap = &mut self.tap;
         let values = async {
             match tap {
-                Some(tap) => tap.changed().await,
+                Some(tap) => tap.next().await,
                 None => std::future::pending().await,
             }
         };
@@ -172,15 +177,25 @@ impl Engine {
                 if changed.is_ok() { Next::Definition } else { Next::Stop }
             }
             Some(ended) = self.tasks.join_next_with_id() => Next::Ended(ended),
-            alive = values => if alive { Next::Values } else { Next::Stop },
+            next = values => match next {
+                TapNext::State(view) => Next::Values(view),
+                TapNext::Gap => Next::Gap,
+                TapNext::Ended => Next::Stop,
+            },
             () = timers => Next::Timers,
             () = again => Next::Watch,
         }
     }
 
+    /// Takes the definition in effect and watches its tags.
+    fn load(&mut self) {
+        self.take_definition();
+        self.watch();
+    }
+
     /// Takes the definition in effect. An automation that ran before with
     /// the same trigger goes on with what it saw; any other starts anew.
-    fn load(&mut self) {
+    fn take_definition(&mut self) {
         let applied = self.shared.automation.lock().current();
         let definition = match applied.and_then(|a| a.map(Definition::of).transpose()) {
             Ok(definition) => definition.map(Arc::new),
@@ -190,6 +205,7 @@ impl Engine {
             }
         };
         let now = now_ms();
+        let after = values::published(&self.shared);
         let mut watched = HashMap::new();
         for automation in definition.iter().flat_map(|d| &d.automations) {
             if automation.enabled && automation.handshake.is_some() {
@@ -211,13 +227,13 @@ impl Engine {
                 automation.id.clone(),
                 kept.unwrap_or_else(|| Watched {
                     signal: Signal::default(),
+                    after,
                     timer: timer_of(&automation.trigger, now),
                 }),
             );
         }
         self.watched = watched;
         self.definition = definition;
-        self.watch();
     }
 
     /// Asks the server's subscription for the trigger tags.
@@ -253,14 +269,22 @@ impl Engine {
             eprintln!("scada-server: the automations' trigger tags are not watched: {error}");
             self.watch_again = Some(Instant::now() + WATCH_RETRY);
         }
-        self.look();
+        // A tag already in the subscription may not change again soon.
+        if let Some(view) = self.tap.as_ref().and_then(ValuesTap::last) {
+            self.look(&view);
+        }
     }
 
-    /// Looks at the values now: every trigger among them is taken.
-    fn look(&mut self) {
-        let Some(view) = self.tap.as_mut().map(ValuesTap::view) else {
-            return;
-        };
+    /// The engine fell too far behind and states were dropped: what comes
+    /// next is only compared with, as after a disconnection.
+    fn gap(&mut self) {
+        eprintln!("scada-server: the automations fell behind the Hub's values; changes were lost");
+        self.source = None;
+        self.forget();
+    }
+
+    /// Looks at one state: every trigger in it is taken.
+    fn look(&mut self, view: &TapView) {
         let before = std::mem::replace(&mut self.source, view.source());
         let Some(now) = self.source else {
             self.forget();
@@ -271,7 +295,7 @@ impl Engine {
             self.forget();
         }
         let switched = continues && before.is_some_and(|before| before.switched(&now));
-        for (automation, value) in self.triggered(&view, switched) {
+        for (automation, value) in self.triggered(view, switched) {
             self.trigger(&automation, view.link(), Some(value), now_ms());
         }
     }
@@ -287,7 +311,8 @@ impl Engine {
                 continue;
             };
             let entry = view.entry(tag);
-            if let Some(value) = watched.signal.see(&automation.trigger, entry, switched) {
+            let value = watched.signal.see(&automation.trigger, entry, switched);
+            if let Some(value) = value.filter(|_| view.seq() > watched.after) {
                 out.push((automation.id.clone(), value));
             }
         }
@@ -320,15 +345,40 @@ impl Engine {
     /// Takes one trigger: starts the run, or drops or refuses it. `at` is
     /// when it came (a timer's scheduled time, so that a timer at its limit
     /// is counted by its schedule and not by how late it woke).
+    ///
+    /// A definition applied since is taken first: the trigger then counts
+    /// for the new one, if that still has the automation with the same
+    /// trigger, and never for the one replaced.
     fn trigger(&mut self, id: &str, link: &HubLink, value: Option<f64>, at: u64) {
-        let Some(definition) = self.definition.clone() else {
+        let Some(chosen) = self.trigger_of(id) else {
             return;
+        };
+        while self.trigger_of(id).as_ref() == Some(&chosen) {
+            if !self.take_trigger(id, link, value, at) {
+                return;
+            }
+            // Its tags are watched at the notice of the apply.
+            self.take_definition();
+        }
+    }
+
+    /// The trigger of an automation that runs.
+    fn trigger_of(&self, id: &str) -> Option<Trigger> {
+        let automation = self.definition.as_ref()?.find(id)?;
+        automation.runs().then(|| automation.trigger.clone())
+    }
+
+    /// Takes the trigger under the definition held; `true` if that is not
+    /// the one in effect any more, and nothing was done.
+    fn take_trigger(&mut self, id: &str, link: &HubLink, value: Option<f64>, at: u64) -> bool {
+        let Some(definition) = self.definition.clone() else {
+            return false;
         };
         let Some(automation) = definition.find(id) else {
-            return;
+            return false;
         };
         if !self.shared.automation.may_execute() {
-            return;
+            return false;
         }
         // Another Hub may have tags of the same names: nothing runs until
         // the definition is applied for it.
@@ -337,7 +387,7 @@ impl Engine {
             .as_deref()
             .is_some_and(|hub| !same_hub_id(hub, &definition.hub_id))
         {
-            return;
+            return false;
         }
         let trigger = Accepting {
             run_id: uuid::Uuid::now_v7().to_string(),
@@ -346,11 +396,12 @@ impl Engine {
             busy: self.running.values().any(|(running, _)| running == id),
         };
         match trigger.accept(&self.shared, &definition, automation) {
-            Ok(true) => {}
-            Ok(false) => return,
+            Ok(Accepted::Run) => {}
+            Ok(Accepted::No) => return false,
+            Ok(Accepted::Superseded) => return true,
             Err(error) => {
                 eprintln!("scada-server: a trigger of the automation {id} was not taken: {error}");
-                return;
+                return false;
             }
         }
         let run = Run {
@@ -363,6 +414,7 @@ impl Engine {
         let task = self.tasks.spawn(run.execute());
         self.running
             .insert(task.id(), (id.to_owned(), trigger.run_id));
+        false
     }
 
     fn ended(&mut self, ended: Result<(Id, ()), JoinError>) {
@@ -397,25 +449,37 @@ struct Accepting {
     busy: bool,
 }
 
+enum Accepted {
+    /// The run's `running` row is stored.
+    Run,
+    /// A stopped automation, one stopped now at its limit, a scheduled time
+    /// that fired already, or a trigger dropped (`skipped`) because the run
+    /// before had not ended.
+    No,
+    /// Another definition is in effect; nothing was stored.
+    Superseded,
+}
+
 impl Accepting {
-    /// Takes it into the ledger, under one lock: `true` once the run's
-    /// `running` row is stored. `false` for a stopped automation, one
-    /// stopped now at its limit, a scheduled time that fired already, and a
-    /// trigger dropped (`skipped`) because the run before had not ended.
+    /// Takes it into the ledger, under one lock with the check that the
+    /// definition is still the one in effect.
     fn accept(
         &self,
         shared: &Shared,
         definition: &Definition,
         automation: &Automation,
-    ) -> Result<bool, ServerError> {
+    ) -> Result<Accepted, ServerError> {
         let mut ledger = shared.automation.lock();
+        if ledger.revision()? != definition.revision {
+            return Ok(Accepted::Superseded);
+        }
         let request = automation.request_tag();
         if ledger.stopped_of(&automation.id, request)?.is_some() {
-            return Ok(false);
+            return Ok(Accepted::No);
         }
         let timer = matches!(automation.trigger, Trigger::Timer { .. });
         if timer && !ledger.record_timer_fire(&automation.id, self.at)? {
-            return Ok(false);
+            return Ok(Accepted::No);
         }
         let starts = ledger.starts_within(&automation.id, self.at)?;
         if starts >= automation.per_minute() {
@@ -431,7 +495,7 @@ impl Accepting {
                 "scada-server: the automation {} was stopped: {starts} starts within a minute",
                 automation.id
             );
-            return Ok(false);
+            return Ok(Accepted::No);
         }
         let run = NewRun {
             id: &self.run_id,
@@ -444,10 +508,10 @@ impl Accepting {
         };
         if self.busy {
             ledger.insert_run(&run, RunOutcome::Skipped, Some(RUN_OVERLAPPED))?;
-            return Ok(false);
+            return Ok(Accepted::No);
         }
         ledger.insert_run(&run, RunOutcome::Running, None)?;
-        Ok(true)
+        Ok(Accepted::Run)
     }
 }
 
