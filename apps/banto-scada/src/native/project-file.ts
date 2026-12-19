@@ -16,6 +16,7 @@ import { alarmSourceWatch, serverAlarmFeed } from "../lib/server-alarm-feed";
 import { provisionalGatePort } from "../lib/provisional-gate";
 import { listen } from "@tauri-apps/api/event";
 import { alarmDefinitionsApplyPort } from "../lib/alarm-definitions-apply";
+import { automationApplyPort } from "./automation/automation-apply";
 
 /** `invoke` of `@tauri-apps/api/core` with a raw body, passed in so tests can
  * replace it. */
@@ -156,6 +157,7 @@ export function nativeProjectFiles(invoke: RawInvoke): ProjectFileService {
   service.alarmSource = alarmSourceWatch(invoke, listen);
   service.alarmGate = provisionalGatePort(invoke, listen);
   service.alarmDefinitions = alarmDefinitionsApplyPort(invoke);
+  service.automations = automationApplyPort(invoke);
   return service;
 }
 

@@ -4,7 +4,7 @@
 use crate::app_mode::AppMode;
 use crate::auth::AuthState;
 use crate::mode_tests::{app, invoke, runtime_mode, TempDir};
-use crate::native_tests::{give_reader, MockHub};
+use crate::native_tests::{give_reader, MockHub, HUB_ID};
 use crate::project::ProjectFileState;
 use crate::server::ServerHost;
 use crate::settings_admin_tests::{operate, PASSWORD};
@@ -16,6 +16,7 @@ use std::time::Duration;
 use tauri::async_runtime::block_on;
 use tauri::Manager;
 
+const OTHER_HUB: &str = "1c20ad2f-6e6b-4e68-9a1f-4c2b3d5e6f70";
 const ID: &str = "0199f900-0000-7000-8000-000000000001";
 
 fn project(constant: Value) -> Value {
@@ -44,6 +45,18 @@ pub(crate) fn file_was_read(path: &Path) {
     let _ = go.recv();
 }
 
+/// The Hub the screen shows, once the server has seen it.
+fn hub_shown(webview: &tauri::WebviewWindow<tauri::test::MockRuntime>) -> Value {
+    for _ in 0..400 {
+        let now = invoke(webview, "server_automations", json!({})).unwrap();
+        if now["hubId"].is_string() {
+            return now["hubId"].clone();
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    panic!("the server did not see the Hub");
+}
+
 #[test]
 fn a_slow_file_does_not_hold_a_stop_and_a_save_meanwhile_refuses_the_apply() {
     let hub = block_on(MockHub::start());
@@ -62,7 +75,10 @@ fn a_slow_file_does_not_hold_a_stop_and_a_save_meanwhile_refuses_the_apply() {
             json!({"fileId": file_id}),
         );
         let digest = saved.unwrap()["saved"]["projectDigest"].clone();
-        let args = json!({"fileId": file_id, "projectDigest": digest});
+        let now = invoke(webview, "server_automations", json!({})).unwrap();
+        let revision = now["applied"]["revision"].as_u64().unwrap_or(0);
+        let args = json!({"fileId": file_id, "projectDigest": digest,
+            "revision": revision, "hubId": hub_shown(webview)});
         invoke(webview, "server_automations_apply", args).unwrap()
     };
     assert_eq!(apply()["kind"], json!("applied"));
@@ -128,11 +144,17 @@ fn the_saved_automations_are_applied_stopped_and_resumed_by_name() {
         shown["saved"]["automations"],
         project(json!(3))["automations"]
     );
-    let apply = |shown: &Value| {
+    let apply_to = |hub: &str, revision: u64, shown: &Value| {
+        let digest = &shown["saved"]["projectDigest"];
         call(
             "server_automations_apply",
-            json!({"fileId": file_id, "projectDigest": shown["saved"]["projectDigest"]}),
+            json!({"fileId": file_id, "projectDigest": digest, "revision": revision, "hubId": hub}),
         )
+    };
+    let apply_over = |revision: u64, shown: &Value| apply_to(HUB_ID, revision, shown);
+    let apply = |shown: &Value| {
+        let revision = status()["applied"]["revision"].as_u64().unwrap_or(0);
+        apply_over(revision, shown)
     };
 
     // The types cannot be checked without the Hub.
@@ -140,6 +162,7 @@ fn the_saved_automations_are_applied_stopped_and_resumed_by_name() {
     assert_eq!(refused["kind"], json!("rejected"), "{refused}");
     assert_eq!(refused["error"]["kind"], json!("hub"));
     give_reader(&app, &hub);
+    assert_eq!(hub_shown(&webview), json!(HUB_ID));
 
     // Login-free before operation.
     let applied = apply(&shown).unwrap();
@@ -172,6 +195,31 @@ fn the_saved_automations_are_applied_stopped_and_resumed_by_name() {
         saved()["saved"]["projectDigest"]
     );
 
+    // The difference was confirmed against an older definition.
+    assert_eq!(
+        apply_over(1, &saved()).unwrap()["error"],
+        json!({"kind": "superseded", "revision": 2})
+    );
+    assert_eq!(status()["applied"]["revision"], json!(2));
+
+    // The Hub was switched after the confirmation, to one with the same tags:
+    // neither the file nor the revision tells.
+    let other = block_on(MockHub::start_as(OTHER_HUB, 0.0));
+    give_reader(&app, &other);
+    let refused = apply(&saved()).unwrap();
+    assert_eq!(
+        refused,
+        json!({"kind": "rejected", "error": {"kind": "hubChanged", "hubId": OTHER_HUB}})
+    );
+    assert_eq!(status()["applied"]["revision"], json!(2));
+    assert_eq!(status()["applied"]["hubId"], json!(HUB_ID));
+    // Confirmed again for the Hub of now.
+    assert_eq!(hub_shown(&webview), json!(OTHER_HUB));
+    let applied = apply_to(OTHER_HUB, 2, &saved()).unwrap();
+    assert_eq!(applied["applied"]["hubId"], json!(OTHER_HUB), "{applied}");
+    give_reader(&app, &hub);
+    assert_eq!(apply(&saved()).unwrap()["applied"]["revision"], json!(4));
+
     // Saved again while the Hub was asked: the older one is not stored.
     let shown = saved();
     let (later, newer) = (path.clone(), project(json!(5)).to_string());
@@ -180,7 +228,7 @@ fn the_saved_automations_are_applied_stopped_and_resumed_by_name() {
         apply(&shown).unwrap(),
         json!({"kind": "refused", "reason": "projectChanged"})
     );
-    assert_eq!(status()["applied"]["revision"], json!(2));
+    assert_eq!(status()["applied"]["revision"], json!(4));
 
     let id = json!({"automationId": ID});
     let stopped = call("server_automation_stop", id.clone()).unwrap();
@@ -191,9 +239,9 @@ fn the_saved_automations_are_applied_stopped_and_resumed_by_name() {
         let args = json!({"automationId": ID, "confirmed": confirmed});
         call("server_automation_resume", args)
     };
-    assert_eq!(resume(1).unwrap_err()["code"], json!("invalid_request"));
-    assert_eq!(resume(2), Ok(json!(true)));
-    assert_eq!(resume(2), Ok(json!(false)));
+    assert_eq!(resume(3).unwrap_err()["code"], json!("invalid_request"));
+    assert_eq!(resume(4), Ok(json!(true)));
+    assert_eq!(resume(4), Ok(json!(false)));
     assert_eq!(status()["stopped"], json!([]));
     let refused = call(
         "server_automation_cleanup_retry",

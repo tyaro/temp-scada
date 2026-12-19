@@ -67,6 +67,8 @@ export interface StandingRequest {
 }
 
 export interface AutomationStatus {
+  /** 今つながっている Hub（適用先）。つながっていなければ無い。 */
+  hubId?: string;
   applied?: {
     revision: number;
     appliedAtMs: number;
@@ -143,6 +145,7 @@ export interface Reader {
 export function createReader<T>(
   read: () => Promise<T>,
   answered: (answer: { value: T } | { error: unknown }) => void,
+  timeoutMs = ANSWER_TIMEOUT_MS,
 ): Reader {
   let current: object | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -166,7 +169,7 @@ export function createReader<T>(
         cancel();
         answered(answer);
       };
-      timer = setTimeout(() => settle({ error: NO_ANSWER }), ANSWER_TIMEOUT_MS);
+      timer = setTimeout(() => settle({ error: NO_ANSWER }), timeoutMs);
       read().then(
         (value) => {
           unanswered -= 1;

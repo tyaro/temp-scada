@@ -1,3 +1,4 @@
+import { leadingChars, uniqueAlarmName } from "./alarms";
 import type { Project } from "./project";
 
 /**
@@ -51,8 +52,53 @@ export interface AutomationWarning {
   triggeredAutomationId: string;
 }
 
+export const MAX_AUTOMATIONS = 1000;
 export const DEFAULT_PER_MINUTE = 60;
 export const DEFAULT_SHOW_SCREEN_EXPIRES_MS = 10_000;
+
+/** 追加の既定値。タグは仮の名前なので無効で作り、直してから有効にしてもらう。 */
+export function newAutomation(
+  automations: readonly Automation[],
+  id: string,
+): Automation {
+  return {
+    id,
+    name: uniqueAlarmName(automations, "新しい処理"),
+    enabled: false,
+    trigger: { kind: "risingEdge", tag: PLACEHOLDER_TRIGGER },
+    action: {
+      kind: "write",
+      target: "TAG.TARGET",
+      value: { constant: true },
+    },
+  };
+}
+const PLACEHOLDER_TRIGGER = "TAG.TRIGGER";
+
+/**
+ * 複製。有効なまま同じ書込みが 2 つ動かないように無効で作る。ハンドシェイクの要求・
+ * 応答のタグは 2 つの処理で使えないので、合図を仮の名前に戻してハンドシェイクを外す。
+ */
+export function duplicateAutomation(
+  automations: readonly Automation[],
+  source: Automation,
+  id: string,
+): Automation {
+  const copy: Automation = {
+    ...structuredClone(source),
+    id,
+    name: uniqueAlarmName(
+      automations,
+      `${leadingChars(source.name, 96)} コピー`,
+    ),
+    enabled: false,
+  };
+  if (copy.handshake) {
+    delete copy.handshake;
+    copy.trigger = { kind: "risingEdge", tag: PLACEHOLDER_TRIGGER };
+  }
+  return copy;
+}
 
 function triggerTag(automation: Automation): string | undefined {
   return "tag" in automation.trigger ? automation.trigger.tag : undefined;
@@ -242,4 +288,25 @@ export function validateAutomationTypes(
         throw new Error("書込みの元のタグと書込先のタグの型が合いません");
     }
   }
+}
+
+/**
+ * 編集中の先出しの型の検査。使うタグがすべてカタログにあるときだけ確かめる
+ * （カタログに無いタグは、あとで Hub に足すことがあるので編集では断らない。適用で断る）。
+ */
+export function checkKnownAutomationTypes(
+  automation: Automation,
+  tags: readonly { externalName: string; type: string }[],
+): void {
+  const catalog = new Map(tags.map((tag) => [tag.externalName, tag.type]));
+  const used = new Set(handshakeTags(automation));
+  const trigger = triggerTag(automation);
+  if (trigger !== undefined) used.add(trigger);
+  const action = automation.action;
+  if (action.kind === "write") {
+    used.add(action.target);
+    if ("tag" in action.value) used.add(action.value.tag);
+  }
+  if ([...used].every((tag) => catalog.has(tag)))
+    validateAutomationTypes([automation], catalog);
 }

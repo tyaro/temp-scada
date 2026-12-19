@@ -171,6 +171,10 @@
       >
       <button
         disabled={editBlocked || editingDefinition}
+        onclick={() => onopenwork("automations")}>自動の処理</button
+      >
+      <button
+        disabled={editBlocked || editingDefinition}
         onclick={onopenRecordingPlan}>記録希望設定</button
       >
     </div>

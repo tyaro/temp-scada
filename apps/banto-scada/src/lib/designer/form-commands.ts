@@ -65,6 +65,7 @@ import { objectFormCommand, acknowledgeObjectForm } from "./forms/object-form";
 import { screenFormCommand } from "./forms/screen-form";
 import { operatorFrameFormCommand } from "./forms/operator-frame-form";
 import { alarmDefinitionFormCommand } from "./forms/alarm-definition-form";
+import { automationFormCommand } from "./forms/automation-form";
 import {
   projectFormCommand,
   acknowledgeProjectForm,
@@ -103,6 +104,7 @@ export const COMMAND_FORM_KINDS = [
   "project",
   "operator-frame",
   "alarm-definition",
+  "automation",
   "screen",
   "group-name",
   "move",
@@ -344,6 +346,19 @@ export const FORM_COMMANDS: Record<CommandFormKind, FormCommandHandler> = {
     );
     if (!base) throw new Error("警報の定義が見つかりません");
     return alarmDefinitionFormCommand(
+      data,
+      base,
+      c.catalogSelection.available
+        ? c.catalogSelection.catalog.tags
+        : undefined,
+    );
+  },
+  automation: (form, data, c) => {
+    const base = c.project.automations?.find(
+      (row) => row.id === form.dataset.automationId,
+    );
+    if (!base) throw new Error("自動の処理が見つかりません");
+    return automationFormCommand(
       data,
       base,
       c.catalogSelection.available

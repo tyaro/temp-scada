@@ -11,11 +11,12 @@
  *   Undo／Redo、`edit()` や `allow` 済みの action の中）だけが使う。
  */
 export type WorkTabKind =
-  "equipment" | "alarm-definitions" | "project-settings";
+  "equipment" | "alarm-definitions" | "automations" | "project-settings";
 
 export const WORK_TABS: readonly { kind: WorkTabKind; label: string }[] = [
   { kind: "equipment", label: "機器" },
   { kind: "alarm-definitions", label: "警報の定義" },
+  { kind: "automations", label: "自動の処理" },
   { kind: "project-settings", label: "プロジェクト設定" },
 ];
 

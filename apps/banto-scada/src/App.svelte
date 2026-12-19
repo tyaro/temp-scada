@@ -109,6 +109,8 @@
   import SlotReadStatus from "./lib/designer/SlotReadStatus.svelte";
   import AlarmSettings from "./lib/designer/AlarmSettings.svelte";
   import AlarmServerApplySection from "./lib/designer/AlarmServerApplySection.svelte";
+  import AutomationSettings from "./lib/designer/AutomationSettings.svelte";
+  import AutomationApplySection from "./native/automation/AutomationApplySection.svelte";
   import { initialImageFrame } from "./lib/image-frame";
   import { AssetStore } from "./lib/image-assets";
   import { createProjectFilesController } from "./lib/designer/controllers/project-files.svelte";
@@ -3693,6 +3695,30 @@
                   />
                 {/if}
               </div>
+            {:else if kind === "automations"}
+              <div class="automations-work">
+                <AutomationSettings
+                  {project}
+                  generation={workspaceGeneration}
+                  {drafts}
+                  disabled={editBlocked}
+                  tagNames={catalogSelection.available
+                    ? catalogSelection.catalog.tags.map(
+                        (tag) => tag.externalName,
+                      )
+                    : []}
+                  oncommand={(command) => edit(command)}
+                  onsubmit={submitForm}
+                />
+                {#if projectFileService?.automations}
+                  <AutomationApplySection
+                    port={projectFileService.automations}
+                    fileId={projectFiles.fileId}
+                    saves={projectFiles.fileSaves}
+                    unsaved={projectChanged || drafts.dirty}
+                  />
+                {/if}
+              </div>
             {:else if kind === "project-settings"}
               <div class="project-settings-work">
                 {#key `${workspaceGeneration}:${project.manifest.projectId}`}
@@ -4715,6 +4741,7 @@
   }
   /* 作業タブ「警報の定義」（§2.2）。2列の切替は AlarmSettings の container query。 */
   .alarm-definitions-work,
+  .automations-work,
   .equipment-work {
     container-type: inline-size;
   }

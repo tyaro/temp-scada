@@ -6,6 +6,7 @@ import type { EquipmentSlot, EquipmentBinding, SlotType } from "../equipment";
 import type { BindingTableChange } from "../equipment-binding-table";
 import type { TrendDefinition } from "../trend-definitions";
 import type { AlarmDefinition } from "../alarms";
+import type { Automation } from "../automations";
 import type { DesiredRecordingPlan } from "../recording-plan";
 import type { ImageFit } from "../image-fit";
 import type { PolygonVertexEdit } from "../polygon-frame";
@@ -470,6 +471,11 @@ export type ProjectCommand =
   | { type: "duplicate-alarm-definition"; definitionId: string; id: string }
   | { type: "remove-alarm-definition"; definitionId: string }
   | { type: "set-alarm-blink"; blinkUnacked: boolean }
+  /** server の自動の処理（S10b A3-3）。追加・複製は呼び出し側で id を決める。 */
+  | { type: "add-automation"; automation: Automation }
+  | { type: "update-automation"; automation: Automation }
+  | { type: "duplicate-automation"; automationId: string; id: string }
+  | { type: "remove-automation"; automationId: string }
   | ({ type: "replace-binding-reference" } & BindingReplacementRequest)
   | EquipmentCommand;
 export type SymbolCommand =
@@ -593,6 +599,10 @@ const commandScopes = {
   "duplicate-alarm-definition": "project",
   "remove-alarm-definition": "project",
   "set-alarm-blink": "project",
+  "add-automation": "project",
+  "update-automation": "project",
+  "duplicate-automation": "project",
+  "remove-automation": "project",
   "replace-binding-reference": "project",
   "create-equipment-type": "project",
   "update-equipment-type": "project",
