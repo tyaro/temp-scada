@@ -1311,26 +1311,33 @@ fn insert_run(
     if conn.last_insert_rowid() % PRUNE_EVERY == 0 {
         // The run is stored: a failure here does not refuse it, and the
         // next one deletes what is left.
-        let _ = prune_runs(conn, RUNS_KEPT);
+        if let Err(error) = prune_runs(conn, RUNS_KEPT) {
+            prune_failed(&error);
+        }
     }
     Ok(())
 }
 
+fn prune_failed(error: &rusqlite::Error) {
+    eprintln!("scada-server: old runs of the automations were not deleted: {error}");
+}
+
 /// Deletes the runs before the newest `kept`, except those still needed:
-/// a `running` one, one of an open execution (§4.9), and the last result of
+/// a `running` one, one of an open execution (§4.9), one the starts are
+/// still counted from ([`Ledger::starts_within`]), and the last result of
 /// each automation, so that an unknown write nobody has resolved does not
 /// go unseen ([`Ledger::unresolved_run`]).
 fn prune_runs(conn: &Connection, kept: i64) -> rusqlite::Result<usize> {
     conn.execute(
         &format!(
             "DELETE FROM runs WHERE seq <= (SELECT MAX(seq) FROM runs) - ?1 \
-             AND outcome <> 'running' \
+             AND outcome <> 'running' AND triggered_at_ms <= ?2 \
              AND id NOT IN (SELECT run_id FROM executions) \
              AND NOT ({RESULTS} AND NOT EXISTS (SELECT 1 FROM runs AS later \
                WHERE later.automation_id = runs.automation_id AND later.seq > runs.seq \
                AND later.{RESULTS}))"
         ),
-        [kept],
+        params![kept, ms(now_ms().saturating_sub(START_WINDOW_MS))],
     )
 }
 
@@ -1344,7 +1351,10 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
         "CREATE INDEX IF NOT EXISTS runs_results ON runs (automation_id, seq) WHERE {RESULTS};"
     ))
     .map_err(|e| record_failed(&e))?;
-    prune_runs(&conn, RUNS_KEPT).map_err(|e| record_failed(&e))?;
+    // Old rows left behind do not make the ledger unusable.
+    if let Err(error) = prune_runs(&conn, RUNS_KEPT) {
+        prune_failed(&error);
+    }
     Ok(conn)
 }
 

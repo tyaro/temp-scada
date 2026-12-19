@@ -557,3 +557,47 @@ fn the_record_is_kept_to_its_size_as_runs_come_and_at_the_start() {
     drop(ledger);
     assert_eq!(count(&dir.open()), 1);
 }
+
+#[test]
+fn the_starts_of_the_last_minute_are_counted_whatever_the_others_add() {
+    let dir = Dir::new();
+    let ledger = dir.open();
+    let now = now_ms();
+    let insert = |id: &str, automation: &str, at: u64| {
+        ledger
+            .insert_run(&run(id, automation, at), RunOutcome::Skipped, None)
+            .unwrap();
+    };
+    insert("old", "a", now - 2 * START_WINDOW_MS);
+    insert("recent", "a", now);
+    insert("ahead", "a", now + 10 * START_WINDOW_MS);
+    insert("other-1", "b", now - 2 * START_WINDOW_MS);
+    insert("other-2", "b", now - 2 * START_WINDOW_MS);
+    prune_runs(ledger.conn().unwrap(), 1).unwrap();
+    assert_eq!(ledger.starts_within("a", now).unwrap(), 2);
+    let ids: Vec<String> = ledger.runs(99).unwrap().into_iter().map(|r| r.id).collect();
+    assert_eq!(ids, ["other-2", "ahead", "recent"]);
+}
+
+#[test]
+fn a_record_that_cannot_be_shortened_is_still_used() {
+    let dir = Dir::new();
+    let ledger = dir.open();
+    let insert =
+        |ledger: &Ledger, id: &str| ledger.insert_run(&run(id, "a", 1), RunOutcome::Skipped, None);
+    insert(&ledger, "first").unwrap();
+    ledger
+        .conn()
+        .unwrap()
+        .execute_batch(
+            "UPDATE sqlite_sequence SET seq = 200000 - 1;
+             CREATE TRIGGER keep BEFORE DELETE ON runs BEGIN SELECT RAISE(ABORT, 'no'); END;",
+        )
+        .unwrap();
+    insert(&ledger, "hundredth").unwrap();
+    assert!(prune_runs(ledger.conn().unwrap(), RUNS_KEPT).is_err());
+    drop(ledger);
+    let ledger = dir.open();
+    assert_eq!(ledger.runs(99).unwrap().len(), 2);
+    insert(&ledger, "after").unwrap();
+}
