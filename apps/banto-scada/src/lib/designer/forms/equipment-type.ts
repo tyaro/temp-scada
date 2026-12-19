@@ -151,7 +151,10 @@ export function equipmentTypeFormCommand(
   const across = slotsFaceplateError(slots) ?? slotsWriteWhenError(slots);
   if (across) throw new Error(across);
   const name = String(data.get("name") ?? "");
+  const translated = data.get("translatedName");
+  const translation =
+    typeof translated === "string" ? { translatedName: translated } : {};
   return typeId
-    ? { type: "update-equipment-type", typeId, name, slots }
-    : { type: "create-equipment-type", name, slots };
+    ? { type: "update-equipment-type", typeId, name, slots, ...translation }
+    : { type: "create-equipment-type", name, slots, ...translation };
 }

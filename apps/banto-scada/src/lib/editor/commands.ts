@@ -61,6 +61,8 @@ export type AddKind =
   | "alarmBadge"
   | "alarmBanner";
 export interface ObjectPatch {
+  translatedLabel?: string;
+  translatedText?: string;
   opacity?: number;
   colorAlpha?: number;
   rotation?: number;
@@ -415,9 +417,15 @@ export type ObjectCommand = (
 ) & { definitionId?: string };
 
 export type EquipmentCommand =
-  | { type: "create-equipment-type"; name: string; slots: EquipmentSlot[] }
+  | {
+      type: "create-equipment-type";
+      name: string;
+      translatedName?: string;
+      slots: EquipmentSlot[];
+    }
   | {
       type: "update-equipment-type";
+      translatedName?: string;
       typeId: string;
       name: string;
       slots: EquipmentSlot[];
@@ -428,6 +436,7 @@ export type EquipmentCommand =
       typeId: string;
       code: string;
       name: string;
+      translatedName?: string;
       bindings: EquipmentBinding[];
     }
   | {
@@ -435,6 +444,7 @@ export type EquipmentCommand =
       equipmentId: string;
       code: string;
       name: string;
+      translatedName?: string;
       bindings: EquipmentBinding[];
     }
   | { type: "remove-equipment"; equipmentId: string }

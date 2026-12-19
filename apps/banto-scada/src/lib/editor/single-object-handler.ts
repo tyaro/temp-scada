@@ -1,3 +1,4 @@
+import { projectTranslation } from "../screen-localization";
 import {
   connectedVertex,
   normalizeEndpointConnection,
@@ -140,6 +141,8 @@ export function applySingleObjectCommand(
     const {
       name,
       text,
+      translatedText,
+      translatedLabel,
       binding,
       slotBinding,
       equipmentProperty,
@@ -321,6 +324,26 @@ export function applySingleObjectCommand(
       // 同じ値なら finish の比較で no-op になる。
       if (label === null) delete object.shape.label;
       else object.shape.label = parseShapeLabel(label);
+    }
+    if (
+      translatedLabel !== undefined &&
+      isAreaShape(object.shape) &&
+      object.shape.label
+    ) {
+      const map = projectTranslation(
+        next,
+        normalizeTextNewlines(translatedLabel),
+      );
+      if (map) object.shape.label.textTranslations = map;
+      else delete object.shape.label.textTranslations;
+    }
+    if (translatedText !== undefined && object.shape.type === "text") {
+      const map = projectTranslation(
+        next,
+        normalizeTextNewlines(translatedText),
+      );
+      if (map) object.shape.textTranslations = map;
+      else delete object.shape.textTranslations;
     }
     if (stateColors !== undefined) {
       if (object.shape.type !== "text" || !definitionId)

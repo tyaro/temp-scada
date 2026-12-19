@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { displayProject, displayEquipment } from "../project-display";
+  import { provideShapeLanguage } from "./shape-language";
   import { screenDisplayName } from "../screen-localization";
   import * as m from "../paraglide/messages.js";
   import {
@@ -160,8 +162,15 @@
   }
 
   const defaultLocale = $derived(project.localization?.defaultLocale ?? "ja");
+  provideShapeLanguage((translations) =>
+    translations?.[locale] ? locale : defaultLocale,
+  );
+  const localized = $derived(displayProject(project, locale));
+  const displayContext = $derived(
+    equipmentContext ? displayEquipment(equipmentContext, locale) : localized,
+  );
   const displayScreens = $derived(
-    project.screens.map((screen) => {
+    localized.screens.map((screen) => {
       const { label: name } = screenDisplayName(screen, defaultLocale, locale);
       return name !== screen.name ? { ...screen, name } : screen;
     }),
@@ -256,12 +265,12 @@
     {#key screen.id}
       <Renderer
         {screen}
-        symbols={project.symbols}
+        symbols={localized.symbols}
         screens={displayScreens}
         trends={project.trends}
         {images}
         {readings}
-        {equipmentContext}
+        equipmentContext={displayContext}
         currentScreenId={currentId}
         {navHistory}
         buzzerAvailable={!!onsilencebuzzer}
@@ -378,11 +387,11 @@
     <PreviewPopups
       {locale}
       bind:this={popups}
-      {project}
+      project={localized}
       {images}
       {readings}
       {live}
-      {equipmentContext}
+      equipmentContext={displayContext}
       {onmessage}
       {onopentrend}
       {onretiretrend}

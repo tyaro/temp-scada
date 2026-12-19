@@ -1,4 +1,4 @@
-import type { Project, Screen } from "./project";
+import type { Project, Screen, ProjectTranslations } from "./project";
 
 export function screenDisplayName(
   screen: Screen,
@@ -17,8 +17,16 @@ export function setScreenTranslation(
   screen: Screen,
   value: string,
 ) {
+  const translation = projectTranslation(project, value);
+  if (translation) screen.nameTranslations = translation;
+  else delete screen.nameTranslations;
+}
+
+export function projectTranslation(
+  project: Project,
+  value: string,
+): ProjectTranslations | undefined {
   if (!/[^\s\u0085]/u.test(value)) {
-    delete screen.nameTranslations;
     return;
   }
   const defaultLocale = project.localization?.defaultLocale ?? "ja";
@@ -27,5 +35,5 @@ export function setScreenTranslation(
     "0.38.0";
   if (!project.localization?.locales.includes(other))
     project.localization = { defaultLocale, locales: [defaultLocale, other] };
-  screen.nameTranslations = { [other]: value };
+  return { [other]: value };
 }

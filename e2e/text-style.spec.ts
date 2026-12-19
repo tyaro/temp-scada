@@ -40,6 +40,7 @@ for (const theme of ["light", "dark"])
     await start(page);
     await chooseTheme(page, theme);
     await page.getByLabel("テキスト", { exact: true }).fill("原水ポンプ A");
+    await page.getByLabel("テキストの訳（英語）").fill("Raw water pump A");
     await page.getByLabel("文字の太さ", { exact: true }).selectOption("bold");
     await page.getByLabel("文字揃え", { exact: true }).selectOption("center");
     await numeric(page, "文字サイズ", "24");
@@ -54,6 +55,9 @@ for (const theme of ["light", "dark"])
     });
     expect(centered).toBeCloseTo(sample.screens[0].objects[2].width! / 2, 1);
     const before = await saved(page);
+    expect(before.screens[0].objects[2].shape.textTranslations).toEqual({
+      en: "Raw water pump A",
+    });
     await numeric(page, "高さ", "80");
     await expect(painted).toHaveAttribute("font-size", "24");
     await button(page, "元に戻す").click();

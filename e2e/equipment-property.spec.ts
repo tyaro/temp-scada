@@ -91,6 +91,7 @@ test("ledger metadata applies once, supports Undo and does not expose drafts", a
   });
   const longName = "原水移送ポンプ・長い名称の全文はタイトルから確認できます";
   await form.getByLabel("機器名", { exact: true }).fill(longName);
+  await form.getByLabel("機器名の訳（英語）").fill("Feed pump");
   await expect(currentName(page)).toContainText(sample.equipment[0].name);
   await form
     .getByRole("button", { name: "機器情報と割付を適用", exact: true })
@@ -118,6 +119,7 @@ test("ledger metadata applies once, supports Undo and does not expose drafts", a
   await typeEditor
     .getByLabel("種別名", { exact: true })
     .fill("移送設備 共通種別");
+  await typeEditor.getByLabel("種別名の訳（英語）").fill("Feed equipment");
   await expect(canvas(page)).not.toContainText("移送設備 共通種別");
   await typeEditor
     .getByRole("button", { name: "機器種別を適用", exact: true })
@@ -130,6 +132,15 @@ test("ledger metadata applies once, supports Undo and does not expose drafts", a
       )
       .first(),
   ).toContainText("移送設備 共通種別");
+  const downloading = page.waitForEvent("download");
+  await page.keyboard.press("Control+s");
+  const snapshot = JSON.parse(
+    await readFile((await (await downloading).path())!, "utf8"),
+  );
+  expect(snapshot.equipment[0].nameTranslations).toEqual({ en: "Feed pump" });
+  expect(snapshot.equipmentTypes[0].nameTranslations).toEqual({
+    en: "Feed equipment",
+  });
   await button(page, "元に戻す").click();
   await expect(canvas(page)).not.toContainText("移送設備 共通種別");
 });
@@ -137,7 +148,16 @@ test("display-source draft guards navigation and metadata cut preserves clipboar
   page,
 }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await open(page);
+  const project = structuredClone(sample);
+  project.manifest.schemaVersion = project.manifest.minRuntimeVersion =
+    "0.38.0";
+  Object.assign(project, {
+    localization: { defaultLocale: "ja", locales: ["ja", "en"] },
+  });
+  Object.assign(project.symbols[0].objects[5].shape, {
+    textTranslations: { en: "Stored words" },
+  });
+  await open(page, project);
   await selectPanel(page, "プロジェクト");
   await button(page, "定義を編集").click();
   await selectPanel(page, "レイヤー");
@@ -145,6 +165,9 @@ test("display-source draft guards navigation and metadata cut preserves clipboar
   await page.locator(`button[data-layer-id="${object.id}"]`).click();
   const form = page.locator('form[data-editor-form="object"]');
   const source = form.getByRole("combobox", { name: "表示元", exact: true });
+  await expect(
+    form.locator("[name=translatedText]"),
+  ).toHaveAccessibleDescription(/slot/);
   await source.selectOption("@name");
   await button(page, "画面へ戻る").click();
   // 離れたら確定: 表示元は確認なしで適用されてから画面へ戻る。定義へ入り直して確かめる
@@ -153,6 +176,13 @@ test("display-source draft guards navigation and metadata cut preserves clipboar
   await selectPanel(page, "レイヤー");
   await page.locator(`button[data-layer-id="${object.id}"]`).click();
   await expect(source).toHaveValue("@name");
+  await expect(form.locator("[name=translatedText]")).not.toBeEditable();
+  await expect(form.locator("[name=translatedText]")).toHaveValue(
+    "Stored words",
+  );
+  await expect(
+    form.locator("[name=translatedText]"),
+  ).toHaveAccessibleDescription(/機器台帳/);
   await expect(
     canvas(page).locator('[data-equipment-property="name"]'),
   ).toHaveCount(2);

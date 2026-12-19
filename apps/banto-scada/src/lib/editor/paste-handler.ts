@@ -1,8 +1,12 @@
-import { setScreenTranslation } from "../screen-localization";
+import {
+  projectTranslation,
+  setScreenTranslation,
+} from "../screen-localization";
 import { frameScreenIds } from "../operator-frame";
 import { remapConnections } from "../connections";
 import {
   getBounds,
+  isAreaShape,
   type Project,
   type Screen,
   type SymbolDefinition,
@@ -146,6 +150,24 @@ export function applyPasteCommand(
     assetReferences.set(asset.id, registerAsset(next, incoming));
   }
   function remapReferences(object: ScreenObject) {
+    const shape = object.shape;
+    const words =
+      shape.type === "text"
+        ? shape
+        : isAreaShape(shape)
+          ? shape.label
+          : undefined;
+    if (words) {
+      const from = fragment.project.localization?.defaultLocale ?? "ja";
+      const to = next.localization?.defaultLocale ?? "ja";
+      const other = to === "ja" ? "en" : "ja";
+      const translation =
+        from === to ? words.textTranslations?.[other] : words.text;
+      if (from !== to) words.text = words.textTranslations?.[to] ?? words.text;
+      const map = projectTranslation(next, translation ?? "");
+      if (map) words.textTranslations = map;
+      else delete words.textTranslations;
+    }
     if (object.shape.type === "symbol")
       object.shape.symbolId = references.get(object.shape.symbolId)!;
     if (object.shape.type === "image")

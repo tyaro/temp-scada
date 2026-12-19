@@ -1,3 +1,4 @@
+import equipmentProject from "../examples/equipment-property.project.json" with { type: "json" };
 import { test, expect, type Page } from "@playwright/test";
 import sample from "../examples/process.project.json" with { type: "json" };
 import { openProject } from "./helpers/project-files";
@@ -242,4 +243,43 @@ test("the operator preview displays the translated screen name and returns to it
   await expect(current).toHaveAttribute("lang", "en");
   await page.getByLabel("Display language").selectOption("ja");
   await expect(current).toHaveText(project.screens[0].name);
+});
+
+test("operator switches static shape text and equipment metadata while preserving codes", async ({
+  page,
+}) => {
+  const project = structuredClone(equipmentProject);
+  Object.assign(project.manifest, {
+    schemaVersion: "0.38.0",
+    minRuntimeVersion: "0.38.0",
+  });
+  Object.assign(project, {
+    localization: { defaultLocale: "ja", locales: ["ja", "en"] },
+  });
+  Object.assign(project.screens[0].objects[1].shape, {
+    textTranslations: { en: "Feed line" },
+  });
+  Object.assign(project.equipment[0], {
+    nameTranslations: { en: "Feed pump" },
+  });
+  Object.assign(project.equipmentTypes[0], {
+    nameTranslations: { en: "Pump type" },
+  });
+  await open(page, project);
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  const painting = page.locator("[data-operator-region=main]");
+  await page.getByLabel("表示言語").selectOption("en");
+  await expect(painting).toContainText("Feed line");
+  const texts = project.screens[0].objects;
+  const nameSvg = (id: string) =>
+    painting.locator(`[data-object-id="${id}"] svg[aria-label]`).first();
+  await expect(nameSvg(texts[1].id)).toHaveAttribute("lang", "en");
+  await expect(nameSvg(texts[3].id)).toHaveAttribute("lang", "ja");
+
+  await expect(painting).toContainText("Feed pump");
+  await expect(painting).toContainText("Pump type");
+  await expect(painting).toContainText(project.equipment[0].code);
+  await page.getByLabel("Display language").selectOption("ja");
+  await expect(painting).toContainText(project.equipment[0].name);
+  await expect(painting).not.toContainText("Feed pump");
 });

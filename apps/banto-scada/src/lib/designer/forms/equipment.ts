@@ -14,6 +14,9 @@ export function equipmentFormCommand(
     equipmentId = form.dataset.equipmentId;
   const code = String(data.get("code") ?? ""),
     name = String(data.get("name") ?? "");
+  const translation = data.has("translatedName")
+    ? { translatedName: String(data.get("translatedName")) }
+    : {};
   if (!equipmentId) {
     const sourceId = form.dataset.copyEquipmentId;
     const source = sourceId
@@ -23,6 +26,7 @@ export function equipmentFormCommand(
     return {
       type: "create-equipment",
       typeId: source?.typeId ?? String(data.get("typeId") ?? ""),
+      ...translation,
       code,
       name,
       bindings:
@@ -50,5 +54,12 @@ export function equipmentFormCommand(
       },
     ];
   });
-  return { type: "update-equipment", equipmentId, code, name, bindings };
+  return {
+    type: "update-equipment",
+    equipmentId,
+    code,
+    name,
+    bindings,
+    ...translation,
+  };
 }

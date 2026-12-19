@@ -33,6 +33,7 @@ export function shapeLabelFormValues(
       : defaultShapeLabel(object, background);
   return {
     labelText: label.text ?? "",
+    translatedLabel: Object.values(label.textTranslations ?? {})[0] ?? "",
     labelFontSize: String(label.style.fontSize),
     labelFontWeight: label.style.fontWeight,
     labelAlign: label.style.align,
@@ -63,14 +64,28 @@ export function shapeLabelCommand(
   )
     throw new Error("文字の適用先が変更されています。選択し直してください。");
   const text = normalizeTextNewlines(String(data.get("labelText") ?? ""));
+  const translatedLabel = data.get("translatedLabel");
   const update = (label: ShapeLabel | null): EditCommand => ({
     type: "update",
     screenId: context.screenId,
     objectId: selected.id,
-    patch: { label },
+    patch: {
+      label,
+      ...(label && typeof translatedLabel === "string"
+        ? { translatedLabel }
+        : {}),
+    },
   });
   // 文言を空にして確定すると label を消す（書式の欄は見ない）。
-  if (!text) return update(null);
+  if (!text) {
+    if (
+      !selected.shape.label &&
+      typeof translatedLabel === "string" &&
+      /[^\s\u0085]/u.test(translatedLabel)
+    )
+      throw new Error("訳を設定するには元の文言を入力してください");
+    return update(null);
+  }
   let fontSize: number;
   try {
     fontSize = parseNumericProperty(String(data.get("labelFontSize") ?? ""));
@@ -101,6 +116,9 @@ export function shapeLabelCommand(
                 ? saved.color
                 : color)(String(data.get("labelColor") ?? "")),
       // 文字の状態表示（#598 S3、欄は S4）は文字のフォームに無いので、保存のまま保つ。
+      ...(saved?.textTranslations
+        ? { textTranslations: saved.textTranslations }
+        : {}),
       ...(saved?.binding ? { binding: saved.binding } : {}),
       ...(saved?.boolDisplay ? { boolDisplay: saved.boolDisplay } : {}),
       ...(saved?.stateDisplay ? { stateDisplay: saved.stateDisplay } : {}),

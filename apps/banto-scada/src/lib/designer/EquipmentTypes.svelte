@@ -143,7 +143,12 @@
       <form
         id={formId}
         bind:this={form}
-        use:drafts.track={{ name: selected?.name ?? "", slots: savedSlots }}
+        use:drafts.track={{
+          name: selected?.name ?? "",
+          translatedName:
+            Object.values(selected?.nameTranslations ?? {})[0] ?? "",
+          slots: savedSlots,
+        }}
         data-editor-form="equipment-type"
         data-explicit-apply={selected ? undefined : ""}
         data-type-id={selected?.id ?? ""}
@@ -189,6 +194,18 @@
             class="banto-field-control"
             name="name"
             required
+            maxlength="200"
+            onkeydown={inputKey}
+          /></label
+        >
+        <label class="banto-field banto-field--stacked"
+          ><span class="banto-field-label"
+            >種別名の訳（{project.localization?.defaultLocale === "en"
+              ? "日本語"
+              : "英語"}）</span
+          ><input
+            class="banto-field-control"
+            name="translatedName"
             maxlength="200"
             onkeydown={inputKey}
           /></label

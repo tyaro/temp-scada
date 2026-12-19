@@ -175,8 +175,16 @@ export function defaultShapeLabel(
 export function parseShapeLabel(value: unknown): ShapeLabel {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("図形の文字の値が不正です");
-  const { text, style, color, binding, boolDisplay, stateDisplay, ...rest } =
-    value as Record<string, unknown>;
+  const {
+    text,
+    textTranslations,
+    style,
+    color,
+    binding,
+    boolDisplay,
+    stateDisplay,
+    ...rest
+  } = value as Record<string, unknown>;
   if (Object.keys(rest).length)
     throw new Error("図形の文字に未知の項目があります");
   if (typeof text !== "string") throw new Error("文言を入力してください");
@@ -209,7 +217,7 @@ export function parseShapeLabel(value: unknown): ShapeLabel {
     throw new Error("文字色は#RRGGBBで指定してください");
   // 文字の状態表示（#598 S3）は形と組み合わせを applyCommand の parseProject が検査する。ここでは写すだけ。
   const display = Object.fromEntries(
-    Object.entries({ binding, boolDisplay, stateDisplay })
+    Object.entries({ binding, boolDisplay, stateDisplay, textTranslations })
       .filter(([, item]) => item !== undefined)
       .map(([key, item]) => [key, structuredClone(item)]),
   ) as Pick<ShapeLabel, "binding" | "boolDisplay" | "stateDisplay">;

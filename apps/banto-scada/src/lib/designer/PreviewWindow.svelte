@@ -92,7 +92,9 @@
   );
   const title = $derived(
     screenTitle?.label ??
-      (equipment ? `${equipment.code} · ${equipment.name}` : "機器なし"),
+      (equipment
+        ? `${equipment.code} · ${equipment.nameTranslations?.[locale] ?? equipment.name}`
+        : "機器なし"),
   );
   /** 操作の host が無いときの読むだけの盤面（#311 F4b）。 */
   const readOnlyPanel = $derived(
@@ -331,7 +333,11 @@
       onpointercancel={() => finish(true)}
       onlostpointercapture={() => finish(true)}
       onkeydown={(e) => keys(e, "move")}
-      ><span lang={screenTitle?.lang}>{title}</span
+      ><span
+        lang={screenTitle?.lang ??
+          (equipment?.nameTranslations?.[locale]
+            ? locale
+            : (project.localization?.defaultLocale ?? "ja"))}>{title}</span
       >{#if entry.kind === "screen"}<small>読取表示の確認</small
         >{:else if entry.kind === "tuning"}<small>チューニング</small
         >{:else if entry.kind === "write"}<small>書込み</small>{/if}</button

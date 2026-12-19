@@ -153,6 +153,9 @@ for (const theme of ["light", "dark"] as const)
       .getByRole("button", { name: "文字の状態表示を適用", exact: true })
       .click();
     await expect(mode).toHaveValue("state");
+    const translation = page.locator("textarea[name=translatedLabel]");
+    await expect(translation).not.toBeEditable();
+    await expect(translation).toHaveAccessibleDescription(/文字の状態表示/);
 
     // 表示プレビュー: 状態の行の文言と色。塗りは別の bit。
     await page

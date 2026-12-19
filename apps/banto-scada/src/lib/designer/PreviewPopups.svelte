@@ -158,8 +158,10 @@
         }))
       : (project.equipment ?? []).map((item) => ({
           id: item.id,
-          lang: project.localization?.defaultLocale ?? "ja",
-          label: `${item.code} · ${item.name}`,
+          lang: item.nameTranslations?.[locale]
+            ? locale
+            : (project.localization?.defaultLocale ?? "ja"),
+          label: `${item.code} · ${item.nameTranslations?.[locale] ?? item.name}`,
           cost: 0,
         }))
     )

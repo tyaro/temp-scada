@@ -5,6 +5,15 @@ const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+function normalizeOwner(owner: Record<string, unknown>) {
+  if (typeof owner.text === "string")
+    owner.text = normalizeTextNewlines(owner.text);
+  const translations = record(owner.textTranslations);
+  if (translations)
+    for (const [key, value] of Object.entries(translations))
+      if (typeof value === "string")
+        translations[key] = normalizeTextNewlines(value);
+}
 /** Mutates only the freshly parsed JSON input; malformed structure still goes to the schema. */
 export function normalizeProjectText(value: unknown): void {
   const project = record(value);
@@ -16,8 +25,7 @@ export function normalizeProjectText(value: unknown): void {
       if (!Array.isArray(objects)) continue;
       for (const object of objects) {
         const shape = record(record(object)?.shape);
-        if (shape?.type === "text" && typeof shape.text === "string")
-          shape.text = normalizeTextNewlines(shape.text);
+        if (shape?.type === "text") normalizeOwner(shape);
         // 面の図形の文字（#305）。種類で分ける（画面切替ボタンの label は文字列で別の型）。
         if (
           shape?.type === "rectangle" ||
@@ -25,8 +33,7 @@ export function normalizeProjectText(value: unknown): void {
           shape?.type === "polygon"
         ) {
           const label = record(shape.label);
-          if (label && typeof label.text === "string")
-            label.text = normalizeTextNewlines(label.text);
+          if (label) normalizeOwner(label);
         }
       }
     }
