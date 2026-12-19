@@ -240,8 +240,9 @@ pub async fn server_automations_apply(
     };
     // Saved again while the Hub was asked: not what is saved now. The file
     // is read before the locks (a stop waits for them too); under them only
-    // whether this app saved it since then.
-    let writes = files.0.writes(file_id);
+    // whether this app saves it or did since then, and no save starts until
+    // the definition is stored.
+    let saves = files.0.saves(file_id);
     let refusal = match saved_of(&files, file_id).await {
         Ok((_, saved)) if saved.project_digest == shown => None,
         Ok(_) => Some(SavedRefusal::ProjectChanged),
@@ -253,14 +254,15 @@ pub async fn server_automations_apply(
     let user = admin.tag_user().name();
     server
         .change_core(&admin, |core| {
-            if files.0.writes(file_id) != writes {
-                return Ok(ApplyAnswer::Refused {
+            let stored = files
+                .0
+                .if_unsaved(file_id, saves, || core.store_automations(prepared, user));
+            Ok(match stored {
+                Some(Ok(applied)) => ApplyAnswer::Applied { applied },
+                Some(Err(error)) => ApplyAnswer::Rejected { error },
+                None => ApplyAnswer::Refused {
                     reason: SavedRefusal::ProjectChanged,
-                });
-            }
-            Ok(match core.store_automations(prepared, user) {
-                Ok(applied) => ApplyAnswer::Applied { applied },
-                Err(error) => ApplyAnswer::Rejected { error },
+                },
             })
         })
         .await
