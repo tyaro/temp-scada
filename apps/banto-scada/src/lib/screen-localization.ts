@@ -1,5 +1,16 @@
 import type { Project, Screen } from "./project";
 
+export function screenDisplayName(
+  screen: Screen,
+  defaultLocale: "ja" | "en",
+  locale: "ja" | "en",
+) {
+  const translation = screen.nameTranslations?.[locale];
+  return translation
+    ? { label: translation, lang: locale }
+    : { label: screen.name, lang: defaultLocale };
+}
+
 /** Store only the non-default name. The form treats a whitespace-only entry as clearing the translation. */
 export function setScreenTranslation(
   project: Project,

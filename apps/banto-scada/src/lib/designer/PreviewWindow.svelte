@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { screenDisplayName } from "../screen-localization";
   import type { LiveTrendHost } from "../history/live-trend-state.svelte";
   import EquipmentOperationRows from "./EquipmentOperationRows.svelte";
   import EquipmentFaceplatePanel from "./EquipmentFaceplatePanel.svelte";
@@ -23,6 +24,7 @@
   import { pressTagView, type TagoutDisplay } from "../tagout-marks";
   let {
     entry,
+    locale,
     screen,
     project,
     area,
@@ -45,6 +47,7 @@
   }: {
     onopentrend?: (objectId: string) => void;
     entry: PreviewPopup;
+    locale: "ja" | "en";
     screen?: Screen;
     project: Project;
     area: PopupArea;
@@ -79,8 +82,16 @@
       (item) => entry.kind !== "screen" && item.id === entry.targetId,
     ),
   );
+  const screenTitle = $derived(
+    screen &&
+      screenDisplayName(
+        screen,
+        project.localization?.defaultLocale ?? "ja",
+        locale,
+      ),
+  );
   const title = $derived(
-    screen?.name ??
+    screenTitle?.label ??
       (equipment ? `${equipment.code} · ${equipment.name}` : "機器なし"),
   );
   /** 操作の host が無いときの読むだけの盤面（#311 F4b）。 */
@@ -320,7 +331,8 @@
       onpointercancel={() => finish(true)}
       onlostpointercapture={() => finish(true)}
       onkeydown={(e) => keys(e, "move")}
-      >{title}{#if entry.kind === "screen"}<small>読取表示の確認</small
+      ><span lang={screenTitle?.lang}>{title}</span
+      >{#if entry.kind === "screen"}<small>読取表示の確認</small
         >{:else if entry.kind === "tuning"}<small>チューニング</small
         >{:else if entry.kind === "write"}<small>書込み</small>{/if}</button
     >

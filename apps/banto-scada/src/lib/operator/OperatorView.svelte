@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { screenDisplayName } from "../screen-localization";
   import * as m from "../paraglide/messages.js";
   import {
     appLanguage,
@@ -161,8 +162,8 @@
   const defaultLocale = $derived(project.localization?.defaultLocale ?? "ja");
   const displayScreens = $derived(
     project.screens.map((screen) => {
-      const name = screen.nameTranslations?.[locale];
-      return name ? { ...screen, name } : screen;
+      const { label: name } = screenDisplayName(screen, defaultLocale, locale);
+      return name !== screen.name ? { ...screen, name } : screen;
     }),
   );
   const find = (id: string | undefined) =>
@@ -310,7 +311,7 @@
   >
     <strong>{m.operator_title({}, { locale })}</strong>
     <span
-      lang={main && !main.nameTranslations?.[locale] ? defaultLocale : locale}
+      lang={main ? screenDisplayName(main, defaultLocale, locale).lang : locale}
       class="current"
       data-testid="operator-current"
       >{main?.name ?? m.operator_missing_name({}, { locale })}</span
@@ -377,7 +378,7 @@
     <PreviewPopups
       {locale}
       bind:this={popups}
-      project={{ ...project, screens: displayScreens }}
+      {project}
       {images}
       {readings}
       {live}

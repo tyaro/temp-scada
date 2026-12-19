@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { screenDisplayName } from "../screen-localization";
   import * as m from "../paraglide/messages.js";
   import type { DisplayLocale } from "../localization.svelte";
   import type { LiveTrendHost } from "../history/live-trend-state.svelte";
@@ -148,11 +149,16 @@
     (pickerKind === "screen"
       ? project.screens.map((screen) => ({
           id: screen.id,
-          label: screen.name,
+          ...screenDisplayName(
+            screen,
+            project.localization?.defaultLocale ?? "ja",
+            locale,
+          ),
           cost: costs.get(screen.id)!,
         }))
       : (project.equipment ?? []).map((item) => ({
           id: item.id,
+          lang: project.localization?.defaultLocale ?? "ja",
           label: `${item.code} · ${item.name}`,
           cost: 0,
         }))
@@ -394,6 +400,7 @@
         : undefined}
       bind:this={controllers[popupKey(entry)]}
       {entry}
+      {locale}
       {screen}
       {project}
       {area}
@@ -476,8 +483,8 @@
           bind:group={selected}
           disabled={!!option.reason}
         /><span
-          >{option.label}{#if option.existing}<small
-              >既存の小窓を前面へ表示</small
+          ><span lang={option.lang}>{option.label}</span
+          >{#if option.existing}<small>既存の小窓を前面へ表示</small
             >{/if}{#if option.reason}<small>{option.reason}</small>{/if}</span
         ></label
       >

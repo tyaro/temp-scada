@@ -30,6 +30,44 @@ async function open(p: Page, id: string) {
   await dialog.getByRole("button", { name: "小窓を表示", exact: true }).click();
   await expect(popup(p, id).locator("[data-popup-move]")).toBeFocused();
 }
+test("popup picker and title retain the language of each screen name", async ({
+  page,
+}) => {
+  const project = structuredClone(sample);
+  Object.assign(project.manifest, {
+    schemaVersion: "0.38.0",
+    minRuntimeVersion: "0.38.0",
+  });
+  Object.assign(project, {
+    localization: { defaultLocale: "en", locales: ["en", "ja"] },
+  });
+  Object.assign(project.screens[0], {
+    name: "Overview",
+    nameTranslations: { ja: "全体" },
+  });
+  project.screens[1].name = "Details";
+  await start(page, project);
+  await opener(page).click();
+  const dialog = page.getByRole("dialog", {
+    name: "画面を小窓で表示確認",
+    exact: true,
+  });
+  await expect(dialog.getByText("全体", { exact: true })).toHaveAttribute(
+    "lang",
+    "ja",
+  );
+  await expect(dialog.getByText("Details", { exact: true })).toHaveAttribute(
+    "lang",
+    "en",
+  );
+  await dialog.locator(`input[value="${project.screens[1].id}"]`).check();
+  await dialog.getByRole("button", { name: "小窓を表示", exact: true }).click();
+  await expect(
+    popup(page, project.screens[1].id).locator(
+      "[data-popup-move] span[lang=en]",
+    ),
+  ).toHaveText("Details");
+});
 async function frame(el: Locator) {
   return el.evaluate((el) => ({
     x: parseFloat((el as HTMLElement).style.left),
