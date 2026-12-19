@@ -203,4 +203,9 @@ test("shape label translation is edited, saved and rendered in the selected lang
       "[data-operator-region=main] [data-shape-label] [data-text-content]",
     ),
   ).toHaveText("Inlet");
+  await expect(
+    page
+      .locator("[data-operator-region=main] [data-shape-label] svg[aria-label]")
+      .first(),
+  ).toHaveAttribute("lang", "en");
 });

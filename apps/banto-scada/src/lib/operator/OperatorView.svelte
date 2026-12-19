@@ -1,5 +1,6 @@
 <script lang="ts">
   import { displayProject, displayEquipment } from "../project-display";
+  import { provideShapeLanguage } from "./shape-language";
   import { screenDisplayName } from "../screen-localization";
   import * as m from "../paraglide/messages.js";
   import {
@@ -161,6 +162,9 @@
   }
 
   const defaultLocale = $derived(project.localization?.defaultLocale ?? "ja");
+  provideShapeLanguage((translations) =>
+    translations?.[locale] ? locale : defaultLocale,
+  );
   const localized = $derived(displayProject(project, locale));
   const displayContext = $derived(
     equipmentContext ? displayEquipment(equipmentContext, locale) : localized,

@@ -23,6 +23,9 @@
   // 面の図形の中の文字（#305 L2）。塗り・状態色と同じく独立した draft を持つ。
   const values = $derived(shapeLabelFormValues(object, background));
   const hasLabel = $derived(isAreaShape(object.shape) && !!object.shape.label);
+  const stateLabel = $derived(
+    isAreaShape(object.shape) && !!object.shape.label?.binding,
+  );
   let composing = false;
   /** Text の文言の欄と同じ: Enter は改行、Ctrl／⌘＋Enter で確定。IME 変換中は確定しない。 */
   function textAreaKey(event: KeyboardEvent) {
@@ -93,10 +96,17 @@
       ><textarea
         class="banto-field-control"
         name="translatedLabel"
+        readonly={stateLabel}
+        aria-describedby={stateLabel
+          ? "shape-label-translation-note"
+          : undefined}
         rows="3"
         maxlength="1000"
         onkeydown={textAreaKey}></textarea></label
     >
+    {#if stateLabel}<p id="shape-label-translation-note">
+        運転表示にはタグの状態文言を表示します。「文字の状態表示」で設定してください。静的な文言の訳は保持されます。
+      </p>{/if}
     <div class="options">
       <label class="banto-field banto-field--stacked"
         ><span class="banto-field-label">文字サイズ</span><input

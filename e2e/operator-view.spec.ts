@@ -270,6 +270,12 @@ test("operator switches static shape text and equipment metadata while preservin
   const painting = page.locator("[data-operator-region=main]");
   await page.getByLabel("表示言語").selectOption("en");
   await expect(painting).toContainText("Feed line");
+  const texts = project.screens[0].objects;
+  const nameSvg = (id: string) =>
+    painting.locator(`[data-object-id="${id}"] svg[aria-label]`).first();
+  await expect(nameSvg(texts[1].id)).toHaveAttribute("lang", "en");
+  await expect(nameSvg(texts[3].id)).toHaveAttribute("lang", "ja");
+
   await expect(painting).toContainText("Feed pump");
   await expect(painting).toContainText("Pump type");
   await expect(painting).toContainText(project.equipment[0].code);

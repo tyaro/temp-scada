@@ -1186,6 +1186,16 @@
                 >
               {/if}
               {#if selected.shape.type === "text"}
+                {@const source = selected.shape}
+                {@const translationNote = source.equipmentProperty
+                  ? source.equipmentProperty.field === "code"
+                    ? "運転表示には機器コードを表示します。"
+                    : "運転表示には機器台帳で設定した機器名または種別名の訳を表示します。"
+                  : source.slotBinding
+                    ? "運転表示には割り付けた slot の値または状態文言を表示します。状態文言は機器種別で設定します。"
+                    : source.binding
+                      ? "運転表示にはタグの値または状態文言を表示します。状態文言はタグの状態表示で設定します。"
+                      : undefined}
                 <label class="banto-field banto-field--stacked"
                   ><span class="banto-field-label">文字サイズ</span><input
                     class="banto-field-control"
@@ -1267,12 +1277,19 @@
                   ><textarea
                     class="banto-field-control"
                     name="translatedText"
+                    readonly={!!translationNote}
+                    aria-describedby={translationNote
+                      ? "static-text-translation-note"
+                      : undefined}
                     rows="3"
                     maxlength="1000"
                     oncompositionstart={compositionStart}
                     oncompositionend={compositionEnd}
                     onkeydown={textAreaKey}></textarea></label
                 >
+                {#if translationNote}<p id="static-text-translation-note">
+                    {translationNote} 静的な文言の訳は保持されます。
+                  </p>{/if}
                 {#if activeDefinition}
                   <label class="full-width banto-field banto-field--stacked"
                     ><span class="banto-field-label">表示元</span><select

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getShapeLanguage } from "./operator/shape-language";
   import {
     resolveEquipmentProperty,
     type EquipmentPropertyPresentation,
@@ -222,6 +223,15 @@
    * 色は `label.color`（単色モード・状態色でも変えない）。文字の状態表示（#598 S3）があれば、
    * 解決した文言・色・点滅（`presentShapeLabel`、読取の無い所は元の文言と取得不能の色）。
    */
+  const shapeLanguage = getShapeLanguage();
+  const textLang = $derived(
+    object.shape.type === "text" &&
+      !object.shape.binding &&
+      !object.shape.slotBinding &&
+      !object.shape.equipmentProperty
+      ? shapeLanguage?.(object.shape.textTranslations)
+      : undefined,
+  );
   const labelLayout = $derived.by(() => {
     if (!("width" in object) || !isAreaShape(object.shape)) return undefined;
     const label = object.shape.label;
@@ -375,6 +385,7 @@
   {:else if object.shape.type === "text"}
     {#if (!bound || readlessDisplay) && !metadata && (object.shape.text.includes("\n") || (object.shape.style.wrap === "word" && object.shape.text.length > 0))}
       <MultilineTextPrimitive
+        lang={textLang}
         text={object.shape.text}
         width={object.width}
         height={object.height}
@@ -383,6 +394,7 @@
         {onsummary}
       />
     {:else}<TextPrimitive
+        lang={textLang}
         text={metadata
           ? metadata.text
           : readlessDisplay
@@ -539,6 +551,9 @@
         ? undefined
         : ""}
       ><MultilineTextPrimitive
+        lang={labelLayout.label.binding
+          ? undefined
+          : shapeLanguage?.(labelLayout.label.textTranslations)}
         text={labelLayout.shown.text}
         width={labelLayout.width}
         height={labelLayout.height}

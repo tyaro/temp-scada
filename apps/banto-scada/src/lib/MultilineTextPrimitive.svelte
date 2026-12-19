@@ -11,6 +11,7 @@
   import { stateBlink, type StateBlink } from "./state-blink";
   let {
     text,
+    lang,
     width,
     height,
     style,
@@ -19,6 +20,7 @@
     onsummary,
   }: {
     text: string;
+    lang?: string;
     width: number;
     height: number;
     style: TextStyle;
@@ -110,6 +112,7 @@
 </script>
 
 <svg
+  {lang}
   bind:this={viewport}
   {width}
   {height}
