@@ -1,5 +1,7 @@
 # コードと検証の対応表
 
+Project の翻訳契約（#607 L2）の最初の対象は言語設定と画面名。`crates/scada-model/schema/project-localization.schema.json` で Project の該当部分を検証する。`examples/project-localization-cases.json` を Rust の `tests/project_localization.rs` と TS の `project-localization.test.ts` で共有する。製品の読込・保存への接続は旧版の移行と別名保存を用意した後に行う。
+
 [#607](../design/runtime/project-localization.md) のアプリの辞書は `apps/banto-scada/messages/{ja,en}.json` と `project.inlang/settings.json`。Vite の各入口と型検査で Paraglide を生成する。言語の一時選択は `localization.svelte.ts` と `operator/OperatorView.svelte`。回帰は `localization.test.ts` と `e2e/operator-view.spec.ts`。
 
 Project の保存時の版は `crates/scada-model/src/manifest.rs` と CLI の `manifest` から照会する（JSON と画像同梱パッケージ）。回帰入口は `crates/scada-model/tests/manifest_cli.rs`。[互換方針と照会契約](../design/editor/project-compatibility.md)。

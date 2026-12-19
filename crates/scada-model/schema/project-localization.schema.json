@@ -1,0 +1,206 @@
+{
+  "$comment": "Supplement to the Project schema. Checks localization metadata and screen names only.",
+  "type": "object",
+  "properties": {
+    "localization": {
+      "type": "object",
+      "required": ["defaultLocale", "locales"],
+      "additionalProperties": false,
+      "properties": {
+        "defaultLocale": {
+          "enum": ["ja", "en"]
+        },
+        "locales": {
+          "type": "array",
+          "uniqueItems": true,
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "enum": ["ja", "en"]
+          }
+        }
+      }
+    },
+    "screens": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "nameTranslations": {
+            "type": "object",
+            "maxProperties": 1,
+            "propertyNames": {
+              "enum": ["ja", "en"]
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]"
+            }
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "required": ["localization"],
+        "properties": {
+          "localization": {
+            "type": "object",
+            "properties": {
+              "defaultLocale": {
+                "const": "ja"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "required": ["localization"],
+        "properties": {
+          "localization": {
+            "type": "object",
+            "properties": {
+              "locales": {
+                "type": "array",
+                "contains": {
+                  "const": "ja"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["localization"],
+        "properties": {
+          "localization": {
+            "type": "object",
+            "properties": {
+              "defaultLocale": {
+                "const": "ja"
+              },
+              "locales": {
+                "type": "array",
+                "contains": {
+                  "const": "en"
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "type": "object",
+        "properties": {
+          "screens": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nameTranslations": {
+                  "type": "object",
+                  "propertyNames": {
+                    "not": {
+                      "const": "en"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["localization"],
+        "properties": {
+          "localization": {
+            "type": "object",
+            "properties": {
+              "defaultLocale": {
+                "const": "en"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "required": ["localization"],
+        "properties": {
+          "localization": {
+            "type": "object",
+            "properties": {
+              "locales": {
+                "type": "array",
+                "contains": {
+                  "const": "en"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["localization"],
+        "properties": {
+          "localization": {
+            "type": "object",
+            "properties": {
+              "defaultLocale": {
+                "const": "en"
+              },
+              "locales": {
+                "type": "array",
+                "contains": {
+                  "const": "ja"
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "type": "object",
+        "properties": {
+          "screens": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nameTranslations": {
+                  "type": "object",
+                  "propertyNames": {
+                    "not": {
+                      "const": "ja"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
