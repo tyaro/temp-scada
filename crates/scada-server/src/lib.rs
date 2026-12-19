@@ -50,7 +50,7 @@ pub use automation::ledger::{
     RUN_INTERRUPTED, START_WINDOW_MS,
 };
 pub use automation::status::{AutomationStatus, StandingReason, StandingRequest};
-pub use automation::{ConfirmedStop, ResumeConfirmed};
+pub use automation::ResumeConfirmed;
 pub use browser_mode::BrowserMode;
 pub use browser_tls::{BrowserAccess, BROWSER_CA_FILE};
 pub use browser_view::{BrowserCommand, BrowserOperator};

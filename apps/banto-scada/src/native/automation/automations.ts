@@ -48,6 +48,8 @@ export interface RunRecord {
 }
 
 export interface StoppedAutomation {
+  /** この停止の id。止め直すと変わる。 */
+  stopId: string;
   automationId: string;
   automationName: string;
   requestTag?: string;
@@ -91,8 +93,8 @@ type Invoke = <T>(
 export interface ResumeConfirmed {
   /** 適用中の版。何も適用していなければ 0。 */
   revision: number;
-  /** 再開で外れる、すべての停止の記録。 */
-  stops: { automationId: string; stoppedAtMs: number }[];
+  /** 再開で外れる、すべての停止の `stopId`。 */
+  stops: string[];
 }
 
 /** 窓に出す実行記録の行数（host の上限も 200）。 */
@@ -349,10 +351,7 @@ function resumeOf(
     name,
     confirmed: {
       revision: status.applied?.revision ?? 0,
-      stops: stopsOf(status, automationId).map((row) => ({
-        automationId: row.automationId,
-        stoppedAtMs: row.stoppedAtMs,
-      })),
+      stops: stopsOf(status, automationId).map((row) => row.stopId),
     },
   };
 }

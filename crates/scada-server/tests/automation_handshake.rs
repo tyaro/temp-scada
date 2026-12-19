@@ -1333,7 +1333,6 @@ async fn a_resume_confirmed_before_a_change_is_refused() {
     let first = support::confirm_resume(&core, A1);
     assert!(support::resume(&core, A1).unwrap());
     assert!(!core.resume_automation(A1, &first).unwrap());
-    std::thread::sleep(std::time::Duration::from_millis(2));
     core.stop_automation(A1, "管理者").unwrap();
     refused(&first);
 
@@ -1342,7 +1341,9 @@ async fn a_resume_confirmed_before_a_change_is_refused() {
     renamed["id"] = json!(A2);
     apply(&core, &json!([renamed])).await;
     let shown = support::confirm_resume(&core, A2);
-    assert_eq!(shown.stops[0].automation_id, A1);
+    let stopped = core.stopped_automations().unwrap();
+    assert_eq!(stopped[0].automation_id, A1);
+    assert_eq!(shown.stops, [stopped[0].stop_id.clone()]);
     assert!(core.resume_automation(A2, &shown).unwrap());
     core.stop();
 }

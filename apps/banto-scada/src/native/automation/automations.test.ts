@@ -90,6 +90,7 @@ const kinds = (value: AutomationStatus) =>
 const stopped = (id: string, over = {}) => ({
   automationId: id,
   automationName: `処理 ${id}`,
+  stopId: `stop-${id}`,
   stoppedAtMs: 3,
   starts: 60,
   ...over,
@@ -325,7 +326,7 @@ describe("what a confirmation was about", () => {
       name: "処理 b",
       confirmed: {
         revision: 1,
-        stops: [{ automationId: "old", stoppedAtMs: 3 }],
+        stops: ["stop-old"],
       },
     });
     expect(stillAsked(value, place, change)).toBe(true);
@@ -334,7 +335,7 @@ describe("what a confirmation was about", () => {
   it("is over once the definition or the stop is another one", () => {
     const applied = { ...value.applied!, revision: 2 };
     expect(stillAsked({ ...value, applied }, place, change)).toBe(false);
-    const again = [stopped("old", { requestTag: "REQ.b", stoppedAtMs: 4 })];
+    const again = [stopped("old", { requestTag: "REQ.b", stopId: "stop-2" })];
     expect(stillAsked({ ...value, stopped: again }, place, change)).toBe(false);
     expect(stillAsked({ ...value, stopped: [] }, place, change)).toBe(false);
   });
