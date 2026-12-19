@@ -447,7 +447,7 @@
   onclose={() => (picker = false)}
   focusFallback={() => opener as HTMLElement | null}
 >
-  <p data-picker-note>{pickerNote}</p>
+  <p data-picker-note lang={locale}>{pickerNote}</p>
   <label class="banto-field banto-field--stacked"
     ><span class="banto-field-label"
       >{pickerKind === "screen" ? "画面を検索" : "機器を検索"}</span
