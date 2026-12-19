@@ -56,6 +56,7 @@ cargo fmt --all --check
 cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked
 cargo run --locked -p scada-model -- validate examples/minimal.project.json
+cargo run --locked -p scada-model -- manifest examples/symbol-image.bantoscada
 cargo run --locked -p scada-model -- validate examples/process.project.json
 cargo run --locked -p scada-model -- validate examples/demo-water.project.json
 ```
