@@ -238,6 +238,7 @@ Project 直下の任意の `automations`（最大 1000 件）。schema は `crat
 - 相関 ID は実行の id と通し番号。
 - `hub_id`・`hub_generation` は実行の始めに固定し、途中で変わったら残りを書かない（結果不明にはせず、書いていない分は失敗として記録）。
 - 書込みの排他・札の検査・中継の記録・待ちの順（札の掛け外しを先に通す）は手動の書込みと同じにする。
+- 入口（A2-2）は `ServerCore::relay_automation_write(AutomationWrite)`（処理の id・名前、適用済みの定義の Project の id・digest、書込先・値、相関 ID `<実行の id>:<n>`、実行の始めに固定した `hub_id`・Hub の世代）。中継の記録（`relay.db` 形式 2）の行は処理の id・名前を持ち、端末の名前は「自動」、機器の id は空、利用者は `on_behalf_of` と同じ。同じ相関 ID は二度送らない（端末の行の ID とは別に数える）。断りは手動と同じ種類（`tagged_out`・`tag_unknown`・`hub_unavailable`・`hub_mismatch`・`record_failed`・`already_relayed`・`invalid_request`）。`hub_mismatch` を受けたら engine（A2-3）はその実行の残りを書かない。
 
 ## 5. 段階
 

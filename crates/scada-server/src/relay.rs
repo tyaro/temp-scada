@@ -50,6 +50,17 @@
 //! Tag placements and removals wait only for the write holding the gate,
 //! then go before every waiting write; no write starts while one waits.
 //! Tag operations keep their arrival order among themselves.
+//!
+//! An automation's write ([`AutomationWrite`], S10b A2-2, server-automation
+//! design §4.12) comes from inside the server and runs the same section
+//! under the same gate, with these differences: no terminal key and no
+//! user a terminal claims (the record's terminal is
+//! [`AUTOMATION_TERMINAL_NAME`], `on_behalf_of` is `自動:<name>`), no
+//! equipment (the tag-out check is by the external name alone,
+//! [`crate::tagout::Tagout::check_target`]), and the `hub_id` and Hub
+//! generation are the ones the run fixed when it started: a Hub met again
+//! since is `hub_mismatch`, refused unsent, and the engine (A2-3) writes
+//! none of the run's remaining writes.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -67,7 +78,10 @@ use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
 use crate::ids::{InstanceId, RelayId};
 use crate::relay_log::NewRow;
-use crate::tagout::{valid_field, Caller, CheckWrite, WriteCheck};
+use crate::relay_log::RelayAutomation;
+use crate::tagout::{
+    valid_field, Caller, CheckWrite, TagTerminal, WriteCheck, AUTOMATION_TERMINAL_NAME,
+};
 
 /// The Hub write timeout the server's writer is made with, the same as a
 /// terminal's write today (`scada_host::operation_write::WRITE_TIMEOUT`).
@@ -130,6 +144,40 @@ pub struct WriteRequest {
     /// the confirmation saw: a Hub met again under the same `hub_id` has
     /// another one, so an older confirmation is refused (`hub_mismatch`).
     pub hub_generation: u64,
+}
+
+/// One write of an automation's run (S10b A2-2, server-automation design
+/// §4.12), asked from inside the server by the engine (A2-3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutomationWrite {
+    /// The automation's id and name in the applied definition.
+    pub automation_id: String,
+    pub automation_name: String,
+    /// The applied definition's Project (its id and the digest the apply
+    /// was given), for the record.
+    pub project_id: String,
+    pub project_digest: String,
+    /// The external name (Hub tag) to write.
+    pub target: String,
+    pub value: WriteValue,
+    /// `<run id>:<n>`, the run's id and the write's number in it; sent to
+    /// the Hub as the correlation id. One id is never sent twice.
+    pub correlation_id: String,
+    /// The `hub_id` and Hub generation ([`HubLink::generation`]) the run
+    /// fixed when it started: the server sends nothing unless its link and
+    /// its writer's Hub still name them.
+    pub hub_id: String,
+    pub hub_generation: u64,
+}
+
+/// `on_behalf_of` of an automation's write: `自動:<name>`, cut to the
+/// Hub's limit ([`MAX_ON_BEHALF_OF_CHARS`]); control characters dropped.
+pub fn automation_on_behalf_of(name: &str) -> String {
+    format!("{AUTOMATION_TERMINAL_NAME}:{name}")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_ON_BEHALF_OF_CHARS)
+        .collect()
 }
 
 /// Whether two `hub_id`s name one Hub (S9b-5b): equal after trimming,
@@ -477,6 +525,46 @@ impl Authority {
     }
 }
 
+/// Who asked the write the section runs.
+enum Source {
+    /// A terminal, with what authorizes its user.
+    Terminal {
+        caller: Caller,
+        authority: Authority,
+    },
+    /// An automation's run (S10b A2-2).
+    Automation(RelayAutomation),
+}
+
+impl Source {
+    /// The terminal the record names: a registered one checked now (one
+    /// revoked sends nothing), or the automation's.
+    fn terminal(&self, shared: &Shared) -> Result<TagTerminal, ServerError> {
+        match self {
+            Self::Terminal { caller, .. } => shared.tag_terminal(caller),
+            Self::Automation(_) => Ok(TagTerminal {
+                id: None,
+                name: AUTOMATION_TERMINAL_NAME.to_owned(),
+            }),
+        }
+    }
+
+    /// The user's authorization; an automation has none to check.
+    async fn authorize(&self, shared: &Shared, user: &str) -> Result<(), ServerError> {
+        match self {
+            Self::Terminal { caller, authority } => authority.check(shared, caller, user).await,
+            Self::Automation(_) => Ok(()),
+        }
+    }
+
+    fn automation(&self) -> Option<&RelayAutomation> {
+        match self {
+            Self::Automation(automation) => Some(automation),
+            Self::Terminal { .. } => None,
+        }
+    }
+}
+
 pub(crate) async fn authorized_write(
     shared: Arc<Shared>,
     caller: &Caller,
@@ -487,18 +575,75 @@ pub(crate) async fn authorized_write(
     handle.check(&shared, caller, &request.user).await?;
     // Refused early, before waiting; checked again under the gate.
     shared.tag_terminal(caller)?;
+    let source = Source::Terminal {
+        caller: caller.clone(),
+        authority: handle,
+    };
+    gated(shared, request, source).await
+}
+
+/// Relays one write of an automation's run (S10b A2-2, §4.12): the same
+/// section under the same gate as a terminal's write. Refusals before any
+/// send are errors (`hub_mismatch` when the Hub is no longer the one the
+/// run fixed); a write that was sent answers with its [`WriteResult`].
+pub(crate) async fn relay_automation_write(
+    shared: Arc<Shared>,
+    write: AutomationWrite,
+) -> Result<WriteResult, ServerError> {
+    let request = automation_request(&write, shared.instance_id())?;
+    let source = Source::Automation(RelayAutomation {
+        id: write.automation_id,
+        name: write.automation_name,
+    });
+    gated(shared, request, source).await
+}
+
+/// The write an automation asks, in the form of a terminal's: no equipment,
+/// `on_behalf_of` as the user, and this start of the server.
+fn automation_request(
+    write: &AutomationWrite,
+    instance: InstanceId,
+) -> Result<WriteRequest, ServerError> {
+    for (name, value) in [
+        ("automationId", &write.automation_id),
+        ("automationName", &write.automation_name),
+        ("projectId", &write.project_id),
+        ("projectDigest", &write.project_digest),
+        ("target", &write.target),
+        ("hubId", &write.hub_id),
+    ] {
+        if valid_field(name, value)?.trim().is_empty() {
+            return Err(invalid(format!("{name} must not be blank")));
+        }
+    }
+    let request = WriteRequest {
+        project_id: write.project_id.clone(),
+        project_digest: write.project_digest.clone(),
+        equipment_id: String::new(),
+        target: write.target.clone(),
+        value: write.value.clone(),
+        correlation_id: write.correlation_id.clone(),
+        user: automation_on_behalf_of(&write.automation_name),
+        instance_id: instance,
+        hub_id: write.hub_id.clone(),
+        hub_generation: write.hub_generation,
+    };
+    valid_correlation_id(&request.correlation_id)?;
+    valid_value(&request.value)?;
+    Ok(request)
+}
+
+/// Waits for the gate and runs the section in its own task.
+async fn gated(
+    shared: Arc<Shared>,
+    request: WriteRequest,
+    source: Source,
+) -> Result<WriteResult, ServerError> {
     shared.running()?;
     let pass = shared.write_gate().enter(Turn::Write).await;
     let started = Instant::now();
     // From here the section runs to its end whatever happens to the caller.
-    let section = tokio::spawn(section(
-        Arc::clone(&shared),
-        caller.clone(),
-        request,
-        handle,
-        pass,
-        started,
-    ));
+    let section = tokio::spawn(section(Arc::clone(&shared), request, source, pass, started));
     match section.await {
         Ok(result) => result,
         Err(_) => Err(ServerError::new(
@@ -510,19 +655,19 @@ pub(crate) async fn authorized_write(
 
 async fn section(
     shared: Arc<Shared>,
-    caller: Caller,
     request: WriteRequest,
-    handle: Authority,
+    source: Source,
     pass: GatePass,
     started: Instant,
 ) -> Result<WriteResult, ServerError> {
     // The terminal is checked again under the gate: one revoked (or a core
     // stopped) while the write waited sends nothing.
     shared.running()?;
-    let terminal = shared.tag_terminal(&caller)?;
+    let terminal = source.terminal(&shared)?;
+    let automation = source.automation();
     if shared
         .lock_relay()
-        .seen(&terminal, &request.correlation_id)?
+        .seen(&terminal, &request.correlation_id, automation.is_some())?
     {
         return Err(ServerError::new(
             ErrorCode::AlreadyRelayed,
@@ -539,17 +684,22 @@ async fn section(
             terminal: &terminal,
             request: &request,
             on_behalf_of: None,
+            automation,
         };
         if let Err(error) = shared.lock_relay().insert_refused(&row, code) {
             eprintln!("scada-server: a refused write could not be recorded: {error}");
         }
     };
-    // (a) The tag-out check.
-    let check = shared.check_write(&CheckWrite {
-        project_id: request.project_id.clone(),
-        equipment_id: request.equipment_id.clone(),
-        target: request.target.clone(),
-    });
+    // (a) The tag-out check; an automation's write has no equipment and is
+    // checked by the external name alone.
+    let check = match automation {
+        Some(_) => shared.check_target(&request.target),
+        None => shared.check_write(&CheckWrite {
+            project_id: request.project_id.clone(),
+            equipment_id: request.equipment_id.clone(),
+            target: request.target.clone(),
+        }),
+    };
     match check {
         Ok(WriteCheck::Clear) => {}
         Ok(WriteCheck::TaggedOut { tag }) => {
@@ -578,12 +728,17 @@ async fn section(
         ));
     };
     // (b) The row before the send, inside the bounded section.
-    let on_behalf_of = on_behalf_of(&request.user, &terminal.name);
+    let on_behalf_of = match automation {
+        // Already `自動:<name>` within the Hub's limit.
+        Some(_) => request.user.clone(),
+        None => on_behalf_of(&request.user, &terminal.name),
+    };
     shared.lock_relay().insert_pending(&NewRow {
         id,
         terminal: &terminal,
         request: &request,
         on_behalf_of: Some(&on_behalf_of),
+        automation,
     })?;
     let delays = shared.record_delays();
     if !delays.before_send.is_zero() {
@@ -643,7 +798,7 @@ async fn section(
         }
     };
     let remaining = shared.section_bound().saturating_sub(started.elapsed());
-    match tokio::time::timeout(remaining, handle.check(&shared, &caller, &request.user)).await {
+    match tokio::time::timeout(remaining, source.authorize(&shared, &request.user)).await {
         Ok(Ok(())) => (),
         Ok(Err(error)) => return close_unsent(pass, error.code, error.message),
         Err(_) => {
@@ -738,7 +893,20 @@ fn valid_request(request: &WriteRequest) -> Result<(), ServerError> {
             return Err(invalid(format!("{name} must not be blank")));
         }
     }
-    let id = &request.correlation_id;
+    valid_correlation_id(&request.correlation_id)?;
+    let user_chars = request.user.chars().count();
+    if user_chars == 0
+        || user_chars > MAX_ON_BEHALF_OF_CHARS
+        || request.user.chars().any(char::is_control)
+    {
+        return Err(invalid(format!(
+            "user must be 1 to {MAX_ON_BEHALF_OF_CHARS} characters without control characters"
+        )));
+    }
+    valid_value(&request.value)
+}
+
+fn valid_correlation_id(id: &str) -> Result<(), ServerError> {
     let id_chars = id.chars().count();
     if id_chars == 0
         || id_chars > MAX_CORRELATION_ID_CHARS
@@ -750,16 +918,11 @@ fn valid_request(request: &WriteRequest) -> Result<(), ServerError> {
             "correlationId must be 1 to {MAX_CORRELATION_ID_CHARS} characters of A-Z a-z 0-9 . _ : -"
         )));
     }
-    let user_chars = request.user.chars().count();
-    if user_chars == 0
-        || user_chars > MAX_ON_BEHALF_OF_CHARS
-        || request.user.chars().any(char::is_control)
-    {
-        return Err(invalid(format!(
-            "user must be 1 to {MAX_ON_BEHALF_OF_CHARS} characters without control characters"
-        )));
-    }
-    if let WriteValue::Num(v) = request.value {
+    Ok(())
+}
+
+fn valid_value(value: &WriteValue) -> Result<(), ServerError> {
+    if let WriteValue::Num(v) = value {
         if !v.is_finite() {
             return Err(invalid("value must be a finite number"));
         }
@@ -808,6 +971,15 @@ mod tests {
         assert_eq!(on_behalf_of(&full, "A"), full);
         let exact = "u".repeat(125);
         assert_eq!(on_behalf_of(&exact, "A"), format!("{exact}（A）"));
+    }
+
+    #[test]
+    fn an_automations_on_behalf_of_is_cut_to_the_hubs_limit() {
+        assert_eq!(automation_on_behalf_of("充填"), "自動:充填");
+        let sent = automation_on_behalf_of(&"x".repeat(200));
+        assert_eq!(sent.chars().count(), MAX_ON_BEHALF_OF_CHARS);
+        assert!(sent.starts_with("自動:"));
+        assert_eq!(automation_on_behalf_of("a\nb"), "自動:ab");
     }
 
     #[tokio::test]

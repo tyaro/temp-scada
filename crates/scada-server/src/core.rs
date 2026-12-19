@@ -35,7 +35,8 @@ use crate::pairing::{
 };
 use crate::profile::ServerProfile;
 use crate::relay::{
-    self, GatePass, HubWriter, RecordDelays, Turn, WriteGate, WriteRequest, WriteResult, WriterSlot,
+    self, AutomationWrite, GatePass, HubWriter, RecordDelays, Turn, WriteGate, WriteRequest,
+    WriteResult, WriterSlot,
 };
 use crate::relay_log::{RelayLog, RelayRecord};
 use crate::tagout::{
@@ -408,6 +409,18 @@ impl ServerCore {
         request: WriteRequest,
     ) -> Result<WriteResult, ServerError> {
         relay::relay_write(Arc::clone(&self.shared), caller, request, None).await
+    }
+
+    /// Relays one write of an automation's run (S10b A2-2,
+    /// server-automation design §4.12) under the same gate, tag-out check
+    /// (by the external name alone) and record as a terminal's write. The
+    /// engine (A2-3) calls it; until then, tests do.
+    #[doc(hidden)]
+    pub async fn relay_automation_write(
+        &self,
+        write: AutomationWrite,
+    ) -> Result<WriteResult, ServerError> {
+        relay::relay_automation_write(Arc::clone(&self.shared), write).await
     }
 
     /// Sets the server's Hub writer (S9b-5b makes it from the server's
@@ -1543,6 +1556,10 @@ impl Shared {
     pub(crate) fn check_write(&self, request: &CheckWrite) -> Result<WriteCheck, ServerError> {
         self.open_tagout()?
             .check_write(&request.project_id, &request.equipment_id, &request.target)
+    }
+
+    pub(crate) fn check_target(&self, target: &str) -> Result<WriteCheck, ServerError> {
+        self.open_tagout()?.check_target(target)
     }
 
     pub(crate) fn tag_history(&self, limit: u32) -> Result<Vec<TagEvent>, ServerError> {

@@ -88,6 +88,9 @@ pub const MAX_TAG_HISTORY_ROWS: u32 = 1000;
 pub const UNAUTHENTICATED_USER: &str = "未ログイン";
 /// The terminal name recorded for the terminal that embeds the server.
 pub const EMBEDDED_TERMINAL_NAME: &str = "server の端末";
+/// The terminal name recorded for an automation's write (S10b A2-2): the
+/// server itself, with no terminal key and no user a terminal claims.
+pub const AUTOMATION_TERMINAL_NAME: &str = "自動";
 
 /// How the user of a tag operation was established (design
 /// `tagout-operator-identity.md` §5). A peer that sends no source is read
@@ -590,12 +593,37 @@ impl Tagout {
             (tag.project_id == project_id && tag.equipment_id == equipment_id)
                 || tag.targets.iter().any(|t| t == target)
         });
-        Ok(match tagged {
+        Ok(Self::answer(tagged))
+    }
+
+    /// Whether a write to `target` with no equipment may be sent: an
+    /// automation's write (S10b A2-2, server-automation design §4.12) is
+    /// checked by the external name alone, against the names every tag's
+    /// equipment resolved to when it was placed. `tag_unknown` unless the
+    /// tag state can be trusted; a target the definition did not resolve
+    /// is `invalid_request`, never `clear`.
+    pub(crate) fn check_target(&self, target: &str) -> Result<WriteCheck, ServerError> {
+        if valid_field("target", target)?.trim().is_empty() {
+            return Err(invalid("target must not be blank"));
+        }
+        self.usable()?;
+        if self.state != TagoutState::Ready {
+            return Err(tag_unknown(&self.state));
+        }
+        let tagged = self
+            .tags
+            .iter()
+            .find(|tag| tag.targets.iter().any(|t| t == target));
+        Ok(Self::answer(tagged))
+    }
+
+    fn answer(tagged: Option<&EquipmentTag>) -> WriteCheck {
+        match tagged {
             Some(tag) => WriteCheck::TaggedOut {
                 tag: Box::new(tag.clone()),
             },
             None => WriteCheck::Clear,
-        })
+        }
     }
 
     /// Places a tag as `user`, recording `phase` (design

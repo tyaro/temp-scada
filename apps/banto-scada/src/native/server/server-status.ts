@@ -218,6 +218,11 @@ export interface RelayRecord {
   reason?: string;
   auditId?: number;
   finishedAtMs?: number;
+  /**
+   * 自動の処理の書込み（S10b A2-2、Rust の `RelayAutomation`）。このとき
+   * `terminal.name` は「自動」、`equipmentId` は空、`user` は `onBehalfOf` と同じ。
+   */
+  automation?: { id: string; name: string };
 }
 
 /** 状態の窓に出す中継の記録の行数（host の上限も 100）。 */

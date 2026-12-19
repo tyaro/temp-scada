@@ -9,8 +9,13 @@
 //! when the store opens belongs to a run that stopped in the middle of a
 //! send: it is finished `uncertain` (`interrupted`) and never sent again.
 //!
-//! A store that cannot be opened (or whose schema is not this version) is
-//! left untouched and refuses every write with `record_failed`: no write is
+//! An automation's write (S10b A2-2, server-automation design §4.12) has
+//! its row here too, with the automation's id and name and no terminal of
+//! its own (the terminal is [`AUTOMATION_TERMINAL_NAME`]).
+//!
+//! A store that cannot be opened (or whose schema is neither this version
+//! nor version 1, which is brought up to this one when opened) is left
+//! untouched and refuses every write with `record_failed`: no write is
 //! sent without its row.
 
 use std::path::Path;
@@ -23,10 +28,14 @@ use crate::error::{ErrorCode, ServerError};
 use crate::ids::RelayId;
 use crate::relay::{RelayOutcome, WriteRequest, WriteValue, RELAY_DB_BUSY_TIMEOUT};
 use crate::tagout::TagTerminal;
+#[cfg(doc)]
+use crate::tagout::AUTOMATION_TERMINAL_NAME;
 
 /// The relay record in the profile directory.
 pub const RELAY_DB: &str = "relay.db";
-const SCHEMA_VERSION: i64 = 1;
+/// 2: the automation's columns (S10b A2-2). Version 1 is brought up to it
+/// when opened.
+const SCHEMA_VERSION: i64 = 2;
 /// The most rows one read of the record returns.
 pub const MAX_RELAY_RECORD_ROWS: u32 = 1000;
 /// The reason of a row left `pending` by a run that stopped (design §6-9).
@@ -60,6 +69,19 @@ pub struct RelayRecord {
     pub audit_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at_ms: Option<u64>,
+    /// The automation that wrote, for an automation's write (S10b A2-2);
+    /// its `equipmentId` is empty and its `user` is what was sent as
+    /// `on_behalf_of`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation: Option<RelayAutomation>,
+}
+
+/// The automation of an automation's write, as named when it wrote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelayAutomation {
+    pub id: String,
+    pub name: String,
 }
 
 /// What a row starts with.
@@ -68,6 +90,8 @@ pub(crate) struct NewRow<'a> {
     pub terminal: &'a TagTerminal,
     pub request: &'a WriteRequest,
     pub on_behalf_of: Option<&'a str>,
+    /// The automation, for an automation's write.
+    pub automation: Option<&'a RelayAutomation>,
 }
 
 #[derive(Debug)]
@@ -113,16 +137,25 @@ impl RelayLog {
         })
     }
 
-    /// Whether this terminal already asked a write with this correlation id.
+    /// Whether this terminal (or, with `automation`, any automation)
+    /// already asked a write with this correlation id. The terminal that
+    /// embeds the server and the automations both have no terminal id;
+    /// their ids never meet.
     pub(crate) fn seen(
         &self,
         terminal: &TagTerminal,
         correlation_id: &str,
+        automation: bool,
     ) -> Result<bool, ServerError> {
         self.conn()?
             .query_row(
-                "SELECT 1 FROM relay_writes WHERE terminal_id IS ?1 AND correlation_id = ?2 LIMIT 1",
-                params![terminal.id.map(|t| t.to_string()), correlation_id],
+                "SELECT 1 FROM relay_writes WHERE terminal_id IS ?1 AND correlation_id = ?2 \
+                 AND (automation_id IS NOT NULL) = ?3 LIMIT 1",
+                params![
+                    terminal.id.map(|t| t.to_string()),
+                    correlation_id,
+                    automation
+                ],
                 |_| Ok(()),
             )
             .optional()
@@ -157,8 +190,8 @@ impl RelayLog {
             .execute(
                 "INSERT INTO relay_writes (id, requested_at_ms, terminal_id, terminal, \
                  correlation_id, user, project_id, project_digest, equipment_id, target, value, \
-                 on_behalf_of, outcome, reason, finished_at_ms) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                 on_behalf_of, outcome, reason, finished_at_ms, automation_id, automation_name) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
                 params![
                     row.id.to_string(),
                     now,
@@ -175,6 +208,8 @@ impl RelayLog {
                     outcome.as_str(),
                     reason,
                     finished,
+                    row.automation.map(|a| a.id.as_str()),
+                    row.automation.map(|a| a.name.as_str()),
                 ],
             )
             .map(|_| ())
@@ -226,7 +261,8 @@ impl RelayLog {
             .prepare(
                 "SELECT seq, id, requested_at_ms, terminal, correlation_id, user, project_id, \
                  project_digest, equipment_id, target, value, on_behalf_of, outcome, reason, \
-                 audit_id, finished_at_ms FROM relay_writes ORDER BY seq DESC LIMIT ?1",
+                 audit_id, finished_at_ms, automation_id, automation_name FROM relay_writes \
+                 ORDER BY seq DESC LIMIT ?1",
             )
             .map_err(|e| corrupt("cannot read", e))?;
         let rows = statement
@@ -248,6 +284,8 @@ impl RelayLog {
                     reason: row.get(13)?,
                     audit_id: row.get(14)?,
                     finished_at_ms: row.get(15)?,
+                    automation_id: row.get(16)?,
+                    automation_name: row.get(17)?,
                 })
             })
             .map_err(|e| corrupt("cannot read", e))?;
@@ -276,6 +314,8 @@ struct StoredRow {
     reason: Option<String>,
     audit_id: Option<i64>,
     finished_at_ms: Option<i64>,
+    automation_id: Option<String>,
+    automation_name: Option<String>,
 }
 
 impl StoredRow {
@@ -298,6 +338,11 @@ impl StoredRow {
             reason: self.reason,
             audit_id: self.audit_id,
             finished_at_ms: self.finished_at_ms.map(|v| u64::try_from(v).unwrap_or(0)),
+            automation: match (self.automation_id, self.automation_name) {
+                (Some(id), Some(name)) => Some(RelayAutomation { id, name }),
+                (None, None) => None,
+                _ => return Err(bad_row()),
+            },
         })
     }
 }
@@ -332,6 +377,10 @@ fn open_file(dir: &Path) -> Result<Connection, ServerError> {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(|e| corrupt("cannot read", e))?;
+    if version == 1 {
+        upgrade_from_1(&conn)?;
+        return Ok(conn);
+    }
     if version != SCHEMA_VERSION {
         return Err(ServerError::new(
             ErrorCode::ProfileCorrupt,
@@ -350,6 +399,21 @@ fn finish_interrupted(conn: &Connection) -> Result<(), ServerError> {
     )
     .map_err(|e| record_failed(&e))?;
     Ok(())
+}
+
+/// Version 1 has no automation's columns: every row of it is a terminal's.
+fn upgrade_from_1(conn: &Connection) -> Result<(), ServerError> {
+    conn.execute_batch(&format!(
+        "BEGIN;
+         ALTER TABLE relay_writes ADD COLUMN automation_id TEXT;
+         ALTER TABLE relay_writes ADD COLUMN automation_name TEXT;
+         PRAGMA user_version = {SCHEMA_VERSION};
+         COMMIT;"
+    ))
+    .map_err(|e| {
+        let _ = conn.execute_batch("ROLLBACK;");
+        ServerError::storage("cannot bring the relay record up to this version", e)
+    })
 }
 
 fn create_schema(conn: &Connection) -> Result<(), ServerError> {
@@ -372,7 +436,9 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
              outcome TEXT NOT NULL,
              reason TEXT,
              audit_id INTEGER,
-             finished_at_ms INTEGER
+             finished_at_ms INTEGER,
+             automation_id TEXT,
+             automation_name TEXT
          );
          CREATE INDEX relay_writes_correlation ON relay_writes (terminal_id, correlation_id);
          PRAGMA user_version = {SCHEMA_VERSION};
@@ -468,6 +534,7 @@ mod tests {
             terminal: &terminal,
             request: &request,
             on_behalf_of: Some("op（here）"),
+            automation: None,
         })
         .unwrap();
         assert_eq!(log.records(10).unwrap()[0].outcome, RelayOutcome::Pending);
@@ -484,8 +551,74 @@ mod tests {
         assert!(log
             .finish(id, RelayOutcome::Accepted, None, Some(1))
             .is_err());
-        assert!(log.seen(&terminal, "r1").unwrap());
-        assert!(!log.seen(&terminal, "r2").unwrap());
+        assert!(log.seen(&terminal, "r1", false).unwrap());
+        assert!(!log.seen(&terminal, "r2", false).unwrap());
+    }
+
+    #[test]
+    fn an_automations_id_and_the_embedded_terminals_never_meet() {
+        // Both have no terminal id (S10b A2-2).
+        let dir = Dir::new();
+        let log = RelayLog::open(&dir.0);
+        let (terminal, request) = (here(), request("run-1:1"));
+        let automation = RelayAutomation {
+            id: "a1".into(),
+            name: "充填".into(),
+        };
+        log.insert_refused(
+            &NewRow {
+                id: RelayId::generate(),
+                terminal: &terminal,
+                request: &request,
+                on_behalf_of: None,
+                automation: Some(&automation),
+            },
+            ErrorCode::TaggedOut,
+        )
+        .unwrap();
+        assert!(log.seen(&terminal, "run-1:1", true).unwrap());
+        assert!(!log.seen(&terminal, "run-1:1", false).unwrap());
+        let rows = log.records(10).unwrap();
+        assert_eq!(rows[0].automation.as_ref(), Some(&automation));
+    }
+
+    #[test]
+    fn a_version_1_record_is_brought_up_with_its_rows() {
+        let dir = Dir::new();
+        let conn = Connection::open(dir.0.join(RELAY_DB)).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE relay_writes (
+                 seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
+                 requested_at_ms INTEGER NOT NULL, terminal_id TEXT, terminal TEXT NOT NULL,
+                 correlation_id TEXT NOT NULL, user TEXT NOT NULL, project_id TEXT NOT NULL,
+                 project_digest TEXT NOT NULL, equipment_id TEXT NOT NULL, target TEXT NOT NULL,
+                 value TEXT NOT NULL, on_behalf_of TEXT, outcome TEXT NOT NULL, reason TEXT,
+                 audit_id INTEGER, finished_at_ms INTEGER);
+             CREATE INDEX relay_writes_correlation ON relay_writes (terminal_id, correlation_id);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO relay_writes (id, requested_at_ms, terminal, correlation_id, user, \
+             project_id, project_digest, equipment_id, target, value, outcome) \
+             VALUES (?1, 1, '{\"name\":\"here\"}', 'r1', 'op', 'p', 'd', 'e1', 'T1', '1', 'pending')",
+            params![RelayId::generate().to_string()],
+        )
+        .unwrap();
+        drop(conn);
+
+        let log = RelayLog::open(&dir.0);
+        let rows = log.records(10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].automation, None);
+        assert_eq!(rows[0].outcome, RelayOutcome::Uncertain);
+        assert!(log.seen(&here(), "r1", false).unwrap());
+        drop(log);
+        let conn = Connection::open(dir.0.join(RELAY_DB)).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
     }
 
     #[test]
@@ -495,7 +628,7 @@ mod tests {
         conn.execute_batch("PRAGMA user_version = 99;").unwrap();
         drop(conn);
         let log = RelayLog::open(&dir.0);
-        let error = log.seen(&here(), "r1").unwrap_err();
+        let error = log.seen(&here(), "r1", false).unwrap_err();
         assert_eq!(error.code, ErrorCode::RecordFailed);
         let conn = Connection::open(dir.0.join(RELAY_DB)).unwrap();
         let version: i64 = conn

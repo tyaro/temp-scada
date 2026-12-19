@@ -187,17 +187,18 @@ pub use pairing_client::{
 pub use pairing_keys::{short_id, NewRegistration, PairingStorage, KEY_NOTE_FILE};
 pub use profile::{default_profile_dir, ServerProfile, SERVICE_FILE};
 pub use relay::{
-    on_behalf_of, same_hub_id, HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter,
-    RelayOutcome, RestHubWriter, StatusClient, WriteRequest, WriteResult, WriteValue,
-    HUB_WRITE_TIMEOUT, MAX_CORRELATION_ID_CHARS, MAX_ON_BEHALF_OF_CHARS, RELAY_DB_BUSY_TIMEOUT,
-    SECTION_TIMEOUT, WRITE_SECTION_BOUND,
+    automation_on_behalf_of, on_behalf_of, same_hub_id, AutomationWrite, HubAnswer, HubIdFuture,
+    HubWrite, HubWriteFuture, HubWriter, RelayOutcome, RestHubWriter, StatusClient, WriteRequest,
+    WriteResult, WriteValue, HUB_WRITE_TIMEOUT, MAX_CORRELATION_ID_CHARS, MAX_ON_BEHALF_OF_CHARS,
+    RELAY_DB_BUSY_TIMEOUT, SECTION_TIMEOUT, WRITE_SECTION_BOUND,
 };
-pub use relay_log::{RelayRecord, INTERRUPTED, MAX_RELAY_RECORD_ROWS, RELAY_DB};
+pub use relay_log::{RelayAutomation, RelayRecord, INTERRUPTED, MAX_RELAY_RECORD_ROWS, RELAY_DB};
 pub use tagout::{
     Caller, CheckWrite, EquipmentTag, PlaceTag, ReconcileCause, RemoveTag, TagEvent, TagEventKind,
-    TagList, TagTerminal, TagUser, TagUserSource, TagoutState, WriteCheck, EMBEDDED_TERMINAL_NAME,
-    MAX_TAG_FIELD_CHARS, MAX_TAG_HISTORY_ROWS, MAX_TAG_REASON_CHARS, MAX_TAG_TARGETS, TAGOUT_DB,
-    TAGOUT_RESTORE_MARKER, TAGOUT_REVISION_FILE, UNAUTHENTICATED_USER,
+    TagList, TagTerminal, TagUser, TagUserSource, TagoutState, WriteCheck,
+    AUTOMATION_TERMINAL_NAME, EMBEDDED_TERMINAL_NAME, MAX_TAG_FIELD_CHARS, MAX_TAG_HISTORY_ROWS,
+    MAX_TAG_REASON_CHARS, MAX_TAG_TARGETS, TAGOUT_DB, TAGOUT_RESTORE_MARKER, TAGOUT_REVISION_FILE,
+    UNAUTHENTICATED_USER,
 };
 pub use tagout_access::{may_operate, ClaimedUser, TagOperator, TagTurn, TAG_CHECK_BOUND};
 pub use terminal_client::{TerminalAlarms, TerminalClient, TerminalValues};
