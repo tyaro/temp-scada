@@ -1,3 +1,4 @@
+import { savedProject as expectedSavedProject } from "./helpers/project-files";
 import { fileCommand } from "./helpers/designer";
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
@@ -16,7 +17,7 @@ test("sample renders, downloads, reloads, and invalid import preserves current s
   await fileCommand(page, "Project を保存");
   const download = await downloadPromise;
   const downloaded = await readFile((await download.path())!, "utf8");
-  expect(JSON.parse(downloaded)).toEqual(sample);
+  expect(JSON.parse(downloaded)).toEqual(expectedSavedProject(sample));
   await page.getByLabel("Project を開く", { exact: true }).setInputFiles({
     name: "saved.json",
     mimeType: "application/json",

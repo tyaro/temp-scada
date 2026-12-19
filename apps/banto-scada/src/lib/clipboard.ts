@@ -329,6 +329,7 @@ export function copyObjectSnapshot(
     objects: screen.objects.map(detachNavTarget),
   }));
   const fragment: Project = {
+    ...(project.localization ? { localization: project.localization } : {}),
     manifest: { ...project.manifest },
     assets: project.assets.filter((asset) => dependencies.assets.has(asset.id)),
     screens: [

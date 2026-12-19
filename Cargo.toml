@@ -4,7 +4,7 @@ members = ["crates/scada-model", "crates/scada-runtime", "crates/scada-historian
 exclude = ["apps/banto-scada/src-tauri"]
 
 [workspace.package]
-version = "0.37.0"
+version = "0.38.0"
 edition = "2021"
 license = "MIT"
 publish = false

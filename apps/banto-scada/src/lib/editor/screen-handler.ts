@@ -1,3 +1,4 @@
+import { setScreenTranslation } from "../screen-localization";
 import type { Project, Screen } from "../project";
 import { operatorFrameRole } from "../operator-frame";
 import { projectScreenReferences } from "../screen-references";
@@ -52,6 +53,8 @@ export function applyScreenCommand(
     return "finish";
   }
   if (command.type === "update-screen") {
+    if (command.translatedName !== undefined)
+      setScreenTranslation(next, screen, command.translatedName);
     if (command.background !== undefined)
       Object.assign(screen, { background: command.background });
     if (command.lineHops === false) delete (screen as Screen).lineHops;

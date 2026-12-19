@@ -301,3 +301,32 @@ it("sets, switches and clears the line hop style from the screen form", () => {
   );
   expect(kept.screens[0].lineHops).toBe("cut");
 });
+
+it("stores an optional second screen name, and clears a blank translation", () => {
+  const old = fresh(),
+    screen = old.screens[0];
+  const command = {
+    type: "update-screen" as const,
+    screenId: screen.id,
+    name: screen.name,
+    width: screen.width,
+    height: screen.height,
+    translatedName: "Control room",
+  };
+  const translated = applyCommand(old, command, "edit");
+  expect(translated.localization).toEqual({
+    defaultLocale: "ja",
+    locales: ["ja", "en"],
+  });
+  expect(
+    parseProject(serializeProject(translated)).screens[0].nameTranslations,
+  ).toEqual({ en: "Control room" });
+  expect(old.screens[0].nameTranslations).toBeUndefined();
+  expect(
+    applyCommand(translated, { ...command, translatedName: "\u0085　" }, "edit")
+      .screens[0].nameTranslations,
+  ).toBeUndefined();
+  expect(() =>
+    parseProject(JSON.stringify({ ...translated, manifest: old.manifest })),
+  ).toThrow();
+});

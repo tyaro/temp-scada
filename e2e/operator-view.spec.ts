@@ -224,3 +224,22 @@ test("operator preview switches fixed labels without changing the project screen
   ).toBeVisible();
   await expect(region.getByTestId("operator-current")).toHaveText(projectName!);
 });
+
+test("the operator preview displays the translated screen name and returns to its original", async ({
+  page,
+}) => {
+  const project = operatorProject();
+  project.manifest.schemaVersion = project.manifest.minRuntimeVersion =
+    "0.38.0";
+  project.localization = { defaultLocale: "ja", locales: ["ja", "en"] };
+  project.screens[0].nameTranslations = { en: "Control room" };
+  await open(page, project);
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  const current = page.getByTestId("operator-current");
+  await expect(current).toHaveText(project.screens[0].name);
+  await page.getByLabel("表示言語").selectOption("en");
+  await expect(current).toHaveText("Control room");
+  await expect(current).toHaveAttribute("lang", "en");
+  await page.getByLabel("Display language").selectOption("ja");
+  await expect(current).toHaveText(project.screens[0].name);
+});

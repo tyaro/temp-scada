@@ -8,7 +8,7 @@ import { AssetStore, sha256 } from "./image-assets";
 import { createProject } from "./new-project";
 import { applyCommand, newId } from "./editor";
 import { readProjectFile, writeProjectPackage } from "./project-package";
-import { parseProject } from "./project";
+import { currentProject, parseProject } from "./project";
 const png = Uint8Array.from(
   atob(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jVhEAAAAASUVORK5CYII=",
@@ -40,6 +40,26 @@ it("keeps the portable Symbol image example aligned with its current Project and
   const result = await readProjectFile(new Blob([new Uint8Array(bytes)]));
   try {
     expect(result.project).toEqual(symbolImage);
+    const updated = currentProject(result.project);
+    updated.localization = { defaultLocale: "ja", locales: ["ja", "en"] };
+    updated.screens = updated.screens.map((screen) => ({
+      ...screen,
+      nameTranslations: { en: "Plant" },
+    }));
+    const copy = await readProjectFile(
+      await writeProjectPackage(updated, result.store),
+    );
+    try {
+      expect(copy.project).toEqual(updated);
+      expect(
+        await copy.store.blob(symbolImage.assets[0].sha256).arrayBuffer(),
+      ).toEqual(
+        await result.store.blob(symbolImage.assets[0].sha256).arrayBuffer(),
+      );
+      expect(result.project.manifest.schemaVersion).toBe("0.37.0");
+    } finally {
+      copy.store.dispose();
+    }
     expect(
       new Uint8Array(
         await result.store.blob(symbolImage.assets[0].sha256).arrayBuffer(),

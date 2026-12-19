@@ -2241,7 +2241,7 @@ dependencies = [
 
 [[package]]
 name = "scada-alarm"
-version = "0.37.0"
+version = "0.38.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2249,7 +2249,7 @@ dependencies = [
 
 [[package]]
 name = "scada-historian"
-version = "0.37.0"
+version = "0.38.0"
 dependencies = [
  "jsonschema",
  "rusqlite",
@@ -2262,7 +2262,7 @@ dependencies = [
 
 [[package]]
 name = "scada-host"
-version = "0.37.0"
+version = "0.38.0"
 dependencies = [
  "axum",
  "banto-admin-services",
@@ -2278,6 +2278,7 @@ dependencies = [
  "keyring",
  "rcgen",
  "reqwest",
+ "same-file",
  "scada-alarm",
  "scada-historian",
  "scada-model",
@@ -2298,7 +2299,7 @@ dependencies = [
 
 [[package]]
 name = "scada-model"
-version = "0.37.0"
+version = "0.38.0"
 dependencies = [
  "jsonschema",
  "serde",
@@ -2308,7 +2309,7 @@ dependencies = [
 
 [[package]]
 name = "scada-runtime"
-version = "0.37.0"
+version = "0.38.0"
 dependencies = [
  "banto-tagclient",
  "futures-util",
@@ -2324,14 +2325,14 @@ dependencies = [
 
 [[package]]
 name = "scada-scenario"
-version = "0.37.0"
+version = "0.38.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "scada-server"
-version = "0.37.0"
+version = "0.38.0"
 dependencies = [
  "axum",
  "banto-tagclient",

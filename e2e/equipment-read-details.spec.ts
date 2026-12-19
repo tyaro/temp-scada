@@ -1,3 +1,4 @@
+import { savedProject as expectedSavedProject } from "./helpers/project-files";
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import sample from "../examples/symbol-slots.project.json" with { type: "json" };
@@ -94,7 +95,7 @@ for (const theme of ["light", "dark"] as const) {
     const saved = JSON.parse(
       await readFile((await (await downloading).path())!, "utf8"),
     );
-    expect(saved).toEqual(sample);
+    expect(saved).toEqual(expectedSavedProject(sample));
     await page.getByRole("button", { name: "編集", exact: true }).click();
     await expect(page.locator("[data-preview-popup]")).toHaveCount(0);
     // Same-ID file replacement also starts a new transient window generation.

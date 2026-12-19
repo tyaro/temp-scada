@@ -1,3 +1,4 @@
+import { savedProject as expectedSavedProject } from "./helpers/project-files";
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -277,7 +278,7 @@ test("the portable example opens with native decode and saves the declared Proje
     },
     [...bytes],
   );
-  expect(result.project).toEqual(sample);
+  expect(result.project).toEqual(expectedSavedProject(sample));
   expect(result.bytes).toEqual([...original]);
 });
 

@@ -137,7 +137,7 @@ pub async fn project_save<R: Runtime>(
     };
     let (header, content) = unframe::<SaveRequest>(body).ok_or("invalid_request")?;
     alarm::authorize(&auth).await?;
-    let target = match header.save_as {
+    let target = match header.save_as || header.preserve_original {
         true => None,
         false => files.0.target(header.file_id, header.format),
     };
@@ -150,6 +150,9 @@ pub async fn project_save<R: Runtime>(
     };
     // Checked again before the write: the dialog may have stayed open.
     alarm::authorize(&auth).await?;
+    if header.preserve_original {
+        files.0.check_copy_target(header.file_id, &path)?;
+    }
     let saved = files
         .0
         .write(&path, header.format, content)

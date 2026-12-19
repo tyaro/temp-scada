@@ -1,3 +1,4 @@
+import { savedProject as expectedSavedProject } from "./helpers/project-files";
 // #331 D2・D3: 左右の幅は dock の divider が持ち、左右は px で保つ（sideWidthUnit="px"）。
 // 配置は確定のたびに自動で保存し（scada.designer.dock-layout）、次に開いたときに使う。
 // 旧キー panel-widths は読まない。ここでは divider の操作が入力・Project・履歴・表示の
@@ -96,7 +97,7 @@ test("dragging dock dividers preserves drafts, Project and history", async ({
   const original = JSON.parse(
     await readFile("examples/minimal.project.json", "utf8"),
   );
-  expect(saved).toEqual(original);
+  expect(saved).toEqual(expectedSavedProject(original));
 });
 
 for (const zoom of [0.25, 1, 4])

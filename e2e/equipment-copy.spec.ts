@@ -1,3 +1,4 @@
+import { savedProject } from "./helpers/project-files";
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import sample from "../examples/symbol-slots.project.json" with { type: "json" };
@@ -87,7 +88,7 @@ for (const theme of ["light", "dark"] as const) {
     expect(await save(page)).toEqual({
       ...project,
       manifest: {
-        ...project.manifest,
+        ...savedProject(project).manifest,
         projectRevision: project.manifest.projectRevision + 2,
       },
     });
@@ -156,7 +157,7 @@ test("copy registration protects source drafts, cancellation and unsaved candida
   expect(saved).toEqual({
     ...project,
     manifest: {
-      ...project.manifest,
+      ...savedProject(project).manifest,
       projectRevision: project.manifest.projectRevision + 1,
     },
   });

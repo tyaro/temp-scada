@@ -1,3 +1,4 @@
+import { savedProject as expectedSavedProject } from "./helpers/project-files";
 import { test, expect, type Page } from "@playwright/test";
 import sample from "../examples/trend.project.json" with { type: "json" };
 import { chooseTheme, mainCanvas } from "./helpers/designer";
@@ -219,7 +220,7 @@ for (const theme of ["light", "dark"] as const)
     await close(page);
     expect(
       JSON.parse((await downloadBytes(await downloadProject(page))).toString()),
-    ).toEqual(project);
+    ).toEqual(expectedSavedProject(project));
   });
 for (const [label, patch, message] of [
   [

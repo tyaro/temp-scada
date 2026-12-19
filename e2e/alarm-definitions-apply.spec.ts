@@ -1,3 +1,4 @@
+import { savedProject } from "./helpers/project-files";
 import { test, expect, type Page } from "@playwright/test";
 import sample from "../examples/process.project.json" with { type: "json" };
 import { openAlarmDefinitions } from "./helpers/designer";
@@ -20,7 +21,7 @@ async function applyEntry(page: Page) {
     const injected = `
       const { serverAlarmFeed, alarmSourceWatch } = await import("/src/lib/server-alarm-feed.ts");
       const { alarmDefinitionsApplyPort } = await import("/src/lib/alarm-definitions-apply.ts");
-      const project = ${JSON.stringify(JSON.stringify(sample))};
+      const project = ${JSON.stringify(JSON.stringify(savedProject(sample)))};
       const pump = ${JSON.stringify(PUMP)};
       const handlers = new Map();
       const state = {

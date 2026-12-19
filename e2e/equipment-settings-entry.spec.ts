@@ -1,3 +1,4 @@
+import { savedProject as expectedSavedProject } from "./helpers/project-files";
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import sample from "../examples/symbol-slots.project.json" with { type: "json" };
@@ -76,7 +77,7 @@ for (const theme of ["light", "dark"] as const)
     await fileCommand(page, "Project を保存");
     expect(
       JSON.parse(await readFile((await (await pending).path())!, "utf8")),
-    ).toEqual(project);
+    ).toEqual(expectedSavedProject(project));
   });
 // 離れたら確定: 未適用の関連付けは確認なしで適用され、適用後の機器を読み直す
 test("settings entry rereads the equipment after applying the pending association", async ({

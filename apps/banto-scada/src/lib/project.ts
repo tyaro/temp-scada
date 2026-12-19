@@ -515,7 +515,9 @@ export interface GeometricGroup {
  * `"cut"` は弧を描かず、下の線（またがれる線）を交差点の前後で切る。仕様: docs/design/graphics/line-hop.md
  */
 export type LineHopStyle = "arc" | "cut";
+export type ProjectLocale = "ja" | "en";
 export interface Screen {
+  nameTranslations?: Partial<Record<ProjectLocale, string>>;
   groups: GeometricGroup[];
   backgroundImage?: BackgroundImage;
   folders: LayerFolder[];
@@ -544,6 +546,7 @@ export interface OperatorFrame {
   footerScreenId?: string;
 }
 export interface Project {
+  localization?: { defaultLocale: ProjectLocale; locales: ProjectLocale[] };
   operatorFrame?: OperatorFrame;
   /** 警報の定義。仕様: docs/design/runtime/alarm-stage3-design.md §3 */
   alarms?: AlarmSettings;
@@ -556,14 +559,26 @@ export interface Project {
   assets: ImageAsset[];
   manifest: {
     product: "banto-scada";
-    schemaVersion: "0.37.0";
+    schemaVersion: "0.37.0" | "0.38.0";
     projectId: string;
     projectRevision: number;
-    minRuntimeVersion: "0.37.0";
+    minRuntimeVersion: "0.37.0" | "0.38.0";
     name: string;
   };
   screens: Screen[];
   symbols: SymbolDefinition[];
+}
+/** Prepare a copy for the current editor without mutating the source document. */
+export function currentProject(project: Project): Project {
+  if (project.manifest.schemaVersion === "0.38.0") return project;
+  return {
+    ...project,
+    manifest: {
+      ...project.manifest,
+      schemaVersion: "0.38.0",
+      minRuntimeVersion: "0.38.0",
+    },
+  };
 }
 const validate = generatedValidate as ValidateFunction<Project>;
 export function parseProject(json: string): Project {

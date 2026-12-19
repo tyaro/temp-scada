@@ -1,3 +1,4 @@
+import { savedProject } from "./helpers/project-files";
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import sample from "../examples/state-text-color.project.json" with { type: "json" };
@@ -122,7 +123,7 @@ for (const theme of ["light", "dark"] as const)
     const saved = JSON.parse(
       await readFile((await (await downloading).path())!, "utf8"),
     );
-    expect(saved).toEqual(payload);
+    expect(saved).toEqual(savedProject(payload));
     // A replacement with the same IDs removes old detail rows and old role counts.
     await page.getByLabel("Project を開く", { exact: true }).setInputFiles({
       name: "replacement.json",

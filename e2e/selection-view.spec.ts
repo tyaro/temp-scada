@@ -1,3 +1,4 @@
+import { savedProject as expectedSavedProject } from "./helpers/project-files";
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import minimal from "../examples/minimal.project.json" with { type: "json" };
@@ -125,7 +126,7 @@ for (const theme of ["light", "dark"] as const)
     await expect(
       page.getByRole("button", { name: "元に戻す", exact: true }),
     ).toBeDisabled();
-    expect(await exported(page)).toEqual(project);
+    expect(await exported(page)).toEqual(expectedSavedProject(project));
     const before = await state(page);
     await row(page, ids[1]).click();
     expect(await state(page)).toEqual(before);
@@ -251,7 +252,7 @@ test("clipping happens per placement and notifies without changing selected IDs 
   );
   for (const id of ids.slice(0, 2))
     await expect(row(page, id)).toHaveAttribute("aria-pressed", "true");
-  expect(await exported(page)).toEqual(project);
+  expect(await exported(page)).toEqual(expectedSavedProject(project));
 });
 for (const theme of ["light", "dark"] as const)
   test(`selection view fits narrow panels and shared definitions in ${theme}`, async ({

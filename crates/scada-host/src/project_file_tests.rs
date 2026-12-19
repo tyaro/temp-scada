@@ -186,6 +186,7 @@ fn a_frame_round_trips_and_a_cut_frame_is_refused() {
             format: ProjectFormat::Package,
             name: "A".into(),
             save_as: false,
+            preserve_original: false,
         }
     );
     assert_eq!(body, b"PKbody");
@@ -243,4 +244,31 @@ fn nothing_is_done_for_a_file_that_is_being_saved_or_was_since() {
         });
         other.unwrap().join().unwrap();
     });
+}
+
+#[test]
+fn migration_copy_preserves_the_original_and_its_aliases() {
+    let dir = temp_dir("migration");
+    let files = ProjectFiles::default();
+    for (name, content) in [
+        ("old.json", &b"{}"[..]),
+        ("old.bantoscada", &b"PKsource"[..]),
+    ] {
+        let original = dir.join(name);
+        std::fs::write(&original, content).unwrap();
+        let id = Some(files.read(&original).unwrap().file_id);
+        let alias = dir.join(format!("alias-{name}"));
+        std::fs::hard_link(&original, &alias).unwrap();
+        for target in [&original, &alias] {
+            assert_eq!(
+                files.check_copy_target(id, target),
+                Err("original_project".into())
+            );
+        }
+        files
+            .check_copy_target(id, &dir.join(format!("new-{name}")))
+            .unwrap();
+        assert_eq!(std::fs::read(original).unwrap(), content);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

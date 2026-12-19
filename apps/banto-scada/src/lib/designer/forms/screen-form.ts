@@ -20,6 +20,9 @@ export function screenFormCommand(
       : {
           type: "update-screen" as const,
           screenId: context.screenId,
+          ...(typeof data.get("translatedName") === "string"
+            ? { translatedName: String(data.get("translatedName")) }
+            : {}),
           background: String(data.get("background")),
           lineHops: lineHopsValue(data.get("lineHops")),
         }),

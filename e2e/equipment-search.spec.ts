@@ -1,3 +1,4 @@
+import { savedProject } from "./helpers/project-files";
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import sample from "../examples/symbol-slots.project.json" with { type: "json" };
@@ -86,7 +87,7 @@ test("equipment search and bounded pages preserve the current draft and never en
       e.code === "FAN-053" ? { ...e, name: "未適用の名前" } : e,
     ),
     manifest: {
-      ...project.manifest,
+      ...savedProject(project).manifest,
       projectRevision: project.manifest.projectRevision + 1,
     },
   });

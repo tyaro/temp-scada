@@ -1,6 +1,7 @@
 {
   "type": "object",
   "properties": {
+    "localization": {},
     "manifest": {
       "type": "object",
       "properties": {
@@ -8,7 +9,7 @@
           "const": "banto-scada"
         },
         "schemaVersion": {
-          "const": "0.37.0"
+          "enum": ["0.37.0", "0.38.0"]
         },
         "projectId": {
           "$ref": "#/$defs/id"
@@ -19,7 +20,7 @@
           "maximum": 9007199254740991
         },
         "minRuntimeVersion": {
-          "const": "0.37.0"
+          "enum": ["0.37.0", "0.38.0"]
         },
         "name": {
           "type": "string",
@@ -52,6 +53,7 @@
             "minLength": 1,
             "maxLength": 200
           },
+          "nameTranslations": {},
           "width": {
             "type": "number",
             "exclusiveMinimum": 0
@@ -2980,5 +2982,65 @@
       ],
       "additionalProperties": false
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "manifest": {
+            "type": "object",
+            "properties": {
+              "schemaVersion": {
+                "const": "0.37.0"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "manifest": {
+            "type": "object",
+            "properties": {
+              "minRuntimeVersion": {
+                "const": "0.37.0"
+              }
+            }
+          },
+          "localization": false,
+          "screens": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nameTranslations": false
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "allOf": [
+          {
+            "type": "object",
+            "properties": {
+              "manifest": {
+                "type": "object",
+                "properties": {
+                  "minRuntimeVersion": {
+                    "const": "0.38.0"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "$ref": "urn:banto:scada:project-localization"
+          }
+        ]
+      }
+    }
+  ]
 }

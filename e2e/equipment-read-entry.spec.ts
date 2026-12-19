@@ -1,3 +1,4 @@
+import { savedProject as expectedSavedProject } from "./helpers/project-files";
 import { test, expect, type Page } from "@playwright/test";
 import sample from "../examples/symbol-slots.project.json" with { type: "json" };
 import { selectPanel, fileCommand } from "./helpers/designer";
@@ -47,7 +48,7 @@ test("locked Symbol opens its committed equipment without changing Project or ad
   await expect(
     page.getByRole("button", { name: "機器一覧", exact: true }),
   ).toBeFocused();
-  expect(await saved(page)).toEqual(project);
+  expect(await saved(page)).toEqual(expectedSavedProject(project));
   await page.getByRole("button", { name: "編集", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "元に戻す", exact: true }),

@@ -1,3 +1,4 @@
+import { setScreenTranslation } from "../screen-localization";
 import { frameScreenIds } from "../operator-frame";
 import { remapConnections } from "../connections";
 import {
@@ -71,6 +72,16 @@ export function applyPasteCommand(
     if (live) screenReferences.set(source.id, live.id);
     else {
       const copy = renewOwnerIds(JSON.parse(JSON.stringify(source)) as Screen);
+      const sourceLocale = fragment.project.localization?.defaultLocale ?? "ja";
+      const targetLocale = next.localization?.defaultLocale ?? "ja";
+      if (sourceLocale !== targetLocale) {
+        copy.name = source.nameTranslations?.[targetLocale] ?? source.name;
+        setScreenTranslation(next, copy, source.name);
+      } else {
+        const other = sourceLocale === "ja" ? "en" : "ja";
+        const translation = source.nameTranslations?.[other];
+        if (translation) setScreenTranslation(next, copy, translation);
+      }
       importedScreens.push(copy);
       screenReferences.set(source.id, copy.id);
     }
