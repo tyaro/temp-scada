@@ -66,7 +66,6 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -526,10 +525,11 @@ impl Authority {
     }
 }
 
-/// Set by the automations' engine to give a write up while it waits: the
-/// answer to a request that fell meanwhile must not reach the PLC, which
-/// may raise the next one (S10b A2-4, server-automation design §4.9).
-pub(crate) type Withdrawn = Arc<AtomicBool>;
+/// Asked last before the send: why the write is given up after all. The
+/// answer to a request that fell while it waited must not reach the PLC,
+/// which may raise the next one, nor one to a request no longer known to be
+/// on (S10b A2-4, server-automation design §4.9).
+pub(crate) type GivenUp = Arc<dyn Fn() -> Option<ErrorCode> + Send + Sync>;
 
 /// Who asked the write the section runs.
 enum Source {
@@ -539,7 +539,7 @@ enum Source {
         authority: Authority,
     },
     /// An automation's run (S10b A2-2), and whether its write is given up.
-    Automation(RelayAutomation, Option<Withdrawn>),
+    Automation(RelayAutomation, Option<GivenUp>),
 }
 
 impl Source {
@@ -570,10 +570,10 @@ impl Source {
         }
     }
 
-    fn withdrawn(&self) -> bool {
+    fn given_up(&self) -> Option<ErrorCode> {
         match self {
-            Self::Automation(_, Some(withdrawn)) => withdrawn.load(Ordering::SeqCst),
-            _ => false,
+            Self::Automation(_, Some(given_up)) => given_up(),
+            _ => None,
         }
     }
 }
@@ -599,18 +599,18 @@ pub(crate) async fn authorized_write(
 /// section under the same gate as a terminal's write. Refusals before any
 /// send are errors (`hub_mismatch` when the Hub is no longer the one the
 /// run fixed); a write that was sent answers with its [`WriteResult`].
-/// `withdrawn` is looked at last before the send (`request_withdrawn`).
+/// `given_up` is asked last before the send.
 pub(crate) async fn relay_automation_write(
     shared: Arc<Shared>,
     write: AutomationWrite,
-    withdrawn: Option<Withdrawn>,
+    given_up: Option<GivenUp>,
 ) -> Result<WriteResult, ServerError> {
     let request = automation_request(&write, shared.instance_id())?;
     let automation = RelayAutomation {
         id: write.automation_id,
         name: write.automation_name,
     };
-    let source = Source::Automation(automation, withdrawn);
+    let source = Source::Automation(automation, given_up);
     gated(shared, request, source).await
 }
 
@@ -830,11 +830,12 @@ async fn section(
     {
         return mismatch(pass);
     }
-    if source.withdrawn() {
+    if let Some(code) = source.given_up() {
         return close_unsent(
             pass,
-            ErrorCode::RequestWithdrawn,
-            "the request this write answers fell; the write was not sent".into(),
+            code,
+            "the request this write answers fell, or is not known to be on; the write was not sent"
+                .into(),
         );
     }
     // (d) The Hub request, until its answer or the bound. No request starts

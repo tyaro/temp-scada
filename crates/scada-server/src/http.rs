@@ -222,6 +222,7 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         | ErrorCode::AlreadyRelayed
         | ErrorCode::HubMismatch
         | ErrorCode::RequestWithdrawn
+        | ErrorCode::RequestUnknown
         | ErrorCode::HubChanged
         | ErrorCode::ProjectChanged => StatusCode::CONFLICT,
         ErrorCode::UnknownEquipment | ErrorCode::PairingUnknown => StatusCode::NOT_FOUND,

@@ -116,6 +116,9 @@ fn a_ledger_of_form_1_is_brought_up_and_its_requests_must_be_seen_off() {
     conn.execute_batch(
         "DROP TABLE zero_first;
          ALTER TABLE executions DROP COLUMN request_late_at_ms;
+         ALTER TABLE executions DROP COLUMN request_fell_at_ms;
+         ALTER TABLE executions DROP COLUMN code_accepted;
+         ALTER TABLE executions DROP COLUMN put_off;
          ALTER TABLE runs DROP COLUMN request_late_at_ms;
          PRAGMA user_version = 1;",
     )

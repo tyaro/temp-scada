@@ -13,6 +13,9 @@
 //!   waiting in the relay, as the PLC may raise the next request.
 //! - The engine decides only once it has read every state published, so a
 //!   fall it has not read yet is not missed.
+//! - The fall is stored when seen, so the next server keeps to it too.
+//! - A result is sent only while the request is known to be on; one put off
+//!   in the relay was not sent and waits again.
 //! - The result is written once. Only a bit that may be on is cleared.
 
 use std::collections::HashMap;
@@ -33,7 +36,7 @@ use crate::automation::signal::Signal;
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
 use crate::hub_read::HubReadRequest;
-use crate::relay::{AutomationWrite, RelayOutcome, Withdrawn, WriteValue};
+use crate::relay::{AutomationWrite, GivenUp, RelayOutcome, WriteValue};
 use crate::values::{self, TapView};
 
 /// The reason of a clean-up whose bit was still on when read back.
@@ -58,6 +61,33 @@ mod error_code {
     pub(super) const HUB: i32 = 5;
 }
 
+/// What the engine saw of a request, for the write that waits in the relay.
+#[derive(Debug, Default)]
+struct Seen {
+    fell: AtomicBool,
+    on: AtomicBool,
+}
+
+impl Seen {
+    /// Why the result is not sent now. The state published last is looked
+    /// at too: the engine may not have read it yet. What an off there means
+    /// is the engine's to say (it may be older than what it saw).
+    fn given_up(&self, shared: &Shared, request: &str) -> Option<ErrorCode> {
+        if self.fell.load(Ordering::SeqCst) {
+            return Some(ErrorCode::RequestWithdrawn);
+        }
+        let view = values::latest(shared);
+        let on = self.on.load(Ordering::SeqCst)
+            && view.source().is_some()
+            && view
+                .entry(request)
+                .filter(|entry| entry.q == ValueQuality::Good)
+                .and_then(|entry| entry.v)
+                .is_some_and(|v| v != 0.0);
+        (!on).then_some(ErrorCode::RequestUnknown)
+    }
+}
+
 /// One open execution, as the engine keeps it.
 #[derive(Debug)]
 pub(super) struct Open {
@@ -65,8 +95,10 @@ pub(super) struct Open {
     // The definition the request was taken under.
     origin: Arc<Definition>,
     signal: Signal,
-    // The request was seen off since it was taken.
-    fell: Withdrawn,
+    // Whether the request is on, and was seen off since it was taken.
+    seen: Arc<Seen>,
+    // Not before this, after the fall could not be stored.
+    fell_wait: Option<Instant>,
     // A task works on it.
     busy: bool,
     // Not before this, after a change that could not be stored.
@@ -109,11 +141,16 @@ impl Open {
     }
 
     fn found(row: OpenExecution, origin: Arc<Definition>, signal: Signal) -> Self {
+        let seen = Seen {
+            fell: AtomicBool::new(row.request_fell_at_ms.is_some()),
+            on: AtomicBool::new(signal.is_on() == Some(true)),
+        };
         Self {
             row,
             origin,
             signal,
-            fell: Arc::new(AtomicBool::new(false)),
+            seen: Arc::new(seen),
+            fell_wait: None,
             busy: false,
             wait: None,
             waiting: None,
@@ -122,10 +159,22 @@ impl Open {
 
     pub(super) fn forget(&mut self) {
         self.signal.forget();
+        self.seen.on.store(false, Ordering::SeqCst);
     }
 
     fn fell(&self) -> bool {
-        self.fell.load(Ordering::SeqCst)
+        self.seen.fell.load(Ordering::SeqCst)
+    }
+
+    /// Whether the fall is still to be stored. From `clearing` on the state
+    /// says it.
+    fn fall_unstored(&self) -> bool {
+        self.fell()
+            && self.row.request_fell_at_ms.is_none()
+            && !matches!(
+                self.row.state,
+                ExecutionState::Clearing | ExecutionState::ClearFailed
+            )
     }
 
     /// The bit that tells the result; none for a failure without `ng`.
@@ -215,18 +264,48 @@ impl Engine {
     pub(super) fn follow_open(&mut self, view: &TapView, switched: bool) {
         for (request, open) in &mut self.open {
             open.signal.follow(view.entry(request), switched);
-            if open.signal.is_on() == Some(false) && on_hub(view.link(), &open.row.hub_id) {
-                open.fell.store(true, Ordering::SeqCst);
+            let on = open.signal.is_on();
+            if on == Some(false) && on_hub(view.link(), &open.row.hub_id) {
+                open.seen.fell.store(true, Ordering::SeqCst);
+            }
+            open.seen.on.store(on == Some(true), Ordering::SeqCst);
+        }
+        self.store_falls();
+    }
+
+    /// Stores the falls seen, also of executions a task works on.
+    fn store_falls(&mut self) {
+        let now = Instant::now();
+        for (request, open) in &mut self.open {
+            if !open.fall_unstored() || open.fell_wait.is_some_and(|until| now < until) {
+                continue;
+            }
+            let ledger = self.shared.automation.lock();
+            match ledger.note_request_fell(request, &open.row.run_id) {
+                Ok(()) => {
+                    open.row.request_fell_at_ms = Some(now_ms());
+                    open.fell_wait = None;
+                }
+                Err(error) => {
+                    eprintln!("scada-server: the fall of {request} was not stored: {error}");
+                    open.fell_wait = Some(now + STORE_RETRY);
+                }
             }
         }
     }
 
     /// When something of an open execution is due.
     pub(super) fn rows_due(&self) -> Option<Instant> {
+        let falls = self
+            .open
+            .values()
+            .filter(|open| open.fall_unstored())
+            .filter_map(|open| open.fell_wait);
         self.open
             .values()
             .filter(|open| !open.busy)
             .filter_map(|open| open.wait.or_else(|| open.late_at()))
+            .chain(falls)
             .min()
     }
 
@@ -234,6 +313,7 @@ impl Engine {
     /// that wait for one closed. Not while states are unread: a fall may be
     /// among them.
     pub(super) fn advance(&mut self) {
+        self.store_falls();
         if self.tap.as_ref().is_some_and(|tap| !tap.is_drained()) {
             return;
         }
@@ -403,12 +483,15 @@ impl Engine {
         let (outcome, code) = if done {
             (RunOutcome::Succeeded, None)
         } else {
-            (RunOutcome::Failed, open.row.tags.error_code.clone())
+            let code = open.row.tags.error_code.clone();
+            (RunOutcome::Failed, code.filter(|_| !open.row.code_accepted))
         };
         let bit = open.bit(outcome).map(str::to_owned);
         let task = self.step_task(open, link);
-        let fell = Arc::clone(&open.fell);
-        self.spawn(request, task.answer(code, bit, fell));
+        let (seen, shared) = (Arc::clone(&open.seen), Arc::clone(&self.shared));
+        let tag = request.to_owned();
+        let given_up: GivenUp = Arc::new(move || seen.given_up(&shared, &tag));
+        self.spawn(request, task.answer(code, bit, given_up));
     }
 
     /// Steps 4 and 5: clears the bit that may be on and reads both back, in
@@ -502,28 +585,37 @@ struct StepTask {
 impl StepTask {
     /// Step 2 of §4.9: `sending` is stored, then `errorCode` and the bit are
     /// written, each once, then the answer is stored. A code that was not
-    /// accepted is not followed by `ng`: the PLC would read another one.
-    async fn answer(
-        self,
-        code: Option<String>,
-        bit: Option<String>,
-        withdrawn: Withdrawn,
-    ) -> StepEnd {
+    /// accepted is not followed by `ng`: the PLC would read another one. While
+    /// the request is not known to be on, what is left is put off.
+    async fn answer(self, code: Option<String>, bit: Option<String>, given_up: GivenUp) -> StepEnd {
         if !self.store(ResultWrite::Sending, None) {
             return StepEnd::NotStored;
         }
         let run = &self.row.run_id;
         let number = WriteValue::Num(error_code_of(self.row.reason.as_deref()).into());
+        // The relay takes a correlation id once, also of a write put off.
+        let again = match self.row.put_off {
+            0 => String::new(),
+            n => format!("-{n}"),
+        };
         let writes = [
-            (code, number, format!("{run}:2")),
-            (bit, WriteValue::Bool(true), format!("{run}:3")),
+            (code, number, format!("{run}:2{again}")),
+            (bit, WriteValue::Bool(true), format!("{run}:3{again}")),
         ];
+        let mut code_accepted = self.row.code_accepted;
         let mut answer = (ResultWrite::Accepted, None);
         for (target, value, correlation_id) in writes {
             let Some(target) = target else { continue };
-            let withdrawn = Some(Arc::clone(&withdrawn));
-            answer = match self.write(target, value, correlation_id, withdrawn).await {
-                Ok(()) => continue,
+            let is_code = matches!(value, WriteValue::Num(_));
+            let given_up = Some(Arc::clone(&given_up));
+            answer = match self.write(target, value, correlation_id, given_up).await {
+                Ok(()) => {
+                    code_accepted |= is_code;
+                    continue;
+                }
+                Err(Unwritten::Unsent(reason)) if reason == ErrorCode::RequestUnknown.as_str() => {
+                    return self.put_off(code_accepted);
+                }
                 Err(Unwritten::Unsent(reason) | Unwritten::Rejected(reason)) => {
                     (ResultWrite::Rejected, Some(reason))
                 }
@@ -534,6 +626,19 @@ impl StepTask {
         // Left `sending` when it is not stored: the PLC may have it.
         self.store(answer.0, answer.1.as_deref());
         StepEnd::Stored
+    }
+
+    fn put_off(&self, code_accepted: bool) -> StepEnd {
+        let (request, run) = (&self.row.tags.request, &self.row.run_id);
+        let ledger = self.shared.automation.lock();
+        match ledger.put_result_off(request, run, code_accepted) {
+            Ok(()) => StepEnd::Stored,
+            Err(error) => {
+                // Left `sending`: not answered any more.
+                eprintln!("scada-server: the answer of the run {run} was not put off: {error}");
+                StepEnd::NotStored
+            }
+        }
     }
 
     fn store(&self, write: ResultWrite, reason: Option<&str>) -> bool {
@@ -616,7 +721,7 @@ impl StepTask {
         target: String,
         value: WriteValue,
         correlation_id: String,
-        withdrawn: Option<Withdrawn>,
+        given_up: Option<GivenUp>,
     ) -> Result<(), Unwritten> {
         if !self.shared.automation.may_execute() {
             return Err(Unwritten::Unsent(NOT_EXECUTING.into()));
@@ -633,7 +738,7 @@ impl StepTask {
             hub_generation: self.link.generation,
         };
         let shared = Arc::clone(&self.shared);
-        match crate::relay::relay_automation_write(shared, write, withdrawn).await {
+        match crate::relay::relay_automation_write(shared, write, given_up).await {
             Ok(result) => {
                 let reason = result.reason.unwrap_or_default();
                 match result.outcome {

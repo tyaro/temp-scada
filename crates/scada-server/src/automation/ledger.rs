@@ -193,6 +193,16 @@ pub struct OpenExecution {
     /// (§4.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_late_at_ms: Option<u64>,
+    /// When the request was seen off before the clean-up began: the result
+    /// is not given any more, also not by the next server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_fell_at_ms: Option<u64>,
+    /// `errorCode` was accepted and `ng` put off.
+    #[serde(default)]
+    pub code_accepted: bool,
+    /// How often the result was put off before it was sent.
+    #[serde(default)]
+    pub put_off: u32,
 }
 
 /// How a run ended (§4.8).
@@ -567,6 +577,9 @@ impl Ledger {
             updated_at_ms: now,
             reason: None,
             request_late_at_ms: None,
+            request_fell_at_ms: None,
+            code_accepted: false,
+            put_off: 0,
         })
     }
 
@@ -646,6 +659,52 @@ impl Ledger {
         )
         .map_err(|e| record_failed(&e))?;
         tx.commit().map_err(|e| record_failed(&e))
+    }
+
+    /// Notes that the request was seen off, whatever the execution is doing:
+    /// a server that stops before `clearing` is stored must not let the next
+    /// one give the result to the next request.
+    pub(crate) fn note_request_fell(&self, request: &str, run_id: &str) -> Result<(), ServerError> {
+        let changed = self
+            .conn()?
+            .execute(
+                "UPDATE executions SET \
+                 request_fell_at_ms = COALESCE(request_fell_at_ms, ?1) \
+                 WHERE request_tag = ?2 AND run_id = ?3",
+                params![ms(now_ms()), request, run_id],
+            )
+            .map_err(|e| record_failed(&e))?;
+        if changed == 1 {
+            Ok(())
+        } else {
+            Err(wrong_state(request))
+        }
+    }
+
+    /// From `sending` back to `unsent`: the result bit was certainly not
+    /// sent, as the request was not known to be on. `code_accepted` says
+    /// `errorCode` was written, which is not written again.
+    pub(crate) fn put_result_off(
+        &self,
+        request: &str,
+        run_id: &str,
+        code_accepted: bool,
+    ) -> Result<(), ServerError> {
+        let changed = self
+            .conn()?
+            .execute(
+                "UPDATE executions SET result_write = 'unsent', code_accepted = ?1, \
+                 put_off = put_off + 1, updated_at_ms = ?2 \
+                 WHERE request_tag = ?3 AND run_id = ?4 AND state IN ('done', 'ng') \
+                 AND result_write = 'sending'",
+                params![code_accepted, ms(now_ms()), request, run_id],
+            )
+            .map_err(|e| record_failed(&e))?;
+        if changed == 1 {
+            Ok(())
+        } else {
+            Err(wrong_state(request))
+        }
     }
 
     /// Step 2 of §4.9: `sending` just before the result bit is written,
@@ -999,7 +1058,8 @@ impl Ledger {
 
 const EXECUTION_COLUMNS: &str = "SELECT request_tag, run_id, automation_id, automation_name, \
     revision, hub_id, done_tag, ng_tag, error_code_tag, state, result_write, started_at_ms, \
-    updated_at_ms, reason, request_late_at_ms FROM executions";
+    updated_at_ms, reason, request_late_at_ms, request_fell_at_ms, code_accepted, put_off \
+    FROM executions";
 
 fn execution_of(row: &Row<'_>) -> rusqlite::Result<Result<OpenExecution, ServerError>> {
     let state: String = row.get(9)?;
@@ -1028,6 +1088,9 @@ fn execution_of(row: &Row<'_>) -> rusqlite::Result<Result<OpenExecution, ServerE
         updated_at_ms: unsigned(row.get(12)?),
         reason: row.get(13)?,
         request_late_at_ms: row.get::<_, Option<i64>>(14)?.map(unsigned),
+        request_fell_at_ms: row.get::<_, Option<i64>>(15)?.map(unsigned),
+        code_accepted: row.get(16)?,
+        put_off: row.get(17)?,
     }))
 }
 
@@ -1250,7 +1313,7 @@ fn open_file(dir: &Path) -> Result<Connection, ServerError> {
     Ok(conn)
 }
 
-/// Form 1 (A2-1) had no `zero_first` nor `request_late_at_ms`; it never had
+/// Form 1 (A2-1) had no `zero_first` nor the columns added here; it never had
 /// an open execution (nothing ran with a handshake). What the definition in
 /// effect may already have on is not known, so each of its requests must be
 /// seen off first.
@@ -1258,6 +1321,9 @@ fn upgrade_from_1(conn: &Connection) -> Result<(), ServerError> {
     conn.execute_batch(&format!(
         "BEGIN IMMEDIATE;
          ALTER TABLE executions ADD COLUMN request_late_at_ms INTEGER;
+         ALTER TABLE executions ADD COLUMN request_fell_at_ms INTEGER;
+         ALTER TABLE executions ADD COLUMN code_accepted INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE executions ADD COLUMN put_off INTEGER NOT NULL DEFAULT 0;
          ALTER TABLE runs ADD COLUMN request_late_at_ms INTEGER;
          CREATE TABLE zero_first (request_tag TEXT PRIMARY KEY);
          INSERT OR IGNORE INTO zero_first (request_tag)
@@ -1301,7 +1367,10 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
              started_at_ms INTEGER NOT NULL,
              updated_at_ms INTEGER NOT NULL,
              reason TEXT,
-             request_late_at_ms INTEGER
+             request_late_at_ms INTEGER,
+             request_fell_at_ms INTEGER,
+             code_accepted INTEGER NOT NULL DEFAULT 0,
+             put_off INTEGER NOT NULL DEFAULT 0
          );
          CREATE TABLE runs (
              seq INTEGER PRIMARY KEY AUTOINCREMENT,

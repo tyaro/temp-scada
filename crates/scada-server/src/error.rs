@@ -92,6 +92,9 @@ pub enum ErrorCode {
     /// sent: the request it answers fell while the write waited (S10b A2-4,
     /// server-automation design §4.9).
     RequestWithdrawn,
+    /// The same, put off: whether the request is still on was not known when
+    /// the write was to be sent.
+    RequestUnknown,
     /// The server cannot reach the Hub it reads: refused, out of reach or
     /// not within 5 s (PR-R1, §7.1 の 9).
     HubUnreachable,
@@ -237,6 +240,7 @@ impl ErrorCode {
             Self::SectionTimeout => "section_timeout",
             Self::HubMismatch => "hub_mismatch",
             Self::RequestWithdrawn => "request_withdrawn",
+            Self::RequestUnknown => "request_unknown",
             Self::HubUnreachable => "hub_unreachable",
             Self::HubKeyInvalid => "hub_key_invalid",
             Self::HubUnsupported => "hub_unsupported",

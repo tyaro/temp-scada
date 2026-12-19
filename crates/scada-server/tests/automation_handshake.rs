@@ -642,6 +642,97 @@ async fn the_result_of_a_request_that_fell_is_not_given_to_the_next() {
     assert_eq!(refused.reason.as_deref(), Some("request_withdrawn"));
 }
 
+/// The server stops after the result is stored and before the clean-up is:
+/// the PLC, which gave up, has raised the next request meanwhile.
+#[tokio::test(start_paused = true)]
+async fn a_fall_seen_is_kept_by_the_next_server() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running(&profile, &plant).await;
+    let _held = plant.hold("T1", true);
+    plant.set("REQ", 1.0).await;
+    plant.set("REQ", 0.0).await;
+    plant.set("REQ", 1.0).await;
+    assert_eq!(state(&core), Some((ExecutionState::Running, None)));
+    assert!(open(&core).unwrap().request_fell_at_ms.is_some());
+    core.stop();
+    assert_eq!(plant.writes(), ["T1=3"]);
+    let db = rusqlite::Connection::open(profile.path().join(AUTOMATION_DB)).unwrap();
+    db.execute_batch(
+        "UPDATE executions SET state = 'done', result_write = 'unsent';
+         UPDATE runs SET outcome = 'succeeded';",
+    )
+    .unwrap();
+    drop(db);
+
+    let permits = plant.hold("T1", true);
+    let core = plant.start(&profile);
+    resubscribed().await;
+    // The second request runs; nothing is answered until it has ended.
+    assert_eq!(plant.writes(), ["T1=3"]);
+    assert_eq!(runs(&core).len(), 2);
+    assert_eq!(runs(&core)[0].close_note, Some(CloseNote::Cleared));
+    permits.add_permits(1);
+    settle().await;
+    assert_eq!(plant.writes(), ["DONE=1"]);
+}
+
+/// The request gets a bad quality while the answer waits in the relay, the
+/// Hub still connected: put off, and sent once it is known to be on.
+#[tokio::test(start_paused = true)]
+async fn an_answer_in_the_relay_waits_while_the_request_is_not_known() {
+    for (fails, restarted) in [(false, false), (true, false), (true, true)] {
+        let name = format!("fails {fails}, restarted {restarted}");
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let mut core = running(&profile, &plant).await;
+        if fails {
+            let mut answers = plant.answers.lock().unwrap();
+            answers.insert(("T1", true), rejected());
+        }
+        let acting = plant.hold("T1", true);
+        plant.set("REQ", 1.0).await;
+        let send = Arc::new(Semaphore::new(0));
+        *plant.hold_send.lock().unwrap() = Some(Arc::clone(&send));
+        acting.add_permits(1);
+        settle().await;
+        if fails {
+            // `errorCode` goes out; `ng` is the one that waits.
+            send.add_permits(1);
+            settle().await;
+            assert_eq!(plant.writes(), ["T1=3", "ERR=3"], "{name}");
+        } else {
+            assert_eq!(plant.writes(), ["T1=3"], "{name}");
+        }
+        plant.reader.set_bad("REQ", true);
+        plant.set("REQ", 1.0).await;
+        send.add_permits(1);
+        settle().await;
+        assert_eq!(plant.writes(), Vec::<String>::new(), "{name}");
+        let refused = &core.write_records(1).unwrap()[0];
+        assert_eq!(refused.reason.as_deref(), Some("request_unknown"), "{name}");
+        let row = open(&core).unwrap();
+        assert_eq!(row.result_write, Some(ResultWrite::Unsent), "{name}");
+        assert_eq!((row.code_accepted, row.put_off), (fails, 1), "{name}");
+
+        plant.hold_send.lock().unwrap().take();
+        if restarted {
+            core = restart(core, &profile, &plant).await;
+            assert_eq!(plant.writes(), Vec::<String>::new(), "{name}");
+        }
+        plant.reader.set_bad("REQ", false);
+        plant.set("REQ", 1.0).await;
+        let (bit, off) = if fails {
+            ("NG=1", "NG=0")
+        } else {
+            ("DONE=1", "DONE=0")
+        };
+        assert_eq!(plant.writes(), [bit], "{name}");
+        plant.set("REQ", 0.0).await;
+        assert_eq!(plant.writes(), [off], "{name}");
+        assert_eq!(state(&core), None, "{name}");
+        assert_eq!(runs(&core).len(), 1, "{name}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_lost_hub_is_waited_for() {
     let (profile, plant) = (TempProfile::new(), Plant::new());
@@ -926,6 +1017,45 @@ async fn an_answer_is_not_begun_before_every_state_is_read() {
     assert_eq!(plant.writes(), ["T1=3", "T2=5"]);
     // Not even begun.
     assert_eq!(core.write_records(10).unwrap().len(), 2);
+}
+
+/// The same once the answer waits in the relay: the state published last
+/// counts there, read by the engine or not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_is_not_sent_on_a_state_the_engine_has_not_read() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.start(&profile);
+    let other = json!({
+        "id": A2, "name": "処理2", "enabled": true,
+        "trigger": { "kind": "risingEdge", "tag": "REQ2" },
+        "action": { "kind": "write", "target": "T2", "value": { "constant": 5 } },
+    });
+    apply_only(&core, &json!([automation(), other])).await;
+    until("subscribed", || !plant.reader.subscribed().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let permits = plant.hold("T1", true);
+    plant.put("REQ", 1.0);
+    until("acting", || plant.calls.lock().unwrap().len() == 1).await;
+    let send = Arc::new(Semaphore::new(0));
+    *plant.hold_send.lock().unwrap() = Some(Arc::clone(&send));
+    permits.add_permits(1);
+    let sending = Some((ExecutionState::Done, Some(ResultWrite::Sending)));
+    until("sending", || state(&core) == sending).await;
+    let (asked, release) = hold_engine(&core);
+    plant.put("REQ2", 1.0);
+    until("held", || asked.load(Ordering::SeqCst)).await;
+    plant.put("REQ", 0.0);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    plant.hold_send.lock().unwrap().take();
+    send.add_permits(1);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    release.send(()).unwrap();
+    until("closed", || state(&core).is_none()).await;
+    until("the other ran", || {
+        runs(&core).len() == 2 && runs(&core)[1].outcome == RunOutcome::Succeeded
+    })
+    .await;
+    assert_eq!(plant.writes(), ["T1=3", "T2=5"]);
 }
 
 /// On the real clock and several threads, as the engine is held in one: an
