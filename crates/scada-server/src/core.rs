@@ -273,6 +273,7 @@ impl ServerCore {
         });
         // Without a runtime here, the mirror starts at its first use.
         drop(shared.alarm_mirror());
+        crate::automation::start(&shared);
         Ok(Self {
             shared,
             lock: Some(lock),
@@ -414,7 +415,7 @@ impl ServerCore {
     /// Relays one write of an automation's run (S10b A2-2,
     /// server-automation design §4.12) under the same gate, tag-out check
     /// (by the external name alone) and record as a terminal's write. The
-    /// engine (A2-3) calls it; until then, tests do.
+    /// engine calls the same inside the server; this entry is the tests'.
     #[doc(hidden)]
     pub async fn relay_automation_write(
         &self,
@@ -439,6 +440,7 @@ impl ServerCore {
     /// answers the Hub queries `hub_no_reader`.
     pub fn set_hub_reader(&self, reader: Option<Arc<dyn HubReader>>) {
         hub_read::set_reader(&self.shared, reader);
+        crate::automation::start(&self.shared);
     }
 
     /// `GET /api/v1/hub/catalog` of the server's terminal.
@@ -486,6 +488,33 @@ impl ServerCore {
     /// The stopped automations (§4.10).
     pub fn stopped_automations(&self) -> Result<Vec<StoppedAutomation>, ServerError> {
         self.shared.automation.lock().stopped()
+    }
+
+    /// Stops an automation of the definition in effect for `user`, whom
+    /// the host checked with `as_admin` (S10b A2-3, §4 の 13): no trigger
+    /// of it is taken until it is resumed; its run in progress ends by
+    /// itself. The stop is kept across restarts and applies.
+    pub fn stop_automation(
+        &self,
+        automation_id: &str,
+        user: &str,
+    ) -> Result<StoppedAutomation, ServerError> {
+        crate::automation::stop(&self.shared, automation_id, user)
+    }
+
+    /// Resumes a stopped automation (the host checked the user with
+    /// `as_admin`); `false` when it was not stopped. A trigger tag already
+    /// on does not start it, and the starts of the last minute still count
+    /// against its limit.
+    pub fn resume_automation(&self, automation_id: &str) -> Result<bool, ServerError> {
+        crate::automation::resume(&self.shared, automation_id)
+    }
+
+    /// Replaces the check whether this server executes the automations
+    /// (§4.11; tests, and the Hub's redundancy later).
+    #[doc(hidden)]
+    pub fn set_execution_lease(&self, lease: Arc<dyn crate::ExecutionLease>) {
+        self.shared.automation.set_lease(lease);
     }
 
     /// Follows the applied revision (0 before the first apply).

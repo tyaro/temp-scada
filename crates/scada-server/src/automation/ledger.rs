@@ -31,6 +31,8 @@ pub const AUTOMATION_DB: &str = "automation.db";
 const SCHEMA_VERSION: i64 = 1;
 /// How long one statement waits for a lock of the ledger.
 pub const AUTOMATION_DB_BUSY_TIMEOUT: Duration = Duration::from_secs(2);
+/// The reason of a run the server stopped in the middle of.
+pub const RUN_INTERRUPTED: &str = "interrupted";
 /// The window the starts of an automation are counted in (§4.10).
 pub const START_WINDOW_MS: u64 = 60_000;
 /// The most rows one read of the run record returns.
@@ -1026,7 +1028,21 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
     let conn = open_file(dir)?;
     conn.busy_timeout(AUTOMATION_DB_BUSY_TIMEOUT)
         .map_err(|e| record_failed(&e))?;
+    finish_interrupted(&conn)?;
     Ok(conn)
+}
+
+/// Finishes the runs a stopped server left `running`: what they wrote is
+/// not known. A run of an open execution is left to the recovery of §4.9
+/// (A2-4).
+fn finish_interrupted(conn: &Connection) -> Result<(), ServerError> {
+    conn.execute(
+        "UPDATE runs SET outcome = 'uncertain', reason = ?1, finished_at_ms = ?2 \
+         WHERE outcome = 'running' AND id NOT IN (SELECT run_id FROM executions)",
+        params![RUN_INTERRUPTED, ms(now_ms())],
+    )
+    .map(|_| ())
+    .map_err(|e| record_failed(&e))
 }
 
 fn open_file(dir: &Path) -> Result<Connection, ServerError> {

@@ -36,6 +36,9 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "=0.10.9"
+# S10b A2-3: the server's local time of a daily timer (`automation/schedule.rs`).
+# The version banto-core already locks.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The validity dates of the browser certificates (`browser_tls.rs`); rcgen's type.
 time = { version = "0.3", default-features = false, features = ["std"] }
 tokio.workspace = true
@@ -52,4 +55,4 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Network
 windows = { version = "0.62", features = ["Win32_Networking_NetworkListManager", "Win32_System_Com"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
