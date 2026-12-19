@@ -92,7 +92,7 @@ test("draws a hop where pipes cross, optionally cutting the crossed pipe, and sa
 
   // 保存往復: 形を文字列で保存し、開き直しても描く。
   const project = await save(page);
-  expect(project.manifest.schemaVersion).toBe("0.37.0");
+  expect(project.manifest.schemaVersion).toBe("0.38.0");
   expect(project.screens[0].lineHops).toBe("cut");
   await page.getByLabel("Project を開く", { exact: true }).setInputFiles({
     name: "line-hop.json",

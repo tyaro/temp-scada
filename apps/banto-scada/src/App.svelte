@@ -3151,6 +3151,22 @@
           maxlength="200"
         /></label
       >
+      {#if !activeDefinition && "background" in screen}
+        {@const otherLocale =
+          project.localization?.defaultLocale === "en" ? "ja" : "en"}
+        <label class="banto-field banto-field--stacked"
+          ><span class="banto-field-label"
+            >画面名の翻訳（{otherLocale === "en" ? "英語" : "日本語"}）</span
+          >
+          <input
+            class="banto-field-control"
+            name="translatedName"
+            lang={otherLocale}
+            value={screen.nameTranslations?.[otherLocale] ?? ""}
+            maxlength="200"
+          />
+        </label>
+      {/if}
       <label class="banto-field banto-field--stacked"
         ><span class="banto-field-label"
           >{activeDefinition ? "定義の幅" : "画面の幅"}</span
@@ -3285,6 +3301,11 @@
           label={saveLabel}
         />
       </div>
+      {#if projectFiles.preserveOriginal}
+        <small title="旧 Runtime では元ファイルを開いてください。"
+          >0.38.0 へ別名保存</small
+        >
+      {/if}
       <span class="draft-state" aria-live="polite"
         >{drafts.dirty
           ? `未適用の入力あり · ${drafts.count} フォーム`
@@ -4245,7 +4266,7 @@
   title="操作ガイド・アプリ情報"
   onclose={() => (helpOpen = false)}
 >
-  <p>SCADA Designer 0.37.0 · Banto 基盤のローカル工程図エディタ</p>
+  <p>SCADA Designer 0.38.0 · Banto 基盤のローカル工程図エディタ</p>
   <p>
     左で画面・部品を選び、図形をクリックして右のプロパティで編集します。未適用の入力は「変更を適用」で確定し、Project
     JSON を保存してください。

@@ -154,6 +154,7 @@ export type ScreenCommand =
     }
   | {
       type: "update-screen";
+      translatedName?: string;
       background?: string;
       /** 交差のまたぎの形。false はまたがない（`lineHops` を消す）。省略は変えない。 */
       lineHops?: LineHopStyle | false;

@@ -2,7 +2,7 @@ import { untrack } from "svelte";
 import { downloadBlob } from "../../download";
 import { AssetStore } from "../../image-assets";
 import { readProjectFile, writeProjectPackage } from "../../project-package";
-import { serializeProject, type Project } from "../../project";
+import { currentProject, serializeProject, type Project } from "../../project";
 import { projectContent } from "../../save-state";
 import { createProject } from "../../new-project";
 import {
@@ -59,6 +59,8 @@ export function createProjectFilesController(host: ProjectFilesHost) {
   let fileId = $state<number | null>(null);
   /** 保存・読込のたびに進む（同じファイルへ保存し直したときも、警報サーバーの節が読み直す）。 */
   let fileSaves = $state(0);
+  let preserveOriginal = $state(false);
+  const browserFileNames = new WeakMap<AssetStore, string>();
   let adoptingFileId: number | null = null;
   let projectChanged = $derived(projectContent(host.project) !== baseline);
   // A pending file candidate is replaced as a unit; keep its Project unproxied
@@ -103,7 +105,10 @@ export function createProjectFilesController(host: ProjectFilesHost) {
   ) {
     adoptingFileId = nextFileId;
     try {
-      host.adopt(next, source, store);
+      const upgrading =
+        source === "file" && next.manifest.schemaVersion !== "0.38.0";
+      host.adopt(currentProject(next), source, store);
+      preserveOriginal = upgrading;
     } finally {
       adoptingFileId = null;
     }
@@ -195,6 +200,7 @@ export function createProjectFilesController(host: ProjectFilesHost) {
         next.store.dispose();
         return;
       }
+      browserFileNames.set(next.store, file.name);
       requestReplacement(next.project, "file", generation, next.store);
     } catch (e) {
       if (!current()) return;
@@ -465,19 +471,26 @@ export function createProjectFilesController(host: ProjectFilesHost) {
     const snapshot = host.project,
       generation = host.generation,
       store = host.store;
+    const originalId = fileId,
+      migrating = preserveOriginal;
+    const output = currentProject(snapshot);
     exportingName = snapshot.manifest.name;
     exporting = true;
     try {
       const packaged = snapshot.assets.length > 0;
       const blob = packaged
-        ? await writeProjectPackage(snapshot, store)
-        : new Blob([serializeProject(snapshot)], { type: "application/json" });
+        ? await writeProjectPackage(output, store)
+        : new Blob([serializeProject(output)], { type: "application/json" });
+      if (generation !== host.generation) return;
       if (host.fileService) {
         const saved = await host.fileService.save({
-          fileId: generation === host.generation ? fileId : null,
+          fileId: originalId,
           format: packaged ? "package" : "json",
-          name: snapshot.manifest.name,
-          saveAs: asNew,
+          name: migrating
+            ? snapshot.manifest.name + "-0.38"
+            : snapshot.manifest.name,
+          saveAs: asNew || migrating,
+          ...(migrating ? { preserveOriginal: true } : {}),
           content: new Uint8Array(await blob.arrayBuffer()),
         });
         if (!saved) {
@@ -486,6 +499,7 @@ export function createProjectFilesController(host: ProjectFilesHost) {
         }
         if (generation === host.generation) {
           fileId = saved.fileId;
+          preserveOriginal = false;
           fileSaves += 1;
           baseline = projectContent(snapshot);
           baselineSource = "saved";
@@ -499,7 +513,14 @@ export function createProjectFilesController(host: ProjectFilesHost) {
         await reportAlarmApply(saved.apply, saved.fileId, "save");
         return;
       }
-      downloadBlob(blob, packaged ? "project.bantoscada" : "project.json");
+      const extension = packaged ? ".bantoscada" : ".json";
+      const fileName = "project" + extension;
+      const conflictsWithSource =
+        migrating && browserFileNames.get(store)?.toLowerCase() === fileName;
+      downloadBlob(
+        blob,
+        conflictsWithSource ? "project-0.38" + extension : fileName,
+      );
       if (generation === host.generation) {
         baseline = projectContent(snapshot);
         baselineSource = "download";
@@ -524,6 +545,9 @@ export function createProjectFilesController(host: ProjectFilesHost) {
   }
 
   return {
+    get preserveOriginal() {
+      return preserveOriginal;
+    },
     get busy() {
       return busy;
     },
@@ -558,6 +582,7 @@ export function createProjectFilesController(host: ProjectFilesHost) {
       baselineSource = source;
       lastExport = null;
       fileId = adoptingFileId;
+      preserveOriginal = false;
       fileSaves += 1;
       host.alarmRefresh?.();
     },

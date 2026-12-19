@@ -52,6 +52,7 @@ export interface SaveProjectFileRequest {
   readonly name: string;
   /** Always ask where to save. */
   readonly saveAs: boolean;
+  readonly preserveOriginal?: boolean;
   readonly content: Uint8Array;
 }
 
@@ -201,6 +202,8 @@ export function projectFileReasonText(reason: string): string {
       return "ファイルまたはフォルダが見つかりません。";
     case "permission_denied":
       return "ファイルへのアクセスが拒否されました。";
+    case "original_project":
+      return "旧版の Project を保持するため、元ファイルと異なる保存先を選んでください。";
     case "format_mismatch":
     case "invalid_request":
       return "保存の要求が不正です。";

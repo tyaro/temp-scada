@@ -45,6 +45,7 @@ test("screen CRUD, history fallback and multiple-screen file round-trip", async 
   await button("やり直す").click();
   await screens.getByRole("button", { name: "画面 2", exact: true }).click();
   await page.getByLabel("画面名", { exact: true }).fill("洗浄工程");
+  await page.getByLabel("画面名の翻訳（英語）").fill("Wash station");
   await page.getByLabel("画面の幅", { exact: true }).fill("1200");
   await page.getByLabel("画面の高さ", { exact: true }).fill("700");
   await button("画面設定を適用").click();
@@ -93,6 +94,8 @@ test("screen CRUD, history fallback and multiple-screen file round-trip", async 
   const saved = JSON.parse(json);
   expect(saved.screens).toHaveLength(3);
   expect(saved.symbols).toHaveLength(1);
+  expect(saved.screens[1].nameTranslations).toEqual({ en: "Wash station" });
+  expect(saved.screens[2].nameTranslations).toEqual({ en: "Wash station" });
   expect(saved.screens[1].objects[0].id).not.toBe(
     saved.screens[2].objects[0].id,
   );

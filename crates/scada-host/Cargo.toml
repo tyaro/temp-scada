@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+same-file = "1"
 base64 = "0.22"
 banto-hub-bootstrap = { git = "https://github.com/tyaro/banto-industrial.git", rev = "8021908af0ad7b73a0f013c9854aff4f8330987f" }
 serde = { version = "1", features = ["derive"] }

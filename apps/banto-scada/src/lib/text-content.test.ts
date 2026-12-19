@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import Ajv2020 from "ajv/dist/2020.js";
+import localization from "../../../../crates/scada-model/schema/project-localization.schema.json";
 import schema from "../../../../crates/scada-model/schema/project.schema.json";
 import trendSchema from "../../../../crates/scada-model/schema/trend-definition.schema.json";
 import recordingSchema from "../../../../crates/scada-model/schema/recording-plan.schema.json";
@@ -80,6 +81,7 @@ it("keeps the shared storage schema LF-only while public import canonicalizes in
     strictNumbers: true,
     allowUnionTypes: true,
   })
+    .addSchema(localization)
     .addSchema(historySchema)
     .addSchema(recordingSchema)
     .addSchema(trendSchema)

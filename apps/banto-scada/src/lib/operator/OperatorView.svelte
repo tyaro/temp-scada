@@ -158,8 +158,15 @@
     pressMarks = text === null ? rest : { ...rest, [mark]: text };
   }
 
+  const defaultLocale = $derived(project.localization?.defaultLocale ?? "ja");
+  const displayScreens = $derived(
+    project.screens.map((screen) => {
+      const name = screen.nameTranslations?.[locale];
+      return name ? { ...screen, name } : screen;
+    }),
+  );
   const find = (id: string | undefined) =>
-    id ? project.screens.find((s) => s.id === id) : undefined;
+    id ? displayScreens.find((s) => s.id === id) : undefined;
   const currentId = $derived(currentScreen(history));
   $effect(() => {
     void currentId;
@@ -249,7 +256,7 @@
       <Renderer
         {screen}
         symbols={project.symbols}
-        screens={project.screens}
+        screens={displayScreens}
         trends={project.trends}
         {images}
         {readings}
@@ -303,7 +310,7 @@
   >
     <strong>{m.operator_title({}, { locale })}</strong>
     <span
-      lang={main ? "ja" : locale}
+      lang={main && !main.nameTranslations?.[locale] ? defaultLocale : locale}
       class="current"
       data-testid="operator-current"
       >{main?.name ?? m.operator_missing_name({}, { locale })}</span
@@ -338,7 +345,7 @@
   </div>
   <div
     class="stage"
-    lang="ja"
+    lang={defaultLocale}
     bind:clientWidth={stageWidth}
     bind:clientHeight={stageHeight}
   >
@@ -370,7 +377,7 @@
     <PreviewPopups
       {locale}
       bind:this={popups}
-      {project}
+      project={{ ...project, screens: displayScreens }}
       {images}
       {readings}
       {live}

@@ -509,3 +509,35 @@ describe("project files in the browser", () => {
     expect(chosen()).toBe(1);
   });
 });
+
+it("requires a separate first save for an older Project, including after cancellation", async () => {
+  const { service, opened, saves } = fakeService();
+  opened.manifest.schemaVersion = opened.manifest.minRuntimeVersion = "0.37.0";
+  const write = vi
+    .fn(service.save)
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ fileId: 77, fileName: "copy.json" });
+  const { controller, state } = setup({ ...service, save: write });
+  controller.openProjectFile();
+  await vi.waitFor(() => expect(controller.fileId).toBe(5));
+  expect(state.project.manifest.schemaVersion).toBe("0.38.0");
+  controller.save();
+  await settle();
+  controller.save();
+  await settle();
+  for (const [request] of write.mock.calls.slice(0, 2)) {
+    expect(request).toMatchObject({
+      fileId: 5,
+      saveAs: true,
+      preserveOriginal: true,
+    });
+    expect(
+      JSON.parse(new TextDecoder().decode(request.content)).manifest
+        .schemaVersion,
+    ).toBe("0.38.0");
+  }
+  controller.save();
+  await settle();
+  expect(saves[0]).toMatchObject({ fileId: 77, saveAs: false });
+  expect(opened.manifest.schemaVersion).toBe("0.37.0");
+});

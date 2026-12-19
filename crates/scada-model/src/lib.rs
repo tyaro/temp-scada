@@ -26,7 +26,17 @@ pub const MAX_FOLDER_DEPTH: usize = 16;
 static VALIDATOR: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
     let recording: Value = serde_json::from_str(recording_plan::RECORDING_PLAN_SCHEMA)
         .expect("bundled recording plan JSON");
+    let localization: Value =
+        serde_json::from_str(include_str!("../schema/project-localization.schema.json"))
+            .expect("localization schema JSON");
     trend_definitions::schema_options()
+        .with_resource(
+            localization["$id"]
+                .as_str()
+                .expect("localization schema ID"),
+            jsonschema::Resource::from_contents(localization.clone())
+                .expect("localization resource"),
+        )
         .with_resource(
             recording["$id"].as_str().expect("recording plan schema ID"),
             jsonschema::Resource::from_contents(recording.clone())

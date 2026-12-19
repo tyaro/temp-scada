@@ -1,3 +1,4 @@
+import { savedProject as expectedSavedProject } from "./helpers/project-files";
 import { test, expect, type Page, type Locator } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import sample from "../examples/embedded-screen.project.json" with { type: "json" };
@@ -79,7 +80,7 @@ for (const theme of ["light", "dark"])
     const data = JSON.parse(
       await readFile((await (await wait).path())!, "utf8"),
     );
-    expect(data).toEqual(sample);
+    expect(data).toEqual(expectedSavedProject(sample));
   });
 test("duplicates preserve frame and front existing window, fifth source is disabled without evicting windows", async ({
   page: p,

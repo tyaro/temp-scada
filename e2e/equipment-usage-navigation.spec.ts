@@ -1,3 +1,4 @@
+import { savedProject as expectedSavedProject } from "./helpers/project-files";
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import sample from "../examples/symbol-slots.project.json" with { type: "json" };
@@ -75,7 +76,7 @@ for (const theme of ["light", "dark"] as const)
     await fileCommand(page, "Project を保存");
     expect(
       JSON.parse(await readFile((await (await pending).path())!, "utf8")),
-    ).toEqual(project);
+    ).toEqual(expectedSavedProject(project));
   });
 test("opening a grouped usage selects the whole geometric group without editing it", async ({
   page,
@@ -112,5 +113,5 @@ test("opening a grouped usage selects the whole geometric group without editing 
   await fileCommand(page, "Project を保存");
   expect(
     JSON.parse(await readFile((await (await pending).path())!, "utf8")),
-  ).toEqual(project);
+  ).toEqual(expectedSavedProject(project));
 });

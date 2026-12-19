@@ -1,3 +1,4 @@
+import { savedProject as expectedSavedProject } from "./helpers/project-files";
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import sample from "../examples/minimal.project.json" with { type: "json" };
@@ -61,7 +62,7 @@ for (const modifier of ["Control", "Meta"] as const)
     await fileCommand(page, "Project を保存");
     expect(
       JSON.parse(await readFile((await (await pending).path())!, "utf8")),
-    ).toEqual(project);
+    ).toEqual(expectedSavedProject(project));
   });
 test("ControlOrMeta range adds and blank click preserves selection; Escape cancels the range", async ({
   page,

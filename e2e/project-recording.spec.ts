@@ -82,7 +82,7 @@ for (const enabled of [true, false])
       (await downloadBytes(await downloadProject(page))).toString(),
     );
     expect(first.recordingPlan).toEqual(value.recordingPlan);
-    expect(first.manifest.schemaVersion).toBe("0.37.0");
+    expect(first.manifest.schemaVersion).toBe("0.38.0");
     await openProject(page, {
       name: "round.project.json",
       mimeType: "application/json",

@@ -212,6 +212,21 @@ impl ProjectFiles {
         self.known.lock().unwrap().files.get(&file_id).cloned()
     }
 
+    /// Compare file identities so a differently spelled source or hard link is protected.
+    pub fn check_copy_target(&self, source_id: Option<u64>, path: &Path) -> Result<(), String> {
+        let source = source_id
+            .and_then(|id| self.path(id))
+            .ok_or("unknownFileId")?;
+        if path == source
+            || (path.try_exists().map_err(|e| FileError::from(e).reason())?
+                && same_file::is_same_file(&source, path)
+                    .map_err(|e| FileError::from(e).reason())?)
+        {
+            return Err("original_project".into());
+        }
+        Ok(())
+    }
+
     /// What [`Self::if_unsaved`] compares: taken before the file is read.
     /// `None` while the file is being saved here.
     pub fn saves(&self, file_id: u64) -> Option<u64> {
@@ -324,6 +339,8 @@ pub struct SaveRequest {
     pub name: String,
     /// "Save as": always ask where to save.
     pub save_as: bool,
+    #[serde(default)]
+    pub preserve_original: bool,
 }
 
 #[cfg(test)]

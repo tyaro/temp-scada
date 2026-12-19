@@ -1,6 +1,6 @@
 # コードと検証の対応表
 
-Project の翻訳契約（#607 L2）の最初の対象は言語設定と画面名。`crates/scada-model/schema/project-localization.schema.json` で Project の該当部分を検証する。`examples/project-localization-cases.json` を Rust の `tests/project_localization.rs` と TS の `project-localization.test.ts` で共有する。製品の読込・保存への接続は旧版の移行と別名保存を用意した後に行う。
+Project 0.38.0 の言語設定と画面名の翻訳は `crates/scada-model/schema/project-localization.schema.json` を共通スキーマから参照し、Rust と TypeScript で検査する。画面設定で編集し、運転表示の言語切替で訳または原文を表示する。旧版の初回保存は `project-files.svelte.ts` が別名を要求し、デスクトップの `project_save` が元ファイルへの保存を拒否する。
 
 [#607](../design/runtime/project-localization.md) のアプリの辞書は `apps/banto-scada/messages/{ja,en}.json` と `project.inlang/settings.json`。Vite の各入口と型検査で Paraglide を生成する。言語の一時選択は `localization.svelte.ts` と `operator/OperatorView.svelte`。回帰は `localization.test.ts` と `e2e/operator-view.spec.ts`。
 

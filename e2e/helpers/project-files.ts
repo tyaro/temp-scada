@@ -34,3 +34,15 @@ export async function downloadBytes(download: Download): Promise<Buffer> {
   if (!path) throw new Error("Project download did not produce a local file");
   return readFile(path);
 }
+
+/** The Designer's first save keeps Project content and upgrades the two format declarations. */
+export function savedProject<T extends { manifest: object }>(source: T) {
+  return {
+    ...source,
+    manifest: {
+      ...source.manifest,
+      schemaVersion: "0.38.0",
+      minRuntimeVersion: "0.38.0",
+    },
+  };
+}

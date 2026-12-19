@@ -93,5 +93,5 @@ for (const theme of ["light", "dark"] as const)
     expect(saved.symbols[0].objects[5].shape.stateColors).toEqual({
       unknownColor: "#2563eb",
     });
-    expect(saved.manifest.schemaVersion).toBe("0.37.0");
+    expect(saved.manifest.schemaVersion).toBe("0.38.0");
   });

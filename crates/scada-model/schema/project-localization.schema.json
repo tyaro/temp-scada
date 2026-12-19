@@ -1,4 +1,5 @@
 {
+  "$id": "urn:banto:scada:project-localization",
   "$comment": "Supplement to the Project schema. Checks localization metadata and screen names only.",
   "type": "object",
   "properties": {

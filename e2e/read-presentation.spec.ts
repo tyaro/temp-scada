@@ -1,3 +1,4 @@
+import { savedProject as expectedSavedProject } from "./helpers/project-files";
 import { test, expect, type Page } from "@playwright/test";
 import sample from "../examples/read-presentation.project.json" with { type: "json" };
 import fixtures from "../examples/read-display-cases.json" with { type: "json" };
@@ -209,7 +210,7 @@ for (const theme of ["light", "dark"] as const) {
     const pending = page.waitForEvent("download");
     await page.keyboard.press("ControlOrMeta+s");
     const saved = JSON.parse((await downloadBytes(await pending)).toString());
-    expect(saved).toEqual(sample);
+    expect(saved).toEqual(expectedSavedProject(sample));
     // Reopening identical IDs/revision still retires all previous callbacks.
     await openProject(page, input);
     expect(

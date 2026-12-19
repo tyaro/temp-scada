@@ -1,3 +1,4 @@
+import { savedProject as expectedSavedProject } from "./helpers/project-files";
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import sample from "../examples/embedded-screen.project.json" with { type: "json" };
@@ -70,7 +71,7 @@ for (const theme of ["light", "dark"])
     await p.keyboard.press("Control+s");
     expect(
       JSON.parse(await readFile((await (await download).path())!, "utf8")),
-    ).toEqual(sample);
+    ).toEqual(expectedSavedProject(sample));
   });
 test("native fullscreen exit event restores the editor shell; the exit button and Project replacement end owned fullscreen", async ({
   page: p,

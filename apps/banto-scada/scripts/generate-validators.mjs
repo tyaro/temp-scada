@@ -33,6 +33,7 @@ const SCHEMA = {
   ),
   history: crate("scada-historian/schema/history-contract.schema.json"),
   project: crate("scada-model/schema/project.schema.json"),
+  localization: crate("scada-model/schema/project-localization.schema.json"),
   legacyProject: crate("scada-model/schema/legacy.project.schema.json"),
   trend: crate("scada-model/schema/trend-definition.schema.json"),
   plan: crate("scada-model/schema/recording-plan.schema.json"),
@@ -69,7 +70,7 @@ export const MODULES = {
   // project.ts
   project: {
     options: { allErrors: true, strictNumbers: true, allowUnionTypes: true },
-    refs: [SCHEMA.history, SCHEMA.plan, SCHEMA.trend],
+    refs: [SCHEMA.history, SCHEMA.plan, SCHEMA.trend, SCHEMA.localization],
     exports: {
       validateProject: SCHEMA.project,
       validateLegacyProject: SCHEMA.legacyProject,
