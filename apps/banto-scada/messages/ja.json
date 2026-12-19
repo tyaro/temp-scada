@@ -25,5 +25,19 @@
   "runtime_history_trends": "履歴トレンド",
   "runtime_operation_history": "操作履歴",
   "runtime_retry_read": "読取を再試行",
-  "runtime_reconnect": "再接続"
+  "runtime_reconnect": "再接続",
+  "popup_screen_title": "画面を小窓で表示確認",
+  "popup_screen_search": "画面を検索",
+  "popup_equipment_search": "機器を検索",
+  "popup_screen_search_label": "小窓に表示する画面を検索",
+  "popup_equipment_search_label": "小窓に表示する機器を検索",
+  "popup_screens": "小窓に表示する画面",
+  "popup_equipment": "小窓に表示する機器",
+  "popup_existing": "既存の小窓を前面へ表示",
+  "popup_no_screens": "一致する画面がありません。",
+  "popup_no_equipment": "一致する機器がありません。",
+  "popup_open": "小窓を表示",
+  "popup_cancel": "キャンセル",
+  "popup_limit": "小窓は4件までです",
+  "popup_placements": "小窓全体の描画配置数が20,000件を超えます"
 }

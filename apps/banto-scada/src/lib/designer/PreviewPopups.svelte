@@ -175,10 +175,10 @@
         )
           ? null
           : windows.length >= MAX_PREVIEW_POPUPS
-            ? "小窓は4件までです"
+            ? m.popup_limit({}, { locale })
             : windows.reduce((sum, w) => sum + w.cost, 0) + target.cost >
                 MAX_POPUP_PLACEMENTS
-              ? "小窓全体の描画配置数が20,000件を超えます"
+              ? m.popup_placements({}, { locale })
               : null,
       }))
       .filter((o) =>
@@ -449,59 +449,69 @@
       current.origin.isConnected ? (current.origin as HTMLElement) : null}
   />
 {/if}
-<Modal
-  messages={{ overlayClose: () => m.ui_overlay_close({}, { locale }) }}
-  open={picker}
-  title={pickerKind === "screen" ? "画面を小窓で表示確認" : "機器一覧"}
-  onclose={() => (picker = false)}
-  focusFallback={() => opener as HTMLElement | null}
->
-  <p data-picker-note lang={locale}>{pickerNote}</p>
-  <label class="banto-field banto-field--stacked"
-    ><span class="banto-field-label"
-      >{pickerKind === "screen" ? "画面を検索" : "機器を検索"}</span
-    ><input
-      class="banto-field-control"
-      type="search"
-      aria-label={pickerKind === "screen"
-        ? "小窓に表示する画面を検索"
-        : "小窓に表示する機器を検索"}
-      bind:value={search}
-    /></label
+<div lang={locale}>
+  <Modal
+    messages={{ overlayClose: () => m.ui_overlay_close({}, { locale }) }}
+    open={picker}
+    title={pickerKind === "screen"
+      ? m.popup_screen_title({}, { locale })
+      : m.runtime_equipment_list({}, { locale })}
+    onclose={() => (picker = false)}
+    focusFallback={() => opener as HTMLElement | null}
   >
-  <div
-    class="sources"
-    role="group"
-    aria-label={pickerKind === "screen"
-      ? "小窓に表示する画面"
-      : "小窓に表示する機器"}
-  >
-    {#each options as option (option.id)}
-      <label
-        ><input
-          type="radio"
-          name="popup-source"
-          value={option.id}
-          bind:group={selected}
-          disabled={!!option.reason}
-        /><span
-          ><span lang={option.lang}>{option.label}</span
-          >{#if option.existing}<small>既存の小窓を前面へ表示</small
-            >{/if}{#if option.reason}<small>{option.reason}</small>{/if}</span
-        ></label
-      >
-    {/each}
-    {#if !options.length}<p>
-        一致する{pickerKind === "screen" ? "画面" : "機器"}がありません。
-      </p>{/if}
-  </div>
-  <div class="actions">
-    <button onclick={() => (picker = false)}>キャンセル</button><button
-      disabled={!candidate || !!candidate.reason}
-      onclick={open}>小窓を表示</button
+    <p data-picker-note lang={locale}>{pickerNote}</p>
+    <label class="banto-field banto-field--stacked"
+      ><span class="banto-field-label"
+        >{pickerKind === "screen"
+          ? m.popup_screen_search({}, { locale })
+          : m.popup_equipment_search({}, { locale })}</span
+      ><input
+        class="banto-field-control"
+        type="search"
+        aria-label={pickerKind === "screen"
+          ? m.popup_screen_search_label({}, { locale })
+          : m.popup_equipment_search_label({}, { locale })}
+        bind:value={search}
+      /></label
     >
-  </div>
-</Modal>
+    <div
+      class="sources"
+      role="group"
+      aria-label={pickerKind === "screen"
+        ? m.popup_screens({}, { locale })
+        : m.popup_equipment({}, { locale })}
+    >
+      {#each options as option (option.id)}
+        <label
+          ><input
+            type="radio"
+            name="popup-source"
+            value={option.id}
+            bind:group={selected}
+            disabled={!!option.reason}
+          /><span
+            ><span lang={option.lang}>{option.label}</span
+            >{#if option.existing}<small
+                >{m.popup_existing({}, { locale })}</small
+              >{/if}{#if option.reason}<small>{option.reason}</small>{/if}</span
+          ></label
+        >
+      {/each}
+      {#if !options.length}<p>
+          {pickerKind === "screen"
+            ? m.popup_no_screens({}, { locale })
+            : m.popup_no_equipment({}, { locale })}
+        </p>{/if}
+    </div>
+    <div class="actions">
+      <button onclick={() => (picker = false)}
+        >{m.popup_cancel({}, { locale })}</button
+      ><button disabled={!candidate || !!candidate.reason} onclick={open}
+        >{m.popup_open({}, { locale })}</button
+      >
+    </div>
+  </Modal>
+</div>
 
 <style>
   .popup-area {

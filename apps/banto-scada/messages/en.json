@@ -25,5 +25,19 @@
   "runtime_history_trends": "Historical trends",
   "runtime_operation_history": "Operation history",
   "runtime_retry_read": "Retry reading",
-  "runtime_reconnect": "Reconnect"
+  "runtime_reconnect": "Reconnect",
+  "popup_screen_title": "Preview a screen in a popup",
+  "popup_screen_search": "Search screens",
+  "popup_equipment_search": "Search equipment",
+  "popup_screen_search_label": "Search screens to open in a popup",
+  "popup_equipment_search_label": "Search equipment to open in a popup",
+  "popup_screens": "Screens to open in a popup",
+  "popup_equipment": "Equipment to open in a popup",
+  "popup_existing": "Bring the open popup to the front",
+  "popup_no_screens": "No matching screens.",
+  "popup_no_equipment": "No matching equipment.",
+  "popup_open": "Open popup",
+  "popup_cancel": "Cancel",
+  "popup_limit": "You can open up to four popups.",
+  "popup_placements": "Opening this popup would exceed the limit of 20,000 placements across all popups."
 }

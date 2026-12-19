@@ -2091,6 +2091,30 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     const note = page.getByRole("dialog").locator("[data-picker-note]");
     await expect(note).toHaveAttribute("lang", "en");
     await expect(note).toContainText("read-only");
+    const picker = page.getByRole("dialog", {
+      name: "Equipment list",
+      exact: true,
+    });
+    expect(
+      await picker.evaluate((el) => el.closest("[lang]")?.getAttribute("lang")),
+    ).toBe("en");
+    await expect(
+      picker.getByText("Search equipment", { exact: true }),
+    ).toBeVisible();
+    const search = picker.getByRole("searchbox", {
+      name: /^Search equipment/,
+    });
+    await search.fill("no-such-pump");
+    await expect(picker.getByText("No matching equipment.")).toBeVisible();
+    await expect(
+      picker.getByRole("button", { name: "Open popup" }),
+    ).toBeDisabled();
+    await search.fill("");
+    await expect(picker.getByRole("radio").first()).toBeVisible();
+    await picker.getByRole("button", { name: "Cancel" }).click();
+    await expect(
+      page.getByRole("button", { name: "Equipment list", exact: true }),
+    ).toBeFocused();
   });
 
   test("the top bar's 機器一覧 opens the equipment picker and the faceplate is read-only (F2b)", async ({
