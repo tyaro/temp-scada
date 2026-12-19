@@ -295,13 +295,13 @@ impl Engine {
             self.forget();
         }
         let switched = continues && before.is_some_and(|before| before.switched(&now));
-        for (automation, value) in self.triggered(view, switched) {
-            self.trigger(&automation, view.link(), Some(value), now_ms());
+        for (automation, chosen, value) in self.triggered(view, switched) {
+            self.trigger(&automation, &chosen, view.link(), Some(value), now_ms());
         }
     }
 
     /// The automations the values now trigger, in the definition's order.
-    fn triggered(&mut self, view: &TapView, switched: bool) -> Vec<(String, f64)> {
+    fn triggered(&mut self, view: &TapView, switched: bool) -> Vec<(String, Trigger, f64)> {
         let mut out = Vec::new();
         for automation in self.definition.iter().flat_map(|d| &d.automations) {
             let (Some(watched), Some(tag)) = (
@@ -313,7 +313,7 @@ impl Engine {
             let entry = view.entry(tag);
             let value = watched.signal.see(&automation.trigger, entry, switched);
             if let Some(value) = value.filter(|_| view.seq() > watched.after) {
-                out.push((automation.id.clone(), value));
+                out.push((automation.id.clone(), automation.trigger.clone(), value));
             }
         }
         out
@@ -333,12 +333,12 @@ impl Engine {
                 .get_mut(&automation.id)
                 .and_then(|watched| watched.timer.as_mut());
             if let Some(at) = timer.and_then(|timer| timer.poll(now, &chrono::Local)) {
-                due.push((automation.id.clone(), at));
+                due.push((automation.id.clone(), automation.trigger.clone(), at));
             }
         }
-        for (automation, at) in due {
+        for (automation, chosen, at) in due {
             let link = self.shared.hub_side().link();
-            self.trigger(&automation, &link, None, at);
+            self.trigger(&automation, &chosen, &link, None, at);
         }
     }
 
@@ -346,14 +346,13 @@ impl Engine {
     /// when it came (a timer's scheduled time, so that a timer at its limit
     /// is counted by its schedule and not by how late it woke).
     ///
-    /// A definition applied since is taken first: the trigger then counts
+    /// `chosen` is the trigger that fired: the definition may have been
+    /// replaced since, also while another of the same state was taken. A
+    /// definition applied since is taken first: the trigger then counts
     /// for the new one, if that still has the automation with the same
     /// trigger, and never for the one replaced.
-    fn trigger(&mut self, id: &str, link: &HubLink, value: Option<f64>, at: u64) {
-        let Some(chosen) = self.trigger_of(id) else {
-            return;
-        };
-        while self.trigger_of(id).as_ref() == Some(&chosen) {
+    fn trigger(&mut self, id: &str, chosen: &Trigger, link: &HubLink, value: Option<f64>, at: u64) {
+        while self.trigger_of(id) == Some(chosen) {
             if !self.take_trigger(id, link, value, at) {
                 return;
             }
@@ -363,9 +362,9 @@ impl Engine {
     }
 
     /// The trigger of an automation that runs.
-    fn trigger_of(&self, id: &str) -> Option<Trigger> {
+    fn trigger_of(&self, id: &str) -> Option<&Trigger> {
         let automation = self.definition.as_ref()?.find(id)?;
-        automation.runs().then(|| automation.trigger.clone())
+        automation.runs().then_some(&automation.trigger)
     }
 
     /// Takes the trigger under the definition held; `true` if that is not

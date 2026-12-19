@@ -532,6 +532,34 @@ async fn a_trigger_chosen_before_an_apply_is_not_taken_for_the_old_definition() 
     }
 }
 
+/// One state triggers both automations; the apply that comes while the
+/// first is taken gives the second another trigger.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_queued_trigger_is_not_taken_for_the_automations_next_one() {
+    let (profile, reader, hub) = (TempProfile::new(), reader(), MockHub::accepting());
+    let core = start(&profile, &reader, &hub);
+    let before = json!([rising(A1, "B1", "T1"), rising(A2, "B1", "T2")]);
+    core.apply_automations(&project(&before), "sha256:1", "管理者")
+        .await
+        .unwrap();
+    until("subscribed", || !reader.subscribed().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (asked, release) = hold_engine(&core);
+    reader.set_value("B1", 1.0);
+    until("held", || asked.load(Ordering::SeqCst)).await;
+    let after = json!([rising(A1, "B1", "T1"), rising(A2, "B2", "T3")]);
+    core.apply_automations(&project(&after), "sha256:2", "管理者")
+        .await
+        .unwrap();
+    release.send(()).unwrap();
+    until("the first ran", || !hub.calls().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let runs = runs(&core);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].automation_id, A1);
+    assert_eq!(hub.calls().len(), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn what_is_not_made_yet_writes_nothing() {
     let (profile, reader, hub) = (TempProfile::new(), reader(), MockHub::accepting());
