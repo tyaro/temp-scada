@@ -328,7 +328,10 @@ export function applySingleObjectCommand(
       if (label === null) delete object.shape.label;
       else {
         object.shape.label = parseShapeLabel(label);
-        registerStateTranslations(next, object.shape.label.stateDisplay);
+        registerStateTranslations(
+          next,
+          object.shape.label.stateDisplay ?? object.shape.label.boolDisplay,
+        );
       }
     }
     if (
@@ -404,11 +407,14 @@ export function applySingleObjectCommand(
     if (table !== undefined) {
       if (object.shape.type !== "table")
         throw new Error("行・列・セルは表にだけ設定できます");
-      const next = { type: "table" as const, ...structuredClone(table) };
-      validateTableShape(next, Boolean(definitionId));
-      if (next.border === undefined) delete next.border;
-      if (next.background === undefined) delete next.background;
-      object.shape = next;
+      for (const row of table.cells)
+        for (const cell of row)
+          registerStateTranslations(next, cell.boolDisplay);
+      const nextTable = { type: "table" as const, ...structuredClone(table) };
+      validateTableShape(nextTable, Boolean(definitionId));
+      if (nextTable.border === undefined) delete nextTable.border;
+      if (nextTable.background === undefined) delete nextTable.background;
+      object.shape = nextTable;
     }
     if (alarmBadge !== undefined) {
       if (definitionId || object.shape.type !== "alarmBadge")
@@ -455,6 +461,7 @@ export function applySingleObjectCommand(
         throw new Error("bool の表示は画面直下のTextにだけ設定できます");
       if (boolDisplay === null) delete object.shape.boolDisplay;
       else {
+        registerStateTranslations(next, boolDisplay);
         object.shape.boolDisplay = structuredClone(boolDisplay);
         // 真偽と状態の表示は 1 つの選択（#598 D5）。真偽を選ぶと状態の表は外れる。
         delete object.shape.stateDisplay;

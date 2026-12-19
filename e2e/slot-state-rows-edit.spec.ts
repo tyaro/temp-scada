@@ -50,6 +50,7 @@ for (const theme of ["light", "dark"] as const)
     await run.getByLabel("true／falseの文字と色を決める").check();
     await run.getByLabel("falseの文字", { exact: true }).fill("休止");
 
+    await run.getByLabel("trueの文字の訳（en）").fill("Running");
     await status.getByLabel("slot名", { exact: true }).fill("status");
     await status.getByLabel("slot型", { exact: true }).selectOption("state");
     await status
@@ -110,7 +111,11 @@ for (const theme of ["light", "dark"] as const)
         type: "bool",
         direction: "read",
         boolDisplay: {
-          true: { text: "運転", color: "#16a34a" },
+          true: {
+            text: "運転",
+            textTranslations: { en: "Running" },
+            color: "#16a34a",
+          },
           false: { text: "休止", color: "#64748b" },
         },
       },

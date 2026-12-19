@@ -75,22 +75,22 @@
     aria-invalid={problem?.startsWith("文字") ? "true" : undefined}
     oninput={(event) => set({ text: event.currentTarget.value })}
     {onkeydown}
-  />{#if slot.type === "state"}<input
-      class="text"
-      {onkeydown}
-      aria-label={`${name}の文字の訳（${translationLocale}）`}
-      placeholder={`訳（${translationLocale}）`}
-      maxlength={64}
-      value={value.textTranslations?.[translationLocale] ?? ""}
-      oninput={(event) => {
-        const text = event.currentTarget.value;
-        set({
-          textTranslations: /[^\s\u0085]/u.test(text)
-            ? { [translationLocale]: text }
-            : undefined,
-        });
-      }}
-    />{/if}<input
+  /><input
+    class="text"
+    {onkeydown}
+    aria-label={`${name}の文字の訳（${translationLocale}）`}
+    placeholder={`訳（${translationLocale}）`}
+    maxlength={64}
+    value={value.textTranslations?.[translationLocale] ?? ""}
+    oninput={(event) => {
+      const text = event.currentTarget.value;
+      set({
+        textTranslations: /[^\s\u0085]/u.test(text)
+          ? { [translationLocale]: text }
+          : undefined,
+      });
+    }}
+  /><input
     class="color"
     type="color"
     aria-label={`${name}の色`}

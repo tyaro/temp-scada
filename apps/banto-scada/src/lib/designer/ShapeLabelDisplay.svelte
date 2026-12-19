@@ -42,7 +42,7 @@
   } = $props();
   let tagInput = $state<HTMLInputElement>();
   let formElement = $state<HTMLFormElement>();
-  const values = $derived(shapeLabelDisplayValues(object));
+  const values = $derived(shapeLabelDisplayValues(object, translationLocale));
   const shapeBinding = $derived(shapeBindingName(object));
   const area = $derived(isAreaShape(object.shape) ? object.shape : undefined);
   const saved = $derived(area?.label);
@@ -143,7 +143,7 @@
       ></label
     >
     <div class="mode bool" role="group" aria-label="文字の真偽の欄">
-      <BoolDisplayFields mode={false} />
+      <BoolDisplayFields {translationLocale} mode={false} />
       <p>
         bit タグがGoodのときだけ true / false
         の文字と色を表示します。未接続・不良・更新停止・数値タグなどは理由の文字と取得不能の色にします。

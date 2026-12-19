@@ -5,22 +5,41 @@ import {
   type ProjectTranslations,
   type ScreenObject,
 } from "./project";
-import type { SlotStateDisplay, SlotStateLabel } from "./equipment";
+import type { EquipmentSlot, SlotStateLabel } from "./equipment";
 import type { EquipmentContext } from "./symbol-slots";
 
-function displayState<T extends SlotStateDisplay>(
-  display: T,
+function translatedRow<R extends SlotStateLabel>(
+  row: R,
   locale: ProjectLocale,
-): T {
-  function translate<R extends SlotStateLabel>(row: R): R {
-    const text = row.textTranslations?.[locale];
-    return text ? { ...row, text } : row;
-  }
-  return {
-    ...display,
-    rows: display.rows.map(translate),
-    otherwise: translate(display.otherwise),
-  };
+): R {
+  const text = row.textTranslations?.[locale];
+  return text ? { ...row, text } : row;
+}
+
+function displayWords<
+  T extends Pick<EquipmentSlot, "stateDisplay" | "boolDisplay">,
+>(owner: T, locale: ProjectLocale): T {
+  const state = owner.stateDisplay;
+  if (state)
+    return {
+      ...owner,
+      stateDisplay: {
+        ...state,
+        rows: state.rows.map((row) => translatedRow(row, locale)),
+        otherwise: translatedRow(state.otherwise, locale),
+      },
+    };
+  const bool = owner.boolDisplay;
+  if (bool)
+    return {
+      ...owner,
+      boolDisplay: {
+        ...bool,
+        true: translatedRow(bool.true, locale),
+        false: translatedRow(bool.false, locale),
+      },
+    };
+  return owner;
 }
 
 function displayObject(
@@ -29,24 +48,26 @@ function displayObject(
 ): ScreenObject {
   if (!("width" in object)) return object;
   const shape = object.shape;
-  if (shape.type === "text" && shape.stateDisplay)
+  if (shape.type === "table")
     return {
       ...object,
       shape: {
         ...shape,
-        stateDisplay: displayState(shape.stateDisplay, locale),
+        cells: shape.cells.map((row) =>
+          row.map((cell) => displayWords(cell, locale)),
+        ),
       },
     };
-  if (isAreaShape(shape) && shape.label?.stateDisplay)
+  if (shape.type === "text" && (shape.stateDisplay || shape.boolDisplay))
+    return { ...object, shape: displayWords(shape, locale) };
+  if (
+    isAreaShape(shape) &&
+    shape.label &&
+    (shape.label.stateDisplay || shape.label.boolDisplay)
+  )
     return {
       ...object,
-      shape: {
-        ...shape,
-        label: {
-          ...shape.label,
-          stateDisplay: displayState(shape.label.stateDisplay, locale),
-        },
-      },
+      shape: { ...shape, label: displayWords(shape.label, locale) },
     };
   if (
     shape.type === "text" &&
@@ -86,11 +107,7 @@ export function displayEquipment(
     equipment: names(context.equipment, locale),
     equipmentTypes: names(context.equipmentTypes, locale)?.map((type) => ({
       ...type,
-      slots: type.slots.map((slot) =>
-        slot.stateDisplay
-          ? { ...slot, stateDisplay: displayState(slot.stateDisplay, locale) }
-          : slot,
-      ),
+      slots: type.slots.map((slot) => displayWords(slot, locale)),
     })),
   };
 }

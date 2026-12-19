@@ -521,6 +521,7 @@ test("the Inspector sets a bool display painted to a table cell's fill", async (
   // 使うにすると、そのセルの書式を下書きから消す（同時に持てない）。
   await expect(form.getByLabel("セルの書式", { exact: true })).toHaveValue("");
   await editor.getByLabel("true の文字", { exact: true }).fill(RUN.text);
+  await editor.getByLabel("true の文字の訳（en）").fill("Running");
   await editor.getByLabel("true の色", { exact: true }).fill(RUN.color);
   await editor.getByLabel("false の文字", { exact: true }).fill(STOP.text);
   await editor.getByLabel("false の色", { exact: true }).fill(STOP.color);
@@ -541,7 +542,11 @@ test("the Inspector sets a bool display painted to a table cell's fill", async (
     fill: "#f1f5f9",
     color: "#0f172a",
     binding: { externalName: "Demo.RunA" },
-    boolDisplay: { true: RUN, false: STOP, unknownColor: UNKNOWN },
+    boolDisplay: {
+      true: { ...RUN, textTranslations: { en: "Running" } },
+      false: STOP,
+      unknownColor: UNKNOWN,
+    },
     stateTarget: "fill",
   });
   const revision = saved.manifest.projectRevision;
@@ -561,6 +566,18 @@ test("the Inspector sets a bool display painted to a table cell's fill", async (
   expect(await sendBits(page, 2, { "Demo.RunA": false }, revision)).toBe(true);
   await expect(cell.locator("[data-table-text]")).toHaveText(STOP.text);
   await expect(cell.locator("rect")).toHaveAttribute("fill", STOP.color);
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  await page.getByLabel("表示言語", { exact: true }).selectOption("en");
+  const word = page
+    .getByRole("region", { name: "Operator view" })
+    .locator(
+      `[data-object-id="${tableId}"] [data-table-cell="1:1"] [data-table-text]`,
+    );
+  await expect(word).toHaveText(STOP.text);
+  await expect(word).toHaveAttribute("lang", "ja");
+  expect(await sendBits(page, 3, { "Demo.RunA": true }, revision)).toBe(true);
+  await expect(word).toHaveText("Running");
+  await expect(word).toHaveAttribute("lang", "en");
 });
 
 test("the Inspector keeps each table cell's state draft while switching cells", async ({

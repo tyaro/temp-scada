@@ -65,6 +65,10 @@ export function tableCellStateField(
  * セルでは下書きに項目を持たない（全セル分の欄で JSON を大きくしない）。
  */
 export const OPTIONAL_TABLE_CELL_KEYS = [
+  "trueTranslation_en",
+  "trueTranslation_ja",
+  "falseTranslation_en",
+  "falseTranslation_ja",
   "equipmentId",
   "slotName",
   "press",
@@ -156,6 +160,11 @@ export function tableCellStateValues(
     values[field("boolDisplayMode")] = cell.boolDisplay
       ? "enabled"
       : "disabled";
+    for (const key of ["true", "false"] as const)
+      for (const [locale, text] of Object.entries(
+        shown[key].textTranslations ?? {},
+      ))
+        values[field(`${key}Translation_${locale}`)] = text;
     values[field("trueText")] = shown.true.text;
     values[field("trueColor")] = shown.true.color;
     values[field("falseText")] = shown.false.text;

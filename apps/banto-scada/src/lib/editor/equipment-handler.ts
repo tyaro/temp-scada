@@ -29,7 +29,7 @@ export function applyEquipmentCommand(
     command.type === "update-equipment-type"
   )
     for (const slot of command.slots)
-      registerStateTranslations(next, slot.stateDisplay);
+      registerStateTranslations(next, slot.stateDisplay ?? slot.boolDisplay);
   switch (command.type) {
     case "create-equipment-type": {
       const names = projectTranslation(next, command.translatedName ?? "");

@@ -1,6 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
 import sample from "../examples/read-presentation.project.json" with { type: "json" };
 import fixtures from "../examples/read-display-cases.json" with { type: "json" };
+import {
+  openProject,
+  downloadBytes,
+  downloadProject,
+} from "./helpers/project-files";
 import { mainCanvas, selectPanel } from "./helpers/designer";
 
 /** Same test-only read source as numeric-format.spec.ts. */
@@ -33,14 +38,15 @@ async function sendBit(
     | { quality: "good"; boolValue: boolean }
     | { quality: "stale" | "bad" }
     | { quality: "good"; numericValue: number },
+  revision = 2,
 ) {
   const update = structuredClone(
     fixtures.find((fixture) => fixture.name === "good")!.update,
   ) as any;
   update.sequence = sequence;
   // One applied edit raised the Project revision from 1 to 2.
-  update.text.projectRevision = 2;
-  update.slots.projectRevision = 2;
+  update.text.projectRevision = revision;
+  update.slots.projectRevision = revision;
   update.text.readings["Demo.Number"] = {
     state: "resolved",
     numericValue: null,
@@ -87,6 +93,8 @@ test("the Inspector sets a bool display and the Text follows the bit tag", async
   await page.locator(`button[data-layer-id="${bound.id}"]`).click();
   await form.getByLabel("表示の種類", { exact: true }).selectOption("bool");
   await fields.getByLabel("true の文字", { exact: true }).fill("運転");
+  await fields.getByLabel("true の文字の訳（en）").fill("Running");
+  await fields.getByLabel("false の文字の訳（en）").fill("Stopped");
   await fields.getByLabel("true の色", { exact: true }).fill("#16a34a");
   await fields.getByLabel("false の文字", { exact: true }).fill("停止");
   await fields.getByLabel("false の色", { exact: true }).fill("#64748b");
@@ -135,6 +143,50 @@ test("the Inspector sets a bool display and the Text follows the bit tag", async
   await expect(form.getByLabel("表示の種類", { exact: true })).toHaveValue(
     "format",
   );
+  await page.keyboard.press("Control+y");
+  await expect(fields.getByLabel("true の文字の訳（en）")).toHaveValue(
+    "Running",
+  );
+  const bytes = await downloadBytes(await downloadProject(page));
+  const saved = JSON.parse(bytes.toString("utf8"));
+  await openProject(page, {
+    name: "bool-translated.json",
+    mimeType: "application/json",
+    buffer: bytes,
+  });
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  await page.getByLabel("表示言語", { exact: true }).selectOption("en");
+  const shown = page
+    .getByRole("region", { name: "Operator view" })
+    .locator(`[data-object-id="${bound.id}"] [data-text-content]`)
+    .first();
+  for (const [sequence, value, word, color] of [
+    [1, true, "Running", "#16a34a"],
+    [2, false, "Stopped", "#64748b"],
+  ] as const) {
+    expect(
+      await sendBit(
+        page,
+        sequence,
+        { quality: "good", boolValue: value },
+        saved.manifest.projectRevision,
+      ),
+    ).toBe(true);
+    await expect(shown).toHaveText(word);
+    await expect(shown).toHaveAttribute("fill", color);
+  }
+  await page
+    .getByRole("combobox", { name: "Display language" })
+    .selectOption("ja");
+  await expect(
+    page
+      .getByRole("region", { name: "運転表示" })
+      .locator(`[data-object-id="${bound.id}"] [data-text-content]`)
+      .first(),
+  ).toHaveText("停止");
 });
 
 test("choosing the bool display replaces a numeric format in one step", async ({

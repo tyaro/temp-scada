@@ -58,6 +58,10 @@
     displayMode: textDisplayMode(shape),
     decimals: format?.decimals === undefined ? "" : String(format.decimals),
     unit: format?.unit ?? (format ? "" : (catalogUnit ?? "")),
+    [`trueTranslation_${translationLocale}`]:
+      bool.true.textTranslations?.[translationLocale] ?? "",
+    [`falseTranslation_${translationLocale}`]:
+      bool.false.textTranslations?.[translationLocale] ?? "",
     trueText: bool.true.text,
     trueColor: bool.true.color,
     falseText: bool.false.text,
@@ -124,7 +128,7 @@
       </p>
     </div>
     <div class="mode bool" role="group" aria-label="真偽の欄">
-      <BoolDisplayFields mode={false} />
+      <BoolDisplayFields {translationLocale} mode={false} />
       <p>
         bit タグがGoodのときだけ true / false
         の文字と色を表示し、配置の単色指定より優先します。未接続・不良・更新停止・数値タグなどは理由の文字と取得不能の色にします（直前の色は使いません）。

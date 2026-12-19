@@ -18,8 +18,10 @@
     shape,
     definition,
     equipment,
+    translationLocale,
   }: {
     shape: TableShape;
+    translationLocale: "ja" | "en";
     definition: boolean;
     /** 画面の表のセルに割り当てる機器の台帳と種別（#312 W3a）。 */
     equipment?: Pick<Project, "equipment" | "equipmentTypes">;
@@ -237,6 +239,7 @@
       {/if}
       {#if !definition && field("boolDisplayMode") in draft}
         <BoolDisplayFields
+          {translationLocale}
           form={DETACHED}
           name={(field) =>
             tableCellStateField(current.row, current.column, field)}

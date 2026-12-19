@@ -67,12 +67,17 @@ export function shapeBindingName(object: ScreenObject): string {
 /** フォームの基準値（drafts.track に渡す）。表示が無い間は既定の真偽の表示・空の表。 */
 export function shapeLabelDisplayValues(
   object: ScreenObject,
+  translationLocale: "ja" | "en" = "en",
 ): Record<string, string> {
   const label = isAreaShape(object.shape) ? object.shape.label : undefined;
   const bool: TextBoolDisplay = label?.boolDisplay ?? DEFAULT_BOOL_DISPLAY;
   return {
     externalName: label?.binding?.externalName ?? "",
     displayMode: shapeLabelDisplayMode(label),
+    [`trueTranslation_${translationLocale}`]:
+      bool.true.textTranslations?.[translationLocale] ?? "",
+    [`falseTranslation_${translationLocale}`]:
+      bool.false.textTranslations?.[translationLocale] ?? "",
     trueText: bool.true.text,
     trueColor: bool.true.color,
     falseText: bool.false.text,
