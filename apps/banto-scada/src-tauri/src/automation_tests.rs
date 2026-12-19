@@ -8,7 +8,11 @@ use crate::native_tests::{give_reader, MockHub};
 use crate::project::ProjectFileState;
 use crate::server::ServerHost;
 use crate::settings_admin_tests::{operate, PASSWORD};
+use scada_host::project_file::ProjectFormat;
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Mutex};
+use std::time::Duration;
 use tauri::async_runtime::block_on;
 use tauri::Manager;
 
@@ -23,6 +27,81 @@ fn project(constant: Value) -> Value {
         "action": {"kind": "write", "target": "Demo.Number", "value": {"constant": constant}},
     }]);
     project
+}
+
+/// A file whose next read is held once it has the bytes: told by `0`, let go
+/// by `1`.
+type Held = (PathBuf, mpsc::Sender<()>, mpsc::Receiver<()>);
+static HELD: Mutex<Option<Held>> = Mutex::new(None);
+
+pub(crate) fn file_was_read(path: &Path) {
+    let mut held = HELD.lock().unwrap();
+    let Some((_, read, go)) = held.take_if(|(of, ..)| of == path) else {
+        return;
+    };
+    drop(held);
+    read.send(()).unwrap();
+    let _ = go.recv();
+}
+
+#[test]
+fn a_slow_file_does_not_hold_a_stop_and_a_save_meanwhile_refuses_the_apply() {
+    let hub = block_on(MockHub::start());
+    let dir = TempDir::new();
+    let (app, webview) = app(&dir, AppMode::Editor, "editor");
+    let path = dir.0.join("plant.json");
+    std::fs::write(&path, project(json!(3)).to_string()).unwrap();
+    let files = app.state::<ProjectFileState>();
+    let file_id = files.0.read(&path).unwrap().file_id;
+    give_reader(&app, &hub);
+    let webview = &webview;
+    let apply = || {
+        let saved = invoke(
+            webview,
+            "server_automations_saved",
+            json!({"fileId": file_id}),
+        );
+        let digest = saved.unwrap()["saved"]["projectDigest"].clone();
+        let args = json!({"fileId": file_id, "projectDigest": digest});
+        invoke(webview, "server_automations_apply", args).unwrap()
+    };
+    assert_eq!(apply()["kind"], json!("applied"));
+
+    // Holds the read after the Hub's answer while `meanwhile` runs.
+    let applied_while = |meanwhile: &dyn Fn()| {
+        let (told, read) = mpsc::channel();
+        let (go, wait) = mpsc::channel();
+        let of = path.clone();
+        hub.before_next_catalog(move || *HELD.lock().unwrap() = Some((of, told, wait)));
+        std::thread::scope(|scope| {
+            let applying = scope.spawn(apply);
+            read.recv_timeout(Duration::from_secs(20)).unwrap();
+            meanwhile();
+            assert!(!applying.is_finished());
+            go.send(()).unwrap();
+            applying.join().unwrap()
+        })
+    };
+    let answer = applied_while(&|| {
+        let stopped = invoke(
+            webview,
+            "server_automation_stop",
+            json!({"automationId": ID}),
+        );
+        assert_eq!(stopped.unwrap()["automationId"], json!(ID));
+    });
+    assert_eq!(answer["applied"]["revision"], json!(2), "{answer}");
+
+    let answer = applied_while(&|| {
+        let newer = project(json!(4)).to_string();
+        let format = ProjectFormat::of(&path).unwrap();
+        files.0.write(&path, format, newer.as_bytes()).unwrap();
+    });
+    assert_eq!(
+        answer,
+        json!({"kind": "refused", "reason": "projectChanged"})
+    );
+    block_on(app.state::<ServerHost>().stop());
 }
 
 #[test]

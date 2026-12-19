@@ -16,6 +16,7 @@
 //!   applied revision are checked again before the definition is stored.
 
 use std::path::Path;
+use std::time::Duration;
 
 use scada_host::alarm_project::{file_hash, project_document};
 use scada_host::project_file::FILE_LIMIT;
@@ -27,6 +28,7 @@ use scada_server::{
 use serde::Serialize;
 use serde_json::Value;
 use tauri::State;
+use tokio::sync::Semaphore;
 
 use crate::app_mode::{AppMode, Guarded};
 use crate::auth::AuthState;
@@ -36,6 +38,11 @@ use crate::settings_admin::SettingsAdmin;
 
 /// The most runs a window lists.
 const RUNS_SHOWN: u32 = 200;
+/// How long the saved file is waited for (it may be on a share that does
+/// not answer).
+const FILE_WAIT: Duration = Duration::from_secs(5);
+/// The reads of saved files at one time, those given up included.
+static FILE_READS: Semaphore = Semaphore::const_new(4);
 
 /// The automations of the saved Project, as the apply screen shows them.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -58,6 +65,8 @@ pub enum SavedRefusal {
     InvalidProject,
     /// The saved file is not the one the screen showed.
     ProjectChanged,
+    /// The file could not be read within [`FILE_WAIT`].
+    NotRead,
 }
 
 /// The answer of `server_automations_saved`.
@@ -91,6 +100,8 @@ fn read_saved(path: &Path) -> Option<(String, SavedAutomations)> {
         return None;
     }
     let bytes = std::fs::read(path).ok()?;
+    #[cfg(test)]
+    crate::automation_tests::file_was_read(path);
     let text = project_document(path, &bytes).ok()?.to_string();
     let project = Project::from_json(&text).ok()?;
     let automations = project.as_value().get("automations").cloned();
@@ -102,12 +113,25 @@ fn read_saved(path: &Path) -> Option<(String, SavedAutomations)> {
     Some((text, saved))
 }
 
-fn saved_of(
+/// Waits for the disk, so it is never asked with a lock held.
+async fn saved_of(
     files: &ProjectFileState,
     file_id: u64,
 ) -> Result<(String, SavedAutomations), SavedRefusal> {
     let path = files.0.path(file_id).ok_or(SavedRefusal::UnknownFile)?;
-    read_saved(&path).ok_or(SavedRefusal::InvalidProject)
+    let read = async {
+        let turn = FILE_READS.acquire().await.ok()?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let _turn = turn;
+            read_saved(&path)
+        })
+        .await
+        .ok()?
+    };
+    match tokio::time::timeout(FILE_WAIT, read).await {
+        Ok(saved) => saved.ok_or(SavedRefusal::InvalidProject),
+        Err(_) => Err(SavedRefusal::NotRead),
+    }
 }
 
 #[tauri::command]
@@ -179,7 +203,7 @@ pub async fn server_automations_saved(
     file_id: u64,
 ) -> Result<SavedAnswer, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
-    Ok(match saved_of(&files, file_id) {
+    Ok(match saved_of(&files, file_id).await {
         Ok((_, saved)) => SavedAnswer::Saved { saved },
         Err(reason) => SavedAnswer::Refused { reason },
     })
@@ -196,7 +220,7 @@ pub async fn server_automations_apply(
 ) -> Result<ApplyAnswer, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
     let admin = SettingsAdmin::server(&auth).await?;
-    let text = match saved_of(&files, file_id) {
+    let text = match saved_of(&files, file_id).await {
         Ok((text, saved)) if saved.project_digest == project_digest => text,
         Ok(_) => {
             return Ok(ApplyAnswer::Refused {
@@ -214,17 +238,25 @@ pub async fn server_automations_apply(
         Ok(prepared) => prepared,
         Err(error) => return Ok(ApplyAnswer::Rejected { error }),
     };
+    // Saved again while the Hub was asked: not what is saved now. The file
+    // is read before the locks (a stop waits for them too); under them only
+    // whether this app saved it since then.
+    let writes = files.0.writes(file_id);
+    let refusal = match saved_of(&files, file_id).await {
+        Ok((_, saved)) if saved.project_digest == shown => None,
+        Ok(_) => Some(SavedRefusal::ProjectChanged),
+        Err(reason) => Some(reason),
+    };
+    if let Some(reason) = refusal {
+        return Ok(ApplyAnswer::Refused { reason });
+    }
     let user = admin.tag_user().name();
     server
         .change_core(&admin, |core| {
-            // Saved again while the Hub was asked: not what is saved now.
-            let refusal = match saved_of(&files, file_id) {
-                Ok((_, saved)) if saved.project_digest == shown => None,
-                Ok(_) => Some(SavedRefusal::ProjectChanged),
-                Err(reason) => Some(reason),
-            };
-            if let Some(reason) = refusal {
-                return Ok(ApplyAnswer::Refused { reason });
+            if files.0.writes(file_id) != writes {
+                return Ok(ApplyAnswer::Refused {
+                    reason: SavedRefusal::ProjectChanged,
+                });
             }
             Ok(match core.store_automations(prepared, user) {
                 Ok(applied) => ApplyAnswer::Applied { applied },
