@@ -733,37 +733,62 @@ async fn an_answer_in_the_relay_waits_while_the_request_is_not_known() {
     }
 }
 
+/// While the Hub was away the request may have fallen and the next one been
+/// raised: no result, no second run, until it was seen off.
 #[tokio::test(start_paused = true)]
-async fn a_lost_hub_is_waited_for() {
+async fn a_result_is_not_given_across_a_lost_hub() {
+    for (bad, restarted) in [(false, false), (false, true), (true, false)] {
+        let name = format!("bad {bad}, restarted {restarted}");
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let mut core = running(&profile, &plant).await;
+        let permits = plant.hold("T1", true);
+        plant.set("REQ", 1.0).await;
+        if bad {
+            // Its value is not known already when the Hub is lost.
+            plant.reader.set_bad("REQ", true);
+            plant.set("REQ", 1.0).await;
+        }
+        plant
+            .reader
+            .set_connection(TagClientConnectionState::Reconnecting, None);
+        settle().await;
+        permits.add_permits(1);
+        settle().await;
+        assert_eq!(plant.writes(), ["T1=3"], "{name}");
+        let unsent = Some((ExecutionState::Done, Some(ResultWrite::Unsent)));
+        assert_eq!(state(&core), unsent, "{name}");
+        assert!(open(&core).unwrap().request_lost_at_ms.is_some(), "{name}");
+        // Back, the request on.
+        plant.reader.set_bad("REQ", false);
+        if restarted {
+            core = restart(core, &profile, &plant).await;
+        }
+        plant.set("REQ", 1.0).await;
+        resubscribed().await;
+        assert_eq!(plant.writes(), Vec::<String>::new(), "{name}");
+        assert_eq!(state(&core), unsent, "{name}");
+        assert_eq!(runs(&core).len(), 1, "{name}");
+        // Off and on again: the next request, answered as usual.
+        plant.set("REQ", 0.0).await;
+        assert_eq!(state(&core), None, "{name}");
+        permits.add_permits(1);
+        plant.set("REQ", 1.0).await;
+        assert_eq!(plant.writes(), ["T1=3", "DONE=1"], "{name}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_not_known_to_be_on_is_waited_for() {
     let (profile, plant) = (TempProfile::new(), Plant::new());
     let core = running(&profile, &plant).await;
     let permits = plant.hold("T1", true);
-    plant.set("REQ", 1.0).await;
-    plant
-        .reader
-        .set_connection(TagClientConnectionState::Reconnecting, None);
-    settle().await;
-    permits.add_permits(1);
-    settle().await;
-    // The result is known; whether the request is still on is not.
-    assert_eq!(plant.writes(), ["T1=3"]);
-    let unsent = Some((ExecutionState::Done, Some(ResultWrite::Unsent)));
-    assert_eq!(state(&core), unsent);
-    // Back, the request still on.
-    plant.set("REQ", 1.0).await;
-    resubscribed().await;
-    assert_eq!(plant.writes(), ["DONE=1"]);
-    assert_eq!(runs(&core).len(), 1);
-
-    // The same while only the request cannot be read.
-    plant.set("REQ", 0.0).await;
-    assert_eq!(plant.writes(), ["DONE=0"]);
     plant.set("REQ", 1.0).await;
     plant.reader.set_bad("REQ", true);
     plant.set("REQ", 1.0).await;
     permits.add_permits(1);
     settle().await;
     assert_eq!(plant.writes(), ["T1=3"]);
+    let unsent = Some((ExecutionState::Done, Some(ResultWrite::Unsent)));
     assert_eq!(state(&core), unsent);
     plant.reader.set_bad("REQ", false);
     plant.set("REQ", 1.0).await;

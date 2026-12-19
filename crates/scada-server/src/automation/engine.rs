@@ -349,12 +349,20 @@ impl Engine {
         let before = std::mem::replace(&mut self.source, view.source());
         let Some(now) = self.source else {
             self.forget();
+            if before.is_some() {
+                self.lose_requests();
+            }
             self.read.send_replace(view.seq());
             return;
         };
         let continues = before.is_some_and(|before| before.continues_in(&now));
         if !continues {
             self.forget();
+            // Not at the first state: what an earlier server left is told by
+            // the request's value (§4.9).
+            if before.is_some() {
+                self.lose_requests();
+            }
         }
         let switched = continues && before.is_some_and(|before| before.switched(&now));
         let triggered = self.triggered(view, switched);
