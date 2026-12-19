@@ -1,0 +1,195 @@
+[
+  {
+    "label": "legacy Japanese",
+    "valid": true,
+    "project": {
+      "screens": [
+        {
+          "name": "原文"
+        }
+      ]
+    }
+  },
+  {
+    "label": "translation absent",
+    "valid": true,
+    "project": {
+      "screens": [
+        {
+          "name": "原文"
+        }
+      ],
+      "localization": {
+        "defaultLocale": "ja",
+        "locales": ["ja", "en"]
+      }
+    }
+  },
+  {
+    "label": "Japanese original",
+    "valid": true,
+    "project": {
+      "screens": [
+        {
+          "name": "原文",
+          "nameTranslations": {
+            "en": "Main"
+          }
+        }
+      ],
+      "localization": {
+        "defaultLocale": "ja",
+        "locales": ["ja", "en"]
+      }
+    }
+  },
+  {
+    "label": "English original",
+    "valid": true,
+    "project": {
+      "screens": [
+        {
+          "name": "原文",
+          "nameTranslations": {
+            "ja": "主画面"
+          }
+        }
+      ],
+      "localization": {
+        "defaultLocale": "en",
+        "locales": ["ja", "en"]
+      }
+    }
+  },
+  {
+    "label": "missing metadata",
+    "valid": false,
+    "project": {
+      "screens": [
+        {
+          "name": "原文",
+          "nameTranslations": {
+            "en": "Main"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "label": "duplicate locale",
+    "valid": false,
+    "project": {
+      "screens": [
+        {
+          "name": "原文"
+        }
+      ],
+      "localization": {
+        "defaultLocale": "ja",
+        "locales": ["ja", "ja"]
+      }
+    }
+  },
+  {
+    "label": "missing default",
+    "valid": false,
+    "project": {
+      "screens": [
+        {
+          "name": "原文"
+        }
+      ],
+      "localization": {
+        "defaultLocale": "ja",
+        "locales": ["en"]
+      }
+    }
+  },
+  {
+    "label": "default translation",
+    "valid": false,
+    "project": {
+      "screens": [
+        {
+          "name": "原文",
+          "nameTranslations": {
+            "ja": "別名"
+          }
+        }
+      ],
+      "localization": {
+        "defaultLocale": "ja",
+        "locales": ["ja", "en"]
+      }
+    }
+  },
+  {
+    "label": "undeclared translation",
+    "valid": false,
+    "project": {
+      "screens": [
+        {
+          "name": "原文",
+          "nameTranslations": {
+            "en": "Main"
+          }
+        }
+      ],
+      "localization": {
+        "defaultLocale": "ja",
+        "locales": ["ja"]
+      }
+    }
+  },
+  {
+    "label": "unknown language",
+    "valid": false,
+    "project": {
+      "screens": [
+        {
+          "name": "原文"
+        }
+      ],
+      "localization": {
+        "defaultLocale": "ja",
+        "locales": ["ja", "fr"]
+      }
+    }
+  },
+  {
+    "label": "blank translation",
+    "valid": false,
+    "project": {
+      "screens": [
+        {
+          "name": "原文",
+          "nameTranslations": {
+            "en": "  "
+          }
+        }
+      ],
+      "localization": {
+        "defaultLocale": "ja",
+        "locales": ["ja", "en"]
+      }
+    }
+  },
+  {
+    "label": "too long",
+    "valid": false,
+    "project": {
+      "screens": [
+        {
+          "name": "原文",
+          "nameTranslations": {
+            "en": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ],
+      "localization": {
+        "defaultLocale": "ja",
+        "locales": ["ja", "en"]
+      }
+    }
+  }
+]
