@@ -23,6 +23,7 @@
   // 3 つから 1 つを選び、1 回の適用で 1 履歴にする。欄は全部フォームに置いたまま、
   // 選んだものだけを見せる（下書きの欄の数を選択で変えない）。
   let {
+    translationLocale,
     shape,
     catalogUnit,
     followers = 0,
@@ -32,6 +33,7 @@
     drafts,
     onsubmit,
   }: {
+    translationLocale: "ja" | "en";
     shape: Extract<ScreenObject["shape"], { type: "text" }>;
     /** Unit of the bound tag in the tag list; the initial unit when unset. */
     catalogUnit?: string;
@@ -130,7 +132,7 @@
       {#if warning}<p class="warn" role="status">{warning}</p>{/if}
     </div>
     <div class="mode state" role="group" aria-label="状態の欄">
-      <StateDisplayFields />
+      <StateDisplayFields {translationLocale} />
       <p>
         整数のタグがGoodのとき、当たった行の文字と色を表示します。どの行にも当たらないときは「該当なし」、未接続・不良・更新停止・整数でない値などは理由の文字と取得不能の色にします。
       </p>

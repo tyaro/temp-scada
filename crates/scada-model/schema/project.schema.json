@@ -2364,6 +2364,58 @@
       },
       "additionalProperties": false
     },
+    "stateTextTranslations": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "propertyNames": {
+        "enum": ["ja", "en"]
+      },
+      "additionalProperties": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/slotStateLabel/properties/text"
+          },
+          {
+            "$ref": "#/$defs/shapeTextTranslations/additionalProperties"
+          }
+        ]
+      }
+    },
+    "translatedStateLabel": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "$ref": "#/$defs/slotStateLabel/properties/text"
+        },
+        "textTranslations": {
+          "$ref": "#/$defs/stateTextTranslations"
+        },
+        "color": {
+          "$ref": "#/$defs/slotStateLabel/properties/color"
+        },
+        "blink": {
+          "$ref": "#/$defs/slotStateLabel/properties/blink"
+        },
+        "blinkColor": {
+          "$ref": "#/$defs/slotStateLabel/properties/blinkColor"
+        }
+      },
+      "required": ["text", "color"],
+      "if": { "required": ["textTranslations"] },
+      "then": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]"
+          }
+        }
+      },
+      "dependentRequired": {
+        "blinkColor": ["blink"]
+      },
+      "additionalProperties": false
+    },
     "boolColorState": {
       "type": "object",
       "properties": {
@@ -2442,7 +2494,7 @@
           "$ref": "#/$defs/slotStateDisplay/properties/rows"
         },
         "otherwise": {
-          "$ref": "#/$defs/slotStateLabel"
+          "$ref": "#/$defs/translatedStateLabel"
         },
         "unknownColor": {
           "$ref": "#/$defs/color",
@@ -2494,6 +2546,7 @@
                 "minimum": -2147483648,
                 "maximum": 4294967295
               },
+              "textTranslations": { "$ref": "#/$defs/stateTextTranslations" },
               "text": {
                 "$ref": "#/$defs/slotStateLabel/properties/text"
               },
@@ -2508,6 +2561,15 @@
               }
             },
             "required": ["match", "text", "color"],
+            "if": { "required": ["textTranslations"] },
+            "then": {
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]"
+                }
+              }
+            },
             "dependentRequired": {
               "blinkColor": ["blink"]
             },
@@ -2515,7 +2577,7 @@
           }
         },
         "otherwise": {
-          "$ref": "#/$defs/slotStateLabel"
+          "$ref": "#/$defs/translatedStateLabel"
         }
       },
       "required": ["source", "rows", "otherwise"],

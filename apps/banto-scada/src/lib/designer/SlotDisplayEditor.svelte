@@ -20,10 +20,12 @@
   } from "../slot-display-edit";
   /** Edits the display definitions of one bool/state slot of an equipment type. */
   let {
+    translationLocale,
     slot,
     onchange,
     onkeydown,
   }: {
+    translationLocale: "ja" | "en";
     slot: EquipmentSlot;
     onchange: (patch: Partial<EquipmentSlot>) => void;
     onkeydown: (event: KeyboardEvent) => void;
@@ -73,7 +75,22 @@
     aria-invalid={problem?.startsWith("文字") ? "true" : undefined}
     oninput={(event) => set({ text: event.currentTarget.value })}
     {onkeydown}
-  /><input
+  />{#if slot.type === "state"}<input
+      class="text"
+      {onkeydown}
+      aria-label={`${name}の文字の訳（${translationLocale}）`}
+      placeholder={`訳（${translationLocale}）`}
+      maxlength={64}
+      value={value.textTranslations?.[translationLocale] ?? ""}
+      oninput={(event) => {
+        const text = event.currentTarget.value;
+        set({
+          textTranslations: /[^\s\u0085]/u.test(text)
+            ? { [translationLocale]: text }
+            : undefined,
+        });
+      }}
+    />{/if}<input
     class="color"
     type="color"
     aria-label={`${name}の色`}

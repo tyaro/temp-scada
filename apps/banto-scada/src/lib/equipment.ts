@@ -17,6 +17,7 @@ export function isStateSlotType(type: SlotType): boolean {
  */
 export interface SlotStateLabel {
   text: string;
+  textTranslations?: ProjectTranslations;
   color: string;
   blink?: true;
   /** The second color of a two-color blink; only together with `blink`. */

@@ -151,6 +151,17 @@
               "properties": {
                 "nameTranslations": {
                   "$ref": "#/$defs/withoutEn"
+                },
+                "slots": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "stateDisplay": {
+                        "$ref": "#/$defs/withoutEnState"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -258,6 +269,17 @@
               "properties": {
                 "nameTranslations": {
                   "$ref": "#/$defs/withoutJa"
+                },
+                "slots": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "stateDisplay": {
+                        "$ref": "#/$defs/withoutJaState"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -295,9 +317,15 @@
                   "properties": {
                     "textTranslations": {
                       "$ref": "#/$defs/withoutEn"
+                    },
+                    "stateDisplay": {
+                      "$ref": "#/$defs/withoutEnState"
                     }
                   }
                 }
+              },
+              "stateDisplay": {
+                "$ref": "#/$defs/withoutEnState"
               }
             }
           }
@@ -332,10 +360,64 @@
                   "properties": {
                     "textTranslations": {
                       "$ref": "#/$defs/withoutJa"
+                    },
+                    "stateDisplay": {
+                      "$ref": "#/$defs/withoutJaState"
                     }
                   }
                 }
+              },
+              "stateDisplay": {
+                "$ref": "#/$defs/withoutJaState"
               }
+            }
+          }
+        }
+      }
+    },
+    "withoutEnState": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "textTranslations": {
+                "$ref": "#/$defs/withoutEn"
+              }
+            }
+          }
+        },
+        "otherwise": {
+          "type": "object",
+          "properties": {
+            "textTranslations": {
+              "$ref": "#/$defs/withoutEn"
+            }
+          }
+        }
+      }
+    },
+    "withoutJaState": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "textTranslations": {
+                "$ref": "#/$defs/withoutJa"
+              }
+            }
+          }
+        },
+        "otherwise": {
+          "type": "object",
+          "properties": {
+            "textTranslations": {
+              "$ref": "#/$defs/withoutJa"
             }
           }
         }

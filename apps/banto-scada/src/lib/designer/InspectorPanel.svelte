@@ -874,6 +874,9 @@
               状態色の追従先 {screenFollowers.length}件。bool表示の削除・タグの解除・Textの削除は先に追従を解除してください。
             </p>{/if}
           <TextDisplay
+            translationLocale={project.localization?.defaultLocale === "en"
+              ? "ja"
+              : "en"}
             shape={selected.shape}
             catalogUnit={catalogSelection.catalog.tags.find(
               (tag) => tag.externalName === externalName,
@@ -2095,6 +2098,9 @@
           <!-- 文字の状態表示（#598 S4）。文字（label）がある画面直下の図形だけ。 -->
           {#if selected.shape.label && !activeDefinition}
             <ShapeLabelDisplay
+              translationLocale={project.localization?.defaultLocale === "en"
+                ? "ja"
+                : "en"}
               object={selected}
               background={labelCanvasBackground(screen)}
               targetKey={`${generation}:${screen.id}:${activeDefinition}`}

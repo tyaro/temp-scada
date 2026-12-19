@@ -1,3 +1,4 @@
+import type { SlotStateDisplay } from "./equipment";
 import type { Project, Screen, ProjectTranslations } from "./project";
 
 export function screenDisplayName(
@@ -29,11 +30,29 @@ export function projectTranslation(
   if (!/[^\s\u0085]/u.test(value)) {
     return;
   }
+  const other = enableProjectTranslation(project);
+  return { [other]: value };
+}
+
+export function registerStateTranslations(
+  project: Project,
+  display?: SlotStateDisplay,
+) {
+  if (
+    display &&
+    [...display.rows, display.otherwise].some(
+      (row) => row.textTranslations && Object.keys(row.textTranslations).length,
+    )
+  )
+    enableProjectTranslation(project);
+}
+
+function enableProjectTranslation(project: Project) {
   const defaultLocale = project.localization?.defaultLocale ?? "ja";
   const other = defaultLocale === "ja" ? "en" : "ja";
   project.manifest.schemaVersion = project.manifest.minRuntimeVersion =
     "0.38.0";
   if (!project.localization?.locales.includes(other))
     project.localization = { defaultLocale, locales: [defaultLocale, other] };
-  return { [other]: value };
+  return other;
 }

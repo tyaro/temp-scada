@@ -20,6 +20,7 @@ export type SlotStateEvaluation = { simulated: boolean } & (
   | {
       state: "known";
       text: string;
+      textTranslations?: SlotStateLabel["textTranslations"];
       /** Absent only for a bool slot without `boolDisplay`. */
       color?: string;
       /** Present while the state blinks (never on an unknown state). */
@@ -47,6 +48,9 @@ function known(
   return {
     state: "known",
     text: label.text,
+    ...("textTranslations" in label && label.textTranslations
+      ? { textTranslations: label.textTranslations }
+      : {}),
     ...(label.color === undefined ? {} : { color: label.color }),
     ...(label.blink ? { blink: stateBlinkOf(label) } : {}),
     ...extra,

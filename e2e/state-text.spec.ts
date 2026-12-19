@@ -206,6 +206,12 @@ for (const theme of ["light", "dark"] as const) {
       "故障",
     );
     await rows.getByLabel("行3の文字", { exact: true }).fill("異常");
+    await rows
+      .getByLabel("行1の文字の訳（en）", { exact: true })
+      .fill("Stopped");
+    await rows
+      .getByLabel("該当なしの文字の訳（en）", { exact: true })
+      .fill("Other");
     await rows.getByLabel("行3の点滅", { exact: true }).selectOption("fade");
     await rows
       .getByRole("button", { name: "状態の行を追加", exact: true })
@@ -275,12 +281,21 @@ for (const theme of ["light", "dark"] as const) {
     expect(saved.screens[0].objects[6].shape.stateDisplay).toEqual({
       source: "value",
       rows: [
-        { match: 0, text: "停止", color: "#64748b" },
+        {
+          match: 0,
+          text: "停止",
+          textTranslations: { en: "Stopped" },
+          color: "#64748b",
+        },
         { match: 1, text: "運転", color: "#16a34a" },
         { match: 2, text: "異常", color: "#dc2626", blink: true },
         { match: 3, text: "保守", color: "#2563eb" },
       ],
-      otherwise: { text: "不明", color: "#f59e0b" },
+      otherwise: {
+        text: "不明",
+        textTranslations: { en: "Other" },
+        color: "#f59e0b",
+      },
       unknownColor: "#d97706",
     });
     await openProject(page, {
@@ -312,5 +327,23 @@ for (const theme of ["light", "dark"] as const) {
       saved.manifest.projectRevision + 1,
     );
     await expectShown(text, "休止", "#64748b");
+    await page.getByRole("button", { name: "運転表示", exact: true }).click();
+    await page.getByLabel("表示言語", { exact: true }).selectOption("en");
+    const runtime = textOf(page.getByRole("region", { name: "Operator view" }));
+    await expectShown(runtime, "Stopped", "#64748b");
+    await send(
+      page,
+      6,
+      { quality: "good", numericValue: 9 },
+      saved.manifest.projectRevision + 1,
+    );
+    await expectShown(runtime, "Other", "#f59e0b");
+    await send(
+      page,
+      7,
+      { quality: "good", numericValue: 3 },
+      saved.manifest.projectRevision + 1,
+    );
+    await expectShown(runtime, "保守", "#2563eb");
   });
 }

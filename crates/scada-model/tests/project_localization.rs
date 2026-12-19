@@ -71,3 +71,32 @@ fn equipment_and_shape_translations_round_trip_in_the_full_project() {
     doc["manifest"]["minRuntimeVersion"] = "0.37.0".into();
     assert!(scada_model::Project::from_json(&doc.to_string()).is_err());
 }
+
+#[test]
+fn state_row_translations_round_trip_and_require_a_non_default_language() {
+    let mut doc: Value = serde_json::from_str(include_str!(
+        "../../../examples/instrument-faceplate.project.json"
+    ))
+    .unwrap();
+    doc["manifest"]["schemaVersion"] = "0.38.0".into();
+    doc["manifest"]["minRuntimeVersion"] = "0.38.0".into();
+    doc["localization"] = serde_json::json!({"defaultLocale":"en","locales":["en","ja"]});
+    let path = "/equipmentTypes/0/slots/3/stateDisplay/rows/0";
+    doc.pointer_mut(path).unwrap()["textTranslations"] = serde_json::json!({"ja":"手動"});
+    let saved: Value = serde_json::from_str(
+        &scada_model::Project::from_json(&doc.to_string())
+            .unwrap()
+            .to_json(),
+    )
+    .unwrap();
+    assert_eq!(saved.pointer(path), doc.pointer(path));
+    for invalid in [
+        serde_json::json!({"en":"Manual"}),
+        serde_json::json!({"ja":" "}),
+        serde_json::json!({"ja":"あ".repeat(65)}),
+        serde_json::json!({"ja":"手\n動"}),
+    ] {
+        doc.pointer_mut(path).unwrap()["textTranslations"] = invalid;
+        assert!(scada_model::Project::from_json(&doc.to_string()).is_err());
+    }
+}

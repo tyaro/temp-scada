@@ -64,6 +64,9 @@ for (const theme of ["light", "dark"] as const)
     await expect(status.getByLabel("行1の文字", { exact: true })).toHaveValue(
       "故障",
     );
+    await status
+      .getByLabel("行1の文字の訳（en）", { exact: true })
+      .fill("Fault");
     // The added row takes the lowest unused bit; a duplicate is shown at once.
     await status
       .getByRole("button", { name: "状態の行を追加", exact: true })
@@ -119,7 +122,12 @@ for (const theme of ["light", "dark"] as const)
         stateDisplay: {
           source: "bits",
           rows: [
-            { match: 2, text: "故障", color: "#dc2626" },
+            {
+              match: 2,
+              text: "故障",
+              textTranslations: { en: "Fault" },
+              color: "#dc2626",
+            },
             { match: 3, text: "自動", color: "#f59e0b" },
             { match: 0, text: "運転", color: "#0ea5e9" },
           ],

@@ -1,4 +1,7 @@
-import { projectTranslation } from "../screen-localization";
+import {
+  projectTranslation,
+  registerStateTranslations,
+} from "../screen-localization";
 import { equipmentUsages } from "../equipment";
 import { applyBindingTableChanges } from "../equipment-binding-table";
 import type { Project } from "../project";
@@ -21,6 +24,12 @@ export function applyEquipmentCommand(
     if (!found) throw new Error("機器が見つかりません");
     return found;
   };
+  if (
+    command.type === "create-equipment-type" ||
+    command.type === "update-equipment-type"
+  )
+    for (const slot of command.slots)
+      registerStateTranslations(next, slot.stateDisplay);
   switch (command.type) {
     case "create-equipment-type": {
       const names = projectTranslation(next, command.translatedName ?? "");

@@ -29,8 +29,10 @@
   // 欄の変更で JSON を書き換えて input を出し、JSON が外から変わったら（適用・取り消し・
   // 元に戻す）表へ写す（表のセルの状態表示 `TableCellStates.svelte` と同じ結び方）。
   let {
+    translationLocale,
     name = STATE_DISPLAY_FIELD,
   }: {
+    translationLocale: "ja" | "en";
     /** hidden の項目名。 */
     name?: string;
   } = $props();
@@ -100,6 +102,21 @@
     value={value.text}
     aria-invalid={problem?.startsWith("文字") ? "true" : undefined}
     oninput={(event) => change({ text: event.currentTarget.value })}
+  /><input
+    class="text"
+    form={DETACHED}
+    aria-label={`${title}の文字の訳（${translationLocale}）`}
+    placeholder={`訳（${translationLocale}）`}
+    maxlength={64}
+    value={value.textTranslations?.[translationLocale] ?? ""}
+    oninput={(event) => {
+      const text = event.currentTarget.value;
+      change({
+        textTranslations: /[^\s\u0085]/u.test(text)
+          ? { [translationLocale]: text }
+          : undefined,
+      });
+    }}
   /><input
     class="color"
     type="color"

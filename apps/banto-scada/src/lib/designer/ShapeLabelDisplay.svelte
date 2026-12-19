@@ -16,6 +16,7 @@
   // 図形の中の文字の「文字の状態表示」（#598 S4）。タグ（図形と別にできる）と、真偽・状態の
   // どちらかの表示。適用で 1 履歴。欄は全部フォームに置いたまま、選んだものだけを見せる。
   let {
+    translationLocale,
     object,
     background,
     targetKey,
@@ -26,6 +27,7 @@
     onsubmit,
     onpicktag,
   }: {
+    translationLocale: "ja" | "en";
     object: ScreenObject;
     /** 画面（Symbol 定義）の背景色（コントラストの計算に使う）。 */
     background: string;
@@ -151,7 +153,7 @@
         </p>{/if}
     </div>
     <div class="mode state" role="group" aria-label="文字の状態の欄">
-      <StateDisplayFields />
+      <StateDisplayFields {translationLocale} />
       <p>
         整数のタグがGoodのとき、当たった行の文字と色を表示します。どの行にも当たらないときは「該当なし」、未接続・不良・更新停止・整数でない値などは理由の文字と取得不能の色にします。
       </p>
