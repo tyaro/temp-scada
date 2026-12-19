@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getShapeLanguage } from "./operator/shape-language";
   import type { TableShape } from "./project";
   import {
     tableActionBoxes,
@@ -34,6 +35,7 @@
     color?: string;
     textAlpha?: number;
   } = $props();
+  const language = getShapeLanguage();
   const PADDING = 4;
   const boxes = $derived(tableCellBoxes(shape, width, height));
   const xs = $derived(tableEdges(shape.columns, width));
@@ -88,6 +90,7 @@
     {@const view = tableCellView(box.cell, {
       readings,
       slots,
+      language,
       textColor,
       color,
     })}
@@ -115,6 +118,7 @@
           )}
         />{/if}
       {#if view.text}<text
+          lang={view.textLang}
           data-table-text
           x={textX(box.width)}
           y={box.height / 2}

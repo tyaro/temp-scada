@@ -1,5 +1,5 @@
 import type { EquipmentSlot } from "./equipment";
-import type { TableCell } from "./project";
+import type { TableCell, ProjectLocale, ProjectTranslations } from "./project";
 import {
   slotPresentation,
   type SlotPresentation,
@@ -36,7 +36,10 @@ export type TableSlotResolver = (
   equipmentId?: string,
 ) => ResolvedTableSlot;
 
+type TextLanguage = (translations?: ProjectTranslations) => ProjectLocale;
+
 export interface TableCellSlotView {
+  textLang?: ProjectLocale;
   /** ツールチップの名前（`equipmentSlot` のセルは機器番号を前に添える）。 */
   slotName: string;
   text: string;
@@ -58,6 +61,7 @@ export interface TableCellSlotView {
 export function tableCellSlotView(
   cell: TableCell,
   resolve?: TableSlotResolver,
+  language?: TextLanguage,
 ): TableCellSlotView | undefined {
   const slotName = cell.slotBinding?.slotName ?? cell.equipmentSlot?.slotName;
   if (slotName === undefined) return undefined;
@@ -73,6 +77,9 @@ export function tableCellSlotView(
       ? evaluation
       : undefined;
   return {
+    ...(defined?.state === "known" && language
+      ? { textLang: language(defined.textTranslations) }
+      : {}),
     slotName: code === undefined ? slotName : `${code} ${slotName}`,
     text: defined
       ? slotStateText(defined)
@@ -95,6 +102,7 @@ export function tableCellSlotView(
 
 /** 表のセル 1 つの描画（文字・文字色・塗り・属性）。 */
 export interface TableCellView {
+  textLang?: ProjectLocale;
   text: string;
   /** `data-table-cell-state`（結合のないセルは undefined）。 */
   state?: string;
@@ -110,6 +118,7 @@ export interface TableCellView {
 }
 
 export interface TableCellContext {
+  language?: TextLanguage;
   readings?: TagReadings;
   slots?: TableSlotResolver;
   /** セルに文字色がないときの色（配置の色）。 */
@@ -140,13 +149,18 @@ export function tableCellView(
     binding && cell.boolDisplay
       ? presentScreenBool(cell.boolDisplay, reading)
       : undefined;
-  const slotView = tableCellSlotView(cell, context.slots);
+  const slotView = tableCellSlotView(cell, context.slots, context.language);
   const stateful = Boolean(screenBool || (slotView && cell.stateColors));
   const stateColor = screenBool ? screenBool.color : slotView?.stateColor;
   const stateFill = stateful && cell.stateTarget === "fill";
   const blink = screenBool ? screenBool.blink : slotView?.blink;
   const normalText = context.color ?? cell.color ?? context.textColor;
   return {
+    textLang:
+      slotView?.textLang ??
+      (screenBool?.evaluation.state === "known"
+        ? context.language?.(screenBool.evaluation.textTranslations)
+        : undefined),
     text: slotView?.text ?? screenBool?.text ?? presentation?.text ?? cell.text,
     state:
       slotView?.state ??

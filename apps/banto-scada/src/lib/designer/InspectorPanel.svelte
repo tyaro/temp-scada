@@ -1671,6 +1671,10 @@
                 {/if}
                 <div class="full-width">
                   <TableCellStates
+                    translationLocale={project.localization?.defaultLocale ===
+                    "en"
+                      ? "ja"
+                      : "en"}
                     shape={selected.shape}
                     definition={activeDefinition}
                     equipment={project}

@@ -159,6 +159,9 @@
                     "properties": {
                       "stateDisplay": {
                         "$ref": "#/$defs/withoutEnState"
+                      },
+                      "boolDisplay": {
+                        "$ref": "#/$defs/withoutEnBool"
                       }
                     }
                   }
@@ -277,6 +280,9 @@
                     "properties": {
                       "stateDisplay": {
                         "$ref": "#/$defs/withoutJaState"
+                      },
+                      "boolDisplay": {
+                        "$ref": "#/$defs/withoutJaBool"
                       }
                     }
                   }
@@ -320,12 +326,32 @@
                     },
                     "stateDisplay": {
                       "$ref": "#/$defs/withoutEnState"
+                    },
+                    "boolDisplay": {
+                      "$ref": "#/$defs/withoutEnBool"
                     }
                   }
                 }
               },
               "stateDisplay": {
                 "$ref": "#/$defs/withoutEnState"
+              },
+              "boolDisplay": {
+                "$ref": "#/$defs/withoutEnBool"
+              },
+              "cells": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "boolDisplay": {
+                        "$ref": "#/$defs/withoutEnBool"
+                      }
+                    }
+                  }
+                }
               }
             }
           }
@@ -363,12 +389,32 @@
                     },
                     "stateDisplay": {
                       "$ref": "#/$defs/withoutJaState"
+                    },
+                    "boolDisplay": {
+                      "$ref": "#/$defs/withoutJaBool"
                     }
                   }
                 }
               },
               "stateDisplay": {
                 "$ref": "#/$defs/withoutJaState"
+              },
+              "boolDisplay": {
+                "$ref": "#/$defs/withoutJaBool"
+              },
+              "cells": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "boolDisplay": {
+                        "$ref": "#/$defs/withoutJaBool"
+                      }
+                    }
+                  }
+                }
               }
             }
           }
@@ -418,6 +464,48 @@
           "properties": {
             "textTranslations": {
               "$ref": "#/$defs/withoutJa"
+            }
+          }
+        }
+      }
+    },
+    "withoutJaBool": {
+      "type": "object",
+      "properties": {
+        "true": {
+          "type": "object",
+          "properties": {
+            "textTranslations": {
+              "$ref": "#/$defs/withoutJa"
+            }
+          }
+        },
+        "false": {
+          "type": "object",
+          "properties": {
+            "textTranslations": {
+              "$ref": "#/$defs/withoutJa"
+            }
+          }
+        }
+      }
+    },
+    "withoutEnBool": {
+      "type": "object",
+      "properties": {
+        "true": {
+          "type": "object",
+          "properties": {
+            "textTranslations": {
+              "$ref": "#/$defs/withoutEn"
+            }
+          }
+        },
+        "false": {
+          "type": "object",
+          "properties": {
+            "textTranslations": {
+              "$ref": "#/$defs/withoutEn"
             }
           }
         }

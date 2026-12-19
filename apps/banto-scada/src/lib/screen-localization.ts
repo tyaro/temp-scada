@@ -1,4 +1,4 @@
-import type { SlotStateDisplay } from "./equipment";
+import type { EquipmentSlot, SlotStateDisplay } from "./equipment";
 import type { Project, Screen, ProjectTranslations } from "./project";
 
 export function screenDisplayName(
@@ -34,13 +34,21 @@ export function projectTranslation(
   return { [other]: value };
 }
 
+export function displayRows(
+  display?: SlotStateDisplay | EquipmentSlot["boolDisplay"],
+) {
+  if (!display) return [];
+  return "rows" in display
+    ? [...display.rows, display.otherwise]
+    : [display.true, display.false];
+}
+
 export function registerStateTranslations(
   project: Project,
-  display?: SlotStateDisplay,
+  display?: SlotStateDisplay | EquipmentSlot["boolDisplay"],
 ) {
   if (
-    display &&
-    [...display.rows, display.otherwise].some(
+    displayRows(display).some(
       (row) => row.textTranslations && Object.keys(row.textTranslations).length,
     )
   )

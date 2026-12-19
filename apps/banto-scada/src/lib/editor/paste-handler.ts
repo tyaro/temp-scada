@@ -1,6 +1,7 @@
 import type { ProjectTranslations } from "../project";
 import {
   projectTranslation,
+  displayRows,
   setScreenTranslation,
 } from "../screen-localization";
 import { frameScreenIds } from "../operator-frame";
@@ -164,6 +165,20 @@ export function applyPasteCommand(
     if (map) words.textTranslations = map;
     else delete words.textTranslations;
   }
+  function remapStateRow(row: {
+    text: string;
+    textTranslations?: ProjectTranslations;
+  }) {
+    if (
+      from !== to &&
+      /[^\s\u0085]/u.test(row.text) &&
+      !row.textTranslations?.[to]
+    )
+      throw new Error(
+        `状態の文言「${row.text}」を貼り付けるには、コピー元で ${to} の訳を入力してください。`,
+      );
+    remapWords(row);
+  }
   function remapReferences(object: ScreenObject) {
     const shape = object.shape;
     const words =
@@ -174,22 +189,13 @@ export function applyPasteCommand(
           : undefined;
     if (words) {
       remapWords(words);
-      if (words.stateDisplay)
-        for (const row of [
-          ...words.stateDisplay.rows,
-          words.stateDisplay.otherwise,
-        ]) {
-          if (
-            from !== to &&
-            /[^\s\u0085]/u.test(row.text) &&
-            !row.textTranslations?.[to]
-          )
-            throw new Error(
-              `状態の文言「${row.text}」を貼り付けるには、コピー元で ${to} の訳を入力してください。`,
-            );
-          remapWords(row);
-        }
+      for (const row of displayRows(words.stateDisplay ?? words.boolDisplay))
+        remapStateRow(row);
     }
+    if (shape.type === "table")
+      for (const cells of shape.cells)
+        for (const cell of cells)
+          for (const row of displayRows(cell.boolDisplay)) remapStateRow(row);
     if (object.shape.type === "symbol")
       object.shape.symbolId = references.get(object.shape.symbolId)!;
     if (object.shape.type === "image")

@@ -2457,10 +2457,10 @@
       "type": "object",
       "properties": {
         "true": {
-          "$ref": "#/$defs/slotStateLabel"
+          "$ref": "#/$defs/translatedStateLabel"
         },
         "false": {
-          "$ref": "#/$defs/slotStateLabel"
+          "$ref": "#/$defs/translatedStateLabel"
         }
       },
       "required": ["true", "false"],
@@ -2470,10 +2470,10 @@
       "type": "object",
       "properties": {
         "true": {
-          "$ref": "#/$defs/slotStateLabel"
+          "$ref": "#/$defs/translatedStateLabel"
         },
         "false": {
-          "$ref": "#/$defs/slotStateLabel"
+          "$ref": "#/$defs/translatedStateLabel"
         },
         "unknownColor": {
           "$ref": "#/$defs/color",

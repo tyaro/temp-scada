@@ -6,6 +6,7 @@
     name = (key: string) => key,
     form,
     texts = true,
+    translationLocale = "en",
     modeLabel = "bool の表示を使う",
     mode = true,
     onmodechange,
@@ -16,6 +17,7 @@
     form?: string;
     /** true / false の文字の欄を出すか（図形のタグの色は色だけ。#343 B3）。 */
     texts?: boolean;
+    translationLocale?: "en" | "ja";
     /** 「使用」の欄の読み上げ名。 */
     modeLabel?: string;
     /** 「使用」の欄を出すか（Text の「表示」の選択は呼び元が持つ。#598 D5）。 */
@@ -47,6 +49,12 @@
         {form}
         name={name("trueText")}
         aria-label="true の文字"
+        maxlength={MAX_BOOL_LABEL_LENGTH}
+      /></label
+    ><label
+      >true の文字の訳（{translationLocale}）<input
+        {form}
+        name={name(`trueTranslation_${translationLocale}`)}
         maxlength={MAX_BOOL_LABEL_LENGTH}
       /></label
     >
@@ -84,6 +92,12 @@
         {form}
         name={name("falseText")}
         aria-label="false の文字"
+        maxlength={MAX_BOOL_LABEL_LENGTH}
+      /></label
+    ><label
+      >false の文字の訳（{translationLocale}）<input
+        {form}
+        name={name(`falseTranslation_${translationLocale}`)}
         maxlength={MAX_BOOL_LABEL_LENGTH}
       /></label
     >

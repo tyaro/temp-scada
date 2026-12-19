@@ -98,3 +98,42 @@ test("operator localizes state rows and otherwise on shapes and equipment withou
     expect(serializeProject(loaded)).toBe(saved);
   }
 });
+
+test("bool labels use the selected translation independently and keep the original project", () => {
+  const doc = structuredClone(flow);
+  Object.assign(doc.manifest, {
+    schemaVersion: "0.38.0",
+    minRuntimeVersion: "0.38.0",
+  });
+  Object.assign(doc, {
+    localization: { defaultLocale: "en", locales: ["en", "ja"] },
+  });
+  const source = parseProject(JSON.stringify(doc));
+  const object = source.screens[0].objects[5];
+  if (object.shape.type !== "rectangle" || !object.shape.label)
+    throw new Error("missing fixture label");
+  delete object.shape.label.stateDisplay;
+  object.shape.label.boolDisplay = {
+    true: {
+      text: "Running",
+      textTranslations: { ja: "運転" },
+      color: "#16a34a",
+      blink: true,
+    },
+    false: { text: "Stopped", color: "#64748b" },
+    unknownColor: "#d97706",
+  };
+  const saved = serializeProject(source);
+  const loaded = parseProject(saved);
+  expect(
+    displayProject(loaded, "ja").screens[0].objects[5].shape,
+  ).toMatchObject({
+    label: {
+      boolDisplay: {
+        true: { text: "運転", blink: true },
+        false: { text: "Stopped" },
+      },
+    },
+  });
+  expect(serializeProject(loaded)).toBe(saved);
+});

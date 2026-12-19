@@ -27,12 +27,34 @@ function label(
     throw new Error(`${name}の文字に改行は使えません。`);
   if (!COLOR.test(color))
     throw new Error(`${name}の色は #RRGGBB で指定してください。`);
+  let translations = previous?.textTranslations;
+  for (const locale of ["ja", "en"] as const) {
+    const input = data.get(field(`${key}Translation_${locale}`));
+    if (input == null) continue;
+    const value = String(input);
+    if (/[^\s\u0085]/u.test(value)) {
+      if (!/[^\s\u0085]/u.test(text))
+        throw new Error(`${name}の文字の訳には原文が必要です。`);
+      if (
+        [...value].length > MAX_BOOL_LABEL_LENGTH ||
+        /[\r\n\u2028\u2029]/.test(value)
+      )
+        throw new Error(
+          `${name}の文字の訳は改行せず64文字以内にしてください。`,
+        );
+      translations = { [locale]: value };
+    } else if (translations?.[locale]) translations = undefined;
+  }
+  const row = {
+    text,
+    color,
+    ...(translations ? { textTranslations: translations } : {}),
+  };
   // 点滅（#310）。欄の無いフォームは保存済みの点滅をそのまま保つ。
   const given = data.get(field(`${key}Blink`));
   if (given === null || given === undefined)
     return {
-      text,
-      color,
+      ...row,
       ...(previous?.blink ? { blink: true as const } : {}),
       ...(previous?.blink && previous.blinkColor !== undefined
         ? { blinkColor: previous.blinkColor }
@@ -41,12 +63,12 @@ function label(
   const mode = String(given);
   if (mode !== "none" && mode !== "fade" && mode !== "color")
     throw new Error(`${name}の点滅を選択してください。`);
-  if (mode === "none") return { text, color };
-  if (mode === "fade") return { text, color, blink: true };
+  if (mode === "none") return row;
+  if (mode === "fade") return { ...row, blink: true };
   const blinkColor = String(data.get(field(`${key}BlinkColor`)) ?? "");
   if (!COLOR.test(blinkColor))
     throw new Error(`${name}の点滅の2つめの色は #RRGGBB で指定してください。`);
-  return { text, color, blink: true, blinkColor };
+  return { ...row, blink: true, blinkColor };
 }
 
 /** 1 つの状態の行の点滅の欄の値（`trueBlink`・`trueBlinkColor` など。#310）。 */
