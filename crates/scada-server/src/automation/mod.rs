@@ -1,14 +1,11 @@
 //! The server's automations (S10b, server-automation design): the ledger
 //! `automation.db`, the apply of the definitions (A2-1) and the engine that
-//! runs them (A2-3), which follows the applied revision through
-//! [`AutomationSide::revision`].
+//! runs them (A2-3) with their handshakes and recovery (A2-4), which follows
+//! the applied revision through [`AutomationSide::revision`].
 
 pub(crate) mod apply;
 mod definition;
 pub(crate) mod engine;
-// The open executions' changes are used by the handshake's steps (A2-4);
-// until then only their tests call them.
-#[allow(dead_code)]
 pub(crate) mod ledger;
 mod schedule;
 mod signal;
@@ -17,14 +14,14 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
 use definition::Definition;
 use engine::{ExecutionLease, SoleServer};
-use ledger::{now_ms, Ledger, StoppedAutomation};
+use ledger::{now_ms, ExecutionState, Ledger, StoppedAutomation};
 
 /// The automations of one core: the ledger, the revision in effect and the
 /// engine.
@@ -36,9 +33,15 @@ pub(crate) struct AutomationSide {
     lease: Mutex<Arc<dyn ExecutionLease>>,
     engine: Mutex<EngineSlot>,
     // When each automation was resumed last, by id. Changed and read only
-    // with the ledger locked. (Stops are also kept by a handshake's request
-    // tag; those automations do not run before A2-4.)
+    // with the ledger locked. One with a handshake goes by `zero_first`.
     resumed: Mutex<HashMap<String, Resumed>>,
+    // The ledger's `zero_first`: the request tags that must be seen off
+    // before a request is taken (§4.2), and the state of the Hub's values
+    // published last when that was asked. An off before it does not count.
+    // Changed only with the ledger locked.
+    zero_first: Mutex<HashMap<String, u64>>,
+    // The engine has something to look at again: a resume, a retry, a writer.
+    wake: Notify,
 }
 
 /// The moment of a resume. What came up to it came while stopped.
@@ -69,12 +72,16 @@ impl AutomationSide {
     pub(crate) fn open(dir: &Path) -> Self {
         let ledger = Ledger::open(dir);
         let revision = ledger.revision().unwrap_or(0);
+        // One that cannot be read refuses every request too.
+        let zero_first = ledger.zero_first().unwrap_or_default();
         Self {
             ledger: Mutex::new(ledger),
             revision: watch::channel(revision).0,
             lease: Mutex::new(Arc::new(SoleServer)),
             engine: Mutex::default(),
             resumed: Mutex::default(),
+            zero_first: Mutex::new(zero_first.into_iter().map(|tag| (tag, 0)).collect()),
+            wake: Notify::new(),
         }
     }
 
@@ -105,6 +112,57 @@ impl AutomationSide {
     pub(crate) fn resumed(&self, automation_id: &str) -> Option<Resumed> {
         let resumed = self.resumed.lock().unwrap_or_else(|e| e.into_inner());
         resumed.get(automation_id).copied()
+    }
+
+    fn zero_first(&self) -> MutexGuard<'_, HashMap<String, u64>> {
+        self.zero_first.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The engine looks again at what waits.
+    pub(crate) fn wake(&self) {
+        self.wake.notify_one();
+    }
+
+    /// `requests` must be seen off in the state `seq` or a later one (§4.2),
+    /// as the ledger, locked by the caller, has stored.
+    pub(crate) fn see_off_first<'a>(
+        &self,
+        requests: impl IntoIterator<Item = &'a String>,
+        seq: u64,
+    ) {
+        let mut zero_first = self.zero_first();
+        for request in requests {
+            zero_first.insert(request.clone(), seq);
+        }
+    }
+
+    /// Whether the request must be seen off first. Asked with the ledger
+    /// locked.
+    pub(crate) fn is_zero_first(&self, request: &str) -> bool {
+        self.zero_first().contains_key(request)
+    }
+
+    /// The request is off in the state `seq`.
+    pub(crate) fn seen_off(&self, request: &str, seq: u64) {
+        let counts = || {
+            let zero_first = self.zero_first();
+            zero_first.get(request).is_some_and(|from| seq >= *from)
+        };
+        if !counts() {
+            return;
+        }
+        let ledger = self.lock();
+        if !counts() {
+            return;
+        }
+        match ledger.clear_zero_first(request) {
+            Ok(()) => {
+                self.zero_first().remove(request);
+            }
+            Err(error) => {
+                eprintln!("scada-server: the request {request} seen off was not stored: {error}");
+            }
+        }
     }
 
     /// Ends the engine and refuses every later change. A run in progress is
@@ -165,26 +223,51 @@ pub(crate) fn stop(
 /// Resumes a stopped automation, in the definition in effect or not;
 /// `false` when it was not stopped. The engine kept watching its trigger,
 /// so a tag already on does not start it, nor does a change published, or a
-/// timer due, before the resume that it has not read yet. The starts of the
-/// last minute still count.
+/// timer due, before the resume that it has not read yet; a handshake's
+/// request must be seen off first, also across a restart (§4.2). The starts
+/// of the last minute still count.
 pub(crate) fn resume(shared: &Shared, automation_id: &str) -> Result<bool, ServerError> {
-    let ledger = shared.automation.lock();
+    let mut ledger = shared.automation.lock();
     let definition = ledger.current()?.map(Definition::of).transpose()?;
     let request = definition
         .as_ref()
         .and_then(|d| d.find(automation_id))
         .and_then(|a| a.request_tag());
-    let was_stopped = ledger.resume(automation_id, request)?;
-    if was_stopped {
-        let now = Resumed {
-            seq: crate::values::published(shared),
-            at_ms: now_ms(),
-        };
-        let side = &shared.automation;
-        let mut resumed = side.resumed.lock().unwrap_or_else(|e| e.into_inner());
-        resumed.insert(automation_id.to_owned(), now);
+    let Some(requests) = ledger.resume(automation_id, request)? else {
+        return Ok(false);
+    };
+    let now = Resumed {
+        seq: crate::values::published(shared),
+        at_ms: now_ms(),
+    };
+    let side = &shared.automation;
+    side.see_off_first(&requests, now.seq);
+    let mut resumed = side.resumed.lock().unwrap_or_else(|e| e.into_inner());
+    resumed.insert(automation_id.to_owned(), now);
+    side.wake();
+    Ok(true)
+}
+
+/// An administrator's retry of the clean-up of a `clear_failed` execution
+/// (§4.9, §4 の 13): the engine writes the 0 once more and reads it back.
+pub(crate) fn retry_cleanup(
+    shared: &Shared,
+    request: &str,
+    run_id: &str,
+) -> Result<(), ServerError> {
+    let side = &shared.automation;
+    let ledger = side.lock();
+    let failed = ledger
+        .open_execution(request)?
+        .is_some_and(|open| open.run_id == run_id && open.state == ExecutionState::ClearFailed);
+    if !failed {
+        return Err(invalid(format!(
+            "the execution {run_id} of {request:?} has no clean-up to try again"
+        )));
     }
-    Ok(was_stopped)
+    ledger.set_clearing(request, run_id)?;
+    side.wake();
+    Ok(())
 }
 
 fn invalid(message: String) -> ServerError {

@@ -575,6 +575,11 @@ impl ValuesTap {
         }
     }
 
+    /// Whether every state published so far was handed out.
+    pub(crate) fn is_drained(&self) -> bool {
+        self.states.is_empty()
+    }
+
     /// The state handed out last (at first, the one when it was opened).
     pub(crate) fn last(&self) -> Option<TapView> {
         self.last.clone()

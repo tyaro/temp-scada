@@ -11,12 +11,16 @@
 //! - `stopped`: the stopped automations (§4.10), by id and, for handshake
 //!   ones, also by request tag.
 //! - `timers`: the last scheduled time each timer fired at (§4.10).
+//! - `zero_first`: the request tags that must be seen off before a request
+//!   of theirs is taken (§4.2): of an automation newly applied, enabled or
+//!   resumed, or whose execution was closed because the Hub changed.
 //!
 //! Every change is a transaction that either stores or answers an error:
 //! the engine (A2-3) acts only after the change is stored (log-before-act).
 //! A database that cannot be opened, or whose schema is not this version,
 //! is left untouched and refuses everything with `record_failed`.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -28,7 +32,7 @@ use crate::error::{ErrorCode, ServerError};
 
 /// The ledger in the profile directory.
 pub const AUTOMATION_DB: &str = "automation.db";
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 /// How long one statement waits for a lock of the ledger.
 pub const AUTOMATION_DB_BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 /// The reason of a run the server stopped in the middle of.
@@ -61,6 +65,8 @@ pub(crate) struct NewDefinition<'a> {
     pub project_id: &'a str,
     pub project_digest: &'a str,
     pub automations: &'a Value,
+    /// The request tags that must be seen off first (§4.2).
+    pub zero_first: &'a [String],
 }
 
 /// The state of an open execution (§4.9).
@@ -183,6 +189,10 @@ pub struct OpenExecution {
     pub updated_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// When the request was found still on after its `requestOffTimeoutMs`
+    /// (§4.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_late_at_ms: Option<u64>,
 }
 
 /// How a run ended (§4.8).
@@ -249,6 +259,9 @@ pub struct RunRecord {
     /// Why the open execution was closed, when it had one (§4.9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub close_note: Option<CloseNote>,
+    /// When its request was found still on after `requestOffTimeoutMs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_late_at_ms: Option<u64>,
 }
 
 /// What a run starts with.
@@ -372,12 +385,30 @@ impl Ledger {
 
     /// The definition in effect, if any.
     pub(crate) fn current(&self) -> Result<Option<AppliedDefinition>, ServerError> {
+        self.one_definition("ORDER BY revision DESC LIMIT 1", [])
+    }
+
+    /// The definition of a revision: what an open execution was taken under.
+    pub(crate) fn definition(
+        &self,
+        revision: u64,
+    ) -> Result<Option<AppliedDefinition>, ServerError> {
+        self.one_definition("WHERE revision = ?1", [ms(revision)])
+    }
+
+    fn one_definition(
+        &self,
+        which: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<Option<AppliedDefinition>, ServerError> {
         let row = self
             .conn()?
             .query_row(
-                "SELECT revision, applied_at_ms, applied_by, hub_id, project_id, project_digest, \
-                 automations FROM definitions ORDER BY revision DESC LIMIT 1",
-                [],
+                &format!(
+                    "SELECT revision, applied_at_ms, applied_by, hub_id, project_id, \
+                     project_digest, automations FROM definitions {which}"
+                ),
+                params,
                 |row| {
                     Ok((
                         row.get::<_, i64>(0)?,
@@ -438,6 +469,9 @@ impl Ledger {
             ],
         )
         .map_err(|e| record_failed(&e))?;
+        for request in new.zero_first {
+            insert_zero_first(&tx, request)?;
+        }
         tx.commit().map_err(|e| record_failed(&e))?;
         Ok(unsigned(next))
     }
@@ -481,7 +515,7 @@ impl Ledger {
         run: &NewRun<'_>,
         hub_id: &str,
         tags: &HandshakeTags,
-    ) -> Result<(), ServerError> {
+    ) -> Result<OpenExecution, ServerError> {
         let tx = self
             .conn_mut()?
             .transaction()
@@ -499,7 +533,7 @@ impl Ledger {
             return Err(wrong_state(&tags.request));
         }
         insert_run(&tx, run, RunOutcome::Running, None)?;
-        let now = ms(now_ms());
+        let now = now_ms();
         tx.execute(
             "INSERT INTO executions (request_tag, run_id, automation_id, automation_name, \
              revision, hub_id, done_tag, ng_tag, error_code_tag, state, result_write, \
@@ -515,34 +549,103 @@ impl Ledger {
                 tags.done,
                 tags.ng,
                 tags.error_code,
-                now
+                ms(now)
             ],
         )
         .map_err(|e| record_failed(&e))?;
-        tx.commit().map_err(|e| record_failed(&e))
+        tx.commit().map_err(|e| record_failed(&e))?;
+        Ok(OpenExecution {
+            run_id: run.id.to_owned(),
+            automation_id: run.automation_id.to_owned(),
+            automation_name: run.automation_name.to_owned(),
+            revision: run.revision,
+            hub_id: hub_id.to_owned(),
+            tags: tags.clone(),
+            state: ExecutionState::Running,
+            result_write: None,
+            started_at_ms: now,
+            updated_at_ms: now,
+            reason: None,
+            request_late_at_ms: None,
+        })
     }
 
-    /// Step 2 of §4.9: the result (`done` or `ng`) with its result bit
-    /// `unsent`. Only from `running`.
-    pub(crate) fn set_result(
-        &self,
+    /// Step 2 of §4.9: the end of the action, in the run's record and in
+    /// its open execution together: `done` or `ng` with the result bit
+    /// `unsent`, or `uncertain`. Only from `running`.
+    pub(crate) fn finish_execution(
+        &mut self,
         request: &str,
         run_id: &str,
-        succeeded: bool,
+        outcome: RunOutcome,
+        writes: u32,
+        reason: Option<&str>,
     ) -> Result<(), ServerError> {
-        let state = if succeeded {
-            ExecutionState::Done
-        } else {
-            ExecutionState::Ng
+        let (state, write) = match outcome {
+            RunOutcome::Succeeded => (ExecutionState::Done, Some(ResultWrite::Unsent)),
+            RunOutcome::Failed => (ExecutionState::Ng, Some(ResultWrite::Unsent)),
+            RunOutcome::Uncertain => (ExecutionState::Uncertain, None),
+            RunOutcome::Running | RunOutcome::Skipped => return Err(wrong_state(request)),
         };
-        self.transition(
+        let tx = self
+            .conn_mut()?
+            .transaction()
+            .map_err(|e| record_failed(&e))?;
+        transition(
+            &tx,
             (request, run_id),
             &[ExecutionState::Running],
             false,
             state,
-            Some(ResultWrite::Unsent),
-            None,
+            write,
+            reason,
+        )?;
+        finish_run(&tx, run_id, outcome, writes, reason)?;
+        tx.commit().map_err(|e| record_failed(&e))
+    }
+
+    /// How the run ended; `None` without such a run.
+    pub(crate) fn run_outcome(&self, run_id: &str) -> Result<Option<RunOutcome>, ServerError> {
+        let outcome: Option<String> = self
+            .conn()?
+            .query_row("SELECT outcome FROM runs WHERE id = ?1", [run_id], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(|e| record_failed(&e))?;
+        outcome
+            .map(|text| RunOutcome::parse(&text).ok_or_else(bad_row))
+            .transpose()
+    }
+
+    /// Notes once that the request was still on after its time (§4.1), in
+    /// the execution and in its run.
+    pub(crate) fn note_request_late(
+        &mut self,
+        request: &str,
+        run_id: &str,
+    ) -> Result<(), ServerError> {
+        let now = ms(now_ms());
+        let tx = self
+            .conn_mut()?
+            .transaction()
+            .map_err(|e| record_failed(&e))?;
+        let changed = tx
+            .execute(
+                "UPDATE executions SET request_late_at_ms = ?1 \
+                 WHERE request_tag = ?2 AND run_id = ?3 AND request_late_at_ms IS NULL",
+                params![now, request, run_id],
+            )
+            .map_err(|e| record_failed(&e))?;
+        if changed != 1 {
+            return Err(wrong_state(request));
+        }
+        tx.execute(
+            "UPDATE runs SET request_late_at_ms = ?1 WHERE id = ?2",
+            params![now, run_id],
         )
+        .map_err(|e| record_failed(&e))?;
+        tx.commit().map_err(|e| record_failed(&e))
     }
 
     /// Step 2 of §4.9: `sending` just before the result bit is written,
@@ -554,6 +657,7 @@ impl Ledger {
         request: &str,
         run_id: &str,
         write: ResultWrite,
+        reason: Option<&str>,
     ) -> Result<(), ServerError> {
         let from = match write {
             ResultWrite::Sending => ResultWrite::Unsent,
@@ -565,10 +669,18 @@ impl Ledger {
         let conn = self.conn()?;
         let changed = conn
             .execute(
-                "UPDATE executions SET result_write = ?1, updated_at_ms = ?2 \
+                "UPDATE executions SET result_write = ?1, updated_at_ms = ?2, \
+                 reason = COALESCE(?6, reason) \
                  WHERE request_tag = ?3 AND run_id = ?5 AND state IN ('done', 'ng') \
                  AND result_write = ?4",
-                params![write.as_str(), ms(now_ms()), request, from.as_str(), run_id],
+                params![
+                    write.as_str(),
+                    ms(now_ms()),
+                    request,
+                    from.as_str(),
+                    run_id,
+                    reason
+                ],
             )
             .map_err(|e| record_failed(&e))?;
         if changed == 1 {
@@ -578,28 +690,12 @@ impl Ledger {
         }
     }
 
-    /// The result is not known (§4.9): only from `running`.
-    pub(crate) fn set_uncertain(
-        &self,
-        request: &str,
-        run_id: &str,
-        reason: &str,
-    ) -> Result<(), ServerError> {
-        self.transition(
-            (request, run_id),
-            &[ExecutionState::Running],
-            false,
-            ExecutionState::Uncertain,
-            None,
-            Some(reason),
-        )
-    }
-
     /// Step 3 of §4.9: the request was seen off; written before `done`／`ng`
     /// are cleared. From `done`・`ng`・`uncertain`, and from `clear_failed`
     /// for an administrator's retry (§4 の 13).
     pub(crate) fn set_clearing(&self, request: &str, run_id: &str) -> Result<(), ServerError> {
-        self.transition(
+        transition(
+            self.conn()?,
             (request, run_id),
             &[
                 ExecutionState::Done,
@@ -622,7 +718,8 @@ impl Ledger {
         run_id: &str,
         reason: &str,
     ) -> Result<(), ServerError> {
-        self.transition(
+        transition(
+            self.conn()?,
             (request, run_id),
             &[ExecutionState::Clearing],
             true,
@@ -633,7 +730,9 @@ impl Ledger {
     }
 
     /// Closes an open execution and notes why in its run (§4.9). A cleared
-    /// one only from `clearing`; [`CloseNote::HubChanged`] from any state.
+    /// one only from `clearing`; [`CloseNote::HubChanged`] from any state:
+    /// the request may still be on there, so it must be seen off before
+    /// another is taken, and a run not ended yet is `uncertain`.
     pub(crate) fn close_execution(
         &mut self,
         request: &str,
@@ -669,49 +768,16 @@ impl Ledger {
             params![note.as_str(), now, run_id],
         )
         .map_err(|e| record_failed(&e))?;
-        tx.commit().map_err(|e| record_failed(&e))
-    }
-
-    /// One state change of an open execution, stored or refused.
-    /// `keep_write`: the result bit's write is kept as it is.
-    fn transition(
-        &self,
-        (request, run_id): (&str, &str),
-        from: &[ExecutionState],
-        keep_write: bool,
-        to: ExecutionState,
-        write: Option<ResultWrite>,
-        reason: Option<&str>,
-    ) -> Result<(), ServerError> {
-        let states = from
-            .iter()
-            .map(|state| format!("'{}'", state.as_str()))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let write_set = if keep_write { "result_write" } else { "?2" };
-        let changed = self
-            .conn()?
-            .execute(
-                &format!(
-                    "UPDATE executions SET state = ?1, result_write = {write_set}, \
-                     updated_at_ms = ?3, reason = COALESCE(?4, reason) \
-                     WHERE request_tag = ?5 AND run_id = ?6 AND state IN ({states})"
-                ),
-                params![
-                    to.as_str(),
-                    write.map(ResultWrite::as_str),
-                    ms(now_ms()),
-                    reason,
-                    request,
-                    run_id
-                ],
+        if note == CloseNote::HubChanged {
+            insert_zero_first(&tx, request)?;
+            tx.execute(
+                "UPDATE runs SET outcome = 'uncertain', reason = ?1, finished_at_ms = ?2 \
+                 WHERE id = ?3 AND outcome = 'running'",
+                params![RUN_INTERRUPTED, now, run_id],
             )
             .map_err(|e| record_failed(&e))?;
-        if changed == 1 {
-            Ok(())
-        } else {
-            Err(wrong_state(request))
         }
+        tx.commit().map_err(|e| record_failed(&e))
     }
 
     // ---- the run record (§4.8) ----
@@ -735,28 +801,7 @@ impl Ledger {
         writes: u32,
         reason: Option<&str>,
     ) -> Result<(), ServerError> {
-        if matches!(outcome, RunOutcome::Running | RunOutcome::Skipped) {
-            return Err(ServerError::new(
-                ErrorCode::InvalidRequest,
-                format!("a run is not finished {}", outcome.as_str()),
-            ));
-        }
-        let changed = self
-            .conn()?
-            .execute(
-                "UPDATE runs SET outcome = ?1, writes = ?2, reason = ?3, finished_at_ms = ?4 \
-                 WHERE id = ?5 AND outcome = 'running'",
-                params![outcome.as_str(), writes, reason, ms(now_ms()), id],
-            )
-            .map_err(|e| record_failed(&e))?;
-        if changed == 1 {
-            Ok(())
-        } else {
-            Err(ServerError::new(
-                ErrorCode::InvalidRequest,
-                format!("the run {id} is not running"),
-            ))
-        }
+        finish_run(self.conn()?, id, outcome, writes, reason)
     }
 
     /// The newest runs, at most [`MAX_AUTOMATION_RUN_ROWS`].
@@ -766,7 +811,7 @@ impl Ledger {
             .prepare(
                 "SELECT seq, id, automation_id, automation_name, revision, trigger_value, \
                  triggered_at_ms, outcome, writes, correlation_id, reason, finished_at_ms, \
-                 close_note FROM runs ORDER BY seq DESC LIMIT ?1",
+                 close_note, request_late_at_ms FROM runs ORDER BY seq DESC LIMIT ?1",
             )
             .map_err(|e| record_failed(&e))?;
         let rows = statement
@@ -856,24 +901,70 @@ impl Ledger {
     }
 
     /// Resumes an automation: drops the rows that stop it by id or request
-    /// tag. Answers whether one was dropped.
+    /// tag. `None` when there was none; else the request tags that must now
+    /// be seen off first (§4.2), stored with it: its own and the rows'.
     pub(crate) fn resume(
-        &self,
+        &mut self,
         automation_id: &str,
         request: Option<&str>,
-    ) -> Result<bool, ServerError> {
-        self.conn()?
-            .execute(
-                "DELETE FROM stopped WHERE automation_id = ?1 OR (?2 IS NOT NULL AND request_tag = ?2)",
-                params![automation_id, request],
+    ) -> Result<Option<BTreeSet<String>>, ServerError> {
+        let tx = self
+            .conn_mut()?
+            .transaction()
+            .map_err(|e| record_failed(&e))?;
+        let dropped = tx
+            .prepare(
+                "DELETE FROM stopped WHERE automation_id = ?1 \
+                 OR (?2 IS NOT NULL AND request_tag = ?2) RETURNING request_tag",
             )
-            .map(|changed| changed > 0)
+            .and_then(|mut statement| {
+                statement
+                    .query_map(params![automation_id, request], |row| row.get(0))?
+                    .collect::<Result<Vec<Option<String>>, _>>()
+            })
+            .map_err(|e| record_failed(&e))?;
+        if dropped.is_empty() {
+            return Ok(None);
+        }
+        let requests: BTreeSet<String> = dropped
+            .into_iter()
+            .flatten()
+            .chain(request.map(str::to_owned))
+            .collect();
+        for request in &requests {
+            insert_zero_first(&tx, request)?;
+        }
+        tx.commit().map_err(|e| record_failed(&e))?;
+        Ok(Some(requests))
+    }
+
+    // ---- requests to be seen off first (§4.2) ----
+
+    pub(crate) fn zero_first(&self) -> Result<Vec<String>, ServerError> {
+        let conn = self.conn()?;
+        let mut statement = conn
+            .prepare("SELECT request_tag FROM zero_first")
+            .map_err(|e| record_failed(&e))?;
+        let rows = statement
+            .query_map([], |row| row.get(0))
+            .map_err(|e| record_failed(&e))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| record_failed(&e))?;
+        Ok(rows)
+    }
+
+    /// The request was seen off.
+    pub(crate) fn clear_zero_first(&self, request: &str) -> Result<(), ServerError> {
+        self.conn()?
+            .execute("DELETE FROM zero_first WHERE request_tag = ?1", [request])
+            .map(|_| ())
             .map_err(|e| record_failed(&e))
     }
 
     // ---- timers (§4.10) ----
 
     /// The scheduled time the timer last fired at.
+    #[cfg(test)]
     pub(crate) fn last_timer_fire(&self, automation_id: &str) -> Result<Option<u64>, ServerError> {
         self.conn()?
             .query_row(
@@ -908,7 +999,7 @@ impl Ledger {
 
 const EXECUTION_COLUMNS: &str = "SELECT request_tag, run_id, automation_id, automation_name, \
     revision, hub_id, done_tag, ng_tag, error_code_tag, state, result_write, started_at_ms, \
-    updated_at_ms, reason FROM executions";
+    updated_at_ms, reason, request_late_at_ms FROM executions";
 
 fn execution_of(row: &Row<'_>) -> rusqlite::Result<Result<OpenExecution, ServerError>> {
     let state: String = row.get(9)?;
@@ -936,6 +1027,7 @@ fn execution_of(row: &Row<'_>) -> rusqlite::Result<Result<OpenExecution, ServerE
         started_at_ms: unsigned(row.get(11)?),
         updated_at_ms: unsigned(row.get(12)?),
         reason: row.get(13)?,
+        request_late_at_ms: row.get::<_, Option<i64>>(14)?.map(unsigned),
     }))
 }
 
@@ -962,6 +1054,7 @@ fn run_of(row: &Row<'_>) -> rusqlite::Result<Result<RunRecord, ServerError>> {
         reason: row.get(10)?,
         finished_at_ms: row.get::<_, Option<i64>>(11)?.map(unsigned),
         close_note,
+        request_late_at_ms: row.get::<_, Option<i64>>(13)?.map(unsigned),
     }))
 }
 
@@ -993,6 +1086,86 @@ fn find_stopped(
         stopped_of,
     )
     .optional()
+    .map_err(|e| record_failed(&e))
+}
+
+/// One state change of an open execution, stored or refused.
+/// `keep_write`: the result bit's write is kept as it is.
+fn transition(
+    conn: &Connection,
+    (request, run_id): (&str, &str),
+    from: &[ExecutionState],
+    keep_write: bool,
+    to: ExecutionState,
+    write: Option<ResultWrite>,
+    reason: Option<&str>,
+) -> Result<(), ServerError> {
+    let states = from
+        .iter()
+        .map(|state| format!("'{}'", state.as_str()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let write_set = if keep_write { "result_write" } else { "?2" };
+    let changed = conn
+        .execute(
+            &format!(
+                "UPDATE executions SET state = ?1, result_write = {write_set}, \
+                 updated_at_ms = ?3, reason = COALESCE(?4, reason) \
+                 WHERE request_tag = ?5 AND run_id = ?6 AND state IN ({states})"
+            ),
+            params![
+                to.as_str(),
+                write.map(ResultWrite::as_str),
+                ms(now_ms()),
+                reason,
+                request,
+                run_id
+            ],
+        )
+        .map_err(|e| record_failed(&e))?;
+    if changed == 1 {
+        Ok(())
+    } else {
+        Err(wrong_state(request))
+    }
+}
+
+fn finish_run(
+    conn: &Connection,
+    id: &str,
+    outcome: RunOutcome,
+    writes: u32,
+    reason: Option<&str>,
+) -> Result<(), ServerError> {
+    if matches!(outcome, RunOutcome::Running | RunOutcome::Skipped) {
+        return Err(ServerError::new(
+            ErrorCode::InvalidRequest,
+            format!("a run is not finished {}", outcome.as_str()),
+        ));
+    }
+    let changed = conn
+        .execute(
+            "UPDATE runs SET outcome = ?1, writes = ?2, reason = ?3, finished_at_ms = ?4 \
+             WHERE id = ?5 AND outcome = 'running'",
+            params![outcome.as_str(), writes, reason, ms(now_ms()), id],
+        )
+        .map_err(|e| record_failed(&e))?;
+    if changed == 1 {
+        Ok(())
+    } else {
+        Err(ServerError::new(
+            ErrorCode::InvalidRequest,
+            format!("the run {id} is not running"),
+        ))
+    }
+}
+
+fn insert_zero_first(conn: &Connection, request: &str) -> Result<(), ServerError> {
+    conn.execute(
+        "INSERT OR IGNORE INTO zero_first (request_tag) VALUES (?1)",
+        [request],
+    )
+    .map(|_| ())
     .map_err(|e| record_failed(&e))
 }
 
@@ -1064,6 +1237,10 @@ fn open_file(dir: &Path) -> Result<Connection, ServerError> {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(|e| corrupt("cannot read", e))?;
+    if version == 1 {
+        upgrade_from_1(&conn)?;
+        return Ok(conn);
+    }
     if version != SCHEMA_VERSION {
         return Err(ServerError::new(
             ErrorCode::ProfileCorrupt,
@@ -1071,6 +1248,30 @@ fn open_file(dir: &Path) -> Result<Connection, ServerError> {
         ));
     }
     Ok(conn)
+}
+
+/// Form 1 (A2-1) had no `zero_first` nor `request_late_at_ms`; it never had
+/// an open execution (nothing ran with a handshake). What the definition in
+/// effect may already have on is not known, so each of its requests must be
+/// seen off first.
+fn upgrade_from_1(conn: &Connection) -> Result<(), ServerError> {
+    conn.execute_batch(&format!(
+        "BEGIN IMMEDIATE;
+         ALTER TABLE executions ADD COLUMN request_late_at_ms INTEGER;
+         ALTER TABLE runs ADD COLUMN request_late_at_ms INTEGER;
+         CREATE TABLE zero_first (request_tag TEXT PRIMARY KEY);
+         INSERT OR IGNORE INTO zero_first (request_tag)
+             SELECT json_extract(a.value, '$.trigger.tag')
+             FROM definitions d, json_each(d.automations) a
+             WHERE d.revision = (SELECT MAX(revision) FROM definitions)
+             AND json_extract(a.value, '$.handshake') IS NOT NULL;
+         PRAGMA user_version = {SCHEMA_VERSION};
+         COMMIT;"
+    ))
+    .map_err(|e| {
+        let _ = conn.execute_batch("ROLLBACK;");
+        ServerError::storage("cannot bring the automation ledger up to this version", e)
+    })
 }
 
 fn create_schema(conn: &Connection) -> Result<(), ServerError> {
@@ -1099,7 +1300,8 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
              result_write TEXT,
              started_at_ms INTEGER NOT NULL,
              updated_at_ms INTEGER NOT NULL,
-             reason TEXT
+             reason TEXT,
+             request_late_at_ms INTEGER
          );
          CREATE TABLE runs (
              seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1115,7 +1317,8 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
              reason TEXT,
              finished_at_ms INTEGER,
              close_note TEXT,
-             closed_at_ms INTEGER
+             closed_at_ms INTEGER,
+             request_late_at_ms INTEGER
          );
          CREATE INDEX runs_starts ON runs (automation_id, triggered_at_ms);
          CREATE TABLE stopped (
@@ -1130,6 +1333,7 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
              automation_id TEXT PRIMARY KEY,
              scheduled_at_ms INTEGER NOT NULL
          );
+         CREATE TABLE zero_first (request_tag TEXT PRIMARY KEY);
          PRAGMA user_version = {SCHEMA_VERSION};
          COMMIT;"
     ))

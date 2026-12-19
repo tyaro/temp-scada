@@ -66,6 +66,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -525,6 +526,11 @@ impl Authority {
     }
 }
 
+/// Set by the automations' engine to give a write up while it waits: the
+/// answer to a request that fell meanwhile must not reach the PLC, which
+/// may raise the next one (S10b A2-4, server-automation design §4.9).
+pub(crate) type Withdrawn = Arc<AtomicBool>;
+
 /// Who asked the write the section runs.
 enum Source {
     /// A terminal, with what authorizes its user.
@@ -532,8 +538,8 @@ enum Source {
         caller: Caller,
         authority: Authority,
     },
-    /// An automation's run (S10b A2-2).
-    Automation(RelayAutomation),
+    /// An automation's run (S10b A2-2), and whether its write is given up.
+    Automation(RelayAutomation, Option<Withdrawn>),
 }
 
 impl Source {
@@ -542,7 +548,7 @@ impl Source {
     fn terminal(&self, shared: &Shared) -> Result<TagTerminal, ServerError> {
         match self {
             Self::Terminal { caller, .. } => shared.tag_terminal(caller),
-            Self::Automation(_) => Ok(TagTerminal {
+            Self::Automation(..) => Ok(TagTerminal {
                 id: None,
                 name: AUTOMATION_TERMINAL_NAME.to_owned(),
             }),
@@ -553,14 +559,21 @@ impl Source {
     async fn authorize(&self, shared: &Shared, user: &str) -> Result<(), ServerError> {
         match self {
             Self::Terminal { caller, authority } => authority.check(shared, caller, user).await,
-            Self::Automation(_) => Ok(()),
+            Self::Automation(..) => Ok(()),
         }
     }
 
     fn automation(&self) -> Option<&RelayAutomation> {
         match self {
-            Self::Automation(automation) => Some(automation),
+            Self::Automation(automation, _) => Some(automation),
             Self::Terminal { .. } => None,
+        }
+    }
+
+    fn withdrawn(&self) -> bool {
+        match self {
+            Self::Automation(_, Some(withdrawn)) => withdrawn.load(Ordering::SeqCst),
+            _ => false,
         }
     }
 }
@@ -586,15 +599,18 @@ pub(crate) async fn authorized_write(
 /// section under the same gate as a terminal's write. Refusals before any
 /// send are errors (`hub_mismatch` when the Hub is no longer the one the
 /// run fixed); a write that was sent answers with its [`WriteResult`].
+/// `withdrawn` is looked at last before the send (`request_withdrawn`).
 pub(crate) async fn relay_automation_write(
     shared: Arc<Shared>,
     write: AutomationWrite,
+    withdrawn: Option<Withdrawn>,
 ) -> Result<WriteResult, ServerError> {
     let request = automation_request(&write, shared.instance_id())?;
-    let source = Source::Automation(RelayAutomation {
+    let automation = RelayAutomation {
         id: write.automation_id,
         name: write.automation_name,
-    });
+    };
+    let source = Source::Automation(automation, withdrawn);
     gated(shared, request, source).await
 }
 
@@ -813,6 +829,13 @@ async fn section(
         || !bound_to(&request, shared.instance_id(), &shared.hub_side().link())
     {
         return mismatch(pass);
+    }
+    if source.withdrawn() {
+        return close_unsent(
+            pass,
+            ErrorCode::RequestWithdrawn,
+            "the request this write answers fell; the write was not sent".into(),
+        );
     }
     // (d) The Hub request, until its answer or the bound. No request starts
     // once the bound has run out (a slow record): the row is closed unsent.

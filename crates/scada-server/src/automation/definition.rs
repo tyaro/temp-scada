@@ -2,10 +2,14 @@
 //! server-automation design §4.1). The apply (A2-1) checked its form; a
 //! definition that cannot be read runs nothing.
 
-use serde::Deserialize;
+use std::time::Duration;
 
-use super::ledger::AppliedDefinition;
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::ledger::{AppliedDefinition, HandshakeTags};
 use crate::error::{ErrorCode, ServerError};
+use crate::relay::same_hub_id;
 
 /// One revision. A run keeps the one it started with to its end, so what it
 /// writes is always of the definition it runs.
@@ -30,9 +34,14 @@ pub(crate) struct Automation {
     limit: Option<Limit>,
 }
 
-/// Only that there is one, until the handshake's steps (A2-4).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-pub(crate) struct Handshake {}
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Handshake {
+    done: String,
+    ng: Option<String>,
+    error_code: Option<String>,
+    request_off_timeout_ms: f64,
+}
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -110,22 +119,32 @@ impl Automation {
         self.handshake.as_ref().and_then(|_| self.trigger.tag())
     }
 
-    /// Whether the engine runs it. One with a handshake is not run before
-    /// its steps are made (A2-4): the write alone, without the answer to
-    /// the PLC, is not what was defined.
+    /// The tags of its handshake, for the open execution to keep (§4.9).
+    pub(crate) fn handshake_tags(&self) -> Option<HandshakeTags> {
+        let handshake = self.handshake.as_ref()?;
+        Some(HandshakeTags {
+            request: self.trigger.tag()?.to_owned(),
+            done: handshake.done.clone(),
+            ng: handshake.ng.clone(),
+            error_code: handshake.error_code.clone(),
+        })
+    }
+
+    /// How long the request may stay on after the result.
+    pub(crate) fn request_off_timeout(&self) -> Option<Duration> {
+        let timeout = self.handshake.as_ref()?.request_off_timeout_ms;
+        Some(Duration::from_millis(timeout as u64))
+    }
+
+    /// Whether the engine runs it.
     pub(crate) fn runs(&self) -> bool {
-        self.enabled && self.handshake.is_none()
+        self.enabled
     }
 }
 
 impl Definition {
     pub(crate) fn of(applied: AppliedDefinition) -> Result<Self, ServerError> {
-        let automations = serde_json::from_value(applied.automations).map_err(|e| {
-            ServerError::new(
-                ErrorCode::ProfileCorrupt,
-                format!("the applied automations cannot be read: {e}"),
-            )
-        })?;
+        let automations = Self::read(&applied.automations)?;
         Ok(Self {
             revision: applied.revision,
             hub_id: applied.hub_id,
@@ -133,6 +152,38 @@ impl Definition {
             project_digest: applied.project_digest,
             automations,
         })
+    }
+
+    fn read(automations: &Value) -> Result<Vec<Automation>, ServerError> {
+        Vec::deserialize(automations).map_err(|e| {
+            ServerError::new(
+                ErrorCode::ProfileCorrupt,
+                format!("the applied automations cannot be read: {e}"),
+            )
+        })
+    }
+
+    /// The request tags of `automations` that must be seen off before a
+    /// request is taken (§4.2): those of an automation that did not run with
+    /// this request in the definition before, or ran on another Hub.
+    pub(crate) fn zero_first(
+        before: Option<&Self>,
+        automations: &Value,
+        hub_id: &str,
+    ) -> Result<Vec<String>, ServerError> {
+        let before = before.filter(|before| same_hub_id(&before.hub_id, hub_id));
+        let ran = |id: &str, request: &str| {
+            before
+                .and_then(|before| before.find(id))
+                .is_some_and(|a| a.runs() && a.request_tag() == Some(request))
+        };
+        Ok(Self::read(automations)?
+            .iter()
+            .filter(|a| a.runs())
+            .filter_map(|a| a.request_tag().map(|request| (&a.id, request)))
+            .filter(|(id, request)| !ran(id, request))
+            .map(|(_, request)| request.to_owned())
+            .collect())
     }
 
     pub(crate) fn find(&self, id: &str) -> Option<&Automation> {
@@ -143,7 +194,6 @@ impl Definition {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
 
     #[test]
     fn every_valid_definition_of_the_shared_contract_is_read() {
@@ -162,10 +212,14 @@ mod tests {
                 .zip(case["automations"].as_array().unwrap())
             {
                 assert_eq!(automation.trigger.tag(), json["trigger"]["tag"].as_str());
-                assert_eq!(
-                    automation.handshake.is_some(),
-                    json.get("handshake").is_some()
-                );
+                let tags = automation.handshake_tags();
+                let tag = |key: &str| json["handshake"][key].as_str();
+                assert_eq!(tags.is_some(), json.get("handshake").is_some());
+                if let Some(tags) = tags {
+                    assert_eq!(Some(tags.done.as_str()), tag("done"));
+                    assert_eq!(tags.ng.as_deref(), tag("ng"));
+                    assert_eq!(tags.error_code.as_deref(), tag("errorCode"));
+                }
                 let limit = json["limit"]["perMinute"].as_f64().unwrap_or(60.0);
                 assert_eq!(f64::from(automation.per_minute()), limit);
                 read += 1;

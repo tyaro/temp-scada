@@ -20,9 +20,16 @@
 //!   ([`crate::relay::relay_automation_write`]), with the target of that
 //!   same definition. Nothing is tried again.
 //!
-//! Not here yet: an automation with a handshake is not run at all until its
-//! steps and recovery are made (§4.9, A2-4), and a run of `showScreen` is
-//! recorded as failed (`unsupported_action`) until stage D.
+//! - An automation with a handshake goes by its request being on, not by the
+//!   edge: one raised while the server was away, or while the one before was
+//!   cleaned up, is taken too. What keeps a request from being run twice is
+//!   its open execution in the ledger, and `zero_first` (§4.2). Its steps
+//!   after the action, and the recovery, are in [`handshake`] (§4.9, A2-4).
+//!
+//! Not here yet: a run of `showScreen` is recorded as failed
+//! (`unsupported_action`) until stage D.
+
+pub(crate) mod handshake;
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -33,8 +40,11 @@ use tokio::sync::watch;
 use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::Instant;
 
+use self::handshake::{Open, StepEnd};
 use super::definition::{Action, Automation, Constant, Definition, Source, Trigger};
-use super::ledger::{now_ms, NewRun, RunOutcome, StoppedAutomation, RUN_INTERRUPTED};
+use super::ledger::{
+    now_ms, NewRun, OpenExecution, RunOutcome, StoppedAutomation, RUN_INTERRUPTED,
+};
 use super::schedule::{Schedule, Timer};
 use super::signal::Signal;
 use crate::api::{HubLink, HubLinkState};
@@ -80,7 +90,9 @@ pub(crate) async fn run(shared: Arc<Shared>) {
     let mut revision = shared.automation.revision();
     let mut engine = Engine::new(shared);
     revision.borrow_and_update();
+    engine.load_open();
     engine.load();
+    engine.advance();
     loop {
         match engine.next(&mut revision).await {
             Next::Definition => engine.load(),
@@ -89,8 +101,11 @@ pub(crate) async fn run(shared: Arc<Shared>) {
             Next::Timers => engine.poll_timers(now_ms()),
             Next::Ended(ended) => engine.ended(ended),
             Next::Watch => engine.watch(),
+            Next::Wake => engine.reload_failed(),
+            Next::Rows => {}
             Next::Stop => return,
         }
+        engine.advance();
     }
 }
 
@@ -99,8 +114,13 @@ enum Next {
     Values(TapView),
     Gap,
     Timers,
-    Ended(Result<(Id, ()), JoinError>),
+    Ended(Result<(Id, StepEnd), JoinError>),
     Watch,
+    /// A user resumed an automation or asked a clean-up again, or the Hub
+    /// writer was set.
+    Wake,
+    /// Something of an open execution is due.
+    Rows,
     Stop,
 }
 
@@ -112,6 +132,22 @@ struct Watched {
     // before, and only moves the signal.
     after: u64,
     timer: Option<Timer>,
+    // The request now on was refused: not asked again until it was off, or
+    // the subscription was lost.
+    tried: bool,
+}
+
+/// What a task of the engine does.
+#[derive(Debug)]
+enum Task {
+    /// The action of a run; with a handshake, for its request.
+    Run {
+        automation: String,
+        run: String,
+        request: Option<String>,
+    },
+    /// The answer to a request, or its clean-up.
+    Step { request: String },
 }
 
 struct Engine {
@@ -124,9 +160,10 @@ struct Engine {
     watch_again: Option<Instant>,
     // The stretch of the subscription the signals are of.
     source: Option<TapSource>,
-    tasks: JoinSet<()>,
-    // The automation and run of each task.
-    running: HashMap<Id, (String, String)>,
+    tasks: JoinSet<StepEnd>,
+    running: HashMap<Id, Task>,
+    // The open executions (§4.9), by request tag.
+    open: HashMap<String, Open>,
 }
 
 impl Engine {
@@ -140,6 +177,7 @@ impl Engine {
             source: None,
             tasks: JoinSet::new(),
             running: HashMap::new(),
+            open: HashMap::new(),
         }
     }
 
@@ -155,6 +193,14 @@ impl Engine {
                 None => std::future::pending().await,
             }
         };
+        let rows_due = self.rows_due();
+        let rows = async {
+            match rows_due {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
+        let wake = &self.shared.automation.wake;
         let watch_again = self.watch_again;
         let again = async {
             match watch_again {
@@ -182,7 +228,9 @@ impl Engine {
                 TapNext::Gap => Next::Gap,
                 TapNext::Ended => Next::Stop,
             },
+            () = wake.notified() => Next::Wake,
             () = timers => Next::Timers,
+            () = rows => Next::Rows,
             () = again => Next::Watch,
         }
     }
@@ -208,20 +256,27 @@ impl Engine {
         let after = values::published(&self.shared);
         let mut watched = HashMap::new();
         for automation in definition.iter().flat_map(|d| &d.automations) {
-            if automation.enabled && automation.handshake.is_some() {
+            if !automation.runs() {
+                continue;
+            }
+            // The Hub's value query separates names with commas: such a bit
+            // could not be read back, so its request is not taken.
+            let tags = automation.handshake_tags();
+            if tags.is_some_and(|tags| tags.all().any(|tag| tag.contains(','))) {
                 eprintln!(
-                    "scada-server: the automation {} has a handshake and is not run by this version",
+                    "scada-server: the automation {} is not run: a tag of its handshake has a comma",
                     automation.id
                 );
-            }
-            if !automation.runs() {
                 continue;
             }
             let same = self
                 .definition
                 .as_ref()
                 .and_then(|before| before.find(&automation.id))
-                .is_some_and(|before| before.trigger == automation.trigger);
+                .is_some_and(|before| {
+                    before.trigger == automation.trigger
+                        && before.handshake.is_some() == automation.handshake.is_some()
+                });
             let kept = self.watched.remove(&automation.id).filter(|_| same);
             watched.insert(
                 automation.id.clone(),
@@ -229,6 +284,7 @@ impl Engine {
                     signal: Signal::default(),
                     after,
                     timer: timer_of(&automation.trigger, now),
+                    tried: false,
                 }),
             );
         }
@@ -239,7 +295,7 @@ impl Engine {
     /// Asks the server's subscription for the trigger tags.
     fn watch(&mut self) {
         self.watch_again = None;
-        let mut tags = BTreeSet::new();
+        let mut tags: BTreeSet<String> = self.open.keys().cloned().collect();
         for automation in self.definition.iter().flat_map(|d| &d.automations) {
             if let (true, Some(tag)) = (automation.runs(), automation.trigger.tag()) {
                 // The Hub's value query separates names with commas, so such
@@ -295,7 +351,9 @@ impl Engine {
             self.forget();
         }
         let switched = continues && before.is_some_and(|before| before.switched(&now));
-        for (automation, chosen, value) in self.triggered(view, switched) {
+        let triggered = self.triggered(view, switched);
+        self.follow_open(view, switched);
+        for (automation, chosen, value) in triggered {
             self.trigger(
                 &automation,
                 &chosen,
@@ -303,6 +361,61 @@ impl Engine {
                 Came::Value(value, view.seq()),
             );
         }
+        self.requests(view);
+    }
+
+    /// Takes every request that is on and has no open execution, in the
+    /// definition's order (§4.9: also one first seen on), and notes the ones
+    /// seen off.
+    fn requests(&mut self, view: &TapView) {
+        let Some(definition) = self.definition.clone() else {
+            return;
+        };
+        let link = view.link();
+        if !on_hub(link, &definition.hub_id) {
+            return;
+        }
+        // At the start the host gives the writer after the reader.
+        let writes = self.shared.hub_writer().is_some();
+        for automation in &definition.automations {
+            let Some(request) = automation.request_tag() else {
+                continue;
+            };
+            let Some(watched) = self.watched.get_mut(&automation.id) else {
+                continue;
+            };
+            match watched.signal.is_on() {
+                None => {}
+                Some(false) => {
+                    watched.tried = false;
+                    self.shared.automation.seen_off(request, view.seq());
+                }
+                Some(true) => {
+                    // The PLC holds its request, so one that has to wait is
+                    // not lost.
+                    if watched.tried
+                        || !writes
+                        || self.open.contains_key(request)
+                        || self.acting(&automation.id)
+                        || !self.shared.automation.may_execute()
+                    {
+                        continue;
+                    }
+                    self.trigger(&automation.id, &automation.trigger, link, Came::Request);
+                    if !self.open.contains_key(request) {
+                        if let Some(watched) = self.watched.get_mut(&automation.id) {
+                            watched.tried = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether the action of a run of the automation has not ended.
+    fn acting(&self, id: &str) -> bool {
+        let mut tasks = self.running.values();
+        tasks.any(|task| matches!(task, Task::Run { automation, .. } if automation == id))
     }
 
     /// The automations the values now trigger, in the definition's order.
@@ -317,6 +430,10 @@ impl Engine {
             };
             let entry = view.entry(tag);
             let value = watched.signal.see(&automation.trigger, entry, switched);
+            if automation.handshake.is_some() {
+                // By the request being on (`requests`).
+                continue;
+            }
             if let Some(value) = value.filter(|_| view.seq() > watched.after) {
                 out.push((automation.id.clone(), automation.trigger.clone(), value));
             }
@@ -327,6 +444,10 @@ impl Engine {
     fn forget(&mut self) {
         for watched in self.watched.values_mut() {
             watched.signal.forget();
+            watched.tried = false;
+        }
+        for open in self.open.values_mut() {
+            open.forget();
         }
     }
 
@@ -379,6 +500,11 @@ impl Engine {
         let Some(automation) = definition.find(id) else {
             return false;
         };
+        // The definition applied since has, or has not, a handshake: its
+        // request is looked at by itself.
+        if matches!(came, Came::Request) != automation.handshake.is_some() {
+            return false;
+        }
         if !self.shared.automation.may_execute() {
             return false;
         }
@@ -395,45 +521,66 @@ impl Engine {
             run_id: uuid::Uuid::now_v7().to_string(),
             came,
             at: match came {
-                Came::Value(..) => now_ms(),
+                Came::Value(..) | Came::Request => now_ms(),
                 Came::Timer(at) => at,
             },
-            busy: self.running.values().any(|(running, _)| running == id),
+            busy: self.acting(id),
         };
-        match trigger.accept(&self.shared, &definition, automation) {
-            Ok(Accepted::Run) => {}
+        let row = match trigger.accept(&self.shared, &definition, automation, link) {
+            Ok(Accepted::Run(row)) => row,
             Ok(Accepted::No) => return false,
             Ok(Accepted::Superseded) => return true,
             Err(error) => {
                 eprintln!("scada-server: a trigger of the automation {id} was not taken: {error}");
                 return false;
             }
-        }
+        };
+        let request = row.map(|row| {
+            let signal = self.watched.get(id).map(|w| w.signal).unwrap_or_default();
+            let request = row.tags.request.clone();
+            let open = Open::taken(*row, Arc::clone(&definition), signal);
+            self.open.insert(request.clone(), open);
+            request
+        });
         let run = Run {
             shared: Arc::clone(&self.shared),
             definition: Arc::clone(&definition),
             automation: id.to_owned(),
             id: trigger.run_id.clone(),
             link: link.clone(),
+            request: request.clone(),
         };
         let task = self.tasks.spawn(run.execute());
-        self.running
-            .insert(task.id(), (id.to_owned(), trigger.run_id));
+        self.running.insert(
+            task.id(),
+            Task::Run {
+                automation: id.to_owned(),
+                run: trigger.run_id,
+                request,
+            },
+        );
         false
     }
 
-    fn ended(&mut self, ended: Result<(Id, ()), JoinError>) {
-        let (task, failed) = match ended {
-            Ok((task, ())) => (task, false),
-            Err(error) => (error.id(), true),
-        };
-        let Some((_, run)) = self.running.remove(&task) else {
-            return;
-        };
-        if failed {
+    fn ended(&mut self, ended: Result<(Id, StepEnd), JoinError>) {
+        let (task, end) = match ended {
+            Ok((task, end)) => (task, Some(end)),
             // The task stopped in the middle: what it wrote is not known.
-            let reason = Some(RUN_INTERRUPTED);
-            finish(&self.shared, &run, RunOutcome::Uncertain, 0, reason);
+            Err(error) => (error.id(), None),
+        };
+        match self.running.remove(&task) {
+            Some(
+                Task::Run {
+                    request: Some(request),
+                    ..
+                }
+                | Task::Step { request },
+            ) => self.step_ended(&request, end),
+            Some(Task::Run { run, .. }) if end.is_none() => {
+                let reason = Some(RUN_INTERRUPTED);
+                finish(&self.shared, &run, None, RunOutcome::Uncertain, 0, reason);
+            }
+            Some(Task::Run { .. }) | None => {}
         }
     }
 }
@@ -452,6 +599,18 @@ enum Came {
     Value(f64, u64),
     /// The timer's scheduled time.
     Timer(u64),
+    /// A handshake's request is on.
+    Request,
+}
+
+/// Whether the link is to the Hub `hub_id`. Another Hub may have tags of the
+/// same names.
+fn on_hub(link: &HubLink, hub_id: &str) -> bool {
+    link.state == HubLinkState::Connected
+        && link
+            .hub_id
+            .as_deref()
+            .is_some_and(|now| same_hub_id(now, hub_id))
 }
 
 /// One trigger about to be taken.
@@ -466,8 +625,9 @@ struct Accepting {
 }
 
 enum Accepted {
-    /// The run's `running` row is stored.
-    Run,
+    /// The run's `running` row is stored, with a handshake its open
+    /// execution too.
+    Run(Option<Box<OpenExecution>>),
     /// A stopped automation, one resumed since, one stopped now at its limit, a scheduled time
     /// that fired already, or a trigger dropped (`skipped`) because the run
     /// before had not ended.
@@ -484,6 +644,7 @@ impl Accepting {
         shared: &Shared,
         definition: &Definition,
         automation: &Automation,
+        link: &HubLink,
     ) -> Result<Accepted, ServerError> {
         let mut ledger = shared.automation.lock();
         if ledger.revision()? != definition.revision {
@@ -493,11 +654,16 @@ impl Accepting {
         if ledger.stopped_of(&automation.id, request)?.is_some() {
             return Ok(Accepted::No);
         }
+        // Not seen off since the automation was applied, enabled or resumed.
+        if request.is_some_and(|request| shared.automation.is_zero_first(request)) {
+            return Ok(Accepted::No);
+        }
         // It came while stopped, and is only read now.
         if let Some(resumed) = shared.automation.resumed(&automation.id) {
             let before = match self.came {
                 Came::Value(_, seq) => seq <= resumed.seq,
                 Came::Timer(at) => at <= resumed.at_ms,
+                Came::Request => false,
             };
             if before {
                 return Ok(Accepted::No);
@@ -531,6 +697,7 @@ impl Accepting {
             trigger_value: match self.came {
                 Came::Value(value, _) => Some(value),
                 Came::Timer(_) => None,
+                Came::Request => Some(1.0),
             },
             triggered_at_ms: self.at,
             correlation_id: &self.run_id,
@@ -539,18 +706,31 @@ impl Accepting {
             ledger.insert_run(&run, RunOutcome::Skipped, Some(RUN_OVERLAPPED))?;
             return Ok(Accepted::No);
         }
+        if let Some(tags) = automation.handshake_tags() {
+            let hub_id = link.hub_id.as_deref().unwrap_or(&definition.hub_id);
+            let row = ledger.begin_execution(&run, hub_id, &tags)?;
+            return Ok(Accepted::Run(Some(Box::new(row))));
+        }
         ledger.insert_run(&run, RunOutcome::Running, None)?;
-        Ok(Accepted::Run)
+        Ok(Accepted::Run(None))
     }
 }
 
 /// A run whose end cannot be stored stays `running`, and is `uncertain` at
-/// the next start.
-fn finish(shared: &Shared, run: &str, outcome: RunOutcome, writes: u32, reason: Option<&str>) {
-    let stored = shared
-        .automation
-        .lock()
-        .finish_run(run, outcome, writes, reason);
+/// the next start; one with a handshake as soon as the engine sees it.
+fn finish(
+    shared: &Shared,
+    run: &str,
+    request: Option<&str>,
+    outcome: RunOutcome,
+    writes: u32,
+    reason: Option<&str>,
+) {
+    let mut ledger = shared.automation.lock();
+    let stored = match request {
+        Some(request) => ledger.finish_execution(request, run, outcome, writes, reason),
+        None => ledger.finish_run(run, outcome, writes, reason),
+    };
     if let Err(error) = stored {
         eprintln!("scada-server: the end of the automation run {run} was not recorded: {error}");
     }
@@ -563,19 +743,28 @@ struct Run {
     automation: String,
     id: String,
     link: HubLink,
+    request: Option<String>,
 }
 
 /// How a run ended: the outcome, the writes sent and the reason.
 type Ending = (RunOutcome, u32, Option<String>);
 
 impl Run {
-    async fn execute(self) {
+    async fn execute(self) -> StepEnd {
         let (outcome, writes, reason) = match self.act().await {
             Ok(ending) => ending,
             // Refused before any send.
             Err(reason) => (RunOutcome::Failed, 0, Some(reason)),
         };
-        finish(&self.shared, &self.id, outcome, writes, reason.as_deref());
+        finish(
+            &self.shared,
+            &self.id,
+            self.request.as_deref(),
+            outcome,
+            writes,
+            reason.as_deref(),
+        );
+        StepEnd::Stored
     }
 
     async fn act(&self) -> Result<Ending, String> {
@@ -618,7 +807,7 @@ impl Run {
             hub_id,
             hub_generation: self.link.generation,
         };
-        match crate::relay::relay_automation_write(Arc::clone(&self.shared), write).await {
+        match crate::relay::relay_automation_write(Arc::clone(&self.shared), write, None).await {
             Ok(result) => Ok(match result.outcome {
                 RelayOutcome::Accepted => (RunOutcome::Succeeded, 1, None),
                 RelayOutcome::Rejected => (RunOutcome::Failed, 1, result.reason),

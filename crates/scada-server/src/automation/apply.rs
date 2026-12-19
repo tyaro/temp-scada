@@ -17,6 +17,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::definition::Definition;
 use super::ledger::{NewDefinition, OpenExecution};
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
@@ -158,6 +159,14 @@ pub(crate) async fn apply(
     if !reserved.is_empty() {
         return Err(AutomationApplyError::Reserved { tags: reserved });
     }
+    // 新しく足した・有効にした処理は、要求の 0 を一度見てから受ける（§4.2）。
+    // 前の定義が読めないときは、すべて新しいものとして扱う。
+    let before = ledger.current().map_err(ledger_error)?;
+    let before = before.and_then(|applied| Definition::of(applied).ok());
+    let zero_first = Definition::zero_first(before.as_ref(), &automations, &catalog.hub_id)
+        .map_err(|error| AutomationApplyError::Invalid {
+            message: error.message,
+        })?;
     let revision = ledger
         .append_definition(&NewDefinition {
             applied_by,
@@ -165,8 +174,12 @@ pub(crate) async fn apply(
             project_id: project.id(),
             project_digest,
             automations: &automations,
+            zero_first: &zero_first,
         })
         .map_err(ledger_error)?;
+    shared
+        .automation
+        .see_off_first(&zero_first, crate::values::published(shared));
     // 錠を持ったまま知らせる。並んだ適用で、古い revision が後から知らされて
     // 台帳の版より前に戻らないため（知らせる順を書いた順にそろえる）。
     shared.automation.applied(revision);

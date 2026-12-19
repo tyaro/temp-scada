@@ -37,6 +37,20 @@ impl Signal {
         entry: Option<&ValueEntry>,
         switched: bool,
     ) -> Option<f64> {
+        let before = self.observe(entry, switched);
+        let (before, now) = (before?.v, self.seen?.v);
+        let fires = match trigger {
+            Trigger::RisingEdge { .. } => before == 0.0 && now != 0.0,
+            Trigger::FallingEdge { .. } => before != 0.0 && now == 0.0,
+            Trigger::ValueChanged { .. } => before != now,
+            Trigger::Timer { .. } => false,
+        };
+        fires.then_some(now)
+    }
+
+    /// Takes the tag's entry now and answers the value before it, if the
+    /// two can be compared.
+    fn observe(&mut self, entry: Option<&ValueEntry>, switched: bool) -> Option<Seen> {
         let now = entry
             .filter(|entry| entry.q == ValueQuality::Good)
             .and_then(|entry| entry.v.map(|v| Seen { v, t: entry.t }));
@@ -49,15 +63,20 @@ impl Signal {
             }
             self.behind = None;
         }
-        let before = std::mem::replace(&mut self.seen, now);
-        let (before, now) = (before?.v, now?.v);
-        let fires = match trigger {
-            Trigger::RisingEdge { .. } => before == 0.0 && now != 0.0,
-            Trigger::FallingEdge { .. } => before != 0.0 && now == 0.0,
-            Trigger::ValueChanged { .. } => before != now,
-            Trigger::Timer { .. } => false,
-        };
-        fires.then_some(now)
+        std::mem::replace(&mut self.seen, now)
+    }
+
+    /// Takes the tag's entry now, only to know whether it is on.
+    pub(crate) fn follow(&mut self, entry: Option<&ValueEntry>, switched: bool) {
+        self.observe(entry, switched);
+    }
+
+    /// Whether the bit is on; `None` while that is not known.
+    pub(crate) fn is_on(&self) -> Option<bool> {
+        match self.behind {
+            Some(_) => None,
+            None => self.seen.map(|seen| seen.v != 0.0),
+        }
     }
 
     pub(crate) fn forget(&mut self) {
@@ -138,9 +157,11 @@ mod tests {
         assert!(signal.see(&rising, Some(&on), false).is_some());
         let older = entry(Some(0.0), "good", 4);
         assert_eq!(signal.see(&rising, Some(&older), true), None);
+        assert_eq!(signal.is_on(), None);
         // Looked at again for another tag's change, then caught up.
         assert_eq!(signal.see(&rising, Some(&older), false), None);
         assert_eq!(signal.see(&rising, Some(&on), false), None);
+        assert_eq!(signal.is_on(), Some(true));
         // Caught up: the next change counts.
         let off = entry(Some(0.0), "good", 6);
         assert_eq!(signal.see(&rising, Some(&off), false), None);
