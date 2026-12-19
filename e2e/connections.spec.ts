@@ -1,3 +1,4 @@
+import { savedProject } from "./helpers/project-files";
 import { expect, test, type Page } from "@playwright/test";
 import sample from "../examples/connection.project.json" with { type: "json" };
 import { mainCanvas, chooseTheme, selectPanel } from "./helpers/designer";
@@ -118,7 +119,7 @@ test("a locked referring line blocks the target drag and leaves history and pers
   await p.mouse.up();
   await expect(p.getByTestId("project-status")).toContainText("ロック");
   await expect(button(p, "元に戻す")).toBeDisabled();
-  expect(await saved(p)).toEqual(data);
+  expect(await saved(p)).toEqual(savedProject(data));
 });
 test("target-only delete and cut are rejected before clipboard write; grouped selection can remove its line too", async ({
   page: p,

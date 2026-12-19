@@ -1,3 +1,4 @@
+import { savedProject } from "./helpers/project-files";
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import sample from "../examples/minimal.project.json" with { type: "json" };
@@ -127,7 +128,7 @@ test("standard layout restores hidden regions without resolving drafts, changing
   await page.keyboard.press("Control+s");
   const file = await waiting;
   expect(JSON.parse(await readFile((await file.path())!, "utf8"))).toEqual(
-    sample,
+    savedProject(sample),
   );
   await menu(page, "補助パネルをすべて隠す");
   await menu(page, "補助パネルを元の表示に戻す");
