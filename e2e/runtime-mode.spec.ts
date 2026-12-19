@@ -2098,8 +2098,11 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     expect(
       await picker.evaluate((el) => el.closest("[lang]")?.getAttribute("lang")),
     ).toBe("en");
+    await expect(
+      picker.getByText("Search equipment", { exact: true }),
+    ).toBeVisible();
     const search = picker.getByRole("searchbox", {
-      name: "Search for equipment to open in a popup",
+      name: /^Search equipment/,
     });
     await search.fill("no-such-pump");
     await expect(picker.getByText("No matching equipment.")).toBeVisible();

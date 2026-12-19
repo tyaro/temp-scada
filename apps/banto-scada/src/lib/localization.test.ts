@@ -11,3 +11,13 @@ test("Japanese is the message fallback and English can be selected explicitly", 
   expect(isDisplayLocale("en")).toBe(true);
   expect(isDisplayLocale("fr")).toBe(false);
 });
+
+test("English popup search names begin with their visible labels", () => {
+  const en = { locale: "en" } as const;
+  for (const [label, name] of [
+    [m.popup_screen_search({}, en), m.popup_screen_search_label({}, en)],
+    [m.popup_equipment_search({}, en), m.popup_equipment_search_label({}, en)],
+  ]) {
+    expect(name.startsWith(label)).toBe(true);
+  }
+});
