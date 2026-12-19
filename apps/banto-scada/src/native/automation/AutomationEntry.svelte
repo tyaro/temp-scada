@@ -1,0 +1,90 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { StatusBadge } from "@banto/ui";
+  import AutomationWindow from "./AutomationWindow.svelte";
+  import {
+    automationBadge,
+    createReader,
+    nextSnapshot,
+    type AutomationHost,
+    type AutomationSnapshot,
+    type AutomationStatus,
+  } from "./automations";
+
+  /**
+   * 上端の自動の処理の表示と、押すと開く一覧の窓（server-automation 設計 §5 の
+   * A3-2）。server の端末だけに出す。立ったままの要求はタグの値で決まり、変化の
+   * 知らせが無いので、数秒ごとに読み直す。答えが期限までに無ければ、前の状態を
+   * 今のものとして出さない。
+   */
+  let {
+    host,
+    allowed,
+  }: {
+    host: AutomationHost;
+    /** 処理を止める・再開してよい人か。決めるのは host。 */
+    allowed: boolean;
+  } = $props();
+
+  const POLL_MS = 3000;
+
+  let snapshot = $state.raw<AutomationSnapshot>({ kind: "loading" });
+  let open = $state(false);
+  let entry = $state<HTMLButtonElement>();
+  const badge = $derived(automationBadge(snapshot));
+
+  // 操作の後に読み直すと、操作の前に始めた読みの答えは採らない。
+  const reader = createReader<AutomationStatus>(
+    () => host.status(),
+    (answer) => (snapshot = nextSnapshot(snapshot, answer)),
+  );
+
+  onMount(() => {
+    reader.ask();
+    const timer = setInterval(() => {
+      // 共有の端末かは起動ごとに決まるので、もう聞かない。
+      if (!reader.waiting() && snapshot.kind !== "absent") reader.ask();
+    }, POLL_MS);
+    return () => {
+      reader.cancel();
+      clearInterval(timer);
+    };
+  });
+</script>
+
+{#if badge}
+  <button
+    type="button"
+    class="automation-entry"
+    bind:this={entry}
+    onclick={() => (open = true)}
+    title={badge.title}
+    data-automation-entry
+    ><StatusBadge variant={badge.variant} label={badge.label} /></button
+  >
+{/if}
+<AutomationWindow
+  {open}
+  {host}
+  {snapshot}
+  {allowed}
+  refresh={reader.ask}
+  onclose={() => (open = false)}
+  focusFallback={() => entry}
+/>
+
+<style>
+  .automation-entry {
+    display: inline-flex;
+    align-items: center;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+  }
+  .automation-entry:focus-visible {
+    outline: none;
+    box-shadow: var(--banto-focus-ring);
+    border-radius: 4px;
+  }
+</style>

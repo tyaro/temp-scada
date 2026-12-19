@@ -263,8 +263,8 @@ async fn only_the_runaway_is_stopped_and_stays_so_until_resumed() {
     raised[0]["limit"]["perMinute"] = json!(10);
     apply(&core, &raised).await;
     set(&reader, "B1", 1.0).await;
-    assert!(core.resume_automation(A1).unwrap());
-    assert!(!core.resume_automation(A1).unwrap());
+    assert!(support::resume(&core, A1).unwrap());
+    assert!(!support::resume(&core, A1).unwrap());
     settle().await;
     assert_eq!(runs(&core).len(), 4);
     set(&reader, "B1", 0.0).await;
@@ -589,7 +589,7 @@ async fn what_came_while_stopped_does_not_run_after_the_resume() {
         .unwrap()
         .as_millis() as u64;
     for id in [A1, A3] {
-        assert!(core.resume_automation(id).unwrap());
+        assert!(support::resume(&core, id).unwrap());
     }
     release.send(()).unwrap();
     let of = |id: &str| -> Vec<RunRecord> {

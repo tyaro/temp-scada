@@ -9,6 +9,7 @@
   import type { NativeAuthClient } from "../auth/client";
   import {
     AuthSession,
+    canChangeSettings,
     canRequestScadaAck,
     scadaAckGeneration,
     tagOperatorAuth,
@@ -65,6 +66,8 @@
   import OperationSettingsWindow from "./OperationSettingsWindow.svelte";
   import OperationHistoryWindow from "./OperationHistoryWindow.svelte";
   import ServerEntry from "../server/ServerEntry.svelte";
+  import AutomationEntry from "../automation/AutomationEntry.svelte";
+  import { createAutomationHost } from "../automation/automations";
   import {
     createServerHost,
     type TerminalServerStatus,
@@ -304,6 +307,10 @@
   const serverHost = createServerHost(
     (command, args) => invoke(command, args),
     (event, handler) => listen(event, () => handler()),
+  );
+  // The server's automations (S10b A3-2), shown on the server's terminal.
+  const automationHost = createAutomationHost((command, args) =>
+    invoke(command, args),
   );
   const operationSettings = createOperationSettingsHost((command, args) =>
     invoke(command, args),
@@ -679,6 +686,10 @@
         <button type="button" onclick={startReading}>読取を再試行</button>
       {/if}
       <ServerEntry host={serverHost} />
+      <AutomationEntry
+        host={automationHost}
+        allowed={canChangeSettings(authSession.view)}
+      />
       <button
         type="button"
         class="runtime-entry"

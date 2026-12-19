@@ -284,3 +284,36 @@ pub async fn seen(
     };
     (hub, seen)
 }
+
+/// What a screen shows now of the stops of `automation_id`.
+pub fn confirm_resume(
+    core: &scada_server::ServerCore,
+    automation_id: &str,
+) -> scada_server::ResumeConfirmed {
+    let applied = core.applied_automations().unwrap();
+    let request = applied.as_ref().and_then(|applied| {
+        let all = applied.automations.as_array().unwrap();
+        let own = all.iter().find(|a| a["id"] == automation_id)?;
+        own.get("handshake")?;
+        Some(own["trigger"]["tag"].as_str().unwrap().to_owned())
+    });
+    let stopped = core.stopped_automations().unwrap().into_iter();
+    scada_server::ResumeConfirmed {
+        revision: applied.map_or(0, |applied| applied.revision),
+        stops: stopped
+            .filter(|stop| {
+                stop.automation_id == automation_id
+                    || (request.is_some() && stop.request_tag == request)
+            })
+            .map(|stop| stop.stop_id)
+            .collect(),
+    }
+}
+
+/// Resumes `automation_id` as a screen that shows the present state does.
+pub fn resume(
+    core: &scada_server::ServerCore,
+    automation_id: &str,
+) -> Result<bool, scada_server::ServerError> {
+    core.resume_automation(automation_id, &confirm_resume(core, automation_id))
+}

@@ -156,6 +156,16 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         tagHistoryError: null as null | string,
         /** The limits `tagout_history` received. */
         tagHistoryLimits: [] as number[],
+        /** `server_automations` (S10b A3-2); `null` is a shared terminal's. */
+        automations: null as null | Record<string, any>,
+        /** When set, the automations' commands reject with this. */
+        automationError: null as unknown,
+        /** Holds the answers of `server_automations` until it is resolved. */
+        automationHold: null as null | Promise<void>,
+        /** The rows `server_automation_runs` answers, newest first. */
+        automationRuns: [] as Record<string, unknown>[],
+        /** The changes of the automations received. */
+        automationChanges: [] as unknown[],
         seq: 1,
         starts: [] as Record<string, unknown>[],
         acks: [] as unknown[],
@@ -659,6 +669,47 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                         authDisabled: true,
                         hasAdmin: true,
                       };
+              case "server_automations":
+              case "server_automation_runs":
+              case "server_automation_stop":
+              case "server_automation_resume":
+              case "server_automation_cleanup_retry": {
+                if (!host.automations)
+                  throw { code: "not_embedded", message: "" };
+                if (host.automationError) throw host.automationError;
+                if (command === "server_automations") {
+                  const now = structuredClone(host.automations);
+                  if (host.automationHold) await host.automationHold;
+                  return now;
+                }
+                if (command === "server_automation_runs")
+                  return structuredClone(host.automationRuns);
+                host.automationChanges.push([command, args]);
+                const id = args!.automationId;
+                const stopped = host.automations.stopped as any[];
+                if (command === "server_automation_stop") {
+                  const row = {
+                    automationId: id,
+                    automationName: host.automations.applied.automations.find(
+                      (a: any) => a.id === id,
+                    ).name,
+                    stopId: "stop-new",
+                    stoppedAtMs: Date.now(),
+                    starts: 0,
+                    stoppedBy: "chief",
+                  };
+                  stopped.push(row);
+                  return row;
+                }
+                if (command === "server_automation_resume") {
+                  host.automations.stopped = stopped.filter(
+                    (row) => row.automationId !== id,
+                  );
+                  return stopped.length !== host.automations.stopped.length;
+                }
+                host.automations.openExecutions = [];
+                return null;
+              }
               case "tagout_list":
                 if (host.tagoutHold) await host.tagoutHold;
                 if (host.tagoutError)
@@ -4479,4 +4530,303 @@ test.describe("the write terminal settings (operation stage 3, O2c-4a)", () => {
       await page.evaluate(() => (window as any).__runtimeHost.keySecrets),
     ).toEqual([]);
   });
+});
+
+test.describe("the server's automations (S10b A3-2)", () => {
+  const ENTRY = "[data-automation-entry]";
+  const automation = (id: string, name: string) => ({
+    id,
+    name,
+    enabled: true,
+    trigger: { kind: "risingEdge", tag: `Line1.${id}.Req` },
+    handshake: { done: `Line1.${id}.Done`, requestOffTimeoutMs: 30_000 },
+    action: { kind: "write", target: "Line1.Lot", value: { constant: 1 } },
+  });
+  const quiet = () => ({
+    applied: {
+      revision: 3,
+      appliedAtMs: Date.UTC(2026, 11, 19, 1),
+      appliedBy: "chief",
+      hubId: READ_HUB.hubId,
+      projectId: sample.manifest.projectId,
+      projectDigest: "00",
+      automations: [automation("a", "ロット番号"), automation("b", "集計")],
+    },
+    onAppliedHub: true,
+    openExecutions: [] as unknown[],
+    stopped: [] as unknown[],
+    standingRequests: [] as unknown[],
+    uncertainRuns: [] as unknown[],
+  });
+  const troubled = () => ({
+    ...quiet(),
+    openExecutions: [
+      {
+        runId: "run-a",
+        automationId: "a",
+        automationName: "ロット番号",
+        revision: 3,
+        hubId: READ_HUB.hubId,
+        tags: { request: "Line1.a.Req", done: "Line1.a.Done" },
+        state: "clear_failed",
+        resultWrite: "accepted",
+        startedAtMs: Date.UTC(2026, 11, 19, 2),
+        updatedAtMs: Date.UTC(2026, 11, 19, 2, 1),
+        reason: "still_on",
+      },
+    ],
+    stopped: [
+      {
+        automationId: "b",
+        automationName: "集計",
+        stopId: "stop-b",
+        stoppedAtMs: Date.UTC(2026, 11, 19, 3),
+        starts: 60,
+      },
+    ],
+  });
+  const RUNS = [
+    {
+      seq: 2,
+      id: "run-a",
+      automationId: "a",
+      automationName: "ロット番号",
+      revision: 3,
+      triggerValue: 1,
+      triggeredAtMs: Date.UTC(2026, 11, 19, 2),
+      outcome: "succeeded",
+      writes: 1,
+      correlationId: "run-a",
+      finishedAtMs: Date.UTC(2026, 11, 19, 2, 0, 1),
+    },
+    {
+      seq: 1,
+      id: "run-old",
+      automationId: "b",
+      automationName: "集計",
+      revision: 3,
+      triggeredAtMs: Date.UTC(2026, 11, 19, 1),
+      outcome: "skipped",
+      writes: 0,
+      correlationId: "run-old",
+      reason: "previous_run_not_finished",
+      finishedAtMs: Date.UTC(2026, 11, 19, 1),
+    },
+  ];
+  async function start(
+    page: Page,
+    status: unknown,
+    options: RuntimeHostOptions = { auth: "setup" },
+  ) {
+    await mockRuntimeHost(page, options);
+    await page.addInitScript(
+      ({ status, runs }) => {
+        const host = (window as any).__runtimeHost;
+        host.automations = status;
+        host.automationRuns = runs;
+      },
+      { status, runs: RUNS },
+    );
+    await page.goto("/runtime.html");
+    await expect(page.getByTestId("operator-frame")).toBeVisible();
+  }
+  const dialog = (page: Page) =>
+    page.getByRole("dialog", { name: "自動の処理" });
+  const changes = (page: Page) =>
+    page.evaluate(() => (window as any).__runtimeHost.automationChanges);
+
+  test("is not shown on a shared terminal", async ({ page }) => {
+    await start(page, null);
+    await expect.poll(() => calls(page)).toContain("server_automations");
+    await expect(page.locator(ENTRY)).toHaveCount(0);
+  });
+
+  test("follows the server, and never shows an old state as the present", async ({
+    page,
+  }) => {
+    await start(page, quiet());
+    const entry = page.locator(ENTRY);
+    await expect(entry).toHaveText("自動 2");
+    await page.evaluate((next) => {
+      (window as any).__runtimeHost.automations = next;
+    }, troubled());
+    await expect(entry).toHaveText("自動: 後始末の失敗 1・止まった処理 1");
+    await page.evaluate(() => {
+      (window as any).__runtimeHost.automationError = {
+        code: "record_failed",
+        message: "",
+      };
+    });
+    await expect(entry).toHaveText("自動: 確かめられません");
+    await entry.click();
+    await expect(
+      dialog(page).locator("[data-automation-unknown]"),
+    ).toContainText("今の状態とは限りません");
+  });
+
+  test("retries the cleanup, resumes and stops after a confirmation", async ({
+    page,
+  }) => {
+    await start(page, troubled());
+    await page.locator(ENTRY).click();
+    const list = dialog(page);
+    const message = list.locator("[data-automation-message]");
+    const issue = list.locator("[data-automation-issue]");
+    await expect(issue).toHaveCount(2);
+    await expect(issue.nth(0)).toContainText("0 を書いても 1 のまま");
+    await expect(issue.nth(1)).toContainText("1 分に 60 回");
+
+    await issue.nth(0).getByRole("button").click();
+    // Nothing is sent before the confirmation, and it can be given up.
+    await issue.nth(0).getByRole("button", { name: "やめる" }).click();
+    expect(await changes(page)).toEqual([]);
+    await issue.nth(0).getByRole("button").click();
+    await issue.nth(0).getByRole("button", { name: "0 を書く" }).click();
+    await expect(message).toContainText("後始末を始めました");
+    await expect(message).toBeFocused();
+    await expect(issue).toHaveCount(1);
+
+    await issue.getByRole("button").click();
+    await expect(issue).toContainText("設備への書込みが自動で始まります");
+    await issue.getByRole("button", { name: "再開する" }).click();
+    await expect(list.locator("[data-automation-no-issue]")).toBeVisible();
+
+    const row = list.locator('[data-automation-row="a"]');
+    await row.getByRole("button").click();
+    await list.getByRole("button", { name: "止める", exact: true }).click();
+    await expect(row.locator("[data-automation-state]")).toHaveText(
+      "止まっています",
+    );
+    expect(await changes(page)).toEqual([
+      [
+        "server_automation_cleanup_retry",
+        { requestTag: "Line1.a.Req", runId: "run-a" },
+      ],
+      [
+        "server_automation_resume",
+        {
+          automationId: "b",
+          confirmed: {
+            revision: 3,
+            stops: ["stop-b"],
+          },
+        },
+      ],
+      ["server_automation_stop", { automationId: "a" }],
+    ]);
+  });
+
+  test("closes a confirmation once another definition is applied", async ({
+    page,
+  }) => {
+    await start(page, troubled());
+    await page.locator(ENTRY).click();
+    const list = dialog(page);
+    const row = list.locator('[data-automation-row="b"]');
+    await row.getByRole("button").click();
+    await expect(list.locator("[data-automation-confirm]")).toBeVisible();
+    await page.evaluate(() => {
+      (window as any).__runtimeHost.automations.applied.revision = 4;
+    });
+    await expect(list.locator("[data-automation-confirm]")).toHaveCount(0);
+    await expect(list.locator("[data-automation-message]")).toContainText(
+      "確かめを閉じました",
+    );
+    expect(await changes(page)).toEqual([]);
+  });
+
+  test("does not keep the last state while the server does not answer", async ({
+    page,
+  }) => {
+    await start(page, quiet());
+    const entry = page.locator(ENTRY);
+    await expect(entry).toHaveText("自動 2");
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.automationHold = new Promise<void>((done) => {
+        host.releaseAutomations = done;
+      });
+    });
+    await expect(entry).toHaveText("自動: 確かめられません", {
+      timeout: 15_000,
+    });
+    await page.evaluate((next) => {
+      const host = (window as any).__runtimeHost;
+      host.automations = next;
+      host.automationHold = null;
+      host.releaseAutomations();
+    }, troubled());
+    await expect(entry).toHaveText("自動: 後始末の失敗 1・止まった処理 1");
+  });
+
+  test("leaves the changes to an administrator", async ({ page }) => {
+    await start(page, troubled(), {});
+    await page.locator(ENTRY).click();
+    const list = dialog(page);
+    await expect(list.locator("[data-automation-admin]")).toBeVisible();
+    for (const button of await list.locator("[data-automation-change]").all())
+      await expect(button).toBeDisabled();
+  });
+
+  for (const theme of ["light", "dark"])
+    test(`stays readable in ${theme}`, async ({ page }) => {
+      await start(page, troubled());
+      await page.evaluate(
+        (theme) => document.documentElement.setAttribute("data-theme", theme),
+        theme,
+      );
+      await page.locator(ENTRY).click();
+      const list = dialog(page);
+      await expect(
+        list.locator('[data-automation-run="run-old"]'),
+      ).toContainText("実行せず（前の実行が終わっていない）");
+      await list
+        .locator("[data-automation-issue]")
+        .first()
+        .getByRole("button")
+        .click();
+      // The contrast of each text with what is painted behind it.
+      const ratios = await list.evaluate((root) => {
+        const canvas = document.createElement("canvas").getContext("2d", {
+          willReadFrequently: true,
+        })!;
+        canvas.canvas.width = canvas.canvas.height = 1;
+        const light = (layers: string[]) => {
+          canvas.clearRect(0, 0, 1, 1);
+          for (const color of layers) {
+            canvas.fillStyle = color;
+            canvas.fillRect(0, 0, 1, 1);
+          }
+          const [r, g, b] = [...canvas.getImageData(0, 0, 1, 1).data].map(
+            (v) => {
+              const c = v / 255;
+              return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            },
+          );
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        return [
+          ...root.querySelectorAll(
+            "[data-automation-issue] p, [data-automation-issue] strong, [data-automation-issue] .time, [data-automation-confirm] p, [data-automation-applied], h3, td, th",
+          ),
+        ]
+          .filter((e) => e.textContent!.trim())
+          .map((e) => {
+            const layers: string[] = [];
+            for (let at: Element | null = e; at; at = at.parentElement)
+              layers.unshift(getComputedStyle(at).backgroundColor);
+            const back = light(layers);
+            const text = light([...layers, getComputedStyle(e).color]);
+            const [hi, lo] = back > text ? [back, text] : [text, back];
+            return {
+              text: e.textContent!.trim().slice(0, 20),
+              ratio: (hi + 0.05) / (lo + 0.05),
+            };
+          });
+      });
+      expect(ratios.length).toBeGreaterThan(10);
+      expect(ratios.filter((r) => r.ratio < 4.5)).toEqual([]);
+      const shot = process.env.AUTOMATION_SHOTS;
+      if (shot) await page.screenshot({ path: `${shot}/${theme}.png` });
+    });
 });

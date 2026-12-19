@@ -691,6 +691,7 @@ impl Accepting {
         let starts = ledger.starts_within(&automation.id, self.at)?;
         if starts >= automation.per_minute() {
             ledger.stop(&StoppedAutomation {
+                stop_id: uuid::Uuid::now_v7().to_string(),
                 automation_id: automation.id.clone(),
                 automation_name: automation.name.clone(),
                 request_tag: request.map(str::to_owned),

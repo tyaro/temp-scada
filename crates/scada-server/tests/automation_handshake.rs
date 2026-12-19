@@ -898,7 +898,7 @@ async fn an_old_request_is_not_taken_by_a_new_enabled_or_resumed_automation() {
     let mut again = automation();
     again["id"] = json!(A2);
     apply(&core, &json!([again])).await;
-    assert!(core.resume_automation(A2).unwrap());
+    assert!(support::resume(&core, A2).unwrap());
     settle().await;
     let core = restart(core, &profile, &plant).await;
     assert!(plant.writes().is_empty());
@@ -911,7 +911,7 @@ async fn an_old_request_is_not_taken_by_a_new_enabled_or_resumed_automation() {
 
     // Resumed while off: the next one counts.
     core.stop_automation(A2, "管理者").unwrap();
-    assert!(core.resume_automation(A2).unwrap());
+    assert!(support::resume(&core, A2).unwrap());
     settle().await;
     plant.set("REQ", 1.0).await;
     assert_eq!(plant.writes(), ["T1=3", "DONE=1"]);
@@ -950,7 +950,7 @@ async fn the_view_shows_a_request_that_stands_and_is_not_taken() {
     plant.set("REQ", 0.0).await;
     plant.set("REQ", 1.0).await;
     assert_eq!(standing(&core), request(StandingReason::Stopped));
-    assert!(core.resume_automation(A1).unwrap());
+    assert!(support::resume(&core, A1).unwrap());
     settle().await;
     assert_eq!(standing(&core), request(StandingReason::NotSeenOff));
     let mut off = automation();
@@ -1297,7 +1297,7 @@ async fn an_off_from_before_the_resume_does_not_let_the_request_in() {
         plant.put("REQ", v);
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    assert!(core.resume_automation(A1).unwrap());
+    assert!(support::resume(&core, A1).unwrap());
     release.send(()).unwrap();
     until("the other ran", || runs(&core).len() == 1).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1308,4 +1308,42 @@ async fn an_off_from_before_the_resume_does_not_let_the_request_in() {
     }
     until("ran", || runs(&core).len() == 2).await;
     assert_eq!(runs(&core)[1].automation_id, A1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_resume_confirmed_before_a_change_is_refused() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.start(&profile);
+    apply(&core, &json!([automation()])).await;
+    core.stop_automation(A1, "管理者").unwrap();
+    let refused = |confirmed| {
+        let error = core.resume_automation(A1, confirmed).unwrap_err();
+        assert_eq!(error.code, scada_server::ErrorCode::InvalidRequest);
+        assert_eq!(core.stopped_automations().unwrap().len(), 1);
+    };
+
+    // The same automation, applied again with another write.
+    let older = support::confirm_resume(&core, A1);
+    let mut changed = automation();
+    changed["action"]["value"]["constant"] = json!(9);
+    apply(&core, &json!([changed])).await;
+    refused(&older);
+
+    // Resumed and stopped again: another stop.
+    let first = support::confirm_resume(&core, A1);
+    assert!(support::resume(&core, A1).unwrap());
+    assert!(!core.resume_automation(A1, &first).unwrap());
+    core.stop_automation(A1, "管理者").unwrap();
+    refused(&first);
+
+    // Under another id the stop of the request is confirmed with it.
+    let mut renamed = automation();
+    renamed["id"] = json!(A2);
+    apply(&core, &json!([renamed])).await;
+    let shown = support::confirm_resume(&core, A2);
+    let stopped = core.stopped_automations().unwrap();
+    assert_eq!(stopped[0].automation_id, A1);
+    assert_eq!(shown.stops, [stopped[0].stop_id.clone()]);
+    assert!(core.resume_automation(A2, &shown).unwrap());
+    core.stop();
 }
