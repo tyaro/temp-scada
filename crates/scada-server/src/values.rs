@@ -1621,12 +1621,7 @@ mod tests {
         assert!(matches!(tap.next().await, TapNext::State(view) if view.seq() == 5));
         hub.close();
         // The close drops one more state, then the rest come.
-        loop {
-            match tap.next().await {
-                TapNext::State(_) | TapNext::Gap => {}
-                TapNext::Ended => break,
-            }
-        }
+        while !matches!(tap.next().await, TapNext::Ended) {}
         drop(tap);
         core.stop();
         let _ = std::fs::remove_dir_all(&dir);
