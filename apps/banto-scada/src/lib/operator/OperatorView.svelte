@@ -289,6 +289,7 @@
   class="operator-view"
   class:embedded={!onclose}
   bind:this={root}
+  lang={locale}
   role="region"
   aria-label={m.operator_title({}, { locale })}
   tabindex="-1"
@@ -301,7 +302,10 @@
     aria-label={m.operator_controls({}, { locale })}
   >
     <strong>{m.operator_title({}, { locale })}</strong>
-    <span class="current" data-testid="operator-current"
+    <span
+      lang={main ? "ja" : locale}
+      class="current"
+      data-testid="operator-current"
       >{main?.name ?? m.operator_missing_name({}, { locale })}</span
     >
     {#if !operations}<span class="note"
@@ -334,6 +338,7 @@
   </div>
   <div
     class="stage"
+    lang="ja"
     bind:clientWidth={stageWidth}
     bind:clientHeight={stageHeight}
   >
@@ -356,7 +361,7 @@
           )}{/if}
       </div>
     {:else if !main}
-      <p class="missing" role="status">
+      <p lang={locale} class="missing" role="status">
         {m.operator_missing({}, { locale })}{onclose
           ? m.operator_missing_exit({}, { locale })
           : ""}

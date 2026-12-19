@@ -212,6 +212,12 @@ test("operator preview switches fixed labels without changing the project screen
   await expect(english.getByTestId("operator-current")).toHaveText(
     projectName!,
   );
+  await expect(english).toHaveAttribute("lang", "en");
+  await expect(english.getByTestId("operator-current")).toHaveAttribute(
+    "lang",
+    "ja",
+  );
+  await expect(english.locator(".stage")).toHaveAttribute("lang", "ja");
   await english.getByLabel("Display language").selectOption("ja");
   await expect(
     region.getByRole("toolbar", { name: "運転表示の操作" }),
