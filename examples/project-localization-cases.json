@@ -175,6 +175,60 @@
     }
   },
   {
+    "label": "NEXT LINE only",
+    "valid": false,
+    "project": {
+      "screens": [
+        {
+          "name": "原文",
+          "nameTranslations": {
+            "en": "\u0085"
+          }
+        }
+      ],
+      "localization": {
+        "defaultLocale": "ja",
+        "locales": ["ja", "en"]
+      }
+    }
+  },
+  {
+    "label": "ideographic space only",
+    "valid": false,
+    "project": {
+      "screens": [
+        {
+          "name": "原文",
+          "nameTranslations": {
+            "en": "\u3000"
+          }
+        }
+      ],
+      "localization": {
+        "defaultLocale": "ja",
+        "locales": ["ja", "en"]
+      }
+    }
+  },
+  {
+    "label": "visible text with whitespace",
+    "valid": true,
+    "project": {
+      "screens": [
+        {
+          "name": "原文",
+          "nameTranslations": {
+            "en": "\u0085Main\u3000"
+          }
+        }
+      ],
+      "localization": {
+        "defaultLocale": "ja",
+        "locales": ["ja", "en"]
+      }
+    }
+  },
+  {
     "label": "too long",
     "valid": false,
     "project": {
