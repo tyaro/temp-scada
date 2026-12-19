@@ -169,7 +169,10 @@ for (const theme of ["light", "dark"] as const)
     await expect(label).toHaveAttribute("fill", LABEL_UNKNOWN);
     await expect(label).not.toHaveAttribute("data-state-blink", /.*/);
     // 文字のタグだけ取得不能でも、塗りは自分の bit のまま。
-    await expect.poll(() => style(currentFill, "fill")).toBe(GREEN);
+    await expect(currentFill).toHaveAttribute("data-state-blink", "fill");
+    await expect
+      .poll(() => style(currentFill, "fill"))
+      .toMatch(/^rgba?\(22, 163, 74(?:, 0\.35)?\)$/);
     // 塗りも文字も取得不能: 塗りは橙、文字は理由を別の色で出す（橙に溶けない）。
     await sendStep(page, 4, "PLC01.Step.Ignition", true, null, true);
     await expect.poll(() => style(currentFill, "fill")).toBe(AMBER);

@@ -150,12 +150,12 @@ export function applyPasteCommand(
     const incoming = { ...asset, id: existing?.id ?? newId() };
     assetReferences.set(asset.id, registerAsset(next, incoming));
   }
+  const from = fragment.project.localization?.defaultLocale ?? "ja";
+  const to = next.localization?.defaultLocale ?? "ja";
   function remapWords(words: {
     text: string;
     textTranslations?: ProjectTranslations;
   }) {
-    const from = fragment.project.localization?.defaultLocale ?? "ja";
-    const to = next.localization?.defaultLocale ?? "ja";
     const other = to === "ja" ? "en" : "ja";
     const translation =
       from === to ? words.textTranslations?.[other] : words.text;
@@ -178,8 +178,17 @@ export function applyPasteCommand(
         for (const row of [
           ...words.stateDisplay.rows,
           words.stateDisplay.otherwise,
-        ])
+        ]) {
+          if (
+            from !== to &&
+            /[^\s\u0085]/u.test(row.text) &&
+            !row.textTranslations?.[to]
+          )
+            throw new Error(
+              `状態の文言「${row.text}」を貼り付けるには、コピー元で ${to} の訳を入力してください。`,
+            );
           remapWords(row);
+        }
     }
     if (object.shape.type === "symbol")
       object.shape.symbolId = references.get(object.shape.symbolId)!;
