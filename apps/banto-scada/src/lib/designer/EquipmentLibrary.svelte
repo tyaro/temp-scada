@@ -143,6 +143,9 @@
     const values: Record<string, string> = {
       code: selected?.code ?? "",
       name: selected?.name ?? copySource?.name ?? "",
+      translatedName:
+        Object.values((selected ?? copySource)?.nameTranslations ?? {})[0] ??
+        "",
       typeId: project.equipmentTypes?.[0]?.id ?? "",
     };
     for (const slot of kind?.slots ?? []) {
@@ -440,6 +443,18 @@
                   onkeydown={inputKey}
                   name="name"
                   required
+                  maxlength="200"
+                /></label
+              >
+              <label class="banto-field banto-field--stacked"
+                ><span class="banto-field-label"
+                  >機器名の訳（{project.localization?.defaultLocale === "en"
+                    ? "日本語"
+                    : "英語"}）</span
+                ><input
+                  class="banto-field-control"
+                  onkeydown={inputKey}
+                  name="translatedName"
                   maxlength="200"
                 /></label
               >

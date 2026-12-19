@@ -1,3 +1,4 @@
+import { projectTranslation } from "../screen-localization";
 import { equipmentUsages } from "../equipment";
 import { applyBindingTableChanges } from "../equipment-binding-table";
 import type { Project } from "../project";
@@ -21,13 +22,16 @@ export function applyEquipmentCommand(
     return found;
   };
   switch (command.type) {
-    case "create-equipment-type":
+    case "create-equipment-type": {
+      const names = projectTranslation(next, command.translatedName ?? "");
       (next.equipmentTypes ??= []).push({
         id: newId(),
         name: command.name.trim(),
+        ...(names ? { nameTranslations: names } : {}),
         slots: structuredClone(command.slots),
       });
       return;
+    }
     case "update-equipment-type": {
       const type = typeById(command.typeId);
       for (const item of next.equipment ?? []) {
@@ -48,6 +52,11 @@ export function applyEquipmentCommand(
         }
       }
       type.name = command.name.trim();
+      if (command.translatedName !== undefined) {
+        const names = projectTranslation(next, command.translatedName);
+        if (names) type.nameTranslations = names;
+        else delete type.nameTranslations;
+      }
       type.slots = structuredClone(command.slots);
       return;
     }
@@ -59,20 +68,28 @@ export function applyEquipmentCommand(
         (type) => type.id !== command.typeId,
       );
       return;
-    case "create-equipment":
+    case "create-equipment": {
+      const names = projectTranslation(next, command.translatedName ?? "");
       typeById(command.typeId);
       (next.equipment ??= []).push({
         id: newId(),
         typeId: command.typeId,
+        ...(names ? { nameTranslations: names } : {}),
         code: command.code.trim(),
         name: command.name.trim(),
         bindings: command.bindings.map((binding) => ({ ...binding })),
       });
       return;
+    }
     case "update-equipment": {
       const item = byId(command.equipmentId);
       item.code = command.code.trim();
       item.name = command.name.trim();
+      if (command.translatedName !== undefined) {
+        const names = projectTranslation(next, command.translatedName);
+        if (names) item.nameTranslations = names;
+        else delete item.nameTranslations;
+      }
       item.bindings = command.bindings.map((binding) => ({ ...binding }));
       return;
     }

@@ -245,6 +245,41 @@
   "additionalProperties": false,
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "shapeTextTranslations": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "propertyNames": {
+        "enum": ["ja", "en"]
+      },
+      "additionalProperties": {
+        "allOf": [
+          {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "not": {
+              "pattern": "[\\r\\u2028\\u2029]"
+            }
+          },
+          {
+            "type": "string",
+            "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]"
+          }
+        ]
+      }
+    },
+    "equipmentNameTranslations": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "propertyNames": {
+        "enum": ["ja", "en"]
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/placementName"
+      }
+    },
     "id": {
       "type": "string",
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
@@ -398,6 +433,7 @@
                 "type": {
                   "const": "text"
                 },
+                "textTranslations": { "$ref": "#/$defs/shapeTextTranslations" },
                 "text": {
                   "type": "string",
                   "maxLength": 1000,
@@ -448,6 +484,14 @@
                 },
                 "press": {
                   "const": "write"
+                }
+              },
+              "dependentSchemas": {
+                "textTranslations": {
+                  "type": "object",
+                  "properties": {
+                    "text": { "type": "string", "minLength": 1 }
+                  }
                 }
               },
               "required": ["type", "text", "style"],
@@ -1505,6 +1549,7 @@
     "shapeLabel": {
       "type": "object",
       "properties": {
+        "textTranslations": { "$ref": "#/$defs/shapeTextTranslations" },
         "text": {
           "type": "string",
           "minLength": 1,
@@ -2783,6 +2828,7 @@
     "equipmentType": {
       "type": "object",
       "properties": {
+        "nameTranslations": { "$ref": "#/$defs/equipmentNameTranslations" },
         "id": {
           "$ref": "#/$defs/id"
         },
@@ -2830,6 +2876,7 @@
     "equipmentInstance": {
       "type": "object",
       "properties": {
+        "nameTranslations": { "$ref": "#/$defs/equipmentNameTranslations" },
         "id": {
           "$ref": "#/$defs/id"
         },
@@ -3035,12 +3082,12 @@
                 }
               }
             }
-          },
-          {
-            "$ref": "urn:banto:scada:project-localization"
           }
         ]
       }
+    },
+    {
+      "$ref": "urn:banto:scada:project-localization"
     }
   ]
 }

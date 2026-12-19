@@ -1,6 +1,6 @@
 {
   "$id": "urn:banto:scada:project-localization",
-  "$comment": "Supplement to the Project schema. Checks localization metadata and screen names only.",
+  "$comment": "Project localization metadata and language membership of translated display text.",
   "type": "object",
   "properties": {
     "localization": {
@@ -114,12 +114,43 @@
               "type": "object",
               "properties": {
                 "nameTranslations": {
-                  "type": "object",
-                  "propertyNames": {
-                    "not": {
-                      "const": "en"
-                    }
-                  }
+                  "$ref": "#/$defs/withoutEn"
+                },
+                "objects": {
+                  "$ref": "#/$defs/withoutEnObjects"
+                }
+              }
+            }
+          },
+          "symbols": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "objects": {
+                  "$ref": "#/$defs/withoutEnObjects"
+                }
+              }
+            }
+          },
+          "equipment": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nameTranslations": {
+                  "$ref": "#/$defs/withoutEn"
+                }
+              }
+            }
+          },
+          "equipmentTypes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nameTranslations": {
+                  "$ref": "#/$defs/withoutEn"
                 }
               }
             }
@@ -190,10 +221,117 @@
               "type": "object",
               "properties": {
                 "nameTranslations": {
+                  "$ref": "#/$defs/withoutJa"
+                },
+                "objects": {
+                  "$ref": "#/$defs/withoutJaObjects"
+                }
+              }
+            }
+          },
+          "symbols": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "objects": {
+                  "$ref": "#/$defs/withoutJaObjects"
+                }
+              }
+            }
+          },
+          "equipment": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nameTranslations": {
+                  "$ref": "#/$defs/withoutJa"
+                }
+              }
+            }
+          },
+          "equipmentTypes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nameTranslations": {
+                  "$ref": "#/$defs/withoutJa"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "withoutEn": {
+      "type": "object",
+      "propertyNames": {
+        "not": {
+          "const": "en"
+        }
+      }
+    },
+    "withoutEnObjects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "shape": {
+            "type": "object",
+            "properties": {
+              "textTranslations": {
+                "$ref": "#/$defs/withoutEn"
+              },
+              "label": {
+                "if": {
+                  "type": "object"
+                },
+                "then": {
                   "type": "object",
-                  "propertyNames": {
-                    "not": {
-                      "const": "ja"
+                  "properties": {
+                    "textTranslations": {
+                      "$ref": "#/$defs/withoutEn"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "withoutJa": {
+      "type": "object",
+      "propertyNames": {
+        "not": {
+          "const": "ja"
+        }
+      }
+    },
+    "withoutJaObjects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "shape": {
+            "type": "object",
+            "properties": {
+              "textTranslations": {
+                "$ref": "#/$defs/withoutJa"
+              },
+              "label": {
+                "if": {
+                  "type": "object"
+                },
+                "then": {
+                  "type": "object",
+                  "properties": {
+                    "textTranslations": {
+                      "$ref": "#/$defs/withoutJa"
                     }
                   }
                 }
@@ -203,5 +341,5 @@
         }
       }
     }
-  ]
+  }
 }

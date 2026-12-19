@@ -66,6 +66,8 @@ export function objectFormValues(
   }
   if (object.shape.type === "text") {
     values.text = object.shape.text;
+    values.translatedText =
+      Object.values(object.shape.textTranslations ?? {})[0] ?? "";
     values.fontSize = String(object.shape.style.fontSize);
     values.fontWeight = object.shape.style.fontWeight;
     values.textAlign = object.shape.style.align;

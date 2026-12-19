@@ -1,5 +1,5 @@
 import type { SymbolUsage } from "./symbol-usages";
-import type { Project } from "./project";
+import type { Project, ProjectTranslations } from "./project";
 export type SlotType = "bool" | "number" | "state";
 /** Wire read type: a `state` slot reads its integer word as a number. */
 export type SlotReadType = "bool" | "number";
@@ -105,6 +105,7 @@ export const WRITE_WHEN_SLOT_ERROR =
 export const WRITE_WHEN_VALUES_ERROR =
   "書ける条件の値が条件の slot の型と合いません（状態は重ならない整数、bool は true か false の 1 つ）";
 export interface EquipmentType {
+  nameTranslations?: ProjectTranslations;
   id: string;
   name: string;
   slots: EquipmentSlot[];
@@ -114,6 +115,7 @@ export interface EquipmentBinding {
   externalName: string | null;
 }
 export interface EquipmentInstance {
+  nameTranslations?: ProjectTranslations;
   id: string;
   typeId: string;
   code: string;

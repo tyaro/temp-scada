@@ -38,3 +38,36 @@ fn full_project_readers_gate_translations_by_saved_version() {
         "Control room"
     );
 }
+
+#[test]
+fn equipment_and_shape_translations_round_trip_in_the_full_project() {
+    let mut doc: Value = serde_json::from_str(include_str!(
+        "../../../examples/equipment-property.project.json"
+    ))
+    .unwrap();
+    doc["manifest"]["schemaVersion"] = "0.38.0".into();
+    doc["manifest"]["minRuntimeVersion"] = "0.38.0".into();
+    doc["localization"] = serde_json::json!({"defaultLocale":"ja","locales":["ja","en"]});
+    doc["screens"][0]["objects"][1]["shape"]["textTranslations"] =
+        serde_json::json!({"en":"Pump\r\nroom"});
+    doc["equipment"][0]["nameTranslations"] = serde_json::json!({"en":"Feed pump"});
+    doc["equipmentTypes"][0]["nameTranslations"] = serde_json::json!({"en":"Pump"});
+    let saved: Value = serde_json::from_str(
+        &scada_model::Project::from_json(&doc.to_string())
+            .unwrap()
+            .to_json(),
+    )
+    .unwrap();
+    assert_eq!(
+        saved["screens"][0]["objects"][1]["shape"]["textTranslations"]["en"],
+        "Pump\nroom"
+    );
+    assert_eq!(saved["equipment"], doc["equipment"]);
+    assert_eq!(saved["equipmentTypes"], doc["equipmentTypes"]);
+    doc["localization"]["locales"] = serde_json::json!(["ja"]);
+    assert!(scada_model::Project::from_json(&doc.to_string()).is_err());
+    doc.as_object_mut().unwrap().remove("localization");
+    doc["manifest"]["schemaVersion"] = "0.37.0".into();
+    doc["manifest"]["minRuntimeVersion"] = "0.37.0".into();
+    assert!(scada_model::Project::from_json(&doc.to_string()).is_err());
+}

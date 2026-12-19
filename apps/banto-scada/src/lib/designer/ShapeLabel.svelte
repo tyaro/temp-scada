@@ -5,6 +5,7 @@
   import type { createDraftGuard } from "./drafts.svelte";
   let {
     object,
+    translationLanguage,
     background,
     targetKey,
     locked,
@@ -12,6 +13,7 @@
     onsubmit,
   }: {
     object: ScreenObject;
+    translationLanguage: string;
     background: string;
     targetKey: string;
     locked: boolean;
@@ -83,6 +85,16 @@
         aria-describedby="shape-label-help"
         rows="3"
         wrap="off"
+        onkeydown={textAreaKey}></textarea></label
+    >
+    <label class="banto-field banto-field--stacked"
+      ><span class="banto-field-label"
+        >図形の文言の訳（{translationLanguage}）</span
+      ><textarea
+        class="banto-field-control"
+        name="translatedLabel"
+        rows="3"
+        maxlength="1000"
         onkeydown={textAreaKey}></textarea></label
     >
     <div class="options">

@@ -1,7 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
 import minimal from "../examples/minimal.project.json" with { type: "json" };
 import { selectPanel, chooseTheme, mainCanvas } from "./helpers/designer";
-import { openProject } from "./helpers/project-files";
+import {
+  openProject,
+  downloadProject,
+  downloadBytes,
+} from "./helpers/project-files";
 
 // 面の図形の文字（#305 L2）: Inspector の「文字」フォームでの作成・書式・削除・IME・未適用の保護・絞込み。
 const rect = minimal.screens[0].objects[0],
@@ -172,4 +176,31 @@ test("unapplied shape label drafts are prevalidated and applied on leaving", asy
   await expect(lines(page)).toHaveText("未確定");
   await expect(lines(page)).toHaveAttribute("font-size", "24");
   await expect(text(page)).toHaveValue("");
+});
+
+test("shape label translation is edited, saved and rendered in the selected language", async ({
+  page,
+}) => {
+  await start(page);
+  await text(page).fill("入口");
+  await field(page, "図形の文言の訳（英語）").fill("Inlet");
+  await text(page).press("Control+Enter");
+  await expect(lines(page)).toHaveText("入口");
+  const saved = JSON.parse(
+    (await downloadBytes(await downloadProject(page))).toString(),
+  );
+  expect(saved.screens[0].objects[0].shape.label).toMatchObject({
+    text: "入口",
+    textTranslations: { en: "Inlet" },
+  });
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  await page.getByLabel("表示言語").selectOption("en");
+  await expect(
+    page.locator(
+      "[data-operator-region=main] [data-shape-label] [data-text-content]",
+    ),
+  ).toHaveText("Inlet");
 });

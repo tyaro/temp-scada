@@ -1259,6 +1259,20 @@
                     oncompositionend={compositionEnd}
                     onkeydown={textAreaKey}></textarea></label
                 >
+                <label class="full-width banto-field banto-field--stacked"
+                  ><span class="banto-field-label"
+                    >テキストの訳（{project.localization?.defaultLocale === "en"
+                      ? "日本語"
+                      : "英語"}）</span
+                  ><textarea
+                    class="banto-field-control"
+                    name="translatedText"
+                    rows="3"
+                    maxlength="1000"
+                    oncompositionstart={compositionStart}
+                    oncompositionend={compositionEnd}
+                    onkeydown={textAreaKey}></textarea></label
+                >
                 {#if activeDefinition}
                   <label class="full-width banto-field banto-field--stacked"
                     ><span class="banto-field-label">表示元</span><select
@@ -2051,6 +2065,9 @@
         <!-- 面の図形の文字（#305 L2）。独立した draft のフォーム。object フォームの適用バーを押し下げないよう後ろに置く。 -->
         {#if isAreaShape(selected.shape)}
           <ShapeLabel
+            translationLanguage={project.localization?.defaultLocale === "en"
+              ? "日本語"
+              : "英語"}
             object={selected}
             background={labelCanvasBackground(screen)}
             targetKey={`${generation}:${screen.id}:${activeDefinition}`}

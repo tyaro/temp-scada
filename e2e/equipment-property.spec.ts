@@ -91,6 +91,7 @@ test("ledger metadata applies once, supports Undo and does not expose drafts", a
   });
   const longName = "原水移送ポンプ・長い名称の全文はタイトルから確認できます";
   await form.getByLabel("機器名", { exact: true }).fill(longName);
+  await form.getByLabel("機器名の訳（英語）").fill("Feed pump");
   await expect(currentName(page)).toContainText(sample.equipment[0].name);
   await form
     .getByRole("button", { name: "機器情報と割付を適用", exact: true })
@@ -118,6 +119,7 @@ test("ledger metadata applies once, supports Undo and does not expose drafts", a
   await typeEditor
     .getByLabel("種別名", { exact: true })
     .fill("移送設備 共通種別");
+  await typeEditor.getByLabel("種別名の訳（英語）").fill("Feed equipment");
   await expect(canvas(page)).not.toContainText("移送設備 共通種別");
   await typeEditor
     .getByRole("button", { name: "機器種別を適用", exact: true })
@@ -130,6 +132,15 @@ test("ledger metadata applies once, supports Undo and does not expose drafts", a
       )
       .first(),
   ).toContainText("移送設備 共通種別");
+  const downloading = page.waitForEvent("download");
+  await page.keyboard.press("Control+s");
+  const snapshot = JSON.parse(
+    await readFile((await (await downloading).path())!, "utf8"),
+  );
+  expect(snapshot.equipment[0].nameTranslations).toEqual({ en: "Feed pump" });
+  expect(snapshot.equipmentTypes[0].nameTranslations).toEqual({
+    en: "Feed equipment",
+  });
   await button(page, "元に戻す").click();
   await expect(canvas(page)).not.toContainText("移送設備 共通種別");
 });

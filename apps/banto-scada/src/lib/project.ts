@@ -172,6 +172,7 @@ export interface TextStyle {
  * 画面切替ボタンの `shape.label`（文字列）とは別の型。
  */
 export interface ShapeLabel {
+  textTranslations?: ProjectTranslations;
   text: string;
   style: TextStyle;
   color: string;
@@ -366,6 +367,7 @@ export interface LayoutObject extends BaseObject {
     | PolygonShape
     | {
         type: "text";
+        textTranslations?: ProjectTranslations;
         text: string;
         style: TextStyle;
         binding?: TagBinding;
@@ -516,6 +518,7 @@ export interface GeometricGroup {
  */
 export type LineHopStyle = "arc" | "cut";
 export type ProjectLocale = "ja" | "en";
+export type ProjectTranslations = Partial<Record<ProjectLocale, string>>;
 export interface Screen {
   nameTranslations?: Partial<Record<ProjectLocale, string>>;
   groups: GeometricGroup[];

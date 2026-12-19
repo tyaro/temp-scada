@@ -241,7 +241,17 @@ fn normalize_project_text(value: &mut Value) {
                     None
                 };
                 if let Some(owner) = target {
-                    normalize_text_newlines(owner);
+                    if let Some(text) = owner.get_mut("text") {
+                        normalize_text_newlines(text);
+                    }
+                    if let Some(map) = owner
+                        .get_mut("textTranslations")
+                        .and_then(Value::as_object_mut)
+                    {
+                        for text in map.values_mut() {
+                            normalize_text_newlines(text);
+                        }
+                    }
                 }
             }
         }
@@ -249,14 +259,14 @@ fn normalize_project_text(value: &mut Value) {
 }
 
 /// `owner["text"]` の CR・CRLF・U+2028・U+2029 を LF に直す。TypeScript の `normalizeTextNewlines` と同じ。
-fn normalize_text_newlines(owner: &mut Value) {
-    if let Some(text) = owner.get("text").and_then(Value::as_str).filter(|text| {
+fn normalize_text_newlines(value: &mut Value) {
+    if let Some(text) = value.as_str().filter(|text| {
         text.contains('\r') || text.contains('\u{2028}') || text.contains('\u{2029}')
     }) {
         let normalized = text
             .replace("\r\n", "\n")
             .replace(['\r', '\u{2028}', '\u{2029}'], "\n");
-        owner["text"] = Value::String(normalized);
+        *value = Value::String(normalized);
     }
 }
 

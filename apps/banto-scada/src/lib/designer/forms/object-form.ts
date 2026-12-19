@@ -58,6 +58,8 @@ export function objectFormCommand(
   }
   if (selected.shape.type === "text") {
     patch.text = normalizeTextNewlines(String(data.get("text")));
+    if (data.has("translatedText"))
+      patch.translatedText = String(data.get("translatedText"));
     const fontWeight = String(data.get("fontWeight")),
       align = String(data.get("textAlign")),
       wrap = data.has("textWrap")
