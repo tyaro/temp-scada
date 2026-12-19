@@ -1085,6 +1085,80 @@ async fn an_answer_is_not_sent_before_the_engine_has_read_every_state() {
     }
 }
 
+/// The engine falls behind so far that the fall is among the values lost:
+/// the request that is on may be the next one, so it gets no result, also
+/// not from the next server, and nothing runs again until it was off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_result_is_not_given_across_lost_values() {
+    for queued in [true, false] {
+        let name = format!("queued {queued}");
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let core = plant.start(&profile);
+        let other = json!({
+            "id": A2, "name": "処理2", "enabled": true,
+            "trigger": { "kind": "risingEdge", "tag": "REQ2" },
+            "action": { "kind": "write", "target": "T2", "value": { "constant": 5 } },
+        });
+        apply_only(&core, &json!([automation(), other])).await;
+        until("subscribed", || !plant.reader.subscribed().is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let permits = plant.hold("T1", true);
+        plant.put("REQ", 1.0);
+        until("acting", || plant.calls.lock().unwrap().len() == 1).await;
+        let send = Arc::new(Semaphore::new(0));
+        if queued {
+            *plant.hold_send.lock().unwrap() = Some(Arc::clone(&send));
+            permits.add_permits(1);
+            let sending = Some((ExecutionState::Done, Some(ResultWrite::Sending)));
+            until("sending", || state(&core) == sending).await;
+        }
+        let (asked, release) = hold_engine(&core);
+        plant.put("REQ2", 1.0);
+        until("held", || asked.load(Ordering::SeqCst)).await;
+        plant.put("REQ", 0.0);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Well over the states kept for the engine; on in every one.
+        for v in 1..=1_000 {
+            plant.put("REQ", f64::from(v));
+            let next = std::time::Instant::now() + Duration::from_millis(1);
+            while std::time::Instant::now() < next {
+                tokio::task::yield_now().await;
+            }
+        }
+        release.send(()).unwrap();
+        until("lost", || {
+            open(&core).is_some_and(|row| row.request_lost_at_ms.is_some())
+        })
+        .await;
+        plant.hold_send.lock().unwrap().take();
+        send.add_permits(1);
+        if !queued {
+            permits.add_permits(1);
+        }
+        let unsent = Some((ExecutionState::Done, Some(ResultWrite::Unsent)));
+        until("withheld", || state(&core) == unsent).await;
+        until("the other ran", || plant.calls.lock().unwrap().len() == 2).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let mut writes = plant.writes();
+        writes.sort();
+        assert_eq!(writes, ["T1=3", "T2=5"], "{name}");
+        assert_eq!(state(&core), unsent, "{name}");
+
+        core.stop();
+        let core = plant.start(&profile);
+        tokio::time::sleep(Duration::from_millis(1_000)).await;
+        assert_eq!(plant.writes(), Vec::<String>::new(), "{name}");
+        assert_eq!(state(&core), unsent, "{name}");
+        // Off and on again: the next request, answered as usual.
+        plant.put("REQ", 0.0);
+        until("closed", || state(&core).is_none()).await;
+        permits.add_permits(1);
+        plant.put("REQ", 1.0);
+        until("answered", || plant.calls.lock().unwrap().len() == 2).await;
+        assert_eq!(plant.writes(), ["T1=3", "DONE=1"], "{name}");
+    }
+}
+
 /// On the real clock and several threads, as the engine is held in one: an
 /// off published before the resume, but read after it, does not count.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

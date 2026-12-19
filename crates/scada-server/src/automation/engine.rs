@@ -341,6 +341,7 @@ impl Engine {
         eprintln!("scada-server: the automations fell behind the Hub's values; changes were lost");
         self.source = None;
         self.forget();
+        self.lose_requests();
     }
 
     /// Looks at one state: every trigger in it is taken.

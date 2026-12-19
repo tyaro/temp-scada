@@ -14,6 +14,8 @@
 //! - The engine decides only once it has read every state published, so a
 //!   fall it has not read yet is not missed.
 //! - The fall is stored when seen, so the next server keeps to it too.
+//! - After values were lost, the request that is on may be another one: the
+//!   result is not given, and the request is waited for to fall.
 //! - A result is sent only while the request is known to be on; one put off
 //!   in the relay was not sent and waits again.
 //! - The result is written once. Only a bit that may be on is cleared.
@@ -66,6 +68,8 @@ mod error_code {
 #[derive(Debug, Default)]
 struct Seen {
     fell: AtomicBool,
+    // Values were lost since it was taken.
+    lost: AtomicBool,
     on: AtomicBool,
 }
 
@@ -85,10 +89,10 @@ impl Seen {
         }
         if self.fell.load(Ordering::SeqCst) {
             Some(ErrorCode::RequestWithdrawn)
-        } else if self.on.load(Ordering::SeqCst) {
-            None
-        } else {
+        } else if self.lost.load(Ordering::SeqCst) || !self.on.load(Ordering::SeqCst) {
             Some(ErrorCode::RequestUnknown)
+        } else {
+            None
         }
     }
 }
@@ -102,8 +106,8 @@ pub(super) struct Open {
     signal: Signal,
     // Whether the request is on, and was seen off since it was taken.
     seen: Arc<Seen>,
-    // Not before this, after the fall could not be stored.
-    fell_wait: Option<Instant>,
+    // Not before this, after what was seen could not be stored.
+    seen_wait: Option<Instant>,
     // A task works on it.
     busy: bool,
     // Not before this, after a change that could not be stored.
@@ -148,6 +152,7 @@ impl Open {
     fn found(row: OpenExecution, origin: Arc<Definition>, signal: Signal) -> Self {
         let seen = Seen {
             fell: AtomicBool::new(row.request_fell_at_ms.is_some()),
+            lost: AtomicBool::new(row.request_lost_at_ms.is_some()),
             on: AtomicBool::new(signal.is_on() == Some(true)),
         };
         Self {
@@ -155,7 +160,7 @@ impl Open {
             origin,
             signal,
             seen: Arc::new(seen),
-            fell_wait: None,
+            seen_wait: None,
             busy: false,
             wait: None,
             waiting: None,
@@ -171,11 +176,16 @@ impl Open {
         self.seen.fell.load(Ordering::SeqCst)
     }
 
-    /// Whether the fall is still to be stored. From `clearing` on the state
-    /// says it.
-    fn fall_unstored(&self) -> bool {
-        self.fell()
-            && self.row.request_fell_at_ms.is_none()
+    fn lost(&self) -> bool {
+        self.seen.lost.load(Ordering::SeqCst)
+    }
+
+    /// Whether what was seen of the request is still to be stored. From
+    /// `clearing` on it says nothing new.
+    fn seen_unstored(&self) -> bool {
+        let fell = self.fell() && self.row.request_fell_at_ms.is_none();
+        let lost = self.lost() && self.row.request_lost_at_ms.is_none();
+        (fell || lost)
             && !matches!(
                 self.row.state,
                 ExecutionState::Clearing | ExecutionState::ClearFailed
@@ -194,6 +204,7 @@ impl Open {
     fn to_answer(&self) -> bool {
         let tags = &self.row.tags;
         self.row.result_write == Some(ResultWrite::Unsent)
+            && !self.lost()
             && match self.row.state {
                 ExecutionState::Done => true,
                 ExecutionState::Ng => tags.ng.is_some() || tags.error_code.is_some(),
@@ -275,25 +286,38 @@ impl Engine {
             }
             open.seen.on.store(on == Some(true), Ordering::SeqCst);
         }
-        self.store_falls();
+        self.store_seen();
     }
 
-    /// Stores the falls seen, also of executions a task works on.
-    fn store_falls(&mut self) {
+    /// Values were lost: each request may have fallen and another be on.
+    pub(super) fn lose_requests(&mut self) {
+        for open in self.open.values() {
+            open.seen.lost.store(true, Ordering::SeqCst);
+        }
+        self.store_seen();
+    }
+
+    /// Stores what was seen of the requests, also of executions a task works
+    /// on.
+    fn store_seen(&mut self) {
         let now = Instant::now();
         for (request, open) in &mut self.open {
-            if !open.fall_unstored() || open.fell_wait.is_some_and(|until| now < until) {
+            if !open.seen_unstored() || open.seen_wait.is_some_and(|until| now < until) {
                 continue;
             }
             let ledger = self.shared.automation.lock();
-            match ledger.note_request_fell(request, &open.row.run_id) {
+            let (fell, lost) = (open.fell(), open.lost());
+            match ledger.note_request(request, &open.row.run_id, fell, lost) {
                 Ok(()) => {
-                    open.row.request_fell_at_ms = Some(now_ms());
-                    open.fell_wait = None;
+                    let at = Some(now_ms());
+                    let row = &mut open.row;
+                    row.request_fell_at_ms = row.request_fell_at_ms.or(at.filter(|_| fell));
+                    row.request_lost_at_ms = row.request_lost_at_ms.or(at.filter(|_| lost));
+                    open.seen_wait = None;
                 }
                 Err(error) => {
-                    eprintln!("scada-server: the fall of {request} was not stored: {error}");
-                    open.fell_wait = Some(now + STORE_RETRY);
+                    eprintln!("scada-server: what was seen of {request} was not stored: {error}");
+                    open.seen_wait = Some(now + STORE_RETRY);
                 }
             }
         }
@@ -301,16 +325,16 @@ impl Engine {
 
     /// When something of an open execution is due.
     pub(super) fn rows_due(&self) -> Option<Instant> {
-        let falls = self
+        let seen = self
             .open
             .values()
-            .filter(|open| open.fall_unstored())
-            .filter_map(|open| open.fell_wait);
+            .filter(|open| open.seen_unstored())
+            .filter_map(|open| open.seen_wait);
         self.open
             .values()
             .filter(|open| !open.busy)
             .filter_map(|open| open.wait.or_else(|| open.late_at()))
-            .chain(falls)
+            .chain(seen)
             .min()
     }
 
@@ -318,7 +342,7 @@ impl Engine {
     /// that wait for one closed. Not while states are unread: a fall may be
     /// among them.
     pub(super) fn advance(&mut self) {
-        self.store_falls();
+        self.store_seen();
         if self.tap.as_ref().is_some_and(|tap| !tap.is_drained()) {
             return;
         }

@@ -197,6 +197,10 @@ pub struct OpenExecution {
     /// is not given any more, also not by the next server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_fell_at_ms: Option<u64>,
+    /// When values were lost while it was open: the request on since then
+    /// may be another one, so the result is not given any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_lost_at_ms: Option<u64>,
     /// `errorCode` was accepted and `ng` put off.
     #[serde(default)]
     pub code_accepted: bool,
@@ -578,6 +582,7 @@ impl Ledger {
             reason: None,
             request_late_at_ms: None,
             request_fell_at_ms: None,
+            request_lost_at_ms: None,
             code_accepted: false,
             put_off: 0,
         })
@@ -661,17 +666,31 @@ impl Ledger {
         tx.commit().map_err(|e| record_failed(&e))
     }
 
-    /// Notes that the request was seen off, whatever the execution is doing:
-    /// a server that stops before `clearing` is stored must not let the next
-    /// one give the result to the next request.
-    pub(crate) fn note_request_fell(&self, request: &str, run_id: &str) -> Result<(), ServerError> {
+    /// Notes what was seen of the request, whatever the execution is doing: a
+    /// server that stops before `clearing` is stored must not let the next
+    /// one give the result to the next request. `fell`: it was seen off;
+    /// `lost`: values were lost, so it may have been off. Each keeps its
+    /// first time.
+    pub(crate) fn note_request(
+        &self,
+        request: &str,
+        run_id: &str,
+        fell: bool,
+        lost: bool,
+    ) -> Result<(), ServerError> {
         let changed = self
             .conn()?
             .execute(
                 "UPDATE executions SET \
-                 request_fell_at_ms = COALESCE(request_fell_at_ms, ?1) \
-                 WHERE request_tag = ?2 AND run_id = ?3",
-                params![ms(now_ms()), request, run_id],
+                 request_fell_at_ms = COALESCE(request_fell_at_ms, ?1), \
+                 request_lost_at_ms = COALESCE(request_lost_at_ms, ?2) \
+                 WHERE request_tag = ?3 AND run_id = ?4",
+                params![
+                    fell.then(|| ms(now_ms())),
+                    lost.then(|| ms(now_ms())),
+                    request,
+                    run_id
+                ],
             )
             .map_err(|e| record_failed(&e))?;
         if changed == 1 {
@@ -1058,7 +1077,7 @@ impl Ledger {
 
 const EXECUTION_COLUMNS: &str = "SELECT request_tag, run_id, automation_id, automation_name, \
     revision, hub_id, done_tag, ng_tag, error_code_tag, state, result_write, started_at_ms, \
-    updated_at_ms, reason, request_late_at_ms, request_fell_at_ms, code_accepted, put_off \
+    updated_at_ms, reason, request_late_at_ms, request_fell_at_ms, code_accepted, put_off, request_lost_at_ms \
     FROM executions";
 
 fn execution_of(row: &Row<'_>) -> rusqlite::Result<Result<OpenExecution, ServerError>> {
@@ -1091,6 +1110,7 @@ fn execution_of(row: &Row<'_>) -> rusqlite::Result<Result<OpenExecution, ServerE
         request_fell_at_ms: row.get::<_, Option<i64>>(15)?.map(unsigned),
         code_accepted: row.get(16)?,
         put_off: row.get(17)?,
+        request_lost_at_ms: row.get::<_, Option<i64>>(18)?.map(unsigned),
     }))
 }
 
@@ -1322,6 +1342,7 @@ fn upgrade_from_1(conn: &Connection) -> Result<(), ServerError> {
         "BEGIN IMMEDIATE;
          ALTER TABLE executions ADD COLUMN request_late_at_ms INTEGER;
          ALTER TABLE executions ADD COLUMN request_fell_at_ms INTEGER;
+         ALTER TABLE executions ADD COLUMN request_lost_at_ms INTEGER;
          ALTER TABLE executions ADD COLUMN code_accepted INTEGER NOT NULL DEFAULT 0;
          ALTER TABLE executions ADD COLUMN put_off INTEGER NOT NULL DEFAULT 0;
          ALTER TABLE runs ADD COLUMN request_late_at_ms INTEGER;
@@ -1369,6 +1390,7 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
              reason TEXT,
              request_late_at_ms INTEGER,
              request_fell_at_ms INTEGER,
+             request_lost_at_ms INTEGER,
              code_accepted INTEGER NOT NULL DEFAULT 0,
              put_off INTEGER NOT NULL DEFAULT 0
          );
