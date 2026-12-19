@@ -40,10 +40,13 @@ pub use automation::apply::{
     AutomationApplyError, AutomationApplyWarning, AutomationsApplied, ReservedTag, TagRole,
     MAX_APPLY_FIELD_CHARS,
 };
+pub use automation::engine::{
+    ExecutionLease, NOT_EXECUTING, RUN_OVERLAPPED, SOURCE_NOT_GOOD, UNSUPPORTED_ACTION,
+};
 pub use automation::ledger::{
     AppliedDefinition, CloseNote, ExecutionState, HandshakeTags, OpenExecution, ResultWrite,
     RunOutcome, RunRecord, StoppedAutomation, AUTOMATION_DB, MAX_AUTOMATION_RUN_ROWS,
-    START_WINDOW_MS,
+    RUN_INTERRUPTED, START_WINDOW_MS,
 };
 pub use browser_mode::BrowserMode;
 pub use browser_tls::{BrowserAccess, BROWSER_CA_FILE};

@@ -179,7 +179,7 @@ pub(crate) async fn apply(
     })
 }
 
-fn field(name: &str, value: &str) -> Result<(), String> {
+pub(super) fn field(name: &str, value: &str) -> Result<(), String> {
     if value.trim().is_empty() {
         return Err(format!("{name} is empty"));
     }

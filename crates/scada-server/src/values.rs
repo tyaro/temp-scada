@@ -452,6 +452,26 @@ fn too_many(message: String) -> ServerError {
 /// Opens one terminal's values subscription, starting the relay's
 /// manager on the current Tokio runtime the first time.
 pub(crate) fn open(shared: &Arc<Shared>) -> Result<ValuesSession, ServerError> {
+    let id = join(shared)?;
+    Ok(ValuesSession {
+        shared: Arc::clone(shared),
+        id,
+        feed: shared.values().feed.subscribe(),
+        wanted: Arc::default(),
+        fresh: true,
+        sent_key: None,
+        snapshot_seq: 0,
+        hub_generation: 0,
+        sent: HashMap::new(),
+        left_out: BTreeSet::new(),
+        last_send: None,
+        outbox: VecDeque::new(),
+    })
+}
+
+/// Adds one session without wanted tags, starting the manager the first
+/// time, and answers its number.
+fn join(shared: &Arc<Shared>) -> Result<u64, ServerError> {
     shared.running()?;
     let hub = shared.values();
     {
@@ -463,30 +483,122 @@ pub(crate) fn open(shared: &Arc<Shared>) -> Result<ValuesSession, ServerError> {
             *manager = Some(runtime.spawn(manage(Arc::downgrade(shared))));
         }
     }
-    let id = {
-        let mut wants = hub.lock();
-        if wants.closed {
-            return Err(ServerError::stopped());
-        }
-        wants.next_session += 1;
-        let id = wants.next_session;
-        wants.sessions.insert(id, Arc::default());
-        id
-    };
-    Ok(ValuesSession {
+    let mut wants = hub.lock();
+    if wants.closed {
+        return Err(ServerError::stopped());
+    }
+    wants.next_session += 1;
+    let id = wants.next_session;
+    wants.sessions.insert(id, Arc::default());
+    Ok(id)
+}
+
+// ---- the server's own reader ----
+
+/// The automations' engine reading the same Hub subscription (S10b A2-3,
+/// server-automation design §4.3): its tags join the terminals' in the one
+/// subscription, and it sees every state the relay publishes, without the
+/// terminals' [`VALUES_SEND_INTERVAL`] and frames.
+pub(crate) struct ValuesTap {
+    shared: Arc<Shared>,
+    id: u64,
+    feed: watch::Receiver<Arc<Feed>>,
+}
+
+impl Drop for ValuesTap {
+    fn drop(&mut self) {
+        self.shared.values().leave(self.id);
+    }
+}
+
+/// Opens a [`ValuesTap`] that wants no tags yet.
+pub(crate) fn tap(shared: &Arc<Shared>) -> Result<ValuesTap, ServerError> {
+    let id = join(shared)?;
+    Ok(ValuesTap {
         shared: Arc::clone(shared),
         id,
-        feed: hub.feed.subscribe(),
-        wanted: Arc::default(),
-        fresh: true,
-        sent_key: None,
-        snapshot_seq: 0,
-        hub_generation: 0,
-        sent: HashMap::new(),
-        left_out: BTreeSet::new(),
-        last_send: None,
-        outbox: VecDeque::new(),
+        feed: shared.values().feed.subscribe(),
     })
+}
+
+impl ValuesTap {
+    /// Replaces the wanted tags. Refused (the tags before stay) beyond the
+    /// server's bound.
+    pub(crate) fn want(&self, tags: BTreeSet<String>) -> Result<(), ServerError> {
+        self.shared.values().set_wanted(self.id, tags)
+    }
+
+    /// Waits for the next state; `false` once the relay has ended.
+    /// Cancel-safe.
+    pub(crate) async fn changed(&mut self) -> bool {
+        self.feed.changed().await.is_ok() && !self.feed.borrow().stopped
+    }
+
+    /// The state now.
+    pub(crate) fn view(&mut self) -> TapView {
+        TapView(Arc::clone(&*self.feed.borrow_and_update()))
+    }
+}
+
+/// One state of the subscription, as a [`ValuesTap`] sees it.
+pub(crate) struct TapView(Arc<Feed>);
+
+/// Which stretch of the subscription a state belongs to. Within one (the
+/// same source), a value follows the one before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TapSource {
+    hub_generation: u64,
+    sub: u64,
+    sdk_generation: Option<u64>,
+}
+
+impl TapSource {
+    #[cfg(test)]
+    pub(crate) fn of(hub_generation: u64, sub: u64, sdk_generation: u64) -> Self {
+        Self {
+            hub_generation,
+            sub,
+            sdk_generation: Some(sdk_generation),
+        }
+    }
+
+    /// Whether the values of `next`, seen right after these, follow them:
+    /// the same stretch, or another subscription of the same Hub that took
+    /// over while this one was live (the wanted tags changed). The same
+    /// subscription in another SDK generation was disconnected between.
+    pub(crate) fn continues_in(&self, next: &Self) -> bool {
+        self.hub_generation == next.hub_generation && (self.sub != next.sub || self == next)
+    }
+
+    /// Whether `next` is another subscription than this one.
+    pub(crate) fn switched(&self, next: &Self) -> bool {
+        self.sub != next.sub
+    }
+}
+
+impl TapView {
+    pub(crate) fn link(&self) -> &HubLink {
+        &self.0.link
+    }
+
+    /// The stretch, while the subscription is live and its values are the
+    /// link's Hub's; `None` while no value can be trusted.
+    pub(crate) fn source(&self) -> Option<TapSource> {
+        let feed = &self.0;
+        let values = feed.current.as_deref()?.values.as_deref();
+        (feed.link.state == HubLinkState::Connected
+            && feed.connection == Some(TagClientConnectionState::Live)
+            && values.is_some())
+        .then_some(TapSource {
+            hub_generation: feed.link.generation,
+            sub: feed.sub,
+            sdk_generation: feed.sdk_generation,
+        })
+    }
+
+    pub(crate) fn entry(&self, tag: &str) -> Option<&ValueEntry> {
+        self.0.current.as_deref()?.entry(tag)
+    }
 }
 
 // ---- one terminal ----
@@ -1413,6 +1525,18 @@ mod tests {
 
     /// Long tag names make both the catalog rows and the values large, so
     /// neither array alone fits the bound, nor do they together.
+    #[test]
+    fn values_follow_only_within_a_stretch_or_a_replaced_subscription() {
+        let now = TapSource::of(1, 1, 101);
+        assert!(now.continues_in(&now) && !now.switched(&now));
+        // Replaced for other tags.
+        let replaced = TapSource::of(1, 2, 102);
+        assert!(now.continues_in(&replaced) && now.switched(&replaced));
+        // Reconnected, and the Hub met again.
+        assert!(!now.continues_in(&TapSource::of(1, 1, 102)));
+        assert!(!now.continues_in(&TapSource::of(2, 2, 102)));
+    }
+
     #[test]
     fn a_snapshot_with_large_catalog_and_values_frames_under_the_bound_whole() {
         let names: Vec<String> = (0..1000).map(|i| format!("{i:06}").repeat(200)).collect();
