@@ -58,6 +58,7 @@ docs/
 ### 画面・操作設計
 
 - [Project の互換方針と版の照会](design/editor/project-compatibility.md)
+- [Runtime と Project の多言語対応](design/runtime/project-localization.md)
 - [SCADA フロントエンド UX 設計](design/editor/frontend-ux-design.md)
 - [SCADA Designer UI 改訂提案](design/editor/designer-ui-revision.md)
 - [サイドチャット試作の Designer 適用レビュー](design/editor/prototype-design-review.md)

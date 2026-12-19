@@ -1,6 +1,6 @@
 # Project の互換方針と版の照会
 
-状態は [#609](https://github.com/tyaro/temp-scada/issues/609) の先行設計。版の照会を先に提供し、正式リリースの互換開始版と変換の実装は後続で確定する。[#607](https://github.com/tyaro/temp-scada/issues/607) で多言語の保存形式を検討する。
+状態は [#609](https://github.com/tyaro/temp-scada/issues/609) の先行設計。版の照会を先に提供し、正式リリースの互換開始版と変換の実装は後続で確定する。[#607 の多言語対応設計案](../runtime/project-localization.md)で多言語の保存形式を検討する。
 
 ## 互換の方針案
 
