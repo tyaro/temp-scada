@@ -296,7 +296,12 @@ impl Engine {
         }
         let switched = continues && before.is_some_and(|before| before.switched(&now));
         for (automation, chosen, value) in self.triggered(view, switched) {
-            self.trigger(&automation, &chosen, view.link(), Some(value), now_ms());
+            self.trigger(
+                &automation,
+                &chosen,
+                view.link(),
+                Came::Value(value, view.seq()),
+            );
         }
     }
 
@@ -338,22 +343,20 @@ impl Engine {
         }
         for (automation, chosen, at) in due {
             let link = self.shared.hub_side().link();
-            self.trigger(&automation, &chosen, &link, None, at);
+            self.trigger(&automation, &chosen, &link, Came::Timer(at));
         }
     }
 
-    /// Takes one trigger: starts the run, or drops or refuses it. `at` is
-    /// when it came (a timer's scheduled time, so that a timer at its limit
-    /// is counted by its schedule and not by how late it woke).
+    /// Takes one trigger: starts the run, or drops or refuses it.
     ///
     /// `chosen` is the trigger that fired: the definition may have been
     /// replaced since, also while another of the same state was taken. A
     /// definition applied since is taken first: the trigger then counts
     /// for the new one, if that still has the automation with the same
     /// trigger, and never for the one replaced.
-    fn trigger(&mut self, id: &str, chosen: &Trigger, link: &HubLink, value: Option<f64>, at: u64) {
+    fn trigger(&mut self, id: &str, chosen: &Trigger, link: &HubLink, came: Came) {
         while self.trigger_of(id) == Some(chosen) {
-            if !self.take_trigger(id, link, value, at) {
+            if !self.take_trigger(id, link, came) {
                 return;
             }
             // Its tags are watched at the notice of the apply.
@@ -369,7 +372,7 @@ impl Engine {
 
     /// Takes the trigger under the definition held; `true` if that is not
     /// the one in effect any more, and nothing was done.
-    fn take_trigger(&mut self, id: &str, link: &HubLink, value: Option<f64>, at: u64) -> bool {
+    fn take_trigger(&mut self, id: &str, link: &HubLink, came: Came) -> bool {
         let Some(definition) = self.definition.clone() else {
             return false;
         };
@@ -390,8 +393,11 @@ impl Engine {
         }
         let trigger = Accepting {
             run_id: uuid::Uuid::now_v7().to_string(),
-            value,
-            at,
+            came,
+            at: match came {
+                Came::Value(..) => now_ms(),
+                Came::Timer(at) => at,
+            },
             busy: self.running.values().any(|(running, _)| running == id),
         };
         match trigger.accept(&self.shared, &definition, automation) {
@@ -439,10 +445,21 @@ fn timer_of(trigger: &Trigger, now: u64) -> Option<Timer> {
     Schedule::of(*period_ms, at.as_deref()).map(|s| Timer::start(s, now, &chrono::Local))
 }
 
+/// What fired a trigger.
+#[derive(Debug, Clone, Copy)]
+enum Came {
+    /// The tag's value, in the state of this number.
+    Value(f64, u64),
+    /// The timer's scheduled time.
+    Timer(u64),
+}
+
 /// One trigger about to be taken.
 struct Accepting {
     run_id: String,
-    value: Option<f64>,
+    came: Came,
+    // A timer's is its scheduled time, so that a timer at its limit is
+    // counted by its schedule and not by how late it woke.
     at: u64,
     // The run before has not ended.
     busy: bool,
@@ -451,7 +468,7 @@ struct Accepting {
 enum Accepted {
     /// The run's `running` row is stored.
     Run,
-    /// A stopped automation, one stopped now at its limit, a scheduled time
+    /// A stopped automation, one resumed since, one stopped now at its limit, a scheduled time
     /// that fired already, or a trigger dropped (`skipped`) because the run
     /// before had not ended.
     No,
@@ -476,7 +493,17 @@ impl Accepting {
         if ledger.stopped_of(&automation.id, request)?.is_some() {
             return Ok(Accepted::No);
         }
-        let timer = matches!(automation.trigger, Trigger::Timer { .. });
+        // It came while stopped, and is only read now.
+        if let Some(resumed) = shared.automation.resumed(&automation.id) {
+            let before = match self.came {
+                Came::Value(_, seq) => seq <= resumed.seq,
+                Came::Timer(at) => at <= resumed.at_ms,
+            };
+            if before {
+                return Ok(Accepted::No);
+            }
+        }
+        let timer = matches!(self.came, Came::Timer(_));
         if timer && !ledger.record_timer_fire(&automation.id, self.at)? {
             return Ok(Accepted::No);
         }
@@ -501,7 +528,10 @@ impl Accepting {
             automation_id: &automation.id,
             automation_name: &automation.name,
             revision: definition.revision,
-            trigger_value: self.value,
+            trigger_value: match self.came {
+                Came::Value(value, _) => Some(value),
+                Came::Timer(_) => None,
+            },
             triggered_at_ms: self.at,
             correlation_id: &self.run_id,
         };

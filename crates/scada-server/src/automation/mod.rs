@@ -13,6 +13,7 @@ pub(crate) mod ledger;
 mod schedule;
 mod signal;
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -34,6 +35,18 @@ pub(crate) struct AutomationSide {
     revision: watch::Sender<u64>,
     lease: Mutex<Arc<dyn ExecutionLease>>,
     engine: Mutex<EngineSlot>,
+    // When each automation was resumed last, by id. Changed and read only
+    // with the ledger locked. (Stops are also kept by a handshake's request
+    // tag; those automations do not run before A2-4.)
+    resumed: Mutex<HashMap<String, Resumed>>,
+}
+
+/// The moment of a resume. What came up to it came while stopped.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Resumed {
+    /// The state of the Hub's values published last.
+    pub(crate) seq: u64,
+    pub(crate) at_ms: u64,
 }
 
 #[derive(Debug, Default)]
@@ -61,6 +74,7 @@ impl AutomationSide {
             revision: watch::channel(revision).0,
             lease: Mutex::new(Arc::new(SoleServer)),
             engine: Mutex::default(),
+            resumed: Mutex::default(),
         }
     }
 
@@ -85,6 +99,12 @@ impl AutomationSide {
 
     pub(crate) fn set_lease(&self, lease: Arc<dyn ExecutionLease>) {
         *self.lease.lock().unwrap_or_else(|e| e.into_inner()) = lease;
+    }
+
+    /// When the automation was resumed last, by this process.
+    pub(crate) fn resumed(&self, automation_id: &str) -> Option<Resumed> {
+        let resumed = self.resumed.lock().unwrap_or_else(|e| e.into_inner());
+        resumed.get(automation_id).copied()
     }
 
     /// Ends the engine and refuses every later change. A run in progress is
@@ -144,8 +164,9 @@ pub(crate) fn stop(
 
 /// Resumes a stopped automation, in the definition in effect or not;
 /// `false` when it was not stopped. The engine kept watching its trigger,
-/// so a tag already on does not start it. The starts of the last minute
-/// still count.
+/// so a tag already on does not start it, nor does a change published, or a
+/// timer due, before the resume that it has not read yet. The starts of the
+/// last minute still count.
 pub(crate) fn resume(shared: &Shared, automation_id: &str) -> Result<bool, ServerError> {
     let ledger = shared.automation.lock();
     let definition = ledger.current()?.map(Definition::of).transpose()?;
@@ -153,7 +174,17 @@ pub(crate) fn resume(shared: &Shared, automation_id: &str) -> Result<bool, Serve
         .as_ref()
         .and_then(|d| d.find(automation_id))
         .and_then(|a| a.request_tag());
-    ledger.resume(automation_id, request)
+    let was_stopped = ledger.resume(automation_id, request)?;
+    if was_stopped {
+        let now = Resumed {
+            seq: crate::values::published(shared),
+            at_ms: now_ms(),
+        };
+        let side = &shared.automation;
+        let mut resumed = side.resumed.lock().unwrap_or_else(|e| e.into_inner());
+        resumed.insert(automation_id.to_owned(), now);
+    }
+    Ok(was_stopped)
 }
 
 fn invalid(message: String) -> ServerError {

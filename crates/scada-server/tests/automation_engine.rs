@@ -20,6 +20,7 @@ use support::{MockHub, Seen, TempProfile, HUB_A, HUB_B};
 
 const A1: &str = "0199f900-0000-7000-8000-000000000001";
 const A2: &str = "0199f900-0000-7000-8000-000000000002";
+const A3: &str = "0199f900-0000-7000-8000-000000000003";
 
 /// `B1`–`B3` are bits, `T1`–`T3` are `f32` (1.5 unless set).
 fn reader() -> MockReader {
@@ -558,6 +559,53 @@ async fn a_queued_trigger_is_not_taken_for_the_automations_next_one() {
     assert_eq!(runs.len(), 1, "{runs:?}");
     assert_eq!(runs[0].automation_id, A1);
     assert_eq!(hub.calls().len(), 1);
+}
+
+/// The engine is busy while an automation is stopped, triggered and resumed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_came_while_stopped_does_not_run_after_the_resume() {
+    let (profile, reader, hub) = (TempProfile::new(), reader(), MockHub::accepting());
+    let core = start(&profile, &reader, &hub);
+    let mut timer = rising(A3, "B3", "T3");
+    timer["trigger"] = json!({ "kind": "timer", "periodMs": 1000 });
+    let automations = json!([rising(A1, "B1", "T1"), rising(A2, "B2", "T2"), timer]);
+    core.apply_automations(&project(&automations), "sha256:1", "管理者")
+        .await
+        .unwrap();
+    until("subscribed", || !reader.subscribed().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for id in [A1, A3] {
+        core.stop_automation(id, "管理者").unwrap();
+    }
+    let before = runs(&core).len();
+    let (asked, release) = hold_engine(&core);
+    reader.set_value("B2", 1.0);
+    until("held", || asked.load(Ordering::SeqCst)).await;
+    reader.set_value("B1", 1.0);
+    // Also past a scheduled time of the timer.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let resumed_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    for id in [A1, A3] {
+        assert!(core.resume_automation(id).unwrap());
+    }
+    release.send(()).unwrap();
+    let of = |id: &str| -> Vec<RunRecord> {
+        let runs = runs(&core).into_iter().skip(before);
+        runs.filter(|run| run.automation_id == id).collect()
+    };
+    until("the timer went on", || !of(A3).is_empty()).await;
+    assert!(of(A3)[0].triggered_at_ms >= resumed_at);
+    assert!(of(A1).is_empty(), "{:?}", of(A1));
+    assert!(hub.calls().iter().all(|call| call.target != "T1"));
+    // A rise after the resume counts.
+    for v in [0.0, 1.0] {
+        reader.set_value("B1", v);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    until("ran", || of(A1).len() == 1).await;
 }
 
 #[tokio::test(start_paused = true)]
