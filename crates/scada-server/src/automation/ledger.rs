@@ -332,6 +332,8 @@ impl CloseNote {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoppedAutomation {
+    /// This stop: another one of the same automation has another id.
+    pub stop_id: String,
     pub automation_id: String,
     pub automation_name: String,
     /// The request tag, for a handshake automation.
@@ -966,14 +968,15 @@ impl Ledger {
         }
         tx.execute(
             "INSERT INTO stopped (automation_id, automation_name, request_tag, stopped_at_ms, \
-             starts, stopped_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+             starts, stopped_by, stop_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 stopped.automation_id,
                 stopped.automation_name,
                 stopped.request_tag,
                 ms(stopped.stopped_at_ms),
                 stopped.starts,
-                stopped.stopped_by
+                stopped.stopped_by,
+                stopped.stop_id
             ],
         )
         .map_err(|e| record_failed(&e))?;
@@ -1178,7 +1181,7 @@ fn run_of(row: &Row<'_>) -> rusqlite::Result<Result<RunRecord, ServerError>> {
 }
 
 const STOPPED_COLUMNS: &str = "SELECT automation_id, automation_name, request_tag, \
-    stopped_at_ms, starts, stopped_by FROM stopped";
+    stopped_at_ms, starts, stopped_by, stop_id FROM stopped";
 
 fn stopped_of(row: &Row<'_>) -> rusqlite::Result<StoppedAutomation> {
     Ok(StoppedAutomation {
@@ -1188,6 +1191,7 @@ fn stopped_of(row: &Row<'_>) -> rusqlite::Result<StoppedAutomation> {
         stopped_at_ms: unsigned(row.get(3)?),
         starts: row.get(4)?,
         stopped_by: row.get(5)?,
+        stop_id: row.get(6)?,
     })
 }
 
@@ -1360,7 +1364,24 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
     if let Err(error) = prune_runs(&conn, RUNS_KEPT) {
         prune_failed(&error);
     }
+    give_stop_ids(&conn).map_err(|e| record_failed(&e))?;
     Ok(conn)
+}
+
+/// An id for the stops without one: of a ledger made before the column, or
+/// written by a server that does not know it. Not a change of the form.
+fn give_stop_ids(conn: &Connection) -> rusqlite::Result<()> {
+    let known: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('stopped') WHERE name = 'stop_id')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !known {
+        conn.execute_batch("ALTER TABLE stopped ADD COLUMN stop_id TEXT;")?;
+    }
+    conn.execute_batch(
+        "UPDATE stopped SET stop_id = lower(hex(randomblob(16))) WHERE stop_id IS NULL;",
+    )
 }
 
 /// Finishes the runs a stopped server left `running`: what they wrote is
@@ -1493,7 +1514,8 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
              request_tag TEXT UNIQUE,
              stopped_at_ms INTEGER NOT NULL,
              starts INTEGER NOT NULL,
-             stopped_by TEXT
+             stopped_by TEXT,
+             stop_id TEXT
          );
          CREATE TABLE timers (
              automation_id TEXT PRIMARY KEY,

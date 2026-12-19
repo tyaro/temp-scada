@@ -214,6 +214,7 @@ pub(crate) fn stop(
     let now = now_ms();
     let starts = ledger.starts_within(automation_id, now)?;
     ledger.stop(&StoppedAutomation {
+        stop_id: uuid::Uuid::now_v7().to_string(),
         automation_id: automation.id.clone(),
         automation_name: automation.name.clone(),
         request_tag: automation.request_tag().map(str::to_owned),
@@ -221,14 +222,6 @@ pub(crate) fn stop(
         starts,
         stopped_by: Some(user.to_owned()),
     })
-}
-
-/// A row of the stopped automations, as the screen showed it.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConfirmedStop {
-    pub automation_id: String,
-    pub stopped_at_ms: u64,
 }
 
 /// What the user confirmed to resume an automation: the definition in
@@ -239,7 +232,8 @@ pub struct ConfirmedStop {
 pub struct ResumeConfirmed {
     /// 0 when nothing is applied.
     pub revision: u64,
-    pub stops: Vec<ConfirmedStop>,
+    /// Their `stop_id`s.
+    pub stops: Vec<String>,
 }
 
 /// Resumes a stopped automation, in the definition in effect or not;
@@ -261,17 +255,14 @@ pub(crate) fn resume(
         .as_ref()
         .and_then(|d| d.find(automation_id))
         .and_then(|a| a.request_tag());
-    let stops: BTreeSet<ConfirmedStop> = ledger
+    let stops: BTreeSet<String> = ledger
         .stopped()?
         .into_iter()
         .filter(|stop| {
             stop.automation_id == automation_id
                 || (request.is_some() && stop.request_tag.as_deref() == request)
         })
-        .map(|stop| ConfirmedStop {
-            automation_id: stop.automation_id,
-            stopped_at_ms: stop.stopped_at_ms,
-        })
+        .map(|stop| stop.stop_id)
         .collect();
     if stops.is_empty() {
         return Ok(false);

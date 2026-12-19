@@ -693,6 +693,7 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                     automationName: host.automations.applied.automations.find(
                       (a: any) => a.id === id,
                     ).name,
+                    stopId: "stop-new",
                     stoppedAtMs: Date.now(),
                     starts: 0,
                     stoppedBy: "chief",
@@ -4578,6 +4579,7 @@ test.describe("the server's automations (S10b A3-2)", () => {
       {
         automationId: "b",
         automationName: "集計",
+        stopId: "stop-b",
         stoppedAtMs: Date.UTC(2026, 11, 19, 3),
         starts: 60,
       },
@@ -4706,9 +4708,7 @@ test.describe("the server's automations (S10b A3-2)", () => {
           automationId: "b",
           confirmed: {
             revision: 3,
-            stops: [
-              { automationId: "b", stoppedAtMs: Date.UTC(2026, 11, 19, 3) },
-            ],
+            stops: ["stop-b"],
           },
         },
       ],

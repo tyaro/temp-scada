@@ -187,8 +187,7 @@ fn the_saved_automations_are_applied_stopped_and_resumed_by_name() {
     assert_eq!(stopped["stoppedBy"], json!("chief"));
     assert_eq!(status()["stopped"], json!([stopped]));
     let resume = |revision: u64| {
-        let stop = json!({"automationId": ID, "stoppedAtMs": stopped["stoppedAtMs"]});
-        let confirmed = json!({"revision": revision, "stops": [stop]});
+        let confirmed = json!({"revision": revision, "stops": [stopped["stopId"]]});
         let args = json!({"automationId": ID, "confirmed": confirmed});
         call("server_automation_resume", args)
     };

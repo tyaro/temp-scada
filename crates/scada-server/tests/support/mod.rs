@@ -305,10 +305,7 @@ pub fn confirm_resume(
                 stop.automation_id == automation_id
                     || (request.is_some() && stop.request_tag == request)
             })
-            .map(|stop| scada_server::ConfirmedStop {
-                automation_id: stop.automation_id,
-                stopped_at_ms: stop.stopped_at_ms,
-            })
+            .map(|stop| stop.stop_id)
             .collect(),
     }
 }

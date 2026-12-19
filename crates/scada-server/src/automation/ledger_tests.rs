@@ -353,6 +353,7 @@ fn a_stopped_automation_stays_stopped_by_id_or_request_across_a_reopen() {
     let dir = Dir::new();
     let mut ledger = dir.open();
     let stopped = StoppedAutomation {
+        stop_id: "stop-1".into(),
         automation_id: "a1".into(),
         automation_name: "処理1".into(),
         request_tag: Some("REQ".into()),
@@ -363,6 +364,7 @@ fn a_stopped_automation_stays_stopped_by_id_or_request_across_a_reopen() {
     assert_eq!(ledger.stop(&stopped).unwrap(), stopped);
     // Stopping again keeps the first.
     let again = StoppedAutomation {
+        stop_id: "stop-2".into(),
         stopped_at_ms: 9000,
         stopped_by: Some("管理者".into()),
         starts: 0,
@@ -384,6 +386,25 @@ fn a_stopped_automation_stays_stopped_by_id_or_request_across_a_reopen() {
     assert!(ledger.resume("a1-new", Some("REQ")).unwrap().is_some());
     assert!(!ledger.resume("a1", Some("REQ")).unwrap().is_some());
     assert!(ledger.stopped().unwrap().is_empty());
+}
+
+#[test]
+fn a_stop_of_a_ledger_without_ids_is_given_one_that_stays() {
+    let dir = Dir::new();
+    drop(dir.open());
+    let conn = Connection::open(dir.0.join(AUTOMATION_DB)).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE stopped DROP COLUMN stop_id;
+         INSERT INTO stopped (automation_id, automation_name, stopped_at_ms, starts)
+         VALUES ('a1', 'A', 1, 0), ('a2', 'B', 1, 0);",
+    )
+    .unwrap();
+    drop(conn);
+    let stopped = dir.open().stopped().unwrap();
+    assert_eq!(stopped.len(), 2);
+    assert!(!stopped[0].stop_id.is_empty());
+    assert_ne!(stopped[0].stop_id, stopped[1].stop_id);
+    assert_eq!(dir.open().stopped().unwrap(), stopped);
 }
 
 #[test]
