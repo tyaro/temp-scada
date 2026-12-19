@@ -118,6 +118,8 @@ pub struct ProjectFiles {
 struct Known {
     next: u64,
     files: HashMap<u64, PathBuf>,
+    /// How often each file was written here.
+    writes: HashMap<u64, u64>,
 }
 
 impl Known {
@@ -172,6 +174,13 @@ impl ProjectFiles {
         self.known.lock().unwrap().files.get(&file_id).cloned()
     }
 
+    /// How often this process wrote the file of `file_id`: says without
+    /// reading the file whether it was saved here meanwhile.
+    pub fn writes(&self, file_id: u64) -> u64 {
+        let known = self.known.lock().unwrap();
+        known.writes.get(&file_id).copied().unwrap_or(0)
+    }
+
     /// Replaces `path` with `bytes` (a new uniquely named sibling temp file
     /// renamed over it, so a failed write leaves the old file) and remembers
     /// it.
@@ -194,7 +203,12 @@ impl ProjectFiles {
             let _writing = self.writing.lock().unwrap();
             durable::replace_unique(path, bytes)?;
         }
-        let file_id = self.known.lock().unwrap().id_of(path);
+        let file_id = {
+            let mut known = self.known.lock().unwrap();
+            let file_id = known.id_of(path);
+            *known.writes.entry(file_id).or_default() += 1;
+            file_id
+        };
         Ok(Saved {
             file_id,
             file_name: file_name(path),
