@@ -1,5 +1,7 @@
 # 現在の実装状況
 
+[#607 の多言語対応](../design/runtime/project-localization.md) の L1 の初回実装では、運転表示の共通バーと全画面ボタンを日英辞書で切り替えられる。初期表示は日本語。Editor の運転表示確認は一時的な言語選択とし、Project の原文は変更しない。個別画面・警報文言・端末／利用者設定の実装は後続。
+
 Project の保存時の版を `scada-model manifest` で JSON と画像同梱パッケージから照会できる。[互換方針案と照会契約](../design/editor/project-compatibility.md)。変換 CLI は後続。
 
 警報定義で [ACK の要否、ブザー停止での自動 ACK、自動復旧](../design/runtime/alarm-stage3-design.md#6-ack-とブザー停止) を選べる。消音時の自動 ACK は既定で無効。Runtime と Editor の一覧・画面ボタンで同じ設定を使う。

@@ -1,5 +1,7 @@
 # コードと検証の対応表
 
+[#607](../design/runtime/project-localization.md) のアプリの辞書は `apps/banto-scada/messages/{ja,en}.json` と `project.inlang/settings.json`。Vite の各入口と型検査で Paraglide を生成する。言語の一時選択は `localization.svelte.ts` と `operator/OperatorView.svelte`。回帰は `localization.test.ts` と `e2e/operator-view.spec.ts`。
+
 Project の保存時の版は `crates/scada-model/src/manifest.rs` と CLI の `manifest` から照会する（JSON と画像同梱パッケージ）。回帰入口は `crates/scada-model/tests/manifest_cli.rs`。[互換方針と照会契約](../design/editor/project-compatibility.md)。
 
 デスクトップの Hub 接続は `NativeShell.svelte` → `src-tauri/src/main.rs` の `hub_connect`。起動時は `Bootstrapper::status`、Editor の「接続」は `explicitReconnect` を送り `Bootstrapper::reconnect` を呼ぶ。Runtime は `runtime_hub_connect` から `status` を使う。発行範囲の案内は `e2e/native-hub-header.spec.ts`、保存済みキーの再利用と発行要求は `native_tests.rs` の `editor_explicitly_issues_published_keys_and_runtime_never_issues` で確認する。

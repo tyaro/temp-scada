@@ -7,3 +7,6 @@ docs/upstream
 test-results
 playwright-report
 apps/banto-scada/src/lib/generated
+
+apps/banto-scada/src/lib/paraglide/
+apps/banto-scada/project.inlang/cache/
