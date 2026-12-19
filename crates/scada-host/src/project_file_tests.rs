@@ -199,3 +199,48 @@ fn a_frame_round_trips_and_a_cut_frame_is_refused() {
     assert!(unframe::<SaveRequest>(&frame(&with_confirmed, b"")).is_none());
     assert!(unframe::<SaveRequest>(&u32::MAX.to_le_bytes()).is_none());
 }
+
+#[test]
+fn nothing_is_done_for_a_file_that_is_being_saved_or_was_since() {
+    let dir = std::env::temp_dir().join(format!("scada-saves-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("plant.json");
+    std::fs::write(&path, b"{}").unwrap();
+    let files = ProjectFiles::default();
+    let id = files.read(&path).unwrap().file_id;
+    let seen = files.saves(id);
+    assert_eq!(files.if_unsaved(id, seen, || 1), Some(1));
+
+    // The file is already the new one, and the save is not over.
+    let saving = Saving::start(&files.known, &path);
+    std::fs::write(&path, b"{ }").unwrap();
+    assert_eq!(files.if_unsaved(id, seen, || 1), None);
+    let during = files.saves(id);
+    assert_eq!(during, None);
+    assert_eq!(files.if_unsaved(id, during, || 1), None);
+    drop(saving);
+    assert_eq!(files.if_unsaved(id, during, || 1), None);
+    assert_eq!(files.if_unsaved(id, seen, || 1), None);
+
+    // Through a save, also of one that fails.
+    let seen = files.saves(id);
+    files.write(&path, ProjectFormat::Json, b"{}").unwrap();
+    assert_eq!(files.if_unsaved(id, seen, || 1), None);
+    let seen = files.saves(id);
+    assert_eq!(files.if_unsaved(id, seen, || 1), Some(1));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(files.write(&path, ProjectFormat::Json, b"{}").is_err());
+    assert!(files.saves(id).is_some());
+
+    // A save does not start before what is done is over.
+    let seen = files.saves(id);
+    std::thread::scope(|scope| {
+        let other = files.if_unsaved(id, seen, || {
+            let other = scope.spawn(|| drop(Saving::start(&files.known, &path)));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            assert!(!other.is_finished());
+            other
+        });
+        other.unwrap().join().unwrap();
+    });
+}
