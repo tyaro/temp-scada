@@ -62,7 +62,9 @@ fn a_slow_file_does_not_hold_a_stop_and_a_save_meanwhile_refuses_the_apply() {
             json!({"fileId": file_id}),
         );
         let digest = saved.unwrap()["saved"]["projectDigest"].clone();
-        let args = json!({"fileId": file_id, "projectDigest": digest});
+        let now = invoke(webview, "server_automations", json!({})).unwrap();
+        let revision = now["applied"]["revision"].as_u64().unwrap_or(0);
+        let args = json!({"fileId": file_id, "projectDigest": digest, "revision": revision});
         invoke(webview, "server_automations_apply", args).unwrap()
     };
     assert_eq!(apply()["kind"], json!("applied"));
@@ -128,11 +130,16 @@ fn the_saved_automations_are_applied_stopped_and_resumed_by_name() {
         shown["saved"]["automations"],
         project(json!(3))["automations"]
     );
-    let apply = |shown: &Value| {
+    let apply_over = |revision: u64, shown: &Value| {
+        let digest = &shown["saved"]["projectDigest"];
         call(
             "server_automations_apply",
-            json!({"fileId": file_id, "projectDigest": shown["saved"]["projectDigest"]}),
+            json!({"fileId": file_id, "projectDigest": digest, "revision": revision}),
         )
+    };
+    let apply = |shown: &Value| {
+        let revision = status()["applied"]["revision"].as_u64().unwrap_or(0);
+        apply_over(revision, shown)
     };
 
     // The types cannot be checked without the Hub.
@@ -171,6 +178,13 @@ fn the_saved_automations_are_applied_stopped_and_resumed_by_name() {
         now["applied"]["projectDigest"],
         saved()["saved"]["projectDigest"]
     );
+
+    // The difference was confirmed against an older definition.
+    assert_eq!(
+        apply_over(1, &saved()).unwrap()["error"],
+        json!({"kind": "superseded", "revision": 2})
+    );
+    assert_eq!(status()["applied"]["revision"], json!(2));
 
     // Saved again while the Hub was asked: the older one is not stored.
     let shown = saved();

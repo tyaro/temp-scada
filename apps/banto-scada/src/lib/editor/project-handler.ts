@@ -3,6 +3,7 @@ import { applyBindingReplacement } from "../binding-replacement";
 import { applyEquipmentCommand } from "./equipment-handler";
 import { applyTrendCommand } from "./trend-handler";
 import { applyAlarmCommand } from "./alarm-handler";
+import { applyAutomationCommand } from "./automation-handler";
 import { applyRecordingPlanCommand } from "./recording-plan-handler";
 import type { Project } from "../project";
 import type { ProjectCommand } from "./commands";
@@ -42,6 +43,12 @@ export function applyProjectCommand(
     case "remove-alarm-definition":
     case "set-alarm-blink":
       applyAlarmCommand(next, command);
+      return;
+    case "add-automation":
+    case "update-automation":
+    case "duplicate-automation":
+    case "remove-automation":
+      applyAutomationCommand(next, command);
       return;
     default:
       return applyEquipmentCommand(next, command);

@@ -10,7 +10,8 @@
 //! - `server_automations_saved` / `server_automations_apply` (Editor only):
 //!   the automations of the **saved** Project the webview names by `fileId`,
 //!   read here again for the apply; a file that is not the one the screen
-//!   showed (`projectDigest`) is refused. An Admin's as above, whose name is
+//!   showed (`projectDigest`) is refused, and so is an apply over another
+//!   revision than the one it showed (`revision`). An Admin's as above, whose name is
 //!   kept with the definition. The Hub is asked for its catalog with neither
 //!   the host's lock nor the auth's transition lock held; the file and the
 //!   applied revision are checked again before the definition is stored.
@@ -213,6 +214,8 @@ pub async fn server_automations_saved(
     })
 }
 
+/// `revision` is the applied one the screen showed, 0 without any: the user
+/// confirmed the difference from it.
 #[tauri::command]
 pub async fn server_automations_apply(
     mode: State<'_, AppMode>,
@@ -221,6 +224,7 @@ pub async fn server_automations_apply(
     auth: State<'_, AuthState>,
     file_id: u64,
     project_digest: String,
+    revision: u64,
 ) -> Result<ApplyAnswer, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
     let admin = SettingsAdmin::server(&auth).await?;
@@ -242,6 +246,13 @@ pub async fn server_automations_apply(
         Ok(prepared) => prepared,
         Err(error) => return Ok(ApplyAnswer::Rejected { error }),
     };
+    if prepared.replaces() != revision {
+        return Ok(ApplyAnswer::Rejected {
+            error: AutomationApplyError::Superseded {
+                revision: prepared.replaces(),
+            },
+        });
+    }
     // Saved again while the Hub was asked: not what is saved now. The file
     // is read before the locks (a stop waits for them too); under them only
     // whether this app saves it or did since then, and no save starts until

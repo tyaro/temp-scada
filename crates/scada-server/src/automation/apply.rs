@@ -124,6 +124,14 @@ pub struct PreparedAutomations {
     warnings: Vec<AutomationApplyWarning>,
 }
 
+impl PreparedAutomations {
+    /// The revision these replace (0: none): [`store`] refuses them when it
+    /// is not the one in effect any more.
+    pub fn replaces(&self) -> u64 {
+        self.before
+    }
+}
+
 /// See the module: [`prepare`], then [`store`].
 pub(crate) async fn apply(
     shared: &Shared,

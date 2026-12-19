@@ -146,7 +146,7 @@ export function leadingChars(text: string, count: number): string {
 }
 
 export function uniqueAlarmName(
-  definitions: readonly AlarmDefinition[],
+  definitions: readonly { readonly name: string }[],
   base: string,
 ): string {
   const used = new Set(definitions.map((row) => row.name));

@@ -536,7 +536,7 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         ("server_automations_saved", json!({"fileId": 1})),
         (
             "server_automations_apply",
-            json!({"fileId": 1, "projectDigest": "d"}),
+            json!({"fileId": 1, "projectDigest": "d", "revision": 0}),
         ),
         ("server_discover_start", json!({})),
         ("server_discover_list", json!({"session": 1})),
