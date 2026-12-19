@@ -110,7 +110,7 @@ server の自動の処理の命令 S10b A3-1（2026-12-19、[設計](../design/r
 
 自動の処理の Runtime の画面 S10b A3-2（2026-12-19、[設計](../design/runtime/server-automation.md) §5）: server の端末の Runtime の上端に、止まった処理・結果不明・後始末の失敗・要求が落ちない・受けていない要求・別の Hub を出し、押すと開く窓で、適用中の処理と実行記録を見て、管理者が停止・再開・後始末のやり直しをできる。適用する画面（A3-3）はまだ無い。実 Hub・PLC と Windows の実アプリでは未検証。
 
-自動の処理の実行記録の保持（2026-12-19、[設計](../design/runtime/server-automation.md) §4.8）: `automation.db` の `runs` は新しい 10 万件を残し、古い行を起動時と新しい 100 件ごとに消す。処理中・受付中の実行・60 秒以内の起動・処理ごとの最後の結果の行は残す。
+自動の処理の実行記録の保持（2026-12-19、[設計](../design/runtime/server-automation.md) §4.8）: `automation.db` の `runs` は新しい 10 万件を残し、古い行を起動時と新しい 100 件ごとに消す。処理中・受付中の実行・起動の回数を数える間の行（約 2 分）・処理ごとの最後の結果の行は残す。
 
 札掛けの書込みの検査 T2a（#315、2026-12-08、[設計](../design/runtime/equipment-tagout.md) §10 の「T2a で決めたこと」）: server の復元の入口（置き場の印 `tagout.restore`、Editor の `server_tagout_restore`。印がある間は再起動しても照合済みまで `tag_unknown`、#490）、端末の host が機器と書込先を解決した後に server の `tagout/check` へ問い合わせ、`tagged_out`（札を添える）・`tag_unknown`（届かない・時間切れ）で送らずに拒む検査、一括の `tagged_out` は次の行へ・`tag_unknown` は残りを止める規則を足した（Rust だけ）。`RUNTIME_TAGOUT_ENFORCED` は `false` のままで、Runtime の掛け外し・小窓の文・オーナーの受入の試験と e2e は T2b。
 

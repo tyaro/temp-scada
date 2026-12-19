@@ -29,6 +29,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::schedule::LATEST_MS;
 use crate::error::{ErrorCode, ServerError};
 
 /// The ledger in the profile directory.
@@ -46,6 +47,10 @@ pub const MAX_AUTOMATION_RUN_ROWS: u32 = 1000;
 const RUNS_KEPT: i64 = 100_000;
 /// The older ones are deleted once per this many new runs.
 const PRUNE_EVERY: i64 = 100;
+/// The runs of this long are kept whatever their number: the starts are
+/// counted from them. A timer counts back from its scheduled time, which
+/// may be [`LATEST_MS`] ago when it fires; a minute more is for taking it.
+const COUNTED_FOR_MS: u64 = START_WINDOW_MS + LATEST_MS + 60_000;
 
 /// One applied definition (§4.2).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1337,7 +1342,7 @@ fn prune_runs(conn: &Connection, kept: i64) -> rusqlite::Result<usize> {
                WHERE later.automation_id = runs.automation_id AND later.seq > runs.seq \
                AND later.{RESULTS}))"
         ),
-        params![kept, ms(now_ms().saturating_sub(START_WINDOW_MS))],
+        params![kept, ms(now_ms().saturating_sub(COUNTED_FOR_MS))],
     )
 }
 

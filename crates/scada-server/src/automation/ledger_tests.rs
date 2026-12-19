@@ -568,15 +568,20 @@ fn the_starts_of_the_last_minute_are_counted_whatever_the_others_add() {
             .insert_run(&run(id, automation, at), RunOutcome::Skipped, None)
             .unwrap();
     };
-    insert("old", "a", now - 2 * START_WINDOW_MS);
+    insert("old", "a", now - 2 * COUNTED_FOR_MS);
+    // Counted only by a timer that fires late, from its scheduled time.
+    let scheduled = now - LATEST_MS;
+    insert("by-late", "a", scheduled - START_WINDOW_MS + 1_000);
     insert("recent", "a", now);
     insert("ahead", "a", now + 10 * START_WINDOW_MS);
-    insert("other-1", "b", now - 2 * START_WINDOW_MS);
-    insert("other-2", "b", now - 2 * START_WINDOW_MS);
+    insert("other-1", "b", now - 2 * COUNTED_FOR_MS);
+    insert("other-2", "b", now - 2 * COUNTED_FOR_MS);
+    let counted = || [now, scheduled].map(|at| ledger.starts_within("a", at).unwrap());
+    assert_eq!(counted(), [2, 3]);
     prune_runs(ledger.conn().unwrap(), 1).unwrap();
-    assert_eq!(ledger.starts_within("a", now).unwrap(), 2);
+    assert_eq!(counted(), [2, 3]);
     let ids: Vec<String> = ledger.runs(99).unwrap().into_iter().map(|r| r.id).collect();
-    assert_eq!(ids, ["other-2", "ahead", "recent"]);
+    assert_eq!(ids, ["other-2", "ahead", "recent", "by-late"]);
 }
 
 #[test]
