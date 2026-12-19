@@ -99,6 +99,8 @@
     "allow-server-alarm-definitions-takeover",
     "allow-server-tagout-reconcile",
     "allow-server-tagout-restore",
+    "allow-server-automations-saved",
+    "allow-server-automations-apply",
     "allow-server-hub-applied",
     "allow-server-discover-start",
     "allow-server-discover-list",
@@ -117,6 +119,11 @@
     "allow-server-terminals",
     "allow-server-pairings",
     "allow-server-relay-records",
+    "allow-server-automations",
+    "allow-server-automation-runs",
+    "allow-server-automation-stop",
+    "allow-server-automation-resume",
+    "allow-server-automation-cleanup-retry",
     "allow-tagout-list",
     "allow-tagout-history"
   ]

@@ -1,0 +1,269 @@
+//! The commands of the server's automations (S10b A3, server-automation
+//! design §4 の 13, §5). All are operations of the server's terminal:
+//! `not_embedded` on a shared terminal, and not offered over HTTP.
+//!
+//! - `server_automations` / `server_automation_runs` (both windows): reading
+//!   needs no permission.
+//! - `server_automation_stop` / `server_automation_resume` /
+//!   `server_automation_cleanup_retry` (both windows): an Admin's in
+//!   operation, login-free before it (`settings_admin`).
+//! - `server_automations_saved` / `server_automations_apply` (Editor only):
+//!   the automations of the **saved** Project the webview names by `fileId`,
+//!   read here again for the apply; a file that is not the one the screen
+//!   showed (`projectDigest`) is refused. An Admin's as above, whose name is
+//!   kept with the definition. The Hub is asked for its catalog with neither
+//!   the host's lock nor the auth's transition lock held; the file and the
+//!   applied revision are checked again before the definition is stored.
+
+use std::path::Path;
+use std::time::Duration;
+
+use scada_host::alarm_project::{file_hash, project_document};
+use scada_host::project_file::FILE_LIMIT;
+use scada_model::Project;
+use scada_server::{
+    AutomationApplyError, AutomationStatus, AutomationsApplied, RunRecord, ServerError,
+    StoppedAutomation,
+};
+use serde::Serialize;
+use serde_json::Value;
+use tauri::State;
+use tokio::sync::Semaphore;
+
+use crate::app_mode::{AppMode, Guarded};
+use crate::auth::AuthState;
+use crate::project::ProjectFileState;
+use crate::server::ServerHost;
+use crate::settings_admin::SettingsAdmin;
+
+/// The most runs a window lists.
+const RUNS_SHOWN: u32 = 200;
+/// How long the saved file is waited for (it may be on a share that does
+/// not answer).
+const FILE_WAIT: Duration = Duration::from_secs(5);
+/// The reads of saved files at one time, those given up included.
+static FILE_READS: Semaphore = Semaphore::const_new(4);
+
+/// The automations of the saved Project, as the apply screen shows them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedAutomations {
+    pub project_id: String,
+    /// The SHA-256 of the file.
+    pub project_digest: String,
+    /// The Project's `automations`; an empty array without any.
+    pub automations: Value,
+}
+
+/// Why the saved file gives nothing to apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SavedRefusal {
+    /// The `fileId` names no file of this process.
+    UnknownFile,
+    /// The saved file is not a readable Project.
+    InvalidProject,
+    /// The saved file is not the one the screen showed.
+    ProjectChanged,
+    /// The file could not be read within [`FILE_WAIT`].
+    NotRead,
+}
+
+/// The answer of `server_automations_saved`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SavedAnswer {
+    Saved { saved: SavedAutomations },
+    Refused { reason: SavedRefusal },
+}
+
+/// The answer of `server_automations_apply`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ApplyAnswer {
+    Applied {
+        applied: AutomationsApplied,
+    },
+    /// The file gives nothing to apply; nothing was stored.
+    Refused {
+        reason: SavedRefusal,
+    },
+    /// The server refused it; nothing was stored.
+    Rejected {
+        error: AutomationApplyError,
+    },
+}
+
+/// Reads the saved file: its document as JSON text, and what is shown of it.
+fn read_saved(path: &Path) -> Option<(String, SavedAutomations)> {
+    if std::fs::metadata(path).ok()?.len() > FILE_LIMIT {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    #[cfg(test)]
+    crate::automation_tests::file_was_read(path);
+    let text = project_document(path, &bytes).ok()?.to_string();
+    let project = Project::from_json(&text).ok()?;
+    let automations = project.as_value().get("automations").cloned();
+    let saved = SavedAutomations {
+        project_id: project.id().to_owned(),
+        project_digest: file_hash(&bytes),
+        automations: automations.unwrap_or_else(|| Value::Array(Vec::new())),
+    };
+    Some((text, saved))
+}
+
+/// Waits for the disk, so it is never asked with a lock held.
+async fn saved_of(
+    files: &ProjectFileState,
+    file_id: u64,
+) -> Result<(String, SavedAutomations), SavedRefusal> {
+    let path = files.0.path(file_id).ok_or(SavedRefusal::UnknownFile)?;
+    let read = async {
+        let turn = FILE_READS.acquire().await.ok()?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let _turn = turn;
+            read_saved(&path)
+        })
+        .await
+        .ok()?
+    };
+    match tokio::time::timeout(FILE_WAIT, read).await {
+        Ok(saved) => saved.ok_or(SavedRefusal::InvalidProject),
+        Err(_) => Err(SavedRefusal::NotRead),
+    }
+}
+
+#[tauri::command]
+pub async fn server_automations(
+    server: State<'_, ServerHost>,
+) -> Result<AutomationStatus, ServerError> {
+    server
+        .with_core(scada_server::ServerCore::automation_status)
+        .await
+}
+
+/// The newest runs, at most `limit` (capped at [`RUNS_SHOWN`]).
+#[tauri::command]
+pub async fn server_automation_runs(
+    server: State<'_, ServerHost>,
+    limit: u32,
+) -> Result<Vec<RunRecord>, ServerError> {
+    server
+        .with_core(|core| core.automation_runs(limit.min(RUNS_SHOWN)))
+        .await
+}
+
+#[tauri::command]
+pub async fn server_automation_stop(
+    server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
+    automation_id: String,
+) -> Result<StoppedAutomation, Guarded<ServerError>> {
+    let admin = SettingsAdmin::server(&auth).await?;
+    let user = admin.tag_user().name();
+    server
+        .change_core(&admin, |core| core.stop_automation(&automation_id, user))
+        .await
+}
+
+/// `false` when it was not stopped.
+#[tauri::command]
+pub async fn server_automation_resume(
+    server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
+    automation_id: String,
+) -> Result<bool, Guarded<ServerError>> {
+    let admin = SettingsAdmin::server(&auth).await?;
+    server
+        .change_core(&admin, |core| core.resume_automation(&automation_id))
+        .await
+}
+
+/// `run_id` is the execution's the screen showed.
+#[tauri::command]
+pub async fn server_automation_cleanup_retry(
+    server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
+    request_tag: String,
+    run_id: String,
+) -> Result<(), Guarded<ServerError>> {
+    let admin = SettingsAdmin::server(&auth).await?;
+    server
+        .change_core(&admin, |core| {
+            core.retry_automation_cleanup(&request_tag, &run_id)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn server_automations_saved(
+    mode: State<'_, AppMode>,
+    files: State<'_, ProjectFileState>,
+    file_id: u64,
+) -> Result<SavedAnswer, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    Ok(match saved_of(&files, file_id).await {
+        Ok((_, saved)) => SavedAnswer::Saved { saved },
+        Err(reason) => SavedAnswer::Refused { reason },
+    })
+}
+
+#[tauri::command]
+pub async fn server_automations_apply(
+    mode: State<'_, AppMode>,
+    files: State<'_, ProjectFileState>,
+    server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
+    file_id: u64,
+    project_digest: String,
+) -> Result<ApplyAnswer, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let admin = SettingsAdmin::server(&auth).await?;
+    let text = match saved_of(&files, file_id).await {
+        Ok((text, saved)) if saved.project_digest == project_digest => text,
+        Ok(_) => {
+            return Ok(ApplyAnswer::Refused {
+                reason: SavedRefusal::ProjectChanged,
+            })
+        }
+        Err(reason) => return Ok(ApplyAnswer::Refused { reason }),
+    };
+    let shown = project_digest.clone();
+    let preparing = server
+        .with_core(|core| Ok(core.prepare_automations(text, project_digest)))
+        .await
+        .map_err(Guarded::Inner)?;
+    let prepared = match preparing.await {
+        Ok(prepared) => prepared,
+        Err(error) => return Ok(ApplyAnswer::Rejected { error }),
+    };
+    // Saved again while the Hub was asked: not what is saved now. The file
+    // is read before the locks (a stop waits for them too); under them only
+    // whether this app saves it or did since then, and no save starts until
+    // the definition is stored.
+    let saves = files.0.saves(file_id);
+    let refusal = match saved_of(&files, file_id).await {
+        Ok((_, saved)) if saved.project_digest == shown => None,
+        Ok(_) => Some(SavedRefusal::ProjectChanged),
+        Err(reason) => Some(reason),
+    };
+    if let Some(reason) = refusal {
+        return Ok(ApplyAnswer::Refused { reason });
+    }
+    let user = admin.tag_user().name();
+    server
+        .change_core(&admin, |core| {
+            let stored = files
+                .0
+                .if_unsaved(file_id, saves, || core.store_automations(prepared, user));
+            Ok(match stored {
+                Some(Ok(applied)) => ApplyAnswer::Applied { applied },
+                Some(Err(error)) => ApplyAnswer::Rejected { error },
+                None => ApplyAnswer::Refused {
+                    reason: SavedRefusal::ProjectChanged,
+                },
+            })
+        })
+        .await
+}

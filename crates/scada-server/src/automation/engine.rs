@@ -620,7 +620,7 @@ enum Came {
 
 /// Whether the link is to the Hub `hub_id`. Another Hub may have tags of the
 /// same names.
-fn on_hub(link: &HubLink, hub_id: &str) -> bool {
+pub(super) fn on_hub(link: &HubLink, hub_id: &str) -> bool {
     link.state == HubLinkState::Connected
         && link
             .hub_id

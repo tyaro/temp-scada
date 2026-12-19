@@ -208,9 +208,17 @@ pub(crate) struct MockHub {
     sockets: mpsc::UnboundedReceiver<WebSocketStream<TcpStream>>,
     task: JoinHandle<()>,
     writes: HubWrites,
+    before_catalog: BeforeCatalog,
 }
 
+/// Run once, before the next catalog is answered.
+type BeforeCatalog = Arc<std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
 impl MockHub {
+    pub(crate) fn before_next_catalog(&self, run: impl FnOnce() + Send + 'static) {
+        *self.before_catalog.lock().unwrap() = Some(Box::new(run));
+    }
+
     pub(crate) async fn start() -> Self {
         Self::start_as(HUB_ID, 0.0).await
     }
@@ -223,12 +231,15 @@ impl MockHub {
         let hub_id = hub_id.to_owned();
         let writes = HubWrites::default();
         let taken = Arc::clone(&writes);
+        let before_catalog = BeforeCatalog::default();
+        let before = Arc::clone(&before_catalog);
         let task = tokio::spawn(async move {
             loop {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let sender = sender.clone();
                 let hub_id = hub_id.clone();
                 let taken = Arc::clone(&taken);
+                let before = Arc::clone(&before);
                 tokio::spawn(async move {
                     let mut peek = [0_u8; 1024];
                     let first_line = loop {
@@ -251,6 +262,10 @@ impl MockHub {
                         .await;
                     } else if first_line.starts_with("GET /api/v1/tags ") {
                         request(&mut stream).await;
+                        let run = before.lock().unwrap().take();
+                        if let Some(run) = run {
+                            run();
+                        }
                         reply(&mut stream, &catalog()).await;
                     } else if first_line.starts_with("GET /api/v1/values?") {
                         request(&mut stream).await;
@@ -294,6 +309,7 @@ impl MockHub {
             sockets,
             task,
             writes,
+            before_catalog,
         }
     }
 

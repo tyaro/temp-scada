@@ -886,11 +886,7 @@ impl Ledger {
     pub(crate) fn runs(&self, limit: u32) -> Result<Vec<RunRecord>, ServerError> {
         let conn = self.conn()?;
         let mut statement = conn
-            .prepare(
-                "SELECT seq, id, automation_id, automation_name, revision, trigger_value, \
-                 triggered_at_ms, outcome, writes, correlation_id, reason, finished_at_ms, \
-                 close_note, request_late_at_ms FROM runs ORDER BY seq DESC LIMIT ?1",
-            )
+            .prepare(&format!("{RUN_COLUMNS} ORDER BY seq DESC LIMIT ?1"))
             .map_err(|e| record_failed(&e))?;
         let rows = statement
             .query_map([limit.min(MAX_AUTOMATION_RUN_ROWS)], run_of)
@@ -898,6 +894,26 @@ impl Ledger {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| record_failed(&e))?;
         rows.into_iter().collect()
+    }
+
+    /// The last run of the automation whose writes are not known, unless a
+    /// later one succeeded.
+    pub(crate) fn unresolved_run(
+        &self,
+        automation_id: &str,
+    ) -> Result<Option<RunRecord>, ServerError> {
+        self.conn()?
+            .query_row(
+                &format!(
+                    "{RUN_COLUMNS} WHERE automation_id = ?1 AND {RESULTS} ORDER BY seq DESC LIMIT 1"
+                ),
+                [automation_id],
+                run_of,
+            )
+            .optional()
+            .map_err(|e| record_failed(&e))?
+            .transpose()
+            .map(|run| run.filter(|run| run.outcome == RunOutcome::Uncertain))
     }
 
     /// The starts of an automation within [`START_WINDOW_MS`] before `now_ms`
@@ -1114,6 +1130,16 @@ fn execution_of(row: &Row<'_>) -> rusqlite::Result<Result<OpenExecution, ServerE
     }))
 }
 
+/// What [`run_of`] reads.
+const RUN_COLUMNS: &str =
+    "SELECT seq, id, automation_id, automation_name, revision, trigger_value, \
+     triggered_at_ms, outcome, writes, correlation_id, reason, finished_at_ms, \
+     close_note, request_late_at_ms FROM runs";
+
+/// The runs that say whether an unknown write is still unresolved; the
+/// condition of the index `runs_results` too.
+const RESULTS: &str = "outcome IN ('succeeded', 'uncertain')";
+
 fn run_of(row: &Row<'_>) -> rusqlite::Result<Result<RunRecord, ServerError>> {
     let outcome: String = row.get(7)?;
     let note: Option<String> = row.get(12)?;
@@ -1285,6 +1311,11 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
     conn.busy_timeout(AUTOMATION_DB_BUSY_TIMEOUT)
         .map_err(|e| record_failed(&e))?;
     finish_interrupted(&conn)?;
+    // Not a change of the form: a server without it opens the ledger too.
+    conn.execute_batch(&format!(
+        "CREATE INDEX IF NOT EXISTS runs_results ON runs (automation_id, seq) WHERE {RESULTS};"
+    ))
+    .map_err(|e| record_failed(&e))?;
     Ok(conn)
 }
 

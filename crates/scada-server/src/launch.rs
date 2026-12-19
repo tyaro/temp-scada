@@ -1103,7 +1103,9 @@ impl EmbeddedHost {
         self.embedded()?.client().alarm_status().await
     }
 
-    fn embedded(&self) -> Result<&ServerCore, ServerError> {
+    /// The embedded core, or why this terminal has none (`not_embedded`,
+    /// `server_stopped`).
+    pub fn embedded(&self) -> Result<&ServerCore, ServerError> {
         match &self.outcome {
             Outcome::Embedded(core) => Ok(core),
             Outcome::Stopped => Err(ServerError::stopped()),

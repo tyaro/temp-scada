@@ -14,7 +14,8 @@ use banto_tagclient::TagClientConnectionState;
 use scada_server::{
     Caller, CloseNote, ExecutionLease, ExecutionState, HubAnswer, HubIdFuture, HubWrite,
     HubWriteFuture, HubWriter, OpenExecution, PlaceTag, ResultWrite, RunOutcome, RunRecord,
-    ServerCore, TagUser, WriteValue, AUTOMATION_DB, CLEAR_STILL_ON, RUN_INTERRUPTED,
+    ServerCore, StandingReason, TagUser, WriteValue, AUTOMATION_DB, CLEAR_STILL_ON,
+    RUN_INTERRUPTED,
 };
 use serde_json::{json, Value};
 use support::reader::{catalog_json, hub_status, MockReader};
@@ -914,6 +915,93 @@ async fn an_old_request_is_not_taken_by_a_new_enabled_or_resumed_automation() {
     settle().await;
     plant.set("REQ", 1.0).await;
     assert_eq!(plant.writes(), ["T1=3", "DONE=1"]);
+}
+
+/// The requests standing in the view, with the reason.
+fn standing(core: &ServerCore) -> Vec<(String, StandingReason)> {
+    let status = core.automation_status().unwrap();
+    let standing = status.standing_requests.into_iter();
+    standing.map(|r| (r.request_tag, r.reason)).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_view_shows_a_request_that_stands_and_is_not_taken() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.start(&profile);
+    assert_eq!(core.automation_status().unwrap().applied, None);
+    plant.put("REQ", 1.0);
+    apply(&core, &json!([automation()])).await;
+    let status = core.automation_status().unwrap();
+    assert_eq!(status.applied.unwrap().revision, 1);
+    assert_eq!(status.on_applied_hub, Some(true));
+    let request = |reason| vec![("REQ".to_owned(), reason)];
+    assert_eq!(standing(&core), request(StandingReason::NotSeenOff));
+    plant.set("REQ", 0.0).await;
+    assert!(standing(&core).is_empty());
+
+    // Taken: an open execution, not a standing request, also when stopped.
+    plant.set("REQ", 1.0).await;
+    core.stop_automation(A1, "管理者").unwrap();
+    let status = core.automation_status().unwrap();
+    assert_eq!(status.open_executions.len(), 1);
+    assert_eq!(status.stopped.len(), 1);
+    assert!(status.standing_requests.is_empty());
+
+    plant.set("REQ", 0.0).await;
+    plant.set("REQ", 1.0).await;
+    assert_eq!(standing(&core), request(StandingReason::Stopped));
+    assert!(core.resume_automation(A1).unwrap());
+    settle().await;
+    assert_eq!(standing(&core), request(StandingReason::NotSeenOff));
+    let mut off = automation();
+    off["enabled"] = json!(false);
+    apply(&core, &json!([off])).await;
+    assert!(standing(&core).is_empty());
+
+    // Nothing is known of the bit on another Hub.
+    apply(&core, &json!([automation()])).await;
+    assert_eq!(standing(&core), request(StandingReason::NotSeenOff));
+    core.stop();
+    let other = Plant::of(HUB_B);
+    other.put("REQ", 1.0);
+    let core = other.start(&profile);
+    resubscribed().await;
+    assert_eq!(
+        core.automation_status().unwrap().on_applied_hub,
+        Some(false)
+    );
+    assert!(standing(&core).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unknown_write_stays_in_the_view_until_a_later_run_succeeds() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running(&profile, &plant).await;
+    let unresolved = |core: &ServerCore| {
+        let status = core.automation_status().unwrap();
+        let runs = status.uncertain_runs.into_iter();
+        runs.map(|run| run.id).collect::<Vec<_>>()
+    };
+    let ask = || async {
+        plant.set("REQ", 1.0).await;
+        plant.set("REQ", 0.0).await;
+        settle().await;
+    };
+    plant.answer("T1", true, unknown());
+    ask().await;
+    let first = vec![runs(&core)[0].id.clone()];
+    assert_eq!(unresolved(&core), first);
+    // A refused one changes nothing of it; nor does a restart.
+    plant.answer("T1", true, rejected());
+    ask().await;
+    assert_eq!(runs(&core)[1].outcome, RunOutcome::Failed);
+    assert_eq!(unresolved(&core), first);
+    let core = restart(core, &profile, &plant).await;
+    assert_eq!(unresolved(&core), first);
+    plant.answers.lock().unwrap().clear();
+    ask().await;
+    assert_eq!(runs(&core)[2].outcome, RunOutcome::Succeeded);
+    assert!(unresolved(&core).is_empty());
 }
 
 #[tokio::test(start_paused = true)]

@@ -84,6 +84,9 @@ pub enum AutomationApplyError {
     Hub { error: ServerError },
     /// Tags the open executions reserve.
     Reserved { tags: Vec<ReservedTag> },
+    /// Another definition was applied while this one was prepared;
+    /// `revision` is the one in effect.
+    Superseded { revision: u64 },
     /// The ledger could not store it (`record_failed`, `server_stopped`).
     Ledger { error: ServerError },
 }
@@ -98,6 +101,9 @@ impl fmt::Display for AutomationApplyError {
                 let names: Vec<&str> = tags.iter().map(|t| t.tag.as_str()).collect();
                 write!(f, "reserved: {}", names.join(", "))
             }
+            Self::Superseded { revision } => {
+                write!(f, "superseded: revision {revision} was applied meanwhile")
+            }
             Self::Ledger { error } => write!(f, "ledger: {error}"),
         }
     }
@@ -105,21 +111,46 @@ impl fmt::Display for AutomationApplyError {
 
 impl std::error::Error for AutomationApplyError {}
 
-/// See the module. `project_json` is the whole Project (its screens are
-/// needed by A1's check); its `automations` are stored.
+/// Automations checked against the Hub's catalog and not stored yet
+/// ([`prepare`]).
+#[derive(Debug)]
+pub struct PreparedAutomations {
+    /// The revision in effect before the Hub was asked.
+    before: u64,
+    project_id: String,
+    project_digest: String,
+    hub_id: String,
+    automations: Value,
+    warnings: Vec<AutomationApplyWarning>,
+}
+
+/// See the module: [`prepare`], then [`store`].
 pub(crate) async fn apply(
     shared: &Shared,
     project_json: &str,
     project_digest: &str,
     applied_by: &str,
 ) -> Result<AutomationsApplied, AutomationApplyError> {
+    field("applied_by", applied_by).map_err(|message| AutomationApplyError::Invalid { message })?;
+    let prepared = prepare(shared, project_json, project_digest).await?;
+    store(shared, prepared, applied_by)
+}
+
+/// The part that waits for the Hub. `project_json` is the whole Project (its
+/// screens are needed by A1's check); its `automations` are stored.
+pub(crate) async fn prepare(
+    shared: &Shared,
+    project_json: &str,
+    project_digest: &str,
+) -> Result<PreparedAutomations, AutomationApplyError> {
     let invalid = |message: String| AutomationApplyError::Invalid { message };
-    field("applied_by", applied_by).map_err(invalid)?;
     field("project_digest", project_digest).map_err(invalid)?;
     // A ledger that cannot be used (or a stopped core) does not ask the Hub.
-    if let Err(error) = shared.automation.lock().revision() {
-        return Err(AutomationApplyError::Ledger { error });
-    }
+    let before = shared
+        .automation
+        .lock()
+        .revision()
+        .map_err(|error| AutomationApplyError::Ledger { error })?;
     let project = scada_model::Project::from_json(project_json).map_err(invalid)?;
     let value = project.as_value();
     let automations = value
@@ -151,9 +182,39 @@ pub(crate) async fn apply(
             triggered_automation_id: w.triggered_automation_id,
         })
         .collect();
+    Ok(PreparedAutomations {
+        before,
+        project_id: project.id().to_owned(),
+        project_digest: project_digest.to_owned(),
+        hub_id: catalog.hub_id,
+        automations,
+        warnings,
+    })
+}
 
+/// The reservations and the ledger, without a wait. Refused when another
+/// definition was applied since [`prepare`] began: an answer of the Hub that
+/// comes late does not put an older definition back.
+pub(crate) fn store(
+    shared: &Shared,
+    prepared: PreparedAutomations,
+    applied_by: &str,
+) -> Result<AutomationsApplied, AutomationApplyError> {
+    field("applied_by", applied_by).map_err(|message| AutomationApplyError::Invalid { message })?;
+    let PreparedAutomations {
+        before: prepared_at,
+        project_id,
+        project_digest,
+        hub_id,
+        automations,
+        warnings,
+    } = prepared;
     let ledger_error = |error| AutomationApplyError::Ledger { error };
     let mut ledger = shared.automation.lock();
+    let revision = ledger.revision().map_err(ledger_error)?;
+    if revision != prepared_at {
+        return Err(AutomationApplyError::Superseded { revision });
+    }
     let open = ledger.open_executions().map_err(ledger_error)?;
     let reserved = reservations(&automations, &open);
     if !reserved.is_empty() {
@@ -163,16 +224,18 @@ pub(crate) async fn apply(
     // 前の定義が読めないときは、すべて新しいものとして扱う。
     let before = ledger.current().map_err(ledger_error)?;
     let before = before.and_then(|applied| Definition::of(applied).ok());
-    let zero_first = Definition::zero_first(before.as_ref(), &automations, &catalog.hub_id)
-        .map_err(|error| AutomationApplyError::Invalid {
-            message: error.message,
+    let zero_first =
+        Definition::zero_first(before.as_ref(), &automations, &hub_id).map_err(|error| {
+            AutomationApplyError::Invalid {
+                message: error.message,
+            }
         })?;
     let revision = ledger
         .append_definition(&NewDefinition {
             applied_by,
-            hub_id: &catalog.hub_id,
-            project_id: project.id(),
-            project_digest,
+            hub_id: &hub_id,
+            project_id: &project_id,
+            project_digest: &project_digest,
             automations: &automations,
             zero_first: &zero_first,
         })
@@ -186,7 +249,7 @@ pub(crate) async fn apply(
     drop(ledger);
     Ok(AutomationsApplied {
         revision,
-        hub_id: catalog.hub_id,
+        hub_id,
         warnings,
         open_executions: open,
     })
@@ -285,9 +348,10 @@ fn same_handshake(automation: &Value, execution: &OpenExecution) -> bool {
 impl AutomationApplyError {
     pub fn code(&self) -> ErrorCode {
         match self {
-            Self::Invalid { .. } | Self::Types { .. } | Self::Reserved { .. } => {
-                ErrorCode::InvalidRequest
-            }
+            Self::Invalid { .. }
+            | Self::Types { .. }
+            | Self::Reserved { .. }
+            | Self::Superseded { .. } => ErrorCode::InvalidRequest,
             Self::Hub { error } | Self::Ledger { error } => error.code,
         }
     }

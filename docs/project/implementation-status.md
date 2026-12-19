@@ -102,9 +102,11 @@ server の承認待ちと承認の小窓（段階 3 A3、2026-12-09、[設計](.
 
 server の自動の処理の定義 S10b A1（2026-12-19、[設計](../design/runtime/server-automation.md) §4.1・§4.2・§5）: Project に任意の `automations`（処理の配列。合図は bit の立ち上がり・立ち下がり・値の変化・周期か時刻のタイマ、処理は書込みと表示の要求だけ）を足し、Rust と TS で同じ検証をする（§4.2 の箇条。書込先が合図のタグなら警告）。タグの型は Hub のカタログを引数に取る別の関数で確かめる（A2 の適用で呼ぶ）。共通の契約 `examples/automation-cases.json`（Project 42 件・型 22 件）。engine・server への適用・画面は未実装（A2・A3）。schemaVersion は据え置き。
 
-server の自動の処理の台帳と適用 S10b A2-1（2026-12-19、[設計](../design/runtime/server-automation.md) §4.2・§4.8〜§4.10・§5）: server の profile に `automation.db`（適用済みの定義・受付中の実行・実行記録・止まった処理・タイマの最後の時刻）を足し、ServerCore に定義の適用の入口を作った（A1 の検証 → Hub のカタログで型、届かなければ断る → 受付中の実行の予約 → revision を上げて保存、適用した利用者と `hub_id` を残す）。Tauri の命令と画面（A3）は未実装で、製品の画面からはまだ適用できない。
+server の自動の処理の台帳と適用 S10b A2-1（2026-12-19、[設計](../design/runtime/server-automation.md) §4.2・§4.8〜§4.10・§5）: server の profile に `automation.db`（適用済みの定義・受付中の実行・実行記録・止まった処理・タイマの最後の時刻）を足し、ServerCore に定義の適用の入口を作った（A1 の検証 → Hub のカタログで型、届かなければ断る → 受付中の実行の予約 → revision を上げて保存、適用した利用者と `hub_id` を残す）。製品の画面（A3-2・A3-3）は未実装で、画面からはまだ適用できない。
 
 server の自動の処理の engine S10b A2-2〜A2-4（2026-12-19、[設計](../design/runtime/server-automation.md) §4.3・§4.4・§4.9〜§4.12）: 適用済みの定義を server が動かす。bit の立ち上がり・立ち下がり、値の変化、タイマの合図で、定数か別のタグの値を中継を通して書く。上限を超えた処理だけを止め、再起動をまたいで保つ。ハンドシェイク付きの処理は、結果を `done`（失敗は `errorCode` → `ng`）で返し、要求が落ちるのを待って落とす。server が途中で落ちても、受付中の実行の行から続け、処理も結果の bit も二度書かない。表示の要求（D）・バッチ記録（B）・レシピ（C）は未実装。模擬の Hub だけで確かめ、実 Hub・PLC では未検証。
+
+server の自動の処理の命令 S10b A3-1（2026-12-19、[設計](../design/runtime/server-automation.md) §5）: 状態と実行記録の読み出し、停止・再開・後始末のやり直し、保存済みの Project からの適用を Tauri の命令にした（server の端末だけ）。変える命令は、運用では管理者だけで、適用・停止した管理者の名前を台帳に残す。状態には、受付中の実行・止まった処理のほか、立ったままで受けていない要求と、結果不明のままの実行を出す。呼ぶ画面はまだ無い。
 
 札掛けの書込みの検査 T2a（#315、2026-12-08、[設計](../design/runtime/equipment-tagout.md) §10 の「T2a で決めたこと」）: server の復元の入口（置き場の印 `tagout.restore`、Editor の `server_tagout_restore`。印がある間は再起動しても照合済みまで `tag_unknown`、#490）、端末の host が機器と書込先を解決した後に server の `tagout/check` へ問い合わせ、`tagged_out`（札を添える）・`tag_unknown`（届かない・時間切れ）で送らずに拒む検査、一括の `tagged_out` は次の行へ・`tag_unknown` は残りを止める規則を足した（Rust だけ）。`RUNTIME_TAGOUT_ENFORCED` は `false` のままで、Runtime の掛け外し・小窓の文・オーナーの受入の試験と e2e は T2b。
 

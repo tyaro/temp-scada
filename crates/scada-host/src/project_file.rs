@@ -118,9 +118,49 @@ pub struct ProjectFiles {
 struct Known {
     next: u64,
     files: HashMap<u64, PathBuf>,
+    /// The saves of each file in this process.
+    saves: HashMap<PathBuf, Saves>,
+}
+
+#[derive(Default)]
+struct Saves {
+    started: u64,
+    in_progress: u32,
+}
+
+/// A save from before it touches the file until it is over, also when it
+/// fails.
+struct Saving<'a>(&'a Mutex<Known>, &'a Path);
+
+impl<'a> Saving<'a> {
+    fn start(known: &'a Mutex<Known>, path: &'a Path) -> Self {
+        let mut now = known.lock().unwrap();
+        let saves = now.saves.entry(path.to_owned()).or_default();
+        saves.started += 1;
+        saves.in_progress += 1;
+        drop(now);
+        Self(known, path)
+    }
+}
+
+impl Drop for Saving<'_> {
+    fn drop(&mut self) {
+        let mut now = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(saves) = now.saves.get_mut(self.1) {
+            saves.in_progress -= 1;
+        }
+    }
 }
 
 impl Known {
+    /// The saves started of the file; `None` while one is in progress.
+    fn saves_of(&self, file_id: u64) -> Option<u64> {
+        match self.files.get(&file_id).and_then(|p| self.saves.get(p)) {
+            None => Some(0),
+            Some(saves) => (saves.in_progress == 0).then_some(saves.started),
+        }
+    }
+
     /// The id of `path`, registering it on first sight.
     fn id_of(&mut self, path: &Path) -> u64 {
         if let Some((&id, _)) = self.files.iter().find(|(_, known)| *known == path) {
@@ -172,6 +212,25 @@ impl ProjectFiles {
         self.known.lock().unwrap().files.get(&file_id).cloned()
     }
 
+    /// What [`Self::if_unsaved`] compares: taken before the file is read.
+    /// `None` while the file is being saved here.
+    pub fn saves(&self, file_id: u64) -> Option<u64> {
+        self.known.lock().unwrap().saves_of(file_id)
+    }
+
+    /// Runs `act` unless the file of `file_id` was being saved by this
+    /// process at `seen` or since. A save of it does not start until `act`,
+    /// which must not wait for the disk of the file, is over.
+    pub fn if_unsaved<T>(
+        &self,
+        file_id: u64,
+        seen: Option<u64>,
+        act: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let known = self.known.lock().unwrap();
+        (seen.is_some() && known.saves_of(file_id) == seen).then(act)
+    }
+
     /// Replaces `path` with `bytes` (a new uniquely named sibling temp file
     /// renamed over it, so a failed write leaves the old file) and remembers
     /// it.
@@ -192,6 +251,7 @@ impl ProjectFiles {
         }
         {
             let _writing = self.writing.lock().unwrap();
+            let _saving = Saving::start(&self.known, path);
             durable::replace_unique(path, bytes)?;
         }
         let file_id = self.known.lock().unwrap().id_of(path);

@@ -1,0 +1,266 @@
+//! The automations' commands (S10b A3) through the IPC: the apply of the
+//! saved Project with the name of who applied it, the stop and the resume,
+//! and what is refused.
+use crate::app_mode::AppMode;
+use crate::auth::AuthState;
+use crate::mode_tests::{app, invoke, runtime_mode, TempDir};
+use crate::native_tests::{give_reader, MockHub};
+use crate::project::ProjectFileState;
+use crate::server::ServerHost;
+use crate::settings_admin_tests::{operate, PASSWORD};
+use scada_host::project_file::ProjectFormat;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Mutex};
+use std::time::Duration;
+use tauri::async_runtime::block_on;
+use tauri::Manager;
+
+const ID: &str = "0199f900-0000-7000-8000-000000000001";
+
+fn project(constant: Value) -> Value {
+    let mut project: Value =
+        serde_json::from_str(include_str!("../../../../examples/minimal.project.json")).unwrap();
+    project["automations"] = json!([{
+        "id": ID, "name": "処理1", "enabled": true,
+        "trigger": {"kind": "risingEdge", "tag": "Demo.Bool"},
+        "action": {"kind": "write", "target": "Demo.Number", "value": {"constant": constant}},
+    }]);
+    project
+}
+
+/// A file whose next read is held once it has the bytes: told by `0`, let go
+/// by `1`.
+type Held = (PathBuf, mpsc::Sender<()>, mpsc::Receiver<()>);
+static HELD: Mutex<Option<Held>> = Mutex::new(None);
+
+pub(crate) fn file_was_read(path: &Path) {
+    let mut held = HELD.lock().unwrap();
+    let Some((_, read, go)) = held.take_if(|(of, ..)| of == path) else {
+        return;
+    };
+    drop(held);
+    read.send(()).unwrap();
+    let _ = go.recv();
+}
+
+#[test]
+fn a_slow_file_does_not_hold_a_stop_and_a_save_meanwhile_refuses_the_apply() {
+    let hub = block_on(MockHub::start());
+    let dir = TempDir::new();
+    let (app, webview) = app(&dir, AppMode::Editor, "editor");
+    let path = dir.0.join("plant.json");
+    std::fs::write(&path, project(json!(3)).to_string()).unwrap();
+    let files = app.state::<ProjectFileState>();
+    let file_id = files.0.read(&path).unwrap().file_id;
+    give_reader(&app, &hub);
+    let webview = &webview;
+    let apply = || {
+        let saved = invoke(
+            webview,
+            "server_automations_saved",
+            json!({"fileId": file_id}),
+        );
+        let digest = saved.unwrap()["saved"]["projectDigest"].clone();
+        let args = json!({"fileId": file_id, "projectDigest": digest});
+        invoke(webview, "server_automations_apply", args).unwrap()
+    };
+    assert_eq!(apply()["kind"], json!("applied"));
+
+    // Holds the read after the Hub's answer while `meanwhile` runs.
+    let applied_while = |meanwhile: &dyn Fn()| {
+        let (told, read) = mpsc::channel();
+        let (go, wait) = mpsc::channel();
+        let of = path.clone();
+        hub.before_next_catalog(move || *HELD.lock().unwrap() = Some((of, told, wait)));
+        std::thread::scope(|scope| {
+            let applying = scope.spawn(apply);
+            read.recv_timeout(Duration::from_secs(20)).unwrap();
+            meanwhile();
+            assert!(!applying.is_finished());
+            go.send(()).unwrap();
+            applying.join().unwrap()
+        })
+    };
+    let answer = applied_while(&|| {
+        let stopped = invoke(
+            webview,
+            "server_automation_stop",
+            json!({"automationId": ID}),
+        );
+        assert_eq!(stopped.unwrap()["automationId"], json!(ID));
+    });
+    assert_eq!(answer["applied"]["revision"], json!(2), "{answer}");
+
+    let answer = applied_while(&|| {
+        let newer = project(json!(4)).to_string();
+        let format = ProjectFormat::of(&path).unwrap();
+        files.0.write(&path, format, newer.as_bytes()).unwrap();
+    });
+    assert_eq!(
+        answer,
+        json!({"kind": "refused", "reason": "projectChanged"})
+    );
+    block_on(app.state::<ServerHost>().stop());
+}
+
+#[test]
+fn the_saved_automations_are_applied_stopped_and_resumed_by_name() {
+    let hub = block_on(MockHub::start());
+    let dir = TempDir::new();
+    let (app, webview) = app(&dir, AppMode::Editor, "editor");
+    let call = |command: &str, args: Value| invoke(&webview, command, args);
+    let status = || call("server_automations", json!({})).unwrap();
+    assert_eq!(
+        status(),
+        json!({"openExecutions": [], "stopped": [], "standingRequests": [], "uncertainRuns": []})
+    );
+
+    let path = dir.0.join("plant.json");
+    let write = |project: &Value| std::fs::write(&path, project.to_string()).unwrap();
+    write(&project(json!(3)));
+    let files = app.state::<ProjectFileState>();
+    let file_id = files.0.read(&path).unwrap().file_id;
+    let saved = || call("server_automations_saved", json!({"fileId": file_id})).unwrap();
+    let shown = saved();
+    assert_eq!(shown["kind"], json!("saved"));
+    assert_eq!(
+        shown["saved"]["automations"],
+        project(json!(3))["automations"]
+    );
+    let apply = |shown: &Value| {
+        call(
+            "server_automations_apply",
+            json!({"fileId": file_id, "projectDigest": shown["saved"]["projectDigest"]}),
+        )
+    };
+
+    // The types cannot be checked without the Hub.
+    let refused = apply(&shown).unwrap();
+    assert_eq!(refused["kind"], json!("rejected"), "{refused}");
+    assert_eq!(refused["error"]["kind"], json!("hub"));
+    give_reader(&app, &hub);
+
+    // Login-free before operation.
+    let applied = apply(&shown).unwrap();
+    assert_eq!(applied["kind"], json!("applied"), "{applied}");
+    assert_eq!(applied["applied"]["revision"], json!(1));
+    assert_eq!(status()["applied"]["appliedBy"], json!("未ログイン"));
+
+    let desktop = app.state::<AuthState>();
+    let desktop = desktop.get().unwrap();
+    operate(desktop);
+    assert_eq!(apply(&shown), Err(json!("unauthorized")));
+    assert!(block_on(desktop.login("chief", PASSWORD)).unwrap().success);
+
+    // Saved again since the screen showed it, then of a wrong type.
+    write(&project(json!(true)));
+    assert_eq!(
+        apply(&shown).unwrap(),
+        json!({"kind": "refused", "reason": "projectChanged"})
+    );
+    let refused = apply(&saved()).unwrap();
+    assert_eq!(refused["error"]["kind"], json!("types"), "{refused}");
+    assert_eq!(status()["applied"]["revision"], json!(1));
+    write(&project(json!(4)));
+    assert_eq!(apply(&saved()).unwrap()["kind"], json!("applied"));
+    let now = status();
+    assert_eq!(now["applied"]["revision"], json!(2));
+    assert_eq!(now["applied"]["appliedBy"], json!("chief"));
+    assert_eq!(
+        now["applied"]["projectDigest"],
+        saved()["saved"]["projectDigest"]
+    );
+
+    // Saved again while the Hub was asked: the older one is not stored.
+    let shown = saved();
+    let (later, newer) = (path.clone(), project(json!(5)).to_string());
+    hub.before_next_catalog(move || std::fs::write(later, newer).unwrap());
+    assert_eq!(
+        apply(&shown).unwrap(),
+        json!({"kind": "refused", "reason": "projectChanged"})
+    );
+    assert_eq!(status()["applied"]["revision"], json!(2));
+
+    let id = json!({"automationId": ID});
+    let stopped = call("server_automation_stop", id.clone()).unwrap();
+    assert_eq!(stopped["stoppedBy"], json!("chief"));
+    assert_eq!(status()["stopped"], json!([stopped]));
+    assert_eq!(
+        call("server_automation_resume", id.clone()),
+        Ok(json!(true))
+    );
+    assert_eq!(call("server_automation_resume", id), Ok(json!(false)));
+    assert_eq!(status()["stopped"], json!([]));
+    let refused = call(
+        "server_automation_cleanup_retry",
+        json!({"requestTag": "Demo.Bool", "runId": ID}),
+    );
+    assert_eq!(refused.unwrap_err()["code"], json!("invalid_request"));
+    assert_eq!(
+        call("server_automation_runs", json!({"limit": 10})),
+        Ok(json!([]))
+    );
+
+    // Not a Project, and no file.
+    std::fs::write(&path, b"{}").unwrap();
+    assert_eq!(
+        saved(),
+        json!({"kind": "refused", "reason": "invalidProject"})
+    );
+    assert_eq!(
+        call("server_automations_saved", json!({"fileId": 999})).unwrap(),
+        json!({"kind": "refused", "reason": "unknownFile"})
+    );
+    block_on(app.state::<ServerHost>().stop());
+}
+
+#[test]
+fn the_runtime_stops_and_resumes_and_a_shared_terminal_has_no_automations() {
+    let dir = TempDir::new();
+    let (runtime, webview) = app(&dir, runtime_mode(&dir), "runtime");
+    assert!(invoke(&webview, "server_automations", json!({})).is_ok());
+    // Past the login: the server's own answer (nothing is applied).
+    let refused = invoke(
+        &webview,
+        "server_automation_stop",
+        json!({"automationId": ID}),
+    );
+    assert_eq!(refused.unwrap_err()["code"], json!("invalid_request"));
+    assert_eq!(
+        invoke(
+            &webview,
+            "server_automation_resume",
+            json!({"automationId": ID})
+        ),
+        Ok(json!(false))
+    );
+    block_on(runtime.state::<ServerHost>().stop());
+
+    let dir = TempDir::new();
+    scada_server::save_connection_setting(
+        &dir.0,
+        &scada_server::ConnectionSetting::Shared {
+            url: "http://127.0.0.1:9".into(),
+            service_id: "0190a0b0-0000-7000-8000-000000000001".parse().unwrap(),
+            certificate_fingerprint: None,
+            terminal_id: None,
+        },
+    )
+    .unwrap();
+    let (shared, webview) = app(&dir, AppMode::Editor, "editor");
+    for (command, args) in [
+        ("server_automations", json!({})),
+        ("server_automation_runs", json!({"limit": 1})),
+        ("server_automation_stop", json!({"automationId": ID})),
+        ("server_automation_resume", json!({"automationId": ID})),
+        (
+            "server_automation_cleanup_retry",
+            json!({"requestTag": "REQ", "runId": ID}),
+        ),
+    ] {
+        let refused = invoke(&webview, command, args).unwrap_err();
+        assert_eq!(refused["code"], json!("not_embedded"), "{command}");
+    }
+    block_on(shared.state::<ServerHost>().stop());
+}
