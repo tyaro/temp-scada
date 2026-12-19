@@ -1,4 +1,7 @@
-import { projectTranslation } from "../screen-localization";
+import {
+  projectTranslation,
+  registerStateTranslations,
+} from "../screen-localization";
 import {
   connectedVertex,
   normalizeEndpointConnection,
@@ -323,7 +326,10 @@ export function applySingleObjectCommand(
         throw new Error("図形の文字は矩形・楕円・多角形にだけ設定できます");
       // 同じ値なら finish の比較で no-op になる。
       if (label === null) delete object.shape.label;
-      else object.shape.label = parseShapeLabel(label);
+      else {
+        object.shape.label = parseShapeLabel(label);
+        registerStateTranslations(next, object.shape.label.stateDisplay);
+      }
     }
     if (
       translatedLabel !== undefined &&
@@ -462,6 +468,7 @@ export function applySingleObjectCommand(
         if (!object.shape.binding)
           throw new Error("状態の表示はタグを表示するTextだけに設定できます");
         object.shape.stateDisplay = structuredClone(stateDisplay);
+        registerStateTranslations(next, stateDisplay);
         // 真偽と状態の表示は 1 つの選択（#598 D5）。状態を選ぶと真偽は外れる。
         delete object.shape.boolDisplay;
       }

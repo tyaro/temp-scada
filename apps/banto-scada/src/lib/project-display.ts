@@ -5,13 +5,49 @@ import {
   type ProjectTranslations,
   type ScreenObject,
 } from "./project";
+import type { SlotStateDisplay, SlotStateLabel } from "./equipment";
 import type { EquipmentContext } from "./symbol-slots";
+
+function displayState<T extends SlotStateDisplay>(
+  display: T,
+  locale: ProjectLocale,
+): T {
+  function translate<R extends SlotStateLabel>(row: R): R {
+    const text = row.textTranslations?.[locale];
+    return text ? { ...row, text } : row;
+  }
+  return {
+    ...display,
+    rows: display.rows.map(translate),
+    otherwise: translate(display.otherwise),
+  };
+}
 
 function displayObject(
   object: ScreenObject,
   locale: ProjectLocale,
 ): ScreenObject {
+  if (!("width" in object)) return object;
   const shape = object.shape;
+  if (shape.type === "text" && shape.stateDisplay)
+    return {
+      ...object,
+      shape: {
+        ...shape,
+        stateDisplay: displayState(shape.stateDisplay, locale),
+      },
+    };
+  if (isAreaShape(shape) && shape.label?.stateDisplay)
+    return {
+      ...object,
+      shape: {
+        ...shape,
+        label: {
+          ...shape.label,
+          stateDisplay: displayState(shape.label.stateDisplay, locale),
+        },
+      },
+    };
   if (
     shape.type === "text" &&
     !shape.binding &&
@@ -48,7 +84,14 @@ export function displayEquipment(
   return {
     ...context,
     equipment: names(context.equipment, locale),
-    equipmentTypes: names(context.equipmentTypes, locale),
+    equipmentTypes: names(context.equipmentTypes, locale)?.map((type) => ({
+      ...type,
+      slots: type.slots.map((slot) =>
+        slot.stateDisplay
+          ? { ...slot, stateDisplay: displayState(slot.stateDisplay, locale) }
+          : slot,
+      ),
+    })),
   };
 }
 

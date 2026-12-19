@@ -245,3 +245,76 @@ it("rejects invalid envelopes, oversized text, broken references, empty/duplicat
     ),
   ).toThrow();
 });
+
+for (const kind of ["text", "rectangle"] as const) {
+  it(`requires translations for state rows and otherwise before pasting a ${kind} into another default language`, () => {
+    const source = fresh();
+    source.manifest.schemaVersion = source.manifest.minRuntimeVersion =
+      "0.38.0";
+    source.localization = { defaultLocale: "ja", locales: ["ja", "en"] };
+    const screen = source.screens[0];
+    const object = screen.objects.find((o) => o.shape.type === kind)!;
+    const display = {
+      source: "value" as const,
+      rows: [
+        {
+          match: 0,
+          text: "停止",
+          color: "#555555",
+          textTranslations: { en: "Stopped" } as { en?: string },
+        },
+      ],
+      otherwise: {
+        text: "不明",
+        color: "#777777",
+        textTranslations: { en: "Unknown" } as { en?: string },
+      },
+      unknownColor: "#999999",
+    };
+    const fields = {
+      binding: { externalName: "Demo.State" },
+      stateDisplay: display,
+    };
+    if (object.shape.type === "text") Object.assign(object.shape, fields);
+    else if (object.shape.type === "rectangle")
+      Object.assign(object.shape, {
+        label: {
+          text: "状態",
+          color: "#111111",
+          style: { fontSize: 14, fontWeight: "normal", align: "left" },
+          ...fields,
+        },
+      });
+    const dest = fresh();
+    dest.manifest.schemaVersion = dest.manifest.minRuntimeVersion = "0.38.0";
+    dest.localization = { defaultLocale: "en", locales: ["en"] };
+    const paste = () =>
+      applyCommand(
+        dest,
+        {
+          type: "paste",
+          screenId: dest.screens[0].id,
+          text: copyObjects(source, screen.id, [object.id], "source"),
+          origin: "destination",
+          center: { x: 80, y: 80 },
+        },
+        "edit",
+      );
+    const before = serializeProject(dest);
+    for (const row of [...display.rows, display.otherwise]) {
+      const translations = row.textTranslations;
+      Reflect.deleteProperty(row, "textTranslations");
+      expect(paste).toThrow(`状態の文言「${row.text}」`);
+      expect(serializeProject(dest)).toBe(before);
+      row.textTranslations = translations;
+    }
+    const shape = paste().screens[0].objects.at(-1)!.shape;
+    const words = shape.type === "rectangle" ? shape.label : shape;
+    expect(words).toMatchObject({
+      stateDisplay: {
+        rows: [{ match: 0, text: "Stopped", textTranslations: { ja: "停止" } }],
+        otherwise: { text: "Unknown", textTranslations: { ja: "不明" } },
+      },
+    });
+  });
+}

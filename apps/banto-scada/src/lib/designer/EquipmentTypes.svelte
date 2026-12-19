@@ -266,6 +266,9 @@
             >
             {#if row.type !== "number"}
               <SlotDisplayEditor
+                translationLocale={project.localization?.defaultLocale === "en"
+                  ? "ja"
+                  : "en"}
                 slot={row}
                 onchange={(patch) => update(row.key, patch)}
                 onkeydown={inputKey}

@@ -135,6 +135,13 @@ export function labelProblem(label: SlotStateLabel): string | undefined {
   if (typeof label.text !== "string" || [...label.text].length > 64)
     return "文字は64文字以内にしてください";
   if (LINE_BREAK.test(label.text)) return "文字に改行は入れられません";
+  if (label.textTranslations) {
+    if (!/[^\s\u0085]/u.test(label.text)) return "文字の訳には原文が必要です";
+    for (const text of Object.values(label.textTranslations)) {
+      if ([...text].length > 64 || LINE_BREAK.test(text))
+        return "文字の訳は改行せず64文字以内にしてください";
+    }
+  }
   if (typeof label.color !== "string" || !COLOR.test(label.color))
     return "色は#rrggbbで指定してください";
   if (label.blink !== undefined && label.blink !== true)

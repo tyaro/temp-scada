@@ -225,12 +225,14 @@
    */
   const shapeLanguage = getShapeLanguage();
   const textLang = $derived(
-    object.shape.type === "text" &&
-      !object.shape.binding &&
-      !object.shape.slotBinding &&
-      !object.shape.equipmentProperty
-      ? shapeLanguage?.(object.shape.textTranslations)
-      : undefined,
+    definedState?.state === "known"
+      ? shapeLanguage?.(definedState.textTranslations)
+      : object.shape.type === "text" &&
+          !object.shape.binding &&
+          !object.shape.slotBinding &&
+          !object.shape.equipmentProperty
+        ? shapeLanguage?.(object.shape.textTranslations)
+        : undefined,
   );
   const labelLayout = $derived.by(() => {
     if (!("width" in object) || !isAreaShape(object.shape)) return undefined;
@@ -552,7 +554,9 @@
         : ""}
       ><MultilineTextPrimitive
         lang={labelLayout.label.binding
-          ? undefined
+          ? !readless && !labelLayout.shown.unavailable
+            ? shapeLanguage?.(labelLayout.shown.textTranslations)
+            : undefined
           : shapeLanguage?.(labelLayout.label.textTranslations)}
         text={labelLayout.shown.text}
         width={labelLayout.width}

@@ -30,6 +30,9 @@ export function emptyTextStateDisplay(): TextStateDisplay {
 function label(value: Partial<SlotStateLabel> | undefined): SlotStateLabel {
   return {
     text: typeof value?.text === "string" ? value.text : "",
+    ...(value?.textTranslations
+      ? { textTranslations: value.textTranslations }
+      : {}),
     color: typeof value?.color === "string" ? value.color : "",
     ...(value?.blink === true ? { blink: true as const } : {}),
     ...(value?.blink === true && typeof value.blinkColor === "string"

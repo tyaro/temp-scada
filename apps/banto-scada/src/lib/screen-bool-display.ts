@@ -177,6 +177,7 @@ export interface ShapeLabelPresentation {
   color: string;
   /** The known state's blink; never present for an unknown or readless label. */
   blink?: StateBlink;
+  textTranslations?: ShapeLabel["textTranslations"];
   /** The reason text (e.g. "-- · 未接続") when the label's tag cannot be shown. */
   unavailable?: string;
 }
@@ -204,6 +205,9 @@ export function presentShapeLabel(
     : presentScreenState(label.stateDisplay!, reading);
   return {
     text: shown.text,
+    ...(shown.evaluation.state === "known" && shown.evaluation.textTranslations
+      ? { textTranslations: shown.evaluation.textTranslations }
+      : {}),
     color: shown.color,
     ...(shown.blink ? { blink: shown.blink } : {}),
     ...(shown.evaluation.state === "unknown"
