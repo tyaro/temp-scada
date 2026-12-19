@@ -2076,6 +2076,23 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     ).toEqual([]);
   });
 
+  test("runtime language reaches the top bar and read-only popup note", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready" });
+    await page.goto("/runtime.html");
+    await page.getByLabel("表示言語", { exact: true }).selectOption("en");
+    await expect(
+      page.getByRole("button", { name: "Historical trends", exact: true }),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Equipment list", exact: true })
+      .click();
+    const note = page.getByRole("dialog").locator("[data-picker-note]");
+    await expect(note).toHaveAttribute("lang", "en");
+    await expect(note).toContainText("read-only");
+  });
+
   test("the top bar's 機器一覧 opens the equipment picker and the faceplate is read-only (F2b)", async ({
     page,
   }) => {
