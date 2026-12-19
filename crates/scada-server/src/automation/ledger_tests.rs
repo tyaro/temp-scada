@@ -482,3 +482,78 @@ fn a_stale_run_cannot_change_or_close_a_newer_execution_of_the_same_request() {
         Some("y")
     );
 }
+
+#[test]
+fn old_runs_are_deleted_but_for_those_still_needed() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    let ids = |ledger: &Ledger| {
+        let mut ids: Vec<String> = ledger.runs(99).unwrap().into_iter().map(|r| r.id).collect();
+        ids.reverse();
+        ids
+    };
+    let finished = |ledger: &Ledger, id: &str, automation: &str, outcome| {
+        ledger
+            .insert_run(&run(id, automation, 1), RunOutcome::Running, None)
+            .unwrap();
+        ledger.finish_run(id, outcome, 1, None).unwrap();
+    };
+    ledger
+        .insert_run(&run("running", "a", 1), RunOutcome::Running, None)
+        .unwrap();
+    ledger
+        .begin_execution(&run("open", "b", 1), "hub-1", &tags("REQ"))
+        .unwrap();
+    ledger
+        .finish_execution("REQ", "open", RunOutcome::Failed, 0, None)
+        .unwrap();
+    finished(&ledger, "resolved", "c", RunOutcome::Uncertain);
+    finished(&ledger, "success", "c", RunOutcome::Succeeded);
+    finished(&ledger, "unresolved", "d", RunOutcome::Uncertain);
+    finished(&ledger, "failed", "d", RunOutcome::Failed);
+    finished(&ledger, "new-1", "d", RunOutcome::Failed);
+    finished(&ledger, "new-2", "d", RunOutcome::Failed);
+
+    prune_runs(ledger.conn().unwrap(), 8).unwrap();
+    assert_eq!(ids(&ledger).len(), 8);
+    prune_runs(ledger.conn().unwrap(), 2).unwrap();
+    let kept = ["running", "open", "success", "unresolved", "new-1", "new-2"];
+    assert_eq!(ids(&ledger), kept);
+    let unresolved = |id: &str| ledger.unresolved_run(id).unwrap().map(|run| run.id);
+    assert_eq!(unresolved("c"), None);
+    assert_eq!(unresolved("d").as_deref(), Some("unresolved"));
+    ledger
+        .finish_run("running", RunOutcome::Succeeded, 1, None)
+        .unwrap();
+}
+
+#[test]
+fn the_record_is_kept_to_its_size_as_runs_come_and_at_the_start() {
+    let dir = Dir::new();
+    let skipped = |ledger: &Ledger, id: &str| {
+        ledger
+            .insert_run(&run(id, "a", 1), RunOutcome::Skipped, None)
+            .unwrap();
+    };
+    let next_seq = |ledger: &Ledger, seq: i64| {
+        ledger
+            .conn()
+            .unwrap()
+            .execute("UPDATE sqlite_sequence SET seq = ?1 - 1", [seq])
+            .unwrap();
+    };
+    let count = |ledger: &Ledger| ledger.runs(99).unwrap().len();
+    let ledger = dir.open();
+    skipped(&ledger, "first");
+    next_seq(&ledger, RUNS_KEPT + PRUNE_EVERY - 1);
+    skipped(&ledger, "before");
+    assert_eq!(count(&ledger), 2);
+    skipped(&ledger, "hundredth");
+    assert_eq!(count(&ledger), 2);
+
+    next_seq(&ledger, 3 * RUNS_KEPT + 1);
+    skipped(&ledger, "last");
+    assert_eq!(count(&ledger), 3);
+    drop(ledger);
+    assert_eq!(count(&dir.open()), 1);
+}

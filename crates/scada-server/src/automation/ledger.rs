@@ -7,7 +7,8 @@
 //!   keyed by the request tag's external name. A row stays until it is
 //!   closed, and reserves its tags meanwhile.
 //! - `runs`: the run record (§4.8), one row per run; the starts within
-//!   [`START_WINDOW_MS`] are counted from it (§4.10).
+//!   [`START_WINDOW_MS`] are counted from it (§4.10). The newest
+//!   [`RUNS_KEPT`] are kept ([`prune_runs`]).
 //! - `stopped`: the stopped automations (§4.10), by id and, for handshake
 //!   ones, also by request tag.
 //! - `timers`: the last scheduled time each timer fired at (§4.10).
@@ -41,6 +42,10 @@ pub const RUN_INTERRUPTED: &str = "interrupted";
 pub const START_WINDOW_MS: u64 = 60_000;
 /// The most rows one read of the run record returns.
 pub const MAX_AUTOMATION_RUN_ROWS: u32 = 1000;
+/// The runs kept in the record (§4.8, the owner's decision of 2026-12-19).
+const RUNS_KEPT: i64 = 100_000;
+/// The older ones are deleted once per this many new runs.
+const PRUNE_EVERY: i64 = 100;
 
 /// One applied definition (§4.2).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1302,8 +1307,31 @@ fn insert_run(
             finished
         ],
     )
-    .map(|_| ())
-    .map_err(|e| record_failed(&e))
+    .map_err(|e| record_failed(&e))?;
+    if conn.last_insert_rowid() % PRUNE_EVERY == 0 {
+        // The run is stored: a failure here does not refuse it, and the
+        // next one deletes what is left.
+        let _ = prune_runs(conn, RUNS_KEPT);
+    }
+    Ok(())
+}
+
+/// Deletes the runs before the newest `kept`, except those still needed:
+/// a `running` one, one of an open execution (§4.9), and the last result of
+/// each automation, so that an unknown write nobody has resolved does not
+/// go unseen ([`Ledger::unresolved_run`]).
+fn prune_runs(conn: &Connection, kept: i64) -> rusqlite::Result<usize> {
+    conn.execute(
+        &format!(
+            "DELETE FROM runs WHERE seq <= (SELECT MAX(seq) FROM runs) - ?1 \
+             AND outcome <> 'running' \
+             AND id NOT IN (SELECT run_id FROM executions) \
+             AND NOT ({RESULTS} AND NOT EXISTS (SELECT 1 FROM runs AS later \
+               WHERE later.automation_id = runs.automation_id AND later.seq > runs.seq \
+               AND later.{RESULTS}))"
+        ),
+        [kept],
+    )
 }
 
 fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
@@ -1316,6 +1344,7 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
         "CREATE INDEX IF NOT EXISTS runs_results ON runs (automation_id, seq) WHERE {RESULTS};"
     ))
     .map_err(|e| record_failed(&e))?;
+    prune_runs(&conn, RUNS_KEPT).map_err(|e| record_failed(&e))?;
     Ok(conn)
 }
 
