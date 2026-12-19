@@ -591,6 +591,11 @@ pub(crate) fn published(shared: &Shared) -> u64 {
     shared.values().feed.borrow().seq
 }
 
+/// The state published last, without a subscription of one's own.
+pub(crate) fn latest(shared: &Shared) -> TapView {
+    TapView(Arc::clone(&shared.values().feed.borrow()))
+}
+
 /// One state of the subscription, as a [`ValuesTap`] sees it.
 #[derive(Clone)]
 pub(crate) struct TapView(Arc<Feed>);

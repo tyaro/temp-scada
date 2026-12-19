@@ -105,6 +105,16 @@ fn changing_the_server_settings_needs_an_admin_in_operation() {
         ("server_alarm_source_set", json!({"source": "alarmServer"})),
         ("server_alarm_source_revert", json!({})),
         ("server_alarm_server_remove", json!({})),
+        (
+            "server_automations_apply",
+            json!({"fileId": 1, "projectDigest": "d"}),
+        ),
+        ("server_automation_stop", json!({"automationId": ID})),
+        ("server_automation_resume", json!({"automationId": ID})),
+        (
+            "server_automation_cleanup_retry",
+            json!({"requestTag": "REQ", "runId": ID}),
+        ),
         ("server_tagout_restore", json!({})),
         ("server_tagout_reconcile", json!({"note": "照合した"})),
     ];

@@ -20,7 +20,7 @@ use crate::alarm_setting::{
 use crate::api::{
     ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse, WriterStatus,
 };
-use crate::automation::apply::{AutomationApplyError, AutomationsApplied};
+use crate::automation::apply::{AutomationApplyError, AutomationsApplied, PreparedAutomations};
 use crate::automation::ledger::{AppliedDefinition, OpenExecution, RunRecord, StoppedAutomation};
 use crate::browser_tls::{BrowserAccess, BrowserCa, BrowserLeaf};
 use crate::client::InProcessClient;
@@ -469,6 +469,35 @@ impl ServerCore {
     ) -> Result<AutomationsApplied, AutomationApplyError> {
         crate::automation::apply::apply(&self.shared, project_json, project_digest, applied_by)
             .await
+    }
+
+    /// The first half of [`Self::apply_automations`], which waits for the
+    /// Hub and stores nothing: a host asks for its administrator again
+    /// between the two, with no lock held over the wait. It does not borrow
+    /// the core.
+    pub fn prepare_automations(
+        &self,
+        project_json: String,
+        project_digest: String,
+    ) -> impl std::future::Future<Output = Result<PreparedAutomations, AutomationApplyError>>
+           + Send
+           + 'static {
+        let shared = Arc::clone(&self.shared);
+        async move { crate::automation::apply::prepare(&shared, &project_json, &project_digest).await }
+    }
+
+    /// The second half, without a wait: the reservations, then the ledger.
+    pub fn store_automations(
+        &self,
+        prepared: PreparedAutomations,
+        applied_by: &str,
+    ) -> Result<AutomationsApplied, AutomationApplyError> {
+        crate::automation::apply::store(&self.shared, prepared, applied_by)
+    }
+
+    /// What the screens show of the automations (S10b A3), at one moment.
+    pub fn automation_status(&self) -> Result<crate::AutomationStatus, ServerError> {
+        crate::automation::status::status(&self.shared)
     }
 
     /// The applied automations' definition in effect, if any.

@@ -9,6 +9,7 @@ pub(crate) mod engine;
 pub(crate) mod ledger;
 mod schedule;
 mod signal;
+pub(crate) mod status;
 
 use std::collections::HashMap;
 use std::path::Path;

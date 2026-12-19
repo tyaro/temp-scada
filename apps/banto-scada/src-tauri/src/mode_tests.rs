@@ -144,7 +144,11 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // `server_browser_ca_regenerate`).
     // Deleting the records past the retention period has 2
     // (`recording_retention_preview`, `recording_retention_run`, C6-2 R3).
-    assert_eq!(listed.len(), 133);
+    // The automations' 7 (`server_automations`, `server_automation_runs`,
+    // `server_automation_stop`, `server_automation_resume`,
+    // `server_automation_cleanup_retry`, `server_automations_saved`,
+    // `server_automations_apply`, S10b A3).
+    assert_eq!(listed.len(), 140);
     // 段階 3 A5: the enrollment code's commands are neither listed nor
     // handled; a shared terminal registers by a pairing only.
     for gone in ["server_register", "server_enrollment_code_issue"] {
@@ -529,6 +533,11 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         ),
         ("server_tagout_reconcile", json!({"note": "照合した"})),
         ("server_tagout_restore", json!({})),
+        ("server_automations_saved", json!({"fileId": 1})),
+        (
+            "server_automations_apply",
+            json!({"fileId": 1, "projectDigest": "d"}),
+        ),
         ("server_discover_start", json!({})),
         ("server_discover_list", json!({"session": 1})),
         ("server_discover_stop", json!({"session": 1})),

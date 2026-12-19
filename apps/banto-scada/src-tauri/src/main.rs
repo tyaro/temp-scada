@@ -3,6 +3,7 @@ mod alarm;
 mod alarm_gate;
 mod app_mode;
 mod auth;
+mod automation;
 mod buzzer;
 mod close;
 mod connection_admin;
@@ -576,6 +577,9 @@ mod native_tests;
 mod auth_tests;
 
 #[cfg(test)]
+mod automation_tests;
+
+#[cfg(test)]
 mod recording_tests;
 
 #[cfg(test)]
@@ -727,6 +731,13 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             tagout::tagout_remove,
             tagout::server_tagout_reconcile,
             tagout::server_tagout_restore,
+            automation::server_automations,
+            automation::server_automation_runs,
+            automation::server_automation_stop,
+            automation::server_automation_resume,
+            automation::server_automation_cleanup_retry,
+            automation::server_automations_saved,
+            automation::server_automations_apply,
             project::project_open,
             project::project_save,
             alarm::alarm_apply,

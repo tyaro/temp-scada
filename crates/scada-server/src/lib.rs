@@ -37,8 +37,8 @@ mod browser_mode;
 mod browser_tls;
 mod browser_view;
 pub use automation::apply::{
-    AutomationApplyError, AutomationApplyWarning, AutomationsApplied, ReservedTag, TagRole,
-    MAX_APPLY_FIELD_CHARS,
+    AutomationApplyError, AutomationApplyWarning, AutomationsApplied, PreparedAutomations,
+    ReservedTag, TagRole, MAX_APPLY_FIELD_CHARS,
 };
 pub use automation::engine::handshake::{CLEAR_NOT_READ, CLEAR_STILL_ON};
 pub use automation::engine::{
@@ -49,6 +49,7 @@ pub use automation::ledger::{
     RunOutcome, RunRecord, StoppedAutomation, AUTOMATION_DB, MAX_AUTOMATION_RUN_ROWS,
     RUN_INTERRUPTED, START_WINDOW_MS,
 };
+pub use automation::status::{AutomationStatus, StandingReason, StandingRequest};
 pub use browser_mode::BrowserMode;
 pub use browser_tls::{BrowserAccess, BROWSER_CA_FILE};
 pub use browser_view::{BrowserCommand, BrowserOperator};

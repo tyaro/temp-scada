@@ -427,6 +427,28 @@ impl ServerHost {
             .await
     }
 
+    /// Asks the embedded core (the server's terminal only).
+    pub(crate) async fn with_core<T>(
+        &self,
+        ask: impl FnOnce(&scada_server::ServerCore) -> Result<T, ServerError>,
+    ) -> Result<T, ServerError> {
+        let host = self.host.read().await;
+        ask(host.as_ref().ok_or_else(|| self.missing())?.embedded()?)
+    }
+
+    /// Changes the embedded core for `admin`, asked again here. `change`
+    /// does not wait.
+    pub(crate) async fn change_core<T>(
+        &self,
+        admin: &SettingsAdmin<'_>,
+        change: impl FnOnce(&scada_server::ServerCore) -> Result<T, ServerError>,
+    ) -> Result<T, Guarded<ServerError>> {
+        let host = self.host.read().await;
+        let host = host.as_ref().ok_or_else(|| guarded_host_error(self))?;
+        let core = host.embedded().map_err(Guarded::Inner)?;
+        admin.hold(async { change(core) }).await
+    }
+
     /// The tag-out's restore entry (the server's terminal, #490 owner).
     pub(crate) async fn mark_restore(
         &self,
