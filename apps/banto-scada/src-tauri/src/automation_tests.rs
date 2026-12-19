@@ -107,11 +107,15 @@ fn the_saved_automations_are_applied_stopped_and_resumed_by_name() {
     let stopped = call("server_automation_stop", id.clone()).unwrap();
     assert_eq!(stopped["stoppedBy"], json!("chief"));
     assert_eq!(status()["stopped"], json!([stopped]));
-    assert_eq!(
-        call("server_automation_resume", id.clone()),
-        Ok(json!(true))
-    );
-    assert_eq!(call("server_automation_resume", id), Ok(json!(false)));
+    let resume = |revision: u64| {
+        let stop = json!({"automationId": ID, "stoppedAtMs": stopped["stoppedAtMs"]});
+        let confirmed = json!({"revision": revision, "stops": [stop]});
+        let args = json!({"automationId": ID, "confirmed": confirmed});
+        call("server_automation_resume", args)
+    };
+    assert_eq!(resume(1).unwrap_err()["code"], json!("invalid_request"));
+    assert_eq!(resume(2), Ok(json!(true)));
+    assert_eq!(resume(2), Ok(json!(false)));
     assert_eq!(status()["stopped"], json!([]));
     let refused = call(
         "server_automation_cleanup_retry",
@@ -152,7 +156,7 @@ fn the_runtime_stops_and_resumes_and_a_shared_terminal_has_no_automations() {
         invoke(
             &webview,
             "server_automation_resume",
-            json!({"automationId": ID})
+            json!({"automationId": ID, "confirmed": {"revision": 0, "stops": []}})
         ),
         Ok(json!(false))
     );
@@ -174,7 +178,10 @@ fn the_runtime_stops_and_resumes_and_a_shared_terminal_has_no_automations() {
         ("server_automations", json!({})),
         ("server_automation_runs", json!({"limit": 1})),
         ("server_automation_stop", json!({"automationId": ID})),
-        ("server_automation_resume", json!({"automationId": ID})),
+        (
+            "server_automation_resume",
+            json!({"automationId": ID, "confirmed": {"revision": 0, "stops": []}}),
+        ),
         (
             "server_automation_cleanup_retry",
             json!({"requestTag": "REQ", "runId": ID}),

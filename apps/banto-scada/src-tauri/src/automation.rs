@@ -21,8 +21,8 @@ use scada_host::alarm_project::{file_hash, project_document};
 use scada_host::project_file::FILE_LIMIT;
 use scada_model::Project;
 use scada_server::{
-    AutomationApplyError, AutomationStatus, AutomationsApplied, RunRecord, ServerError,
-    StoppedAutomation,
+    AutomationApplyError, AutomationStatus, AutomationsApplied, ResumeConfirmed, RunRecord,
+    ServerError, StoppedAutomation,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -143,16 +143,20 @@ pub async fn server_automation_stop(
         .await
 }
 
-/// `false` when it was not stopped.
+/// `false` when it was not stopped. `confirmed` is the definition and the
+/// stops the screen showed.
 #[tauri::command]
 pub async fn server_automation_resume(
     server: State<'_, ServerHost>,
     auth: State<'_, AuthState>,
     automation_id: String,
+    confirmed: ResumeConfirmed,
 ) -> Result<bool, Guarded<ServerError>> {
     let admin = SettingsAdmin::server(&auth).await?;
     server
-        .change_core(&admin, |core| core.resume_automation(&automation_id))
+        .change_core(&admin, |core| {
+            core.resume_automation(&automation_id, &confirmed)
+        })
         .await
 }
 

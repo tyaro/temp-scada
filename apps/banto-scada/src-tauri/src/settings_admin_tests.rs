@@ -110,7 +110,10 @@ fn changing_the_server_settings_needs_an_admin_in_operation() {
             json!({"fileId": 1, "projectDigest": "d"}),
         ),
         ("server_automation_stop", json!({"automationId": ID})),
-        ("server_automation_resume", json!({"automationId": ID})),
+        (
+            "server_automation_resume",
+            json!({"automationId": ID, "confirmed": {"revision": 0, "stops": []}}),
+        ),
         (
             "server_automation_cleanup_retry",
             json!({"requestTag": "REQ", "runId": ID}),

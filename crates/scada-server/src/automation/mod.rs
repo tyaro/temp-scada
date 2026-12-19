@@ -11,12 +11,14 @@ mod schedule;
 mod signal;
 pub(crate) mod status;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
+
+use serde::{Deserialize, Serialize};
 
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
@@ -221,19 +223,68 @@ pub(crate) fn stop(
     })
 }
 
+/// A row of the stopped automations, as the screen showed it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmedStop {
+    pub automation_id: String,
+    pub stopped_at_ms: u64,
+}
+
+/// What the user confirmed to resume an automation: the definition in
+/// effect and every stop the resume drops (its own, and the one of its
+/// request tag).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumeConfirmed {
+    /// 0 when nothing is applied.
+    pub revision: u64,
+    pub stops: Vec<ConfirmedStop>,
+}
+
 /// Resumes a stopped automation, in the definition in effect or not;
 /// `false` when it was not stopped. The engine kept watching its trigger,
 /// so a tag already on does not start it, nor does a change published, or a
 /// timer due, before the resume that it has not read yet; a handshake's
 /// request must be seen off first, also across a restart (§4.2). The starts
-/// of the last minute still count.
-pub(crate) fn resume(shared: &Shared, automation_id: &str) -> Result<bool, ServerError> {
+/// of the last minute still count. Refused when what the user confirmed is
+/// not what would be resumed now: another definition is applied, or another
+/// stop is in effect.
+pub(crate) fn resume(
+    shared: &Shared,
+    automation_id: &str,
+    confirmed: &ResumeConfirmed,
+) -> Result<bool, ServerError> {
     let mut ledger = shared.automation.lock();
     let definition = ledger.current()?.map(Definition::of).transpose()?;
     let request = definition
         .as_ref()
         .and_then(|d| d.find(automation_id))
         .and_then(|a| a.request_tag());
+    let stops: BTreeSet<ConfirmedStop> = ledger
+        .stopped()?
+        .into_iter()
+        .filter(|stop| {
+            stop.automation_id == automation_id
+                || (request.is_some() && stop.request_tag.as_deref() == request)
+        })
+        .map(|stop| ConfirmedStop {
+            automation_id: stop.automation_id,
+            stopped_at_ms: stop.stopped_at_ms,
+        })
+        .collect();
+    if stops.is_empty() {
+        return Ok(false);
+    }
+    if ledger.revision()? != confirmed.revision
+        || !stops
+            .iter()
+            .eq(&confirmed.stops.iter().cloned().collect::<BTreeSet<_>>())
+    {
+        return Err(invalid(format!(
+            "the definition or the stop of {automation_id} changed since it was confirmed"
+        )));
+    }
     let Some(requests) = ledger.resume(automation_id, request)? else {
         return Ok(false);
     };

@@ -160,6 +160,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         automations: null as null | Record<string, any>,
         /** When set, the automations' commands reject with this. */
         automationError: null as unknown,
+        /** Holds the answers of `server_automations` until it is resolved. */
+        automationHold: null as null | Promise<void>,
         /** The rows `server_automation_runs` answers, newest first. */
         automationRuns: [] as Record<string, unknown>[],
         /** The changes of the automations received. */
@@ -675,8 +677,11 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                 if (!host.automations)
                   throw { code: "not_embedded", message: "" };
                 if (host.automationError) throw host.automationError;
-                if (command === "server_automations")
-                  return structuredClone(host.automations);
+                if (command === "server_automations") {
+                  const now = structuredClone(host.automations);
+                  if (host.automationHold) await host.automationHold;
+                  return now;
+                }
                 if (command === "server_automation_runs")
                   return structuredClone(host.automationRuns);
                 host.automationChanges.push([command, args]);
@@ -4695,9 +4700,63 @@ test.describe("the server's automations (S10b A3-2)", () => {
         "server_automation_cleanup_retry",
         { requestTag: "Line1.a.Req", runId: "run-a" },
       ],
-      ["server_automation_resume", { automationId: "b" }],
+      [
+        "server_automation_resume",
+        {
+          automationId: "b",
+          confirmed: {
+            revision: 3,
+            stops: [
+              { automationId: "b", stoppedAtMs: Date.UTC(2026, 11, 19, 3) },
+            ],
+          },
+        },
+      ],
       ["server_automation_stop", { automationId: "a" }],
     ]);
+  });
+
+  test("closes a confirmation once another definition is applied", async ({
+    page,
+  }) => {
+    await start(page, troubled());
+    await page.locator(ENTRY).click();
+    const list = dialog(page);
+    const row = list.locator('[data-automation-row="b"]');
+    await row.getByRole("button").click();
+    await expect(list.locator("[data-automation-confirm]")).toBeVisible();
+    await page.evaluate(() => {
+      (window as any).__runtimeHost.automations.applied.revision = 4;
+    });
+    await expect(list.locator("[data-automation-confirm]")).toHaveCount(0);
+    await expect(list.locator("[data-automation-message]")).toContainText(
+      "確かめを閉じました",
+    );
+    expect(await changes(page)).toEqual([]);
+  });
+
+  test("does not keep the last state while the server does not answer", async ({
+    page,
+  }) => {
+    await start(page, quiet());
+    const entry = page.locator(ENTRY);
+    await expect(entry).toHaveText("自動 2");
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.automationHold = new Promise<void>((done) => {
+        host.releaseAutomations = done;
+      });
+    });
+    await expect(entry).toHaveText("自動: 確かめられません", {
+      timeout: 15_000,
+    });
+    await page.evaluate((next) => {
+      const host = (window as any).__runtimeHost;
+      host.automations = next;
+      host.automationHold = null;
+      host.releaseAutomations();
+    }, troubled());
+    await expect(entry).toHaveText("自動: 後始末の失敗 1・止まった処理 1");
   });
 
   test("leaves the changes to an administrator", async ({ page }) => {
