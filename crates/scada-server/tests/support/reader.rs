@@ -118,6 +118,8 @@ pub struct FeedScript {
     /// The subscriptions not stopped yet: number, tags, state.
     pub live: Vec<(usize, Vec<String>, watch::Sender<HubFeedState>)>,
     pub values: std::collections::HashMap<String, f64>,
+    /// The tags whose quality is bad.
+    pub bad: std::collections::HashSet<String>,
     /// The SDK generation of the next subscription.
     pub next_generation: u64,
     /// Every start fails with this while set (still counted in
@@ -134,7 +136,12 @@ impl FeedScript {
             .iter()
             .map(|name| {
                 let v = self.values.get(name).copied().unwrap_or(1.5);
-                json!({ "tag": name, "v": v, "q": "good", "t": 1000, "value_source": "real" })
+                let q = if self.bad.contains(name) {
+                    "bad"
+                } else {
+                    "good"
+                };
+                json!({ "tag": name, "v": v, "q": q, "t": 1000, "value_source": "real" })
             })
             .collect();
         let values: ValuesSnapshot = serde_json::from_value(json!({
@@ -241,6 +248,17 @@ impl MockReader {
                     .map_or(0, |s| s.generation);
                 sender.send_replace(feeds.state(tags, generation, &catalog));
             }
+        }
+    }
+
+    /// The quality of `tag` is bad from its next change on, or good again.
+    pub fn set_bad(&self, tag: &str, bad: bool) {
+        let feeds = self.script().feeds.clone();
+        let mut feeds = feeds.lock().unwrap();
+        if bad {
+            feeds.bad.insert(tag.to_owned());
+        } else {
+            feeds.bad.remove(tag);
         }
     }
 

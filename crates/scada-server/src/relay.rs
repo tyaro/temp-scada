@@ -525,6 +525,16 @@ impl Authority {
     }
 }
 
+/// Asked last before the send: why the write is given up after all. The
+/// answer to a request that fell while it waited must not reach the PLC,
+/// which may raise the next one, nor one to a request no longer known to be
+/// on (S10b A2-4, server-automation design §4.9).
+pub(crate) type GivenUp =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Option<ErrorCode>> + Send>> + Send + Sync>;
+
+/// How long the answer to [`GivenUp`] may take: the gate is held meanwhile.
+const GIVEN_UP_LIMIT: Duration = Duration::from_secs(1);
+
 /// Who asked the write the section runs.
 enum Source {
     /// A terminal, with what authorizes its user.
@@ -532,8 +542,8 @@ enum Source {
         caller: Caller,
         authority: Authority,
     },
-    /// An automation's run (S10b A2-2).
-    Automation(RelayAutomation),
+    /// An automation's run (S10b A2-2), and whether its write is given up.
+    Automation(RelayAutomation, Option<GivenUp>),
 }
 
 impl Source {
@@ -542,7 +552,7 @@ impl Source {
     fn terminal(&self, shared: &Shared) -> Result<TagTerminal, ServerError> {
         match self {
             Self::Terminal { caller, .. } => shared.tag_terminal(caller),
-            Self::Automation(_) => Ok(TagTerminal {
+            Self::Automation(..) => Ok(TagTerminal {
                 id: None,
                 name: AUTOMATION_TERMINAL_NAME.to_owned(),
             }),
@@ -553,14 +563,26 @@ impl Source {
     async fn authorize(&self, shared: &Shared, user: &str) -> Result<(), ServerError> {
         match self {
             Self::Terminal { caller, authority } => authority.check(shared, caller, user).await,
-            Self::Automation(_) => Ok(()),
+            Self::Automation(..) => Ok(()),
         }
     }
 
     fn automation(&self) -> Option<&RelayAutomation> {
         match self {
-            Self::Automation(automation) => Some(automation),
+            Self::Automation(automation, _) => Some(automation),
             Self::Terminal { .. } => None,
+        }
+    }
+
+    /// Without an answer in time, whether the request is on is not known.
+    async fn given_up(&self, remaining: Duration) -> Option<ErrorCode> {
+        match self {
+            Self::Automation(_, Some(given_up)) => {
+                tokio::time::timeout(remaining.min(GIVEN_UP_LIMIT), given_up())
+                    .await
+                    .unwrap_or(Some(ErrorCode::RequestUnknown))
+            }
+            _ => None,
         }
     }
 }
@@ -586,15 +608,18 @@ pub(crate) async fn authorized_write(
 /// section under the same gate as a terminal's write. Refusals before any
 /// send are errors (`hub_mismatch` when the Hub is no longer the one the
 /// run fixed); a write that was sent answers with its [`WriteResult`].
+/// `given_up` is asked last before the send.
 pub(crate) async fn relay_automation_write(
     shared: Arc<Shared>,
     write: AutomationWrite,
+    given_up: Option<GivenUp>,
 ) -> Result<WriteResult, ServerError> {
     let request = automation_request(&write, shared.instance_id())?;
-    let source = Source::Automation(RelayAutomation {
+    let automation = RelayAutomation {
         id: write.automation_id,
         name: write.automation_name,
-    });
+    };
+    let source = Source::Automation(automation, given_up);
     gated(shared, request, source).await
 }
 
@@ -809,10 +834,20 @@ async fn section(
             )
         }
     }
+    let remaining = shared.section_bound().saturating_sub(started.elapsed());
+    let given_up = source.given_up(remaining).await;
     if !writes_to.is_some_and(|writes| same_hub_id(&request.hub_id, &writes))
         || !bound_to(&request, shared.instance_id(), &shared.hub_side().link())
     {
         return mismatch(pass);
+    }
+    if let Some(code) = given_up {
+        return close_unsent(
+            pass,
+            code,
+            "the request this write answers fell, or is not known to be on; the write was not sent"
+                .into(),
+        );
     }
     // (d) The Hub request, until its answer or the bound. No request starts
     // once the bound has run out (a slow record): the row is closed unsent.

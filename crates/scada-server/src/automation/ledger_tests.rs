@@ -35,6 +35,7 @@ fn definition(automations: &Value) -> NewDefinition<'_> {
         project_id: "p1",
         project_digest: "sha256:0",
         automations,
+        zero_first: &[],
     }
 }
 
@@ -94,6 +95,48 @@ fn a_new_ledger_has_this_schema_version() {
 }
 
 #[test]
+fn a_ledger_of_form_1_is_brought_up_and_its_requests_must_be_seen_off() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    let old = serde_json::json!([
+        { "id": "a", "trigger": { "tag": "OLD" }, "handshake": {} },
+    ]);
+    let now = serde_json::json!([
+        { "id": "a", "trigger": { "tag": "REQ" }, "handshake": {} },
+        { "id": "b", "trigger": { "tag": "PLAIN" } },
+        { "id": "c", "trigger": { "kind": "timer" } },
+    ]);
+    ledger.append_definition(&definition(&old)).unwrap();
+    ledger.append_definition(&definition(&now)).unwrap();
+    ledger
+        .insert_run(&run("r1", "b", 1000), RunOutcome::Skipped, None)
+        .unwrap();
+    drop(ledger);
+    let conn = Connection::open(dir.0.join(AUTOMATION_DB)).unwrap();
+    conn.execute_batch(
+        "DROP TABLE zero_first;
+         ALTER TABLE executions DROP COLUMN request_late_at_ms;
+         ALTER TABLE executions DROP COLUMN request_fell_at_ms;
+         ALTER TABLE executions DROP COLUMN request_lost_at_ms;
+         ALTER TABLE executions DROP COLUMN code_accepted;
+         ALTER TABLE executions DROP COLUMN put_off;
+         ALTER TABLE runs DROP COLUMN request_late_at_ms;
+         PRAGMA user_version = 1;",
+    )
+    .unwrap();
+    drop(conn);
+
+    let ledger = dir.open();
+    assert_eq!(ledger.revision().unwrap(), 2);
+    assert_eq!(ledger.zero_first().unwrap(), ["REQ"]);
+    assert_eq!(ledger.runs(10).unwrap()[0].request_late_at_ms, None);
+    ledger.clear_zero_first("REQ").unwrap();
+    drop(ledger);
+    // Once only.
+    assert!(dir.open().zero_first().unwrap().is_empty());
+}
+
+#[test]
 fn the_revision_goes_up_and_survives_a_reopen() {
     let dir = Dir::new();
     let mut ledger = dir.open();
@@ -142,7 +185,7 @@ fn an_execution_goes_through_its_states_and_each_survives_a_reopen() {
         drop(ledger);
         dir.open()
     };
-    let ledger = reopen(ledger);
+    let mut ledger = reopen(ledger);
     let open = ledger.open_execution("REQ").unwrap().unwrap();
     assert_eq!(open.state, ExecutionState::Running);
     assert_eq!(open.result_write, None);
@@ -154,9 +197,11 @@ fn an_execution_goes_through_its_states_and_each_survives_a_reopen() {
     // Not before a result.
     assert!(ledger.set_clearing("REQ", "r1").is_err());
     assert!(ledger
-        .set_result_write("REQ", "r1", ResultWrite::Sending)
+        .set_result_write("REQ", "r1", ResultWrite::Sending, None)
         .is_err());
-    ledger.set_result("REQ", "r1", false).unwrap();
+    ledger
+        .finish_execution("REQ", "r1", RunOutcome::Failed, 2, Some("札"))
+        .unwrap();
     let ledger = reopen(ledger);
     let open = ledger.open_execution("REQ").unwrap().unwrap();
     assert_eq!(open.state, ExecutionState::Ng);
@@ -164,10 +209,10 @@ fn an_execution_goes_through_its_states_and_each_survives_a_reopen() {
 
     // unsent → sending → an answer, once.
     assert!(ledger
-        .set_result_write("REQ", "r1", ResultWrite::Accepted)
+        .set_result_write("REQ", "r1", ResultWrite::Accepted, None)
         .is_err());
     ledger
-        .set_result_write("REQ", "r1", ResultWrite::Sending)
+        .set_result_write("REQ", "r1", ResultWrite::Sending, None)
         .unwrap();
     let mut ledger = reopen(ledger);
     assert_eq!(
@@ -175,12 +220,14 @@ fn an_execution_goes_through_its_states_and_each_survives_a_reopen() {
         Some(ResultWrite::Sending)
     );
     ledger
-        .set_result_write("REQ", "r1", ResultWrite::Unknown)
+        .set_result_write("REQ", "r1", ResultWrite::Unknown, None)
         .unwrap();
     assert!(ledger
-        .set_result_write("REQ", "r1", ResultWrite::Accepted)
+        .set_result_write("REQ", "r1", ResultWrite::Accepted, None)
         .is_err());
-    assert!(ledger.set_result("REQ", "r1", true).is_err());
+    assert!(ledger
+        .finish_execution("REQ", "r1", RunOutcome::Succeeded, 1, None)
+        .is_err());
 
     // Not closed before clearing.
     assert!(ledger
@@ -199,9 +246,6 @@ fn an_execution_goes_through_its_states_and_each_survives_a_reopen() {
     ledger.set_clearing("REQ", "r1").unwrap();
     ledger
         .close_execution("REQ", "r1", CloseNote::Cleared)
-        .unwrap();
-    ledger
-        .finish_run("r1", RunOutcome::Failed, 2, Some("札"))
         .unwrap();
     let ledger = reopen(ledger);
     assert!(ledger.open_execution("REQ").unwrap().is_none());
@@ -227,9 +271,15 @@ fn an_uncertain_execution_and_a_hub_change() {
     ledger
         .begin_execution(&run("r2", "a2", 1000), "hub-1", &tags("B"))
         .unwrap();
-    ledger.set_uncertain("A", "r1", "write_uncertain").unwrap();
-    assert!(ledger.set_uncertain("A", "r1", "again").is_err());
-    assert!(ledger.set_result("A", "r1", true).is_err());
+    ledger
+        .finish_execution("A", "r1", RunOutcome::Uncertain, 1, Some("write_uncertain"))
+        .unwrap();
+    assert!(ledger
+        .finish_execution("A", "r1", RunOutcome::Uncertain, 1, Some("again"))
+        .is_err());
+    assert!(ledger
+        .finish_execution("A", "r1", RunOutcome::Succeeded, 1, None)
+        .is_err());
     ledger.set_clearing("A", "r1").unwrap();
     ledger
         .close_execution("A", "r1", CloseNote::ClearedAfterChange)
@@ -321,7 +371,7 @@ fn a_stopped_automation_stays_stopped_by_id_or_request_across_a_reopen() {
     assert_eq!(ledger.stop(&again).unwrap(), stopped);
     drop(ledger);
 
-    let ledger = dir.open();
+    let mut ledger = dir.open();
     assert_eq!(ledger.stopped().unwrap(), vec![stopped.clone()]);
     assert!(ledger.stopped_of("a1", None).unwrap().is_some());
     // The id made again, the same request tag: still stopped.
@@ -331,8 +381,8 @@ fn a_stopped_automation_stays_stopped_by_id_or_request_across_a_reopen() {
     );
     assert!(ledger.stopped_of("a2", Some("OTHER")).unwrap().is_none());
     assert!(ledger.stopped_of("a2", None).unwrap().is_none());
-    assert!(ledger.resume("a1-new", Some("REQ")).unwrap());
-    assert!(!ledger.resume("a1", Some("REQ")).unwrap());
+    assert!(ledger.resume("a1-new", Some("REQ")).unwrap().is_some());
+    assert!(!ledger.resume("a1", Some("REQ")).unwrap().is_some());
     assert!(ledger.stopped().unwrap().is_empty());
 }
 
@@ -380,24 +430,26 @@ fn a_stale_run_cannot_change_or_close_a_newer_execution_of_the_same_request() {
     };
 
     // running
-    refused(ledger.set_result("REQ", "a", true));
-    refused(ledger.set_uncertain("REQ", "a", "x"));
+    refused(ledger.finish_execution("REQ", "a", RunOutcome::Succeeded, 1, None));
+    refused(ledger.finish_execution("REQ", "a", RunOutcome::Uncertain, 1, Some("x")));
     refused(ledger.set_clearing("REQ", "a"));
     refused(ledger.close_execution("REQ", "a", CloseNote::HubChanged));
     assert_untouched(&ledger, ExecutionState::Running, None);
 
     // done / unsent
-    ledger.set_result("REQ", "b", true).unwrap();
-    refused(ledger.set_result_write("REQ", "a", ResultWrite::Sending));
+    ledger
+        .finish_execution("REQ", "b", RunOutcome::Succeeded, 1, None)
+        .unwrap();
+    refused(ledger.set_result_write("REQ", "a", ResultWrite::Sending, None));
     refused(ledger.set_clearing("REQ", "a"));
     assert_untouched(&ledger, ExecutionState::Done, Some(ResultWrite::Unsent));
     ledger
-        .set_result_write("REQ", "b", ResultWrite::Sending)
+        .set_result_write("REQ", "b", ResultWrite::Sending, None)
         .unwrap();
-    refused(ledger.set_result_write("REQ", "a", ResultWrite::Accepted));
+    refused(ledger.set_result_write("REQ", "a", ResultWrite::Accepted, None));
     assert_untouched(&ledger, ExecutionState::Done, Some(ResultWrite::Sending));
     ledger
-        .set_result_write("REQ", "b", ResultWrite::Accepted)
+        .set_result_write("REQ", "b", ResultWrite::Accepted, None)
         .unwrap();
 
     // clearing

@@ -421,7 +421,7 @@ impl ServerCore {
         &self,
         write: AutomationWrite,
     ) -> Result<WriteResult, ServerError> {
-        relay::relay_automation_write(Arc::clone(&self.shared), write).await
+        relay::relay_automation_write(Arc::clone(&self.shared), write, None).await
     }
 
     /// Sets the server's Hub writer (S9b-5b makes it from the server's
@@ -431,6 +431,8 @@ impl ServerCore {
     /// applied to it, whichever window runs.
     pub fn set_hub_writer(&self, writer: Option<Arc<dyn HubWriter>>) {
         self.shared.hub_writer.set(writer);
+        // A handshake waits for it (S10b A2-4).
+        self.shared.automation.wake();
     }
 
     /// Sets the server's Hub reader (PR-R1; the host makes it from the
@@ -508,6 +510,18 @@ impl ServerCore {
     /// against its limit.
     pub fn resume_automation(&self, automation_id: &str) -> Result<bool, ServerError> {
         crate::automation::resume(&self.shared, automation_id)
+    }
+
+    /// Tries the clean-up of a `clear_failed` execution once more (the host
+    /// checked the user with `as_admin`; server-automation design §4.9): 0
+    /// is written again to the bit that may be on, and both are read back.
+    /// `run_id` is the execution's, as the screen showed it.
+    pub fn retry_automation_cleanup(
+        &self,
+        request_tag: &str,
+        run_id: &str,
+    ) -> Result<(), ServerError> {
+        crate::automation::retry_cleanup(&self.shared, request_tag, run_id)
     }
 
     /// Replaces the check whether this server executes the automations

@@ -613,16 +613,11 @@ async fn what_is_not_made_yet_writes_nothing() {
     let (profile, reader, hub) = (TempProfile::new(), reader(), MockHub::accepting());
     let core = start(&profile, &reader, &hub);
     let base: Value = serde_json::from_str(&project(&json!([]))).unwrap();
-    let mut handshake = rising(A1, "B1", "T1");
-    handshake["handshake"] = json!({ "done": "B3", "requestOffTimeoutMs": 30000 });
     let mut screen = rising(A2, "B2", "T1");
     screen["action"] = json!({
         "kind": "showScreen", "screenId": base["screens"][0]["id"], "terminals": "all",
     });
-    apply(&core, &json!([handshake, screen])).await;
-    // With a handshake: not run at all until A2-4.
-    pulse(&reader, "B1").await;
-    assert!(runs(&core).is_empty());
+    apply(&core, &json!([screen])).await;
     pulse(&reader, "B2").await;
     let runs = runs(&core);
     assert_eq!(runs.len(), 1);

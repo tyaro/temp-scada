@@ -613,6 +613,9 @@ const reasonTexts: Record<string, string> = {
   tag_unknown:
     "札を確かめられないため書けません（scada-server に接続できません）",
   record_failed: "実行記録に書けません",
+  // 自動の処理が PLC に結果を返す書込み（S10b A2-4）
+  request_withdrawn: "PLC の要求が落ちたので送っていません",
+  request_unknown: "PLC の要求が立っているか分からないので送っていません",
   invalid_operator: "利用者名を送れません",
   auth_changed: "利用者または権限が変わりました",
   phase_changed: "運用の段階が変わりました",

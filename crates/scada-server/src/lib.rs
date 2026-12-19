@@ -40,6 +40,7 @@ pub use automation::apply::{
     AutomationApplyError, AutomationApplyWarning, AutomationsApplied, ReservedTag, TagRole,
     MAX_APPLY_FIELD_CHARS,
 };
+pub use automation::engine::handshake::{CLEAR_NOT_READ, CLEAR_STILL_ON};
 pub use automation::engine::{
     ExecutionLease, NOT_EXECUTING, RUN_OVERLAPPED, SOURCE_NOT_GOOD, UNSUPPORTED_ACTION,
 };
