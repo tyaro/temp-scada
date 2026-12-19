@@ -1,4 +1,7 @@
 <script lang="ts">
+  import * as m from "../../lib/paraglide/messages.js";
+  import { appLanguage } from "../../lib/localization.svelte";
+  const locale = $derived(appLanguage.locale);
   import { onDestroy, onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
@@ -673,7 +676,9 @@
             >{hub.text}</span
           >
           {#if !hub.needsEditor}
-            <button type="button" onclick={() => void connect()}>再接続</button>
+            <button type="button" onclick={() => void connect()} lang={locale}
+              >{m.runtime_reconnect({}, { locale })}</button
+            >
           {/if}
         {/if}
       {/if}
@@ -683,7 +688,9 @@
         >
       {/if}
       {#if readFailed && !hubBusy}
-        <button type="button" onclick={startReading}>読取を再試行</button>
+        <button type="button" onclick={startReading} lang={locale}
+          >{m.runtime_retry_read({}, { locale })}</button
+        >
       {/if}
       <ServerEntry host={serverHost} />
       <AutomationEntry
@@ -725,7 +732,8 @@
         type="button"
         bind:this={operationHistoryEntry}
         onclick={openOperationHistory}
-        data-runtime-operation-history-entry>操作履歴</button
+        data-runtime-operation-history-entry
+        lang={locale}>{m.runtime_operation_history({}, { locale })}</button
       >
       {#if alarms.soundNotice}<span data-alarm-sound-fallback
           ><StatusBadge variant="warning" label={alarms.soundNotice} /></span
@@ -764,16 +772,18 @@
         type="button"
         bind:this={historyEntry}
         onclick={openHistory}
-        data-runtime-history-entry>履歴トレンド</button
+        data-runtime-history-entry
+        lang={locale}>{m.runtime_history_trends({}, { locale })}</button
       >
       <button
         type="button"
         onclick={(event) => operator?.showEquipmentPicker(event.currentTarget)}
         disabled={!operator?.hasScreen()}
         title={operator?.hasScreen()
-          ? "機器を検索して小窓を開く（読むだけ）"
-          : "表示できる画面がないので機器一覧は使えません"}
-        data-runtime-equipment-list-entry>機器一覧</button
+          ? m.runtime_equipment_hint({}, { locale })
+          : m.runtime_equipment_unavailable({}, { locale })}
+        data-runtime-equipment-list-entry
+        lang={locale}>{m.runtime_equipment_list({}, { locale })}</button
       >
       {#if message}
         <span class="runtime-message" role="alert">{message}</span>

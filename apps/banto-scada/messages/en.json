@@ -18,5 +18,12 @@
   "fullscreen_exit_hint": "Press F11 or Esc to exit fullscreen.",
   "fullscreen_enter_hint": "Open fullscreen (F11). Press F11 or Esc to return.",
   "fullscreen_busy": "Switching…",
-  "ui_overlay_close": "Close"
+  "ui_overlay_close": "Close",
+  "runtime_equipment_list": "Equipment list",
+  "runtime_equipment_hint": "Find equipment and open a read-only popup",
+  "runtime_equipment_unavailable": "Equipment list unavailable because there is no screen to display",
+  "runtime_history_trends": "Historical trends",
+  "runtime_operation_history": "Operation history",
+  "runtime_retry_read": "Retry reading",
+  "runtime_reconnect": "Reconnect"
 }

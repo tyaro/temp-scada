@@ -18,5 +18,12 @@
   "fullscreen_exit_hint": "F11、またはブラウザのEsc操作でも終了できます。",
   "fullscreen_enter_hint": "表示確認を全画面で開きます（F11）。F11またはEscで戻ります。",
   "fullscreen_busy": "切替中…",
-  "ui_overlay_close": "閉じる"
+  "ui_overlay_close": "閉じる",
+  "runtime_equipment_list": "機器一覧",
+  "runtime_equipment_hint": "機器を検索して小窓を開く（読むだけ）",
+  "runtime_equipment_unavailable": "表示できる画面がないので機器一覧は使えません",
+  "runtime_history_trends": "履歴トレンド",
+  "runtime_operation_history": "操作履歴",
+  "runtime_retry_read": "読取を再試行",
+  "runtime_reconnect": "再接続"
 }
