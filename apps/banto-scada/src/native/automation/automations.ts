@@ -67,6 +67,8 @@ export interface StandingRequest {
 }
 
 export interface AutomationStatus {
+  /** 今つながっている Hub（適用先）。つながっていなければ無い。 */
+  hubId?: string;
   applied?: {
     revision: number;
     appliedAtMs: number;

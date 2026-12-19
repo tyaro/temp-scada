@@ -41,6 +41,7 @@ const view = (
   status: Partial<AutomationStatus> = {},
 ): ApplyView => ({
   status: {
+    hubId: "hub",
     openExecutions: [],
     stopped: [],
     standingRequests: [],
@@ -112,6 +113,10 @@ describe("what is applied against what is saved", () => {
     expect(
       applyBlocked(view(rows, { applied: applied(rows), onAppliedHub: false })),
     ).toBeNull();
+    // Nothing to confirm as the target without a Hub.
+    expect(applyBlocked(view(rows, { hubId: undefined }))).toContain(
+      "Hub につながっていない",
+    );
     const refused: ApplyView = {
       ...view(rows),
       saved: { kind: "refused", reason: "notRead" },
@@ -143,6 +148,8 @@ describe("the answers", () => {
       { kind: "hub", error: server },
       { kind: "reserved", tags: [{ tag: "REQ.a", execution }] },
       { kind: "superseded", revision: 5 },
+      { kind: "hubChanged", hubId: "hub-2" },
+      { kind: "hubChanged" },
       { kind: "ledger", error: { code: "record_failed", message: "x" } },
     ];
     const texts = errors.map(
@@ -153,6 +160,7 @@ describe("the answers", () => {
     expect(texts[2]).toContain("hub_unreachable");
     expect(texts[3]).toContain("REQ.a（前の処理）");
     expect(texts[4]).toContain("版 5");
+    expect(texts[5]).toContain("今の Hub: hub-2");
     expect(
       applyAnswerMessage({ kind: "refused", reason: "projectChanged" }).text,
     ).toContain("適用していません");
@@ -179,13 +187,13 @@ it("sends only the file, its digest and the revision shown", async () => {
     status: "server_automations",
     saved: "server_automations_saved",
   });
-  await port.apply(7, "d", 3);
+  await port.apply(7, "d", 3, "hub");
   expect(sent).toEqual([
     ["server_automations", undefined],
     ["server_automations_saved", { fileId: 7 }],
     [
       "server_automations_apply",
-      { fileId: 7, projectDigest: "d", revision: 3 },
+      { fileId: 7, projectDigest: "d", revision: 3, hubId: "hub" },
     ],
   ]);
 });

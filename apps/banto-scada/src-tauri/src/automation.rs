@@ -11,7 +11,8 @@
 //!   the automations of the **saved** Project the webview names by `fileId`,
 //!   read here again for the apply; a file that is not the one the screen
 //!   showed (`projectDigest`) is refused, and so is an apply over another
-//!   revision than the one it showed (`revision`). An Admin's as above, whose name is
+//!   revision than the one it showed (`revision`) or for another Hub
+//!   (`hubId`). An Admin's as above, whose name is
 //!   kept with the definition. The Hub is asked for its catalog with neither
 //!   the host's lock nor the auth's transition lock held; the file and the
 //!   applied revision are checked again before the definition is stored.
@@ -215,8 +216,9 @@ pub async fn server_automations_saved(
 }
 
 /// `revision` is the applied one the screen showed, 0 without any: the user
-/// confirmed the difference from it.
+/// confirmed the difference from it. `hub_id` is the Hub the user confirmed.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn server_automations_apply(
     mode: State<'_, AppMode>,
     files: State<'_, ProjectFileState>,
@@ -225,6 +227,7 @@ pub async fn server_automations_apply(
     file_id: u64,
     project_digest: String,
     revision: u64,
+    hub_id: String,
 ) -> Result<ApplyAnswer, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
     let admin = SettingsAdmin::server(&auth).await?;
@@ -252,6 +255,9 @@ pub async fn server_automations_apply(
                 revision: prepared.replaces(),
             },
         });
+    }
+    if let Err(error) = prepared.confirm_hub(&hub_id) {
+        return Ok(ApplyAnswer::Rejected { error });
     }
     // Saved again while the Hub was asked: not what is saved now. The file
     // is read before the locks (a stop waits for them too); under them only

@@ -5,6 +5,7 @@
 use banto_tagclient::ValueQuality;
 use serde::{Deserialize, Serialize};
 
+use super::apply::connected_hub;
 use super::definition::Definition;
 use super::engine::on_hub;
 use super::ledger::{AppliedDefinition, OpenExecution, RunRecord, StoppedAutomation};
@@ -16,6 +17,10 @@ use crate::values;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationStatus {
+    /// The Hub connected now, for which an apply would be stored; absent
+    /// while none is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_id: Option<String>,
     /// The definition in effect; absent before the first apply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applied: Option<AppliedDefinition>,
@@ -98,6 +103,7 @@ pub(crate) fn status(shared: &Shared) -> Result<AutomationStatus, ServerError> {
         }
     }
     Ok(AutomationStatus {
+        hub_id: connected_hub(shared.hub_side().link()),
         applied,
         on_applied_hub,
         open_executions,

@@ -32,7 +32,7 @@ async function entry(page: Page, automations: unknown[]) {
       const state = {
         saved: ${project},
         digest: 1,
-        status: { openExecutions: [], stopped: [], standingRequests: [], uncertainRuns: [] },
+        status: { hubId: "hub-1", openExecutions: [], stopped: [], standingRequests: [], uncertainRuns: [] },
         applies: [],
         next: null,
         fail: null,
@@ -187,6 +187,9 @@ for (const theme of ["light", "dark"] as const)
     await applyButton(page).click();
     await expect(confirm(page)).toContainText("1 件（受付）");
     await expect(confirm(page)).toContainText("有効な処理 1 件");
+    await expect(
+      confirm(page).locator("[data-automation-confirm-hub]"),
+    ).toHaveText("hub-1");
     await page.screenshot({
       path: test.info().outputPath(`automation-confirm-${theme}.png`),
     });
@@ -196,7 +199,7 @@ for (const theme of ["light", "dark"] as const)
       .click();
     await expect(message(page)).toHaveText("版 1 を適用しました。");
     expect(await state(page, "applies")).toEqual([
-      { fileId: 7, projectDigest: "digest-2", revision: 0 },
+      { fileId: 7, projectDigest: "digest-2", revision: 0, hubId: "hub-1" },
     ]);
     await expect(comparison(page)).toHaveText("同じ");
     await expect(applyButton(page)).toBeDisabled();
@@ -324,6 +327,50 @@ test("the open executions and another Project's definition are shown before the 
     "版 5 を適用しました。受付中の実行 1 件は",
   );
   expect(await state(page, "applies[0].revision")).toBe(4);
+});
+
+test("a Hub switched after the confirmation is shown, confirmed again and sent as the target", async ({
+  page,
+}) => {
+  await open(page, [REQUEST]);
+  const target = confirm(page).locator("[data-automation-confirm-hub]");
+  const hubNow = section(page).locator("[data-automation-hub]");
+  await applyButton(page).click();
+  await expect(target).toHaveText("hub-1");
+  await set(page, 'status.hubId = "hub-2"');
+  await set(
+    page,
+    'next = { kind: "rejected", error: { kind: "hubChanged", hubId: "hub-2" } }',
+  );
+  await confirm(page)
+    .getByRole("button", { name: "適用", exact: true })
+    .click();
+  await expect(message(page)).toContainText("今の Hub: hub-2");
+  await expect(message(page)).toContainText("適用していません");
+  await expect(hubNow).toHaveText("hub-2");
+  await applyButton(page).click();
+  await expect(target).toHaveText("hub-2");
+  await confirm(page)
+    .getByRole("button", { name: "適用", exact: true })
+    .click();
+  await expect(message(page)).toHaveText("版 1 を適用しました。");
+  expect(await state(page, "applies.map((row) => row.hubId)")).toEqual([
+    "hub-1",
+    "hub-2",
+  ]);
+
+  // つながっていなければ、適用先を確かめられないので押せない。
+  await page.evaluate(() => {
+    const { status } = (window as any).__automations;
+    delete status.hubId;
+    delete status.onAppliedHub;
+    status.applied.automations = [];
+  });
+  await section(page)
+    .getByRole("button", { name: "読み直す", exact: true })
+    .click();
+  await expect(hubNow).toContainText("つながっていません");
+  await expect(applyButton(page)).toBeDisabled();
 });
 
 test("at the narrowest width the list and the details are stacked and the last control is reachable", async ({

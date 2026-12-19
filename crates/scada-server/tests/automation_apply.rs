@@ -7,7 +7,7 @@ mod support;
 
 use scada_server::{AutomationApplyError, ErrorCode, HubReadError, ServerCore, AUTOMATION_DB};
 use serde_json::{json, Value};
-use support::reader::{catalog_json, MockReader};
+use support::reader::{catalog_json, hub_status, MockReader};
 use support::TempProfile;
 
 fn project(automations: Value) -> String {
@@ -98,5 +98,42 @@ async fn a_late_answer_of_the_hub_does_not_put_an_older_definition_back() {
     let stored = core.applied_automations().unwrap().unwrap();
     assert_eq!((stored.revision, stored.automations), (1, json!([])));
     assert_eq!(stored.project_digest, "sha256:b");
+    core.stop();
+}
+
+/// The Hub is switched after the definition was checked: it is not stored,
+/// whether the other Hub is known already or not.
+#[tokio::test]
+async fn a_hub_switched_before_the_store_refuses_the_definition() {
+    let profile = TempProfile::new();
+    let hub = hub();
+    let core = ServerCore::start(profile.config()).unwrap();
+    assert_eq!(core.automation_status().unwrap().hub_id, None);
+    core.set_hub_reader(Some(hub.reader()));
+    let prepare = || core.prepare_automations(project(automations()), "sha256:1".into());
+    let (first, second) = (prepare().await.unwrap(), prepare().await.unwrap());
+    let shown = core.automation_status().unwrap().hub_id;
+    assert_eq!(shown.as_deref(), Some(support::HUB_A));
+    first.confirm_hub(support::HUB_A).unwrap();
+    assert_eq!(
+        first.confirm_hub("another").unwrap_err(),
+        AutomationApplyError::HubChanged { hub_id: shown }
+    );
+
+    let other = MockReader::answering(Ok(hub_status(Some(support::HUB_B), true)));
+    other.script().catalog = hub.script().catalog.clone();
+    core.set_hub_reader(Some(other.reader()));
+    assert_eq!(
+        core.store_automations(first, "管理者").unwrap_err(),
+        AutomationApplyError::HubChanged { hub_id: None }
+    );
+    core.hub_catalog().await.unwrap();
+    assert_eq!(
+        core.store_automations(second, "管理者").unwrap_err(),
+        AutomationApplyError::HubChanged {
+            hub_id: Some(support::HUB_B.into())
+        }
+    );
+    assert_eq!(core.applied_automations().unwrap(), None);
     core.stop();
 }

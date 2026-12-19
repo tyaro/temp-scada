@@ -18,9 +18,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::definition::Definition;
+use super::engine::on_hub;
 use super::ledger::{NewDefinition, OpenExecution};
+use crate::api::{HubLink, HubLinkState};
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
+use crate::relay::same_hub_id;
 
 /// The longest user name and Project digest the ledger keeps.
 pub const MAX_APPLY_FIELD_CHARS: usize = 256;
@@ -87,6 +90,13 @@ pub enum AutomationApplyError {
     /// Another definition was applied while this one was prepared;
     /// `revision` is the one in effect.
     Superseded { revision: u64 },
+    /// The Hub is not the one the definition was checked (or confirmed)
+    /// for; `hub_id` is the one connected now, absent without one.
+    #[serde(rename_all = "camelCase")]
+    HubChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hub_id: Option<String>,
+    },
     /// The ledger could not store it (`record_failed`, `server_stopped`).
     Ledger { error: ServerError },
 }
@@ -103,6 +113,10 @@ impl fmt::Display for AutomationApplyError {
             }
             Self::Superseded { revision } => {
                 write!(f, "superseded: revision {revision} was applied meanwhile")
+            }
+            Self::HubChanged { hub_id } => {
+                let now = hub_id.as_deref().unwrap_or("none");
+                write!(f, "hub changed: {now} is connected now")
             }
             Self::Ledger { error } => write!(f, "ledger: {error}"),
         }
@@ -129,6 +143,17 @@ impl PreparedAutomations {
     /// is not the one in effect any more.
     pub fn replaces(&self) -> u64 {
         self.before
+    }
+
+    /// Refuses them unless they were checked against the Hub the user
+    /// confirmed: another Hub may have tags of the same names and types.
+    pub fn confirm_hub(&self, confirmed: &str) -> Result<(), AutomationApplyError> {
+        if same_hub_id(&self.hub_id, confirmed) {
+            return Ok(());
+        }
+        Err(AutomationApplyError::HubChanged {
+            hub_id: Some(self.hub_id.clone()),
+        })
     }
 }
 
@@ -202,7 +227,8 @@ pub(crate) async fn prepare(
 
 /// The reservations and the ledger, without a wait. Refused when another
 /// definition was applied since [`prepare`] began: an answer of the Hub that
-/// comes late does not put an older definition back.
+/// comes late does not put an older definition back. Refused too when the
+/// Hub connected now is not the one it was checked against.
 pub(crate) fn store(
     shared: &Shared,
     prepared: PreparedAutomations,
@@ -218,6 +244,12 @@ pub(crate) fn store(
         warnings,
     } = prepared;
     let ledger_error = |error| AutomationApplyError::Ledger { error };
+    let link = shared.hub_side().link();
+    if !on_hub(&link, &hub_id) {
+        return Err(AutomationApplyError::HubChanged {
+            hub_id: connected_hub(link),
+        });
+    }
     let mut ledger = shared.automation.lock();
     let revision = ledger.revision().map_err(ledger_error)?;
     if revision != prepared_at {
@@ -261,6 +293,12 @@ pub(crate) fn store(
         warnings,
         open_executions: open,
     })
+}
+
+/// The Hub connected now.
+pub(super) fn connected_hub(link: HubLink) -> Option<String> {
+    link.hub_id
+        .filter(|_| link.state == HubLinkState::Connected)
 }
 
 pub(super) fn field(name: &str, value: &str) -> Result<(), String> {
@@ -359,7 +397,8 @@ impl AutomationApplyError {
             Self::Invalid { .. }
             | Self::Types { .. }
             | Self::Reserved { .. }
-            | Self::Superseded { .. } => ErrorCode::InvalidRequest,
+            | Self::Superseded { .. }
+            | Self::HubChanged { .. } => ErrorCode::InvalidRequest,
             Self::Hub { error } | Self::Ledger { error } => error.code,
         }
     }

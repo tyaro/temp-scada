@@ -107,7 +107,7 @@ fn changing_the_server_settings_needs_an_admin_in_operation() {
         ("server_alarm_server_remove", json!({})),
         (
             "server_automations_apply",
-            json!({"fileId": 1, "projectDigest": "d", "revision": 0}),
+            json!({"fileId": 1, "projectDigest": "d", "revision": 0, "hubId": "h"}),
         ),
         ("server_automation_stop", json!({"automationId": ID})),
         (

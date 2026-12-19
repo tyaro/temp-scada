@@ -36,6 +36,7 @@ export type AutomationApplyError =
   | { kind: "hub"; error: ServerError }
   | { kind: "reserved"; tags: ReservedTag[] }
   | { kind: "superseded"; revision: number }
+  | { kind: "hubChanged"; hubId?: string }
   | { kind: "ledger"; error: ServerError };
 export interface AutomationsApplied {
   revision: number;
@@ -56,11 +57,15 @@ export interface ApplyView {
 
 export interface AutomationApplyPort {
   read(fileId: number): Promise<ApplyView>;
-  /** `revision` は画面が見せた適用中の版（無ければ 0）。違えば断られる。 */
+  /**
+   * `revision` は画面が見せた適用中の版（無ければ 0）、`hubId` は確かめた適用先。
+   * どちらも、今と違えば断られる。
+   */
   apply(
     fileId: number,
     projectDigest: string,
     revision: number,
+    hubId: string,
   ): Promise<ApplyAnswer>;
 }
 
@@ -78,11 +83,12 @@ export function automationApplyPort(invoke: Invoke): AutomationApplyPort {
       ]);
       return { status, saved };
     },
-    apply: (fileId, projectDigest, revision) =>
+    apply: (fileId, projectDigest, revision, hubId) =>
       invoke("server_automations_apply", {
         fileId,
         projectDigest,
         revision,
+        hubId,
       }) as Promise<ApplyAnswer>,
   };
 }
@@ -168,6 +174,8 @@ export function applyBlocked(view: ApplyView | null): string | null {
   if (comparison === "same") return "適用済みと同じです";
   if (comparison === "notApplied" && !view.saved.saved.automations.length)
     return "適用する処理がありません";
+  if (!view.status.hubId)
+    return "Hub につながっていないため、適用できません。接続を確かめて「読み直す」を押してください。";
   return null;
 }
 
@@ -206,6 +214,10 @@ function rejectedText(error: AutomationApplyError): string {
     }
     case "superseded":
       return `確かめた後に別の適用（版 ${error.revision}）があったため、適用していません。読み直した内容を確かめてから、もう一度適用してください。`;
+    case "hubChanged":
+      return error.hubId
+        ? `確かめた後に Hub が切り替わったため（今の Hub: ${error.hubId}）、適用していません。適用先を確かめてから、もう一度適用してください。`
+        : `適用先の Hub を確かめられないため、適用していません。Hub の接続を確かめて「読み直す」を押してください。`;
     case "ledger":
       return `server の処理の台帳（automation.db）に書けません（${error.error.code}）。${NOT_APPLIED}`;
   }

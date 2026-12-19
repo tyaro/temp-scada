@@ -46,11 +46,13 @@
   let reading = $state(false);
   let applying = $state(false);
   let message = $state.raw<ApplyMessage | null>(null);
-  /** 確かめに出したもの。送るのはこのファイル・digest・版だけ。 */
+  /** 確かめに出したもの。送るのはこのファイル・digest・版・適用先だけ。 */
   let confirm = $state.raw<{
     fileId: number;
     digest: string;
     revision: number;
+    hubId: string;
+    otherHub: boolean;
     otherProject: boolean;
     diff: ApplyDiff;
     open: number;
@@ -119,13 +121,16 @@
 
   function press() {
     if (!view || view.saved.kind !== "saved" || blocked || applying) return;
-    if (fileId === null) return;
+    const { hubId } = view.status;
+    if (fileId === null || !hubId) return;
     message = null;
     const { saved } = view.saved;
     confirm = {
       fileId,
       digest: saved.projectDigest,
       revision: applied?.revision ?? 0,
+      hubId,
+      otherHub: view.status.onAppliedHub === false,
       otherProject: comparison === "otherProject",
       diff: applyDiff(applied?.automations ?? [], saved.automations),
       open: open.length,
@@ -140,7 +145,12 @@
     let next: ApplyMessage;
     try {
       next = applyAnswerMessage(
-        await port.apply(pending.fileId, pending.digest, pending.revision),
+        await port.apply(
+          pending.fileId,
+          pending.digest,
+          pending.revision,
+          pending.hubId,
+        ),
       );
     } catch (error) {
       next = applyErrorMessage(error);
@@ -170,6 +180,11 @@
     <p class="notice" role="alert">{issue}</p>
   {:else if view}
     <dl class="facts">
+      <dt>今の Hub</dt>
+      <dd data-automation-hub>
+        {view.status.hubId ??
+          "つながっていません（つながってから「読み直す」を押すと、適用できます）"}
+      </dd>
       {#if comparison}
         <dt>保存した Project と</dt>
         <dd data-automation-comparison={comparison}>
@@ -245,7 +260,15 @@
           Project の処理に入れ替わります。
         </p>
       {/if}
+      {#if confirm.otherHub}
+        <p>
+          適用先の Hub は、今の定義を適用したときの Hub
+          と違います。適用すると、この Hub のタグで動きます。
+        </p>
+      {/if}
       <dl class="facts">
+        <dt>適用先の Hub</dt>
+        <dd data-automation-confirm-hub>{confirm.hubId}</dd>
         {#each diffRows as [label, names] (label)}
           <dt>{label}</dt>
           <dd>
