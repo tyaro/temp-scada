@@ -1,0 +1,22 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "operator_title": "運転表示",
+  "operator_controls": "運転表示の操作",
+  "operator_missing_name": "画面が見つかりません",
+  "operator_read_only": "表示確認（書込みなし）",
+  "operator_simulated": "表示確認（模擬の書込み）",
+  "operator_alarms": "アラーム一覧",
+  "operator_exit": "運転表示を終了（Esc）",
+  "operator_missing": "表示する画面が見つかりません。",
+  "operator_missing_exit": "運転表示を終了してください。",
+  "operator_popup_note": "一覧から開いた小窓は読むだけです。操作は画面の機器を押して開いた小窓で行います。位置やサイズは保存しません。",
+  "language_label": "表示言語",
+  "fullscreen_enter": "全画面で表示確認",
+  "fullscreen_exit": "全画面を終了",
+  "fullscreen_exit_esc": "全画面を終了（Esc）",
+  "fullscreen_unavailable": "このブラウザでは全画面表示を利用できません。",
+  "fullscreen_exit_hint": "F11、またはブラウザのEsc操作でも終了できます。",
+  "fullscreen_enter_hint": "表示確認を全画面で開きます（F11）。F11またはEscで戻ります。",
+  "fullscreen_busy": "切替中…",
+  "ui_overlay_close": "閉じる"
+}

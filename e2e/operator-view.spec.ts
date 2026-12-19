@@ -191,3 +191,30 @@ test("without a start screen the operator view opens the Designer screen and the
   await expect(view(page)).toHaveCount(0);
   await expect(tab(page, detail)).toHaveAttribute("aria-current", "page");
 });
+
+test("operator preview switches fixed labels without changing the project screen", async ({
+  page,
+}) => {
+  await open(page, operatorProject());
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  const region = page.getByRole("region", { name: "運転表示", exact: true });
+  const projectName = await region
+    .getByTestId("operator-current")
+    .textContent();
+  await region.getByLabel("表示言語").selectOption("en");
+  const english = page.getByRole("region", {
+    name: "Operator view",
+    exact: true,
+  });
+  await expect(
+    english.getByRole("toolbar", { name: "Operator controls" }),
+  ).toBeVisible();
+  await expect(english.getByTestId("operator-current")).toHaveText(
+    projectName!,
+  );
+  await english.getByLabel("Display language").selectOption("ja");
+  await expect(
+    region.getByRole("toolbar", { name: "運転表示の操作" }),
+  ).toBeVisible();
+  await expect(region.getByTestId("operator-current")).toHaveText(projectName!);
+});

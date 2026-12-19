@@ -1,4 +1,10 @@
 <script lang="ts">
+  import * as m from "../paraglide/messages.js";
+  import {
+    appLanguage,
+    isDisplayLocale,
+    type DisplayLocale,
+  } from "../localization.svelte";
   import { onMount, untrack, type Snippet } from "svelte";
   import { hasVisibleLayerAbove } from "@banto/ui";
   import Renderer from "../Renderer.svelte";
@@ -88,6 +94,15 @@
      */
     live?: LiveTrendHost;
   } = $props();
+
+  let previewLocale = $state<DisplayLocale>("ja");
+  const locale = $derived(onclose ? previewLocale : appLanguage.locale);
+  function changeLanguage(event: Event) {
+    const value = (event.currentTarget as HTMLSelectElement).value;
+    if (!isDisplayLocale(value)) return;
+    if (onclose) previewLocale = value;
+    else appLanguage.locale = value;
+  }
 
   // 開始画面は開いたときに一度だけ決める（以後は履歴が持つ）。
   let history = $state.raw(startHistory(untrack(() => startScreenId)));
@@ -275,26 +290,45 @@
   class:embedded={!onclose}
   bind:this={root}
   role="region"
-  aria-label="運転表示"
+  aria-label={m.operator_title({}, { locale })}
   tabindex="-1"
   data-operator-screen={currentId}
 >
-  <div class="operator-bar" role="toolbar" aria-label="運転表示の操作">
-    <strong>運転表示</strong>
+  <div
+    class="operator-bar"
+    lang={locale}
+    role="toolbar"
+    aria-label={m.operator_controls({}, { locale })}
+  >
+    <strong>{m.operator_title({}, { locale })}</strong>
     <span class="current" data-testid="operator-current"
-      >{main?.name ?? "画面が見つかりません"}</span
+      >{main?.name ?? m.operator_missing_name({}, { locale })}</span
     >
-    {#if !operations}<span class="note">表示確認（書込みなし）</span
+    {#if !operations}<span class="note"
+        >{m.operator_read_only({}, { locale })}</span
       >{:else if operations.simulated}<span class="note"
-        >表示確認（模擬の書込み）</span
+        >{m.operator_simulated({}, { locale })}</span
       >{/if}
     <div class="actions">
+      <select
+        aria-label={m.language_label({}, { locale })}
+        value={locale}
+        onchange={changeLanguage}
+      >
+        <option value="ja" lang="ja">日本語</option>
+        <option value="en" lang="en">English</option>
+      </select>
       {#if onopenalarms}<button type="button" onclick={onopenalarms}
-          >アラーム一覧</button
+          >{m.operator_alarms({}, { locale })}</button
         >{/if}
-      <PreviewFullscreen scope="operator" onactive={() => {}} {onmessage} />
+      <PreviewFullscreen
+        scope="operator"
+        {locale}
+        onactive={() => {}}
+        {onmessage}
+      />
       {#if onclose}<button type="button" onclick={onclose}
-          >運転表示を終了（Esc）</button
+          >{m.operator_exit({}, { locale })}</button
         >{/if}
     </div>
   </div>
@@ -323,12 +357,13 @@
       </div>
     {:else if !main}
       <p class="missing" role="status">
-        表示する画面が見つかりません。{onclose
-          ? "運転表示を終了してください。"
+        {m.operator_missing({}, { locale })}{onclose
+          ? m.operator_missing_exit({}, { locale })
           : ""}
       </p>
     {/if}
     <PreviewPopups
+      {locale}
       bind:this={popups}
       {project}
       {images}
@@ -342,7 +377,7 @@
       {tagout}
       onpressresult={setPressMark}
       onbatchselect={selectTableRows}
-      pickerNote="一覧から開いた小窓は読むだけです。操作は画面の機器を押して開いた小窓で行います。位置やサイズは保存しません。"
+      pickerNote={m.operator_popup_note({}, { locale })}
     />
   </div>
   {@render overlay?.()}

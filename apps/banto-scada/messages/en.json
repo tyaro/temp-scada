@@ -1,0 +1,22 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "operator_title": "Operator view",
+  "operator_controls": "Operator controls",
+  "operator_missing_name": "Screen not found",
+  "operator_read_only": "Preview (read-only)",
+  "operator_simulated": "Preview (simulated writes)",
+  "operator_alarms": "Alarm list",
+  "operator_exit": "Exit operator view (Esc)",
+  "operator_missing": "There is no screen to display.",
+  "operator_missing_exit": "Please exit the operator view.",
+  "operator_popup_note": "Popups opened from the list are read-only. Operate equipment through popups opened from the screen. Position and size are not saved.",
+  "language_label": "Display language",
+  "fullscreen_enter": "Enter fullscreen",
+  "fullscreen_exit": "Exit fullscreen",
+  "fullscreen_exit_esc": "Exit fullscreen (Esc)",
+  "fullscreen_unavailable": "Fullscreen is unavailable in this browser.",
+  "fullscreen_exit_hint": "Press F11 or Esc to exit fullscreen.",
+  "fullscreen_enter_hint": "Open fullscreen (F11). Press F11 or Esc to return.",
+  "fullscreen_busy": "Switching…",
+  "ui_overlay_close": "Close"
+}

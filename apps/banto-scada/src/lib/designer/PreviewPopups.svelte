@@ -1,4 +1,6 @@
 <script lang="ts">
+  import * as m from "../paraglide/messages.js";
+  import type { DisplayLocale } from "../localization.svelte";
   import type { LiveTrendHost } from "../history/live-trend-state.svelte";
   import { onDestroy, tick, untrack } from "svelte";
   import { Modal, restoreFocus } from "@banto/ui";
@@ -48,10 +50,12 @@
     tagout,
     onpressresult,
     onbatchselect,
+    locale = "ja",
     pickerNote = "プレビュー専用の読取表示です。位置やサイズは保存せず、画面切替・編集復帰・Project読込で閉じます。",
   }: {
     /** 検索の窓の説明文。既定は Editor の表示プレビュー向け（Runtime は運転表示が渡す）。 */
     pickerNote?: string;
+    locale?: DisplayLocale;
     /** 画面の要素から書いた結果（#312 W1b）。`ok` は null、それ以外は印の文。 */
     onpressresult?: (request: PressWriteRequest, text: string | null) => void;
     /** 一括の確認の小窓で全選択・全解除したとき（表の選択を替える、#312 W4d）。 */
@@ -437,6 +441,7 @@
   />
 {/if}
 <Modal
+  messages={{ overlayClose: () => m.ui_overlay_close({}, { locale }) }}
   open={picker}
   title={pickerKind === "screen" ? "画面を小窓で表示確認" : "機器一覧"}
   onclose={() => (picker = false)}
