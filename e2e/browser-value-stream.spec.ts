@@ -30,11 +30,19 @@ test("browser receives changed values over SSE and keeps updating when only SSE 
     value = "initial",
     rejectStream = false,
     offline = false;
-  const access = { username: "operator", operate: false, ack: false };
+  const access = { username: "operator", operate: false, ack: true };
+  const target = { occurrence: "trip-1" };
+  const ackRequests: unknown[] = [];
   const snapshot = () => ({
     instanceId: "instance",
     hasProject: true,
-    overview: { hub: "connected", alarms: null },
+    overview: {
+      hub: "connected",
+      alarms: {
+        engine: "running",
+        rows: [{ name: "Trip", state: "active_unacked", target }],
+      },
+    },
     display: { value },
   });
   const streams = new Set<ServerResponse>();
@@ -50,7 +58,8 @@ test("browser receives changed values over SSE and keeps updating when only SSE 
     }
     let body = "";
     for await (const chunk of req) body += chunk;
-    const { action } = JSON.parse(body);
+    const request = JSON.parse(body);
+    const { action } = request;
     if (offline) {
       res.writeHead(503).end();
       return;
@@ -67,12 +76,18 @@ test("browser receives changed values over SSE and keeps updating when only SSE 
         "data: " +
           JSON.stringify({
             sample,
+            ackAvailable: true,
             full: snapshot(),
             binding: "session",
             access,
           }) +
           "\n\n",
       );
+    } else if (action === "ack") {
+      ackRequests.push(request);
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ result: "accepted" }));
     } else if (action === "project") {
       res.end("project");
     } else {
@@ -81,6 +96,7 @@ test("browser receives changed values over SSE and keeps updating when only SSE 
           ...snapshot(),
           sample,
           state: "registered",
+          ackAvailable: true,
           terminalId: "panel",
           name: "panel",
           binding: "session",
@@ -94,6 +110,36 @@ test("browser receives changed values over SSE and keeps updating when only SSE 
     await page.goto(
       "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/browser",
     );
+    await expect.poll(() => streams.size).toBe(1);
+    const ack = page.getByRole("button", { name: "Trip を ACK" });
+    await page.locator("#view").focus();
+    await page.keyboard.press("Tab");
+    await expect(ack).toBeFocused();
+    for (const hub of ["disconnected", "connected"]) {
+      sample++;
+      for (const stream of streams)
+        stream.write(
+          "data: " +
+            JSON.stringify({
+              base: sample - 1,
+              sample,
+              changes: [
+                [["display", "value"], hub],
+                [["overview", "hub"], hub],
+              ],
+            }) +
+            "\n\n",
+        );
+      await expect(page.locator("#hub")).toHaveText(
+        hub === "connected" ? "Hub 接続中" : "Hub 接続を確認できません",
+      );
+      await expect(ack).toBeFocused();
+    }
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#result")).toContainText("ACK を受け付けました");
+    expect(ackRequests).toEqual([
+      { action: "ack", target, binding: "session" },
+    ]);
     await page.locator("#view").click();
     const reading = page.locator("#canvas");
     await expect(reading).toHaveText("initial");

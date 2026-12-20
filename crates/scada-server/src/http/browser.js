@@ -210,7 +210,17 @@ function monitor({
     (grants.length ? "権限　" + grants.join("・") : "ReadOnly（閲覧のみ）");
   find("#hub").textContent =
     status.hub === "connected" ? "Hub 接続中" : "Hub 接続を確認できません";
-  const alarms = status.alarms;
+  const ackBinding = access.ack && ackAvailable ? binding : null;
+  const key = JSON.stringify([status.alarms, ackBinding]);
+  if (key !== alarmRowsKey) {
+    renderAlarmRows(status.alarms, ackBinding);
+    alarmRowsKey = key;
+  }
+  find("#updated").textContent =
+    "最終受信 " + new Date().toLocaleTimeString("ja-JP");
+}
+let alarmRowsKey;
+function renderAlarmRows(alarms, binding) {
   const rows = find("#rows");
   rows.replaceChildren();
   const states = {
@@ -248,7 +258,7 @@ function monitor({
         .filter(Boolean)
         .join(" ／ "),
     );
-    if (access.ack && ackAvailable && binding && row.target) {
+    if (binding && row.target) {
       const ack = document.createElement("button");
       ack.textContent = "ACK";
       ack.setAttribute("aria-label", row.name + " を ACK");
@@ -257,10 +267,9 @@ function monitor({
     }
     rows.append(item);
   }
-  find("#updated").textContent =
-    "最終受信 " + new Date().toLocaleTimeString("ja-JP");
 }
 function show(text, element) {
+  alarmRowsKey = undefined;
   login.hidden = overview.hidden = true;
   find("h1").textContent = "ブラウザ端末の登録";
   find("#message").textContent = text;

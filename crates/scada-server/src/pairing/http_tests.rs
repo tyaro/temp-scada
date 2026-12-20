@@ -549,14 +549,21 @@ async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
         data["access"],
         json!({"username":null,"operate":true,"ack":true})
     );
-    assert!(data["overview"].is_object());
-    assert!(
-        core.install_browser_operations("a".repeat(64), |op, cmd, _| async move {
-            assert!(matches!(cmd, crate::BrowserCommand::Write));
-            Some(json!(op.record_name()))
-        })
-    );
     let cookies = format!("{device}; {new_session}");
+    use crate::ack_access::{Account, Check, Issuer};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct TestIssuer(AtomicBool);
+    impl Issuer for TestIssuer {
+        fn runtime_ack_enabled(&self) -> bool {
+            self.0.load(Ordering::Relaxed)
+        }
+        fn login<'a>(&'a self, _: &'a str, _: &'a str) -> Check<'a, std::sync::Arc<dyn Account>> {
+            unreachable!("this terminal operates without personal login")
+        }
+    }
+    let issuer = std::sync::Arc::new(TestIssuer(AtomicBool::new(true)));
+    core.enable_scada_ack(issuer.clone(), Default::default())
+        .unwrap();
     let mut stream = call(subscribe.clone(), &cookies).send().await.unwrap();
     assert_eq!(stream.headers()["content-type"], "text/event-stream");
     let chunk = stream.chunk().await.unwrap().unwrap();
@@ -577,6 +584,38 @@ async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
     );
     assert_eq!(polled["sample"], packet["sample"]);
     assert_eq!(polled["instanceId"], packet["full"]["instanceId"]);
+    assert_eq!(packet["ackAvailable"], true);
+    assert!(packet["operationDigest"].is_null());
+    assert!(data["overview"].is_object());
+    assert!(
+        core.install_browser_operations("a".repeat(64), |op, cmd, _| async move {
+            assert!(matches!(cmd, crate::BrowserCommand::Write));
+            Some(json!(op.record_name()))
+        })
+    );
+    let read_packet = |chunk: &[u8]| -> Value {
+        let text = std::str::from_utf8(chunk).unwrap().trim();
+        serde_json::from_str(text.strip_prefix("data:").unwrap().trim()).unwrap()
+    };
+    let changed = read_packet(
+        &tokio::time::timeout(std::time::Duration::from_secs(7), stream.chunk())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+    );
+    assert_eq!(changed["sample"], packet["sample"]);
+    assert_eq!(changed["operationDigest"], "a".repeat(64));
+    issuer.0.store(false, Ordering::Relaxed);
+    let changed = read_packet(
+        &tokio::time::timeout(std::time::Duration::from_secs(7), stream.chunk())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+    );
+    assert_eq!(changed["sample"], packet["sample"]);
+    assert_eq!(changed["ackAvailable"], false);
     let mut write = json!({"action":"operation","binding":"stale","command":"write","request":{}});
     assert_eq!(
         call(write.clone(), &cookies).send().await.unwrap().status(),

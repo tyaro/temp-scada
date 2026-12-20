@@ -72,6 +72,15 @@ async fn verify(
     Ok(Some((person, identity)))
 }
 
+fn display_controls(shared: &Shared, operate: bool) -> (Option<&str>, bool) {
+    let digest = shared
+        .browser_view
+        .get()
+        .and_then(|view| view.operations.get())
+        .filter(|_| operate)
+        .map(|ops| ops.digest.as_str());
+    (digest, shared.ack_access.runtime_enabled())
+}
 fn permissions(user: &Identity) -> (bool, bool) {
     let privileged = matches!(user.role.as_str(), "admin" | "editor");
     (privileged || user.operate, privileged || user.alarm_ack)
@@ -412,15 +421,10 @@ pub(super) async fn respond(
         }
     };
     if answer.get("access").is_some() {
-        answer["ackAvailable"] = json!(shared.ack_access.runtime_enabled());
-        if answer["access"]["operate"] == true {
-            if let Some(operations) = shared
-                .browser_view
-                .get()
-                .and_then(|view| view.operations.get())
-            {
-                answer["operationDigest"] = json!(operations.digest);
-            }
+        let (digest, ack) = display_controls(&shared, answer["access"]["operate"] == true);
+        answer["ackAvailable"] = json!(ack);
+        if let Some(digest) = digest {
+            answer["operationDigest"] = json!(digest);
         }
         answer["binding"] = json!(binding);
     }
@@ -463,6 +467,7 @@ pub(super) async fn respond(
             let mut interval = tokio::time::interval(shared.browser_samples.period);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut sent = 0;
+            let mut sent_controls = None;
             let mut heartbeat = Instant::now();
             let mut verified_at = Instant::now();
             loop {
@@ -489,14 +494,16 @@ pub(super) async fn respond(
                 if current().is_err() {
                     break;
                 }
-                let event = if sent != frame.number {
-                    if sent != 0 && sent + 1 == frame.number && frame.changes.is_some() {
+                let controls = display_controls(&shared, answer["access"]["operate"] == true);
+                let controls_changed = sent_controls != Some(controls);
+                let event = if controls_changed || sent != frame.number {
+                    if !controls_changed && sent + 1 == frame.number && frame.changes.is_some() {
                         json!({"sample":frame.number,"base":sent,"changes":frame.changes})
                     } else {
                         json!({
                             "sample":frame.number, "full":frame.data, "binding":binding,
-                            "access":answer["access"], "operationDigest":answer["operationDigest"],
-                            "ackAvailable":answer["ackAvailable"]
+                            "access":answer["access"], "operationDigest":controls.0,
+                            "ackAvailable":controls.1
                         })
                     }
                 } else if heartbeat.elapsed() >= Duration::from_secs(2) {
@@ -504,6 +511,7 @@ pub(super) async fn respond(
                 } else {
                     continue;
                 };
+                sent_controls = Some(controls);
                 sent = frame.number;
                 heartbeat = Instant::now();
                 yield Ok::<_, std::convert::Infallible>(axum::response::sse::Event::default().data(event.to_string()));
