@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod projection;
 mod records;
 pub(crate) mod retention;
 pub use retention::GenerationLease;

@@ -31,7 +31,12 @@ fn paused_cleaner() {
 
 #[tokio::test]
 async fn retirement_age_leases_and_interrupted_cleanup_preserve_recovery() {
-    let (f, req, _, _) = completed_day(200);
+    exercise_cleanup(false).await;
+    exercise_cleanup(true).await;
+}
+
+async fn exercise_cleanup(segmented: bool) {
+    let (f, req) = completed_day(200, segmented.then_some("pm"));
     let scope = f.stage.join("namespace");
     let parent = scope.join("19700102-0");
     let prepare = || seal::prepare(&f.source, &f.stage, &parent, req.clone(), "desired:1");
@@ -94,8 +99,15 @@ async fn retirement_age_leases_and_interrupted_cleanup_preserve_recovery() {
     drop(first);
     check(due - 1).unwrap();
     check(due).unwrap();
+    let data_dir = |dir: &Path| {
+        if segmented {
+            c::day_part_dir(&dir.join("parts"), 0)
+        } else {
+            dir.to_owned()
+        }
+    };
     assert_eq!(
-        c::read_day(reading.path(), req.date)
+        c::read_day(&data_dir(reading.path()), req.date)
             .await
             .unwrap()
             .commit_limit,
@@ -114,11 +126,15 @@ async fn retirement_age_leases_and_interrupted_cleanup_preserve_recovery() {
     fs::create_dir(&unknown).unwrap();
     let filename = "19700102-001.sqlite3";
     // If the fallback no longer matches its sealed bytes, keep every older copy.
-    let backup = fs::read(previous.path().join(filename)).unwrap();
-    fs::write(previous.path().join(filename), b"incomplete recovery file").unwrap();
+    let backup = fs::read(data_dir(previous.path()).join(filename)).unwrap();
+    fs::write(
+        data_dir(previous.path()).join(filename),
+        b"incomplete recovery file",
+    )
+    .unwrap();
     assert!(check(due).is_err());
     assert!(first_dir.is_dir());
-    fs::write(previous.path().join(filename), backup).unwrap();
+    fs::write(data_dir(previous.path()).join(filename), backup).unwrap();
     fs::write(first_dir.join("unrecognized"), []).unwrap();
     check(due).unwrap();
     assert!(first_dir.is_dir());
@@ -161,7 +177,9 @@ async fn retirement_age_leases_and_interrupted_cleanup_preserve_recovery() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(!previous_path.exists());
-    assert_eq!(fs::read_dir(&quarantine).unwrap().count(), 2);
+    if !segmented {
+        assert_eq!(fs::read_dir(&quarantine).unwrap().count(), 2);
+    }
     assert!(prepare().await.is_err());
     child.kill().unwrap();
     child.wait().unwrap();
@@ -198,7 +216,7 @@ async fn retirement_age_leases_and_interrupted_cleanup_preserve_recovery() {
 
 #[tokio::test]
 async fn wall_clock_jumps_and_restarts_do_not_age_an_unleased_generation() {
-    let (f, req, _, _) = completed_day(200);
+    let (f, req) = completed_day(200, None);
     let parent = f.stage.join("clock-test");
     let publish = || async {
         let pending = seal::prepare(&f.source, &f.stage, &parent, req.clone(), "desired:1")

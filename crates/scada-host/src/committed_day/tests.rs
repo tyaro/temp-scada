@@ -287,14 +287,11 @@ async fn sealed_sessions_publish_one_generation_with_its_resume_position() {
     exercise_midnight_boundary(500).await;
 }
 
-fn completed_day(overnight_end_ms: i64) -> (Fixture, Request, Vec<Mapping>, PlanRef) {
+fn completed_day(overnight_end_ms: i64, change_at: Option<&str>) -> (Fixture, Request) {
     use h::evidence::ClockStamp;
     let mut f = Fixture::new();
     let mut req = Fixture::request();
-    let mut db = f.db();
-    let tx = db.transaction().unwrap();
-    let mappings = snapshot(&tx, &req).unwrap().0.mappings;
-    tx.commit().unwrap();
+    let db = f.db();
     let close = |at_ms| ClockStamp {
         clock_epoch: "clock".into(),
         at_ms,
@@ -310,8 +307,9 @@ fn completed_day(overnight_end_ms: i64) -> (Fixture, Request, Vec<Mapping>, Plan
         )
         .unwrap();
     let spec: SessionSpec = serde_json::from_str(&spec).unwrap();
-    let plan = register_day_plan(&mut f.writer, spec);
+    register_day_plan(&mut f.writer, spec.clone(), 1);
     req.mapping_version = 1;
+    let mut revision = 1;
     for (id, start, end) in [
         ("overnight", base - 500, base + overnight_end_ms),
         ("am", base + overnight_end_ms, base + 43_200_000),
@@ -319,12 +317,26 @@ fn completed_day(overnight_end_ms: i64) -> (Fixture, Request, Vec<Mapping>, Plan
     ] {
         let control =
             h::query::QueryControl::with_timeout(std::time::Duration::from_secs(10)).unwrap();
+        if Some(id) == change_at {
+            let mut afternoon = spec.clone();
+            for member in &mut afternoon.members {
+                member.period_ms = 2000;
+                member.segment_id = "seg2".into();
+                if member.series_id == "b" {
+                    member.series_id = "c".into();
+                    member.incarnation_id = "life-c".into();
+                    member.external_name = "Plant.c".into();
+                }
+            }
+            register_day_plan(&mut f.writer, afternoon, 2);
+            revision = 2;
+        }
         f.writer
             .activate_recording_plan(
                 &h::recording_plan::ActivateRecordingPlanRequest {
                     activation_id: format!("start-{id}"),
-                    expected_applied_revision: 1,
-                    expected_mapping_revision: 1,
+                    expected_applied_revision: revision,
+                    expected_mapping_revision: revision,
                     expected_retention_applied_revision: 1,
                     session_id: id.into(),
                     start: ClockStamp {
@@ -338,14 +350,17 @@ fn completed_day(overnight_end_ms: i64) -> (Fixture, Request, Vec<Mapping>, Plan
         let mut sample = tick(1, start);
         sample.session_id = id.into();
         sample.clock_epoch = id.into();
+        if revision == 2 {
+            sample.observations[1].series_id = "c".into();
+        }
         f.writer.append_tick(sample).unwrap();
-        if start + 1000 < end {
+        if start + 1000 * (revision as i64) < end {
             f.writer
                 .record_gap(GapEvidence {
                     session_id: id.into(),
                     gap_id: "loss".into(),
                     clock_epoch: id.into(),
-                    from_ms: start + 1000,
+                    from_ms: start + 1000 * (revision as i64),
                     to_ms: end,
                     observed_at_ms: end,
                     reason: GapReason::StorageLoss,
@@ -362,12 +377,12 @@ fn completed_day(overnight_end_ms: i64) -> (Fixture, Request, Vec<Mapping>, Plan
             )
             .unwrap();
     }
-    (f, req, mappings, plan)
+    (f, req)
 }
 
 async fn exercise_midnight_boundary(overnight_end_ms: i64) {
     use h::evidence::ClockStamp;
-    let (mut f, mut req, mappings, plan) = completed_day(overnight_end_ms);
+    let (mut f, mut req) = completed_day(overnight_end_ms, None);
     let base = 86_400_000;
     let mut db = f.db();
     // Moving the overnight end past its next slot makes the missing 00:00:00.500
@@ -385,7 +400,7 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
         )
         .unwrap();
         assert_eq!(
-            seal::collect(&tx, &mut req, &plan, &mappings)
+            projection::project_segments(&tx, &mut req, "desired:1")
                 .unwrap_err()
                 .to_string(),
             "scheduled sample without observation or explicit gap"
@@ -401,7 +416,10 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
         let mut req = Fixture::request();
         req.date = LocalDate::from_epoch_ms(base, 0);
         req.mapping_version = 1;
-        let (day, expected) = seal::collect(&tx, &mut req, &plan, &mappings).unwrap();
+        let (day, expected) = projection::project_segments(&tx, &mut req, "desired:1")
+            .unwrap()
+            .pop()
+            .unwrap();
         assert_eq!(day.session_members.len(), 6);
         assert_eq!(day.gaps.len(), 4);
         assert_eq!(day.observations.len(), 4);
@@ -704,7 +722,7 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
     assert!(second.publish(&owner, |write| write()).is_err());
     assert_eq!(fs::read(pointer).unwrap(), saved);
     let tx = db.transaction().unwrap();
-    assert!(seal::collect(&tx, &mut req, &plan, &mappings).is_err());
+    assert!(projection::project_segments(&tx, &mut req, "desired:1").is_err());
     drop(tx);
     drop(db);
     f.finish();
@@ -800,7 +818,7 @@ async fn verify_resume_bindings(
     .is_err());
 }
 
-fn register_day_plan(writer: &mut SqliteStore, spec: SessionSpec) -> PlanRef {
+fn register_day_plan(writer: &mut SqliteStore, spec: SessionSpec, revision: u64) {
     use h::recording_plan::*;
     use h::retention::{
         application::{PolicyApplyRequest, PolicyPreparationRequest},
@@ -816,13 +834,13 @@ fn register_day_plan(writer: &mut SqliteStore, spec: SessionSpec) -> PlanRef {
             identity,
         })
         .collect::<Vec<_>>();
-    let desired = serde_json::json!({"version":1,"kind":"recordingPlan","planId":"desired:1","revision":1,"enabled":true,
-        "group":{"groupId":"group:1","hubRef":"hub:1","periodMs":1000,"members":members.iter().map(|m|serde_json::json!({"memberId":m.member_id,"externalName":m.identity.external_name,"valueType":m.identity.value_type})).collect::<Vec<_>>()}});
+    let desired = serde_json::json!({"version":1,"kind":"recordingPlan","planId":"desired:1","revision":revision,"enabled":true,
+        "group":{"groupId":"group:1","hubRef":"hub:1","periodMs":members[0].identity.period_ms,"members":members.iter().map(|m|serde_json::json!({"memberId":m.member_id,"externalName":m.identity.external_name,"valueType":m.identity.value_type})).collect::<Vec<_>>()}});
     writer
         .register_recording_mapping(
             &RegisterMappingRequest {
-                request_id: "register".into(),
-                expected_mapping_revision: None,
+                request_id: format!("register-{revision}"),
+                expected_mapping_revision: (revision > 1).then_some(revision - 1),
                 mapping: RecordingMapping {
                     hub_ref: "hub:1".into(),
                     hub_instance_id: "hub".into(),
@@ -832,51 +850,52 @@ fn register_day_plan(writer: &mut SqliteStore, spec: SessionSpec) -> PlanRef {
             &control,
         )
         .unwrap();
-    let policy = RetentionClockPolicy {
-        policy_id: "retain".into(),
-        revision: 1,
-        cutoff_rule: CutoffRule::Elapsed {
-            retain_for_ms: 1000,
-        },
-        tolerance_ms: 10,
-        max_observation_gap_ms: 1000,
-        max_cutoff_advance_ms: 500,
-        initial_cutoff_ceiling_ms: Some(2000),
-    };
-    let preview = writer
-        .preview_retention_policy_application(
-            &PolicyPreparationRequest {
-                proposed_policy: policy.clone(),
-                reference_wall_ms: 3000,
+    if revision == 1 {
+        let policy = RetentionClockPolicy {
+            policy_id: "retain".into(),
+            revision: 1,
+            cutoff_rule: CutoffRule::Elapsed {
+                retain_for_ms: 1000,
             },
-            &control,
-        )
-        .unwrap();
-    writer
-        .apply_retention_policy(
-            &PolicyApplyRequest {
-                request_id: "retention".into(),
-                expected_applied_revision: None,
-                expected_preview_snapshot_commit: preview.snapshot_commit,
-                reference_wall_ms: 3000,
-                proposed_policy: policy,
-            },
-            &control,
-        )
-        .unwrap();
+            tolerance_ms: 10,
+            max_observation_gap_ms: 1000,
+            max_cutoff_advance_ms: 500,
+            initial_cutoff_ceiling_ms: Some(2000),
+        };
+        let preview = writer
+            .preview_retention_policy_application(
+                &PolicyPreparationRequest {
+                    proposed_policy: policy.clone(),
+                    reference_wall_ms: 3000,
+                },
+                &control,
+            )
+            .unwrap();
+        writer
+            .apply_retention_policy(
+                &PolicyApplyRequest {
+                    request_id: "retention".into(),
+                    expected_applied_revision: None,
+                    expected_preview_snapshot_commit: preview.snapshot_commit,
+                    reference_wall_ms: 3000,
+                    proposed_policy: policy,
+                },
+                &control,
+            )
+            .unwrap();
+    }
     writer
         .apply_recording_plan(
             &ApplyRecordingPlanRequest {
-                request_id: "apply".into(),
-                expected_applied_revision: None,
+                request_id: format!("apply-{revision}"),
+                expected_applied_revision: (revision > 1).then_some(revision - 1),
                 desired,
-                expected_mapping_revision: Some(1),
+                expected_mapping_revision: Some(revision),
                 expected_retention_applied_revision: Some(1),
             },
             &control,
         )
-        .unwrap()
-        .plan
+        .unwrap();
 }
 
 #[test]
@@ -938,4 +957,160 @@ async fn check_seal_at_same_watermark(
             .is_err()
     );
     fs::write(dir.join("publication.json"), saved).unwrap();
+}
+
+#[test]
+fn historical_activations_partition_a_changed_plan_and_mapping() {
+    let (f, mut req) = completed_day(200, Some("pm"));
+    let mut db = f.db();
+    let tx = db.transaction().unwrap();
+    let segments = projection::project_segments(&tx, &mut req, "desired:1").unwrap();
+    assert_eq!(segments.len(), 2);
+    let noon = 86_400_000 + 43_200_000;
+    for (index, (day, expected)) in segments.iter().enumerate() {
+        assert_eq!(*day, expected.day);
+        assert_eq!(day.mapping_version, index as u64 + 1);
+        assert_eq!(day.mappings[0].period_ms, 1000 * (index as u32 + 1));
+    }
+    let (morning, evidence) = &segments[0];
+    assert_eq!(evidence.windows.len(), 2);
+    assert_eq!(morning.mappings[1].series_id, "b");
+    assert!(morning
+        .observations
+        .iter()
+        .all(|row| row.sample_time_ms < noon));
+    let (afternoon, evidence) = &segments[1];
+    assert_eq!(evidence.windows[0].start_ms, noon);
+    assert_eq!(afternoon.mappings[1].series_id, "c");
+    assert_eq!(afternoon.observations.len(), 2);
+    assert!(afternoon
+        .observations
+        .iter()
+        .all(|row| row.sample_time_ms == noon));
+    assert_eq!(afternoon.gaps.len(), 2);
+    tx.execute_batch("SAVEPOINT original_mapping").unwrap();
+    tx.execute("UPDATE recording_mapping_revisions SET request_json=(SELECT request_json FROM recording_mapping_revisions WHERE mapping_revision=2) WHERE mapping_revision=1",[]).unwrap();
+    assert!(projection::project_segments(&tx, &mut req, "desired:1").is_err());
+    tx.execute_batch("ROLLBACK TO original_mapping; RELEASE original_mapping")
+        .unwrap();
+    tx.execute(
+        "DELETE FROM recording_activations WHERE session_id='am'",
+        [],
+    )
+    .unwrap();
+    assert!(projection::project_segments(&tx, &mut req, "desired:1").is_err());
+    drop(tx);
+    drop(db);
+    f.finish();
+}
+
+#[tokio::test]
+async fn intraday_publication_reopens_all_parts_and_preserves_old_pointer_on_failure() {
+    let (f, req) = completed_day(200, Some("pm"));
+    let parent = f.stage.join("day");
+    let owner = serde_json::json!({"ownerEpoch":1});
+    let prepare = || seal::prepare(&f.source, &f.stage, &parent, req.clone(), "desired:1");
+    let resume = || {
+        seal::resume(
+            &f.source,
+            &parent,
+            req.clone(),
+            "desired:1",
+            &owner,
+            |check| check(),
+        )
+    };
+    let lease = prepare()
+        .await
+        .unwrap()
+        .publish(&owner, |write| write())
+        .unwrap();
+    let root = lease.path().join("parts");
+    let morning = c::day_part_dir(&root, 0);
+    let afternoon = c::day_part_dir(&root, 1);
+    let first = c::read_day(&morning, req.date).await.unwrap();
+    let second = c::read_day(&afternoon, req.date).await.unwrap();
+    assert_eq!(first.to_ms, second.from_ms);
+    assert_ne!(first.plan_version, second.plan_version);
+    assert_ne!(first.mapping_version, second.mapping_version);
+    let (reader, watermark) = resume().await.unwrap().unwrap();
+    assert_eq!(watermark, first.commit_limit);
+    assert_eq!(reader.path(), lease.path());
+    let file = format!("{}-001.sqlite3", req.date.to_yyyymmdd());
+    let data = fs::read(afternoon.join(&file)).unwrap();
+    fs::copy(morning.join(&file), afternoon.join(&file)).unwrap();
+    assert!(resume().await.is_err());
+    fs::write(afternoon.join(&file), data).unwrap();
+    let candidate = prepare().await.unwrap();
+    let saved = fs::read(parent.join("published.json")).unwrap();
+    let db = f.db();
+    db.execute(
+        "UPDATE session_evidence SET start_ms=start_ms+1 WHERE session_id='pm'",
+        [],
+    )
+    .unwrap();
+    assert!(candidate.publish(&owner, |write| write()).is_err());
+    assert!(prepare().await.is_err());
+    db.execute(
+        "UPDATE session_evidence SET start_ms=start_ms-2 WHERE session_id='pm'",
+        [],
+    )
+    .unwrap();
+    assert!(prepare().await.is_err());
+    db.execute(
+        "UPDATE session_evidence SET start_ms=start_ms+1 WHERE session_id='pm'",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "DELETE FROM observations WHERE session_id='pm' AND series_id='c'",
+        [],
+    )
+    .unwrap();
+    assert!(prepare().await.is_err());
+    assert!(resume().await.is_err());
+    assert_eq!(fs::read(parent.join("published.json")).unwrap(), saved);
+    drop((reader, lease, db));
+    f.finish();
+}
+
+#[tokio::test]
+async fn first_revision_can_end_before_its_first_sample_of_the_day() {
+    let (f, req) = completed_day(500, Some("am"));
+    let parent = f.stage.join("day");
+    let owner = serde_json::json!({"ownerEpoch":1});
+    let published = seal::prepare(&f.source, &f.stage, &parent, req.clone(), "desired:1")
+        .await
+        .unwrap()
+        .publish(&owner, |write| write())
+        .unwrap();
+    let first = c::read_day(
+        &c::day_part_dir(&published.path().join("parts"), 0),
+        req.date,
+    )
+    .await
+    .unwrap();
+    assert_eq!(first.to_ms - first.from_ms, 500);
+    assert_eq!(first.session_members.len(), 2);
+    assert!(first.observations.is_empty() && first.gaps.is_empty());
+    let second = c::read_day(
+        &c::day_part_dir(&published.path().join("parts"), 1),
+        req.date,
+    )
+    .await
+    .unwrap();
+    assert_eq!(second.from_ms, first.to_ms);
+    assert!(second
+        .observations
+        .iter()
+        .any(|o| o.sample_time_ms == first.to_ms));
+    let (reader, n) = seal::resume(&f.source, &parent, req, "desired:1", &owner, |check| {
+        check()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(n, first.commit_limit);
+    drop((published, reader));
+    f.finish();
 }
