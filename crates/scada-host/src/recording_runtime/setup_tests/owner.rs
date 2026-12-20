@@ -474,6 +474,23 @@ async fn rebinding_blocks_day_publication_by_the_previous_owner() {
     let o = owned().await;
     let before = o.gate.slot().unwrap();
     let day = banto_tstore::LocalDate::from_epoch_ms(0, 0);
+    let schedule = |project_id: &str| {
+        crate::committed_day::schedule::Schedule::parse(
+        &json!({"projectId":project_id, "planId":o.project.recording_plan_id().unwrap(), "firstDay":"19700101","utcOffsetMinutes":0}).to_string()
+    ).unwrap()
+    };
+    assert!(o
+        .runtime
+        .check_scheduled_day(&o.gate, &schedule("another-project"), day)
+        .await
+        .is_err());
+    assert!(!o.dir.0.join("committed-days").exists());
+    let held = o
+        .runtime
+        .check_scheduled_day(&o.gate, &schedule(o.project.id()), day)
+        .await
+        .unwrap_err();
+    assert_eq!(held.to_string(), "day is incomplete");
     let missing = o
         .runtime
         .seal_committed_day(&o.gate, &o.project, day, 0)

@@ -286,6 +286,8 @@ struct Ready {
     /// start, so run display IDs are never reused within one context.
     context_id: String,
     catalog: std::sync::Mutex<Option<HistoryCatalog>>,
+    #[cfg(feature = "committed-day")]
+    scheduled_owner_plan: std::sync::Mutex<Option<(crate::recording_gate::Installed, String)>>,
     history: Mutex<HistoryHost>,
     cancels: std::sync::Mutex<CancelBook>,
     /// The Supervisor that owns the store's writer. `None` while it is lent
@@ -392,7 +394,7 @@ impl RecordingRuntime {
         let plan = project
             .recording_plan_id()
             .ok_or("project has no recording plan")?;
-        let parent = self.committed_day_parent(project, date, utc_offset_ms)?;
+        let parent = self.committed_day_parent(project.id(), plan, date, utc_offset_ms)?;
         let request = Request {
             identity: ready.identity.store_identity(),
             session_id: String::new(),
@@ -418,26 +420,80 @@ impl RecordingRuntime {
     #[cfg(feature = "committed-day")]
     fn committed_day_parent(
         &self,
-        project: &Project,
+        project_id: &str,
+        plan: &str,
         date: banto_tstore::LocalDate,
         utc_offset_ms: i64,
     ) -> crate::committed_day::Result<PathBuf> {
         use sha2::{Digest, Sha256};
         let ready = self.state.as_ref().map_err(|reason| *reason)?;
         let namespace = serde_json::to_vec(&(
-            project.id(),
+            project_id,
             &ready.identity.historian_namespace,
             &ready.identity.store_id,
             &ready.identity.deployment_id,
-            project
-                .recording_plan_id()
-                .ok_or("project has no recording plan")?,
+            plan,
         ))?;
         Ok(ready
             .data_dir
             .join("committed-days")
             .join(format!("{:x}", Sha256::digest(namespace)))
             .join(format!("{}-{utc_offset_ms}", date.to_yyyymmdd())))
+    }
+
+    /// One automatic check for the explicitly configured project and applied plan.
+    #[cfg(feature = "committed-day")]
+    pub async fn check_scheduled_day(
+        &self,
+        gate: &crate::recording_gate::RecordingGate,
+        schedule: &crate::committed_day::schedule::Schedule,
+        date: banto_tstore::LocalDate,
+    ) -> crate::committed_day::Result<()> {
+        let ready = self.state.as_ref().map_err(|reason| *reason)?;
+        let owner = gate.slot()?;
+        {
+            let binding = lock(&ready.scheduled_owner_plan);
+            let (installed, plan) = binding.as_ref().ok_or("no installed recording plan")?;
+            if installed != &owner
+                || plan != schedule.plan_id()
+                || owner.scope["context"]["target"]["projectId"].as_str()
+                    != Some(schedule.project_id())
+            {
+                return Err("installed owner does not match scheduled project and plan".into());
+            }
+        }
+        let offset = schedule.utc_offset_ms();
+        let root = ready.data_dir.join("committed-days");
+        let parent =
+            self.committed_day_parent(schedule.project_id(), schedule.plan_id(), date, offset)?;
+        let day = crate::committed_day::seal::AutomaticDay {
+            store: &ready.data_dir.join(STORE_DIR),
+            root: &root,
+            parent: &parent,
+            plan: schedule.plan_id(),
+            owner: &owner.scope,
+            request: crate::committed_day::Request {
+                identity: ready.identity.store_identity(),
+                session_id: String::new(),
+                date,
+                utc_offset_ms: offset,
+                mapping_version: 0,
+                owner_generation: owner.generation,
+            },
+        };
+        day.check(
+            |verify| {
+                gate.publish_if_installed(&owner, || {
+                    crate::recording_epoch::with_current(&ready.data_dir, &owner.scope, verify)
+                })
+            },
+            |write| {
+                gate.publish_if_installed(&owner, || {
+                    crate::recording_epoch::with_current(&ready.data_dir, &owner.scope, write)
+                })
+            },
+        )
+        .await
     }
 
     /// Recover the verified artifact and the source watermark for this specific day.
@@ -454,10 +510,10 @@ impl RecordingRuntime {
         if owner.scope["context"]["target"] != self.management_context(project)? {
             return Err("recording owner belongs to a different project".into());
         }
-        let parent = self.committed_day_parent(project, date, utc_offset_ms)?;
         let plan = project
             .recording_plan_id()
             .ok_or("project has no recording plan")?;
+        let parent = self.committed_day_parent(project.id(), plan, date, utc_offset_ms)?;
         let request = crate::committed_day::Request {
             identity: ready.identity.store_identity(),
             session_id: String::new(),
@@ -1000,6 +1056,8 @@ fn open_locked(data_dir: &Path, deployment_id: &str) -> Result<Ready, &'static s
         lent: std::sync::Mutex::default(),
         identity,
         catalog: std::sync::Mutex::new(catalog),
+        #[cfg(feature = "committed-day")]
+        scheduled_owner_plan: Default::default(),
         history: Mutex::new(HistoryHost::new(reader)),
         cancels: std::sync::Mutex::default(),
         context_id: format!("host:{}", uuid::Uuid::new_v4()),

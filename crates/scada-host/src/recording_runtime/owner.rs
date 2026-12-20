@@ -128,6 +128,12 @@ impl RecordingRuntime {
             Ok((root, issuer, scope)) => match gate.install(phase, root, issuer, scope) {
                 Ok(installed) => {
                     *lock(&ready.lent) = Some(watch);
+                    #[cfg(feature = "committed-day")]
+                    {
+                        *lock(&ready.scheduled_owner_plan) = project
+                            .recording_plan_id()
+                            .map(|plan| (installed.clone(), plan.to_owned()));
+                    }
                     Ok(installed.generation)
                 }
                 Err(refused) => {

@@ -8,6 +8,8 @@ mod buzzer;
 mod close;
 mod connection_admin;
 mod control;
+#[cfg(feature = "committed-day")]
+mod day_schedule;
 mod discover;
 mod firewall;
 mod history;
@@ -890,6 +892,8 @@ fn run_desktop(
             app.manage(alarm);
             app.manage(recording_runtime);
             app.manage(recording);
+            #[cfg(feature = "committed-day")]
+            day_schedule::start(app.handle());
             let mode = app.state::<AppMode>();
             // Runtime reads its Project once, here (design §6).
             let startup = runtime::StartupProject::load(&mode);
@@ -973,6 +977,10 @@ fn on_exit<R: Runtime>() -> impl FnMut(&AppHandle<R>, RunEvent) {
         match state.compare_exchange(RUNNING, STOPPING, Ordering::SeqCst, Ordering::SeqCst) {
             Ok(_) => {
                 api.prevent_exit();
+                #[cfg(feature = "committed-day")]
+                if let Some(worker) = app.try_state::<day_schedule::Worker>() {
+                    worker.request_stop();
+                }
                 app.state::<close::CloseGuard>().begin_exit();
                 app.state::<NativeHost>()
                     .exiting
@@ -980,6 +988,10 @@ fn on_exit<R: Runtime>() -> impl FnMut(&AppHandle<R>, RunEvent) {
                 let app = app.clone();
                 let state = state.clone();
                 tauri::async_runtime::spawn(async move {
+                    #[cfg(feature = "committed-day")]
+                    if let Some(worker) = app.try_state::<day_schedule::Worker>() {
+                        worker.join().await;
+                    }
                     control::exit(&app).await;
                     let host = app.state::<NativeHost>();
                     let _alarm_operation = host.alarm_operation.lock().await;

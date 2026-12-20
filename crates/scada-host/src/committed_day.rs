@@ -10,11 +10,13 @@ use std::{
 };
 
 mod records;
+pub mod schedule;
 pub(crate) mod seal;
 #[cfg(test)]
 mod tests;
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
+#[derive(Clone)]
 pub struct Request {
     pub identity: StoreIdentity,
     pub session_id: String,

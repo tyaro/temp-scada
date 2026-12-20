@@ -409,6 +409,51 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
     let pointer = f.stage.join("published.json");
     assert!(!pointer.exists());
     let owner = serde_json::json!({"ownerEpoch":1});
+    let auto_parent = f.stage.join("automatic");
+    let automatic = seal::AutomaticDay {
+        store: &f.source,
+        root: &f.stage,
+        parent: &auto_parent,
+        plan: "desired:1",
+        owner: &owner,
+        request: req.clone(),
+    };
+    let writer = crate::durable::open_lock_file(&f.stage, "writer.lock").unwrap();
+    writer.try_lock().unwrap();
+    let check = || automatic.check(|verify| verify(), |write| write());
+    assert!(check().await.is_err());
+    assert!(!auto_parent.exists());
+    drop(writer);
+    // Run the startup scan against the real database and the private generation store.
+    let scheduler = schedule::Schedule::parse(
+        r#"{"projectId":"p","planId":"desired:1","firstDay":"19700102","utcOffsetMinutes":0}"#,
+    )
+    .unwrap();
+    let startup = || async {
+        let (stop, rx) = tokio::sync::watch::channel(false);
+        scheduler
+            .run_with_clock(
+                rx,
+                || 2 * base,
+                |date| {
+                    let stop = stop.clone();
+                    async move {
+                        assert_eq!(date, req.date);
+                        check().await.unwrap();
+                        stop.send_replace(true);
+                        Ok(())
+                    }
+                },
+            )
+            .await;
+    };
+    startup().await;
+    let auto_pointer = auto_parent.join("published.json");
+    let auto_position = fs::read(&auto_pointer).unwrap();
+    let files = fs::read_dir(&auto_parent).unwrap().count();
+    startup().await;
+    assert_eq!(fs::read(&auto_pointer).unwrap(), auto_position);
+    assert_eq!(fs::read_dir(&auto_parent).unwrap().count(), files);
     let dir = first.publish(&owner, |write| write()).unwrap();
     assert_eq!(c::read_day(&dir, req.date).await.unwrap(), e.day);
     let saved = fs::read(&pointer).unwrap();
@@ -435,6 +480,8 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
     )
     .unwrap();
     let mut shifted = Fixture::request();
+    assert!(check().await.is_err());
+    assert_eq!(fs::read(&auto_pointer).unwrap(), auto_position);
     shifted.date = req.date;
     assert!(seal::resume(
         &f.source,

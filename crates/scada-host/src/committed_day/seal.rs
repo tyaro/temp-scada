@@ -238,6 +238,51 @@ pub(crate) async fn prepare(
     .await?
 }
 
+pub(crate) struct AutomaticDay<'a> {
+    pub store: &'a Path,
+    pub root: &'a Path,
+    pub parent: &'a Path,
+    pub plan: &'a str,
+    pub owner: &'a serde_json::Value,
+    pub request: Request,
+}
+
+impl AutomaticDay<'_> {
+    pub(crate) async fn check(
+        &self,
+        verify: impl FnOnce(&mut dyn FnMut() -> Result<()>) -> Result<()>,
+        write: impl FnOnce(&mut dyn FnMut() -> Result<PathBuf>) -> Result<PathBuf>,
+    ) -> Result<()> {
+        if resume(
+            self.store,
+            self.parent,
+            self.request.clone(),
+            self.plan,
+            self.owner,
+            verify,
+        )
+        .await?
+        .is_some()
+        {
+            return Ok(());
+        }
+        let candidate = prepare(
+            self.store,
+            self.root,
+            self.parent,
+            self.request.clone(),
+            self.plan,
+        )
+        .await?;
+        // A competing owner could have published between resume and the writer lock.
+        if candidate.candidate.predecessor.is_some() {
+            return Err("day already published; retry verification".into());
+        }
+        candidate.publish(self.owner, write)?;
+        Ok(())
+    }
+}
+
 fn read_snapshot(
     store: &Path,
     request: &mut Request,
