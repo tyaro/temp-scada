@@ -24,7 +24,7 @@ fn paused_cleaner() {
         root,
         &day,
         LocalDate::from_epoch_ms(86_400_000, 0),
-        u64::MAX,
+        retention::ClockSample::now,
     )
     .unwrap();
 }
@@ -79,9 +79,20 @@ async fn retirement_age_leases_and_interrupted_cleanup_preserve_recovery() {
     let original = fs::read(&pointer).unwrap();
     let marker = parent.join(format!("retired-{id}.json"));
     let record: serde_json::Value = serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
-    let due = record["retired_ms"].as_u64().unwrap() + retention::DAY_MS;
-    let check = |now| retention::cleanup_day(&f.stage, &parent, req.date, now);
+    let start: retention::ClockSample =
+        serde_json::from_value(record["age"]["last"].clone()).unwrap();
+    let due = retention::DAY_MS;
+    let check = |age| {
+        retention::cleanup_day(&f.stage, &parent, req.date, || {
+            Ok(retention::ClockSample {
+                tick: start.tick + Duration::from_millis(age),
+                wall_ms: start.wall_ms + age,
+                ..start.clone()
+            })
+        })
+    };
     drop(first);
+    check(due - 1).unwrap();
     check(due).unwrap();
     assert_eq!(
         c::read_day(reading.path(), req.date)
@@ -95,8 +106,6 @@ async fn retirement_age_leases_and_interrupted_cleanup_preserve_recovery() {
     assert!(first_dir.exists()); // still leased by the second process
     child.kill().unwrap();
     child.wait().unwrap();
-    check(due - 1).unwrap();
-    assert!(first_dir.exists());
     // The staging guard excludes cleanup even for a different generation.
     let pending = prepare().await.unwrap();
     assert!(check(due).is_err());
@@ -132,6 +141,8 @@ async fn retirement_age_leases_and_interrupted_cleanup_preserve_recovery() {
     let mut record: serde_json::Value =
         serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
     record["retired_ms"] = 1.into();
+    record["age"]["confirmed"] =
+        serde_json::to_value(Duration::from_millis(retention::DAY_MS)).unwrap();
     fs::write(&marker, serde_json::to_vec(&record).unwrap()).unwrap();
     let quarantine = parent.join(format!("removing-{id}"));
     let mut child = Command::new(std::env::current_exe().unwrap())
@@ -182,5 +193,64 @@ async fn retirement_age_leases_and_interrupted_cleanup_preserve_recovery() {
         "ok"
     );
     drop((lease, current, newest));
+    f.finish();
+}
+
+#[tokio::test]
+async fn wall_clock_jumps_and_restarts_do_not_age_an_unleased_generation() {
+    let (f, req, _, _) = completed_day(200);
+    let parent = f.stage.join("clock-test");
+    let publish = || async {
+        let pending = seal::prepare(&f.source, &f.stage, &parent, req.clone(), "desired:1")
+            .await
+            .unwrap();
+        pending
+            .publish(&serde_json::json!({"ownerEpoch":1}), |write| write())
+            .unwrap()
+            .path()
+            .to_owned()
+    };
+    let old = publish().await;
+    let previous = publish().await;
+    let current = publish().await;
+    let id = old.file_name().unwrap().to_str().unwrap();
+    let marker = parent.join(format!("retired-{id}.json"));
+    let record: serde_json::Value = serde_json::from_slice(&fs::read(marker).unwrap()).unwrap();
+    let start: retention::ClockSample =
+        serde_json::from_value(record["age"]["last"].clone()).unwrap();
+    let check_at = |sample: retention::ClockSample| {
+        retention::cleanup_day(&f.stage, &parent, req.date, || Ok(sample))
+    };
+    // Wall time jumps a day after only five minutes. After a restart only
+    // previously checkpointed elapsed time survives, even with another jump.
+    let five = Duration::from_secs(300);
+    let future_wall = start.wall_ms + 2 * retention::DAY_MS;
+    let before_restart = retention::ClockSample {
+        tick: start.tick + five,
+        wall_ms: future_wall,
+        ..start.clone()
+    };
+    check_at(before_restart).unwrap();
+    assert!(old.exists());
+    let restart = retention::ClockSample {
+        origin: "restarted".into(),
+        tick: Duration::ZERO,
+        wall_ms: future_wall + retention::DAY_MS,
+    };
+    check_at(restart.clone()).unwrap();
+    assert!(old.exists());
+    let check = |ticks| {
+        check_at(retention::ClockSample {
+            tick: Duration::from_millis(ticks),
+            ..restart.clone()
+        })
+    };
+    let due = retention::DAY_MS - 300_000;
+
+    check(due - 1).unwrap();
+    assert!(old.exists());
+    check(due).unwrap();
+    assert!(!old.exists());
+    assert!(previous.is_dir() && current.is_dir());
     f.finish();
 }
