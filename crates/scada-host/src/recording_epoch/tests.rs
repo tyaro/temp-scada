@@ -207,3 +207,19 @@ fn concurrent_callers_each_return_the_pair_they_saved() {
             && saved["ownerEpoch"] == json!(g.owner_epoch())));
     assert!(!temp_path(&dir.file()).exists());
 }
+
+#[cfg(feature = "committed-day")]
+#[test]
+fn durable_day_guard_refuses_a_previous_process_owner() {
+    let dir = TempDir::new();
+    let old = next_generation(&dir.0).unwrap().scope(Value::Null);
+    with_current(&dir.0, &old, || Ok(())).unwrap();
+    let new = next_generation(&dir.0).unwrap().scope(Value::Null);
+    assert!(
+        with_current(&dir.0, &old, || -> crate::committed_day::Result<()> {
+            panic!("stale owner accepted")
+        })
+        .is_err()
+    );
+    with_current(&dir.0, &new, || Ok(())).unwrap();
+}

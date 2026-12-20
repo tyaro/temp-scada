@@ -404,7 +404,9 @@ impl RecordingRuntime {
         let candidate =
             seal::prepare(&ready.data_dir.join(STORE_DIR), &parent, request, plan).await?;
         candidate.publish(&owner.scope, |write| {
-            gate.publish_if_installed(&owner, write)
+            gate.publish_if_installed(&owner, || {
+                crate::recording_epoch::with_current(&ready.data_dir, &owner.scope, write)
+            })
         })
     }
     #[cfg(feature = "committed-day")]
@@ -436,12 +438,41 @@ impl RecordingRuntime {
     #[cfg(feature = "committed-day")]
     pub async fn published_committed_day(
         &self,
+        gate: &crate::recording_gate::RecordingGate,
         project: &Project,
         date: banto_tstore::LocalDate,
         utc_offset_ms: i64,
     ) -> crate::committed_day::Result<Option<(PathBuf, u64)>> {
+        let ready = self.state.as_ref().map_err(|reason| *reason)?;
+        let owner = gate.slot()?;
+        if owner.scope["context"]["target"] != self.management_context(project)? {
+            return Err("recording owner belongs to a different project".into());
+        }
         let parent = self.committed_day_parent(project, date, utc_offset_ms)?;
-        crate::committed_day::seal::published(&parent, date).await
+        let plan = project
+            .recording_plan_id()
+            .ok_or("project has no recording plan")?;
+        let request = crate::committed_day::Request {
+            identity: ready.identity.store_identity(),
+            session_id: String::new(),
+            date,
+            utc_offset_ms,
+            mapping_version: 0,
+            owner_generation: owner.generation,
+        };
+        crate::committed_day::seal::resume(
+            &ready.data_dir.join(STORE_DIR),
+            &parent,
+            request,
+            plan,
+            &owner.scope,
+            |finish| {
+                gate.publish_if_installed(&owner, || {
+                    crate::recording_epoch::with_current(&ready.data_dir, &owner.scope, finish)
+                })
+            },
+        )
+        .await
     }
     /// The HistoryContext v3 for `project` (design §7.1, historian-live-trend
     /// §1.3), or `None` when the store has no applied plan or the Project's

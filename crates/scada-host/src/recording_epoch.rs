@@ -99,6 +99,24 @@ fn lock(data_dir: &Path) -> Result<fs::File, GenerationError> {
     Ok(file)
 }
 
+/// Fence other Host processes using the same historian while a day is made visible.
+#[cfg(feature = "committed-day")]
+pub(crate) fn with_current<T>(
+    data_dir: &Path,
+    scope: &Value,
+    action: impl FnOnce() -> crate::committed_day::Result<T>,
+) -> crate::committed_day::Result<T> {
+    let _lock = lock(data_dir).map_err(|_| "cannot lock durable recording owner")?;
+    let epoch = load(&data_dir.join(RECORDING_EPOCH_FILE))
+        .map_err(|_| "cannot read durable recording owner")?
+        .ok_or("missing durable recording owner")?;
+    if scope["ownerRef"].as_str() != Some(epoch.owner_ref())
+        || scope["ownerEpoch"].as_str() != Some(epoch.owner_epoch())
+    {
+        return Err("durable recording owner changed".into());
+    }
+    action()
+}
 pub enum RootCreateError {
     /// No root was built; the seed is returned untouched.
     Generation {

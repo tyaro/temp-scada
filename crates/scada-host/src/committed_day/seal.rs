@@ -24,6 +24,7 @@ pub(crate) struct Candidate {
     db: Connection,
     data_version: i64,
     parent: PathBuf,
+    predecessor: Option<Vec<u8>>,
     position: Position,
 }
 
@@ -44,6 +45,9 @@ impl Candidate {
         let directory = self.directory();
         self.position.owner = owner.clone();
         let bytes = serde_json::to_vec(&self.position)?;
+        // Bind the pointer to this immutable directory, even when two retries
+        // produced identical observations and a process-local generation number.
+        crate::durable::replace_unique(&directory.join("publication.json"), &bytes)?;
         // The same connection's data_version also detects retention steps which
         // need not allocate a new logical commit. No source row is modified.
         let fence = self
@@ -54,7 +58,11 @@ impl Candidate {
         }
         let pointer = self.parent.join("published.json");
         guard(&mut || {
-            if let Some(previous) = crate::durable::read_optional(&pointer)? {
+            let current = crate::durable::read_optional(&pointer)?;
+            if current != self.predecessor {
+                return Err("publication predecessor changed".into());
+            }
+            if let Some(previous) = current {
                 let old: Position = serde_json::from_slice(&previous)?;
                 if old.commit_limit > self.position.commit_limit {
                     return Err("source precedes published resume position".into());
@@ -66,25 +74,65 @@ impl Candidate {
     }
 }
 
-pub(crate) async fn published(parent: &Path, date: LocalDate) -> Result<Option<(PathBuf, u64)>> {
-    let Some(bytes) = crate::durable::read_optional(&parent.join("published.json"))? else {
+pub(super) async fn verify_position(
+    parent: &Path,
+    date: LocalDate,
+    bytes: &[u8],
+    owner: &serde_json::Value,
+    mut expected: Day,
+) -> Result<(PathBuf, u64)> {
+    let position: Position = serde_json::from_slice(bytes)?;
+    let dir = parent.join(uuid::Uuid::parse_str(&position.generation)?.to_string());
+    if std::fs::read(dir.join("publication.json"))? != bytes
+        || position.owner != *owner
+        || position.owner_generation != expected.owner_generation
+        || position.mapping_version != expected.mapping_version
+        || position.plan_version != expected.plan_version
+        || position.from_ms != expected.from_ms
+        || position.to_ms != expected.to_ms
+        || position.commit_limit > expected.commit_limit
+    {
+        return Err("published position does not match current source and owner".into());
+    }
+    // Later commits outside this day are harmless. verify_day checks the whole
+    // independent source projection including store, deployment, plan and members.
+    expected.commit_limit = position.commit_limit;
+    c::verify_day(&dir, date, &config(&expected), &expected).await?;
+    Ok((dir, position.commit_limit))
+}
+
+pub(crate) async fn resume(
+    store: &Path,
+    parent: &Path,
+    mut request: Request,
+    project_plan: &str,
+    owner: &serde_json::Value,
+    guard: impl FnOnce(&mut dyn FnMut() -> Result<()>) -> Result<()>,
+) -> Result<Option<(PathBuf, u64)>> {
+    let pointer = parent.join("published.json");
+    let Some(bytes) = crate::durable::read_optional(&pointer)? else {
         return Ok(None);
     };
-    let position: Position = serde_json::from_slice(&bytes)?;
-    let dir = parent.join(uuid::Uuid::parse_str(&position.generation)?.to_string());
-    let day = c::read_day(&dir, date).await?;
-    if !day.unknown_coverage.is_empty()
-        || day.commit_limit != position.commit_limit
-        || day.owner_generation != position.owner_generation
-        || day.plan_version != position.plan_version
-        || day.mapping_version != position.mapping_version
-        || day.from_ms != position.from_ms
-        || day.to_ms != position.to_ms
-    {
-        return Err("published position differs from day".into());
+    let store = store.to_owned();
+    let plan = project_plan.to_owned();
+    let date = request.date;
+    let (mut db, source_version, actual, expected) =
+        tokio::task::spawn_blocking(move || read_snapshot(&store, &mut request, &plan)).await??;
+    if actual != expected {
+        return Err("historian rows differ from commit receipts".into());
     }
-    c::verify_day(&dir, date, &config(&day), &day).await?;
-    Ok(Some((dir, position.commit_limit)))
+    let result = verify_position(parent, date, &bytes, owner, expected).await?;
+    let fence = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if version(&fence)? != source_version {
+        return Err("historian changed during resume".into());
+    }
+    guard(&mut || {
+        if std::fs::read(&pointer)? != bytes {
+            return Err("publication changed during resume".into());
+        }
+        Ok(())
+    })?;
+    Ok(Some(result))
 }
 pub(crate) async fn prepare(
     store: &Path,
@@ -151,6 +199,7 @@ pub(super) async fn stage(
         db,
         data_version,
         parent: parent.into(),
+        predecessor: crate::durable::read_optional(&parent.join("published.json"))?,
         position: Position {
             generation: uuid::Uuid::new_v4().to_string(),
             commit_limit: day.commit_limit,
