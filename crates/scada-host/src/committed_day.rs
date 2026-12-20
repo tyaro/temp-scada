@@ -147,7 +147,11 @@ fn snapshot(tx: &Transaction<'_>, req: &Request) -> Result<(Day, Day)> {
         return Err("session outside requested day".into());
     }
     let cutoff: Option<i64> = tx.query_row(
-        "SELECT cutoff_ms FROM retention_state WHERE singleton=1",
+        "SELECT max(cutoff_ms) FROM (
+             SELECT cutoff_ms FROM retention_state WHERE singleton=1
+             UNION ALL
+             SELECT cutoff_ms FROM retention_jobs WHERE state='active'
+         )",
         [],
         |r| r.get(0),
     )?;

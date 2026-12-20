@@ -118,6 +118,59 @@ fn tick(seq: u64, time: i64) -> h::Tick {
 }
 
 #[tokio::test]
+async fn partially_applied_retention_blocks_staging() {
+    use h::{
+        evidence::ClockStamp,
+        query::QueryControl,
+        retention::jobs::{JobRequest, JobStepRequest},
+    };
+    let mut f = Fixture::new();
+    f.writer.append_tick(tick(2, 2000)).unwrap();
+    f.writer
+        .close_timed_session(
+            "test",
+            ClockStamp {
+                clock_epoch: "clock".into(),
+                at_ms: 3000,
+            },
+        )
+        .unwrap();
+    let control = QueryControl::with_timeout(std::time::Duration::from_secs(5)).unwrap();
+    f.writer
+        .begin_retention_job(
+            JobRequest {
+                job_id: "prune".into(),
+                cutoff_ms: 3000,
+                expected_cutoff_ms: None,
+            },
+            &control,
+        )
+        .unwrap();
+    let step = f
+        .writer
+        .step_retention_job(
+            JobStepRequest {
+                job_id: "prune".into(),
+                step: 1,
+                max_ticks: 1,
+            },
+            &control,
+        )
+        .unwrap();
+    assert_eq!(step.deleted_ticks, 1);
+    assert!(!step.completed);
+    let error = stage_session_day(&f.source, &f.stage, Fixture::request())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "requested interval intersects retention cutoff"
+    );
+    assert_eq!(fs::read_dir(&f.stage).unwrap().count(), 0);
+    f.finish();
+}
+
+#[tokio::test]
 async fn ready_host_only_stages_on_explicit_request() {
     use crate::recording_runtime::{RecordingRuntime, StoreIdentityFile, STORE_IDENTITY_FILE};
     let Fixture {
