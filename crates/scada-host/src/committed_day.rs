@@ -10,6 +10,8 @@ use std::{
 };
 
 mod records;
+pub(crate) mod retention;
+pub use retention::GenerationLease;
 pub mod schedule;
 pub(crate) mod seal;
 #[cfg(test)]

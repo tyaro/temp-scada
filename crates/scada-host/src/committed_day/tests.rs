@@ -287,7 +287,7 @@ async fn sealed_sessions_publish_one_generation_with_its_resume_position() {
     exercise_midnight_boundary(500).await;
 }
 
-async fn exercise_midnight_boundary(overnight_end_ms: i64) {
+fn completed_day(overnight_end_ms: i64) -> (Fixture, Request, Vec<Mapping>, PlanRef) {
     use h::evidence::ClockStamp;
     let mut f = Fixture::new();
     let mut req = Fixture::request();
@@ -362,6 +362,14 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
             )
             .unwrap();
     }
+    (f, req, mappings, plan)
+}
+
+async fn exercise_midnight_boundary(overnight_end_ms: i64) {
+    use h::evidence::ClockStamp;
+    let (mut f, mut req, mappings, plan) = completed_day(overnight_end_ms);
+    let base = 86_400_000;
+    let mut db = f.db();
     // Moving the overnight end past its next slot makes the missing 00:00:00.500
     // sample an error. Keep the same partition boundary in both sessions.
     {
@@ -469,7 +477,9 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
     )
     .await
     .unwrap();
-    assert_eq!(current, Some((dir.clone(), limit)));
+    let (lease, resume_limit) = current.unwrap();
+    assert_eq!((lease.path(), resume_limit), (dir.as_path(), limit));
+    drop(lease);
     if overnight_end_ms == 200 {
         crash::check_writer_recovery(&f, req.date, &owner, limit).await;
     }
@@ -656,7 +666,7 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
         sample.clock_epoch = "next".into();
         f.writer.append_tick(sample).unwrap();
     }
-    live.publish(&owner, |write| write()).unwrap();
+    drop(live.publish(&owner, |write| write()).unwrap());
     check().await.unwrap();
     let fenced = seal::prepare(&f.source, &f.stage, &auto_parent, req.clone(), "desired:1")
         .await
@@ -701,6 +711,7 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
 }
 
 mod crash;
+mod reclamation;
 
 #[test]
 fn a_partial_gap_or_a_missing_member_sample_holds_the_day_open() {

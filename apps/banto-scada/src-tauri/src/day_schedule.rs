@@ -26,11 +26,15 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
             return;
         };
         let runtime = handle.state::<RecordingRuntime>();
-        schedule
-            .run(receiver, |date| {
+        let (_, cleanup) = tokio::join!(
+            schedule.run(receiver.clone(), |date| {
                 runtime.check_scheduled_day(gate, &schedule, date)
-            })
-            .await;
+            }),
+            runtime.run_scheduled_cleanup(&schedule, receiver)
+        );
+        if let Err(error) = cleanup {
+            eprintln!("[banto-scada] committed-day cleanup stopped: {error}");
+        }
     });
     app.manage(Worker {
         stop,
