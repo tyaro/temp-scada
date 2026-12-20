@@ -2,6 +2,10 @@
 
 industrial #1209 の[日別転記と日締め](implementation-status.md#確定履歴の日別転記industrial-1209)は Host の明示実行と、対象を設定したデスクトップでの自動実行に対応する。公開済みの旧世代は読取リースと24時間の保持条件で整理する。日中の計画・対応表変更は実際の適用境界ごとに分けて日単位で照合する。Host は industrial PR #1616 のマージコミット `cbd5ea3f` に固定した。[一時 SQLite での並行追記試験](../performance/host-committed-day-load.md)に基づき、正本の再照合中も実 Recorder の1秒周期の記録を継続できるようにした。
 
+## LEAPS の工程図埋め込みと搬送区画（#606・#608）
+
+[設計案と受入条件](../design/runtime/leaps-operator-embed.md) に沿い、先に外部アプリから工程図を開く契約、その上で区画選択を返す部品を扱う。
+
 ## ブラウザ運転端末への値配信（#610、設計案）
 
 現在、登録済みブラウザは `browser.js` から約 5 秒ごとに `status` を、工程図を開いている間は `monitor` を要求する。`http/browser/operator.rs` は端末・セッション・利用者を照合し、工程図には現在の Hub と一致する表示フレームと警報表示を返す。既存の `/api/v1/values` はデスクトップ端末の鍵で購読する API で、ブラウザにはその鍵を渡していない。
