@@ -116,71 +116,8 @@ async fn historian_day_load() {
         .parse()
         .unwrap();
     assert!((2..=86400).contains(&ticks) && ticks % 2 == 0);
-    let mut f = Fixture::new();
-    println!(
-        "load pid={} split={split} ticks={ticks} temp={}",
-        std::process::id(),
-        f.root.display()
-    );
+    let (mut f, req, _) = recorded_day(split, ticks, MIDNIGHT);
     let db = f.db();
-    let mut req = Fixture::request();
-    req.date = LocalDate::from_epoch_ms(MIDNIGHT, 0);
-    let mut spec: SessionSpec = serde_json::from_str(
-        &db.query_row(
-            "SELECT spec_json FROM sessions WHERE session_id='test'",
-            [],
-            |r| r.get::<_, String>(0),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    f.writer
-        .close_timed_session("test", stamp("clock", 2000))
-        .unwrap();
-    // A new segment for the boolean replaces the numeric fixture segment.
-    let bit = &mut spec.members[1];
-
-    bit.segment_id = "bool".into();
-    bit.value_type = ValueType::Bool;
-    register_day_plan(&mut f.writer, spec.clone(), 1);
-    let fill = Instant::now();
-    for (half, id) in ["am", "pm"].into_iter().enumerate() {
-        let start = MIDNIGHT + half as i64 * MIDNIGHT / 2;
-        let end = start + MIDNIGHT / 2;
-        if split && half == 1 {
-            spec.members[0].segment_id = "new-unit".into();
-            spec.members[0].unit = Some("kPa".into());
-            register_day_plan(&mut f.writer, spec.clone(), 2);
-        }
-        activate(
-            &mut f.writer,
-            id,
-            if split && half == 1 { 2 } else { 1 },
-            start,
-        );
-        for i in 0..ticks / 2 {
-            f.writer
-                .append_tick(sample(id, (i + 1) as u64, start + i * 1000))
-                .unwrap();
-        }
-        let gap = start + ticks / 2 * 1000;
-        if gap < end {
-            f.writer
-                .record_gap(GapEvidence {
-                    session_id: id.into(),
-                    gap_id: "short-run".into(),
-                    clock_epoch: id.into(),
-                    from_ms: gap,
-                    to_ms: end,
-                    observed_at_ms: end,
-                    reason: GapReason::StorageLoss,
-                })
-                .unwrap();
-        }
-        f.writer.close_timed_session(id, stamp(id, end)).unwrap();
-        println!("filled {id} elapsed_s={:.3}", fill.elapsed().as_secs_f64());
-    }
-    println!("source_before_bytes={}", bytes(&f.source));
     activate(
         &mut f.writer,
         "live",
@@ -285,4 +222,278 @@ async fn historian_day_load() {
     drop(db);
     f.finish();
     result.unwrap();
+}
+
+fn recorded_day(split: bool, ticks: i64, start_of_day: i64) -> (Fixture, Request, SessionSpec) {
+    let mut f = Fixture::new();
+    println!(
+        "load pid={} split={split} ticks={ticks} temp={}",
+        std::process::id(),
+        f.root.display()
+    );
+    let db = f.db();
+    let mut req = Fixture::request();
+    req.date = LocalDate::from_epoch_ms(start_of_day, 0);
+    let mut spec: SessionSpec = serde_json::from_str(
+        &db.query_row(
+            "SELECT spec_json FROM sessions WHERE session_id='test'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    f.writer
+        .close_timed_session("test", stamp("clock", 2000))
+        .unwrap();
+    // A new segment for the boolean replaces the numeric fixture segment.
+    let bit = &mut spec.members[1];
+
+    bit.segment_id = "bool".into();
+    bit.value_type = ValueType::Bool;
+    register_day_plan(&mut f.writer, spec.clone(), 1);
+    let fill = Instant::now();
+    for (half, id) in ["am", "pm"].into_iter().enumerate() {
+        let start = start_of_day + half as i64 * MIDNIGHT / 2;
+        let end = start + MIDNIGHT / 2;
+        if split && half == 1 {
+            spec.members[0].segment_id = "new-unit".into();
+            spec.members[0].unit = Some("kPa".into());
+            register_day_plan(&mut f.writer, spec.clone(), 2);
+        }
+        activate(
+            &mut f.writer,
+            id,
+            if split && half == 1 { 2 } else { 1 },
+            start,
+        );
+        for i in 0..ticks / 2 {
+            f.writer
+                .append_tick(sample(id, (i + 1) as u64, start + i * 1000))
+                .unwrap();
+        }
+        let gap = start + ticks / 2 * 1000;
+        if gap < end {
+            f.writer
+                .record_gap(GapEvidence {
+                    session_id: id.into(),
+                    gap_id: "short-run".into(),
+                    clock_epoch: id.into(),
+                    from_ms: gap,
+                    to_ms: end,
+                    observed_at_ms: end,
+                    reason: GapReason::StorageLoss,
+                })
+                .unwrap();
+        }
+        f.writer.close_timed_session(id, stamp(id, end)).unwrap();
+        println!("filled {id} elapsed_s={:.3}", fill.elapsed().as_secs_f64());
+    }
+    println!("source_before_bytes={}", bytes(&f.source));
+    (f, req, spec)
+}
+
+struct AlternatingSource(u64);
+impl scada_historian::recorder::SnapshotSource for AlternatingSource {
+    fn capture(
+        &mut self,
+    ) -> std::result::Result<Vec<h::TickObservation>, scada_historian::recorder::SourceError> {
+        self.0 += 1;
+        Ok(sample("live", self.0, self.0 as i64 * 1000).observations)
+    }
+}
+
+async fn record_across_switch(split: bool, ticks: i64) {
+    use scada_historian::recorder::{
+        ManagedRecorderStart, Recorder, RecorderConfig, RecorderState, SystemRecorderClock,
+    };
+    use std::sync::{atomic::AtomicBool, mpsc, Arc};
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let yesterday = (now_ms / MIDNIGHT - 1) * MIDNIGHT;
+    let (mut f, req, mut spec) = recorded_day(split, ticks, yesterday);
+    let db = f.db();
+    let parent = f.stage.join("day");
+    let owner = serde_json::json!({"ownerEpoch":1});
+    spec.session_id = "live".into();
+    let control = h::query::QueryControl::with_timeout(Duration::from_secs(10)).unwrap();
+    let applied = f
+        .writer
+        .recording_plan_state(&control)
+        .unwrap()
+        .applied
+        .unwrap()
+        .receipt;
+    let config = RecorderConfig {
+        session: spec,
+        plan: applied.plan,
+        period_ms: 1000,
+        slot_count: None,
+        max_clock_skew_ms: 1000,
+    };
+    let binding = ManagedRecorderStart {
+        activation_id: "live".into(),
+        expected_applied_revision: applied.applied_revision,
+        expected_mapping_revision: applied.mapping_revision.unwrap(),
+        expected_retention_applied_revision: 1,
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopping = stop.clone();
+    let (sent, receipts) = mpsc::channel();
+    let mut writer = f.writer;
+    let worker = std::thread::spawn(move || {
+        let mut clock = SystemRecorderClock::new("live".into()).unwrap();
+        let (mut recorder, _) =
+            Recorder::start_managed(&mut writer, config, binding, &mut clock, &control).unwrap();
+        let cancel = h::query::CancellationToken::default();
+        let mut source = AlternatingSource(0);
+        while !stopping.load(Ordering::Acquire) {
+            let step = recorder.step(&mut writer, &mut source, &mut clock, &cancel);
+            assert_eq!(step.state, RecorderState::Running, "{:?}", step.terminal);
+            let n = step.tick_receipt.unwrap().committed_through;
+            assert_eq!(step.observation.unwrap().slot + 1, n);
+            sent.send(n).unwrap();
+        }
+        let counts = recorder.stop(&mut writer, &mut clock).counters;
+        (writer, counts)
+    });
+    let next = || -> Result<u64> {
+        receipts.try_iter().for_each(drop);
+        Ok(receipts.recv_timeout(Duration::from_secs(4))?)
+    };
+    let trial: Result<()> = async {
+        let first = next()?;
+        let candidate =
+            seal::prepare(&f.source, &f.stage, &parent, req.clone(), "desired:1").await?;
+        let before_publish = next()?;
+        let generation = candidate.publish(&owner, |switch| {
+            let during = next()?;
+            println!("recorded during publication slot={during} before={before_publish}");
+            switch()
+        })?;
+        let (resumed, _) = seal::resume(&f.source, &parent, req, "desired:1", &owner, |check| {
+            println!("recorded during resume slot={}", next()?);
+            check()
+        })
+        .await?
+        .ok_or("missing publication")?;
+        assert_eq!(generation.path(), resumed.path());
+        println!("first={first} after_resume={}", next()?);
+        Ok(())
+    }
+    .await;
+    stop.store(true, Ordering::Release);
+    let (writer, counts) = worker.join().unwrap();
+    f.writer = writer;
+    trial.unwrap();
+    let n = counts.committed_ticks;
+    assert_eq!(
+        (
+            counts.captured_snapshots,
+            counts.resolved_slots,
+            counts.missed_slots,
+            counts.committed_gaps
+        ),
+        (n, n, 0, 0)
+    );
+    let rows: Vec<(i64, i64, i64)> = db
+        .prepare(
+            "SELECT sequence,count(number_value),count(bool_value) FROM observations
+         WHERE session_id='live' GROUP BY sequence ORDER BY sequence",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(rows, (1..=n as i64).map(|i| (i, 1, 1)).collect::<Vec<_>>());
+    assert_eq!(
+        db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+    println!("recorder slots={n} observations={} missed=0 gaps=0", 2 * n);
+    drop(db);
+    f.finish();
+}
+
+#[tokio::test]
+async fn recorder_keeps_every_slot_across_day_switch() {
+    record_across_switch(true, 20).await;
+}
+
+#[tokio::test]
+#[ignore = "manual 24-hour synthetic history and real 1 Hz managed recorder"]
+async fn full_day_recorder() {
+    let split = match std::env::var("SCADA_LOAD_LAYOUT").as_deref() {
+        Ok("single") => false,
+        Ok("split") => true,
+        _ => panic!("set SCADA_LOAD_LAYOUT to single or split"),
+    };
+    record_across_switch(split, 86400).await;
+}
+
+#[tokio::test]
+async fn source_change_after_recheck_keeps_the_previous_publication() {
+    let (mut f, req, _) = recorded_day(true, 20, MIDNIGHT);
+    activate(&mut f.writer, "live", 2, 2 * MIDNIGHT);
+    let parent = f.stage.join("day");
+    let owner = serde_json::json!({"ownerEpoch":1});
+    let prepare = || seal::prepare(&f.source, &f.stage, &parent, req.clone(), "desired:1");
+    drop(
+        prepare()
+            .await
+            .unwrap()
+            .publish(&owner, |switch| switch())
+            .unwrap(),
+    );
+    let pointer = parent.join("published.json");
+    let previous = fs::read(&pointer).unwrap();
+    let db = f.db();
+    let mutate = "UPDATE observations SET number_value = number_value + ?1
+                  WHERE session_id='am' AND series_id='a' AND sequence=1";
+    let stale = seal::resume(
+        &f.source,
+        &parent,
+        req.clone(),
+        "desired:1",
+        &owner,
+        |check| {
+            assert_eq!(db.execute(mutate, [1])?, 1);
+            check()
+        },
+    )
+    .await;
+    assert!(stale.is_err());
+    assert_eq!(db.execute(mutate, [-1]).unwrap(), 1);
+    let pending = prepare().await.unwrap();
+    let error = pending
+        .publish(&owner, |switch| {
+            let changed = db.execute(
+                "UPDATE observations SET number_value=123.5
+                 WHERE session_id='am' AND series_id='a' AND sequence=1",
+                [],
+            )?;
+            assert_eq!(changed, 1);
+            // A later legitimate writer commit must not hide the external change.
+            f.writer.append_tick(sample("live", 1, 2 * MIDNIGHT))?;
+            switch()
+        })
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("changed during final day verification"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&pointer).unwrap(), previous);
+    let resumed = seal::resume(&f.source, &parent, req, "desired:1", &owner, |check| {
+        check()
+    })
+    .await;
+    assert!(resumed.is_err());
+    drop(db);
+    f.finish();
 }

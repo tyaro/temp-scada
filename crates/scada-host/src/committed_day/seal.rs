@@ -91,33 +91,35 @@ impl Candidate {
         // Bind the pointer to this immutable directory, even when two retries
         // produced identical observations and a process-local generation number.
         crate::durable::replace_unique(&directory.join("publication.json"), &bytes)?;
-        // The same connection's data_version also detects retention steps which
-        // need not allocate a new logical commit. No source row is modified.
-        let fence = self
-            .db
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        if version(&fence)? != self.data_version {
-            recheck_day(&fence, &self.request, &self.plan, &self.evidence)?;
-        }
+        let window = verification_window(
+            &mut self.db,
+            self.data_version,
+            &self.request,
+            &self.plan,
+            &self.evidence,
+        )?;
         let pointer = self.parent.join("published.json");
         guard(&mut || {
-            let current = crate::durable::read_optional(&pointer)?;
-            if current != self.predecessor {
-                return Err("publication predecessor changed".into());
-            }
-            if let Some(previous) = current {
-                let old: PreviousPosition = serde_json::from_slice(&previous)?;
-                if old
-                    .seal
-                    .is_some_and(|seal| seal.commit_limit() != old.commit_limit)
-                {
-                    return Err("inconsistent previous resume position".into());
+            window.finish(|| {
+                let current = crate::durable::read_optional(&pointer)?;
+                if current != self.predecessor {
+                    return Err("publication predecessor changed".into());
                 }
-                if old.commit_limit > self.position.commit_limit {
-                    return Err("source precedes published resume position".into());
+                if let Some(previous) = current {
+                    let old: PreviousPosition = serde_json::from_slice(&previous)?;
+                    if old
+                        .seal
+                        .is_some_and(|seal| seal.commit_limit() != old.commit_limit)
+                    {
+                        return Err("inconsistent previous resume position".into());
+                    }
+                    if old.commit_limit > self.position.commit_limit {
+                        return Err("source precedes published resume position".into());
+                    }
                 }
-            }
-            crate::durable::replace_unique(&pointer, &bytes)?;
+                crate::durable::replace_unique(&pointer, &bytes)?;
+                Ok(())
+            })?;
             // Only a successful switch can start a retirement clock. A crash
             // before the record is durable leaves the generation protected.
             if let (Some(id), Some(prior)) = (self.position.previous.as_deref(), &self.predecessor)
@@ -248,15 +250,14 @@ pub(crate) async fn resume(
     }
     let expected: Vec<_> = sections.into_iter().map(|(_, e)| e).collect();
     let result = verify_generation(parent, date, &bytes, owner, expected.clone()).await?;
-    let fence = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    if version(&fence)? != source_version {
-        recheck_day(&fence, &request, project_plan, &expected)?;
-    }
+    let window = verification_window(&mut db, source_version, &request, project_plan, &expected)?;
     guard(&mut || {
-        if std::fs::read(&pointer)? != bytes {
-            return Err("publication changed during resume".into());
-        }
-        Ok(())
+        window.finish(|| {
+            if std::fs::read(&pointer)? != bytes {
+                return Err("publication changed during resume".into());
+            }
+            Ok(())
+        })
     })?;
     Ok(Some((lease, result.1)))
 }
@@ -384,8 +385,25 @@ fn read_snapshot(
     Ok((db, data_version, sections))
 }
 
-// Called under the final writer fence only when another connection committed.
-// A later watermark alone does not change the evidence of a completed day.
+/// Reproject changed source rows in a WAL read transaction. Only ordinary
+/// appends to an active session are exempt from invalidating this window:
+/// the projection requires closed sessions covering the whole requested day.
+fn verification_window(
+    db: &mut Connection,
+    previous_version: i64,
+    request: &Request,
+    plan: &str,
+    prior: &[DayEvidence],
+) -> Result<scada_historian::store::closed_day::ClosedDayWindow> {
+    use scada_historian::store::closed_day::ClosedDayWindow;
+    let window = ClosedDayWindow::open(Path::new(db.path().ok_or("missing database path")?))?;
+    let snapshot = db.transaction()?;
+    if version(&snapshot)? != previous_version {
+        recheck_day(&snapshot, request, plan, prior)?;
+    }
+    snapshot.commit()?;
+    Ok(window)
+}
 fn recheck_day(
     tx: &Transaction<'_>,
     request: &Request,
