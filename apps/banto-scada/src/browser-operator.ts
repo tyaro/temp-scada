@@ -1,5 +1,7 @@
 import "@banto/theme/css";
 import { applyTheme, applyDensity, applyPreset } from "@banto/theme";
+import { appLanguage, type DisplayLocale } from "./lib/localization.svelte";
+import type { OperatorEvent } from "./lib/operator/operator-event";
 import { mount, unmount } from "svelte";
 import { createOperationHost } from "./lib/operation-faceplate";
 export { outcomeText } from "./lib/operation";
@@ -28,8 +30,15 @@ export async function open(
       args?: Record<string, unknown>,
     ) => Promise<unknown>;
   },
+  embed?: {
+    screenId?: string;
+    locale: DisplayLocale;
+    theme: "light" | "dark";
+    notify: (event: OperatorEvent) => void;
+  },
 ) {
-  applyTheme("dark");
+  if (embed) appLanguage.locale = embed.locale;
+  applyTheme(embed?.theme ?? "dark");
   applyDensity("standard");
   applyPreset("standard");
   const candidate = await readProjectFile(file);
@@ -57,10 +66,23 @@ export async function open(
     },
   };
   try {
+    if (
+      embed?.screenId &&
+      !candidate.project.screens.some(
+        (s) =>
+          s.id === embed.screenId &&
+          s.id !== candidate.project.operatorFrame?.headerScreenId &&
+          s.id !== candidate.project.operatorFrame?.footerScreenId,
+      )
+    ) {
+      throw new Error("指定された工程画面を開けません。");
+    }
     const component = mount(RuntimeOperator, {
       target,
       props: {
         ...candidate,
+        initialScreenId: embed?.screenId,
+        onoperatorevent: embed?.notify,
         readSource,
         onmessage: message,
         operations: access

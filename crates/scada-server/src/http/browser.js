@@ -1,4 +1,22 @@
 import { readEvents, subscribeDisplay } from "./delivery.js";
+const embed = location.pathname === "/browser/embed/v1";
+const options = new URLSearchParams(location.search);
+const embedOptions = embed
+  ? {
+      screenId: options.get("screen") || undefined,
+      locale: options.get("locale") === "en" ? "en" : "ja",
+      theme: options.get("theme") === "light" ? "light" : "dark",
+      notify: (event) =>
+        parent.postMessage(
+          { protocol: "banto-scada/operator-v1", event },
+          location.origin,
+        ),
+    }
+  : undefined;
+let autoOpen = embed,
+  opening = false,
+  embedUser,
+  embedCapabilities;
 const find = (selector) => document.querySelector(selector);
 const form = find("form"),
   pending = find("section"),
@@ -80,6 +98,7 @@ async function openDiagram() {
       find("#diagram-notice").textContent = message;
     },
     access,
+    embedOptions,
   );
   if (generation !== diagramGeneration) {
     opened.close();
@@ -199,7 +218,7 @@ function monitor({
   operationDigest = digest;
   find("#operations").hidden = !digest;
   activeBinding = binding;
-  overview.hidden = false;
+  overview.hidden = embed;
   const grants = [
     access.operate && "機器操作",
     access.ack && "警報 ACK",
@@ -275,6 +294,7 @@ function show(text, element) {
   find("#message").textContent = text;
   if (element !== logout) {
     closeDiagram();
+    autoOpen = embed;
     resetHistory();
     login.reset();
   }
@@ -304,9 +324,44 @@ async function call(action, fields = {}) {
   return action === "project" ? response.blob() : response.json();
 }
 function renderDisplay(data) {
+  if (embed) {
+    const user = data.access?.username;
+    const capabilities = JSON.stringify([
+      data.access?.ack,
+      data.access?.operate,
+      data.ackAvailable,
+      data.operationDigest,
+    ]);
+    if (!user) {
+      autoOpen = true;
+      show("登録済みの端末で個人ログインしてください。", retry);
+      return;
+    }
+    if (
+      user !== embedUser ||
+      capabilities !== embedCapabilities ||
+      activeBinding !== data.binding
+    ) {
+      closeDiagram();
+      autoOpen = true;
+      embedUser = user;
+      embedCapabilities = capabilities;
+    }
+  }
   latestDisplay = data;
   monitor(data);
   view.hidden = !data.hasProject;
+  if (autoOpen && !opening && !operator && data.hasProject) {
+    autoOpen = false;
+    opening = true;
+    void openDiagram()
+      .catch(() => {
+        find("#message").textContent = "工程図を開けません。";
+      })
+      .finally(() => {
+        opening = false;
+      });
+  }
   if (operator) {
     operator.refresh(data.display, data.alarmDisplay);
     find("#diagram-info").textContent = [
@@ -346,6 +401,13 @@ async function run(action, fields, verifiedStatus) {
     if (data?.state === "registered" && !data.terminalId)
       data = await call("open");
     if (generation !== requestGeneration) return;
+    if (embed && (!data?.access?.username || data.state !== "registered")) {
+      show(
+        "この端末で /browser を開き、登録と個人ログインを完了してから状態を確認してください。",
+        retry,
+      );
+      return;
+    }
     if (!data) {
       show("本体の管理者と照合できる端末名を入力してください。", form);
     } else if (data.state === "registered") {
@@ -422,4 +484,16 @@ find("#cancel").onclick = () => run("cancel");
 logout.onclick = () => run("logout");
 reconnect.onclick = () => run("open");
 retry.onclick = () => run("status");
+if (embed) find("#back").hidden = true;
+window.addEventListener("pagehide", () => {
+  stopDelivery?.();
+  clearTimeout(timer);
+  closeDiagram();
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) {
+    autoOpen = embed;
+    void run("status");
+  }
+});
 run("status");

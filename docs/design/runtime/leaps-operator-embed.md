@@ -30,3 +30,21 @@ Project には区画数、経路の頂点、在席・番号・状態の各入力
 ## #610 との関係
 
 配信実装は [PR #631](https://github.com/tyaro/temp-scada/pull/631) で統合済み。実 Hub と別端末でタグ変更から DOM 表示まで 1 秒以内、SSE 遮断・復旧時の表示継続、複数端末での CPU と転送量を測る受入は残る。#606 のパッケージ試験とは別に実測結果を記録する。
+
+### SvelteKit での使用例
+
+配備側で同じ HTTPS オリジンの `/browser`、`/browser/*` と `/api/v1/browser` を scada-server に中継する。利用者は先に `/browser` で端末登録と個人ログインを済ませる。親要素の高さを指定し、コンポーネントを離れるときに戻り値の `destroy` を呼ぶ。
+
+```svelte
+<script>
+  import { onMount } from "svelte";
+  import { mountOperator } from "@banto/scada-operator";
+
+  let diagram;
+  onMount(
+    () => mountOperator(diagram, { locale: "ja", theme: "dark" }).destroy,
+  );
+</script>
+
+<div bind:this={diagram} style="height: 60vh"></div>
+```

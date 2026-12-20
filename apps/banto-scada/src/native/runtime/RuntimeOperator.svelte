@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { OperatorEvent } from "../../lib/operator/operator-event";
   import type { Snippet } from "svelte";
   import OperatorView from "../../lib/operator/OperatorView.svelte";
   import { operatorStartScreen } from "../../lib/operator/operator-layout";
@@ -18,6 +19,8 @@
    * life of the window; nothing here edits it.
    */
   let {
+    initialScreenId,
+    onoperatorevent,
     project,
     store,
     readSource,
@@ -32,6 +35,8 @@
     tagout,
     live,
   }: {
+    initialScreenId?: string;
+    onoperatorevent?: (event: OperatorEvent) => void;
     project: Project;
     store: AssetStore;
     readSource?: ReadSource;
@@ -85,7 +90,8 @@
   );
   // 開始画面は運転表示の設定に従う（Designer の画面は無いので先頭の画面へ）。
   const start = $derived(
-    operatorStartScreen(project.operatorFrame, project.screens, ""),
+    initialScreenId ??
+      operatorStartScreen(project.operatorFrame, project.screens, ""),
   );
 </script>
 
@@ -94,6 +100,7 @@
     bind:this={view}
     {project}
     startScreenId={start}
+    {onoperatorevent}
     {images}
     readings={readContext.readings}
     equipmentContext={readContext.equipmentContext}

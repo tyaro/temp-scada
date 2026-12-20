@@ -1,6 +1,7 @@
 <script lang="ts">
   import { displayProject, displayEquipment } from "../project-display";
   import { provideShapeLanguage } from "./shape-language";
+  import type { OperatorEvent } from "./operator-event";
   import { screenDisplayName } from "../screen-localization";
   import * as m from "../paraglide/messages.js";
   import {
@@ -48,6 +49,7 @@
   let {
     project,
     startScreenId,
+    onoperatorevent,
     images,
     readings,
     equipmentContext,
@@ -65,6 +67,7 @@
   }: {
     project: Project;
     startScreenId: string;
+    onoperatorevent?: (event: OperatorEvent) => void;
     images?: ReadonlyMap<
       string,
       { url: string; width: number; height: number }
@@ -179,7 +182,12 @@
     id ? displayScreens.find((s) => s.id === id) : undefined;
   const currentId = $derived(currentScreen(history));
   $effect(() => {
-    void currentId;
+    const screenId = currentId;
+    onoperatorevent?.({
+      type: "screen",
+      projectId: project.manifest.projectId,
+      screenId,
+    });
     untrack(() => {
       pressMarkEpoch++;
       pressMarks = {};
@@ -387,6 +395,14 @@
     <PreviewPopups
       {locale}
       bind:this={popups}
+      onpopup={(type, kind, targetId) =>
+        onoperatorevent?.({
+          type,
+          kind,
+          targetId,
+          projectId: project.manifest.projectId,
+          screenId: currentId,
+        })}
       project={localized}
       {images}
       {readings}

@@ -79,6 +79,8 @@ importers:
         specifier: 5.0.5
         version: 5.0.5(vite@8.3.4(jiti@2.7.0))
 
+  apps/scada-operator: {}
+
 packages:
 
   '@babel/helper-string-parser@7.29.20':
