@@ -91,6 +91,8 @@ impl Candidate {
         // Bind the pointer to this immutable directory, even when two retries
         // produced identical observations and a process-local generation number.
         crate::durable::replace_unique(&directory.join("publication.json"), &bytes)?;
+        let pointer = self.parent.join("published.json");
+        let mut replacement = crate::durable::PreparedReplace::write(&pointer, &bytes)?;
         let window = verification_window(
             &mut self.db,
             self.data_version,
@@ -98,7 +100,6 @@ impl Candidate {
             &self.plan,
             &self.evidence,
         )?;
-        let pointer = self.parent.join("published.json");
         guard(&mut || {
             window.finish(|| {
                 let current = crate::durable::read_optional(&pointer)?;
@@ -117,7 +118,9 @@ impl Candidate {
                         return Err("source precedes published resume position".into());
                     }
                 }
-                crate::durable::replace_unique(&pointer, &bytes)?;
+                #[cfg(test)]
+                SWITCH_DELAY.with(|delay| std::thread::sleep(delay.take()));
+                replacement.install()?;
                 Ok(())
             })?;
             // Only a successful switch can start a retirement clock. A crash
@@ -580,4 +583,11 @@ pub(super) fn check_slots(day: &Day, start: i64, begin: i64, end: i64, epoch: &s
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static SWITCH_DELAY: std::cell::Cell<std::time::Duration> = const {
+        std::cell::Cell::new(std::time::Duration::ZERO)
+    };
 }

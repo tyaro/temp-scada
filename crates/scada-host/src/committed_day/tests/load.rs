@@ -303,7 +303,7 @@ impl scada_historian::recorder::SnapshotSource for AlternatingSource {
     }
 }
 
-async fn record_across_switch(split: bool, ticks: i64) {
+async fn record_across_switch(split: bool, ticks: i64, switch_delay: Duration) {
     use scada_historian::recorder::{
         ManagedRecorderStart, Recorder, RecorderConfig, RecorderState, SystemRecorderClock,
     };
@@ -353,7 +353,10 @@ async fn record_across_switch(split: bool, ticks: i64) {
             let step = recorder.step(&mut writer, &mut source, &mut clock, &cancel);
             assert_eq!(step.state, RecorderState::Running, "{:?}", step.terminal);
             let n = step.tick_receipt.unwrap().committed_through;
-            assert_eq!(step.observation.unwrap().slot + 1, n);
+            assert_eq!(
+                step.observation.unwrap().slot + 1,
+                n + step.counters.missed_slots
+            );
             sent.send(n).unwrap();
         }
         let counts = recorder.stop(&mut writer, &mut clock).counters;
@@ -371,8 +374,14 @@ async fn record_across_switch(split: bool, ticks: i64) {
         let generation = candidate.publish(&owner, |switch| {
             let during = next()?;
             println!("recorded during publication slot={during} before={before_publish}");
+            seal::SWITCH_DELAY.with(|delay| delay.set(switch_delay));
             switch()
         })?;
+        if !switch_delay.is_zero() {
+            // First commit can be the tick that was waiting at the switch.
+            next()?;
+            next()?;
+        }
         let (resumed, _) = seal::resume(&f.source, &parent, req, "desired:1", &owner, |check| {
             println!("recorded during resume slot={}", next()?);
             check()
@@ -389,15 +398,18 @@ async fn record_across_switch(split: bool, ticks: i64) {
     f.writer = writer;
     trial.unwrap();
     let n = counts.committed_ticks;
-    assert_eq!(
-        (
-            counts.captured_snapshots,
-            counts.resolved_slots,
-            counts.missed_slots,
-            counts.committed_gaps
-        ),
-        (n, n, 0, 0)
-    );
+    assert_eq!(counts.captured_snapshots, n);
+    assert_eq!(counts.resolved_slots, n + counts.missed_slots);
+    let gaps: u64 = u64::try_from(db.query_row(
+        "SELECT count(*) FROM recording_gaps WHERE session_id='live' AND reason='samplingMissed'",
+        [], |r| r.get::<_, i64>(0)
+    ).unwrap()).unwrap();
+    assert_eq!(counts.committed_gaps, gaps);
+    if switch_delay.is_zero() {
+        assert_eq!((counts.missed_slots, gaps), (0, 0));
+    } else {
+        assert!(counts.missed_slots > 0 && gaps > 0);
+    }
     let rows: Vec<(i64, i64, i64)> = db
         .prepare(
             "SELECT sequence,count(number_value),count(bool_value) FROM observations
@@ -414,14 +426,18 @@ async fn record_across_switch(split: bool, ticks: i64) {
             .unwrap(),
         "ok"
     );
-    println!("recorder slots={n} observations={} missed=0 gaps=0", 2 * n);
+    println!(
+        "recorder committed={n} observations={} missed={} gaps={gaps}",
+        2 * n,
+        counts.missed_slots
+    );
     drop(db);
     f.finish();
 }
 
 #[tokio::test]
 async fn recorder_keeps_every_slot_across_day_switch() {
-    record_across_switch(true, 20).await;
+    record_across_switch(true, 20, Duration::ZERO).await;
 }
 
 #[tokio::test]
@@ -432,7 +448,7 @@ async fn full_day_recorder() {
         Ok("split") => true,
         _ => panic!("set SCADA_LOAD_LAYOUT to single or split"),
     };
-    record_across_switch(split, 86400).await;
+    record_across_switch(split, 86400, Duration::ZERO).await;
 }
 
 #[tokio::test]
@@ -496,4 +512,9 @@ async fn source_change_after_recheck_keeps_the_previous_publication() {
     assert!(resumed.is_err());
     drop(db);
     f.finish();
+}
+
+#[tokio::test]
+async fn stalled_pointer_switch_records_sampling_gap_and_continues() {
+    record_across_switch(true, 20, Duration::from_millis(3200)).await;
 }

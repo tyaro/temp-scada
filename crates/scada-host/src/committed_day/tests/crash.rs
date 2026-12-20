@@ -29,7 +29,12 @@ async fn paused_writer() {
     .await
     .unwrap();
     let _lease = candidate
-        .publish(&serde_json::json!({"ownerEpoch":1}), |_| {
+        .publish(&serde_json::json!({"ownerEpoch":1}), |switch| {
+            let error = switch().unwrap_err();
+            assert!(matches!(
+                error.downcast_ref::<h::StoreError>(),
+                Some(h::StoreError::Busy)
+            ));
             // The immutable generation is durable. Pause before switching the pointer.
             fs::write(root.join("child-ready"), [])?;
             // EOF releases the child if the test runner exits unexpectedly.

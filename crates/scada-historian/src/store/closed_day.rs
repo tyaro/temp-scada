@@ -9,7 +9,7 @@ use std::{
 
 struct Lane {
     connection: Mutex<Option<Connection>>,
-    _ownership: Option<Arc<WriterOwnership>>,
+    ownership: Option<Arc<WriterOwnership>>,
 }
 static WRITERS: LazyLock<Mutex<HashMap<PathBuf, Weak<Lane>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -20,7 +20,7 @@ impl DayWriter {
     pub(super) fn register(path: &Path, owner: &Arc<WriterOwnership>) -> Self {
         let lane = Arc::new(Lane {
             connection: Mutex::new(None),
-            _ownership: Some(owner.clone()),
+            ownership: Some(owner.clone()),
         });
         let mut writers = WRITERS.lock().unwrap();
         writers.retain(|_, lane| lane.strong_count() > 0);
@@ -39,6 +39,7 @@ impl DayWriter {
 /// closed session. A database with custom triggers cannot use that exemption.
 pub struct ClosedDayWindow {
     lane: Arc<Lane>,
+    directory: PathBuf,
     version: i64,
     has_triggers: bool,
 }
@@ -58,7 +59,7 @@ impl ClosedDayWindow {
         let lane = writer.unwrap_or_else(|| {
             Arc::new(Lane {
                 connection: Mutex::new(None),
-                _ownership: None,
+                ownership: None,
             })
         });
         let mut active = lane.connection.lock().unwrap();
@@ -82,6 +83,10 @@ impl ClosedDayWindow {
         Ok(Self {
             lane,
             version,
+            directory: database
+                .parent()
+                .ok_or("missing store directory")?
+                .to_owned(),
             has_triggers,
         })
     }
@@ -91,6 +96,13 @@ impl ClosedDayWindow {
     pub fn finish<T>(&self, switch: impl FnOnce() -> Result<T>) -> Result<T> {
         let mut active = self.lane.connection.lock().unwrap();
         let db = active.as_mut().ok_or("closed day window ended")?;
+        // A writer in another process cannot share the append mutex. Defer
+        // the switch while it owns the store, even if SQLite is idle just now.
+        let _idle_owner = if self.lane.ownership.is_none() {
+            Some(lock(&self.directory, false)?)
+        } else {
+            None
+        };
         let fence = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if data_version(&fence)? != self.version
             || (self.has_triggers && fence.total_changes() != 0)
