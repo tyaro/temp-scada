@@ -148,6 +148,7 @@ pub(crate) struct Shared {
     values: ValuesHub,
     // The alarm server's connection setting (none: `not_configured`) and
     // the mirror that follows it and the link's `hub_id` (#480 P6b-1b).
+    pub(crate) browser_samples: crate::http::Samples,
     pub(crate) browser_view: std::sync::OnceLock<crate::browser_view::BrowserView>,
     browser_revision: std::sync::atomic::AtomicU64,
     pub(crate) ack_access: crate::ack_access::Access,
@@ -261,6 +262,7 @@ impl ServerCore {
             hub_writer: WriterSlot::default(),
             hub: HubSide::default(),
             values: ValuesHub::new(config.values_grace, hub_read::initial_link()),
+            browser_samples: Default::default(),
             browser_view: Default::default(),
             browser_revision: Default::default(),
             ack_access: Default::default(),

@@ -25,6 +25,7 @@ const DEVICE: &str = "__Host-scada-device";
 const SESSION: &str = "__Host-scada-session";
 const LIFE: Duration = Duration::from_secs(8 * 3600);
 mod operator;
+pub(crate) use operator::samples::Samples;
 use operator::Connection;
 type Digest = [u8; 32];
 
@@ -91,6 +92,15 @@ pub(super) fn routes() -> Router<Arc<Shared>> {
                     .ok_or(StatusCode::NOT_FOUND)
             }),
         )
+        .route(
+            "/browser/delivery.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("browser-delivery.js"),
+                )
+            }),
+        )
         .route("/api/v1/browser", post(command))
         .layer(DefaultBodyLimit::max(2048))
         .layer(Extension(Arc::new(Mutex::new(Sessions::default()))))
@@ -125,6 +135,7 @@ enum Action {
     Status,
     Project,
     Monitor,
+    Subscribe,
     Ack {
         target: operator::Target,
         binding: String,
@@ -201,6 +212,7 @@ async fn command(
             | Action::Open
             | Action::Status
             | Action::Monitor
+            | Action::Subscribe
             | Action::Project
             | Action::Login { .. }
     ) {
@@ -305,6 +317,7 @@ async fn command(
         | Action::Operation { .. }
         | Action::History
         | Action::Monitor
+        | Action::Subscribe
         | Action::Project
         | Action::Login { .. } => unreachable!(),
         Action::Logout => {

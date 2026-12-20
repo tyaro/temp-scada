@@ -1,5 +1,7 @@
 //! Browser-only sessions. Never expose upstream tokens or desktop handles.
 use super::*;
+#[path = "samples.rs"]
+pub(crate) mod samples;
 use crate::{
     ack_access::{
         desktop::{Identity, Login},
@@ -21,6 +23,7 @@ pub(super) struct Connection {
     terminal: TerminalId,
     policy: (BrowserMode, u64),
     pub(super) end: Instant,
+    subscription: std::sync::Weak<()>,
     person: Option<Arc<Person>>,
 }
 impl Connection {
@@ -29,6 +32,7 @@ impl Connection {
             terminal,
             policy,
             end: now + LIFE,
+            subscription: Default::default(),
             person: None,
         }
     }
@@ -68,6 +72,15 @@ async fn verify(
     Ok(Some((person, identity)))
 }
 
+fn display_controls(shared: &Shared, operate: bool) -> (Option<&str>, bool) {
+    let digest = shared
+        .browser_view
+        .get()
+        .and_then(|view| view.operations.get())
+        .filter(|_| operate)
+        .map(|ops| ops.digest.as_str());
+    (digest, shared.ack_access.runtime_enabled())
+}
 fn permissions(user: &Identity) -> (bool, bool) {
     let privileged = matches!(user.role.as_str(), "admin" | "editor");
     (privileged || user.operate, privileged || user.alarm_ack)
@@ -408,37 +421,103 @@ pub(super) async fn respond(
         }
     };
     if answer.get("access").is_some() {
-        answer["ackAvailable"] = json!(shared.ack_access.runtime_enabled());
-        if answer["access"]["operate"] == true {
-            if let Some(operations) = shared
-                .browser_view
-                .get()
-                .and_then(|view| view.operations.get())
-            {
-                answer["operationDigest"] = json!(operations.digest);
-            }
+        let (digest, ack) = display_controls(&shared, answer["access"]["operate"] == true);
+        answer["ackAvailable"] = json!(ack);
+        if let Some(digest) = digest {
+            answer["operationDigest"] = json!(digest);
         }
         answer["binding"] = json!(binding);
     }
     let allowed = answer.get("access").is_some();
     if allowed && !project {
-        answer["overview"] = overview(&shared)?;
-        if let Some(view) = shared.browser_view.get() {
-            answer["hasProject"] = json!(true);
-            if monitor {
-                if let Some((status, snapshot)) = shared.browser_alarm_display()? {
-                    answer["alarmDisplay"] = alarm_display(&status, snapshot.as_ref());
-                }
-                let display = (view.read)();
-                let status = shared.status()?;
-                // A watch receiver may still hold the last snapshot while the Hub changes.
-                if status.hub.state == crate::HubLinkState::Connected && status.hub.hub_id.is_some()
-                {
-                    let origin = json!({"instanceId":status.instance_id,"generation":status.hub.generation,"hubId":status.hub.hub_id});
-                    answer["display"] = display.filter(|d| d["hub"] == origin).unwrap_or_default();
-                }
+        if monitor {
+            let frame = shared.browser_samples.read(&shared)?;
+            answer
+                .as_object_mut()
+                .unwrap()
+                .extend(frame.data.as_object().unwrap().clone());
+            answer["sample"] = json!(frame.number);
+        } else {
+            answer["overview"] = overview(&shared)?;
+            if shared.browser_view.get().is_some() {
+                answer["hasProject"] = json!(true);
             }
         }
+    }
+    if matches!(action, Action::Subscribe) {
+        if !allowed {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
+        current()?;
+        let shared = shared.clone();
+        // Additional tabs keep polling until this session's stream is released.
+        let lease = Arc::new(());
+        {
+            let mut sessions = state.lock().unwrap();
+            let Some(connection) = sessions.active.get_mut(&key) else {
+                return Ok(unauthorized());
+            };
+            if connection.subscription.upgrade().is_some() {
+                return Ok(StatusCode::CONFLICT.into_response());
+            }
+            connection.subscription = Arc::downgrade(&lease);
+        }
+        let stream = async_stream::stream! {
+            let _lease = lease;
+            let mut interval = tokio::time::interval(shared.browser_samples.period);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut sent = 0;
+            let mut sent_controls = None;
+            let mut heartbeat = Instant::now();
+            let mut verified_at = Instant::now();
+            loop {
+                interval.tick().await;
+                if current().is_err() {
+                    break;
+                }
+                if verified_at.elapsed() >= Duration::from_secs(5) {
+                    if let Some(person) = previous.clone() {
+                        let verification = verify(&shared, &Action::Status, Some(person));
+                        let Ok(Ok(Some((_, user)))) =
+                            tokio::time::timeout(Duration::from_secs(5), verification).await
+                        else {
+                            break;
+                        };
+                        let (operate, ack) = permissions(&user);
+                        if answer["access"] != json!({"username":user.username,"operate":operate,"ack":ack}) {
+                            break;
+                        }
+                    }
+                    verified_at = Instant::now();
+                }
+                let Ok(frame) = shared.browser_samples.read(&shared) else { break };
+                if current().is_err() {
+                    break;
+                }
+                let controls = display_controls(&shared, answer["access"]["operate"] == true);
+                let controls_changed = sent_controls != Some(controls);
+                let event = if controls_changed || sent != frame.number {
+                    if !controls_changed && sent + 1 == frame.number && frame.changes.is_some() {
+                        json!({"sample":frame.number,"base":sent,"changes":frame.changes})
+                    } else {
+                        json!({
+                            "sample":frame.number, "full":frame.data, "binding":binding,
+                            "access":answer["access"], "operationDigest":controls.0,
+                            "ackAvailable":controls.1
+                        })
+                    }
+                } else if heartbeat.elapsed() >= Duration::from_secs(2) {
+                    json!({"alive":sent})
+                } else {
+                    continue;
+                };
+                sent_controls = Some(controls);
+                sent = frame.number;
+                heartbeat = Instant::now();
+                yield Ok::<_, std::convert::Infallible>(axum::response::sse::Event::default().data(event.to_string()));
+            }
+        };
+        return Ok(axum::response::Sse::new(stream).into_response());
     }
     let mut sessions = state.lock().unwrap();
     sessions.expire(Instant::now());
@@ -465,6 +544,7 @@ pub(super) async fn respond(
                 terminal: id,
                 policy,
                 end,
+                subscription: Default::default(),
                 person,
             },
         );

@@ -67,6 +67,7 @@
 //! way to tell the server's operator from another local process.
 
 mod browser;
+pub(crate) use browser::Samples;
 
 use std::sync::Arc;
 use std::time::Duration;

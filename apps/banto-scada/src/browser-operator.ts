@@ -44,7 +44,7 @@ export async function open(
   let receive: ((value: unknown) => void) | undefined;
   const readSource: ReadSource = {
     subscribe(_, begin) {
-      // Each poll is a complete snapshot, including after the native subscription restarts.
+      // Both transports deliver a complete view here, including after reconnection.
       receive = (value) => {
         const delivery = begin();
         if (!value) delivery.close();
