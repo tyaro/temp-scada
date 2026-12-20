@@ -288,6 +288,15 @@ async fn sealed_sessions_publish_one_generation_with_its_resume_position() {
 }
 
 fn completed_day(overnight_end_ms: i64, change_at: Option<&str>) -> (Fixture, Request) {
+    covered_day(overnight_end_ms, change_at, None, -500)
+}
+
+fn covered_day(
+    overnight_end_ms: i64,
+    change_at: Option<&str>,
+    stopped_at: Option<i64>,
+    successor_offset: i64,
+) -> (Fixture, Request) {
     use h::evidence::ClockStamp;
     let mut f = Fixture::new();
     let mut req = Fixture::request();
@@ -296,7 +305,20 @@ fn completed_day(overnight_end_ms: i64, change_at: Option<&str>) -> (Fixture, Re
         clock_epoch: "clock".into(),
         at_ms,
     };
-    f.writer.close_timed_session("test", close(2000)).unwrap();
+    if let Some(at) = stopped_at {
+        let status = f.writer.session_status("test").unwrap().unwrap();
+        f.writer
+            .record_stopped_clock(
+                "test",
+                status.begin_commit_version,
+                status.committed_through,
+                &close(at),
+            )
+            .unwrap();
+        f.writer.interrupt_session("test").unwrap();
+    } else {
+        f.writer.close_timed_session("test", close(2000)).unwrap();
+    }
     let base = 86_400_000;
     req.date = LocalDate::from_epoch_ms(base, 0);
     let spec: String = db
@@ -311,7 +333,11 @@ fn completed_day(overnight_end_ms: i64, change_at: Option<&str>) -> (Fixture, Re
     req.mapping_version = 1;
     let mut revision = 1;
     for (id, start, end) in [
-        ("overnight", base - 500, base + overnight_end_ms),
+        (
+            "overnight",
+            base + successor_offset,
+            base + overnight_end_ms,
+        ),
         ("am", base + overnight_end_ms, base + 43_200_000),
         ("pm", base + 43_200_000, 2 * base),
     ] {
@@ -1116,3 +1142,140 @@ async fn first_revision_can_end_before_its_first_sample_of_the_day() {
 }
 
 mod load;
+
+#[test]
+fn prior_interrupted_session_blocks_even_a_fully_covered_following_day() {
+    let (f, mut request) = completed_day(200, None);
+    let mut db = f.db();
+    let tx = db.transaction().unwrap();
+    assert!(projection::project_segments(&tx, &mut request, "desired:1").is_ok());
+    // Reproduce the stale session left by reopening the store after a worker failure.
+    // Keep the following day's three closed sessions and all their evidence intact.
+    assert_eq!(
+        tx.execute(
+            "UPDATE sessions SET state='interrupted' WHERE session_id='test'",
+            []
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        tx.execute(
+            "UPDATE session_evidence SET end_ms=NULL WHERE session_id='test'",
+            []
+        )
+        .unwrap(),
+        1
+    );
+    for day in [0, 86_400_000] {
+        request.date = LocalDate::from_epoch_ms(day, 0);
+        assert_eq!(
+            projection::project_segments(&tx, &mut request, "desired:1")
+                .unwrap_err()
+                .to_string(),
+            "day seal deferred: interrupted session test has insufficient stop or successor evidence before day start"
+        );
+    }
+    tx.rollback().unwrap();
+    drop(db);
+    f.finish();
+}
+
+#[tokio::test]
+async fn terminal_clock_and_successor_protect_following_day_publication() {
+    let midnight = 86_400_000;
+    let (f, req) = covered_day(200, None, Some(midnight - 501), -500);
+    let parent = f.stage.join("day");
+    let owner = serde_json::json!({"ownerEpoch":1});
+    let prepare = || seal::prepare(&f.source, &f.stage, &parent, req.clone(), "desired:1");
+    let resume = || {
+        seal::resume(
+            &f.source,
+            &parent,
+            req.clone(),
+            "desired:1",
+            &owner,
+            |check| check(),
+        )
+    };
+    let mut prior = req.clone();
+    prior.date = LocalDate::from_epoch_ms(0, 0);
+    assert!(
+        seal::prepare(&f.source, &f.stage, &parent, prior, "desired:1")
+            .await
+            .is_err()
+    );
+    let published = prepare()
+        .await
+        .unwrap()
+        .publish(&owner, |write| write())
+        .unwrap();
+    let (reader, watermark) = resume().await.unwrap().unwrap();
+    assert_eq!(reader.path(), published.path());
+    let day = c::read_day(reader.path(), req.date).await.unwrap();
+    assert_eq!(day.commit_limit, watermark);
+    assert_eq!(
+        (
+            day.observations.len(),
+            day.gaps.len(),
+            day.session_members.len()
+        ),
+        (4, 4, 6)
+    );
+    let saved = fs::read(parent.join("published.json")).unwrap();
+    for change in [
+        "UPDATE recording_stopped_clocks SET observed_ms=86400000",
+        "UPDATE recording_stopped_clocks SET observed_ms=86399999",
+        "UPDATE recording_stopped_clocks SET observed_ms=999",
+        "UPDATE recording_stopped_clocks SET last_sequence=last_sequence+1",
+        "UPDATE recording_stopped_clocks SET clock_epoch='other'",
+        "UPDATE recording_stopped_clocks SET witness_commit=begin_commit",
+        "DELETE FROM recording_stopped_clocks",
+    ] {
+        let candidate = prepare().await.unwrap();
+        let db = f.db();
+        db.execute_batch("CREATE TEMP TABLE original AS SELECT * FROM recording_stopped_clocks")
+            .unwrap();
+        db.execute(change, []).unwrap();
+        assert!(
+            candidate.publish(&owner, |write| write()).is_err(),
+            "{change}"
+        );
+        assert!(resume().await.is_err(), "{change}");
+        assert_eq!(fs::read(parent.join("published.json")).unwrap(), saved);
+        db.execute_batch("DELETE FROM recording_stopped_clocks; INSERT INTO recording_stopped_clocks SELECT * FROM original").unwrap();
+    }
+    // An inconsistent end must not hide the interrupted writer from the range scan.
+    let db = f.db();
+    db.execute(
+        "UPDATE session_evidence SET end_ms=2000 WHERE session_id='test'",
+        [],
+    )
+    .unwrap();
+    assert!(resume().await.is_err());
+    assert_eq!(fs::read(parent.join("published.json")).unwrap(), saved);
+    drop(db);
+    drop((reader, published));
+    f.finish();
+}
+
+#[test]
+fn resumed_at_midnight_requires_a_strictly_earlier_stop_witness() {
+    const MIDNIGHT: i64 = 86_400_000;
+    for (observed, allowed) in [
+        (MIDNIGHT - 1, true),
+        (MIDNIGHT, false),
+        (MIDNIGHT + 1, false),
+    ] {
+        let (f, mut req) = covered_day(200, None, Some(observed), 0);
+        let mut db = f.db();
+        let tx = db.transaction().unwrap();
+        assert_eq!(
+            projection::project_segments(&tx, &mut req, "desired:1").is_ok(),
+            allowed
+        );
+        tx.rollback().unwrap();
+        drop(db);
+        f.finish();
+    }
+}

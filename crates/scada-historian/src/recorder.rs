@@ -364,6 +364,19 @@ impl Recorder {
         report.terminal = Some(TerminalReport { cause, cleanup });
         report
     }
+    /// A bounded clock reading after the final step. This is not a session end.
+    #[cfg(feature = "closed-day-fence")]
+    pub fn stopped_clock(&mut self, clock: &mut impl RecorderClock) -> Option<ClockStamp> {
+        if !self.stopped {
+            return None;
+        }
+        let reading = self.read(clock).ok()?;
+        Some(ClockStamp {
+            clock_epoch: reading.clock_epoch,
+            at_ms: reading.wall_time_ms,
+        })
+    }
+
     fn report(&self) -> RecorderReport {
         RecorderReport {
             state: if self.stopped {

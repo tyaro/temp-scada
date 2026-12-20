@@ -140,3 +140,51 @@ pub(super) fn begin_append(db: &Connection) -> rusqlite::Result<rusqlite::Transa
         }
     }
 }
+
+impl SqliteStore {
+    /// Persist a joined worker's last clock witness only. The recording connection
+    /// remains unusable after its error; this separate transaction cannot resume it.
+    pub fn record_stopped_clock(
+        &self,
+        session: &str,
+        begin_commit: u64,
+        sequence: u64,
+        stamp: &evidence::ClockStamp,
+    ) -> StoreResult<()> {
+        let begin_commit =
+            i64::try_from(begin_commit).map_err(|_| StoreError::Invalid("invalid begin commit"))?;
+        let sequence =
+            i64::try_from(sequence).map_err(|_| StoreError::Invalid("invalid sequence"))?;
+        let mut db = connect(&self.database_path)?;
+        configure(&db)?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS recording_stopped_clocks (
+            session_id TEXT PRIMARY KEY REFERENCES sessions, begin_commit INTEGER NOT NULL,
+            last_sequence INTEGER NOT NULL, clock_epoch TEXT NOT NULL, observed_ms INTEGER NOT NULL,
+            witness_commit INTEGER NOT NULL UNIQUE) STRICT",
+        )?;
+        let commit = next_commit(&tx)?;
+        let inserted = tx.execute(
+            "INSERT INTO recording_stopped_clocks
+            SELECT s.session_id,s.begin_commit,s.last_sequence,e.clock_epoch,?5,?6
+            FROM sessions s JOIN session_evidence e USING(session_id)
+            WHERE s.session_id=?1 AND s.begin_commit=?2 AND s.last_sequence=?3
+              AND s.state='active' AND e.end_ms IS NULL AND e.clock_epoch=?4
+              AND e.observed_frontier_ms<=?5",
+            params![
+                session,
+                begin_commit,
+                sequence,
+                stamp.clock_epoch,
+                stamp.at_ms,
+                commit
+            ],
+        )?;
+        if inserted != 1 {
+            return invalid("terminal clock differs from committed recorder state");
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}

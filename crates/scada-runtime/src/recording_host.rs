@@ -261,6 +261,21 @@ impl RecordingHost {
         self.running.take();
         match result {
             Ok(result) => {
+                #[cfg(feature = "closed-day-fence")]
+                if let (Some(stamp), Some(receipt), Some(report)) = (
+                    &result.stopped_clock,
+                    &result.completion.activation_receipt,
+                    &result.completion.report,
+                ) {
+                    if let Err(err) = result.store.record_stopped_clock(
+                        &receipt.spec.session_id,
+                        receipt.commit_version,
+                        report.counters.committed_ticks,
+                        stamp,
+                    ) {
+                        eprintln!("[banto-scada] session={} stopped recorder evidence unavailable; subsequent day seals will be deferred: {err}", receipt.spec.session_id);
+                    }
+                }
                 self.store = Some(result.store);
                 self.completion = Some(Arc::new(result.completion));
                 self.status
