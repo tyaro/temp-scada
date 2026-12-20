@@ -56,24 +56,50 @@ pub(crate) fn replace(path: &Path, body: &[u8]) -> std::io::Result<()> {
 /// picked: a neighbouring file is never truncated or removed, whatever its
 /// name. On failure only the temp file of this call is removed.
 pub(crate) fn replace_unique(path: &Path, body: &[u8]) -> std::io::Result<()> {
-    let mut name = std::ffi::OsString::from(".");
-    name.push(path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?);
-    name.push(format!(".{}.tmp", uuid::Uuid::new_v4().simple()));
-    let temp = path.with_file_name(name);
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)?;
-    let written = (|| {
-        file.write_all(body)?;
-        file.sync_all()?;
+    PreparedReplace::write(path, body)?.install()
+}
+
+/// A flushed sibling temporary file. Dropping an unpublished replacement
+/// cleans up the exclusively created name, including on a failed owner check.
+pub(crate) struct PreparedReplace<'a> {
+    path: &'a Path,
+    temp: Option<PathBuf>,
+}
+
+impl<'a> PreparedReplace<'a> {
+    pub(crate) fn write(path: &'a Path, body: &[u8]) -> std::io::Result<Self> {
+        let mut name = std::ffi::OsString::from(".");
+        name.push(path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?);
+        name.push(format!(".{}.tmp", uuid::Uuid::new_v4().simple()));
+        let temp = path.with_file_name(name);
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        let prepared = Self {
+            path,
+            temp: Some(temp),
+        };
+        let result = file.write_all(body).and_then(|()| file.sync_all());
         drop(file);
-        replace_durably(&temp, path)
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(&temp);
+        result?;
+        Ok(prepared)
     }
-    written
+
+    pub(crate) fn install(&mut self) -> std::io::Result<()> {
+        let temp = self.temp.as_ref().ok_or(std::io::ErrorKind::InvalidInput)?;
+        replace_durably(temp, self.path)?;
+        self.temp = None;
+        Ok(())
+    }
+}
+
+impl Drop for PreparedReplace<'_> {
+    fn drop(&mut self) {
+        if let Some(path) = &self.temp {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 pub(crate) fn temp_path(path: &Path) -> PathBuf {

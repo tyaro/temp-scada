@@ -1,5 +1,7 @@
 //! Synchronous atomic append core and bounded raw snapshot reader.
 //! The recorder uses this core; no product History API is connected.
+#[cfg(feature = "closed-day-fence")]
+pub mod closed_day;
 mod types;
 pub use types::*;
 pub mod evidence;
@@ -99,6 +101,8 @@ fn invalid<T>(message: &'static str) -> StoreResult<T> {
 
 /// Owns a dedicated local directory. Connections close before the OS lock drops.
 pub struct SqliteStore {
+    #[cfg(feature = "closed-day-fence")]
+    day_writer: closed_day::DayWriter,
     connection: Connection,
     ownership: Arc<WriterOwnership>,
     database_path: PathBuf,
@@ -153,9 +157,12 @@ impl SqliteStore {
             ],
         )?;
         tx.commit()?;
+        let ownership = WriterOwnership::new(writer_lock);
         Ok(Self {
             connection,
-            ownership: WriterOwnership::new(writer_lock),
+            #[cfg(feature = "closed-day-fence")]
+            day_writer: closed_day::DayWriter::register(&path, &ownership),
+            ownership,
             database_path: path,
             needs_reopen: false,
         })
@@ -216,9 +223,12 @@ impl SqliteStore {
             )?;
         }
         tx.commit()?;
+        let ownership = WriterOwnership::new(writer_lock);
         Ok(Self {
             connection,
-            ownership: WriterOwnership::new(writer_lock),
+            #[cfg(feature = "closed-day-fence")]
+            day_writer: closed_day::DayWriter::register(&path, &ownership),
+            ownership,
             database_path: path,
             needs_reopen: false,
         })
@@ -415,7 +425,16 @@ impl SqliteStore {
         tick: Tick,
         hook: &mut impl FnMut(Boundary) -> StoreResult<()>,
     ) -> StoreResult<CommitReceipt> {
-        let tx = self.connection.transaction()?;
+        #[cfg(feature = "closed-day-fence")]
+        let mut lane = self.day_writer.connection();
+        #[cfg(feature = "closed-day-fence")]
+        let connection = lane.as_mut().unwrap_or(&mut self.connection);
+        #[cfg(not(feature = "closed-day-fence"))]
+        let connection = &mut self.connection;
+        #[cfg(feature = "closed-day-fence")]
+        let tx = closed_day::begin_append(connection)?;
+        #[cfg(not(feature = "closed-day-fence"))]
+        let tx = connection.transaction()?;
         let Some(session) = status(&tx, &tick.session_id)? else {
             return invalid("unknown session");
         };
