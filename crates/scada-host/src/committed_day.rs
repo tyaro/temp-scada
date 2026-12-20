@@ -79,9 +79,13 @@ pub async fn stage_session_day(
 }
 
 fn config(day: &Day) -> StoreConfig {
+    series_layout_v1(&day.mappings)
+}
+
+// Persisted V1 column layout. Introduce a new version when changing this mapping.
+fn series_layout_v1(mappings: &[Mapping]) -> StoreConfig {
     StoreConfig {
-        groups: day
-            .mappings
+        groups: mappings
             .iter()
             .map(|m| GroupConfig {
                 key: m.group_key.clone(),

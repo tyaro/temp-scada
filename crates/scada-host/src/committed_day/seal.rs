@@ -6,10 +6,34 @@ use scada_historian::store::{
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+// V1 stores one ordered group and one tag per mapped series. Keep this
+// representation stable so a later Host layout change cannot reinterpret it.
+#[derive(Serialize, Deserialize)]
+enum PublishedLayout {
+    V1(Vec<c::Mapping>),
+}
+
+impl PublishedLayout {
+    fn config(&self) -> StoreConfig {
+        match self {
+            Self::V1(mappings) => super::series_layout_v1(mappings),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct PreviousPosition {
+    commit_limit: u64,
+    // The predecessor may be a legacy publication that requires resealing.
+    seal: Option<c::DaySeal>,
+}
+
 /// The only public pointer for this namespace and day. Its commit limit is also
 /// the resume position. Generation directories without a pointer are private.
 #[derive(Serialize, Deserialize)]
 struct Position {
+    seal: c::DaySeal,
+    layout: PublishedLayout,
     generation: String,
     commit_limit: u64,
     owner: serde_json::Value,
@@ -63,7 +87,13 @@ impl Candidate {
                 return Err("publication predecessor changed".into());
             }
             if let Some(previous) = current {
-                let old: Position = serde_json::from_slice(&previous)?;
+                let old: PreviousPosition = serde_json::from_slice(&previous)?;
+                if old
+                    .seal
+                    .is_some_and(|seal| seal.commit_limit() != old.commit_limit)
+                {
+                    return Err("inconsistent previous resume position".into());
+                }
                 if old.commit_limit > self.position.commit_limit {
                     return Err("source precedes published resume position".into());
                 }
@@ -74,13 +104,23 @@ impl Candidate {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct DayEvidence {
+    pub(super) day: Day,
+    pub(super) windows: Vec<c::SessionWindow>,
+}
+
 pub(super) async fn verify_position(
     parent: &Path,
     date: LocalDate,
     bytes: &[u8],
     owner: &serde_json::Value,
-    mut expected: Day,
+    evidence: DayEvidence,
 ) -> Result<(PathBuf, u64)> {
+    let DayEvidence {
+        day: mut expected,
+        windows,
+    } = evidence;
     let position: Position = serde_json::from_slice(bytes)?;
     let dir = parent.join(uuid::Uuid::parse_str(&position.generation)?.to_string());
     if std::fs::read(dir.join("publication.json"))? != bytes
@@ -90,14 +130,25 @@ pub(super) async fn verify_position(
         || position.plan_version != expected.plan_version
         || position.from_ms != expected.from_ms
         || position.to_ms != expected.to_ms
+        || position.commit_limit != position.seal.commit_limit()
         || position.commit_limit > expected.commit_limit
     {
         return Err("published position does not match current source and owner".into());
     }
-    // Later commits outside this day are harmless. verify_day checks the whole
+    // Later commits outside this day are harmless. Compare the reopened day to the
     // independent source projection including store, deployment, plan and members.
     expected.commit_limit = position.commit_limit;
-    c::verify_day(&dir, date, &config(&expected), &expected).await?;
+    let reopened = c::reopen_sealed_day_with_windows(
+        &dir,
+        date,
+        &position.layout.config(),
+        &position.seal,
+        &windows,
+    )
+    .await?;
+    if reopened != expected {
+        return Err("sealed generation differs from current source".into());
+    }
     Ok((dir, position.commit_limit))
 }
 
@@ -118,7 +169,7 @@ pub(crate) async fn resume(
     let date = request.date;
     let (mut db, source_version, actual, expected) =
         tokio::task::spawn_blocking(move || read_snapshot(&store, &mut request, &plan)).await??;
-    if actual != expected {
+    if actual != expected.day {
         return Err("historian rows differ from commit receipts".into());
     }
     let result = verify_position(parent, date, &bytes, owner, expected).await?;
@@ -153,7 +204,7 @@ fn read_snapshot(
     store: &Path,
     request: &mut Request,
     project_plan: &str,
-) -> Result<(Connection, i64, Day, Day)> {
+) -> Result<(Connection, i64, Day, DayEvidence)> {
     let mut db = Connection::open_with_flags(
         store.join("store.sqlite3"),
         OpenFlags::SQLITE_OPEN_READ_WRITE,
@@ -192,17 +243,32 @@ pub(super) async fn stage(
     parent: &Path,
     date: LocalDate,
     day: Day,
-    expected: Day,
+    expected: DayEvidence,
 ) -> Result<Candidate> {
     crate::durable::create_dir_durably(parent)?;
+    let predecessor = crate::durable::read_optional(&parent.join("published.json"))?;
+    let generation = uuid::Uuid::new_v4().to_string();
+    let dir = parent.join(&generation);
+    c::stage_day(&dir, date, &config(&day), &day).await?;
+    let layout = PublishedLayout::V1(expected.day.mappings.clone());
+    let seal = c::verify_sealed_day_with_windows(
+        &dir,
+        date,
+        &layout.config(),
+        &expected.day,
+        &expected.windows,
+    )
+    .await?;
     let candidate = Candidate {
         db,
         data_version,
         parent: parent.into(),
-        predecessor: crate::durable::read_optional(&parent.join("published.json"))?,
+        predecessor,
         position: Position {
-            generation: uuid::Uuid::new_v4().to_string(),
-            commit_limit: day.commit_limit,
+            generation,
+            commit_limit: seal.commit_limit(),
+            seal,
+            layout,
             owner: serde_json::Value::Null,
             owner_generation: day.owner_generation,
             mapping_version: day.mapping_version,
@@ -211,9 +277,6 @@ pub(super) async fn stage(
             to_ms: day.to_ms,
         },
     };
-    let dir = candidate.directory();
-    c::stage_day(&dir, date, &config(&day), &day).await?;
-    c::verify_day(&dir, date, &config(&expected), &expected).await?;
     #[cfg(unix)]
     {
         std::fs::File::open(&dir)?.sync_all()?;
@@ -227,7 +290,7 @@ pub(super) fn collect(
     req: &mut Request,
     plan: &PlanRef,
     mappings: &[Mapping],
-) -> Result<(Day, Day)> {
+) -> Result<(Day, DayEvidence)> {
     let (from, to) = req.bounds()?;
     if i128::from(to) > SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i128 {
         return Err("day has not ended".into());
@@ -240,6 +303,7 @@ pub(super) fn collect(
         WHERE start_ms<?2 AND (end_ms IS NULL OR end_ms>?1) ORDER BY start_ms,session_id")?;
     let mut rows = query.query([from, to])?;
     let mut result: Option<(Day, Day)> = None;
+    let mut windows = Vec::new();
     let mut next = from;
     while let Some(row) = rows.next()? {
         req.session_id = row.get(0)?;
@@ -271,6 +335,11 @@ pub(super) fn collect(
         } else {
             result = Some((a, e));
         }
+        windows.push(c::SessionWindow {
+            session_id: req.session_id.clone(),
+            start_ms: start,
+            end_ms: end,
+        });
         next = end;
     }
     if next != to {
@@ -294,7 +363,13 @@ pub(super) fn collect(
                 .then_with(|| a.series_id.cmp(&b.series_id))
         });
     }
-    Ok((day, expected))
+    Ok((
+        day,
+        DayEvidence {
+            day: expected,
+            windows,
+        },
+    ))
 }
 
 fn append(day: &mut Day, other: Day) {
