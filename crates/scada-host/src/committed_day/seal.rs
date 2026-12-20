@@ -343,10 +343,11 @@ pub(super) fn check_slots(day: &Day, start: i64, begin: i64, end: i64, epoch: &s
                 continuous.push((left, right));
             }
         }
-        let mut slot = begin;
+        // A period anchored before midnight belongs to the preceding day.
         let phase = (i128::from(begin) - i128::from(start)).rem_euclid(i128::from(period)) as i64;
-        let mut limit = (begin + period - phase).min(end);
+        let mut slot = begin + (period - phase) % period;
         while slot < end {
+            let limit = (slot + period).min(end);
             let hit = samples.partition_point(|&t| t < slot);
             let gap = continuous.partition_point(|&(left, _)| left <= slot);
             let recorded = samples.get(hit).is_some_and(|&t| t < limit);
@@ -355,7 +356,6 @@ pub(super) fn check_slots(day: &Day, start: i64, begin: i64, end: i64, epoch: &s
                 return Err("scheduled sample without observation or explicit gap".into());
             }
             slot = limit;
-            limit = (slot + period).min(end);
         }
     }
     Ok(())

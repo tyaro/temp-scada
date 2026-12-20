@@ -682,3 +682,23 @@ fn register_day_plan(writer: &mut SqliteStore, spec: SessionSpec) -> PlanRef {
         .unwrap()
         .plan
 }
+
+#[test]
+fn midnight_between_scheduled_samples_checks_the_first_due_sample() {
+    let mut fixture = Fixture::new();
+    fixture.writer.append_tick(tick(2, 2000)).unwrap();
+    let mut db = fixture.db();
+    let tx = db.transaction().unwrap();
+    let (mut day, _) = snapshot(&tx, &Fixture::request()).unwrap();
+    day.gaps.clear();
+    for sample in &mut day.observations {
+        sample.sample_time_ms -= 500;
+    }
+    // The -500 sample belongs to yesterday. Today's samples are at 500 and 1500.
+    seal::check_slots(&day, -500, 0, 2500, "clock").unwrap();
+    day.observations.retain(|o| o.sample_time_ms != 500);
+    assert!(seal::check_slots(&day, -500, 0, 2500, "clock").is_err());
+    drop(tx);
+    drop(db);
+    fixture.finish();
+}
