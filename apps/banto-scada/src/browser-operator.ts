@@ -2,6 +2,8 @@ import "@banto/theme/css";
 import { applyTheme, applyDensity, applyPreset } from "@banto/theme";
 import { appLanguage, type DisplayLocale } from "./lib/localization.svelte";
 import type { OperatorEvent } from "./lib/operator/operator-event";
+import { writable } from "svelte/store";
+import type { SectionArrays } from "./lib/operator/conveyor";
 import { mount, unmount } from "svelte";
 import { createOperationHost } from "./lib/operation-faceplate";
 export { outcomeText } from "./lib/operation";
@@ -49,6 +51,7 @@ export async function open(
   };
   setAlarmViewProject(candidate.project);
   showAlarms();
+  const sectionArrays = writable<SectionArrays>({});
   let latest: unknown;
   let receive: ((value: unknown) => void) | undefined;
   const readSource: ReadSource = {
@@ -81,6 +84,7 @@ export async function open(
       target,
       props: {
         ...candidate,
+        sectionArrays,
         initialScreenId: embed?.screenId,
         onoperatorevent: embed?.notify,
         readSource,
@@ -98,7 +102,12 @@ export async function open(
       },
     });
     return {
-      refresh(value: unknown, alarms?: BrowserAlarmDisplay) {
+      refresh(
+        value: unknown,
+        alarms?: BrowserAlarmDisplay,
+        arrays?: SectionArrays,
+      ) {
+        sectionArrays.set(arrays ?? {});
         latest = value;
         showAlarms(alarms);
         receive?.(value);

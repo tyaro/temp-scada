@@ -21,8 +21,26 @@ test("embedded diagrams isolate language, report the initial screen, and survive
 }) => {
   const origin = "https://embed.test";
   const project = JSON.parse(
-    readFileSync("examples/minimal.project.json", "utf8"),
+    readFileSync("examples/conveyor.project.json", "utf8"),
   );
+  let cargoNumber = "101";
+  const arrays = () =>
+    Object.fromEntries(
+      Object.entries({
+        p: true,
+        c: { date: "2026-12-21", number: cargoNumber },
+        s: 1,
+      }).map(([k, value]) => [
+        k,
+        {
+          acquisition: cargoNumber,
+          values: Array.from({ length: 150 }, () => ({
+            quality: "good",
+            value,
+          })),
+        },
+      ]),
+    );
   const files: Record<string, [string, string]> = {
     "/embed.js": ["application/javascript", "apps/scada-operator/index.js"],
     "/browser/embed/v1": [
@@ -52,9 +70,13 @@ test("embedded diagrams isolate language, report the initial screen, and survive
     if (path === "/")
       return route.fulfill({
         contentType: "text/html",
-        body: `<div id="a"></div><div id="b"></div><button id="close">close</button><output></output><script type="module">
-      import {mountOperator} from "/embed.js";
-      const first = mountOperator(a,{locale:"en",theme:"light",onEvent: e => document.querySelector("output").textContent=e.screenId});
+        body: `<div id="a"></div><div id="b"></div><button id="close">close</button><output></output><span id="detail"></span><script type="module">
+      import {mountOperator,matchesSectionDetail} from "/embed.js";
+      const first = mountOperator(a,{locale:"en",theme:"light",onEvent: e => {
+        document.querySelector("output").textContent=e.screenId;
+        if(e.type==="section-clear") detail.textContent="reselect";
+        if(e.type==="section-select" && matchesSectionDetail(e,e,{date:"2026-12-21",number:e.cargo.number})) detail.textContent=e.section+"/"+e.cargo.number;
+      }});
       mountOperator(b,{locale:"ja",theme:"dark"});document.querySelector("#close").onclick=()=>first.destroy();
       </script>`,
       });
@@ -71,7 +93,8 @@ test("embedded diagrams isolate language, report the initial screen, and survive
         state: "registered",
         terminalId: "panel",
         name: "panel",
-        sample: 1,
+        sample: Number(cargoNumber),
+        sectionArrays: arrays(),
         binding: "session",
         instanceId: "test",
         hasProject: true,
@@ -88,6 +111,20 @@ test("embedded diagrams isolate language, report the initial screen, and survive
   await expect(first.locator(".operator-view")).toHaveAttribute("lang", "en");
   await expect(second.locator(".operator-view")).toHaveAttribute("lang", "ja");
   await expect(page.locator("output")).toHaveText(project.screens[0].id);
+  const sections = first.locator("[data-section]");
+  await expect(sections).toHaveCount(150);
+  for (const index of [0, 74, 149]) {
+    await sections.nth(index).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#detail")).toHaveText(index + 1 + "/101");
+  }
+  cargoNumber = "102";
+  await expect(page.locator("#detail")).toHaveText("reselect", {
+    timeout: 15000,
+  });
+  await expect(sections.last()).toHaveText("102");
+  await sections.last().press("Space");
+  await expect(page.locator("#detail")).toHaveText("150/102");
   await page.locator("#close").click();
   await expect(page.locator("iframe")).toHaveCount(1);
   await expect(second.locator(".operator-view")).toBeVisible();

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { readable, type Readable } from "svelte/store";
+  import type { SectionArrays } from "./conveyor";
   import { displayProject, displayEquipment } from "../project-display";
   import { provideShapeLanguage } from "./shape-language";
   import type { OperatorEvent } from "./operator-event";
@@ -11,6 +13,7 @@
   } from "../localization.svelte";
   import { onMount, untrack, type Snippet } from "svelte";
   import { hasVisibleLayerAbove } from "@banto/ui";
+  import ConveyorSections from "./ConveyorSections.svelte";
   import Renderer from "../Renderer.svelte";
   import PreviewFullscreen from "../designer/PreviewFullscreen.svelte";
   import PreviewPopups from "../designer/PreviewPopups.svelte";
@@ -49,6 +52,7 @@
   let {
     project,
     startScreenId,
+    sectionArrays = readable<SectionArrays>({}),
     onoperatorevent,
     images,
     readings,
@@ -67,6 +71,7 @@
   }: {
     project: Project;
     startScreenId: string;
+    sectionArrays?: Readable<SectionArrays>;
     onoperatorevent?: (event: OperatorEvent) => void;
     images?: ReadonlyMap<
       string,
@@ -306,6 +311,17 @@
           ? (objectId, screenId) => onopentrend(screenId ?? screen.id, objectId)
           : undefined}
       />
+      {#if screen.conveyor}
+        <ConveyorSections
+          layout={screen.conveyor}
+          arrays={$sectionArrays}
+          projectId={project.manifest.projectId}
+          screenId={screen.id}
+          width={screen.width}
+          height={screen.height}
+          notify={onoperatorevent}
+        />
+      {/if}
     {/key}
   </div>
 {/snippet}

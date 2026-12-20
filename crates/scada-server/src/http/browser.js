@@ -332,6 +332,10 @@ function renderDisplay(data) {
       data.ackAvailable,
       data.operationDigest,
     ]);
+    if (!data.hasProject) {
+      show("表示できる工程図がありません。", retry);
+      return;
+    }
     if (!user) {
       autoOpen = true;
       show("登録済みの端末で個人ログインしてください。", retry);
@@ -363,7 +367,7 @@ function renderDisplay(data) {
       });
   }
   if (operator) {
-    operator.refresh(data.display, data.alarmDisplay);
+    operator.refresh(data.display, data.alarmDisplay, data.sectionArrays);
     find("#diagram-info").textContent = [
       data.name,
       data.access.username ?? "ログインなし・全操作可",

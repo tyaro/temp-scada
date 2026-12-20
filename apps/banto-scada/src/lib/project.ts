@@ -520,6 +520,7 @@ export type LineHopStyle = "arc" | "cut";
 export type ProjectLocale = "ja" | "en";
 export type ProjectTranslations = Partial<Record<ProjectLocale, string>>;
 export interface Screen {
+  conveyor?: import("./operator/conveyor").Conveyor;
   nameTranslations?: Partial<Record<ProjectLocale, string>>;
   groups: GeometricGroup[];
   backgroundImage?: BackgroundImage;

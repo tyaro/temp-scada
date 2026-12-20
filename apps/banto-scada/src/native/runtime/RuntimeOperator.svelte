@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { readable, type Readable } from "svelte/store";
+  import type { SectionArrays } from "../../lib/operator/conveyor";
   import type { OperatorEvent } from "../../lib/operator/operator-event";
   import type { Snippet } from "svelte";
   import OperatorView from "../../lib/operator/OperatorView.svelte";
@@ -20,6 +22,7 @@
    */
   let {
     initialScreenId,
+    sectionArrays = readable<SectionArrays>({}),
     onoperatorevent,
     project,
     store,
@@ -36,6 +39,7 @@
     live,
   }: {
     initialScreenId?: string;
+    sectionArrays?: Readable<SectionArrays>;
     onoperatorevent?: (event: OperatorEvent) => void;
     project: Project;
     store: AssetStore;
@@ -101,6 +105,7 @@
     {project}
     startScreenId={start}
     {onoperatorevent}
+    {sectionArrays}
     {images}
     readings={readContext.readings}
     equipmentContext={readContext.equipmentContext}

@@ -31,6 +31,29 @@ export function mountOperator(target, options = {}) {
     )
       return;
     const { type, projectId, screenId, kind, targetId } = event;
+    if (
+      (type === "section-select" || type === "section-clear") &&
+      typeof event.objectId === "string" &&
+      Number.isInteger(event.section) &&
+      event.section >= 1 &&
+      event.section <= 150 &&
+      (event.acquisition === null || typeof event.acquisition === "string") &&
+      (event.cargo === null ||
+        (typeof event.cargo?.date === "string" &&
+          typeof event.cargo?.number === "string"))
+    ) {
+      const { objectId, section, acquisition, cargo } = event;
+      options.onEvent?.({
+        type,
+        projectId,
+        screenId,
+        objectId,
+        section,
+        acquisition,
+        cargo: cargo && { date: cargo.date, number: cargo.number },
+      });
+      return;
+    }
     if (type === "screen") options.onEvent?.({ type, projectId, screenId });
     else if (
       (type === "popup-open" || type === "popup-close") &&
@@ -47,4 +70,16 @@ export function mountOperator(target, options = {}) {
       frame.remove();
     },
   };
+}
+
+// Pass the current selection again when each asynchronous detail response arrives.
+export function matchesSectionDetail(requested, current, detail) {
+  return (
+    !!requested?.cargo &&
+    requested === current &&
+    requested.type === "section-select" &&
+    !!requested.acquisition &&
+    requested.cargo.date === detail?.date &&
+    requested.cargo.number === detail?.number
+  );
 }

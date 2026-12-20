@@ -1058,6 +1058,21 @@ fn validate_screen_views(project: &Value) -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
+    fn conveyor_route_round_trips_and_rejects_invalid_counts_and_duplicate_vertices() {
+        let project =
+            Project::from_json(include_str!("../../../examples/conveyor.project.json")).unwrap();
+        let mut json: Value = serde_json::from_str(&project.to_json()).unwrap();
+        let path = "/screens/0/conveyor";
+        assert_eq!(json.pointer(path).unwrap()["count"], 150);
+        json.pointer_mut(path).unwrap()["count"] = serde_json::json!(151);
+        assert!(Project::from_json(&json.to_string()).is_err());
+        let route = json.pointer_mut(path).unwrap();
+        route["count"] = serde_json::json!(1);
+        route["points"][1] = route["points"][0].clone();
+        assert!(Project::from_json(&json.to_string()).is_err());
+    }
+
+    #[test]
     fn saved_symbol_image_retains_unplaced_original_and_validates_crop() {
         let mut value: Value =
             serde_json::from_str(include_str!("../../../examples/symbol-image.project.json"))
