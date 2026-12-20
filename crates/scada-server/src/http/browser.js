@@ -13,7 +13,7 @@ const embedOptions = embed
         ),
     }
   : undefined;
-let autoOpen = embed,
+let retryOpening,
   opening = false,
   embedUser,
   embedCapabilities;
@@ -36,6 +36,9 @@ const diagram = find("#diagram"),
   view = find("#view");
 function closeDiagram() {
   diagramGeneration++;
+  clearTimeout(retryOpening);
+  retryOpening = undefined;
+  if (embed) latestDisplay = undefined;
   diagram.hidden = true;
   find("main").hidden = false;
   find("body > header").hidden = false;
@@ -294,7 +297,6 @@ function show(text, element) {
   find("#message").textContent = text;
   if (element !== logout) {
     closeDiagram();
-    autoOpen = embed;
     resetHistory();
     login.reset();
   }
@@ -323,6 +325,32 @@ async function call(action, fields = {}) {
   if (!response.ok) throw new Error();
   return action === "project" ? response.blob() : response.json();
 }
+function openEmbeddedDiagram() {
+  if (
+    !embed ||
+    opening ||
+    retryOpening !== undefined ||
+    operator ||
+    !latestDisplay?.hasProject ||
+    !latestDisplay.access?.username
+  )
+    return;
+  const generation = diagramGeneration;
+  opening = true;
+  void openDiagram()
+    .catch(() => {
+      if (generation !== diagramGeneration) return;
+      find("#message").textContent = "工程図を開けません。再試行します。";
+      retryOpening = setTimeout(() => {
+        retryOpening = undefined;
+        openEmbeddedDiagram();
+      }, 3000);
+    })
+    .finally(() => {
+      opening = false;
+      if (generation !== diagramGeneration) openEmbeddedDiagram();
+    });
+}
 function renderDisplay(data) {
   if (embed) {
     const user = data.access?.username;
@@ -337,7 +365,6 @@ function renderDisplay(data) {
       return;
     }
     if (!user) {
-      autoOpen = true;
       show("登録済みの端末で個人ログインしてください。", retry);
       return;
     }
@@ -347,25 +374,14 @@ function renderDisplay(data) {
       activeBinding !== data.binding
     ) {
       closeDiagram();
-      autoOpen = true;
       embedUser = user;
       embedCapabilities = capabilities;
     }
   }
-  latestDisplay = data;
   monitor(data);
+  latestDisplay = data;
   view.hidden = !data.hasProject;
-  if (autoOpen && !opening && !operator && data.hasProject) {
-    autoOpen = false;
-    opening = true;
-    void openDiagram()
-      .catch(() => {
-        find("#message").textContent = "工程図を開けません。";
-      })
-      .finally(() => {
-        opening = false;
-      });
-  }
+  openEmbeddedDiagram();
   if (operator) {
     operator.refresh(data.display, data.alarmDisplay, data.sectionArrays);
     find("#diagram-info").textContent = [
@@ -496,7 +512,6 @@ window.addEventListener("pagehide", () => {
 });
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) {
-    autoOpen = embed;
     void run("status");
   }
 });

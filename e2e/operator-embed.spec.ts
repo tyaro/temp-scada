@@ -24,6 +24,7 @@ test("embedded diagrams isolate language, report the initial screen, and survive
     readFileSync("examples/conveyor.project.json", "utf8"),
   );
   let cargoNumber = "101";
+  let firstEmpty = true;
   const arrays = () =>
     Object.fromEntries(
       Object.entries({
@@ -34,9 +35,16 @@ test("embedded diagrams isolate language, report the initial screen, and survive
         k,
         {
           acquisition: cargoNumber,
-          values: Array.from({ length: 150 }, () => ({
+          values: Array.from({ length: 150 }, (_, index) => ({
             quality: "good",
-            value,
+            value:
+              index === 0 && firstEmpty
+                ? k === "p"
+                  ? false
+                  : k === "c"
+                    ? null
+                    : value
+                : value,
           })),
         },
       ]),
@@ -75,7 +83,8 @@ test("embedded diagrams isolate language, report the initial screen, and survive
       const first = mountOperator(a,{locale:"en",theme:"light",onEvent: e => {
         document.querySelector("output").textContent=e.screenId;
         if(e.type==="section-clear") detail.textContent="reselect";
-        if(e.type==="section-select" && matchesSectionDetail(e,e,{date:"2026-12-21",number:e.cargo.number})) detail.textContent=e.section+"/"+e.cargo.number;
+        if(e.type==="section-select" && !e.cargo) detail.textContent="empty";
+        if(e.type==="section-select" && e.cargo && matchesSectionDetail(e,e,{date:"2026-12-21",number:e.cargo.number})) detail.textContent=e.section+"/"+e.cargo.number;
       }});
       mountOperator(b,{locale:"ja",theme:"dark"});document.querySelector("#close").onclick=()=>first.destroy();
       </script>`,
@@ -113,6 +122,13 @@ test("embedded diagrams isolate language, report the initial screen, and survive
   await expect(page.locator("output")).toHaveText(project.screens[0].id);
   const sections = first.locator("[data-section]");
   await expect(sections).toHaveCount(150);
+  await sections.first().press("Enter");
+  await expect(page.locator("#detail")).toHaveText("empty");
+  firstEmpty = false;
+  await expect(page.locator("#detail")).toHaveText("reselect", {
+    timeout: 15000,
+  });
+  await expect(sections.first()).toHaveAttribute("aria-pressed", "false");
   for (const index of [0, 74, 149]) {
     await sections.nth(index).focus();
     await page.keyboard.press("Enter");
@@ -133,3 +149,67 @@ test("embedded diagrams isolate language, report the initial screen, and survive
     timeout: 15000,
   });
 });
+
+for (const scenario of ["initial failure", "permission change"] as const) {
+  test(
+    "embed recovers without another display update: " + scenario,
+    async ({ page }) => {
+      const origin = "https://embed.test";
+      const initial = {
+        state: "registered",
+        terminalId: "panel",
+        name: "panel",
+        binding: "session",
+        hasProject: true,
+        access: { username: "user", ack: false, operate: false },
+        overview: { hub: "connected", alarms: { rows: [] } },
+      };
+      let attempts = 0;
+      const release = Promise.withResolvers<void>();
+      await page.route(origin + "/**", async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === "/browser/embed/v1" || path === "/browser/app.js") {
+          const html = path.endsWith("v1");
+          return route.fulfill({
+            contentType: html ? "text/html" : "application/javascript",
+            body: readFileSync(
+              "crates/scada-server/src/http/browser." + (html ? "html" : "js"),
+            ),
+          });
+        }
+        if (path === "/browser/delivery.js")
+          return route.fulfill({
+            contentType: "application/javascript",
+            body: "export function readEvents(){};export function subscribeDisplay({render,initial}){window.change=()=>render({...initial,access:{...initial.access,ack:true}});return ()=>{}}",
+          });
+        if (path === "/browser/operator.js")
+          return route.fulfill({
+            contentType: "application/javascript",
+            body: "export function open(node){node.textContent='ready';return {refresh(){},close(){node.replaceChildren()}}}",
+          });
+        if (path === "/browser/operator.css")
+          return route.fulfill({ contentType: "text/css", body: "" });
+        if (route.request().postDataJSON().action === "project") {
+          attempts++;
+          if (attempts === 1) {
+            if (scenario === "initial failure")
+              return route.fulfill({ status: 503 });
+            await release.promise;
+          }
+          return route.fulfill({ body: "project" });
+        }
+        return route.fulfill({ json: initial });
+      });
+      await page.goto(origin + "/browser/embed/v1");
+      await expect.poll(() => attempts).toBe(1);
+      if (scenario === "permission change") {
+        await page.evaluate("window.change()");
+        release.resolve();
+      }
+      await expect(page.locator("#canvas")).toHaveText("ready", {
+        timeout: 10000,
+      });
+      expect(attempts).toBe(2);
+    },
+  );
+}

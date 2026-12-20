@@ -43,10 +43,9 @@
     notify?.({ type: "section-select", projectId, screenId, ...selected });
   }
   $effect(() => {
-    if (
-      selected?.cargo &&
-      !sameCargo(selected.cargo, rows[selected.section - 1]?.cargo ?? null)
-    )
+    if (!selected) return;
+    const current = rows[selected.section - 1]?.cargo ?? null;
+    if ((selected.cargo || current) && !sameCargo(selected.cargo, current))
       clear();
   });
   onDestroy(clear);
