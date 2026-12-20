@@ -185,19 +185,57 @@ pub(crate) async fn resume(
     })?;
     Ok(Some(result))
 }
+/// Owns the OS lock until publication (including the source and owner checks) finishes.
+pub(crate) struct LockedCandidate {
+    candidate: Candidate,
+    _writer: std::fs::File,
+}
+
+impl LockedCandidate {
+    pub(crate) fn publish(
+        self,
+        owner: &serde_json::Value,
+        guard: impl FnOnce(&mut dyn FnMut() -> Result<PathBuf>) -> Result<PathBuf>,
+    ) -> Result<PathBuf> {
+        self.candidate.publish(owner, guard)
+    }
+}
+
 pub(crate) async fn prepare(
     store: &Path,
+    output_root: &Path,
     parent: &Path,
     mut request: Request,
     project_plan: &str,
-) -> Result<Candidate> {
+) -> Result<LockedCandidate> {
     let date = request.date;
     let store = store.to_owned();
     let project_plan = project_plan.to_owned();
-    let (db, data_version, day, expected) =
-        tokio::task::spawn_blocking(move || read_snapshot(&store, &mut request, &project_plan))
-            .await??;
-    stage(db, data_version, parent, date, day, expected).await
+    let output_root = output_root.to_owned();
+    let parent = parent.to_owned();
+    // The worker keeps the lock even if the caller stops awaiting preparation.
+    // Only the caller can publish the returned candidate.
+    tokio::spawn(async move {
+        let (writer, snapshot) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let writer = crate::durable::open_lock_file(&output_root, "writer.lock")?;
+            writer.try_lock().map_err(|error| match error {
+                std::fs::TryLockError::WouldBlock => std::io::Error::new(
+                    std::io::ErrorKind::WouldBlock,
+                    "committed-day writer already active",
+                ),
+                std::fs::TryLockError::Error(error) => error,
+            })?;
+            Ok((writer, read_snapshot(&store, &mut request, &project_plan)?))
+        })
+        .await??;
+        let (db, data_version, day, expected) = snapshot;
+        let candidate = stage(db, data_version, &parent, date, day, expected).await?;
+        Ok(LockedCandidate {
+            candidate,
+            _writer: writer,
+        })
+    })
+    .await?
 }
 
 fn read_snapshot(

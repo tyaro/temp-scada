@@ -1,6 +1,6 @@
 # コードと検証の対応表
 
-- industrial #1209 の未公開日別転記は `crates/scada-host/src/committed_day.rs`。正規化行と確定時の記録を別々に読む処理は `committed_day/records.rs`。複数セッションの日締めと日別の公開記録は `committed_day/seal.rs`、所有者の再確認は `recording_gate.rs` と `recording_epoch.rs`。専用の結合試験は `cargo test -p scada-host --locked --features committed-day --lib committed_day` で実行する。
+- industrial #1209 の未公開日別転記は `crates/scada-host/src/committed_day.rs`。正規化行と確定時の記録を別々に読む処理は `committed_day/records.rs`。複数セッションの日締め・派生置き場の書き手排他・日別の公開記録は `committed_day/seal.rs`、所有者の再確認は `recording_gate.rs` と `recording_epoch.rs`。専用の結合試験は `cargo test -p scada-host --locked --features committed-day --lib committed_day` で実行する。
 
 Project 0.38.0 の言語設定と画面名の翻訳は `crates/scada-model/schema/project-localization.schema.json` を共通スキーマから参照し、Rust と TypeScript で検査する。画面設定で編集し、運転表示の言語切替で訳または原文を表示する。旧版の初回保存は `project-files.svelte.ts` が別名を要求し、デスクトップの `project_save` が元ファイルへの保存を拒否する。
 

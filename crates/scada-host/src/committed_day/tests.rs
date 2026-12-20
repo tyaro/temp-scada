@@ -425,6 +425,9 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
     .await
     .unwrap();
     assert_eq!(current, Some((dir.clone(), limit)));
+    if overnight_end_ms == 200 {
+        crash::check_writer_recovery(&f, req.date, &owner, limit).await;
+    }
     // The Day rows and watermark are unchanged, but the seal binds the real start.
     db.execute(
         "UPDATE session_evidence SET start_ms=start_ms+1 WHERE session_id='overnight'",
@@ -598,6 +601,8 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
     drop(db);
     f.finish();
 }
+
+mod crash;
 
 #[test]
 fn a_partial_gap_or_a_missing_member_sample_holds_the_day_open() {

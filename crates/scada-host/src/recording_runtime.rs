@@ -401,8 +401,14 @@ impl RecordingRuntime {
             mapping_version: 0,
             owner_generation: owner.generation,
         };
-        let candidate =
-            seal::prepare(&ready.data_dir.join(STORE_DIR), &parent, request, plan).await?;
+        let candidate = seal::prepare(
+            &ready.data_dir.join(STORE_DIR),
+            &ready.data_dir.join("committed-days"),
+            &parent,
+            request,
+            plan,
+        )
+        .await?;
         candidate.publish(&owner.scope, |write| {
             gate.publish_if_installed(&owner, || {
                 crate::recording_epoch::with_current(&ready.data_dir, &owner.scope, write)
