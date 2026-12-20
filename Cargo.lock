@@ -243,7 +243,7 @@ dependencies = [
 [[package]]
 name = "banto-broker"
 version = "0.3.0-alpha.10"
-source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=c70422053697268028c92f0d449bfe74aa109dac#c70422053697268028c92f0d449bfe74aa109dac"
 dependencies = [
  "banto-driver-api",
  "banto-driver-engine",
@@ -259,7 +259,7 @@ dependencies = [
 [[package]]
 name = "banto-collect"
 version = "0.3.0-alpha.10"
-source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=c70422053697268028c92f0d449bfe74aa109dac#c70422053697268028c92f0d449bfe74aa109dac"
 dependencies = [
  "banto-broker",
  "banto-core 14.0.0 (git+https://github.com/tyaro/banto.git?tag=v14.0.0)",
@@ -268,6 +268,7 @@ dependencies = [
  "banto-tstore",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "sqlx",
  "thiserror",
  "tokio",
@@ -298,7 +299,7 @@ dependencies = [
 [[package]]
 name = "banto-driver-api"
 version = "0.3.0"
-source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=c70422053697268028c92f0d449bfe74aa109dac#c70422053697268028c92f0d449bfe74aa109dac"
 dependencies = [
  "serde",
 ]
@@ -306,7 +307,7 @@ dependencies = [
 [[package]]
 name = "banto-driver-engine"
 version = "0.2.0"
-source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=c70422053697268028c92f0d449bfe74aa109dac#c70422053697268028c92f0d449bfe74aa109dac"
 dependencies = [
  "banto-driver-api",
  "encoding_rs",
@@ -343,12 +344,12 @@ dependencies = [
 [[package]]
 name = "banto-plc-address"
 version = "0.3.0-alpha.10"
-source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=c70422053697268028c92f0d449bfe74aa109dac#c70422053697268028c92f0d449bfe74aa109dac"
 
 [[package]]
 name = "banto-safe-root"
 version = "0.1.0"
-source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=c70422053697268028c92f0d449bfe74aa109dac#c70422053697268028c92f0d449bfe74aa109dac"
 dependencies = [
  "libsqlite3-sys",
  "sqlx",
@@ -417,7 +418,7 @@ dependencies = [
 [[package]]
 name = "banto-tags"
 version = "0.3.0-alpha.10"
-source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=c70422053697268028c92f0d449bfe74aa109dac#c70422053697268028c92f0d449bfe74aa109dac"
 dependencies = [
  "banto-core 14.0.0 (git+https://github.com/tyaro/banto.git?tag=v14.0.0)",
  "banto-driver-api",
@@ -434,7 +435,7 @@ dependencies = [
 [[package]]
 name = "banto-tstore"
 version = "0.3.0-alpha.10"
-source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=c70422053697268028c92f0d449bfe74aa109dac#c70422053697268028c92f0d449bfe74aa109dac"
 dependencies = [
  "banto-safe-root",
  "sqlx",

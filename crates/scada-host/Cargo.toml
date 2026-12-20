@@ -7,8 +7,8 @@ publish.workspace = true
 
 [dependencies]
 rusqlite = { version = "=0.42.0", optional = true }
-banto-collect = { git = "https://github.com/tyaro/banto-industrial.git", rev = "f86c38ff9d2b543844bda8b327c69f1d1f1e0c36", optional = true }
-banto-tstore = { git = "https://github.com/tyaro/banto-industrial.git", rev = "f86c38ff9d2b543844bda8b327c69f1d1f1e0c36", optional = true }
+banto-collect = { git = "https://github.com/tyaro/banto-industrial.git", rev = "c70422053697268028c92f0d449bfe74aa109dac", optional = true }
+banto-tstore = { git = "https://github.com/tyaro/banto-industrial.git", rev = "c70422053697268028c92f0d449bfe74aa109dac", optional = true }
 same-file = "1"
 base64 = "0.22"
 banto-hub-bootstrap = { git = "https://github.com/tyaro/banto-industrial.git", rev = "8021908af0ad7b73a0f013c9854aff4f8330987f" }
