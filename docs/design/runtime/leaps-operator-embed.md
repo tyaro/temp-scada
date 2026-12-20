@@ -30,3 +30,29 @@ Project には区画数、経路の頂点、在席・番号・状態の各入力
 ## #610 との関係
 
 配信実装は [PR #631](https://github.com/tyaro/temp-scada/pull/631) で統合済み。実 Hub と別端末でタグ変更から DOM 表示まで 1 秒以内、SSE 遮断・復旧時の表示継続、複数端末での CPU と転送量を測る受入は残る。#606 のパッケージ試験とは別に実測結果を記録する。
+
+### SvelteKit での使用例
+
+配備側で同じ HTTPS オリジンの `/browser`、`/browser/*` と `/api/v1/browser` を scada-server に中継する。利用者は先に `/browser` で端末登録と個人ログインを済ませる。親要素の高さを指定し、コンポーネントを離れるときに戻り値の `destroy` を呼ぶ。
+
+```svelte
+<script>
+  import { onMount } from "svelte";
+  import { mountOperator } from "@banto/scada-operator";
+
+  let diagram;
+  onMount(
+    () => mountOperator(diagram, { locale: "ja", theme: "dark" }).destroy,
+  );
+</script>
+
+<div bind:this={diagram} style="height: 60vh"></div>
+```
+
+### 搬送区画の合成入力
+
+各画面の `conveyor` に `id`、`count`（1〜150）、工程図座標の `points`、入力名 `inputs.{presence,cargo,state}`、状態コードから `#RRGGBB` への `colors` を保存する。経路には異なる頂点を2点以上置く。通常の運転表示と埋め込みは同じ部品を使う。
+
+合成試験ではブラウザの表示断面に `sectionArrays` を載せる。各入力は `{ acquisition, values: [{ quality, value }, ...] }`。添字0が区画1で、在席は真偽値、積載は `{ date: "YYYY-MM-DD", number }`（空席は null）、状態は整数。番号の文字列は先頭ゼロもそのまま扱い、数値の整数番号は通知時に文字列にそろえる。実 Hub からこれらの配列・採取識別子を得る契約は未確定。
+
+親は `section-select` を受けたときに選択を保存し、`section-clear` または画面離脱で対応する明細を閉じる。非同期応答ごとに `matchesSectionDetail(要求時の選択, 現在の選択, 応答の積載識別)` が真の場合だけ明細を表示する。両方の選択には受け取ったイベントオブジェクトを保持する。これにより、同じ区画をいったん閉じて再選択した場合も以前の応答を破棄できる。

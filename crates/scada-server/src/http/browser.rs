@@ -54,6 +54,14 @@ pub(super) fn routes() -> Router<Arc<Shared>> {
             get(|| async { Html(include_str!("browser.html")) }),
         )
         .route(
+            "/browser/embed/v1",
+            get(|| async {
+                let mut response = Html(include_str!("browser.html")).into_response();
+                response.extensions_mut().insert(EmbeddedDiagram);
+                response
+            }),
+        )
+        .route(
             "/browser/app.js",
             get(|| async {
                 (
@@ -107,12 +115,20 @@ pub(super) fn routes() -> Router<Arc<Shared>> {
         .layer(axum::middleware::map_response(protect))
 }
 
+#[derive(Clone)]
+struct EmbeddedDiagram;
+
 async fn protect(mut response: Response) -> Response {
     const CSP:&str = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+    let policy = if response.extensions().get::<EmbeddedDiagram>().is_some() {
+        CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+    } else {
+        CSP.to_owned()
+    };
     for (key, val) in [
         (header::CACHE_CONTROL, "no-store"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        (header::CONTENT_SECURITY_POLICY, CSP),
+        (header::CONTENT_SECURITY_POLICY, policy.as_str()),
     ] {
         response.headers_mut().insert(key, val.parse().unwrap());
     }

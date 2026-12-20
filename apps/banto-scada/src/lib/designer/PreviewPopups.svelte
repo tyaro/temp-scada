@@ -52,9 +52,15 @@
     onpressresult,
     onbatchselect,
     locale = "ja",
+    onpopup,
     pickerNote = "プレビュー専用の読取表示です。位置やサイズは保存せず、画面切替・編集復帰・Project読込で閉じます。",
   }: {
     /** 検索の窓の説明文。既定は Editor の表示プレビュー向け（Runtime は運転表示が渡す）。 */
+    onpopup?: (
+      type: "popup-open" | "popup-close",
+      kind: "equipment" | "screen",
+      id: string,
+    ) => void;
     pickerNote?: string;
     locale?: DisplayLocale;
     /** 画面の要素から書いた結果（#312 W1b）。`ok` は null、それ以外は印の文。 */
@@ -200,6 +206,9 @@
     untrack(() => (windows = constrainPopups(windows, next)));
   });
   onDestroy(() => {
+    for (const w of windows)
+      if (w.kind === "equipment" || w.kind === "screen")
+        onpopup?.("popup-close", w.kind, w.targetId);
     active = false;
     for (const token of trendTokens.values()) onretiretrend?.(token);
     trendTokens.clear();
@@ -241,7 +250,10 @@
   ) {
     const key = popupKey({ targetId: id, kind });
     try {
+      const existing = windows.some((w) => popupKey(w) === key);
       windows = openPopup(windows, id, cost, area, kind, anchor);
+      if (!existing && (kind === "equipment" || kind === "screen"))
+        onpopup?.("popup-open", kind, id);
       if (!trendTokens.has(key)) trendTokens.set(key, {});
       if (opener && !origins.has(key)) origins.set(key, opener);
       picker = false;
@@ -345,6 +357,11 @@
     const token = trendTokens.get(key);
     if (token) onretiretrend?.(token);
     trendTokens.delete(key);
+    if (
+      (kind === "equipment" || kind === "screen") &&
+      windows.some((w) => popupKey(w) === key)
+    )
+      onpopup?.("popup-close", kind, id);
     windows = closePopup(windows, id, kind);
     delete placements[key];
     delete writeRequests[key];

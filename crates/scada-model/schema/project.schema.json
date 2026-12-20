@@ -53,6 +53,76 @@
             "minLength": 1,
             "maxLength": 200
           },
+          "conveyor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 150
+              },
+              "points": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 64,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number",
+                      "minimum": -1000000,
+                      "maximum": 1000000
+                    },
+                    "y": {
+                      "type": "number",
+                      "minimum": -1000000,
+                      "maximum": 1000000
+                    }
+                  },
+                  "required": ["x", "y"],
+                  "additionalProperties": false
+                }
+              },
+              "inputs": {
+                "type": "object",
+                "properties": {
+                  "presence": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "cargo": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "state": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  }
+                },
+                "required": ["presence", "cargo", "state"],
+                "additionalProperties": false
+              },
+              "colors": {
+                "type": "object",
+                "patternProperties": {
+                  "^-?[0-9]+$": {
+                    "type": "string",
+                    "pattern": "^#[0-9A-Fa-f]{6}$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": ["id", "count", "points", "inputs", "colors"],
+            "additionalProperties": false
+          },
           "nameTranslations": {},
           "width": {
             "type": "number",

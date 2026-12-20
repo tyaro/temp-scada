@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { readable, type Readable } from "svelte/store";
+  import type { SectionArrays } from "./conveyor";
   import { displayProject, displayEquipment } from "../project-display";
   import { provideShapeLanguage } from "./shape-language";
+  import type { OperatorEvent } from "./operator-event";
   import { screenDisplayName } from "../screen-localization";
   import * as m from "../paraglide/messages.js";
   import {
@@ -10,6 +13,7 @@
   } from "../localization.svelte";
   import { onMount, untrack, type Snippet } from "svelte";
   import { hasVisibleLayerAbove } from "@banto/ui";
+  import ConveyorSections from "./ConveyorSections.svelte";
   import Renderer from "../Renderer.svelte";
   import PreviewFullscreen from "../designer/PreviewFullscreen.svelte";
   import PreviewPopups from "../designer/PreviewPopups.svelte";
@@ -48,6 +52,8 @@
   let {
     project,
     startScreenId,
+    sectionArrays = readable<SectionArrays>({}),
+    onoperatorevent,
     images,
     readings,
     equipmentContext,
@@ -65,6 +71,8 @@
   }: {
     project: Project;
     startScreenId: string;
+    sectionArrays?: Readable<SectionArrays>;
+    onoperatorevent?: (event: OperatorEvent) => void;
     images?: ReadonlyMap<
       string,
       { url: string; width: number; height: number }
@@ -179,7 +187,12 @@
     id ? displayScreens.find((s) => s.id === id) : undefined;
   const currentId = $derived(currentScreen(history));
   $effect(() => {
-    void currentId;
+    const screenId = currentId;
+    onoperatorevent?.({
+      type: "screen",
+      projectId: project.manifest.projectId,
+      screenId,
+    });
     untrack(() => {
       pressMarkEpoch++;
       pressMarks = {};
@@ -298,6 +311,17 @@
           ? (objectId, screenId) => onopentrend(screenId ?? screen.id, objectId)
           : undefined}
       />
+      {#if screen.conveyor}
+        <ConveyorSections
+          layout={screen.conveyor}
+          arrays={$sectionArrays}
+          projectId={project.manifest.projectId}
+          screenId={screen.id}
+          width={screen.width}
+          height={screen.height}
+          notify={onoperatorevent}
+        />
+      {/if}
     {/key}
   </div>
 {/snippet}
@@ -387,6 +411,14 @@
     <PreviewPopups
       {locale}
       bind:this={popups}
+      onpopup={(type, kind, targetId) =>
+        onoperatorevent?.({
+          type,
+          kind,
+          targetId,
+          projectId: project.manifest.projectId,
+          screenId: currentId,
+        })}
       project={localized}
       {images}
       {readings}
