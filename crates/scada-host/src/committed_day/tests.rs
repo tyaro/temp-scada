@@ -399,6 +399,33 @@ async fn sealed_sessions_publish_one_generation_with_its_resume_position() {
     let position: serde_json::Value = serde_json::from_slice(&saved).unwrap();
     assert_eq!(position["commit_limit"], limit);
     assert_eq!(f.stage.join(position["generation"].as_str().unwrap()), dir);
+    check_seal_at_same_watermark(&f, req.date, &dir, &saved, &owner, &e).await;
+    // Old receipts carried a watermark but no content seal or frozen layout.
+    let mut legacy = position.clone();
+    for field in ["seal", "layout"] {
+        legacy.as_object_mut().unwrap().remove(field);
+    }
+    let legacy = serde_json::to_vec(&legacy).unwrap();
+    fs::write(&pointer, &legacy).unwrap();
+    fs::write(dir.join("publication.json"), &legacy).unwrap();
+    assert!(
+        seal::verify_position(&f.stage, req.date, &legacy, &owner, e.clone())
+            .await
+            .is_err()
+    );
+    let (conn, v, day, expected) = candidates();
+    let rebuilt = seal::stage(conn, v, &f.stage, req.date, day, expected)
+        .await
+        .unwrap()
+        .publish(&owner, |write| write())
+        .unwrap();
+    let saved = fs::read(&pointer).unwrap();
+    assert_eq!(
+        seal::verify_position(&f.stage, req.date, &saved, &owner, e.clone())
+            .await
+            .unwrap(),
+        (rebuilt, limit)
+    );
     let (stale_db, v, day, expected) = candidates();
     let stale = seal::stage(stale_db, v, &f.stage, req.date, day, expected)
         .await
@@ -701,4 +728,44 @@ fn midnight_between_scheduled_samples_checks_the_first_due_sample() {
     drop(tx);
     drop(db);
     fixture.finish();
+}
+
+async fn check_seal_at_same_watermark(
+    f: &Fixture,
+    date: LocalDate,
+    dir: &Path,
+    saved: &[u8],
+    owner: &serde_json::Value,
+    day: &Day,
+) {
+    let mut different = day.clone();
+    let sample = different
+        .observations
+        .iter_mut()
+        .find(|o| o.series_id == "a")
+        .unwrap();
+    sample.value = Some(c::Value::Number(0.75));
+    let substitute = f.root.join("substitute");
+    c::stage_day(&substitute, date, &config(&different), &different)
+        .await
+        .unwrap();
+    let name = format!("{}-001.sqlite3", date.to_yyyymmdd());
+    let original = fs::read(dir.join(&name)).unwrap();
+    fs::copy(substitute.join(&name), dir.join(&name)).unwrap();
+    assert!(
+        seal::verify_position(&f.stage, date, saved, owner, different)
+            .await
+            .is_err()
+    );
+    fs::write(dir.join(&name), original).unwrap();
+    let mut layout: serde_json::Value = serde_json::from_slice(saved).unwrap();
+    layout["layout"]["V1"][0]["group_key"] = "wrong-group".into();
+    let changed = serde_json::to_vec(&layout).unwrap();
+    fs::write(dir.join("publication.json"), &changed).unwrap();
+    assert!(
+        seal::verify_position(&f.stage, date, &changed, owner, day.clone())
+            .await
+            .is_err()
+    );
+    fs::write(dir.join("publication.json"), saved).unwrap();
 }

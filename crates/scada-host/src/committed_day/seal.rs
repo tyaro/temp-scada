@@ -6,10 +6,34 @@ use scada_historian::store::{
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+// V1 stores one ordered group and one tag per mapped series. Keep this
+// representation stable so a later Host layout change cannot reinterpret it.
+#[derive(Serialize, Deserialize)]
+enum PublishedLayout {
+    V1(Vec<c::Mapping>),
+}
+
+impl PublishedLayout {
+    fn config(&self) -> StoreConfig {
+        match self {
+            Self::V1(mappings) => super::series_layout_v1(mappings),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct PreviousPosition {
+    commit_limit: u64,
+    // The predecessor may be a legacy publication that requires resealing.
+    seal: Option<c::DaySeal>,
+}
+
 /// The only public pointer for this namespace and day. Its commit limit is also
 /// the resume position. Generation directories without a pointer are private.
 #[derive(Serialize, Deserialize)]
 struct Position {
+    seal: c::DaySeal,
+    layout: PublishedLayout,
     generation: String,
     commit_limit: u64,
     owner: serde_json::Value,
@@ -63,7 +87,13 @@ impl Candidate {
                 return Err("publication predecessor changed".into());
             }
             if let Some(previous) = current {
-                let old: Position = serde_json::from_slice(&previous)?;
+                let old: PreviousPosition = serde_json::from_slice(&previous)?;
+                if old
+                    .seal
+                    .is_some_and(|seal| seal.commit_limit() != old.commit_limit)
+                {
+                    return Err("inconsistent previous resume position".into());
+                }
                 if old.commit_limit > self.position.commit_limit {
                     return Err("source precedes published resume position".into());
                 }
@@ -90,14 +120,19 @@ pub(super) async fn verify_position(
         || position.plan_version != expected.plan_version
         || position.from_ms != expected.from_ms
         || position.to_ms != expected.to_ms
+        || position.commit_limit != position.seal.commit_limit()
         || position.commit_limit > expected.commit_limit
     {
         return Err("published position does not match current source and owner".into());
     }
-    // Later commits outside this day are harmless. verify_day checks the whole
+    // Later commits outside this day are harmless. Compare the reopened day to the
     // independent source projection including store, deployment, plan and members.
     expected.commit_limit = position.commit_limit;
-    c::verify_day(&dir, date, &config(&expected), &expected).await?;
+    let reopened =
+        c::reopen_sealed_day(&dir, date, &position.layout.config(), &position.seal).await?;
+    if reopened != expected {
+        return Err("sealed generation differs from current source".into());
+    }
     Ok((dir, position.commit_limit))
 }
 
@@ -195,14 +230,22 @@ pub(super) async fn stage(
     expected: Day,
 ) -> Result<Candidate> {
     crate::durable::create_dir_durably(parent)?;
+    let predecessor = crate::durable::read_optional(&parent.join("published.json"))?;
+    let generation = uuid::Uuid::new_v4().to_string();
+    let dir = parent.join(&generation);
+    c::stage_day(&dir, date, &config(&day), &day).await?;
+    let layout = PublishedLayout::V1(expected.mappings.clone());
+    let seal = c::verify_sealed_day(&dir, date, &layout.config(), &expected).await?;
     let candidate = Candidate {
         db,
         data_version,
         parent: parent.into(),
-        predecessor: crate::durable::read_optional(&parent.join("published.json"))?,
+        predecessor,
         position: Position {
-            generation: uuid::Uuid::new_v4().to_string(),
-            commit_limit: day.commit_limit,
+            generation,
+            commit_limit: seal.commit_limit(),
+            seal,
+            layout,
             owner: serde_json::Value::Null,
             owner_generation: day.owner_generation,
             mapping_version: day.mapping_version,
@@ -211,9 +254,6 @@ pub(super) async fn stage(
             to_ms: day.to_ms,
         },
     };
-    let dir = candidate.directory();
-    c::stage_day(&dir, date, &config(&day), &day).await?;
-    c::verify_day(&dir, date, &config(&expected), &expected).await?;
     #[cfg(unix)]
     {
         std::fs::File::open(&dir)?.sync_all()?;
