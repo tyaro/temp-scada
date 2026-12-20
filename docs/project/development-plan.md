@@ -1,6 +1,6 @@
 # SCADA の独立開発と industrial への統合
 
-industrial #1209 の[日別転記と日締め](implementation-status.md#確定履歴の日別転記industrial-1209)は Host の明示実行と、対象を設定したデスクトップでの自動実行に対応する。公開済みの旧世代は読取リースと24時間の保持条件で整理する。日中の計画・対応表変更は実際の適用境界ごとに分けて日単位で照合する。Host は industrial PR #1616 のマージコミット `cbd5ea3f` に固定した。後続は実負荷での確認。
+industrial #1209 の[日別転記と日締め](implementation-status.md#確定履歴の日別転記industrial-1209)は Host の明示実行と、対象を設定したデスクトップでの自動実行に対応する。公開済みの旧世代は読取リースと24時間の保持条件で整理する。日中の計画・対応表変更は実際の適用境界ごとに分けて日単位で照合する。Host は industrial PR #1616 のマージコミット `cbd5ea3f` に固定した。[一時 SQLite での並行追記試験](../performance/host-committed-day-load.md)では日締め公開時に記録側の書込み競合を確認した。並行記録を継続できるようにすることが残件。
 
 ## ブラウザ運転端末への値配信（#610、設計案）
 

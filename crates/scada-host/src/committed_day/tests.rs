@@ -1114,3 +1114,5 @@ async fn first_revision_can_end_before_its_first_sample_of_the_day() {
     drop((published, reader));
     f.finish();
 }
+
+mod load;
