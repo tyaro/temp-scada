@@ -1,22 +1,20 @@
+use super::projection::project_segments;
 use super::*;
-use scada_historian::store::{
-    evidence::PlanRef,
-    recording_plan::{RecordingMapping, RecordingPlanReceipt},
-};
 use serde::{Deserialize, Serialize};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 // V1 stores one ordered group and one tag per mapped series. Keep this
 // representation stable so a later Host layout change cannot reinterpret it.
 #[derive(Serialize, Deserialize)]
 enum PublishedLayout {
     V1(Vec<c::Mapping>),
+    PartsV1(Vec<Vec<c::Mapping>>),
 }
 
 impl PublishedLayout {
-    fn config(&self) -> StoreConfig {
+    fn configs(&self) -> Vec<StoreConfig> {
         match self {
-            Self::V1(mappings) => super::series_layout_v1(mappings),
+            Self::V1(mappings) => vec![super::series_layout_v1(mappings)],
+            Self::PartsV1(groups) => groups.iter().map(|m| super::series_layout_v1(m)).collect(),
         }
     }
 }
@@ -48,13 +46,22 @@ pub(super) struct Position {
     to_ms: i64,
 }
 
+impl Position {
+    pub(super) fn part_count(&self) -> Option<usize> {
+        match &self.layout {
+            PublishedLayout::V1(_) => None,
+            PublishedLayout::PartsV1(layout) => Some(layout.len()),
+        }
+    }
+}
+
 pub(crate) struct Candidate {
     db: Connection,
     data_version: i64,
     parent: PathBuf,
     request: Request,
     plan: String,
-    evidence: DayEvidence,
+    evidence: Vec<DayEvidence>,
     predecessor: Option<Vec<u8>>,
     position: Position,
 }
@@ -130,6 +137,7 @@ pub(super) struct DayEvidence {
     pub(super) windows: Vec<c::SessionWindow>,
 }
 
+#[cfg(test)]
 pub(super) async fn verify_position(
     parent: &Path,
     date: LocalDate,
@@ -137,10 +145,35 @@ pub(super) async fn verify_position(
     owner: &serde_json::Value,
     evidence: DayEvidence,
 ) -> Result<(PathBuf, u64)> {
-    let DayEvidence {
-        day: mut expected,
-        windows,
-    } = evidence;
+    verify_generation(parent, date, bytes, owner, vec![evidence]).await
+}
+
+fn parts<'a>(
+    configs: &'a [StoreConfig],
+    evidence: &'a [DayEvidence],
+) -> Result<Vec<c::DayPart<'a>>> {
+    if configs.len() != evidence.len() {
+        return Err("published layout has a different part count".into());
+    }
+    Ok(configs
+        .iter()
+        .zip(evidence)
+        .map(|(config, e)| c::DayPart {
+            config,
+            expected: &e.day,
+            windows: &e.windows,
+        })
+        .collect())
+}
+
+async fn verify_generation(
+    parent: &Path,
+    date: LocalDate,
+    bytes: &[u8],
+    owner: &serde_json::Value,
+    mut evidence: Vec<DayEvidence>,
+) -> Result<(PathBuf, u64)> {
+    let expected = &evidence.first().ok_or("no completed sections")?.day;
     let position: Position = serde_json::from_slice(bytes)?;
     let dir = parent.join(uuid::Uuid::parse_str(&position.generation)?.to_string());
     if std::fs::read(dir.join("publication.json"))? != bytes
@@ -149,7 +182,7 @@ pub(super) async fn verify_position(
         || position.mapping_version != expected.mapping_version
         || position.plan_version != expected.plan_version
         || position.from_ms != expected.from_ms
-        || position.to_ms != expected.to_ms
+        || position.to_ms != evidence.last().unwrap().day.to_ms
         || position.commit_limit != position.seal.commit_limit()
         || position.commit_limit > expected.commit_limit
     {
@@ -157,17 +190,30 @@ pub(super) async fn verify_position(
     }
     // Later commits outside this day are harmless. Compare the reopened day to the
     // independent source projection including store, deployment, plan and members.
-    expected.commit_limit = position.commit_limit;
-    let reopened = c::reopen_sealed_day_with_windows(
-        &dir,
-        date,
-        &position.layout.config(),
-        &position.seal,
-        &windows,
-    )
-    .await?;
-    if reopened != expected {
-        return Err("sealed generation differs from current source".into());
+    for e in &mut evidence {
+        e.day.commit_limit = position.commit_limit;
+    }
+    let configs = position.layout.configs();
+    let parts = parts(&configs, &evidence)?;
+    match position.layout {
+        PublishedLayout::V1(_) => {
+            let part = &parts[0];
+            if c::reopen_sealed_day_with_windows(
+                &dir,
+                date,
+                part.config,
+                &position.seal,
+                part.windows,
+            )
+            .await?
+                != *part.expected
+            {
+                return Err("sealed generation differs from current source".into());
+            }
+        }
+        PublishedLayout::PartsV1(_) => {
+            c::reopen_sealed_parts(&dir.join("parts"), date, &parts, &position.seal).await?;
+        }
     }
     Ok((dir, position.commit_limit))
 }
@@ -192,15 +238,16 @@ pub(crate) async fn resume(
     let store = store.to_owned();
     let plan = project_plan.to_owned();
     let date = request.date;
-    let (mut db, source_version, actual, expected) = {
+    let (mut db, source_version, sections) = {
         let mut source_request = request.clone();
         tokio::task::spawn_blocking(move || read_snapshot(&store, &mut source_request, &plan))
             .await??
     };
-    if actual != expected.day {
+    if sections.iter().any(|(actual, e)| actual != &e.day) {
         return Err("historian rows differ from commit receipts".into());
     }
-    let result = verify_position(parent, date, &bytes, owner, expected.clone()).await?;
+    let expected: Vec<_> = sections.into_iter().map(|(_, e)| e).collect();
+    let result = verify_generation(parent, date, &bytes, owner, expected.clone()).await?;
     let fence = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if version(&fence)? != source_version {
         recheck_day(&fence, &request, project_plan, &expected)?;
@@ -262,17 +309,9 @@ pub(crate) async fn prepare(
                 Ok((writer, snapshot, request, project_plan))
             })
             .await??;
-        let (db, data_version, day, expected) = snapshot;
-        let candidate = stage(
-            db,
-            data_version,
-            &parent,
-            &request,
-            &project_plan,
-            day,
-            expected,
-        )
-        .await?;
+        let (db, data_version, sections) = snapshot;
+        let candidate =
+            stage_sections(db, data_version, &parent, &request, &project_plan, sections).await?;
         Ok(LockedCandidate {
             candidate,
             _writer: writer,
@@ -326,11 +365,13 @@ impl AutomaticDay<'_> {
     }
 }
 
+type Sections = Vec<(Day, DayEvidence)>;
+
 fn read_snapshot(
     store: &Path,
     request: &mut Request,
     project_plan: &str,
-) -> Result<(Connection, i64, Day, DayEvidence)> {
+) -> Result<(Connection, i64, Sections)> {
     let mut db = Connection::open_with_flags(
         store.join("store.sqlite3"),
         OpenFlags::SQLITE_OPEN_READ_WRITE,
@@ -338,9 +379,9 @@ fn read_snapshot(
     db.busy_timeout(std::time::Duration::ZERO)?;
     let tx = db.transaction()?;
     let data_version = version(&tx)?;
-    let (day, expected) = read_projection(&tx, request, project_plan)?;
+    let sections = project_segments(&tx, request, project_plan)?;
     tx.commit()?;
-    Ok((db, data_version, day, expected))
+    Ok((db, data_version, sections))
 }
 
 // Called under the final writer fence only when another connection committed.
@@ -349,47 +390,25 @@ fn recheck_day(
     tx: &Transaction<'_>,
     request: &Request,
     plan: &str,
-    prior: &DayEvidence,
+    prior: &[DayEvidence],
 ) -> Result<()> {
-    let (actual, mut fresh) = read_projection(tx, &mut request.clone(), plan)?;
-    if actual != fresh.day || fresh.day.commit_limit < prior.day.commit_limit {
-        return Err("historian evidence changed after snapshot".into());
+    let sections = project_segments(tx, &mut request.clone(), plan)?;
+    if sections.len() != prior.len() {
+        return Err("historian section count changed".into());
     }
-    fresh.day.commit_limit = prior.day.commit_limit;
-    if fresh.day != prior.day || fresh.windows != prior.windows {
-        return Err("historian evidence changed after snapshot".into());
+    for ((actual, mut fresh), old) in sections.into_iter().zip(prior) {
+        if actual != fresh.day || fresh.day.commit_limit < old.day.commit_limit {
+            return Err("historian evidence changed after snapshot".into());
+        }
+        fresh.day.commit_limit = old.day.commit_limit;
+        if fresh.day != old.day || fresh.windows != old.windows {
+            return Err("historian evidence changed after snapshot".into());
+        }
     }
     Ok(())
 }
 
-fn read_projection(
-    tx: &Transaction<'_>,
-    request: &mut Request,
-    project_plan: &str,
-) -> Result<(Day, DayEvidence)> {
-    let (receipt, resolved): (String, String) = tx.query_row(
-        "SELECT a.receipt_json, a.resolved_json FROM recording_plan_state s
-         JOIN recording_plan_applications a USING(applied_revision)
-         JOIN recording_mapping_state m ON m.singleton=1 AND m.mapping_revision=a.mapping_revision
-         WHERE s.singleton=1 AND a.plan_id=?",
-        [project_plan],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    let receipt: RecordingPlanReceipt = serde_json::from_str(&receipt)?;
-    if !receipt.enabled || receipt.desired_plan_id != project_plan {
-        return Err("plan is not active".into());
-    }
-    request.mapping_version = receipt.mapping_revision.ok_or("no applied mapping")?;
-    let mapped: RecordingMapping = serde_json::from_str(&resolved)?;
-    let mut mappings = mapped
-        .members
-        .into_iter()
-        .map(|m| mapping(m.identity))
-        .collect::<Result<Vec<_>>>()?;
-    mappings.sort_by(|a, b| a.series_id.cmp(&b.series_id));
-    collect(tx, request, &receipt.plan, &mappings)
-}
-
+#[cfg(test)]
 pub(super) async fn stage(
     db: Connection,
     data_version: i64,
@@ -399,21 +418,63 @@ pub(super) async fn stage(
     day: Day,
     expected: DayEvidence,
 ) -> Result<Candidate> {
+    stage_sections(
+        db,
+        data_version,
+        parent,
+        request,
+        plan,
+        vec![(day, expected)],
+    )
+    .await
+}
+
+async fn stage_sections(
+    db: Connection,
+    data_version: i64,
+    parent: &Path,
+    request: &Request,
+    plan: &str,
+    sections: Sections,
+) -> Result<Candidate> {
     crate::durable::create_dir_durably(parent)?;
     let predecessor = crate::durable::read_optional(&parent.join("published.json"))?;
     let generation = uuid::Uuid::new_v4().to_string();
     let dir = parent.join(&generation);
     let date = request.date;
-    c::stage_day(&dir, date, &config(&day), &day).await?;
-    let layout = PublishedLayout::V1(expected.day.mappings.clone());
-    let seal = c::verify_sealed_day_with_windows(
-        &dir,
-        date,
-        &layout.config(),
-        &expected.day,
-        &expected.windows,
-    )
-    .await?;
+    let (actual, expected): (Vec<_>, Vec<_>) = sections.into_iter().unzip();
+    let day = actual.first().ok_or("no completed sections")?;
+    let to_ms = actual.last().unwrap().to_ms;
+    let data_name = format!("{}-001.sqlite3", date.to_yyyymmdd());
+    let (layout, seal, hash) = if expected.len() == 1 {
+        c::stage_day(&dir, date, &config(day), day).await?;
+        let e = &expected[0];
+        let seal =
+            c::verify_sealed_day_with_windows(&dir, date, &config(&e.day), &e.day, &e.windows)
+                .await?;
+        (
+            PublishedLayout::V1(e.day.mappings.clone()),
+            seal,
+            retention::file_digest(&dir.join(&data_name))?,
+        )
+    } else {
+        let root = dir.join("parts");
+        crate::durable::create_dir_durably(&root)?;
+        for (i, d) in actual.iter().enumerate() {
+            let subdir = c::day_part_dir(&root, i);
+            c::stage_day(&subdir, date, &config(d), d).await?;
+            #[cfg(unix)]
+            std::fs::File::open(subdir)?.sync_all()?;
+        }
+        #[cfg(unix)]
+        std::fs::File::open(&root)?.sync_all()?;
+        let layout =
+            PublishedLayout::PartsV1(expected.iter().map(|e| e.day.mappings.clone()).collect());
+        let configs = layout.configs();
+        let seal = c::verify_sealed_parts(&root, date, &parts(&configs, &expected)?).await?;
+        let hash = retention::parts_digest(&root, expected.len(), &data_name)?;
+        (layout, seal, hash)
+    };
     let candidate = Candidate {
         db,
         data_version,
@@ -425,9 +486,7 @@ pub(super) async fn stage(
         position: Position {
             generation,
             previous: None,
-            file_sha256: Some(retention::file_digest(
-                &dir.join(format!("{}-001.sqlite3", date.to_yyyymmdd())),
-            )?),
+            file_sha256: Some(hash),
             commit_limit: seal.commit_limit(),
             seal,
             layout,
@@ -436,7 +495,7 @@ pub(super) async fn stage(
             mapping_version: day.mapping_version,
             plan_version: day.plan_version,
             from_ms: day.from_ms,
-            to_ms: day.to_ms,
+            to_ms,
         },
     };
     #[cfg(unix)]
@@ -445,99 +504,6 @@ pub(super) async fn stage(
         std::fs::File::open(parent)?.sync_all()?;
     }
     Ok(candidate)
-}
-
-pub(super) fn collect(
-    tx: &Transaction<'_>,
-    req: &mut Request,
-    plan: &PlanRef,
-    mappings: &[Mapping],
-) -> Result<(Day, DayEvidence)> {
-    let (from, to) = req.bounds()?;
-    if i128::from(to) > SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i128 {
-        return Err("day has not ended".into());
-    }
-    let untimed:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sessions LEFT JOIN session_evidence USING(session_id) WHERE start_ms IS NULL)",[],|r|r.get(0))?;
-    if untimed {
-        return Err("session time coverage is unknown".into());
-    }
-    let mut query=tx.prepare("SELECT session_id,state,start_ms,end_ms,clock_epoch FROM sessions JOIN session_evidence USING(session_id)
-        WHERE start_ms<?2 AND (end_ms IS NULL OR end_ms>?1) ORDER BY start_ms,session_id")?;
-    let mut rows = query.query([from, to])?;
-    let mut result: Option<(Day, Day)> = None;
-    let mut windows = Vec::new();
-    let mut next = from;
-    while let Some(row) = rows.next()? {
-        req.session_id = row.get(0)?;
-        let start: i64 = row.get(2)?;
-        let begin = start.max(from);
-        let end = row
-            .get::<_, Option<i64>>(3)?
-            .ok_or("unclosed session")?
-            .min(to);
-        if row.get_ref(1)?.as_str()? != "closed" || begin != next || end <= begin {
-            return Err("session partition incomplete or overlapping".into());
-        }
-        let epoch = row.get_ref(4)?.as_str()?;
-        let (mut a, mut e) = snapshot(tx, req)?;
-        for d in [&mut a, &mut e] {
-            if d.plan_id != plan.plan_id
-                || d.plan_version != plan.revision
-                || d.mappings != mappings
-                || mappings.is_empty()
-            {
-                return Err("session plan or members changed".into());
-            }
-            check_slots(d, start, begin, end, epoch)?;
-            d.unknown_coverage.clear();
-        }
-        if let Some((actual, expected)) = &mut result {
-            append(actual, a);
-            append(expected, e);
-        } else {
-            result = Some((a, e));
-        }
-        windows.push(c::SessionWindow {
-            session_id: req.session_id.clone(),
-            start_ms: start,
-            end_ms: end,
-        });
-        next = end;
-    }
-    if next != to {
-        return Err("day is incomplete".into());
-    }
-    let (mut day, mut expected) = result.ok_or("no sessions")?;
-    for d in [&mut day, &mut expected] {
-        d.observations.sort_by(|a, b| {
-            a.commit_version
-                .cmp(&b.commit_version)
-                .then_with(|| a.series_id.cmp(&b.series_id))
-        });
-        d.gaps.sort_by(|a, b| {
-            a.commit_version
-                .cmp(&b.commit_version)
-                .then_with(|| a.series_id.cmp(&b.series_id))
-        });
-        d.session_members.sort_by(|a, b| {
-            a.session_id
-                .cmp(&b.session_id)
-                .then_with(|| a.series_id.cmp(&b.series_id))
-        });
-    }
-    Ok((
-        day,
-        DayEvidence {
-            day: expected,
-            windows,
-        },
-    ))
-}
-
-fn append(day: &mut Day, other: Day) {
-    day.observations.extend(other.observations);
-    day.session_members.extend(other.session_members);
-    day.gaps.extend(other.gaps);
 }
 
 pub(super) fn check_slots(day: &Day, start: i64, begin: i64, end: i64, epoch: &str) -> Result<()> {

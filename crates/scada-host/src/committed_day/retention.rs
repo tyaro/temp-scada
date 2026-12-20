@@ -81,6 +81,8 @@ struct Retirement {
     generation: String,
     retired_ms: u64,
     publication_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    part_count: Option<usize>,
 }
 
 // A fresh origin per process makes ticks comparable only within that process.
@@ -169,6 +171,7 @@ pub(super) fn record_retirement(parent: &Path, generation: &str, prior: &[u8]) -
     let record = Retirement {
         generation: id.to_string(),
         retired_ms: now.wall_ms,
+        part_count: serde_json::from_slice::<Position>(prior)?.part_count(),
         publication_sha256: format!("{:x}", Sha256::digest(prior)),
     };
     Ok(crate::durable::replace_unique(
@@ -189,18 +192,35 @@ pub(super) fn file_digest(path: &Path) -> Result<String> {
     Ok(format!("{:x}", digest.finalize()))
 }
 
+pub(super) fn parts_digest(root: &Path, count: usize, name: &str) -> Result<String> {
+    require_kind(root, true)?;
+    let mut digest = Sha256::new();
+    for i in 0..count {
+        let dir = super::c::day_part_dir(root, i);
+        require_kind(&dir, true)?;
+        let file = dir.join(name);
+        require_kind(&file, false)?;
+        digest.update(file_digest(&file)?.as_bytes());
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
 fn receipt(parent: &Path, id: Uuid, data_name: &str) -> Result<Vec<u8>> {
     let dir = parent.join(id.to_string());
     require_kind(&dir, true)?;
-    owned_files(&dir, data_name)?;
-    require_kind(&dir.join(data_name), false)?;
     let receipt = dir.join("publication.json");
     require_kind(&receipt, false)?;
     let bytes = fs::read(receipt)?;
     let position: Position = serde_json::from_slice(&bytes)?;
-    if position.generation != id.to_string()
-        || position.file_sha256.as_deref() != Some(&file_digest(&dir.join(data_name))?)
-    {
+    let count = position.part_count();
+    owned_entries(&dir, data_name, count)?;
+    let hash = if let Some(count) = count {
+        parts_digest(&dir.join("parts"), count, data_name)?
+    } else {
+        require_kind(&dir.join(data_name), false)?;
+        file_digest(&dir.join(data_name))?
+    };
+    if position.generation != id.to_string() || position.file_sha256.as_deref() != Some(&hash) {
         return Err("generation does not match its publication".into());
     }
     Ok(bytes)
@@ -212,19 +232,55 @@ fn marked_id(name: &str) -> Option<Uuid> {
     (uuid.to_string() == id).then_some(uuid)
 }
 
-fn owned_files(dir: &Path, data_name: &str) -> Result<Vec<PathBuf>> {
+// Enumerate the whole remaining owned tree before unlinking anything. Missing
+// entries are valid after the verified quarantine has been partially removed.
+fn owned_entries(
+    dir: &Path,
+    data_name: &str,
+    count: Option<usize>,
+) -> Result<Vec<(PathBuf, bool)>> {
     require_kind(dir, true)?;
-    let mut files = Vec::new();
+    let mut entries = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
-        if name != data_name && name != "publication.json" && name != "lease.lock" {
+        let path = entry.path();
+        if let Some(count) = count.filter(|_| name == "parts") {
+            require_kind(&path, true)?;
+            for sub in fs::read_dir(&path)? {
+                let sub = sub?.path();
+                let index = sub
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_prefix("part-"))
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .ok_or("unknown section name")?;
+                if index >= count || sub != super::c::day_part_dir(&path, index) {
+                    return Err("unexpected section".into());
+                }
+                require_kind(&sub, true)?;
+                for file in fs::read_dir(&sub)? {
+                    let file = file?;
+                    if file.file_name() != data_name {
+                        return Err("unknown section file".into());
+                    }
+                    require_kind(&file.path(), false)?;
+                    entries.push((file.path(), false));
+                }
+                entries.push((sub, true));
+            }
+            entries.push((path, true));
+        } else if name == "publication.json"
+            || name == "lease.lock"
+            || (count.is_none() && name == data_name)
+        {
+            require_kind(&path, false)?;
+            entries.push((path, false));
+        } else {
             return Err("unknown file in retired generation".into());
         }
-        require_kind(&entry.path(), false)?;
-        files.push(entry.path());
     }
-    Ok(files)
+    Ok(entries)
 }
 
 /// The writer lock covers eligibility, quarantine rename, and deletion. Only
@@ -292,7 +348,9 @@ fn reclaim(parent: &Path, id: Uuid, data_name: &str, record: &Retirement) -> Res
             return Err("ambiguous retired generation".into());
         }
         let bytes = receipt(parent, id, data_name)?;
-        if format!("{:x}", Sha256::digest(bytes)) != record.publication_sha256 {
+        if serde_json::from_slice::<Position>(&bytes)?.part_count() != record.part_count
+            || format!("{:x}", Sha256::digest(bytes)) != record.publication_sha256
+        {
             return Err("retired generation receipt changed".into());
         }
         let lock = lease_file(&dir)?;
@@ -314,8 +372,12 @@ fn reclaim(parent: &Path, id: Uuid, data_name: &str, record: &Retirement) -> Res
         if fs::read(&intent)? != ticket {
             return Err("quarantine has no matching deletion intent".into());
         }
-        for file in owned_files(&quarantine, data_name)? {
-            fs::remove_file(file)?;
+        for (path, directory) in owned_entries(&quarantine, data_name, record.part_count)? {
+            if directory {
+                fs::remove_dir(path)?;
+            } else {
+                fs::remove_file(path)?;
+            }
             #[cfg(test)]
             if std::env::var_os("SCADA_TEST_PAUSE_CLEANUP_IN").as_deref()
                 == Some(parent.as_os_str())
