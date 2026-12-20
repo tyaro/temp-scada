@@ -1,0 +1,313 @@
+use super::*;
+use scada_historian::store::{
+    evidence::PlanRef,
+    recording_plan::{RecordingMapping, RecordingPlanReceipt},
+};
+use serde::{Deserialize, Serialize};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The only public pointer for this namespace and day. Its commit limit is also
+/// the resume position. Generation directories without a pointer are private.
+#[derive(Serialize, Deserialize)]
+struct Position {
+    generation: String,
+    commit_limit: u64,
+    owner: serde_json::Value,
+    owner_generation: u64,
+    mapping_version: u64,
+    plan_version: u64,
+    from_ms: i64,
+    to_ms: i64,
+}
+
+pub(crate) struct Candidate {
+    db: Connection,
+    data_version: i64,
+    parent: PathBuf,
+    position: Position,
+}
+
+fn version(db: &Connection) -> Result<i64> {
+    Ok(db.query_row("PRAGMA data_version", [], |r| r.get(0))?)
+}
+
+impl Candidate {
+    pub(super) fn directory(&self) -> PathBuf {
+        self.parent.join(&self.position.generation)
+    }
+
+    pub(crate) fn publish(
+        mut self,
+        owner: &serde_json::Value,
+        guard: impl FnOnce(&mut dyn FnMut() -> Result<PathBuf>) -> Result<PathBuf>,
+    ) -> Result<PathBuf> {
+        let directory = self.directory();
+        self.position.owner = owner.clone();
+        let bytes = serde_json::to_vec(&self.position)?;
+        // The same connection's data_version also detects retention steps which
+        // need not allocate a new logical commit. No source row is modified.
+        let fence = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if version(&fence)? != self.data_version {
+            return Err("historian changed after snapshot".into());
+        }
+        let pointer = self.parent.join("published.json");
+        guard(&mut || {
+            if let Some(previous) = crate::durable::read_optional(&pointer)? {
+                let old: Position = serde_json::from_slice(&previous)?;
+                if old.commit_limit > self.position.commit_limit {
+                    return Err("source precedes published resume position".into());
+                }
+            }
+            crate::durable::replace_unique(&pointer, &bytes)?;
+            Ok(directory.clone())
+        })
+    }
+}
+
+pub(crate) async fn published(parent: &Path, date: LocalDate) -> Result<Option<(PathBuf, u64)>> {
+    let Some(bytes) = crate::durable::read_optional(&parent.join("published.json"))? else {
+        return Ok(None);
+    };
+    let position: Position = serde_json::from_slice(&bytes)?;
+    let dir = parent.join(uuid::Uuid::parse_str(&position.generation)?.to_string());
+    let day = c::read_day(&dir, date).await?;
+    if !day.unknown_coverage.is_empty()
+        || day.commit_limit != position.commit_limit
+        || day.owner_generation != position.owner_generation
+        || day.plan_version != position.plan_version
+        || day.mapping_version != position.mapping_version
+        || day.from_ms != position.from_ms
+        || day.to_ms != position.to_ms
+    {
+        return Err("published position differs from day".into());
+    }
+    c::verify_day(&dir, date, &config(&day), &day).await?;
+    Ok(Some((dir, position.commit_limit)))
+}
+pub(crate) async fn prepare(
+    store: &Path,
+    parent: &Path,
+    mut request: Request,
+    project_plan: &str,
+) -> Result<Candidate> {
+    let date = request.date;
+    let store = store.to_owned();
+    let project_plan = project_plan.to_owned();
+    let (db, data_version, day, expected) =
+        tokio::task::spawn_blocking(move || read_snapshot(&store, &mut request, &project_plan))
+            .await??;
+    stage(db, data_version, parent, date, day, expected).await
+}
+
+fn read_snapshot(
+    store: &Path,
+    request: &mut Request,
+    project_plan: &str,
+) -> Result<(Connection, i64, Day, Day)> {
+    let mut db = Connection::open_with_flags(
+        store.join("store.sqlite3"),
+        OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
+    db.busy_timeout(std::time::Duration::ZERO)?;
+    let tx = db.transaction()?;
+    let data_version = version(&tx)?;
+    let (receipt, resolved): (String, String) = tx.query_row(
+        "SELECT a.receipt_json, a.resolved_json FROM recording_plan_state s
+         JOIN recording_plan_applications a USING(applied_revision)
+         JOIN recording_mapping_state m ON m.singleton=1 AND m.mapping_revision=a.mapping_revision
+         WHERE s.singleton=1 AND a.plan_id=?",
+        [project_plan],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let receipt: RecordingPlanReceipt = serde_json::from_str(&receipt)?;
+    if !receipt.enabled || receipt.desired_plan_id != project_plan {
+        return Err("plan is not active".into());
+    }
+    request.mapping_version = receipt.mapping_revision.ok_or("no applied mapping")?;
+    let mapped: RecordingMapping = serde_json::from_str(&resolved)?;
+    let mut mappings = mapped
+        .members
+        .into_iter()
+        .map(|m| mapping(m.identity))
+        .collect::<Result<Vec<_>>>()?;
+    mappings.sort_by(|a, b| a.series_id.cmp(&b.series_id));
+    let (day, expected) = collect(&tx, request, &receipt.plan, &mappings)?;
+    tx.commit()?;
+    Ok((db, data_version, day, expected))
+}
+
+pub(super) async fn stage(
+    db: Connection,
+    data_version: i64,
+    parent: &Path,
+    date: LocalDate,
+    day: Day,
+    expected: Day,
+) -> Result<Candidate> {
+    crate::durable::create_dir_durably(parent)?;
+    let candidate = Candidate {
+        db,
+        data_version,
+        parent: parent.into(),
+        position: Position {
+            generation: uuid::Uuid::new_v4().to_string(),
+            commit_limit: day.commit_limit,
+            owner: serde_json::Value::Null,
+            owner_generation: day.owner_generation,
+            mapping_version: day.mapping_version,
+            plan_version: day.plan_version,
+            from_ms: day.from_ms,
+            to_ms: day.to_ms,
+        },
+    };
+    let dir = candidate.directory();
+    c::stage_day(&dir, date, &config(&day), &day).await?;
+    c::verify_day(&dir, date, &config(&expected), &expected).await?;
+    #[cfg(unix)]
+    {
+        std::fs::File::open(&dir)?.sync_all()?;
+        std::fs::File::open(parent)?.sync_all()?;
+    }
+    Ok(candidate)
+}
+
+pub(super) fn collect(
+    tx: &Transaction<'_>,
+    req: &mut Request,
+    plan: &PlanRef,
+    mappings: &[Mapping],
+) -> Result<(Day, Day)> {
+    let (from, to) = req.bounds()?;
+    if i128::from(to) > SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i128 {
+        return Err("day has not ended".into());
+    }
+    let untimed:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sessions LEFT JOIN session_evidence USING(session_id) WHERE start_ms IS NULL)",[],|r|r.get(0))?;
+    if untimed {
+        return Err("session time coverage is unknown".into());
+    }
+    let mut query=tx.prepare("SELECT session_id,state,start_ms,end_ms,clock_epoch FROM sessions JOIN session_evidence USING(session_id)
+        WHERE start_ms<?2 AND (end_ms IS NULL OR end_ms>?1) ORDER BY start_ms,session_id")?;
+    let mut rows = query.query([from, to])?;
+    let mut result: Option<(Day, Day)> = None;
+    let mut next = from;
+    while let Some(row) = rows.next()? {
+        req.session_id = row.get(0)?;
+        let start: i64 = row.get(2)?;
+        let begin = start.max(from);
+        let end = row
+            .get::<_, Option<i64>>(3)?
+            .ok_or("unclosed session")?
+            .min(to);
+        if row.get_ref(1)?.as_str()? != "closed" || begin != next || end <= begin {
+            return Err("session partition incomplete or overlapping".into());
+        }
+        let epoch = row.get_ref(4)?.as_str()?;
+        let (mut a, mut e) = snapshot(tx, req)?;
+        for d in [&mut a, &mut e] {
+            if d.plan_id != plan.plan_id
+                || d.plan_version != plan.revision
+                || d.mappings != mappings
+                || mappings.is_empty()
+            {
+                return Err("session plan or members changed".into());
+            }
+            check_slots(d, start, begin, end, epoch)?;
+            d.unknown_coverage.clear();
+        }
+        if let Some((actual, expected)) = &mut result {
+            append(actual, a);
+            append(expected, e);
+        } else {
+            result = Some((a, e));
+        }
+        next = end;
+    }
+    if next != to {
+        return Err("day is incomplete".into());
+    }
+    let (mut day, mut expected) = result.ok_or("no sessions")?;
+    for d in [&mut day, &mut expected] {
+        d.observations.sort_by(|a, b| {
+            a.commit_version
+                .cmp(&b.commit_version)
+                .then_with(|| a.series_id.cmp(&b.series_id))
+        });
+        d.gaps.sort_by(|a, b| {
+            a.commit_version
+                .cmp(&b.commit_version)
+                .then_with(|| a.series_id.cmp(&b.series_id))
+        });
+        d.session_members.sort_by(|a, b| {
+            a.session_id
+                .cmp(&b.session_id)
+                .then_with(|| a.series_id.cmp(&b.series_id))
+        });
+    }
+    Ok((day, expected))
+}
+
+fn append(day: &mut Day, other: Day) {
+    day.observations.extend(other.observations);
+    day.session_members.extend(other.session_members);
+    day.gaps.extend(other.gaps);
+}
+
+pub(super) fn check_slots(day: &Day, start: i64, begin: i64, end: i64, epoch: &str) -> Result<()> {
+    for m in &day.mappings {
+        let period = i64::from(m.period_ms);
+        if period <= 0 {
+            return Err("invalid period".into());
+        }
+        let mut samples = day
+            .observations
+            .iter()
+            .filter(|o| o.series_id == m.series_id)
+            .map(|o| {
+                if o.clock_epoch == epoch && (begin..end).contains(&o.sample_time_ms) {
+                    Ok(o.sample_time_ms)
+                } else {
+                    Err("observation outside session")
+                }
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        samples.sort_unstable();
+        let mut gaps = day
+            .gaps
+            .iter()
+            .filter(|g| g.series_id == m.series_id)
+            .map(|g| {
+                if g.clock_epoch == epoch && g.from_ms >= begin && g.to_ms <= end {
+                    Ok((g.from_ms, g.to_ms))
+                } else {
+                    Err("gap outside session")
+                }
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        gaps.sort_unstable();
+        let mut continuous: Vec<(i64, i64)> = Vec::new();
+        for (left, right) in gaps {
+            if let Some(previous) = continuous.last_mut().filter(|p| p.1 == left) {
+                previous.1 = right;
+            } else {
+                continuous.push((left, right));
+            }
+        }
+        let mut slot = begin;
+        let phase = (i128::from(begin) - i128::from(start)).rem_euclid(i128::from(period)) as i64;
+        let mut limit = (begin + period - phase).min(end);
+        while slot < end {
+            let hit = samples.partition_point(|&t| t < slot);
+            let gap = continuous.partition_point(|&(left, _)| left <= slot);
+            let recorded = samples.get(hit).is_some_and(|&t| t < limit);
+            let absent = gap > 0 && continuous[gap - 1].1 >= limit;
+            if !(recorded || absent) {
+                return Err("scheduled sample without observation or explicit gap".into());
+            }
+            slot = limit;
+            limit = (slot + period).min(end);
+        }
+    }
+    Ok(())
+}

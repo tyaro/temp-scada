@@ -280,3 +280,152 @@ async fn reject_wrong_store_and_staging_in_source() {
     assert_eq!(fs::read_dir(&f.stage).unwrap().count(), 0);
     f.finish();
 }
+
+#[tokio::test]
+async fn sealed_sessions_publish_one_generation_with_its_resume_position() {
+    use h::evidence::ClockStamp;
+    let mut f = Fixture::new();
+    let mut req = Fixture::request();
+    let plan = PlanRef {
+        plan_id: "plan".into(),
+        revision: 2,
+    };
+    let mut db = f.db();
+    let tx = db.transaction().unwrap();
+    let mappings = snapshot(&tx, &req).unwrap().0.mappings;
+    tx.commit().unwrap();
+    let close = |at_ms| ClockStamp {
+        clock_epoch: "clock".into(),
+        at_ms,
+    };
+    f.writer.close_timed_session("test", close(2000)).unwrap();
+    let base = 86_400_000;
+    req.date = LocalDate::from_epoch_ms(base, 0);
+    let spec: String = db
+        .query_row(
+            "SELECT spec_json FROM sessions WHERE session_id='test'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    for (id, start, end) in [
+        ("am", base, base + 43_200_000),
+        ("pm", base + 43_200_000, 2 * base),
+    ] {
+        let mut members: SessionSpec = serde_json::from_str(&spec).unwrap();
+        members.session_id = id.into();
+        f.writer
+            .begin_timed_session(
+                members,
+                TimedStart {
+                    clock_epoch: id.into(),
+                    at_ms: start,
+                    plan: plan.clone(),
+                },
+            )
+            .unwrap();
+        let mut sample = tick(1, start);
+        sample.session_id = id.into();
+        sample.clock_epoch = id.into();
+        f.writer.append_tick(sample).unwrap();
+        f.writer
+            .record_gap(GapEvidence {
+                session_id: id.into(),
+                gap_id: "loss".into(),
+                clock_epoch: id.into(),
+                from_ms: start + 1000,
+                to_ms: end,
+                observed_at_ms: end,
+                reason: GapReason::StorageLoss,
+            })
+            .unwrap();
+        f.writer
+            .close_timed_session(
+                id,
+                ClockStamp {
+                    clock_epoch: id.into(),
+                    at_ms: end,
+                },
+            )
+            .unwrap();
+    }
+    let candidates = || {
+        let mut db = f.db();
+        let tx = db.transaction().unwrap();
+        let version = tx
+            .query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))
+            .unwrap();
+        let mut req = Fixture::request();
+        req.date = LocalDate::from_epoch_ms(base, 0);
+        let (day, expected) = seal::collect(&tx, &mut req, &plan, &mappings).unwrap();
+        assert_eq!(day.session_members.len(), 4);
+        assert_eq!(day.gaps.len(), 4);
+        assert_eq!(day.observations.len(), 4);
+        assert!(day.unknown_coverage.is_empty());
+        tx.commit().unwrap();
+        (db, version, day, expected)
+    };
+    let (db1, v, day, e) = candidates();
+    let limit = day.commit_limit;
+    let first = seal::stage(db1, v, &f.stage, req.date, day, e.clone())
+        .await
+        .unwrap();
+    let pointer = f.stage.join("published.json");
+    assert!(!pointer.exists());
+    let owner = serde_json::json!({"ownerEpoch":1});
+    let dir = first.publish(&owner, |write| write()).unwrap();
+    assert_eq!(c::read_day(&dir, req.date).await.unwrap(), e);
+    assert_eq!(
+        seal::published(&f.stage, req.date).await.unwrap(),
+        Some((dir.clone(), limit))
+    );
+    let saved = fs::read(&pointer).unwrap();
+    let position: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(position["commit_limit"], limit);
+    assert_eq!(f.stage.join(position["generation"].as_str().unwrap()), dir);
+    let (stale_db, v, day, expected) = candidates();
+    let stale = seal::stage(stale_db, v, &f.stage, req.date, day, expected)
+        .await
+        .unwrap();
+    assert!(stale
+        .publish(&owner, |_| Err("owner retired".into()))
+        .is_err());
+    assert_eq!(fs::read(&pointer).unwrap(), saved);
+    let (db2, v, day, e) = candidates();
+    let second = seal::stage(db2, v, &f.stage, req.date, day, e)
+        .await
+        .unwrap();
+    // A concurrent write after verification invalidates the candidate even when
+    // the logical commit watermark is unchanged.
+    db.execute(
+        "UPDATE session_evidence SET end_ms=end_ms+1 WHERE session_id='am'",
+        [],
+    )
+    .unwrap();
+    assert!(second.publish(&owner, |write| write()).is_err());
+    assert_eq!(fs::read(pointer).unwrap(), saved);
+    let tx = db.transaction().unwrap();
+    assert!(seal::collect(&tx, &mut req, &plan, &mappings).is_err());
+    drop(tx);
+    drop(db);
+    f.finish();
+}
+
+#[test]
+fn a_partial_gap_or_a_missing_member_sample_holds_the_day_open() {
+    let fixture = Fixture::new();
+    let mut db = fixture.db();
+    let tx = db.transaction().unwrap();
+    let (mut day, _) = snapshot(&tx, &Fixture::request()).unwrap();
+    // The gap ends at 500; the sample at 1000 is in the next period.
+    assert!(seal::check_slots(&day, -1000, 0, 2000, "clock").is_err());
+    for gap in &mut day.gaps {
+        gap.to_ms = 1000;
+    }
+    seal::check_slots(&day, -1000, 0, 2000, "clock").unwrap();
+    day.observations.retain(|o| o.series_id == "a");
+    assert!(seal::check_slots(&day, -1000, 0, 2000, "clock").is_err());
+    drop(tx);
+    drop(db);
+    fixture.finish();
+}

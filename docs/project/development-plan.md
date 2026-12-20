@@ -1,6 +1,6 @@
 # SCADA の独立開発と industrial への統合
 
-industrial #1209 は[指定セッションの未公開日別転記](implementation-status.md#確定履歴の日別転記industrial-1209)まで。複数セッションの断面と coverage の統合、日締め・公開時の所有者世代の再確認、再開位置の更新は後続とする。
+industrial #1209 の[日別転記と日締め](implementation-status.md#確定履歴の日別転記industrial-1209)は Host の明示呼び出しで検証する。後続は自動実行、日中に計画や対応表が変わる場合の締め判定、保持・旧世代の整理、実負荷での確認。
 
 ## ブラウザ運転端末への値配信（#610、設計案）
 

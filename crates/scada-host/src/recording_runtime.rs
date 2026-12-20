@@ -374,6 +374,75 @@ impl RecordingRuntime {
         .await
     }
 
+    /// Seal one complete local day under the currently installed recording owner.
+    #[cfg(feature = "committed-day")]
+    pub async fn seal_committed_day(
+        &self,
+        gate: &crate::recording_gate::RecordingGate,
+        project: &Project,
+        date: banto_tstore::LocalDate,
+        utc_offset_ms: i64,
+    ) -> crate::committed_day::Result<PathBuf> {
+        use crate::committed_day::{seal, Request};
+        let ready = self.state.as_ref().map_err(|reason| *reason)?;
+        let owner = gate.slot()?;
+        if owner.scope["context"]["target"] != self.management_context(project)? {
+            return Err("recording owner belongs to a different project".into());
+        }
+        let plan = project
+            .recording_plan_id()
+            .ok_or("project has no recording plan")?;
+        let parent = self.committed_day_parent(project, date, utc_offset_ms)?;
+        let request = Request {
+            identity: ready.identity.store_identity(),
+            session_id: String::new(),
+            date,
+            utc_offset_ms,
+            mapping_version: 0,
+            owner_generation: owner.generation,
+        };
+        let candidate =
+            seal::prepare(&ready.data_dir.join(STORE_DIR), &parent, request, plan).await?;
+        candidate.publish(&owner.scope, |write| {
+            gate.publish_if_installed(&owner, write)
+        })
+    }
+    #[cfg(feature = "committed-day")]
+    fn committed_day_parent(
+        &self,
+        project: &Project,
+        date: banto_tstore::LocalDate,
+        utc_offset_ms: i64,
+    ) -> crate::committed_day::Result<PathBuf> {
+        use sha2::{Digest, Sha256};
+        let ready = self.state.as_ref().map_err(|reason| *reason)?;
+        let namespace = serde_json::to_vec(&(
+            project.id(),
+            &ready.identity.historian_namespace,
+            &ready.identity.store_id,
+            &ready.identity.deployment_id,
+            project
+                .recording_plan_id()
+                .ok_or("project has no recording plan")?,
+        ))?;
+        Ok(ready
+            .data_dir
+            .join("committed-days")
+            .join(format!("{:x}", Sha256::digest(namespace)))
+            .join(format!("{}-{utc_offset_ms}", date.to_yyyymmdd())))
+    }
+
+    /// Recover the verified artifact and the source watermark for this specific day.
+    #[cfg(feature = "committed-day")]
+    pub async fn published_committed_day(
+        &self,
+        project: &Project,
+        date: banto_tstore::LocalDate,
+        utc_offset_ms: i64,
+    ) -> crate::committed_day::Result<Option<(PathBuf, u64)>> {
+        let parent = self.committed_day_parent(project, date, utc_offset_ms)?;
+        crate::committed_day::seal::published(&parent, date).await
+    }
     /// The HistoryContext v3 for `project` (design §7.1, historian-live-trend
     /// §1.3), or `None` when the store has no applied plan or the Project's
     /// recording plan is another one: the UI then gets no History service and

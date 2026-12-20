@@ -467,3 +467,27 @@ async fn the_rebind_gives_the_running_recording_a_root_for_the_edited_project() 
     drop(lock);
     assert_eq!(rebind(&o, &edited).await, Err(RebindFailure::NotAllowed));
 }
+
+#[cfg(feature = "committed-day")]
+#[tokio::test]
+async fn rebinding_blocks_day_publication_by_the_previous_owner() {
+    let o = owned().await;
+    let before = o.gate.slot().unwrap();
+    let day = banto_tstore::LocalDate::from_epoch_ms(0, 0);
+    let missing = o
+        .runtime
+        .seal_committed_day(&o.gate, &o.project, day, 0)
+        .await
+        .unwrap_err();
+    assert_eq!(missing.to_string(), "day is incomplete");
+    rebind(&o, &edited(&o.project)).await.unwrap();
+    let result = o
+        .gate
+        .publish_if_installed(&before, || -> crate::committed_day::Result<()> {
+            panic!("published from retired owner")
+        });
+    assert!(result.is_err());
+    o.gate
+        .publish_if_installed(&o.gate.slot().unwrap(), || Ok(()))
+        .unwrap();
+}
