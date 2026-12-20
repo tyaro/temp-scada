@@ -8,6 +8,8 @@ pub mod alarm_service;
 pub mod alarm_terminal;
 pub mod auth;
 pub mod auth_phase;
+#[cfg(feature = "committed-day")]
+pub mod committed_day;
 pub mod desktop_auth;
 pub mod desktop_recording;
 mod durable;

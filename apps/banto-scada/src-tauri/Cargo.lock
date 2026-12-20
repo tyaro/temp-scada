@@ -409,9 +409,9 @@ version = "14.0.0"
 source = "git+https://github.com/tyaro/banto.git?rev=22da88a61624b12b0f8b2814b4ef4b5e315a47d0#22da88a61624b12b0f8b2814b4ef4b5e315a47d0"
 dependencies = [
  "argon2",
- "banto-core",
+ "banto-core 14.0.0 (git+https://github.com/tyaro/banto.git?rev=22da88a61624b12b0f8b2814b4ef4b5e315a47d0)",
  "banto-identity",
- "banto-storage",
+ "banto-storage 14.0.0 (git+https://github.com/tyaro/banto.git?rev=22da88a61624b12b0f8b2814b4ef4b5e315a47d0)",
  "password-hash",
  "serde",
  "serde_json",
@@ -419,6 +419,50 @@ dependencies = [
  "sqlx",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "banto-broker"
+version = "0.3.0-alpha.10"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+dependencies = [
+ "banto-driver-api",
+ "banto-driver-engine",
+ "banto-tags",
+ "hex",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "banto-collect"
+version = "0.3.0-alpha.10"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+dependencies = [
+ "banto-broker",
+ "banto-core 14.0.0 (git+https://github.com/tyaro/banto.git?tag=v14.0.0)",
+ "banto-driver-api",
+ "banto-tags",
+ "banto-tstore",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "banto-core"
+version = "14.0.0"
+source = "git+https://github.com/tyaro/banto.git?tag=v14.0.0#22da88a61624b12b0f8b2814b4ef4b5e315a47d0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -430,6 +474,26 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "banto-driver-api"
+version = "0.3.0"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "banto-driver-engine"
+version = "0.2.0"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+dependencies = [
+ "banto-driver-api",
+ "encoding_rs",
+ "tokio",
+ "tokio-serial",
+ "tracing",
 ]
 
 [[package]]
@@ -455,6 +519,22 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "banto-plc-address"
+version = "0.3.0-alpha.10"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+
+[[package]]
+name = "banto-safe-root"
+version = "0.1.0"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+dependencies = [
+ "libsqlite3-sys",
+ "sqlx",
+ "thiserror 2.0.21",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -487,9 +567,9 @@ dependencies = [
  "async-stream",
  "axum",
  "banto-admin-services",
- "banto-core",
+ "banto-core 14.0.0 (git+https://github.com/tyaro/banto.git?rev=22da88a61624b12b0f8b2814b4ef4b5e315a47d0)",
  "banto-identity",
- "banto-storage",
+ "banto-storage 14.0.0 (git+https://github.com/tyaro/banto.git?rev=22da88a61624b12b0f8b2814b4ef4b5e315a47d0)",
  "futures-util",
  "if-addrs 0.16.0",
  "serde",
@@ -502,9 +582,20 @@ dependencies = [
 [[package]]
 name = "banto-storage"
 version = "14.0.0"
+source = "git+https://github.com/tyaro/banto.git?tag=v14.0.0#22da88a61624b12b0f8b2814b4ef4b5e315a47d0"
+dependencies = [
+ "banto-core 14.0.0 (git+https://github.com/tyaro/banto.git?tag=v14.0.0)",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "banto-storage"
+version = "14.0.0"
 source = "git+https://github.com/tyaro/banto.git?rev=22da88a61624b12b0f8b2814b4ef4b5e315a47d0#22da88a61624b12b0f8b2814b4ef4b5e315a47d0"
 dependencies = [
- "banto-core",
+ "banto-core 14.0.0 (git+https://github.com/tyaro/banto.git?rev=22da88a61624b12b0f8b2814b4ef4b5e315a47d0)",
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
@@ -524,6 +615,35 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "zeroize",
+]
+
+[[package]]
+name = "banto-tags"
+version = "0.3.0-alpha.10"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+dependencies = [
+ "banto-core 14.0.0 (git+https://github.com/tyaro/banto.git?tag=v14.0.0)",
+ "banto-driver-api",
+ "banto-plc-address",
+ "banto-safe-root",
+ "banto-storage 14.0.0 (git+https://github.com/tyaro/banto.git?tag=v14.0.0)",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "banto-tstore"
+version = "0.3.0-alpha.10"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=f86c38ff9d2b543844bda8b327c69f1d1f1e0c36#f86c38ff9d2b543844bda8b327c69f1d1f1e0c36"
+dependencies = [
+ "banto-safe-root",
+ "sqlx",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
 ]
 
 [[package]]
@@ -846,7 +966,7 @@ dependencies = [
  "iana-time-zone",
  "num-traits",
  "serde",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -938,6 +1058,12 @@ dependencies = [
  "core-foundation",
  "libc",
 ]
+
+[[package]]
+name = "core_detect"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
 name = "cpufeatures"
@@ -1432,6 +1558,20 @@ name = "embed_plist"
 version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ef6b89e5b37196644d8796de5268852ff179b44e96276cf4290264843743bb7"
+
+[[package]]
+name = "encoding_rs"
+version = "0.8.44"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89253175e704ab869b04f9db224d38630e0211a53841a79181deae0889e169f5"
+dependencies = [
+ "cfg-if",
+ "core_detect",
+ "multiversion_no_op",
+ "rustversion",
+ "scopeguard",
+ "simdutf8",
+]
 
 [[package]]
 name = "endi"
@@ -2088,6 +2228,9 @@ name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+dependencies = [
+ "foldhash",
+]
 
 [[package]]
 name = "hashlink"
@@ -2096,6 +2239,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "824e001ac4f3012dd16a264bec811403a67ca9deb6c102fc5049b32c4574b35f"
 dependencies = [
  "hashbrown 0.16.1",
+]
+
+[[package]]
+name = "hashlink"
+version = "0.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fe4badf6aa94b0c8888a01da97c6c5b5757556ca683880f3bc77ff3ca3d2aae"
+dependencies = [
+ "hashbrown 0.17.1",
 ]
 
 [[package]]
@@ -2460,6 +2612,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "io-kit-sys"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "617ee6cf8e3f66f3b4ea67a4058564628cde41901316e19f559e14c7c72c5e7b"
+dependencies = [
+ "core-foundation-sys",
+ "mach2",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2508,7 +2670,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2578,7 +2740,7 @@ dependencies = [
  "simd_cesu8",
  "thiserror 2.0.21",
  "walkdir",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2822,6 +2984,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
+name = "mach2"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d640282b302c0bb0a2a8e0233ead9035e3bed871f0b7e81fe4a1ec829765db44"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "markup5ever"
 version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2923,6 +3094,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mio-serial"
+version = "5.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d4ba3f20276f21b7cad3f1b54c97489cf096a3894fd627cc6951cb3abdd4c60"
+dependencies = [
+ "log",
+ "mio",
+ "nix 0.31.3",
+ "serialport",
+ "windows-sys 0.60.2",
+]
+
+[[package]]
 name = "muda"
 version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2942,6 +3126,12 @@ dependencies = [
  "thiserror 2.0.21",
  "windows-sys 0.60.2",
 ]
+
+[[package]]
+name = "multiversion_no_op"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "ndk"
@@ -2978,6 +3168,29 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
+
+[[package]]
+name = "nix"
+version = "0.26.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "598beaf3cc6fdd9a5dfb1630c2800c7acd31df7aaf0f565796fba2b53ca1af1b"
+dependencies = [
+ "bitflags 1.3.2",
+ "cfg-if",
+ "libc",
+]
+
+[[package]]
+name = "nix"
+version = "0.31.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+]
 
 [[package]]
 name = "nom"
@@ -3093,6 +3306,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "num_threads"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c7398b9c8b70908f6371f47ed36737907c87c52af34c268fed0bf0ceb92ead9"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -3395,7 +3617,7 @@ dependencies = [
  "libc",
  "redox_syscall",
  "smallvec",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -3971,6 +4193,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rsqlite-vfs"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rusqlite"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3979,8 +4210,10 @@ dependencies = [
  "bitflags 2.13.2",
  "fallible-iterator",
  "fallible-streaming-iterator",
+ "hashlink 0.12.3",
  "libsqlite3-sys",
  "smallvec",
+ "sqlite-wasm-rs",
 ]
 
 [[package]]
@@ -4142,16 +4375,19 @@ name = "scada-host"
 version = "0.38.0"
 dependencies = [
  "banto-admin-services",
- "banto-core",
+ "banto-collect",
+ "banto-core 14.0.0 (git+https://github.com/tyaro/banto.git?rev=22da88a61624b12b0f8b2814b4ef4b5e315a47d0)",
  "banto-hub-bootstrap",
  "banto-identity",
  "banto-server",
- "banto-storage",
+ "banto-storage 14.0.0 (git+https://github.com/tyaro/banto.git?rev=22da88a61624b12b0f8b2814b4ef4b5e315a47d0)",
  "banto-tagclient",
+ "banto-tstore",
  "base64 0.22.1",
  "getrandom 0.3.4",
  "keyring",
  "reqwest",
+ "rusqlite",
  "same-file",
  "scada-alarm",
  "scada-historian",
@@ -4515,6 +4751,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "serialport"
+version = "4.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ba5f8f29aa20853c4e3e85a33ec580eb66be1f057142e77a333834a318bacf2"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "core-foundation",
+ "core-foundation-sys",
+ "io-kit-sys",
+ "mach2",
+ "nix 0.26.4",
+ "scopeguard",
+ "unescaper",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
 name = "servo_arc"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4711,6 +4965,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sqlite-wasm-rs"
+version = "0.6.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
+dependencies = [
+ "cc",
+ "rsqlite-vfs",
+]
+
+[[package]]
 name = "sqlx"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4741,7 +5005,7 @@ dependencies = [
  "futures-io",
  "futures-util",
  "hashbrown 0.16.1",
- "hashlink",
+ "hashlink 0.11.1",
  "indexmap 2.14.2",
  "log",
  "memchr",
@@ -5439,7 +5703,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
 dependencies = [
  "deranged",
+ "libc",
  "num-conv",
+ "num_threads",
  "powerfmt",
  "serde_core",
  "time-core",
@@ -5512,6 +5778,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
 dependencies = [
  "rustls",
+ "tokio",
+]
+
+[[package]]
+name = "tokio-serial"
+version = "5.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd00f5f8b1e01c3e5afccd9e42ed80c2ad2df6d007877f29f8592c62e69cd116"
+dependencies = [
+ "cfg-if",
+ "futures-core",
+ "futures-sink",
+ "log",
+ "mio-serial",
+ "serialport",
  "tokio",
 ]
 
@@ -5796,6 +6077,15 @@ dependencies = [
  "memoffset",
  "tempfile",
  "windows-sys 0.60.2",
+]
+
+[[package]]
+name = "unescaper"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7285e83a80ce76f5e7bce79fa41f68d78ba62d1003cf27bf748ab24413808cf4"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -6259,7 +6549,7 @@ checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
 dependencies = [
  "windows-implement",
  "windows-interface",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-result",
  "windows-strings",
 ]
@@ -6271,7 +6561,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
 dependencies = [
  "windows-core",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-threading",
 ]
 
@@ -6304,13 +6594,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-numerics"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
 dependencies = [
  "windows-core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -6319,7 +6615,7 @@ version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -6328,7 +6624,7 @@ version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -6364,7 +6660,16 @@ version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -6404,7 +6709,7 @@ version = "0.53.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4945f9f551b88e0d65f3db0bc25c33b8acea4d9e41163edf90dcd0b19f9069f3"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
  "windows_aarch64_gnullvm 0.53.1",
  "windows_aarch64_msvc 0.53.1",
  "windows_i686_gnu 0.53.1",
@@ -6421,7 +6726,7 @@ version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -6430,7 +6735,7 @@ version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4060a1da109b9d0326b7262c8e12c84df67cc0dbc9e33cf49e01ccc2eb63631"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]

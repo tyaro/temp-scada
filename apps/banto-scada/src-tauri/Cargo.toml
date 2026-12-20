@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [features]
+committed-day = ["scada-host/committed-day"]
 i8-buzzer-trace = []
 
 [build-dependencies]

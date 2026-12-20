@@ -131,6 +131,7 @@ jobs:
       - run: cargo fmt --manifest-path apps/banto-scada/src-tauri/Cargo.toml --check
       - run: cargo clippy --manifest-path apps/banto-scada/src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - run: cargo test --manifest-path apps/banto-scada/src-tauri/Cargo.toml --locked
+      - run: cargo test -p scada-host --locked --features committed-day --lib committed_day --target-dir apps/banto-scada/src-tauri/target
 
   e2e:
     needs: changes
