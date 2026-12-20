@@ -31,10 +31,14 @@ struct PreviousPosition {
 /// The only public pointer for this namespace and day. Its commit limit is also
 /// the resume position. Generation directories without a pointer are private.
 #[derive(Serialize, Deserialize)]
-struct Position {
+pub(super) struct Position {
     seal: c::DaySeal,
     layout: PublishedLayout,
-    generation: String,
+    pub(super) generation: String,
+    #[serde(default)]
+    pub(super) previous: Option<String>,
+    #[serde(default)]
+    pub(super) file_sha256: Option<String>,
     commit_limit: u64,
     owner: serde_json::Value,
     owner_generation: u64,
@@ -71,6 +75,11 @@ impl Candidate {
     ) -> Result<PathBuf> {
         let directory = self.directory();
         self.position.owner = owner.clone();
+        self.position.previous = self
+            .predecessor
+            .as_ref()
+            .and_then(|bytes| serde_json::from_slice::<Position>(bytes).ok())
+            .map(|p| p.generation);
         let bytes = serde_json::to_vec(&self.position)?;
         // Bind the pointer to this immutable directory, even when two retries
         // produced identical observations and a process-local generation number.
@@ -102,6 +111,14 @@ impl Candidate {
                 }
             }
             crate::durable::replace_unique(&pointer, &bytes)?;
+            // Only a successful switch can start a retirement clock. A crash
+            // before the record is durable leaves the generation protected.
+            if let (Some(id), Some(prior)) = (self.position.previous.as_deref(), &self.predecessor)
+            {
+                if let Err(error) = retention::record_retirement(&self.parent, id, prior) {
+                    eprintln!("[banto-scada] retirement deferred for {id}: {error}");
+                }
+            }
             Ok(directory.clone())
         })
     }
@@ -162,11 +179,16 @@ pub(crate) async fn resume(
     project_plan: &str,
     owner: &serde_json::Value,
     guard: impl FnOnce(&mut dyn FnMut() -> Result<()>) -> Result<()>,
-) -> Result<Option<(PathBuf, u64)>> {
+) -> Result<Option<(GenerationLease, u64)>> {
     let pointer = parent.join("published.json");
     let Some(bytes) = crate::durable::read_optional(&pointer)? else {
         return Ok(None);
     };
+    let position: Position = serde_json::from_slice(&bytes)?;
+    let lease = GenerationLease::acquire(parent, uuid::Uuid::parse_str(&position.generation)?)?;
+    if std::fs::read(&pointer)? != bytes {
+        return Err("publication changed before lease acquisition".into());
+    }
     let store = store.to_owned();
     let plan = project_plan.to_owned();
     let date = request.date;
@@ -189,7 +211,7 @@ pub(crate) async fn resume(
         }
         Ok(())
     })?;
-    Ok(Some(result))
+    Ok(Some((lease, result.1)))
 }
 /// Owns the OS lock until publication (including the source and owner checks) finishes.
 pub(crate) struct LockedCandidate {
@@ -202,8 +224,13 @@ impl LockedCandidate {
         self,
         owner: &serde_json::Value,
         guard: impl FnOnce(&mut dyn FnMut() -> Result<PathBuf>) -> Result<PathBuf>,
-    ) -> Result<PathBuf> {
-        self.candidate.publish(owner, guard)
+    ) -> Result<GenerationLease> {
+        let lease = GenerationLease::acquire(
+            &self.candidate.parent,
+            uuid::Uuid::parse_str(&self.candidate.position.generation)?,
+        )?;
+        self.candidate.publish(owner, guard)?;
+        Ok(lease)
     }
 }
 
@@ -294,7 +321,7 @@ impl AutomaticDay<'_> {
         if candidate.candidate.predecessor.is_some() {
             return Err("day already published; retry verification".into());
         }
-        candidate.publish(self.owner, write)?;
+        drop(candidate.publish(self.owner, write)?);
         Ok(())
     }
 }
@@ -397,6 +424,10 @@ pub(super) async fn stage(
         evidence: expected,
         position: Position {
             generation,
+            previous: None,
+            file_sha256: Some(retention::file_digest(
+                &dir.join(format!("{}-001.sqlite3", date.to_yyyymmdd())),
+            )?),
             commit_limit: seal.commit_limit(),
             seal,
             layout,

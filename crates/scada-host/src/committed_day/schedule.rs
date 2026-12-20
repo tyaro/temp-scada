@@ -44,6 +44,7 @@ fn retry_delay(error: &(dyn std::error::Error + 'static)) -> Duration {
     }
 }
 
+#[derive(Clone)]
 pub struct Schedule {
     project: String,
     plan: String,
@@ -86,6 +87,22 @@ impl Schedule {
     }
     pub fn utc_offset_ms(&self) -> i64 {
         self.offset
+    }
+
+    pub(crate) fn first_day(&self) -> LocalDate {
+        self.first
+    }
+
+    pub(super) fn directory_date(&self, name: &str) -> Option<LocalDate> {
+        let (day, offset) = name.split_once('-')?;
+        let date = LocalDate::parse_yyyymmdd(day)?;
+        (offset == self.offset.to_string()
+            && (1..=12).contains(&date.month)
+            && (1..=31).contains(&date.day)
+            && date.to_yyyymmdd() == day
+            && date.to_days_since_epoch() >= self.first.to_days_since_epoch()
+            && LocalDate::from_epoch_ms(date.to_days_since_epoch() * DAY_MS, 0) == date)
+            .then_some(date)
     }
 
     pub async fn run<F, Fut>(&self, stop: watch::Receiver<bool>, check: F)

@@ -384,7 +384,7 @@ impl RecordingRuntime {
         project: &Project,
         date: banto_tstore::LocalDate,
         utc_offset_ms: i64,
-    ) -> crate::committed_day::Result<PathBuf> {
+    ) -> crate::committed_day::Result<crate::committed_day::GenerationLease> {
         use crate::committed_day::{seal, Request};
         let ready = self.state.as_ref().map_err(|reason| *reason)?;
         let owner = gate.slot()?;
@@ -439,6 +439,42 @@ impl RecordingRuntime {
             .join("committed-days")
             .join(format!("{:x}", Sha256::digest(namespace)))
             .join(format!("{}-{utc_offset_ms}", date.to_yyyymmdd())))
+    }
+
+    /// Revisit retired generations even if their day no longer needs sealing.
+    #[cfg(feature = "committed-day")]
+    pub async fn run_scheduled_cleanup(
+        &self,
+        schedule: &crate::committed_day::schedule::Schedule,
+        mut stop: tokio::sync::watch::Receiver<bool>,
+    ) -> crate::committed_day::Result<()> {
+        let ready = self.state.as_ref().map_err(|reason| *reason)?;
+        let root = ready.data_dir.join("committed-days");
+        let day = self.committed_day_parent(
+            schedule.project_id(),
+            schedule.plan_id(),
+            schedule.first_day(),
+            schedule.utc_offset_ms(),
+        )?;
+        let namespace = day.parent().ok_or("no day namespace")?;
+        while !*stop.borrow() && stop.has_changed().is_ok() {
+            let root = root.clone();
+            let namespace = namespace.to_owned();
+            let scope = schedule.clone();
+            let stopped = stop.clone();
+            if let Err(error) = tokio::task::spawn_blocking(move || {
+                crate::committed_day::retention::sweep(&root, &namespace, &scope, &stopped)
+            })
+            .await?
+            {
+                eprintln!("[banto-scada] committed-day cleanup deferred: {error}");
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_secs(3600)) => (),
+                _ = stop.changed() => (),
+            }
+        }
+        Ok(())
     }
 
     /// One automatic check for the explicitly configured project and applied plan.
@@ -510,7 +546,7 @@ impl RecordingRuntime {
         project: &Project,
         date: banto_tstore::LocalDate,
         utc_offset_ms: i64,
-    ) -> crate::committed_day::Result<Option<(PathBuf, u64)>> {
+    ) -> crate::committed_day::Result<Option<(crate::committed_day::GenerationLease, u64)>> {
         let ready = self.state.as_ref().map_err(|reason| *reason)?;
         let owner = gate.slot()?;
         if owner.scope["context"]["target"] != self.management_context(project)? {

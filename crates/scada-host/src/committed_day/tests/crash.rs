@@ -28,7 +28,7 @@ async fn paused_writer() {
     )
     .await
     .unwrap();
-    candidate
+    let _lease = candidate
         .publish(&serde_json::json!({"ownerEpoch":1}), |_| {
             // The immutable generation is durable. Pause before switching the pointer.
             fs::write(root.join("child-ready"), [])?;
@@ -98,8 +98,9 @@ pub(super) async fn check_writer_recovery(
             |verify| verify()
         )
         .await
-        .unwrap(),
-        Some((dir.clone(), limit))
+        .unwrap()
+        .map(|(lease, n)| (lease.path().to_owned(), n)),
+        Some((dir.path().to_owned(), limit))
     );
     // A new writer can acquire the same lock after OS process teardown.
     let published = prepare()
@@ -107,7 +108,7 @@ pub(super) async fn check_writer_recovery(
         .unwrap()
         .publish(owner, |write| write())
         .unwrap();
-    assert_ne!(published, dir);
+    assert_ne!(published.path(), dir.path());
     assert_eq!(
         seal::resume(
             &f.source,
@@ -118,7 +119,8 @@ pub(super) async fn check_writer_recovery(
             |verify| verify()
         )
         .await
-        .unwrap(),
-        Some((published, limit))
+        .unwrap()
+        .map(|(lease, n)| (lease.path().to_owned(), n)),
+        Some((published.path().to_owned(), limit))
     );
 }
