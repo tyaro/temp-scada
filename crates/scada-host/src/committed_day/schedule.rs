@@ -12,6 +12,18 @@ const DAY_MS: i64 = 86_400_000;
 const RETRY_INTERVAL: Duration = Duration::from_secs(60);
 const EVIDENCE_RECHECK: Duration = Duration::from_secs(24 * 3600);
 
+/// No per-day source read has started. Keep the scan position until the
+/// configured project and its recording owner have been installed.
+#[derive(Debug)]
+pub(crate) struct AwaitingOwner(pub(crate) &'static str);
+
+impl std::fmt::Display for AwaitingOwner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for AwaitingOwner {}
+
 fn retry_delay(error: &(dyn std::error::Error + 'static)) -> Duration {
     let busy_file = error
         .downcast_ref::<std::io::Error>()
@@ -115,7 +127,8 @@ impl Schedule {
             let local_ms = now() + self.offset;
             let today = local_ms.div_euclid(DAY_MS);
             let retry_now = tokio::time::Instant::now();
-            let day = if cursor < today {
+            let scanning = cursor < today;
+            let day = if scanning {
                 cursor += 1;
                 Some(cursor - 1)
             } else if retry_now >= next_retry {
@@ -139,12 +152,23 @@ impl Schedule {
                         "[banto-scada] committed day {} held: {error}",
                         date.to_yyyymmdd()
                     );
-                    held.insert((
-                        tokio::time::Instant::now() + retry_delay(error.as_ref()),
-                        day,
-                    ));
+                    if error.is::<AwaitingOwner>() {
+                        if scanning {
+                            cursor = day;
+                        } else {
+                            held.insert((retry_now, day));
+                        }
+                        RETRY_INTERVAL
+                    } else {
+                        held.insert((
+                            tokio::time::Instant::now() + retry_delay(error.as_ref()),
+                            day,
+                        ));
+                        Duration::from_secs(1)
+                    }
+                } else {
+                    Duration::from_secs(1)
                 }
-                Duration::from_secs(1)
             } else {
                 let midnight = Duration::from_millis((DAY_MS - local_ms.rem_euclid(DAY_MS)) as u64);
                 let poll = Duration::from_secs(60).min(midnight);
@@ -249,6 +273,38 @@ mod tests {
         assert!(second_retry - first_retry >= RETRY_INTERVAL);
         stop.send_replace(true);
         worker.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_revisits_the_missed_day_after_the_owner_is_installed() {
+        let schedule = Schedule::parse(
+            r#"{"projectId":"p","planId":"r","firstDay":"19700101","utcOffsetMinutes":0}"#,
+        )
+        .unwrap();
+        let (stop, rx) = watch::channel(false);
+        let start = tokio::time::Instant::now();
+        let mut attempts = Vec::new();
+        schedule
+            .run_with_clock(
+                rx,
+                || 2 * DAY_MS,
+                |date| {
+                    let elapsed = start.elapsed();
+                    attempts.push(date.day);
+                    let result = if elapsed < Duration::from_secs(15) {
+                        Err(AwaitingOwner("no installed recording plan").into())
+                    } else {
+                        assert!(elapsed <= RETRY_INTERVAL + Duration::from_secs(1));
+                        if date.day == 2 {
+                            stop.send_replace(true);
+                        }
+                        Ok(())
+                    };
+                    std::future::ready(result)
+                },
+            )
+            .await;
+        assert_eq!(attempts, [1, 1, 2]);
     }
 
     #[test]

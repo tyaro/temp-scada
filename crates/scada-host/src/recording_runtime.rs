@@ -449,17 +449,23 @@ impl RecordingRuntime {
         schedule: &crate::committed_day::schedule::Schedule,
         date: banto_tstore::LocalDate,
     ) -> crate::committed_day::Result<()> {
+        use crate::committed_day::schedule::AwaitingOwner;
         let ready = self.state.as_ref().map_err(|reason| *reason)?;
-        let owner = gate.slot()?;
+        let owner = gate.slot().map_err(AwaitingOwner)?;
         {
             let binding = lock(&ready.scheduled_owner_plan);
-            let (installed, plan) = binding.as_ref().ok_or("no installed recording plan")?;
+            let (installed, plan) = binding
+                .as_ref()
+                .ok_or(AwaitingOwner("no installed recording plan"))?;
             if installed != &owner
                 || plan != schedule.plan_id()
                 || owner.scope["context"]["target"]["projectId"].as_str()
                     != Some(schedule.project_id())
             {
-                return Err("installed owner does not match scheduled project and plan".into());
+                return Err(AwaitingOwner(
+                    "installed owner does not match scheduled project and plan",
+                )
+                .into());
             }
         }
         let offset = schedule.utc_offset_ms();

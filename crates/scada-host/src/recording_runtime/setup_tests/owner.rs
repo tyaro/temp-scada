@@ -483,7 +483,8 @@ async fn rebinding_blocks_day_publication_by_the_previous_owner() {
         .runtime
         .check_scheduled_day(&o.gate, &schedule("another-project"), day)
         .await
-        .is_err());
+        .unwrap_err()
+        .is::<crate::committed_day::schedule::AwaitingOwner>());
     assert!(!o.dir.0.join("committed-days").exists());
     let held = o
         .runtime
