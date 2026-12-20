@@ -529,6 +529,17 @@ async fn a_disabled_or_unactivated_plan_has_no_live_mapping_until_it_records() {
 #[cfg(feature = "committed-day")]
 #[tokio::test]
 async fn writer_conflict_requires_explicit_recorder_recovery() {
+    check_conflict_recovery(false).await;
+}
+
+#[cfg(feature = "committed-day")]
+#[tokio::test]
+async fn writer_conflict_at_join_allows_recording_resume_but_defers_sealing() {
+    check_conflict_recovery(true).await;
+}
+
+#[cfg(feature = "committed-day")]
+async fn check_conflict_recovery(hold_lock_through_join: bool) {
     use rusqlite::Connection;
     fn commits(db: &Connection, session: &str) -> Vec<(i64, i64, String)> {
         db.prepare("SELECT sequence,commit_version,payload_json FROM commits WHERE session_id=? ORDER BY sequence")
@@ -555,7 +566,9 @@ async fn writer_conflict_requires_explicit_recorder_recovery() {
     })
     .await
     .unwrap();
-    db.execute_batch("ROLLBACK").unwrap();
+    if !hold_lock_through_join {
+        db.execute_batch("ROLLBACK").unwrap();
+    }
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(commits(&db, &old), prefix);
     assert_eq!(
@@ -569,10 +582,16 @@ async fn writer_conflict_requires_explicit_recorder_recovery() {
         failure["host"]["phase"], failure["host"]["issue"]
     );
     let lock = o.auth.gate().await;
-    o.runtime
-        .exit(Some(&o.gate), &lock, Duration::from_secs(10))
-        .await;
+    assert_eq!(
+        o.runtime
+            .exit(Some(&o.gate), &lock, Duration::from_secs(10))
+            .await,
+        ExitOutcome::Stopped
+    );
     drop(lock);
+    if hold_lock_through_join {
+        db.execute_batch("ROLLBACK").unwrap();
+    }
     let Owned {
         dir,
         _hub,
@@ -594,8 +613,6 @@ async fn writer_conflict_requires_explicit_recorder_recovery() {
         auth,
     };
     let view = inspect(&o.runtime, &o.project).await;
-    let terminal_ms: i64 = db.query_row("SELECT observed_ms FROM recording_stopped_clocks w JOIN sessions s USING(session_id)
-        WHERE w.session_id=? AND w.begin_commit=s.begin_commit AND w.witness_commit<s.end_commit AND w.last_sequence=s.last_sequence", [&old],|r|r.get(0)).unwrap();
     assert_eq!(view["host"]["phase"], "idle");
     assert_eq!(view["database"]["latestActivation"]["state"], "interrupted");
     assert_eq!(commits(&db, &old), prefix);
@@ -643,13 +660,24 @@ async fn writer_conflict_requires_explicit_recorder_recovery() {
             |r| r.get(0),
         )
         .unwrap();
-    assert!(
-        crate::committed_day::interrupted_before_for_test(&mut db, &old, successor_start).unwrap()
+    assert_eq!(
+        crate::committed_day::interrupted_before_for_test(&mut db, &old, successor_start).unwrap(),
+        !hold_lock_through_join
     );
-    assert!(
-        !crate::committed_day::interrupted_before_for_test(&mut db, &old, terminal_ms).unwrap()
-    );
-    assert!((last..=first).contains(&terminal_ms));
+    if hold_lock_through_join {
+        assert!(!db
+            .prepare("SELECT 1 FROM sqlite_schema WHERE name='recording_stopped_clocks'")
+            .unwrap()
+            .exists([])
+            .unwrap());
+    } else {
+        let terminal_ms: i64 = db.query_row("SELECT observed_ms FROM recording_stopped_clocks w JOIN sessions s USING(session_id)
+        WHERE w.session_id=? AND w.begin_commit=s.begin_commit AND w.witness_commit<s.end_commit AND w.last_sequence=s.last_sequence", [&old],|r|r.get(0)).unwrap();
+        assert!(
+            !crate::committed_day::interrupted_before_for_test(&mut db, &old, terminal_ms).unwrap()
+        );
+        assert!((last..=first).contains(&terminal_ms));
+    }
     assert!(first - last >= 500);
     let end: Option<i64> = db
         .query_row(

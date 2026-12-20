@@ -273,7 +273,7 @@ impl RecordingHost {
                         report.counters.committed_ticks,
                         stamp,
                     ) {
-                        eprintln!("[banto-scada] stopped recorder evidence unavailable: {err}");
+                        eprintln!("[banto-scada] session={} stopped recorder evidence unavailable; subsequent day seals will be deferred: {err}", receipt.spec.session_id);
                     }
                 }
                 self.store = Some(result.store);

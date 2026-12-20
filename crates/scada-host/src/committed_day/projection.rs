@@ -40,11 +40,11 @@ pub(super) fn project_segments(
     while let Some(row) = rows.next()? {
         req.session_id = row.get(0)?;
         let start: i64 = row.get(2)?;
-        if row.get_ref(1)?.as_str()? == "interrupted"
-            && row.get::<_, Option<i64>>(3)?.is_none()
-            && interrupted_before(tx, &req.session_id, from)?
-        {
-            continue;
+        if row.get_ref(1)?.as_str()? == "interrupted" && row.get::<_, Option<i64>>(3)?.is_none() {
+            if interrupted_before(tx, &req.session_id, from)? {
+                continue;
+            }
+            return Err(format!("day seal deferred: interrupted session {} has insufficient stop or successor evidence before day start", req.session_id).into());
         }
         let begin = start.max(from);
         let end = row

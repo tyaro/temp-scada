@@ -1173,7 +1173,7 @@ fn prior_interrupted_session_blocks_even_a_fully_covered_following_day() {
             projection::project_segments(&tx, &mut request, "desired:1")
                 .unwrap_err()
                 .to_string(),
-            "unclosed session"
+            "day seal deferred: interrupted session test has insufficient stop or successor evidence before day start"
         );
     }
     tx.rollback().unwrap();
