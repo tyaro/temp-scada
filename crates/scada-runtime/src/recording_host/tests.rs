@@ -229,6 +229,8 @@ fn controlled_worker(
         let _ = entered.send(());
         receive.recv().unwrap();
         worker::WorkerResult {
+            #[cfg(feature = "closed-day-fence")]
+            stopped_clock: None,
             store,
             completion: RecordingCompletion {
                 activation_receipt: None,

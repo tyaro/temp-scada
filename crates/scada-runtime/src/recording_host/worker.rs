@@ -65,6 +65,8 @@ impl TestShutdownGate {
     }
 }
 pub(super) struct WorkerResult {
+    #[cfg(feature = "closed-day-fence")]
+    pub stopped_clock: Option<scada_historian::store::evidence::ClockStamp>,
     pub store: SqliteStore,
     pub completion: RecordingCompletion,
 }
@@ -84,6 +86,8 @@ impl Worker {
             #[cfg(test)]
             shutdown_gate,
         } = self;
+        #[cfg(feature = "closed-day-fence")]
+        let mut stopped_clock = None;
         let mut last_report = None;
         let mut start_error = None;
         let mut activation_receipt = None;
@@ -117,6 +121,13 @@ impl Worker {
                         };
                         let finished = report.state == RecorderState::Stopped;
                         publish_report(&status, &run, &report);
+                        #[cfg(feature = "closed-day-fence")]
+                        if matches!(
+                            report.terminal.as_ref().map(|t| &t.cause),
+                            Some(scada_historian::recorder::StopCause::Store(_))
+                        ) {
+                            stopped_clock = recorder.stopped_clock(&mut clock);
+                        }
                         last_report = Some(report);
                         if finished {
                             break;
@@ -148,6 +159,8 @@ impl Worker {
         });
         let progress = status.borrow().progress.clone();
         WorkerResult {
+            #[cfg(feature = "closed-day-fence")]
+            stopped_clock,
             store,
             completion: RecordingCompletion {
                 activation_receipt,

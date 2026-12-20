@@ -10,6 +10,14 @@ use std::{
 };
 
 mod projection;
+#[cfg(test)]
+pub(crate) fn interrupted_before_for_test(
+    db: &mut Connection,
+    id: &str,
+    boundary: i64,
+) -> Result<bool> {
+    projection::interrupted_before(&db.transaction()?, id, boundary)
+}
 mod records;
 pub(crate) mod retention;
 pub use retention::GenerationLease;

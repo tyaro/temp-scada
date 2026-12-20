@@ -39,7 +39,7 @@ tokio.workspace = true
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
 
 [features]
-committed-day = ["scada-historian/closed-day-fence", "dep:banto-collect", "dep:banto-tstore", "dep:rusqlite"]
+committed-day = ["scada-runtime/closed-day-fence", "dep:banto-collect", "dep:banto-tstore", "dep:rusqlite"]
 # Test hooks for the desktop host's command tests (`apps/banto-scada/src-tauri`).
 # Never enabled by a product build.
 test-support = ["scada-runtime/test-support"]

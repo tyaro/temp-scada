@@ -537,7 +537,7 @@ async fn writer_conflict_requires_explicit_recorder_recovery() {
     }
     let o = owned().await;
     wait_points(&o.runtime, &o.project, 2).await;
-    let db = Connection::open(o.dir.0.join(STORE_DIR).join("store.sqlite3")).unwrap();
+    let mut db = Connection::open(o.dir.0.join(STORE_DIR).join("store.sqlite3")).unwrap();
     db.execute_batch("BEGIN IMMEDIATE").unwrap();
     let old: String = db
         .query_row("SELECT session_id FROM sessions", [], |r| r.get(0))
@@ -594,6 +594,8 @@ async fn writer_conflict_requires_explicit_recorder_recovery() {
         auth,
     };
     let view = inspect(&o.runtime, &o.project).await;
+    let terminal_ms: i64 = db.query_row("SELECT observed_ms FROM recording_stopped_clocks w JOIN sessions s USING(session_id)
+        WHERE w.session_id=? AND w.begin_commit=s.begin_commit AND w.witness_commit<s.end_commit AND w.last_sequence=s.last_sequence", [&old],|r|r.get(0)).unwrap();
     assert_eq!(view["host"]["phase"], "idle");
     assert_eq!(view["database"]["latestActivation"]["state"], "interrupted");
     assert_eq!(commits(&db, &old), prefix);
@@ -634,6 +636,20 @@ async fn writer_conflict_requires_explicit_recorder_recovery() {
             |r| r.get(0),
         )
         .unwrap();
+    let successor_start: i64 = db
+        .query_row(
+            "SELECT start_ms FROM session_evidence WHERE session_id=?",
+            [&new],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        crate::committed_day::interrupted_before_for_test(&mut db, &old, successor_start).unwrap()
+    );
+    assert!(
+        !crate::committed_day::interrupted_before_for_test(&mut db, &old, terminal_ms).unwrap()
+    );
+    assert!((last..=first).contains(&terminal_ms));
     assert!(first - last >= 500);
     let end: Option<i64> = db
         .query_row(

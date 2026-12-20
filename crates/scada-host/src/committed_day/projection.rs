@@ -22,6 +22,15 @@ pub(super) fn project_segments(
     if untimed {
         return Err("session time coverage is unknown".into());
     }
+    // A wall-clock reversal can place the interrupted writer entirely after the
+    // target in wall time, even though it owned the store before that day's run.
+    if tx.prepare("SELECT 1 FROM sessions i JOIN session_evidence ie ON ie.session_id=i.session_id
+        WHERE i.state='interrupted' AND (ie.end_ms IS NOT NULL OR (ie.start_ms>=?2 AND EXISTS (
+            SELECT 1 FROM sessions s JOIN session_evidence e USING(session_id)
+            WHERE s.begin_commit>i.begin_commit AND e.start_ms<?2 AND (e.end_ms IS NULL OR e.end_ms>?1))))")?
+        .exists([from,to])? {
+        return Err("interrupted session clock order contradicts the day".into());
+    }
     let mut query=tx.prepare("SELECT session_id,state,start_ms,end_ms,clock_epoch FROM sessions JOIN session_evidence USING(session_id)
         WHERE start_ms<?2 AND (end_ms IS NULL OR end_ms>?1) ORDER BY start_ms,session_id")?;
     let mut rows = query.query([from, to])?;
@@ -31,6 +40,12 @@ pub(super) fn project_segments(
     while let Some(row) = rows.next()? {
         req.session_id = row.get(0)?;
         let start: i64 = row.get(2)?;
+        if row.get_ref(1)?.as_str()? == "interrupted"
+            && row.get::<_, Option<i64>>(3)?.is_none()
+            && interrupted_before(tx, &req.session_id, from)?
+        {
+            continue;
+        }
         let begin = start.max(from);
         let end = row
             .get::<_, Option<i64>>(3)?
@@ -106,6 +121,27 @@ pub(super) fn project_segments(
         });
     }
     Ok(segments)
+}
+
+// A clock observation made after the failed step, followed by a distinct
+// committed activation, bounds the old writer. Neither is an inferred end.
+pub(super) fn interrupted_before(
+    tx: &Transaction<'_>,
+    session: &str,
+    midnight: i64,
+) -> Result<bool> {
+    if !tx
+        .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='recording_stopped_clocks'",
+        )?
+        .exists([])?
+    {
+        return Ok(false);
+    }
+    let valid = tx
+        .prepare(include_str!("interrupted_before.sql"))?
+        .exists(rusqlite::params![session, midnight])?;
+    Ok(valid)
 }
 
 // Use the immutable application selected by the session-begin commit. The current
