@@ -1,5 +1,7 @@
 # SCADA の独立開発と industrial への統合
 
+industrial #1209 は[指定セッションの未公開日別転記](implementation-status.md#確定履歴の日別転記industrial-1209)まで。複数セッションの断面と coverage の統合、日締め・公開時の所有者世代の再確認、再開位置の更新は後続とする。
+
 ## ブラウザ運転端末への値配信（#610、設計案）
 
 現在、登録済みブラウザは `browser.js` から約 5 秒ごとに `status` を、工程図を開いている間は `monitor` を要求する。`http/browser/operator.rs` は端末・セッション・利用者を照合し、工程図には現在の Hub と一致する表示フレームと警報表示を返す。既存の `/api/v1/values` はデスクトップ端末の鍵で購読する API で、ブラウザにはその鍵を渡していない。

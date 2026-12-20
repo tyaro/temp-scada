@@ -355,6 +355,25 @@ impl RecordingRuntime {
         self.state.as_ref().ok().map(|ready| &ready.identity)
     }
 
+    /// Explicit sidecar build against this runtime's historian. No recorder is started.
+    #[cfg(feature = "committed-day")]
+    pub async fn stage_committed_day(
+        &self,
+        private_parent: &Path,
+        request: crate::committed_day::Request,
+    ) -> crate::committed_day::Result<std::path::PathBuf> {
+        let ready = self.state.as_ref().map_err(|reason| *reason)?;
+        if ready.identity.store_identity() != request.identity {
+            return Err("requested historian differs from runtime".into());
+        }
+        crate::committed_day::stage_session_day(
+            &ready.data_dir.join(STORE_DIR),
+            private_parent,
+            request,
+        )
+        .await
+    }
+
     /// The HistoryContext v3 for `project` (design §7.1, historian-live-trend
     /// §1.3), or `None` when the store has no applied plan or the Project's
     /// recording plan is another one: the UI then gets no History service and

@@ -1,5 +1,7 @@
 # コードと検証の対応表
 
+- industrial #1209 の未公開日別転記は `crates/scada-host/src/committed_day.rs`。正規化行と確定時の記録を別々に読む処理は `committed_day/records.rs`。専用の結合試験は `cargo test -p scada-host --locked --features committed-day --lib committed_day` で実行する。
+
 Project 0.38.0 の言語設定と画面名の翻訳は `crates/scada-model/schema/project-localization.schema.json` を共通スキーマから参照し、Rust と TypeScript で検査する。画面設定で編集し、運転表示の言語切替で訳または原文を表示する。旧版の初回保存は `project-files.svelte.ts` が別名を要求し、デスクトップの `project_save` が元ファイルへの保存を拒否する。
 
 [#607](../design/runtime/project-localization.md) のアプリの辞書は `apps/banto-scada/messages/{ja,en}.json` と `project.inlang/settings.json`。Vite の各入口と型検査で Paraglide を生成する。言語の一時選択は `localization.svelte.ts` と `operator/OperatorView.svelte`。回帰は `localization.test.ts` と `e2e/operator-view.spec.ts`。

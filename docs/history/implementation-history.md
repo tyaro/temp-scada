@@ -4,6 +4,10 @@
 
 開発計画から日付付き記録を移した。元ファイルには従来の見出しanchorと、折りたたみ式の移動先案内を残している。
 
+## industrial #1209 の日別転記（2026-12-20）
+
+Windows の一時 SQLite と industrial `f86c38ff` を使い、機能有効時の Host ライブラリ試験 528 件、既定構成 524 件が合格した。有効時の 4 件では、書き手が次の観測を確定した後も読取断面が固定されること、NULL 観測・欠測の転記漏れ、値・所有者世代の不一致、同日の 002・別日の 001 の混入を検出した。再実行は新しい未公開領域に出力した。Hub 接続や実運用 DB を使う試験は行っていない。
+
 ## Hub 接続の段 4 連携検証（2026-12-14）
 
 - `banto-hub-bootstrap` と `banto-tagclient` を banto-industrial の `140b7d80` に揃えた。Editor の明示接続は `reconnect`、起動時と Runtime は `status`。Editor の接続欄に、新規発行・再発行したキーが公開済みの書込可能なタグへの書込みにも使える旨を表示した。[上流の申し送り](https://github.com/tyaro/banto-industrial/blob/140b7d80bbc14a68c94bed120ac2634683e9f8f1/docs/hub/hub-access-simplification-design.md#12-段-4-の申し送り)
