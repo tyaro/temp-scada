@@ -12,6 +12,7 @@ banto-tagclient.workspace = true
 # S9b-3: the HTTP router (`http`) and the HTTP client. The router is built
 # here and bound by the host (design §3-2).
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
+async-stream = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.3"
 # 3b: the body of a tag change tells when the request is handed to the

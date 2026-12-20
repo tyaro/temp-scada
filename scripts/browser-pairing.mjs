@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { X509Certificate, createHash } from "node:crypto";
 const [base, der] = process.argv.slice(2);
@@ -132,9 +134,10 @@ try {
     await expect(
       popup.locator('[data-faceplate-number="sv"] button'),
     ).toHaveCount(0);
+    writeFileSync(join(process.argv[5], "change-reading"), "");
     await expect(
       popup.locator('[data-faceplate-bar="pv"] [data-faceplate-value]'),
-    ).toHaveText("73.1 ℃", { timeout: 12000 });
+    ).toHaveText("73.1 ℃", { timeout: 1000 });
     await page.keyboard.press("Escape");
     await page.getByText("監視一覧へ戻る").click();
     await expect(tic).toHaveCount(0);
@@ -169,6 +172,7 @@ try {
     await expect(tic).toContainText("73.1");
     await tic.click();
     await expect(popup).toBeVisible();
+    writeFileSync(join(process.argv[5], "expire-reader"), "");
     await expect(page.getByText(/個人認証を確認できません/)).toBeVisible({
       timeout: 12000,
     });

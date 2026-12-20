@@ -1,4 +1,4 @@
-"use strict";
+import { readEvents, subscribeDisplay } from "./delivery.js";
 const find = (selector) => document.querySelector(selector);
 const form = find("form"),
   pending = find("section"),
@@ -8,10 +8,16 @@ const form = find("form"),
   retry = find("#retry");
 const login = find("#login"),
   overview = find("#overview");
-let timer, number, operator, stylesheet;
+let timer,
+  number,
+  operator,
+  stylesheet,
+  stopDelivery,
+  requestGeneration = 0;
 const diagram = find("#diagram"),
   view = find("#view");
 function closeDiagram() {
+  diagramGeneration++;
   diagram.hidden = true;
   find("main").hidden = false;
   find("body > header").hidden = false;
@@ -34,7 +40,9 @@ function loadStyle() {
     document.head.append(link);
   });
 }
-let operationDigest;
+let operationDigest,
+  latestDisplay,
+  diagramGeneration = 0;
 function operate(binding, command, request) {
   return call("operation", { binding, command, request }).then((reply) => {
     if (!reply || binding !== activeBinding) throw new Error();
@@ -42,6 +50,7 @@ function operate(binding, command, request) {
   });
 }
 async function openDiagram() {
+  const generation = diagramGeneration;
   const binding = activeBinding;
   const access = operationDigest
     ? {
@@ -63,7 +72,8 @@ async function openDiagram() {
     (stylesheet ??= loadStyle()),
   ]);
   if (!file) throw new Error();
-  operator = await module.open(
+  if (generation !== diagramGeneration) return;
+  const opened = await module.open(
     find("#canvas"),
     file,
     (message) => {
@@ -71,13 +81,29 @@ async function openDiagram() {
     },
     access,
   );
+  if (generation !== diagramGeneration) {
+    opened.close();
+    return;
+  }
+  operator = opened;
+  renderDisplay(latestDisplay);
 }
 find("#back").onclick = () => {
   closeDiagram();
   view.focus();
 };
 find("#picker").onclick = (event) => operator?.picker(event.currentTarget);
-view.onclick = () => run("view");
+view.onclick = async () => {
+  if (view.disabled) return;
+  view.disabled = true;
+  try {
+    await openDiagram();
+  } catch {
+    await run("status");
+  } finally {
+    view.disabled = false;
+  }
+};
 let activeBinding;
 function resetHistory() {
   find("#result").textContent = "";
@@ -102,6 +128,7 @@ function renderHistory(events) {
   }
 }
 async function alarmAction(action, fields) {
+  stopDelivery?.();
   clearTimeout(timer);
   for (const button of document.querySelectorAll("main button"))
     button.disabled = true;
@@ -267,19 +294,38 @@ async function call(action, fields = {}) {
   if (!response.ok) throw new Error();
   return action === "project" ? response.blob() : response.json();
 }
-async function run(action, fields) {
+function renderDisplay(data) {
+  latestDisplay = data;
+  monitor(data);
+  view.hidden = !data.hasProject;
+  if (operator) {
+    operator.refresh(data.display, data.alarmDisplay);
+    find("#diagram-info").textContent = [
+      data.name,
+      data.access.username ?? "ログインなし・全操作可",
+      operationDigest ? "機器操作可" : "閲覧専用",
+      data.display ? find("#updated").textContent : "読取情報なし",
+    ].join(" ／ ");
+    find("main").hidden = true;
+    find("body > header").hidden = true;
+    diagram.hidden = false;
+  }
+}
+async function run(action, fields, verifiedStatus) {
+  const generation = ++requestGeneration;
+  stopDelivery?.();
+  stopDelivery = undefined;
   clearTimeout(timer);
   const buttons = document.querySelectorAll("main button");
   for (const button of buttons) button.disabled = true;
   try {
-    if (action === "view") {
-      await openDiagram();
-      action = "refresh";
-    }
-    let data = await call(
-      action === "refresh" ? (operator ? "monitor" : "status") : action,
-      fields,
-    );
+    let data =
+      verifiedStatus ??
+      (await call(
+        action === "refresh" ? (operator ? "monitor" : "status") : action,
+        fields,
+      ));
+    if (generation !== requestGeneration) return;
     if (!data && ["refresh", "login"].includes(action)) {
       show("接続が終了しました。登録状態を確認してください。", reconnect);
       return;
@@ -290,6 +336,7 @@ async function run(action, fields) {
     }
     if (data?.state === "registered" && !data.terminalId)
       data = await call("open");
+    if (generation !== requestGeneration) return;
     if (!data) {
       show("本体の管理者と照合できる端末名を入力してください。", form);
     } else if (data.state === "registered") {
@@ -310,22 +357,22 @@ async function run(action, fields) {
       find("h1").textContent = data.access ? "運転監視" : "個人ログイン";
       if (data.access) {
         login.reset();
-        monitor(data);
-        view.hidden = !data.hasProject;
-        if (operator) {
-          operator.refresh(data.display, data.alarmDisplay);
-          find("#diagram-info").textContent = [
-            data.name,
-            data.access.username ?? "ログインなし・全操作可",
-            operationDigest ? "機器操作可" : "閲覧専用",
-            data.display ? find("#updated").textContent : "読取情報なし",
-          ].join(" ／ ");
-          find("main").hidden = true;
-          find("body > header").hidden = true;
-          diagram.hidden = false;
-        }
-      }
-      timer = setTimeout(() => run("refresh"), data.access ? 5000 : 15000);
+        renderDisplay(data);
+        stopDelivery = subscribeDisplay({
+          initial: data,
+          poll: () => call("monitor"),
+          stream: readEvents,
+          render: renderDisplay,
+          denied: (status) => {
+            show("端末とセッションを再照合しています。", retry);
+            void run("status", undefined, status);
+          },
+          offline: () => {
+            show("通信断：現在値を取得できません。再接続しています。", retry);
+            timer = setTimeout(() => run("status"), 5000);
+          },
+        });
+      } else timer = setTimeout(() => run("refresh"), 15000);
     } else if (["approved", "awaiting_approval"].includes(data.state)) {
       number = data.number;
       find("output").textContent = number.slice(0, 3) + " " + number.slice(3);
@@ -343,7 +390,9 @@ async function run(action, fields) {
       show("端末の登録は完了しませんでした。再度お申し込みください。", form);
     }
   } catch {
+    if (generation !== requestGeneration) return;
     show("現在の状態を取得できません。本体への接続を確認してください。", retry);
+    timer = setTimeout(() => run("status"), 5000);
   } finally {
     for (const button of buttons) button.disabled = false;
   }

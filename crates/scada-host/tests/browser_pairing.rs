@@ -14,9 +14,9 @@ use scada_server::{
     ErrorCode, ServerError,
 };
 use std::sync::Arc;
-struct Login;
+struct Login(std::path::PathBuf);
 struct Reader {
-    checks: std::sync::atomic::AtomicUsize,
+    expiry_marker: std::path::PathBuf,
     temporary: bool,
     editor: bool,
 }
@@ -28,7 +28,7 @@ impl Issuer for Login {
         Box::pin(async move {
             if matches!(name, "reader" | "temporary" | "editor") && password == "fixture" {
                 Ok(Arc::new(Reader {
-                    checks: Default::default(),
+                    expiry_marker: self.0.clone(),
                     temporary: name == "temporary",
                     editor: name == "editor",
                 }) as Arc<dyn Account>)
@@ -41,12 +41,7 @@ impl Issuer for Login {
 impl Account for Reader {
     fn desktop(&self) -> Check<'_, Identity> {
         Box::pin(async {
-            if self.temporary
-                && self
-                    .checks
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                    >= 3
-            {
+            if self.temporary && self.expiry_marker.exists() {
                 return Err(ServerError::new(ErrorCode::AlarmSessionExpired, "expired"));
             }
             Ok(Identity {
@@ -65,7 +60,7 @@ impl Account for Reader {
     }
 }
 
-fn install_view(core: &ServerCore) {
+fn install_view(core: &ServerCore, changed: std::path::PathBuf) {
     use serde_json::{json, Value};
     let project = include_bytes!("../../../examples/instrument-faceplate.project.json");
     let mut sample: Value = serde_json::from_slice(project).unwrap();
@@ -108,7 +103,7 @@ fn install_view(core: &ServerCore) {
     update["slots"]["slots"] = json!(rows);
     let status = core.status().unwrap();
     update["hub"] = json!({"instanceId":status.instance_id,"generation":status.hub.generation,"hubId":status.hub.hub_id});
-    let count = std::sync::atomic::AtomicUsize::new(0);
+
     let assets = std::path::Path::new("../../apps/banto-scada/dist/browser");
     assert!(core.install_browser_view(
         serde_json::to_vec(&sample).unwrap(),
@@ -116,7 +111,7 @@ fn install_view(core: &ServerCore) {
         std::fs::read(assets.join("operator.css")).unwrap(),
         move || {
             let mut frame = update.clone();
-            if count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 0 {
+            if changed.exists() {
                 for row in frame["slots"]["slots"].as_array_mut().unwrap() {
                     if row["externalName"] == "Sample.Loop1.PV" {
                         row["reading"]["value"]["value"] = json!(73.1);
@@ -150,8 +145,11 @@ async fn check_browser(anonymous: bool) {
         )
         .unwrap();
     }
-    core.enable_scada_ack(Arc::new(Login), Default::default())
-        .unwrap();
+    core.enable_scada_ack(
+        Arc::new(Login(profile.path().join("expire-reader"))),
+        Default::default(),
+    )
+    .unwrap();
     use support::{
         alarm::{snapshot, FakeAlarmServer, READ_KEY},
         reader::MockReader,
@@ -192,7 +190,7 @@ async fn check_browser(anonymous: bool) {
         .unwrap();
     core.set_alarm_source(scada_server::AlarmSource::AlarmServer)
         .unwrap();
-    install_view(&core);
+    install_view(&core, profile.path().join("change-reading"));
     use scada_host::{
         auth_phase::AuthHost,
         operation_db::{OperationDb, OperationLog},
@@ -226,6 +224,7 @@ async fn check_browser(anonymous: bool) {
         .arg(listener.url())
         .arg(file["certificate"].as_str().unwrap())
         .arg(if anonymous { "anonymous" } else { "personal" })
+        .arg(profile.path())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();

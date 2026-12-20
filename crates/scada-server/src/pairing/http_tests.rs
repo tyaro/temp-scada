@@ -448,6 +448,15 @@ async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
     }
     let both = format!("{device}; {session}");
     assert!(core.install_browser_view(b"runtime-only".to_vec(), vec![], vec![], || None));
+    let subscribe = json!({"action":"subscribe"});
+    assert_eq!(
+        call(subscribe.clone(), &both)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
     let project = json!({"action":"project"});
     assert_eq!(
         call(project.clone(), &both).send().await.unwrap().status(),
@@ -548,6 +557,26 @@ async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
         })
     );
     let cookies = format!("{device}; {new_session}");
+    let mut stream = call(subscribe.clone(), &cookies).send().await.unwrap();
+    assert_eq!(stream.headers()["content-type"], "text/event-stream");
+    let chunk = stream.chunk().await.unwrap().unwrap();
+    let text = std::str::from_utf8(&chunk).unwrap().trim();
+    let packet: Value = serde_json::from_str(text.strip_prefix("data:").unwrap().trim()).unwrap();
+    assert_eq!(packet["binding"], data["binding"]);
+    assert_eq!(packet["full"]["overview"], data["overview"]);
+    let polled = call(json!({"action":"monitor"}), &cookies)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(
+        call(subscribe, &cookies).send().await.unwrap().status(),
+        409
+    );
+    assert_eq!(polled["sample"], packet["sample"]);
+    assert_eq!(polled["instanceId"], packet["full"]["instanceId"]);
     let mut write = json!({"action":"operation","binding":"stale","command":"write","request":{}});
     assert_eq!(
         call(write.clone(), &cookies).send().await.unwrap().status(),
@@ -567,6 +596,13 @@ async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
     core.set_browser_mode(core.service_id(), crate::BrowserMode::LoginRequired)
         .unwrap();
     assert_eq!(call(write, &cookies).send().await.unwrap().status(), 401);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(7), stream.chunk())
+            .await
+            .unwrap()
+            .unwrap()
+            .is_none()
+    );
     core.set_browser_mode(
         core.service_id(),
         crate::BrowserMode::FullOperationWithoutLogin,
