@@ -283,6 +283,11 @@ async fn reject_wrong_store_and_staging_in_source() {
 
 #[tokio::test]
 async fn sealed_sessions_publish_one_generation_with_its_resume_position() {
+    exercise_midnight_boundary(200).await;
+    exercise_midnight_boundary(500).await;
+}
+
+async fn exercise_midnight_boundary(overnight_end_ms: i64) {
     use h::evidence::ClockStamp;
     let mut f = Fixture::new();
     let mut req = Fixture::request();
@@ -308,7 +313,8 @@ async fn sealed_sessions_publish_one_generation_with_its_resume_position() {
     let plan = register_day_plan(&mut f.writer, spec);
     req.mapping_version = 1;
     for (id, start, end) in [
-        ("am", base, base + 43_200_000),
+        ("overnight", base - 500, base + overnight_end_ms),
+        ("am", base + overnight_end_ms, base + 43_200_000),
         ("pm", base + 43_200_000, 2 * base),
     ] {
         let control =
@@ -333,17 +339,19 @@ async fn sealed_sessions_publish_one_generation_with_its_resume_position() {
         sample.session_id = id.into();
         sample.clock_epoch = id.into();
         f.writer.append_tick(sample).unwrap();
-        f.writer
-            .record_gap(GapEvidence {
-                session_id: id.into(),
-                gap_id: "loss".into(),
-                clock_epoch: id.into(),
-                from_ms: start + 1000,
-                to_ms: end,
-                observed_at_ms: end,
-                reason: GapReason::StorageLoss,
-            })
-            .unwrap();
+        if start + 1000 < end {
+            f.writer
+                .record_gap(GapEvidence {
+                    session_id: id.into(),
+                    gap_id: "loss".into(),
+                    clock_epoch: id.into(),
+                    from_ms: start + 1000,
+                    to_ms: end,
+                    observed_at_ms: end,
+                    reason: GapReason::StorageLoss,
+                })
+                .unwrap();
+        }
         f.writer
             .close_timed_session(
                 id,
@@ -353,6 +361,28 @@ async fn sealed_sessions_publish_one_generation_with_its_resume_position() {
                 },
             )
             .unwrap();
+    }
+    // Moving the overnight end past its next slot makes the missing 00:00:00.500
+    // sample an error. Keep the same partition boundary in both sessions.
+    {
+        let tx = db.transaction().unwrap();
+        tx.execute(
+            "UPDATE session_evidence SET end_ms=?1 WHERE session_id='overnight'",
+            [base + 600],
+        )
+        .unwrap();
+        tx.execute(
+            "UPDATE session_evidence SET start_ms=?1 WHERE session_id='am'",
+            [base + 600],
+        )
+        .unwrap();
+        assert_eq!(
+            seal::collect(&tx, &mut req, &plan, &mappings)
+                .unwrap_err()
+                .to_string(),
+            "scheduled sample without observation or explicit gap"
+        );
+        tx.rollback().unwrap();
     }
     let candidates = || {
         let mut db = f.db();
@@ -364,7 +394,7 @@ async fn sealed_sessions_publish_one_generation_with_its_resume_position() {
         req.date = LocalDate::from_epoch_ms(base, 0);
         req.mapping_version = 1;
         let (day, expected) = seal::collect(&tx, &mut req, &plan, &mappings).unwrap();
-        assert_eq!(day.session_members.len(), 4);
+        assert_eq!(day.session_members.len(), 6);
         assert_eq!(day.gaps.len(), 4);
         assert_eq!(day.observations.len(), 4);
         assert!(day.unknown_coverage.is_empty());
@@ -380,7 +410,7 @@ async fn sealed_sessions_publish_one_generation_with_its_resume_position() {
     assert!(!pointer.exists());
     let owner = serde_json::json!({"ownerEpoch":1});
     let dir = first.publish(&owner, |write| write()).unwrap();
-    assert_eq!(c::read_day(&dir, req.date).await.unwrap(), e);
+    assert_eq!(c::read_day(&dir, req.date).await.unwrap(), e.day);
     let saved = fs::read(&pointer).unwrap();
     let mut resumed = Fixture::request();
     resumed.date = req.date;
@@ -395,6 +425,30 @@ async fn sealed_sessions_publish_one_generation_with_its_resume_position() {
     .await
     .unwrap();
     assert_eq!(current, Some((dir.clone(), limit)));
+    // The Day rows and watermark are unchanged, but the seal binds the real start.
+    db.execute(
+        "UPDATE session_evidence SET start_ms=start_ms+1 WHERE session_id='overnight'",
+        [],
+    )
+    .unwrap();
+    let mut shifted = Fixture::request();
+    shifted.date = req.date;
+    assert!(seal::resume(
+        &f.source,
+        &f.stage,
+        shifted,
+        "desired:1",
+        &owner,
+        |verify| verify()
+    )
+    .await
+    .is_err());
+    assert_eq!(fs::read(&pointer).unwrap(), saved);
+    db.execute(
+        "UPDATE session_evidence SET start_ms=start_ms-1 WHERE session_id='overnight'",
+        [],
+    )
+    .unwrap();
     verify_resume_bindings(&f.stage, req.date, &saved, &owner, &e, &dir).await;
     let position: serde_json::Value = serde_json::from_slice(&saved).unwrap();
     assert_eq!(position["commit_limit"], limit);
@@ -456,7 +510,7 @@ async fn sealed_sessions_publish_one_generation_with_its_resume_position() {
     // Even a writer that observed the new pointer cannot replace it with a lower watermark.
     let (conn, v, mut day, mut expected) = candidates();
     day.commit_limit -= 1;
-    expected.commit_limit -= 1;
+    expected.day.commit_limit -= 1;
     let behind = seal::stage(conn, v, &f.stage, req.date, day, expected)
         .await
         .unwrap();
@@ -569,13 +623,13 @@ async fn verify_resume_bindings(
     date: LocalDate,
     bytes: &[u8],
     owner: &serde_json::Value,
-    expected: &Day,
+    expected: &seal::DayEvidence,
     dir: &Path,
 ) {
     let verified = seal::verify_position(parent, date, bytes, owner, expected.clone())
         .await
         .unwrap();
-    assert_eq!(verified, (dir.to_owned(), expected.commit_limit));
+    assert_eq!(verified, (dir.to_owned(), expected.day.commit_limit));
     for field in [
         "deployment_id",
         "store_id",
@@ -584,7 +638,7 @@ async fn verify_resume_bindings(
         "mapping_version",
         "utc_offset_ms",
     ] {
-        let mut altered = serde_json::to_value(expected).unwrap();
+        let mut altered = serde_json::to_value(&expected.day).unwrap();
         // The shared evidence wire format uses snake_case.
         let value = altered.get_mut(field).unwrap();
         *value = if let Some(n) = value.as_i64() {
@@ -592,7 +646,8 @@ async fn verify_resume_bindings(
         } else {
             "another".into()
         };
-        let different: Day = serde_json::from_value(altered).unwrap();
+        let mut different = expected.clone();
+        different.day = serde_json::from_value(altered).unwrap();
         assert!(
             seal::verify_position(parent, date, bytes, owner, different)
                 .await
@@ -736,17 +791,18 @@ async fn check_seal_at_same_watermark(
     dir: &Path,
     saved: &[u8],
     owner: &serde_json::Value,
-    day: &Day,
+    day: &seal::DayEvidence,
 ) {
     let mut different = day.clone();
     let sample = different
+        .day
         .observations
         .iter_mut()
         .find(|o| o.series_id == "a")
         .unwrap();
     sample.value = Some(c::Value::Number(0.75));
     let substitute = f.root.join("substitute");
-    c::stage_day(&substitute, date, &config(&different), &different)
+    c::stage_day(&substitute, date, &config(&different.day), &different.day)
         .await
         .unwrap();
     let name = format!("{}-001.sqlite3", date.to_yyyymmdd());

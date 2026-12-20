@@ -104,13 +104,23 @@ impl Candidate {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct DayEvidence {
+    pub(super) day: Day,
+    pub(super) windows: Vec<c::SessionWindow>,
+}
+
 pub(super) async fn verify_position(
     parent: &Path,
     date: LocalDate,
     bytes: &[u8],
     owner: &serde_json::Value,
-    mut expected: Day,
+    evidence: DayEvidence,
 ) -> Result<(PathBuf, u64)> {
+    let DayEvidence {
+        day: mut expected,
+        windows,
+    } = evidence;
     let position: Position = serde_json::from_slice(bytes)?;
     let dir = parent.join(uuid::Uuid::parse_str(&position.generation)?.to_string());
     if std::fs::read(dir.join("publication.json"))? != bytes
@@ -128,8 +138,14 @@ pub(super) async fn verify_position(
     // Later commits outside this day are harmless. Compare the reopened day to the
     // independent source projection including store, deployment, plan and members.
     expected.commit_limit = position.commit_limit;
-    let reopened =
-        c::reopen_sealed_day(&dir, date, &position.layout.config(), &position.seal).await?;
+    let reopened = c::reopen_sealed_day_with_windows(
+        &dir,
+        date,
+        &position.layout.config(),
+        &position.seal,
+        &windows,
+    )
+    .await?;
     if reopened != expected {
         return Err("sealed generation differs from current source".into());
     }
@@ -153,7 +169,7 @@ pub(crate) async fn resume(
     let date = request.date;
     let (mut db, source_version, actual, expected) =
         tokio::task::spawn_blocking(move || read_snapshot(&store, &mut request, &plan)).await??;
-    if actual != expected {
+    if actual != expected.day {
         return Err("historian rows differ from commit receipts".into());
     }
     let result = verify_position(parent, date, &bytes, owner, expected).await?;
@@ -188,7 +204,7 @@ fn read_snapshot(
     store: &Path,
     request: &mut Request,
     project_plan: &str,
-) -> Result<(Connection, i64, Day, Day)> {
+) -> Result<(Connection, i64, Day, DayEvidence)> {
     let mut db = Connection::open_with_flags(
         store.join("store.sqlite3"),
         OpenFlags::SQLITE_OPEN_READ_WRITE,
@@ -227,15 +243,22 @@ pub(super) async fn stage(
     parent: &Path,
     date: LocalDate,
     day: Day,
-    expected: Day,
+    expected: DayEvidence,
 ) -> Result<Candidate> {
     crate::durable::create_dir_durably(parent)?;
     let predecessor = crate::durable::read_optional(&parent.join("published.json"))?;
     let generation = uuid::Uuid::new_v4().to_string();
     let dir = parent.join(&generation);
     c::stage_day(&dir, date, &config(&day), &day).await?;
-    let layout = PublishedLayout::V1(expected.mappings.clone());
-    let seal = c::verify_sealed_day(&dir, date, &layout.config(), &expected).await?;
+    let layout = PublishedLayout::V1(expected.day.mappings.clone());
+    let seal = c::verify_sealed_day_with_windows(
+        &dir,
+        date,
+        &layout.config(),
+        &expected.day,
+        &expected.windows,
+    )
+    .await?;
     let candidate = Candidate {
         db,
         data_version,
@@ -267,7 +290,7 @@ pub(super) fn collect(
     req: &mut Request,
     plan: &PlanRef,
     mappings: &[Mapping],
-) -> Result<(Day, Day)> {
+) -> Result<(Day, DayEvidence)> {
     let (from, to) = req.bounds()?;
     if i128::from(to) > SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i128 {
         return Err("day has not ended".into());
@@ -280,6 +303,7 @@ pub(super) fn collect(
         WHERE start_ms<?2 AND (end_ms IS NULL OR end_ms>?1) ORDER BY start_ms,session_id")?;
     let mut rows = query.query([from, to])?;
     let mut result: Option<(Day, Day)> = None;
+    let mut windows = Vec::new();
     let mut next = from;
     while let Some(row) = rows.next()? {
         req.session_id = row.get(0)?;
@@ -311,6 +335,11 @@ pub(super) fn collect(
         } else {
             result = Some((a, e));
         }
+        windows.push(c::SessionWindow {
+            session_id: req.session_id.clone(),
+            start_ms: start,
+            end_ms: end,
+        });
         next = end;
     }
     if next != to {
@@ -334,7 +363,13 @@ pub(super) fn collect(
                 .then_with(|| a.series_id.cmp(&b.series_id))
         });
     }
-    Ok((day, expected))
+    Ok((
+        day,
+        DayEvidence {
+            day: expected,
+            windows,
+        },
+    ))
 }
 
 fn append(day: &mut Day, other: Day) {
