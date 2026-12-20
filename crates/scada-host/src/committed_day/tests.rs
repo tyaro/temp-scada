@@ -280,3 +280,425 @@ async fn reject_wrong_store_and_staging_in_source() {
     assert_eq!(fs::read_dir(&f.stage).unwrap().count(), 0);
     f.finish();
 }
+
+#[tokio::test]
+async fn sealed_sessions_publish_one_generation_with_its_resume_position() {
+    use h::evidence::ClockStamp;
+    let mut f = Fixture::new();
+    let mut req = Fixture::request();
+    let mut db = f.db();
+    let tx = db.transaction().unwrap();
+    let mappings = snapshot(&tx, &req).unwrap().0.mappings;
+    tx.commit().unwrap();
+    let close = |at_ms| ClockStamp {
+        clock_epoch: "clock".into(),
+        at_ms,
+    };
+    f.writer.close_timed_session("test", close(2000)).unwrap();
+    let base = 86_400_000;
+    req.date = LocalDate::from_epoch_ms(base, 0);
+    let spec: String = db
+        .query_row(
+            "SELECT spec_json FROM sessions WHERE session_id='test'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let spec: SessionSpec = serde_json::from_str(&spec).unwrap();
+    let plan = register_day_plan(&mut f.writer, spec);
+    req.mapping_version = 1;
+    for (id, start, end) in [
+        ("am", base, base + 43_200_000),
+        ("pm", base + 43_200_000, 2 * base),
+    ] {
+        let control =
+            h::query::QueryControl::with_timeout(std::time::Duration::from_secs(10)).unwrap();
+        f.writer
+            .activate_recording_plan(
+                &h::recording_plan::ActivateRecordingPlanRequest {
+                    activation_id: format!("start-{id}"),
+                    expected_applied_revision: 1,
+                    expected_mapping_revision: 1,
+                    expected_retention_applied_revision: 1,
+                    session_id: id.into(),
+                    start: ClockStamp {
+                        clock_epoch: id.into(),
+                        at_ms: start,
+                    },
+                },
+                &control,
+            )
+            .unwrap();
+        let mut sample = tick(1, start);
+        sample.session_id = id.into();
+        sample.clock_epoch = id.into();
+        f.writer.append_tick(sample).unwrap();
+        f.writer
+            .record_gap(GapEvidence {
+                session_id: id.into(),
+                gap_id: "loss".into(),
+                clock_epoch: id.into(),
+                from_ms: start + 1000,
+                to_ms: end,
+                observed_at_ms: end,
+                reason: GapReason::StorageLoss,
+            })
+            .unwrap();
+        f.writer
+            .close_timed_session(
+                id,
+                ClockStamp {
+                    clock_epoch: id.into(),
+                    at_ms: end,
+                },
+            )
+            .unwrap();
+    }
+    let candidates = || {
+        let mut db = f.db();
+        let tx = db.transaction().unwrap();
+        let version = tx
+            .query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))
+            .unwrap();
+        let mut req = Fixture::request();
+        req.date = LocalDate::from_epoch_ms(base, 0);
+        req.mapping_version = 1;
+        let (day, expected) = seal::collect(&tx, &mut req, &plan, &mappings).unwrap();
+        assert_eq!(day.session_members.len(), 4);
+        assert_eq!(day.gaps.len(), 4);
+        assert_eq!(day.observations.len(), 4);
+        assert!(day.unknown_coverage.is_empty());
+        tx.commit().unwrap();
+        (db, version, day, expected)
+    };
+    let (db1, v, day, e) = candidates();
+    let limit = day.commit_limit;
+    let first = seal::stage(db1, v, &f.stage, req.date, day, e.clone())
+        .await
+        .unwrap();
+    let pointer = f.stage.join("published.json");
+    assert!(!pointer.exists());
+    let owner = serde_json::json!({"ownerEpoch":1});
+    let dir = first.publish(&owner, |write| write()).unwrap();
+    assert_eq!(c::read_day(&dir, req.date).await.unwrap(), e);
+    let saved = fs::read(&pointer).unwrap();
+    let mut resumed = Fixture::request();
+    resumed.date = req.date;
+    let current = seal::resume(
+        &f.source,
+        &f.stage,
+        resumed,
+        "desired:1",
+        &owner,
+        |verify| verify(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(current, Some((dir.clone(), limit)));
+    verify_resume_bindings(&f.stage, req.date, &saved, &owner, &e, &dir).await;
+    let position: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(position["commit_limit"], limit);
+    assert_eq!(f.stage.join(position["generation"].as_str().unwrap()), dir);
+    let (stale_db, v, day, expected) = candidates();
+    let stale = seal::stage(stale_db, v, &f.stage, req.date, day, expected)
+        .await
+        .unwrap();
+    assert!(stale
+        .publish(&owner, |_| Err("owner retired".into()))
+        .is_err());
+    assert_eq!(fs::read(&pointer).unwrap(), saved);
+    // Two verified candidates observe the same predecessor. Only one may switch it.
+    let (conn, v, day, expected) = candidates();
+    let contender = seal::stage(conn, v, &f.stage, req.date, day, expected)
+        .await
+        .unwrap();
+    let (conn, v, day, expected) = candidates();
+    let winner = seal::stage(conn, v, &f.stage, req.date, day, expected)
+        .await
+        .unwrap();
+    let winner_dir = winner.publish(&owner, |write| write()).unwrap();
+    let saved = fs::read(&pointer).unwrap();
+    assert_eq!(
+        contender
+            .publish(&owner, |write| write())
+            .unwrap_err()
+            .to_string(),
+        "publication predecessor changed"
+    );
+    assert_eq!(fs::read(&pointer).unwrap(), saved);
+    // Even a writer that observed the new pointer cannot replace it with a lower watermark.
+    let (conn, v, mut day, mut expected) = candidates();
+    day.commit_limit -= 1;
+    expected.commit_limit -= 1;
+    let behind = seal::stage(conn, v, &f.stage, req.date, day, expected)
+        .await
+        .unwrap();
+    assert_eq!(
+        behind
+            .publish(&owner, |write| write())
+            .unwrap_err()
+            .to_string(),
+        "source precedes published resume position"
+    );
+    assert_eq!(fs::read(&pointer).unwrap(), saved);
+    assert_eq!(
+        seal::verify_position(&f.stage, req.date, &saved, &owner, e.clone())
+            .await
+            .unwrap()
+            .0,
+        winner_dir
+    );
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Force the real pointer rename to fail after the generation is durable.
+        // The reader permits reading and writing but denies delete sharing.
+        let pin = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&pointer)
+            .unwrap();
+        let (conn, v, day, expected) = candidates();
+        let pending = seal::stage(conn, v, &f.stage, req.date, day, expected)
+            .await
+            .unwrap();
+        let orphan = pending.directory();
+        let failure = pending.publish(&owner, |write| write()).unwrap_err();
+        assert!(failure.downcast_ref::<std::io::Error>().is_some());
+        drop(pin);
+        assert!(orphan.join("publication.json").exists());
+        assert_eq!(fs::read(&pointer).unwrap(), saved);
+        assert_eq!(
+            seal::verify_position(&f.stage, req.date, &saved, &owner, e.clone())
+                .await
+                .unwrap()
+                .0,
+            winner_dir
+        );
+    }
+    // The stored receipt alone would still match the published artifact.
+    db.execute(
+        "UPDATE observations SET number_value=0.5 WHERE series_id='a' AND session_id='am'",
+        [],
+    )
+    .unwrap();
+    let mut resume = Fixture::request();
+    resume.date = req.date;
+    let err = seal::resume(&f.source, &f.stage, resume, "desired:1", &owner, |finish| {
+        finish()
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "historian rows differ from commit receipts"
+    );
+    db.execute(
+        "UPDATE observations SET number_value=0.125 WHERE series_id='a' AND session_id='am'",
+        [],
+    )
+    .unwrap();
+    let (db2, v, day, e) = candidates();
+    let second = seal::stage(db2, v, &f.stage, req.date, day, e)
+        .await
+        .unwrap();
+    // A concurrent write after verification invalidates the candidate even when
+    // the logical commit watermark is unchanged.
+    db.execute(
+        "UPDATE session_evidence SET end_ms=end_ms+1 WHERE session_id='am'",
+        [],
+    )
+    .unwrap();
+    assert!(second.publish(&owner, |write| write()).is_err());
+    assert_eq!(fs::read(pointer).unwrap(), saved);
+    let tx = db.transaction().unwrap();
+    assert!(seal::collect(&tx, &mut req, &plan, &mappings).is_err());
+    drop(tx);
+    drop(db);
+    f.finish();
+}
+
+#[test]
+fn a_partial_gap_or_a_missing_member_sample_holds_the_day_open() {
+    let fixture = Fixture::new();
+    let mut db = fixture.db();
+    let tx = db.transaction().unwrap();
+    let (mut day, _) = snapshot(&tx, &Fixture::request()).unwrap();
+    // The gap ends at 500; the sample at 1000 is in the next period.
+    assert!(seal::check_slots(&day, -1000, 0, 2000, "clock").is_err());
+    for gap in &mut day.gaps {
+        gap.to_ms = 1000;
+    }
+    seal::check_slots(&day, -1000, 0, 2000, "clock").unwrap();
+    day.observations.retain(|o| o.series_id == "a");
+    assert!(seal::check_slots(&day, -1000, 0, 2000, "clock").is_err());
+    drop(tx);
+    drop(db);
+    fixture.finish();
+}
+
+async fn verify_resume_bindings(
+    parent: &Path,
+    date: LocalDate,
+    bytes: &[u8],
+    owner: &serde_json::Value,
+    expected: &Day,
+    dir: &Path,
+) {
+    let verified = seal::verify_position(parent, date, bytes, owner, expected.clone())
+        .await
+        .unwrap();
+    assert_eq!(verified, (dir.to_owned(), expected.commit_limit));
+    for field in [
+        "deployment_id",
+        "store_id",
+        "plan_id",
+        "owner_generation",
+        "mapping_version",
+        "utc_offset_ms",
+    ] {
+        let mut altered = serde_json::to_value(expected).unwrap();
+        // The shared evidence wire format uses snake_case.
+        let value = altered.get_mut(field).unwrap();
+        *value = if let Some(n) = value.as_i64() {
+            (n + 1).into()
+        } else {
+            "another".into()
+        };
+        let different: Day = serde_json::from_value(altered).unwrap();
+        assert!(
+            seal::verify_position(parent, date, bytes, owner, different)
+                .await
+                .is_err(),
+            "{field}"
+        );
+    }
+    assert!(seal::verify_position(
+        parent,
+        date,
+        bytes,
+        &serde_json::Value::Null,
+        expected.clone()
+    )
+    .await
+    .is_err());
+    assert!(seal::verify_position(
+        parent,
+        LocalDate::from_epoch_ms(0, 0),
+        bytes,
+        owner,
+        expected.clone()
+    )
+    .await
+    .is_err());
+    let mut swapped: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    swapped["generation"] = uuid::Uuid::new_v4().to_string().into();
+    assert!(seal::verify_position(
+        parent,
+        date,
+        &serde_json::to_vec(&swapped).unwrap(),
+        owner,
+        expected.clone()
+    )
+    .await
+    .is_err());
+}
+
+fn register_day_plan(writer: &mut SqliteStore, spec: SessionSpec) -> PlanRef {
+    use h::recording_plan::*;
+    use h::retention::{
+        application::{PolicyApplyRequest, PolicyPreparationRequest},
+        clock_guard::RetentionClockPolicy,
+        policy::CutoffRule,
+    };
+    let control = h::query::QueryControl::with_timeout(std::time::Duration::from_secs(10)).unwrap();
+    let members = spec
+        .members
+        .into_iter()
+        .map(|identity| RecordingMappingMember {
+            member_id: format!("m:{}", identity.series_id),
+            identity,
+        })
+        .collect::<Vec<_>>();
+    let desired = serde_json::json!({"version":1,"kind":"recordingPlan","planId":"desired:1","revision":1,"enabled":true,
+        "group":{"groupId":"group:1","hubRef":"hub:1","periodMs":1000,"members":members.iter().map(|m|serde_json::json!({"memberId":m.member_id,"externalName":m.identity.external_name,"valueType":m.identity.value_type})).collect::<Vec<_>>()}});
+    writer
+        .register_recording_mapping(
+            &RegisterMappingRequest {
+                request_id: "register".into(),
+                expected_mapping_revision: None,
+                mapping: RecordingMapping {
+                    hub_ref: "hub:1".into(),
+                    hub_instance_id: "hub".into(),
+                    members,
+                },
+            },
+            &control,
+        )
+        .unwrap();
+    let policy = RetentionClockPolicy {
+        policy_id: "retain".into(),
+        revision: 1,
+        cutoff_rule: CutoffRule::Elapsed {
+            retain_for_ms: 1000,
+        },
+        tolerance_ms: 10,
+        max_observation_gap_ms: 1000,
+        max_cutoff_advance_ms: 500,
+        initial_cutoff_ceiling_ms: Some(2000),
+    };
+    let preview = writer
+        .preview_retention_policy_application(
+            &PolicyPreparationRequest {
+                proposed_policy: policy.clone(),
+                reference_wall_ms: 3000,
+            },
+            &control,
+        )
+        .unwrap();
+    writer
+        .apply_retention_policy(
+            &PolicyApplyRequest {
+                request_id: "retention".into(),
+                expected_applied_revision: None,
+                expected_preview_snapshot_commit: preview.snapshot_commit,
+                reference_wall_ms: 3000,
+                proposed_policy: policy,
+            },
+            &control,
+        )
+        .unwrap();
+    writer
+        .apply_recording_plan(
+            &ApplyRecordingPlanRequest {
+                request_id: "apply".into(),
+                expected_applied_revision: None,
+                desired,
+                expected_mapping_revision: Some(1),
+                expected_retention_applied_revision: Some(1),
+            },
+            &control,
+        )
+        .unwrap()
+        .plan
+}
+
+#[test]
+fn midnight_between_scheduled_samples_checks_the_first_due_sample() {
+    let mut fixture = Fixture::new();
+    fixture.writer.append_tick(tick(2, 2000)).unwrap();
+    let mut db = fixture.db();
+    let tx = db.transaction().unwrap();
+    let (mut day, _) = snapshot(&tx, &Fixture::request()).unwrap();
+    day.gaps.clear();
+    for sample in &mut day.observations {
+        sample.sample_time_ms -= 500;
+    }
+    // The -500 sample belongs to yesterday. Today's samples are at 500 and 1500.
+    seal::check_slots(&day, -500, 0, 2500, "clock").unwrap();
+    day.observations.retain(|o| o.sample_time_ms != 500);
+    assert!(seal::check_slots(&day, -500, 0, 2500, "clock").is_err());
+    drop(tx);
+    drop(db);
+    fixture.finish();
+}

@@ -10,6 +10,7 @@ use std::{
 };
 
 mod records;
+pub(crate) mod seal;
 #[cfg(test)]
 mod tests;
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;

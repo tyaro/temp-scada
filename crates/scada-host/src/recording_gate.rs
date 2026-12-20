@@ -688,6 +688,22 @@ impl RecordingGate {
             .map_err(|reason| *reason)
     }
 
+    #[cfg(feature = "committed-day")]
+    pub(crate) fn publish_if_installed<T>(
+        &self,
+        expected: &Installed,
+        publish: impl FnOnce() -> crate::committed_day::Result<T>,
+    ) -> crate::committed_day::Result<T> {
+        let guard = self.lock();
+        let root = guard.installed.as_ref().map_err(|reason| *reason)?;
+        if root.root.lifecycle() != scada_runtime::recording_registry::RegistryLifecycle::Open
+            || root.generation != expected.generation
+            || root.scope != expected.scope
+        {
+            return Err("recording owner changed before publication".into());
+        }
+        publish()
+    }
     /// Take the Supervisor back from the installed root, under the
     /// transition lock `_phase` (design §4). Only the root's
     /// [`RecordingRegistryRoot::try_handoff`] is used: an unsettled root is
