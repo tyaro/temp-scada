@@ -1116,3 +1116,41 @@ async fn first_revision_can_end_before_its_first_sample_of_the_day() {
 }
 
 mod load;
+
+#[test]
+fn prior_interrupted_session_blocks_even_a_fully_covered_following_day() {
+    let (f, mut request) = completed_day(200, None);
+    let mut db = f.db();
+    let tx = db.transaction().unwrap();
+    assert!(projection::project_segments(&tx, &mut request, "desired:1").is_ok());
+    // Reproduce the stale session left by reopening the store after a worker failure.
+    // Keep the following day's three closed sessions and all their evidence intact.
+    assert_eq!(
+        tx.execute(
+            "UPDATE sessions SET state='interrupted' WHERE session_id='test'",
+            []
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        tx.execute(
+            "UPDATE session_evidence SET end_ms=NULL WHERE session_id='test'",
+            []
+        )
+        .unwrap(),
+        1
+    );
+    for day in [0, 86_400_000] {
+        request.date = LocalDate::from_epoch_ms(day, 0);
+        assert_eq!(
+            projection::project_segments(&tx, &mut request, "desired:1")
+                .unwrap_err()
+                .to_string(),
+            "unclosed session"
+        );
+    }
+    tx.rollback().unwrap();
+    drop(db);
+    f.finish();
+}

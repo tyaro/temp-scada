@@ -525,3 +525,146 @@ async fn a_disabled_or_unactivated_plan_has_no_live_mapping_until_it_records() {
     );
     assert_mapped(&o.runtime, &project3);
 }
+
+#[cfg(feature = "committed-day")]
+#[tokio::test]
+async fn writer_conflict_requires_explicit_recorder_recovery() {
+    use rusqlite::Connection;
+    fn commits(db: &Connection, session: &str) -> Vec<(i64, i64, String)> {
+        db.prepare("SELECT sequence,commit_version,payload_json FROM commits WHERE session_id=? ORDER BY sequence")
+            .unwrap().query_map([session], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))
+            .unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    }
+    let o = owned().await;
+    wait_points(&o.runtime, &o.project, 2).await;
+    let db = Connection::open(o.dir.0.join(STORE_DIR).join("store.sqlite3")).unwrap();
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let old: String = db
+        .query_row("SELECT session_id FROM sessions", [], |r| r.get(0))
+        .unwrap();
+    let prefix = commits(&db, &old);
+    assert!(!prefix.is_empty());
+    let failure = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let view = inspect(&o.runtime, &o.project).await;
+            if view["host"]["issue"] == "store" && view["host"]["phase"] != "running" {
+                break view;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    db.execute_batch("ROLLBACK").unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(commits(&db, &old), prefix);
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    let retry = resume(&o).await.unwrap_err();
+    println!(
+        "worker phase={}, issue={}, resume before reopening={retry:?}",
+        failure["host"]["phase"], failure["host"]["issue"]
+    );
+    let lock = o.auth.gate().await;
+    o.runtime
+        .exit(Some(&o.gate), &lock, Duration::from_secs(10))
+        .await;
+    drop(lock);
+    let Owned {
+        dir,
+        _hub,
+        project,
+        runtime,
+        gate,
+        auth,
+    } = o;
+    drop((runtime, gate, auth));
+    let auth = Arc::new(AuthHost::start(&dir.0).await.unwrap());
+    let gate = Arc::new(RecordingGate::empty(auth.clone(), NO_RECORDING_RUN));
+    let runtime = RecordingRuntime::start(&dir.0, "deployment-a");
+    let o = Owned {
+        dir,
+        _hub,
+        project,
+        runtime,
+        gate,
+        auth,
+    };
+    let view = inspect(&o.runtime, &o.project).await;
+    assert_eq!(view["host"]["phase"], "idle");
+    assert_eq!(view["database"]["latestActivation"]["state"], "interrupted");
+    assert_eq!(commits(&db, &old), prefix);
+    resume_installed(&o).await;
+    let new: String = db
+        .query_row(
+            "SELECT session_id FROM sessions WHERE state='active'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_ne!(old, new);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while commits(&db, &new).len() < 2 {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .unwrap();
+    stop(&o).await;
+    assert_eq!(commits(&db, &old), prefix);
+    let suffix = commits(&db, &new);
+    for (index, row) in suffix.iter().enumerate() {
+        assert_eq!(row.0, index as i64 + 1);
+        assert!(row.1 > prefix.last().unwrap().1);
+    }
+    let last: i64 = db
+        .query_row(
+            "SELECT MAX(sample_time_ms) FROM observations WHERE session_id=?",
+            [&old],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let first: i64 = db
+        .query_row(
+            "SELECT MIN(sample_time_ms) FROM observations WHERE session_id=?",
+            [&new],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(first - last >= 500);
+    let end: Option<i64> = db
+        .query_row(
+            "SELECT end_ms FROM session_evidence WHERE session_id=?",
+            [&old],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(end.is_none());
+    let gaps: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM recording_gaps WHERE from_ms < ? AND to_ms > ?",
+            [first, last + 1],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(gaps, 0);
+    assert_eq!(
+        db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+    assert!(!db
+        .prepare("PRAGMA foreign_key_check")
+        .unwrap()
+        .exists([])
+        .unwrap());
+    println!(
+        "old commits={}, new commits={}, last-to-first={} ms; no explicit gap across downtime",
+        prefix.len(),
+        suffix.len(),
+        first - last
+    );
+}
