@@ -2,11 +2,35 @@
 //! publication for each day; the scanning cursor is only an in-process hint.
 use super::{LocalDate, Result};
 use serde::Deserialize;
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 
 const DAY_MS: i64 = 86_400_000;
+
+const RETRY_INTERVAL: Duration = Duration::from_secs(60);
+const EVIDENCE_RECHECK: Duration = Duration::from_secs(24 * 3600);
+
+fn retry_delay(error: &(dyn std::error::Error + 'static)) -> Duration {
+    let busy_file = error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|e| e.kind() == std::io::ErrorKind::WouldBlock);
+    let busy_db = error
+        .downcast_ref::<rusqlite::Error>()
+        .and_then(|e| e.sqlite_error_code())
+        .is_some_and(|code| {
+            matches!(
+                code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            )
+        });
+    if busy_file || busy_db {
+        RETRY_INTERVAL
+    } else {
+        EVIDENCE_RECHECK
+    }
+}
 
 pub struct Schedule {
     project: String,
@@ -82,7 +106,8 @@ impl Schedule {
         let mut cursor = self.first.to_days_since_epoch();
         // Retry failed days separately so an incomplete first day does not force
         // a full source re-read of every subsequent successful publication.
-        let mut held = std::collections::VecDeque::<(i64, tokio::time::Instant)>::new();
+        let mut held = BTreeSet::<(tokio::time::Instant, i64)>::new();
+        let mut next_retry = tokio::time::Instant::now();
         loop {
             if *stop.borrow() || stop.has_changed().is_err() {
                 return;
@@ -93,11 +118,17 @@ impl Schedule {
             let day = if cursor < today {
                 cursor += 1;
                 Some(cursor - 1)
-            } else if held
-                .front()
-                .is_some_and(|&(day, at)| day < today && at <= retry_now)
-            {
-                held.pop_front().map(|(day, _)| day)
+            } else if retry_now >= next_retry {
+                let due = held
+                    .iter()
+                    .copied()
+                    .take_while(|(at, _)| *at <= retry_now)
+                    .find(|(_, day)| *day < today);
+                due.map(|entry| {
+                    held.remove(&entry);
+                    next_retry = retry_now + RETRY_INTERVAL;
+                    entry.1
+                })
             } else {
                 None
             };
@@ -108,16 +139,19 @@ impl Schedule {
                         "[banto-scada] committed day {} held: {error}",
                         date.to_yyyymmdd()
                     );
-                    held.push_back((day, tokio::time::Instant::now() + Duration::from_secs(60)));
+                    held.insert((
+                        tokio::time::Instant::now() + retry_delay(error.as_ref()),
+                        day,
+                    ));
                 }
                 Duration::from_secs(1)
             } else {
                 let midnight = Duration::from_millis((DAY_MS - local_ms.rem_euclid(DAY_MS)) as u64);
                 let poll = Duration::from_secs(60).min(midnight);
-                held.front()
-                    .filter(|(day, _)| *day < today)
-                    .map_or(poll, |(_, at)| {
-                        poll.min(at.saturating_duration_since(retry_now))
+                held.iter()
+                    .find(|(_, day)| *day < today)
+                    .map_or(poll, |(at, _)| {
+                        poll.min((*at).max(next_retry).saturating_duration_since(retry_now))
                     })
             };
             tokio::select! {
@@ -173,6 +207,48 @@ mod tests {
         stop.send_replace(true);
         worker.await.unwrap();
         assert_eq!(days.recv().await, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn held_days_share_one_retry_budget_and_new_days_take_priority() {
+        let schedule = Schedule::parse(
+            r#"{"projectId":"p","planId":"r","firstDay":"19700101","utcOffsetMinutes":0}"#,
+        )
+        .unwrap();
+        let clock = Arc::new(AtomicI64::new(70 * DAY_MS));
+        let time = clock.clone();
+        let (stop, rx) = watch::channel(false);
+        let (seen, mut days) = mpsc::unbounded_channel();
+        let worker = tokio::spawn(async move {
+            schedule
+                .run_with_clock(
+                    rx,
+                    || time.load(Ordering::SeqCst),
+                    |date| {
+                        let day = date.to_days_since_epoch();
+                        seen.send((day, tokio::time::Instant::now())).unwrap();
+                        let error: Box<dyn std::error::Error + Send + Sync> = if day == 0 {
+                            std::io::Error::from(std::io::ErrorKind::WouldBlock).into()
+                        } else {
+                            "source evidence mismatch".into()
+                        };
+                        std::future::ready(Err(error))
+                    },
+                )
+                .await;
+        });
+        for day in 0..70 {
+            assert_eq!(days.recv().await.unwrap().0, day);
+        }
+        assert_eq!(days.recv().await.unwrap().0, 0);
+        clock.fetch_add(DAY_MS, Ordering::SeqCst);
+        assert_eq!(days.recv().await.unwrap().0, 70);
+        tokio::time::advance(EVIDENCE_RECHECK).await;
+        let (_, first_retry) = days.recv().await.unwrap();
+        let (_, second_retry) = days.recv().await.unwrap();
+        assert!(second_retry - first_retry >= RETRY_INTERVAL);
+        stop.send_replace(true);
+        worker.await.unwrap();
     }
 
     #[test]

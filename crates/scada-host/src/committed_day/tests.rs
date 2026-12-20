@@ -385,7 +385,7 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
         tx.rollback().unwrap();
     }
     let candidates = || {
-        let mut db = f.db();
+        let mut db = Connection::open(f.source.join("store.sqlite3")).unwrap();
         let tx = db.transaction().unwrap();
         let version = tx
             .query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))
@@ -403,7 +403,7 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
     };
     let (db1, v, day, e) = candidates();
     let limit = day.commit_limit;
-    let first = seal::stage(db1, v, &f.stage, req.date, day, e.clone())
+    let first = seal::stage(db1, v, &f.stage, &req, "desired:1", day, e.clone())
         .await
         .unwrap();
     let pointer = f.stage.join("published.json");
@@ -518,7 +518,7 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
             .is_err()
     );
     let (conn, v, day, expected) = candidates();
-    let rebuilt = seal::stage(conn, v, &f.stage, req.date, day, expected)
+    let rebuilt = seal::stage(conn, v, &f.stage, &req, "desired:1", day, expected)
         .await
         .unwrap()
         .publish(&owner, |write| write())
@@ -531,7 +531,7 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
         (rebuilt, limit)
     );
     let (stale_db, v, day, expected) = candidates();
-    let stale = seal::stage(stale_db, v, &f.stage, req.date, day, expected)
+    let stale = seal::stage(stale_db, v, &f.stage, &req, "desired:1", day, expected)
         .await
         .unwrap();
     assert!(stale
@@ -540,11 +540,11 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
     assert_eq!(fs::read(&pointer).unwrap(), saved);
     // Two verified candidates observe the same predecessor. Only one may switch it.
     let (conn, v, day, expected) = candidates();
-    let contender = seal::stage(conn, v, &f.stage, req.date, day, expected)
+    let contender = seal::stage(conn, v, &f.stage, &req, "desired:1", day, expected)
         .await
         .unwrap();
     let (conn, v, day, expected) = candidates();
-    let winner = seal::stage(conn, v, &f.stage, req.date, day, expected)
+    let winner = seal::stage(conn, v, &f.stage, &req, "desired:1", day, expected)
         .await
         .unwrap();
     let winner_dir = winner.publish(&owner, |write| write()).unwrap();
@@ -561,7 +561,7 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
     let (conn, v, mut day, mut expected) = candidates();
     day.commit_limit -= 1;
     expected.day.commit_limit -= 1;
-    let behind = seal::stage(conn, v, &f.stage, req.date, day, expected)
+    let behind = seal::stage(conn, v, &f.stage, &req, "desired:1", day, expected)
         .await
         .unwrap();
     assert_eq!(
@@ -590,7 +590,7 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
             .open(&pointer)
             .unwrap();
         let (conn, v, day, expected) = candidates();
-        let pending = seal::stage(conn, v, &f.stage, req.date, day, expected)
+        let pending = seal::stage(conn, v, &f.stage, &req, "desired:1", day, expected)
             .await
             .unwrap();
         let orphan = pending.directory();
@@ -629,8 +629,59 @@ async fn exercise_midnight_boundary(overnight_end_ms: i64) {
         [],
     )
     .unwrap();
+    // Keep collecting on the next day between the frozen snapshot and publication.
+    let live = seal::prepare(&f.source, &f.stage, &auto_parent, req.clone(), "desired:1")
+        .await
+        .unwrap();
+    let control = h::query::QueryControl::with_timeout(std::time::Duration::from_secs(10)).unwrap();
+    f.writer
+        .activate_recording_plan(
+            &h::recording_plan::ActivateRecordingPlanRequest {
+                activation_id: "start-next".into(),
+                expected_applied_revision: 1,
+                expected_mapping_revision: 1,
+                expected_retention_applied_revision: 1,
+                session_id: "next".into(),
+                start: ClockStamp {
+                    clock_epoch: "next".into(),
+                    at_ms: 2 * base,
+                },
+            },
+            &control,
+        )
+        .unwrap();
+    for sequence in 1..=3 {
+        let mut sample = tick(sequence, 2 * base + (sequence as i64 - 1) * 1000);
+        sample.session_id = "next".into();
+        sample.clock_epoch = "next".into();
+        f.writer.append_tick(sample).unwrap();
+    }
+    live.publish(&owner, |write| write()).unwrap();
+    check().await.unwrap();
+    let fenced = seal::prepare(&f.source, &f.stage, &auto_parent, req.clone(), "desired:1")
+        .await
+        .unwrap();
+    let published = fs::read(&auto_pointer).unwrap();
+    db.execute(
+        "UPDATE retention_state SET cutoff_ms=?,revision_commit=1 WHERE singleton=1",
+        [base + 1],
+    )
+    .unwrap();
+    assert_eq!(
+        fenced
+            .publish(&owner, |write| write())
+            .unwrap_err()
+            .to_string(),
+        "requested interval intersects retention cutoff"
+    );
+    assert_eq!(fs::read(&auto_pointer).unwrap(), published);
+    db.execute(
+        "UPDATE retention_state SET cutoff_ms=NULL,revision_commit=0 WHERE singleton=1",
+        [],
+    )
+    .unwrap();
     let (db2, v, day, e) = candidates();
-    let second = seal::stage(db2, v, &f.stage, req.date, day, e)
+    let second = seal::stage(db2, v, &f.stage, &req, "desired:1", day, e)
         .await
         .unwrap();
     // A concurrent write after verification invalidates the candidate even when

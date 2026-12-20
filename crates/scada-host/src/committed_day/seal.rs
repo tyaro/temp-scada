@@ -48,6 +48,9 @@ pub(crate) struct Candidate {
     db: Connection,
     data_version: i64,
     parent: PathBuf,
+    request: Request,
+    plan: String,
+    evidence: DayEvidence,
     predecessor: Option<Vec<u8>>,
     position: Position,
 }
@@ -78,7 +81,7 @@ impl Candidate {
             .db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if version(&fence)? != self.data_version {
-            return Err("historian changed after snapshot".into());
+            recheck_day(&fence, &self.request, &self.plan, &self.evidence)?;
         }
         let pointer = self.parent.join("published.json");
         guard(&mut || {
@@ -155,7 +158,7 @@ pub(super) async fn verify_position(
 pub(crate) async fn resume(
     store: &Path,
     parent: &Path,
-    mut request: Request,
+    request: Request,
     project_plan: &str,
     owner: &serde_json::Value,
     guard: impl FnOnce(&mut dyn FnMut() -> Result<()>) -> Result<()>,
@@ -167,15 +170,18 @@ pub(crate) async fn resume(
     let store = store.to_owned();
     let plan = project_plan.to_owned();
     let date = request.date;
-    let (mut db, source_version, actual, expected) =
-        tokio::task::spawn_blocking(move || read_snapshot(&store, &mut request, &plan)).await??;
+    let (mut db, source_version, actual, expected) = {
+        let mut source_request = request.clone();
+        tokio::task::spawn_blocking(move || read_snapshot(&store, &mut source_request, &plan))
+            .await??
+    };
     if actual != expected.day {
         return Err("historian rows differ from commit receipts".into());
     }
-    let result = verify_position(parent, date, &bytes, owner, expected).await?;
+    let result = verify_position(parent, date, &bytes, owner, expected.clone()).await?;
     let fence = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if version(&fence)? != source_version {
-        return Err("historian changed during resume".into());
+        recheck_day(&fence, &request, project_plan, &expected)?;
     }
     guard(&mut || {
         if std::fs::read(&pointer)? != bytes {
@@ -208,7 +214,6 @@ pub(crate) async fn prepare(
     mut request: Request,
     project_plan: &str,
 ) -> Result<LockedCandidate> {
-    let date = request.date;
     let store = store.to_owned();
     let project_plan = project_plan.to_owned();
     let output_root = output_root.to_owned();
@@ -216,20 +221,31 @@ pub(crate) async fn prepare(
     // The worker keeps the lock even if the caller stops awaiting preparation.
     // Only the caller can publish the returned candidate.
     tokio::spawn(async move {
-        let (writer, snapshot) = tokio::task::spawn_blocking(move || -> Result<_> {
-            let writer = crate::durable::open_lock_file(&output_root, "writer.lock")?;
-            writer.try_lock().map_err(|error| match error {
-                std::fs::TryLockError::WouldBlock => std::io::Error::new(
-                    std::io::ErrorKind::WouldBlock,
-                    "committed-day writer already active",
-                ),
-                std::fs::TryLockError::Error(error) => error,
-            })?;
-            Ok((writer, read_snapshot(&store, &mut request, &project_plan)?))
-        })
-        .await??;
+        let (writer, snapshot, request, project_plan) =
+            tokio::task::spawn_blocking(move || -> Result<_> {
+                let writer = crate::durable::open_lock_file(&output_root, "writer.lock")?;
+                writer.try_lock().map_err(|error| match error {
+                    std::fs::TryLockError::WouldBlock => std::io::Error::new(
+                        std::io::ErrorKind::WouldBlock,
+                        "committed-day writer already active",
+                    ),
+                    std::fs::TryLockError::Error(error) => error,
+                })?;
+                let snapshot = read_snapshot(&store, &mut request, &project_plan)?;
+                Ok((writer, snapshot, request, project_plan))
+            })
+            .await??;
         let (db, data_version, day, expected) = snapshot;
-        let candidate = stage(db, data_version, &parent, date, day, expected).await?;
+        let candidate = stage(
+            db,
+            data_version,
+            &parent,
+            &request,
+            &project_plan,
+            day,
+            expected,
+        )
+        .await?;
         Ok(LockedCandidate {
             candidate,
             _writer: writer,
@@ -295,6 +311,35 @@ fn read_snapshot(
     db.busy_timeout(std::time::Duration::ZERO)?;
     let tx = db.transaction()?;
     let data_version = version(&tx)?;
+    let (day, expected) = read_projection(&tx, request, project_plan)?;
+    tx.commit()?;
+    Ok((db, data_version, day, expected))
+}
+
+// Called under the final writer fence only when another connection committed.
+// A later watermark alone does not change the evidence of a completed day.
+fn recheck_day(
+    tx: &Transaction<'_>,
+    request: &Request,
+    plan: &str,
+    prior: &DayEvidence,
+) -> Result<()> {
+    let (actual, mut fresh) = read_projection(tx, &mut request.clone(), plan)?;
+    if actual != fresh.day || fresh.day.commit_limit < prior.day.commit_limit {
+        return Err("historian evidence changed after snapshot".into());
+    }
+    fresh.day.commit_limit = prior.day.commit_limit;
+    if fresh.day != prior.day || fresh.windows != prior.windows {
+        return Err("historian evidence changed after snapshot".into());
+    }
+    Ok(())
+}
+
+fn read_projection(
+    tx: &Transaction<'_>,
+    request: &mut Request,
+    project_plan: &str,
+) -> Result<(Day, DayEvidence)> {
     let (receipt, resolved): (String, String) = tx.query_row(
         "SELECT a.receipt_json, a.resolved_json FROM recording_plan_state s
          JOIN recording_plan_applications a USING(applied_revision)
@@ -315,16 +360,15 @@ fn read_snapshot(
         .map(|m| mapping(m.identity))
         .collect::<Result<Vec<_>>>()?;
     mappings.sort_by(|a, b| a.series_id.cmp(&b.series_id));
-    let (day, expected) = collect(&tx, request, &receipt.plan, &mappings)?;
-    tx.commit()?;
-    Ok((db, data_version, day, expected))
+    collect(tx, request, &receipt.plan, &mappings)
 }
 
 pub(super) async fn stage(
     db: Connection,
     data_version: i64,
     parent: &Path,
-    date: LocalDate,
+    request: &Request,
+    plan: &str,
     day: Day,
     expected: DayEvidence,
 ) -> Result<Candidate> {
@@ -332,6 +376,7 @@ pub(super) async fn stage(
     let predecessor = crate::durable::read_optional(&parent.join("published.json"))?;
     let generation = uuid::Uuid::new_v4().to_string();
     let dir = parent.join(&generation);
+    let date = request.date;
     c::stage_day(&dir, date, &config(&day), &day).await?;
     let layout = PublishedLayout::V1(expected.day.mappings.clone());
     let seal = c::verify_sealed_day_with_windows(
@@ -347,6 +392,9 @@ pub(super) async fn stage(
         data_version,
         parent: parent.into(),
         predecessor,
+        request: request.clone(),
+        plan: plan.to_owned(),
+        evidence: expected,
         position: Position {
             generation,
             commit_limit: seal.commit_limit(),
