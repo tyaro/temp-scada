@@ -14,6 +14,7 @@ use crate::alarm_server::session::{
     AlarmAckAnswer, AlarmAckRequest, AlarmLoggedOut, AlarmLogin, AlarmLoginRequest,
     AlarmLogoutRequest,
 };
+use crate::alarm_server::texts::AlarmTextsSet;
 use crate::client::{
     AlarmEvents, InProcessAlarms, InProcessClient, InProcessValues, ServerClient, ValueStream,
 };
@@ -118,6 +119,14 @@ impl TerminalClient {
         match self {
             Self::Embedded(client) => client.alarm_status().await,
             Self::Shared(client) => client.alarm_status().await,
+        }
+    }
+
+    /// The applied translations of the alarm texts, or none (#607 L5b-2).
+    pub async fn alarm_texts(&self) -> Result<Option<AlarmTextsSet>, ServerError> {
+        match self {
+            Self::Embedded(client) => client.alarm_texts().await,
+            Self::Shared(client) => client.alarm_texts().await,
         }
     }
 

@@ -579,12 +579,14 @@ impl ServerAlarmFeed {
     }
 }
 
-/// `new` differs from `old` in the delivered gate only (P6b-5c).
-pub(crate) fn only_gate_changed(old: Option<&MirrorStatus>, new: &MirrorStatus) -> bool {
+/// `new` differs from `old` only in what the server's computer adds: the
+/// delivered gate (P6b-5c) or the version of the alarm translations (#607).
+pub(crate) fn only_additions_changed(old: Option<&MirrorStatus>, new: &MirrorStatus) -> bool {
     old.is_some_and(|old| {
-        old.provisional_gate != new.provisional_gate
+        old != new
             && MirrorStatus {
                 provisional_gate: new.provisional_gate.clone(),
+                alarm_texts: new.alarm_texts,
                 ..old.clone()
             } == *new
     })

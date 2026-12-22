@@ -25,7 +25,7 @@ Project には何も保存しない（配置ではなく窓）。Engine の状�
 - 行: Normal でない condition（未確認（発生中）・発生中・復帰・未確認）と、condition 単位の評価不能の condition（状態が Normal でも）。発生待ち（onDelay）は Normal と同じに扱う。
 - 並び: 未確認（ActiveUnacked・ReturnedUnacked）を上に → severity の高い順 → 新しい順（§4.4。orderKey → 発生時刻 → condition id）。帯と同じ `newerFirst` を使う。帯の「同じ定義の上位の限界を先に」は一覧では使わない（全件を出すので落とす必要が無い）。
 - 列: 選択・状態・重要度・発生（`M/D HH:mm:ss`）・名前・限界・メッセージ・評価不能（§4.5 の理由の文字）・ACK の結果。状態は文字で分ける（「未確認（発生中）」「発生中」「復帰・未確認」「正常」）。未確認の行は状態の枠で示す（色だけに頼らない）。
-- 名前・メッセージ・限界・severity は snapshot の `applied.displays`（適用中の定義）を使う。無ければ condition id。
+- 名前・メッセージ・限界・severity は snapshot の `applied.displays`（適用中の定義）を使う。無ければ condition id。名前とメッセージは、適用済みの訳（`applied.texts`）が運転の言語にあればそれを出し、長い文は折り返す（[警報の文言の翻訳](../runtime/alarm-translation.md) §5.3）。履歴はいつも原文で、運転の言語が原文と違うときはそう案内する。
 - 絞り込み: 「すべて」「評価不能だけ」（評価不能の理由がある行だけ。発生中で評価不能の行も含む）。
 - Engine 単位の評価不能（未接続・受信の途絶）のときは、先頭に「監視できていません（理由）」の行を 1 行出す。Normal でない condition の行と ACK の操作はそのまま残し、Normal で評価不能なだけの condition は並べない。
 - 理由の行（表の上）:

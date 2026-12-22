@@ -1,4 +1,5 @@
 import type { AlarmSnapshot } from "./alarm-mirror";
+import { alarmTextOf, type AlarmText } from "./alarm-text";
 import { ALARM_SEVERITIES, type AlarmSeverity } from "./alarms";
 import { ALARM_VIEW_LABELS, conditionDisplay } from "./alarm-view";
 import {
@@ -14,6 +15,7 @@ import {
   newerFirst,
   severityOf,
 } from "./alarm-banner";
+import type { DisplayLocale } from "./localization.svelte";
 import type {
   AlarmAckResult,
   AlarmEventRead,
@@ -34,7 +36,8 @@ export type AlarmListFilter = "all" | "unavailable";
 export type AlarmListRowState =
   "activeUnacked" | "activeAcked" | "returnedUnacked" | "normal";
 
-export interface AlarmListRow {
+/** 名前とメッセージは、訳があれば運転の言語（`alarmTextOf`）。 */
+export interface AlarmListRow extends AlarmText {
   conditionId: string;
   /** ACK で送る回（§6「見ている回を指す」）。Normal の行は null。 */
   occurrence: string | null;
@@ -46,8 +49,6 @@ export interface AlarmListRow {
   unacked: boolean;
   severity: AlarmSeverity;
   severityText: string;
-  name: string;
-  message: string;
   limitLabel: string | null;
   /** 発生の時刻 `M/D HH:mm:ss`（無ければ「—」）。 */
   time: string;
@@ -75,6 +76,8 @@ export interface AlarmListContext {
   readError?: string | null;
   projectId: string;
   projectRevision: number;
+  /** 名前とメッセージの言語。無ければ原文。 */
+  locale?: DisplayLocale | null;
 }
 
 const SEVERITY_TEXT = new Map(ALARM_SEVERITIES);
@@ -152,8 +155,7 @@ export function alarmListCurrent(
       unacked: state === "activeUnacked" || state === "returnedUnacked",
       severity,
       severityText: SEVERITY_TEXT.get(severity) ?? severity,
-      name: info?.name ?? id,
-      message: info?.message ?? "",
+      ...alarmTextOf(snapshot.applied, id, context.locale ?? null),
       limitLabel: info?.limitLabel ?? null,
       time: normal ? "—" : formatAlarmBannerTime(condition.occurredAtMs),
       unavailable: condition.unavailable,

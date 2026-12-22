@@ -43,6 +43,8 @@ export interface AlarmSnapshot {
     readonly definitionsHash?: string;
     /** Keyed by condition id. */
     readonly displays: Readonly<Record<string, AlarmConditionDisplay>>;
+    /** 適用済みの訳（#607 L5b-2）。`displays` は原文のまま。選ぶのは `alarmTextOf`。 */
+    readonly texts?: import("./alarm-text").AlarmTexts;
   } | null;
   readonly engine: {
     readonly session: { readonly id: string; readonly generation: number };

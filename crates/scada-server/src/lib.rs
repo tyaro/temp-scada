@@ -106,8 +106,9 @@ pub use alarm_server::client::{
 /// picked by the terminal's host from the saved Project, hashed here once.
 pub use alarm_server::jcs::{definitions_hash as alarm_definitions_hash, CanonicalError};
 pub use alarm_server::mirror::{
-    MirrorChange, MirrorCondition, MirrorEngineStatus, MirrorEvent, MirrorResync, MirrorSnapshot,
-    MirrorState, MirrorStatus, ProvisionalGate, ProvisionalGateStatus, ResyncReason,
+    AlarmTextsVersion, MirrorChange, MirrorCondition, MirrorEngineStatus, MirrorEvent,
+    MirrorResync, MirrorSnapshot, MirrorState, MirrorStatus, ProvisionalGate,
+    ProvisionalGateStatus, ResyncReason,
 };
 pub use alarm_server::relay::{
     AlarmAppliedVersion, AlarmDefinitions, AlarmDefinitionsState, AlarmHistory, AlarmServerDetail,
@@ -124,9 +125,10 @@ pub use alarm_server::session::{
 };
 /// The applied alarm translations (#607 L5b), for the Editor in process.
 pub use alarm_server::texts::{
-    AlarmTranslations, AlarmTranslationsApplied, AlarmTranslationsApply, AlarmTranslationsChecked,
-    AlarmTranslationsCurrent, DefinitionsVersion as AlarmDefinitionsVersion,
-    TextsSource as AlarmTranslationsSource, UNREADABLE as ALARM_TRANSLATIONS_UNREADABLE,
+    AlarmTextsSet, AlarmTranslations, AlarmTranslationsApplied, AlarmTranslationsApply,
+    AlarmTranslationsChecked, AlarmTranslationsCurrent,
+    DefinitionsVersion as AlarmDefinitionsVersion, TextsSource as AlarmTranslationsSource,
+    UNREADABLE as ALARM_TRANSLATIONS_UNREADABLE,
 };
 /// The alarm server's own shapes, carried in [`MirrorEvent`] as they came
 /// (snake_case, #480 P6b-1b).

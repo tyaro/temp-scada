@@ -1274,6 +1274,13 @@
   });
   const openOperatorView = runtimeWindows.openOperatorView;
   const openAlarmList = runtimeWindows.openAlarmList;
+  /** 運転表示から開いた一覧はその言語、編集のプレビューから開いた一覧は原文。 */
+  let alarmListLocale = $state<
+    import("./lib/localization.svelte").DisplayLocale | null
+  >(null);
+  $effect(() => {
+    if (!runtimeWindows.alarmListOpen) alarmListLocale = null;
+  });
   const openAlarmSettings = runtimeWindows.openAlarmSettings;
   // 起動時の表示が運転表示なら、最初の描画の後に一度だけ開く。
   onMount(() => {
@@ -4216,6 +4223,8 @@
     {allowScadaAck}
     {ackGeneration}
     open={runtimeWindows.alarmListOpen}
+    locale={alarmListLocale}
+    originalLocale={project.localization?.defaultLocale}
     snapshot={alarmSnapshot}
     feed={alarmFeed}
     readError={alarms.readError}
@@ -4404,7 +4413,10 @@
     tagout={simulatedTagDisplay}
     onopentrend={recordingTrend.openTrendHistory}
     onretiretrend={recordingTrend.retirePopupTrend}
-    onopenalarms={openAlarmList}
+    onopenalarms={(locale) => {
+      openAlarmList();
+      if (runtimeWindows.alarmListOpen) alarmListLocale = locale;
+    }}
     onsilencebuzzer={alarmFeed?.silenceBuzzer ? silenceBuzzer : undefined}
     overlay={overlays}
     live={liveTrend?.host}

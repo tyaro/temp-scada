@@ -10,12 +10,16 @@
 //!   person's permission and the applied definitions first ([`check`]).
 //! - [`commit`] does not wait for the network, so the terminal's host can
 //!   call it holding its session: a logout before it stores nothing.
+//! - The server reads the file at its start and after that keeps the set in
+//!   memory: the mirror's state names its id, and a terminal reads the
+//!   texts of that id ([`AlarmTextsSet`]).
 //! - A file that cannot be read is no reason to stop: the originals are
 //!   shown, and the next apply replaces it (the Project can make it again).
 
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use scada_model::alarms::AlarmTexts;
@@ -26,6 +30,7 @@ use super::client::{AlarmServerClient, AlarmSessionToken};
 use super::jcs::value_hash;
 use super::relay::{alarm_error, definitions, AlarmDefinitionsState};
 use super::session::{identity, permission_denied, PERMISSION_DEFINE, SESSION_UPSTREAM_TIMEOUT};
+use super::wire::AppliedDefinitions;
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
 use crate::ids::{AlarmConnectionId, AlarmTextsId, ServiceId};
@@ -78,6 +83,41 @@ struct Applied {
 impl Applied {
     fn is_for(&self, hub_id: &str, definitions: &DefinitionsVersion) -> bool {
         same_hub_id(&self.hub_id, hub_id) && &self.definitions == definitions
+    }
+}
+
+/// The applied set as the terminals read it (`GET /api/v1/alarms/texts`):
+/// nothing of the person, the source or the connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlarmTextsSet {
+    pub id: AlarmTextsId,
+    pub hub_id: String,
+    pub definitions: DefinitionsVersion,
+    pub texts: AlarmTexts,
+}
+
+impl AlarmTextsSet {
+    /// Whether the alarms of a mirror show this set: the same Hub and
+    /// applied definitions. The connection may be another one (design §3.3).
+    pub fn is_for(&self, hub_id: Option<&str>, applied: Option<&AppliedDefinitions>) -> bool {
+        hub_id.is_some_and(|hub| same_hub_id(&self.hub_id, hub))
+            && applied.is_some_and(|applied| {
+                self.definitions.project_id == applied.project_id
+                    && self.definitions.revision == applied.revision
+                    && self.definitions.hash == applied.hash
+            })
+    }
+}
+
+impl From<&Applied> for AlarmTextsSet {
+    fn from(applied: &Applied) -> Self {
+        Self {
+            id: applied.id,
+            hub_id: applied.hub_id.clone(),
+            definitions: applied.definitions.clone(),
+            texts: applied.texts.clone(),
+        }
     }
 }
 
@@ -138,6 +178,14 @@ fn load(dir: &Path, service_id: ServiceId) -> Loaded {
         .filter(|s| s.version == VERSION && s.service_id == service_id)
         .filter(|s| validate(&s.applied.texts, &s.applied.texts_hash).is_ok())
         .map_or(Loaded::Unreadable, |s| Loaded::Applied(Box::new(s.applied)))
+}
+
+/// The set the server starts with; none when the file cannot be read.
+pub(crate) fn stored(dir: &Path, service_id: ServiceId) -> Option<Arc<AlarmTextsSet>> {
+    match load(dir, service_id) {
+        Loaded::Applied(applied) => Some(Arc::new(AlarmTextsSet::from(applied.as_ref()))),
+        Loaded::None | Loaded::Unreadable => None,
+    }
 }
 
 fn save(dir: &Path, service_id: ServiceId, applied: Applied) -> Result<(), ServerError> {
@@ -319,22 +367,23 @@ pub(crate) fn commit(
         // Last: the wait for the lock and the read above took time.
         still_allowed()?;
         if !unchanged {
-            save(
-                dir,
-                service,
-                Applied {
-                    id: AlarmTextsId::generate(),
-                    hub_id: request.hub_id,
-                    definitions: request.definitions,
-                    source: request.source,
-                    connection_id: request.connection_id,
-                    texts_hash: request.texts_hash,
-                    texts: request.texts,
-                    applied_at_ms: SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map_or(0, |d| d.as_millis() as i64),
-                },
-            )?;
+            let applied = Applied {
+                id: AlarmTextsId::generate(),
+                hub_id: request.hub_id,
+                definitions: request.definitions,
+                source: request.source,
+                connection_id: request.connection_id,
+                texts_hash: request.texts_hash,
+                texts: request.texts,
+                applied_at_ms: SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as i64),
+            };
+            let set = Arc::new(AlarmTextsSet::from(&applied));
+            save(dir, service, applied)?;
+            // Told while the setting is held, so two applies are told in
+            // the order they were stored.
+            shared.set_alarm_texts(set);
         }
         Ok(AlarmTranslationsApplied { unchanged })
     })
@@ -447,6 +496,29 @@ mod tests {
             assert_eq!(loaded.shown_hash(&hub, &other), Some(none.clone()));
         }
         assert_eq!(Loaded::Unreadable.shown_hash(&hub, &version), None);
+    }
+
+    #[test]
+    fn a_mirror_shows_the_set_only_with_its_hub_and_definitions() {
+        let set = AlarmTextsSet::from(&applied("Furnace"));
+        let applied: AppliedDefinitions = serde_json::from_value(json!({
+            "project_id": "p1", "revision": 2, "hash": "h", "applied_at_ms": 9
+        }))
+        .unwrap();
+        assert!(set.is_for(Some("HUB-1"), Some(&applied)));
+        assert!(!set.is_for(Some("hub-2"), Some(&applied)));
+        assert!(!set.is_for(None, Some(&applied)));
+        assert!(!set.is_for(Some("hub-1"), None));
+        let changed: [fn(&mut AppliedDefinitions); 3] = [
+            |a| a.project_id = "p2".into(),
+            |a| a.revision = 3,
+            |a| a.hash = "x".into(),
+        ];
+        for change in changed {
+            let mut other = applied.clone();
+            change(&mut other);
+            assert!(!set.is_for(Some("hub-1"), Some(&other)));
+        }
     }
 
     #[test]

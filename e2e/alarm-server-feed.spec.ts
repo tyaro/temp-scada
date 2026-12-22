@@ -1574,3 +1574,78 @@ test("buzzer ACK policy in the header keeps the operator and the original occurr
     await page.evaluate(() => (window as any).__serverAlarm.logins()),
   ).toEqual([]);
 });
+
+test("the operator view shows the applied translations in its language, and the history stays original (#607)", async ({
+  page,
+}) => {
+  await serverFeedEntry(page);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  await openProject(page, {
+    name: "process.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(project())),
+  });
+  const set = (texts: unknown) =>
+    page.evaluate((next) => (window as any).__serverAlarm.setSnapshot(next), {
+      ...snapshot([condition(PUMP, "active_unacked", "P-01 原文", 1)]),
+      texts,
+    });
+  await set({ [PUMP]: { en: { name: "Pump 1", message: "Pump has failed" } } });
+  await page.evaluate(
+    (rows) => (window as any).__serverAlarm.setHistory(rows),
+    [
+      {
+        seq: 1,
+        event_id: "e1",
+        wall_time_ms: Date.UTC(2026, 11, 10, 0, 1, 0),
+        kind: "occurred",
+        alarm_id: PUMP,
+        project_id: PROJECT,
+        detail: {},
+      },
+    ],
+  );
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  // サンプルのヘッダーにある帯。
+  const banner = page
+    .getByRole("group", { name: /^(運転表示ヘッダー|Operator header)/ })
+    .locator("[data-alarm-banner]");
+  await expect(banner).toHaveAttribute("aria-label", /P-01 原文 の文/);
+  const open = page.getByRole("button", {
+    name: /^(アラーム一覧|Alarm list)$/,
+  });
+
+  await page.getByLabel("表示言語").selectOption("en");
+  await expect(banner).toHaveAttribute("aria-label", /Pump 1 Pump has failed/);
+  await expect(banner.locator("[data-alarm-banner-main]")).toHaveAttribute(
+    "lang",
+    "en",
+  );
+  await open.last().click();
+  await expect(row(page, PUMP)).toContainText("Pump 1");
+  await expect(row(page, PUMP).locator('td[lang="en"]')).toHaveText([
+    "Pump 1",
+    "Pump has failed",
+  ]);
+  // 選んだまま訳が変わっても、選択は警報の id で残る。
+  const choose = row(page, PUMP).getByRole("checkbox");
+  await choose.check();
+  await set({ [PUMP]: { en: { name: "Feed pump" } } });
+  await expect(row(page, PUMP)).toContainText("Feed pump");
+  await expect(row(page, PUMP)).toContainText("P-01 原文 の文");
+  await expect(choose).toBeChecked();
+  // 訳が使えなくなったら原文。
+  await set(null);
+  await expect(row(page, PUMP)).toContainText("P-01 原文");
+  await set({ [PUMP]: { en: { name: "Feed pump" } } });
+
+  await dialog(page).getByRole("tab", { name: "履歴" }).click();
+  await expect(dialog(page).locator("[data-history-original]")).toBeVisible();
+  await expect(dialog(page).locator('[data-alarm-event="1"]')).toContainText(
+    "P-01 原文",
+  );
+  await expect(
+    dialog(page).locator('[data-alarm-event="1"]'),
+  ).not.toContainText("pump");
+});

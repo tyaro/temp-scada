@@ -864,6 +864,8 @@
       allowScadaAck={canRequestScadaAck(authSession.view)}
       ackGeneration={scadaAckGeneration(authSession.view)}
       open={alarmListOpen}
+      {locale}
+      originalLocale={project.localization?.defaultLocale}
       snapshot={alarms.snapshot}
       feed={alarmFeed}
       readError={alarms.readError}

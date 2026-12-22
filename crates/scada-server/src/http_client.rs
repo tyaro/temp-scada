@@ -56,15 +56,16 @@ use crate::alarm_server::session::{
     AlarmAckAnswer, AlarmAckRequest, AlarmLoggedOut, AlarmLogin, AlarmLoginRequest,
     AlarmLogoutRequest,
 };
+use crate::alarm_server::texts::AlarmTextsSet;
 use crate::api::{IdentityResponse, ServerEvent, StatusResponse};
 use crate::client::{AlarmEvents, EventStream, ServerClient, ValueStream};
 use crate::error::{ErrorBody, ErrorCode, ServerError};
 use crate::http::{
     ALARMS_ACK_PATH, ALARMS_HISTORY_PATH, ALARMS_LOGIN_PATH, ALARMS_LOGOUT_PATH,
-    ALARMS_STATUS_PATH, ALARMS_STREAM_PATH, ALARM_SESSION_HEADER, CLOSE_UNKNOWN_TERMINAL,
-    EVENTS_PATH, HUB_CATALOG_PATH, HUB_READ_PATH, IDENTITY_PATH, SEND_TIMEOUT, STATUS_PATH,
-    TAGOUT_CHECK_PATH, TAGOUT_HISTORY_PATH, TAGOUT_PATH, TAGOUT_PLACE_PATH, TAGOUT_REMOVE_PATH,
-    VALUES_PATH, WRITES_PATH,
+    ALARMS_STATUS_PATH, ALARMS_STREAM_PATH, ALARMS_TEXTS_PATH, ALARM_SESSION_HEADER,
+    CLOSE_UNKNOWN_TERMINAL, EVENTS_PATH, HUB_CATALOG_PATH, HUB_READ_PATH, IDENTITY_PATH,
+    SEND_TIMEOUT, STATUS_PATH, TAGOUT_CHECK_PATH, TAGOUT_HISTORY_PATH, TAGOUT_PATH,
+    TAGOUT_PLACE_PATH, TAGOUT_REMOVE_PATH, VALUES_PATH, WRITES_PATH,
 };
 use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
 use crate::ids::ServiceId;
@@ -446,6 +447,15 @@ impl ServerClient for HttpClient {
         self.keyed(
             reqwest::Method::GET,
             self.url(ALARMS_STATUS_PATH),
+            None::<&()>,
+        )
+        .await
+    }
+
+    async fn alarm_texts(&self) -> Result<Option<AlarmTextsSet>, ServerError> {
+        self.keyed(
+            reqwest::Method::GET,
+            self.url(ALARMS_TEXTS_PATH),
             None::<&()>,
         )
         .await

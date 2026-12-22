@@ -27,6 +27,7 @@
 //! | `GET /api/v1/alarms/stream` (WS)   | `Authorization: Bearer <key>`  |
 //! | `GET /api/v1/alarms/history`       | `Authorization: Bearer <key>`  |
 //! | `GET /api/v1/alarms/status`        | `Authorization: Bearer <key>`  |
+//! | `GET /api/v1/alarms/texts`         | `Authorization: Bearer <key>`  |
 //! | `POST /api/v1/alarms/login`        | `Authorization: Bearer <key>`  |
 //! | `POST /api/v1/alarms/logout`       | key + `X-Alarm-Session: <tok>` |
 //! | `POST /api/v1/alarms/ack`          | key + `X-Alarm-Session: <tok>` |
@@ -92,6 +93,7 @@ use crate::alarm_server::session::{
     self as alarm_session, AlarmAckAnswer, AlarmAckRequest, AlarmLoggedOut, AlarmLogin,
     AlarmLoginRequest, AlarmLogoutRequest,
 };
+use crate::alarm_server::texts::AlarmTextsSet;
 use crate::core::{Shared, Subscription};
 use crate::error::{ErrorCode, ServerError};
 use crate::hub_read::{HubCatalog, HubRead, HubReadRequest};
@@ -132,6 +134,9 @@ pub const ALARMS_STREAM_PATH: &str = "/api/v1/alarms/stream";
 pub const ALARMS_HISTORY_PATH: &str = "/api/v1/alarms/history";
 /// The mirror's state and the alarm server's detail (#480 P6b-1b-2b).
 pub const ALARMS_STATUS_PATH: &str = "/api/v1/alarms/status";
+/// The applied translations of the alarm texts (#607 L5b-2), or `null`.
+/// Read only: they are applied in process by the Editor.
+pub const ALARMS_TEXTS_PATH: &str = "/api/v1/alarms/texts";
 /// A person's login to the alarm server through the server (#480 P6b-3,
 /// alarm design §6.1).
 pub const ALARMS_LOGIN_PATH: &str = "/api/v1/alarms/login";
@@ -197,6 +202,7 @@ fn routes(with_status: Router<Arc<Shared>>, core: &ServerCore) -> Router {
         .route(ALARMS_STREAM_PATH, get(alarms))
         .route(ALARMS_HISTORY_PATH, get(alarm_history))
         .route(ALARMS_STATUS_PATH, get(alarm_status))
+        .route(ALARMS_TEXTS_PATH, get(alarm_texts))
         .route(ALARMS_LOGIN_PATH, post(alarm_login))
         .route(ALARMS_LOGOUT_PATH, post(alarm_logout))
         .route(desktop::POLICY, get(desktop_policy))
@@ -508,6 +514,14 @@ async fn alarm_status(
     _: Authenticated,
 ) -> Result<Json<AlarmServerStatus>, ApiError> {
     Ok(Json(alarm_relay::status(&shared).await?))
+}
+
+/// The applied translations the mirror's state names (#607 L5b-2).
+async fn alarm_texts(
+    State(shared): State<Arc<Shared>>,
+    _: Authenticated,
+) -> Result<Json<Option<AlarmTextsSet>>, ApiError> {
+    Ok(Json(shared.alarm_texts()?))
 }
 
 /// A person's login to the alarm server (#480 P6b-3). The key is checked

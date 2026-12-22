@@ -517,3 +517,31 @@ it("matches the alarm server definition fingerprint and ignores the terminal buz
     ]),
   ).toBe("a49738f4fe953633a60d2ecf783e51a32b582c9897398070a71e9e2ae9affef7");
 });
+
+describe("the alarm texts in the language shown (#607)", () => {
+  const base = snapshot({
+    pump: condition({ active: true, acked: false, seq: 1 }),
+    "t:h": condition({ active: true, acked: false, seq: 2 }),
+  });
+  const translated: AlarmSnapshot = {
+    ...base,
+    applied: {
+      ...base.applied!,
+      texts: { pump: { en: { name: "Pump", message: "Stopped" } } },
+    },
+  };
+
+  it("changes the texts only: not the order, the severity or what an ACK sends", () => {
+    const ja = alarmListCurrent(translated, { ...context, locale: "ja" });
+    const en = alarmListCurrent(translated, { ...context, locale: "en" });
+    expect(en.rows.map((row) => [row.name, row.message])).toEqual([
+      ["温度 H", "高"],
+      ["Pump", "Stopped"],
+    ]);
+    expect(ja.rows.map((row) => row.name)).toEqual(["温度 H", "ポンプ"]);
+    expect(alarmAckTargets(en.rows)).toEqual(alarmAckTargets(ja.rows));
+    expect(en.rows.map((row) => row.severity)).toEqual(
+      ja.rows.map((row) => row.severity),
+    );
+  });
+});

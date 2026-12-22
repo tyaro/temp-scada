@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use scada_host::alarm_buzzer::{BuzzerDriver, BuzzerStatus};
 use scada_host::alarm_service::{AlarmService, BuzzerSound};
+use scada_model::alarms::AlarmTexts;
 use scada_server::{
     AlarmEvents, AlarmHistory, AlarmHistoryQuery, AlarmSource, MirrorEvent, MirrorStatus,
     ServerError,
@@ -27,9 +28,10 @@ use crate::alarm::AlarmState;
 use crate::alarm_gate::{self, GateStatus, ProvisionalGateState};
 use crate::server::ServerHost;
 use crate::server_alarm::{
-    only_gate_changed, Awaiting, BuzzerStep, Outcome, ServerAlarmFeed, ViewMirror,
+    only_additions_changed, Awaiting, BuzzerStep, Outcome, ServerAlarmFeed, ViewMirror,
 };
 use crate::server_alarm_session::{ServerAlarmSessionState, SESSION_EVENT};
+use crate::server_alarm_texts::{self as texts, AlarmTextsCopy};
 
 pub const CHANGED_EVENT: &str = "server_alarm_changed";
 pub const LAGGED_EVENT: &str = "server_alarm_lagged";
@@ -54,9 +56,10 @@ struct Inner {
     error: Option<String>,
 }
 
-/// The host's copy of the server's alarm mirror.
+/// The host's copy of the server's alarm mirror, and of the applied
+/// translations of its texts.
 #[derive(Debug, Default)]
-pub struct ServerAlarmState(Arc<Mutex<Inner>>);
+pub struct ServerAlarmState(Arc<Mutex<Inner>>, Arc<AlarmTextsCopy>);
 
 impl ServerAlarmState {
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -92,6 +95,9 @@ pub struct ServerAlarmSnapshot {
     pub error: Option<String>,
     /// The kept mirror (also while not current), at the screen's position.
     pub mirror: Option<ViewMirror>,
+    /// The applied translations of this mirror's alarms (#607 L5b-2). The
+    /// mirror itself keeps the original texts.
+    pub texts: Option<AlarmTexts>,
     pub buzzer: BuzzerStatus,
     pub buzzer_sound: Option<BuzzerSound>,
     /// How often this terminal missed events with a kept mirror (#480
@@ -154,6 +160,18 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
             }
         });
     }
+    let copy = app.state::<ServerAlarmState>().1.clone();
+    let events = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let read = || async {
+            let client = events.state::<ServerHost>().client().await?;
+            client.alarm_texts().await
+        };
+        copy.follow((texts::RETRY_FIRST, texts::RETRY_MAX), read, || {
+            let _ = events.emit(LAGGED_EVENT, ());
+        })
+        .await;
+    });
     tauri::async_runtime::spawn(run(app, inner, service));
 }
 
@@ -242,14 +260,16 @@ fn handle<R: Runtime>(
         if session.follow_connection(status.connection_id) {
             let _ = app.emit(SESSION_EVENT, None::<()>);
         }
+        // Before the screen is told to read the snapshot again.
+        app.state::<ServerAlarmState>().1.name(status.alarm_texts);
     }
     // The provisional Engine's gate is checked again when the mirror
     // reaches the alarm server or its applied version may have changed.
     let recheck = match &event {
-        // Not when only the delivered gate moved: that is this host's own
+        // Not when only the delivered gate or the texts moved: that is this host's own
         // check coming back (on the server PC), not news of the alarm server.
         MirrorEvent::State(status) => {
-            status.current && !only_gate_changed(lock(inner).feed.status(), status)
+            status.current && !only_additions_changed(lock(inner).feed.status(), status)
         }
         MirrorEvent::Snapshot(_) => true,
         MirrorEvent::Change(change) => change.applied.is_some(),
@@ -300,7 +320,11 @@ pub fn server_alarm_snapshot(
 ) -> ServerAlarmSnapshot {
     let service = alarm.get().ok();
     let state = feed.lock();
+    let mirror = state.feed.view();
     ServerAlarmSnapshot {
+        texts: mirror
+            .as_ref()
+            .and_then(|m| feed.1.shown(m.hub_id.as_deref(), m.applied.as_ref())),
         source: state.feed.source(),
         status: state.feed.status().cloned(),
         connected: state.connected,
@@ -308,7 +332,7 @@ pub fn server_alarm_snapshot(
         current: state.connected && state.feed.awaiting().is_none(),
         awaiting: state.feed.awaiting(),
         error: state.error.clone(),
-        mirror: state.feed.view(),
+        mirror,
         buzzer: service.map_or(BuzzerStatus::Quiet, |s| s.server_buzzer().status()),
         buzzer_sound: service.map(|s| s.buzzer_sound_now()),
         missed: state.feed.missed(),

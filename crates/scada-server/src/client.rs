@@ -20,8 +20,8 @@ use crate::alarm_server::session::{
     AlarmLoginRequest, AlarmLogoutRequest,
 };
 use crate::alarm_server::texts::{
-    self as alarm_texts, AlarmTranslations, AlarmTranslationsApplied, AlarmTranslationsApply,
-    AlarmTranslationsChecked,
+    self as alarm_texts, AlarmTextsSet, AlarmTranslations, AlarmTranslationsApplied,
+    AlarmTranslationsApply, AlarmTranslationsChecked,
 };
 use crate::api::{ServerEvent, StatusResponse};
 use crate::core::{Shared, Subscription};
@@ -128,6 +128,12 @@ pub trait ServerClient: Send + Sync {
     /// server's `status/detail` when it can be read (its absence is
     /// explained, not an error).
     fn alarm_status(&self) -> impl Future<Output = Result<AlarmServerStatus, ServerError>> + Send;
+
+    /// `GET /api/v1/alarms/texts` (#607 L5b-2): the applied translations
+    /// that [`crate::MirrorStatus::alarm_texts`] names, or none.
+    fn alarm_texts(
+        &self,
+    ) -> impl Future<Output = Result<Option<AlarmTextsSet>, ServerError>> + Send;
 
     /// `POST /api/v1/alarms/login` (#480 P6b-3, alarm design §6.1): logs a
     /// person in to the current alarm server and reads the session's
@@ -327,6 +333,10 @@ impl ServerClient for InProcessClient {
 
     async fn alarm_status(&self) -> Result<AlarmServerStatus, ServerError> {
         wire_result(alarm_relay::status(&self.shared).await)
+    }
+
+    async fn alarm_texts(&self) -> Result<Option<AlarmTextsSet>, ServerError> {
+        wire_result(self.shared.alarm_texts())
     }
 
     async fn alarm_login(&self, request: &AlarmLoginRequest) -> Result<AlarmLogin, ServerError> {
