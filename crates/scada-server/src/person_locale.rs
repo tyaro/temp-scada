@@ -134,7 +134,9 @@ pub(crate) mod held {
         let held = HELD.lock().unwrap().take_if(|(of, ..)| of == dir);
         if let Some((_, reached, wait)) = held {
             let _ = reached.send(());
-            let _ = wait.recv();
+            // Hands this worker's other tasks (the timers and sockets among
+            // them) to another thread.
+            let _ = tokio::task::block_in_place(|| wait.recv());
         }
     }
 }

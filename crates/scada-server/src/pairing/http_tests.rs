@@ -798,18 +798,16 @@ async fn a_browser_person_reads_and_writes_only_the_own_language() {
     let (held, go) = crate::person_locale::held::next(&profile.0);
     let (_, (newest, binding)) = tokio::join!(send(old, &third), async {
         held.await.unwrap();
-        let mut newer = std::pin::pin!(async {
-            let (cookies, binding) = login("1").await;
-            let ja = json!({"action":"setLanguage","binding":binding,"locale":"ja"});
-            assert_eq!(answer(&ja, &cookies).await, json!({"locale":"ja"}));
-            (cookies, binding)
+        // Let go by a thread of its own: the new login may block the workers
+        // that run the timers until this save ends.
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            go.send(()).unwrap();
         });
-        let early = tokio::time::timeout(std::time::Duration::from_secs(1), &mut newer).await;
-        go.send(()).unwrap();
-        match early {
-            Ok(done) => done,
-            Err(_) => newer.await,
-        }
+        let (cookies, binding) = login("1").await;
+        let ja = json!({"action":"setLanguage","binding":binding,"locale":"ja"});
+        assert_eq!(answer(&ja, &cookies).await, json!({"locale":"ja"}));
+        (cookies, binding)
     });
     let read = json!({"action":"language","binding":binding});
     assert_eq!(answer(&read, &newest).await, json!({"locale":"ja"}));
