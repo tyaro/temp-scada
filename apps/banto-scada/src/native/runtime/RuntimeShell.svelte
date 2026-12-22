@@ -6,7 +6,7 @@
   import {
     DESKTOP_TERMINAL,
     useTerminalLocale,
-  } from "../../lib/terminal-locale";
+  } from "../../lib/display-language.svelte";
   import { onDestroy, onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";

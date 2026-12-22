@@ -679,3 +679,114 @@ async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
     );
     assert_eq!(call(open, &device).send().await.unwrap().status(), 401);
 }
+
+#[tokio::test]
+async fn a_browser_person_reads_and_writes_only_the_own_language() {
+    use crate::ack_access::{desktop::Identity, Account, Check, Issuer, Principal};
+    use std::sync::Arc;
+    /// Issuer `i`, subject = password: two people may show the same name.
+    struct People;
+    struct Person(String);
+    impl Account for Person {
+        fn desktop(&self) -> Check<'_, Identity> {
+            Box::pin(async {
+                Ok(Identity {
+                    issuer: "i".into(),
+                    sub: self.0.clone(),
+                    username: "same".into(),
+                    display_name: "same".into(),
+                    role: "viewer".into(),
+                    operate: false,
+                    alarm_ack: false,
+                })
+            })
+        }
+        fn check(&self) -> Check<'_, Principal> {
+            unreachable!("no alarm session here")
+        }
+    }
+    impl Issuer for People {
+        fn runtime_ack_enabled(&self) -> bool {
+            false
+        }
+        fn login<'a>(&'a self, _: &'a str, sub: &'a str) -> Check<'a, Arc<dyn Account>> {
+            Box::pin(async move { Ok(Arc::new(Person(sub.into())) as Arc<dyn Account>) })
+        }
+    }
+    let profile = Profile::new();
+    let core = ServerCore::start(ServerConfig::new(&profile.0)).unwrap();
+    core.enable_scada_ack(Arc::new(People), Default::default())
+        .unwrap();
+    let (listener, client, _) = serve_lan(&core).await;
+    let base = listener.url();
+    let send = async |body: Value, cookie: &str| {
+        client
+            .post(format!("{base}/api/v1/browser"))
+            .header("origin", base)
+            .header("sec-fetch-site", "same-origin")
+            .header("cookie", cookie)
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+    };
+    let res = send(json!({"action":"start","name":"Panel"}), "").await;
+    let pair = credential(&res, "__Host-scada-pair=");
+    let pending = core.pairings().unwrap().pop().unwrap();
+    send(json!({"action":"confirm","number":pending.number}), &pair).await;
+    core.approve_pairing(pending.pairing_id).unwrap();
+    let device = credential(
+        &send(json!({"action":"poll"}), &pair).await,
+        "__Host-scada-device=",
+    );
+    let open = async || {
+        let res = send(json!({"action":"open"}), &device).await;
+        format!("{device}; {}", credential(&res, "__Host-scada-session="))
+    };
+    let login = async |sub: &str| {
+        let body = json!({"action":"login","username":"same","password":sub});
+        let res = send(body, &open().await).await;
+        let cookies = format!("{device}; {}", credential(&res, "__Host-scada-session="));
+        let binding = res.json::<Value>().await.unwrap()["binding"].clone();
+        (cookies, binding)
+    };
+
+    // Nobody logged in: no person to keep a language for.
+    let anonymous = open().await;
+    for body in [
+        json!({"action":"language","binding":"x"}),
+        json!({"action":"setLanguage","binding":"x","locale":"en"}),
+    ] {
+        assert_eq!(send(body, &anonymous).await.status(), 403);
+    }
+
+    let (first, binding) = login("1").await;
+    let read = json!({"action":"language","binding":binding});
+    let write = json!({"action":"setLanguage","binding":binding,"locale":"en"});
+    let answer = async |body: &Value, cookies: &str| {
+        let res = send(body.clone(), cookies).await;
+        assert_eq!(res.status(), 200);
+        res.json::<Value>().await.unwrap()
+    };
+    assert_eq!(answer(&read, &first).await, json!({"locale":null}));
+    assert_eq!(answer(&write, &first).await, json!({"locale":"en"}));
+    assert_eq!(answer(&read, &first).await, json!({"locale":"en"}));
+    let unknown = json!({"action":"setLanguage","binding":binding,"locale":"fr"});
+    assert_eq!(send(unknown, &first).await.status(), 400);
+
+    // The same name with another subject is another person, and what the
+    // earlier page still sends does not reach the new session.
+    let (second, second_binding) = login("2").await;
+    assert_eq!(send(write.clone(), &first).await.status(), 401);
+    assert_eq!(send(write, &second).await.status(), 403);
+    let read = json!({"action":"language","binding":second_binding});
+    assert_eq!(answer(&read, &second).await, json!({"locale":null}));
+
+    // Back as the first person: kept, and removed on request.
+    let (third, binding) = login("1").await;
+    let read = json!({"action":"language","binding":binding});
+    assert_eq!(answer(&read, &third).await, json!({"locale":"en"}));
+    let clear = json!({"action":"setLanguage","binding":binding,"locale":null});
+    assert_eq!(answer(&clear, &third).await, json!({"locale":null}));
+    core.stop();
+}

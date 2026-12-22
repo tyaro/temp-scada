@@ -6,7 +6,11 @@
   import type { OperatorEvent } from "./operator-event";
   import { screenDisplayName } from "../screen-localization";
   import * as m from "../paraglide/messages.js";
-  import { chooseLocale } from "../terminal-locale";
+  import {
+    chooseLanguageTarget,
+    chooseLocale,
+    languageTarget,
+  } from "../display-language.svelte";
   import {
     appLanguage,
     isDisplayLocale,
@@ -364,6 +368,22 @@
         <option value="ja" lang="ja">日本語</option>
         <option value="en" lang="en">English</option>
       </select>
+      {#if !onclose && languageTarget.available}
+        <select
+          aria-label={m.language_target_label({}, { locale })}
+          title={m.language_target_label({}, { locale })}
+          value={languageTarget.personal ? "personal" : "terminal"}
+          onchange={(event) =>
+            chooseLanguageTarget(event.currentTarget.value === "personal")}
+        >
+          <option value="terminal"
+            >{m.language_target_terminal({}, { locale })}</option
+          >
+          <option value="personal"
+            >{m.language_target_personal({}, { locale })}</option
+          >
+        </select>
+      {/if}
       {#if onopenalarms}<button type="button" onclick={onopenalarms}
           >{m.operator_alarms({}, { locale })}</button
         >{/if}

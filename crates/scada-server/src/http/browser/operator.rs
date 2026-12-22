@@ -336,6 +336,22 @@ pub(super) async fn respond(
             None => StatusCode::BAD_REQUEST.into_response(),
         });
     }
+    if let Action::Language { binding: shown } | Action::SetLanguage { binding: shown, .. } =
+        &action
+    {
+        let Ok(Ok(Some((person, _)))) = &verified else {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        };
+        if *shown != binding {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
+        current()?;
+        if let Action::SetLanguage { locale, .. } = action {
+            shared.set_person_locale(&person.issuer, &person.sub, locale)?;
+        }
+        let locale = shared.person_locale(&person.issuer, &person.sub)?;
+        return Ok(Json(json!({ "locale": locale })).into_response());
+    }
     if let Action::Ack {
         target: requested,
         binding: shown,
