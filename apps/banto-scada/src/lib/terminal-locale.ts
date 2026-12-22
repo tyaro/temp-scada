@@ -9,15 +9,15 @@ import * as m from "./paraglide/messages.js";
 
 /** The desktop has one profile per PC account, so its scope is fixed. */
 export const DESKTOP_TERMINAL = "desktop";
-const KEY = "scada.terminal.locale";
+const KEY = "scada.terminal.locale.";
 
 let active: UiPreference<DisplayLocale> | undefined;
 
 /**
  * Restores the default language of this terminal (project-localization §4)
  * and makes {@link chooseLocale} save to it. `terminal` is the registered id
- * of a browser terminal: a value saved under another registration of the same
- * browser is not used, and the next save replaces it.
+ * of a browser terminal. It is part of the key, so another registration of the
+ * same browser neither reads this value nor loses its own to a late save.
  */
 export async function useTerminalLocale(
   provider: UiSettingsProvider,
@@ -27,21 +27,9 @@ export async function useTerminalLocale(
   const locale = () => ({ locale: appLanguage.locale });
   const preference = createUiPreference<DisplayLocale>({
     provider,
-    key: KEY,
-    parse(raw) {
-      try {
-        const saved: unknown = JSON.parse(raw);
-        if (typeof saved !== "object" || saved === null) return undefined;
-        const { terminal: owner, locale: value } = saved as Record<
-          string,
-          unknown
-        >;
-        return owner === terminal && isDisplayLocale(value) ? value : undefined;
-      } catch {
-        return undefined;
-      }
-    },
-    serialize: (value) => JSON.stringify({ terminal, locale: value }),
+    key: KEY + terminal,
+    parse: (raw) => (isDisplayLocale(raw) ? raw : undefined),
+    serialize: (value) => value,
     fallback: () => "ja",
     warn: (message) => {
       if (active === preference) warn(message);
