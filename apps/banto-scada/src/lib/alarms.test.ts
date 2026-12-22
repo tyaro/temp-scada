@@ -17,6 +17,11 @@ import {
 function buildCase(item: (typeof cases)[number]): string {
   const value = structuredClone(sample) as any;
   if (item.alarms !== null) value.alarms = item.alarms;
+  const { localization, schemaVersion } = item as any;
+  if (localization) value.localization = localization;
+  if (localization || schemaVersion)
+    value.manifest.schemaVersion = value.manifest.minRuntimeVersion =
+      schemaVersion ?? "0.38.0";
   return JSON.stringify(value);
 }
 const ID_A = "0199f6a1-0000-7000-8000-0000000000a1";
@@ -132,6 +137,94 @@ describe("alarm commands", () => {
   });
 });
 
+describe("alarm translations", () => {
+  const definition: AlarmDefinition = {
+    ...newAlarmDefinition({}, "bit", ID_A),
+    name: "故障",
+    message: "ポンプ故障",
+  };
+  const added = () =>
+    applyCommand(base(), { type: "add-alarm-definition", definition }, "edit");
+  const submit = (project: Project, values: Record<string, string>) =>
+    applyCommand(
+      project,
+      alarmDefinitionFormCommand(
+        form({
+          ...alarmDefinitionFormValues(project.alarms!.definitions[0]),
+          ...values,
+        }),
+        project.alarms!.definitions[0],
+      ),
+      "edit",
+    );
+
+  it("raises the saved version only when a translation is entered", () => {
+    const plain = submit(added(), {});
+    expect(plain.manifest.schemaVersion).toBe("0.37.0");
+    expect(plain.localization).toBeUndefined();
+    const translated = submit(plain, {
+      translatedName: "Fault",
+      translatedMessage: " Pump failed ",
+    });
+    expect(translated.manifest.schemaVersion).toBe("0.38.0");
+    expect(translated.localization?.locales).toEqual(["ja", "en"]);
+    expect(translated.alarms!.definitions[0]).toEqual({
+      ...definition,
+      nameTranslations: { en: "Fault" },
+      messageTranslations: { en: "Pump failed" },
+    });
+    const cleared = submit(translated, {
+      translatedName: " ",
+      translatedMessage: "",
+    });
+    expect(cleared.alarms!.definitions[0]).toEqual(definition);
+  });
+
+  it("raises the saved version for a translation on a limit alone", () => {
+    const threshold = newAlarmDefinition({}, "threshold", ID_A);
+    const project = submit(
+      applyCommand(
+        base(),
+        { type: "add-alarm-definition", definition: threshold },
+        "edit",
+      ),
+      { "h.message": "高", "h.translatedMessage": "High" },
+    );
+    expect(project.manifest.schemaVersion).toBe("0.38.0");
+    expect(project.alarms!.definitions[0].source).toMatchObject({
+      limits: { h: { message: "高", messageTranslations: { en: "High" } } },
+    });
+    expect(parseProject(serializeProject(project))).toEqual(project);
+  });
+
+  it("refuses a message translation without the message", () => {
+    expect(() =>
+      submit(added(), { message: "", translatedMessage: "Failed" }),
+    ).toThrow("元のメッセージも入力");
+  });
+
+  it("keeps translations in a duplicate and tells its name apart", () => {
+    let project = submit(added(), {
+      translatedName: "N".repeat(100),
+      translatedMessage: "Failed",
+    });
+    for (const id of [ID_B, "0199f6a1-0000-7000-8000-0000000000c3"])
+      project = applyCommand(
+        project,
+        { type: "duplicate-alarm-definition", definitionId: ID_A, id },
+        "edit",
+      );
+    const names = project.alarms!.definitions.map(
+      (row) => row.nameTranslations!.en!,
+    );
+    expect(new Set(names).size).toBe(3);
+    expect(names.every((name) => name.length <= 100)).toBe(true);
+    expect(project.alarms!.definitions[1].messageTranslations).toEqual({
+      en: "Failed",
+    });
+  });
+});
+
 describe("alarm definition form", () => {
   const threshold: AlarmDefinition = {
     id: ID_A,
@@ -157,6 +250,22 @@ describe("alarm definition form", () => {
     severity: "medium",
     message: "故障",
   };
+
+  it("writes the translation in the language given", () => {
+    const definition = {
+      ...bit,
+      nameTranslations: { ja: "故障" },
+      messageTranslations: { ja: "停止しました" },
+    };
+    expect(
+      alarmDefinitionFormCommand(
+        form(alarmDefinitionFormValues(definition)),
+        definition,
+        undefined,
+        "ja",
+      ),
+    ).toEqual({ type: "update-alarm-definition", definition });
+  });
 
   it("round-trips the committed values", () => {
     for (const definition of [threshold, bit])

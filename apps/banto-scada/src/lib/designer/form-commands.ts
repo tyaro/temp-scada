@@ -351,6 +351,7 @@ export const FORM_COMMANDS: Record<CommandFormKind, FormCommandHandler> = {
       c.catalogSelection.available
         ? c.catalogSelection.catalog.tags
         : undefined,
+      c.project.localization?.defaultLocale === "en" ? "ja" : "en",
     );
   },
   automation: (form, data, c) => {

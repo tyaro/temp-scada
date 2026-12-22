@@ -167,6 +167,49 @@ test("alarm settings add, edit, duplicate, toggle, delete, undo and save", async
   expect((await save(page)).alarms).toEqual(saved.alarms);
 });
 
+test("alarm translations are saved, warned about when equal, and undone", async ({
+  page,
+}) => {
+  await open(page);
+  const add = page.getByRole("button", { name: "bit の警報を追加" });
+  const form = details(page);
+  const translatedName = form.getByLabel("名前の訳（英語）", { exact: true });
+  const translatedMessage = form.getByLabel("メッセージの訳（英語）", {
+    exact: true,
+  });
+  await add.click();
+  await form.getByLabel("名前", { exact: true }).fill("故障 1");
+  await translatedName.fill("Pump fault");
+  await translatedMessage.fill("Pump has failed");
+  await apply(page);
+  await expect(status(page)).toContainText("元のメッセージも入力");
+  await form.getByLabel("メッセージ", { exact: true }).fill("ポンプ故障");
+  await apply(page);
+  await expect(status(page)).toContainText("変更を適用しました");
+  const warning = page.locator("[data-alarm-same-translation]");
+  await expect(warning).toHaveCount(0);
+
+  await add.click();
+  await form.getByLabel("名前", { exact: true }).fill("故障 2");
+  await translatedName.fill("Pump fault");
+  await apply(page);
+  await expect(warning).toContainText("故障 1");
+
+  const saved = await save(page);
+  expect(saved.manifest.schemaVersion).toBe("0.38.0");
+  expect(saved.localization.locales).toEqual(["ja", "en"]);
+  expect(saved.alarms.definitions.at(-2)).toMatchObject({
+    name: "故障 1",
+    nameTranslations: { en: "Pump fault" },
+    message: "ポンプ故障",
+    messageTranslations: { en: "Pump has failed" },
+  });
+  const undo = page.getByRole("button", { name: "元に戻す", exact: true });
+  await undo.first().click();
+  await expect(translatedName).toHaveValue("");
+  await expect(warning).toHaveCount(0);
+});
+
 test("alarm blink setting and empty settings are not saved", async ({
   page,
 }) => {

@@ -1382,16 +1382,36 @@
           "maximum": 9007199254740991
         },
         "severity": { "$ref": "#/$defs/alarmSeverity" },
-        "message": { "$ref": "#/$defs/alarmMessage" }
+        "message": { "$ref": "#/$defs/alarmMessage" },
+        "messageTranslations": { "$ref": "#/$defs/alarmMessageTranslations" }
       },
       "required": ["value", "severity"],
+      "dependentRequired": { "messageTranslations": ["message"] },
       "additionalProperties": false
+    },
+    "alarmMessageTranslations": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "propertyNames": { "enum": ["ja", "en"] },
+      "additionalProperties": { "$ref": "#/$defs/alarmMessage" }
+    },
+    "alarmNameTranslations": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "propertyNames": { "enum": ["ja", "en"] },
+      "additionalProperties": {
+        "$ref": "#/$defs/placementName",
+        "maxLength": 100
+      }
     },
     "alarmDefinition": {
       "type": "object",
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "name": { "$ref": "#/$defs/placementName", "maxLength": 100 },
+        "nameTranslations": { "$ref": "#/$defs/alarmNameTranslations" },
         "enabled": { "type": "boolean" },
         "source": {
           "oneOf": [
@@ -1430,6 +1450,7 @@
         },
         "severity": { "$ref": "#/$defs/alarmSeverity" },
         "message": { "$ref": "#/$defs/alarmMessage" },
+        "messageTranslations": { "$ref": "#/$defs/alarmMessageTranslations" },
         "onDelayMs": { "$ref": "#/$defs/alarmDelay" },
         "offDelayMs": { "$ref": "#/$defs/alarmDelay" },
         "ackOnSilence": { "type": "boolean" },
@@ -1438,6 +1459,7 @@
         }
       },
       "required": ["id", "name", "enabled", "source"],
+      "dependentRequired": { "messageTranslations": ["message"] },
       "additionalProperties": false,
       "if": {
         "properties": {

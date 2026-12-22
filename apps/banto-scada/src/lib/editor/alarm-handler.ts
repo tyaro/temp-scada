@@ -1,4 +1,10 @@
-import { leadingChars, normalizeAlarms, uniqueAlarmName } from "../alarms";
+import {
+  hasAlarmTranslation,
+  leadingChars,
+  normalizeAlarms,
+  uniqueAlarmName,
+} from "../alarms";
+import { enableProjectTranslation } from "../screen-localization";
 import type { Project } from "../project";
 import { validateAlarmBadgeTarget } from "../alarm-badge";
 import { alarmReferences, validateAlarmColorTarget } from "../alarm-references";
@@ -28,11 +34,15 @@ export function applyAlarmCommand(next: Project, command: AlarmCommand): void {
   switch (command.type) {
     case "add-alarm-definition":
       definitions.push(structuredClone(command.definition));
+      if (hasAlarmTranslation(command.definition))
+        enableProjectTranslation(next);
       break;
     case "update-alarm-definition":
       definitions[index(command.definition.id)] = structuredClone(
         command.definition,
       );
+      if (hasAlarmTranslation(command.definition))
+        enableProjectTranslation(next);
       break;
     case "duplicate-alarm-definition": {
       const at = index(command.definitionId);
@@ -42,6 +52,21 @@ export function applyAlarmCommand(next: Project, command: AlarmCommand): void {
         definitions,
         `${leadingChars(copy.name, 96)} コピー`,
       );
+      for (const [locale, suffix] of [
+        ["en", "copy"],
+        ["ja", "コピー"],
+      ] as const) {
+        const name = copy.nameTranslations?.[locale];
+        if (name)
+          copy.nameTranslations = {
+            [locale]: uniqueAlarmName(
+              definitions.map((row) => ({
+                name: row.nameTranslations?.[locale] ?? "",
+              })),
+              `${leadingChars(name, 95).trimEnd()} ${suffix}`,
+            ),
+          };
+      }
       definitions.splice(at + 1, 0, copy);
       break;
     }

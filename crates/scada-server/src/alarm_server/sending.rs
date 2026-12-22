@@ -1,6 +1,6 @@
 //! The list sent to the alarm server ("送る列", design §4): from the saved
 //! Project's `alarms.definitions`, the definitions the alarm server accepts
-//! (for now `source.kind = "bit"` only, Q7), in their order, excluding the terminal-only buzzer policy.
+//! (for now `source.kind = "bit"` only, Q7), in their order, excluding the terminal-only buzzer policy and the translations.
 //! The hash, the comparison with the applied version, the diff and the
 //! `PUT` body are all made from this one list, so a Project that still has
 //! threshold definitions compares equal after an apply.
@@ -16,6 +16,10 @@ use super::jcs::{definitions_hash, CanonicalError};
 
 /// The `source.kind` the alarm server accepts.
 const SENT_SOURCE_KIND: &str = "bit";
+/// What stays in the Project: the terminal-only buzzer policy and the
+/// translated texts. The hash is of what is sent, so editing only a
+/// translation is no change of the definitions (`alarm-translation.md` §2).
+const NOT_SENT: [&str; 3] = ["ackOnSilence", "nameTranslations", "messageTranslations"];
 
 /// A definition left out of the list (shown as "警報サーバー未対応のため適用
 /// しません").
@@ -34,7 +38,7 @@ pub struct ExcludedDefinition {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SendingList {
-    /// The kept definitions without the terminal-only buzzer policy.
+    /// The kept definitions without what stays in the Project ([`NOT_SENT`]).
     pub definitions: Vec<Value>,
     /// The position in `alarms.definitions` of each kept definition: the
     /// alarm server's `problems[].index` is a position in `definitions`,
@@ -89,7 +93,9 @@ pub fn sending_list(definitions: &Value) -> Result<SendingList, SendingError> {
         if kind == Some(SENT_SOURCE_KIND) {
             let mut sent = definition.clone();
             if let Some(fields) = sent.as_object_mut() {
-                fields.remove("ackOnSilence");
+                for key in NOT_SENT {
+                    fields.remove(key);
+                }
             }
             kept.push(sent);
             indexes.push(index);
@@ -171,6 +177,20 @@ mod tests {
         let actual = sending_list(&Value::Array(vec![local])).unwrap();
         assert_eq!(actual.definitions, expected.definitions);
         assert_eq!(actual.hash, expected.hash);
+    }
+
+    #[test]
+    fn translations_do_not_change_the_upstream_payload_or_hash() {
+        let mut original = bit("a");
+        original["message"] = json!("故障");
+        let mut translated = original.clone();
+        translated["nameTranslations"] = json!({ "en": "Furnace" });
+        translated["messageTranslations"] = json!({ "en": "Failed" });
+        let mut edited = translated.clone();
+        edited["messageTranslations"] = json!({ "en": "Has failed" });
+        let expected = sending_list(&json!([original])).unwrap();
+        assert_eq!(sending_list(&json!([translated])).unwrap(), expected);
+        assert_eq!(sending_list(&json!([edited])).unwrap(), expected);
     }
 
     #[test]
