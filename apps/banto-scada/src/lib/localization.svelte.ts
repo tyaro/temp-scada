@@ -4,7 +4,7 @@ export function isDisplayLocale(value: unknown): value is DisplayLocale {
 }
 /**
  * The language the operator screens draw in. It changes the display only.
- * `terminal-locale.ts` restores and saves the terminal's own choice; an
+ * `display-language.svelte.ts` restores and saves the choices; an
  * embedded diagram takes the language of its host page and saves nothing.
  */
 export const appLanguage = $state({ locale: "ja" as DisplayLocale });

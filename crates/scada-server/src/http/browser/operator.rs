@@ -267,13 +267,11 @@ pub(super) async fn respond(
         verify(&shared, &action, previous.clone()),
     )
     .await;
-    let current = {
-        let state = state.clone();
+    let still = {
         let previous = previous.clone();
         let shared = shared.clone();
         let device = device.to_owned();
-        move || {
-            let sessions = state.lock().unwrap();
+        move |sessions: &Sessions| {
             let c = sessions.active.get(&key).ok_or_else(unknown_terminal)?;
             if c.end <= Instant::now()
                 || c.person.as_ref().map(Arc::as_ptr) != previous.as_ref().map(Arc::as_ptr)
@@ -284,6 +282,10 @@ pub(super) async fn respond(
             }
             Ok(())
         }
+    };
+    let current = {
+        let (state, still) = (state.clone(), still.clone());
+        move || still(&state.lock().unwrap())
     };
     // This public binding only ties a displayed action to its browser session.
     // It cannot replace either of the two required HttpOnly cookies.
@@ -335,6 +337,25 @@ pub(super) async fn respond(
             Some(v) => Json(v).into_response(),
             None => StatusCode::BAD_REQUEST.into_response(),
         });
+    }
+    if let Action::Language { binding: shown } | Action::SetLanguage { binding: shown, .. } =
+        &action
+    {
+        let Ok(Ok(Some((person, _)))) = &verified else {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        };
+        if *shown != binding {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
+        // Held through the save: a new login waits for it, so a save of the
+        // ended session never lands on what the new one chose.
+        let sessions = state.lock().unwrap();
+        still(&sessions)?;
+        if let Action::SetLanguage { locale, .. } = action {
+            shared.set_person_locale(&person.issuer, &person.sub, locale)?;
+        }
+        let locale = shared.person_locale(&person.issuer, &person.sub)?;
+        return Ok(Json(json!({ "locale": locale })).into_response());
     }
     if let Action::Ack {
         target: requested,

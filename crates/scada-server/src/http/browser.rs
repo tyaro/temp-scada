@@ -162,6 +162,16 @@ enum Action {
         command: crate::BrowserCommand,
         request: serde_json::Value,
     },
+    /// The logged-in person's own display language.
+    Language {
+        binding: String,
+    },
+    /// Without `locale` the person follows the terminal's default again.
+    SetLanguage {
+        binding: String,
+        #[serde(default)]
+        locale: Option<crate::person_locale::DisplayLocale>,
+    },
     Login {
         username: String,
         password: crate::AlarmPassword,
@@ -230,6 +240,8 @@ async fn command(
             | Action::Monitor
             | Action::Subscribe
             | Action::Project
+            | Action::Language { .. }
+            | Action::SetLanguage { .. }
             | Action::Login { .. }
     ) {
         return operator::respond(shared, state, headers, action).await;
@@ -335,6 +347,8 @@ async fn command(
         | Action::Monitor
         | Action::Subscribe
         | Action::Project
+        | Action::Language { .. }
+        | Action::SetLanguage { .. }
         | Action::Login { .. } => unreachable!(),
         Action::Logout => {
             if let Some(key) = session {

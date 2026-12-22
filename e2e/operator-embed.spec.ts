@@ -235,6 +235,8 @@ test("a browser terminal restores its own language, not another registration's",
     readFileSync("examples/conveyor.project.json", "utf8"),
   );
   let terminalId = "terminal-1";
+  let username = "tester";
+  const own: Record<string, string | null> = {};
   await page.route(origin + "/**", async (route) => {
     const file = files[new URL(route.request().url()).pathname];
     if (file)
@@ -242,19 +244,25 @@ test("a browser terminal restores its own language, not another registration's",
         contentType: file[0],
         body: readFileSync(file[1]),
       });
-    const action = route.request().postDataJSON().action;
+    const { action, binding, locale } = route.request().postDataJSON();
     if (action === "subscribe") return route.fulfill({ status: 503 });
     if (action === "project") return route.fulfill({ json: project });
+    if (action === "language" || action === "setLanguage") {
+      if (binding !== "session-" + username)
+        return route.fulfill({ status: 403 });
+      if (action === "setLanguage") own[username] = locale;
+      return route.fulfill({ json: { locale: own[username] ?? null } });
+    }
     return route.fulfill({
       json: {
         state: "registered",
         terminalId,
         name: "panel",
         sample: 1,
-        binding: "session",
+        binding: "session-" + username,
         hasProject: true,
         overview: { hub: "connected", alarms: { engine: "running", rows: [] } },
-        access: { username: "tester", operate: false, ack: false },
+        access: { username, operate: false, ack: false },
       },
     });
   });
@@ -274,10 +282,31 @@ test("a browser terminal restores its own language, not another registration's",
   // The host page chooses an embedded diagram's language; nothing is saved.
   await page.goto(origin + "/browser/embed/v1?locale=en");
   await expect(view).toHaveAttribute("lang", "en");
+  await expect(page.getByLabel("Save display language for")).toHaveCount(0);
   await language.selectOption("ja");
   await expect(view).toHaveAttribute("lang", "ja");
   await openView();
   await expect(view).toHaveAttribute("lang", "en");
+
+  // A person's own choice wins on this terminal and leaves its default alone.
+  const target = page.getByLabel(
+    /^(表示言語の保存先|Save display language for)$/,
+  );
+  await expect(target).toHaveValue("terminal");
+  await target.selectOption("personal");
+  await language.selectOption("ja");
+  await expect.poll(() => own.tester).toBe("ja");
+  username = "other";
+  await openView();
+  await expect(view).toHaveAttribute("lang", "en");
+  await expect(target).toHaveValue("terminal");
+  username = "tester";
+  await openView();
+  await expect(view).toHaveAttribute("lang", "ja");
+  await expect(target).toHaveValue("personal");
+  await target.selectOption("terminal");
+  await expect(view).toHaveAttribute("lang", "en");
+  await expect.poll(() => own.tester).toBeNull();
 
   // Registered again: the earlier terminal's choice does not carry over.
   terminalId = "terminal-2";

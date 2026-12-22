@@ -88,6 +88,18 @@ async function openDiagram() {
         },
       }
     : undefined;
+  // The server binds both calls to this login: another person's is refused.
+  const language = async (action, fields) => {
+    const reply = await call(action, { binding, ...fields });
+    if (!reply) throw new Error();
+    return reply.locale;
+  };
+  const personal = latestDisplay?.access?.username
+    ? {
+        load: () => language("language"),
+        save: (locale) => language("setLanguage", { locale }),
+      }
+    : undefined;
   const [module, file] = await Promise.all([
     import("/browser/operator.js"),
     call("project"),
@@ -103,7 +115,7 @@ async function openDiagram() {
     },
     access,
     embedOptions,
-    terminalId,
+    { id: terminalId, personal },
   );
   if (generation !== diagramGeneration) {
     opened.close();

@@ -76,6 +76,7 @@ mod net_kinds_windows;
 mod pairing;
 mod pairing_client;
 mod pairing_keys;
+mod person_locale;
 mod profile;
 mod relay;
 mod relay_log;
