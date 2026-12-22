@@ -2,6 +2,11 @@
   import * as m from "../../lib/paraglide/messages.js";
   import { appLanguage } from "../../lib/localization.svelte";
   const locale = $derived(appLanguage.locale);
+  import { createLocalUiSettings } from "@banto/admin-core";
+  import {
+    DESKTOP_TERMINAL,
+    useTerminalLocale,
+  } from "../../lib/terminal-locale";
   import { onDestroy, onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
@@ -569,6 +574,11 @@
   let unlisten: (() => void) | undefined;
   let disposed = false;
   onMount(() => {
+    void useTerminalLocale(
+      createLocalUiSettings(),
+      DESKTOP_TERMINAL,
+      (text) => (message = text),
+    );
     void listen("scada:second-instance", () => {
       secondInstance = true;
     }).then((stop) => {

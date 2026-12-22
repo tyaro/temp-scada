@@ -213,3 +213,74 @@ for (const scenario of ["initial failure", "permission change"] as const) {
     },
   );
 }
+
+test("a browser terminal restores its own language, not another registration's", async ({
+  page,
+}) => {
+  const origin = "https://terminal.test";
+  const root = "crates/scada-server/src/http/";
+  const dist = "apps/banto-scada/dist/browser/";
+  const files: Record<string, [string, string]> = {
+    "/browser": ["text/html", root + "browser.html"],
+    "/browser/embed/v1": ["text/html", root + "browser.html"],
+    "/browser/app.js": ["application/javascript", root + "browser.js"],
+    "/browser/delivery.js": [
+      "application/javascript",
+      root + "browser-delivery.js",
+    ],
+    "/browser/operator.js": ["application/javascript", dist + "operator.js"],
+    "/browser/operator.css": ["text/css", dist + "operator.css"],
+  };
+  const project = JSON.parse(
+    readFileSync("examples/conveyor.project.json", "utf8"),
+  );
+  let terminalId = "terminal-1";
+  await page.route(origin + "/**", async (route) => {
+    const file = files[new URL(route.request().url()).pathname];
+    if (file)
+      return route.fulfill({
+        contentType: file[0],
+        body: readFileSync(file[1]),
+      });
+    const action = route.request().postDataJSON().action;
+    if (action === "subscribe") return route.fulfill({ status: 503 });
+    if (action === "project") return route.fulfill({ json: project });
+    return route.fulfill({
+      json: {
+        state: "registered",
+        terminalId,
+        name: "panel",
+        sample: 1,
+        binding: "session",
+        hasProject: true,
+        overview: { hub: "connected", alarms: { engine: "running", rows: [] } },
+        access: { username: "tester", operate: false, ack: false },
+      },
+    });
+  });
+  const view = page.locator(".operator-view");
+  const language = page.getByLabel(/^(表示言語|Display language)$/);
+  const openView = async () => {
+    await page.goto(origin + "/browser");
+    await page.locator("#view").click();
+  };
+  await openView();
+  await expect(view).toHaveAttribute("lang", "ja");
+  await language.selectOption("en");
+  await expect(view).toHaveAttribute("lang", "en");
+  await openView();
+  await expect(view).toHaveAttribute("lang", "en");
+
+  // The host page chooses an embedded diagram's language; nothing is saved.
+  await page.goto(origin + "/browser/embed/v1?locale=en");
+  await expect(view).toHaveAttribute("lang", "en");
+  await language.selectOption("ja");
+  await expect(view).toHaveAttribute("lang", "ja");
+  await openView();
+  await expect(view).toHaveAttribute("lang", "en");
+
+  // Registered again: the earlier terminal's choice does not carry over.
+  terminalId = "terminal-2";
+  await openView();
+  await expect(view).toHaveAttribute("lang", "ja");
+});

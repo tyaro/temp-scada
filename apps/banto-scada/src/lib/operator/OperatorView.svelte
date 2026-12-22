@@ -6,6 +6,7 @@
   import type { OperatorEvent } from "./operator-event";
   import { screenDisplayName } from "../screen-localization";
   import * as m from "../paraglide/messages.js";
+  import { chooseLocale } from "../terminal-locale";
   import {
     appLanguage,
     isDisplayLocale,
@@ -112,7 +113,7 @@
     const value = (event.currentTarget as HTMLSelectElement).value;
     if (!isDisplayLocale(value)) return;
     if (onclose) previewLocale = value;
-    else appLanguage.locale = value;
+    else chooseLocale(value);
   }
 
   // 開始画面は開いたときに一度だけ決める（以後は履歴が持つ）。

@@ -1,6 +1,11 @@
 import "@banto/theme/css";
 import { applyTheme, applyDensity, applyPreset } from "@banto/theme";
 import { appLanguage, type DisplayLocale } from "./lib/localization.svelte";
+import { createLocalUiSettings } from "@banto/admin-core";
+import {
+  releaseTerminalLocale,
+  useTerminalLocale,
+} from "./lib/terminal-locale";
 import type { OperatorEvent } from "./lib/operator/operator-event";
 import { writable } from "svelte/store";
 import type { SectionArrays } from "./lib/operator/conveyor";
@@ -38,8 +43,14 @@ export async function open(
     theme: "light" | "dark";
     notify: (event: OperatorEvent) => void;
   },
+  terminalId?: string,
 ) {
+  // An embedded diagram follows its host page. Otherwise the language belongs to
+  // this origin's registered terminal, never to another registration.
+  releaseTerminalLocale();
   if (embed) appLanguage.locale = embed.locale;
+  else if (terminalId)
+    await useTerminalLocale(createLocalUiSettings(), terminalId, message);
   applyTheme(embed?.theme ?? "dark");
   applyDensity("standard");
   applyPreset("standard");
