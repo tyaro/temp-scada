@@ -122,6 +122,9 @@
               }
             }
           },
+          "alarms": {
+            "$ref": "#/$defs/withoutEnAlarms"
+          },
           "symbols": {
             "type": "array",
             "items": {
@@ -243,6 +246,9 @@
               }
             }
           },
+          "alarms": {
+            "$ref": "#/$defs/withoutJaAlarms"
+          },
           "symbols": {
             "type": "array",
             "items": {
@@ -300,6 +306,55 @@
       "propertyNames": {
         "not": {
           "const": "en"
+        }
+      }
+    },
+    "withoutEnMessage": {
+      "type": "object",
+      "properties": {
+        "messageTranslations": {
+          "$ref": "#/$defs/withoutEn"
+        }
+      }
+    },
+    "withoutEnAlarms": {
+      "type": "object",
+      "properties": {
+        "definitions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "nameTranslations": {
+                "$ref": "#/$defs/withoutEn"
+              },
+              "messageTranslations": {
+                "$ref": "#/$defs/withoutEn"
+              },
+              "source": {
+                "type": "object",
+                "properties": {
+                  "limits": {
+                    "type": "object",
+                    "properties": {
+                      "hh": {
+                        "$ref": "#/$defs/withoutEnMessage"
+                      },
+                      "h": {
+                        "$ref": "#/$defs/withoutEnMessage"
+                      },
+                      "l": {
+                        "$ref": "#/$defs/withoutEnMessage"
+                      },
+                      "ll": {
+                        "$ref": "#/$defs/withoutEnMessage"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -363,6 +418,55 @@
       "propertyNames": {
         "not": {
           "const": "ja"
+        }
+      }
+    },
+    "withoutJaMessage": {
+      "type": "object",
+      "properties": {
+        "messageTranslations": {
+          "$ref": "#/$defs/withoutJa"
+        }
+      }
+    },
+    "withoutJaAlarms": {
+      "type": "object",
+      "properties": {
+        "definitions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "nameTranslations": {
+                "$ref": "#/$defs/withoutJa"
+              },
+              "messageTranslations": {
+                "$ref": "#/$defs/withoutJa"
+              },
+              "source": {
+                "type": "object",
+                "properties": {
+                  "limits": {
+                    "type": "object",
+                    "properties": {
+                      "hh": {
+                        "$ref": "#/$defs/withoutJaMessage"
+                      },
+                      "h": {
+                        "$ref": "#/$defs/withoutJaMessage"
+                      },
+                      "l": {
+                        "$ref": "#/$defs/withoutJaMessage"
+                      },
+                      "ll": {
+                        "$ref": "#/$defs/withoutJaMessage"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },

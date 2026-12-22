@@ -266,6 +266,16 @@ mod tests {
             if !case["alarms"].is_null() {
                 input["alarms"] = case["alarms"].clone();
             }
+            if let Some(localization) = case.get("localization") {
+                input["localization"] = localization.clone();
+            }
+            let version = case.get("schemaVersion").cloned();
+            if let Some(version) =
+                version.or_else(|| case.get("localization").map(|_| "0.38.0".into()))
+            {
+                input["manifest"]["schemaVersion"] = version.clone();
+                input["manifest"]["minRuntimeVersion"] = version;
+            }
             let parsed = Project::from_json(&input.to_string());
             assert_eq!(
                 parsed.is_ok(),

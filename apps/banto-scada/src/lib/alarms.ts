@@ -1,4 +1,4 @@
-import type { Project } from "./project";
+import type { Project, ProjectTranslations } from "./project";
 
 /**
  * 警報の定義（Project 直下の `alarms`）の純関数。仕様: docs/design/runtime/alarm-stage3-design.md §3
@@ -14,6 +14,7 @@ export interface AlarmLimit {
   value: number;
   severity: AlarmSeverity;
   message?: string;
+  messageTranslations?: ProjectTranslations;
 }
 export type AlarmSource =
   | {
@@ -26,11 +27,14 @@ export type AlarmSource =
 export interface AlarmDefinition {
   id: string;
   name: string;
+  /** 訳は警報サーバーへ送らない。仕様: docs/design/runtime/alarm-translation.md */
+  nameTranslations?: ProjectTranslations;
   enabled: boolean;
   source: AlarmSource;
   /** bit の定義だけ。しきい値は限界ごとに持つ。 */
   severity?: AlarmSeverity;
   message?: string;
+  messageTranslations?: ProjectTranslations;
   onDelayMs?: number;
   offDelayMs?: number;
   ackMode?: AlarmAckMode;
@@ -155,6 +159,18 @@ export function uniqueAlarmName(
     const name = `${leadingChars(base, 100 - String(n).length - 1)} ${n}`;
     if (!used.has(name)) return name;
   }
+}
+
+/** 定義（限界の行を含む）が訳を持つか。 */
+export function hasAlarmTranslation(definition: AlarmDefinition): boolean {
+  return !!(
+    definition.nameTranslations ||
+    definition.messageTranslations ||
+    (definition.source.kind === "threshold" &&
+      Object.values(definition.source.limits).some(
+        (limit) => limit.messageTranslations,
+      ))
+  );
 }
 
 /** 追加の既定値。しきい値は H だけ、bit は ON で発生。 */

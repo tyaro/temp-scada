@@ -6,7 +6,7 @@
 //! - The list sent ("送る列") is picked here, in Rust, from the **saved**
 //!   Project the webview names by `fileId`: the `source.kind = "bit"`
 //!   definitions of `alarms.definitions`, in order, each the saved JSON
-//!   without the terminal-only ackOnSilence flag (`scada_server::alarm_sending_list`, which also gives the
+//!   without the terminal-only ackOnSilence flag and the translations (`scada_server::alarm_sending_list`, which also gives the
 //!   RFC 8785 hash). The kept rows' Project indexes go back to the screen so
 //!   the alarm server's `problems[].index` can be shown on the Project's
 //!   rows; the threshold definitions left out are listed. No kept

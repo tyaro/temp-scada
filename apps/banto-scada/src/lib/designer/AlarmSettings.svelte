@@ -41,6 +41,23 @@
   const selected = $derived(
     definitions.find((row) => row.id === selectedId) ?? null,
   );
+  const translationLocale = $derived(
+    project.localization?.defaultLocale === "en" ? "ja" : "en",
+  );
+  const translationLanguage = $derived(
+    translationLocale === "ja" ? "日本語" : "英語",
+  );
+  /** 選んだ警報と同じ訳の名前を持つ、ほかの警報。原文の名前と違って重複は許すので、知らせるだけ。 */
+  const sameTranslation = $derived.by(() => {
+    const name = selected?.nameTranslations?.[translationLocale];
+    return name
+      ? definitions.filter(
+          (row) =>
+            row.id !== selectedId &&
+            row.nameTranslations?.[translationLocale] === name,
+        )
+      : [];
+  });
   const full = $derived(definitions.length >= MAX_ALARM_DEFINITIONS);
   const listId = `alarm-tags-${Math.random().toString(36).slice(2)}`;
 
@@ -228,6 +245,24 @@
             /></label
           >
           <label class="banto-field banto-field--stacked"
+            ><span class="banto-field-label"
+              >名前の訳（{translationLanguage}）</span
+            ><input
+              class="banto-field-control"
+              name="translatedName"
+              maxlength="100"
+              {disabled}
+            /></label
+          >
+          {#if sameTranslation.length}
+            <p class="hint" data-alarm-same-translation>
+              訳した名前が同じ警報があります: {sameTranslation
+                .slice(0, 3)
+                .map((row) => row.name)
+                .join("、")}{sameTranslation.length > 3 ? " ほか" : ""}
+            </p>
+          {/if}
+          <label class="banto-field banto-field--stacked"
             ><span class="banto-field-label">タグの外部名</span><input
               class="banto-field-control"
               name="tag"
@@ -273,6 +308,16 @@
                     {disabled}
                   /></label
                 >
+                <label class="banto-field banto-field--stacked"
+                  ><span class="banto-field-label"
+                    >{label} のメッセージの訳（{translationLanguage}）</span
+                  ><input
+                    class="banto-field-control"
+                    name={`${key}.translatedMessage`}
+                    maxlength="200"
+                    {disabled}
+                  /></label
+                >
               </fieldset>
             {/each}
             <label class="banto-field banto-field--stacked"
@@ -311,6 +356,16 @@
               ><span class="banto-field-label">メッセージ</span><input
                 class="banto-field-control"
                 name="message"
+                maxlength="200"
+                {disabled}
+              /></label
+            >
+            <label class="banto-field banto-field--stacked"
+              ><span class="banto-field-label"
+                >メッセージの訳（{translationLanguage}）</span
+              ><input
+                class="banto-field-control"
+                name="translatedMessage"
                 maxlength="200"
                 {disabled}
               /></label
@@ -376,6 +431,10 @@
           </p>
           <p class="hint">
             限界は HH ≥ H &gt; L ≥ LL。値を空にした限界は使いません。
+          </p>
+          <p class="hint">
+            訳は Project
+            に保存します。運転画面の警報にはまだ出ません（原文で表示します）。
           </p>
           <button type="submit" {disabled}>警報の定義を適用</button>
         </form>

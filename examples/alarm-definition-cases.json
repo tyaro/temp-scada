@@ -469,5 +469,598 @@
     "catalog": [{ "externalName": "PLANT.RECIPE", "type": "string" }],
     "validWithCatalog": false,
     "error": "数値型"
+  },
+  {
+    "name": "translation: name, bit message and limit message",
+    "valid": true,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "P-201 故障",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "message": "ポンプ故障",
+          "nameTranslations": {
+            "en": "Pump fault"
+          },
+          "messageTranslations": {
+            "en": "Pump 1 has failed"
+          }
+        },
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000002",
+          "name": "T-101 温度",
+          "enabled": true,
+          "source": {
+            "kind": "threshold",
+            "tag": "PLANT.T101.PV",
+            "limits": {
+              "hh": {
+                "value": 95,
+                "severity": "high",
+                "message": "異常高",
+                "messageTranslations": {
+                  "en": "Very high"
+                }
+              }
+            }
+          },
+          "nameTranslations": {
+            "en": "Temperature"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: same translated names are accepted",
+    "valid": true,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "P-201 故障",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "message": "ポンプ故障",
+          "nameTranslations": {
+            "en": "Fault"
+          }
+        },
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000002",
+          "name": "T-101 温度",
+          "enabled": true,
+          "source": {
+            "kind": "threshold",
+            "tag": "PLANT.T101.PV",
+            "limits": {
+              "hh": {
+                "value": 95,
+                "severity": "high",
+                "message": "異常高"
+              }
+            }
+          },
+          "nameTranslations": {
+            "en": "Fault"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: English original",
+    "valid": true,
+    "localization": {
+      "defaultLocale": "en",
+      "locales": ["en", "ja"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "Pump fault",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "message": "Failed",
+          "nameTranslations": {
+            "ja": "ポンプ故障"
+          },
+          "messageTranslations": {
+            "ja": "故障"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: longest name and message",
+    "valid": true,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "P-201 故障",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "message": "ポンプ故障",
+          "nameTranslations": {
+            "en": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+          },
+          "messageTranslations": {
+            "en": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: 0.37.0 has none",
+    "valid": false,
+    "schemaVersion": "0.37.0",
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "P-201 故障",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "message": "ポンプ故障",
+          "nameTranslations": {
+            "en": "Pump fault"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: name without localization",
+    "valid": false,
+    "schemaVersion": "0.38.0",
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "P-201 故障",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "message": "ポンプ故障",
+          "nameTranslations": {
+            "en": "Pump fault"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: bit message without localization",
+    "valid": false,
+    "schemaVersion": "0.38.0",
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "P-201 故障",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "message": "ポンプ故障",
+          "messageTranslations": {
+            "en": "Failed"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: limit message in an undeclared language",
+    "valid": false,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000002",
+          "name": "T-101 温度",
+          "enabled": true,
+          "source": {
+            "kind": "threshold",
+            "tag": "PLANT.T101.PV",
+            "limits": {
+              "hh": {
+                "value": 95,
+                "severity": "high",
+                "message": "異常高",
+                "messageTranslations": {
+                  "en": "High"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: the default language",
+    "valid": false,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "P-201 故障",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "message": "ポンプ故障",
+          "nameTranslations": {
+            "ja": "故障"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: limit message in the default language",
+    "valid": false,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000002",
+          "name": "T-101 温度",
+          "enabled": true,
+          "source": {
+            "kind": "threshold",
+            "tag": "PLANT.T101.PV",
+            "limits": {
+              "ll": {
+                "value": 5,
+                "severity": "low",
+                "message": "低",
+                "messageTranslations": {
+                  "ja": "低"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: unknown language",
+    "valid": false,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "P-201 故障",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "message": "ポンプ故障",
+          "nameTranslations": {
+            "de": "Pumpe"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: empty map",
+    "valid": false,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "P-201 故障",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "message": "ポンプ故障",
+          "nameTranslations": {}
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: empty name",
+    "valid": false,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "P-201 故障",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "message": "ポンプ故障",
+          "nameTranslations": {
+            "en": ""
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: surrounding space",
+    "valid": false,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "P-201 故障",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "message": "ポンプ故障",
+          "messageTranslations": {
+            "en": " Failed"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: line break",
+    "valid": false,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "P-201 故障",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "message": "ポンプ故障",
+          "messageTranslations": {
+            "en": "a\nb"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: name too long",
+    "valid": false,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "P-201 故障",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "message": "ポンプ故障",
+          "nameTranslations": {
+            "en": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: message too long",
+    "valid": false,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "P-201 故障",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "message": "ポンプ故障",
+          "messageTranslations": {
+            "en": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: bit message without the original",
+    "valid": false,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000001",
+          "name": "P-201 故障",
+          "enabled": true,
+          "source": {
+            "kind": "bit",
+            "tag": "PLANT.P201.FAULT",
+            "activeWhen": true
+          },
+          "severity": "high",
+          "messageTranslations": {
+            "en": "Failed"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: limit message without the original",
+    "valid": false,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000002",
+          "name": "T-101 温度",
+          "enabled": true,
+          "source": {
+            "kind": "threshold",
+            "tag": "PLANT.T101.PV",
+            "limits": {
+              "h": {
+                "value": 1,
+                "severity": "low",
+                "messageTranslations": {
+                  "en": "High"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "translation: message directly on a threshold definition",
+    "valid": false,
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    },
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000002",
+          "name": "T-101 温度",
+          "enabled": true,
+          "source": {
+            "kind": "threshold",
+            "tag": "PLANT.T101.PV",
+            "limits": {
+              "hh": {
+                "value": 95,
+                "severity": "high",
+                "message": "異常高"
+              }
+            }
+          },
+          "messageTranslations": {
+            "en": "High"
+          }
+        }
+      ]
+    }
   }
 ]

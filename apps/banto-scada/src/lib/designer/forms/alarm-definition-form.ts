@@ -9,8 +9,24 @@ import {
   type AlarmSeverity,
 } from "../../alarms";
 
+type Locale = "ja" | "en";
 type Fields = Pick<FormData, "get">;
 const text = (data: Fields, key: string) => String(data.get(key) ?? "").trim();
+
+/** 訳の欄。空なら訳を持たない。元の文言が無ければ訳だけは残せない。 */
+function translated(
+  data: Fields,
+  key: string,
+  locale: Locale,
+  original: string,
+  label: string,
+) {
+  const value = text(data, key);
+  if (!value) return undefined;
+  if (!original)
+    throw new Error(`${label}の訳を付けるには、元の${label}も入力してください`);
+  return { [locale]: value };
+}
 
 function number(data: Fields, key: string, label: string) {
   const raw = text(data, key);
@@ -37,15 +53,25 @@ export function alarmDefinitionFormCommand(
   data: Fields,
   base: AlarmDefinition,
   tags?: readonly { externalName: string; type: string }[],
+  /** 訳の言語（Project の既定でない側）。 */
+  locale: Locale = "en",
 ): EditCommand {
   const name = text(data, "name");
   if (!name) throw new Error("警報の名前を入力してください");
+  const nameTranslations = translated(
+    data,
+    "translatedName",
+    locale,
+    name,
+    "名前",
+  );
   // タグの外部名は前後の空白も名前の一部なので、そのまま保存する（空かどうかだけ trim で見る）。
   const tag = String(data.get("tag") ?? "");
   if (!tag.trim()) throw new Error("タグの外部名を入力してください");
   const definition: AlarmDefinition = {
     id: base.id,
     name,
+    ...(nameTranslations ? { nameTranslations } : {}),
     enabled: base.enabled,
     source:
       base.source.kind === "bit"
@@ -62,6 +88,14 @@ export function alarmDefinitionFormCommand(
       };
       const message = text(data, `${key}.message`);
       if (message) limit.message = message;
+      const translations = translated(
+        data,
+        `${key}.translatedMessage`,
+        locale,
+        message,
+        `${key.toUpperCase()} のメッセージ`,
+      );
+      if (translations) limit.messageTranslations = translations;
       definition.source.limits[key] = limit;
     }
     if (!Object.keys(definition.source.limits).length)
@@ -72,6 +106,14 @@ export function alarmDefinitionFormCommand(
     definition.severity = (text(data, "severity") || "high") as AlarmSeverity;
     const message = text(data, "message");
     if (message) definition.message = message;
+    const translations = translated(
+      data,
+      "translatedMessage",
+      locale,
+      message,
+      "メッセージ",
+    );
+    if (translations) definition.messageTranslations = translations;
   }
   const onDelayMs = delay(data, "onDelayMs", "発生の遅延");
   if (onDelayMs !== undefined) definition.onDelayMs = onDelayMs;
@@ -88,12 +130,16 @@ export function alarmDefinitionFormCommand(
   return { type: "update-alarm-definition", definition };
 }
 
+const only = (translations?: Partial<Record<Locale, string>>) =>
+  Object.values(translations ?? {})[0] ?? "";
+
 /** 詳細フォームの確定値（drafts.track に渡す）。 */
 export function alarmDefinitionFormValues(
   definition: AlarmDefinition,
 ): Record<string, string> {
   const values: Record<string, string> = {
     name: definition.name,
+    translatedName: only(definition.nameTranslations),
     tag: definition.source.tag,
     onDelayMs: definition.onDelayMs?.toString() ?? "",
     offDelayMs: definition.offDelayMs?.toString() ?? "",
@@ -110,12 +156,14 @@ export function alarmDefinitionFormValues(
       values[`${key}.value`] = limit?.value.toString() ?? "";
       values[`${key}.severity`] = limit?.severity ?? "medium";
       values[`${key}.message`] = limit?.message ?? "";
+      values[`${key}.translatedMessage`] = only(limit?.messageTranslations);
     }
     values.deadband = definition.source.deadband?.toString() ?? "";
   } else {
     values.activeWhen = String(definition.source.activeWhen);
     values.severity = definition.severity ?? "high";
     values.message = definition.message ?? "";
+    values.translatedMessage = only(definition.messageTranslations);
   }
   return values;
 }

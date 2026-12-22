@@ -55,7 +55,8 @@ export function registerStateTranslations(
     enableProjectTranslation(project);
 }
 
-function enableProjectTranslation(project: Project) {
+/** 訳を保存できる版と言語の一覧にする。返すのは既定でない側の言語。 */
+export function enableProjectTranslation(project: Project) {
   const defaultLocale = project.localization?.defaultLocale ?? "ja";
   const other = defaultLocale === "ja" ? "en" : "ja";
   project.manifest.schemaVersion = project.manifest.minRuntimeVersion =
