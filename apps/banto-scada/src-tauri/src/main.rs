@@ -16,6 +16,7 @@ mod history;
 mod hub_apply;
 mod operation;
 mod operation_batch;
+mod personal_language;
 mod project;
 mod recording;
 mod runtime;
@@ -729,6 +730,8 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             server::server_pairing_refuse,
             tagout::tagout_list,
             tagout::tagout_history,
+            personal_language::personal_language_get,
+            personal_language::personal_language_set,
             tagout::tagout_place,
             tagout::tagout_remove,
             tagout::server_tagout_reconcile,

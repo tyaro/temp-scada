@@ -148,7 +148,9 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // `server_automation_stop`, `server_automation_resume`,
     // `server_automation_cleanup_retry`, `server_automations_saved`,
     // `server_automations_apply`, S10b A3).
-    assert_eq!(listed.len(), 140);
+    // The person's own display language has 2 (`personal_language_get`,
+    // `personal_language_set`, #607 L4b).
+    assert_eq!(listed.len(), 142);
     // 段階 3 A5: the enrollment code's commands are neither listed nor
     // handled; a shared terminal registers by a pairing only.
     for gone in ["server_register", "server_enrollment_code_issue"] {
@@ -753,6 +755,11 @@ fn runtime_only_calls() -> Vec<(&'static str, Value)> {
             json!({"retentionDays": 30, "retentionCount": 20_000}),
         ),
         ("operation_record_size", json!({})),
+        ("personal_language_get", json!({"operator": "none"})),
+        (
+            "personal_language_set",
+            json!({"operator": "none", "locale": "en"}),
+        ),
         (
             "tagout_place",
             json!({"request": {

@@ -4,13 +4,14 @@ use crate::auth::{UserIdentity, EQUIPMENT_OPERATE};
 use scada_runtime::recording_registry::RecordingPrincipal;
 use scada_server::{
     ack_access::desktop::{Handle, Identity},
-    HttpClient,
+    DisplayLocale, HttpClient, TerminalClient,
 };
 
 #[derive(Clone)]
 pub struct SharedSession {
     login: Arc<Lease>,
     binding: [u8; 32],
+    issuer: String,
     pub(crate) identity: UserIdentity,
     pub(crate) operate: bool,
     pub(crate) alarm_ack: bool,
@@ -113,6 +114,24 @@ impl SharedSession {
             }
         }
     }
+    /// The person's own language, from the server that verified this login.
+    pub(crate) async fn language(
+        &self,
+        server: Result<TerminalClient, ServerError>,
+        change: Option<Option<DisplayLocale>>,
+    ) -> Result<Option<DisplayLocale>, ServerError> {
+        match &*self.login {
+            Lease::Remote { client, handle, .. } => client.desktop_language(handle, change).await,
+            Lease::Embedded(_) => {
+                let (TerminalClient::Embedded(core), Some(sub)) =
+                    (server?, &self.identity.account_uid)
+                else {
+                    return Err(invalid());
+                };
+                core.person_locale(&self.issuer, sub, change)
+            }
+        }
+    }
     pub(crate) fn embedded_account(&self) -> Option<Arc<dyn Account>> {
         match &*self.login {
             Lease::Embedded(session) => Some(session.clone()),
@@ -143,6 +162,7 @@ impl SharedSession {
             .into();
         Some(Self {
             binding,
+            issuer: identity.issuer,
             login,
             identity: UserIdentity {
                 id: crate::auth::SHARED_SESSION_ID,

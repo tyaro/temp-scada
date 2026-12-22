@@ -346,10 +346,11 @@ pub(super) async fn respond(
             return Ok(StatusCode::FORBIDDEN.into_response());
         }
         current()?;
-        if let Action::SetLanguage { locale, .. } = action {
-            shared.set_person_locale(&person.issuer, &person.sub, locale)?;
-        }
-        let locale = shared.person_locale(&person.issuer, &person.sub)?;
+        let change = match action {
+            Action::SetLanguage { locale, .. } => Some(locale),
+            _ => None,
+        };
+        let locale = shared.change_person_locale(&person.issuer, &person.sub, change)?;
         return Ok(Json(json!({ "locale": locale })).into_response());
     }
     if let Action::Ack {

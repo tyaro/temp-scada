@@ -202,6 +202,7 @@ fn routes(with_status: Router<Arc<Shared>>, core: &ServerCore) -> Router {
         .route(desktop::POLICY, get(desktop_policy))
         .route(desktop::LOGIN, post(desktop_login))
         .route(desktop::CHECK, post(desktop_check))
+        .route(desktop::LANGUAGE, post(desktop_language))
         .route(desktop::ACK, post(desktop_ack))
         .route(desktop::LOGOUT, post(desktop_logout))
         .route(crate::ack_access::LOGIN, post(ack_login))
@@ -555,6 +556,21 @@ async fn desktop_check(
         shared
             .ack_access
             .desktop_check(&shared, id, &handle)
+            .await?,
+    ))
+}
+async fn desktop_language(
+    State(shared): State<Arc<Shared>>,
+    Authenticated(id): Authenticated,
+    body: Result<Json<desktop::Language>, JsonRejection>,
+) -> Result<Json<Option<crate::DisplayLocale>>, ApiError> {
+    let input = body
+        .map_err(|_| ServerError::new(ErrorCode::InvalidRequest, "invalid desktop language"))?
+        .0;
+    Ok(Json(
+        shared
+            .ack_access
+            .desktop_language(&shared, id, input)
             .await?,
     ))
 }

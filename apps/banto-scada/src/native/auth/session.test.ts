@@ -13,6 +13,7 @@ import {
   canRequestScadaAck,
   canManageUsers,
   canTransition,
+  languagePerson,
   needsAdminAccount,
   tagOperatorAuth,
   type AuthView,
@@ -618,4 +619,27 @@ it("limits SCADA ACK prompts to eligible accounts and signed-out selection", () 
       );
     }
   }
+});
+
+it("only a logged-in account has a personal language, by its key and not its name", () => {
+  const ready = {
+    status: "ready",
+    phase: { phase: "operational", authDisabled: false, hasAdmin: true },
+  } as const;
+  const session = (kind: string, operatorKey?: string) => ({
+    identity: { id: "same", name: "name", role: "viewer", operatorKey },
+    role: "viewer" as const,
+    kind,
+  });
+  expect(
+    languagePerson({ ...ready, session: session("account", "local:2") }),
+  ).toBe("local:2");
+  expect(languagePerson({ ...ready, session: session("account") })).toBe(
+    undefined,
+  );
+  expect(languagePerson({ ...ready, session: session("local", "none") })).toBe(
+    undefined,
+  );
+  expect(languagePerson({ ...ready, session: null })).toBe(undefined);
+  expect(languagePerson({ status: "loading" })).toBe(undefined);
 });

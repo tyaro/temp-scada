@@ -257,3 +257,28 @@ fn the_restore_entry_keeps_a_restored_pair_unknown_until_reconciled() {
     assert_eq!(list["tagout"], json!({"state": "ready"}));
     tauri::async_runtime::block_on(app.state::<ServerHost>().stop());
 }
+
+/// `personal_language_*` through the IPC (#607 L4b-2): login-free, no person
+/// keeps a language, and a key of another login is told apart.
+#[test]
+fn the_runtime_keeps_no_personal_language_without_a_login() {
+    let dir = TempDir::new();
+    let mode = runtime_mode(&dir);
+    startup(&mode);
+    let (app, webview) = app(&dir, mode, "runtime");
+    let none = scada_host::tagout_access::NO_OPERATOR_KEY;
+    for (command, args) in [
+        ("personal_language_get", json!({"operator": none})),
+        (
+            "personal_language_set",
+            json!({"operator": none, "locale": "en"}),
+        ),
+    ] {
+        let refused = invoke(&webview, command, args).unwrap_err();
+        assert_eq!(refused["code"], json!("alarm_permission_denied"));
+    }
+    let other = json!({"operator": "local:1", "locale": null});
+    let refused = invoke(&webview, "personal_language_set", other).unwrap_err();
+    assert_eq!(refused["code"], json!("alarm_session_expired"));
+    tauri::async_runtime::block_on(app.state::<ServerHost>().stop());
+}

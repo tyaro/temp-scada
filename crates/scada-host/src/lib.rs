@@ -17,6 +17,7 @@ pub mod live_trend;
 pub mod operation_db;
 pub mod operation_key;
 pub mod operation_write;
+pub mod personal_language;
 pub mod project_file;
 pub mod recording_control;
 pub mod recording_epoch;

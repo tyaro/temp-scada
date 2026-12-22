@@ -158,6 +158,23 @@ impl HttpClient {
         )
         .await
     }
+    /// The own language of the person of `handle`, after storing `change`
+    /// when given.
+    pub async fn desktop_language(
+        &self,
+        handle: &desktop::Handle,
+        change: Option<Option<crate::DisplayLocale>>,
+    ) -> Result<Option<crate::DisplayLocale>, ServerError> {
+        self.keyed(
+            reqwest::Method::POST,
+            self.url(desktop::LANGUAGE),
+            Some(&desktop::Language {
+                handle: handle.clone(),
+                change: change.map(|locale| desktop::LanguageChange { locale }),
+            }),
+        )
+        .await
+    }
     pub async fn desktop_logout(&self, handle: &desktop::Handle) -> Result<(), ServerError> {
         self.keyed(
             reqwest::Method::POST,

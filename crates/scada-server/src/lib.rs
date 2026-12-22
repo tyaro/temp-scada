@@ -192,6 +192,7 @@ pub use pairing_client::{
     TerminalPairing, TerminalPairings,
 };
 pub use pairing_keys::{short_id, NewRegistration, PairingStorage, KEY_NOTE_FILE};
+pub use person_locale::DisplayLocale;
 pub use profile::{default_profile_dir, ServerProfile, SERVICE_FILE};
 pub use relay::{
     automation_on_behalf_of, on_behalf_of, same_hub_id, AutomationWrite, HubAnswer, HubIdFuture,

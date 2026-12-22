@@ -273,7 +273,9 @@ impl Fixture {
 
     /// [`Self::shared_relay`]'s client itself, for both the write and the
     /// Hub reads of a shared terminal (PR-R4).
-    async fn shared_terminal(&self) -> (scada_server::LanListener, scada_server::TerminalClient) {
+    pub(super) async fn shared_terminal(
+        &self,
+    ) -> (scada_server::LanListener, scada_server::TerminalClient) {
         let (listener, client, _) =
             crate::shared_identity::tests::registered_client(&self.server).await;
         (listener, scada_server::TerminalClient::Shared(client))
