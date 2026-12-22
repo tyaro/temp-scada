@@ -2115,6 +2115,12 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
     await expect(
       page.getByRole("button", { name: "Equipment list", exact: true }),
     ).toBeFocused();
+    // The choice is this terminal's default: it is back after a restart.
+    await page.reload();
+    await expect(
+      page.getByRole("button", { name: "Historical trends", exact: true }),
+    ).toBeVisible();
+    await expect(page.locator(".operator-view")).toHaveAttribute("lang", "en");
   });
 
   test("the top bar's 機器一覧 opens the equipment picker and the faceplate is read-only (F2b)", async ({

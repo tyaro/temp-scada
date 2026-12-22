@@ -62,6 +62,7 @@ function loadStyle() {
   });
 }
 let operationDigest,
+  terminalId,
   latestDisplay,
   diagramGeneration = 0;
 function operate(binding, command, request) {
@@ -102,6 +103,7 @@ async function openDiagram() {
     },
     access,
     embedOptions,
+    terminalId,
   );
   if (generation !== diagramGeneration) {
     opened.close();
@@ -431,6 +433,7 @@ async function run(action, fields, verifiedStatus) {
     if (!data) {
       show("本体の管理者と照合できる端末名を入力してください。", form);
     } else if (data.state === "registered") {
+      terminalId = data.terminalId;
       if (!data.access || !data.hasProject) closeDiagram();
       show(
         "端末登録済み（" +
