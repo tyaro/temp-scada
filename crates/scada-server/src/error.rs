@@ -193,6 +193,12 @@ pub enum ErrorCode {
     /// at once). Nothing was sent; switch the source first (#480 P6b-4a,
     /// alarm design §4, §7).
     AlarmSourceProvisional,
+    /// The definitions applied on the alarm server are not the ones the
+    /// translations are for; nothing was stored (#607 L5b).
+    AlarmDefinitionsChanged,
+    /// Other alarm translations were applied since the screen read them;
+    /// nothing was stored (#607 L5b).
+    AlarmTranslationsChanged,
     /// The switch to the alarm server was refused: the provisional Engine,
     /// once stopped, still keeps unacked occurrences (`unackedCount`); the
     /// source went back to `provisional` (#480 P6b-5a, alarm design §7 ②).
@@ -271,6 +277,8 @@ impl ErrorCode {
             Self::AlarmUncertain => "alarm_uncertain",
             Self::AlarmSessionChanged => "alarm_session_changed",
             Self::AlarmSourceProvisional => "alarm_source_provisional",
+            Self::AlarmDefinitionsChanged => "alarm_definitions_changed",
+            Self::AlarmTranslationsChanged => "alarm_translations_changed",
             Self::ProvisionalUnackedRemain => "provisional_unacked_remain",
             Self::ProvisionalRevertUnconfirmed => "provisional_revert_unconfirmed",
             Self::Internal => "internal",

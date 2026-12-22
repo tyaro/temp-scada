@@ -10,7 +10,7 @@
 //! over HTTP and WebSocket ([`client`]). P6b-1b adds the task that keeps
 //! the stream and the server's copy ([`mirror`]), and the relays of the
 //! history, the status, the definitions and the session requests
-//! ([`relay`]).
+//! ([`relay`]). #607 L5b adds the applied translations ([`texts`]).
 
 pub(crate) mod apply;
 pub(crate) mod catchup;
@@ -21,4 +21,5 @@ pub(crate) mod order;
 pub(crate) mod relay;
 pub(crate) mod sending;
 pub(crate) mod session;
+pub(crate) mod texts;
 pub(crate) mod wire;

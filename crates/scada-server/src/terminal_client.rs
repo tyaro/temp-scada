@@ -195,6 +195,15 @@ impl TerminalClient {
         }
     }
 
+    /// The server's own client: what only the server's computer may do
+    /// (the alarm translations, #607 L5b). `not_embedded` elsewhere.
+    pub fn embedded(&self) -> Result<&InProcessClient, ServerError> {
+        match self {
+            Self::Embedded(client) => Ok(client),
+            Self::Shared(_) => Err(not_embedded_apply()),
+        }
+    }
+
     /// The alarm mirror (#480 P6b-1b), in process or over WebSocket.
     pub async fn alarms(&self) -> Result<TerminalAlarms, ServerError> {
         match self {

@@ -351,7 +351,7 @@ async fn checked(
 }
 
 /// `alarm_source_provisional` unless the alarm source is the alarm server.
-fn source_is_alarm_server(shared: &Shared) -> Result<(), ServerError> {
+pub(super) fn source_is_alarm_server(shared: &Shared) -> Result<(), ServerError> {
     if shared.alarm_mirror_status()?.alarm_source != AlarmSource::AlarmServer {
         return Err(ServerError::new(
             ErrorCode::AlarmSourceProvisional,
@@ -362,7 +362,7 @@ fn source_is_alarm_server(shared: &Shared) -> Result<(), ServerError> {
 }
 
 /// The Hub id the server relays, or `hub_unidentified`.
-fn relayed_hub(shared: &Shared) -> Result<String, ServerError> {
+pub(super) fn relayed_hub(shared: &Shared) -> Result<String, ServerError> {
     shared.relayed_hub_id().ok_or_else(|| {
         ServerError::new(
             ErrorCode::HubUnidentified,

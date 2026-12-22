@@ -411,6 +411,9 @@ it("has a text for every host reason code and names an unknown code", async () =
     "alarm_session_changed",
     // 警報の定義の適用の中継（#480 P6b-4a）だけの符号。
     "alarm_source_provisional",
+    // 警報の訳の適用（#607 L5b）だけの符号。
+    "alarm_definitions_changed",
+    "alarm_translations_changed",
     // 暫定 Engine と警報の元の切替（#480 P6b-5a）だけの符号。
     "provisional_unacked_remain",
     "provisional_revert_unconfirmed",

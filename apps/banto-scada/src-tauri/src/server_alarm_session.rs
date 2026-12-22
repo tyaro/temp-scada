@@ -234,6 +234,34 @@ impl SessionHolder {
         self.for_use(connection_id, generation, now)
     }
 
+    /// Asked right before a write [`Self::for_define`] allowed earlier
+    /// (#607 L5b): the session is still that one, alive and allowed. Does
+    /// not count as another use.
+    pub fn still_defines(
+        &self,
+        connection_id: AlarmConnectionId,
+        generation: u64,
+        token: &AlarmSessionToken,
+        now: Instant,
+    ) -> Result<(), ServerError> {
+        let session = self
+            .session
+            .as_ref()
+            .filter(|s| !s.lapsed(now))
+            .ok_or_else(no_session)?;
+        if session.view.generation != generation
+            || session.view.connection_id != connection_id
+            || !session.view.can_define
+            || &session.token != token
+        {
+            return Err(ServerError::new(
+                ErrorCode::AlarmSessionChanged,
+                "another login or a logout came before the write; nothing was stored",
+            ));
+        }
+        Ok(())
+    }
+
     /// Drops the session if it is still the one of `token` (a late answer
     /// of an older session leaves a newer login alone). `true` when
     /// dropped.

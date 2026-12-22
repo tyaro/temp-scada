@@ -11,6 +11,9 @@ import {
   type AlarmApplyStatus,
   type AlarmDefinitions,
   type AlarmSending,
+  type AlarmTranslationsApplyOutcome,
+  type AlarmTranslationsOutcome,
+  type AlarmTranslationsStatus,
 } from "./alarm-definitions-apply";
 import { alarmErrorCode } from "./alarm-server-session";
 
@@ -27,6 +30,23 @@ export function alarmComparisonText(comparison: AlarmApplyComparison): string {
       return "未適用";
     case "unknownHub":
       return "別の Hub（この警報サーバーは別の設備（Hub）用です）";
+  }
+}
+
+/** 「翻訳」の行の文。 */
+export function alarmTranslationsText(status: AlarmTranslationsStatus): string {
+  const saved = status.count
+    ? `保存した翻訳 ${status.count} 件`
+    : "保存した翻訳はありません";
+  switch (status.comparison) {
+    case "same":
+      return status.count ? `適用済みと同じ（${status.count} 件）` : "なし";
+    case "differs":
+      return `翻訳の変更あり（未適用、${saved}）`;
+    case "withDefinitions":
+      return status.count ? `${saved}。定義の適用と一緒に適用します` : "なし";
+    case "unreadable":
+      return `適用済みの翻訳を読めないため、警報は原文で表示します。適用し直すと置き換えます（${saved}）`;
   }
 }
 
@@ -132,6 +152,8 @@ export interface AlarmApplyMessage {
   /** `invalid_definitions` の Project の行（0 始まり）と、その行の文。 */
   /** 定義の id ごとの誤り（保存していない編集で行がずれても同じ定義に付く）。 */
   readonly problems: ReadonlyMap<string, readonly string[]>;
+  /** 訳だけ適用できなかった（読み直した後に、いまの表示を文に足す）。 */
+  readonly translationsFailed?: true;
 }
 
 const none: ReadonlyMap<string, readonly string[]> = new Map();
@@ -162,6 +184,67 @@ function readFromTarget(
   );
 }
 
+/**
+ * 訳が適用できなかったときの、いまの運転の表示。適用の後に読み直した比べから決め、
+ * 読み直せなければ何も言わない（alarm-translation.md §4.3）。
+ */
+export function alarmTranslationsShownText(
+  status: AlarmTranslationsStatus | null,
+): string {
+  if (!status || status.comparison === "withDefinitions") return "";
+  if (status.comparison === "same")
+    return "読み直すと、同じ翻訳が適用されていました。";
+  return status.showing
+    ? "警報は適用済みの別の翻訳で表示します。"
+    : "警報は原文で表示します。";
+}
+
+/** 定義の適用の文に足す、一緒に適用した訳の結果。 */
+function withTranslations(
+  message: AlarmApplyMessage,
+  outcome: AlarmTranslationsOutcome,
+): AlarmApplyMessage {
+  switch (outcome.status) {
+    case "applied":
+      return { ...message, text: `${message.text}翻訳も適用しました。` };
+    case "unchanged":
+      return message;
+    case "failed":
+      return {
+        ...message,
+        tone: "error",
+        text: `${message.text}翻訳は適用できていません: ${alarmApplyErrorCodeText(outcome.error.code)}`,
+        translationsFailed: true,
+      };
+  }
+}
+
+/** 訳だけの適用の答え。 */
+export function alarmTranslationsOutcomeMessage(
+  outcome: AlarmTranslationsApplyOutcome,
+): AlarmApplyMessage {
+  switch (outcome.status) {
+    case "applied":
+      return {
+        tone: "success",
+        text: "翻訳を適用しました。警報の定義は変えていません。",
+        problems: none,
+      };
+    case "unchanged":
+      return {
+        tone: "info",
+        text: "適用済みの翻訳と同じです。",
+        problems: none,
+      };
+    case "refused":
+      return {
+        tone: "error",
+        text: alarmApplyRefusalText(outcome.reason),
+        problems: none,
+      };
+  }
+}
+
 /** 適用・引き継ぎの答え（§4 の応答の読み分け）。`sentTo` は送った先。 */
 export function alarmApplyOutcomeMessage(
   outcome: AlarmApplyOutcome,
@@ -170,22 +253,31 @@ export function alarmApplyOutcomeMessage(
   switch (outcome.status) {
     case "applied": {
       const answer = outcome.answer;
-      if (answer.unchanged)
-        return { tone: "info", text: "適用済みと同じです。", problems: none };
-      return {
-        tone: "success",
-        text: `revision ${answer.applied.revision} を適用しました（追加 ${answer.added.length}・変更 ${answer.changed.length}・削除 ${answer.removed.length}・終えた回 ${answer.ended.length}）。`,
-        problems: none,
-      };
+      return withTranslations(
+        answer.unchanged
+          ? { tone: "info", text: "適用済みと同じです。", problems: none }
+          : {
+              tone: "success",
+              text: `revision ${answer.applied.revision} を適用しました（追加 ${answer.added.length}・変更 ${answer.changed.length}・削除 ${answer.removed.length}・終えた回 ${answer.ended.length}）。`,
+              problems: none,
+            },
+        outcome.translations,
+      );
     }
     case "alreadyApplied":
-      return { tone: "info", text: "適用済みと同じです。", problems: none };
+      return withTranslations(
+        { tone: "info", text: "定義は適用済みと同じです。", problems: none },
+        outcome.translations,
+      );
     case "appliedWithoutAnswer":
-      return {
-        tone: "success",
-        text: "警報サーバーから応答がありませんでしたが、読み直すと送った版が適用されていました（適用済み）。",
-        problems: none,
-      };
+      return withTranslations(
+        {
+          tone: "success",
+          text: "警報サーバーから応答がありませんでしたが、読み直すと送った版が適用されていました（適用済み）。",
+          problems: none,
+        },
+        outcome.translations,
+      );
     case "notAppliedWithoutAnswer":
       if (!readFromTarget(outcome.definitions, sentTo))
         return {
@@ -235,6 +327,12 @@ export function alarmApplyErrorCodeText(code: string): string {
       return "ログインしている人が変わりました。表示とログインを確かめてから、もう一度押してください。";
     case "alarm_connection_changed":
       return "警報サーバーの接続が変わりました。読み直しました。表示とログインを確かめてから、もう一度押してください。";
+    case "alarm_definitions_changed":
+      return "警報サーバーに適用されている定義が変わりました。読み直しました。表示を確かめてから、もう一度押してください。";
+    case "alarm_translations_changed":
+      return "ほかで翻訳が適用されました。読み直しました。表示を確かめてから、もう一度押してください。";
+    case "storage_failed":
+      return "scada-server が保存できませんでした。前の翻訳のままです。";
     case "alarm_source_provisional":
       return "警報の元が暫定 Engine のため適用できません。server の設定で警報の元を「警報サーバー」へ切り替えてから適用してください。";
     case "hub_mismatch":

@@ -135,7 +135,8 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // `server_alarm_session_unwatch`, #548 owner), and the alarm definitions'
     // apply's 3 (`server_alarm_definitions_status`,
     // `server_alarm_definitions_apply`, `server_alarm_definitions_takeover`,
-    // #480 P6b-4a), and the provisional Engine's gate's 2
+    // #480 P6b-4a) and that of their translations alone
+    // (`server_alarm_translations_apply`, #607 L5b), and the provisional Engine's gate's 2
     // (`server_alarm_source_revert`, `server_alarm_gate_recheck`, #480
     // P6b-5a).
     // I8d: offline identity preview (Editor only).
@@ -150,7 +151,7 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // `server_automations_apply`, S10b A3).
     // The person's own display language has 2 (`personal_language_get`,
     // `personal_language_set`, #607 L4b).
-    assert_eq!(listed.len(), 142);
+    assert_eq!(listed.len(), 143);
     // 段階 3 A5: the enrollment code's commands are neither listed nor
     // handled; a shared terminal registers by a pairing only.
     for gone in ["server_register", "server_enrollment_code_issue"] {
@@ -525,13 +526,19 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
             "server_alarm_definitions_apply",
             json!({"fileId": 1, "connectionId": "0190a0b0-0000-7000-8000-000000000001",
                    "hubId": "hub-1", "applied": null, "projectId": "p1", "hash": "h",
-                   "generation": 1}),
+                   "textsHash": "t", "basis": null, "generation": 1}),
         ),
         (
             "server_alarm_definitions_takeover",
             json!({"fileId": 1, "connectionId": "0190a0b0-0000-7000-8000-000000000001",
                    "hubId": "hub-1", "applied": null, "projectId": "p1", "hash": "h",
-                   "generation": 1}),
+                   "textsHash": "t", "basis": null, "generation": 1}),
+        ),
+        (
+            "server_alarm_translations_apply",
+            json!({"fileId": 1, "connectionId": "0190a0b0-0000-7000-8000-000000000001",
+                   "hubId": "hub-1", "revision": 1, "projectId": "p1", "hash": "h",
+                   "textsHash": "t", "basis": null, "generation": 1}),
         ),
         ("server_tagout_reconcile", json!({"note": "照合した"})),
         ("server_tagout_restore", json!({})),

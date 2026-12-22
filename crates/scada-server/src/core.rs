@@ -1740,6 +1740,18 @@ impl Shared {
         Ok(store)
     }
 
+    /// Runs `work` while no alarm setting can be saved (the lock of the
+    /// alarm store): the applied translations are read, compared and
+    /// written in it (#607 L5b). The caller may hold a lock of its own;
+    /// `work` must not take one that waits for this.
+    pub(crate) fn with_alarm_setting_held<T>(
+        &self,
+        work: impl FnOnce(&std::path::Path, ServiceId) -> Result<T, ServerError>,
+    ) -> Result<T, ServerError> {
+        let _store = self.open_alarm_store()?;
+        work(self.profile.dir(), self.profile.service_id())
+    }
+
     fn lock_alarms(&self) -> MutexGuard<'_, AlarmSlot> {
         // Every update is a single assignment.
         self.alarms.lock().unwrap_or_else(|e| e.into_inner())

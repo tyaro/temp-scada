@@ -51,6 +51,11 @@ pub fn definitions_hash(definitions: &[Value]) -> Result<String, CanonicalError>
     Ok(sha256_hex(out.as_bytes()))
 }
 
+/// The hash of any JSON value, made like [`definitions_hash`].
+pub(crate) fn value_hash(value: &Value) -> Result<String, CanonicalError> {
+    Ok(sha256_hex(canonical_json(value)?.as_bytes()))
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     let digest = Sha256::digest(bytes);

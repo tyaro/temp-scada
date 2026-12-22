@@ -7,11 +7,60 @@
 //! delay の上限 600000 ms は `scada-alarm` の `MAX_DELAY_MS` と同じ値を schema に置く。
 //! `scada-alarm` は後で Project の定義を読む側になるので、model から alarm へは依存しない。
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 /// JavaScript の Number.MAX_SAFE_INTEGER（2^53 − 1）。これを超える整数は f64 で正確に持てない。
 const MAX_EXACT_LIMIT: f64 = 9_007_199_254_740_991.0;
+
+/// 1 つの警報の、1 つの言語の訳。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlarmText {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// 写しの condition の id → 言語 → 訳。並びは id と言語の順に決まる。
+pub type AlarmTexts = BTreeMap<String, BTreeMap<String, AlarmText>>;
+
+/// bit の警報の定義から訳を取り出す（docs/design/runtime/alarm-translation.md §3.1）。
+/// 原文のメッセージが無い定義は名前がメッセージを兼ねるので、名前の訳をメッセージにも
+/// 入れる。訳の無い定義は入れない。検査済みの Project の定義を渡すこと。
+pub fn bit_alarm_texts<'a>(definitions: impl IntoIterator<Item = &'a Value>) -> AlarmTexts {
+    let mut texts = AlarmTexts::new();
+    for definition in definitions {
+        let Some(id) = definition["id"].as_str() else {
+            continue;
+        };
+        let mut locales = BTreeMap::<String, AlarmText>::new();
+        for (locale, name) in translations(definition, "nameTranslations") {
+            let text = locales.entry(locale).or_default();
+            if definition.get("message").is_none() {
+                text.message = Some(name.clone());
+            }
+            text.name = Some(name);
+        }
+        for (locale, message) in translations(definition, "messageTranslations") {
+            locales.entry(locale).or_default().message = Some(message);
+        }
+        if !locales.is_empty() {
+            texts.insert(id.to_owned(), locales);
+        }
+    }
+    texts
+}
+
+fn translations(definition: &Value, field: &str) -> Vec<(String, String)> {
+    let map = definition.get(field).and_then(Value::as_object);
+    map.into_iter()
+        .flatten()
+        .filter_map(|(locale, text)| Some((locale.clone(), text.as_str()?.to_owned())))
+        .collect()
+}
 
 pub(crate) fn validate(project: &Value) -> Result<(), String> {
     validate_badges(project)?;
@@ -296,5 +345,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_name_translation_is_the_message_too_only_without_an_own_message() {
+        use super::bit_alarm_texts;
+        use serde_json::json;
+        let definitions = [
+            json!({ "id": "a", "name": "炉", "nameTranslations": { "en": "Furnace" } }),
+            json!({ "id": "b", "name": "弁", "nameTranslations": { "en": "Valve" },
+                    "message": "弁が閉じません" }),
+            json!({ "id": "c", "name": "槽", "message": "満水",
+                    "messageTranslations": { "en": "Full" } }),
+            json!({ "id": "d", "name": "訳なし", "message": "原文だけ" }),
+        ];
+        assert_eq!(
+            serde_json::to_value(bit_alarm_texts(&definitions)).unwrap(),
+            json!({
+                "a": { "en": { "name": "Furnace", "message": "Furnace" } },
+                "b": { "en": { "name": "Valve" } },
+                "c": { "en": { "message": "Full" } },
+            })
+        );
     }
 }

@@ -122,6 +122,12 @@ pub use alarm_server::session::{
     AlarmLogoutRequest, AlarmPassword, MAX_ACK_ITEMS as MAX_ALARM_ACK_ITEMS,
     PERMISSION_ACK as ALARM_PERMISSION_ACK, PERMISSION_DEFINE as ALARM_PERMISSION_DEFINE,
 };
+/// The applied alarm translations (#607 L5b), for the Editor in process.
+pub use alarm_server::texts::{
+    AlarmTranslations, AlarmTranslationsApplied, AlarmTranslationsApply, AlarmTranslationsChecked,
+    AlarmTranslationsCurrent, DefinitionsVersion as AlarmDefinitionsVersion,
+    TextsSource as AlarmTranslationsSource, UNREADABLE as ALARM_TRANSLATIONS_UNREADABLE,
+};
 /// The alarm server's own shapes, carried in [`MirrorEvent`] as they came
 /// (snake_case, #480 P6b-1b).
 pub use alarm_server::wire::{
@@ -168,7 +174,9 @@ pub use hub_read::{
     HubReadFuture, HubReadRequest, HubReader, RestHubReader, HUB_QUERY_TIMEOUT, HUB_WATCH_INTERVAL,
     MAX_HUB_READ_TAGS,
 };
-pub use ids::{AlarmConnectionId, InstanceId, PairingId, RelayId, ServiceId, TagId, TerminalId};
+pub use ids::{
+    AlarmConnectionId, AlarmTextsId, InstanceId, PairingId, RelayId, ServiceId, TagId, TerminalId,
+};
 pub use lan::{LanListen, DEFAULT_LAN_PORT, LAN_LISTEN_FILE};
 pub use launch::{
     load_connection_setting, plan_launch, save_connection_setting, ConnectionMode,

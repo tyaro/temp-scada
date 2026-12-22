@@ -315,7 +315,7 @@ pub(crate) async fn login(
 }
 
 /// `GET /api/auth/identity`: the session's permissions.
-async fn identity(
+pub(super) async fn identity(
     client: &AlarmServerClient,
     token: &AlarmSessionToken,
 ) -> Result<Vec<String>, ServerError> {

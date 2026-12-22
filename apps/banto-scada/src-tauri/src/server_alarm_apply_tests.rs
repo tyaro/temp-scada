@@ -48,7 +48,7 @@ fn project_id(project: &Value) -> String {
 #[test]
 fn only_bit_definitions_are_sent_in_order_as_saved_with_their_rows() {
     let project = project();
-    let picked = pick(&project);
+    let picked = pick(&project, "f".into());
     let sending = picked.sending.expect("a list");
     let all = project["alarms"]["definitions"].as_array().unwrap();
     assert_eq!(sending.project_id, project_id(&project));
@@ -90,21 +90,24 @@ fn no_bit_definition_refuses_the_apply() {
     let mut project = project();
     let threshold = project["alarms"]["definitions"][0].clone();
     project["alarms"]["definitions"] = json!([threshold]);
-    let picked = pick(&project);
+    let picked = pick(&project, "f".into());
     assert_eq!(picked.sending, Err(ApplyRefusal::NoDefinitions));
     assert_eq!(picked.excluded.len(), 1, "the left-out list is still told");
 
     let mut project = project.clone();
     project.as_object_mut().unwrap().remove("alarms");
-    assert_eq!(pick(&project).sending, Err(ApplyRefusal::NoDefinitions));
     assert_eq!(
-        pick(&json!({ "not": "a project" })).sending,
+        pick(&project, "f".into()).sending,
+        Err(ApplyRefusal::NoDefinitions)
+    );
+    assert_eq!(
+        pick(&json!({ "not": "a project" }), "f".into()).sending,
         Err(ApplyRefusal::InvalidProject)
     );
 }
 
 fn sending() -> Sending {
-    pick(&project()).sending.unwrap()
+    pick(&project(), "f".into()).sending.unwrap()
 }
 
 fn basis(sending: &Sending, revision: u64, hash: &str) -> AppliedBasis {
@@ -196,6 +199,7 @@ fn the_status_compares_the_saved_list_with_the_applied_one() {
                 sending: Ok(sending.clone()),
                 excluded: Vec::new(),
             },
+            no_translations(),
         )
     };
     let same = status(applied(&pid, 2, &sending.hash));
@@ -223,43 +227,109 @@ fn the_status_compares_the_saved_list_with_the_applied_one() {
             sending: Err(ApplyRefusal::NoDefinitions),
             excluded: Vec::new(),
         },
+        no_translations(),
     );
     assert_eq!(refused.refusal, Some(ApplyRefusal::NoDefinitions));
     assert_eq!(refused.comparison, None);
 }
 
+fn no_translations() -> AlarmTranslations {
+    AlarmTranslations {
+        basis: None,
+        current: None,
+    }
+}
+
+/// [`sending`] with an English name of its first definition.
+fn translated(name: &str) -> Sending {
+    let mut project = project();
+    project["manifest"]["schemaVersion"] = json!("0.38.0");
+    project["manifest"]["minRuntimeVersion"] = json!("0.38.0");
+    project["localization"] = json!({ "defaultLocale": "ja", "locales": ["ja", "en"] });
+    project["alarms"]["definitions"][1]["nameTranslations"] = json!({ "en": name });
+    pick(&project, "f".into()).sending.expect("a list")
+}
+
+#[test]
+fn the_translations_are_compared_only_for_the_applied_definitions() {
+    let plain = sending();
+    let one = translated("One");
+    assert_eq!(one.hash, plain.hash, "no change of the definitions");
+    assert_ne!(one.texts_hash, plain.texts_hash);
+    assert_eq!((one.texts.len(), one.source.file_hash.as_str()), (1, "f"));
+
+    let pid = plain.project_id.clone();
+    let get = applied(&pid, 2, &plain.hash);
+    let shown = |of: &Sending, revision| AlarmTranslations {
+        basis: Some("id".into()),
+        current: Some(scada_server::AlarmTranslationsCurrent {
+            hub_id: "HUB-1".into(),
+            definitions: AlarmDefinitionsVersion {
+                project_id: of.project_id.clone(),
+                revision,
+                hash: of.hash.clone(),
+            },
+            texts_hash: of.texts_hash.clone(),
+            count: of.texts.len(),
+        }),
+    };
+    let of = |sending: &Sending, get: &AlarmDefinitions, applied| {
+        let status = translations_status(sending, get, applied);
+        (status.comparison, status.showing)
+    };
+    use TranslationsComparison::{Differs, Same, Unreadable, WithDefinitions};
+    assert_eq!(of(&plain, &get, no_translations()), (Same, false));
+    assert_eq!(of(&one, &get, no_translations()), (Differs, false));
+    assert_eq!(of(&one, &get, shown(&one, 2)), (Same, true));
+    assert_eq!(
+        of(&translated("Two"), &get, shown(&one, 2)),
+        (Differs, true)
+    );
+    // Every translation taken out.
+    assert_eq!(of(&plain, &get, shown(&one, 2)), (Differs, true));
+    // Those of an earlier version are not shown.
+    assert_eq!(of(&one, &get, shown(&one, 1)), (Differs, false));
+    assert_eq!(of(&plain, &get, shown(&one, 1)), (Same, false));
+    let unreadable = || AlarmTranslations {
+        basis: Some(ALARM_TRANSLATIONS_UNREADABLE.into()),
+        current: None,
+    };
+    assert_eq!(of(&plain, &get, unreadable()), (Unreadable, false));
+    // The definitions first.
+    for other in [applied(&pid, 2, "old"), applied("another", 2, &plain.hash)] {
+        assert_eq!(of(&one, &other, unreadable()), (WithDefinitions, false));
+    }
+}
+
 #[test]
 fn a_saved_project_changed_since_the_confirmation_is_not_sent() {
-    let picked = pick(&project());
-    let pid = picked.sending.as_ref().unwrap().project_id.clone();
-    let hash = picked.sending.as_ref().unwrap().hash.clone();
-    let outcome = request_of(picked, &pid, "the-hash-shown", id(1), "hub-1", None, false);
-    assert!(matches!(
-        outcome,
-        Err(Skip::Refused(ApplyRefusal::ProjectChanged))
-    ));
-    // Another Project with the same definitions (#549 Codex): the hash
-    // alone does not tell it, the confirmed Project id does.
-    for takeover in [false, true] {
-        let outcome = request_of(
-            pick(&project()),
-            "another",
-            &hash,
-            id(1),
-            "hub-1",
-            None,
-            takeover,
+    let now = translated("One");
+    let picked = || Picked {
+        sending: Ok(now.clone()),
+        excluded: Vec::new(),
+    };
+    let (pid, hash, texts) = (&*now.project_id, &*now.hash, &*now.texts_hash);
+    // Another Project with the same definitions (#549 Codex), other
+    // definitions, other translations: no one of the three tells the rest.
+    for (pid, hash, texts) in [
+        ("another", hash, texts),
+        (pid, "the-hash-shown", texts),
+        (pid, hash, "the-texts-shown"),
+    ] {
+        assert_eq!(
+            confirmed(picked(), pid, hash, texts),
+            Err(ApplyRefusal::ProjectChanged)
         );
-        assert!(matches!(
-            outcome,
-            Err(Skip::Refused(ApplyRefusal::ProjectChanged))
-        ));
     }
-    let picked = pick(&project());
-    match request_of(picked, &pid, &hash, id(1), "hub-1", None, false) {
+    let sending = confirmed(picked(), pid, hash, texts).expect("confirmed");
+    match request_of(&sending, id(1), "hub-1", None, false) {
         Ok(Request::Put(put)) => {
             assert_eq!((put.revision, put.connection_id), (1, id(1)));
             assert_eq!(put.definitions.len(), 2);
+            assert!(put
+                .definitions
+                .iter()
+                .all(|d| d.get("nameTranslations").is_none()));
         }
         _ => panic!("a PUT"),
     }
@@ -320,6 +390,33 @@ fn an_apply_needs_the_shown_session_with_alarm_define() {
 }
 
 #[test]
+fn the_session_is_asked_again_right_before_the_translations_are_stored() {
+    let now = Instant::now();
+    let token = AlarmSessionToken::new("tok-apply").unwrap();
+    let mut holder = SessionHolder::default();
+    let ticket = holder.begin_login();
+    holder.set(ticket, login(id(1), true), now).unwrap();
+    assert!(holder.still_defines(id(1), ticket, &token, now).is_ok());
+    let code = |holder: &SessionHolder, now| {
+        holder
+            .still_defines(id(1), ticket, &token, now)
+            .unwrap_err()
+            .code
+    };
+    // Lapsed while the server was waited for; asking did not prolong it.
+    let at = holder.lapses_at().unwrap();
+    assert_eq!(code(&holder, at), ErrorCode::AlarmSessionExpired);
+    assert_eq!(holder.lapses_at(), Some(at));
+    // The same person logged in again, even with the same token.
+    let again = holder.begin_login();
+    holder.set(again, login(id(1), true), now).unwrap();
+    assert_eq!(code(&holder, now), ErrorCode::AlarmSessionChanged);
+    // Logged out.
+    holder.take();
+    assert_eq!(code(&holder, now), ErrorCode::AlarmSessionExpired);
+}
+
+#[test]
 fn the_answers_keep_the_wire_shape_the_webview_reads() {
     // Mirrored by alarm-definitions-apply.test.ts.
     assert_eq!(
@@ -330,8 +427,23 @@ fn the_answers_keep_the_wire_shape_the_webview_reads() {
         json!({ "status": "refused", "reason": "noDefinitions" })
     );
     assert_eq!(
-        serde_json::to_value(ApplyOutcome::AlreadyApplied).unwrap(),
-        json!({ "status": "alreadyApplied" })
+        serde_json::to_value(ApplyOutcome::AlreadyApplied {
+            translations: TranslationsOutcome::Failed {
+                error: ServerError::new(ErrorCode::AlarmTranslationsChanged, "x")
+            }
+        })
+        .unwrap(),
+        json!({ "status": "alreadyApplied", "translations": {
+            "status": "failed",
+            "error": { "code": "alarm_translations_changed", "message": "x" }
+        } })
+    );
+    assert_eq!(
+        serde_json::to_value(TranslationsApplyOutcome::Refused {
+            reason: ApplyRefusal::ProjectChanged
+        })
+        .unwrap(),
+        json!({ "status": "refused", "reason": "projectChanged" })
     );
     let sending = sending();
     let status = status_of(
@@ -340,6 +452,7 @@ fn the_answers_keep_the_wire_shape_the_webview_reads() {
             sending: Ok(sending.clone()),
             excluded: Vec::new(),
         },
+        no_translations(),
     );
     let wire = serde_json::to_value(&status).unwrap();
     assert_eq!(wire["comparison"], json!("otherProject"));
@@ -348,4 +461,10 @@ fn the_answers_keep_the_wire_shape_the_webview_reads() {
     assert_eq!(wire["definitions"]["state"]["projectId"], json!("another"));
     assert_eq!(wire["sending"]["indexes"], json!([1, 2]));
     assert_eq!(wire["revision"], Value::Null);
+    assert_eq!(
+        wire["translations"],
+        json!({ "comparison": "withDefinitions", "basis": null,
+                "textsHash": sending.texts_hash, "count": 0, "showing": false })
+    );
+    assert!(wire["sending"].get("texts").is_none());
 }

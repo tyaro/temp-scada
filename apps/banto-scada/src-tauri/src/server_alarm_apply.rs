@@ -23,17 +23,26 @@
 //!   `alarm.define` ([`SessionHolder::for_define`]). Sent once. Without an
 //!   answer the definitions are read again: "applied" only if the Project,
 //!   revision and hash are the ones sent.
+//! - The translations (#607 L5b, `docs/design/runtime/alarm-translation.md`
+//!   §4) come from the same saved Project and are stored by the server,
+//!   never sent to the alarm server: after the definitions are known to be
+//!   applied, or alone ([`server_alarm_translations_apply`]). They are
+//!   stored holding the session, asked again right before the write, so a
+//!   logout or another login before it stores nothing.
 
 use std::path::Path;
 use std::time::Instant;
 
-use scada_host::alarm_project::project_document;
+use scada_host::alarm_project::{file_hash, project_document};
 use scada_host::project_file::FILE_LIMIT;
+use scada_model::alarms::AlarmTexts;
 use scada_model::Project;
 use scada_server::{
     alarm_sending_list, AlarmApplyPrecondition, AlarmConnectionId, AlarmDefinitions,
     AlarmDefinitionsApplied, AlarmDefinitionsPut, AlarmDefinitionsState, AlarmDefinitionsTakeover,
-    AlarmExcludedDefinition, AlarmSendingError, ErrorCode, ServerError,
+    AlarmDefinitionsVersion, AlarmExcludedDefinition, AlarmSendingError, AlarmSessionToken,
+    AlarmTranslations, AlarmTranslationsApply, AlarmTranslationsSource, ErrorCode, ServerError,
+    TerminalClient, ALARM_TRANSLATIONS_UNREADABLE,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -55,6 +64,14 @@ pub struct Sending {
     pub indexes: Vec<usize>,
     /// RFC 8785 SHA-256 of `definitions`.
     pub hash: String,
+    /// The translations of `definitions`; the screen gets their hash and
+    /// number ([`TranslationsStatus`]).
+    #[serde(skip)]
+    pub texts: AlarmTexts,
+    #[serde(skip)]
+    pub texts_hash: String,
+    #[serde(skip)]
+    pub source: AlarmTranslationsSource,
 }
 
 /// Why the saved Project gives no list to apply.
@@ -85,10 +102,17 @@ pub struct Picked {
     pub excluded: Vec<AlarmExcludedDefinition>,
 }
 
-/// Picks the list from a saved Project document.
-pub fn pick(document: &Value) -> Picked {
-    let project_id = match Project::from_json(&document.to_string()) {
-        Ok(project) => project.id().to_owned(),
+/// Picks the list from a saved Project document, read from a file of
+/// `file_hash`.
+pub fn pick(document: &Value, file_hash: String) -> Picked {
+    let (project_id, source) = match Project::from_json(&document.to_string()) {
+        Ok(project) => (
+            project.id().to_owned(),
+            AlarmTranslationsSource {
+                project_revision: project.revision(),
+                file_hash,
+            },
+        ),
         Err(_) => {
             return Picked {
                 sending: Err(ApplyRefusal::InvalidProject),
@@ -108,6 +132,9 @@ pub fn pick(document: &Value) -> Picked {
                 definitions: list.definitions,
                 indexes: list.indexes,
                 hash: list.hash,
+                texts: list.texts,
+                texts_hash: list.texts_hash,
+                source,
             }),
             excluded: list.excluded,
         },
@@ -140,7 +167,7 @@ pub fn pick_file(path: &Path) -> Picked {
         return refused(ApplyRefusal::InvalidProject);
     };
     match project_document(path, &bytes) {
-        Ok(document) => pick(&document),
+        Ok(document) => pick(&document, file_hash(&bytes)),
         Err(_) => refused(ApplyRefusal::InvalidProject),
     }
 }
@@ -257,6 +284,74 @@ pub fn is_sent(
         if v.project_id == project_id && v.revision == revision && v.hash == hash)
 }
 
+/// How the saved Project's translations stand against the applied ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TranslationsComparison {
+    /// The alarms already show these (or none and there are none).
+    Same,
+    /// The definitions are applied, other translations are shown.
+    Differs,
+    /// The definitions are not applied: their apply takes these along.
+    WithDefinitions,
+    /// The applied translations cannot be read (the originals are shown).
+    Unreadable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslationsStatus {
+    pub comparison: TranslationsComparison,
+    /// Given back with an apply: the applied set's id, `unreadable`, or
+    /// null.
+    pub basis: Option<String>,
+    /// The hash of the saved Project's translations and their number.
+    pub texts_hash: String,
+    pub count: usize,
+    /// Whether the alarms of the applied definitions show a translation.
+    pub showing: bool,
+}
+
+pub fn translations_status(
+    sending: &Sending,
+    definitions: &AlarmDefinitions,
+    applied: AlarmTranslations,
+) -> TranslationsStatus {
+    let shown = match &definitions.state {
+        AlarmDefinitionsState::Applied(v) => applied.current.filter(|current| {
+            current.is_for(
+                &definitions.hub_id,
+                &AlarmDefinitionsVersion {
+                    project_id: v.project_id.clone(),
+                    revision: v.revision,
+                    hash: v.hash.clone(),
+                },
+            )
+        }),
+        _ => None,
+    };
+    let same = match &shown {
+        Some(shown) => shown.texts_hash == sending.texts_hash,
+        None => sending.texts.is_empty(),
+    };
+    let comparison = if compare(sending, &definitions.state) != Comparison::Same {
+        TranslationsComparison::WithDefinitions
+    } else if applied.basis.as_deref() == Some(ALARM_TRANSLATIONS_UNREADABLE) {
+        TranslationsComparison::Unreadable
+    } else if same {
+        TranslationsComparison::Same
+    } else {
+        TranslationsComparison::Differs
+    };
+    TranslationsStatus {
+        comparison,
+        basis: applied.basis,
+        texts_hash: sending.texts_hash.clone(),
+        count: sending.texts.len(),
+        showing: shown.is_some_and(|shown| shown.count > 0),
+    }
+}
+
 /// The screen's view of the alarm server's definitions against the saved
 /// Project.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -273,6 +368,21 @@ pub struct ApplyStatus {
     /// The revision an apply would send (none when nothing would be sent
     /// or the takeover is the way, which sends 1).
     pub revision: Option<u64>,
+    /// The translations (none without a list).
+    pub translations: Option<TranslationsStatus>,
+}
+
+/// What became of the translations. The definitions' result stands either
+/// way.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum TranslationsOutcome {
+    Applied,
+    /// The same ones were already shown: nothing was stored.
+    Unchanged,
+    Failed {
+        error: ServerError,
+    },
 }
 
 /// What an apply or takeover came to.
@@ -280,12 +390,18 @@ pub struct ApplyStatus {
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum ApplyOutcome {
     /// The alarm server's 200 (`unchanged` inside).
-    Applied { answer: AlarmDefinitionsApplied },
+    Applied {
+        answer: AlarmDefinitionsApplied,
+        translations: TranslationsOutcome,
+    },
     /// The same version is applied: nothing was sent.
-    AlreadyApplied,
+    AlreadyApplied { translations: TranslationsOutcome },
     /// No answer came, but the definitions read again are the version
     /// sent.
-    AppliedWithoutAnswer { definitions: AlarmDefinitions },
+    AppliedWithoutAnswer {
+        definitions: AlarmDefinitions,
+        translations: TranslationsOutcome,
+    },
     /// No answer came and the definitions read again are not the version
     /// sent (or could not be read): not applied as far as known; the
     /// operator presses again.
@@ -310,12 +426,11 @@ pub async fn server_alarm_definitions_status(
     file_id: u64,
 ) -> Result<ApplyStatus, Guarded<ServerError>> {
     mode.require_editor()?;
-    let definitions = server
-        .client()
-        .await
-        .map_err(Guarded::Inner)?
-        .alarm_definitions()
-        .await
+    let client = server.client().await.map_err(Guarded::Inner)?;
+    let definitions = client.alarm_definitions().await.map_err(Guarded::Inner)?;
+    let translations = client
+        .embedded()
+        .and_then(|client| client.alarm_translations())
         .map_err(Guarded::Inner)?;
     let picked = match file_path(&files, file_id) {
         Some(path) => pick_file(&path),
@@ -324,10 +439,14 @@ pub async fn server_alarm_definitions_status(
             excluded: Vec::new(),
         },
     };
-    Ok(status_of(definitions, picked))
+    Ok(status_of(definitions, picked, translations))
 }
 
-pub fn status_of(definitions: AlarmDefinitions, picked: Picked) -> ApplyStatus {
+pub fn status_of(
+    definitions: AlarmDefinitions,
+    picked: Picked,
+    applied: AlarmTranslations,
+) -> ApplyStatus {
     let (sending, refusal) = match picked.sending {
         Ok(sending) => (Some(sending), None),
         Err(reason) => (None, Some(reason)),
@@ -349,7 +468,11 @@ pub fn status_of(definitions: AlarmDefinitions, picked: Picked) -> ApplyStatus {
             _ => None,
         }
     });
+    let translations = sending
+        .as_ref()
+        .map(|s| translations_status(s, &definitions, applied));
     ApplyStatus {
+        translations,
         definitions,
         sending,
         refusal,
@@ -371,153 +494,277 @@ enum Skip {
     Refused(ApplyRefusal),
 }
 
-impl From<Skip> for ApplyOutcome {
-    fn from(skip: Skip) -> Self {
-        match skip {
-            Skip::AlreadyApplied => Self::AlreadyApplied,
-            Skip::Refused(reason) => Self::Refused { reason },
-        }
-    }
-}
-
-/// The checks before sending: the saved Project and its list are still the
-/// confirmed ones (`project_id`, `hash`: the hash covers the definitions
-/// only, #549 Codex), and the plan sends something.
-fn request_of(
+/// The saved Project's list, still the one the screen confirmed: its
+/// Project, definitions and translations (each hash covers only its own,
+/// #549 Codex).
+fn confirmed(
     picked: Picked,
     project_id: &str,
     hash: &str,
+    texts_hash: &str,
+) -> Result<Sending, ApplyRefusal> {
+    let sending = picked.sending?;
+    if sending.project_id != project_id || sending.hash != hash || sending.texts_hash != texts_hash
+    {
+        return Err(ApplyRefusal::ProjectChanged);
+    }
+    Ok(sending)
+}
+
+/// What the plan sends of a confirmed list.
+fn request_of(
+    sending: &Sending,
     connection_id: AlarmConnectionId,
     hub_id: &str,
     applied: Option<&AppliedBasis>,
     takeover: bool,
 ) -> Result<Request, Skip> {
-    let refused = Skip::Refused;
-    let sending = picked.sending.map_err(refused)?;
-    if sending.project_id != project_id || sending.hash != hash {
-        return Err(refused(ApplyRefusal::ProjectChanged));
-    }
     if takeover {
-        return plan_takeover(&sending, applied, connection_id, hub_id)
+        return plan_takeover(sending, applied, connection_id, hub_id)
             .map(Request::Takeover)
-            .map_err(refused);
+            .map_err(Skip::Refused);
     }
-    match plan_put(&sending, applied) {
+    match plan_put(sending, applied) {
         PutPlan::Send {
             revision,
             precondition,
         } => Ok(Request::Put(AlarmDefinitionsPut {
             connection_id,
             hub_id: hub_id.to_owned(),
-            project_id: sending.project_id,
+            project_id: sending.project_id.clone(),
             revision,
-            hash: sending.hash,
-            definitions: sending.definitions,
+            hash: sending.hash.clone(),
+            definitions: sending.definitions.clone(),
             precondition,
         })),
         PutPlan::AlreadyApplied => Err(Skip::AlreadyApplied),
-        PutPlan::Refused(reason) => Err(refused(reason)),
+        PutPlan::Refused(reason) => Err(Skip::Refused(reason)),
     }
 }
 
-// Each host state is a separate Tauri state argument.
-#[allow(clippy::too_many_arguments)]
-async fn apply<R: Runtime>(
-    app: AppHandle<R>,
-    mode: State<'_, AppMode>,
-    files: State<'_, ProjectFileState>,
-    server: State<'_, ServerHost>,
-    session: State<'_, ServerAlarmSessionState>,
-    file_id: u64,
+/// The session the screen showed, for one apply.
+fn define_token<R: Runtime>(
+    app: &AppHandle<R>,
+    session: &ServerAlarmSessionState,
     connection_id: AlarmConnectionId,
-    hub_id: String,
-    applied: Option<AppliedBasis>,
-    project_id: String,
-    hash: String,
     generation: u64,
-    takeover: bool,
-) -> Result<ApplyOutcome, Guarded<ServerError>> {
-    mode.require_editor()?;
-    let picked = match file_path(&files, file_id) {
-        Some(path) => pick_file(&path),
-        None => {
-            return Ok(ApplyOutcome::Refused {
-                reason: ApplyRefusal::UnknownFile,
-            })
-        }
-    };
-    let request = match request_of(
-        picked,
-        &project_id,
-        &hash,
-        connection_id,
-        &hub_id,
-        applied.as_ref(),
-        takeover,
-    ) {
-        Ok(request) => request,
-        Err(skip) => return Ok(skip.into()),
-    };
-    if end_lapsed(&app, &session) {
-        return Err(Guarded::Inner(no_session()));
+) -> Result<AlarmSessionToken, ServerError> {
+    if end_lapsed(app, session) {
+        return Err(no_session());
     }
     let token = session
         .lock()
         .for_define(connection_id, generation, Instant::now());
-    let token = match token {
-        Ok(token) => token,
+    if token.is_err() {
+        changed(app, session);
+    }
+    token
+}
+
+/// Drops the session the alarm server no longer knows.
+fn drop_refused<R: Runtime>(
+    app: &AppHandle<R>,
+    session: &ServerAlarmSessionState,
+    token: &AlarmSessionToken,
+    error: &ServerError,
+) {
+    if matches!(
+        error.code,
+        ErrorCode::AlarmSessionExpired | ErrorCode::AlarmConnectionChanged
+    ) && session.lock().drop_if(token)
+    {
+        changed(app, session);
+    }
+}
+
+/// Stores the translations of `sending` for the applied `revision` (design
+/// §4.2): the server asks the alarm server first, then writes while the
+/// session is held here.
+#[allow(clippy::too_many_arguments)]
+async fn store_translations<R: Runtime>(
+    app: &AppHandle<R>,
+    session: &ServerAlarmSessionState,
+    client: &TerminalClient,
+    token: &AlarmSessionToken,
+    generation: u64,
+    connection_id: AlarmConnectionId,
+    hub_id: &str,
+    sending: Sending,
+    revision: u64,
+    basis: Option<String>,
+) -> Result<TranslationsOutcome, ServerError> {
+    let client = client.embedded()?;
+    // A plant without translations asks for nothing more.
+    if sending.texts.is_empty() && basis.is_none() && client.alarm_translations()?.basis.is_none() {
+        return Ok(TranslationsOutcome::Unchanged);
+    }
+    let request = AlarmTranslationsApply {
+        connection_id,
+        hub_id: hub_id.to_owned(),
+        definitions: AlarmDefinitionsVersion {
+            project_id: sending.project_id,
+            revision,
+            hash: sending.hash,
+        },
+        source: sending.source,
+        texts: sending.texts,
+        texts_hash: sending.texts_hash,
+        basis,
+    };
+    let stored = match client.alarm_translations_check(request, token).await {
+        Ok(checked) => {
+            let holder = session.lock();
+            client.alarm_translations_commit(checked, || {
+                holder.still_defines(connection_id, generation, token, Instant::now())
+            })
+        }
+        Err(error) => Err(error),
+    };
+    match stored {
+        Ok(applied) if applied.unchanged => Ok(TranslationsOutcome::Unchanged),
+        Ok(_) => Ok(TranslationsOutcome::Applied),
         Err(error) => {
-            changed(&app, &session);
-            return Err(Guarded::Inner(error));
+            drop_refused(app, session, token, &error);
+            Err(error)
+        }
+    }
+}
+
+impl From<Result<TranslationsOutcome, ServerError>> for TranslationsOutcome {
+    fn from(result: Result<TranslationsOutcome, ServerError>) -> Self {
+        result.unwrap_or_else(|error| Self::Failed { error })
+    }
+}
+
+/// What the screen confirmed for one apply.
+struct Confirmed {
+    file_id: u64,
+    connection_id: AlarmConnectionId,
+    hub_id: String,
+    project_id: String,
+    hash: String,
+    texts_hash: String,
+    basis: Option<String>,
+    generation: u64,
+}
+
+impl Confirmed {
+    fn sending(&self, files: &ProjectFileState) -> Result<Sending, ApplyRefusal> {
+        let path = file_path(files, self.file_id).ok_or(ApplyRefusal::UnknownFile)?;
+        confirmed(
+            pick_file(&path),
+            &self.project_id,
+            &self.hash,
+            &self.texts_hash,
+        )
+    }
+}
+
+async fn apply<R: Runtime>(
+    app: AppHandle<R>,
+    files: &ProjectFileState,
+    server: &ServerHost,
+    session: &ServerAlarmSessionState,
+    shown: Confirmed,
+    applied: Option<AppliedBasis>,
+    takeover: bool,
+) -> Result<ApplyOutcome, ServerError> {
+    let sending = match shown.sending(files) {
+        Ok(sending) => sending,
+        Err(reason) => return Ok(ApplyOutcome::Refused { reason }),
+    };
+    let (connection_id, hub_id) = (shown.connection_id, shown.hub_id.as_str());
+    let request = match request_of(&sending, connection_id, hub_id, applied.as_ref(), takeover) {
+        Ok(request) => Some(request),
+        Err(Skip::AlreadyApplied) => None,
+        Err(Skip::Refused(reason)) => return Ok(ApplyOutcome::Refused { reason }),
+    };
+    let token = define_token(&app, session, connection_id, shown.generation)?;
+    let client = server.client().await?;
+    let translate = |revision| {
+        let (sending, basis) = (sending.clone(), shown.basis.clone());
+        let (app, client, token) = (&app, &client, &token);
+        async move {
+            store_translations(
+                app,
+                session,
+                client,
+                token,
+                shown.generation,
+                connection_id,
+                hub_id,
+                sending,
+                revision,
+                basis,
+            )
+            .await
+            .into()
         }
     };
-    let client = server.client().await.map_err(Guarded::Inner)?;
-    let (answer, sent) = match &request {
+    let Some(request) = request else {
+        // `plan_put` compared with the version the screen showed.
+        let revision = applied.map_or(0, |basis| basis.revision);
+        return Ok(ApplyOutcome::AlreadyApplied {
+            translations: translate(revision).await,
+        });
+    };
+    let (answer, revision) = match &request {
         Request::Put(put) => (
             client.alarm_definitions_put(put, &token).await,
-            (
-                put.connection_id,
-                &put.hub_id,
-                &put.project_id,
-                put.revision,
-                &put.hash,
-            ),
+            put.revision,
         ),
         Request::Takeover(over) => (
             client.alarm_definitions_takeover(over, &token).await,
-            (
-                over.connection_id,
-                &over.hub_id,
-                &over.project_id,
-                over.revision,
-                &over.hash,
-            ),
+            over.revision,
         ),
     };
     // Sent: the provisional Engine's gate reads what is applied now
     // (#480 P6b-5a, a pending switch ends at ③).
     crate::alarm_gate::request_check(&app);
     match answer {
-        Ok(answer) => Ok(ApplyOutcome::Applied { answer }),
+        Ok(answer) => {
+            let version = &answer.applied;
+            let translations =
+                if version.project_id == sending.project_id && version.hash == sending.hash {
+                    translate(version.revision).await
+                } else {
+                    TranslationsOutcome::Failed {
+                        error: ServerError::new(
+                            ErrorCode::AlarmDefinitionsChanged,
+                            "the alarm server answered with other definitions than were sent",
+                        ),
+                    }
+                };
+            Ok(ApplyOutcome::Applied {
+                answer,
+                translations,
+            })
+        }
         Err(error) if error.code == ErrorCode::AlarmUncertain => {
             // Never sent again: read what is applied now.
             let read = client.alarm_definitions().await.ok();
             Ok(match read {
-                Some(read) if is_sent(&read, sent.0, sent.1, sent.2, sent.3, sent.4) => {
-                    ApplyOutcome::AppliedWithoutAnswer { definitions: read }
+                Some(read)
+                    if is_sent(
+                        &read,
+                        connection_id,
+                        hub_id,
+                        &sending.project_id,
+                        revision,
+                        &sending.hash,
+                    ) =>
+                {
+                    ApplyOutcome::AppliedWithoutAnswer {
+                        definitions: read,
+                        translations: translate(revision).await,
+                    }
                 }
                 read => ApplyOutcome::NotAppliedWithoutAnswer { definitions: read },
             })
         }
         Err(error) => {
-            if matches!(
-                error.code,
-                ErrorCode::AlarmSessionExpired | ErrorCode::AlarmConnectionChanged
-            ) && session.lock().drop_if(&token)
-            {
-                changed(&app, &session);
-            }
-            Err(Guarded::Inner(error))
+            drop_refused(&app, session, &token, &error);
+            Err(error)
         }
     }
 }
@@ -540,24 +787,31 @@ pub async fn server_alarm_definitions_apply<R: Runtime>(
     applied: Option<AppliedBasis>,
     project_id: String,
     hash: String,
+    texts_hash: String,
+    basis: Option<String>,
     generation: u64,
 ) -> Result<ApplyOutcome, Guarded<ServerError>> {
+    mode.require_editor()?;
     apply(
         app,
-        mode,
-        files,
-        server,
-        session,
-        file_id,
-        connection_id,
-        hub_id,
+        &files,
+        &server,
+        &session,
+        Confirmed {
+            file_id,
+            connection_id,
+            hub_id,
+            project_id,
+            hash,
+            texts_hash,
+            basis,
+            generation,
+        },
         applied,
-        project_id,
-        hash,
-        generation,
         false,
     )
     .await
+    .map_err(Guarded::Inner)
 }
 
 /// The takeover of another Project's applied version by the saved
@@ -577,24 +831,103 @@ pub async fn server_alarm_definitions_takeover<R: Runtime>(
     applied: Option<AppliedBasis>,
     project_id: String,
     hash: String,
+    texts_hash: String,
+    basis: Option<String>,
     generation: u64,
 ) -> Result<ApplyOutcome, Guarded<ServerError>> {
+    mode.require_editor()?;
     apply(
         app,
-        mode,
-        files,
-        server,
-        session,
-        file_id,
-        connection_id,
-        hub_id,
+        &files,
+        &server,
+        &session,
+        Confirmed {
+            file_id,
+            connection_id,
+            hub_id,
+            project_id,
+            hash,
+            texts_hash,
+            basis,
+            generation,
+        },
         applied,
-        project_id,
-        hash,
-        generation,
         true,
     )
     .await
+    .map_err(Guarded::Inner)
+}
+
+/// What an apply of the translations alone came to.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum TranslationsApplyOutcome {
+    Applied,
+    Unchanged,
+    /// Refused here; nothing was stored.
+    Refused {
+        reason: ApplyRefusal,
+    },
+}
+
+/// Applies the saved Project's translations alone, for the applied
+/// definitions the screen showed (`revision`, `hash`). Nothing is sent to
+/// the alarm server but the reads of the permission and the definitions.
+#[tauri::command]
+// Each host state is a separate Tauri state argument.
+#[allow(clippy::too_many_arguments)]
+pub async fn server_alarm_translations_apply<R: Runtime>(
+    app: AppHandle<R>,
+    mode: State<'_, AppMode>,
+    files: State<'_, ProjectFileState>,
+    server: State<'_, ServerHost>,
+    session: State<'_, ServerAlarmSessionState>,
+    file_id: u64,
+    connection_id: AlarmConnectionId,
+    hub_id: String,
+    revision: u64,
+    project_id: String,
+    hash: String,
+    texts_hash: String,
+    basis: Option<String>,
+    generation: u64,
+) -> Result<TranslationsApplyOutcome, Guarded<ServerError>> {
+    mode.require_editor()?;
+    let shown = Confirmed {
+        file_id,
+        connection_id,
+        hub_id,
+        project_id,
+        hash,
+        texts_hash,
+        basis,
+        generation,
+    };
+    let sending = match shown.sending(&files) {
+        Ok(sending) => sending,
+        Err(reason) => return Ok(TranslationsApplyOutcome::Refused { reason }),
+    };
+    let token = define_token(&app, &session, connection_id, generation).map_err(Guarded::Inner)?;
+    let client = server.client().await.map_err(Guarded::Inner)?;
+    let outcome = store_translations(
+        &app,
+        &session,
+        &client,
+        &token,
+        generation,
+        connection_id,
+        &shown.hub_id,
+        sending,
+        revision,
+        shown.basis.clone(),
+    )
+    .await
+    .map_err(Guarded::Inner)?;
+    match outcome {
+        TranslationsOutcome::Applied => Ok(TranslationsApplyOutcome::Applied),
+        TranslationsOutcome::Unchanged => Ok(TranslationsApplyOutcome::Unchanged),
+        TranslationsOutcome::Failed { error } => Err(Guarded::Inner(error)),
+    }
 }
 
 #[cfg(test)]

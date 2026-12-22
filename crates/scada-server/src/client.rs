@@ -19,6 +19,10 @@ use crate::alarm_server::session::{
     self as alarm_session, AlarmAckAnswer, AlarmAckRequest, AlarmLoggedOut, AlarmLogin,
     AlarmLoginRequest, AlarmLogoutRequest,
 };
+use crate::alarm_server::texts::{
+    self as alarm_texts, AlarmTranslations, AlarmTranslationsApplied, AlarmTranslationsApply,
+    AlarmTranslationsChecked,
+};
 use crate::api::{ServerEvent, StatusResponse};
 use crate::core::{Shared, Subscription};
 use crate::error::{ErrorBody, ErrorCode, ServerError};
@@ -379,6 +383,35 @@ impl InProcessClient {
     ) -> Result<AlarmDefinitionsApplied, ServerError> {
         let request = through_wire(request)?;
         wire_result(alarm_apply::takeover(&self.shared, token, &request).await)
+    }
+
+    /// The applied alarm translations (#607 L5b), for the Editor's
+    /// comparison. In process only.
+    pub fn alarm_translations(&self) -> Result<AlarmTranslations, ServerError> {
+        alarm_texts::current(&self.shared)
+    }
+
+    /// The part of a translations apply that waits: asks the alarm server
+    /// for the person's permission and the applied definitions. Nothing is
+    /// stored; [`Self::alarm_translations_commit`] does that.
+    pub async fn alarm_translations_check(
+        &self,
+        request: AlarmTranslationsApply,
+        token: &AlarmSessionToken,
+    ) -> Result<AlarmTranslationsChecked, ServerError> {
+        alarm_texts::check(&self.shared, request, token).await
+    }
+
+    /// Stores checked translations without waiting for the network.
+    /// `still_allowed` is asked last, right before the write and with the
+    /// server's setting held: the host answers for its session there, under
+    /// its own lock taken before this call.
+    pub fn alarm_translations_commit(
+        &self,
+        checked: AlarmTranslationsChecked,
+        still_allowed: impl FnOnce() -> Result<(), ServerError>,
+    ) -> Result<AlarmTranslationsApplied, ServerError> {
+        alarm_texts::commit(&self.shared, checked, still_allowed)
     }
 }
 

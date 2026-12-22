@@ -14,6 +14,9 @@
     alarmApplyRefusalText,
     alarmComparisonText,
     alarmExcludedText,
+    alarmTranslationsOutcomeMessage,
+    alarmTranslationsShownText,
+    alarmTranslationsText,
     type AlarmApplyDiff,
     type AlarmApplyMessage,
   } from "../alarm-definitions-apply-view";
@@ -30,6 +33,7 @@
    * 定義の作業タブの「警報サーバー」の節（#480 P6b-4b、警報サーバー接続の設計 §4）。
    * 保存済みの Project（`fileId`）の送る列と、server 経由の適用済みの版を比べて出し、
    * ログイン・差分の確認の後に、画面が見た `GET` で 1 回だけ適用する。送り直さない。
+   * 訳（#607 L5b）は定義と一緒に、定義が適用済みなら訳だけを適用する。
    */
   let {
     port,
@@ -69,8 +73,11 @@
   let message = $state.raw<AlarmApplyMessage | null>(null);
   let applying = $state(false);
 
-  /** 状態を読み直す。待つ間に読み先が変わるか、後の読み直しが始まったら捨てる。 */
-  async function read() {
+  /**
+   * 状態を読み直す。待つ間に読み先が変わるか、後の読み直しが始まったら捨てる。
+   * 読んだ状態を出したら true。
+   */
+  async function read(): Promise<boolean> {
     const file = fileId;
     const seq = ++readSeq;
     if (file === null) {
@@ -78,12 +85,12 @@
       statusFile = null;
       statusIssue = null;
       reading = false;
-      return;
+      return false;
     }
     reading = true;
     try {
       const next = await port.status(file);
-      if (seq !== readSeq || file !== fileId) return;
+      if (seq !== readSeq || file !== fileId) return false;
       if (
         confirm &&
         (confirm.status.definitions.connectionId !==
@@ -101,11 +108,13 @@
       status = next;
       statusFile = file;
       statusIssue = null;
+      return true;
     } catch (error) {
-      if (seq !== readSeq || file !== fileId) return;
+      if (seq !== readSeq || file !== fileId) return false;
       status = null;
       statusFile = file;
       statusIssue = alarmApplyErrorCodeText(alarmErrorCode(error));
+      return false;
     } finally {
       if (seq === readSeq) reading = false;
     }
@@ -169,17 +178,28 @@
     void read();
   }
 
+  const translations = $derived(
+    status && statusFile === fileId ? status.translations : null,
+  );
+  /** 訳だけを適用できる（定義は適用済みと同じ）。 */
+  const translationsPending = $derived(
+    translations?.comparison === "differs" ||
+      translations?.comparison === "unreadable",
+  );
+
   /** 差分の確認（§4）。押したときの状態・ログインを持つ。 */
   let confirm = $state.raw<{
     status: AlarmApplyStatus;
     file: number;
     generation: number;
-    takeover: boolean;
+    kind: "definitions" | "takeover" | "translations";
     diff: AlarmApplyDiff;
   } | null>(null);
 
-  function press() {
-    if (blocked || applying || !status || fileId === null) return;
+  function press(translationsOnly = false) {
+    if (applying || !status || fileId === null) return;
+    if (translationsOnly ? !translationsPending || provisional : blocked)
+      return;
     message = null;
     const connection = status.definitions.connectionId;
     if (!session || session.connectionId !== connection) {
@@ -199,7 +219,11 @@
       status,
       file: fileId,
       generation: session.generation,
-      takeover,
+      kind: translationsOnly
+        ? "translations"
+        : takeover
+          ? "takeover"
+          : "definitions",
       diff: alarmApplyDiffOf(status),
     };
   }
@@ -220,7 +244,8 @@
       return;
     }
     const sending = pending.status.sending;
-    if (!sending) return;
+    const texts = pending.status.translations;
+    if (!sending || !texts) return;
     const shown = pending.status.definitions;
     // 応答を待つ間に、表示している読み先・接続・Hub が替わったら、結果を出さない。
     const stillShown = () =>
@@ -237,19 +262,30 @@
       definitions: shown,
       projectId: sending.projectId,
       hash: sending.hash,
+      textsHash: texts.textsHash,
+      basis: texts.basis,
       generation: pending.generation,
     };
     let next: AlarmApplyMessage;
     try {
-      const outcome: AlarmApplyOutcome = pending.takeover
-        ? await port.takeover(request)
-        : await port.apply(request);
-      next = alarmApplyOutcomeMessage(outcome, {
-        connectionId: shown.connectionId,
-        hubId: shown.hubId,
-      });
+      if (pending.kind === "translations") {
+        next = alarmTranslationsOutcomeMessage(
+          await port.applyTranslations(request),
+        );
+      } else {
+        const outcome: AlarmApplyOutcome =
+          pending.kind === "takeover"
+            ? await port.takeover(request)
+            : await port.apply(request);
+        next = alarmApplyOutcomeMessage(outcome, {
+          connectionId: shown.connectionId,
+          hubId: shown.hubId,
+        });
+      }
     } catch (error) {
       next = alarmApplyErrorMessage(error, sending);
+      if (pending.kind === "translations")
+        next = { ...next, translationsFailed: true };
       const code = alarmErrorCode(error);
       if (code === "alarm_session_changed") await sessionView.read();
     } finally {
@@ -270,7 +306,14 @@
       }
     }
     // どの結果の後も読み直す（自動で送り直さない）。
-    void read();
+    const told = message;
+    const fresh = await read();
+    // 訳だけ適用できなかったら、いまの運転の表示を読み直した比べから添える。
+    if (fresh && told?.translationsFailed && message === told)
+      message = {
+        ...told,
+        text: told.text + alarmTranslationsShownText(translations),
+      };
   }
 
   function time(ms: number): string {
@@ -325,7 +368,15 @@
       {#if status.comparison}
         <dt>保存した Project と</dt>
         <dd data-alarm-apply-comparison={status.comparison}>
-          {alarmComparisonText(status.comparison)}
+          {status.comparison === "same" && translationsPending
+            ? "定義は同じ"
+            : alarmComparisonText(status.comparison)}
+        </dd>
+      {/if}
+      {#if translations}
+        <dt>翻訳</dt>
+        <dd data-alarm-translations={translations.comparison}>
+          {alarmTranslationsText(translations)}
         </dd>
       {/if}
     </dl>
@@ -354,11 +405,19 @@
       type="button"
       disabled={!!blocked || applying}
       title={blocked ?? undefined}
-      onclick={press}
+      onclick={() => press()}
       >{takeover
         ? "別の Project から引き継いで適用"
         : "警報サーバーへ適用"}</button
     >
+    {#if translationsPending}
+      <button
+        type="button"
+        disabled={provisional || applying}
+        title={provisional ? "警報の元が暫定 Engine" : undefined}
+        onclick={() => press(true)}>翻訳を適用</button
+      >
+    {/if}
     <button type="button" disabled={reading || applying} onclick={() => read()}
       >読み直す</button
     >
@@ -393,14 +452,16 @@
     };
   }}
 >
-  定義の適用は、警報サーバーにログインした人の名前で記録します。ログインの後、もう一度「警報サーバーへ適用」を押してください。
+  定義の適用は、警報サーバーにログインした人の名前で記録します。ログインの後、もう一度適用のボタンを押してください。
 </AlarmServerLogin>
 
 <Modal
   open={!!confirm}
-  title={confirm?.takeover
+  title={confirm?.kind === "takeover"
     ? "別の Project から引き継ぎますか"
-    : "警報サーバーへ適用しますか"}
+    : confirm?.kind === "translations"
+      ? "翻訳を適用しますか"
+      : "警報サーバーへ適用しますか"}
   width="480px"
   onclose={() => (confirm = null)}
 >
@@ -408,39 +469,57 @@
     {@const diff = confirm.diff}
     {@const state = confirm.status.definitions.state}
     <div class="confirm" data-alarm-apply-confirm>
-      {#if confirm.takeover && state.kind === "applied"}
+      {#if confirm.kind === "translations"}
         <p>
-          今は別の Project（{state.projectId}）の revision {state.revision} が適用されています。引き継ぐと、今の回はすべて終わります。
+          警報の定義は変えず、翻訳だけを差し替えます。発生中の警報と ACK
+          は変わりません。
         </p>
-      {/if}
-      <p>
-        送る定義 {diff.sent} 件（Hub {confirm.status.definitions.hubId}{confirm
-          .status.revision !== null
-          ? `、revision ${confirm.status.revision}`
-          : ""}）。
-      </p>
-      {#if !diff.takeover}
-        <p data-alarm-apply-diff>
-          追加 {count(diff.added)}・変更 {count(diff.changed)}・削除 {count(
-            diff.removed,
-          )}
+        <p>
+          {confirm.status.translations?.count
+            ? `翻訳のある警報 ${confirm.status.translations.count} 件（Hub ${confirm.status.definitions.hubId}）。`
+            : "保存した Project に翻訳が無いため、適用すると警報は原文で表示します。"}
         </p>
-        {#if (diff.changed ?? 0) + (diff.removed ?? 0) > 0}
+      {:else}
+        {#if confirm.kind === "takeover" && state.kind === "applied"}
+          <p>
+            今は別の Project（{state.projectId}）の revision {state.revision} が適用されています。引き継ぐと、今の回はすべて終わります。
+          </p>
+        {/if}
+        <p>
+          送る定義 {diff.sent} 件（Hub {confirm.status.definitions
+            .hubId}{confirm.status.revision !== null
+            ? `、revision ${confirm.status.revision}`
+            : ""}）。
+        </p>
+        {#if !diff.takeover}
+          <p data-alarm-apply-diff>
+            追加 {count(diff.added)}・変更 {count(diff.changed)}・削除 {count(
+              diff.removed,
+            )}
+          </p>
+          {#if (diff.changed ?? 0) + (diff.removed ?? 0) > 0}
+            <p class="hint">
+              変更・削除した警報の発生中の回は終わります（終える規則は警報サーバーのまま）。終えた回の数は適用の結果に出します。
+            </p>
+          {/if}
+        {/if}
+        {#if confirm.status.excluded.length}
           <p class="hint">
-            変更・削除した警報の発生中の回は終わります（終える規則は警報サーバーのまま）。終えた回の数は適用の結果に出します。
+            警報サーバー未対応のため適用しない定義 {confirm.status.excluded
+              .length} 件:
+            {confirm.status.excluded.map(alarmExcludedText).join("、")}
+          </p>
+        {/if}
+        {#if confirm.status.translations?.count}
+          <p class="hint">
+            翻訳のある警報 {confirm.status.translations.count}
+            件の翻訳も一緒に適用します。
           </p>
         {/if}
       {/if}
-      {#if confirm.status.excluded.length}
-        <p class="hint">
-          警報サーバー未対応のため適用しない定義 {confirm.status.excluded
-            .length} 件:
-          {confirm.status.excluded.map(alarmExcludedText).join("、")}
-        </p>
-      {/if}
       <div class="row">
         <button type="button" onclick={send}
-          >{confirm.takeover ? "引き継いで適用" : "適用"}</button
+          >{confirm.kind === "takeover" ? "引き継いで適用" : "適用"}</button
         >
         <button type="button" onclick={() => (confirm = null)}
           >キャンセル</button

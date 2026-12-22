@@ -36,30 +36,48 @@ describe("alarmDefinitionsApplyPort", () => {
       definitions: APPLIED,
       projectId: "p1",
       hash: "abc",
+      textsHash: "t",
+      basis: "id",
       generation: 4,
     };
     await port.apply(request);
     await port.takeover(request);
+    await port.applyTranslations(request);
     await port.status(7);
-    const args = {
+    const confirmed = {
       fileId: 7,
       connectionId: "c1",
       hubId: APPLIED.hubId,
+      projectId: "p1",
+      hash: "abc",
+      textsHash: "t",
+      basis: "id",
+      generation: 4,
+    };
+    const args = {
+      ...confirmed,
       applied: {
         etag: '"h-3-ab"',
         projectId: "p0",
         revision: 2,
         hash: "h",
       },
-      projectId: "p1",
-      hash: "abc",
-      generation: 4,
     };
     expect(invoke.mock.calls).toEqual([
       ["server_alarm_definitions_apply", args],
       ["server_alarm_definitions_takeover", args],
+      ["server_alarm_translations_apply", { ...confirmed, revision: 2 }],
       ["server_alarm_definitions_status", { fileId: 7 }],
     ]);
+    // 結び付ける適用済みの定義が無ければ送らない。
+    invoke.mockClear();
+    expect(
+      await port.applyTranslations({
+        ...request,
+        definitions: { ...APPLIED, state: { kind: "not_applied" } },
+      }),
+    ).toEqual({ status: "refused", reason: "projectChanged" });
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it("sends no basis when nothing is applied (the first apply)", () => {
@@ -87,6 +105,13 @@ describe("alarmDefinitionsApplyPort", () => {
       excluded: [{ index: 0, id: "t1", name: "温度" }],
       comparison: "otherProject",
       revision: null,
+      translations: {
+        comparison: "withDefinitions",
+        basis: null,
+        textsHash: "t",
+        count: 0,
+        showing: false,
+      },
     };
     expect(projectRowOf(status.sending!, 1)).toBe(2);
     expect(projectRowOf(status.sending!, 5)).toBeNull();
