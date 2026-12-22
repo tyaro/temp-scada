@@ -59,6 +59,7 @@ docs/
 
 - [Project の互換方針と版の照会](design/editor/project-compatibility.md)
 - [Runtime と Project の多言語対応](design/runtime/project-localization.md)
+- [警報の文言の翻訳](design/runtime/alarm-translation.md)
 - [SCADA フロントエンド UX 設計](design/editor/frontend-ux-design.md)
 - [SCADA Designer UI 改訂提案](design/editor/designer-ui-revision.md)
 - [サイドチャット試作の Designer 適用レビュー](design/editor/prototype-design-review.md)
