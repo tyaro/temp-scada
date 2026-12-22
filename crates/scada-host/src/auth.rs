@@ -200,6 +200,9 @@ pub struct HostAuth {
     shared: OnceLock<Option<Provider>>,
     operational: AtomicBool,
     slot: Mutex<AuthSlot>,
+    /// One personal language call at a time, its login check included
+    /// ([`crate::personal_language`]).
+    pub(crate) language: tokio::sync::Mutex<()>,
 }
 
 impl HostAuth {
@@ -246,6 +249,7 @@ impl HostAuth {
             shared: OnceLock::new(),
             operational: AtomicBool::new(false),
             slot: Mutex::new(AuthSlot::default()),
+            language: Default::default(),
         };
         let config = auth.settings.auth_config().await?;
         auth.check_startup(&config).await?;

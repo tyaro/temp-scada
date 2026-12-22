@@ -166,6 +166,12 @@ impl Access {
     ) -> Result<Option<crate::DisplayLocale>, ServerError> {
         let person = self.desktop_check(shared, id, &input.handle).await?;
         let change = input.change.map(|c| c.locale);
+        // Held through the save: a new login waits for it, so a save of the
+        // ended login never lands on what the new one chose.
+        let desktops = self.desktops.lock().unwrap();
+        if !desktops.get(&id).is_some_and(|g| g.handle == input.handle) {
+            return Err(session_expired());
+        }
         shared.change_person_locale(&person.issuer, &person.sub, change)
     }
 

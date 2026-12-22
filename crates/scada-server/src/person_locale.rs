@@ -109,6 +109,36 @@ pub(crate) fn set(
         .map_err(|e| ServerError::storage("cannot save personal languages", e))
 }
 
+/// Holds the next save of one profile between the caller's session check and
+/// the write, for the tests of a login that changes there.
+#[cfg(test)]
+pub(crate) mod held {
+    use std::{
+        path::{Path, PathBuf},
+        sync::{mpsc, Mutex},
+    };
+    use tokio::sync::oneshot;
+
+    type Held = (PathBuf, oneshot::Sender<()>, mpsc::Receiver<()>);
+    static HELD: Mutex<Option<Held>> = Mutex::new(None);
+
+    /// Told once the save is held; let go by the sender.
+    pub(crate) fn next(dir: &Path) -> (oneshot::Receiver<()>, mpsc::Sender<()>) {
+        let (reached, told) = oneshot::channel();
+        let (go, wait) = mpsc::channel();
+        *HELD.lock().unwrap() = Some((dir.to_owned(), reached, wait));
+        (told, go)
+    }
+
+    pub(crate) fn pass(dir: &Path) {
+        let held = HELD.lock().unwrap().take_if(|(of, ..)| of == dir);
+        if let Some((_, reached, wait)) = held {
+            let _ = reached.send(());
+            let _ = wait.recv();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

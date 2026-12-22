@@ -27,6 +27,9 @@ pub async fn personal_language(
     change: Option<Option<DisplayLocale>>,
 ) -> Result<Option<DisplayLocale>, ServerError> {
     let auth = auth.ok_or_else(unavailable)?.auth();
+    // In order: a save that passed the check below ends before a later login
+    // reads or saves, so it never lands on what that login chose.
+    let _turn = auth.language.lock().await;
     let current = auth.current().await.map_err(|_| unavailable())?;
     let session = current.map(|c| c.session);
     if operator_key(session.as_ref()) != expected {

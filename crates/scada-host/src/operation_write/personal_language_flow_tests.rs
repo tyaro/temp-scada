@@ -84,6 +84,13 @@ async fn a_local_account_keeps_an_own_language_and_nobody_else_reads_it() {
     );
     fx.sign_in("chief", "correct-horse-1").await;
     assert_eq!(fx.language(&client, None).await.unwrap(), Some(En));
+    // One at a time: the later call waits for the earlier one's save.
+    let turn = fx.auth.auth().language.lock().await;
+    let mut later = std::pin::pin!(fx.language(&client, None));
+    let wait = std::time::Duration::from_millis(200);
+    assert!(tokio::time::timeout(wait, &mut later).await.is_err());
+    drop(turn);
+    assert_eq!(later.await.unwrap(), Some(En));
     // Back to the terminal's default.
     assert_eq!(fx.language(&client, Some(None)).await.unwrap(), None);
     // Another account that takes the name over starts without a choice.

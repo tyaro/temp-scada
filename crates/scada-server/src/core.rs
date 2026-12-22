@@ -1295,6 +1295,10 @@ impl Shared {
         sub: &str,
         change: Option<Option<DisplayLocale>>,
     ) -> Result<Option<DisplayLocale>, ServerError> {
+        #[cfg(test)]
+        if change.is_some() {
+            person_locale::held::pass(self.profile.dir());
+        }
         let _lan = self.open_lan()?;
         let (dir, service) = (self.profile.dir(), self.profile.service_id());
         if let Some(locale) = change {
