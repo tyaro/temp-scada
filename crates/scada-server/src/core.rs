@@ -1303,6 +1303,8 @@ impl Shared {
         sub: &str,
         locale: Option<DisplayLocale>,
     ) -> Result<(), ServerError> {
+        #[cfg(test)]
+        person_locale::held::pass(self.profile.dir());
         let _lan = self.open_lan()?;
         let service = self.profile.service_id();
         person_locale::set(self.profile.dir(), service, issuer, sub, locale)

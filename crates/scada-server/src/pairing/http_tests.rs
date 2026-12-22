@@ -680,7 +680,7 @@ async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
     assert_eq!(call(open, &device).send().await.unwrap().status(), 401);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_browser_person_reads_and_writes_only_the_own_language() {
     use crate::ack_access::{desktop::Identity, Account, Check, Issuer, Principal};
     use std::sync::Arc;
@@ -788,5 +788,27 @@ async fn a_browser_person_reads_and_writes_only_the_own_language() {
     assert_eq!(answer(&read, &third).await, json!({"locale":"en"}));
     let clear = json!({"action":"setLanguage","binding":binding,"locale":null});
     assert_eq!(answer(&clear, &third).await, json!({"locale":null}));
+
+    // A save held after its session check, while the same person logs in
+    // again and chooses another language: the later choice stays.
+    let old = json!({"action":"setLanguage","binding":binding,"locale":"en"});
+    let (held, go) = crate::person_locale::held::next(&profile.0);
+    let (_, (newest, binding)) = tokio::join!(send(old, &third), async {
+        held.await.unwrap();
+        let mut newer = std::pin::pin!(async {
+            let (cookies, binding) = login("1").await;
+            let ja = json!({"action":"setLanguage","binding":binding,"locale":"ja"});
+            assert_eq!(answer(&ja, &cookies).await, json!({"locale":"ja"}));
+            (cookies, binding)
+        });
+        let early = tokio::time::timeout(std::time::Duration::from_secs(1), &mut newer).await;
+        go.send(()).unwrap();
+        match early {
+            Ok(done) => done,
+            Err(_) => newer.await,
+        }
+    });
+    let read = json!({"action":"language","binding":binding});
+    assert_eq!(answer(&read, &newest).await, json!({"locale":"ja"}));
     core.stop();
 }
