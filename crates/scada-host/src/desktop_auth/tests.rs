@@ -146,6 +146,7 @@ async fn the_move_to_operation_needs_an_admin_made_in_user_management() {
             ack_generation: None,
             may_operate: Some(false),
             operator_key: "local:2".into(),
+            login_generation: Some(resolved.current),
         })
     );
     assert_eq!((resolved.checked, resolved.current), (moved.seq, moved.seq));

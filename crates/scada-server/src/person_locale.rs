@@ -13,9 +13,24 @@ const MAX_PEOPLE: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum DisplayLocale {
+pub enum DisplayLocale {
     Ja,
     En,
+}
+
+impl DisplayLocale {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ja => "ja",
+            Self::En => "en",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Ja, Self::En]
+            .into_iter()
+            .find(|l| l.as_str() == value)
+    }
 }
 
 #[derive(Serialize, Deserialize)]

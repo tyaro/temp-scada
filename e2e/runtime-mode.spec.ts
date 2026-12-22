@@ -15,6 +15,8 @@ interface RuntimeHostOptions {
   readStart?: "ok" | "failOnce";
   /** `setup`: initial setup with no administrator account yet. */
   auth?: "operational" | "setup" | "transitioning";
+  /** The account logged in at the start; `auth_login` takes any name then. */
+  person?: string;
   /**
    * `auth_resolve`'s `mayOperate` (the host's `may_operate`, the tag dialog's
    * gate in operation; tagout-operator-identity §7). Defaults to `true`.
@@ -101,6 +103,10 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         viewDelayMs: 0,
         /** A row's own `blocked` in `operation_view` (`condition_not_met`, #311 F4a). */
         slotBlocked: {} as Record<string, string | null>,
+        person: options.person as string | undefined,
+        authSeq: 1,
+        /** Each person's own display language (#607 L4b-2). */
+        languages: {} as Record<string, string | null>,
         /** A row's tag in `operation_view` (`tagged_out` before the confirmation, #315 T2b). */
         slotTaggedOut: {} as Record<string, Record<string, unknown>>,
         /** `tagUnknownCause` of `operation_view` (#315 T2b 3a). */
@@ -807,7 +813,44 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                     connections: 1,
                   },
                 ];
+              case "personal_language_get":
+              case "personal_language_set":
+                if (
+                  args?.operator !== "local:" + host.person ||
+                  args?.generation !== host.authSeq
+                )
+                  throw { code: "alarm_session_expired" };
+                if (command === "personal_language_set")
+                  host.languages[host.person!] = args.locale as string | null;
+                return host.languages[host.person!] ?? null;
+              case "auth_login":
+                host.person = args?.username as string;
+                return {
+                  success: true,
+                  error: null,
+                  superseded: false,
+                  seq: ++host.authSeq,
+                };
+              case "auth_logout":
+                host.person = undefined;
+                return { seq: ++host.authSeq };
               case "auth_resolve":
+                if (options.person)
+                  return {
+                    identity: host.person
+                      ? {
+                          id: host.person,
+                          name: host.person,
+                          role: "viewer",
+                          operatorKey: "local:" + host.person,
+                          loginGeneration: host.authSeq,
+                        }
+                      : null,
+                    kind: host.person ? "account" : null,
+                    checked: host.authSeq,
+                    current: host.authSeq,
+                    stale: false,
+                  };
                 return {
                   identity: {
                     id: "local",
@@ -2121,6 +2164,49 @@ test.describe("the faceplate's operation rows (operation stage 3, O3c-1)", () =>
       page.getByRole("button", { name: "Historical trends", exact: true }),
     ).toBeVisible();
     await expect(page.locator(".operator-view")).toHaveAttribute("lang", "en");
+  });
+
+  test("a person's own language follows the login and leaves the terminal's default alone", async ({
+    page,
+  }) => {
+    await mockRuntimeHost(page, { operation: "ready", person: "tanaka" });
+    await page.goto("/runtime.html");
+    const view = page.locator(".operator-view");
+    const target = page.getByLabel(
+      /^(表示言語の保存先|Save display language for)$/,
+    );
+    const language = page.getByLabel(/^(表示言語|Display language)$/);
+    await expect(target).toHaveValue("terminal");
+    await target.selectOption("personal");
+    await language.selectOption("en");
+    await expect(view).toHaveAttribute("lang", "en");
+    const saved = () =>
+      page.evaluate(() => (window as any).__runtimeHost.languages);
+    await expect.poll(saved).toEqual({ tanaka: "en" });
+
+    // Logged out: the terminal's default, and no personal target.
+    await page.locator(".runtime-auth summary").click();
+    const popover = page.locator(".runtime-auth .auth-popover");
+    await popover.getByRole("button", { name: "ログアウト" }).click();
+    await expect(view).toHaveAttribute("lang", "ja");
+    await expect(target).toHaveCount(0);
+
+    const login = async (name: string) => {
+      const form = popover.getByRole("form", { name: "ログイン" });
+      await form.locator("input").first().fill(name);
+      await form.locator("input[type=password]").fill("test");
+      await form.locator("button[type=submit]").click();
+      await expect(target).toHaveCount(1);
+    };
+    // Another person starts from the terminal's default.
+    await login("suzuki");
+    await expect(target).toHaveValue("terminal");
+    await expect(view).toHaveAttribute("lang", "ja");
+    await popover.getByRole("button", { name: "ログアウト" }).click();
+    await login("tanaka");
+    await expect(target).toHaveValue("personal");
+    await expect(view).toHaveAttribute("lang", "en");
+    expect(await saved()).toEqual({ tanaka: "en" });
   });
 
   test("the top bar's 機器一覧 opens the equipment picker and the faceplate is read-only (F2b)", async ({

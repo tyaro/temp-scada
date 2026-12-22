@@ -1714,6 +1714,10 @@ mod tagout_acceptance_tests;
 #[path = "tagout_access_flow_tests.rs"]
 mod tagout_access_flow_tests;
 
+// The person's own display language (#607 L4b-2), on this file's server.
+#[path = "personal_language_flow_tests.rs"]
+mod personal_language_flow_tests;
+
 // The Hub read through the terminal's server (PR-R4).
 #[path = "hub_query_flow_tests.rs"]
 mod hub_query_flow_tests;

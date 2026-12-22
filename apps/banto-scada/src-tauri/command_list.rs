@@ -147,6 +147,8 @@ pub const RUNTIME_ONLY: &[&str] = &[
     "operation_write_batch_cancel",
     "operation_view",
     "operation_history",
+    "personal_language_get",
+    "personal_language_set",
     "tagout_place",
     "tagout_remove",
     "operation_key_status",

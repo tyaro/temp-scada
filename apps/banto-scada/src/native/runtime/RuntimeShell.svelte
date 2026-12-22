@@ -3,11 +3,13 @@
   import { appLanguage } from "../../lib/localization.svelte";
   const locale = $derived(appLanguage.locale);
   import { createLocalUiSettings } from "@banto/admin-core";
+  import { nativePersonalLanguage } from "./personal-language";
   import {
     DESKTOP_TERMINAL,
+    usePersonalLanguage,
     useTerminalLocale,
   } from "../../lib/display-language.svelte";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -19,6 +21,7 @@
     AuthSession,
     canChangeSettings,
     canRequestScadaAck,
+    languagePerson,
     scadaAckGeneration,
     tagOperatorAuth,
   } from "../auth/session.svelte";
@@ -573,6 +576,17 @@
 
   let unlisten: (() => void) | undefined;
   let disposed = false;
+  // The login, not every re-read of the session: a refresh that finds the
+  // same login keeps the choice and its save.
+  const person = $derived(languagePerson(authSession.view)?.operator);
+  const login = $derived(languagePerson(authSession.view)?.generation);
+  $effect(() => {
+    const store =
+      person && login !== undefined
+        ? nativePersonalLanguage(invoke, person, login)
+        : undefined;
+    untrack(() => void usePersonalLanguage(store, (text) => (message = text)));
+  });
   onMount(() => {
     void useTerminalLocale(
       createLocalUiSettings(),

@@ -197,6 +197,17 @@ pub struct InProcessClient {
 }
 
 impl InProcessClient {
+    /// The display language of a person the in-process host verified, after
+    /// storing `change` when given.
+    pub fn person_locale(
+        &self,
+        issuer: &str,
+        sub: &str,
+        change: Option<Option<crate::DisplayLocale>>,
+    ) -> Result<Option<crate::DisplayLocale>, ServerError> {
+        self.shared.change_person_locale(issuer, sub, change)
+    }
+
     /// Only the in-process host owns this route. No terminal id or name is
     /// accepted from a webview or from HTTP.
     pub async fn desktop_ack(

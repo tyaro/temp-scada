@@ -682,7 +682,10 @@ async fn browser_pairing_is_tls_only_and_sessions_are_not_desktop_keys() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_browser_person_reads_and_writes_only_the_own_language() {
-    use crate::ack_access::{desktop::Identity, Account, Check, Issuer, Principal};
+    use crate::ack_access::{
+        desktop::{Handle, Identity},
+        Account, Check, Issuer, Principal,
+    };
     use std::sync::Arc;
     /// Issuer `i`, subject = password: two people may show the same name.
     struct People;
@@ -807,6 +810,50 @@ async fn a_browser_person_reads_and_writes_only_the_own_language() {
         (cookies, binding)
     });
     let read = json!({"action":"language","binding":binding});
+    assert_eq!(answer(&read, &newest).await, json!({"locale":"ja"}));
+
+    // The same on a desktop terminal, whose login the server keeps too.
+    let (id, _) = core
+        .shared
+        .browser_terminal(device.split_once('=').unwrap().1)
+        .unwrap();
+    core.shared.connect_terminal(id);
+    let access = &core.shared.ack_access;
+    let desktop_login = async || {
+        let input = serde_json::from_value(json!({"username":"same","password":"1"})).unwrap();
+        access.desktop_login(&core.shared, id, input).await.unwrap()
+    };
+    let language = async |handle: &Handle, change: Value| {
+        let input = serde_json::from_value(json!({"handle":handle,"change":change})).unwrap();
+        access.desktop_language(&core.shared, id, input).await
+    };
+    let earlier = desktop_login().await;
+    let (held, go) = crate::person_locale::held::next(&profile.0);
+    let run = |handle: &Handle, locale: &str| {
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(language(handle, json!({ "locale": locale })))
+    };
+    tokio::task::block_in_place(|| {
+        std::thread::scope(|threads| {
+            let old = threads.spawn(|| run(&earlier, "en"));
+            held.blocking_recv().unwrap();
+            let newer = threads.spawn(|| {
+                let runtime = tokio::runtime::Runtime::new().unwrap();
+                let handle = runtime.block_on(desktop_login());
+                assert_eq!(run(&handle, "ja").unwrap(), Some(crate::DisplayLocale::Ja));
+            });
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+            while !newer.is_finished() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            go.send(()).unwrap();
+            old.join().unwrap().unwrap();
+            newer.join().unwrap();
+        })
+    });
+    let ended = language(&earlier, Value::Null).await.unwrap_err();
+    assert_eq!(ended.code, ErrorCode::AlarmSessionExpired);
     assert_eq!(answer(&read, &newest).await, json!({"locale":"ja"}));
     core.stop();
 }

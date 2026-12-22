@@ -120,6 +120,25 @@ export function scadaAckGeneration(view: AuthView): number | undefined {
     return identity.ackGeneration;
 }
 /**
+ * The logged-in person whose display language applies (project-localization
+ * §4) and that very login, or `undefined`: nobody, or the login-free mode,
+ * which is no person.
+ */
+export function languagePerson(
+  view: AuthView,
+): { operator: string; generation: number } | undefined {
+  if (view.status !== "ready" || view.session?.kind !== "account") return;
+  const identity = view.session.identity;
+  return "operatorKey" in identity &&
+    typeof identity.operatorKey === "string" &&
+    identity.operatorKey &&
+    "loginGeneration" in identity &&
+    typeof identity.loginGeneration === "number" &&
+    Number.isSafeInteger(identity.loginGeneration)
+    ? { operator: identity.operatorKey, generation: identity.loginGeneration }
+    : undefined;
+}
+/**
  * The auth state the tag dialog needs (tagout-operator-identity §7): the
  * phase, and the user with the host's `may_operate` answer (`mayOperate` of
  * `auth_resolve`, the one rule of the writes and the tags).

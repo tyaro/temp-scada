@@ -1286,28 +1286,25 @@ impl Shared {
         ))
     }
 
-    /// The display language of one verified person. The profile's setting lock
-    /// keeps two people's saves from losing one.
-    pub(crate) fn person_locale(
+    /// The display language of one verified person, after storing `change`
+    /// when given (`None` inside removes it). The profile's setting lock keeps
+    /// two people's saves from losing one.
+    pub(crate) fn change_person_locale(
         &self,
         issuer: &str,
         sub: &str,
+        change: Option<Option<DisplayLocale>>,
     ) -> Result<Option<DisplayLocale>, ServerError> {
-        let _lan = self.open_lan()?;
-        person_locale::get(self.profile.dir(), self.profile.service_id(), issuer, sub)
-    }
-
-    pub(crate) fn set_person_locale(
-        &self,
-        issuer: &str,
-        sub: &str,
-        locale: Option<DisplayLocale>,
-    ) -> Result<(), ServerError> {
         #[cfg(test)]
-        person_locale::held::pass(self.profile.dir());
+        if change.is_some() {
+            person_locale::held::pass(self.profile.dir());
+        }
         let _lan = self.open_lan()?;
-        let service = self.profile.service_id();
-        person_locale::set(self.profile.dir(), service, issuer, sub, locale)
+        let (dir, service) = (self.profile.dir(), self.profile.service_id());
+        if let Some(locale) = change {
+            person_locale::set(dir, service, issuer, sub, locale)?;
+        }
+        person_locale::get(dir, service, issuer, sub)
     }
 
     /// For the browser's diagram: why there is no snapshot, not only that there is none.

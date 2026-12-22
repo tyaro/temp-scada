@@ -19,6 +19,8 @@
     "allow-operation-write-batch-cancel",
     "allow-operation-view",
     "allow-operation-history",
+    "allow-personal-language-get",
+    "allow-personal-language-set",
     "allow-operation-key-status",
     "allow-operation-key-register",
     "allow-operation-key-delete",

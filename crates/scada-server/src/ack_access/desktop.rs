@@ -18,6 +18,22 @@ pub(crate) enum AckActor {
     Viewer,
 }
 pub(crate) const CHECK: &str = "/api/v1/desktop/check";
+pub(crate) const LANGUAGE: &str = "/api/v1/desktop/language";
+/// Names no person: the server takes the one of the terminal's login.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Language {
+    pub handle: Handle,
+    /// Absent: only read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<LanguageChange>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct LanguageChange {
+    /// `None`: the person follows the terminal again.
+    pub locale: Option<crate::DisplayLocale>,
+}
 pub(crate) const LOGOUT: &str = "/api/v1/desktop/logout";
 pub(crate) const POLICY: &str = "/api/v1/desktop/policy";
 pub(crate) const HEADER: &str = "x-scada-desktop";
@@ -139,6 +155,24 @@ impl Access {
         let identity = self.desktop_person(shared, id, handle).await?;
         identity.validate()?;
         Ok(identity)
+    }
+
+    /// The own display language of the person logged in on the terminal.
+    pub(crate) async fn desktop_language(
+        &self,
+        shared: &Shared,
+        id: TerminalId,
+        input: Language,
+    ) -> Result<Option<crate::DisplayLocale>, ServerError> {
+        let person = self.desktop_check(shared, id, &input.handle).await?;
+        let change = input.change.map(|c| c.locale);
+        // Held through the save: a new login waits for it, so a save of the
+        // ended login never lands on what the new one chose.
+        let desktops = self.desktops.lock().unwrap();
+        if !desktops.get(&id).is_some_and(|g| g.handle == input.handle) {
+            return Err(session_expired());
+        }
+        shared.change_person_locale(&person.issuer, &person.sub, change)
     }
 
     /// [`Self::desktop_check`] without the role check: the proof matched
