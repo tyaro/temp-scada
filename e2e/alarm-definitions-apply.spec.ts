@@ -39,6 +39,11 @@ async function applyEntry(page: Page) {
         session: null,
         generation: 0,
         applyError: null,
+        // 保存した Project の訳と、適用済みの訳（#607 L5b）。
+        texts: { hash: "t-none", count: 0 },
+        appliedTexts: null,
+        translationApplies: [],
+        translationsError: null,
         holdApply: false,
         releaseApply: null,
         viewers: new Set(),
@@ -62,7 +67,27 @@ async function applyEntry(page: Page) {
           comparison,
           revision: comparison === "differs" ? state.applied.revision + 1
             : comparison === "notApplied" ? 1 : null,
+          translations: {
+            comparison: comparison !== "same" ? "withDefinitions"
+              : (state.appliedTexts?.hash ?? "t-none") === state.texts.hash ? "same" : "differs",
+            basis: state.appliedTexts?.id ?? null,
+            textsHash: state.texts.hash,
+            count: state.texts.count,
+            showing: comparison === "same" && !!state.appliedTexts,
+          },
         };
+      };
+      const applyTexts = (args) => {
+        if (state.translationsError) {
+          const error = state.translationsError;
+          state.translationsError = null;
+          return { status: "failed", error };
+        }
+        if (args.basis !== (state.appliedTexts?.id ?? null))
+          return { status: "failed", error: { code: "alarm_translations_changed", message: "x" } };
+        if ((state.appliedTexts?.hash ?? "t-none") === args.textsHash) return { status: "unchanged" };
+        state.appliedTexts = { id: "id-" + args.textsHash, hash: args.textsHash };
+        return { status: "applied" };
       };
       const sendApply = async (args, takeover) => {
         (takeover ? state.takeovers : state.applies).push(args);
@@ -89,7 +114,7 @@ async function applyEntry(page: Page) {
         state.applied = { projectId: args.projectId, revision, hash: args.hash, etag: '"e-n"',
                           appliedAtMs: Date.UTC(2026, 11, 11), appliedBy: state.session.username,
                           applyGeneration: 2, definitions: [pump] };
-        const answer = { status: "applied", answer: {
+        const answer = { status: "applied", translations: applyTexts(args), answer: {
           connectionId: args.connectionId, hubId: args.hubId, etag: '"e-n"', unchanged: false,
           applied: { projectId: args.projectId, revision, hash: args.hash, appliedAtMs: 0,
                      appliedBy: state.session.username, applyGeneration: 2 },
@@ -113,6 +138,12 @@ async function applyEntry(page: Page) {
         }
         if (command === "server_alarm_definitions_apply") return sendApply(args, false);
         if (command === "server_alarm_definitions_takeover") return sendApply(args, true);
+        if (command === "server_alarm_translations_apply") {
+          state.translationApplies.push(args);
+          const outcome = applyTexts(args);
+          if (outcome.status === "failed") throw outcome.error;
+          return outcome;
+        }
         if (command === "server_alarm_session") return state.session;
         if (command === "server_alarm_login") {
           if (args.connectionId !== state.connection)
@@ -623,4 +654,89 @@ test("a rejection answered after the same file was saved again marks no row (#55
   await expect(
     table.locator(`tr[data-alarm-id="${PUMP.id}"]`),
   ).not.toHaveAttribute("data-alarm-problem", "");
+});
+
+/** 保存した Project の訳を変え、読み直す。 */
+async function setTexts(page: Page, hash: string, count: number) {
+  await page.evaluate(
+    ([hash, count]) => {
+      const w = window as unknown as { __alarmApply: { state: any } };
+      w.__alarmApply.state.texts = { hash, count };
+    },
+    [hash, count] as const,
+  );
+  await section(page).getByRole("button", { name: "読み直す" }).click();
+}
+
+test("the translations go with the definitions, and alone once those are applied (#607)", async ({
+  page,
+}) => {
+  await open(page);
+  await setTexts(page, "t-1", 1);
+  const translations = section(page).locator("[data-alarm-translations]");
+  const translate = section(page).getByRole("button", {
+    name: "翻訳を適用",
+    exact: true,
+  });
+  const translateDialog = page.getByRole("dialog", {
+    name: "翻訳を適用しますか",
+  });
+  const message = section(page).locator("[data-alarm-apply-message]");
+  await expect(translations).toContainText("定義の適用と一緒に適用します");
+  await expect(translate).toHaveCount(0);
+
+  // 定義と一緒の適用で、訳だけ失敗する。
+  await applyButton(page).click();
+  await login(page);
+  await page.evaluate(() => {
+    const w = window as unknown as { __alarmApply: { state: any } };
+    w.__alarmApply.state.translationsError = { code: "storage_failed" };
+  });
+  await applyButton(page).click();
+  await expect(confirmDialog(page)).toContainText("翻訳も一緒に適用します");
+  await confirmDialog(page)
+    .getByRole("button", { name: "適用", exact: true })
+    .click();
+  await expect(message).toContainText("revision 3 を適用しました");
+  await expect(message).toContainText("翻訳は適用できていません");
+  await expect(message).toContainText("警報は原文で表示します。");
+  await expect(applyButton(page)).toBeDisabled();
+  await expect(translations).toContainText("翻訳の変更あり");
+
+  // 訳だけをやり直す。定義は送らない。
+  await translate.click();
+  await expect(translateDialog).toContainText("ACK は変わりません");
+  await translateDialog
+    .getByRole("button", { name: "適用", exact: true })
+    .click();
+  await expect(message).toContainText("翻訳を適用しました");
+  await expect(translations).toContainText("適用済みと同じ（1 件）");
+  await expect(translate).toHaveCount(0);
+  expect(await mock<unknown[]>(page, "state.applies")).toHaveLength(1);
+  expect(await mock<unknown[]>(page, "state.translationApplies")).toEqual([
+    expect.objectContaining({
+      fileId: 7,
+      connectionId: "c",
+      hubId: "hub-1",
+      revision: 3,
+      hash: "h-new",
+      textsHash: "t-1",
+      basis: null,
+      generation: 1,
+    }),
+  ]);
+
+  // 確認を開いた後に別の窓が適用した: 上書きせず、いまの表示を添える。
+  await setTexts(page, "t-2", 1);
+  await translate.click();
+  await page.evaluate(() => {
+    const w = window as unknown as { __alarmApply: { state: any } };
+    w.__alarmApply.state.appliedTexts = { id: "id-other", hash: "t-other" };
+  });
+  await translateDialog
+    .getByRole("button", { name: "適用", exact: true })
+    .click();
+  await expect(message).toContainText("ほかで翻訳が適用されました");
+  await expect(message).toContainText("適用済みの別の翻訳で表示します");
+  await expect(translate).toBeEnabled();
 });

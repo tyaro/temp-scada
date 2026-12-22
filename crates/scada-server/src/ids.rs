@@ -82,6 +82,13 @@ uuid_id!(
 );
 
 uuid_id!(
+    /// One applied set of the alarm translations (#607 L5b): a new one at
+    /// every apply, never a counter, so a lost file cannot make one id name
+    /// two sets.
+    AlarmTextsId
+);
+
+uuid_id!(
     /// One saved setting of the alarm server connection (URL, fingerprint,
     /// read key): a new one at every save (#480 P6b-1b, design §3.3).
     AlarmConnectionId

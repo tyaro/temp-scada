@@ -532,3 +532,245 @@ fn the_requests_never_show_the_token() {
     let told = format!("{:?}", token());
     assert!(!told.contains(SESSION_TOKEN), "{told}");
 }
+
+// The translations (#607 L5b, docs/design/runtime/alarm-translation.md §4.2).
+
+use scada_server::{
+    alarm_sending_list, AlarmDefinitionsVersion, AlarmTranslationsApply, AlarmTranslationsSource,
+    InProcessClient,
+};
+
+const IDENTITY: &str = "/api/auth/identity";
+
+fn may_define(fake: &FakeAlarmServer) {
+    fake.answer(
+        IDENTITY,
+        200,
+        json!({ "permissions": ["alarm.read", "alarm.define"] }),
+    );
+}
+
+/// The fake's applied definitions with `name` as a translation of `a1`.
+fn translations(
+    connection_id: AlarmConnectionId,
+    name: Option<&str>,
+    basis: Option<String>,
+) -> AlarmTranslationsApply {
+    let mut definition = bit("a1");
+    if let Some(name) = name {
+        definition["nameTranslations"] = json!({ "en": name });
+    }
+    let list = alarm_sending_list(&json!([definition])).expect("a list");
+    AlarmTranslationsApply {
+        connection_id,
+        hub_id: HUB_A.into(),
+        definitions: AlarmDefinitionsVersion {
+            project_id: support::alarm::PROJECT.into(),
+            revision: support::alarm::REVISION,
+            hash: support::alarm::HASH.into(),
+        },
+        source: AlarmTranslationsSource {
+            project_revision: 1,
+            file_hash: "f".into(),
+        },
+        texts: list.texts,
+        texts_hash: list.texts_hash,
+        basis,
+    }
+}
+
+fn basis(client: &InProcessClient) -> Option<String> {
+    client.alarm_translations().expect("read").basis
+}
+
+async fn apply_texts(
+    client: &InProcessClient,
+    request: AlarmTranslationsApply,
+) -> Result<bool, ServerError> {
+    let checked = client.alarm_translations_check(request, &token()).await?;
+    client
+        .alarm_translations_commit(checked, || Ok(()))
+        .map(|applied| applied.unchanged)
+}
+
+#[tokio::test]
+async fn translations_are_stored_without_telling_the_alarm_server() {
+    let fake = FakeAlarmServer::default();
+    let (profile, core, _hub, connection) = configured(&fake).await;
+    may_define(&fake);
+    let client = core.client();
+    assert_eq!(basis(&client), None);
+    // Nothing shown and nothing to show: nothing is stored.
+    assert_eq!(
+        apply_texts(&client, translations(connection, None, None)).await,
+        Ok(true)
+    );
+    assert_eq!(basis(&client), None);
+
+    assert_eq!(
+        apply_texts(&client, translations(connection, Some("Furnace"), None)).await,
+        Ok(false)
+    );
+    let first = basis(&client);
+    assert!(first.is_some());
+    let current = client.alarm_translations().unwrap().current.unwrap();
+    assert_eq!(current.count, 1);
+    // The same again: kept as it is.
+    let again = translations(connection, Some("Furnace"), first.clone());
+    assert_eq!(apply_texts(&client, again).await, Ok(true));
+    assert_eq!(basis(&client), first);
+    // Taking every translation out is an apply too.
+    let none = translations(connection, None, first.clone());
+    assert_eq!(apply_texts(&client, none).await, Ok(false));
+    assert_ne!(basis(&client), first);
+
+    assert!(
+        fake.relayed().iter().all(|r| r.method == "GET"),
+        "only reads reached the alarm server"
+    );
+    assert!(!fake.relayed_to(IDENTITY).is_empty());
+    no_token_in_files(profile.path());
+
+    // A new key for the same alarm server is a new connection: kept.
+    let before = basis(&client);
+    let url = fake.serve().await;
+    core.set_alarm_server(&url, None, READ_KEY).expect("set");
+    assert_eq!(basis(&client), before);
+}
+
+#[tokio::test]
+async fn translations_without_the_permission_now_are_not_stored() {
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, _hub, connection) = configured(&fake).await;
+    let client = core.client();
+    let cases = [
+        // Allowed at the login, taken away since.
+        (
+            200,
+            json!({ "permissions": ["alarm.ack"] }),
+            ErrorCode::AlarmPermissionDenied,
+        ),
+        (403, json!({}), ErrorCode::AlarmPermissionDenied),
+        (401, json!({}), ErrorCode::AlarmSessionExpired),
+        (200, json!("x"), ErrorCode::AlarmUnreachable),
+    ];
+    for (status, body, code) in cases {
+        fake.answer(IDENTITY, status, body);
+        let error = apply_texts(&client, translations(connection, Some("Furnace"), None))
+            .await
+            .expect_err("refused");
+        assert_eq!(error.code, code);
+        tells_no_token(&error);
+        assert_eq!(basis(&client), None);
+    }
+}
+
+#[tokio::test]
+async fn translations_for_other_definitions_or_another_setting_are_not_stored() {
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, _hub, connection) = configured(&fake).await;
+    may_define(&fake);
+    let client = core.client();
+    let request = || translations(connection, Some("Furnace"), None);
+    let changes: [fn(&mut AlarmDefinitionsVersion); 3] = [
+        |v| v.project_id = "p-other".into(),
+        |v| v.revision += 1,
+        |v| v.hash = "other".into(),
+    ];
+    for change in changes {
+        let mut other = request();
+        change(&mut other.definitions);
+        let error = apply_texts(&client, other).await.expect_err("changed");
+        assert_eq!(error.code, ErrorCode::AlarmDefinitionsChanged);
+    }
+    let mut hub = request();
+    hub.hub_id = "hub-other".into();
+    let error = apply_texts(&client, hub).await.expect_err("hub");
+    assert_eq!(error.code, ErrorCode::HubMismatch);
+    let mut tampered = request();
+    tampered.texts.clear();
+    let error = apply_texts(&client, tampered).await.expect_err("hash");
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+
+    // The setting changes after the alarm server allowed it.
+    let checked = client.alarm_translations_check(request(), &token()).await;
+    core.set_alarm_source(AlarmSource::Provisional).unwrap();
+    let error = client
+        .alarm_translations_commit(checked.unwrap(), || Ok(()))
+        .expect_err("source");
+    assert_eq!(error.code, ErrorCode::AlarmSourceProvisional);
+    core.set_alarm_source(AlarmSource::AlarmServer).unwrap();
+    let checked = client.alarm_translations_check(request(), &token()).await;
+    let url = fake.serve().await;
+    core.set_alarm_server(&url, None, READ_KEY).expect("set");
+    let error = client
+        .alarm_translations_commit(checked.unwrap(), || Ok(()))
+        .expect_err("connection");
+    assert_eq!(error.code, ErrorCode::AlarmConnectionChanged);
+    assert_eq!(basis(&client), None);
+}
+
+#[tokio::test]
+async fn the_later_of_two_applies_on_one_basis_is_refused() {
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, _hub, connection) = configured(&fake).await;
+    may_define(&fake);
+    let client = core.client();
+    // Both allowed while nothing is applied.
+    let one = translations(connection, Some("One"), None);
+    let one = client.alarm_translations_check(one, &token()).await;
+    let two = translations(connection, Some("Two"), None);
+    let two = client.alarm_translations_check(two, &token()).await;
+    client
+        .alarm_translations_commit(two.unwrap(), || Ok(()))
+        .expect("the first to store");
+    let stored = client.alarm_translations().unwrap();
+    let error = client
+        .alarm_translations_commit(one.unwrap(), || {
+            panic!("refused before the session is asked")
+        })
+        .expect_err("changed");
+    assert_eq!(error.code, ErrorCode::AlarmTranslationsChanged);
+    assert_eq!(client.alarm_translations().unwrap(), stored);
+}
+
+#[tokio::test]
+async fn a_session_refused_right_before_the_write_stores_nothing() {
+    let fake = FakeAlarmServer::default();
+    let (profile, core, _hub, connection) = configured(&fake).await;
+    may_define(&fake);
+    let client = core.client();
+    let request = translations(connection, Some("Furnace"), None);
+    let checked = client.alarm_translations_check(request, &token()).await;
+    let error = client
+        .alarm_translations_commit(checked.unwrap(), || {
+            Err(ServerError::new(ErrorCode::AlarmSessionExpired, "lapsed"))
+        })
+        .expect_err("lapsed");
+    assert_eq!(error.code, ErrorCode::AlarmSessionExpired);
+    assert_eq!(basis(&client), None);
+    assert!(!profile.path().join("alarm-translations.json").exists());
+}
+
+#[tokio::test]
+async fn an_unreadable_set_is_told_and_replaced_by_the_next_apply() {
+    let fake = FakeAlarmServer::default();
+    let (profile, core, _hub, connection) = configured(&fake).await;
+    may_define(&fake);
+    let client = core.client();
+    std::fs::write(profile.path().join("alarm-translations.json"), "{").unwrap();
+    let unreadable = Some(scada_server::ALARM_TRANSLATIONS_UNREADABLE.to_owned());
+    assert_eq!(basis(&client), unreadable);
+    // A screen that saw no set does not replace it unseen.
+    let error = apply_texts(&client, translations(connection, None, None))
+        .await
+        .expect_err("changed");
+    assert_eq!(error.code, ErrorCode::AlarmTranslationsChanged);
+    // Stored even without a translation: the broken file goes.
+    let none = translations(connection, None, unreadable);
+    assert_eq!(apply_texts(&client, none).await, Ok(false));
+    assert_eq!(
+        client.alarm_translations().unwrap().current.unwrap().count,
+        0
+    );
+}

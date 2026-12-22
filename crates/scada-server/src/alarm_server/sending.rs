@@ -9,10 +9,12 @@
 //! Project and hashes it here, so the list and its hash have one maker; the
 //! server passes the hash through and the alarm server checks it.
 
+use scada_model::alarms::{bit_alarm_texts, AlarmTexts};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::jcs::{definitions_hash, CanonicalError};
+use super::texts::texts_hash;
 
 /// The `source.kind` the alarm server accepts.
 const SENT_SOURCE_KIND: &str = "bit";
@@ -48,6 +50,11 @@ pub struct SendingList {
     pub excluded: Vec<ExcludedDefinition>,
     /// [`definitions_hash`] of `definitions`.
     pub hash: String,
+    /// The translations of the kept definitions, by alarm id: applied to the
+    /// server, never sent to the alarm server.
+    pub texts: AlarmTexts,
+    /// The hash of `texts`.
+    pub texts_hash: String,
 }
 
 /// Why there is no list to send.
@@ -117,11 +124,15 @@ pub fn sending_list(definitions: &Value) -> Result<SendingList, SendingError> {
         return Err(SendingError::Empty { excluded });
     }
     let hash = definitions_hash(&kept).map_err(SendingError::Canonical)?;
+    let texts = bit_alarm_texts(indexes.iter().map(|&index: &usize| &all[index]));
+    let texts_hash = texts_hash(&texts);
     Ok(SendingList {
         definitions: kept,
         indexes,
         excluded,
         hash,
+        texts,
+        texts_hash,
     })
 }
 
@@ -188,9 +199,15 @@ mod tests {
         translated["messageTranslations"] = json!({ "en": "Failed" });
         let mut edited = translated.clone();
         edited["messageTranslations"] = json!({ "en": "Has failed" });
-        let expected = sending_list(&json!([original])).unwrap();
-        assert_eq!(sending_list(&json!([translated])).unwrap(), expected);
-        assert_eq!(sending_list(&json!([edited])).unwrap(), expected);
+        let list = |definition| sending_list(&json!([definition])).unwrap();
+        let (expected, translated, edited) = (list(original), list(translated), list(edited));
+        for other in [&translated, &edited] {
+            assert_eq!(other.definitions, expected.definitions);
+            assert_eq!(other.hash, expected.hash);
+            assert_ne!(other.texts_hash, expected.texts_hash);
+        }
+        assert_ne!(translated.texts_hash, edited.texts_hash);
+        assert!(expected.texts.is_empty());
     }
 
     #[test]

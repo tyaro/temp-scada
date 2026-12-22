@@ -7,6 +7,8 @@
  *   保存済みの Project から作る。webview は `fileId` で Project を名指すだけ。
  * - `If-Match` は画面が見た `GET` の `ETag`（`applied.etag`）。412 で自動で読み直して
  *   送り直さない。応答が来なければ host が読み直し、送った版と同じときだけ「適用済み」。
+ * - 訳（#607 L5b、alarm-translation.md §4）は警報サーバーへ送らず、scada-server が持つ。
+ *   画面は、確かめた訳の hash と適用済みの訳の版（`basis`）を返す。
  */
 
 /** 適用済みの版（server 経由の `GET`）。 */
@@ -59,6 +61,24 @@ export type AlarmApplyRefusal =
 export type AlarmApplyComparison =
   "same" | "differs" | "otherProject" | "notApplied" | "unknownHub";
 
+/**
+ * 保存済みの Project の訳と適用済みの訳の比べ。`withDefinitions` は定義が未適用
+ * （定義の適用で一緒に適用する）、`unreadable` は適用済みの訳を読めない（原文で表示中）。
+ */
+export type AlarmTranslationsComparison =
+  "same" | "differs" | "withDefinitions" | "unreadable";
+
+export interface AlarmTranslationsStatus {
+  readonly comparison: AlarmTranslationsComparison;
+  /** 適用済みの訳の版。無ければ null、読めなければ `unreadable`。 */
+  readonly basis: string | null;
+  /** 保存済みの Project の訳の hash と、訳のある警報の数。 */
+  readonly textsHash: string;
+  readonly count: number;
+  /** 適用済みの定義の警報に、いま使われる訳があるか。 */
+  readonly showing: boolean;
+}
+
 /** `server_alarm_definitions_status` の答え。 */
 export interface AlarmApplyStatus {
   readonly definitions: AlarmDefinitions;
@@ -68,6 +88,8 @@ export interface AlarmApplyStatus {
   readonly comparison: AlarmApplyComparison | null;
   /** 適用で送る revision（送らない・引き継ぎのときは null）。 */
   readonly revision: number | null;
+  /** 送る列が無ければ null。 */
+  readonly translations: AlarmTranslationsStatus | null;
 }
 
 /** 適用の答えの版。 */
@@ -94,12 +116,32 @@ export interface AlarmDefinitionsApplied {
   readonly ended: readonly string[];
 }
 
+/** 定義と一緒の訳の適用の結果。失敗しても定義の結果は変わらない。 */
+export type AlarmTranslationsOutcome =
+  | { readonly status: "applied" }
+  | { readonly status: "unchanged" }
+  | { readonly status: "failed"; readonly error: { readonly code: string } };
+
+/** 訳だけの適用の結果。 */
+export type AlarmTranslationsApplyOutcome =
+  | { readonly status: "applied" }
+  | { readonly status: "unchanged" }
+  | { readonly status: "refused"; readonly reason: AlarmApplyRefusal };
+
 export type AlarmApplyOutcome =
-  | { readonly status: "applied"; readonly answer: AlarmDefinitionsApplied }
-  | { readonly status: "alreadyApplied" }
+  | {
+      readonly status: "applied";
+      readonly answer: AlarmDefinitionsApplied;
+      readonly translations: AlarmTranslationsOutcome;
+    }
+  | {
+      readonly status: "alreadyApplied";
+      readonly translations: AlarmTranslationsOutcome;
+    }
   | {
       readonly status: "appliedWithoutAnswer";
       readonly definitions: AlarmDefinitions;
+      readonly translations: AlarmTranslationsOutcome;
     }
   | {
       readonly status: "notAppliedWithoutAnswer";
@@ -138,6 +180,9 @@ export interface AlarmApplyRequest {
   readonly definitions: AlarmDefinitions;
   readonly projectId: string;
   readonly hash: string;
+  /** 確かめた訳の hash と、画面が見た適用済みの訳の版。 */
+  readonly textsHash: string;
+  readonly basis: string | null;
   readonly generation: number;
 }
 
@@ -206,18 +251,30 @@ export interface AlarmDefinitionsApplyPort {
   status(fileId: number): Promise<AlarmApplyStatus>;
   apply(request: AlarmApplyRequest): Promise<AlarmApplyOutcome>;
   takeover(request: AlarmApplyRequest): Promise<AlarmApplyOutcome>;
+  /** 訳だけを、画面が見た適用済みの定義へ適用する。 */
+  applyTranslations(
+    request: AlarmApplyRequest,
+  ): Promise<AlarmTranslationsApplyOutcome>;
 }
 
-function applyArgs(request: AlarmApplyRequest): Record<string, unknown> {
+function confirmedArgs(request: AlarmApplyRequest): Record<string, unknown> {
   return {
     fileId: request.fileId,
     connectionId: request.definitions.connectionId,
     // 確かめた Hub。同じ接続のまま Hub が替わったら送らない（#549 オーナー）。
     hubId: request.definitions.hubId,
-    applied: appliedBasisOf(request.definitions),
     projectId: request.projectId,
     hash: request.hash,
+    textsHash: request.textsHash,
+    basis: request.basis,
     generation: request.generation,
+  };
+}
+
+function applyArgs(request: AlarmApplyRequest): Record<string, unknown> {
+  return {
+    ...confirmedArgs(request),
+    applied: appliedBasisOf(request.definitions),
   };
 }
 
@@ -239,5 +296,14 @@ export function alarmDefinitionsApplyPort(
         "server_alarm_definitions_takeover",
         applyArgs(request),
       )) as AlarmApplyOutcome,
+    applyTranslations: async (request) => {
+      const applied = appliedBasisOf(request.definitions);
+      // 定義が未適用なら、訳を結び付ける版が無い。
+      if (!applied) return { status: "refused", reason: "projectChanged" };
+      return (await invoke("server_alarm_translations_apply", {
+        ...confirmedArgs(request),
+        revision: applied.revision,
+      })) as AlarmTranslationsApplyOutcome;
+    },
   };
 }

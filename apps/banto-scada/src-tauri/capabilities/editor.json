@@ -97,6 +97,7 @@
     "allow-server-alarm-definitions-status",
     "allow-server-alarm-definitions-apply",
     "allow-server-alarm-definitions-takeover",
+    "allow-server-alarm-translations-apply",
     "allow-server-tagout-reconcile",
     "allow-server-tagout-restore",
     "allow-server-automations-saved",

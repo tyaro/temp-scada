@@ -762,6 +762,7 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             server_alarm_apply::server_alarm_definitions_status,
             server_alarm_apply::server_alarm_definitions_apply,
             server_alarm_apply::server_alarm_definitions_takeover,
+            server_alarm_apply::server_alarm_translations_apply,
             alarm::alarm_history,
             alarm::alarm_settings_get,
             alarm::alarm_settings_set,

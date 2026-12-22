@@ -56,6 +56,7 @@ pub const EDITOR_ONLY: &[&str] = &[
     "server_alarm_definitions_status",
     "server_alarm_definitions_apply",
     "server_alarm_definitions_takeover",
+    "server_alarm_translations_apply",
     "server_tagout_reconcile",
     "server_tagout_restore",
     "server_automations_saved",

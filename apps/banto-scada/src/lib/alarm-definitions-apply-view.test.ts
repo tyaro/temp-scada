@@ -3,12 +3,16 @@ import type {
   AlarmApplyStatus,
   AlarmDefinitions,
   AlarmSending,
+  AlarmTranslationsStatus,
 } from "./alarm-definitions-apply";
 import {
   alarmApplyDiffOf,
   alarmApplyErrorMessage,
   alarmApplyOutcomeMessage,
   alarmComparisonText,
+  alarmTranslationsOutcomeMessage,
+  alarmTranslationsShownText,
+  alarmTranslationsText,
 } from "./alarm-definitions-apply-view";
 
 const bit = (id: string, name = id) => ({
@@ -32,8 +36,21 @@ function status(definitions: AlarmDefinitions): AlarmApplyStatus {
     excluded: [],
     comparison: "differs",
     revision: 3,
+    translations: null,
   };
 }
+
+const texts = (
+  comparison: AlarmTranslationsStatus["comparison"],
+  count = 2,
+  showing = false,
+): AlarmTranslationsStatus => ({
+  comparison,
+  basis: null,
+  textsHash: "t",
+  count,
+  showing,
+});
 
 const applied = (projectId: string, list: unknown[]): AlarmDefinitions => ({
   connectionId: "c",
@@ -162,18 +179,21 @@ describe("alarmApplyOutcomeMessage", () => {
       alarmApplyOutcomeMessage({
         status: "applied",
         answer: { ...answer, unchanged: false },
+        translations: { status: "unchanged" },
       }).text,
     ).toBe("revision 3 を適用しました（追加 1・変更 0・削除 1・終えた回 1）。");
     expect(
       alarmApplyOutcomeMessage({
         status: "applied",
         answer: { ...answer, unchanged: true },
+        translations: { status: "unchanged" },
       }).text,
     ).toBe("適用済みと同じです。");
     expect(
       alarmApplyOutcomeMessage({
         status: "appliedWithoutAnswer",
         definitions: applied("p1", []),
+        translations: { status: "unchanged" },
       }).tone,
     ).toBe("success");
     // 応答なし: 送った先の版を読めたときだけ「未適用」、ほかは「結果不明」（#550 オーナー）。
@@ -244,5 +264,61 @@ describe("alarmApplyOutcomeMessage", () => {
         .text,
     ).toContain("bit の警報だけ");
     expect(alarmComparisonText("differs")).toBe("違う（未適用の変更あり）");
+  });
+});
+
+describe("the translations (#607 L5b)", () => {
+  it("says a failed translation next to the applied definitions", () => {
+    const failed = alarmApplyOutcomeMessage({
+      status: "alreadyApplied",
+      translations: {
+        status: "failed",
+        error: { code: "alarm_translations_changed" },
+      },
+    });
+    expect(failed).toMatchObject({ tone: "error", translationsFailed: true });
+    expect(failed.text).toContain("定義は適用済みと同じです。");
+    expect(failed.text).toContain("翻訳は適用できていません: ほかで翻訳が");
+    const both = alarmApplyOutcomeMessage({
+      status: "appliedWithoutAnswer",
+      definitions: applied("p1", []),
+      translations: { status: "applied" },
+    });
+    expect(both.tone).toBe("success");
+    expect(both.text).toContain("翻訳も適用しました");
+  });
+
+  it("tells what the alarms show from the status read again, or nothing", () => {
+    expect(alarmTranslationsShownText(null)).toBe("");
+    expect(alarmTranslationsShownText(texts("withDefinitions"))).toBe("");
+    expect(alarmTranslationsShownText(texts("same", 2, true))).toContain(
+      "同じ翻訳",
+    );
+    expect(alarmTranslationsShownText(texts("differs", 2, true))).toContain(
+      "別の翻訳",
+    );
+    for (const comparison of ["differs", "unreadable"] as const)
+      expect(alarmTranslationsShownText(texts(comparison))).toContain("原文");
+  });
+
+  it("names each comparison and the outcome of the translations alone", () => {
+    expect(alarmTranslationsText(texts("same", 0))).toBe("なし");
+    expect(alarmTranslationsText(texts("withDefinitions", 0))).toBe("なし");
+    expect(alarmTranslationsText(texts("same"))).toContain("適用済みと同じ");
+    // 全部の翻訳を消したのも、未適用の変更。
+    expect(alarmTranslationsText(texts("differs", 0))).toContain("未適用");
+    expect(alarmTranslationsText(texts("unreadable"))).toContain("読めない");
+    expect(alarmTranslationsOutcomeMessage({ status: "applied" }).tone).toBe(
+      "success",
+    );
+    expect(alarmTranslationsOutcomeMessage({ status: "unchanged" }).tone).toBe(
+      "info",
+    );
+    expect(
+      alarmTranslationsOutcomeMessage({
+        status: "refused",
+        reason: "projectChanged",
+      }).text,
+    ).toContain("保存した Project が変わりました");
   });
 });

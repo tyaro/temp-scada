@@ -249,6 +249,8 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         ErrorCode::AlarmConnectionChanged
         | ErrorCode::AlarmSessionChanged
         | ErrorCode::AlarmSourceProvisional
+        | ErrorCode::AlarmDefinitionsChanged
+        | ErrorCode::AlarmTranslationsChanged
         | ErrorCode::ProvisionalUnackedRemain
         | ErrorCode::ProvisionalRevertUnconfirmed => StatusCode::CONFLICT,
         ErrorCode::AlarmKeyInvalid
