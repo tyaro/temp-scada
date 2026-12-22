@@ -576,18 +576,16 @@
 
   let unlisten: (() => void) | undefined;
   let disposed = false;
-  // The person, not every re-read of the session: a refresh that finds the
+  // The login, not every re-read of the session: a refresh that finds the
   // same login keeps the choice and its save.
-  const person = $derived(languagePerson(authSession.view));
+  const person = $derived(languagePerson(authSession.view)?.operator);
+  const login = $derived(languagePerson(authSession.view)?.generation);
   $effect(() => {
-    const store = person && nativePersonalLanguage(invoke, person);
-    untrack(
-      () =>
-        void usePersonalLanguage(
-          store || undefined,
-          (text) => (message = text),
-        ),
-    );
+    const store =
+      person && login !== undefined
+        ? nativePersonalLanguage(invoke, person, login)
+        : undefined;
+    untrack(() => void usePersonalLanguage(store, (text) => (message = text)));
   });
   onMount(() => {
     void useTerminalLocale(

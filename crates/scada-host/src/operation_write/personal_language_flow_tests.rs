@@ -13,9 +13,46 @@ use crate::tagout_access::{operator_key, NO_OPERATOR_KEY};
 type Change = Option<Option<DisplayLocale>>;
 
 impl Fixture {
-    async fn shown(&self) -> String {
+    /// What the window shows: the person and that login.
+    async fn shown(&self) -> (String, u64) {
         let current = self.auth.auth().current().await.unwrap();
-        operator_key(current.as_ref().map(|current| &current.session))
+        (
+            operator_key(current.as_ref().map(|current| &current.session)),
+            current.map_or(0, |current| current.seq),
+        )
+    }
+
+    async fn language_as(
+        &self,
+        client: &TerminalClient,
+        (operator, generation): &(String, u64),
+        change: Change,
+    ) -> Result<Option<DisplayLocale>, ServerError> {
+        let server = Ok(client.clone());
+        personal_language(Some(&self.auth), server, operator, *generation, change).await
+    }
+
+    /// The person of the window logs in again and chooses Japanese before the
+    /// earlier login's save of English reaches the host.
+    async fn a_save_delayed_past_a_new_login(
+        &self,
+        client: &TerminalClient,
+        username: &str,
+        password: &str,
+    ) {
+        let earlier = self.shown().await;
+        self.sign_in(username, password).await;
+        assert_eq!(self.shown().await.0, earlier.0);
+        assert_eq!(
+            self.language(client, Some(Some(Ja))).await.unwrap(),
+            Some(Ja)
+        );
+        for change in [Some(Some(En)), Some(None), None] {
+            let late = self.language_as(client, &earlier, change).await;
+            assert_eq!(late.unwrap_err().code, ErrorCode::AlarmSessionExpired);
+        }
+        assert_eq!(self.language(client, None).await.unwrap(), Some(Ja));
+        self.language(client, Some(Some(En))).await.unwrap();
     }
 
     async fn language(
@@ -24,7 +61,7 @@ impl Fixture {
         change: Change,
     ) -> Result<Option<DisplayLocale>, ServerError> {
         let shown = self.shown().await;
-        personal_language(Some(&self.auth), Ok(client.clone()), &shown, change).await
+        self.language_as(client, &shown, change).await
     }
 
     async fn sign_in(&self, username: &str, password: &str) {
@@ -47,13 +84,16 @@ impl Fixture {
         self.sign_in("viewer", "second").await;
         assert_eq!(self.language(client, None).await.unwrap(), None);
         // The first person's window sends late.
-        let late = personal_language(Some(&self.auth), Ok(client.clone()), &first, Some(Some(Ja)))
+        let late = self
+            .language_as(client, &first, Some(Some(Ja)))
             .await
             .unwrap_err();
         assert_eq!(late.code, ErrorCode::AlarmSessionExpired);
         assert_eq!(self.language(client, None).await.unwrap(), None);
         self.sign_in("viewer", "test").await;
         assert_eq!(self.language(client, None).await.unwrap(), Some(En));
+        self.a_save_delayed_past_a_new_login(client, "viewer", "test")
+            .await;
     }
 }
 
@@ -84,6 +124,8 @@ async fn a_local_account_keeps_an_own_language_and_nobody_else_reads_it() {
     );
     fx.sign_in("chief", "correct-horse-1").await;
     assert_eq!(fx.language(&client, None).await.unwrap(), Some(En));
+    fx.a_save_delayed_past_a_new_login(&client, "chief", "correct-horse-1")
+        .await;
     // One at a time: the later call waits for the earlier one's save.
     let turn = fx.auth.auth().language.lock().await;
     let mut later = std::pin::pin!(fx.language(&client, None));
@@ -105,10 +147,10 @@ async fn a_local_account_keeps_an_own_language_and_nobody_else_reads_it() {
     // Logged out, the previous person's window reads nothing.
     let shown = fx.shown().await;
     fx.auth.auth().logout().await;
-    let ok = || Ok(client.clone());
-    let gone = personal_language(Some(&fx.auth), ok(), &shown, None).await;
+    let gone = fx.language_as(&client, &shown, None).await;
     assert_eq!(gone.unwrap_err().code, ErrorCode::AlarmSessionExpired);
-    let nobody = personal_language(Some(&fx.auth), ok(), NO_OPERATOR_KEY, None).await;
+    let nobody = (NO_OPERATOR_KEY.to_owned(), 0);
+    let nobody = fx.language_as(&client, &nobody, None).await;
     assert_eq!(nobody.unwrap_err().code, ErrorCode::AlarmPermissionDenied);
 }
 

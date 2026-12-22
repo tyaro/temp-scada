@@ -815,7 +815,10 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                 ];
               case "personal_language_get":
               case "personal_language_set":
-                if (args?.operator !== "local:" + host.person)
+                if (
+                  args?.operator !== "local:" + host.person ||
+                  args?.generation !== host.authSeq
+                )
                   throw { code: "alarm_session_expired" };
                 if (command === "personal_language_set")
                   host.languages[host.person!] = args.locale as string | null;
@@ -840,6 +843,7 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                           name: host.person,
                           role: "viewer",
                           operatorKey: "local:" + host.person,
+                          loginGeneration: host.authSeq,
                         }
                       : null,
                     kind: host.person ? "account" : null,

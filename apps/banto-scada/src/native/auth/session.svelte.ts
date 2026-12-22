@@ -120,17 +120,22 @@ export function scadaAckGeneration(view: AuthView): number | undefined {
     return identity.ackGeneration;
 }
 /**
- * The key of the logged-in person whose display language applies
- * (project-localization §4), or `undefined`: nobody, or the login-free
- * mode, which is no person.
+ * The logged-in person whose display language applies (project-localization
+ * §4) and that very login, or `undefined`: nobody, or the login-free mode,
+ * which is no person.
  */
-export function languagePerson(view: AuthView): string | undefined {
+export function languagePerson(
+  view: AuthView,
+): { operator: string; generation: number } | undefined {
   if (view.status !== "ready" || view.session?.kind !== "account") return;
   const identity = view.session.identity;
   return "operatorKey" in identity &&
     typeof identity.operatorKey === "string" &&
-    identity.operatorKey
-    ? identity.operatorKey
+    identity.operatorKey &&
+    "loginGeneration" in identity &&
+    typeof identity.loginGeneration === "number" &&
+    Number.isSafeInteger(identity.loginGeneration)
+    ? { operator: identity.operatorKey, generation: identity.loginGeneration }
     : undefined;
 }
 /**

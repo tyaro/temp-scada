@@ -268,16 +268,19 @@ fn the_runtime_keeps_no_personal_language_without_a_login() {
     let (app, webview) = app(&dir, mode, "runtime");
     let none = scada_host::tagout_access::NO_OPERATOR_KEY;
     for (command, args) in [
-        ("personal_language_get", json!({"operator": none})),
+        (
+            "personal_language_get",
+            json!({"operator": none, "generation": 0}),
+        ),
         (
             "personal_language_set",
-            json!({"operator": none, "locale": "en"}),
+            json!({"operator": none, "generation": 0, "locale": "en"}),
         ),
     ] {
         let refused = invoke(&webview, command, args).unwrap_err();
         assert_eq!(refused["code"], json!("alarm_permission_denied"));
     }
-    let other = json!({"operator": "local:1", "locale": null});
+    let other = json!({"operator": "local:1", "generation": 0, "locale": null});
     let refused = invoke(&webview, "personal_language_set", other).unwrap_err();
     assert_eq!(refused["code"], json!("alarm_session_expired"));
     tauri::async_runtime::block_on(app.state::<ServerHost>().stop());

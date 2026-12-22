@@ -755,10 +755,13 @@ fn runtime_only_calls() -> Vec<(&'static str, Value)> {
             json!({"retentionDays": 30, "retentionCount": 20_000}),
         ),
         ("operation_record_size", json!({})),
-        ("personal_language_get", json!({"operator": "none"})),
+        (
+            "personal_language_get",
+            json!({"operator": "none", "generation": 0}),
+        ),
         (
             "personal_language_set",
-            json!({"operator": "none", "locale": "en"}),
+            json!({"operator": "none", "generation": 0, "locale": "en"}),
         ),
         (
             "tagout_place",

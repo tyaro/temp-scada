@@ -18,12 +18,14 @@ const KEY: &str = "scada.display-locale";
 
 /// Reads the person's language, after storing `change` when given (`None`
 /// inside: the person follows the terminal again). `expected` is the
-/// [`operator_key`] of the person the window shows: a login changed before
-/// the window caught up is refused and nothing is read or stored.
+/// [`operator_key`] of the person the window shows and `generation` that
+/// login's slot generation: another person, or the same one logged in again,
+/// is refused and nothing is read or stored.
 pub async fn personal_language(
     auth: Option<&AuthHost>,
     server: Result<TerminalClient, ServerError>,
     expected: &str,
+    generation: u64,
     change: Option<Option<DisplayLocale>>,
 ) -> Result<Option<DisplayLocale>, ServerError> {
     let auth = auth.ok_or_else(unavailable)?.auth();
@@ -31,16 +33,19 @@ pub async fn personal_language(
     // reads or saves, so it never lands on what that login chose.
     let _turn = auth.language.lock().await;
     let current = auth.current().await.map_err(|_| unavailable())?;
-    let session = current.map(|c| c.session);
+    let (session, seq) = match current {
+        Some(current) => (Some(current.session), current.seq),
+        None => (None, 0),
+    };
     if operator_key(session.as_ref()) != expected {
-        return Err(ServerError::new(
-            ErrorCode::AlarmSessionExpired,
-            "the login is not the user the window showed; nothing was changed",
-        ));
+        return Err(changed());
     }
     // From here on every step is bound to `session`, not to the slot: a
     // login that changes meanwhile is never read or written.
     match session {
+        Some(DesktopSession::Shared(_) | DesktopSession::Account(_)) if seq != generation => {
+            Err(changed())
+        }
         Some(DesktopSession::Shared(shared)) => shared.language(server, change).await,
         Some(DesktopSession::Account(account)) => {
             let owner = UiSettingsOwner::Account(account.id);
@@ -62,6 +67,13 @@ pub async fn personal_language(
             "a personal language needs a logged-in user",
         )),
     }
+}
+
+fn changed() -> ServerError {
+    ServerError::new(
+        ErrorCode::AlarmSessionExpired,
+        "the login is not the one the window showed; nothing was changed",
+    )
 }
 
 fn unavailable() -> ServerError {

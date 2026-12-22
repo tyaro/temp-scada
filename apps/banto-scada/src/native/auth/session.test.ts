@@ -626,14 +626,28 @@ it("only a logged-in account has a personal language, by its key and not its nam
     status: "ready",
     phase: { phase: "operational", authDisabled: false, hasAdmin: true },
   } as const;
-  const session = (kind: string, operatorKey?: string) => ({
-    identity: { id: "same", name: "name", role: "viewer", operatorKey },
+  const session = (
+    kind: string,
+    operatorKey?: string,
+    loginGeneration?: number,
+  ) => ({
+    identity: {
+      id: "same",
+      name: "name",
+      role: "viewer",
+      operatorKey,
+      loginGeneration,
+    },
     role: "viewer" as const,
     kind,
   });
   expect(
+    languagePerson({ ...ready, session: session("account", "local:2", 7) }),
+  ).toEqual({ operator: "local:2", generation: 7 });
+  // Without the login the host could not refuse a late save.
+  expect(
     languagePerson({ ...ready, session: session("account", "local:2") }),
-  ).toBe("local:2");
+  ).toBe(undefined);
   expect(languagePerson({ ...ready, session: session("account") })).toBe(
     undefined,
   );
