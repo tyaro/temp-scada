@@ -10,8 +10,8 @@ use tokio::sync::{broadcast, watch};
 use crate::advertise::lan_host_name;
 use crate::alarm_server::client::{AlarmRelayed, AlarmServerTarget, AlarmSessionToken, ReadKey};
 use crate::alarm_server::mirror::{
-    AlarmConnection, AlarmMirror, AlarmTextsVersion, MirrorStatus, MirrorSubscription,
-    MirrorTiming, ProvisionalGateStatus,
+    AlarmConnection, AlarmMirror, MirrorStatus, MirrorSubscription, MirrorTiming,
+    ProvisionalGateStatus,
 };
 use crate::alarm_server::texts::{self as alarm_texts, AlarmTextsSet};
 use crate::alarm_setting::{
@@ -187,7 +187,7 @@ struct AlarmSlot {
     provisional_gate: Option<ProvisionalGateStatus>,
     // The applied translations the state names and the terminals read
     // (#607 L5b-2).
-    texts: Option<Arc<AlarmTextsSet>>,
+    texts: alarm_texts::Loaded,
 }
 
 /// The key store of the alarm setting (none until the host gives one).
@@ -243,7 +243,7 @@ impl ServerCore {
             ..ServerState::default()
         };
         // Never fails: translations that cannot be read are none.
-        let texts = alarm_texts::stored(profile.dir(), profile.service_id());
+        let texts = alarm_texts::load(profile.dir(), profile.service_id());
         let (sender, _) = broadcast::channel(config.event_capacity.max(1));
         let shared = Arc::new(Shared {
             profile,
@@ -1025,10 +1025,6 @@ impl ServerCore {
     }
 }
 
-fn version_of(texts: Option<&AlarmTextsSet>) -> Option<AlarmTextsVersion> {
-    texts.map(|set| AlarmTextsVersion { id: set.id })
-}
-
 fn alarm_setting_invalid(e: crate::alarm_server::client::AlarmClientError) -> ServerError {
     ServerError::new(ErrorCode::InvalidSetting, e.to_string())
 }
@@ -1794,7 +1790,7 @@ impl Shared {
             mirror.set_scada_ack(self.ack_access.enabled());
             mirror.set_source(slot.source);
             mirror.set_provisional_gate(slot.provisional_gate.clone());
-            mirror.set_texts(version_of(slot.texts.as_deref()));
+            mirror.set_texts(slot.texts.version());
             slot.mirror = Some(mirror);
         }
         Ok(slot)
@@ -1821,19 +1817,23 @@ impl Shared {
     /// The translations just stored: the mirror's state names them from now,
     /// and [`Self::alarm_texts`] gives them. The caller holds the alarm
     /// store.
-    pub(crate) fn set_alarm_texts(&self, texts: Arc<AlarmTextsSet>) {
+    pub(crate) fn set_alarm_texts(&self, texts: alarm_texts::Loaded) {
         let mut slot = self.lock_alarms();
-        slot.texts = Some(texts);
+        slot.texts = texts;
         if let Some(mirror) = &slot.mirror {
-            mirror.set_texts(version_of(slot.texts.as_deref()));
+            mirror.set_texts(slot.texts.version());
         }
     }
 
     /// The applied translations the mirror's state names now.
     pub(crate) fn alarm_texts(&self) -> Result<Option<AlarmTextsSet>, ServerError> {
         self.running()?;
-        let texts = self.lock_alarms().texts.clone();
-        Ok(texts.as_deref().cloned())
+        Ok(self.alarm_texts_in_use().set())
+    }
+
+    /// The set in use, whatever its file has now.
+    pub(crate) fn alarm_texts_in_use(&self) -> alarm_texts::Loaded {
+        self.lock_alarms().texts.clone()
     }
 
     /// The embedding host's provisional-Engine gate, carried by the mirror's

@@ -845,12 +845,72 @@ async fn a_session_refused_right_before_the_write_stores_nothing() {
 }
 
 #[tokio::test]
-async fn an_unreadable_set_is_told_and_replaced_by_the_next_apply() {
+async fn a_file_lost_or_replaced_while_running_changes_nothing_until_an_apply() {
     let fake = FakeAlarmServer::default();
     let (profile, core, _hub, connection) = configured(&fake).await;
     may_define(&fake);
     let client = core.client();
+    let file = profile.path().join("alarm-translations.json");
+    // What a restarted server would show, and what the terminals show now.
+    let agree = || async {
+        let applied = client.alarm_translations().expect("read");
+        assert!(applied.stored);
+        let named = client.alarm_status().await.expect("status").mirror;
+        let set = client.alarm_texts().await.expect("texts").expect("a set");
+        assert_eq!(named.alarm_texts.map(|v| v.id), Some(set.id));
+        assert_eq!(applied.basis, Some(set.id.to_string()));
+        let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(kept["applied"]["id"], json!(set.id));
+        set.texts
+    };
+    let first = translations(connection, Some("Boiler"), None);
+    assert_eq!(apply_texts(&client, first).await, Ok(false));
+    let other_copy = std::fs::read(&file).unwrap();
+
+    let breaks: [&dyn Fn(); 3] = [
+        &|| std::fs::remove_file(&file).unwrap(),
+        &|| std::fs::write(&file, "{").unwrap(),
+        &|| std::fs::write(&file, &other_copy).unwrap(),
+    ];
+    for damage in breaks {
+        let request = translations(connection, Some("Furnace"), basis(&client));
+        let texts = request.texts.clone();
+        assert_eq!(apply_texts(&client, request).await, Ok(false));
+        let used = client.alarm_translations().unwrap();
+        damage();
+        // The Editor compares with what the terminals still show.
+        let now = client.alarm_translations().unwrap();
+        assert!(!now.stored);
+        assert_eq!((&now.basis, &now.current), (&used.basis, &used.current));
+        assert_eq!(client.alarm_texts().await.unwrap().unwrap().texts, texts);
+        // The same texts are written again.
+        let again = translations(connection, Some("Furnace"), now.basis);
+        assert_eq!(apply_texts(&client, again).await, Ok(false));
+        assert_eq!(agree().await, texts);
+        // Taking every translation out reaches the terminals and the file.
+        damage();
+        let none = translations(connection, None, basis(&client));
+        assert_eq!(apply_texts(&client, none).await, Ok(false));
+        assert!(agree().await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_set_is_told_and_replaced_by_the_next_apply() {
+    let fake = FakeAlarmServer::default();
+    let (profile, core, _hub, _) = configured(&fake).await;
+    may_define(&fake);
+    // Broken while the server was stopped: found at the start.
+    core.stop();
     std::fs::write(profile.path().join("alarm-translations.json"), "{").unwrap();
+    let core = ServerCore::start(profile.config()).expect("start again");
+    let _hub = connected(&core).await;
+    let connection = core
+        .set_alarm_server(&fake.serve().await, None, READ_KEY)
+        .expect("set");
+    core.set_alarm_source(AlarmSource::AlarmServer)
+        .expect("source");
+    let client = core.client();
     let unreadable = Some(scada_server::ALARM_TRANSLATIONS_UNREADABLE.to_owned());
     assert_eq!(basis(&client), unreadable);
     // A screen that saw no set does not replace it unseen.

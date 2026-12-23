@@ -47,6 +47,8 @@ export function alarmTranslationsText(status: AlarmTranslationsStatus): string {
       return status.count ? `${saved}。定義の適用と一緒に適用します` : "なし";
     case "unreadable":
       return `適用済みの翻訳を読めないため、警報は原文で表示します。適用し直すと置き換えます（${saved}）`;
+    case "notStored":
+      return `運転の表示と同じですが、適用済みの翻訳の保存ファイルが失われたか、書き換わっています。scada-server を再起動すると表示が変わります。適用し直すと保存します（${saved}）`;
   }
 }
 
@@ -192,7 +194,7 @@ export function alarmTranslationsShownText(
   status: AlarmTranslationsStatus | null,
 ): string {
   if (!status || status.comparison === "withDefinitions") return "";
-  if (status.comparison === "same")
+  if (status.comparison === "same" || status.comparison === "notStored")
     return "読み直すと、同じ翻訳が適用されていました。";
   return status.showing
     ? "警報は適用済みの別の翻訳で表示します。"

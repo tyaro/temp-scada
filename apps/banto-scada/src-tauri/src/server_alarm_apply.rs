@@ -296,6 +296,9 @@ pub enum TranslationsComparison {
     WithDefinitions,
     /// The applied translations cannot be read (the originals are shown).
     Unreadable,
+    /// The alarms show these, but the server's file is not that set any
+    /// more: applying them writes it again.
+    NotStored,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -338,6 +341,8 @@ pub fn translations_status(
         TranslationsComparison::WithDefinitions
     } else if applied.basis.as_deref() == Some(ALARM_TRANSLATIONS_UNREADABLE) {
         TranslationsComparison::Unreadable
+    } else if same && !applied.stored {
+        TranslationsComparison::NotStored
     } else if same {
         TranslationsComparison::Same
     } else {
@@ -595,8 +600,11 @@ async fn store_translations<R: Runtime>(
 ) -> Result<TranslationsOutcome, ServerError> {
     let client = client.embedded()?;
     // A plant without translations asks for nothing more.
-    if sending.texts.is_empty() && basis.is_none() && client.alarm_translations()?.basis.is_none() {
-        return Ok(TranslationsOutcome::Unchanged);
+    if sending.texts.is_empty() && basis.is_none() {
+        let applied = client.alarm_translations()?;
+        if applied.basis.is_none() && applied.stored {
+            return Ok(TranslationsOutcome::Unchanged);
+        }
     }
     let request = AlarmTranslationsApply {
         connection_id,
