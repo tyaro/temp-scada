@@ -238,3 +238,23 @@ test("the canvas shows the chosen row while the template is edited", async ({
   await expect(select).toHaveValue(template.template!.instances[0].id);
   await expect(text("1号機 運転")).toBeVisible();
 });
+
+for (const start of [undefined, sample.screens[0].id])
+  test(`the operator view opens ${start ? "the start screen" : "the shown row"}`, async ({
+    page,
+  }) => {
+    const third = template.template!.instances[2].id;
+    await openEditor(page, {
+      ...sample,
+      ...(start ? { operatorFrame: { startScreenId: start } } : {}),
+    });
+    await page.locator(`[data-template-page="${third}"]`).click();
+    await page
+      .getByRole("button", { name: "表示プレビュー", exact: true })
+      .click();
+    await page.getByRole("button", { name: "運転表示", exact: true }).click();
+    // 開始画面の指定があればそれ、無ければ表示中の行のページから始まる。
+    await expect(
+      page.getByRole("region", { name: "運転表示" }),
+    ).toHaveAttribute("data-operator-screen", start ?? third);
+  });

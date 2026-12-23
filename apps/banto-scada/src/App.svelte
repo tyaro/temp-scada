@@ -1286,7 +1286,8 @@
       return operatorProject.screens;
     },
     get screenId() {
-      return screen.id;
+      // 候補は展開後の画面なので、行を表示しているひな形はその行のページ（#667 レビュー）。
+      return templateRow?.id ?? screen.id;
     },
     get alarmFeed() {
       return alarmFeed;
