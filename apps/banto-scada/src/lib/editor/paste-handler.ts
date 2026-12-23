@@ -5,6 +5,7 @@ import {
   setScreenTranslation,
 } from "../screen-localization";
 import { frameScreenIds } from "../operator-frame";
+import { hasPage } from "../screen-template";
 import { remapConnections } from "../connections";
 import {
   getBounds,
@@ -72,10 +73,8 @@ export function applyPasteCommand(
   const screenReferences = new Map<string, string>();
   const importedScreens: Screen[] = [];
   for (const source of fragment.project.screens.slice(1)) {
-    const live = sameWorkspace
-      ? next.screens.find((s) => s.id === source.id)
-      : undefined;
-    if (live) screenReferences.set(source.id, live.id);
+    const live = sameWorkspace ? hasPage(next.screens, source.id) : false;
+    if (live) screenReferences.set(source.id, source.id);
     else {
       const copy = renewOwnerIds(JSON.parse(JSON.stringify(source)) as Screen);
       const sourceLocale = fragment.project.localization?.defaultLocale ?? "ja";
@@ -209,7 +208,7 @@ export function applyPasteCommand(
       const id = object.shape.target.screenId;
       const mapped =
         screenReferences.get(id) ??
-        (next.screens.some((s) => s.id === id) ? id : undefined);
+        (hasPage(next.screens, id) ? id : undefined);
       // ヘッダー・フッターの画面は行き先にできないので、行き先を外す。
       if (mapped && !frameScreenIds(next.operatorFrame).has(mapped))
         object.shape.target = { kind: "screen", screenId: mapped };

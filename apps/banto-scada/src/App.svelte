@@ -296,6 +296,10 @@
       return tick();
     }
     editView.showCanvas();
+    if (isEditorForm(form, "screen-template")) {
+      expandTreeAncestors(form);
+      return tick();
+    }
     if (isEditorForm(form, "binding-replacement")) {
       return designerDock.showLeftPane("references").then(() => tick());
     }
@@ -358,7 +362,8 @@
   import PreviewFullscreen from "./lib/designer/PreviewFullscreen.svelte";
   import PreviewPopups from "./lib/designer/PreviewPopups.svelte";
   import OperatorView from "./lib/operator/OperatorView.svelte";
-  import { expandProject } from "./lib/screen-template";
+  import { expandScreenTemplates, templateOfPage } from "./lib/screen-template";
+  import ScreenTemplateTable from "./lib/designer/ScreenTemplateTable.svelte";
   import {
     createSimulatedOperationHost,
     createSimulatedBatchHost,
@@ -1107,7 +1112,12 @@
   );
   // 運転表示に出す Project。画面のひな形（#536）を行ごとのページに置き換える。
   // ひな形が無ければ `project` そのもの。
-  const operatorProject = $derived(expandProject(project));
+  const templateExpansion = $derived(expandScreenTemplates(project));
+  const operatorProject = $derived(templateExpansion?.runtime ?? project);
+  // 編集のキャンバスが埋め込み・行き先を引く画面。行のページと、ひな形そのものを持つ。
+  const referenceScreens = $derived(
+    templateExpansion?.check.screens ?? project.screens,
+  );
   $effect(() => {
     const next = project;
     untrack(() => onprojectchange?.(next));
@@ -2197,7 +2207,7 @@
       screenViewRequest = null;
       return;
     }
-    const source = project.screens.find((s) => s.id === sourceId);
+    const source = operatorProject.screens.find((s) => s.id === sourceId);
     if (!source) return;
     const frame = initialImageFrame(source, screen, canvasView.bounds);
     if (
@@ -2220,7 +2230,9 @@
     )
       screenViewRequest = null;
   });
-  function openScreen(id: string, rename = false) {
+  function openScreen(target: string, rename = false) {
+    // 行のページは、編集ではそのひな形の画面を開く（#536）。
+    const id = templateOfPage(project.screens, target)?.id ?? target;
     const generation = workspaceGeneration;
     const run = () => {
       if (screenId === id) editView.returnToCanvas();
@@ -2309,9 +2321,16 @@
   const paletteContextKey = $derived(
     `${workspaceGeneration}:${project.manifest.projectRevision}:${screen.id}:${selectedIds.join(",")}:${activePanel}:${showSidebar}`,
   );
+  /** ひな形にして、その画面と表を開く。 */
+  function makeScreenTemplate(id: string) {
+    withScreen(id, () => {
+      if (edit({ type: "make-screen-template", screenId: id })) openScreen(id);
+    });
+  }
   function screenContextItems(id: string): ContextAction[] {
     const command = (action: EditCommand) => () =>
       withScreen(id, () => edit(action));
+    const template = project.screens.find((s) => s.id === id)?.template;
     return [
       { label: "開く", run: () => openScreen(id) },
       { label: "名前変更", run: () => openScreen(id, true) },
@@ -2320,6 +2339,18 @@
         disabled: project.screens.length >= 100,
         run: command({ type: "duplicate-screen", screenId: id }),
       },
+      template
+        ? {
+            label: template.instances.length
+              ? "普通の画面に戻す（行が無いときだけ）"
+              : "普通の画面に戻す",
+            disabled: template.instances.length > 0,
+            run: command({ type: "clear-screen-template", screenId: id }),
+          }
+        : {
+            label: "ひな形にする",
+            run: () => makeScreenTemplate(id),
+          },
       {
         label: "画面を上へ",
         disabled: project.screens[0].id === id,
@@ -3647,6 +3678,7 @@
             onopentrend={(objectId) =>
               recordingTrend.openTrendHistory(screen.id, objectId)}
             {openScreen}
+            pageScreens={operatorProject.screens}
             images={assetImages}
             onreplaceimage={imageImport.openReplacement}
             imageBusy={imageImport.busy || busy || !!replacement}
@@ -3672,7 +3704,7 @@
         {#key `${workspaceGeneration}:${screen.id}`}
           <SlotReadStatus
             {screen}
-            screens={project.screens}
+            screens={referenceScreens}
             symbols={project.symbols}
             equipmentContext={readContext.equipmentContext}
           />
@@ -3809,7 +3841,7 @@
                           aria-label={label}
                           disabled={editBlocked}
                           ><option value="">なし</option>
-                          {#each project.screens as target (target.id)}<option
+                          {#each operatorProject.screens as target (target.id)}<option
                               value={target.id}>{target.name}</option
                             >{/each}</select
                         ></label
@@ -3881,7 +3913,7 @@
               oncontextrequest={requestSelectionContext}
               {screen}
               symbols={project.symbols}
-              screens={project.screens}
+              screens={referenceScreens}
               images={assetImages}
               editable={mode === "edit"}
               {selectedIds}
@@ -3943,7 +3975,7 @@
                 bind:this={previewPopups}
                 equipmentContext={readContext.equipmentContext}
                 readings={readContext.readings}
-                {project}
+                project={operatorProject}
                 images={assetImages}
                 onmessage={(message) => report("error", message)}
                 operations={simulatedOperations}
@@ -3976,7 +4008,7 @@
                     readings={readContext.readings}
                     {screen}
                     symbols={project.symbols}
-                    screens={project.screens}
+                    screens={referenceScreens}
                     images={assetImages}
                     view={canvasView}
                     blinkStill={mode === "edit"}
@@ -3989,6 +4021,19 @@
             </div>
           {/if}
         </div>
+        {#if canvasActive && !activeDefinition && "template" in screen && screen.template}
+          {#key `${workspaceGeneration}:${screen.id}`}
+            <ScreenTemplateTable
+              {project}
+              {screen}
+              template={screen.template}
+              {drafts}
+              disabled={editBlocked}
+              {edit}
+              onsubmit={submitForm}
+            />
+          {/key}
+        {/if}
         {#if mode === "edit" && placement.positionPlacement}
           <PlacementBar
             armedLabel={placement.armedPart ? armedLabel : null}
@@ -4001,7 +4046,7 @@
           editing={mode === "edit"}
           readStatusKey={`${workspaceGeneration}:${screen.id}`}
           {screen}
-          screens={project.screens}
+          screens={referenceScreens}
           symbols={project.symbols}
           equipmentContext={readContext.equipmentContext}
           showReferencesToggle={mode === "edit" &&

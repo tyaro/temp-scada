@@ -1,0 +1,293 @@
+import { describe, expect, it } from "vitest";
+import sample from "../../../../../examples/screen-template.project.json";
+import minimal from "../../../../../examples/minimal.project.json";
+import equipment from "../../../../../examples/equipment-symbol.project.json";
+import { applyCommand, type EditCommand } from "../editor";
+import { copyObjectSnapshot } from "../clipboard";
+import { templateTranslationLocale } from "../designer/forms/screen-template-form";
+import { parseProject, type Project } from "../project";
+import { screenViewOptions } from "../screen-references";
+import { expandProject } from "../screen-template";
+
+const load = (value: unknown) => parseProject(JSON.stringify(value));
+const run = (project: Project, ...commands: EditCommand[]) =>
+  commands.reduce((next, item) => applyCommand(next, item, "edit"), project);
+const base = load(sample);
+const template = base.screens[1];
+const screenId = template.id;
+const rows = template.template!.instances;
+
+/** 画面 2 枚（1 枚目は普通の画面、2 枚目に `{` を含む文字の Text）。 */
+function plain() {
+  let project = run(load(minimal), {
+    type: "create-screen",
+    name: "装置 {A}",
+    width: 800,
+    height: 600,
+  });
+  const id = project.screens.at(-1)!.id;
+  project = run(project, { type: "add", screenId: id, kind: "text" });
+  return { project, id };
+}
+
+describe("ひな形にする・普通の画面に戻す", () => {
+  it("最初の行を作り、{ } は同じ表示のまま文字として残す", () => {
+    const { project, id } = plain();
+    const made = run(project, { type: "make-screen-template", screenId: id });
+    const screen = made.screens.find((s) => s.id === id)!;
+    expect(screen.name).toBe("装置 {{A}}");
+    expect(screen.template).toMatchObject({
+      parameters: [],
+      instances: [{ values: {} }],
+    });
+    const page = expandProject(made).screens.at(-1)!;
+    expect(page.id).toBe(screen.template!.instances[0].id);
+    expect(page.name).toBe("装置 {A}");
+    const cleared = run(
+      made,
+      { type: "remove-template-row", screenId: id, rowId: page.id },
+      { type: "clear-screen-template", screenId: id },
+    );
+    expect(cleared.screens).toEqual(project.screens);
+  });
+  it("1 枚だけの画面もひな形にできるが、最後のページは消せない", () => {
+    const only = load(minimal);
+    only.screens = [only.screens[0]];
+    const id = only.screens[0].id;
+    const made = run(load(only), {
+      type: "make-screen-template",
+      screenId: id,
+    });
+    expect(() =>
+      run(made, {
+        type: "remove-template-row",
+        screenId: id,
+        rowId: made.screens[0].template!.instances[0].id,
+      }),
+    ).toThrow("表示する画面がありません");
+  });
+  it("行が残っているひな形は戻せない", () => {
+    expect(() =>
+      run(base, { type: "clear-screen-template", screenId }),
+    ).toThrow("表の行をすべて消してから");
+  });
+  it("行き先・開始画面に使われている画面はひな形にできない", () => {
+    const { project, id } = plain();
+    const started = run(project, {
+      type: "set-operator-frame",
+      frame: { startScreenId: id },
+    });
+    expect(() =>
+      run(started, { type: "make-screen-template", screenId: id }),
+    ).toThrow("この画面は運転表示の開始画面です");
+    // 見本のメニューは、ひな形の「メニューへ」のボタンの行き先。
+    expect(() =>
+      run(base, {
+        type: "make-screen-template",
+        screenId: base.screens[0].id,
+      }),
+    ).toThrow("画面切替ボタンの行き先です");
+  });
+  it("機器に結び付いた部品のある画面はひな形にできない", () => {
+    const project = load(equipment);
+    const screen = project.screens.find((s) =>
+      s.objects.some((o) => o.shape.type === "symbol" && o.shape.equipmentId),
+    )!;
+    expect(() =>
+      run(project, { type: "make-screen-template", screenId: screen.id }),
+    ).toThrow("機器に結び付いた部品は、ひな形にまだ置けません");
+  });
+});
+
+describe("引数", () => {
+  it("足すと、どの行も引数の名前を仮の値に持つ", () => {
+    const next = run(base, {
+      type: "add-template-parameter",
+      screenId,
+      name: "unit",
+    });
+    for (const row of next.screens[1].template!.instances)
+      expect(row.values.unit).toBe("unit");
+  });
+  it.each(["", "1a", "a-b", "名前", "a".repeat(33), "name"])(
+    "使えない名前「%s」を拒否する",
+    (name) => {
+      expect(() =>
+        run(base, { type: "add-template-parameter", screenId, name }),
+      ).toThrow(/引数/u);
+    },
+  );
+  it("名前を変えると中の {旧} も書き換え、ページの結果は変わらない", () => {
+    const next = run(base, {
+      type: "rename-template-parameter",
+      screenId,
+      name: "prefix",
+      newName: "head",
+    });
+    const text = JSON.stringify(next.screens[1]);
+    expect(text).toContain("{head}");
+    expect(text).not.toContain("prefix");
+    // 文字としての {{ }} は、二重のまま残る。
+    expect(text).toContain("{{");
+    expect(expandProject(next).screens).toEqual(expandProject(base).screens);
+  });
+  it("訳のある引数の名前を変えても、訳は残る", () => {
+    const next = run(base, {
+      type: "rename-template-parameter",
+      screenId,
+      name: "name",
+      newName: "title",
+    });
+    expect(expandProject(next).screens).toEqual(expandProject(base).screens);
+  });
+  it("使っている引数は部品を示して消せず、使っていなければ消せる", () => {
+    expect(() =>
+      run(base, {
+        type: "remove-template-parameter",
+        screenId,
+        name: "prefix",
+      }),
+    ).toThrow(/部品「.+」: 引数「prefix」を使っています/u);
+    const added = run(
+      base,
+      { type: "add-template-parameter", screenId, name: "unit" },
+      { type: "remove-template-parameter", screenId, name: "unit" },
+    );
+    expect(added.screens).toEqual(base.screens);
+  });
+});
+
+describe("表の行", () => {
+  it("行を足すとページが増える", () => {
+    const next = run(base, { type: "add-template-row", screenId });
+    expect(next.screens[1].template!.instances).toHaveLength(rows.length + 1);
+    expect(expandProject(next).screens).toHaveLength(
+      expandProject(base).screens.length + 1,
+    );
+  });
+  it("複製は値を写して新しい id で直後に入る", () => {
+    const next = run(base, {
+      type: "duplicate-template-row",
+      screenId,
+      rowId: rows[0].id,
+    });
+    const after = next.screens[1].template!.instances;
+    expect(after[1].values).toEqual(rows[0].values);
+    expect(after[1].id).not.toBe(rows[0].id);
+    expect(after[2]).toEqual(rows[1]);
+  });
+  it("並べ替えは id を変えず、端では何もしない", () => {
+    const move = (rowId: string, direction: "up" | "down") =>
+      run(base, { type: "move-template-row", screenId, rowId, direction });
+    expect(
+      move(rows[0].id, "down").screens[1].template!.instances.map((r) => r.id),
+    ).toEqual([rows[1].id, rows[0].id, rows[2].id]);
+    expect(move(rows[0].id, "up")).toBe(base);
+    expect(move(rows[2].id, "down")).toBe(base);
+  });
+  it("行き先に使われている行は消せない（ひな形の削除も同じ）", () => {
+    expect(() =>
+      run(base, {
+        type: "remove-template-row",
+        screenId,
+        rowId: rows[1].id,
+      }),
+    ).toThrow("2 行目のページは画面切替ボタンの行き先です");
+    expect(() => run(base, { type: "remove-screen", screenId })).toThrow(
+      "このひな形の 1 行目のページは画面切替ボタンの行き先です",
+    );
+  });
+  it("値と訳をまとめて書き、空の訳は消す", () => {
+    const set = (en: string) =>
+      run(base, {
+        type: "set-template-values",
+        screenId,
+        values: { [rows[1].id]: { name: "予備機" } },
+        translations: {
+          locale: "en",
+          values: { [rows[1].id]: { name: en } },
+        },
+      });
+    const next = set("Spare");
+    expect(next.screens[1].template!.instances[1]).toMatchObject({
+      values: { name: "予備機", prefix: rows[1].values.prefix },
+      valueTranslations: { en: { name: "Spare" } },
+    });
+    expect(next.localization?.locales).toContain("en");
+    expect(
+      set("").screens[1].template!.instances[1].valueTranslations?.en,
+    ).toBeUndefined();
+  });
+  it("訳の欄は、2 言語の Project か訳のある行があるときだけ", () => {
+    const one = { parameters: [], instances: [{ id: "a", values: {} }] };
+    expect(templateTranslationLocale({}, one)).toBeNull();
+    expect(
+      templateTranslationLocale(
+        { localization: { defaultLocale: "en", locales: ["en", "ja"] } },
+        one,
+      ),
+    ).toBe("ja");
+  });
+});
+
+it("ひな形の複製は引数だけを写し、行は写さない", () => {
+  const copy = run(base, {
+    type: "duplicate-screen",
+    screenId,
+  }).screens.at(-1)!;
+  expect(copy.template).toEqual({
+    parameters: template.template!.parameters,
+    instances: [],
+  });
+});
+
+it("行のページは、ボタンの行き先と開始画面に選べて、ひな形は選べない", () => {
+  const menu = base.screens[0];
+  const button = menu.objects.find((o) => o.shape.type === "navButton")!;
+  const point = (id: string) =>
+    run(base, {
+      type: "update",
+      screenId: menu.id,
+      objectId: button.id,
+      patch: {
+        navButton: {
+          ...button.shape,
+          target: { kind: "screen", screenId: id },
+        },
+      },
+    } as EditCommand);
+  expect(JSON.stringify(point(rows[2].id).screens[0].objects)).toContain(
+    rows[2].id,
+  );
+  expect(() => point(screenId)).toThrow("行き先の画面が見つかりません");
+  const start = (id: string) =>
+    run(base, { type: "set-operator-frame", frame: { startScreenId: id } });
+  expect(start(rows[0].id).operatorFrame?.startScreenId).toBe(rows[0].id);
+  expect(() => start(screenId)).toThrow("ひな形の画面は");
+});
+
+it("行のページは埋め込めて、使っている間は消せない", () => {
+  const menu = base.screens[0].id;
+  const added = run(base, {
+    type: "create-screen",
+    name: "一覧",
+    width: 800,
+    height: 600,
+  });
+  const owner = added.screens.at(-1)!.id;
+  const options = screenViewOptions(added, owner).map((item) => item.id);
+  expect(options).toEqual([menu, ...rows.map((row) => row.id), owner]);
+  const viewed = run(added, {
+    type: "add-screen-view",
+    screenId: owner,
+    sourceScreenId: rows[0].id,
+    frame: { x: 0, y: 0, width: 200, height: 100 },
+  } as EditCommand);
+  expect(() =>
+    run(viewed, { type: "remove-template-row", screenId, rowId: rows[0].id }),
+  ).toThrow("1 行目のページは埋込表示で使用中です");
+  // 埋め込んだページごとコピーできる。
+  const view = viewed.screens.at(-1)!.objects[0];
+  const copied = copyObjectSnapshot(viewed, owner, [view.id], "test");
+  expect(copied.project.screens[1].id).toBe(rows[0].id);
+});

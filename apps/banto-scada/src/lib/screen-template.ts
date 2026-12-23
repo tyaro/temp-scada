@@ -145,11 +145,15 @@ type Lookup = (name: string, locale?: string) => string | undefined;
 const UNBALANCED =
   "{ と } の対応を確かめてください（文字としては {{ と }} と書きます）";
 
-/** 1 つの文字列の `{名前}` を置き換える。`{{`・`}}` は文字としての `{`・`}`。 */
+/**
+ * 1 つの文字列の `{名前}` を置き換える。`{{`・`}}` は文字としての `{`・`}`
+ * （`literal` で、出すものを替えられる）。
+ */
 export function substituteTemplateText(
   text: string,
   lookup: Lookup,
   locale?: string,
+  literal: (brace: string) => string = (brace) => brace,
 ): string {
   if (!/[{}]/u.test(text)) return text;
   let out = "";
@@ -161,7 +165,7 @@ export function substituteTemplateText(
     const brace = rest[at];
     rest = rest.slice(at + 1);
     if (rest.startsWith(brace)) {
-      out += brace;
+      out += literal(brace);
       rest = rest.slice(1);
       continue;
     }
@@ -186,8 +190,15 @@ interface Translated {
   textTranslations?: Partial<Record<string, string>>;
 }
 
-/** ひな形の画面の、置き換える場所すべてに当てる。エラーには場所を添える。 */
-function substituteScreen(screen: Screen, title: string, lookup: Lookup): void {
+/**
+ * ひな形の画面の、引数を書ける場所すべてを `rewrite` で書き換える（`locale` は訳の
+ * 言語。原文とタグ名は無し）。エラーには場所を添える。
+ */
+export function rewriteTemplateTexts(
+  screen: Screen,
+  title: string,
+  rewrite: (text: string, locale?: string) => string,
+): void {
   const at = (part: string, run: () => void) => {
     try {
       run();
@@ -200,25 +211,21 @@ function substituteScreen(screen: Screen, title: string, lookup: Lookup): void {
   const translations = (map: Partial<Record<string, string>> | undefined) => {
     if (!map) return;
     for (const locale of Object.keys(map))
-      map[locale] = substituteTemplateText(map[locale]!, lookup, locale);
+      map[locale] = rewrite(map[locale]!, locale);
   };
   const binding = (owner: Bound) => {
     if (owner.binding)
       owner.binding = {
         ...owner.binding,
-        externalName: substituteTemplateText(
-          owner.binding.externalName,
-          lookup,
-        ),
+        externalName: rewrite(owner.binding.externalName),
       };
   };
   const text = (owner: Translated) => {
-    if (typeof owner.text === "string")
-      owner.text = substituteTemplateText(owner.text, lookup);
+    if (typeof owner.text === "string") owner.text = rewrite(owner.text);
     translations(owner.textTranslations);
   };
   at("画面名", () => {
-    screen.name = substituteTemplateText(screen.name, lookup);
+    screen.name = rewrite(screen.name);
     translations(screen.nameTranslations);
   });
   for (const object of screen.objects)
@@ -226,13 +233,11 @@ function substituteScreen(screen: Screen, title: string, lookup: Lookup): void {
       const shape = object.shape as ScreenObject["shape"] & Bound;
       binding(shape);
       if (shape.type === "text") text(shape as Translated);
-      else if (shape.type === "navButton")
-        shape.label = substituteTemplateText(shape.label, lookup);
+      else if (shape.type === "navButton") shape.label = rewrite(shape.label);
       else if (shape.type === "table")
         for (const row of shape.cells)
           for (const cell of row) {
-            if (typeof cell.text === "string")
-              cell.text = substituteTemplateText(cell.text, lookup);
+            if (typeof cell.text === "string") cell.text = rewrite(cell.text);
             binding(cell as Bound);
           }
       // 図形の中の文字（面の図形の `label` はオブジェクト。画面切替ボタンの `label`
@@ -243,6 +248,13 @@ function substituteScreen(screen: Screen, title: string, lookup: Lookup): void {
         binding(label as Bound);
       }
     });
+}
+
+/** ひな形の画面の、置き換える場所すべてに引数の値を当てる。 */
+function substituteScreen(screen: Screen, title: string, lookup: Lookup): void {
+  rewriteTemplateTexts(screen, title, (text, locale) =>
+    substituteTemplateText(text, lookup, locale),
+  );
 }
 
 /** 展開後の画面の上限（schema の `screens` の `maxItems`）。 */
@@ -391,4 +403,30 @@ export function locateTemplateError(
  */
 export function expandProject(project: Project): Project {
   return expandScreenTemplates(project)?.runtime ?? project;
+}
+
+/**
+ * 画面の参照（行き先・埋め込み）を調べるための Project。行ごとのページと、`template`
+ * の欄を外したひな形の画面の両方を持つ。ひな形が無ければ同じ Project。
+ */
+export function templateReferenceProject(project: Project): Project {
+  return expandScreenTemplates(project)?.check ?? project;
+}
+
+/** 行のページの id から、その行を持つひな形の画面を引く。 */
+export function templateOfPage(
+  screens: readonly Screen[],
+  pageId: string,
+): Screen | undefined {
+  return screens.find((screen) =>
+    screen.template?.instances.some((row) => row.id === pageId),
+  );
+}
+
+/** 行き先に指定できる画面（普通の画面か、ひな形の行のページ）があるか。 */
+export function hasPage(screens: readonly Screen[], id: string): boolean {
+  return (
+    screens.some((screen) => screen.id === id && !screen.template) ||
+    !!templateOfPage(screens, id)
+  );
 }
