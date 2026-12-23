@@ -3,6 +3,7 @@
 //! and what is refused.
 use crate::app_mode::AppMode;
 use crate::auth::AuthState;
+use crate::automation::FILE_WAIT;
 use crate::mode_tests::{app, invoke, runtime_mode, TempDir};
 use crate::native_tests::{give_reader, MockHub, HUB_ID};
 use crate::project::ProjectFileState;
@@ -30,19 +31,39 @@ fn project(constant: Value) -> Value {
     project
 }
 
-/// A file whose next read is held once it has the bytes: told by `0`, let go
-/// by `1`.
-type Held = (PathBuf, mpsc::Sender<()>, mpsc::Receiver<()>);
-static HELD: Mutex<Option<Held>> = Mutex::new(None);
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    /// The bytes are read.
+    Read,
+    /// They are about to be checked.
+    Check,
+}
 
-pub(crate) fn file_was_read(path: &Path) {
+/// The files whose next `Step` is held: told by the sender, let go by the
+/// receiver.
+type Held = (PathBuf, Step, mpsc::Sender<()>, mpsc::Receiver<()>);
+static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+
+fn hold(path: &Path, step: Step) {
     let mut held = HELD.lock().unwrap();
-    let Some((_, read, go)) = held.take_if(|(of, ..)| of == path) else {
+    let Some(at) = held
+        .iter()
+        .position(|(of, at, ..)| of == path && *at == step)
+    else {
         return;
     };
+    let (_, _, reached, go) = held.swap_remove(at);
     drop(held);
-    read.send(()).unwrap();
+    reached.send(()).unwrap();
     let _ = go.recv();
+}
+
+pub(crate) fn file_was_read(path: &Path) {
+    hold(path, Step::Read);
+}
+
+pub(crate) fn file_is_checked(path: &Path) {
+    hold(path, Step::Check);
 }
 
 /// The Hub the screen shows, once the server has seen it.
@@ -88,7 +109,7 @@ fn a_slow_file_does_not_hold_a_stop_and_a_save_meanwhile_refuses_the_apply() {
         let (told, read) = mpsc::channel();
         let (go, wait) = mpsc::channel();
         let of = path.clone();
-        hub.before_next_catalog(move || *HELD.lock().unwrap() = Some((of, told, wait)));
+        hub.before_next_catalog(move || HELD.lock().unwrap().push((of, Step::Read, told, wait)));
         std::thread::scope(|scope| {
             let applying = scope.spawn(apply);
             read.recv_timeout(Duration::from_secs(20)).unwrap();
@@ -117,6 +138,30 @@ fn a_slow_file_does_not_hold_a_stop_and_a_save_meanwhile_refuses_the_apply() {
         answer,
         json!({"kind": "refused", "reason": "projectChanged"})
     );
+    block_on(app.state::<ServerHost>().stop());
+}
+
+/// The first check of a process builds the Project's schema, which can take
+/// longer than the disk is waited for.
+#[test]
+fn a_slow_check_is_not_a_file_that_could_not_be_read() {
+    let dir = TempDir::new();
+    let (app, webview) = app(&dir, AppMode::Editor, "editor");
+    let path = dir.0.join("plant.json");
+    std::fs::write(&path, project(json!(3)).to_string()).unwrap();
+    let file_id = app.state::<ProjectFileState>().0.read(&path).unwrap();
+    let args = json!({"fileId": file_id.file_id});
+    let (told, checking) = mpsc::channel();
+    let (go, wait) = mpsc::channel();
+    HELD.lock().unwrap().push((path, Step::Check, told, wait));
+    let saved = std::thread::scope(|scope| {
+        let saved = scope.spawn(|| invoke(&webview, "server_automations_saved", args));
+        checking.recv_timeout(Duration::from_secs(20)).unwrap();
+        std::thread::sleep(FILE_WAIT + Duration::from_millis(500));
+        go.send(()).unwrap();
+        saved.join().unwrap().unwrap()
+    });
+    assert_eq!(saved["kind"], json!("saved"), "{saved}");
     block_on(app.state::<ServerHost>().stop());
 }
 

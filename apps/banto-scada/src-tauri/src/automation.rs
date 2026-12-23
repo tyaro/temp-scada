@@ -40,9 +40,10 @@ use crate::settings_admin::SettingsAdmin;
 
 /// The most runs a window lists.
 const RUNS_SHOWN: u32 = 200;
-/// How long the saved file is waited for (it may be on a share that does
-/// not answer).
-const FILE_WAIT: Duration = Duration::from_secs(5);
+/// How long the disk is waited for the saved file (it may be on a share that
+/// does not answer). Checking what was read is not counted: the first check
+/// of the process builds the schema, which takes seconds on a slow machine.
+pub(crate) const FILE_WAIT: Duration = Duration::from_secs(5);
 /// The reads of saved files at one time, those given up included.
 static FILE_READS: Semaphore = Semaphore::const_new(4);
 
@@ -96,20 +97,27 @@ pub enum ApplyAnswer {
     },
 }
 
-/// Reads the saved file: its document as JSON text, and what is shown of it.
-fn read_saved(path: &Path) -> Option<(String, SavedAutomations)> {
+fn read_file(path: &Path) -> Option<Vec<u8>> {
     if std::fs::metadata(path).ok()?.len() > FILE_LIMIT {
         return None;
     }
     let bytes = std::fs::read(path).ok()?;
     #[cfg(test)]
     crate::automation_tests::file_was_read(path);
-    let text = project_document(path, &bytes).ok()?.to_string();
+    Some(bytes)
+}
+
+/// What the saved file holds: its document as JSON text, and what is shown
+/// of it.
+fn check_saved(path: &Path, bytes: &[u8]) -> Option<(String, SavedAutomations)> {
+    #[cfg(test)]
+    crate::automation_tests::file_is_checked(path);
+    let text = project_document(path, bytes).ok()?.to_string();
     let project = Project::from_json(&text).ok()?;
     let automations = project.as_value().get("automations").cloned();
     let saved = SavedAutomations {
         project_id: project.id().to_owned(),
-        project_digest: file_hash(&bytes),
+        project_digest: file_hash(bytes),
         automations: automations.unwrap_or_else(|| Value::Array(Vec::new())),
     };
     Some((text, saved))
@@ -121,19 +129,25 @@ async fn saved_of(
     file_id: u64,
 ) -> Result<(String, SavedAutomations), SavedRefusal> {
     let path = files.0.path(file_id).ok_or(SavedRefusal::UnknownFile)?;
+    let of = path.clone();
     let read = async {
         let turn = FILE_READS.acquire().await.ok()?;
         tauri::async_runtime::spawn_blocking(move || {
             let _turn = turn;
-            read_saved(&path)
+            read_file(&of)
         })
         .await
         .ok()?
     };
-    match tokio::time::timeout(FILE_WAIT, read).await {
-        Ok(saved) => saved.ok_or(SavedRefusal::InvalidProject),
-        Err(_) => Err(SavedRefusal::NotRead),
-    }
+    let bytes = tokio::time::timeout(FILE_WAIT, read)
+        .await
+        .map_err(|_| SavedRefusal::NotRead)?
+        .ok_or(SavedRefusal::InvalidProject)?;
+    tauri::async_runtime::spawn_blocking(move || check_saved(&path, &bytes))
+        .await
+        .ok()
+        .flatten()
+        .ok_or(SavedRefusal::InvalidProject)
 }
 
 #[tauri::command]
