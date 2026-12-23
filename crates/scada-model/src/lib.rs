@@ -16,6 +16,7 @@ pub mod recording_plan;
 #[cfg(test)]
 mod recording_project_tests;
 pub mod recording_wire;
+mod screen_template;
 pub mod trend_definitions;
 #[cfg(test)]
 mod trend_project_tests;
@@ -80,8 +81,11 @@ pub const CURRENT_VERSION: &str = "0.38.0";
 /// schema がそのまま受け付ける保存版（0.1.0 は読込時に移す）。
 const SAVED_VERSIONS: [&str; 2] = ["0.37.0", CURRENT_VERSION];
 
+/// 検査を通った Project。`.0` は画面のひな形（#536）を行ごとの画面に展開した形で、
+/// 読取り・書込みの照合・画面切替はこれを使う。`.1` は、ひな形があるときだけ持つ
+/// 保存した形（ひな形と表の行）。ひな形が無ければ 2 つは同じなので持たない。
 #[derive(Debug, Clone, PartialEq)]
-pub struct Project(Value);
+pub struct Project(Value, Option<Box<Value>>);
 
 /// 画面 Text の読み取り参照。Hub 内部 ID や現在値は含めない。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -284,8 +288,15 @@ impl Project {
 
     /// The checked Project document, read-only (for host checks such as the
     /// operation write's resolution, which read parts no typed view covers).
+    ///
+    /// 画面のひな形は行ごとの画面に展開してある（保存した形は `saved_value`）。
     pub fn as_value(&self) -> &Value {
         &self.0
+    }
+
+    /// 保存した形の Project（画面のひな形と表の行を持つ）。保存・版の変換・digest に使う。
+    pub fn saved_value(&self) -> &Value {
+        self.1.as_deref().unwrap_or(&self.0)
     }
 
     pub fn revision(&self) -> u64 {
@@ -382,6 +393,22 @@ impl Project {
         }
         normalize_project_text(&mut value);
         VALIDATOR.validate(&value).map_err(|e| e.to_string())?;
+        // 画面のひな形（#536）を展開する。以降の検査は、展開後の画面に、`template` の
+        // 欄を外したひな形の画面を足した形（`check`）に当てる。
+        let saved = value;
+        let expansion = screen_template::expand(&saved)?;
+        if let Some(expansion) = &expansion {
+            VALIDATOR.validate(&expansion.runtime).map_err(|e| {
+                screen_template::locate(
+                    &expansion.origins,
+                    &e.instance_path.to_string(),
+                    &e.to_string(),
+                )
+            })?;
+        }
+        let value = expansion
+            .as_ref()
+            .map_or(&saved, |expansion| &expansion.check);
         if let Some(plan) = value.get("recordingPlan") {
             recording_plan::validate_recording_plan(plan)
                 .map_err(|_| "記録希望設定の形式・重複・予算を確認してください".to_string())?;
@@ -420,7 +447,7 @@ impl Project {
         }
         let mut ids = HashSet::new();
         ids.insert(value["manifest"]["projectId"].as_str().unwrap());
-        let used_assets = referenced_assets(&value);
+        let used_assets = referenced_assets(value);
         let mut asset_ids = HashSet::new();
         let mut hashes = HashSet::new();
         let mut total_bytes = 0u64;
@@ -505,7 +532,7 @@ impl Project {
                 }
             }
             if let Some(image) = screen.get("backgroundImage") {
-                validate_image_crop(&value, image)?;
+                validate_image_crop(value, image)?;
             }
             let mut orders = HashSet::new();
             for object in screen["objects"].as_array().unwrap() {
@@ -519,7 +546,7 @@ impl Project {
                 }
                 let shape = &object["shape"];
                 if shape["type"] == "image" {
-                    validate_image_crop(&value, shape)?;
+                    validate_image_crop(value, shape)?;
                 }
 
                 if is_area_shape(shape) && shape["paint"]["fill"]["paint"]["type"] == "pattern" {
@@ -839,21 +866,24 @@ impl Project {
                 }
             }
         }
-        validate_groups(&value, &mut ids)?;
-        connections::validate(&value)?;
-        equipment::validate(&value, &mut ids)?;
-        validate_screen_views(&value)?;
-        validate_nav_buttons(&value)?;
-        validate_screen_text_displays(&value)?;
-        validate_operator_frame(&value)?;
-        alarms::validate(&value)?;
-        automations::validate(&value)?;
-        Ok(Self(value))
+        validate_groups(value, &mut ids)?;
+        connections::validate(value)?;
+        equipment::validate(value, &mut ids)?;
+        validate_screen_views(value)?;
+        validate_nav_buttons(value)?;
+        validate_screen_text_displays(value)?;
+        validate_operator_frame(value)?;
+        alarms::validate(value)?;
+        automations::validate(value)?;
+        Ok(match expansion {
+            Some(expansion) => Self(expansion.runtime, Some(Box::new(saved))),
+            None => Self(saved, None),
+        })
     }
 
     /// 初期開発用 JSON。0.1.0 は読込時に移行する。archive export はまだ行わない。
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(&self.0).expect("validated JSON") + "\n"
+        serde_json::to_string_pretty(self.saved_value()).expect("validated JSON") + "\n"
     }
 }
 

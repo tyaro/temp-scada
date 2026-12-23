@@ -1,0 +1,502 @@
+//! 画面のひな形の展開（#536、docs/design/editor/screen-template.md）。
+//!
+//! 保存した Project は、ひな形の画面（`template` の欄を持つ画面）と表の行を持つ。
+//! 展開は、ひな形の画面を行ごとの普通の画面に置き換えた Project を作る。読取り・
+//! 書込みの照合・画面切替は展開後を使う。TypeScript の `screen-template.ts` と同じ
+//! 結果・同じ文言にする（共通の契約: `examples/screen-template-cases.json`）。
+
+use serde_json::{Map, Value};
+use std::collections::HashSet;
+
+pub(crate) struct Expansion {
+    /// ひな形の画面を行ごとの画面に置き換えた Project。Runtime が使う。
+    pub runtime: Value,
+    /// `runtime` に、`template` の欄を外したひな形の画面を足したもの。行が 0 件の
+    /// ひな形の中身も今ある検査に通すために使う。
+    pub check: Value,
+    /// `runtime` の画面ごとの出どころ。ひな形から作った画面は（ひな形の名前、何行目）。
+    pub origins: Vec<Option<(String, usize)>>,
+}
+
+/// ひな形が 1 つも無いときは `None`（保存した形をそのまま使う）。
+pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
+    let screens = saved["screens"].as_array().unwrap();
+    if screens
+        .iter()
+        .all(|screen| screen.get("template").is_none())
+    {
+        return Ok(None);
+    }
+    let mut runtime = Vec::new();
+    let mut check = Vec::new();
+    let mut origins = Vec::new();
+    let mut template_ids = HashSet::new();
+    for screen in screens {
+        let Some(template) = screen.get("template") else {
+            runtime.push(screen.clone());
+            check.push(screen.clone());
+            origins.push(None);
+            continue;
+        };
+        let title = screen["name"].as_str().unwrap();
+        template_ids.insert(screen["id"].as_str().unwrap());
+        let mut names = HashSet::new();
+        for parameter in template["parameters"].as_array().unwrap() {
+            let name = parameter["name"].as_str().unwrap();
+            if !names.insert(name) {
+                return Err(format!(
+                    "ひな形「{title}」: 引数の名前「{name}」が重複しています"
+                ));
+            }
+        }
+        let mut plain = screen.clone();
+        plain.as_object_mut().unwrap().remove("template");
+        // 行が無くても、ひな形の中の書き方は確かめる。
+        substitute_screen(&mut plain.clone(), &Check(&names))
+            .map_err(|(part, problem)| format!("ひな形「{title}」の{part}: {problem}"))?;
+        for (index, row) in template["instances"].as_array().unwrap().iter().enumerate() {
+            let number = index + 1;
+            let values = row["values"].as_object().unwrap();
+            let translations = row.get("valueTranslations").and_then(Value::as_object);
+            let declared = values.len() == names.len()
+                && values.keys().all(|name| names.contains(name.as_str()))
+                && translations.into_iter().flat_map(Map::values).all(|map| {
+                    map.as_object()
+                        .unwrap()
+                        .keys()
+                        .all(|name| names.contains(name.as_str()))
+                });
+            if !declared {
+                return Err(format!(
+                    "ひな形「{title}」の {number} 行目: 引数の値が宣言と合いません"
+                ));
+            }
+            let mut page = plain.clone();
+            let row_id = row["id"].as_str().unwrap();
+            renew_ids(&mut page, row_id);
+            substitute_screen(
+                &mut page,
+                &Fill {
+                    values,
+                    translations,
+                },
+            )
+            .map_err(|(part, problem)| format!("ひな形「{title}」の{part}: {problem}"))?;
+            runtime.push(page.clone());
+            check.push(page);
+            origins.push(Some((title.to_string(), number)));
+        }
+        check.push(plain);
+    }
+    if runtime.is_empty() {
+        return Err("表示する画面がありません。ひな形に行を足してください".into());
+    }
+    let mut expanded = saved.clone();
+    expanded["screens"] = Value::Array(runtime);
+    if refers_to(&expanded, &template_ids) {
+        return Err(
+            "ひな形の画面は、行き先・埋め込み・運転表示の枠に指定できません。行のページを指定してください"
+                .into(),
+        );
+    }
+    let mut checked = saved.clone();
+    checked["screens"] = Value::Array(check);
+    Ok(Some(Expansion {
+        runtime: expanded,
+        check: checked,
+        origins,
+    }))
+}
+
+/// 画面を指す項目（`screenId`・運転表示の枠の 3 項目）が、ひな形の画面を指しているか。
+fn refers_to(value: &Value, template_ids: &HashSet<&str>) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, item)| {
+            (matches!(
+                key.as_str(),
+                "screenId" | "startScreenId" | "headerScreenId" | "footerScreenId"
+            ) && item.as_str().is_some_and(|id| template_ids.contains(id)))
+                || refers_to(item, template_ids)
+        }),
+        Value::Array(items) => items.iter().any(|item| refers_to(item, template_ids)),
+        _ => false,
+    }
+}
+
+/// 行の id と元の id から、展開後の id を決める。2 つの id（小文字の文字列）を
+/// つないだ ASCII の SHA-256 の先頭 16 バイトを、UUIDv7 の形（版 7・variant 10）に
+/// する。排他的論理和は、連番に近い id どうし（見本や外部のツールが作る id）で
+/// 重なるので使わない。
+pub(crate) fn derive_id(row_id: &str, id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("{row_id}{id}").as_bytes());
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&digest[..16]);
+    out[6] = (out[6] & 0x0f) | 0x70;
+    out[8] = (out[8] & 0x3f) | 0x80;
+    let hex: String = out.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+/// ページの id を行の id にし、画面の中の id と、それを指す項目を付け替える。
+/// 付け替える項目は TS の `renewOwnerIds` と同じ（フォルダー・配置・グループ・
+/// 配色元の Text・接続の端）に、搬送区画の id を加えたもの。
+fn renew_ids(page: &mut Value, row_id: &str) {
+    let renew = |value: &mut Value| {
+        if let Some(id) = value.as_str() {
+            *value = Value::String(derive_id(row_id, id));
+        }
+    };
+    page["id"] = Value::String(row_id.into());
+    if let Some(conveyor) = page.get_mut("conveyor") {
+        renew(&mut conveyor["id"]);
+    }
+    for folder in page["folders"].as_array_mut().unwrap() {
+        renew(&mut folder["id"]);
+        if let Some(parent) = folder.get_mut("parentId") {
+            renew(parent);
+        }
+    }
+    for group in page["groups"].as_array_mut().unwrap() {
+        renew(&mut group["id"]);
+        for member in group["memberIds"].as_array_mut().unwrap() {
+            renew(member);
+        }
+    }
+    for object in page["objects"].as_array_mut().unwrap() {
+        renew(&mut object["id"]);
+        if let Some(folder) = object.get_mut("folderId") {
+            renew(folder);
+        }
+        let shape = &mut object["shape"];
+        if let Some(source) = shape
+            .get_mut("stateColor")
+            .and_then(|v| v.get_mut("textId"))
+        {
+            renew(source);
+        }
+        if let Some(ends) = shape.get_mut("connections").and_then(Value::as_object_mut) {
+            for end in ends.values_mut() {
+                if let Some(target) = end.get_mut("targetObjectId") {
+                    renew(target);
+                }
+            }
+        }
+    }
+}
+
+/// `{名前}` の置き換え方。`locale` は訳の言語（原文は `None`）。
+trait Lookup {
+    fn value(&self, name: &str, locale: Option<&str>) -> Option<String>;
+}
+
+/// 書き方だけを確かめる（宣言にある名前はそのまま残す）。
+struct Check<'a>(&'a HashSet<&'a str>);
+impl Lookup for Check<'_> {
+    fn value(&self, name: &str, _: Option<&str>) -> Option<String> {
+        self.0.contains(name).then(String::new)
+    }
+}
+
+struct Fill<'a> {
+    values: &'a Map<String, Value>,
+    translations: Option<&'a Map<String, Value>>,
+}
+impl Lookup for Fill<'_> {
+    fn value(&self, name: &str, locale: Option<&str>) -> Option<String> {
+        locale
+            .and_then(|locale| self.translations?.get(locale)?.get(name))
+            .or_else(|| self.values.get(name))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    }
+}
+
+/// 1 つの文字列の `{名前}` を置き換える。`{{`・`}}` は文字としての `{`・`}`。
+fn substitute(text: &str, lookup: &dyn Lookup, locale: Option<&str>) -> Result<String, String> {
+    if !text.contains(['{', '}']) {
+        return Ok(text.to_string());
+    }
+    let unbalanced =
+        || "{ と } の対応を確かめてください（文字としては {{ と }} と書きます）".to_string();
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(['{', '}']) {
+        out.push_str(&rest[..at]);
+        let brace = &rest[at..at + 1];
+        rest = &rest[at + 1..];
+        if rest.starts_with(brace) {
+            out.push_str(brace);
+            rest = &rest[1..];
+            continue;
+        }
+        if brace == "}" {
+            return Err(unbalanced());
+        }
+        let end = rest.find(['{', '}']).ok_or_else(unbalanced)?;
+        if &rest[end..end + 1] == "{" {
+            return Err(unbalanced());
+        }
+        let name = &rest[..end];
+        let value = lookup
+            .value(name, locale)
+            .ok_or_else(|| format!("引数「{name}」は宣言にありません"))?;
+        out.push_str(&value);
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+type Located = (String, String);
+
+/// ひな形の画面の、置き換える場所すべてに `substitute` を当てる。エラーは（場所、内容）。
+fn substitute_screen(screen: &mut Value, lookup: &dyn Lookup) -> Result<(), Located> {
+    let apply = |value: &mut Value, locale: Option<&str>| -> Result<(), String> {
+        if let Some(text) = value.as_str() {
+            *value = Value::String(substitute(text, lookup, locale)?);
+        }
+        Ok(())
+    };
+    let translations = |value: Option<&mut Value>| -> Result<(), String> {
+        for (locale, text) in value.and_then(Value::as_object_mut).into_iter().flatten() {
+            apply(text, Some(locale.as_str()))?;
+        }
+        Ok(())
+    };
+    let binding = |owner: &mut Value| -> Result<(), String> {
+        match owner
+            .get_mut("binding")
+            .and_then(|b| b.get_mut("externalName"))
+        {
+            Some(name) => apply(name, None),
+            None => Ok(()),
+        }
+    };
+    (|| {
+        apply(&mut screen["name"], None)?;
+        translations(screen.get_mut("nameTranslations"))
+    })()
+    .map_err(|problem| ("画面名".to_string(), problem))?;
+    for object in screen["objects"].as_array_mut().unwrap() {
+        let part = format!(
+            "部品「{}」",
+            object
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| object["id"].as_str().unwrap())
+        );
+        let shape = &mut object["shape"];
+        (|| {
+            binding(shape)?;
+            match shape["type"].as_str().unwrap() {
+                "text" => {
+                    if let Some(text) = shape.get_mut("text") {
+                        apply(text, None)?;
+                    }
+                    translations(shape.get_mut("textTranslations"))?;
+                }
+                "navButton" => {
+                    if let Some(label) = shape.get_mut("label") {
+                        apply(label, None)?;
+                    }
+                }
+                "table" => {
+                    for row in shape["cells"].as_array_mut().unwrap() {
+                        for cell in row.as_array_mut().unwrap() {
+                            if let Some(text) = cell.get_mut("text") {
+                                apply(text, None)?;
+                            }
+                            binding(cell)?;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            // 図形の中の文字（面の図形の `label` はオブジェクト。画面切替ボタンの
+            // `label` は文字列で、上で済んでいる）。
+            if let Some(label) = shape.get_mut("label").filter(|label| label.is_object()) {
+                if let Some(text) = label.get_mut("text") {
+                    apply(text, None)?;
+                }
+                translations(label.get_mut("textTranslations"))?;
+                binding(label)?;
+            }
+            Ok(())
+        })()
+        .map_err(|problem: String| (part, problem))?;
+    }
+    Ok(())
+}
+
+/// 展開後の schema の検査のエラーに、どのひな形の何行目かを添える。
+pub(crate) fn locate(origins: &[Option<(String, usize)>], path: &str, message: &str) -> String {
+    let origin = path
+        .strip_prefix("/screens/")
+        .and_then(|rest| rest.split('/').next()?.parse::<usize>().ok())
+        .and_then(|index| origins.get(index)?.as_ref());
+    match origin {
+        Some((title, number)) => {
+            format!("ひな形「{title}」の {number} 行目の展開後: {path} {message}")
+        }
+        None => format!("ひな形の展開後: {path} {message}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::derive_id;
+    use crate::Project;
+    use serde_json::Value;
+
+    const SAMPLE: &str = include_str!("../../../examples/screen-template.project.json");
+
+    /// 契約ケースの `edits` を当てる。`value` が無い項目は消す。配列の末尾は `-`。
+    fn edit(document: &mut Value, edits: &Value) {
+        for item in edits.as_array().unwrap() {
+            let path = item["path"].as_str().unwrap();
+            let (parent, key) = path.rsplit_once('/').unwrap();
+            let parent = document.pointer_mut(parent).unwrap();
+            match (parent, item.get("value")) {
+                (Value::Array(items), Some(value)) if key == "-" => items.push(value.clone()),
+                (Value::Array(items), Some(value)) => {
+                    items[key.parse::<usize>().unwrap()] = value.clone()
+                }
+                (Value::Array(items), None) => {
+                    items.remove(key.parse().unwrap());
+                }
+                (Value::Object(map), Some(value)) => {
+                    map.insert(key.into(), value.clone());
+                }
+                (Value::Object(map), None) => {
+                    map.remove(key).unwrap();
+                }
+                _ => panic!("{path}"),
+            }
+        }
+    }
+
+    #[test]
+    fn shared_screen_template_contract() {
+        let base: Value = serde_json::from_str(SAMPLE).unwrap();
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../../../examples/screen-template-cases.json"))
+                .unwrap();
+        for case in cases {
+            let mut input = base.clone();
+            edit(&mut input, &case["edits"]);
+            let parsed = Project::from_json(&input.to_string());
+            assert_eq!(
+                parsed.is_ok(),
+                case["valid"].as_bool().unwrap(),
+                "{} {:?}",
+                case["name"],
+                parsed.as_ref().err()
+            );
+            match parsed {
+                Ok(project) => {
+                    assert_eq!(
+                        project.as_value()["screens"].as_array().unwrap().len() as u64,
+                        case["screens"].as_u64().unwrap(),
+                        "{}",
+                        case["name"]
+                    );
+                    assert_eq!(project.saved_value(), &input, "{}", case["name"]);
+                    assert_eq!(
+                        Project::from_json(&project.to_json()).unwrap(),
+                        project,
+                        "{}",
+                        case["name"]
+                    );
+                }
+                Err(error) => {
+                    if let Some(expected) = case["error"].as_str() {
+                        assert!(error.contains(expected), "{} {error}", case["name"]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// 展開の結果そのもの。TS も同じファイルと比べる。作り直すときは
+    /// `SCADA_BLESS_SCREEN_TEMPLATE=1 cargo test -p scada-model screen_template` の後に prettier。
+    #[test]
+    fn sample_expands_to_the_shared_result() {
+        let project = Project::from_json(SAMPLE).unwrap();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/screen-template.expanded.json"
+        );
+        if std::env::var_os("SCADA_BLESS_SCREEN_TEMPLATE").is_some() {
+            std::fs::write(
+                path,
+                serde_json::to_string_pretty(project.as_value()).unwrap() + "\n",
+            )
+            .unwrap();
+        }
+        let expected: Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(project.as_value(), &expected);
+        assert!(project.as_value()["screens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|screen| screen.get("template").is_none()));
+        // 展開後の Project は、ひな形の無い普通の Project として読める。
+        let plain = Project::from_json(&expected.to_string()).unwrap();
+        assert_eq!(plain.as_value(), &expected);
+        assert_eq!(plain.saved_value(), &expected);
+    }
+
+    #[test]
+    fn read_bindings_come_from_the_pages() {
+        let project = Project::from_json(SAMPLE).unwrap();
+        let names: Vec<String> = project
+            .text_bindings()
+            .into_iter()
+            .map(|binding| binding.external_name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "LINE1.AN1.RUN",
+                "LINE1.AN1.PV",
+                "LINE1.AN2.RUN",
+                "LINE1.AN2.PV",
+                "LINE1.AN3.RUN",
+                "LINE1.AN3.PV"
+            ]
+        );
+    }
+
+    #[test]
+    fn derived_ids_keep_the_uuid_v7_form_and_differ_by_row_and_source() {
+        let rows = [
+            "019c0536-0000-7000-8000-000000000101",
+            "019c0536-0000-7000-8000-000000000102",
+        ];
+        let ids = [
+            "019c0536-0000-7000-8000-000000000031",
+            "019c0536-0000-7000-8000-000000000032",
+        ];
+        let mut seen = std::collections::HashSet::new();
+        for row in rows {
+            for id in ids {
+                let derived = derive_id(row, id);
+                let bytes = derived.as_bytes();
+                assert_eq!(derived.len(), 36);
+                assert_eq!(bytes[14], b'7', "{derived}");
+                assert!(b"89ab".contains(&bytes[19]), "{derived}");
+                assert!(seen.insert(derived));
+            }
+        }
+        assert_eq!(derive_id(rows[0], ids[0]), derive_id(rows[0], ids[0]));
+    }
+}

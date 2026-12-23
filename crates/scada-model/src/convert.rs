@@ -100,12 +100,14 @@ pub fn convert_file(input: &Path, output: &Path) -> Result<Conversion, String> {
 /// `Project::from_json` checks the input as its own version and carries it to
 /// the oldest version that is still saved; from there only the version differs.
 fn convert_document(source: &Value) -> Result<Value, String> {
-    let mut document = Project::from_json(&source.to_string())?.0;
+    let mut document = Project::from_json(&source.to_string())?
+        .saved_value()
+        .clone();
     document["manifest"]["schemaVersion"] = CURRENT_VERSION.into();
     document["manifest"]["minRuntimeVersion"] = CURRENT_VERSION.into();
     let project = Project::from_json(&document.to_string())
         .map_err(|e| format!("The converted Project is invalid: {e}"))?;
-    if project.0 != document {
+    if project.saved_value() != &document {
         return Err("The converted Project does not read back unchanged".into());
     }
     Ok(document)

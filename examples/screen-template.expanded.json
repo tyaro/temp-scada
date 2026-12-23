@@ -1,0 +1,612 @@
+{
+  "assets": [],
+  "localization": {
+    "defaultLocale": "ja",
+    "locales": ["ja", "en"]
+  },
+  "manifest": {
+    "minRuntimeVersion": "0.38.0",
+    "name": "画面のひな形の見本（#536）",
+    "product": "banto-scada",
+    "projectId": "019c0536-0000-7000-8000-000000000001",
+    "projectRevision": 1,
+    "schemaVersion": "0.38.0"
+  },
+  "screens": [
+    {
+      "background": "#0b1220",
+      "folders": [],
+      "groups": [],
+      "height": 540,
+      "id": "019c0536-0000-7000-8000-000000000002",
+      "name": "メニュー",
+      "objects": [
+        {
+          "fill": "#e2e8f0",
+          "height": 40,
+          "id": "019c0536-0000-7000-8000-000000000010",
+          "order": 0,
+          "rotation": 0,
+          "shape": {
+            "style": {
+              "align": "left",
+              "fontSize": 20,
+              "fontWeight": "normal"
+            },
+            "text": "分析装置の一覧（文字としての {name} は置き換えない）",
+            "type": "text"
+          },
+          "width": 600,
+          "x": 30,
+          "y": 80
+        },
+        {
+          "height": 40,
+          "id": "019c0536-0000-7000-8000-000000000011",
+          "order": 1,
+          "rotation": 0,
+          "shape": {
+            "currentFill": "#0ea5e9",
+            "currentTextColor": "#0f172a",
+            "fill": "#334155",
+            "fontSize": 16,
+            "label": "1号機",
+            "target": {
+              "kind": "screen",
+              "screenId": "019c0536-0000-7000-8000-000000000101"
+            },
+            "textColor": "#f8fafc",
+            "type": "navButton"
+          },
+          "width": 160,
+          "x": 30,
+          "y": 20
+        },
+        {
+          "height": 40,
+          "id": "019c0536-0000-7000-8000-000000000012",
+          "order": 2,
+          "rotation": 0,
+          "shape": {
+            "currentFill": "#0ea5e9",
+            "currentTextColor": "#0f172a",
+            "fill": "#334155",
+            "fontSize": 16,
+            "label": "2号機",
+            "target": {
+              "kind": "screen",
+              "screenId": "019c0536-0000-7000-8000-000000000102"
+            },
+            "textColor": "#f8fafc",
+            "type": "navButton"
+          },
+          "width": 160,
+          "x": 210,
+          "y": 20
+        },
+        {
+          "height": 40,
+          "id": "019c0536-0000-7000-8000-000000000013",
+          "order": 3,
+          "rotation": 0,
+          "shape": {
+            "currentFill": "#0ea5e9",
+            "currentTextColor": "#0f172a",
+            "fill": "#334155",
+            "fontSize": 16,
+            "label": "3号機",
+            "target": {
+              "kind": "screen",
+              "screenId": "019c0536-0000-7000-8000-000000000103"
+            },
+            "textColor": "#f8fafc",
+            "type": "navButton"
+          },
+          "width": 160,
+          "x": 390,
+          "y": 20
+        }
+      ],
+      "width": 960
+    },
+    {
+      "background": "#0b1220",
+      "folders": [
+        {
+          "id": "7629b1be-0495-70ca-812c-7786466026ca",
+          "name": "計器",
+          "order": 0
+        }
+      ],
+      "groups": [
+        {
+          "id": "68596f33-7435-770c-bc10-6efb15e9a492",
+          "memberIds": [
+            "355f0bef-8774-7c4d-b3ea-1b0dfce8b7cc",
+            "fba3b438-d8a8-7549-a906-4ba631fa0694"
+          ],
+          "name": "測定値"
+        }
+      ],
+      "height": 540,
+      "id": "019c0536-0000-7000-8000-000000000101",
+      "name": "分析装置 1号機",
+      "nameTranslations": {
+        "en": "Analyzer No. 1"
+      },
+      "objects": [
+        {
+          "height": 40,
+          "id": "740b7c05-f844-7274-aafe-b42981f2f88c",
+          "order": 0,
+          "rotation": 0,
+          "shape": {
+            "currentFill": "#0ea5e9",
+            "currentTextColor": "#0f172a",
+            "fill": "#334155",
+            "fontSize": 16,
+            "label": "メニューへ",
+            "target": {
+              "kind": "screen",
+              "screenId": "019c0536-0000-7000-8000-000000000002"
+            },
+            "textColor": "#f8fafc",
+            "type": "navButton"
+          },
+          "width": 160,
+          "x": 30,
+          "y": 20
+        },
+        {
+          "fill": "#e2e8f0",
+          "height": 40,
+          "id": "9b215e64-b546-70f2-9b96-3f74a9e7e052",
+          "order": 1,
+          "rotation": 0,
+          "shape": {
+            "style": {
+              "align": "left",
+              "fontSize": 24,
+              "fontWeight": "normal"
+            },
+            "text": "分析装置 1号機",
+            "textTranslations": {
+              "en": "Analyzer No. 1"
+            },
+            "type": "text"
+          },
+          "width": 500,
+          "x": 30,
+          "y": 80
+        },
+        {
+          "folderId": "7629b1be-0495-70ca-812c-7786466026ca",
+          "height": 90,
+          "id": "355f0bef-8774-7c4d-b3ea-1b0dfce8b7cc",
+          "order": 2,
+          "rotation": 0,
+          "shape": {
+            "binding": {
+              "externalName": "LINE1.AN1.RUN"
+            },
+            "boolColor": {
+              "false": {
+                "color": "#dbeafe"
+              },
+              "true": {
+                "color": "#16a34a"
+              },
+              "unknownColor": "#d97706"
+            },
+            "label": {
+              "color": "#0f172a",
+              "style": {
+                "align": "center",
+                "fontSize": 16,
+                "fontWeight": "normal"
+              },
+              "text": "1号機 運転",
+              "textTranslations": {
+                "en": "No. 1 run"
+              }
+            },
+            "paint": {
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "alpha": 1,
+                  "color": "#dbeafe",
+                  "type": "solid"
+                }
+              },
+              "stroke": {
+                "color": "#1e293b",
+                "width": 2
+              }
+            },
+            "type": "rectangle"
+          },
+          "width": 220,
+          "x": 30,
+          "y": 150
+        },
+        {
+          "fill": "#e2e8f0",
+          "folderId": "7629b1be-0495-70ca-812c-7786466026ca",
+          "height": 40,
+          "id": "fba3b438-d8a8-7549-a906-4ba631fa0694",
+          "order": 3,
+          "rotation": 0,
+          "shape": {
+            "binding": {
+              "externalName": "LINE1.AN1.PV"
+            },
+            "style": {
+              "align": "right",
+              "fontSize": 24,
+              "fontWeight": "normal"
+            },
+            "text": "0.0",
+            "type": "text"
+          },
+          "width": 220,
+          "x": 270,
+          "y": 150
+        },
+        {
+          "fill": "#94a3b8",
+          "height": 30,
+          "id": "840434de-0191-7345-9631-92af804a5314",
+          "order": 4,
+          "rotation": 0,
+          "shape": {
+            "style": {
+              "align": "left",
+              "fontSize": 14,
+              "fontWeight": "normal"
+            },
+            "text": "書式の例 {0.0}（共通の文言）",
+            "type": "text"
+          },
+          "width": 500,
+          "x": 30,
+          "y": 260
+        }
+      ],
+      "width": 960
+    },
+    {
+      "background": "#0b1220",
+      "folders": [
+        {
+          "id": "84e8ba40-9878-7033-a1e4-40a8572d43ee",
+          "name": "計器",
+          "order": 0
+        }
+      ],
+      "groups": [
+        {
+          "id": "78058802-0ef6-773e-a340-ec806b84ac48",
+          "memberIds": [
+            "828649bc-f3ca-7610-b76b-ffa1074f5928",
+            "5d472351-5602-74d1-bd0f-8835f914e7f3"
+          ],
+          "name": "測定値"
+        }
+      ],
+      "height": 540,
+      "id": "019c0536-0000-7000-8000-000000000102",
+      "name": "分析装置 2号機",
+      "nameTranslations": {
+        "en": "Analyzer No. 2"
+      },
+      "objects": [
+        {
+          "height": 40,
+          "id": "b219c9db-1e76-7c86-a459-957a188c6960",
+          "order": 0,
+          "rotation": 0,
+          "shape": {
+            "currentFill": "#0ea5e9",
+            "currentTextColor": "#0f172a",
+            "fill": "#334155",
+            "fontSize": 16,
+            "label": "メニューへ",
+            "target": {
+              "kind": "screen",
+              "screenId": "019c0536-0000-7000-8000-000000000002"
+            },
+            "textColor": "#f8fafc",
+            "type": "navButton"
+          },
+          "width": 160,
+          "x": 30,
+          "y": 20
+        },
+        {
+          "fill": "#e2e8f0",
+          "height": 40,
+          "id": "a8f88fb7-224d-7793-b887-27e373665a09",
+          "order": 1,
+          "rotation": 0,
+          "shape": {
+            "style": {
+              "align": "left",
+              "fontSize": 24,
+              "fontWeight": "normal"
+            },
+            "text": "分析装置 2号機",
+            "textTranslations": {
+              "en": "Analyzer No. 2"
+            },
+            "type": "text"
+          },
+          "width": 500,
+          "x": 30,
+          "y": 80
+        },
+        {
+          "folderId": "84e8ba40-9878-7033-a1e4-40a8572d43ee",
+          "height": 90,
+          "id": "828649bc-f3ca-7610-b76b-ffa1074f5928",
+          "order": 2,
+          "rotation": 0,
+          "shape": {
+            "binding": {
+              "externalName": "LINE1.AN2.RUN"
+            },
+            "boolColor": {
+              "false": {
+                "color": "#dbeafe"
+              },
+              "true": {
+                "color": "#16a34a"
+              },
+              "unknownColor": "#d97706"
+            },
+            "label": {
+              "color": "#0f172a",
+              "style": {
+                "align": "center",
+                "fontSize": 16,
+                "fontWeight": "normal"
+              },
+              "text": "2号機 運転",
+              "textTranslations": {
+                "en": "No. 2 run"
+              }
+            },
+            "paint": {
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "alpha": 1,
+                  "color": "#dbeafe",
+                  "type": "solid"
+                }
+              },
+              "stroke": {
+                "color": "#1e293b",
+                "width": 2
+              }
+            },
+            "type": "rectangle"
+          },
+          "width": 220,
+          "x": 30,
+          "y": 150
+        },
+        {
+          "fill": "#e2e8f0",
+          "folderId": "84e8ba40-9878-7033-a1e4-40a8572d43ee",
+          "height": 40,
+          "id": "5d472351-5602-74d1-bd0f-8835f914e7f3",
+          "order": 3,
+          "rotation": 0,
+          "shape": {
+            "binding": {
+              "externalName": "LINE1.AN2.PV"
+            },
+            "style": {
+              "align": "right",
+              "fontSize": 24,
+              "fontWeight": "normal"
+            },
+            "text": "0.0",
+            "type": "text"
+          },
+          "width": 220,
+          "x": 270,
+          "y": 150
+        },
+        {
+          "fill": "#94a3b8",
+          "height": 30,
+          "id": "2551bebb-7a68-78ed-a209-4fbd081f2105",
+          "order": 4,
+          "rotation": 0,
+          "shape": {
+            "style": {
+              "align": "left",
+              "fontSize": 14,
+              "fontWeight": "normal"
+            },
+            "text": "書式の例 {0.0}（共通の文言）",
+            "type": "text"
+          },
+          "width": 500,
+          "x": 30,
+          "y": 260
+        }
+      ],
+      "width": 960
+    },
+    {
+      "background": "#0b1220",
+      "folders": [
+        {
+          "id": "8df6c7cc-f5ee-7a56-8e82-93e53cac10e6",
+          "name": "計器",
+          "order": 0
+        }
+      ],
+      "groups": [
+        {
+          "id": "de9ef986-f1df-7a36-afb2-3bddc29c5517",
+          "memberIds": [
+            "41ec26fe-8300-748d-bf8f-90a9e6a03680",
+            "5bb111ba-5c8f-76ec-92fc-0ec92b2f3e12"
+          ],
+          "name": "測定値"
+        }
+      ],
+      "height": 540,
+      "id": "019c0536-0000-7000-8000-000000000103",
+      "name": "分析装置 3号機",
+      "nameTranslations": {
+        "en": "Analyzer No. 3"
+      },
+      "objects": [
+        {
+          "height": 40,
+          "id": "1a880b47-5c4c-7a0b-b102-f504d6d0fc6b",
+          "order": 0,
+          "rotation": 0,
+          "shape": {
+            "currentFill": "#0ea5e9",
+            "currentTextColor": "#0f172a",
+            "fill": "#334155",
+            "fontSize": 16,
+            "label": "メニューへ",
+            "target": {
+              "kind": "screen",
+              "screenId": "019c0536-0000-7000-8000-000000000002"
+            },
+            "textColor": "#f8fafc",
+            "type": "navButton"
+          },
+          "width": 160,
+          "x": 30,
+          "y": 20
+        },
+        {
+          "fill": "#e2e8f0",
+          "height": 40,
+          "id": "9c5ec883-5123-7ddc-bb23-69eb0c0533eb",
+          "order": 1,
+          "rotation": 0,
+          "shape": {
+            "style": {
+              "align": "left",
+              "fontSize": 24,
+              "fontWeight": "normal"
+            },
+            "text": "分析装置 3号機",
+            "textTranslations": {
+              "en": "Analyzer No. 3"
+            },
+            "type": "text"
+          },
+          "width": 500,
+          "x": 30,
+          "y": 80
+        },
+        {
+          "folderId": "8df6c7cc-f5ee-7a56-8e82-93e53cac10e6",
+          "height": 90,
+          "id": "41ec26fe-8300-748d-bf8f-90a9e6a03680",
+          "order": 2,
+          "rotation": 0,
+          "shape": {
+            "binding": {
+              "externalName": "LINE1.AN3.RUN"
+            },
+            "boolColor": {
+              "false": {
+                "color": "#dbeafe"
+              },
+              "true": {
+                "color": "#16a34a"
+              },
+              "unknownColor": "#d97706"
+            },
+            "label": {
+              "color": "#0f172a",
+              "style": {
+                "align": "center",
+                "fontSize": 16,
+                "fontWeight": "normal"
+              },
+              "text": "3号機 運転",
+              "textTranslations": {
+                "en": "No. 3 run"
+              }
+            },
+            "paint": {
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "alpha": 1,
+                  "color": "#dbeafe",
+                  "type": "solid"
+                }
+              },
+              "stroke": {
+                "color": "#1e293b",
+                "width": 2
+              }
+            },
+            "type": "rectangle"
+          },
+          "width": 220,
+          "x": 30,
+          "y": 150
+        },
+        {
+          "fill": "#e2e8f0",
+          "folderId": "8df6c7cc-f5ee-7a56-8e82-93e53cac10e6",
+          "height": 40,
+          "id": "5bb111ba-5c8f-76ec-92fc-0ec92b2f3e12",
+          "order": 3,
+          "rotation": 0,
+          "shape": {
+            "binding": {
+              "externalName": "LINE1.AN3.PV"
+            },
+            "style": {
+              "align": "right",
+              "fontSize": 24,
+              "fontWeight": "normal"
+            },
+            "text": "0.0",
+            "type": "text"
+          },
+          "width": 220,
+          "x": 270,
+          "y": 150
+        },
+        {
+          "fill": "#94a3b8",
+          "height": 30,
+          "id": "202f8ce9-c9d5-71fc-9bc2-4f72d9a67249",
+          "order": 4,
+          "rotation": 0,
+          "shape": {
+            "style": {
+              "align": "left",
+              "fontSize": 14,
+              "fontWeight": "normal"
+            },
+            "text": "書式の例 {0.0}（共通の文言）",
+            "type": "text"
+          },
+          "width": 500,
+          "x": 30,
+          "y": 260
+        }
+      ],
+      "width": 960
+    }
+  ],
+  "symbols": []
+}

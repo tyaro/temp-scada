@@ -1,0 +1,435 @@
+[
+  {
+    "name": "見本そのまま",
+    "edits": [],
+    "valid": true,
+    "screens": 4
+  },
+  {
+    "name": "行とその行き先のボタンを消すと 2 ページ",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/2"
+      },
+      {
+        "path": "/screens/0/objects/3"
+      }
+    ],
+    "valid": true,
+    "screens": 3
+  },
+  {
+    "name": "行き先に使われている行は消せない",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/2"
+      }
+    ],
+    "valid": false,
+    "error": "画面切替ボタンの行き先の画面が見つかりません"
+  },
+  {
+    "name": "行が 0 件でもひな形は保存できる",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances",
+        "value": []
+      },
+      {
+        "path": "/screens/0/objects/3"
+      },
+      {
+        "path": "/screens/0/objects/2"
+      },
+      {
+        "path": "/screens/0/objects/1"
+      }
+    ],
+    "valid": true,
+    "screens": 1
+  },
+  {
+    "name": "行が 0 件でもひな形の中身を検査する",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances",
+        "value": []
+      },
+      {
+        "path": "/screens/0/objects/3"
+      },
+      {
+        "path": "/screens/0/objects/2"
+      },
+      {
+        "path": "/screens/0/objects/1"
+      },
+      {
+        "path": "/screens/1/objects/2/folderId",
+        "value": "019c0536-0000-7000-8000-000000000999"
+      }
+    ],
+    "valid": false,
+    "error": "所属フォルダーが見つかりません"
+  },
+  {
+    "name": "表示する画面が 1 枚も無い",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances",
+        "value": []
+      },
+      {
+        "path": "/screens/1/objects/0"
+      },
+      {
+        "path": "/screens/0"
+      }
+    ],
+    "valid": false,
+    "error": "表示する画面がありません"
+  },
+  {
+    "name": "引数が 0 件のひな形",
+    "edits": [
+      {
+        "path": "/screens/1/name",
+        "value": "分析装置"
+      },
+      {
+        "path": "/screens/1/nameTranslations"
+      },
+      {
+        "path": "/screens/1/objects/1/shape/text",
+        "value": "分析装置"
+      },
+      {
+        "path": "/screens/1/objects/1/shape/textTranslations"
+      },
+      {
+        "path": "/screens/1/objects/2/shape/label/text",
+        "value": "運転"
+      },
+      {
+        "path": "/screens/1/objects/2/shape/label/textTranslations"
+      },
+      {
+        "path": "/screens/1/objects/2/shape/binding/externalName",
+        "value": "A.RUN"
+      },
+      {
+        "path": "/screens/1/objects/3/shape/binding/externalName",
+        "value": "A.PV"
+      },
+      {
+        "path": "/screens/1/template/parameters",
+        "value": []
+      },
+      {
+        "path": "/screens/1/template/instances/0/values",
+        "value": {}
+      },
+      {
+        "path": "/screens/1/template/instances/0/valueTranslations"
+      },
+      {
+        "path": "/screens/1/template/instances/1/values",
+        "value": {}
+      },
+      {
+        "path": "/screens/1/template/instances/1/valueTranslations"
+      },
+      {
+        "path": "/screens/1/template/instances/2/values",
+        "value": {}
+      },
+      {
+        "path": "/screens/1/template/instances/2/valueTranslations"
+      }
+    ],
+    "valid": true,
+    "screens": 4
+  },
+  {
+    "name": "宣言に無い引数",
+    "edits": [
+      {
+        "path": "/screens/1/objects/1/shape/text",
+        "value": "分析装置 {unit}"
+      }
+    ],
+    "valid": false,
+    "error": "引数「unit」は宣言にありません"
+  },
+  {
+    "name": "宣言に無い引数（タグ名）",
+    "edits": [
+      {
+        "path": "/screens/1/objects/3/shape/binding/externalName",
+        "value": "{line}.PV"
+      }
+    ],
+    "valid": false,
+    "error": "引数「line」は宣言にありません"
+  },
+  {
+    "name": "宣言に無い引数（訳）",
+    "edits": [
+      {
+        "path": "/screens/1/nameTranslations/en",
+        "value": "Analyzer {no}"
+      }
+    ],
+    "valid": false,
+    "error": "ひな形「分析装置 {name}」の画面名: 引数「no」は宣言にありません"
+  },
+  {
+    "name": "閉じていない {",
+    "edits": [
+      {
+        "path": "/screens/1/objects/1/shape/text",
+        "value": "分析装置 {name"
+      }
+    ],
+    "valid": false,
+    "error": "{ と } の対応を確かめてください"
+  },
+  {
+    "name": "対になっていない }",
+    "edits": [
+      {
+        "path": "/screens/1/objects/4/shape/text",
+        "value": "書式 0.0}"
+      }
+    ],
+    "valid": false,
+    "error": "{ と } の対応を確かめてください"
+  },
+  {
+    "name": "入れ子の {",
+    "edits": [
+      {
+        "path": "/screens/1/objects/1/shape/text",
+        "value": "{na{me}"
+      }
+    ],
+    "valid": false,
+    "error": "{ と } の対応を確かめてください"
+  },
+  {
+    "name": "空の名前",
+    "edits": [
+      {
+        "path": "/screens/1/objects/1/shape/text",
+        "value": "{}"
+      }
+    ],
+    "valid": false,
+    "error": "引数「」は宣言にありません"
+  },
+  {
+    "name": "画面切替ボタンの文字の引数",
+    "edits": [
+      {
+        "path": "/screens/1/objects/0/shape/label",
+        "value": "{name} から戻る"
+      }
+    ],
+    "valid": true,
+    "screens": 4
+  },
+  {
+    "name": "値が欠けている行",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/1/values",
+        "value": {
+          "name": "2号機"
+        }
+      }
+    ],
+    "valid": false,
+    "error": "ひな形「分析装置 {name}」の 2 行目: 引数の値が宣言と合いません"
+  },
+  {
+    "name": "宣言に無い値を持つ行",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/0/values/unit",
+        "value": "1"
+      }
+    ],
+    "valid": false,
+    "error": "1 行目: 引数の値が宣言と合いません"
+  },
+  {
+    "name": "宣言に無い値の訳を持つ行",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/2/valueTranslations/en/unit",
+        "value": "3"
+      }
+    ],
+    "valid": false,
+    "error": "3 行目: 引数の値が宣言と合いません"
+  },
+  {
+    "name": "引数の名前の重複",
+    "edits": [
+      {
+        "path": "/screens/1/template/parameters/-",
+        "value": {
+          "name": "name"
+        }
+      }
+    ],
+    "valid": false,
+    "error": "引数の名前「name」が重複しています"
+  },
+  {
+    "name": "数字で始まる引数の名前",
+    "edits": [
+      {
+        "path": "/screens/1/template/parameters/0/name",
+        "value": "1name"
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "値のタブ",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/0/values/name",
+        "value": "1\t号機"
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "長すぎる値",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/0/values/name",
+        "value": "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "行の未知の欄",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/0/equipment",
+        "value": {}
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "ひな形の画面を行き先にする",
+    "edits": [
+      {
+        "path": "/screens/0/objects/1/shape/target/screenId",
+        "value": "019c0536-0000-7000-8000-000000000003"
+      }
+    ],
+    "valid": false,
+    "error": "ひな形の画面は、行き先・埋め込み・運転表示の枠に指定できません"
+  },
+  {
+    "name": "ひな形の画面を開始画面にする",
+    "edits": [
+      {
+        "path": "/operatorFrame",
+        "value": {
+          "startScreenId": "019c0536-0000-7000-8000-000000000003"
+        }
+      }
+    ],
+    "valid": false,
+    "error": "ひな形の画面は、行き先・埋め込み・運転表示の枠に指定できません"
+  },
+  {
+    "name": "行のページを開始画面にする",
+    "edits": [
+      {
+        "path": "/operatorFrame",
+        "value": {
+          "startScreenId": "019c0536-0000-7000-8000-000000000102"
+        }
+      }
+    ],
+    "valid": true,
+    "screens": 4
+  },
+  {
+    "name": "行の id がほかの id と重なる",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/1/id",
+        "value": "019c0536-0000-7000-8000-000000000010"
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "行の id どうしが重なる",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/1/id",
+        "value": "019c0536-0000-7000-8000-000000000101"
+      },
+      {
+        "path": "/screens/0/objects/2"
+      }
+    ],
+    "valid": false,
+    "error": "ID が重複しています"
+  },
+  {
+    "name": "置き換えた後のタグ名が空白だけ",
+    "edits": [
+      {
+        "path": "/screens/1/objects/3/shape/binding/externalName",
+        "value": "{prefix}"
+      },
+      {
+        "path": "/screens/1/template/instances/1/values/prefix",
+        "value": " "
+      }
+    ],
+    "valid": false,
+    "error": "ひな形「分析装置 {name}」の 2 行目の展開後"
+  },
+  {
+    "name": "置き換えた後のタグ名が長すぎる",
+    "edits": [
+      {
+        "path": "/screens/1/objects/3/shape/binding/externalName",
+        "value": "{prefix}{prefix}{prefix}{prefix}{prefix}{prefix}"
+      },
+      {
+        "path": "/screens/1/template/instances/2/values/prefix",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    ],
+    "valid": false,
+    "error": "3 行目の展開後"
+  },
+  {
+    "name": "置き換えた後の画面名が長すぎる",
+    "edits": [
+      {
+        "path": "/screens/1/name",
+        "value": "{name}{name}"
+      },
+      {
+        "path": "/screens/1/template/instances/0/values/name",
+        "value": "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+      }
+    ],
+    "valid": false,
+    "error": "1 行目の展開後"
+  }
+]

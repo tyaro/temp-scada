@@ -1,0 +1,328 @@
+{
+  "manifest": {
+    "product": "banto-scada",
+    "schemaVersion": "0.38.0",
+    "projectId": "019c0536-0000-7000-8000-000000000001",
+    "projectRevision": 1,
+    "minRuntimeVersion": "0.38.0",
+    "name": "画面のひな形の見本（#536）"
+  },
+  "localization": {
+    "defaultLocale": "ja",
+    "locales": ["ja", "en"]
+  },
+  "screens": [
+    {
+      "id": "019c0536-0000-7000-8000-000000000002",
+      "name": "メニュー",
+      "width": 960,
+      "height": 540,
+      "background": "#0b1220",
+      "folders": [],
+      "groups": [],
+      "objects": [
+        {
+          "id": "019c0536-0000-7000-8000-000000000010",
+          "order": 0,
+          "x": 30,
+          "y": 80,
+          "width": 600,
+          "height": 40,
+          "rotation": 0,
+          "fill": "#e2e8f0",
+          "shape": {
+            "type": "text",
+            "text": "分析装置の一覧（文字としての {name} は置き換えない）",
+            "style": {
+              "fontSize": 20,
+              "fontWeight": "normal",
+              "align": "left"
+            }
+          }
+        },
+        {
+          "id": "019c0536-0000-7000-8000-000000000011",
+          "order": 1,
+          "x": 30,
+          "y": 20,
+          "width": 160,
+          "height": 40,
+          "rotation": 0,
+          "shape": {
+            "type": "navButton",
+            "target": {
+              "kind": "screen",
+              "screenId": "019c0536-0000-7000-8000-000000000101"
+            },
+            "label": "1号機",
+            "fontSize": 16,
+            "fill": "#334155",
+            "textColor": "#f8fafc",
+            "currentFill": "#0ea5e9",
+            "currentTextColor": "#0f172a"
+          }
+        },
+        {
+          "id": "019c0536-0000-7000-8000-000000000012",
+          "order": 2,
+          "x": 210,
+          "y": 20,
+          "width": 160,
+          "height": 40,
+          "rotation": 0,
+          "shape": {
+            "type": "navButton",
+            "target": {
+              "kind": "screen",
+              "screenId": "019c0536-0000-7000-8000-000000000102"
+            },
+            "label": "2号機",
+            "fontSize": 16,
+            "fill": "#334155",
+            "textColor": "#f8fafc",
+            "currentFill": "#0ea5e9",
+            "currentTextColor": "#0f172a"
+          }
+        },
+        {
+          "id": "019c0536-0000-7000-8000-000000000013",
+          "order": 3,
+          "x": 390,
+          "y": 20,
+          "width": 160,
+          "height": 40,
+          "rotation": 0,
+          "shape": {
+            "type": "navButton",
+            "target": {
+              "kind": "screen",
+              "screenId": "019c0536-0000-7000-8000-000000000103"
+            },
+            "label": "3号機",
+            "fontSize": 16,
+            "fill": "#334155",
+            "textColor": "#f8fafc",
+            "currentFill": "#0ea5e9",
+            "currentTextColor": "#0f172a"
+          }
+        }
+      ]
+    },
+    {
+      "id": "019c0536-0000-7000-8000-000000000003",
+      "name": "分析装置 {name}",
+      "nameTranslations": {
+        "en": "Analyzer {name}"
+      },
+      "width": 960,
+      "height": 540,
+      "background": "#0b1220",
+      "template": {
+        "parameters": [
+          {
+            "name": "name"
+          },
+          {
+            "name": "prefix"
+          }
+        ],
+        "instances": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000101",
+            "values": {
+              "name": "1号機",
+              "prefix": "LINE1.AN1"
+            },
+            "valueTranslations": {
+              "en": {
+                "name": "No. 1"
+              }
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000102",
+            "values": {
+              "name": "2号機",
+              "prefix": "LINE1.AN2"
+            },
+            "valueTranslations": {
+              "en": {
+                "name": "No. 2"
+              }
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000103",
+            "values": {
+              "name": "3号機",
+              "prefix": "LINE1.AN3"
+            },
+            "valueTranslations": {
+              "en": {
+                "name": "No. 3"
+              }
+            }
+          }
+        ]
+      },
+      "folders": [
+        {
+          "id": "019c0536-0000-7000-8000-000000000020",
+          "name": "計器",
+          "order": 0
+        }
+      ],
+      "groups": [
+        {
+          "id": "019c0536-0000-7000-8000-000000000021",
+          "name": "測定値",
+          "memberIds": [
+            "019c0536-0000-7000-8000-000000000032",
+            "019c0536-0000-7000-8000-000000000033"
+          ]
+        }
+      ],
+      "objects": [
+        {
+          "id": "019c0536-0000-7000-8000-000000000030",
+          "order": 0,
+          "x": 30,
+          "y": 20,
+          "width": 160,
+          "height": 40,
+          "rotation": 0,
+          "shape": {
+            "type": "navButton",
+            "target": {
+              "kind": "screen",
+              "screenId": "019c0536-0000-7000-8000-000000000002"
+            },
+            "label": "メニューへ",
+            "fontSize": 16,
+            "fill": "#334155",
+            "textColor": "#f8fafc",
+            "currentFill": "#0ea5e9",
+            "currentTextColor": "#0f172a"
+          }
+        },
+        {
+          "id": "019c0536-0000-7000-8000-000000000031",
+          "order": 1,
+          "x": 30,
+          "y": 80,
+          "width": 500,
+          "height": 40,
+          "rotation": 0,
+          "fill": "#e2e8f0",
+          "shape": {
+            "type": "text",
+            "text": "分析装置 {name}",
+            "textTranslations": {
+              "en": "Analyzer {name}"
+            },
+            "style": {
+              "fontSize": 24,
+              "fontWeight": "normal",
+              "align": "left"
+            }
+          }
+        },
+        {
+          "id": "019c0536-0000-7000-8000-000000000032",
+          "order": 2,
+          "folderId": "019c0536-0000-7000-8000-000000000020",
+          "x": 30,
+          "y": 150,
+          "width": 220,
+          "height": 90,
+          "rotation": 0,
+          "shape": {
+            "type": "rectangle",
+            "paint": {
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "type": "solid",
+                  "color": "#dbeafe",
+                  "alpha": 1
+                }
+              },
+              "stroke": {
+                "color": "#1e293b",
+                "width": 2
+              }
+            },
+            "label": {
+              "text": "{name} 運転",
+              "textTranslations": {
+                "en": "{name} run"
+              },
+              "style": {
+                "fontSize": 16,
+                "fontWeight": "normal",
+                "align": "center"
+              },
+              "color": "#0f172a"
+            },
+            "binding": {
+              "externalName": "{prefix}.RUN"
+            },
+            "boolColor": {
+              "true": {
+                "color": "#16a34a"
+              },
+              "false": {
+                "color": "#dbeafe"
+              },
+              "unknownColor": "#d97706"
+            }
+          }
+        },
+        {
+          "id": "019c0536-0000-7000-8000-000000000033",
+          "order": 3,
+          "folderId": "019c0536-0000-7000-8000-000000000020",
+          "x": 270,
+          "y": 150,
+          "width": 220,
+          "height": 40,
+          "rotation": 0,
+          "fill": "#e2e8f0",
+          "shape": {
+            "type": "text",
+            "text": "0.0",
+            "binding": {
+              "externalName": "{prefix}.PV"
+            },
+            "style": {
+              "fontSize": 24,
+              "fontWeight": "normal",
+              "align": "right"
+            }
+          }
+        },
+        {
+          "id": "019c0536-0000-7000-8000-000000000034",
+          "order": 4,
+          "x": 30,
+          "y": 260,
+          "width": 500,
+          "height": 30,
+          "rotation": 0,
+          "fill": "#94a3b8",
+          "shape": {
+            "type": "text",
+            "text": "書式の例 {{0.0}}（共通の文言）",
+            "style": {
+              "fontSize": 14,
+              "fontWeight": "normal",
+              "align": "left"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "symbols": [],
+  "assets": []
+}
