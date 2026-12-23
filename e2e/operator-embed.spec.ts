@@ -313,3 +313,148 @@ test("a browser terminal restores its own language, not another registration's",
   await openView();
   await expect(view).toHaveAttribute("lang", "ja");
 });
+
+test("a browser terminal shows the applied alarm translations in its language, the history stays original (#607)", async ({
+  page,
+}) => {
+  const origin = "https://alarms.test";
+  const root = "crates/scada-server/src/http/";
+  const dist = "apps/banto-scada/dist/browser/";
+  const files: Record<string, [string, string]> = {
+    "/browser": ["text/html", root + "browser.html"],
+    "/browser/app.js": ["application/javascript", root + "browser.js"],
+    "/browser/delivery.js": [
+      "application/javascript",
+      root + "browser-delivery.js",
+    ],
+    "/browser/operator.js": ["application/javascript", dist + "operator.js"],
+    "/browser/operator.css": ["text/css", dist + "operator.css"],
+  };
+  const project = JSON.parse(
+    readFileSync("examples/process.project.json", "utf8"),
+  );
+  const projectId = project.manifest.projectId;
+  const target = {
+    connection: "c",
+    generation: 1,
+    item: { id: "a", occurrence: "o", recurrence: 0 },
+  };
+  let texts: Record<string, object> | undefined = {
+    en: { name: "Pump 1", message: "Pump has failed" },
+  };
+  const acks: unknown[] = [];
+  await page.route(origin + "/**", async (route) => {
+    const file = files[new URL(route.request().url()).pathname];
+    if (file)
+      return route.fulfill({
+        contentType: file[0],
+        body: readFileSync(file[1]),
+      });
+    const request = route.request().postDataJSON();
+    const { action } = request;
+    if (action === "subscribe") return route.fulfill({ status: 503 });
+    if (action === "project") return route.fulfill({ json: project });
+    if (action === "language") return route.fulfill({ json: { locale: null } });
+    if (action === "ack") {
+      acks.push(request.target);
+      return route.fulfill({ json: { result: "accepted" } });
+    }
+    if (action === "history")
+      return route.fulfill({
+        json: { events: [{ time: 1, alarm: "ポンプ 1", actor: "tester" }] },
+      });
+    const original = { name: "ポンプ 1", message: "故障しています" };
+    return route.fulfill({
+      json: {
+        state: "registered",
+        terminalId: "panel",
+        name: "panel",
+        sample: 1,
+        binding: "session",
+        hasProject: true,
+        ackAvailable: true,
+        overview: {
+          hub: "connected",
+          alarms: {
+            engine: "running",
+            languages: Object.keys(texts ?? {}),
+            rows: [{ ...original, state: "active_unacked", target, texts }],
+          },
+        },
+        alarmDisplay: {
+          source: "alarmServer",
+          state: "live",
+          lastReceivedMs: 1,
+          provisionalGate: null,
+          mirror: {
+            session: { id: "s", generation: 1 },
+            seq: 1,
+            hubId: "hub",
+            engine: { state: "running" },
+            applied: {
+              project_id: projectId,
+              revision: 1,
+              hash: "h",
+              applied_at_ms: 1,
+              alarms: 1,
+            },
+            conditions: [
+              {
+                ...original,
+                id: "a",
+                display: "active_unacked",
+                active: true,
+                acked: false,
+                occurrence: "o",
+                recurrence: 0,
+                severity: "high",
+                ackMode: "manual",
+                texts,
+              },
+            ],
+          },
+        },
+        access: { username: "tester", operate: false, ack: true },
+      },
+    });
+  });
+  const row = page.locator("#rows li");
+  const note = page.locator("#history-original");
+  const banner = page.locator("[data-alarm-banner]").first();
+  await page.goto(origin + "/browser");
+  await expect(row).toContainText("ポンプ 1");
+  await expect(note).toBeHidden();
+
+  await page.locator("#view").click();
+  await expect(banner).toHaveAttribute("aria-label", /ポンプ 1/);
+  await page.getByLabel("表示言語", { exact: true }).selectOption("en");
+  await expect(banner).toHaveAttribute("aria-label", /Pump 1 Pump has failed/);
+
+  // The list follows the language chosen in the diagram at once.
+  await page.locator("#back").click();
+  await expect(row.locator("strong span")).toHaveText("Pump 1");
+  await expect(row.locator("strong span")).toHaveAttribute("lang", "en");
+  await expect(row).toContainText("Pump has failed");
+  await expect(note).toBeVisible();
+
+  // The ACK names the same occurrence, and the history keeps the original.
+  await page.getByRole("button", { name: "Pump 1 を ACK" }).click();
+  await expect(page.locator("#result")).toContainText("ACK を受け付けました");
+  expect(acks).toEqual([target]);
+  await page.locator("#history").click();
+  await expect(page.locator("#events")).toContainText("ポンプ 1");
+
+  // Opened again, the list needs no diagram to know the language. A field
+  // without a translation shows its original.
+  texts = { en: { name: "Feed pump" } };
+  await page.reload();
+  await expect(row.locator("strong span")).toHaveText("Feed pump");
+  await expect(row).toContainText("故障しています");
+
+  // Every translation taken out.
+  texts = undefined;
+  await expect(row.locator("strong span")).toHaveText("ポンプ 1", {
+    timeout: 10_000,
+  });
+  await expect(note).toBeHidden();
+});

@@ -53,7 +53,8 @@ impl Samples {
         if let Some(view) = shared.browser_view.get() {
             data["hasProject"] = json!(true);
             if let Some((state, snapshot)) = shared.browser_alarm_display()? {
-                data["alarmDisplay"] = alarm_display(&state, snapshot.as_ref());
+                data["alarmDisplay"] =
+                    alarm_display(&state, snapshot.as_ref(), &shared.alarm_texts_in_use());
             }
             if status.hub.state == crate::HubLinkState::Connected && status.hub.hub_id.is_some() {
                 let origin = json!({"instanceId":status.instance_id,"generation":status.hub.generation,"hubId":status.hub.hub_id});

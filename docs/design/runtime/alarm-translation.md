@@ -1,6 +1,6 @@
 # 警報の文言の翻訳（#607 L5）
 
-状態: **設計（2026-12-23）。L5a（Project の形式・送る列からの除去・編集画面）と L5b-1（訳の保存・比較・適用、Editor の画面）、L5b-2（デスクトップへの配信と「現在」の一覧・帯の表示）を実装済み。ブラウザ運転端末（L5b-3）と暫定 Engine（L5c）は未実装で、原文を出す。** [多言語対応の設計](project-localization.md) §4 の「警報の適用版と履歴」を、実装できる形まで決める。警報サーバーとの接続・適用・写しの前提は [警報サーバーとのつなぎ方](alarm-server-connection.md) による。
+状態: **設計（2026-12-23）。L5a（Project の形式・送る列からの除去・編集画面）と L5b-1（訳の保存・比較・適用、Editor の画面）、L5b-2（デスクトップへの配信と「現在」の一覧・帯の表示）、L5b-3（ブラウザ運転端末の表示）を実装済み。暫定 Engine（L5c）は未実装で、原文を出す。** [多言語対応の設計](project-localization.md) §4 の「警報の適用版と履歴」を、実装できる形まで決める。警報サーバーとの接続・適用・写しの前提は [警報サーバーとのつなぎ方](alarm-server-connection.md) による。
 
 ## 1. 決めたこと
 
@@ -180,6 +180,10 @@ host と server は次の順で確かめ、1 つでも合わなければ**何も
 
 - server が標本を作るとき（`http/browser/samples.rs`）に §3.3 の照合を行い、一致した訳だけを `alarmDisplay` の condition と `overview` の行に `texts`（言語ごとの `{ name?, message? }`）として添える。原文の `name`・`message` はそのまま残す。
 - 標本には既に全 condition の原文が入っていて差分で配るので、別の口は作らない。端末ごとの言語の選択は画面で行い、server は言語を受け取らない。
+- 工程図の帯は、デスクトップと同じ `alarmTextOf` で運転の言語の訳を選ぶ。監視一覧の「現在の警報」（`browser.js`）も同じ関数を使う。
+- 監視一覧は工程図を開く前にも出る。適用済みの訳の言語を `overview.alarms.languages` で知らせ、訳があるときだけ、一覧も端末と個人の言語設定を読む。言語の切替は今までどおり工程図の上で行い、一覧へ戻るとその言語になる。
+- 言語を読み終えるまで、読めないとき、工程図の配信が無いとき（`hasProject` なし）は、一覧に原文を出す。一覧と ACK は待たせない。
+- 今の言語の訳があるときは、「ACK 履歴の警報名は原文で表示します」と出す。ブラウザの一覧は Project の原文の言語を持たないので、原文の言語との比較ではなく、訳の有無で決める。
 
 ### 5.3 画面
 
@@ -229,7 +233,7 @@ host と server は次の順で確かめ、1 つでも合わなければ**何も
 | L5a   | Project の形式と検査、送る列からの除去、警報の設定画面での入力、言語の削除など | `scada-model`、`alarm_server/sending.rs`、`designer/AlarmSettings.svelte`         |
 | L5b-1 | 訳の列、保存、比較、訳だけの適用と定義と一緒の適用、Editor の画面              | `scada-server`、`server_alarm_apply.rs`、`AlarmServerApplySection.svelte`         |
 | L5b-2 | デスクトップへの配信と、「現在」の一覧と帯の表示                               | `alarm_server/mirror.rs`、`http.rs`、`server-alarm-feed.ts`、`alarm-list.ts` ほか |
-| L5b-3 | ブラウザ運転端末の表示                                                         | `http/browser/`、`browser-alarms.ts`                                              |
+| L5b-3 | ブラウザ運転端末の表示                                                         | `http/browser/`、`browser.js`、`browser-alarms.ts`                                |
 | L5c   | 暫定 Engine の表示と未適用の比較                                               | `scada-host/src/alarm_project.rs`、`alarm_service.rs`                             |
 
-L5a の後は、訳を入力できるが運転には出ない。Editor の警報の設定画面に、運転の表示は次の段からと案内を出し、L5b-2 で「まだ原文なのはブラウザ運転端末と暫定の警報」に改めた。L5b-3・L5c で外す。
+L5a の後は、訳を入力できるが運転には出ない。Editor の警報の設定画面に、運転の表示は次の段からと案内を出し、L5b-2 で「まだ原文なのはブラウザ運転端末と暫定の警報」に改めた。L5b-3 で「まだ原文なのは暫定の警報」だけにし、L5c で外す。

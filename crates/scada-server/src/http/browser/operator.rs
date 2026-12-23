@@ -7,8 +7,10 @@ use crate::{
         desktop::{Identity, Login},
         Account,
     },
+    alarm_server::texts::Loaded,
     BrowserMode,
 };
+use std::collections::BTreeSet;
 
 /// The actor sent upstream for an ACK without a personal login (access-policy).
 const NOT_LOGGED_IN_ACTOR: &str = "閲覧者";
@@ -120,34 +122,60 @@ fn target(
 
 fn overview(shared: &Shared) -> Result<serde_json::Value, ServerError> {
     let hub = shared.status()?.hub.state;
-    let alarms = shared.browser_alarms()?.map(|snapshot| {
-        let rows: Vec<_> = snapshot
-            .conditions
-            .iter()
-            .filter(|x| {
-                x.condition.display != crate::AlarmConditionDisplay::Normal
-                    || x.condition.unavailable.is_some()
-            })
-            .map(|x| {
-                let c = &x.condition;
-                json!({
-                    "target": target(x, snapshot.connection_id, snapshot.mirror_generation),
-                    "name": c.name.as_ref().unwrap_or(&c.id),
-                    "state": c.display,
-                    "unavailable": c.unavailable.is_some(),
-                    "message": c.message,
-                    "time": c.occurred_at_ms,
-                    "severity": c.severity
-                })
-            })
-            .collect();
-        json!({
-            "engine": snapshot.engine.state,
-            "rows": rows,
-            "storageError": snapshot.engine.store_error.is_some()
-        })
-    });
+    let used = shared.alarm_texts_in_use();
+    let alarms = shared
+        .browser_alarms()?
+        .map(|snapshot| alarm_rows(&snapshot, &used));
     Ok(json!({"hub":hub,"alarms":alarms}))
+}
+
+/// The applied translations of these alarms; none of another Hub's or
+/// version's. The originals stay beside them, and the page picks the language.
+fn texts_of<'a>(
+    snapshot: &crate::MirrorSnapshot,
+    used: &'a Loaded,
+) -> Option<&'a scada_model::alarms::AlarmTexts> {
+    used.texts_for(snapshot.hub_id.as_deref(), snapshot.applied.as_ref())
+}
+
+/// The list of current alarms. `languages` are those of the applied
+/// translations, whether or not an alarm that has one is in the list.
+fn alarm_rows(snapshot: &crate::MirrorSnapshot, used: &Loaded) -> serde_json::Value {
+    let texts = texts_of(snapshot, used);
+    let languages: BTreeSet<_> = texts
+        .into_iter()
+        .flat_map(|t| t.values().flat_map(|locales| locales.keys()))
+        .collect();
+    let rows: Vec<_> = snapshot
+        .conditions
+        .iter()
+        .filter(|x| {
+            x.condition.display != crate::AlarmConditionDisplay::Normal
+                || x.condition.unavailable.is_some()
+        })
+        .map(|x| {
+            let c = &x.condition;
+            let mut row = json!({
+                "target": target(x, snapshot.connection_id, snapshot.mirror_generation),
+                "name": c.name.as_ref().unwrap_or(&c.id),
+                "state": c.display,
+                "unavailable": c.unavailable.is_some(),
+                "message": c.message,
+                "time": c.occurred_at_ms,
+                "severity": c.severity
+            });
+            if let Some(t) = texts.and_then(|t| t.get(&c.id)) {
+                row["texts"] = json!(t);
+            }
+            row
+        })
+        .collect();
+    json!({
+        "engine": snapshot.engine.state,
+        "rows": rows,
+        "storageError": snapshot.engine.store_error.is_some(),
+        "languages": languages
+    })
 }
 
 /// The alarm state the diagram's badge and banner draw, in the shape the
@@ -156,7 +184,21 @@ fn overview(shared: &Shared) -> Result<serde_json::Value, ServerError> {
 fn alarm_display(
     status: &crate::MirrorStatus,
     snapshot: Option<&crate::MirrorSnapshot>,
+    used: &Loaded,
 ) -> serde_json::Value {
+    let conditions = |s: &crate::MirrorSnapshot| -> Vec<serde_json::Value> {
+        let texts = texts_of(s, used);
+        s.conditions
+            .iter()
+            .map(|c| {
+                let mut condition = json!(c);
+                if let Some(t) = texts.and_then(|t| t.get(&c.condition.id)) {
+                    condition["texts"] = json!(t);
+                }
+                condition
+            })
+            .collect()
+    };
     json!({
         "source": status.alarm_source,
         "state": status.state,
@@ -178,7 +220,7 @@ fn alarm_display(
                 "applied_at_ms": a.applied_at_ms,
                 "alarms": a.alarms
             })),
-            "conditions": s.conditions
+            "conditions": conditions(s)
         }))
     })
 }
@@ -640,14 +682,14 @@ mod tests {
             "lastReceivedMs": 9, "reason": "upstream text", "alarmSource": "alarmServer"
         }))
         .unwrap();
-        let shown = alarm_display(&status, Some(&mirror()));
+        let shown = alarm_display(&status, Some(&mirror()), &Loaded::None);
         assert_eq!(
             shown["mirror"]["session"],
             json!({"id":"s1","generation":7})
         );
         assert_eq!(shown["mirror"]["applied"]["project_id"], "p1");
         assert_eq!(shown["mirror"]["conditions"][0]["ackMode"], "manual");
-        let gone = alarm_display(&status, None);
+        let gone = alarm_display(&status, None, &Loaded::None);
         assert_eq!(gone["mirror"], serde_json::Value::Null);
         assert_eq!(
             (&gone["state"], &gone["source"]),
@@ -658,6 +700,51 @@ mod tests {
                 .iter()
                 .all(|s| !text.contains(s)));
         }
+    }
+
+    #[test]
+    fn only_the_texts_of_this_hub_and_version_are_added() {
+        let mut snapshot = mirror();
+        let used = Loaded::for_test("hub", "p1", 3, "h", "a1");
+        let texts = json!({ "en": { "name": "Hot" } });
+        let status: crate::MirrorStatus = serde_json::from_value(json!({
+            "instanceId": crate::InstanceId::generate(), "mirrorGeneration": 1,
+            "connectionId": null, "state": "live", "hasMirror": true, "current": true,
+            "lastReceivedMs": 9, "reason": null, "alarmSource": "alarmServer"
+        }))
+        .unwrap();
+        let both = |s: &crate::MirrorSnapshot| {
+            let list = alarm_rows(s, &used);
+            let diagram = alarm_display(&status, Some(s), &used);
+            let condition = &diagram["mirror"]["conditions"][0];
+            assert_eq!(
+                (&list["rows"][0]["name"], &condition["name"]),
+                (&json!("高温"), &json!("高温"))
+            );
+            assert_eq!(list["rows"][0]["texts"], condition["texts"]);
+            (condition["texts"].clone(), list["languages"].clone())
+        };
+        assert_eq!(both(&snapshot), (texts, json!(["en"])));
+        let none = (serde_json::Value::Null, json!([]));
+        snapshot.applied.as_mut().unwrap().hash = "other".into();
+        assert_eq!(both(&snapshot), none);
+        snapshot = mirror();
+        snapshot.applied.as_mut().unwrap().revision = 4;
+        assert_eq!(both(&snapshot), none);
+        snapshot = mirror();
+        snapshot.applied.as_mut().unwrap().project_id = "p2".into();
+        assert_eq!(both(&snapshot), none);
+        snapshot = mirror();
+        snapshot.hub_id = Some("another".into());
+        assert_eq!(both(&snapshot), none);
+        // A list of normal alarms only still tells which languages there are.
+        snapshot = mirror();
+        snapshot.conditions[0].condition.display = crate::AlarmConditionDisplay::Normal;
+        let list = alarm_rows(&snapshot, &used);
+        assert_eq!(
+            (&list["rows"], &list["languages"]),
+            (&json!([]), &json!(["en"]))
+        );
     }
 
     #[test]

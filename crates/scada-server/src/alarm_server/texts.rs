@@ -90,6 +90,23 @@ impl Applied {
     }
 }
 
+/// Whether a set for these definitions belongs to the alarms of a mirror:
+/// the same Hub and applied definitions. The connection may be another one
+/// (design §3.3).
+fn fits(
+    set: (&str, &DefinitionsVersion),
+    hub_id: Option<&str>,
+    applied: Option<&AppliedDefinitions>,
+) -> bool {
+    let (set_hub, definitions) = set;
+    hub_id.is_some_and(|hub| same_hub_id(set_hub, hub))
+        && applied.is_some_and(|applied| {
+            definitions.project_id == applied.project_id
+                && definitions.revision == applied.revision
+                && definitions.hash == applied.hash
+        })
+}
+
 /// The applied set as the terminals read it (`GET /api/v1/alarms/texts`):
 /// nothing of the person, the source or the connection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,15 +119,9 @@ pub struct AlarmTextsSet {
 }
 
 impl AlarmTextsSet {
-    /// Whether the alarms of a mirror show this set: the same Hub and
-    /// applied definitions. The connection may be another one (design §3.3).
+    /// Whether the alarms of a mirror show this set.
     pub fn is_for(&self, hub_id: Option<&str>, applied: Option<&AppliedDefinitions>) -> bool {
-        hub_id.is_some_and(|hub| same_hub_id(&self.hub_id, hub))
-            && applied.is_some_and(|applied| {
-                self.definitions.project_id == applied.project_id
-                    && self.definitions.revision == applied.revision
-                    && self.definitions.hash == applied.hash
-            })
+        fits((&self.hub_id, &self.definitions), hub_id, applied)
     }
 }
 
@@ -151,6 +162,37 @@ impl Loaded {
         }
     }
 
+    /// A set that names `alarm` "Hot" in English.
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        hub: &str,
+        project: &str,
+        revision: u64,
+        hash: &str,
+        alarm: &str,
+    ) -> Self {
+        let texts: AlarmTexts =
+            serde_json::from_value(serde_json::json!({ alarm: { "en": { "name": "Hot" } } }))
+                .unwrap();
+        Self::Applied(Arc::new(Applied {
+            id: AlarmTextsId::generate(),
+            hub_id: hub.into(),
+            definitions: DefinitionsVersion {
+                project_id: project.into(),
+                revision,
+                hash: hash.into(),
+            },
+            source: TextsSource {
+                project_revision: 1,
+                file_hash: "f".into(),
+            },
+            connection_id: AlarmConnectionId::generate(),
+            texts_hash: texts_hash(&texts),
+            texts,
+            applied_at_ms: 1,
+        }))
+    }
+
     fn applied(&self) -> Option<&Applied> {
         match self {
             Self::Applied(applied) => Some(applied),
@@ -166,6 +208,17 @@ impl Loaded {
     /// What the terminals read.
     pub(crate) fn set(&self) -> Option<AlarmTextsSet> {
         self.applied().map(AlarmTextsSet::from)
+    }
+
+    /// The texts the alarms of a mirror show, as a browser's sample adds them.
+    pub(crate) fn texts_for(
+        &self,
+        hub_id: Option<&str>,
+        applied: Option<&AppliedDefinitions>,
+    ) -> Option<&AlarmTexts> {
+        self.applied()
+            .filter(|a| fits((&a.hub_id, &a.definitions), hub_id, applied))
+            .map(|a| &a.texts)
     }
 
     /// The hash of what is shown for these definitions: of no text when the

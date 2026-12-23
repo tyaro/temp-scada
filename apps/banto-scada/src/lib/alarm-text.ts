@@ -1,4 +1,4 @@
-import type { AlarmSnapshot } from "./alarm-mirror";
+import type { AlarmConditionDisplay } from "./alarm-mirror";
 import type { DisplayLocale } from "./localization.svelte";
 
 /**
@@ -32,7 +32,12 @@ export interface AlarmText {
 
 /** 欄ごとに訳を選び、無ければ原文（名前は、それも無ければ id）。`locale` が null なら原文。 */
 export function alarmTextOf(
-  applied: AlarmSnapshot["applied"],
+  applied: {
+    readonly displays: Readonly<
+      Record<string, Pick<AlarmConditionDisplay, "name" | "message">>
+    >;
+    readonly texts?: AlarmTexts;
+  } | null,
   id: string,
   locale: DisplayLocale | null,
 ): AlarmText {
