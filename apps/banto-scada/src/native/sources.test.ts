@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import sample from "../../../../examples/read-presentation.project.json";
 import { parseProject } from "../lib/project";
 import {
+  editorReadStart,
   hubReadLost,
   nativeReadSource,
   nativeSources,
@@ -107,6 +108,40 @@ it("starts a Runtime read without sending the Project", async () => {
     expect.anything(),
   );
 });
+
+it.each([
+  ["Editor", editorReadStart],
+  ["Runtime", runtimeReadStart],
+])(
+  "%s says that a malformed frame is refused, and goes on",
+  async (_, start) => {
+    const project = parseProject(JSON.stringify(sample));
+    const receive = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const onStream = vi.fn();
+    const retire = nativeReadSource(start, onStream).subscribe(project, () => ({
+      receive,
+      close: vi.fn(),
+      fail: vi.fn(),
+    }));
+    await vi.waitFor(() => expect(tauri.invoke).toHaveBeenCalled());
+    const { subscriptionId } = tauri.invoke.mock.calls[0][1];
+    const listener = tauri.listen.mock.calls[0][1];
+    const send = (update: unknown) =>
+      listener({ payload: { subscriptionId, update } });
+
+    send({ text: { connection: "live", readings: {} }, slots: { slots: {} } });
+    expect(onStream).toHaveBeenLastCalledWith(
+      "表示データを検証できません",
+      undefined,
+    );
+    send({ text: { connection: "live", readings: {} }, slots: { slots: [] } });
+    expect(onStream).toHaveBeenLastCalledWith(
+      "受信中",
+      expect.objectContaining({ connection: "live", noTags: true }),
+    );
+    retire();
+  },
+);
 
 it("holds a lost Hub through the retries until values can be read", () => {
   // The first connection, and a frame that was not accepted, are not a loss.

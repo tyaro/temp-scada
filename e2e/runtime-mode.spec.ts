@@ -1500,6 +1500,17 @@ test("the Hub badge comes back in a Project that shows no tag", async ({
   }
 });
 
+test("a malformed frame is shown as such and the next good one recovers", async ({
+  page,
+}) => {
+  const { good, send, badge, stream } = await openReading(page);
+  await send({ ...good, slots: { ...good.slots, slots: {} } });
+  await expect(stream).toHaveText("読取: 表示データを検証できません");
+  await expect(badge).toContainText("Hub 接続中（3 件）");
+  await send({ ...good, sdkGeneration: 2 });
+  await expect(stream).toHaveText("読取: 受信中");
+});
+
 test("a key revoked while Runtime reads drops the Hub badge and asks for Editor", async ({
   page,
 }) => {

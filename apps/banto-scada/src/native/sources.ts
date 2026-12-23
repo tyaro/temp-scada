@@ -112,8 +112,11 @@ export function nativeReadSource(
           const stop = await listen<ReadPacket>("scada:read", (event) => {
             if (active && event.payload.subscriptionId === subscriptionId) {
               const accepted = delivery.receive(event.payload.update);
-              const update = event.payload.update as ReadUpdate | undefined;
-              const state = update?.text && streamState(update);
+              // A frame that was not accepted can have any shape: only an
+              // accepted one is read.
+              const state = accepted
+                ? streamState(event.payload.update as ReadUpdate)
+                : undefined;
               const phase = state?.connection;
               const why = state?.lastError;
               onStream?.(
@@ -134,7 +137,7 @@ export function nativeReadSource(
                           unbound: "タグ待ち",
                           unauthorized: "認証が必要",
                         }[phase ?? ""] ?? "接続中"),
-                accepted ? state : undefined,
+                state,
               );
             }
           });
