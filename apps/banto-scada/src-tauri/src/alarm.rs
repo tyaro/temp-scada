@@ -12,6 +12,7 @@ use scada_host::alarm_terminal::{AlarmSettings, WavRejection};
 use scada_host::auth::BantoError;
 use scada_host::desktop_auth::CommandError;
 use scada_host::CredentialIdentity;
+use scada_server::DisplayLocale;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -495,13 +496,25 @@ pub async fn alarm_settings_set(
         .map_err(|error| reason(&error))
 }
 
-async fn pick_wav<R: Runtime>(window: &WebviewWindow<R>) -> Option<PathBuf> {
+/// The title of the file dialog, in the language of the window that opens it.
+/// Japanese without one (opened from the Editor menu).
+fn pick_wav_title(locale: Option<DisplayLocale>) -> &'static str {
+    match locale {
+        Some(DisplayLocale::En) => "Choose the alarm sound",
+        Some(DisplayLocale::Ja) | None => "警報の音を選ぶ",
+    }
+}
+
+async fn pick_wav<R: Runtime>(
+    window: &WebviewWindow<R>,
+    locale: Option<DisplayLocale>,
+) -> Option<PathBuf> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     window
         .dialog()
         .file()
         .set_parent(window)
-        .set_title("警報の音を選ぶ")
+        .set_title(pick_wav_title(locale))
         .add_filter("WAV", &["wav"])
         .pick_file(move |path| {
             let _ = sender.send(path);
@@ -546,11 +559,12 @@ pub async fn alarm_sound_import<R: Runtime>(
     mode: State<'_, AppMode>,
     alarm: State<'_, AlarmState>,
     auth: State<'_, AuthState>,
+    locale: Option<DisplayLocale>,
 ) -> Result<Option<AlarmSettingsView>, String> {
     mode.require_editor()?;
     let service = alarm.get()?.clone();
     authorize_alarm_settings(&auth).await?;
-    let Some(path) = pick_wav(&window).await else {
+    let Some(path) = pick_wav(&window, locale).await else {
         return Ok(None);
     };
     import_picked(&service, path).await.map(Some)
@@ -592,6 +606,15 @@ fn test_sound(
 mod tests {
     use super::*;
     use scada_host::alarm_terminal::TerminalError;
+
+    #[test]
+    fn the_sound_dialog_is_titled_in_the_language_of_the_window() {
+        // The words the webview sends; none from an older caller.
+        let title = |locale| pick_wav_title(serde_json::from_value(locale).unwrap());
+        assert_eq!(title(serde_json::json!("en")), "Choose the alarm sound");
+        assert_eq!(title(serde_json::json!("ja")), "警報の音を選ぶ");
+        assert_eq!(title(serde_json::Value::Null), "警報の音を選ぶ");
+    }
 
     #[test]
     fn terminal_failure_during_apply_is_not_an_unavailable_engine() {

@@ -55,6 +55,8 @@ export interface AlarmMockControl {
   alarmSettingsRequests(): AlarmSettings[];
   /** 受け付けた `alarm_sound_test` の回数。 */
   soundTests(): number;
+  /** 取り込みのたびに画面が渡した言語（host のダイアログの表題に使う）。 */
+  soundImportLocales(): string[];
   /**
    * 以後の `alarm_settings_get` を 1 回ずつ待たせる（開き直しの競合を作る）。
    * 応答は呼ばれた時点の値。
@@ -99,6 +101,7 @@ export function createMockAlarmFeed(): {
   let soundImport: { name: string } | { reason: string } | null = null;
   const settingsRequests: AlarmSettings[] = [];
   let soundTests = 0;
+  const soundImportLocales: string[] = [];
   let holdReads = false;
   const heldReads: (() => void)[] = [];
   const RANGES = { days: [1, 3650], count: [10_000, 10_000_000] } as const;
@@ -208,7 +211,8 @@ export function createMockAlarmFeed(): {
         notify();
         return structuredClone(settings);
       },
-      async importAlarmSound() {
+      async importAlarmSound(locale) {
+        soundImportLocales.push(locale);
         if (settingsRefusal) throw new Error(settingsRefusal);
         const result = soundImport;
         soundImport = null;
@@ -295,6 +299,7 @@ export function createMockAlarmFeed(): {
       },
       alarmSettingsRequests: () => structuredClone(settingsRequests),
       soundTests: () => soundTests,
+      soundImportLocales: () => [...soundImportLocales],
       holdAlarmSettingsReads() {
         holdReads = true;
       },

@@ -190,7 +190,7 @@
       } else {
         const next =
           action === "import"
-            ? await feed.importAlarmSound?.()
+            ? await feed.importAlarmSound?.(ui)
             : await feed.resetAlarmSound?.();
         if (next && current === generation) {
           // 音の変更では保持・読み直しの入力中の値を残す。

@@ -199,6 +199,7 @@ test("the buzzer sound is imported, reset and tested on the spot, and the fallba
   // 取り消しは変えない。拒否は host の理由で示す。
   await choose.click();
   await expect(sound).toHaveText("いまの音: 既定のビープ");
+  expect(await mock(page, "soundImportLocales()")).toEqual(["ja"]);
   await mock(page, "nextSoundImport(arg)", { reason: "invalidSound:notWav" });
   await choose.click();
   await expect(dialog.getByRole("alert")).toHaveText(
@@ -330,6 +331,8 @@ test("from the operator view the terminal settings are in its language, and from
   await expect(dialog.getByRole("alert")).toHaveText(
     "This sound cannot be used (the sound is longer than 5 seconds).",
   );
+  // host が開くファイルの窓の表題にも、この窓の言語を渡す。
+  expect(await mock(page, "soundImportLocales()")).toEqual(["en"]);
   await mock(page, "refuseAlarmSettings(arg)", "forbidden");
   await dialog.getByRole("button", { name: "Reset to default" }).click();
   await expect(dialog.locator("[data-alarm-settings-locked]")).toHaveText(
