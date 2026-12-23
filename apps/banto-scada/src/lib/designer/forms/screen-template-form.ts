@@ -24,6 +24,8 @@ export function screenTemplateFormCommand(
     project: Pick<Project, "localization">;
     screenId: string;
     template: ScreenTemplate | undefined;
+    /** 表の機器の列（ひな形に置いた機器の id）。 */
+    equipmentColumns?: readonly string[];
   },
 ): EditCommand {
   const { template } = context;
@@ -41,12 +43,28 @@ export function screenTemplateFormCommand(
       ]),
     );
   const locale = templateTranslationLocale(context.project, template);
+  const columns = context.equipmentColumns ?? [];
   return {
     type: "set-template-values",
     screenId: context.screenId,
     values: read("value"),
     ...(locale
       ? { translations: { locale, values: read("translation") } }
+      : {}),
+    ...(columns.length
+      ? {
+          equipment: Object.fromEntries(
+            template.instances.map((row) => [
+              row.id,
+              Object.fromEntries(
+                columns.flatMap((from) => {
+                  const value = data.get(`equipment:${row.id}:${from}`);
+                  return typeof value === "string" ? [[from, value]] : [];
+                }),
+              ),
+            ]),
+          ),
+        }
       : {}),
   };
 }

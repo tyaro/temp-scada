@@ -2,9 +2,14 @@
   import { tick } from "svelte";
   import type { EditCommand } from "../editor";
   import type { Project, Screen } from "../project";
-  import type { ScreenTemplate } from "../screen-template";
+  import { screenEquipmentIds, type ScreenTemplate } from "../screen-template";
   import type { createDraftGuard } from "./drafts.svelte";
   import { templateTranslationLocale } from "./forms/screen-template-form";
+  import {
+    sameTypeEquipment,
+    templateEquipmentColumns,
+  } from "./template-equipment";
+  import TemplateEquipmentPicker from "./TemplateEquipmentPicker.svelte";
 
   // 画面のひな形の引数と、インスタンスの表（#536 T1c）。
   // 仕様: docs/design/editor/screen-template.md の「編集」。
@@ -35,24 +40,121 @@
   const locale = $derived(templateTranslationLocale(project, template));
   const localeLabel = $derived(locale === "en" ? "英語" : "日本語");
   const names = $derived(template.parameters.map(({ name }) => name));
+  const columns = $derived(templateEquipmentColumns(screen, template));
+  const shared = $derived(template.sharedEquipment ?? []);
+  const used = $derived(new Set(screenEquipmentIds(screen)));
+  const addable = $derived(
+    (project.equipment ?? []).filter(
+      ({ id }) => !columns.includes(id) && !shared.includes(id),
+    ),
+  );
   // 確定値は drafts.track の update で届ける（ほかの行の未適用の入力を消さない）。
   const saved = $derived(
     Object.fromEntries(
-      template.instances.flatMap((row) =>
-        names.flatMap((name) => [
-          [`value:${row.id}:${name}`, row.values[name] ?? ""],
-          [
-            `translation:${row.id}:${name}`,
-            (locale && row.valueTranslations?.[locale]?.[name]) || "",
-          ],
-        ]),
-      ),
+      template.instances
+        .flatMap((row) =>
+          names.flatMap((name) => [
+            [`value:${row.id}:${name}`, row.values[name] ?? ""],
+            [
+              `translation:${row.id}:${name}`,
+              (locale && row.valueTranslations?.[locale]?.[name]) || "",
+            ],
+          ]),
+        )
+        .concat(
+          template.instances.flatMap((row) =>
+            columns.map((from) => [
+              `equipment:${row.id}:${from}`,
+              row.equipment?.[from] ?? "",
+            ]),
+          ),
+        ),
     ),
   );
+  /** 機器を選ぶ欄の用途。行を足す・行を写す・機器の列を足す（共通から替える）。 */
+  let picking = $state<
+    { kind: "row"; copyOf?: string } | { kind: "column"; from: string } | null
+  >(null);
+  let newEquipment = $state("");
+  const equipmentLabel = (equipmentId: string) => {
+    const item = project.equipment?.find(({ id }) => id === equipmentId);
+    return item ? item.code : "（見つからない機器）";
+  };
+  const pickFields = $derived(
+    picking?.kind === "column"
+      ? template.instances.map((row, index) => ({
+          key: row.id,
+          label: `${index + 1} 行目`,
+          from: (picking as { from: string }).from,
+        }))
+      : columns.map((from) => ({
+          key: from,
+          label: equipmentLabel(from),
+          from,
+        })),
+  );
+  const pickTitle = $derived.by(() => {
+    if (picking?.kind === "column")
+      return `機器「${equipmentLabel(picking.from)}」を行ごとに選ぶ`;
+    const copyOf = picking?.copyOf;
+    return copyOf
+      ? `${template.instances.findIndex(({ id }) => id === copyOf) + 1} 行目を写した行の機器`
+      : "足す行の機器";
+  });
+  /**
+   * 未適用の入力を片付けてから行う。`edit` に任せると、片付けた後の適用の成否が
+   * 戻らず、成功した後の後始末（欄を閉じるなど）ができない（#669 レビュー）。
+   */
+  function settled(run: () => void) {
+    if (drafts.allow(run)) run();
+  }
+  function addRow(copyOf?: string) {
+    if (columns.length) picking = { kind: "row", copyOf };
+    else insertRow(copyOf);
+  }
+  function insertRow(copyOf?: string, equipment?: Record<string, string>) {
+    return edit(
+      copyOf
+        ? {
+            type: "duplicate-template-row",
+            screenId: screen.id,
+            rowId: copyOf,
+            equipment,
+          }
+        : { type: "add-template-row", screenId: screen.id, equipment },
+    );
+  }
+  function setEquipment(
+    equipmentId: string,
+    targets: Record<string, string> | "shared" | null,
+  ) {
+    return edit({
+      type: "set-template-equipment",
+      screenId: screen.id,
+      equipmentId,
+      targets,
+    });
+  }
+  function confirmPick(chosen: Record<string, string>) {
+    const target = picking;
+    if (!target) return;
+    settled(() => {
+      if (
+        target.kind === "column"
+          ? setEquipment(target.from, chosen)
+          : insertRow(target.copyOf, chosen)
+      ) {
+        picking = null;
+        newEquipment = "";
+      }
+    });
+  }
   function addParameter() {
     const name = newName.trim();
-    if (edit({ type: "add-template-parameter", screenId: screen.id, name }))
-      newName = "";
+    settled(() => {
+      if (edit({ type: "add-template-parameter", screenId: screen.id, name }))
+        newName = "";
+    });
   }
   function startRename(name: string) {
     renaming = name;
@@ -64,16 +166,19 @@
     );
   }
   function rename() {
-    if (disabled || renaming === null) return;
-    if (
-      edit({
-        type: "rename-template-parameter",
-        screenId: screen.id,
-        name: renaming,
-        newName: renamed.trim(),
-      })
-    )
-      renaming = null;
+    const name = renaming;
+    if (disabled || name === null) return;
+    settled(() => {
+      if (
+        edit({
+          type: "rename-template-parameter",
+          screenId: screen.id,
+          name,
+          newName: renamed.trim(),
+        })
+      )
+        renaming = null;
+    });
   }
   function enter(event: KeyboardEvent, run: () => void) {
     if (event.key !== "Enter" || event.isComposing || event.keyCode === 229)
@@ -147,6 +252,97 @@
       >
     </span>
   </div>
+  {#if project.equipment?.length}
+    <div class="parameters" role="group" aria-label="ひな形の機器">
+      {#each columns as from (from)}
+        <span class="parameter" data-template-equipment={from}>
+          <span>機器 {equipmentLabel(from)}（行ごと）</span>
+          <button
+            type="button"
+            {disabled}
+            aria-label={`機器「${equipmentLabel(from)}」を全ページで共通にする`}
+            onclick={() => setEquipment(from, "shared")}>共通にする</button
+          >
+          {#if !used.has(from)}
+            <button
+              type="button"
+              {disabled}
+              aria-label={`機器「${equipmentLabel(from)}」の列を外す`}
+              onclick={() => setEquipment(from, null)}>外す</button
+            >
+          {/if}
+        </span>
+      {/each}
+      {#each shared as from (from)}
+        <span class="parameter" data-template-equipment={from}>
+          <span>機器 {equipmentLabel(from)}（全ページで共通）</span>
+          <button
+            type="button"
+            {disabled}
+            aria-label={`機器「${equipmentLabel(from)}」を行ごとに選ぶ`}
+            onclick={() => (picking = { kind: "column", from })}
+            >行ごとに選ぶ</button
+          >
+          {#if !used.has(from)}
+            <button
+              type="button"
+              {disabled}
+              aria-label={`共通の機器「${equipmentLabel(from)}」を外す`}
+              onclick={() => setEquipment(from, null)}>外す</button
+            >
+          {/if}
+        </span>
+      {/each}
+      <span class="parameter">
+        <select
+          class="banto-field-control"
+          aria-label="ひな形で使う機器"
+          disabled={disabled || !addable.length}
+          bind:value={newEquipment}
+        >
+          <option value="">ひな形で使う機器…</option>
+          {#each addable as item (item.id)}
+            <option value={item.id}>{item.code} {item.name}</option>
+          {/each}
+        </select>
+        <button
+          type="button"
+          disabled={disabled || !newEquipment || !template.instances.length}
+          onclick={() => (picking = { kind: "column", from: newEquipment })}
+          >行ごとに選ぶ</button
+        >
+        <button
+          type="button"
+          disabled={disabled || !newEquipment}
+          onclick={() => {
+            const equipmentId = newEquipment;
+            settled(() => {
+              if (setEquipment(equipmentId, "shared")) newEquipment = "";
+            });
+          }}>全ページで共通にする</button
+        >
+      </span>
+    </div>
+    <p>
+      ひな形に機器の部品を置く前に、その機器をここで足します。行ごとに選んだ機器が、そのページの表示と操作の相手になります。
+    </p>
+  {/if}
+  {#if picking}
+    {#key picking}
+      <TemplateEquipmentPicker
+        {project}
+        {template}
+        title={pickTitle}
+        fields={pickFields}
+        confirm={picking.kind === "column"
+          ? "この機器にする"
+          : "この機器で行を追加"}
+        {disabled}
+        onconfirm={confirmPick}
+        oncancel={() => (picking = null)}
+      />
+    {/key}
+  {/if}
   <p id={`${id}-hint`}>
     タグ名・文言・画面名に {"{名前}"} と書くと、行ごとの値に置き換わります（文字としての
     {"{ }"} は {"{{ }}"}）。1 行が運転表示の 1 ページになります。
@@ -166,6 +362,9 @@
             {#each names as name (name)}
               <th scope="col">{name}</th>
               {#if locale}<th scope="col">{name}（{localeLabel}）</th>{/if}
+            {/each}
+            {#each columns as from (from)}
+              <th scope="col">機器 {equipmentLabel(from)}</th>
             {/each}
             <th scope="col">操作</th>
           </tr>
@@ -198,6 +397,23 @@
                   >
                 {/if}
               {/each}
+              {#each columns as from (from)}
+                <td
+                  ><select
+                    class="banto-field-control"
+                    name={`equipment:${row.id}:${from}`}
+                    data-explicit-apply
+                    aria-label={`${index + 1} 行目の機器（${equipmentLabel(from)}）`}
+                    aria-disabled={disabled}
+                    inert={disabled}
+                  >
+                    <option value="">（なし）</option>
+                    {#each sameTypeEquipment(project, from) as item (item.id)}
+                      <option value={item.id}>{item.code} {item.name}</option>
+                    {/each}
+                  </select></td
+                >
+              {/each}
               <td class="row-actions">
                 {#each [["up", "上へ", index === 0], ["down", "下へ", index === template.instances.length - 1]] as const as [direction, label, edge] (direction)}
                   <button
@@ -217,12 +433,7 @@
                   type="button"
                   aria-label={`${index + 1} 行目を複製`}
                   disabled={disabled || template.instances.length >= 100}
-                  onclick={() =>
-                    edit({
-                      type: "duplicate-template-row",
-                      screenId: screen.id,
-                      rowId: row.id,
-                    })}>複製</button
+                  onclick={() => addRow(row.id)}>複製</button
                 >
                 <button
                   type="button"
@@ -245,13 +456,13 @@
       <button
         type="button"
         disabled={disabled || template.instances.length >= 100}
-        onclick={() => edit({ type: "add-template-row", screenId: screen.id })}
-        >行を追加</button
+        onclick={() => addRow()}>行を追加</button
       >
       <button
         type="submit"
-        disabled={disabled || !names.length || !template.instances.length}
-        >表の値を適用</button
+        disabled={disabled ||
+          !(names.length + columns.length) ||
+          !template.instances.length}>表の値を適用</button
       >
     </div>
   </form>
@@ -321,6 +532,18 @@
     background: var(--banto-bg);
     color: var(--banto-text);
     font: inherit;
+  }
+  select {
+    max-width: 220px;
+    padding: 3px 6px;
+    border: 1px solid var(--banto-border);
+    border-radius: 4px;
+    background: var(--banto-bg);
+    color: var(--banto-text);
+    font: inherit;
+  }
+  select[inert] {
+    opacity: 0.6;
   }
   input:read-only {
     opacity: 0.6;

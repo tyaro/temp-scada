@@ -355,3 +355,194 @@ test("each page operates its own equipment (#536 T2)", async ({ page }) => {
   ).toHaveAttribute("aria-pressed", "true");
   await press("停止");
 });
+
+for (const theme of ["light", "dark"] as const)
+  test(`rows choose their own equipment in the table (${theme})`, async ({
+    page,
+  }, testInfo) => {
+    const project = structuredClone(equipment) as any;
+    const [pump, second] = project.equipment;
+    const extra = (index: number, code: string) => ({
+      ...structuredClone(pump),
+      id: `0199f600-0000-7000-8000-000000000e0${index}`,
+      code,
+      name: code,
+    });
+    const third = extra(3, "P-103");
+    project.equipment.push(third);
+    const id = "0199f600-0000-7000-8000-000000000e10";
+    const linked = project.screens[0].objects.find(
+      (object: any) => object.shape.equipmentId === pump.id,
+    );
+    delete linked.folderId;
+    project.screens.push({
+      ...project.screens[0],
+      id,
+      name: "ポンプ",
+      folders: [],
+      groups: [],
+      objects: [{ ...linked, id: "0199f600-0000-7000-8000-000000000e20" }],
+    });
+    await openEditor(page, project);
+    await chooseTheme(page, theme);
+    await screenAction(page, id, "ひな形にする");
+    const choice = (row: number) =>
+      page.getByLabel(`${row} 行目の機器（${pump.code}）`);
+    await expect(choice(1)).toHaveValue(pump.id);
+
+    // 行を足すと、空いている機器を候補に、行の機器を選んで確定する。
+    await page.getByRole("button", { name: "行を追加", exact: true }).click();
+    const picker = page.getByRole("group", { name: "足す行の機器" });
+    await expect(rows(page)).toHaveCount(1);
+    await expect(picker.getByRole("combobox")).toHaveValue(second.id);
+    await page.screenshot({ path: testInfo.outputPath("picker.png") });
+    await picker.getByRole("button", { name: "この機器で行を追加" }).click();
+    await expect(rows(page)).toHaveCount(2);
+    await expect(picker).toHaveCount(0);
+    await expect(choice(2)).toHaveValue(second.id);
+    await page.screenshot({ path: testInfo.outputPath("equipment.png") });
+
+    // 同じ機器を 2 つの行に選ぶと断る。入れ替えは一度に適用できる。
+    const apply = page.getByRole("button", { name: "表の値を適用" });
+    await choice(2).selectOption(pump.id);
+    await apply.click();
+    await expect(
+      page.getByText(`機器「${pump.code}」は 1 行目でも使っています`).first(),
+    ).toBeVisible();
+    await choice(1).selectOption(third.id);
+    await apply.click();
+    const pages = page.locator("[data-template-page]");
+    const shown = (equipmentId: string) =>
+      page.locator(`.canvas-workspace [data-equipment-link="${equipmentId}"]`);
+    await page
+      .getByRole("button", { name: "表示プレビュー", exact: true })
+      .click();
+    await pages.nth(0).click();
+    await expect(shown(third.id).first()).toBeVisible();
+    await pages.nth(1).click();
+    await expect(shown(pump.id).first()).toBeVisible();
+    await page.getByRole("button", { name: "編集", exact: true }).click();
+
+    // 全ページで共通にすると列が消え、行ごとに戻すときは選び直す。
+    await page
+      .getByRole("button", {
+        name: `機器「${pump.code}」を全ページで共通にする`,
+      })
+      .click();
+    await expect(choice(1)).toHaveCount(0);
+    await page
+      .getByRole("button", { name: `機器「${pump.code}」を行ごとに選ぶ` })
+      .click();
+    await page.getByRole("button", { name: "この機器にする" }).click();
+    await expect(choice(1)).toHaveValue(pump.id);
+    await expect(choice(2)).toHaveValue(second.id);
+
+    // 部品を置く前に、別の機器の列を足せる。
+    await page.getByLabel("ひな形で使う機器").selectOption(third.id);
+    await page
+      .getByRole("group", { name: "ひな形の機器" })
+      .getByRole("button", { name: "全ページで共通にする", exact: true })
+      .click();
+    await expect(
+      page.locator(`[data-template-equipment="${third.id}"]`),
+    ).toContainText("全ページで共通");
+  });
+
+test("equipment is assigned before its part is placed (#669 review)", async ({
+  page,
+}) => {
+  const project = structuredClone(equipment) as any;
+  const [pump, second] = project.equipment;
+  const third = {
+    ...structuredClone(pump),
+    id: "0199f600-0000-7000-8000-000000000e03",
+    code: "P-103",
+    name: "3 台目",
+  };
+  project.equipment.push(third);
+  const id = "0199f600-0000-7000-8000-000000000e10";
+  const objectId = "0199f600-0000-7000-8000-000000000e20";
+  const linked = structuredClone(
+    project.screens[0].objects.find(
+      (object: any) => object.shape.equipmentId === pump.id,
+    ),
+  );
+  delete linked.folderId;
+  delete linked.shape.equipmentId;
+  project.screens.push({
+    ...project.screens[0],
+    id,
+    name: "ポンプ {no}",
+    folders: [],
+    groups: [],
+    objects: [{ ...linked, id: objectId }],
+    template: {
+      parameters: [{ name: "no" }],
+      instances: [1, 2].map((no) => ({
+        id: `0199f600-0000-7000-8000-000000000e1${no}`,
+        values: { no: `${no}` },
+      })),
+    },
+  });
+  await openEditor(page, project);
+  await screenRow(page, id).click();
+  const tools = page.getByRole("group", { name: "ひな形の機器" });
+  await page.getByLabel("ひな形で使う機器").selectOption(pump.id);
+  await tools
+    .getByRole("button", { name: "行ごとに選ぶ", exact: true })
+    .click();
+  const column = page.getByRole("group", {
+    name: `機器「${pump.code}」を行ごとに選ぶ`,
+  });
+  // 同じ機器を 2 つの行に選ぶと、その場で断る。
+  const confirm = column.getByRole("button", { name: "この機器にする" });
+  await column.getByLabel("2 行目").selectOption(pump.id);
+  await expect(column.getByRole("alert")).toHaveText(
+    `機器「${pump.code}」を 2 か所で選んでいます`,
+  );
+  await expect(confirm).toBeDisabled();
+  await column.getByLabel("2 行目").selectOption(second.id);
+  await expect(column.getByRole("alert")).toHaveCount(0);
+
+  // 未適用の値があっても、片付けた後に列が足され、選ぶ欄は閉じる。
+  const value = page.getByLabel("1 行目の no", { exact: true });
+  await value.fill("一");
+  await confirm.click();
+  await expect(column).toHaveCount(0);
+  await expect(value).toHaveValue("一");
+  await expect(page.getByLabel(`2 行目の機器（${pump.code}）`)).toHaveValue(
+    second.id,
+  );
+
+  // 行の追加も同じ。足した行の機器と重なる欄が残らない。
+  await value.fill("1号機");
+  await page.getByRole("button", { name: "行を追加", exact: true }).click();
+  const added = page.getByRole("group", { name: "足す行の機器" });
+  await added.getByRole("button", { name: "この機器で行を追加" }).click();
+  await expect(added).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(3);
+  await expect(value).toHaveValue("1号機");
+
+  // 割り付けた機器は、部品に使える。
+  await page
+    .locator(`.canvas-workspace [data-object-id="${objectId}"]`)
+    .first()
+    .click();
+  const form = page.locator('form[data-editor-form="object"]');
+  await form
+    .getByRole("combobox", { name: "関連付ける機器", exact: true })
+    .selectOption(pump.id);
+  await form.getByRole("button", { name: "変更を適用", exact: true }).click();
+  await page.locator("[data-template-page]").nth(2).click();
+  await expect(
+    page.locator(`.canvas-workspace [data-equipment-link="${third.id}"]`),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  await expect(
+    page
+      .locator(`.canvas-workspace [data-equipment-link="${third.id}"]`)
+      .first(),
+  ).toBeVisible();
+});

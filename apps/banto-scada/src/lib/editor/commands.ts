@@ -177,8 +177,20 @@ export type ScreenTemplateCommand = { screenId: string } & (
   | { type: "add-template-parameter"; name: string }
   | { type: "rename-template-parameter"; name: string; newName: string }
   | { type: "remove-template-parameter"; name: string }
-  | { type: "add-template-row" }
-  | { type: "duplicate-template-row"; rowId: string }
+  /** `equipment` は、ひな形に置いた機器の id → 新しい行の機器の id。 */
+  | { type: "add-template-row"; equipment?: Record<string, string> }
+  | {
+      type: "duplicate-template-row";
+      rowId: string;
+      equipment?: Record<string, string>;
+    }
+  | {
+      type: "set-template-equipment";
+      /** ひな形に置く（置いた）機器。 */
+      equipmentId: string;
+      /** 行の id → その行の機器、全ページで共通、または指定を外す（`null`）。 */
+      targets: Record<string, string> | "shared" | null;
+    }
   | { type: "remove-template-row"; rowId: string }
   | { type: "move-template-row"; rowId: string; direction: "up" | "down" }
   | {
@@ -190,6 +202,8 @@ export type ScreenTemplateCommand = { screenId: string } & (
         locale: ProjectLocale;
         values: Record<string, Record<string, string>>;
       };
+      /** 行の id → ひな形に置いた機器の id → その行の機器の id（空は対応を消す）。 */
+      equipment?: Record<string, Record<string, string>>;
     }
 );
 export type ObjectCommand = (
@@ -583,6 +597,7 @@ const commandScopes = {
   "duplicate-template-row": "screen",
   "remove-template-row": "screen",
   "move-template-row": "screen",
+  "set-template-equipment": "screen",
   "set-template-values": "screen",
   "add-screen-view": "object",
   "add-image": "object",
@@ -696,6 +711,7 @@ const templateCommands: Record<ScreenTemplateCommand["type"], true> = {
   "duplicate-template-row": true,
   "remove-template-row": true,
   "move-template-row": true,
+  "set-template-equipment": true,
   "set-template-values": true,
 };
 

@@ -63,6 +63,7 @@ import { backgroundCropCommand } from "./forms/background-crop";
 import { backgroundImageCommand } from "./forms/background-image";
 import { objectFormCommand, acknowledgeObjectForm } from "./forms/object-form";
 import { screenFormCommand } from "./forms/screen-form";
+import { templateEquipmentColumns } from "./template-equipment";
 import { screenTemplateFormCommand } from "./forms/screen-template-form";
 import { operatorFrameFormCommand } from "./forms/operator-frame-form";
 import { alarmDefinitionFormCommand } from "./forms/alarm-definition-form";
@@ -379,6 +380,10 @@ export const FORM_COMMANDS: Record<CommandFormKind, FormCommandHandler> = {
       project: c.project,
       screenId: c.screen.id,
       template: "template" in c.screen ? c.screen.template : undefined,
+      equipmentColumns:
+        "template" in c.screen && c.screen.template
+          ? templateEquipmentColumns(c.screen, c.screen.template)
+          : [],
     }),
   "group-name": (form, data, c) =>
     groupNameFormCommand(

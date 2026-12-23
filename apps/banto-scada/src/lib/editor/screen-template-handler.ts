@@ -2,6 +2,7 @@ import { operatorFrameRole } from "../operator-frame";
 import type { Project, ProjectLocale, Screen } from "../project";
 import { enableProjectTranslation } from "../screen-localization";
 import {
+  checkTemplateEquipment,
   rewriteTemplateTexts,
   screenEquipmentIds,
   substituteTemplateText,
@@ -180,10 +181,50 @@ export function applyScreenTemplateCommand(
   }
   if (command.type === "add-template-row") {
     checkRowLimit(template);
-    template.instances.push({ id: newId(), values: initialValues(template) });
+    template.instances.push({
+      id: newId(),
+      values: initialValues(template),
+      ...(command.equipment ? { equipment: { ...command.equipment } } : {}),
+    });
+    dropEmptyEquipment(template);
+    if (command.equipment) checkTemplateEquipment(next, screen);
+    return "finish";
+  }
+  if (command.type === "set-template-equipment") {
+    const { equipmentId, targets } = command;
+    if (!next.equipment?.some((item) => item.id === equipmentId))
+      throw new Error("機器が見つかりません");
+    template.sharedEquipment = (template.sharedEquipment ?? []).filter(
+      (id) => id !== equipmentId,
+    );
+    if (targets === "shared") template.sharedEquipment.push(equipmentId);
+    for (const row of template.instances) {
+      const equipment = { ...row.equipment };
+      delete equipment[equipmentId];
+      if (targets && targets !== "shared" && targets[row.id])
+        equipment[equipmentId] = targets[row.id];
+      row.equipment = equipment;
+    }
+    dropEmptyEquipment(template);
+    if (targets) checkTemplateEquipment(next, screen);
     return "finish";
   }
   if (command.type === "set-template-values") {
+    const before = JSON.stringify(
+      template.instances.map((row) => row.equipment ?? {}),
+    );
+    for (const [rowId, given] of Object.entries(command.equipment ?? {})) {
+      const row = findRow(template, rowId);
+      row.equipment = Object.fromEntries(
+        Object.entries({ ...row.equipment, ...given }).filter(([, id]) => id),
+      );
+    }
+    if (
+      before !==
+      JSON.stringify(template.instances.map((row) => row.equipment ?? {}))
+    )
+      checkTemplateEquipment(next, screen);
+    dropEmptyEquipment(template);
     for (const [rowId, values] of Object.entries(command.values))
       Object.assign(findRow(template, rowId).values, values);
     const { translations } = command;
@@ -215,7 +256,10 @@ export function applyScreenTemplateCommand(
     template.instances.splice(index + 1, 0, {
       ...structuredClone(row),
       id: newId(),
+      ...(command.equipment ? { equipment: { ...command.equipment } } : {}),
     });
+    dropEmptyEquipment(template);
+    if (command.equipment) checkTemplateEquipment(next, screen);
     return "finish";
   }
   if (command.type === "remove-template-row") {
@@ -242,6 +286,13 @@ function findRow(template: ScreenTemplate, id: string) {
   const row = template.instances.find((item) => item.id === id);
   if (!row) throw new Error("表の行が見つかりません");
   return row;
+}
+
+/** 空の `equipment`・`sharedEquipment` は保存しない（schema は 1 件以上）。 */
+function dropEmptyEquipment(template: ScreenTemplate) {
+  if (!template.sharedEquipment?.length) delete template.sharedEquipment;
+  for (const row of template.instances)
+    if (!Object.keys(row.equipment ?? {}).length) delete row.equipment;
 }
 
 function dropEmptyTranslations(row: ScreenTemplate["instances"][number]) {
