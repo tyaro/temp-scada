@@ -49,16 +49,46 @@ export const runtimeReadStart: ReadStart = (_project, subscriptionId) => [
 export interface StreamState {
   connection?: string;
   lastError?: string | null;
+  /** The Project shows no tag: nothing is read, so no frame ever says `live`. */
+  noTags?: boolean;
 }
+
+/** The parts of a frame that name the tags the Project shows. */
+interface ReadUpdate {
+  text?: StreamState & { readings?: Record<string, unknown> };
+  slots?: { slots?: { externalName?: string | null }[] };
+}
+
+function streamState({ text, slots }: ReadUpdate): StreamState {
+  return {
+    connection: text?.connection,
+    lastError: text?.lastError,
+    noTags:
+      !Object.keys(text?.readings ?? {}).length &&
+      !slots?.slots?.some((slot) => slot.externalName),
+  };
+}
+
+/** Nothing to read and nothing wrong: `connecting` in Runtime (its server
+ * subscribes to no tag), `stopped` in Editor. */
+const idle = (state: StreamState | undefined): boolean =>
+  !!state?.noTags &&
+  !state.lastError &&
+  (state.connection === "connecting" || state.connection === "stopped");
 
 /** Whether the read has lost the Hub, after one frame of it. The
  * first connection (`connecting`) is not a loss, and a loss holds through the
- * retries (`handshaking`) until values can be read again. */
+ * retries (`handshaking`) until values can be read again, or until a Project
+ * without tags has no error left. */
 export function hubReadLost(
   lost: boolean,
   state: StreamState | undefined,
 ): boolean {
-  if (state?.connection === "live" || state?.connection === "unbound")
+  if (
+    state?.connection === "live" ||
+    state?.connection === "unbound" ||
+    idle(state)
+  )
     return false;
   return lost || state?.connection === "reconnecting";
 }
@@ -82,11 +112,13 @@ export function nativeReadSource(
           const stop = await listen<ReadPacket>("scada:read", (event) => {
             if (active && event.payload.subscriptionId === subscriptionId) {
               const accepted = delivery.receive(event.payload.update);
-              const update = event.payload.update as {
-                text?: StreamState;
-              };
-              const phase = update?.text?.connection;
-              const why = update?.text?.lastError;
+              // A frame that was not accepted can have any shape: only an
+              // accepted one is read.
+              const state = accepted
+                ? streamState(event.payload.update as ReadUpdate)
+                : undefined;
+              const phase = state?.connection;
+              const why = state?.lastError;
               onStream?.(
                 !accepted
                   ? "表示データを検証できません"
@@ -97,13 +129,15 @@ export function nativeReadSource(
                       phase !== "live" &&
                       phase !== "unbound"
                     ? reasonText(why)
-                    : ({
-                        live: "受信中",
-                        stopped: "停止",
-                        unbound: "タグ待ち",
-                        unauthorized: "認証が必要",
-                      }[phase ?? ""] ?? "接続中"),
-                accepted ? update.text : undefined,
+                    : start === runtimeReadStart && idle(state)
+                      ? "表示するタグなし"
+                      : ({
+                          live: "受信中",
+                          stopped: "停止",
+                          unbound: "タグ待ち",
+                          unauthorized: "認証が必要",
+                        }[phase ?? ""] ?? "接続中"),
+                state,
               );
             }
           });

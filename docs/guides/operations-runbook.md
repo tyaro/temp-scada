@@ -61,7 +61,7 @@ SCADA を動かす PC での、起動・終了・日常の確認・復旧・保�
    Start-Process "<アプリの置き場所>\banto-scada-desktop.exe" -ArgumentList '--runtime','"<Project のファイルの絶対パス>"' -RedirectStandardError "<ログの置き場所>\scada-$(Get-Date -Format yyyyMMdd-HHmmss).log"
    ```
 
-5. 「Hub 接続中（n 件）」になり、画面の値が動いていることを確かめる。Editor では、先に Project を開く。運転中に Hub へ届かなくなると「Hub 再接続中」（警告の色）になり、値は「未接続」になる。Hub が戻れば自動でつながるので、開き直さなくてよい。
+5. 「Hub 接続中（n 件）」になり、画面の値が動いていることを確かめる。Editor では、先に Project を開く。運転中に Hub へ届かなくなると「Hub 再接続中」（警告の色）になり、値は「未接続」になる。Hub が戻れば自動でつながるので、開き直さなくてよい。タグを表示しない Project の Runtime では、値の代わりに「読取: 表示するタグなし」と出る。
 
 ### 2.1 記録を始める（Editor）
 
