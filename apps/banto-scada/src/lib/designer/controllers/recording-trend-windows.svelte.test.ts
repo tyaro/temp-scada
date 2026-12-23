@@ -129,6 +129,8 @@ describe("recording / trend windows controller", () => {
     const object = "019c0536-0000-7000-8000-000000000041";
     state.project = {
       trends: [{ id: "trend-1" }],
+      assets: [],
+      symbols: [],
       screens: [
         {
           id: "019c0536-0000-7000-8000-000000000003",
