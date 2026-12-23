@@ -585,6 +585,9 @@ export function currentProject(project: Project): Project {
   };
 }
 const validate = generatedValidate as ValidateFunction<Project>;
+/** schema がそのまま受け付ける保存版（0.1.0 は読込時に移す）。Rust の `SAVED_VERSIONS` と同じ。 */
+const SAVED_VERSIONS = ["0.37.0", "0.38.0"] as const;
+
 export function parseProject(json: string): Project {
   let value: unknown = JSON.parse(json);
   let migratedLegacy = false;
@@ -647,6 +650,15 @@ export function parseProject(json: string): Project {
       for (const object of screen.objects)
         if (isAreaShape(object.shape)) delete object.fill;
   }
+  const version = (value as { manifest?: { schemaVersion?: unknown } } | null)
+    ?.manifest?.schemaVersion;
+  if (
+    typeof version === "string" &&
+    !(SAVED_VERSIONS as readonly string[]).includes(version)
+  )
+    throw new Error(
+      `Project の版 ${version.slice(0, 40)} は開けません（開ける版: 0.1.0・${SAVED_VERSIONS.join("・")}）`,
+    );
   normalizeProjectText(value);
   if (!validate(value))
     throw new Error(

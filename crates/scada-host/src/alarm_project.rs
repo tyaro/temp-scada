@@ -2,7 +2,7 @@
 //! The webview supplies only a fileId; these bytes are read again by the host.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{BufReader, Cursor, Read};
+use std::io::{BufReader, Read};
 use std::path::Path;
 
 use scada_alarm::{AckMode, ConditionSpec, LimitKind, Source};
@@ -16,7 +16,6 @@ use crate::alarm_db::{AppliedDefinitions, ConditionDisplay, Definition};
 use crate::project_file::{ProjectFormat, FILE_LIMIT};
 
 const JSON_LIMIT: u64 = 1024 * 1024;
-const TOTAL_LIMIT: u64 = 67 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct ProjectIdentity {
@@ -186,7 +185,9 @@ pub fn project_document(path: &Path, bytes: &[u8]) -> Result<Value, AlarmProject
         Some(ProjectFormat::Json) => {
             serde_json::from_slice(bytes).map_err(|_| AlarmProjectError::InvalidFile)
         }
-        Some(ProjectFormat::Package) => package_document(bytes),
+        Some(ProjectFormat::Package) => scada_model::package::read(bytes)
+            .map(|package| package.document)
+            .map_err(|_| AlarmProjectError::InvalidFile),
         None => Err(AlarmProjectError::InvalidFile),
     }
 }
@@ -382,92 +383,6 @@ fn required_string(value: &Value, key: &str) -> Result<String, AlarmProjectError
         .as_str()
         .map(str::to_owned)
         .ok_or(AlarmProjectError::InvalidFile)
-}
-
-fn package_document(bytes: &[u8]) -> Result<Value, AlarmProjectError> {
-    let mut zip =
-        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| AlarmProjectError::InvalidFile)?;
-    if !(3..=131).contains(&zip.len()) {
-        return Err(AlarmProjectError::InvalidFile);
-    }
-    let mut files = BTreeMap::new();
-    let mut total = 0_u64;
-    for index in 0..zip.len() {
-        let mut file = zip
-            .by_index(index)
-            .map_err(|_| AlarmProjectError::InvalidFile)?;
-        let name = file.name().to_owned();
-        let known = matches!(
-            name.as_str(),
-            "manifest.json" | "project.json" | "checksums.json"
-        );
-        if !known && !valid_asset_path(&name) {
-            return Err(AlarmProjectError::InvalidFile);
-        }
-        let limit = if known { JSON_LIMIT } else { TOTAL_LIMIT };
-        let mut data = Vec::new();
-        file.by_ref()
-            .take(limit + 1)
-            .read_to_end(&mut data)
-            .map_err(|_| AlarmProjectError::InvalidFile)?;
-        total = total
-            .checked_add(data.len() as u64)
-            .ok_or(AlarmProjectError::InvalidFile)?;
-        if data.len() as u64 > limit || total > TOTAL_LIMIT || files.insert(name, data).is_some() {
-            return Err(AlarmProjectError::InvalidFile);
-        }
-    }
-    let checksums: BTreeMap<String, String> = serde_json::from_slice(
-        files
-            .get("checksums.json")
-            .ok_or(AlarmProjectError::InvalidFile)?,
-    )
-    .map_err(|_| AlarmProjectError::InvalidFile)?;
-    if checksums.len() + 1 != files.len() {
-        return Err(AlarmProjectError::InvalidFile);
-    }
-    for (name, data) in &files {
-        if name == "checksums.json" {
-            continue;
-        }
-        if checksums.get(name) != Some(&format!("{:x}", Sha256::digest(data))) {
-            return Err(AlarmProjectError::InvalidFile);
-        }
-    }
-    let manifest: Value = serde_json::from_slice(
-        files
-            .get("manifest.json")
-            .ok_or(AlarmProjectError::InvalidFile)?,
-    )
-    .map_err(|_| AlarmProjectError::InvalidFile)?;
-    if manifest["profile"] != "banto-scada.image-project" || manifest["version"] != 1 {
-        return Err(AlarmProjectError::InvalidFile);
-    }
-    let mut project: Value = serde_json::from_slice(
-        files
-            .get("project.json")
-            .ok_or(AlarmProjectError::InvalidFile)?,
-    )
-    .map_err(|_| AlarmProjectError::InvalidFile)?;
-    project
-        .as_object_mut()
-        .ok_or(AlarmProjectError::InvalidFile)?
-        .insert("manifest".into(), manifest["project"].clone());
-    Ok(project)
-}
-
-fn valid_asset_path(name: &str) -> bool {
-    let Some((hash, extension)) = name
-        .strip_prefix("assets/")
-        .and_then(|tail| tail.rsplit_once('.'))
-    else {
-        return false;
-    };
-    hash.len() == 64
-        && hash
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-        && matches!(extension, "png" | "jpg")
 }
 
 #[cfg(test)]

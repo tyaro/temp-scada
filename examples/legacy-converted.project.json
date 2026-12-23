@@ -1,0 +1,90 @@
+{
+  "assets": [],
+  "manifest": {
+    "minRuntimeVersion": "0.38.0",
+    "name": "SCADA 初期サンプル",
+    "product": "banto-scada",
+    "projectId": "0199f000-0000-7000-8000-000000000001",
+    "projectRevision": 1,
+    "schemaVersion": "0.38.0"
+  },
+  "screens": [
+    {
+      "background": "#0b1220",
+      "folders": [],
+      "groups": [],
+      "height": 540,
+      "id": "0199f000-0000-7000-8000-000000000002",
+      "name": "プロセス画面",
+      "objects": [
+        {
+          "height": 180,
+          "id": "0199f000-0000-7000-8000-000000000003",
+          "order": 3,
+          "rotation": 0,
+          "shape": {
+            "paint": {
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "alpha": 1,
+                  "color": "#164e63",
+                  "type": "solid"
+                }
+              },
+              "stroke": null
+            },
+            "type": "rectangle"
+          },
+          "width": 260,
+          "x": 100,
+          "y": 170
+        },
+        {
+          "height": 140,
+          "id": "0199f000-0000-7000-8000-000000000004",
+          "order": 4,
+          "rotation": 0,
+          "shape": {
+            "paint": {
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "alpha": 1,
+                  "color": "#0d9488",
+                  "type": "solid"
+                }
+              },
+              "stroke": null
+            },
+            "type": "ellipse"
+          },
+          "width": 140,
+          "x": 570,
+          "y": 190
+        },
+        {
+          "fill": "#e2e8f0",
+          "height": 40,
+          "id": "0199f000-0000-7000-8000-000000000005",
+          "order": 5,
+          "rotation": 0,
+          "shape": {
+            "style": {
+              "align": "left",
+              "fontSize": 28.0,
+              "fontWeight": "normal"
+            },
+            "text": "BANTO / SCADA — Sample",
+            "type": "text"
+          },
+          "width": 500,
+          "x": 100,
+          "y": 70
+        }
+      ],
+      "width": 960
+    }
+  ],
+  "symbols": []
+}

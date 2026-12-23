@@ -1,5 +1,5 @@
 use super::*;
-use std::io::Write;
+use std::io::{Cursor, Write};
 
 fn example() -> Value {
     let mut project: Value = serde_json::from_str(include_str!(
@@ -134,6 +134,41 @@ fn package_uses_checked_project_and_manifest_bytes() {
         &archive(&wrong_checksums)
     )
     .is_err());
+}
+
+#[test]
+fn package_with_a_second_manifest_or_an_unknown_field_is_rejected() {
+    let mut content = example();
+    let manifest = content.as_object_mut().unwrap().remove("manifest").unwrap();
+    let envelope =
+        json!({"profile": "banto-scada.image-project", "version": 1, "project": manifest});
+    let read = |envelope: &Value, content: &Value| {
+        let mut files = BTreeMap::from([
+            ("manifest.json", envelope.to_string()),
+            ("project.json", content.to_string()),
+        ]);
+        let checksums: BTreeMap<_, _> = files
+            .iter()
+            .map(|(name, text)| (*name, file_hash(text.as_bytes())))
+            .collect();
+        files.insert("checksums.json", json!(checksums).to_string());
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, text) in &files {
+            writer
+                .start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(text.as_bytes()).unwrap();
+        }
+        let bytes = writer.finish().unwrap().into_inner();
+        SavedAlarmProject::from_bytes(Path::new("saved.bantoscada"), &bytes)
+    };
+    assert!(read(&envelope, &content).is_ok());
+    let mut second = content.clone();
+    second["manifest"] = manifest;
+    assert!(read(&envelope, &second).is_err());
+    let mut extra = envelope.clone();
+    extra["note"] = json!("dropped");
+    assert!(read(&extra, &content).is_err());
 }
 
 #[test]

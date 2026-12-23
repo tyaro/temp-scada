@@ -183,6 +183,24 @@ it("rejects corrupt checksums, unsupported profiles and missing/extra files befo
       }, true),
     ),
   ).rejects.toThrow(/profile/);
+  // `scada-model` の読取（package.rs）も同じものを断る。
+  const edit = (name: string, change: (data: any) => void) =>
+    alter((files) => {
+      const data = JSON.parse(new TextDecoder().decode(files[name]));
+      change(data);
+      files[name] = new TextEncoder().encode(JSON.stringify(data));
+    }, true);
+  await expect(
+    readProjectFile(
+      await edit("manifest.json", (data) => (data.note = "dropped")),
+    ),
+  ).rejects.toThrow(/profile/);
+  for (const manifest of [{ projectId: "other" }, null])
+    await expect(
+      readProjectFile(
+        await edit("project.json", (data) => (data.manifest = manifest)),
+      ),
+    ).rejects.toThrow(/Project内容が不正/);
   await expect(
     readProjectFile(
       await alter((files) => {

@@ -253,7 +253,7 @@ HttpRequest / LaunchProgram は上流 §3 / S9c の後続 Extension。今回の�
 
 保存基盤は上流の mutation と persist の分離、`workingRevision`、`projectRevision`、`contentHash`、外部変更時の停止・Reload / Overwrite / Save As に合わせる。自動保存を追加しても freshness guard を迂回しない。復旧ストレージは期限・容量・保存失敗を扱い、正式 package の完了を主張しない。
 
-リリース前は後方互換性を保証せず、旧形式 migration を新機能の必須条件にしない。正式リリース時の互換性・更新方針はモデルが固まってから決める。
+リリース前は後方互換性を保証せず、旧形式 migration を新機能の必須条件にしない。正式リリースの互換開始版は Project 0.38.0（2026-12-23 オーナー決定、[互換方針](editor/project-compatibility.md)）。
 
 ## 10. 設定の保存先と運用
 
