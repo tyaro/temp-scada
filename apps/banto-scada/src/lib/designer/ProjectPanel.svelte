@@ -94,7 +94,9 @@
             stroke="currentColor"
             stroke-width="1.6"
             ><path d="M5 3h9l5 5v13H5V3zm9 0v6h5M8 13h8M8 17h8" /></svg
-          >{item.name}</button
+          >{item.name}{#if item.template}<small class="template-mark"
+              >ひな形・{item.template.instances.length} ページ</small
+            >{/if}</button
         >
       {/snippet}
       {#if editing}
@@ -264,6 +266,12 @@
     border-radius: 3px;
     background: transparent;
     color: var(--banto-text);
+  }
+  .template-mark {
+    padding-left: 24px;
+    display: block;
+    font-size: 11px;
+    color: var(--banto-text-muted);
   }
   .screen-row:hover {
     background: color-mix(in srgb, var(--banto-primary) 6%, transparent);

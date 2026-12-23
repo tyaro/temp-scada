@@ -1,4 +1,5 @@
 import type { Project } from "./project";
+import { templateReferenceProject } from "./screen-template";
 /** Initial embedded-screen contract: one level, all references (including hidden ones). */
 export const MAX_SCREEN_VIEWS = 32;
 export const MAX_EXPANDED_PLACEMENTS = 20_000;
@@ -110,10 +111,15 @@ export function projectScreenReferences(project: Project) {
 
 /** Candidate checks reuse the current graph rather than cloning the Project per option. */
 export function screenViewOptions(
-  project: Project,
+  saved: Project,
   ownerId: string,
   replacingId?: string,
 ) {
+  // ひな形の画面は埋め込めず、代わりに行のページを選ぶ（#536）。
+  const project = templateReferenceProject(saved);
+  const templates = new Set(
+    saved.screens.filter((s) => s.template).map((s) => s.id),
+  );
   const graph = projectScreenReferences(project);
   const owner = project.screens.find((s) => s.id === ownerId);
   if (!owner) return [];
@@ -122,7 +128,8 @@ export function screenViewOptions(
   const without =
     (graph.expandedCosts.get(ownerId) ?? 0) -
     (replacing ? 1 + graph.expandedCosts.get(replacing.targetScreenId)! : 0);
-  return project.screens.map((source) => ({
+  const sources = project.screens.filter((s) => !templates.has(s.id));
+  return sources.map((source) => ({
     id: source.id,
     name: source.name,
     reason:

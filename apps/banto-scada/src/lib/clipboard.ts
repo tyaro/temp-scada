@@ -9,6 +9,7 @@ import {
   type ScreenObject,
   type Shape,
 } from "./project";
+import { templateReferenceProject } from "./screen-template";
 export const CLIPBOARD_LIMIT = 4 * 1024 * 1024;
 export const IMAGE_CLIPBOARD_LIMIT = 32 * 1024 * 1024;
 export const CLIPBOARD_IMAGE_BYTES = 16 * 1024 * 1024;
@@ -225,11 +226,13 @@ function parseNavTargets(project: Project, value: unknown) {
   return Object.fromEntries(entries) as Record<string, string>;
 }
 export function copyObjectSnapshot(
-  project: Project,
+  saved: Project,
   targetId: string,
   ids: string[],
   origin: string,
 ): Omit<ObjectClipboard, "version" | "images"> {
+  // 埋め込む相手がひな形の行のページのこともある（#536）。
+  const project = templateReferenceProject(saved);
   const target = [...project.screens, ...project.symbols].find(
     (s) => s.id === targetId,
   );

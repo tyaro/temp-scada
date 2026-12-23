@@ -63,6 +63,7 @@ import { backgroundCropCommand } from "./forms/background-crop";
 import { backgroundImageCommand } from "./forms/background-image";
 import { objectFormCommand, acknowledgeObjectForm } from "./forms/object-form";
 import { screenFormCommand } from "./forms/screen-form";
+import { screenTemplateFormCommand } from "./forms/screen-template-form";
 import { operatorFrameFormCommand } from "./forms/operator-frame-form";
 import { alarmDefinitionFormCommand } from "./forms/alarm-definition-form";
 import { automationFormCommand } from "./forms/automation-form";
@@ -106,6 +107,7 @@ export const COMMAND_FORM_KINDS = [
   "alarm-definition",
   "automation",
   "screen",
+  "screen-template",
   "group-name",
   "move",
   "object",
@@ -371,6 +373,12 @@ export const FORM_COMMANDS: Record<CommandFormKind, FormCommandHandler> = {
     screenFormCommand(data, {
       screenId: c.screen.id,
       definitionId: c.activeDefinition?.id,
+    }),
+  "screen-template": (_form, data, c) =>
+    screenTemplateFormCommand(data, {
+      project: c.project,
+      screenId: c.screen.id,
+      template: "template" in c.screen ? c.screen.template : undefined,
     }),
   "group-name": (form, data, c) =>
     groupNameFormCommand(

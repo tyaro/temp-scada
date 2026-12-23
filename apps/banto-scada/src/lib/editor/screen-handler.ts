@@ -1,14 +1,16 @@
 import { setScreenTranslation } from "../screen-localization";
 import type { Project, Screen } from "../project";
-import { operatorFrameRole } from "../operator-frame";
-import { projectScreenReferences } from "../screen-references";
-import type { ScreenCommand } from "./commands";
+import { isScreenTemplateCommand, type ScreenCommand } from "./commands";
 import {
   newId,
   registerAsset,
   renewOwnerIds,
   screenName,
 } from "./model-helpers";
+import {
+  applyScreenTemplateCommand,
+  assertScreenRemovable,
+} from "./screen-template-handler";
 import { unhandledCommand } from "./unhandled-command";
 
 /** Only reorder at an edge bypasses finish, preserving the existing no-op path. */
@@ -32,6 +34,8 @@ export function applyScreenCommand(
   const targetScreen = next.screens.find((s) => s.id === command.screenId);
   if (!targetScreen) throw new Error("画面が見つかりません");
   const screen = targetScreen;
+  if (isScreenTemplateCommand(command))
+    return applyScreenTemplateCommand(next, screen, command);
   if (command.type === "set-background-image") {
     if (command.image === null) {
       if (command.asset)
@@ -80,45 +84,18 @@ export function applyScreenCommand(
   }
   if (command.type === "duplicate-screen") {
     const copy = renewOwnerIds(JSON.parse(JSON.stringify(screen)) as Screen);
-    copy.name = screen.name.slice(0, 196) + " コピー";
+    // ひな形の複製は引数の宣言だけを写し、行（ページ）は写さない。長い名前は、
+    // `{名前}` の途中で切らないようにそのまま使う。
+    if (copy.template) copy.template.instances = [];
+    if (!copy.template || screen.name.length <= 196)
+      copy.name = screen.name.slice(0, 196) + " コピー";
     next.screens.push(copy);
     return "finish";
   }
   if (command.type === "remove-screen") {
     if (next.screens.length === 1)
       throw new Error("最後の画面は削除できません");
-    const uses = projectScreenReferences(next).byTarget.get(screen.id) ?? [];
-    if (uses.length) {
-      const names = uses.slice(0, 5).map((ref) => {
-        const owner = next.screens.find((s) => s.id === ref.screenId)!;
-        const object = owner.objects.find((o) => o.id === ref.objectId)!;
-        return `${owner.name}／${object.name ?? "埋込画面"}`;
-      });
-      throw new Error(
-        `この画面は埋込表示で使用中です：${names.join("、")}${uses.length > 5 ? " ほか" : ""}。先に参照配置を削除または変更してください。`,
-      );
-    }
-    // 画面切替ボタンの行き先も埋込表示と同じく、使用中なら削除を止めて示す。
-    const buttons = next.screens.flatMap((owner) =>
-      owner.id === screen.id
-        ? []
-        : owner.objects.flatMap((object) =>
-            object.shape.type === "navButton" &&
-            object.shape.target?.kind === "screen" &&
-            object.shape.target.screenId === screen.id
-              ? [`${owner.name}／${object.name ?? "画面切替ボタン"}`]
-              : [],
-          ),
-    );
-    if (buttons.length)
-      throw new Error(
-        `この画面は画面切替ボタンの行き先です：${buttons.slice(0, 5).join("、")}${buttons.length > 5 ? " ほか" : ""}。先にボタンを削除するか行き先を変更してください。`,
-      );
-    const role = operatorFrameRole(next.operatorFrame, screen.id);
-    if (role)
-      throw new Error(
-        `この画面は運転表示の${role}です。先に運転表示の設定で外してください。`,
-      );
+    assertScreenRemovable(next, screen);
     next.screens = next.screens.filter((s) => s.id !== screen.id);
     return "finish";
   }

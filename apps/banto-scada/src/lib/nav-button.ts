@@ -1,5 +1,6 @@
 import type { NavButtonShape, NavTarget, Project } from "./project";
 import { frameScreenIds } from "./operator-frame";
+import { hasPage } from "./screen-template";
 
 /**
  * 画面切替ボタンの純関数。仕様: docs/design/graphics/nav-button.md
@@ -18,7 +19,7 @@ export function validateNavButtonShape(
     if (target.kind === "screen") {
       if (typeof target.screenId !== "string" || !target.screenId)
         throw new Error("画面切替ボタンの行き先の画面を選択してください");
-      if (project && !project.screens.some((s) => s.id === target.screenId))
+      if (project && !hasPage(project.screens, target.screenId))
         throw new Error("画面切替ボタンの行き先の画面が見つかりません");
       if (project && frameScreenIds(project.operatorFrame).has(target.screenId))
         throw new Error(

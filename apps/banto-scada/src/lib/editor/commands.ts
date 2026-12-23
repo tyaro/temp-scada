@@ -13,6 +13,7 @@ import type { PolygonVertexEdit } from "../polygon-frame";
 import type { ImageCrop } from "../image-crop";
 import type {
   EquipmentPropertyField,
+  ProjectLocale,
   StateTextColors,
   TextBoolDisplay,
   TextStateDisplay,
@@ -167,7 +168,30 @@ export type ScreenCommand =
     }
   | { type: "reorder-screen"; screenId: string; direction: "up" | "down" }
   | { type: "duplicate-screen"; screenId: string }
-  | { type: "remove-screen"; screenId: string };
+  | { type: "remove-screen"; screenId: string }
+  | ScreenTemplateCommand;
+/** 画面のひな形と表の行（#536）。`screenId` はひな形の画面。 */
+export type ScreenTemplateCommand = { screenId: string } & (
+  | { type: "make-screen-template" }
+  | { type: "clear-screen-template" }
+  | { type: "add-template-parameter"; name: string }
+  | { type: "rename-template-parameter"; name: string; newName: string }
+  | { type: "remove-template-parameter"; name: string }
+  | { type: "add-template-row" }
+  | { type: "duplicate-template-row"; rowId: string }
+  | { type: "remove-template-row"; rowId: string }
+  | { type: "move-template-row"; rowId: string; direction: "up" | "down" }
+  | {
+      type: "set-template-values";
+      /** 行の id → 引数の名前 → 値。 */
+      values: Record<string, Record<string, string>>;
+      /** 値の訳。空の文字は訳を消す。 */
+      translations?: {
+        locale: ProjectLocale;
+        values: Record<string, Record<string, string>>;
+      };
+    }
+);
 export type ObjectCommand = (
   | {
       type: "set-line-connection";
@@ -550,6 +574,16 @@ const commandScopes = {
   "reorder-screen": "screen",
   "duplicate-screen": "screen",
   "remove-screen": "screen",
+  "make-screen-template": "screen",
+  "clear-screen-template": "screen",
+  "add-template-parameter": "screen",
+  "rename-template-parameter": "screen",
+  "remove-template-parameter": "screen",
+  "add-template-row": "screen",
+  "duplicate-template-row": "screen",
+  "remove-template-row": "screen",
+  "move-template-row": "screen",
+  "set-template-values": "screen",
   "add-screen-view": "object",
   "add-image": "object",
   "replace-image": "object",
@@ -650,6 +684,25 @@ export function isScreenCommand(
   command: EditCommand,
 ): command is ScreenCommand {
   return commandScopes[command.type] === "screen";
+}
+
+const templateCommands: Record<ScreenTemplateCommand["type"], true> = {
+  "make-screen-template": true,
+  "clear-screen-template": true,
+  "add-template-parameter": true,
+  "rename-template-parameter": true,
+  "remove-template-parameter": true,
+  "add-template-row": true,
+  "duplicate-template-row": true,
+  "remove-template-row": true,
+  "move-template-row": true,
+  "set-template-values": true,
+};
+
+export function isScreenTemplateCommand(
+  command: EditCommand,
+): command is ScreenTemplateCommand {
+  return Object.hasOwn(templateCommands, command.type);
 }
 
 export type FolderStructureCommand = Extract<

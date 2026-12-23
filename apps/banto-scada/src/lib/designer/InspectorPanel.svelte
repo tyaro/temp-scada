@@ -91,6 +91,7 @@
     onmanagetrend,
     onopentrend,
     openScreen,
+    pageScreens,
     onreplaceimage,
     imageBusy,
     images,
@@ -127,6 +128,8 @@
     onselectsource: (id: string) => void;
     onopenequipmentsettings: (objectId: string) => void;
     openScreen: (id: string) => void;
+    /** 行き先に選べる画面（ひな形は行ごとのページ）。 */
+    pageScreens: Screen[];
     onreplaceimage: (id: string) => void;
     imageBusy: boolean;
     images: ReadonlyMap<string, { url: string; width: number; height: number }>;
@@ -1853,7 +1856,7 @@
                     name="navTarget"
                     aria-label="画面切替ボタンの行き先"
                     ><option value="">未設定</option>
-                    {#each project.screens.filter((s) => !frameScreens.has(s.id)) as target (target.id)}<option
+                    {#each pageScreens.filter((s) => !frameScreens.has(s.id)) as target (target.id)}<option
                         value={`screen:${target.id}`}
                         >{target.name}{target.id === screen.id
                           ? "（この画面）"
