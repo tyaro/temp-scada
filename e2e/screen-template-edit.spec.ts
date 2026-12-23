@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import sample from "../examples/screen-template.project.json" with { type: "json" };
+import equipment from "../examples/read-presentation.project.json" with { type: "json" };
 import { chooseTheme } from "./helpers/designer";
 import { openProject } from "./helpers/project-files";
 
@@ -258,3 +259,99 @@ for (const start of [undefined, sample.screens[0].id])
       page.getByRole("region", { name: "運転表示" }),
     ).toHaveAttribute("data-operator-screen", start ?? third);
   });
+
+test("each page operates its own equipment (#536 T2)", async ({ page }) => {
+  const project = structuredClone(equipment) as any;
+  const [pump] = project.equipment;
+  const other = {
+    ...structuredClone(pump),
+    id: "0199f600-0000-7000-8000-000000000e01",
+    code: "T2-OTHER",
+    name: "2 台目",
+    bindings: pump.bindings.map((binding: any) => ({
+      ...binding,
+      externalName: binding.externalName && `OTHER.${binding.externalName}`,
+    })),
+  };
+  project.equipment.push(other);
+  for (const type of project.equipmentTypes)
+    for (const slot of type.slots)
+      if (slot.name === "running")
+        slot.write = {
+          label: "運転指令",
+          buttons: [
+            { label: "運転", value: true },
+            { label: "停止", value: false },
+          ],
+        };
+  const linked = project.screens[0].objects.find(
+    (object: any) => object.shape.equipmentId === pump.id,
+  );
+  delete linked.folderId;
+  const rowIds = [
+    "0199f600-0000-7000-8000-000000000e11",
+    "0199f600-0000-7000-8000-000000000e12",
+  ];
+  const id = "0199f600-0000-7000-8000-000000000e10";
+  project.screens.push({
+    ...project.screens[0],
+    id,
+    name: "ポンプ {no}",
+    folders: [],
+    groups: [],
+    objects: [{ ...linked, id: "0199f600-0000-7000-8000-000000000e20" }],
+    template: {
+      parameters: [{ name: "no" }],
+      instances: [pump.id, other.id].map((target, index) => ({
+        id: rowIds[index],
+        values: { no: `${index + 1}` },
+        equipment: { [pump.id]: target },
+      })),
+    },
+  });
+  await openEditor(page, project);
+  await page.locator(`[data-template-page="${rowIds[1]}"]`).click();
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  const panel = page.getByRole("region", { name: "機器の操作" });
+  // 運転表示を開いた後は、手前（後ろに描いたほう）の小窓を使う。
+  const running = panel.locator("[data-operation-slot='running']").last();
+  const press = async (name: string) => {
+    await running.getByRole("button", { name, exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "操作の確認" })
+      .getByRole("button", { name: "実行" })
+      .click();
+    await expect(running.locator("[data-operation-result]")).toContainText(
+      "書込みました",
+    );
+    await expect(
+      running.getByRole("button", { name, exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+  };
+
+  // 表示プレビュー: 2 行目を表示して押すと、小窓も書込みも 2 台目のもの。
+  await page
+    .locator(".canvas-workspace")
+    .locator(`[data-equipment-link="${other.id}"]`)
+    .first()
+    .click();
+  await expect(
+    page.getByRole("dialog").filter({ has: panel }).first(),
+  ).toContainText("T2-OTHER");
+  await press("運転");
+
+  // 運転表示: 2 行目のページにあるのは 2 台目だけ。
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  const view = page.getByRole("region", { name: "運転表示" });
+  await expect(view).toHaveAttribute("data-operator-screen", rowIds[1]);
+  await expect(view.locator(`[data-equipment-link="${pump.id}"]`)).toHaveCount(
+    0,
+  );
+  await view.locator(`[data-equipment-link="${other.id}"]`).first().click();
+  await expect(
+    running.getByRole("button", { name: "運転", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await press("停止");
+});

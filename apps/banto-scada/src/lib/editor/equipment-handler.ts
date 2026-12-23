@@ -106,6 +106,18 @@ export function applyEquipmentCommand(
       byId(command.equipmentId);
       if (equipmentUsages(next, command.equipmentId).length)
         throw new Error("図面で使用中の機器は削除できません");
+      for (const { name, template } of next.screens)
+        if (
+          template?.sharedEquipment?.includes(command.equipmentId) ||
+          template?.instances.some((row) =>
+            Object.entries(row.equipment ?? {})
+              .flat()
+              .includes(command.equipmentId),
+          )
+        )
+          throw new Error(
+            `ひな形「${name}」の表で使用中の機器は削除できません`,
+          );
       next.equipment = next.equipment!.filter(
         (item) => item.id !== command.equipmentId,
       );

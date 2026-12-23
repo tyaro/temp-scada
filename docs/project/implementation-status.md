@@ -2,7 +2,7 @@
 
 ## 画面のひな形（#536）
 
-[設計](../design/editor/screen-template.md)の T1a（保存の形・展開・検査）と T1b（運転表示・読取りへの組込み）まで。画面の任意の欄 `template`（文字の引数の宣言と、表の行）を保存でき、Rust（`Project::from_json`）と TypeScript（`parseProject`・`expandProject`）が同じ展開の結果を作る。Rust の読取りのタグの一覧と書込みの照合は展開後の画面を使う。見本は [examples/screen-template.project.json](../../examples/screen-template.project.json)。機器の置き換え（T2）が入るまで、ひな形の画面に機器に結び付いた部品（機器を指す Symbol 配置・表のセルの `equipmentSlot`）があると Project を読み込まない（行のページの書込みが代表の機器へ向かないようにする境界）。展開後の画面が 100 枚を超えるときは、行を複製する前に拒否する。
+[設計](../design/editor/screen-template.md)の T1a（保存の形・展開・検査）と T1b（運転表示・読取りへの組込み）まで。画面の任意の欄 `template`（文字の引数の宣言と、表の行）を保存でき、Rust（`Project::from_json`）と TypeScript（`parseProject`・`expandProject`）が同じ展開の結果を作る。Rust の読取りのタグの一覧と書込みの照合は展開後の画面を使う。見本は [examples/screen-template.project.json](../../examples/screen-template.project.json)。ひな形に置いた機器（機器を指す Symbol 配置・表のセルの `equipmentSlot`）は、行の `equipment` でその行の機器に替わる（T2）。すべての行の対応か、`sharedEquipment` での共通の明示が無い機器、行どうしで重なる機器があると Project を読み込まない（行のページの書込みが代表の機器へ向かないようにする境界）。展開後の画面が 100 枚を超えるときは、行を複製する前に拒否する。
 
 運転表示（Designer から開くもの・デスクトップの Runtime・ブラウザ運転端末・埋め込み）は、表の行ごとのページを出し、画面切替ボタンで移れる。読取りの値は、展開後のタグの名前で host と照らす。ブラウザ検証は `e2e/screen-template.spec.ts`（3 行で 3 ページ、1 行足すと 4 ページ）。実 Hub の値での表示と、デスクトップの Runtime・ブラウザ運転端末の実機は未確認。
 
@@ -10,7 +10,7 @@ Designer では、画面の右クリックの「ひな形にする」「普通�
 
 キャンバスの上の「表示する行」か、画面の一覧でひな形の下に並ぶページを選ぶと、キャンバスと表示プレビューがその行の値を出す（既定は `{名前}` のまま）。編集の対象は常にひな形。タグ・文言・画面名の入力欄の下に、その行での結果と書き間違いを出す。
 
-未実装: 機器の置き換え（T2）、CSV と Hub との照合（T3）、部品を隠す・ナビ（T4）。
+未実装: 表で行ごとの機器と共通の機器を選ぶ操作（T2 の残り。今は機器のあるひな形に、画面の操作で行を足せない）、CSV と Hub との照合（T3）、部品を隠す・ナビ（T4）。
 
 ## 工程図の埋め込みと搬送区画（#606・#608）
 
