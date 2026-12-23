@@ -7,6 +7,7 @@ use std::sync::Arc;
 pub use crate::alarm_runtime::HubClients;
 pub use banto_tagclient::RestClient;
 use scada_alarm::{AckOutcome, Session};
+use scada_model::alarms::AlarmTexts;
 use serde::Serialize;
 use tokio::sync::{broadcast, Mutex};
 use tokio::task::JoinHandle;
@@ -18,7 +19,7 @@ use crate::alarm_db::{
     plan_apply, plan_restore, AlarmDb, AlarmDbError, AppliedDefinitions, EventRead,
     RetentionStatus, UnackedOccurrence,
 };
-use crate::alarm_project::{AlarmProjectError, SavedAlarmProject};
+use crate::alarm_project::{document_texts, AlarmProjectError, SavedAlarmProject};
 use crate::alarm_runtime::{
     AlarmChange, AlarmEvaluator, AlarmRuntime, AlarmRuntimeError, AlarmRuntimeStatus,
     AlarmStopReason,
@@ -153,7 +154,11 @@ pub struct AppliedSummary {
     pub project_id: String,
     pub project_revision: u64,
     pub applied_at_ms: i64,
+    /// The original texts. The history shows these names.
     pub displays: BTreeMap<String, crate::alarm_db::ConditionDisplay>,
+    /// The applied translations, by condition id and language.
+    #[serde(skip_serializing_if = "AlarmTexts::is_empty")]
+    pub texts: AlarmTexts,
 }
 
 impl From<&AppliedDefinitions> for AppliedSummary {
@@ -163,6 +168,7 @@ impl From<&AppliedDefinitions> for AppliedSummary {
             project_revision: applied.project_revision,
             applied_at_ms: applied.applied_at_ms,
             displays: applied.displays.clone(),
+            texts: document_texts(&applied.definitions),
         }
     }
 }
@@ -1088,7 +1094,8 @@ impl AlarmService {
                         .condition_hashes
                         != applied.condition_hashes
                         || saved.disabled != applied.disabled_condition_ids,
-                    display: saved.displays != applied.displays,
+                    display: saved.displays != applied.displays
+                        || document_texts(&saved.document) != document_texts(&applied.definitions),
                     unknown: false,
                 },
                 _ => Pending::UNKNOWN,
@@ -1543,6 +1550,103 @@ mod tests {
         let changed = service.snapshot().await.unwrap();
         assert_eq!(changed.engine.unwrap().session, session);
         assert!(changed.applied.unwrap().applied_at_ms > renamed_applied_at);
+        service.stop().await.unwrap();
+        drop(service);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Correcting only a translation while an alarm is active and acked (#607 L5c).
+    #[tokio::test]
+    async fn a_translation_only_apply_keeps_the_occurrence_the_ack_and_the_original_text() {
+        let hub = Hub::new(&[("PLANT.FLAG", "bit")]).await;
+        let dir = std::env::temp_dir().join(format!("alarm-texts-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.json");
+        let mut value = project(&uuid::Uuid::now_v7().to_string(), "原文");
+        value["manifest"]["schemaVersion"] = json!("0.38.0");
+        value["manifest"]["minRuntimeVersion"] = json!("0.38.0");
+        value["localization"] = json!({"defaultLocale": "ja", "locales": ["ja", "en"]});
+        let id = "0199f6a1-0000-7000-8000-000000000001";
+        let write = |value: &Value| std::fs::write(&path, value.to_string()).unwrap();
+        write(&value);
+        let service = AlarmService::open(&dir).await.unwrap();
+        let apply = || async {
+            service
+                .apply(
+                    &path,
+                    &hub.url,
+                    hub.clients(),
+                    "未ログイン",
+                    &[],
+                    ApplyMode::Saved,
+                )
+                .await
+                .unwrap()
+        };
+        assert!(matches!(apply().await, ApplyResult::Applied { .. }));
+        let occurrence = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let engine = service.snapshot().await.unwrap().engine.unwrap();
+                if let Some(occurrence) = engine.conditions[id].occurrence.clone() {
+                    break occurrence;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let recurrence =
+            service.snapshot().await.unwrap().engine.unwrap().conditions[id].recurrence;
+        service
+            .ack(id.into(), occurrence, recurrence, "tester".into())
+            .await
+            .unwrap();
+        let before = service.snapshot().await.unwrap();
+        let history = service.history(None, None, None, None, 100).await.unwrap();
+        let state = before.engine.as_ref().unwrap().conditions[id].clone();
+        assert!(state.active && state.acked);
+        // No translation: the field is absent, as the webview expects.
+        let json = serde_json::to_value(&before).unwrap();
+        assert!(json["applied"].get("texts").is_none());
+
+        for text in ["Pump falt", "Pump fault"] {
+            let shown = service.snapshot().await.unwrap().applied.unwrap().texts;
+            value["alarms"]["definitions"][0]["nameTranslations"] = json!({"en": text});
+            write(&value);
+            // Saved but not applied: reported, and not shown yet.
+            let pending = service.snapshot().await.unwrap();
+            assert!(pending.pending_display_changes);
+            assert!(!pending.pending_condition_changes);
+            assert_eq!(pending.applied.unwrap().texts, shown);
+
+            assert!(matches!(apply().await, ApplyResult::Applied { .. }));
+            let after = service.snapshot().await.unwrap();
+            assert!(!after.pending_display_changes);
+            let json = serde_json::to_value(&after).unwrap();
+            assert_eq!(
+                json["applied"]["texts"],
+                json!({id: {"en": {"name": text}}})
+            );
+            assert_eq!(json["applied"]["displays"][id]["name"], "原文");
+            let (engine, old) = (after.engine.unwrap(), before.engine.as_ref().unwrap());
+            assert_eq!(engine.session, old.session);
+            assert_eq!(
+                serde_json::to_value(&engine.conditions[id]).unwrap(),
+                serde_json::to_value(&state).unwrap()
+            );
+        }
+        // The rows already in the history are unchanged, and no row has a translation.
+        let rows = service.history(None, None, None, None, 100).await.unwrap();
+        let rows = serde_json::to_value(&rows).unwrap();
+        let kept = serde_json::to_value(&history).unwrap();
+        let rows = rows.as_array().unwrap();
+        assert!(kept
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| rows.contains(row)));
+        assert!(!serde_json::to_string(rows).unwrap().contains("Pump"));
+
         service.stop().await.unwrap();
         drop(service);
         std::fs::remove_dir_all(dir).unwrap();

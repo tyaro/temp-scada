@@ -272,3 +272,61 @@ fn identical_alarms_with_other_project_edits_are_the_same() {
         AlarmDefinitionMatch::Same
     );
 }
+
+/// The shared case with a translated bit alarm and a translated limit.
+fn translated() -> Value {
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../examples/alarm-definition-cases.json"
+    ))
+    .unwrap();
+    let case = cases
+        .into_iter()
+        .find(|case| case["name"] == "translation: name, bit message and limit message")
+        .unwrap();
+    let mut project = example();
+    project["manifest"]["schemaVersion"] = json!("0.38.0");
+    project["manifest"]["minRuntimeVersion"] = json!("0.38.0");
+    project["localization"] = case["localization"].clone();
+    project["alarms"] = case["alarms"].clone();
+    project
+}
+
+#[test]
+fn a_translation_only_change_differs_but_is_neither_evaluation_nor_display() {
+    let project = translated();
+    let applied = applied_of(&project);
+    let index = project["alarms"]["definitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|item| item["source"]["kind"] == "threshold")
+        .unwrap();
+    for pointer in [
+        "/alarms/definitions/0/nameTranslations/en".to_owned(),
+        format!("/alarms/definitions/{index}/source/limits/hh/messageTranslations/en"),
+    ] {
+        let mut edited = project.clone();
+        *edited.pointer_mut(&pointer).unwrap() = json!("Corrected");
+        let edited = saved(&edited);
+        let candidate = edited.applied(String::new(), String::new(), 0);
+        assert_eq!(candidate.condition_hashes, applied.condition_hashes);
+        assert_eq!(candidate.displays, applied.displays);
+        assert_eq!(
+            compare_with_applied(&edited, Some(&applied)).unwrap(),
+            AlarmDefinitionMatch::Differs
+        );
+    }
+}
+
+#[test]
+fn texts_are_keyed_like_the_displays_and_leave_out_disabled_alarms() {
+    let mut project = translated();
+    let applied = applied_of(&project);
+    let texts = document_texts(&applied.definitions);
+    assert!(texts.keys().any(|id| id.ends_with(":hh")));
+    assert!(texts.keys().all(|id| applied.displays.contains_key(id)));
+    for item in project["alarms"]["definitions"].as_array_mut().unwrap() {
+        item["enabled"] = json!(false);
+    }
+    assert!(document_texts(&applied_of(&project).definitions).is_empty());
+}

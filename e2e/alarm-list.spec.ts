@@ -631,3 +631,54 @@ test("without an alarm host the buzzer buttons cannot be pressed", async ({
     list.getByRole("button", { name: "ブザー停止", exact: true }),
   ).toBeDisabled();
 });
+
+test("the terminal's own alarms show the applied translations and ACK the same round (#607)", async ({
+  page,
+}) => {
+  await mockAlarmEntry(page);
+  await openSample(page);
+  const translated = snapshot({
+    [HH]: { active: true, acked: false, seq: 1 },
+    [H]: { active: true, acked: false, seq: 2 },
+  });
+  await setSnapshot(page, {
+    ...translated,
+    applied: {
+      ...translated.applied,
+      texts: {
+        [HH]: { en: { name: "Temperature", message: "Too hot" } },
+        [H]: { en: { name: "Temperature", message: "Temperature H" } },
+      },
+    },
+  });
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  const banner = page
+    .getByRole("group", { name: /^(運転表示ヘッダー|Operator header)/ })
+    .locator("[data-alarm-banner]");
+  await expect(banner).toHaveAttribute("aria-label", /温度 異常高/);
+
+  await page.getByLabel("表示言語").selectOption("en");
+  await expect(banner).toHaveAttribute("aria-label", /Temperature Too hot/);
+  await page
+    .getByRole("button", { name: /^(アラーム一覧|Alarm list)$/ })
+    .last()
+    .click();
+  await expect(row(page, HH).locator('td[lang="en"]')).toHaveText([
+    "Temperature",
+    "Too hot",
+  ]);
+  await expect(row(page, H).locator('td[lang="en"]')).toHaveText([
+    "Temperature",
+    "Temperature H",
+  ]);
+  await row(page, HH).getByRole("checkbox").check();
+  await dialog(page)
+    .getByRole("button", { name: "選んだ警報を ACK", exact: true })
+    .click();
+  await expect(row(page, HH).locator("[data-alarm-row-result]")).toHaveText(
+    "受理",
+  );
+  expect(
+    await page.evaluate(() => (window as any).__bantoAlarmMock.ackRequests()),
+  ).toEqual([[{ conditionId: HH, occurrence: "occ-1", recurrence: 0 }]]);
+});

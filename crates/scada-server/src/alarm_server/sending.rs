@@ -9,7 +9,7 @@
 //! Project and hashes it here, so the list and its hash have one maker; the
 //! server passes the hash through and the alarm server checks it.
 
-use scada_model::alarms::{bit_alarm_texts, AlarmTexts};
+use scada_model::alarms::{alarm_texts, AlarmTexts};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -124,7 +124,7 @@ pub fn sending_list(definitions: &Value) -> Result<SendingList, SendingError> {
         return Err(SendingError::Empty { excluded });
     }
     let hash = definitions_hash(&kept).map_err(SendingError::Canonical)?;
-    let texts = bit_alarm_texts(indexes.iter().map(|&index: &usize| &all[index]));
+    let texts = alarm_texts(indexes.iter().map(|&index: &usize| &all[index]));
     let texts_hash = texts_hash(&texts);
     Ok(SendingList {
         definitions: kept,

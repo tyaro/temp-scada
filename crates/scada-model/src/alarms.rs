@@ -27,28 +27,45 @@ pub struct AlarmText {
 /// 写しの condition の id → 言語 → 訳。並びは id と言語の順に決まる。
 pub type AlarmTexts = BTreeMap<String, BTreeMap<String, AlarmText>>;
 
-/// bit の警報の定義から訳を取り出す（docs/design/runtime/alarm-translation.md §3.1）。
-/// 原文のメッセージが無い定義は名前がメッセージを兼ねるので、名前の訳をメッセージにも
-/// 入れる。訳の無い定義は入れない。検査済みの Project の定義を渡すこと。
-pub fn bit_alarm_texts<'a>(definitions: impl IntoIterator<Item = &'a Value>) -> AlarmTexts {
+/// 警報の定義から訳を取り出す（docs/design/runtime/alarm-translation.md §3.1・§6）。
+/// bit は定義の id、上下限は `<id>:<限界>` ごと。原文のメッセージが無いところは、原文と
+/// 同じく名前（上下限は「名前 + 限界の記号」）がメッセージを兼ねるので、その訳を入れる。
+/// 訳の無い定義は入れない。検査済みの Project の定義を渡すこと。
+pub fn alarm_texts<'a>(definitions: impl IntoIterator<Item = &'a Value>) -> AlarmTexts {
     let mut texts = AlarmTexts::new();
     for definition in definitions {
         let Some(id) = definition["id"].as_str() else {
             continue;
         };
-        let mut locales = BTreeMap::<String, AlarmText>::new();
-        for (locale, name) in translations(definition, "nameTranslations") {
-            let text = locales.entry(locale).or_default();
-            if definition.get("message").is_none() {
-                text.message = Some(name.clone());
+        let names = translations(definition, "nameTranslations");
+        let mut add = |id: String, row: &Value, label: Option<&str>| {
+            let mut locales = BTreeMap::<String, AlarmText>::new();
+            for (locale, name) in &names {
+                let text = locales.entry(locale.clone()).or_default();
+                if row.get("message").is_none() {
+                    text.message = Some(match label {
+                        Some(label) => format!("{name} {label}"),
+                        None => name.clone(),
+                    });
+                }
+                text.name = Some(name.clone());
             }
-            text.name = Some(name);
-        }
-        for (locale, message) in translations(definition, "messageTranslations") {
-            locales.entry(locale).or_default().message = Some(message);
-        }
-        if !locales.is_empty() {
-            texts.insert(id.to_owned(), locales);
+            for (locale, message) in translations(row, "messageTranslations") {
+                locales.entry(locale).or_default().message = Some(message);
+            }
+            if !locales.is_empty() {
+                texts.insert(id, locales);
+            }
+        };
+        if definition["source"]["kind"] == "threshold" {
+            for (key, label) in [("hh", "HH"), ("h", "H"), ("l", "L"), ("ll", "LL")] {
+                let row = &definition["source"]["limits"][key];
+                if !row.is_null() {
+                    add(format!("{id}:{key}"), row, Some(label));
+                }
+            }
+        } else {
+            add(id.to_owned(), definition, None);
         }
     }
     texts
@@ -349,7 +366,7 @@ mod tests {
 
     #[test]
     fn the_name_translation_is_the_message_too_only_without_an_own_message() {
-        use super::bit_alarm_texts;
+        use super::alarm_texts;
         use serde_json::json;
         let definitions = [
             json!({ "id": "a", "name": "炉", "nameTranslations": { "en": "Furnace" } }),
@@ -360,11 +377,39 @@ mod tests {
             json!({ "id": "d", "name": "訳なし", "message": "原文だけ" }),
         ];
         assert_eq!(
-            serde_json::to_value(bit_alarm_texts(&definitions)).unwrap(),
+            serde_json::to_value(alarm_texts(&definitions)).unwrap(),
             json!({
                 "a": { "en": { "name": "Furnace", "message": "Furnace" } },
                 "b": { "en": { "name": "Valve" } },
                 "c": { "en": { "message": "Full" } },
+            })
+        );
+    }
+
+    #[test]
+    fn a_limit_has_its_own_texts_and_its_label_completes_the_name() {
+        use super::alarm_texts;
+        use serde_json::json;
+        let definitions = [
+            json!({ "id": "t", "name": "温度", "nameTranslations": { "en": "Temperature" },
+                "source": { "kind": "threshold", "tag": "T", "limits": {
+                    "hh": { "value": 95, "severity": "high", "message": "異常高",
+                            "messageTranslations": { "en": "Too hot" } },
+                    "h": { "value": 90, "severity": "medium" },
+                    "l": { "value": 10, "severity": "low", "message": "低め" } } } }),
+            json!({ "id": "u", "name": "圧力",
+                "source": { "kind": "threshold", "tag": "P", "limits": {
+                    "h": { "value": 9, "severity": "low" },
+                    "ll": { "value": 1, "severity": "high", "message": "異常低",
+                            "messageTranslations": { "en": "Too low" } } } } }),
+        ];
+        assert_eq!(
+            serde_json::to_value(alarm_texts(&definitions)).unwrap(),
+            json!({
+                "t:hh": { "en": { "name": "Temperature", "message": "Too hot" } },
+                "t:h": { "en": { "name": "Temperature", "message": "Temperature H" } },
+                "t:l": { "en": { "name": "Temperature" } },
+                "u:ll": { "en": { "message": "Too low" } },
             })
         );
     }
