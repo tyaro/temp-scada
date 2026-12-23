@@ -2,9 +2,11 @@
 
 ## 画面のひな形（#536）
 
-[設計](../design/editor/screen-template.md)の T1a（保存の形・展開・検査）まで。画面の任意の欄 `template`（文字の引数の宣言と、表の行）を保存でき、Rust（`Project::from_json`）と TypeScript（`parseProject`・`expandProject`）が同じ展開の結果を作る。Rust の読取りのタグの一覧と書込みの照合は展開後の画面を使う。見本は [examples/screen-template.project.json](../../examples/screen-template.project.json)。
+[設計](../design/editor/screen-template.md)の T1a（保存の形・展開・検査）と T1b（運転表示・読取りへの組込み）まで。画面の任意の欄 `template`（文字の引数の宣言と、表の行）を保存でき、Rust（`Project::from_json`）と TypeScript（`parseProject`・`expandProject`）が同じ展開の結果を作る。Rust の読取りのタグの一覧と書込みの照合は展開後の画面を使う。見本は [examples/screen-template.project.json](../../examples/screen-template.project.json)。
 
-未実装: アプリの表示への組込み（T1b。運転表示・プレビュー・ブラウザ運転端末はまだひな形の画面をそのまま扱う）、Designer での編集（T1c）、機器の置き換え（T2）、CSV と Hub との照合（T3）、部品を隠す・ナビ（T4）。
+運転表示（Designer から開くもの・デスクトップの Runtime・ブラウザ運転端末・埋め込み）は、表の行ごとのページを出し、画面切替ボタンで移れる。読取りの値は、展開後のタグの名前で host と照らす。ブラウザ検証は `e2e/screen-template.spec.ts`（3 行で 3 ページ、1 行足すと 4 ページ）。実 Hub の値での表示と、デスクトップの Runtime・ブラウザ運転端末の実機は未確認。
+
+未実装: Designer での編集（T1c。ひな形にする・表・表示する行。今はキャンバスと表示プレビューがひな形の画面を `{名前}` のまま出す）、機器の置き換え（T2）、CSV と Hub との照合（T3）、部品を隠す・ナビ（T4）。
 
 ## 工程図の埋め込みと搬送区画（#606・#608）
 

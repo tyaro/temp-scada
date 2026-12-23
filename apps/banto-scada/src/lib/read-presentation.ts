@@ -2,6 +2,7 @@ import type { ValidateFunction } from "ajv";
 import { validateReadDisplayUpdate as generatedValidate } from "./generated/validators/read-display-update.js";
 import { bindingReferences } from "./binding-references";
 import { parseProject, type Project } from "./project";
+import { expandProject } from "./screen-template";
 import {
   createReadSlotSession,
   equipmentReadContext,
@@ -81,7 +82,8 @@ export function createReadPresentationSession(project: Project) {
     return frame;
   }
   function reset(next: Project) {
-    snapshot = parseProject(JSON.stringify(next));
+    // host は画面のひな形（#536）を展開して読むので、名前の一覧も展開後から作る。
+    snapshot = expandProject(parseProject(JSON.stringify(next)));
     owner = next;
     names = bindingReferences(snapshot).map((ref) => ref.externalName);
     if (slots) slots.reset(next);

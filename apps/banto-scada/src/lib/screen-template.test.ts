@@ -9,6 +9,10 @@ import {
   substituteTemplateText,
 } from "./screen-template";
 import { bindingReferences } from "./binding-references";
+import {
+  createReadPresentationSession,
+  readPresentationContext,
+} from "./read-presentation";
 
 interface Edit {
   path: string;
@@ -154,5 +158,55 @@ describe("substituteTemplateText", () => {
 
   it("does not replace inside a value", () => {
     expect(substituteTemplateText("{name}", () => "{name}")).toBe("{name}");
+  });
+});
+
+describe("read presentation of a Project with a template", () => {
+  // host（Rust）は展開後のタグを読んで返す。session も展開後の名前で照らす。
+  const update = (names: string[]) => {
+    const { projectId, projectRevision } = sample.manifest;
+    const section = {
+      projectId,
+      projectRevision,
+      connection: "unbound",
+      lastError: null,
+      metadataReady: true,
+    };
+    return {
+      sequence: 1,
+      sdkGeneration: 1,
+      hub: null,
+      text: {
+        ...section,
+        readings: Object.fromEntries(
+          names.map((name) => [name, { state: "unresolved" }]),
+        ),
+        provenance: {},
+      },
+      slots: { ...section, slots: [] },
+    };
+  };
+  const pages = [1, 2, 3].flatMap((unit) => [
+    `LINE1.AN${unit}.RUN`,
+    `LINE1.AN${unit}.PV`,
+  ]);
+
+  it("accepts the tags of the pages and gives them to the saved Project", () => {
+    const project = parseProject(JSON.stringify(sample));
+    const session = createReadPresentationSession(project);
+    expect(session.receive(session.token, update(pages)).accepted).toBe(true);
+    const context = readPresentationContext(project, session.frame);
+    expect(context.readings.get("LINE1.AN2.PV")).toEqual({
+      state: "unresolved",
+    });
+  });
+
+  it("rejects the names as they are written in the template", () => {
+    const project = parseProject(JSON.stringify(sample));
+    const session = createReadPresentationSession(project);
+    expect(
+      session.receive(session.token, update(["{prefix}.RUN", "{prefix}.PV"]))
+        .accepted,
+    ).toBe(false);
   });
 });

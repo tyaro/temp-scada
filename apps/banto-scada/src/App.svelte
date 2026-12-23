@@ -358,6 +358,7 @@
   import PreviewFullscreen from "./lib/designer/PreviewFullscreen.svelte";
   import PreviewPopups from "./lib/designer/PreviewPopups.svelte";
   import OperatorView from "./lib/operator/OperatorView.svelte";
+  import { expandProject } from "./lib/screen-template";
   import {
     createSimulatedOperationHost,
     createSimulatedBatchHost,
@@ -1104,6 +1105,9 @@
   let project = $state.raw(
     parseProject(JSON.stringify(untrack(() => startup?.project) ?? sample)),
   );
+  // 運転表示に出す Project。画面のひな形（#536）を行ごとのページに置き換える。
+  // ひな形が無ければ `project` そのもの。
+  const operatorProject = $derived(expandProject(project));
   $effect(() => {
     const next = project;
     untrack(() => onprojectchange?.(next));
@@ -1262,7 +1266,7 @@
       return project.operatorFrame;
     },
     get screens() {
-      return project.screens;
+      return operatorProject.screens;
     },
     get screenId() {
       return screen.id;
@@ -4411,7 +4415,7 @@
 </Modal>
 {#if runtimeWindows.operatorStart !== null}
   <OperatorView
-    {project}
+    project={operatorProject}
     startScreenId={runtimeWindows.operatorStart}
     images={assetImages}
     readings={readContext.readings}
