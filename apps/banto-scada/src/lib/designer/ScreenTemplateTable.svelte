@@ -25,6 +25,8 @@
     edit: (command: EditCommand) => boolean;
     onsubmit: (event: SubmitEvent) => void;
   } = $props();
+  // 編集できない間（読込・置換の確認など）、値の欄は `disabled` でなく `readonly` に
+  // する。`disabled` の欄はフォームの値から外れ、未適用の入力が確定のときに消える。
   const id = $props.id();
   let root = $state<HTMLDetailsElement>();
   let newName = $state("");
@@ -62,7 +64,7 @@
     );
   }
   function rename() {
-    if (renaming === null) return;
+    if (disabled || renaming === null) return;
     if (
       edit({
         type: "rename-template-parameter",
@@ -96,6 +98,7 @@
             class="banto-field-control"
             aria-label={`引数「${name}」の新しい名前`}
             maxlength="32"
+            readonly={disabled}
             bind:value={renamed}
             onkeydown={(event) => {
               if (event.key === "Escape") renaming = null;
@@ -178,6 +181,7 @@
                     name={`value:${row.id}:${name}`}
                     aria-label={`${index + 1} 行目の ${name}`}
                     maxlength="200"
+                    readonly={disabled}
                   /></td
                 >
                 {#if locale}
@@ -189,6 +193,7 @@
                       aria-label={`${index + 1} 行目の ${name}（${localeLabel}）`}
                       placeholder="（訳なし）"
                       maxlength="200"
+                      readonly={disabled}
                     /></td
                   >
                 {/if}
@@ -316,6 +321,9 @@
     background: var(--banto-bg);
     color: var(--banto-text);
     font: inherit;
+  }
+  input:read-only {
+    opacity: 0.6;
   }
   .scroll {
     max-height: 22vh;

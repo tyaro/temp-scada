@@ -126,6 +126,38 @@ test("a row added in the table is a page a button can open", async ({
   ).toBeVisible();
 });
 
+test("the table takes no input while another project waits for an answer", async ({
+  page,
+}) => {
+  const project = structuredClone(sample) as any;
+  await openEditor(page, project);
+  await screenRow(page, template.id).click();
+  const value = page.getByLabel("1 行目の name", { exact: true });
+  const translation = page.getByLabel("1 行目の name（英語）");
+  await value.fill("予備機");
+  await page.getByRole("button", { name: "表の値を適用" }).click();
+  await page.getByRole("button", { name: "引数「name」の名前を変更" }).click();
+  const rename = page.getByLabel("引数「name」の新しい名前");
+  for (const input of [value, translation, rename])
+    await expect(input).toBeEditable();
+
+  await page.getByLabel("Project を開く", { exact: true }).setInputFiles({
+    name: "other.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(sample)),
+  });
+  const dialog = page.getByRole("dialog", {
+    name: "Project を置き換えますか",
+  });
+  await expect(dialog).toBeVisible();
+  for (const input of [value, translation, rename])
+    await expect(input).not.toBeEditable();
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+  for (const input of [value, translation, rename])
+    await expect(input).toBeEditable();
+  await expect(value).toHaveValue("予備機");
+});
+
 test("a used row is not removed and the reason is shown", async ({ page }) => {
   await openEditor(page, sample);
   await screenRow(page, template.id).click();
