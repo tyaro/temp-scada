@@ -134,4 +134,11 @@ test("a used row is not removed and the reason is shown", async ({ page }) => {
     page.getByText("2 行目のページは画面切替ボタンの行き先です").first(),
   ).toBeVisible();
   await expect(rows(page)).toHaveCount(3);
+  // 表は編集のときだけ出す（表示プレビューでは入力できない）。
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  await expect(table(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  await expect(rows(page)).toHaveCount(3);
 });
