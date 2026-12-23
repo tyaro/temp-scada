@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
 import sample from "../examples/screen-template.project.json" with { type: "json" };
 import equipment from "../examples/read-presentation.project.json" with { type: "json" };
@@ -546,3 +547,79 @@ test("equipment is assigned before its part is placed (#669 review)", async ({
       .first(),
   ).toBeVisible();
 });
+
+for (const theme of ["light", "dark"] as const)
+  test(`the table goes out and comes back as CSV (${theme})`, async ({
+    page,
+  }, testInfo) => {
+    const project = structuredClone(equipment) as any;
+    const id = "0199f600-0000-7000-8000-000000000e10";
+    const row = (no: number) => `0199f600-0000-7000-8000-000000000e1${no}`;
+    project.screens.push({
+      ...project.screens[0],
+      id,
+      name: "ポンプ {no}",
+      folders: [],
+      groups: [],
+      objects: [],
+      template: {
+        parameters: [{ name: "no" }],
+        instances: [1, 2].map((no) => ({
+          id: row(no),
+          values: { no: `${no}` },
+        })),
+      },
+    });
+    await openEditor(page, project);
+    await chooseTheme(page, theme);
+    await screenRow(page, id).click();
+    const value = (no: number) =>
+      page.getByLabel(`${no} 行目の no`, { exact: true });
+    const load = (text: string) =>
+      page.getByLabel("ひな形の表の CSV", { exact: true }).setInputFiles({
+        name: "rows.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(text),
+      });
+    const saved = page.waitForEvent("download");
+    await page.getByRole("button", { name: "CSV に書き出す" }).click();
+    const file = await saved;
+    expect(file.suggestedFilename()).toBe("template-ポンプ {no}.csv");
+    const csv = readFileSync((await file.path())!, "utf8");
+    expect(csv).toBe(`\uFEFFid,no\r\n${row(1)},1\r\n${row(2)},2\r\n`);
+
+    // 問題があるときは理由を示し、取り込めない。
+    const check = page.getByRole("group", { name: "CSV の取り込みの確認" });
+    const confirm = check.getByRole("button", { name: "取り込む" });
+    await load(`id,no\n${row(9)},9\n`);
+    await expect(check.getByRole("alert")).toContainText(
+      "2 行目: id が表にありません",
+    );
+    await expect(confirm).toBeDisabled();
+    await page.screenshot({ path: testInfo.outputPath("problem.png") });
+
+    // 件数を見てから取り込む。CSV に無い行は残る。
+    await load(`id,no\n${row(2)},二\n,3\n`);
+    await expect(check.locator("[data-template-csv-summary]")).toHaveText(
+      /足す行 1 件・変わる行 1 件・同じ行 0\s*件。CSV に無い 1 行はそのまま残ります。/,
+    );
+    await page.screenshot({ path: testInfo.outputPath("confirm.png") });
+    await expect(rows(page)).toHaveCount(2);
+
+    // 未適用の入力で件数が変わるときは、示し直してから取り込む。
+    await value(2).fill("二");
+    await confirm.click();
+    await expect(check.getByRole("status")).toContainText("表が変わりました");
+    await expect(check.locator("[data-template-csv-summary]")).toContainText(
+      "変わる行 0 件",
+    );
+    await expect(rows(page)).toHaveCount(2);
+    await confirm.click();
+    await expect(check).toHaveCount(0);
+    await expect(rows(page)).toHaveCount(3);
+    await expect(value(1)).toHaveValue("1");
+    await expect(value(2)).toHaveValue("二");
+    await expect(value(3)).toHaveValue("3");
+    await page.getByRole("button", { name: "元に戻す", exact: true }).click();
+    await expect(rows(page)).toHaveCount(2);
+  });

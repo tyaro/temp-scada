@@ -9,6 +9,7 @@
     sameTypeEquipment,
     templateEquipmentColumns,
   } from "./template-equipment";
+  import TemplateCsv from "./TemplateCsv.svelte";
   import TemplateEquipmentPicker from "./TemplateEquipmentPicker.svelte";
 
   // 画面のひな形の引数と、インスタンスの表（#536 T1c）。
@@ -466,6 +467,9 @@
       >
     </div>
   </form>
+  <div class="actions">
+    <TemplateCsv {project} {screen} {template} {disabled} {settled} {edit} />
+  </div>
 </details>
 
 <style>
