@@ -1,5 +1,4 @@
 import { untrack } from "svelte";
-import { confirmDialog } from "../../confirm-dialog";
 import { downloadBlob } from "../../download";
 import { AssetStore } from "../../image-assets";
 import { readProjectFile, writeProjectPackage } from "../../project-package";
@@ -56,6 +55,23 @@ export function createProjectFilesController(host: ProjectFilesHost) {
   );
   let lastExport = $state<string | null>(null);
   const native = !!host.fileService;
+  // 警報の適用の確認。`window.confirm` は使わない: デスクトップ版では Tauri の dialog
+  // プラグインが Promise を返す関数に差し替え、しかもその命令は権限で断られるので、
+  // 窓は出ず、戻り値は常に真として読めてしまう。アプリの中の窓で答えを待つ。
+  let alarmConfirm = $state<{
+    message: string;
+    resolve: (ok: boolean) => void;
+  } | null>(null);
+  function askAlarmConfirm(message: string): Promise<boolean> {
+    alarmConfirm?.resolve(false);
+    return new Promise((resolve) => (alarmConfirm = { message, resolve }));
+  }
+  /** 確認の窓の答え。閉じる・キャンセルは `false`。 */
+  function answerAlarmConfirm(ok: boolean) {
+    const asked = alarmConfirm;
+    alarmConfirm = null;
+    asked?.resolve(ok);
+  }
   /** The host's file of the current Project (desktop), set on adoption. */
   let fileId = $state<number | null>(null);
   /** 保存・読込のたびに進む（同じファイルへ保存し直したときも、警報サーバーの節が読み直す）。 */
@@ -356,7 +372,7 @@ export function createProjectFilesController(host: ProjectFilesHost) {
         return;
       }
       if (
-        !(await confirmDialog(
+        !(await askAlarmConfirm(
           "現在のProjectの警報監視を停止し、このProjectへ切り替えますか？",
         ))
       ) {
@@ -391,7 +407,7 @@ export function createProjectFilesController(host: ProjectFilesHost) {
       return;
     }
     if (!host.fileService?.apply) return;
-    const yes = await confirmDialog(
+    const yes = await askAlarmConfirm(
       `未確認 ${result.occurrences.length} 件が終了します。警報定義を適用しますか？`,
     );
     if (!yes) {
@@ -451,7 +467,7 @@ export function createProjectFilesController(host: ProjectFilesHost) {
       // host が読むのは保存済みのファイルなので、画面上の未保存の編集は適用されない。
       if (
         (projectChanged || host.draftPending) &&
-        !(await confirmDialog(
+        !(await askAlarmConfirm(
           "未保存の変更は適用されません。保存済みの内容で警報定義を適用しますか？",
         ))
       ) {
@@ -569,6 +585,11 @@ export function createProjectFilesController(host: ProjectFilesHost) {
   }
 
   return {
+    /** 答えを待っている警報の適用の確認の文。無ければ `null`。 */
+    get alarmConfirm() {
+      return alarmConfirm?.message ?? null;
+    },
+    answerAlarmConfirm,
     get preserveOriginal() {
       return preserveOriginal;
     },
@@ -602,6 +623,8 @@ export function createProjectFilesController(host: ProjectFilesHost) {
     /** Whether saves go to the desktop's file host (else a download). */
     native,
     adopted(next: Project, source: ProjectSource) {
+      // 前の Project についての確認は、答えを待たずに取り消す。
+      answerAlarmConfirm(false);
       baseline = projectContent(next);
       baselineSource = source;
       lastExport = null;

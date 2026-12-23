@@ -4373,6 +4373,29 @@
   {/if}
 </Modal>
 <Modal
+  open={projectFiles.alarmConfirm !== null}
+  title="警報定義の適用"
+  width="480px"
+  onclose={() => projectFiles.answerAlarmConfirm(false)}
+>
+  {#if projectFiles.alarmConfirm !== null}
+    <div data-alarm-apply-confirm>
+      <p>{projectFiles.alarmConfirm}</p>
+      <div class="delete-confirm-actions">
+        <button
+          type="button"
+          onclick={() => projectFiles.answerAlarmConfirm(true)}>適用する</button
+        >
+        <button
+          type="button"
+          onclick={() => projectFiles.answerAlarmConfirm(false)}
+          >キャンセル</button
+        >
+      </div>
+    </div>
+  {/if}
+</Modal>
+<Modal
   open={replacement !== null}
   title="Project を置き換えますか"
   onclose={projectFiles.cancelReplacement}

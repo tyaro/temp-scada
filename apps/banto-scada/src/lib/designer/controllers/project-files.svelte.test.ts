@@ -37,6 +37,23 @@ function setup(service?: ProjectFileService, draftPending = false) {
       },
       report: (kind, text) => reports.push({ kind, text }),
     });
+  // 警報の適用の確認の窓には、試験が `window.confirm` に置いた代役が利用者として
+  // 答える（製品のコードは `window.confirm` を呼ばない）。代役が Promise を返せば、
+  // それが決まるまで窓は開いたまま。代役が無ければ誰も答えない。
+  let answering = false;
+  const user = setInterval(() => {
+    const message = controller.alarmConfirm;
+    const answer = (
+      globalThis as { window?: { confirm?: (text: string) => unknown } }
+    ).window?.confirm;
+    if (message === null || answering || !answer) return;
+    answering = true;
+    void Promise.resolve(answer(message)).then((ok) => {
+      answering = false;
+      controller.answerAlarmConfirm(ok === true);
+    });
+  }, 0);
+  user.unref();
   return { controller, state, reports, refresh, chosen: () => chosen };
 }
 
@@ -542,9 +559,10 @@ it("requires a separate first save for an older Project, including after cancell
   expect(opened.manifest.schemaVersion).toBe("0.37.0");
 });
 
-// デスクトップ版では、dialog プラグインが `window.confirm` を Promise を返す関数に
-// 差し替える。答える前に進まないこと、キャンセルでは適用の要求を送らないことを確かめる。
-describe("the alarm apply waits for the desktop confirmation", () => {
+// 確認の窓に答える前に進まないこと、キャンセルでは適用の要求を送らないことを確かめる。
+// デスクトップ版では `window.confirm` が使えない（Promise を返す関数に差し替わり、
+// その命令は権限で断られる）ので、アプリの中の窓で答えを待つ。
+describe("the alarm apply waits for the answer", () => {
   const occurrence = {
     conditionId: "alarm:a",
     occurrence: "round-1",
@@ -623,13 +641,16 @@ describe("the alarm apply waits for the desktop confirmation", () => {
           await settle();
           const pending = controller.applyAlarm();
           await settle();
+          await settle();
           // 窓は出ているが、まだ誰も答えていない。
+          expect(controller.alarmConfirm).not.toBeNull();
           expect(confirm).toHaveBeenCalledTimes(1);
           expect(calls).toHaveLength(before);
           expect(controller.alarmApplying).toBe(true);
           answer(ok);
           await pending;
           expect(calls.slice(before)).toEqual(ok ? [confirmed] : []);
+          expect(controller.alarmConfirm).toBeNull();
           expect(controller.alarmApplying).toBe(false);
         } finally {
           vi.unstubAllGlobals();
