@@ -4,6 +4,10 @@ import minimal from "../../../../../examples/minimal.project.json";
 import equipment from "../../../../../examples/equipment-symbol.project.json";
 import { applyCommand, type EditCommand } from "../editor";
 import { copyObjectSnapshot } from "../clipboard";
+import {
+  suggestTemplateEquipment,
+  templateEquipmentColumns,
+} from "../designer/template-equipment";
 import { templateTranslationLocale } from "../designer/forms/screen-template-form";
 import { parseProject, type Project } from "../project";
 import { screenViewOptions } from "../screen-references";
@@ -122,6 +126,107 @@ describe("ひな形にする・普通の画面に戻す", () => {
         rowId: row.id,
       }),
     ).toThrow("は 1 行目でも使っています");
+    // 機器を選べば足せる。元の行の機器は変わらない。
+    const spare = {
+      ...structuredClone(project.equipment!.find((e) => e.id === used[0])!),
+      id: "0199f700-0000-7000-8000-0000000000e1",
+      code: "SPARE-1",
+    };
+    const spare2 = {
+      ...spare,
+      id: "0199f700-0000-7000-8000-0000000000e2",
+      code: "SPARE-2",
+    };
+    // 残りの機器は共通にして、1 台だけを行ごとに替える。
+    let ready = load({
+      ...made,
+      equipment: [...made.equipment!, spare, spare2],
+    });
+    for (const equipmentId of used.slice(1))
+      ready = run(ready, {
+        type: "set-template-equipment",
+        screenId: screen.id,
+        equipmentId,
+        targets: "shared",
+      });
+    const at = (p: Project) => p.screens.find((s) => s.id === screen.id)!;
+    expect(at(ready).template!.sharedEquipment ?? []).toEqual(used.slice(1));
+    const column = { [used[0]]: spare.id };
+    expect(
+      suggestTemplateEquipment(ready, at(ready).template!, [
+        { key: "x", from: used[0] },
+      ]).x,
+    ).not.toBe(used[0]);
+    const added = run(ready, {
+      type: "duplicate-template-row",
+      screenId: screen.id,
+      rowId: row.id,
+      equipment: column,
+    });
+    expect(at(added).template!.instances.map((r) => r.equipment)).toEqual([
+      { [used[0]]: used[0] },
+      column,
+    ]);
+    // 表の値と一緒に、2 つの行の機器を入れ替えられる。
+    const [first, second] = at(added).template!.instances;
+    const swapped = run(added, {
+      type: "set-template-values",
+      screenId: screen.id,
+      values: {},
+      equipment: { [first.id]: column, [second.id]: { [used[0]]: used[0] } },
+    });
+    expect(
+      expandProject(swapped)
+        .screens.filter((s) => [first.id, second.id].includes(s.id))
+        .map((s) => screenEquipmentIds(s)[0]),
+    ).toEqual([spare.id, used[0]]);
+    // 使っている機器の指定は外せない。空にもできない。
+    for (const command of [
+      {
+        type: "set-template-equipment",
+        screenId: screen.id,
+        equipmentId: used[0],
+        targets: null,
+      },
+      {
+        type: "set-template-values",
+        screenId: screen.id,
+        values: {},
+        equipment: { [first.id]: { [used[0]]: "" } },
+      },
+    ] as const)
+      expect(() => run(added, command)).toThrow("に対応する機器がありません");
+    // 共通にすると行の対応は消え、行ごとに戻せる。
+    const common = run(added, {
+      type: "set-template-equipment",
+      screenId: screen.id,
+      equipmentId: used[0],
+      targets: "shared",
+    });
+    expect(at(common).template!.instances.every((r) => !r.equipment)).toBe(
+      true,
+    );
+    const fields = [first, second].map(({ id }) => ({
+      key: id,
+      from: used[0],
+    }));
+    const suggested = suggestTemplateEquipment(
+      common,
+      at(common).template!,
+      fields,
+    );
+    expect(suggested[first.id]).toBe(used[0]);
+    expect(suggested[second.id]).not.toBe(used[0]);
+    const back = run(common, {
+      type: "set-template-equipment",
+      screenId: screen.id,
+      equipmentId: used[0],
+      targets: { [first.id]: spare.id, [second.id]: spare2.id },
+    });
+    expect(templateEquipmentColumns(at(back), at(back).template!)).toEqual([
+      used[0],
+    ]);
+    expect(at(back).template!.sharedEquipment ?? []).toEqual(used.slice(1));
     // 表だけが使う機器（部品を消した後など）も、台帳から消せない。
     const target = made.screens.find((s) => s.id === screen.id)!;
     const unused = structuredClone(made);

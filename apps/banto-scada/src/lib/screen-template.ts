@@ -367,7 +367,9 @@ function equipmentRows(saved: Project, screen: Screen) {
       const source = ledger.get(from)!;
       const to = given.get(from);
       if (to === undefined)
-        throw new Error(`機器「${source.code}」に対応する機器がありません`);
+        throw new Error(
+          `機器「${source.code}」に対応する機器がありません。ひな形の表で、行ごとの機器か全ページで共通かを選んでください`,
+        );
       const target = ledger.get(to)!;
       if (target.typeId !== source.typeId)
         throw new Error(

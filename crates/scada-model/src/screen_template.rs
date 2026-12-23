@@ -257,7 +257,7 @@ impl<'a> EquipmentRows<'a> {
         for from in &self.paged {
             let (kind, code) = self.ledger[from];
             let Some(to) = given.and_then(|map| map.get(*from)).and_then(Value::as_str) else {
-                return Err(format!("機器「{code}」に対応する機器がありません"));
+                return Err(format!("機器「{code}」に対応する機器がありません。ひな形の表で、行ごとの機器か全ページで共通かを選んでください"));
             };
             let (to_kind, to_code) = self.ledger[to];
             if to_kind != kind {
