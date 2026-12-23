@@ -1,0 +1,2347 @@
+[
+  {
+    "name": "見本そのまま",
+    "edits": [],
+    "valid": true,
+    "screens": 4
+  },
+  {
+    "name": "行とその行き先のボタンを消すと 2 ページ",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/2"
+      },
+      {
+        "path": "/screens/0/objects/3"
+      }
+    ],
+    "valid": true,
+    "screens": 3
+  },
+  {
+    "name": "行き先に使われている行は消せない",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/2"
+      }
+    ],
+    "valid": false,
+    "error": "画面切替ボタンの行き先の画面が見つかりません"
+  },
+  {
+    "name": "行が 0 件でもひな形は保存できる",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances",
+        "value": []
+      },
+      {
+        "path": "/screens/0/objects/3"
+      },
+      {
+        "path": "/screens/0/objects/2"
+      },
+      {
+        "path": "/screens/0/objects/1"
+      }
+    ],
+    "valid": true,
+    "screens": 1
+  },
+  {
+    "name": "行が 0 件でもひな形の中身を検査する",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances",
+        "value": []
+      },
+      {
+        "path": "/screens/0/objects/3"
+      },
+      {
+        "path": "/screens/0/objects/2"
+      },
+      {
+        "path": "/screens/0/objects/1"
+      },
+      {
+        "path": "/screens/1/objects/2/folderId",
+        "value": "019c0536-0000-7000-8000-000000000999"
+      }
+    ],
+    "valid": false,
+    "error": "所属フォルダーが見つかりません"
+  },
+  {
+    "name": "表示する画面が 1 枚も無い",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances",
+        "value": []
+      },
+      {
+        "path": "/screens/1/objects/0"
+      },
+      {
+        "path": "/screens/0"
+      }
+    ],
+    "valid": false,
+    "error": "表示する画面がありません"
+  },
+  {
+    "name": "引数が 0 件のひな形",
+    "edits": [
+      {
+        "path": "/screens/1/name",
+        "value": "分析装置"
+      },
+      {
+        "path": "/screens/1/nameTranslations"
+      },
+      {
+        "path": "/screens/1/objects/1/shape/text",
+        "value": "分析装置"
+      },
+      {
+        "path": "/screens/1/objects/1/shape/textTranslations"
+      },
+      {
+        "path": "/screens/1/objects/2/shape/label/text",
+        "value": "運転"
+      },
+      {
+        "path": "/screens/1/objects/2/shape/label/textTranslations"
+      },
+      {
+        "path": "/screens/1/objects/2/shape/binding/externalName",
+        "value": "A.RUN"
+      },
+      {
+        "path": "/screens/1/objects/3/shape/binding/externalName",
+        "value": "A.PV"
+      },
+      {
+        "path": "/screens/1/template/parameters",
+        "value": []
+      },
+      {
+        "path": "/screens/1/template/instances/0/values",
+        "value": {}
+      },
+      {
+        "path": "/screens/1/template/instances/0/valueTranslations"
+      },
+      {
+        "path": "/screens/1/template/instances/1/values",
+        "value": {}
+      },
+      {
+        "path": "/screens/1/template/instances/1/valueTranslations"
+      },
+      {
+        "path": "/screens/1/template/instances/2/values",
+        "value": {}
+      },
+      {
+        "path": "/screens/1/template/instances/2/valueTranslations"
+      }
+    ],
+    "valid": true,
+    "screens": 4
+  },
+  {
+    "name": "宣言に無い引数",
+    "edits": [
+      {
+        "path": "/screens/1/objects/1/shape/text",
+        "value": "分析装置 {unit}"
+      }
+    ],
+    "valid": false,
+    "error": "引数「unit」は宣言にありません"
+  },
+  {
+    "name": "宣言に無い引数（タグ名）",
+    "edits": [
+      {
+        "path": "/screens/1/objects/3/shape/binding/externalName",
+        "value": "{line}.PV"
+      }
+    ],
+    "valid": false,
+    "error": "引数「line」は宣言にありません"
+  },
+  {
+    "name": "宣言に無い引数（訳）",
+    "edits": [
+      {
+        "path": "/screens/1/nameTranslations/en",
+        "value": "Analyzer {no}"
+      }
+    ],
+    "valid": false,
+    "error": "ひな形「分析装置 {name}」の画面名: 引数「no」は宣言にありません"
+  },
+  {
+    "name": "閉じていない {",
+    "edits": [
+      {
+        "path": "/screens/1/objects/1/shape/text",
+        "value": "分析装置 {name"
+      }
+    ],
+    "valid": false,
+    "error": "{ と } の対応を確かめてください"
+  },
+  {
+    "name": "対になっていない }",
+    "edits": [
+      {
+        "path": "/screens/1/objects/4/shape/text",
+        "value": "書式 0.0}"
+      }
+    ],
+    "valid": false,
+    "error": "{ と } の対応を確かめてください"
+  },
+  {
+    "name": "入れ子の {",
+    "edits": [
+      {
+        "path": "/screens/1/objects/1/shape/text",
+        "value": "{na{me}"
+      }
+    ],
+    "valid": false,
+    "error": "{ と } の対応を確かめてください"
+  },
+  {
+    "name": "空の名前",
+    "edits": [
+      {
+        "path": "/screens/1/objects/1/shape/text",
+        "value": "{}"
+      }
+    ],
+    "valid": false,
+    "error": "引数「」は宣言にありません"
+  },
+  {
+    "name": "画面切替ボタンの文字の引数",
+    "edits": [
+      {
+        "path": "/screens/1/objects/0/shape/label",
+        "value": "{name} から戻る"
+      }
+    ],
+    "valid": true,
+    "screens": 4
+  },
+  {
+    "name": "値が欠けている行",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/1/values",
+        "value": {
+          "name": "2号機"
+        }
+      }
+    ],
+    "valid": false,
+    "error": "ひな形「分析装置 {name}」の 2 行目: 引数の値が宣言と合いません"
+  },
+  {
+    "name": "宣言に無い値を持つ行",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/0/values/unit",
+        "value": "1"
+      }
+    ],
+    "valid": false,
+    "error": "1 行目: 引数の値が宣言と合いません"
+  },
+  {
+    "name": "宣言に無い値の訳を持つ行",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/2/valueTranslations/en/unit",
+        "value": "3"
+      }
+    ],
+    "valid": false,
+    "error": "3 行目: 引数の値が宣言と合いません"
+  },
+  {
+    "name": "引数の名前の重複",
+    "edits": [
+      {
+        "path": "/screens/1/template/parameters/-",
+        "value": {
+          "name": "name"
+        }
+      }
+    ],
+    "valid": false,
+    "error": "引数の名前「name」が重複しています"
+  },
+  {
+    "name": "数字で始まる引数の名前",
+    "edits": [
+      {
+        "path": "/screens/1/template/parameters/0/name",
+        "value": "1name"
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "値のタブ",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/0/values/name",
+        "value": "1\t号機"
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "長すぎる値",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/0/values/name",
+        "value": "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "行の未知の欄",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/0/equipment",
+        "value": {}
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "ひな形の画面を行き先にする",
+    "edits": [
+      {
+        "path": "/screens/0/objects/1/shape/target/screenId",
+        "value": "019c0536-0000-7000-8000-000000000003"
+      }
+    ],
+    "valid": false,
+    "error": "ひな形の画面は、行き先・埋め込み・運転表示の枠に指定できません"
+  },
+  {
+    "name": "ひな形の画面を開始画面にする",
+    "edits": [
+      {
+        "path": "/operatorFrame",
+        "value": {
+          "startScreenId": "019c0536-0000-7000-8000-000000000003"
+        }
+      }
+    ],
+    "valid": false,
+    "error": "ひな形の画面は、行き先・埋め込み・運転表示の枠に指定できません"
+  },
+  {
+    "name": "行のページを開始画面にする",
+    "edits": [
+      {
+        "path": "/operatorFrame",
+        "value": {
+          "startScreenId": "019c0536-0000-7000-8000-000000000102"
+        }
+      }
+    ],
+    "valid": true,
+    "screens": 4
+  },
+  {
+    "name": "行の id がほかの id と重なる",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/1/id",
+        "value": "019c0536-0000-7000-8000-000000000010"
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "行の id どうしが重なる",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/1/id",
+        "value": "019c0536-0000-7000-8000-000000000101"
+      },
+      {
+        "path": "/screens/0/objects/2"
+      }
+    ],
+    "valid": false,
+    "error": "ID が重複しています"
+  },
+  {
+    "name": "置き換えた後のタグ名が空白だけ",
+    "edits": [
+      {
+        "path": "/screens/1/objects/3/shape/binding/externalName",
+        "value": "{prefix}"
+      },
+      {
+        "path": "/screens/1/template/instances/1/values/prefix",
+        "value": " "
+      }
+    ],
+    "valid": false,
+    "error": "ひな形「分析装置 {name}」の 2 行目の展開後"
+  },
+  {
+    "name": "置き換えた後のタグ名が長すぎる",
+    "edits": [
+      {
+        "path": "/screens/1/objects/3/shape/binding/externalName",
+        "value": "{prefix}{prefix}{prefix}{prefix}{prefix}{prefix}"
+      },
+      {
+        "path": "/screens/1/template/instances/2/values/prefix",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    ],
+    "valid": false,
+    "error": "3 行目の展開後"
+  },
+  {
+    "name": "置き換えた後の画面名が長すぎる",
+    "edits": [
+      {
+        "path": "/screens/1/name",
+        "value": "{name}{name}"
+      },
+      {
+        "path": "/screens/1/template/instances/0/values/name",
+        "value": "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+      }
+    ],
+    "valid": false,
+    "error": "1 行目の展開後"
+  },
+  {
+    "name": "機器に結び付いた Symbol はひな形に置けない",
+    "edits": [
+      {
+        "path": "/equipmentTypes",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000700",
+            "name": "モーター",
+            "slots": [
+              {
+                "name": "running",
+                "type": "bool",
+                "direction": "read"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/equipment",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000701",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-101",
+            "name": "循環ポンプ",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P101.RUN"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/symbols/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000710",
+          "name": "ポンプ",
+          "width": 100,
+          "height": 100,
+          "folders": [],
+          "objects": [
+            {
+              "id": "019c0536-0000-7000-8000-000000000711",
+              "order": 0,
+              "x": 10,
+              "y": 10,
+              "width": 80,
+              "height": 80,
+              "rotation": 0,
+              "shape": {
+                "type": "rectangle",
+                "paint": {
+                  "fill": {
+                    "enabled": true,
+                    "paint": {
+                      "type": "solid",
+                      "color": "#83bfcd",
+                      "alpha": 1
+                    }
+                  },
+                  "stroke": null
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "path": "/screens/1/objects/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000720",
+          "order": 20,
+          "x": 600,
+          "y": 300,
+          "width": 100,
+          "height": 100,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "019c0536-0000-7000-8000-000000000710",
+            "colorMode": "monochrome",
+            "equipmentId": "019c0536-0000-7000-8000-000000000701"
+          }
+        }
+      }
+    ],
+    "valid": false,
+    "error": "ひな形「分析装置 {name}」: 機器に結び付いた部品は、ひな形にまだ置けません"
+  },
+  {
+    "name": "機器の slot を出す表はひな形に置けない",
+    "edits": [
+      {
+        "path": "/equipmentTypes",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000700",
+            "name": "モーター",
+            "slots": [
+              {
+                "name": "running",
+                "type": "bool",
+                "direction": "read"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/equipment",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000701",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-101",
+            "name": "循環ポンプ",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P101.RUN"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/screens/1/objects/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000721",
+          "order": 21,
+          "x": 560,
+          "y": 150,
+          "width": 300,
+          "height": 60,
+          "rotation": 0,
+          "fill": "#0f172a",
+          "shape": {
+            "type": "table",
+            "columns": [1, 1],
+            "rows": [1, 1],
+            "style": {
+              "fontSize": 14,
+              "fontWeight": "normal",
+              "align": "center"
+            },
+            "border": {
+              "color": "#94a3b8",
+              "width": 1
+            },
+            "background": "#ffffff",
+            "cells": [
+              [
+                {
+                  "text": "機器"
+                },
+                {
+                  "text": "運転"
+                }
+              ],
+              [
+                {
+                  "text": "P-101"
+                },
+                {
+                  "text": "",
+                  "equipmentSlot": {
+                    "equipmentId": "019c0536-0000-7000-8000-000000000701",
+                    "slotName": "running"
+                  }
+                }
+              ]
+            ]
+          }
+        }
+      }
+    ],
+    "valid": false,
+    "error": "機器に結び付いた部品は、ひな形にまだ置けません"
+  },
+  {
+    "name": "行が 0 件でも機器に結び付いた部品は置けない",
+    "edits": [
+      {
+        "path": "/equipmentTypes",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000700",
+            "name": "モーター",
+            "slots": [
+              {
+                "name": "running",
+                "type": "bool",
+                "direction": "read"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/equipment",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000701",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-101",
+            "name": "循環ポンプ",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P101.RUN"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/symbols/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000710",
+          "name": "ポンプ",
+          "width": 100,
+          "height": 100,
+          "folders": [],
+          "objects": [
+            {
+              "id": "019c0536-0000-7000-8000-000000000711",
+              "order": 0,
+              "x": 10,
+              "y": 10,
+              "width": 80,
+              "height": 80,
+              "rotation": 0,
+              "shape": {
+                "type": "rectangle",
+                "paint": {
+                  "fill": {
+                    "enabled": true,
+                    "paint": {
+                      "type": "solid",
+                      "color": "#83bfcd",
+                      "alpha": 1
+                    }
+                  },
+                  "stroke": null
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "path": "/screens/1/objects/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000720",
+          "order": 20,
+          "x": 600,
+          "y": 300,
+          "width": 100,
+          "height": 100,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "019c0536-0000-7000-8000-000000000710",
+            "colorMode": "monochrome",
+            "equipmentId": "019c0536-0000-7000-8000-000000000701"
+          }
+        }
+      },
+      {
+        "path": "/screens/1/template/instances",
+        "value": []
+      },
+      {
+        "path": "/screens/0/objects/3"
+      },
+      {
+        "path": "/screens/0/objects/2"
+      },
+      {
+        "path": "/screens/0/objects/1"
+      }
+    ],
+    "valid": false,
+    "error": "機器に結び付いた部品は、ひな形にまだ置けません"
+  },
+  {
+    "name": "機器の無い Symbol はひな形に置ける",
+    "edits": [
+      {
+        "path": "/symbols/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000710",
+          "name": "ポンプ",
+          "width": 100,
+          "height": 100,
+          "folders": [],
+          "objects": [
+            {
+              "id": "019c0536-0000-7000-8000-000000000711",
+              "order": 0,
+              "x": 10,
+              "y": 10,
+              "width": 80,
+              "height": 80,
+              "rotation": 0,
+              "shape": {
+                "type": "rectangle",
+                "paint": {
+                  "fill": {
+                    "enabled": true,
+                    "paint": {
+                      "type": "solid",
+                      "color": "#83bfcd",
+                      "alpha": 1
+                    }
+                  },
+                  "stroke": null
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "path": "/screens/1/objects/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000720",
+          "order": 20,
+          "x": 600,
+          "y": 300,
+          "width": 100,
+          "height": 100,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "019c0536-0000-7000-8000-000000000710",
+            "colorMode": "monochrome"
+          }
+        }
+      }
+    ],
+    "valid": true,
+    "screens": 4
+  },
+  {
+    "name": "普通の画面の機器に結び付いた部品は変わらない",
+    "edits": [
+      {
+        "path": "/equipmentTypes",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000700",
+            "name": "モーター",
+            "slots": [
+              {
+                "name": "running",
+                "type": "bool",
+                "direction": "read"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/equipment",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000701",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-101",
+            "name": "循環ポンプ",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P101.RUN"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/symbols/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000710",
+          "name": "ポンプ",
+          "width": 100,
+          "height": 100,
+          "folders": [],
+          "objects": [
+            {
+              "id": "019c0536-0000-7000-8000-000000000711",
+              "order": 0,
+              "x": 10,
+              "y": 10,
+              "width": 80,
+              "height": 80,
+              "rotation": 0,
+              "shape": {
+                "type": "rectangle",
+                "paint": {
+                  "fill": {
+                    "enabled": true,
+                    "paint": {
+                      "type": "solid",
+                      "color": "#83bfcd",
+                      "alpha": 1
+                    }
+                  },
+                  "stroke": null
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "path": "/screens/0/objects/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000720",
+          "order": 20,
+          "x": 600,
+          "y": 300,
+          "width": 100,
+          "height": 100,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "019c0536-0000-7000-8000-000000000710",
+            "colorMode": "monochrome",
+            "equipmentId": "019c0536-0000-7000-8000-000000000701"
+          }
+        }
+      },
+      {
+        "path": "/screens/0/objects/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000721",
+          "order": 21,
+          "x": 560,
+          "y": 150,
+          "width": 300,
+          "height": 60,
+          "rotation": 0,
+          "fill": "#0f172a",
+          "shape": {
+            "type": "table",
+            "columns": [1, 1],
+            "rows": [1, 1],
+            "style": {
+              "fontSize": 14,
+              "fontWeight": "normal",
+              "align": "center"
+            },
+            "border": {
+              "color": "#94a3b8",
+              "width": 1
+            },
+            "background": "#ffffff",
+            "cells": [
+              [
+                {
+                  "text": "機器"
+                },
+                {
+                  "text": "運転"
+                }
+              ],
+              [
+                {
+                  "text": "P-101"
+                },
+                {
+                  "text": "",
+                  "equipmentSlot": {
+                    "equipmentId": "019c0536-0000-7000-8000-000000000701",
+                    "slotName": "running"
+                  }
+                }
+              ]
+            ]
+          }
+        }
+      }
+    ],
+    "valid": true,
+    "screens": 4
+  },
+  {
+    "name": "展開後の画面がちょうど 100 枚",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000101",
+            "values": {
+              "name": "1号機",
+              "prefix": "LINE1.AN1"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000102",
+            "values": {
+              "name": "2号機",
+              "prefix": "LINE1.AN2"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000103",
+            "values": {
+              "name": "3号機",
+              "prefix": "LINE1.AN3"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000104",
+            "values": {
+              "name": "4号機",
+              "prefix": "LINE1.AN4"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000105",
+            "values": {
+              "name": "5号機",
+              "prefix": "LINE1.AN5"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000106",
+            "values": {
+              "name": "6号機",
+              "prefix": "LINE1.AN6"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000107",
+            "values": {
+              "name": "7号機",
+              "prefix": "LINE1.AN7"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000108",
+            "values": {
+              "name": "8号機",
+              "prefix": "LINE1.AN8"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000109",
+            "values": {
+              "name": "9号機",
+              "prefix": "LINE1.AN9"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000010a",
+            "values": {
+              "name": "10号機",
+              "prefix": "LINE1.AN10"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000010b",
+            "values": {
+              "name": "11号機",
+              "prefix": "LINE1.AN11"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000010c",
+            "values": {
+              "name": "12号機",
+              "prefix": "LINE1.AN12"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000010d",
+            "values": {
+              "name": "13号機",
+              "prefix": "LINE1.AN13"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000010e",
+            "values": {
+              "name": "14号機",
+              "prefix": "LINE1.AN14"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000010f",
+            "values": {
+              "name": "15号機",
+              "prefix": "LINE1.AN15"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000110",
+            "values": {
+              "name": "16号機",
+              "prefix": "LINE1.AN16"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000111",
+            "values": {
+              "name": "17号機",
+              "prefix": "LINE1.AN17"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000112",
+            "values": {
+              "name": "18号機",
+              "prefix": "LINE1.AN18"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000113",
+            "values": {
+              "name": "19号機",
+              "prefix": "LINE1.AN19"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000114",
+            "values": {
+              "name": "20号機",
+              "prefix": "LINE1.AN20"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000115",
+            "values": {
+              "name": "21号機",
+              "prefix": "LINE1.AN21"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000116",
+            "values": {
+              "name": "22号機",
+              "prefix": "LINE1.AN22"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000117",
+            "values": {
+              "name": "23号機",
+              "prefix": "LINE1.AN23"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000118",
+            "values": {
+              "name": "24号機",
+              "prefix": "LINE1.AN24"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000119",
+            "values": {
+              "name": "25号機",
+              "prefix": "LINE1.AN25"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000011a",
+            "values": {
+              "name": "26号機",
+              "prefix": "LINE1.AN26"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000011b",
+            "values": {
+              "name": "27号機",
+              "prefix": "LINE1.AN27"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000011c",
+            "values": {
+              "name": "28号機",
+              "prefix": "LINE1.AN28"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000011d",
+            "values": {
+              "name": "29号機",
+              "prefix": "LINE1.AN29"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000011e",
+            "values": {
+              "name": "30号機",
+              "prefix": "LINE1.AN30"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000011f",
+            "values": {
+              "name": "31号機",
+              "prefix": "LINE1.AN31"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000120",
+            "values": {
+              "name": "32号機",
+              "prefix": "LINE1.AN32"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000121",
+            "values": {
+              "name": "33号機",
+              "prefix": "LINE1.AN33"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000122",
+            "values": {
+              "name": "34号機",
+              "prefix": "LINE1.AN34"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000123",
+            "values": {
+              "name": "35号機",
+              "prefix": "LINE1.AN35"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000124",
+            "values": {
+              "name": "36号機",
+              "prefix": "LINE1.AN36"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000125",
+            "values": {
+              "name": "37号機",
+              "prefix": "LINE1.AN37"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000126",
+            "values": {
+              "name": "38号機",
+              "prefix": "LINE1.AN38"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000127",
+            "values": {
+              "name": "39号機",
+              "prefix": "LINE1.AN39"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000128",
+            "values": {
+              "name": "40号機",
+              "prefix": "LINE1.AN40"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000129",
+            "values": {
+              "name": "41号機",
+              "prefix": "LINE1.AN41"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000012a",
+            "values": {
+              "name": "42号機",
+              "prefix": "LINE1.AN42"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000012b",
+            "values": {
+              "name": "43号機",
+              "prefix": "LINE1.AN43"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000012c",
+            "values": {
+              "name": "44号機",
+              "prefix": "LINE1.AN44"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000012d",
+            "values": {
+              "name": "45号機",
+              "prefix": "LINE1.AN45"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000012e",
+            "values": {
+              "name": "46号機",
+              "prefix": "LINE1.AN46"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000012f",
+            "values": {
+              "name": "47号機",
+              "prefix": "LINE1.AN47"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000130",
+            "values": {
+              "name": "48号機",
+              "prefix": "LINE1.AN48"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000131",
+            "values": {
+              "name": "49号機",
+              "prefix": "LINE1.AN49"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000132",
+            "values": {
+              "name": "50号機",
+              "prefix": "LINE1.AN50"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000133",
+            "values": {
+              "name": "51号機",
+              "prefix": "LINE1.AN51"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000134",
+            "values": {
+              "name": "52号機",
+              "prefix": "LINE1.AN52"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000135",
+            "values": {
+              "name": "53号機",
+              "prefix": "LINE1.AN53"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000136",
+            "values": {
+              "name": "54号機",
+              "prefix": "LINE1.AN54"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000137",
+            "values": {
+              "name": "55号機",
+              "prefix": "LINE1.AN55"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000138",
+            "values": {
+              "name": "56号機",
+              "prefix": "LINE1.AN56"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000139",
+            "values": {
+              "name": "57号機",
+              "prefix": "LINE1.AN57"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000013a",
+            "values": {
+              "name": "58号機",
+              "prefix": "LINE1.AN58"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000013b",
+            "values": {
+              "name": "59号機",
+              "prefix": "LINE1.AN59"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000013c",
+            "values": {
+              "name": "60号機",
+              "prefix": "LINE1.AN60"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000013d",
+            "values": {
+              "name": "61号機",
+              "prefix": "LINE1.AN61"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000013e",
+            "values": {
+              "name": "62号機",
+              "prefix": "LINE1.AN62"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000013f",
+            "values": {
+              "name": "63号機",
+              "prefix": "LINE1.AN63"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000140",
+            "values": {
+              "name": "64号機",
+              "prefix": "LINE1.AN64"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000141",
+            "values": {
+              "name": "65号機",
+              "prefix": "LINE1.AN65"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000142",
+            "values": {
+              "name": "66号機",
+              "prefix": "LINE1.AN66"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000143",
+            "values": {
+              "name": "67号機",
+              "prefix": "LINE1.AN67"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000144",
+            "values": {
+              "name": "68号機",
+              "prefix": "LINE1.AN68"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000145",
+            "values": {
+              "name": "69号機",
+              "prefix": "LINE1.AN69"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000146",
+            "values": {
+              "name": "70号機",
+              "prefix": "LINE1.AN70"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000147",
+            "values": {
+              "name": "71号機",
+              "prefix": "LINE1.AN71"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000148",
+            "values": {
+              "name": "72号機",
+              "prefix": "LINE1.AN72"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000149",
+            "values": {
+              "name": "73号機",
+              "prefix": "LINE1.AN73"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000014a",
+            "values": {
+              "name": "74号機",
+              "prefix": "LINE1.AN74"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000014b",
+            "values": {
+              "name": "75号機",
+              "prefix": "LINE1.AN75"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000014c",
+            "values": {
+              "name": "76号機",
+              "prefix": "LINE1.AN76"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000014d",
+            "values": {
+              "name": "77号機",
+              "prefix": "LINE1.AN77"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000014e",
+            "values": {
+              "name": "78号機",
+              "prefix": "LINE1.AN78"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000014f",
+            "values": {
+              "name": "79号機",
+              "prefix": "LINE1.AN79"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000150",
+            "values": {
+              "name": "80号機",
+              "prefix": "LINE1.AN80"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000151",
+            "values": {
+              "name": "81号機",
+              "prefix": "LINE1.AN81"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000152",
+            "values": {
+              "name": "82号機",
+              "prefix": "LINE1.AN82"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000153",
+            "values": {
+              "name": "83号機",
+              "prefix": "LINE1.AN83"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000154",
+            "values": {
+              "name": "84号機",
+              "prefix": "LINE1.AN84"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000155",
+            "values": {
+              "name": "85号機",
+              "prefix": "LINE1.AN85"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000156",
+            "values": {
+              "name": "86号機",
+              "prefix": "LINE1.AN86"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000157",
+            "values": {
+              "name": "87号機",
+              "prefix": "LINE1.AN87"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000158",
+            "values": {
+              "name": "88号機",
+              "prefix": "LINE1.AN88"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000159",
+            "values": {
+              "name": "89号機",
+              "prefix": "LINE1.AN89"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000015a",
+            "values": {
+              "name": "90号機",
+              "prefix": "LINE1.AN90"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000015b",
+            "values": {
+              "name": "91号機",
+              "prefix": "LINE1.AN91"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000015c",
+            "values": {
+              "name": "92号機",
+              "prefix": "LINE1.AN92"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000015d",
+            "values": {
+              "name": "93号機",
+              "prefix": "LINE1.AN93"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000015e",
+            "values": {
+              "name": "94号機",
+              "prefix": "LINE1.AN94"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000015f",
+            "values": {
+              "name": "95号機",
+              "prefix": "LINE1.AN95"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000160",
+            "values": {
+              "name": "96号機",
+              "prefix": "LINE1.AN96"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000161",
+            "values": {
+              "name": "97号機",
+              "prefix": "LINE1.AN97"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000162",
+            "values": {
+              "name": "98号機",
+              "prefix": "LINE1.AN98"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000163",
+            "values": {
+              "name": "99号機",
+              "prefix": "LINE1.AN99"
+            }
+          }
+        ]
+      }
+    ],
+    "valid": true,
+    "screens": 100
+  },
+  {
+    "name": "展開後の画面が 100 枚を超える",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000101",
+            "values": {
+              "name": "1号機",
+              "prefix": "LINE1.AN1"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000102",
+            "values": {
+              "name": "2号機",
+              "prefix": "LINE1.AN2"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000103",
+            "values": {
+              "name": "3号機",
+              "prefix": "LINE1.AN3"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000104",
+            "values": {
+              "name": "4号機",
+              "prefix": "LINE1.AN4"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000105",
+            "values": {
+              "name": "5号機",
+              "prefix": "LINE1.AN5"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000106",
+            "values": {
+              "name": "6号機",
+              "prefix": "LINE1.AN6"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000107",
+            "values": {
+              "name": "7号機",
+              "prefix": "LINE1.AN7"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000108",
+            "values": {
+              "name": "8号機",
+              "prefix": "LINE1.AN8"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000109",
+            "values": {
+              "name": "9号機",
+              "prefix": "LINE1.AN9"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000010a",
+            "values": {
+              "name": "10号機",
+              "prefix": "LINE1.AN10"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000010b",
+            "values": {
+              "name": "11号機",
+              "prefix": "LINE1.AN11"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000010c",
+            "values": {
+              "name": "12号機",
+              "prefix": "LINE1.AN12"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000010d",
+            "values": {
+              "name": "13号機",
+              "prefix": "LINE1.AN13"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000010e",
+            "values": {
+              "name": "14号機",
+              "prefix": "LINE1.AN14"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000010f",
+            "values": {
+              "name": "15号機",
+              "prefix": "LINE1.AN15"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000110",
+            "values": {
+              "name": "16号機",
+              "prefix": "LINE1.AN16"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000111",
+            "values": {
+              "name": "17号機",
+              "prefix": "LINE1.AN17"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000112",
+            "values": {
+              "name": "18号機",
+              "prefix": "LINE1.AN18"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000113",
+            "values": {
+              "name": "19号機",
+              "prefix": "LINE1.AN19"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000114",
+            "values": {
+              "name": "20号機",
+              "prefix": "LINE1.AN20"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000115",
+            "values": {
+              "name": "21号機",
+              "prefix": "LINE1.AN21"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000116",
+            "values": {
+              "name": "22号機",
+              "prefix": "LINE1.AN22"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000117",
+            "values": {
+              "name": "23号機",
+              "prefix": "LINE1.AN23"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000118",
+            "values": {
+              "name": "24号機",
+              "prefix": "LINE1.AN24"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000119",
+            "values": {
+              "name": "25号機",
+              "prefix": "LINE1.AN25"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000011a",
+            "values": {
+              "name": "26号機",
+              "prefix": "LINE1.AN26"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000011b",
+            "values": {
+              "name": "27号機",
+              "prefix": "LINE1.AN27"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000011c",
+            "values": {
+              "name": "28号機",
+              "prefix": "LINE1.AN28"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000011d",
+            "values": {
+              "name": "29号機",
+              "prefix": "LINE1.AN29"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000011e",
+            "values": {
+              "name": "30号機",
+              "prefix": "LINE1.AN30"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000011f",
+            "values": {
+              "name": "31号機",
+              "prefix": "LINE1.AN31"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000120",
+            "values": {
+              "name": "32号機",
+              "prefix": "LINE1.AN32"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000121",
+            "values": {
+              "name": "33号機",
+              "prefix": "LINE1.AN33"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000122",
+            "values": {
+              "name": "34号機",
+              "prefix": "LINE1.AN34"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000123",
+            "values": {
+              "name": "35号機",
+              "prefix": "LINE1.AN35"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000124",
+            "values": {
+              "name": "36号機",
+              "prefix": "LINE1.AN36"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000125",
+            "values": {
+              "name": "37号機",
+              "prefix": "LINE1.AN37"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000126",
+            "values": {
+              "name": "38号機",
+              "prefix": "LINE1.AN38"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000127",
+            "values": {
+              "name": "39号機",
+              "prefix": "LINE1.AN39"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000128",
+            "values": {
+              "name": "40号機",
+              "prefix": "LINE1.AN40"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000129",
+            "values": {
+              "name": "41号機",
+              "prefix": "LINE1.AN41"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000012a",
+            "values": {
+              "name": "42号機",
+              "prefix": "LINE1.AN42"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000012b",
+            "values": {
+              "name": "43号機",
+              "prefix": "LINE1.AN43"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000012c",
+            "values": {
+              "name": "44号機",
+              "prefix": "LINE1.AN44"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000012d",
+            "values": {
+              "name": "45号機",
+              "prefix": "LINE1.AN45"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000012e",
+            "values": {
+              "name": "46号機",
+              "prefix": "LINE1.AN46"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000012f",
+            "values": {
+              "name": "47号機",
+              "prefix": "LINE1.AN47"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000130",
+            "values": {
+              "name": "48号機",
+              "prefix": "LINE1.AN48"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000131",
+            "values": {
+              "name": "49号機",
+              "prefix": "LINE1.AN49"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000132",
+            "values": {
+              "name": "50号機",
+              "prefix": "LINE1.AN50"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000133",
+            "values": {
+              "name": "51号機",
+              "prefix": "LINE1.AN51"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000134",
+            "values": {
+              "name": "52号機",
+              "prefix": "LINE1.AN52"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000135",
+            "values": {
+              "name": "53号機",
+              "prefix": "LINE1.AN53"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000136",
+            "values": {
+              "name": "54号機",
+              "prefix": "LINE1.AN54"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000137",
+            "values": {
+              "name": "55号機",
+              "prefix": "LINE1.AN55"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000138",
+            "values": {
+              "name": "56号機",
+              "prefix": "LINE1.AN56"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000139",
+            "values": {
+              "name": "57号機",
+              "prefix": "LINE1.AN57"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000013a",
+            "values": {
+              "name": "58号機",
+              "prefix": "LINE1.AN58"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000013b",
+            "values": {
+              "name": "59号機",
+              "prefix": "LINE1.AN59"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000013c",
+            "values": {
+              "name": "60号機",
+              "prefix": "LINE1.AN60"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000013d",
+            "values": {
+              "name": "61号機",
+              "prefix": "LINE1.AN61"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000013e",
+            "values": {
+              "name": "62号機",
+              "prefix": "LINE1.AN62"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000013f",
+            "values": {
+              "name": "63号機",
+              "prefix": "LINE1.AN63"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000140",
+            "values": {
+              "name": "64号機",
+              "prefix": "LINE1.AN64"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000141",
+            "values": {
+              "name": "65号機",
+              "prefix": "LINE1.AN65"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000142",
+            "values": {
+              "name": "66号機",
+              "prefix": "LINE1.AN66"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000143",
+            "values": {
+              "name": "67号機",
+              "prefix": "LINE1.AN67"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000144",
+            "values": {
+              "name": "68号機",
+              "prefix": "LINE1.AN68"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000145",
+            "values": {
+              "name": "69号機",
+              "prefix": "LINE1.AN69"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000146",
+            "values": {
+              "name": "70号機",
+              "prefix": "LINE1.AN70"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000147",
+            "values": {
+              "name": "71号機",
+              "prefix": "LINE1.AN71"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000148",
+            "values": {
+              "name": "72号機",
+              "prefix": "LINE1.AN72"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000149",
+            "values": {
+              "name": "73号機",
+              "prefix": "LINE1.AN73"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000014a",
+            "values": {
+              "name": "74号機",
+              "prefix": "LINE1.AN74"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000014b",
+            "values": {
+              "name": "75号機",
+              "prefix": "LINE1.AN75"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000014c",
+            "values": {
+              "name": "76号機",
+              "prefix": "LINE1.AN76"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000014d",
+            "values": {
+              "name": "77号機",
+              "prefix": "LINE1.AN77"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000014e",
+            "values": {
+              "name": "78号機",
+              "prefix": "LINE1.AN78"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000014f",
+            "values": {
+              "name": "79号機",
+              "prefix": "LINE1.AN79"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000150",
+            "values": {
+              "name": "80号機",
+              "prefix": "LINE1.AN80"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000151",
+            "values": {
+              "name": "81号機",
+              "prefix": "LINE1.AN81"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000152",
+            "values": {
+              "name": "82号機",
+              "prefix": "LINE1.AN82"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000153",
+            "values": {
+              "name": "83号機",
+              "prefix": "LINE1.AN83"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000154",
+            "values": {
+              "name": "84号機",
+              "prefix": "LINE1.AN84"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000155",
+            "values": {
+              "name": "85号機",
+              "prefix": "LINE1.AN85"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000156",
+            "values": {
+              "name": "86号機",
+              "prefix": "LINE1.AN86"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000157",
+            "values": {
+              "name": "87号機",
+              "prefix": "LINE1.AN87"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000158",
+            "values": {
+              "name": "88号機",
+              "prefix": "LINE1.AN88"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000159",
+            "values": {
+              "name": "89号機",
+              "prefix": "LINE1.AN89"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000015a",
+            "values": {
+              "name": "90号機",
+              "prefix": "LINE1.AN90"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000015b",
+            "values": {
+              "name": "91号機",
+              "prefix": "LINE1.AN91"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000015c",
+            "values": {
+              "name": "92号機",
+              "prefix": "LINE1.AN92"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000015d",
+            "values": {
+              "name": "93号機",
+              "prefix": "LINE1.AN93"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000015e",
+            "values": {
+              "name": "94号機",
+              "prefix": "LINE1.AN94"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-00000000015f",
+            "values": {
+              "name": "95号機",
+              "prefix": "LINE1.AN95"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000160",
+            "values": {
+              "name": "96号機",
+              "prefix": "LINE1.AN96"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000161",
+            "values": {
+              "name": "97号機",
+              "prefix": "LINE1.AN97"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000162",
+            "values": {
+              "name": "98号機",
+              "prefix": "LINE1.AN98"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000163",
+            "values": {
+              "name": "99号機",
+              "prefix": "LINE1.AN99"
+            }
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000164",
+            "values": {
+              "name": "100号機",
+              "prefix": "LINE1.AN100"
+            }
+          }
+        ]
+      }
+    ],
+    "valid": false,
+    "error": "ひな形の行を展開すると画面が 101 枚になります。100 枚までにしてください"
+  }
+]

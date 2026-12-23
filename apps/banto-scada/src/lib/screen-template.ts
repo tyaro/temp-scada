@@ -1,0 +1,386 @@
+// 画面のひな形の展開（#536、docs/design/editor/screen-template.md）。
+//
+// 保存した Project は、ひな形の画面（`template` の欄を持つ画面）と表の行を持つ。
+// 展開は、ひな形の画面を行ごとの普通の画面に置き換えた Project を作る。表示・読取り・
+// 画面切替は展開後を使う。Rust の `screen_template.rs` と同じ結果・同じ文言にする
+// （共通の契約: `examples/screen-template-cases.json`・`screen-template.expanded.json`）。
+import type { Project, ProjectLocale, Screen, ScreenObject } from "./project";
+
+export interface ScreenTemplateInstance {
+  /** ページ（展開後の画面）の id。 */
+  id: string;
+  values: Record<string, string>;
+  valueTranslations?: Partial<Record<ProjectLocale, Record<string, string>>>;
+}
+export interface ScreenTemplate {
+  parameters: { name: string }[];
+  instances: ScreenTemplateInstance[];
+}
+
+/** 展開後の画面の出どころ（ひな形の名前と、何行目か）。 */
+export interface TemplateOrigin {
+  title: string;
+  row: number;
+}
+export interface TemplateExpansion {
+  /** ひな形の画面を行ごとの画面に置き換えた Project。 */
+  runtime: Project;
+  /** `runtime` に、`template` の欄を外したひな形の画面を足したもの（検査用）。 */
+  check: Project;
+  /** `runtime` の画面ごとの出どころ。普通の画面は `null`。 */
+  origins: (TemplateOrigin | null)[];
+}
+
+// SHA-256（同期）。WebCrypto は非同期で、読込みの検査の中では使えない。
+const K = new Uint32Array(64);
+{
+  let count = 0;
+  for (let candidate = 2; count < 64; candidate++) {
+    let prime = true;
+    for (let divisor = 2; divisor * divisor <= candidate; divisor++)
+      if (candidate % divisor === 0) {
+        prime = false;
+        break;
+      }
+    if (prime) K[count++] = (Math.cbrt(candidate) % 1) * 2 ** 32;
+  }
+}
+function sha256Ascii(text: string): Uint8Array {
+  const length = text.length;
+  const padded = new Uint8Array((((length + 8) >> 6) + 1) << 6);
+  for (let i = 0; i < length; i++) padded[i] = text.charCodeAt(i);
+  padded[length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(padded.length - 4, length * 8);
+  const h = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
+    0x1f83d9ab, 0x5be0cd19,
+  ]);
+  const w = new Uint32Array(64);
+  const rotate = (value: number, by: number) =>
+    (value >>> by) | (value << (32 - by));
+  for (let offset = 0; offset < padded.length; offset += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4);
+    for (let i = 16; i < 64; i++) {
+      const s0 =
+        rotate(w[i - 15], 7) ^ rotate(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 =
+        rotate(w[i - 2], 17) ^ rotate(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    let [a, b, c, d, e, f, g, hh] = h;
+    for (let i = 0; i < 64; i++) {
+      const s1 = rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25);
+      const t1 = (hh + s1 + ((e & f) ^ (~e & g)) + K[i] + w[i]) | 0;
+      const s0 = rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22);
+      const t2 = (s0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      hh = g;
+      g = f;
+      f = e;
+      e = (d + t1) | 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (t1 + t2) | 0;
+    }
+    h[0] += a;
+    h[1] += b;
+    h[2] += c;
+    h[3] += d;
+    h[4] += e;
+    h[5] += f;
+    h[6] += g;
+    h[7] += hh;
+  }
+  const out = new Uint8Array(32);
+  const result = new DataView(out.buffer);
+  h.forEach((word, i) => result.setUint32(i * 4, word));
+  return out;
+}
+
+/**
+ * 行の id と元の id から、展開後の id を決める。2 つの id をつないだ ASCII の
+ * SHA-256 の先頭 16 バイトを、UUIDv7 の形（版 7・variant 10）にする。
+ */
+export function deriveTemplateId(rowId: string, id: string): string {
+  const bytes = sha256Ascii(rowId + id).slice(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x70;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
+    "",
+  );
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** ページの id を行の id にし、画面の中の id と、それを指す項目を付け替える。 */
+function renewIds(page: Screen, rowId: string): void {
+  const renew = (id: string) => deriveTemplateId(rowId, id);
+  page.id = rowId;
+  if (page.conveyor)
+    page.conveyor = { ...page.conveyor, id: renew(page.conveyor.id) };
+  for (const folder of page.folders) {
+    folder.id = renew(folder.id);
+    if (folder.parentId) folder.parentId = renew(folder.parentId);
+  }
+  for (const group of page.groups) {
+    group.id = renew(group.id);
+    group.memberIds = group.memberIds.map(renew);
+  }
+  for (const object of page.objects) {
+    object.id = renew(object.id);
+    if (object.folderId) object.folderId = renew(object.folderId);
+    const shape = object.shape;
+    if ("stateColor" in shape && shape.stateColor)
+      shape.stateColor.textId = renew(shape.stateColor.textId);
+    if (shape.type === "polyline" && shape.connections)
+      for (const end of Object.values(shape.connections))
+        if (end) end.targetObjectId = renew(end.targetObjectId);
+  }
+}
+
+/** `{名前}` の値。無い名前は `undefined`。`locale` は訳の言語（原文は無し）。 */
+type Lookup = (name: string, locale?: string) => string | undefined;
+
+const UNBALANCED =
+  "{ と } の対応を確かめてください（文字としては {{ と }} と書きます）";
+
+/** 1 つの文字列の `{名前}` を置き換える。`{{`・`}}` は文字としての `{`・`}`。 */
+export function substituteTemplateText(
+  text: string,
+  lookup: Lookup,
+  locale?: string,
+): string {
+  if (!/[{}]/u.test(text)) return text;
+  let out = "";
+  let rest = text;
+  for (;;) {
+    const at = rest.search(/[{}]/u);
+    if (at < 0) break;
+    out += rest.slice(0, at);
+    const brace = rest[at];
+    rest = rest.slice(at + 1);
+    if (rest.startsWith(brace)) {
+      out += brace;
+      rest = rest.slice(1);
+      continue;
+    }
+    if (brace === "}") throw new Error(UNBALANCED);
+    const end = rest.search(/[{}]/u);
+    if (end < 0 || rest[end] === "{") throw new Error(UNBALANCED);
+    const name = rest.slice(0, end);
+    const value = lookup(name, locale);
+    if (value === undefined)
+      throw new Error(`引数「${name}」は宣言にありません`);
+    out += value;
+    rest = rest.slice(end + 1);
+  }
+  return out + rest;
+}
+
+interface Bound {
+  binding?: { externalName: string };
+}
+interface Translated {
+  text?: string;
+  textTranslations?: Partial<Record<string, string>>;
+}
+
+/** ひな形の画面の、置き換える場所すべてに当てる。エラーには場所を添える。 */
+function substituteScreen(screen: Screen, title: string, lookup: Lookup): void {
+  const at = (part: string, run: () => void) => {
+    try {
+      run();
+    } catch (error) {
+      throw new Error(
+        `ひな形「${title}」の${part}: ${(error as Error).message}`,
+      );
+    }
+  };
+  const translations = (map: Partial<Record<string, string>> | undefined) => {
+    if (!map) return;
+    for (const locale of Object.keys(map))
+      map[locale] = substituteTemplateText(map[locale]!, lookup, locale);
+  };
+  const binding = (owner: Bound) => {
+    if (owner.binding)
+      owner.binding = {
+        ...owner.binding,
+        externalName: substituteTemplateText(
+          owner.binding.externalName,
+          lookup,
+        ),
+      };
+  };
+  const text = (owner: Translated) => {
+    if (typeof owner.text === "string")
+      owner.text = substituteTemplateText(owner.text, lookup);
+    translations(owner.textTranslations);
+  };
+  at("画面名", () => {
+    screen.name = substituteTemplateText(screen.name, lookup);
+    translations(screen.nameTranslations);
+  });
+  for (const object of screen.objects)
+    at(`部品「${object.name ?? object.id}」`, () => {
+      const shape = object.shape as ScreenObject["shape"] & Bound;
+      binding(shape);
+      if (shape.type === "text") text(shape as Translated);
+      else if (shape.type === "navButton")
+        shape.label = substituteTemplateText(shape.label, lookup);
+      else if (shape.type === "table")
+        for (const row of shape.cells)
+          for (const cell of row) {
+            if (typeof cell.text === "string")
+              cell.text = substituteTemplateText(cell.text, lookup);
+            binding(cell as Bound);
+          }
+      // 図形の中の文字（面の図形の `label` はオブジェクト。画面切替ボタンの `label`
+      // は文字列で、上で済んでいる）。
+      const label = (shape as { label?: unknown }).label;
+      if (label && typeof label === "object") {
+        text(label as Translated);
+        binding(label as Bound);
+      }
+    });
+}
+
+/** 展開後の画面の上限（schema の `screens` の `maxItems`）。 */
+const MAX_SCREENS = 100;
+
+/** 機器を指す項目（Symbol 配置の `equipmentId`、表のセルの `equipmentSlot`）を持つか。 */
+function refersToEquipment(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(refersToEquipment);
+  if (!value || typeof value !== "object") return false;
+  return Object.entries(value).some(
+    ([key, item]) => key === "equipmentId" || refersToEquipment(item),
+  );
+}
+
+/** 画面を指す項目が、ひな形の画面を指しているか。 */
+function refersTo(value: unknown, templateIds: ReadonlySet<string>): boolean {
+  if (Array.isArray(value))
+    return value.some((item) => refersTo(item, templateIds));
+  if (!value || typeof value !== "object") return false;
+  return Object.entries(value).some(
+    ([key, item]) =>
+      ((key === "screenId" ||
+        key === "startScreenId" ||
+        key === "headerScreenId" ||
+        key === "footerScreenId") &&
+        typeof item === "string" &&
+        templateIds.has(item)) ||
+      refersTo(item, templateIds),
+  );
+}
+
+/**
+ * 保存した形の Project を展開する。ひな形が 1 つも無いときは `null`（保存した形を
+ * そのまま使う）。schema の検査を通った Project を渡す。
+ */
+export function expandScreenTemplates(
+  saved: Project,
+): TemplateExpansion | null {
+  if (saved.screens.every((screen) => !screen.template)) return null;
+  // 展開後の画面の枚数は、行を複製する前に数える。
+  const pages = saved.screens.reduce(
+    (count, screen) => count + (screen.template?.instances.length ?? 1),
+    0,
+  );
+  if (pages > MAX_SCREENS)
+    throw new Error(
+      `ひな形の行を展開すると画面が ${pages} 枚になります。${MAX_SCREENS} 枚までにしてください`,
+    );
+  const runtime: Screen[] = [];
+  const check: Screen[] = [];
+  const origins: (TemplateOrigin | null)[] = [];
+  const templateIds = new Set<string>();
+  for (const screen of saved.screens) {
+    const template = screen.template;
+    if (!template) {
+      runtime.push(screen);
+      check.push(screen);
+      origins.push(null);
+      continue;
+    }
+    const title = screen.name;
+    templateIds.add(screen.id);
+    const names = new Set<string>();
+    for (const { name } of template.parameters) {
+      if (names.has(name))
+        throw new Error(
+          `ひな形「${title}」: 引数の名前「${name}」が重複しています`,
+        );
+      names.add(name);
+    }
+    // T2（機器の置き換え）までの書込みの境界: 置けると、行のページの書込み・小窓・
+    // 札が、ひな形に置いた代表の機器を指す。
+    if (screen.objects.some(refersToEquipment))
+      throw new Error(
+        `ひな形「${title}」: 機器に結び付いた部品は、ひな形にまだ置けません`,
+      );
+    const plain = structuredClone(screen);
+    delete plain.template;
+    // 行が無くても、ひな形の中の書き方は確かめる。
+    substituteScreen(structuredClone(plain), title, (name) =>
+      names.has(name) ? "" : undefined,
+    );
+    template.instances.forEach((row, index) => {
+      const number = index + 1;
+      const keys = Object.keys(row.values);
+      const declared =
+        keys.length === names.size &&
+        keys.every((name) => names.has(name)) &&
+        Object.values(row.valueTranslations ?? {}).every((map) =>
+          Object.keys(map ?? {}).every((name) => names.has(name)),
+        );
+      if (!declared)
+        throw new Error(
+          `ひな形「${title}」の ${number} 行目: 引数の値が宣言と合いません`,
+        );
+      const page = structuredClone(plain);
+      renewIds(page, row.id);
+      substituteScreen(page, title, (name, locale) => {
+        const translated =
+          locale === undefined
+            ? undefined
+            : row.valueTranslations?.[locale as ProjectLocale];
+        if (translated && Object.hasOwn(translated, name))
+          return translated[name];
+        return Object.hasOwn(row.values, name) ? row.values[name] : undefined;
+      });
+      runtime.push(page);
+      check.push(page);
+      origins.push({ title, row: number });
+    });
+    check.push(plain);
+  }
+  if (!runtime.length)
+    throw new Error("表示する画面がありません。ひな形に行を足してください");
+  const expanded: Project = { ...saved, screens: runtime };
+  if (refersTo(expanded, templateIds))
+    throw new Error(
+      "ひな形の画面は、行き先・埋め込み・運転表示の枠に指定できません。行のページを指定してください",
+    );
+  return { runtime: expanded, check: { ...saved, screens: check }, origins };
+}
+
+/** 展開後の schema の検査のエラーに、どのひな形の何行目かを添える。 */
+export function locateTemplateError(
+  origins: readonly (TemplateOrigin | null)[],
+  path: string,
+  message: string,
+): string {
+  const index = /^\/screens\/(\d+)(?:\/|$)/u.exec(path)?.[1];
+  const origin = index === undefined ? null : origins[Number(index)];
+  return origin
+    ? `ひな形「${origin.title}」の ${origin.row} 行目の展開後: ${path} ${message}`
+    : `ひな形の展開後: ${path} ${message}`;
+}
+
+/**
+ * 表示・読取りに使う Project。ひな形の画面を行ごとの画面に置き換える。ひな形が
+ * 無ければ同じ Project をそのまま返す。検査を通った Project を渡す。
+ */
+export function expandProject(project: Project): Project {
+  return expandScreenTemplates(project)?.runtime ?? project;
+}

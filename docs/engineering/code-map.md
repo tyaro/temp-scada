@@ -229,6 +229,10 @@ SelectionColorは単色化の明示checkboxと色入力だけを解析する。�
 
 native payloadの読取、snapshot／lease確保、Promise付きClipboardItemのwrite開始を最初のawaitより前に保つ。画像pasteはimage-import controllerへ委譲し、OS成功後のcut再確認、candidate／leaseの解放は従来の順序を維持する。取消条件の対応表はリファクタリング計画R4bを参照する。
 
+## 画面のひな形の展開（#536 T1a）
+
+[設計](../design/editor/screen-template.md)。保存した形は画面の `template`（schema の `$defs.screenTemplate`）。展開は Rust `crates/scada-model/src/screen_template.rs`（`expand`・`derive_id`）と TS `screen-template.ts`（`expandScreenTemplates`・`expandProject`・`deriveTemplateId`・`substituteTemplateText`）で、結果と文言を揃える。Rust の `Project` は `.0`（`as_value`）が展開後、`saved_value`・`to_json` が保存した形。TS の `parseProject` は保存した形を返し、表示する側が `expandProject` を呼ぶ（T1b で組み込む）。今ある検査は、展開後の画面に `template` を外したひな形の画面を足した形に当てる（行が 0 件でも中身を検査するため）。展開の入口で、複製の前に、展開後の画面の枚数（100 枚まで）と、ひな形の中の機器の参照（T2 までは拒否。`refers_to_equipment`・`refersToEquipment`）を確かめる。機器の拒否は書込みの境界なので、T2 で「ページごとの機器」と「共通の機器」の区別を入れるまで外さない。置き換える場所や id を指す項目を足したときは、両方の言語と `examples/screen-template-cases.json`・`screen-template.expanded.json`（`SCADA_BLESS_SCREEN_TEMPLATE=1 cargo test -p scada-model screen_template` で作り直す）を揃える。試験は Rust `shared_screen_template_contract`・`sample_expands_to_the_shared_result`、TS `screen-template.test.ts`。
+
 ## Projectファイルの現行境界
 
 `designer/controllers/project-files.svelte.ts`は読込要求・候補Store・置換確認・書出しsnapshot・busyと保存基準を所有する。Appは`adopt`でProjectと共有Storeを交換し、旧Store破棄・履歴・画面状態・世代を一括更新する。保存基準は、従来と同じProject代入直後に`adopted`を同期で呼んで確定する。デスクトップ版（`fileService`あり）は開く・保存を host の`project_open`・`project_save`（`src-tauri/src/project.rs`）へ送り、採用した Project の`fileId`を同じ`adopted`で持つ。host の`crates/scada-host/src/project_file.rs`がファイルの選択結果の記憶（`fileId`）・上書き先の判定・一時ファイルからの置換と、raw IPC の枠（`[u32 LE 見出し長][見出しJSON][本体]`）を持ち、保存の権限は`desktop_auth.rs`の`authorize_project_save`（Admin）。試験は`project_file_tests.rs`・`desktop_auth/tests.rs`・`src-tauri/src/project_tests.rs`・`native/project-file.test.ts`・`project-files.svelte.test.ts`。

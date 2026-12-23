@@ -1,4 +1,9 @@
 import { validateOperatorFrame } from "./operator-frame";
+import {
+  expandScreenTemplates,
+  locateTemplateError,
+  type ScreenTemplate,
+} from "./screen-template";
 import { validateAlarms, type AlarmSettings } from "./alarms";
 import { validateAutomations, type Automation } from "./automations";
 import { validateConnections, type LineConnections } from "./connections";
@@ -529,6 +534,11 @@ export interface Screen {
   background: string;
   /** 画面直下の配管の交差のまたぎの形。無いときはまたがない。 */
   lineHops?: LineHopStyle;
+  /**
+   * 画面のひな形（#536）。この欄がある画面はページではなく、表の行ごとに展開して
+   * 表示する（`expandProject`）。仕様: docs/design/editor/screen-template.md
+   */
+  template?: ScreenTemplate;
   id: string;
   name: string;
   width: number;
@@ -667,7 +677,21 @@ export function parseProject(json: string): Project {
         ?.map((e) => `${e.instancePath || "/"} ${e.message}`)
         .join(" / "),
     );
-  const project = value;
+  // 画面のひな形（#536）を展開する。以降の検査は、展開後の画面に、`template` の欄を
+  // 外したひな形の画面を足した形（`check`）に当てる。返すのは保存した形。
+  const saved = value;
+  const expansion = expandScreenTemplates(saved);
+  if (expansion && !validate(expansion.runtime)) {
+    const error = validate.errors?.[0];
+    throw new Error(
+      locateTemplateError(
+        expansion.origins,
+        error?.instancePath ?? "",
+        error?.message ?? "",
+      ),
+    );
+  }
+  const project = expansion?.check ?? saved;
   if (
     "recordingPlan" in project &&
     !validateRecordingPlan(project.recordingPlan)
@@ -865,7 +889,7 @@ export function parseProject(json: string): Project {
   validateScreenTextDisplays(project);
   projectScreenReferences(project);
   validateConnections(project);
-  return project;
+  return saved;
 }
 export function serializeProject(project: Project): string {
   const json = JSON.stringify(project, null, 2) + "\n";
