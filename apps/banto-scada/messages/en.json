@@ -9,6 +9,7 @@
   "operator_print": "Print",
   "operator_printing": "Values and alarms are not updated until the print window is closed.",
   "operator_print_end": "End printing",
+  "operator_print_end_note": "Make sure the print window is closed before you press \"End printing\".",
   "operator_print_image_missing": "Some images could not be loaded. The diagram is incomplete.",
   "operator_print_failed": "The print window could not be opened.",
   "operator_exit": "Exit operator view (Esc)",

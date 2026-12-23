@@ -174,6 +174,9 @@ test("an asynchronous print keeps one frozen copy until it ends", async ({
   const frozen = await sheet(page).locator("[data-print-frame]").innerHTML();
   // 終わるまでは、バーからも画面切替ボタンからも次を始めない。
   await expect(print).toBeDisabled();
+  await expect(view(page).locator(".printing")).toHaveText(
+    /印刷の窓が閉じていることを確かめてから/,
+  );
   await navButton.click();
   await page.waitForTimeout(1500);
   expect(await prints(page)).toBe(1);

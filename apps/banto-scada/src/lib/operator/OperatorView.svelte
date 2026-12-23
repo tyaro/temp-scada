@@ -396,7 +396,9 @@
         >{m.operator_simulated({}, { locale })}</span
       >{/if}
     {#if printing}<span class="printing" role="status"
-        >{m.operator_printing({}, { locale })}</span
+        >{printPending
+          ? m.operator_print_end_note({}, { locale })
+          : m.operator_printing({}, { locale })}</span
       >{/if}
     {#if printPending}<button type="button" onclick={() => discardSheet?.()}
         >{m.operator_print_end({}, { locale })}</button
