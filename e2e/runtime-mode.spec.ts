@@ -1518,21 +1518,39 @@ test("the top bar follows the display language at once", async ({ page }) => {
   await expect(badge).toContainText("Hub: connected (tags: 3)");
   await expect(badge).toHaveAttribute("lang", "en");
   await expect(stream).toHaveText("Reading: receiving");
-  await expect(bar).toHaveAttribute("aria-label", "Runtime status");
-  // The alarm status and the alarm notice are not in the dictionary yet.
-  const texts = await bar.locator('[lang="en"]').evaluateAll((all) =>
-    all.map((e) => {
-      const shown = e.matches("summary") || !e.querySelector("[lang]");
-      return shown
-        ? `${(e as HTMLElement).innerText} ${e.getAttribute("title") ?? ""} ${e.getAttribute("aria-label") ?? ""}`
-        : "";
-    }),
+  await expect(
+    page.getByRole("banner", { name: "Runtime status", exact: true }),
+  ).toHaveAttribute("lang", "en");
+  // Each text of the bar and its windows, shown or not, is told in its own
+  // language: Japanese only where the element says so.
+  const texts = await bar.evaluate((header) =>
+    [header, ...header.querySelectorAll("*")].flatMap((e) =>
+      [
+        ...[...e.childNodes]
+          .filter((node) => node.nodeType === Node.TEXT_NODE)
+          .map((node) => node.textContent ?? ""),
+        e.getAttribute("title") ?? "",
+        e.getAttribute("aria-label") ?? "",
+      ]
+        .filter((text) => text.trim())
+        .map((text) => ({
+          text,
+          lang: e.closest("[lang]")?.getAttribute("lang"),
+        })),
+    ),
   );
-  expect(texts.length).toBeGreaterThan(8);
-  for (const text of texts) expect(text).not.toMatch(/[ぁ-んァ-ヶ一-龠]/);
+  const english = texts.filter(({ lang }) => lang === "en");
+  expect(english.length).toBeGreaterThan(15);
+  expect(english.filter(({ text }) => /[ぁ-んァ-ヶ一-龠]/.test(text))).toEqual(
+    [],
+  );
+  await expect(page.locator("[data-runtime-alarm-entry]")).toHaveAttribute(
+    "lang",
+    "ja",
+  );
   await expect(page.locator("[data-server-entry]")).toContainText("Server:");
-  await expect(page.locator("[data-runtime-tagout-entry]")).toContainText(
-    "Tags",
+  await expect(page.locator("[data-runtime-tagout-entry]")).toHaveText(
+    "Lockout tags: 0",
   );
   await expect(page.locator("[data-runtime-write-entry]")).toContainText(
     "Writes:",

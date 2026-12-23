@@ -141,31 +141,37 @@
       ><StatusBadge variant="warning" label={waitingText} /></span
     >{/if}</button
 >
-<ServerStatusWindow
-  {open}
-  {status}
-  {statusError}
-  {host}
-  {changes}
-  {settings}
-  {allowed}
-  onclose={() => (open = false)}
-  onrefresh={() => void refresh()}
-  focusFallback={() => {
-    const back = opener;
-    opener = null;
-    if (
-      back instanceof HTMLElement &&
-      back.isConnected &&
-      !back.closest("[inert]") &&
-      back.getClientRects().length
-    )
-      return back;
-    return entry;
-  }}
-/>
+<!-- The window is Japanese only, whatever the bar around it says. -->
+<div class="window" lang="ja">
+  <ServerStatusWindow
+    {open}
+    {status}
+    {statusError}
+    {host}
+    {changes}
+    {settings}
+    {allowed}
+    onclose={() => (open = false)}
+    onrefresh={() => void refresh()}
+    focusFallback={() => {
+      const back = opener;
+      opener = null;
+      if (
+        back instanceof HTMLElement &&
+        back.isConnected &&
+        !back.closest("[inert]") &&
+        back.getClientRects().length
+      )
+        return back;
+      return entry;
+    }}
+  />
+</div>
 
 <style>
+  .window {
+    display: contents;
+  }
   .server-entry {
     display: inline-flex;
     align-items: center;

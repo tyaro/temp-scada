@@ -68,17 +68,23 @@
     ><StatusBadge variant={badge.variant} label={badge.label} /></button
   >
 {/if}
-<AutomationWindow
-  {open}
-  {host}
-  {snapshot}
-  {allowed}
-  refresh={reader.ask}
-  onclose={() => (open = false)}
-  focusFallback={() => entry}
-/>
+<!-- The window is Japanese only, whatever the bar around it says. -->
+<div class="window" lang="ja">
+  <AutomationWindow
+    {open}
+    {host}
+    {snapshot}
+    {allowed}
+    refresh={reader.ask}
+    onclose={() => (open = false)}
+    focusFallback={() => entry}
+  />
+</div>
 
 <style>
+  .window {
+    display: contents;
+  }
   .automation-entry {
     display: inline-flex;
     align-items: center;

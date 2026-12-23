@@ -681,8 +681,14 @@
       </dl>
     </main>
   {:else}
-    <header class="runtime-bar" aria-label={m.bar_label({}, { locale })}>
-      <strong class="runtime-name" title={loaded.fileName}
+    <!-- The name of the bar is read in the display language. What is still
+    Japanese only in it (alarms, messages, the windows) says so itself. -->
+    <header
+      class="runtime-bar"
+      aria-label={m.bar_label({}, { locale })}
+      lang={locale}
+    >
+      <strong class="runtime-name" lang="ja" title={loaded.fileName}
         >{loaded.project.manifest.name || loaded.fileName}</strong
       >
       {#if !shared}
@@ -766,8 +772,11 @@
       >
       <!-- runtime_alarm_status はこの PC の暫定 Engine の適用状態だけを返す。 -->
       {#if alarmNotice && alarmSource !== "alarmServer" && !sharedProvisional}
-        <span class="runtime-alarm-notice" role="status" data-runtime-alarm
-          >{alarmNotice}</span
+        <span
+          class="runtime-alarm-notice"
+          lang="ja"
+          role="status"
+          data-runtime-alarm>{alarmNotice}</span
         >
       {/if}
       <button
@@ -776,6 +785,7 @@
         bind:this={alarmEntry}
         onclick={openAlarmList}
         title="アラーム一覧を開く"
+        lang="ja"
         data-runtime-alarm-entry
         ><StatusBadge
           variant={alarms.healthy ? "neutral" : "warning"}
@@ -789,7 +799,7 @@
         data-runtime-operation-history-entry
         lang={locale}>{m.runtime_operation_history({}, { locale })}</button
       >
-      {#if alarms.soundNotice}<span data-alarm-sound-fallback
+      {#if alarms.soundNotice}<span lang="ja" data-alarm-sound-fallback
           ><StatusBadge variant="warning" label={alarms.soundNotice} /></span
         >{/if}
       <button
@@ -842,7 +852,7 @@
         lang={locale}>{m.runtime_equipment_list({}, { locale })}</button
       >
       {#if message}
-        <span class="runtime-message" role="alert">{message}</span>
+        <span class="runtime-message" lang="ja" role="alert">{message}</span>
       {/if}
       <div class="runtime-auth">
         <AuthControls session={authSession} align="end" runtime {locale} />

@@ -153,7 +153,7 @@
       >{busy ? m.auth_busy({}, { locale }) : summary}</span
     >
   </summary>
-  <div class="auth-popover" class:align-end={align === "end"}>
+  <div class="auth-popover" class:align-end={align === "end"} lang="ja">
     {#if view.status === "loading"}
       <p role="status">認証の状態を確認しています…</p>
     {:else if view.status === "unavailable"}
