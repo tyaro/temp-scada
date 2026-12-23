@@ -969,6 +969,7 @@
     />
     <AlarmSettingsWindow
       open={alarmSettingsOpen}
+      {locale}
       feed={alarmFeed}
       snapshot={alarms.snapshot}
       soundImport={false}

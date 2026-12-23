@@ -2,11 +2,16 @@
   import { untrack } from "svelte";
   import { Modal } from "@banto/ui";
   import type { AlarmSnapshot } from "../alarm-mirror";
+  import * as m from "../paraglide/messages.js";
+  import type { DisplayLocale } from "../localization.svelte";
   import {
     ALARM_SETTINGS_DEFAULTS,
     ALARM_SETTINGS_RANGES,
+    ALARM_SETTINGS_READ_ONLY,
     alarmRetentionStatusText,
+    alarmSettingsFieldLabel,
     alarmSettingsForm,
+    alarmSettingsRangeText,
     alarmSettingsReasonText,
     alarmSettingsWarningText,
     alarmSoundFallbackText,
@@ -15,6 +20,7 @@
     validateAlarmSettingsForm,
     type AlarmSettingsField,
     type AlarmSettingsForm,
+    type AlarmSettingsUnit,
     type AlarmSettingsView,
   } from "../alarm-settings";
   import { ProjectFileError, type AlarmFeed } from "../project-file-service";
@@ -26,6 +32,7 @@
    */
   let {
     open,
+    locale = null,
     feed,
     snapshot,
     onclose,
@@ -34,6 +41,8 @@
     soundImport = true,
   }: {
     open: boolean;
+    /** 窓の言語（運転の言語）。Editor の入口から開いたときは null で日本語。 */
+    locale?: DisplayLocale | null;
     feed?: AlarmFeed;
     snapshot: AlarmSnapshot | null;
     onclose: () => void;
@@ -47,6 +56,9 @@
     soundImport?: boolean;
   } = $props();
 
+  const ui: DisplayLocale = $derived(locale ?? "ja");
+
+  // 結果と理由は種類（host の理由の code）で持ち、出すときに文にする。
   let view = $state.raw<AlarmSettingsView | null>(null);
   let loadIssue = $state<string | null>(null);
   let form = $state<AlarmSettingsForm>(
@@ -56,11 +68,11 @@
   let lockedReason = $state<string | null>(null);
   let busy = $state(false);
   let saveIssue = $state<string | null>(null);
-  let saveDone = $state<string | null>(null);
+  let saveDone = $state(false);
   let soundIssue = $state<string | null>(null);
-  let soundDone = $state<string | null>(null);
+  let soundDone = $state<"import" | "reset" | "test" | null>(null);
 
-  const validation = $derived(validateAlarmSettingsForm(form));
+  const validation = $derived(validateAlarmSettingsForm(form, ui));
   const errors = $derived<Partial<Record<AlarmSettingsField, string>>>(
     validation.ok ? {} : validation.errors,
   );
@@ -73,12 +85,11 @@
     return String(error);
   }
 
-  /** 拒否の理由を示す。権限によるものなら以後は読むだけにする。 */
+  /** 拒否の理由を返す。権限によるものなら以後は読むだけにする。 */
   function refused(error: unknown): string {
     const reason = reasonOf(error);
-    const text = alarmSettingsReasonText(reason);
-    if (isAlarmSettingsPermissionRefusal(reason)) lockedReason = text;
-    return text;
+    if (isAlarmSettingsPermissionRefusal(reason)) lockedReason = reason;
+    return reason;
   }
 
   function show(next: AlarmSettingsView) {
@@ -111,7 +122,7 @@
       if (current === generation) show(next);
     } catch (error) {
       if (current === generation) {
-        loadIssue = alarmSettingsReasonText(reasonOf(error));
+        loadIssue = reasonOf(error);
       }
     } finally {
       if (current === generation) busy = false;
@@ -129,13 +140,14 @@
       busy = false;
       view = null;
       loadIssue = null;
-      saveIssue = saveDone = soundIssue = soundDone = null;
+      saveIssue = soundIssue = soundDone = null;
+      saveDone = false;
       lockedReason =
         feed?.setAlarmSettings &&
         (!soundImport || feed.importAlarmSound) &&
         feed.resetAlarmSound
           ? null
-          : "この版では端末設定を変更できません。";
+          : ALARM_SETTINGS_READ_ONLY;
       void load();
     });
   });
@@ -146,13 +158,13 @@
     if (!write || !validation.ok || !canChange) return;
     const current = generation;
     busy = true;
-    saveIssue = saveDone = null;
+    saveIssue = null;
+    saveDone = false;
     try {
       const next = await write(validation.settings);
       if (current === generation) {
         show(next);
-        saveDone =
-          "保存しました。読み直しの値はすぐに使われ、保持の上限は次の整理から使われます。";
+        saveDone = true;
       }
     } catch (error) {
       if (current === generation) saveIssue = refused(error);
@@ -173,7 +185,7 @@
       if (action === "test") {
         await feed.testAlarmSound?.();
         if (current === generation) {
-          soundDone = "いまの設定の音を一度鳴らしました。";
+          soundDone = action;
         }
       } else {
         const next =
@@ -183,10 +195,7 @@
         if (next && current === generation) {
           // 音の変更では保持・読み直しの入力中の値を残す。
           view = next;
-          soundDone =
-            action === "import"
-              ? "音を取り込みました。"
-              : "既定のビープに戻しました。";
+          soundDone = action;
         }
       }
     } catch (error) {
@@ -201,11 +210,13 @@
 {#snippet field(
   name: AlarmSettingsField,
   label: string,
-  unit: string,
+  unit: AlarmSettingsUnit,
   hint: string,
 )}
   <label class="banto-field banto-field--stacked"
-    ><span class="banto-field-label">{label}（{unit}）</span><input
+    ><span class="banto-field-label"
+      >{alarmSettingsFieldLabel(label, unit, ui)}</span
+    ><input
       class="banto-field-control"
       {name}
       inputmode="numeric"
@@ -219,154 +230,230 @@
   >
 {/snippet}
 
-<Modal {open} title="警報の端末設定" width="640px" {onclose} {focusFallback}>
-  <form
-    class="alarm-settings"
-    aria-label="警報の端末設定"
-    data-alarm-settings
-    onsubmit={save}
-    oninput={() => (saveIssue = saveDone = null)}
+<div class="language" lang={ui}>
+  <Modal
+    {open}
+    title={m.alarm_settings_title({}, { locale: ui })}
+    width="640px"
+    messages={{ overlayClose: () => m.ui_overlay_close({}, { locale: ui }) }}
+    {onclose}
+    {focusFallback}
   >
-    <p class="lead">この端末だけの設定です（Project には保存しません）。</p>
-    {#if loadIssue}<p class="notice" role="alert">{loadIssue}</p>{/if}
-    {#if lockedReason}
-      <p class="notice" role="status" data-alarm-settings-locked>
-        {lockedReason} 値は読めますが変更できません。
-      </p>
-    {/if}
-    {#each view?.warnings ?? [] as warning (warning)}
-      <p class="notice" role="status" data-alarm-settings-warning>
-        {alarmSettingsWarningText(warning)}
-      </p>
-    {/each}
-
-    <fieldset>
-      <legend>履歴の保持</legend>
-      <div class="kinds" role="radiogroup" aria-label="保持の上限の種類">
-        <label
-          ><input
-            type="radio"
-            name="kind"
-            value="days"
-            bind:group={form.kind}
-            onchange={switchedKind}
-            disabled={!canChange}
-          /> 日数で残す</label
-        >
-        <label
-          ><input
-            type="radio"
-            name="kind"
-            value="count"
-            bind:group={form.kind}
-            onchange={switchedKind}
-            disabled={!canChange}
-          /> 件数で残す</label
-        >
-      </div>
-      <div class="fields">
-        {#if form.kind === "days"}
-          {@render field(
-            "days",
-            "保持の日数",
-            "日",
-            `${ALARM_SETTINGS_RANGES.days[0]}〜${ALARM_SETTINGS_RANGES.days[1].toLocaleString("ja-JP")} 日`,
+    <form
+      class="alarm-settings"
+      aria-label={m.alarm_settings_title({}, { locale: ui })}
+      data-alarm-settings
+      onsubmit={save}
+      oninput={() => {
+        saveIssue = null;
+        saveDone = false;
+      }}
+    >
+      <p class="lead">{m.alarm_settings_lead({}, { locale: ui })}</p>
+      {#if loadIssue}<p class="notice" role="alert">
+          {alarmSettingsReasonText(loadIssue, ui)}
+        </p>{/if}
+      {#if lockedReason}
+        <p class="notice" role="status" data-alarm-settings-locked>
+          {m.alarm_settings_locked(
+            { reason: alarmSettingsReasonText(lockedReason, ui) },
+            { locale: ui },
           )}
-        {:else}
-          {@render field("count", "保持の件数", "件", "10,000〜10,000,000 件")}
-        {/if}
-      </div>
-      <p role="status" data-alarm-retention-status>
-        {view ? alarmRetentionStatusText(view.retentionStatus) : "読込み中…"}
-      </p>
-      <p class="hint">
-        いま続いている警報のイベントは、期限を過ぎても消さずに残します。
-      </p>
-    </fieldset>
-
-    <fieldset>
-      <legend>値の読み直し</legend>
-      <div class="fields">
-        {@render field("intervalSec", "読み直しの周期", "秒", "2〜300 秒")}
-        {@render field("timeoutSec", "1 回の期限", "秒", "1 秒〜周期")}
-        {@render field(
-          "failureLimitSec",
-          "連続失敗の期限",
-          "秒",
-          "周期の 2 倍〜3,600 秒",
-        )}
-        {@render field(
-          "reconnectFailures",
-          "張り直しの連続失敗",
-          "回",
-          "1〜10 回",
-        )}
-      </div>
-      <p class="hint">
-        保存するとすぐに使われます（Engine の再起動は要りません）。
-      </p>
-    </fieldset>
-
-    <fieldset>
-      <legend>ブザーの音</legend>
-      <p role="status" data-alarm-sound>
-        いまの音: {view ? alarmSoundLabel(view.sound) : "読込み中…"}
-      </p>
-      {#if view?.soundFallback}
-        <p class="notice" role="status" data-alarm-sound-fallback>
-          {alarmSoundFallbackText(
-            view.soundFallback,
-          )}ため、既定のビープで鳴らしています。
         </p>
       {/if}
-      <p class="hint">
-        {#if soundImport}WAV（リニア PCM・8 / 16 ビット・モノラルかステレオ・1
-          MB と 5 秒まで）を取り込めます。{/if} 音の操作は「保存」を待たずにすぐ反映します。
-      </p>
-      <div class="actions sound">
-        {#if soundImport}
+      {#each view?.warnings ?? [] as warning (warning)}
+        <p class="notice" role="status" data-alarm-settings-warning>
+          {alarmSettingsWarningText(warning, ui)}
+        </p>
+      {/each}
+
+      <fieldset>
+        <legend>{m.alarm_settings_retention({}, { locale: ui })}</legend>
+        <div
+          class="kinds"
+          role="radiogroup"
+          aria-label={m.alarm_settings_retention_kind({}, { locale: ui })}
+        >
+          <label
+            ><input
+              type="radio"
+              name="kind"
+              value="days"
+              bind:group={form.kind}
+              onchange={switchedKind}
+              disabled={!canChange}
+            />
+            {m.alarm_settings_by_days({}, { locale: ui })}</label
+          >
+          <label
+            ><input
+              type="radio"
+              name="kind"
+              value="count"
+              bind:group={form.kind}
+              onchange={switchedKind}
+              disabled={!canChange}
+            />
+            {m.alarm_settings_by_count({}, { locale: ui })}</label
+          >
+        </div>
+        <div class="fields">
+          {#if form.kind === "days"}
+            {@render field(
+              "days",
+              m.alarm_settings_days({}, { locale: ui }),
+              "days",
+              alarmSettingsRangeText(ALARM_SETTINGS_RANGES.days, "days", ui),
+            )}
+          {:else}
+            {@render field(
+              "count",
+              m.alarm_settings_count({}, { locale: ui }),
+              "count",
+              alarmSettingsRangeText(ALARM_SETTINGS_RANGES.count, "count", ui),
+            )}
+          {/if}
+        </div>
+        <p role="status" data-alarm-retention-status>
+          {view
+            ? alarmRetentionStatusText(view.retentionStatus, ui)
+            : m.alarm_settings_loading({}, { locale: ui })}
+        </p>
+        <p class="hint">
+          {m.alarm_settings_active_kept({}, { locale: ui })}
+        </p>
+      </fieldset>
+
+      <fieldset>
+        <legend>{m.alarm_settings_reread({}, { locale: ui })}</legend>
+        <div class="fields">
+          {@render field(
+            "intervalSec",
+            m.alarm_settings_interval({}, { locale: ui }),
+            "seconds",
+            alarmSettingsRangeText(
+              ALARM_SETTINGS_RANGES.intervalSec,
+              "seconds",
+              ui,
+            ),
+          )}
+          {@render field(
+            "timeoutSec",
+            m.alarm_settings_timeout({}, { locale: ui }),
+            "seconds",
+            m.alarm_settings_timeout_hint({}, { locale: ui }),
+          )}
+          {@render field(
+            "failureLimitSec",
+            m.alarm_settings_failure_limit({}, { locale: ui }),
+            "seconds",
+            m.alarm_settings_failure_limit_hint({}, { locale: ui }),
+          )}
+          {@render field(
+            "reconnectFailures",
+            m.alarm_settings_reconnect({}, { locale: ui }),
+            "times",
+            alarmSettingsRangeText(
+              ALARM_SETTINGS_RANGES.reconnectFailures,
+              "times",
+              ui,
+            ),
+          )}
+        </div>
+        <p class="hint">
+          {m.alarm_settings_reread_note({}, { locale: ui })}
+        </p>
+      </fieldset>
+
+      <fieldset>
+        <legend>{m.alarm_settings_sound({}, { locale: ui })}</legend>
+        <p role="status" data-alarm-sound>
+          {m.alarm_settings_sound_now(
+            {},
+            { locale: ui },
+          )}{#if view}{#each alarmSoundLabel(view.sound, ui) as part}{#if part.recorded}<span
+                  lang="">{part.text}</span
+                >{:else}{part.text}{/if}{/each}{:else}{m.alarm_settings_loading(
+              {},
+              { locale: ui },
+            )}{/if}
+        </p>
+        {#if view?.soundFallback}
+          <p class="notice" role="status" data-alarm-sound-fallback>
+            {alarmSoundFallbackText(view.soundFallback, ui)}
+          </p>
+        {/if}
+        <p class="hint">
+          {#if soundImport}{m.alarm_settings_sound_import_note(
+              {},
+              { locale: ui },
+            )}{/if}
+          {m.alarm_settings_sound_note({}, { locale: ui })}
+        </p>
+        <div class="actions sound">
+          {#if soundImport}
+            <button
+              type="button"
+              disabled={!canChange}
+              onclick={() => soundAction("import")}
+              >{m.alarm_settings_sound_choose({}, { locale: ui })}</button
+            >
+          {/if}
           <button
             type="button"
-            disabled={!canChange}
-            onclick={() => soundAction("import")}>ファイルを選ぶ</button
+            disabled={!canChange || view?.sound.kind !== "custom"}
+            onclick={() => soundAction("reset")}
+            >{m.alarm_settings_sound_reset({}, { locale: ui })}</button
           >
+          <button
+            type="button"
+            disabled={!feed?.testAlarmSound || busy || ringing}
+            title={ringing
+              ? m.alarm_settings_sound_ringing({}, { locale: ui })
+              : undefined}
+            onclick={() => soundAction("test")}
+            >{m.alarm_settings_sound_test({}, { locale: ui })}</button
+          >
+        </div>
+        {#if ringing}
+          <p class="hint" data-alarm-sound-ringing>
+            {m.alarm_settings_sound_ringing({}, { locale: ui })}
+          </p>
         {/if}
-        <button
-          type="button"
-          disabled={!canChange || view?.sound.kind !== "custom"}
-          onclick={() => soundAction("reset")}>既定に戻す</button
+        {#if soundIssue}<p class="notice" role="alert">
+            {alarmSettingsReasonText(soundIssue, ui)}
+          </p>{/if}
+        {#if soundDone}<p role="status" data-alarm-sound-done>
+            {soundDone === "import"
+              ? m.alarm_settings_sound_imported({}, { locale: ui })
+              : soundDone === "reset"
+                ? m.alarm_settings_sound_was_reset({}, { locale: ui })
+                : m.alarm_settings_sound_tested({}, { locale: ui })}
+          </p>{/if}
+      </fieldset>
+
+      {#if saveIssue}<p class="notice" role="alert">
+          {alarmSettingsReasonText(saveIssue, ui)}
+        </p>{/if}
+      {#if saveDone}<p role="status" data-alarm-settings-saved>
+          {m.alarm_settings_saved({}, { locale: ui })}
+        </p>{/if}
+      <div class="actions">
+        <span class="hint"
+          >{m.alarm_settings_save_note({}, { locale: ui })}</span
         >
-        <button
-          type="button"
-          disabled={!feed?.testAlarmSound || busy || ringing}
-          title={ringing
-            ? "ブザーが鳴っている間は試しに鳴らせません"
-            : undefined}
-          onclick={() => soundAction("test")}>試しに鳴らす</button
+        <button type="submit" disabled={!canChange || !validation.ok}
+          >{m.alarm_settings_save({}, { locale: ui })}</button
         >
       </div>
-      {#if ringing}
-        <p class="hint" data-alarm-sound-ringing>
-          ブザーが鳴っている間は試しに鳴らせません。
-        </p>
-      {/if}
-      {#if soundIssue}<p class="notice" role="alert">{soundIssue}</p>{/if}
-      {#if soundDone}<p role="status" data-alarm-sound-done>{soundDone}</p>{/if}
-    </fieldset>
-
-    {#if saveIssue}<p class="notice" role="alert">{saveIssue}</p>{/if}
-    {#if saveDone}<p role="status" data-alarm-settings-saved>{saveDone}</p>{/if}
-    <div class="actions">
-      <span class="hint"
-        >「保存」は履歴の保持と値の読み直しをまとめて保存します。</span
-      >
-      <button type="submit" disabled={!canChange || !validation.ok}>保存</button
-      >
-    </div>
-  </form>
-</Modal>
+    </form>
+  </Modal>
+</div>
 
 <style>
+  .language {
+    display: contents;
+  }
   .alarm-settings {
     display: grid;
     gap: 0.75rem;

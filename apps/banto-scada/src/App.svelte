@@ -1283,7 +1283,13 @@
     runtimeWindows.openAlarmList();
   }
   const openAlarmList = () => openAlarmListIn(null);
-  const openAlarmSettings = runtimeWindows.openAlarmSettings;
+  /** 端末設定の窓は、一覧から開けば一覧と同じ言語、メニューからは日本語。 */
+  let alarmSettingsLocale = $state<typeof alarmListLocale>(null);
+  function openAlarmSettingsIn(locale: typeof alarmListLocale) {
+    alarmSettingsLocale = locale;
+    runtimeWindows.openAlarmSettings();
+  }
+  const openAlarmSettings = () => openAlarmSettingsIn(null);
   // 起動時の表示が運転表示なら、最初の描画の後に一度だけ開く。
   onMount(() => {
     if (startup?.view === "operator") openOperatorView();
@@ -4236,7 +4242,7 @@
     projectRevision={project.manifest.projectRevision}
     onclose={runtimeWindows.closeAlarmList}
     onrefresh={refreshAlarm}
-    onopensettings={openAlarmSettings}
+    onopensettings={() => openAlarmSettingsIn(alarmListLocale)}
     gate={projectFileService?.alarmGate ? provisionalGate : undefined}
     focusFallback={() => {
       const opener = runtimeWindows.takeAlarmListOpener();
@@ -4254,6 +4260,7 @@
   />
   <AlarmSettingsWindow
     open={runtimeWindows.alarmSettingsOpen}
+    locale={alarmSettingsLocale}
     feed={alarmFeed}
     snapshot={alarmSnapshot}
     onclose={runtimeWindows.closeAlarmSettings}

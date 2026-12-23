@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import sample from "../examples/process.project.json" with { type: "json" };
 import { fileCommand } from "./helpers/designer";
+import { japaneseIn } from "./helpers/japanese";
 import { openProject } from "./helpers/project-files";
 
 // 警報の端末設定の窓。仕様: docs/design/runtime/alarm-terminal-settings.md §2・§5・§7
@@ -259,6 +260,95 @@ test("the buzzer sound is imported, reset and tested on the spot, and the fallba
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(list).toBeVisible();
+});
+
+test("from the operator view the terminal settings are in its language, and from the menu in Japanese (#607)", async ({
+  page,
+}) => {
+  await mockAlarmEntry(page);
+  await openSample(page);
+  await mock(page, "setSnapshot(arg)", running("quiet"));
+  await mock(page, "setAlarmSettings(arg)", {
+    ...VIEW,
+    warnings: ["retentionKind", "retentionDays", "reread", "sound"],
+    sound: {
+      kind: "custom",
+      name: "警報音.wav",
+      size: 1024,
+      hash: "0".repeat(64),
+    },
+    soundFallback: "hashMismatch",
+  });
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  await page.getByLabel("表示言語").selectOption("en");
+  await page
+    .getByRole("button", { name: /^(アラーム一覧|Alarm list)$/ })
+    .last()
+    .click();
+  const list = page.getByRole("dialog", { name: "Alarm list", exact: true });
+  await list
+    .getByRole("button", { name: "Terminal settings", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Alarm terminal settings",
+    exact: true,
+  });
+  await expect(dialog.locator("[data-alarm-retention-status]")).toHaveText(
+    "Events now: 1,234, oldest event 2026/1/2 12:04:05",
+  );
+  // ファイルの名前だけは取り込んだまま（言語は示さない）。
+  await expect(dialog.locator("[data-alarm-sound]")).toHaveText(
+    "Current sound: imported file “警報音.wav”",
+  );
+  await expect(dialog.locator('[data-alarm-sound] [lang=""]')).toHaveText(
+    "警報音.wav",
+  );
+  await expect(dialog.locator("[data-alarm-settings-warning]")).toHaveCount(4);
+  expect(await japaneseIn(dialog)).toEqual([]);
+
+  const days = dialog.getByLabel("Days to keep (days)");
+  const save = dialog.getByRole("button", { name: "Save", exact: true });
+  await days.fill("0");
+  await expect(dialog).toContainText("Enter 1–3,650 days.");
+  await expect(save).toBeDisabled();
+  expect(await japaneseIn(dialog)).toEqual([]);
+  await days.fill("30");
+  await save.click();
+  await expect(dialog.locator("[data-alarm-settings-saved]")).toHaveText(
+    /^Saved\. /,
+  );
+  await dialog.getByRole("radio", { name: "Keep by number of events" }).check();
+  await expect(dialog.getByLabel("Events to keep (events)")).toHaveValue(
+    "1000000",
+  );
+  await dialog.getByRole("button", { name: "Test the sound" }).click();
+  await expect(dialog.locator("[data-alarm-sound-done]")).toHaveText(
+    "The current sound was played once.",
+  );
+  await mock(page, "nextSoundImport(arg)", { reason: "invalidSound:tooLong" });
+  await dialog.getByRole("button", { name: "Choose a file" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "This sound cannot be used (the sound is longer than 5 seconds).",
+  );
+  await mock(page, "refuseAlarmSettings(arg)", "forbidden");
+  await dialog.getByRole("button", { name: "Reset to default" }).click();
+  await expect(dialog.locator("[data-alarm-settings-locked]")).toHaveText(
+    "Only Admin can change the terminal settings. You can read the values but not change them.",
+  );
+  await mock(page, "setSnapshot(arg)", running("ringing"));
+  await expect(dialog.locator("[data-alarm-sound-ringing]")).toBeVisible();
+  expect(await japaneseIn(dialog)).toEqual([]);
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(list).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  await page.getByRole("button", { name: "Exit operator view (Esc)" }).click();
+  await openFromMenu(page);
+  await expect(
+    settings(page).getByRole("button", { name: "保存", exact: true }),
+  ).toBeVisible();
 });
 
 test("without permission the terminal settings can be read but not changed", async ({

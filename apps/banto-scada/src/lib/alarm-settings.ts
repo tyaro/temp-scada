@@ -109,16 +109,52 @@ export function parseSettingInteger(text: string): number | null {
   return Number.isSafeInteger(value) ? value : null;
 }
 
+/** 数の書き方（桁の区切り）は日本語と英語で同じ。 */
+const numberText = (value: number) => value.toLocaleString("ja-JP");
+
+export type AlarmSettingsUnit = keyof typeof UNITS;
+/** 欄の単位。英語は範囲の文にも使うので複数形。 */
+const UNITS = {
+  days: { ja: "日", en: "days" },
+  count: { ja: "件", en: "events" },
+  seconds: { ja: "秒", en: "seconds" },
+  times: { ja: "回", en: "times" },
+} as const;
+
+/** 欄の名前に単位を添える。 */
+export function alarmSettingsFieldLabel(
+  label: string,
+  unit: AlarmSettingsUnit,
+  locale: DisplayLocale = "ja",
+): string {
+  return locale === "en"
+    ? `${label} (${UNITS[unit].en})`
+    : `${label}（${UNITS[unit].ja}）`;
+}
+
+/** 範囲の文字（欄の下の案内と、範囲外の文の両方に使う）。 */
+export function alarmSettingsRangeText(
+  [min, max]: readonly [number, number],
+  unit: AlarmSettingsUnit,
+  locale: DisplayLocale = "ja",
+): string {
+  const between = locale === "en" ? "–" : "〜";
+  return `${numberText(min)}${between}${numberText(max)} ${UNITS[unit][locale]}`;
+}
+
+const integerText = (locale: DisplayLocale) =>
+  locale === "en" ? "Enter a whole number." : "整数を入れてください。";
+
 function range(
   value: number | null,
-  min: number,
-  max: number,
-  unit: string,
+  limits: readonly [number, number],
+  unit: AlarmSettingsUnit,
+  locale: DisplayLocale,
 ): string | null {
-  if (value === null) return "整数を入れてください。";
-  if (value < min || value > max)
-    return `${min.toLocaleString("ja-JP")}〜${max.toLocaleString("ja-JP")}${unit}で入れてください。`;
-  return null;
+  if (value === null) return integerText(locale);
+  if (value >= limits[0] && value <= limits[1]) return null;
+  const text = alarmSettingsRangeText(limits, unit, locale);
+  return locale === "en" ? `Enter ${text}.` : `${text}で入れてください。`;
 }
 
 export type AlarmSettingsValidation =
@@ -134,7 +170,9 @@ export type AlarmSettingsValidation =
  */
 export function validateAlarmSettingsForm(
   form: AlarmSettingsForm,
+  locale: DisplayLocale = "ja",
 ): AlarmSettingsValidation {
+  const en = locale === "en";
   const r = ALARM_SETTINGS_RANGES;
   const days = parseSettingInteger(form.days);
   const count = parseSettingInteger(form.count);
@@ -146,47 +184,46 @@ export function validateAlarmSettingsForm(
   const set = (field: AlarmSettingsField, message: string | null) => {
     if (message) errors[field] = message;
   };
-  set("days", range(days, r.days[0], r.days[1], " 日"));
-  set("count", range(count, r.count[0], r.count[1], " 件"));
-  const intervalError = range(
-    intervalSec,
-    r.intervalSec[0],
-    r.intervalSec[1],
-    " 秒",
-  );
+  set("days", range(days, r.days, "days", locale));
+  set("count", range(count, r.count, "count", locale));
+  const intervalError = range(intervalSec, r.intervalSec, "seconds", locale);
   set("intervalSec", intervalError);
   const interval = intervalError ? null : intervalSec;
-  if (timeoutSec === null) set("timeoutSec", "整数を入れてください。");
+  if (timeoutSec === null) set("timeoutSec", integerText(locale));
   else if (interval === null) {
-    if (timeoutSec < 1) set("timeoutSec", "1 秒以上で入れてください。");
+    if (timeoutSec < 1)
+      set(
+        "timeoutSec",
+        en ? "Enter 1 second or more." : "1 秒以上で入れてください。",
+      );
   } else
     set(
       "timeoutSec",
       timeoutSec < 1 || timeoutSec > interval
-        ? `1〜${interval} 秒（周期以下）で入れてください。`
+        ? en
+          ? `Enter 1–${interval} seconds (no longer than the interval).`
+          : `1〜${interval} 秒（周期以下）で入れてください。`
         : null,
     );
-  if (failureLimitSec === null)
-    set("failureLimitSec", "整数を入れてください。");
+  if (failureLimitSec === null) set("failureLimitSec", integerText(locale));
   else {
     const min = interval === null ? 4 : interval * 2;
     set(
       "failureLimitSec",
       failureLimitSec < min || failureLimitSec > r.failureLimitMaxSec
         ? interval === null
-          ? `${r.failureLimitMaxSec} 秒以下（周期の 2 倍以上）で入れてください。`
-          : `${min}〜${r.failureLimitMaxSec} 秒（周期の 2 倍以上）で入れてください。`
+          ? en
+            ? `Enter ${r.failureLimitMaxSec} seconds or less (at least twice the interval).`
+            : `${r.failureLimitMaxSec} 秒以下（周期の 2 倍以上）で入れてください。`
+          : en
+            ? `Enter ${min}–${r.failureLimitMaxSec} seconds (at least twice the interval).`
+            : `${min}〜${r.failureLimitMaxSec} 秒（周期の 2 倍以上）で入れてください。`
         : null,
     );
   }
   set(
     "reconnectFailures",
-    range(
-      reconnectFailures,
-      r.reconnectFailures[0],
-      r.reconnectFailures[1],
-      " 回",
-    ),
+    range(reconnectFailures, r.reconnectFailures, "times", locale),
   );
   if (Object.keys(errors).length) return { ok: false, errors };
   return {
@@ -214,69 +251,166 @@ export function isAlarmSettingsPermissionRefusal(reason: string): boolean {
   ].includes(reason);
 }
 
-const WAV_REJECTIONS: Record<string, string> = {
-  tooLarge: "ファイルが 1 MB を超えています",
-  notWav: "WAV ファイルではありません",
-  outOfBounds: "ファイルの中身が壊れています",
-  noFormat: "音の形式が書かれていません",
-  extensible: "拡張形式の WAV には対応していません",
-  compressed: "圧縮された WAV には対応していません（リニア PCM のみ）",
-  unsupportedBits: "対応していないビット数です（8・16 ビットのみ）",
-  unsupportedChannels:
-    "対応していないチャンネル数です（モノラル・ステレオのみ）",
-  malformed: "音の形式の値が食い違っています",
-  noData: "音のデータがありません",
-  tooLong: "音が 5 秒を超えています",
+type Text = Readonly<Record<DisplayLocale, string>>;
+
+const WAV_REJECTIONS: Readonly<Record<string, Text>> = {
+  tooLarge: {
+    ja: "ファイルが 1 MB を超えています",
+    en: "the file is larger than 1 MB",
+  },
+  notWav: {
+    ja: "WAV ファイルではありません",
+    en: "the file is not a WAV file",
+  },
+  outOfBounds: {
+    ja: "ファイルの中身が壊れています",
+    en: "the file is damaged",
+  },
+  noFormat: {
+    ja: "音の形式が書かれていません",
+    en: "the file does not say its sound format",
+  },
+  extensible: {
+    ja: "拡張形式の WAV には対応していません",
+    en: "extensible WAV files are not supported",
+  },
+  compressed: {
+    ja: "圧縮された WAV には対応していません（リニア PCM のみ）",
+    en: "compressed WAV files are not supported, only linear PCM",
+  },
+  unsupportedBits: {
+    ja: "対応していないビット数です（8・16 ビットのみ）",
+    en: "only 8 and 16 bits are supported",
+  },
+  unsupportedChannels: {
+    ja: "対応していないチャンネル数です（モノラル・ステレオのみ）",
+    en: "only mono and stereo are supported",
+  },
+  malformed: {
+    ja: "音の形式の値が食い違っています",
+    en: "the values of the sound format do not agree",
+  },
+  noData: { ja: "音のデータがありません", en: "the file has no sound data" },
+  tooLong: {
+    ja: "音が 5 秒を超えています",
+    en: "the sound is longer than 5 seconds",
+  },
 };
 
+const AUTH_UNKNOWN: Text = {
+  ja: "認証を確かめられないため端末設定を変更できません。",
+  en: "The terminal settings cannot be changed because the sign-in cannot be checked.",
+};
+const NO_ALARMS: Text = {
+  ja: "この端末では警報を利用できないため、端末設定を使えません。",
+  en: "The terminal settings cannot be used because alarms are not available on this terminal.",
+};
+
+/** 音も含めて変更の口が無い版で、画面が使う理由（host は返さない）。 */
+export const ALARM_SETTINGS_READ_ONLY = "readOnlyVersion";
+
+const REASONS: Readonly<Record<string, Text>> = {
+  [ALARM_SETTINGS_READ_ONLY]: {
+    ja: "この版では端末設定を変更できません。",
+    en: "The terminal settings cannot be changed in this version.",
+  },
+  unauthorized: {
+    ja: "端末設定の変更には Admin でのログインが必要です。",
+    en: "Sign in as Admin to change the terminal settings.",
+  },
+  forbidden: {
+    ja: "端末設定の変更は Admin だけが行えます。",
+    en: "Only Admin can change the terminal settings.",
+  },
+  auth_unavailable: AUTH_UNKNOWN,
+  auth_failed: AUTH_UNKNOWN,
+  auth_phase_unavailable: {
+    ja: "認証の切替中のため端末設定を変更できません。",
+    en: "The terminal settings cannot be changed while the sign-in method is being switched.",
+  },
+  invalidSettings: {
+    ja: "値が範囲外のため保存しませんでした。",
+    en: "Nothing was saved because a value is out of range.",
+  },
+  buzzerRinging: {
+    ja: "ブザーが鳴っている間は試しに鳴らせません。",
+    en: "The sound cannot be tested while the buzzer is sounding.",
+  },
+  soundUnreadable: {
+    ja: "選んだファイルを読めませんでした。",
+    en: "The chosen file could not be read.",
+  },
+  terminalUnavailable: {
+    ja: "この端末の設定ファイルを開けないため、端末設定を使えません。",
+    en: "The terminal settings cannot be used because the settings file of this terminal cannot be opened.",
+  },
+  alarmUnavailable: NO_ALARMS,
+  noDataDir: NO_ALARMS,
+};
+
+const own = (table: Readonly<Record<string, Text>>, key: string) =>
+  Object.hasOwn(table, key) ? table[key] : undefined;
+
 /** host の拒否の理由（`src-tauri/src/alarm.rs` の `reason` / `refusal`）の文字。 */
-export function alarmSettingsReasonText(reason: string): string {
+export function alarmSettingsReasonText(
+  reason: string,
+  locale: DisplayLocale = "ja",
+): string {
+  const en = locale === "en";
   if (reason.startsWith("invalidSound:")) {
-    const detail = WAV_REJECTIONS[reason.slice("invalidSound:".length)];
-    return `この音は使えません（${detail ?? reason}）。`;
+    const detail =
+      own(WAV_REJECTIONS, reason.slice("invalidSound:".length))?.[locale] ??
+      reason;
+    return en
+      ? `This sound cannot be used (${detail}).`
+      : `この音は使えません（${detail}）。`;
   }
-  switch (reason) {
-    case "unauthorized":
-      return "端末設定の変更には Admin でのログインが必要です。";
-    case "forbidden":
-      return "端末設定の変更は Admin だけが行えます。";
-    case "auth_unavailable":
-    case "auth_failed":
-      return "認証を確かめられないため端末設定を変更できません。";
-    case "auth_phase_unavailable":
-      return "認証の切替中のため端末設定を変更できません。";
-    case "invalidSettings":
-      return "値が範囲外のため保存しませんでした。";
-    case "buzzerRinging":
-      return "ブザーが鳴っている間は試しに鳴らせません。";
-    case "soundUnreadable":
-      return "選んだファイルを読めませんでした。";
-    case "terminalUnavailable":
-      return "この端末の設定ファイルを開けないため、端末設定を使えません。";
-    case "alarmUnavailable":
-    case "noDataDir":
-      return "この端末では警報を利用できないため、端末設定を使えません。";
-    default:
-      return `端末設定を扱えませんでした（${reason}）。`;
-  }
+  return (
+    own(REASONS, reason)?.[locale] ??
+    (en
+      ? `The terminal settings could not be handled (${reason}).`
+      : `端末設定を扱えませんでした（${reason}）。`)
+  );
 }
 
-/** いまの音の表示（既定のビープか、取り込んだファイルの名前）。 */
-export function alarmSoundLabel(sound: AlarmSoundSetting): string {
-  return sound.kind === "custom"
-    ? `取り込んだファイル「${sound.name}」`
-    : "既定のビープ";
+/**
+ * いまの音の表示（既定のビープか、取り込んだファイルの名前）。`recorded` はファイルの
+ * 名前で、言語は分からない。
+ */
+export function alarmSoundLabel(
+  sound: AlarmSoundSetting,
+  locale: DisplayLocale = "ja",
+): { readonly text: string; readonly recorded?: boolean }[] {
+  const en = locale === "en";
+  if (sound.kind !== "custom")
+    return [{ text: en ? "default beep" : "既定のビープ" }];
+  return [
+    { text: en ? "imported file “" : "取り込んだファイル「" },
+    { text: sound.name, recorded: true },
+    { text: en ? "”" : "」" },
+  ];
 }
 
-export function alarmSoundFallbackText(fallback: AlarmSoundFallback): string {
-  switch (fallback) {
-    case "fileUnreadable":
-      return "取り込んだファイルが無いか読めない";
-    case "hashMismatch":
-      return "取り込んだファイルが設定の内容と違う";
-    case "invalidWav":
-      return "取り込んだファイルが WAV の検査に通らない";
-  }
+const FALLBACKS: Readonly<Record<AlarmSoundFallback, Text>> = {
+  fileUnreadable: {
+    ja: "取り込んだファイルが無いか読めないため、既定のビープで鳴らしています。",
+    en: "The default beep is used because the imported file is missing or cannot be read.",
+  },
+  hashMismatch: {
+    ja: "取り込んだファイルが設定の内容と違うため、既定のビープで鳴らしています。",
+    en: "The default beep is used because the imported file differs from the settings.",
+  },
+  invalidWav: {
+    ja: "取り込んだファイルが WAV の検査に通らないため、既定のビープで鳴らしています。",
+    en: "The default beep is used because the imported file is not a WAV file that can be used.",
+  },
+};
+
+export function alarmSoundFallbackText(
+  fallback: AlarmSoundFallback,
+  locale: DisplayLocale = "ja",
+): string {
+  return FALLBACKS[fallback][locale];
 }
 
 /** §5: 代替のときにヘッダーと一覧の窓に示す文字。 */
@@ -287,38 +421,60 @@ export function alarmSoundFallbackNotice(
   return sound?.fallback ? m.alarm_sound_fallback({}, { locale }) : null;
 }
 
+const WARNINGS: Readonly<Record<AlarmSettingsWarning, Text>> = {
+  retentionKind: {
+    ja: "保持の上限の種類が不正だったため、既定（日数）に戻しました。",
+    en: "The way the history is limited was not valid and was reset to the default (days).",
+  },
+  retentionDays: {
+    ja: "保持の日数が範囲外だったため、既定値に戻しました。",
+    en: "The days to keep were out of range and were reset to the default.",
+  },
+  retentionCount: {
+    ja: "保持の件数が範囲外だったため、既定値に戻しました。",
+    en: "The number of events to keep was out of range and was reset to the default.",
+  },
+  reread: {
+    ja: "値の読み直しの設定が範囲外だったため、4 つとも既定値に戻しました。",
+    en: "The reread settings were out of range, so all four were reset to the defaults.",
+  },
+  sound: {
+    ja: "ブザーの音の設定が不正だったため、既定のビープに戻しました。",
+    en: "The buzzer sound setting was not valid and was reset to the default beep.",
+  },
+};
+
 /** 読込み時に既定値へ戻した組（§2）の文字。 */
 export function alarmSettingsWarningText(
   warning: AlarmSettingsWarning,
+  locale: DisplayLocale = "ja",
 ): string {
-  switch (warning) {
-    case "retentionKind":
-      return "保持の上限の種類が不正だったため、既定（日数）に戻しました。";
-    case "retentionDays":
-      return "保持の日数が範囲外だったため、既定値に戻しました。";
-    case "retentionCount":
-      return "保持の件数が範囲外だったため、既定値に戻しました。";
-    case "reread":
-      return "値の読み直しの設定が範囲外だったため、4 つとも既定値に戻しました。";
-    case "sound":
-      return "ブザーの音の設定が不正だったため、既定のビープに戻しました。";
-  }
+  return WARNINGS[warning][locale];
 }
 
-/** 保持の現況の文字。 */
+/** 保持の現況の文字。日時は、月と日を取り違えない年からの並びを両方の言語で使う。 */
 export function alarmRetentionStatusText(
   status: AlarmSettingsView["retentionStatus"],
+  locale: DisplayLocale = "ja",
   timeZone?: string,
 ): string {
+  const en = locale === "en";
   if (!status)
-    return "監視中の Project が無いか、履歴を読めないため、現況を示せません。";
-  const count = `いまのイベント ${status.eventCount.toLocaleString("ja-JP")} 件`;
+    return en
+      ? "The current state cannot be shown because no Project is monitored or the history cannot be read."
+      : "監視中の Project が無いか、履歴を読めないため、現況を示せません。";
+  const events = numberText(status.eventCount);
+  const count = en ? `Events now: ${events}` : `いまのイベント ${events} 件`;
   if (status.oldestAtMs === null)
-    return `${count}（消す対象のイベントはありません）`;
+    return en
+      ? `${count} (none that can be deleted)`
+      : `${count}（消す対象のイベントはありません）`;
   const oldest = new Date(status.oldestAtMs).toLocaleString("ja-JP", {
     timeZone,
   });
-  return `${count}・いちばん古いイベント ${oldest}`;
+  return en
+    ? `${count}, oldest event ${oldest}`
+    : `${count}・いちばん古いイベント ${oldest}`;
 }
 
 /**

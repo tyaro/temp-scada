@@ -2006,6 +2006,30 @@ test("the operator view opens the same alarm list and the terminal settings have
   expect(used).toContain("alarm_settings_get");
   expect(used).not.toContain("alarm_sound_import");
   expect(used).not.toContain("alarm_apply");
+
+  // 運転の言語が英語なら、端末設定の窓も英語（#607）。
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.getByLabel("表示言語", { exact: true }).selectOption("en");
+  await page
+    .getByRole("region", { name: "Operator view" })
+    .getByRole("button", { name: /^(アラーム一覧|Alarm list)$/ })
+    .first()
+    .click();
+  await page
+    .getByRole("dialog", { name: "Alarm list", exact: true })
+    .getByRole("button", { name: "Terminal settings", exact: true })
+    .click();
+  const english = page.getByRole("dialog", {
+    name: "Alarm terminal settings",
+    exact: true,
+  });
+  await expect(english.locator("[data-alarm-sound]")).toHaveText(
+    "Current sound: default beep",
+  );
+  expect(await japaneseIn(english)).toEqual([]);
 });
 
 test("the top bar opens the history trend window over runtime_history_context", async ({
