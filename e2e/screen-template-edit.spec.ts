@@ -174,3 +174,67 @@ test("a used row is not removed and the reason is shown", async ({ page }) => {
   await page.getByRole("button", { name: "編集", exact: true }).click();
   await expect(rows(page)).toHaveCount(3);
 });
+
+test("the canvas shows the chosen row while the template is edited", async ({
+  page,
+}, testInfo) => {
+  await openEditor(page, sample);
+  await screenRow(page, template.id).click();
+  const canvas = page.locator(".canvas-workspace");
+  const text = (value: string) =>
+    canvas.locator("text", { hasText: value }).first();
+  const select = page.getByLabel("表示する行");
+  await expect(select).toHaveValue("");
+  await expect(text("{name} 運転")).toBeVisible();
+
+  // 一覧のページを選ぶと、ひな形がその行の値で開く。
+  const pages = page.locator(".project-sidebar [data-template-page]");
+  await expect(pages).toHaveText([
+    "分析装置 1号機",
+    "分析装置 2号機",
+    "分析装置 3号機",
+  ]);
+  await pages.nth(1).click();
+  await expect(select).toHaveValue(template.template!.instances[1].id);
+  await expect(pages.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(text("2号機 運転")).toBeVisible();
+
+  // 画面名の欄はひな形のまま。欄の下に、この行での結果が出る（未適用の文字も）。
+  const form = page.locator('form[data-editor-form="screen"]');
+  const name = form.locator('input[name="name"]');
+  await expect(name).toHaveValue("分析装置 {name}");
+  const result = form.locator("[data-template-result]").first();
+  await expect(result).toHaveText("この行では: 分析装置 2号機");
+  await name.fill("装置 {nam}");
+  await expect(result).toHaveText("引数「nam」は宣言にありません");
+  await name.fill("装置 {name}");
+  await expect(result).toHaveText("この行では: 装置 2号機");
+  await name.press("Enter");
+  await expect(pages.nth(2)).toHaveText("装置 3号機");
+
+  // 行を表示したまま動かしても、変わるのはひな形で、{名前} は残る。
+  const object = template.objects.find((o) => o.shape.type === "text")!;
+  await canvas.locator(`[data-object-id="${object.id}"]`).first().click();
+  const x = page.locator('#designer-inspector-panel input[name="x"]');
+  await x.fill("77");
+  await x.press("Enter");
+  await page.screenshot({ path: testInfo.outputPath("template-row.png") });
+  await select.selectOption({ label: "引数のまま" });
+  await expect(text("{name} 運転")).toBeVisible();
+  await expect(x).toHaveValue("77");
+
+  // 表示プレビューでも行を選べる。
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  await select.selectOption({ label: "3: 装置 3号機" });
+  await expect(text("3号機 運転")).toBeVisible();
+  // プレビューのボタンで別のページへ移ると、その行で開く。
+  await screenRow(page, sample.screens[0].id).click();
+  await expect(select).toHaveCount(0);
+  await canvas
+    .locator(`[data-object-id="${button.id}"] [data-nav-button]`)
+    .click();
+  await expect(select).toHaveValue(template.template!.instances[0].id);
+  await expect(text("1号機 運転")).toBeVisible();
+});

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import TemplateResult from "./TemplateResult.svelte";
   import { isRearrangingBlur } from "./dock-focus";
   import { isAreaShape, type ScreenObject } from "../project";
   import { shapeLabelFormValues } from "./forms/shape-label";
@@ -90,6 +91,7 @@
         wrap="off"
         onkeydown={textAreaKey}></textarea></label
     >
+    <TemplateResult />
     <label class="banto-field banto-field--stacked"
       ><span class="banto-field-label"
         >図形の文言の訳（{translationLanguage}）</span
@@ -104,6 +106,7 @@
         maxlength="1000"
         onkeydown={textAreaKey}></textarea></label
     >
+    <TemplateResult locale={translationLanguage === "日本語" ? "ja" : "en"} />
     {#if stateLabel}<p id="shape-label-translation-note">
         運転表示にはタグの状態文言を表示します。「文字の状態表示」で設定してください。静的な文言の訳は保持されます。
       </p>{/if}

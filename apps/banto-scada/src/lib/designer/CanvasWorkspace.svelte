@@ -68,6 +68,7 @@
     onnavigate,
     buzzerAvailable = false,
     screens = [],
+    currentScreenId,
     equipmentContext,
     readings,
     images,
@@ -124,6 +125,8 @@
     /** ブザー停止を送れる（警報の host がある）。 */
     buzzerAvailable?: boolean;
     screens?: Screen[];
+    /** 画面切替ボタンが「表示中の画面」とみなす id（ひな形の行のページ）。 */
+    currentScreenId?: string;
     equipmentContext?: EquipmentContext;
     readings?: TagReadings;
     images?: ReadonlyMap<
@@ -1168,6 +1171,7 @@
             {screen}
             {symbols}
             {screens}
+            {currentScreenId}
             {images}
             {editable}
             blinkStill={editable}

@@ -257,6 +257,32 @@ function substituteScreen(screen: Screen, title: string, lookup: Lookup): void {
   );
 }
 
+/** 行の値を引く。訳は、無い名前だけ元の値を使う。 */
+export function templateRowLookup(row: ScreenTemplateInstance): Lookup {
+  return (name, locale) => {
+    const translated =
+      locale === undefined
+        ? undefined
+        : row.valueTranslations?.[locale as ProjectLocale];
+    if (translated && Object.hasOwn(translated, name)) return translated[name];
+    return Object.hasOwn(row.values, name) ? row.values[name] : undefined;
+  };
+}
+
+/**
+ * Designer のキャンバスに出す、行の値を当てたひな形の画面。編集の操作がひな形に
+ * 届くように、画面と部品の id はひな形のまま（展開したページの id にはしない）。
+ */
+export function templateRowScreen(
+  screen: Screen,
+  row: ScreenTemplateInstance,
+): Screen {
+  const shown = structuredClone(screen);
+  delete shown.template;
+  substituteScreen(shown, screen.name, templateRowLookup(row));
+  return shown;
+}
+
 /** 展開後の画面の上限（schema の `screens` の `maxItems`）。 */
 const MAX_SCREENS = 100;
 
@@ -352,15 +378,7 @@ export function expandScreenTemplates(
         );
       const page = structuredClone(plain);
       renewIds(page, row.id);
-      substituteScreen(page, title, (name, locale) => {
-        const translated =
-          locale === undefined
-            ? undefined
-            : row.valueTranslations?.[locale as ProjectLocale];
-        if (translated && Object.hasOwn(translated, name))
-          return translated[name];
-        return Object.hasOwn(row.values, name) ? row.values[name] : undefined;
-      });
+      substituteScreen(page, title, templateRowLookup(row));
       runtime.push(page);
       check.push(page);
       origins.push({ title, row: number });

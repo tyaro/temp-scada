@@ -14,6 +14,7 @@
   import GroupInspector from "./GroupInspector.svelte";
   import { selectedGroup, groupFor } from "../geometric-groups";
   import { screenViewOptions } from "../screen-references";
+  import TemplateResult from "./TemplateResult.svelte";
   import { placementLabel } from "../placement-label";
   import ImageFitSettings from "./ImageFitSettings.svelte";
   import ConnectionSettings from "./ConnectionSettings.svelte";
@@ -1275,6 +1276,7 @@
                     oncompositionend={compositionEnd}
                     onkeydown={textAreaKey}></textarea></label
                 >
+                <TemplateResult />
                 <label class="full-width banto-field banto-field--stacked"
                   ><span class="banto-field-label"
                     >テキストの訳（{project.localization?.defaultLocale === "en"
@@ -1293,6 +1295,11 @@
                     oncompositionend={compositionEnd}
                     onkeydown={textAreaKey}></textarea></label
                 >
+                <TemplateResult
+                  locale={project.localization?.defaultLocale === "en"
+                    ? "ja"
+                    : "en"}
+                />
                 {#if translationNote}<p id="static-text-translation-note">
                     {translationNote} 静的な文言の訳は保持されます。
                   </p>{/if}
@@ -1351,6 +1358,7 @@
                       onclick={openTagPicker}>…</button
                     >
                   </div>
+                  <TemplateResult />
                   <p class="full-width tag-note">
                     {catalogSelection.notice}
                   </p>
@@ -1440,6 +1448,7 @@
                       onclick={openTagPicker}>…</button
                     >
                   </div>
+                  <TemplateResult />
                   <p class="full-width tag-note">
                     {catalogSelection.notice}
                   </p>
@@ -1575,6 +1584,7 @@
                     oncompositionend={compositionEnd}
                     onkeydown={tableAreaKey}></textarea></label
                 >
+                <TemplateResult />
                 <label class="banto-field banto-field--stacked"
                   ><span class="banto-field-label">列幅の比</span><input
                     class="banto-field-control"
@@ -1660,6 +1670,7 @@
                       placeholder="空欄は固定の文字（例: PLC01.Tank01.Level）"
                       onkeydown={tableAreaKey}></textarea></label
                   >
+                  <TemplateResult />
                   <label class="full-width banto-field banto-field--stacked"
                     ><span class="banto-field-label">セルの書式</span><textarea
                       class="banto-field-control table-grid-input"
@@ -1879,6 +1890,7 @@
                     maxlength="200"
                   /></label
                 >
+                <TemplateResult />
                 <label class="banto-field banto-field--stacked"
                   ><span class="banto-field-label">文字サイズ</span><input
                     class="banto-field-control"

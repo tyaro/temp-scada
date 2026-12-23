@@ -7,7 +7,8 @@ import { copyObjectSnapshot } from "../clipboard";
 import { templateTranslationLocale } from "../designer/forms/screen-template-form";
 import { parseProject, type Project } from "../project";
 import { screenViewOptions } from "../screen-references";
-import { expandProject } from "../screen-template";
+import { expandProject, templateRowScreen } from "../screen-template";
+import { templateFieldResult } from "../designer/template-row";
 
 const load = (value: unknown) => parseProject(JSON.stringify(value));
 const run = (project: Project, ...commands: EditCommand[]) =>
@@ -290,4 +291,47 @@ it("行のページは埋め込めて、使っている間は消せない", () =
   const view = viewed.screens.at(-1)!.objects[0];
   const copied = copyObjectSnapshot(viewed, owner, [view.id], "test");
   expect(copied.project.screens[1].id).toBe(rows[0].id);
+});
+
+describe("表示する行", () => {
+  it("行の値を当てても、画面と部品の id はひな形のまま", () => {
+    const shown = templateRowScreen(template, rows[1]);
+    const page = expandProject(base).screens.find((s) => s.id === rows[1].id)!;
+    expect(shown.id).toBe(screenId);
+    expect(shown.template).toBeUndefined();
+    expect(shown.name).toBe(page.name);
+    expect(shown.objects.map((o) => o.id)).toEqual(
+      template.objects.map((o) => o.id),
+    );
+    // 中身（文字・タグ）は、運転表示のページと同じ。
+    const content = (objects: typeof shown.objects) =>
+      objects.map(({ shape }) => ("binding" in shape ? shape.binding : null));
+    expect(content(shown.objects)).toEqual(content(page.objects));
+    // 元の画面は変えない。
+    expect(template.name).toContain("{name}");
+  });
+  const definition = {
+    parameters: [{ name: "p" }],
+    instances: [],
+  };
+  const row = {
+    id: "r",
+    values: { p: "A1" },
+    valueTranslations: { en: { p: "Unit A1" } },
+  };
+  it.each([
+    ["{p}.PV", row, undefined, { text: "A1.PV" }],
+    ["{p} {{x}}", row, "en", { text: "Unit A1 {x}" }],
+    ["固定", row, undefined, null],
+    ["{p}.PV", undefined, undefined, null],
+    ["{q}", undefined, undefined, { error: "引数「q」は宣言にありません" }],
+    ["{p", row, undefined, { error: expect.stringContaining("対応") }],
+  ])("欄の結果: %s", (text, shown, locale, expected) => {
+    expect(templateFieldResult(text, definition, shown, locale)).toEqual(
+      expected,
+    );
+  });
+  it("ひな形でない画面では何も出さない", () => {
+    expect(templateFieldResult("{q", undefined, undefined)).toBeNull();
+  });
 });

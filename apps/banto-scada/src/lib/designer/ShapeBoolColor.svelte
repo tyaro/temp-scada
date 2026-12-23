@@ -1,4 +1,5 @@
 <script lang="ts">
+  import TemplateResult from "./TemplateResult.svelte";
   import { tick } from "svelte";
   import { isAreaShape, type BoolColor, type ScreenObject } from "../project";
   import { supportsStateColor } from "../state-color";
@@ -117,6 +118,7 @@
         onclick={() => tagInput && onpicktag(tagInput)}>…</button
       >
     </div>
+    <TemplateResult />
     <p class="note">{catalogNotice}</p>
     <BoolDisplayFields texts={false} modeLabel="タグの色を使う" />
     {#if area}

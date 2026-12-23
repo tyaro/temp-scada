@@ -15,6 +15,8 @@
     editingDefinition,
     editBlocked,
     screenId,
+    templateRowId,
+    pageNames,
     contextKey,
     referenceCount,
     images,
@@ -40,6 +42,10 @@
     editingDefinition: boolean;
     editBlocked: boolean;
     screenId: string;
+    /** ひな形の画面で表示している行（ページ）。 */
+    templateRowId: string | null;
+    /** 行のページの id → 置き換えた後の名前。 */
+    pageNames: ReadonlyMap<string, string>;
     /** 画面一覧の ⋮ と SymbolLibrary で共有する文脈キー */
     contextKey: string;
     referenceCount: number;
@@ -82,7 +88,9 @@
           class="screen-row"
           data-screen-id={item.id}
           class:active={!editingDefinition && screenId === item.id}
-          aria-pressed={!editingDefinition && screenId === item.id}
+          aria-pressed={!editingDefinition &&
+            screenId === item.id &&
+            !(item.template && templateRowId)}
           onclick={() => onopenscreen(item.id)}
           ><svg
             class="screen-icon"
@@ -107,6 +115,19 @@
           items={screenContextItems(item.id)}>{@render row()}</ContextActions
         >
       {:else}{@render row()}{/if}
+      {#each item.template?.instances ?? [] as page (page.id)}
+        {@const shown =
+          !editingDefinition &&
+          screenId === item.id &&
+          templateRowId === page.id}
+        <button
+          class="screen-row template-page"
+          class:active={shown}
+          data-template-page={page.id}
+          aria-pressed={shown}
+          onclick={() => onopenscreen(page.id)}>{pageNames.get(page.id)}</button
+        >
+      {/each}
     {/each}
   </nav>
 </TreeSection>
@@ -266,6 +287,11 @@
     border-radius: 3px;
     background: transparent;
     color: var(--banto-text);
+  }
+  .template-page {
+    padding-left: 38px;
+    text-align: left;
+    font-size: 12px;
   }
   .template-mark {
     padding-left: 24px;
