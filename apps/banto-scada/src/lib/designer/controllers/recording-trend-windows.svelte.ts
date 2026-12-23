@@ -1,6 +1,7 @@
 import type { EditCommand } from "../../editor";
 import { trendObjectDefinitionId } from "../../history/workspace-model";
 import type { Project } from "../../project";
+import { expandProject } from "../../screen-template";
 import type { DesiredRecordingPlan } from "../../recording-plan";
 import type { TrendDefinition } from "../../trend-definitions";
 
@@ -196,11 +197,16 @@ export function createRecordingTrendWindowsController(
         return;
       // Resolve against the current Project after any pending form was applied.
       const project = host.project;
-      const definitionId = trendObjectDefinitionId(
-        project,
-        sourceScreenId,
-        objectId,
-      );
+      // 運転表示は画面のひな形（#536）の行ごとのページを出すので、ページの画面・
+      // 配置の id でも引けるよう、展開後の画面からも探す。持ち主の照合に使う
+      // `project` は保存した形のまま。
+      const definitionId =
+        trendObjectDefinitionId(project, sourceScreenId, objectId) ??
+        trendObjectDefinitionId(
+          expandProject(project),
+          sourceScreenId,
+          objectId,
+        );
       if (!definitionId) return;
       host.stopPlacement();
       historySvgOpener =

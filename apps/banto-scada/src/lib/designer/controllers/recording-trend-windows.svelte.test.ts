@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { EditCommand } from "../../editor";
 import type { Project } from "../../project";
+import { deriveTemplateId } from "../../screen-template";
 import {
   createRecordingTrendWindowsController,
   type RecordingTrendWindowsHost,
@@ -120,5 +121,35 @@ describe("recording / trend windows controller", () => {
     windows.openHistory();
     windows.openTrendDefinitions();
     expect(windows.trendRequest).toBeNull();
+  });
+
+  it("画面のひな形の行のページのトレンドから履歴を開く", () => {
+    const { windows, state, calls } = setup({ mode: "preview" });
+    const row = "019c0536-0000-7000-8000-000000000101";
+    const object = "019c0536-0000-7000-8000-000000000041";
+    state.project = {
+      trends: [{ id: "trend-1" }],
+      screens: [
+        {
+          id: "019c0536-0000-7000-8000-000000000003",
+          name: "分析装置",
+          folders: [],
+          groups: [],
+          objects: [
+            { id: object, shape: { type: "trend", trendId: "trend-1" } },
+          ],
+          template: { parameters: [], instances: [{ id: row, values: {} }] },
+        },
+      ],
+    } as unknown as Project;
+    // 開いた要素（フォーカスの戻り先）を控える処理が DOM を読む。
+    vi.stubGlobal("document", { activeElement: null });
+    vi.stubGlobal("SVGElement", class {});
+    // 運転表示は、行の id の画面と、行から決まる配置の id で呼ぶ。
+    windows.openTrendHistory(row, deriveTemplateId(row, object));
+    expect(calls).toEqual(["stopPlacement"]);
+    expect(windows.historyOpen).toBe(true);
+    // ページに無い配置は開かない。
+    vi.unstubAllGlobals();
   });
 });
