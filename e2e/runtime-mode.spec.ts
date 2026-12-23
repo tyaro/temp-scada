@@ -1382,9 +1382,8 @@ test("the authentication popover at the right of the bar stays inside the window
   expect(box!.x + box!.width).toBeLessThanOrEqual(width);
 });
 
-test("a key revoked while Runtime reads drops the Hub badge and asks for Editor", async ({
-  page,
-}) => {
+/** Runtime reading from the mock Hub, and the frames of a read that lost it. */
+async function openReading(page: Page) {
   await mockRuntimeHost(page);
   await page.goto("/runtime.html");
   await expect
@@ -1433,6 +1432,43 @@ test("a key revoked while Runtime reads drops the Hub badge and asks for Editor"
   await send(good);
   await expect(stream).toHaveText("読取: 受信中");
   await expect(badge).toContainText("Hub 接続中（3 件）");
+  return { good, without, send, badge, message, stream };
+}
+
+test("the Hub badge warns while the Hub is down and comes back by itself", async ({
+  page,
+}) => {
+  const { good, without, send, badge, message, stream } =
+    await openReading(page);
+
+  await send(without("reconnecting", "hub_unreachable"));
+  await expect(stream).toHaveText("読取: server から Hub に届きません");
+  await expect(badge).toHaveText("Hub 再接続中");
+  await expect(badge).toHaveAttribute(
+    "title",
+    "Hub に届きません。自動でつなぎ直しています",
+  );
+  // It connects again by itself: nothing asks for a press or for Editor.
+  await expect(message).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "再接続", exact: true }),
+  ).toHaveCount(0);
+
+  // A try is not a connection yet.
+  await send(without("handshaking", null));
+  await expect(stream).toHaveText("読取: 接続中");
+  await expect(badge).toHaveText("Hub 再接続中");
+
+  await send({ ...good, sdkGeneration: 2 });
+  await expect(stream).toHaveText("読取: 受信中");
+  await expect(badge).toContainText("Hub 接続中（3 件）");
+});
+
+test("a key revoked while Runtime reads drops the Hub badge and asks for Editor", async ({
+  page,
+}) => {
+  const { good, without, send, badge, message, stream } =
+    await openReading(page);
 
   await send(without("reconnecting", "hub_key_invalid"));
   await expect(stream).toHaveText(
