@@ -4,7 +4,9 @@
   import AlarmServerLogin from "./AlarmServerLogin.svelte";
   import ProvisionalGateNotice from "../ProvisionalGateNotice.svelte";
   import type { ProvisionalGateState } from "../provisional-gate-state.svelte";
-  import { SHARED_PROVISIONAL_TEXT } from "../provisional-gate";
+  import { GATE_TEXTS } from "../provisional-gate";
+  import { silenceNoteText, type SilenceNote } from "./silence";
+  import * as m from "../paraglide/messages.js";
   import { trackAlarmSession } from "./alarm-session-view.svelte";
   import type { AlarmSnapshot } from "../alarm-mirror";
   import type { DisplayLocale } from "../localization.svelte";
@@ -20,11 +22,13 @@
     alarmHistoryRow,
     alarmListCurrent,
     alarmMissedText,
-    CHANGED_WHILE_UNAVAILABLE,
+    alarmEventKindText,
+    alarmHistoryIssueText,
+    type AlarmHistoryContext,
+    type AlarmHistoryIssue,
     type AlarmHistoryReplaced,
     alarmRowSelected,
     type AlarmAckSelection,
-    type AlarmHistoryRow,
     type AlarmListFilter,
     type AlarmListRow,
   } from "../alarm-list";
@@ -35,6 +39,7 @@
   import {
     ProjectFileError,
     type AlarmAckResult,
+    type AlarmEventRead,
     type AlarmFeed,
   } from "../project-file-service";
   import {
@@ -87,7 +92,7 @@
     onopensettings?: () => void;
     onstopbuzzer: (
       session: import("../alarm-server-session").AlarmServerSession | null,
-    ) => Promise<string | null>;
+    ) => Promise<SilenceNote | null>;
     /** この端末の暫定 Engine の扱いと「確かめ直す」（#480 P6b-5b）。 */
     gate?: ProvisionalGateState;
     /**
@@ -98,15 +103,27 @@
     allowScadaAck?: boolean;
     ackGeneration?: number;
     /**
-     * 「現在」の警報の名前とメッセージの言語（#607 L5b-2）。null なら原文。
+     * 窓の言語（#607）。null なら、「現在」の警報の名前とメッセージは原文、ほかの文は
+     * 日本語。
      * 履歴はいつも原文（docs/design/runtime/alarm-translation.md §5.4）。
      */
     locale?: DisplayLocale | null;
     /** Project の原文の言語。 */
     originalLocale?: DisplayLocale;
   } = $props();
-  const settingsReason = $derived(alarmSettingsEntryReason(feed));
-  const soundNotice = $derived(alarmSoundFallbackNotice(snapshot?.buzzerSound));
+  /** Project の原文の言語。開いている Project と違えば分からない（空）。 */
+  const originalLangOf = (id: string | null | undefined) =>
+    id === projectId ? originalLocale : ("" as const);
+  /** 「現在」の原文の言語。文は適用中の定義のもの。 */
+  const currentLang = $derived(originalLangOf(snapshot?.applied?.projectId));
+  /** 名前の欄の id（選択欄の読み上げ名から引く。空白を含めない）。 */
+  const nameId = (id: string) => `alarm-list-name-${encodeURIComponent(id)}`;
+  /** 固定の文の言語。 */
+  const ui = $derived<DisplayLocale>(locale ?? "ja");
+  const settingsReason = $derived(alarmSettingsEntryReason(feed, ui));
+  const soundNotice = $derived(
+    alarmSoundFallbackNotice(snapshot?.buzzerSound, ui),
+  );
 
   let tab = $state<"current" | "history">("current");
   let filter = $state<AlarmListFilter>("all");
@@ -117,10 +134,15 @@
   let results = $state.raw<
     ReadonlyMap<
       string,
-      { name: string; kind: AlarmAckResult["result"]["kind"]; text: string }
+      {
+        name: string;
+        nameLang: DisplayLocale | "";
+        result: AlarmAckResult["result"];
+      }
     >
   >(new Map());
-  let ackIssue = $state<string | null>(null);
+  /** 要求ごと断られた ACK の理由。`server` は警報サーバーの code。 */
+  let ackIssue = $state.raw<{ server: boolean; reason: string } | null>(null);
 
   // 警報サーバーへのログイン（#480 P6b-3、§6）。server の写しの feed にだけある。
   const sessionPort = $derived(feed?.alarmSession);
@@ -155,7 +177,7 @@
   function openLogin() {
     if (!shownConnection) {
       // どの警報サーバーへ送るか分からないときは、パスワードを聞かない。
-      ackIssue = alarmServerAckRefusalText("alarm_not_configured");
+      ackIssue = { server: true, reason: "alarm_not_configured" };
       return;
     }
     loginConnection = shownConnection;
@@ -169,20 +191,34 @@
     onrefresh();
   }
 
-  let buzzerIssue = $state<string | null>(null);
+  let buzzerIssue = $state<SilenceNote | null>(null);
 
   let historyFrom = $state(""),
     historyTo = $state(""),
     historyKind = $state("");
-  let historyRows = $state.raw<AlarmHistoryRow[]>([]);
+  /** 取った行と、そのときの今の適用（言語が替わっても文を作り直せるように持つ）。 */
+  let historyReads = $state.raw<
+    {
+      read: AlarmEventRead;
+      context: AlarmHistoryContext;
+      /** 警報名の言語。別の Project の行は、原文の言語が分からない（空）。 */
+      lang: DisplayLocale | "";
+    }[]
+  >([]);
+  const historyRows = $derived(
+    historyReads.map(({ read, context, lang }) => ({
+      ...alarmHistoryRow(read, context, ui),
+      lang,
+    })),
+  );
   let historyMore = $state(false);
   let historyBusy = $state(false);
-  let historyIssue = $state<string | null>(null);
+  let historyIssue = $state.raw<AlarmHistoryIssue | null>(null);
   /** 続きをたどる間に警報サーバーの履歴が作り直された（§5.3）。先頭から読み直せたら
    * `reread`。次に利用者が照会するか照会先が変わるまで残す。 */
   let historyReplaced = $state<AlarmHistoryReplaced>(null);
   const historyReplacedText = $derived(
-    alarmHistoryReplacedText(historyReplaced),
+    alarmHistoryReplacedText(historyReplaced, ui),
   );
   let historyLoaded = $state(false);
   /** 表示中の行を取った照会の条件。「続きを読む」はこれを使う。 */
@@ -220,7 +256,7 @@
     const owner = currentOwner;
     if (historyOwner === owner) return;
     historyIssue = null;
-    historyRows = [];
+    historyReads = [];
     historyMore = false;
     historyLoaded = false;
     historySubmitted = null;
@@ -312,8 +348,8 @@
       openLogin();
       return;
     }
-    const names = new Map(
-      current.rows.map((row) => [row.conditionId, row.name] as const),
+    const shown = new Map(
+      current.rows.map((row) => [row.conditionId, row] as const),
     );
     acking = true;
     const sessionAtAck = sessionView.ticket();
@@ -349,14 +385,14 @@
               [
                 row.conditionId,
                 {
-                  name: names.get(row.conditionId) ?? row.conditionId,
-                  kind: row.result.kind,
-                  text: alarmAckResultText(row.result),
+                  name: shown.get(row.conditionId)?.name ?? row.conditionId,
+                  nameLang: shown.get(row.conditionId)?.nameLang ?? currentLang,
+                  result: row.result,
                 },
               ] as const,
           )
           // 警報サーバーの受理は文を出さず、写しの変化で示す（§6.2）。
-          .filter(([, result]) => result.text !== ""),
+          .filter(([, { result }]) => alarmAckResultText(result) !== ""),
       );
       selected = new Map();
     } catch (error) {
@@ -378,8 +414,8 @@
           // 読み直しを待つ間に接続が替わったら、古い接続の誤りを出さない。
           if (!stillShown()) return;
         }
-        ackIssue = alarmServerAckRefusalText(code);
-      } else ackIssue = alarmAckRefusalText(reasonOf(error));
+        ackIssue = { server: true, reason: code };
+      } else ackIssue = { server: false, reason: reasonOf(error) };
     } finally {
       acking = false;
       // 受理で消えた行・「別の回」の行を最新の snapshot で出し直す。
@@ -392,7 +428,7 @@
     again: { from: string; to: string; kind: string } | null = null,
   ) {
     if (!feed?.history || historyBusy) return;
-    const before = more ? (historyRows.at(-1)?.seq ?? null) : null;
+    const before = more ? (historyReads.at(-1)?.read.seq ?? null) : null;
     // 続きと取り直しは最後に照会した条件で取る（入力欄を変えただけでは別の照会と混ぜない）。
     const filters =
       again ??
@@ -423,9 +459,16 @@
         projectId: snapshot?.applied?.projectId ?? null,
         displays: snapshot?.applied?.displays,
       };
-      const rows = answer.map((read) => alarmHistoryRow(read, context));
+      const rows = answer.map((read) => ({
+        read,
+        context,
+        // この端末の Engine の行は、監視中の Project の記録から読んだもの。
+        lang: originalLangOf(
+          read.projectId === undefined ? owner.projectId : read.projectId,
+        ),
+      }));
       if (again && historyReplaced === "reading") historyReplaced = "reread";
-      historyRows = more ? [...historyRows, ...rows] : rows;
+      historyReads = more ? [...historyReads, ...rows] : rows;
       historySubmitted = filters;
       historyOwner = owner;
       historyMore = answer.length >= ALARM_HISTORY_PAGE;
@@ -437,13 +480,13 @@
           (error as { code?: unknown })?.code === "alarm_history_changed"
         ) {
           // 履歴が作り直された。古い行に続きをつながず、先頭から取り直す。
-          historyRows = [];
+          historyReads = [];
           historyMore = false;
           historyLoaded = false;
           restart = filters;
           historyReplaced = "reading";
         } else {
-          historyIssue = `履歴を取得できません（${reasonOf(error)}）`;
+          historyIssue = { failed: reasonOf(error) };
         }
       }
     } finally {
@@ -491,343 +534,437 @@
   }
 </script>
 
-<Modal {open} title="アラーム一覧" width="1100px" {onclose} {focusFallback}>
-  <div class="alarm-list" data-alarm-list>
-    <div class="toolbar buzzer">
-      <span role="status" data-alarm-buzzer
-        >{alarmBuzzerText(snapshot, !!feed?.silenceBuzzer)}</span
-      >
-      <button
-        type="button"
-        disabled={!feed?.silenceBuzzer}
-        onclick={silenceBuzzer}>ブザー停止</button
-      >
-      <button
-        type="button"
-        class="settings"
-        disabled={!!settingsReason || !onopensettings}
-        title={settingsReason ?? undefined}
-        onclick={() => onopensettings?.()}>端末設定</button
-      >
-      {#if settingsReason}<span class="settings-reason">{settingsReason}</span
-        >{/if}
-    </div>
-    {#if sessionPort && session}
-      <div class="toolbar session" data-alarm-session>
-        {#if scadaAck && ackGeneration !== undefined}
-          <span role="status"
-            >警報の確認者をログアウトすると、運転中の利用者名で ACK できます。</span
-          >
-        {:else}
-          <span role="status"
-            >{session.viewer
-              ? "登録端末の閲覧者（個人 ID なし）"
-              : snapshot?.server?.scadaAck && session.canAck
-                ? "SCADA の確認者 " + session.username
-                : alarmSessionText(session)}</span
-          >
-        {/if}
+<div class="language" lang={ui}>
+  <Modal
+    {open}
+    title={m.operator_alarms({}, { locale: ui })}
+    width="1100px"
+    messages={{ overlayClose: () => m.ui_overlay_close({}, { locale: ui }) }}
+    {onclose}
+    {focusFallback}
+  >
+    <div class="alarm-list" data-alarm-list>
+      <div class="toolbar buzzer">
+        <span role="status" data-alarm-buzzer
+          >{alarmBuzzerText(snapshot, !!feed?.silenceBuzzer, ui)}</span
+        >
         <button
           type="button"
-          disabled={sessionView.logoutBusy}
-          onclick={() => sessionView.logout()}>ログアウト</button
+          disabled={!feed?.silenceBuzzer}
+          onclick={silenceBuzzer}
+          >{m.alarm_list_silence({}, { locale: ui })}</button
         >
-      </div>
-    {:else if scadaAck && allowScadaAck && ackGeneration === undefined}
-      <div class="toolbar session" data-ack-terminal>
-        <span>ACK は端末名で記録します（個人 ID なし）</span>
-        {#if !snapshot?.server?.embedded}
-          <button
-            type="button"
-            onclick={openLogin}
-            disabled={acking || !shownConnection}>個人でログイン</button
-          >
-        {/if}
-      </div>
-    {/if}
-    {#if soundNotice}<p class="notice" role="status" data-alarm-sound-fallback>
-        {soundNotice}
-      </p>{/if}
-    {#if buzzerIssue}<p class="notice" role="alert">{buzzerIssue}</p>{/if}
-    {#if missed}
-      <div class="notice missed" role="status" data-alarm-missed>
-        <span>{alarmMissedText(missed)}</span>
         <button
           type="button"
-          disabled={historyBusy}
-          title={historyBusy
-            ? "履歴の照会が終わってから押してください"
-            : undefined}
-          onclick={showMissedHistory}>警報履歴を開く</button
+          class="settings"
+          disabled={!!settingsReason || !onopensettings}
+          title={settingsReason ?? undefined}
+          onclick={() => onopensettings?.()}
+          >{m.alarm_list_settings({}, { locale: ui })}</button
         >
-        <button type="button" onclick={() => ondismissmissed?.()}>閉じる</button
-        >
+        {#if settingsReason}<span class="settings-reason">{settingsReason}</span
+          >{/if}
       </div>
-    {/if}
-    {#if gate}<ProvisionalGateNotice {gate} />{/if}
-    <div
-      role="tablist"
-      aria-label="アラーム一覧の表示"
-      tabindex="-1"
-      onkeydown={tabKey}
-    >
-      <button
-        type="button"
-        role="tab"
-        id="alarm-list-tab-current"
-        aria-controls="alarm-list-panel-current"
-        aria-selected={tab === "current"}
-        tabindex={tab === "current" ? 0 : -1}
-        onclick={() => showTab("current")}>現在</button
-      >
-      <button
-        type="button"
-        role="tab"
-        id="alarm-list-tab-history"
-        aria-controls="alarm-list-panel-history"
-        aria-selected={tab === "history"}
-        tabindex={tab === "history" ? 0 : -1}
-        onclick={() => showTab("history")}>履歴</button
-      >
-    </div>
-
-    <div
-      role="tabpanel"
-      id="alarm-list-panel-current"
-      aria-labelledby="alarm-list-tab-current"
-      hidden={tab !== "current"}
-    >
-      {#if sharedProvisional}
-        <p class="notice" role="status" data-alarm-shared-provisional>
-          {SHARED_PROVISIONAL_TEXT}
-        </p>
-      {:else}
-        {#each current.notices as notice (notice)}
-          <p class="notice" role="status" data-alarm-list-notice>{notice}</p>
-        {/each}
-        <div class="toolbar">
-          <label class="banto-field banto-field--stacked"
-            ><span class="banto-field-label">表示</span><select
-              class="banto-field-control"
-              aria-label="アラーム一覧の絞り込み"
-              bind:value={filter}
-              ><option value="all">すべて</option><option value="unavailable"
-                >評価不能だけ</option
-              ></select
-            ></label
-          >
-          {#if ackStep !== "denied"}
-            <button
-              type="button"
-              disabled={!canAck || !selectedTargets.length}
-              onclick={() => ack(false)}>選んだ警報を ACK</button
-            >
-            <button
-              type="button"
-              disabled={!canAck || !allTargets.length}
-              onclick={() => ack(true)}>すべて ACK</button
+      {#if sessionPort && session}
+        <div class="toolbar session" data-alarm-session>
+          {#if scadaAck && ackGeneration !== undefined}
+            <span role="status"
+              >{m.alarm_session_logout_first({}, { locale: ui })}</span
             >
           {:else}
-            <span data-alarm-ack-denied
-              >この利用者には ACK の権限がありません</span
+            <span role="status"
+              >{session.viewer
+                ? m.alarm_session_viewer({}, { locale: ui })
+                : snapshot?.server?.scadaAck && session.canAck
+                  ? m.alarm_session_scada(
+                      { user: session.username },
+                      { locale: ui },
+                    )
+                  : alarmSessionText(session, ui)}</span
+            >
+          {/if}
+          <button
+            type="button"
+            disabled={sessionView.logoutBusy}
+            onclick={() => sessionView.logout()}
+            >{m.alarm_session_logout({}, { locale: ui })}</button
+          >
+        </div>
+      {:else if scadaAck && allowScadaAck && ackGeneration === undefined}
+        <div class="toolbar session" data-ack-terminal>
+          <span>{m.alarm_session_terminal({}, { locale: ui })}</span>
+          {#if !snapshot?.server?.embedded}
+            <button
+              type="button"
+              onclick={openLogin}
+              disabled={acking || !shownConnection}
+              >{m.alarm_session_personal({}, { locale: ui })}</button
             >
           {/if}
         </div>
-        {#if ackIssue}<p class="notice" role="alert">{ackIssue}</p>{/if}
-        {#if results.size}
-          <ul class="results" aria-label="ACK の結果" data-alarm-ack-results>
-            {#each [...results] as [id, result] (id)}
-              <li data-ack-result={result.kind}>
-                {result.name}: {result.text}
-              </li>
-            {/each}
-          </ul>
-        {/if}
-        <div class="table-wrap">
-          <table aria-label="現在の警報">
-            <thead>
-              <tr>
-                <th scope="col"><span class="sr-only">選択</span></th>
-                <th scope="col">状態</th>
-                <th scope="col">重要度</th>
-                <th scope="col">発生</th>
-                <th scope="col">名前</th>
-                <th scope="col">限界</th>
-                <th scope="col">メッセージ</th>
-                <th scope="col">評価不能</th>
-                <th scope="col">ACK の結果</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#if current.engineRow}
-                <tr class="engine" data-alarm-engine-row>
-                  <td></td>
-                  <td colspan="8">{current.engineRow}</td>
-                </tr>
-              {/if}
-              {#each current.rows as row (row.conditionId)}
-                <tr
-                  data-alarm-row={row.conditionId}
-                  data-alarm-state={row.state}
-                  class:unacked={row.unacked}
-                >
-                  <td
-                    ><input
-                      type="checkbox"
-                      aria-label={`${row.name} を選ぶ`}
-                      disabled={!row.unacked || !canAck}
-                      checked={alarmRowSelected(row, selected)}
-                      onchange={(event) =>
-                        toggle(row, event.currentTarget.checked)}
-                    /></td
-                  >
-                  <td class="state">{row.stateText}</td>
-                  <td>{row.severityText}</td>
-                  <td>{row.time}</td>
-                  <td class="text" lang={row.nameLang ?? originalLocale}
-                    >{row.name}</td
-                  >
-                  <td>{row.limitLabel ?? ""}</td>
-                  <td class="text" lang={row.messageLang ?? originalLocale}
-                    >{row.message}</td
-                  >
-                  <td
-                    >{row.unavailableText}{#if row.changedWhileUnavailable}<span
-                        class="changed-mark"
-                        title={CHANGED_WHILE_UNAVAILABLE.title}
-                        data-changed-while-unavailable
-                        >{CHANGED_WHILE_UNAVAILABLE.mark}</span
-                      >{/if}</td
-                  >
-                  <td data-alarm-row-result
-                    >{results.get(row.conditionId)?.text ?? ""}</td
-                  >
-                </tr>
-              {:else}
-                {#if !current.engineRow && !current.notices.length}
-                  <tr><td colspan="9">出ている警報はありません。</td></tr>
-                {/if}
-              {/each}
-            </tbody>
-          </table>
-        </div>
       {/if}
-    </div>
-
-    <div
-      role="tabpanel"
-      id="alarm-list-panel-history"
-      aria-labelledby="alarm-list-tab-history"
-      hidden={tab !== "history"}
-    >
-      {#if !feed?.history}
-        <p class="notice" role="status">
-          警報の Engine
-          がありません（ブラウザ版）。警報の履歴はデスクトップ版で照会できます。
-        </p>
-      {:else}
-        <form
-          class="toolbar"
-          onsubmit={(event) => {
-            event.preventDefault();
-            void loadHistory(false);
-          }}
+      {#if soundNotice}<p
+          class="notice"
+          role="status"
+          data-alarm-sound-fallback
         >
-          <label class="banto-field banto-field--stacked"
-            ><span class="banto-field-label">開始（ローカル時刻）</span><input
-              class="banto-field-control"
-              type="datetime-local"
-              step="1"
-              bind:value={historyFrom}
-            /></label
-          >
-          <label class="banto-field banto-field--stacked"
-            ><span class="banto-field-label">終了（ローカル時刻）</span><input
-              class="banto-field-control"
-              type="datetime-local"
-              step="1"
-              bind:value={historyTo}
-            /></label
-          >
-          <label class="banto-field banto-field--stacked"
-            ><span class="banto-field-label">種類</span><select
-              class="banto-field-control"
-              bind:value={historyKind}
-              ><option value="">すべて</option
-              >{#each ALARM_EVENT_KINDS as [value, text] (value)}<option {value}
-                  >{text}</option
-                >{/each}</select
-            ></label
-          >
-          <button type="submit" disabled={historyBusy}>照会</button>
-        </form>
-        {#if locale && locale !== originalLocale}
-          <p class="notice" role="status" data-history-original>
-            履歴の警報名は原文で表示します。
-          </p>
-        {/if}
-        {#if historyReplacedText}<p
-            class="notice"
-            role="status"
-            data-history-replaced
-          >
-            {historyReplacedText}
-          </p>{/if}
-        {#if historyIssue}<p class="notice" role="alert">
-            {historyIssue}
-          </p>{/if}
-        <div class="table-wrap">
-          <table aria-label="警報の履歴">
-            <thead>
-              <tr>
-                <th scope="col">時刻</th>
-                <th scope="col">種類</th>
-                <th scope="col">警報の id</th>
-                <th scope="col">名前</th>
-                <th scope="col">限界</th>
-                <th scope="col">判定の限界</th>
-                <th scope="col">値</th>
-                <th scope="col">source timestamp</th>
-                <th scope="col">メッセージ</th>
-                <th scope="col">備考</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each historyRows as row (row.seq)}
-                <tr data-alarm-event={row.seq}>
-                  <td>{row.time}</td>
-                  <td>{row.kindText}</td>
-                  <td>{row.alarmId}</td>
-                  <td>{row.name}</td>
-                  <td>{row.limitLabel}</td>
-                  <td>{row.limit}</td>
-                  <td>{row.value}</td>
-                  <td>{row.sourceTime}</td>
-                  <td>{row.message}</td>
-                  <td>{row.note}</td>
-                </tr>
-              {:else}
-                {#if historyLoaded}
-                  <tr
-                    ><td colspan="10">該当する警報イベントはありません。</td
-                    ></tr
-                  >
-                {/if}
-              {/each}
-            </tbody>
-          </table>
-        </div>
-        {#if historyMore}
+          {soundNotice}
+        </p>{/if}
+      {#if buzzerIssue}<p class="notice" role="alert">
+          {silenceNoteText(buzzerIssue, ui)}
+        </p>{/if}
+      {#if missed}
+        <div class="notice missed" role="status" data-alarm-missed>
+          <span>{alarmMissedText(missed, ui)}</span>
           <button
             type="button"
             disabled={historyBusy}
-            onclick={() => loadHistory(true)}>続きを読む</button
+            title={historyBusy
+              ? m.alarm_missed_busy({}, { locale: ui })
+              : undefined}
+            onclick={showMissedHistory}
+            >{m.alarm_missed_open({}, { locale: ui })}</button
           >
-        {/if}
+          <button type="button" onclick={() => ondismissmissed?.()}
+            >{m.bar_close({}, { locale: ui })}</button
+          >
+        </div>
       {/if}
+      {#if gate}<ProvisionalGateNotice {gate} locale={ui} />{/if}
+      <div
+        role="tablist"
+        aria-label={m.alarm_list_tabs({}, { locale: ui })}
+        tabindex="-1"
+        onkeydown={tabKey}
+      >
+        <button
+          type="button"
+          role="tab"
+          id="alarm-list-tab-current"
+          aria-controls="alarm-list-panel-current"
+          aria-selected={tab === "current"}
+          tabindex={tab === "current" ? 0 : -1}
+          onclick={() => showTab("current")}
+          >{m.alarm_list_current({}, { locale: ui })}</button
+        >
+        <button
+          type="button"
+          role="tab"
+          id="alarm-list-tab-history"
+          aria-controls="alarm-list-panel-history"
+          aria-selected={tab === "history"}
+          tabindex={tab === "history" ? 0 : -1}
+          onclick={() => showTab("history")}
+          >{m.alarm_list_history({}, { locale: ui })}</button
+        >
+      </div>
+
+      <div
+        role="tabpanel"
+        id="alarm-list-panel-current"
+        aria-labelledby="alarm-list-tab-current"
+        hidden={tab !== "current"}
+      >
+        {#if sharedProvisional}
+          <p class="notice" role="status" data-alarm-shared-provisional>
+            {GATE_TEXTS[ui].sharedProvisional}
+          </p>
+        {:else}
+          {#each current.notices as notice (notice)}
+            <p class="notice" role="status" data-alarm-list-notice>{notice}</p>
+          {/each}
+          <div class="toolbar">
+            <label class="banto-field banto-field--stacked"
+              ><span class="banto-field-label"
+                >{m.alarm_list_filter({}, { locale: ui })}</span
+              ><select
+                class="banto-field-control"
+                aria-label={m.alarm_list_filter_label({}, { locale: ui })}
+                bind:value={filter}
+                ><option value="all"
+                  >{m.alarm_list_all({}, { locale: ui })}</option
+                ><option value="unavailable"
+                  >{m.alarm_list_only_unavailable({}, { locale: ui })}</option
+                ></select
+              ></label
+            >
+            {#if ackStep !== "denied"}
+              <button
+                type="button"
+                disabled={!canAck || !selectedTargets.length}
+                onclick={() => ack(false)}
+                >{m.alarm_list_ack_selected({}, { locale: ui })}</button
+              >
+              <button
+                type="button"
+                disabled={!canAck || !allTargets.length}
+                onclick={() => ack(true)}
+                >{m.alarm_list_ack_all({}, { locale: ui })}</button
+              >
+            {:else}
+              <span data-alarm-ack-denied
+                >{m.alarm_list_ack_denied({}, { locale: ui })}</span
+              >
+            {/if}
+          </div>
+          {#if ackIssue}<p class="notice" role="alert">
+              {ackIssue.server
+                ? alarmServerAckRefusalText(ackIssue.reason, ui)
+                : alarmAckRefusalText(ackIssue.reason, ui)}
+            </p>{/if}
+          {#if results.size}
+            <ul
+              class="results"
+              aria-label={m.alarm_list_ack_results({}, { locale: ui })}
+              data-alarm-ack-results
+            >
+              {#each [...results] as [id, { name, nameLang, result }] (id)}
+                <li data-ack-result={result.kind}>
+                  <span lang={nameLang}>{name}</span>: {alarmAckResultText(
+                    result,
+                    ui,
+                  )}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          <!-- 選択欄の読み上げ名は、この操作の語と名前の欄をつなぐ（言語が別々）。 -->
+          <span id="alarm-list-select-row" hidden
+            >{m.alarm_list_select_row({}, { locale: ui })}</span
+          >
+          <div class="table-wrap">
+            <table aria-label={m.alarm_list_current_table({}, { locale: ui })}>
+              <thead>
+                <tr>
+                  <th scope="col"
+                    ><span class="sr-only"
+                      >{m.alarm_list_select({}, { locale: ui })}</span
+                    ></th
+                  >
+                  <th scope="col">{m.alarm_list_state({}, { locale: ui })}</th>
+                  <th scope="col"
+                    >{m.alarm_list_severity({}, { locale: ui })}</th
+                  >
+                  <th scope="col"
+                    >{m.alarm_list_occurred({}, { locale: ui })}</th
+                  >
+                  <th scope="col">{m.alarm_list_name({}, { locale: ui })}</th>
+                  <th scope="col">{m.alarm_list_limit({}, { locale: ui })}</th>
+                  <th scope="col">{m.alarm_list_message({}, { locale: ui })}</th
+                  >
+                  <th scope="col"
+                    >{m.alarm_list_unavailable({}, { locale: ui })}</th
+                  >
+                  <th scope="col"
+                    >{m.alarm_list_ack_results({}, { locale: ui })}</th
+                  >
+                </tr>
+              </thead>
+              <tbody>
+                {#if current.engineRow}
+                  <tr class="engine" data-alarm-engine-row>
+                    <td></td>
+                    <td colspan="8">{current.engineRow}</td>
+                  </tr>
+                {/if}
+                {#each current.rows as row (row.conditionId)}
+                  <tr
+                    data-alarm-row={row.conditionId}
+                    data-alarm-state={row.state}
+                    class:unacked={row.unacked}
+                  >
+                    <td
+                      ><input
+                        type="checkbox"
+                        aria-labelledby={ui === "en"
+                          ? `alarm-list-select-row ${nameId(row.conditionId)}`
+                          : `${nameId(row.conditionId)} alarm-list-select-row`}
+                        disabled={!row.unacked || !canAck}
+                        checked={alarmRowSelected(row, selected)}
+                        onchange={(event) =>
+                          toggle(row, event.currentTarget.checked)}
+                      /></td
+                    >
+                    <td class="state">{row.stateText}</td>
+                    <td>{row.severityText}</td>
+                    <td>{row.time}</td>
+                    <td
+                      class="text"
+                      id={nameId(row.conditionId)}
+                      lang={row.nameLang ?? currentLang}>{row.name}</td
+                    >
+                    <td>{row.limitLabel ?? ""}</td>
+                    <td class="text" lang={row.messageLang ?? currentLang}
+                      >{row.message}</td
+                    >
+                    <td
+                      >{row.unavailableText}{#if row.changedWhileUnavailable}<span
+                          class="changed-mark"
+                          title={m.alarm_list_changed_title({}, { locale: ui })}
+                          data-changed-while-unavailable
+                          >{m.alarm_list_changed_mark({}, { locale: ui })}</span
+                        >{/if}</td
+                    >
+                    <td data-alarm-row-result
+                      >{results.has(row.conditionId)
+                        ? alarmAckResultText(
+                            results.get(row.conditionId)!.result,
+                            ui,
+                          )
+                        : ""}</td
+                    >
+                  </tr>
+                {:else}
+                  {#if !current.engineRow && !current.notices.length}
+                    <tr
+                      ><td colspan="9"
+                        >{m.alarm_list_empty({}, { locale: ui })}</td
+                      ></tr
+                    >
+                  {/if}
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {/if}
+      </div>
+
+      <div
+        role="tabpanel"
+        id="alarm-list-panel-history"
+        aria-labelledby="alarm-list-tab-history"
+        hidden={tab !== "history"}
+      >
+        {#if !feed?.history}
+          <p class="notice" role="status">
+            {m.alarm_history_no_feed({}, { locale: ui })}
+          </p>
+        {:else}
+          <form
+            class="toolbar"
+            onsubmit={(event) => {
+              event.preventDefault();
+              void loadHistory(false);
+            }}
+          >
+            <label class="banto-field banto-field--stacked"
+              ><span class="banto-field-label"
+                >{m.alarm_history_from({}, { locale: ui })}</span
+              ><input
+                class="banto-field-control"
+                type="datetime-local"
+                step="1"
+                bind:value={historyFrom}
+              /></label
+            >
+            <label class="banto-field banto-field--stacked"
+              ><span class="banto-field-label"
+                >{m.alarm_history_to({}, { locale: ui })}</span
+              ><input
+                class="banto-field-control"
+                type="datetime-local"
+                step="1"
+                bind:value={historyTo}
+              /></label
+            >
+            <label class="banto-field banto-field--stacked"
+              ><span class="banto-field-label"
+                >{m.alarm_history_kind({}, { locale: ui })}</span
+              ><select class="banto-field-control" bind:value={historyKind}
+                ><option value="">{m.alarm_list_all({}, { locale: ui })}</option
+                >{#each ALARM_EVENT_KINDS as [value] (value)}<option {value}
+                    >{alarmEventKindText(value, ui)}</option
+                  >{/each}</select
+              ></label
+            >
+            <button type="submit" disabled={historyBusy}
+              >{m.alarm_history_search({}, { locale: ui })}</button
+            >
+          </form>
+          {#if locale && locale !== originalLocale}
+            <p class="notice" role="status" data-history-original>
+              {m.alarm_history_original({}, { locale: ui })}
+            </p>
+          {/if}
+          {#if historyReplacedText}<p
+              class="notice"
+              role="status"
+              data-history-replaced
+            >
+              {historyReplacedText}
+            </p>{/if}
+          {#if historyIssue}<p class="notice" role="alert">
+              {alarmHistoryIssueText(historyIssue, ui)}
+            </p>{/if}
+          <div class="table-wrap">
+            <table aria-label={m.alarm_history_table({}, { locale: ui })}>
+              <thead>
+                <tr>
+                  <th scope="col">{m.alarm_history_time({}, { locale: ui })}</th
+                  >
+                  <th scope="col">{m.alarm_history_kind({}, { locale: ui })}</th
+                  >
+                  <th scope="col">{m.alarm_history_id({}, { locale: ui })}</th>
+                  <th scope="col">{m.alarm_list_name({}, { locale: ui })}</th>
+                  <th scope="col">{m.alarm_list_limit({}, { locale: ui })}</th>
+                  <th scope="col"
+                    >{m.alarm_history_judged_limit({}, { locale: ui })}</th
+                  >
+                  <th scope="col"
+                    >{m.alarm_history_value({}, { locale: ui })}</th
+                  >
+                  <th scope="col"
+                    >{m.alarm_history_source_time({}, { locale: ui })}</th
+                  >
+                  <th scope="col">{m.alarm_list_message({}, { locale: ui })}</th
+                  >
+                  <th scope="col">{m.alarm_history_note({}, { locale: ui })}</th
+                  >
+                </tr>
+              </thead>
+              <tbody>
+                {#each historyRows as row (row.seq)}
+                  <tr data-alarm-event={row.seq}>
+                    <td>{row.time}</td>
+                    <td>{row.kindText}</td>
+                    <td>{row.alarmId}</td>
+                    <td lang={row.lang}>{row.name}</td>
+                    <td>{row.limitLabel}</td>
+                    <td>{row.limit}</td>
+                    <td>{row.value}</td>
+                    <td>{row.sourceTime}</td>
+                    <td lang={row.lang}>{row.message}</td>
+                    <td
+                      >{#each row.noteParts as part}{#if part.recorded}<span
+                            lang="">{part.text}</span
+                          >{:else}{part.text}{/if}{/each}</td
+                    >
+                  </tr>
+                {:else}
+                  {#if historyLoaded}
+                    <tr
+                      ><td colspan="10"
+                        >{m.alarm_history_empty({}, { locale: ui })}</td
+                      ></tr
+                    >
+                  {/if}
+                {/each}
+              </tbody>
+            </table>
+          </div>
+          {#if historyMore}
+            <button
+              type="button"
+              disabled={historyBusy}
+              onclick={() => loadHistory(true)}
+              >{m.alarm_history_more({}, { locale: ui })}</button
+            >
+          {/if}
+        {/if}
+      </div>
     </div>
-  </div>
-</Modal>
+  </Modal>
+</div>
 
 <AlarmServerLogin
   open={loginOpen}
@@ -837,16 +974,20 @@
   user={session?.viewer ? "" : (session?.username ?? "")}
   onlogin={() => sessionView.read()}
   onclose={closeLogin}
+  locale={ui}
 >
   {#if snapshot?.server?.scadaAck}
-    Hub にログインすると、ACK に利用者名と登録端末名を記録します。
+    {m.alarm_login_scada_note({}, { locale: ui })}
   {:else}
-    ACK は警報サーバーにログインした人の名前で記録します。ログインの後、もう一度
-    ACK を押してください。
+    {m.alarm_login_server_note({}, { locale: ui })}
   {/if}
 </AlarmServerLogin>
 
 <style>
+  /* 枠は言語だけを付ける（窓は画面に固定して描かれる）。 */
+  .language {
+    display: contents;
+  }
   .alarm-list {
     display: grid;
     gap: 0.75rem;

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import sample from "../examples/process.project.json" with { type: "json" };
+import { japaneseIn } from "./helpers/japanese";
 import { openProject } from "./helpers/project-files";
 
 // scada-server の警報の写しを一覧に出す（#480 P6b-2b、警報サーバー接続の設計 §5.1）。
@@ -275,7 +276,7 @@ function snapshot(conditions: unknown[], connectionId = "c") {
 }
 
 const dialog = (page: Page) =>
-  page.getByRole("dialog", { name: "アラーム一覧" });
+  page.getByRole("dialog", { name: /^(アラーム一覧|Alarm list)$/ });
 const row = (page: Page, id: string) =>
   dialog(page).locator(`[data-alarm-row="${id}"]`);
 
@@ -1604,6 +1605,28 @@ test("the operator view shows the applied translations in its language, and the 
         project_id: PROJECT,
         detail: {},
       },
+      // 別の Project の行と、ログインの無い ACK・同じ名前の人の ACK。
+      {
+        seq: 2,
+        event_id: "e2",
+        wall_time_ms: Date.UTC(2026, 11, 10, 0, 1, 1),
+        kind: "occurred",
+        alarm_id: PUMP,
+        project_id: "other-project",
+        detail: {},
+      },
+      ...[null, "u1"].map((id, i) => ({
+        seq: 3 + i,
+        event_id: "ack" + i,
+        wall_time_ms: Date.UTC(2026, 11, 10, 0, 1, 2),
+        kind: "acked",
+        alarm_id: PUMP,
+        actor: "閲覧者",
+        actor_source: "scada",
+        actor_scada_id: id,
+        project_id: PROJECT,
+        detail: {},
+      })),
     ],
   );
   await page.getByRole("button", { name: "運転表示", exact: true }).click();
@@ -1635,17 +1658,87 @@ test("the operator view shows the applied translations in its language, and the 
   await expect(row(page, PUMP)).toContainText("Feed pump");
   await expect(row(page, PUMP)).toContainText("P-01 原文 の文");
   await expect(choose).toBeChecked();
+  // 選択欄は、操作の語と警報名の言語が別（語は窓の言語、名前は名前の欄の言語）。
+  const chooseLangs = () =>
+    choose.evaluate((box) =>
+      box
+        .getAttribute("aria-labelledby")!
+        .split(" ")
+        .map((id) => {
+          const part = document.getElementById(id)!;
+          return [
+            part.textContent!.trim(),
+            part.closest("[lang]")!.getAttribute("lang"),
+          ];
+        }),
+    );
+  await expect(choose).toHaveAccessibleName("Select Feed pump");
+  expect(await chooseLangs()).toEqual([
+    ["Select", "en"],
+    ["Feed pump", "en"],
+  ]);
   // 訳が使えなくなったら原文。
   await set(null);
   await expect(row(page, PUMP)).toContainText("P-01 原文");
+  await expect(choose).toHaveAccessibleName("Select P-01 原文");
+  expect(await chooseLangs()).toEqual([
+    ["Select", "en"],
+    ["P-01 原文", "ja"],
+  ]);
   await set({ [PUMP]: { en: { name: "Feed pump" } } });
 
-  await dialog(page).getByRole("tab", { name: "履歴" }).click();
-  await expect(dialog(page).locator("[data-history-original]")).toBeVisible();
+  // 固定の文は英語。警報サーバーへのログインの小窓と、断られた理由も。
+  expect(await japaneseIn(dialog(page))).toEqual([]);
+  await dialog(page)
+    .getByRole("button", { name: "ACK all", exact: true })
+    .click();
+  const signIn = page.getByRole("dialog", {
+    name: "Sign in to the alarm server",
+  });
+  await signIn.getByLabel("User name").fill("op");
+  await signIn.getByLabel("Password").fill("wrong");
+  await signIn.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(signIn.getByRole("alert")).toHaveText(
+    "The user name or the password is wrong.",
+  );
+  expect(await japaneseIn(signIn)).toEqual([]);
+  await signIn.getByLabel("Password").fill("pw");
+  await signIn.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(signIn).toHaveCount(0);
+  await expect(dialog(page).locator("[data-alarm-session]")).toContainText(
+    "Alarm server: signed in as op",
+  );
+
+  await dialog(page).getByRole("tab", { name: "History" }).click();
+  await expect(dialog(page).locator("[data-history-original]")).toHaveText(
+    "The alarm names in the history are shown in the original language.",
+  );
   await expect(dialog(page).locator('[data-alarm-event="1"]')).toContainText(
     "P-01 原文",
   );
   await expect(
     dialog(page).locator('[data-alarm-event="1"]'),
   ).not.toContainText("pump");
+  // 履歴の名前とメッセージは原文の言語、種類は英語。
+  await expect(
+    dialog(page).locator('[data-alarm-event="1"] td[lang="ja"]'),
+  ).toHaveText(["P-01 原文", "P-01 原文 の文"]);
+  await expect(dialog(page).locator('[data-alarm-event="1"]')).toContainText(
+    "Occurred",
+  );
+  // 別の Project の原文の言語は分からない。
+  const event = (seq: number) =>
+    dialog(page).locator(`[data-alarm-event="${seq}"]`);
+  await expect(event(2)).toContainText("another Project or unknown");
+  await expect(event(2).locator('td[lang="ja"]')).toHaveCount(0);
+  await expect(event(2).locator('td[lang=""]')).toHaveCount(2);
+  // 「ログインなし」と訳すのは、照合元で見分けられるときだけ。
+  await expect(event(3)).toContainText(
+    "acknowledged by: not signed in (reported by SCADA, no personal ID)",
+  );
+  await expect(event(4)).toContainText(
+    "acknowledged by: 閲覧者 (reported by SCADA, ID u1)",
+  );
+  await expect(event(4).locator('span[lang=""]')).toHaveText("閲覧者");
+  expect(await japaneseIn(dialog(page))).toEqual([]);
 });

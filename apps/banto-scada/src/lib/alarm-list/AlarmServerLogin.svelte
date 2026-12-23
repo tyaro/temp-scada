@@ -1,6 +1,8 @@
 <script lang="ts">
   import { Modal } from "@banto/ui";
   import type { Snippet } from "svelte";
+  import type { DisplayLocale } from "../localization.svelte";
+  import * as m from "../paraglide/messages.js";
   import {
     alarmErrorCode,
     alarmLoginErrorText,
@@ -22,6 +24,7 @@
     onlogin,
     onclose,
     onerror,
+    locale = "ja",
     children,
   }: {
     open: boolean;
@@ -36,6 +39,8 @@
     onclose: () => void;
     /** 断られたとき（code）。`alarm_connection_changed` なら呼ぶ側が閉じてよい。 */
     onerror?: (code: string) => void;
+    /** 小窓の言語（一覧の窓が渡す）。 */
+    locale?: DisplayLocale;
     /** 小窓の説明の文。 */
     children: Snippet;
   } = $props();
@@ -43,7 +48,10 @@
   let loginUser = $state("");
   let loginPassword = $state("");
   let loginBusy = $state(false);
-  let loginIssue = $state<string | null>(null);
+  /** 断られた理由の code と、そのとき要った権限。 */
+  let loginIssue = $state.raw<{ code: string; need: AlarmLoginNeed } | null>(
+    null,
+  );
   let wasOpen = false;
   $effect.pre(() => {
     if (open === wasOpen) return;
@@ -59,7 +67,7 @@
     if (!port || loginBusy) return;
     const connection = connectionId;
     if (!connection) {
-      loginIssue = alarmLoginErrorText("alarm_not_configured", need);
+      loginIssue = { code: "alarm_not_configured", need };
       return;
     }
     loginBusy = true;
@@ -72,7 +80,7 @@
       onclose();
     } catch (error) {
       const code = alarmErrorCode(error);
-      loginIssue = alarmLoginErrorText(code, need);
+      loginIssue = { code, need };
       onerror?.(code);
     } finally {
       loginPassword = "";
@@ -81,47 +89,62 @@
   }
 </script>
 
-<Modal
-  {open}
-  title={need === "scada" ? "SCADA の確認者" : "警報サーバーへのログイン"}
-  width="420px"
-  {onclose}
->
-  <form class="alarm-login" data-alarm-login onsubmit={submit}>
-    <p>{@render children()}</p>
-    <label class="banto-field banto-field--stacked"
-      ><span class="banto-field-label">利用者名</span><input
-        class="banto-field-control"
-        autocomplete="username"
-        bind:value={loginUser}
-        disabled={loginBusy}
-      /></label
-    >
-    <label class="banto-field banto-field--stacked"
-      ><span class="banto-field-label">パスワード</span><input
-        class="banto-field-control"
-        type="password"
-        autocomplete="current-password"
-        bind:value={loginPassword}
-        disabled={loginBusy}
-      /></label
-    >
-    {#if loginIssue}<p class="notice" role="alert">{loginIssue}</p>{/if}
-    <div class="toolbar">
-      <button
-        type="submit"
-        disabled={loginBusy || !loginUser.trim() || !loginPassword}
-        >ログイン</button
+<div class="language" lang={locale}>
+  <Modal
+    {open}
+    title={need === "scada"
+      ? m.alarm_login_scada_title({}, { locale })
+      : m.alarm_login_server_title({}, { locale })}
+    messages={{ overlayClose: () => m.ui_overlay_close({}, { locale }) }}
+    width="420px"
+    {onclose}
+  >
+    <form class="alarm-login" data-alarm-login onsubmit={submit}>
+      <p>{@render children()}</p>
+      <label class="banto-field banto-field--stacked"
+        ><span class="banto-field-label"
+          >{m.alarm_login_user({}, { locale })}</span
+        ><input
+          class="banto-field-control"
+          autocomplete="username"
+          bind:value={loginUser}
+          disabled={loginBusy}
+        /></label
       >
+      <label class="banto-field banto-field--stacked"
+        ><span class="banto-field-label"
+          >{m.alarm_login_password({}, { locale })}</span
+        ><input
+          class="banto-field-control"
+          type="password"
+          autocomplete="current-password"
+          bind:value={loginPassword}
+          disabled={loginBusy}
+        /></label
+      >
+      {#if loginIssue}<p class="notice" role="alert">
+          {alarmLoginErrorText(loginIssue.code, loginIssue.need, locale)}
+        </p>{/if}
+      <div class="toolbar">
+        <button
+          type="submit"
+          disabled={loginBusy || !loginUser.trim() || !loginPassword}
+          >{m.alarm_login_submit({}, { locale })}</button
+        >
 
-      <button type="button" disabled={loginBusy} onclick={onclose}
-        >キャンセル</button
-      >
-    </div>
-  </form>
-</Modal>
+        <button type="button" disabled={loginBusy} onclick={onclose}
+          >{m.alarm_login_cancel({}, { locale })}</button
+        >
+      </div>
+    </form>
+  </Modal>
+</div>
 
 <style>
+  /* 枠は言語だけを付ける（小窓は画面に固定して描かれる）。 */
+  .language {
+    display: contents;
+  }
   .alarm-login {
     display: grid;
     gap: 0.75rem;

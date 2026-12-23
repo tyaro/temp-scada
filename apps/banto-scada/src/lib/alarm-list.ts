@@ -1,13 +1,12 @@
 import type { AlarmSnapshot } from "./alarm-mirror";
 import { alarmTextOf, type AlarmText } from "./alarm-text";
-import { ALARM_SEVERITIES, type AlarmSeverity } from "./alarms";
-import { ALARM_VIEW_LABELS, conditionDisplay } from "./alarm-view";
+import type { AlarmSeverity } from "./alarms";
+import { alarmStateText, conditionDisplay } from "./alarm-view";
 import {
-  ALARM_ENGINE_UNAVAILABLE_LABELS,
-  ALARM_STATUS_LABELS,
-  ALARM_UNAVAILABLE_LABELS,
   SEVERITY_RANK,
   alarmOrderOf,
+  alarmStatusText,
+  alarmUnavailableText,
   engineUnavailableText,
   serverUnmonitored,
   formatAlarmBannerTime,
@@ -16,7 +15,10 @@ import {
   severityOf,
 } from "./alarm-banner";
 import type { DisplayLocale } from "./localization.svelte";
+import * as m from "./paraglide/messages.js";
+import { serverAckResultText } from "./alarm-server-session";
 import type {
+  AlarmAckBy,
   AlarmAckResult,
   AlarmEventRead,
   AlarmHistoryQuery,
@@ -76,11 +78,24 @@ export interface AlarmListContext {
   readError?: string | null;
   projectId: string;
   projectRevision: number;
-  /** 名前とメッセージの言語。無ければ原文。 */
+  /** 表示の言語。無ければ、名前とメッセージは原文、ほかの文は日本語。 */
   locale?: DisplayLocale | null;
 }
 
-const SEVERITY_TEXT = new Map(ALARM_SEVERITIES);
+/** 重要度の文字。 */
+export function alarmSeverityText(
+  severity: AlarmSeverity,
+  locale: DisplayLocale = "ja",
+): string {
+  switch (severity) {
+    case "high":
+      return m.alarm_severity_high({}, { locale });
+    case "medium":
+      return m.alarm_severity_medium({}, { locale });
+    case "low":
+      return m.alarm_severity_low({}, { locale });
+  }
+}
 
 /** 「現在」タブの行と理由。 */
 export function alarmListCurrent(
@@ -88,52 +103,62 @@ export function alarmListCurrent(
   context: AlarmListContext,
   filter: AlarmListFilter = "all",
 ): AlarmListCurrent {
+  const locale = context.locale ?? "ja";
   const stopped = (notice: string): AlarmListCurrent => ({
     notices: [notice],
     engineRow: null,
     rows: [],
     canAck: false,
   });
-  if (!context.feed)
-    return stopped(
-      "警報の Engine がありません（ブラウザ版）。アラーム一覧はデスクトップ版で使えます。",
+  const unmonitored = (key: string) =>
+    m.alarm_list_unmonitored(
+      { reason: engineUnavailableText(snapshot, key, locale) },
+      { locale },
     );
+  if (!context.feed) return stopped(m.alarm_list_no_feed({}, { locale }));
   if (context.readError)
-    return stopped(`警報の状態を取得できません（${context.readError}）`);
-  if (!snapshot) return stopped("警報の状態を受け取っていません");
-  if (serverUnmonitored(snapshot))
     return stopped(
-      `監視できていません（${engineUnavailableText(snapshot, snapshot.status)}）`,
+      m.alarm_list_read_error({ reason: context.readError }, { locale }),
     );
+  if (!snapshot) return stopped(m.alarm_list_no_snapshot({}, { locale }));
+  if (serverUnmonitored(snapshot)) return stopped(unmonitored(snapshot.status));
   if (snapshot.status !== "running" || !snapshot.engine)
     return stopped(
-      `警報の Engine が動いていません（${labelOf(ALARM_STATUS_LABELS, snapshot.status)}）`,
+      m.alarm_list_not_running(
+        { reason: alarmStatusText(snapshot.status, locale) },
+        { locale },
+      ),
     );
 
-  const notices: string[] = [...serverEngineNotices(snapshot)];
+  const notices: string[] = [...serverEngineNotices(snapshot, locale)];
   if (snapshot.historyWriteFailure)
     notices.push(
-      `履歴に書けません（未記録 ${snapshot.historyWriteFailure.unrecordedEvents} 件）。書けるようになるまで ACK できません。`,
+      m.alarm_list_history_error(
+        { count: snapshot.historyWriteFailure.unrecordedEvents },
+        { locale },
+      ),
     );
   if (
     snapshot.monitored?.projectId !== context.projectId ||
     (snapshot.applied && snapshot.applied.projectId !== context.projectId)
   )
-    notices.push(
-      "別の Project を監視中です。一覧は適用中の定義の名前で出します。",
-    );
+    notices.push(m.alarm_list_other_project({}, { locale }));
   else if (
     snapshot.applied &&
     snapshot.applied.projectRevision !== context.projectRevision
   )
     notices.push(
-      `編集中の Project（revision ${context.projectRevision}）と適用中の定義（revision ${snapshot.applied.projectRevision}）が違います。一覧は適用中の定義で出します。`,
+      m.alarm_list_other_revision(
+        {
+          project: context.projectRevision,
+          applied: snapshot.applied.projectRevision,
+        },
+        { locale },
+      ),
     );
 
   const engine = snapshot.engine;
-  const engineRow = engine.unavailable
-    ? `監視できていません（${engineUnavailableText(snapshot, engine.unavailable)}）`
-    : null;
+  const engineRow = engine.unavailable ? unmonitored(engine.unavailable) : null;
   const displays = snapshot.applied?.displays ?? {};
   const rows: (AlarmListRow & { order: ReturnType<typeof alarmOrderOf> })[] =
     [];
@@ -151,10 +176,10 @@ export function alarmListCurrent(
       occurrence: normal ? null : condition.occurrence,
       recurrence: condition.recurrence,
       state,
-      stateText: ALARM_VIEW_LABELS[state],
+      stateText: alarmStateText(state, locale),
       unacked: state === "activeUnacked" || state === "returnedUnacked",
       severity,
-      severityText: SEVERITY_TEXT.get(severity) ?? severity,
+      severityText: alarmSeverityText(severity, locale),
       ...alarmTextOf(snapshot.applied, id, context.locale ?? null),
       limitLabel: info?.limitLabel ?? null,
       time: normal ? "—" : formatAlarmBannerTime(condition.occurredAtMs),
@@ -162,7 +187,7 @@ export function alarmListCurrent(
       unavailableText:
         condition.unavailable === null
           ? ""
-          : labelOf(ALARM_UNAVAILABLE_LABELS, condition.unavailable),
+          : alarmUnavailableText(condition.unavailable, locale),
       changedWhileUnavailable: condition.changedWhileUnavailable === true,
       order: alarmOrderOf(id, condition),
     });
@@ -184,29 +209,33 @@ export function alarmListCurrent(
   };
 }
 
-/** 評価不能の間に変わった行の印（§5.1）と、その説明（title）。 */
-export const CHANGED_WHILE_UNAVAILABLE = {
-  mark: "監視できない間に変化",
-  title:
-    "評価できない間に状態が変わりました。その間の値の動きは確かめられていません。",
-} as const;
-
 /**
  * 警報サーバーの Engine の状態の案内（scada-server の写しだけ、§5.1）。行は残す。
  * - `reconciling`: 再起動などの後、初期値を照らし合わせている。
  * - `store_error`: 警報サーバーが履歴に書けない。
  */
-export function serverEngineNotices(snapshot: AlarmSnapshot): string[] {
+export function serverEngineNotices(
+  snapshot: AlarmSnapshot,
+  locale: DisplayLocale = "ja",
+): string[] {
   const engine = snapshot.server?.engine;
   if (!engine) return [];
   const notices: string[] = [];
   if (engine.state === "reconciling")
     notices.push(
-      `警報サーバー: 初期値の照合中${engine.pendingReconcile !== null ? `（残り ${engine.pendingReconcile} 件）` : ""}。照合が終わるまで表示が変わることがあります。`,
+      engine.pendingReconcile !== null
+        ? m.alarm_list_server_reconciling_left(
+            { count: engine.pendingReconcile },
+            { locale },
+          )
+        : m.alarm_list_server_reconciling({}, { locale }),
     );
   if (engine.storeError !== null)
     notices.push(
-      `警報サーバー: 履歴に書けません（${engine.storeError}）。書けるようになるまで記録が残りません。`,
+      m.alarm_list_server_store_error(
+        { reason: engine.storeError },
+        { locale },
+      ),
     );
   return notices;
 }
@@ -253,42 +282,54 @@ export function alarmAckTargets(
     }));
 }
 
-/** ACK の結果の文字（行ごとに出す）。 */
-export function alarmAckResultText(result: AlarmAckResult["result"]): string {
-  if (result.text !== undefined) return result.text;
+/** ACK の結果の文字（行ごとに出す）。空なら何も出さない。 */
+export function alarmAckResultText(
+  result: AlarmAckResult["result"],
+  locale: DisplayLocale = "ja",
+): string {
+  if (result.server !== undefined)
+    return serverAckResultText(result.server, locale);
   switch (result.kind) {
     case "accepted":
-      return "受理";
+      return m.alarm_ack_accepted({}, { locale });
     case "otherOccurrence":
-      return "別の回（最新の回を表示しています）";
+      return m.alarm_ack_other_occurrence({}, { locale });
     case "alreadyAcked":
-      return "確認済み";
+      return m.alarm_ack_already({}, { locale });
     case "notFound":
-      return "無い（適用中の定義にありません）";
+      return m.alarm_ack_not_found({}, { locale });
     case "historyUnavailable":
-      return "履歴に書けない";
+      return m.alarm_ack_history_unavailable({}, { locale });
     case "engineStopped":
       return result.reason
-        ? `Engine 停止中（${labelOf(ALARM_STATUS_LABELS, result.reason)}）`
-        : "Engine 停止中";
+        ? m.alarm_ack_engine_stopped_reason(
+            { reason: alarmStatusText(result.reason, locale) },
+            { locale },
+          )
+        : m.alarm_ack_engine_stopped({}, { locale });
     default:
-      return result.reason ? `失敗（${result.reason}）` : "失敗";
+      return result.reason
+        ? m.alarm_ack_failed_reason({ reason: result.reason }, { locale })
+        : m.alarm_ack_failed({}, { locale });
   }
 }
 
 /** 要求ごと拒まれた ACK（認可など。§6）の文字。 */
-export function alarmAckRefusalText(reason: string): string {
+export function alarmAckRefusalText(
+  reason: string,
+  locale: DisplayLocale = "ja",
+): string {
   switch (reason) {
     case "unauthorized":
-      return "ACK には管理者または編集者でのログインが必要です。";
+      return m.alarm_ack_refused_login({}, { locale });
     case "forbidden":
-      return "ACK は管理者または編集者が行えます。";
+      return m.alarm_ack_refused_role({}, { locale });
     case "auth_unavailable":
     case "auth_failed":
     case "auth_phase_unavailable":
-      return "認証を確かめられないため ACK できません。";
+      return m.alarm_ack_refused_auth({}, { locale });
     default:
-      return `ACK できませんでした（${reason}）。`;
+      return m.alarm_ack_refused({ reason }, { locale });
   }
 }
 
@@ -299,15 +340,16 @@ export function alarmAckRefusalText(reason: string): string {
 export function alarmBuzzerText(
   snapshot: AlarmSnapshot | null,
   feed: boolean,
+  locale: DisplayLocale = "ja",
 ): string {
-  if (!feed) return "ブザー: この版では鳴らしません";
+  if (!feed) return m.alarm_buzzer_none_here({}, { locale });
   switch (snapshot?.engine ? (snapshot.buzzer ?? "quiet") : "quiet") {
     case "ringing":
-      return "ブザー: 鳴っています";
+      return m.alarm_buzzer_ringing({}, { locale });
     case "silenced":
-      return "ブザー: 停止中（新しい警報・再発生でまた鳴ります）";
+      return m.alarm_buzzer_silenced({}, { locale });
     default:
-      return "ブザー: 鳴らす警報はありません";
+      return m.alarm_buzzer_quiet({}, { locale });
   }
 }
 
@@ -339,11 +381,54 @@ export const ALARM_EVENT_KINDS: readonly [string, string][] = [
 ];
 const EVENT_KIND_TEXT: Readonly<Record<string, string>> =
   Object.fromEntries(ALARM_EVENT_KINDS);
+const EVENT_KIND_TEXT_EN: Readonly<Record<string, string>> = {
+  occurred: "Occurred",
+  reoccurred: "Recurred",
+  returned: "Returned",
+  acked: "Acknowledged (ACK)",
+  autoAcked: "Acknowledged automatically",
+  unavailableStarted: "Evaluation lost",
+  unavailableEnded: "Evaluation restored",
+  engineUnavailableStarted: "Monitoring lost",
+  engineUnavailableEnded: "Monitoring restored",
+  ended: "Ended",
+  definitionsApplied: "Definitions applied",
+  engineStarted: "Engine started",
+  engineStopped: "Engine stopped",
+  projectSwitched: "Project switched",
+  definitionChanged: "Ended by a definition change",
+  definitionDeleted: "Ended by a definition deletion",
+  connectionChanged: "Ended by a connection change",
+  unrecordedPeriod: "Period that could not be recorded",
+  unknownPeriod: "Period without records",
+  previousSessionState: "State when the last session ended",
+  previousEngineUnavailable: "Not monitored when the last session ended",
+  stoppedState: "State when stopped",
+  stoppedEngineUnavailable: "Not monitored when stopped",
+};
+
+/** 履歴の種類の文字。未知の文字列はそのまま出す。 */
+export const alarmEventKindText = (
+  kind: string,
+  locale: DisplayLocale = "ja",
+) => labelOf(locale === "en" ? EVENT_KIND_TEXT_EN : EVENT_KIND_TEXT, kind);
+
 const END_REASON_TEXT: Readonly<Record<string, string>> = {
   definitionChanged: "定義の変更",
   definitionDeleted: "定義の削除",
   connectionChanged: "接続先の変更",
 };
+const END_REASON_TEXT_EN: typeof END_REASON_TEXT = {
+  definitionChanged: "definition changed",
+  definitionDeleted: "definition deleted",
+  connectionChanged: "connection changed",
+};
+
+/** 備考の部分。`recorded` は記録された人・端末の名前で、言語は分からない。 */
+export interface AlarmNotePart {
+  readonly text: string;
+  readonly recorded?: boolean;
+}
 
 export interface AlarmHistoryRow {
   seq: number;
@@ -359,16 +444,14 @@ export interface AlarmHistoryRow {
   value: string;
   /** 値の source timestamp。無ければ空。 */
   sourceTime: string;
-  /** 確認者・理由など。 */
+  /** 確認者・理由など（`noteParts` をつないだ文）。 */
   note: string;
+  noteParts: readonly AlarmNotePart[];
   /** 行の警報の id（無ければ空）。 */
   alarmId: string;
   /** scada-server の履歴で、行の Project が今の適用と違う・不明（§5.3）。 */
   otherProject: boolean;
 }
-
-/** §5.3 の「別の Project／不明」。 */
-export const OTHER_PROJECT_TEXT = "別の Project／不明";
 
 /**
  * 履歴の行を出す文脈（scada-server の履歴だけ）。今の適用の Project と、その表示の情報
@@ -388,10 +471,61 @@ function formatValue(value: unknown): string {
   return "";
 }
 
-/** 履歴の 1 件の行。 */
+/**
+ * 警報サーバーの ACK の確認者と照合元。`scada` で個人 ID が無い「閲覧者」は、この
+ * scada-server がログインの無い ACK に付ける名前（`http/browser/operator.rs` の
+ * `NOT_LOGGED_IN_ACTOR`）。照合元で見分けられるときだけ訳す。
+ */
+export function ackAttributionParts(
+  by: AlarmAckBy,
+  locale: DisplayLocale = "ja",
+): AlarmNotePart[] {
+  const en = locale === "en";
+  const unsigned = by.source === "scada" && !by.id && by.name === "閲覧者";
+  const name: AlarmNotePart = !by.name
+    ? { text: en ? "unknown" : "不明" }
+    : unsigned && en
+      ? { text: "not signed in" }
+      : { text: by.name, recorded: true };
+  const known = by.source === "session" || by.source === "scada";
+  if (!known)
+    return [name, { text: en ? " (source not known)" : "（確認元不明）" }];
+  const session = by.source === "session";
+  const source = session
+    ? en
+      ? "identity verified"
+      : "本人確認済み"
+    : en
+      ? "reported by SCADA"
+      : "SCADA 申告";
+  const id = by.id
+    ? `ID ${by.id}`
+    : session
+      ? en
+        ? "ID not known"
+        : "ID 不明"
+      : en
+        ? "no personal ID"
+        : "個人 ID なし";
+  const separator = en ? ", " : "・";
+  return [
+    name,
+    { text: (en ? " (" : "（") + source + separator + id },
+    ...(by.terminal
+      ? [
+          { text: separator + (en ? "reported terminal " : "申告端末 ") },
+          { text: by.terminal, recorded: true },
+        ]
+      : []),
+    { text: en ? ")" : "）" },
+  ];
+}
+
+/** 履歴の 1 件の行。警報の名前とメッセージは、どの言語でも原文（警報の翻訳の設計 §5.4）。 */
 export function alarmHistoryRow(
   read: AlarmEventRead,
   context: AlarmHistoryContext | null = null,
+  locale: DisplayLocale = "ja",
 ): AlarmHistoryRow {
   const { event } = read;
   // scada-server の行（projectId を持つ）: Project が今の適用と同じときだけ今の名前で引く。
@@ -414,20 +548,36 @@ export function alarmHistoryRow(
       ? (detail.judgement as Record<string, unknown>)
       : {};
   const reason = typeof detail.reason === "string" ? detail.reason : "";
-  const notes: string[] = [];
-  if (typeof detail.user === "string") notes.push(`確認者 ${detail.user}`);
+  // 部分ごとに分け、記録された名前だけを区別する（ログインの無い ACK も、この端末の
+  // Engine の記録では名前の文字列しか無く、同じ名前の人と見分けられないので訳さない）。
+  const notes: AlarmNotePart[][] = [];
+  const add = (text: string) => notes.push([{ text }]);
+  const by: AlarmNotePart[] | null = read.ackBy
+    ? ackAttributionParts(read.ackBy, locale)
+    : typeof detail.user === "string"
+      ? [{ text: detail.user, recorded: true }]
+      : null;
+  if (by) notes.push([{ text: m.alarm_history_user({}, { locale }) }, ...by]);
   if (reason)
-    notes.push(
+    add(
       event.kind === "ended"
-        ? labelOf(END_REASON_TEXT, reason)
+        ? labelOf(
+            locale === "en" ? END_REASON_TEXT_EN : END_REASON_TEXT,
+            reason,
+          )
         : event.kind.startsWith("engineUnavailable")
-          ? labelOf(ALARM_ENGINE_UNAVAILABLE_LABELS, reason)
+          ? engineUnavailableText(null, reason, locale)
           : event.kind.startsWith("unavailable")
-            ? labelOf(ALARM_UNAVAILABLE_LABELS, reason)
-            : labelOf(ALARM_STATUS_LABELS, reason),
+            ? alarmUnavailableText(reason, locale)
+            : alarmStatusText(reason, locale),
     );
-  if (detail.unacked === true) notes.push("未確認のまま");
-  if (otherProject) notes.push(OTHER_PROJECT_TEXT);
+  if (detail.unacked === true)
+    add(m.alarm_history_still_unacked({}, { locale }));
+  if (otherProject) add(m.alarm_history_other_project({}, { locale }));
+  const separator = { text: m.alarm_history_note_separator({}, { locale }) };
+  const noteParts = notes.flatMap((parts, index) =>
+    index ? [separator, ...parts] : parts,
+  );
   const source =
     typeof judgement.sourceTimestampMs === "number"
       ? formatAlarmBannerTime(judgement.sourceTimestampMs)
@@ -436,14 +586,15 @@ export function alarmHistoryRow(
     seq: read.seq,
     time: formatAlarmBannerTime(event.atMs),
     kind: event.kind,
-    kindText: labelOf(EVENT_KIND_TEXT, event.kind),
+    kindText: alarmEventKindText(event.kind, locale),
     name: display?.name ?? event.conditionId ?? "",
     message: display?.message ?? "",
     limitLabel: display?.limitLabel ?? "",
     limit: formatValue(judgement.limit),
     value: formatValue(judgement.value),
     sourceTime: source,
-    note: notes.join("・"),
+    note: noteParts.map(({ text }) => text).join(""),
+    noteParts,
     alarmId: event.conditionId ?? "",
     otherProject,
   };
@@ -452,6 +603,20 @@ export function alarmHistoryRow(
 /** 履歴の 1 回の取得の件数。返った件数がこれと同じなら続きがある。 */
 export const ALARM_HISTORY_PAGE = 100;
 
+/** 履歴を照会できない理由。`failed` は host の誤り。 */
+export type AlarmHistoryIssue =
+  "badPeriod" | "periodOrder" | { readonly failed: string };
+
+export function alarmHistoryIssueText(
+  issue: AlarmHistoryIssue,
+  locale: DisplayLocale = "ja",
+): string {
+  if (issue === "badPeriod") return m.alarm_history_bad_period({}, { locale });
+  if (issue === "periodOrder")
+    return m.alarm_history_period_order({}, { locale });
+  return m.alarm_history_failed({ reason: issue.failed }, { locale });
+}
+
 /**
  * 履歴の照会の条件。期間は `datetime-local` の値（ローカル時刻）で、空なら制限しない。
  * 開始が終了より後なら issue を返す。
@@ -459,7 +624,7 @@ export const ALARM_HISTORY_PAGE = 100;
 export function alarmHistoryQuery(
   input: { from: string; to: string; kind: string },
   beforeSeq: number | null = null,
-): { query: AlarmHistoryQuery } | { issue: string } {
+): { query: AlarmHistoryQuery } | { issue: AlarmHistoryIssue } {
   const parse = (value: string): number | null | undefined => {
     if (!value) return null;
     const ms = new Date(value).getTime();
@@ -467,10 +632,9 @@ export function alarmHistoryQuery(
   };
   const fromMs = parse(input.from),
     toMs = parse(input.to);
-  if (fromMs === undefined || toMs === undefined)
-    return { issue: "期間の日時を正しく入れてください。" };
+  if (fromMs === undefined || toMs === undefined) return { issue: "badPeriod" };
   if (fromMs !== null && toMs !== null && fromMs > toMs)
-    return { issue: "開始は終了より前にしてください。" };
+    return { issue: "periodOrder" };
   return {
     query: {
       beforeSeq,
@@ -490,10 +654,12 @@ export type AlarmHistoryReplaced = "reading" | "reread" | null;
 
 export function alarmHistoryReplacedText(
   state: AlarmHistoryReplaced,
+  locale: DisplayLocale = "ja",
 ): string | null {
   if (!state) return null;
-  const base = "警報サーバーの履歴が作り直されました（復元など）。";
-  return state === "reread" ? `${base}先頭から読み直しました。` : base;
+  return state === "reread"
+    ? m.alarm_history_reread({}, { locale })
+    : m.alarm_history_replaced({}, { locale });
 }
 
 /**
@@ -532,11 +698,17 @@ export function nextAlarmMissedNotice(
   };
 }
 
-export function alarmMissedText(shown: {
-  readonly fromMs: number;
-  readonly toMs: number;
-}): string {
+export function alarmMissedText(
+  shown: { readonly fromMs: number; readonly toMs: number },
+  locale: DisplayLocale = "ja",
+): string {
   // 時刻はこの端末の時計。履歴の時刻は警報サーバーの時計で、ずれを確かめられないので
   // 期間で絞らずに案内する（#547 オーナー）。
-  return `この端末で警報の知らせを取りこぼしました（この端末の時計で ${formatAlarmBannerTime(shown.fromMs)}〜${formatAlarmBannerTime(shown.toMs)}）。取りこぼした間の発生・復帰は「警報履歴を開く」で確かめてください。履歴は新しい順で、多いときは「続きを読む」でさかのぼれます（履歴の時刻は警報サーバーの時計です）。`;
+  return m.alarm_missed(
+    {
+      from: formatAlarmBannerTime(shown.fromMs),
+      to: formatAlarmBannerTime(shown.toMs),
+    },
+    { locale },
+  );
 }

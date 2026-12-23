@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import sample from "../examples/read-presentation.project.json" with { type: "json" };
 import fixtures from "../examples/read-display-cases.json" with { type: "json" };
 import rawCases from "../examples/history-query-cases.json" with { type: "json" };
+import { japaneseIn } from "./helpers/japanese";
 
 /**
  * The Runtime window (Runtime mode design §6, §9 O0b) against a mock host
@@ -1812,6 +1813,21 @@ test("an unconfirmed gate shows 切替保留 in the top bar and the list, 確か
   );
   await expect(entry).toHaveText("警報: 監視中");
   expect(await calls(page)).toContain("server_alarm_gate_recheck");
+
+  // The list, the answer already shown included, is told in English (#607).
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await page.getByLabel("表示言語", { exact: true }).selectOption("en");
+  await entry.click();
+  const english = page.getByRole("dialog", { name: "Alarm list", exact: true });
+  await expect(english.locator("[data-provisional-gate-answer]")).toHaveText(
+    "Checked again: nothing is applied to the alarm server, so the provisional Engine evaluates the alarms.",
+  );
+  expect(await japaneseIn(english)).toEqual([]);
+  await english.getByRole("tab", { name: "History", exact: true }).click();
+  await expect(
+    english.getByRole("table", { name: "Alarm history", exact: true }),
+  ).toBeVisible();
+  expect(await japaneseIn(english)).toEqual([]);
 });
 
 test("a shared terminal of a provisional server points to the server PC instead of the list (#480 P6b-5b)", async ({
@@ -1843,6 +1859,15 @@ test("a shared terminal of a provisional server points to the server PC instead 
     "警報は scada-server の PC で確認してください",
   );
   await expect(dialog.locator('[data-alarm-row="cond-a"]')).toHaveCount(0);
+
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await page.getByLabel("表示言語", { exact: true }).selectOption("en");
+  await entry.click();
+  const english = page.getByRole("dialog", { name: "Alarm list", exact: true });
+  await expect(english.locator("[data-alarm-shared-provisional]")).toHaveText(
+    "Check the alarms on the scada-server PC",
+  );
+  expect(await japaneseIn(english)).toEqual([]);
 });
 
 test("a shared terminal shows the server PC's pending switch it was delivered, without 確かめ直す, then the note again (#480 P6b-5c)", async ({

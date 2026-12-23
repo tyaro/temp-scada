@@ -325,6 +325,7 @@ describe("history", () => {
       value: "125.5",
       sourceTime: "11/17 09:00:04",
       note: "",
+      noteParts: [],
       alarmId: "t:hh",
       otherProject: false,
     });
@@ -383,7 +384,7 @@ describe("history", () => {
         to: "2026-11-17T09:00",
         kind: "",
       }),
-    ).toEqual({ issue: "開始は終了より前にしてください。" });
+    ).toEqual({ issue: "periodOrder" });
   });
 });
 
@@ -484,7 +485,7 @@ describe("ACK on buzzer stop", () => {
     feed.ack.mockRejectedValueOnce(new Error("uncertain"));
     expect(
       await stopAlarmBuzzer(feed, snap, { project }, null, isCurrentFeed),
-    ).toContain("履歴");
+    ).toBe("check");
     expect(feed.ack).toHaveBeenCalledTimes(1);
   });
   it("keeps silence local for stale data, another project or an idle buzzer", async () => {

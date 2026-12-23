@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import { alarmBannerView } from "./alarm-banner";
 import {
   ALARM_EVENT_KINDS,
-  CHANGED_WHILE_UNAVAILABLE,
-  OTHER_PROJECT_TEXT,
   alarmHistoryReplacedText,
   alarmHistoryRow,
   alarmListCurrent,
@@ -269,7 +267,6 @@ describe("the alarm server's engine (§5.1)", () => {
       projectRevision: 1,
     }).rows[0];
     expect(row.changedWhileUnavailable).toBe(true);
-    expect(CHANGED_WHILE_UNAVAILABLE.mark).toBe("監視できない間に変化");
   });
 });
 
@@ -426,7 +423,7 @@ describe("history (§5.3)", () => {
         alarmId: "a1",
         name: "a1",
         otherProject: true,
-        note: OTHER_PROJECT_TEXT,
+        note: "別の Project／不明",
       });
     // 警報の id の無い行は、Project が不明なだけでは印を付けない。
     expect(row(null, null).otherProject).toBe(false);

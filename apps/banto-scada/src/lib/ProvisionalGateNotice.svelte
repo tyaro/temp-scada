@@ -1,4 +1,7 @@
 <script lang="ts">
+  import type { DisplayLocale } from "./localization.svelte";
+  import * as m from "./paraglide/messages.js";
+  import { gateRecheckText } from "./provisional-gate";
   import type { ProvisionalGateState } from "./provisional-gate-state.svelte";
 
   /**
@@ -7,12 +10,18 @@
    * 何も知らせることが無く、確かめ直しの答えも無ければ何も描かない。共有の端末の
    * 届いた扱い（P6b-5c）は確かめ直せないので、文だけ出す。
    */
-  let { gate }: { gate: ProvisionalGateState } = $props();
-  const view = $derived(gate.view);
+  let {
+    gate,
+    locale = "ja",
+  }: { gate: ProvisionalGateState; locale?: DisplayLocale } = $props();
+  const view = $derived(gate.viewIn(locale));
   const recheck = $derived(gate.recheck);
+  const answer = $derived(
+    recheck.answer ? gateRecheckText(recheck.answer, locale) : null,
+  );
 </script>
 
-{#if view || recheck.text}
+{#if view || answer}
   <div class="gate" role="status" data-provisional-gate={view?.kind ?? "none"}>
     {#if view}
       <strong data-provisional-gate-heading>{view.heading}</strong>
@@ -25,11 +34,12 @@
           disabled={recheck.busy}
           aria-busy={recheck.busy}
           onclick={() => void gate.run()}
-          data-provisional-gate-recheck>確かめ直す</button
+          data-provisional-gate-recheck
+          >{m.alarm_gate_recheck({}, { locale })}</button
         >
-        {#if recheck.text}<span
-            class:failed={recheck.failed}
-            data-provisional-gate-answer>{recheck.text}</span
+        {#if answer}<span
+            class:failed={!!recheck.answer && "error" in recheck.answer}
+            data-provisional-gate-answer>{answer}</span
           >{/if}
       </div>{/if}
   </div>

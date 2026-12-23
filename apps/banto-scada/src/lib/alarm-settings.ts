@@ -327,8 +327,9 @@ export function alarmRetentionStatusText(
  */
 export function alarmSettingsEntryReason(
   feed: { readonly alarmSettings?: unknown } | undefined,
+  locale: DisplayLocale = "ja",
 ): string | null {
   return feed?.alarmSettings
     ? null
-    : "端末設定はデスクトップ版だけで扱えます（ブラウザ版には端末の host がありません）。";
+    : m.alarm_settings_desktop_only({}, { locale });
 }

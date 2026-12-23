@@ -146,8 +146,8 @@ export interface AlarmAckResult {
       | "engineStopped"
       | "failed";
     readonly reason?: string;
-    /** その feed の決めた文（警報サーバーの結果、§6.2）。空なら何も出さない。 */
-    readonly text?: string;
+    /** 警報サーバーの結果の名前（§6.2）。文は `serverAckResultText`。 */
+    readonly server?: string;
   };
 }
 
@@ -176,6 +176,17 @@ export interface AlarmEventRead {
   readonly display: import("./alarm-mirror").AlarmConditionDisplay | null;
   /** scada-server の履歴だけ: 行の Project（null は不明、#480 P6b-2c）。 */
   readonly projectId?: string | null;
+  /** 警報サーバーの ACK の行だけ: 確認者とその照合元。文は `ackAttributionParts`。 */
+  readonly ackBy?: AlarmAckBy;
+}
+
+/** 警報サーバーが記録した確認者（行の `actor_*`。`detail` の中の申告は使わない）。 */
+export interface AlarmAckBy {
+  readonly name: string | null;
+  /** `session`（警報サーバーで照合）・`scada`（SCADA の申告）。ほかは不明。 */
+  readonly source: string | null;
+  readonly id: string | null;
+  readonly terminal: string | null;
 }
 
 /** A refusal of the host, with its reason code. */
