@@ -1,4 +1,6 @@
 import type { StatusBadgeVariant } from "@banto/ui";
+import type { DisplayLocale } from "../../lib/localization.svelte";
+import * as m from "../../lib/paraglide/messages.js";
 import {
   parseRecordingInspectionRequest,
   parseRecordingInspectionResponse,
@@ -95,41 +97,55 @@ export interface RuntimeRecordingBadge {
   readonly note?: string;
 }
 
+const STATE_LABELS = {
+  recording: m.rec_state_recording,
+  attention: m.rec_state_attention,
+  stopped: m.rec_state_stopped,
+  interrupted: m.rec_state_interrupted,
+  unconfigured: m.rec_state_unconfigured,
+  unknown: m.rec_state_unknown,
+} satisfies Record<RecordingSummary["state"], unknown>;
+
 /** Recording runs in the process that started it, and only Editor starts it
  * (design §8): not recording here means not recorded while this runs. */
-export const RECORDING_IN_EDITOR_NOTE =
-  "Runtime の運転中は記録されません。記録は Editor で開始します";
-export const RECORDING_CHECK_IN_EDITOR_NOTE = "記録の確認は Editor で行います";
-
 export function runtimeRecordingBadge(
   view: RuntimeRecordingView,
+  locale: DisplayLocale = "ja",
 ): RuntimeRecordingBadge {
+  const say = { locale };
   switch (view.state) {
     case "signedOut":
       return {
-        label: "記録: ログインが必要",
+        label: m.rec_signed_out({}, say),
         variant: "neutral",
-        title: "記録の状態を見るにはログインしてください",
+        title: m.rec_signed_out_title({}, say),
       };
     case "loading":
-      return { label: "記録: 確認中", variant: "neutral", title: "照会中" };
+      return {
+        label: m.rec_loading({}, say),
+        variant: "neutral",
+        title: m.rec_loading_title({}, say),
+      };
     case "unavailable":
       return {
-        label: "記録: 確認できません",
+        label: m.rec_unavailable({}, say),
         variant: "warning",
-        title: "記録の状態を照会できませんでした。クリックで再照会します",
+        title: m.rec_unavailable_title({}, say),
       };
     case "observed": {
       const { summary } = view;
       return {
-        label: summary.label,
+        label: STATE_LABELS[summary.state]({}, say),
         variant: summary.variant,
-        title: `${inspectedAtLabel(view.inspectedAtMs)} 時点の状態です。クリックで再照会します`,
+        title: m.rec_observed_title(
+          { time: inspectedAtLabel(view.inspectedAtMs) },
+          say,
+        ),
         ...(summary.state === "recording"
           ? {}
           : summary.state === "attention" || summary.state === "unknown"
-            ? { note: RECORDING_CHECK_IN_EDITOR_NOTE }
-            : { note: RECORDING_IN_EDITOR_NOTE }),
+            ? { note: m.rec_check_in_editor({}, say) }
+            : { note: m.rec_in_editor({}, say) }),
       };
     }
   }

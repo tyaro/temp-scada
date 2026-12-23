@@ -2,8 +2,6 @@ import { expect, it, vi } from "vitest";
 import type { RecordingManagementService } from "../../lib/recording-management/service";
 import {
   inspectRuntimeRecording,
-  RECORDING_CHECK_IN_EDITOR_NOTE,
-  RECORDING_IN_EDITOR_NOTE,
   recordingFailureView,
   runtimeRecordingBadge,
 } from "./recording-status";
@@ -58,7 +56,7 @@ it("shows an inspection's summary with the note that recording starts in Editor"
   });
   expect(runtimeRecordingBadge(view)).toMatchObject({
     label: "記録未設定",
-    note: RECORDING_IN_EDITOR_NOTE,
+    note: "Runtime の運転中は記録されません。記録は Editor で開始します",
   });
 });
 
@@ -121,7 +119,7 @@ it("has no note while recording and asks Editor to check an unknown state", asyn
   );
   expect(runtimeRecordingBadge(unknown)).toMatchObject({
     label: "記録状態不明",
-    note: RECORDING_CHECK_IN_EDITOR_NOTE,
+    note: "記録の確認は Editor で行います",
   });
 });
 

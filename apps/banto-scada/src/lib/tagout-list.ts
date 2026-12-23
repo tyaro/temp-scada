@@ -2,6 +2,8 @@
  * Runtime の上端の「札 n」と札の一覧の窓（equipment-tagout §7、#315 T4a）。
  * 表示だけの判定を純関数に置く。書込みを止める判定は host が行う（§5）。
  */
+import type { DisplayLocale } from "./localization.svelte";
+import * as m from "./paraglide/messages.js";
 import {
   formatTagTime,
   tagPlacedByText,
@@ -34,29 +36,34 @@ export function tagoutUnknownReason(snapshot: TagoutSnapshot): string | null {
  * 知らせの登録が済むまで（`tracking: false`）・知らせの後の読み直しの間
  * （`rereading`、#494 オーナー）は確かめている途中とする。
  */
-export function tagEntryBadge(snapshot: TagoutSnapshot): TagEntryBadge {
+export function tagEntryBadge(
+  snapshot: TagoutSnapshot,
+  locale: DisplayLocale = "ja",
+): TagEntryBadge {
+  const say = { locale };
   const unknown = tagoutUnknownReason(snapshot);
   if (unknown !== null)
     return {
       variant: "danger",
-      label: "札: 確かめられません",
-      title: `札を確かめられません（${unknown}）。押すと一覧を開きます`,
+      label: m.tags_unknown({}, say),
+      // The reason is in Japanese only: the English text leaves it to the list.
+      title: m.tags_unknown_title({ reason: unknown }, say),
       known: false,
     };
   if (snapshot.kind !== "loaded" || !snapshot.tracking || snapshot.rereading)
     return {
       variant: "neutral",
-      label: "札: 確認中",
-      title: "札を確かめています",
+      label: m.tags_loading({}, say),
+      title: m.tags_loading_title({}, say),
       known: false,
     };
   const count = snapshot.list.tags.length;
   return {
     variant: count ? "warning" : "neutral",
-    label: `札 ${count}`,
+    label: m.tags_count({ count }, say),
     title: count
-      ? `操作禁止の札が ${count} 件掛かっています。押すと一覧を開きます`
-      : "操作禁止の札は掛かっていません。押すと一覧を開きます",
+      ? m.tags_some_title({ count }, say)
+      : m.tags_none_title({}, say),
     known: true,
   };
 }

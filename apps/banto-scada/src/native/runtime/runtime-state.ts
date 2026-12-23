@@ -1,4 +1,6 @@
 import type { AssetStore } from "../../lib/image-assets";
+import type { DisplayLocale } from "../../lib/localization.svelte";
+import * as m from "../../lib/paraglide/messages.js";
 import type { Project } from "../../lib/project";
 import { readProjectFile } from "../../lib/project-package";
 import { unframe, type RawInvoke } from "../project-file";
@@ -28,10 +30,6 @@ export function alarmDefinitionNotice(match: unknown): string | null {
   }
 }
 
-/** `scada:second-instance` (design §7): any reason gets the same words. */
-export const SECOND_INSTANCE_NOTICE =
-  "すでに起動しています。別の Project・別の mode で使うときは、いまの窓を閉じてから起動してください";
-
 export interface HubStatus {
   state: string;
   tagCount?: number;
@@ -46,13 +44,34 @@ export interface RuntimeHubView {
   text: string;
 }
 
-export const RECONNECT_IN_EDITOR =
-  "Hub の接続先が保存されていないか、キーが使えません。この窓を閉じ、Editor で Hub に接続してから Runtime を開き直してください";
+/** What is known of the Hub: nothing yet (`none`), the answer of
+ * `runtime_hub_connect`, or what it threw. `refused` and `expired` come from
+ * the read: the Hub refuses the server's key, or this window's own. */
+export type HubOutcome =
+  | { ok: true; status: HubStatus }
+  | { ok: false; error: unknown }
+  | "none"
+  | "refused"
+  | "expired";
 
-/** The answer of `runtime_hub_connect`, or what it threw, in words. */
+const notConnected = (text: string, needsEditor = false): RuntimeHubView => ({
+  connected: false,
+  needsEditor,
+  tagCount: 0,
+  text,
+});
+
+/** {@link HubOutcome} in words. */
 export function runtimeHubView(
-  outcome: { ok: true; status: HubStatus } | { ok: false; error: unknown },
+  outcome: HubOutcome,
+  locale: DisplayLocale = "ja",
 ): RuntimeHubView {
+  const say = { locale };
+  if (outcome === "none") return notConnected(m.hub_not_connected_yet({}, say));
+  if (outcome === "expired") return notConnected(m.hub_read_expired({}, say));
+  // The same as at a start with a refused key.
+  if (outcome === "refused")
+    return notConnected(m.hub_reconnect_in_editor({}, say), true);
   if (outcome.ok) {
     const { status } = outcome;
     const connected = status.state === "connected";
@@ -61,8 +80,13 @@ export function runtimeHubView(
       needsEditor: false,
       tagCount: connected ? (status.tagCount ?? 0) : 0,
       text: connected
-        ? `Hub接続済み（タグ ${status.tagCount ?? 0} 件）`
-        : `Hub接続: ${status.state}${status.cause ? ` / ${status.cause}` : ""}`,
+        ? m.hub_connected_title({ count: status.tagCount ?? 0 }, say)
+        : m.hub_state(
+            {
+              state: `${status.state}${status.cause ? ` / ${status.cause}` : ""}`,
+            },
+            say,
+          ),
     };
   }
   const { error } = outcome;
@@ -71,13 +95,16 @@ export function runtimeHubView(
     error !== null &&
     (error as { reason?: unknown }).reason === "reconnectInEditor"
   )
-    return KEY_REFUSED_VIEW;
-  return {
-    connected: false,
-    needsEditor: false,
-    tagCount: 0,
-    text: `Hub接続に失敗しました${typeof error === "string" ? `（${error}）` : ""}`,
-  };
+    return runtimeHubView("refused", locale);
+  return notConnected(
+    m.hub_failed(
+      {
+        detail:
+          typeof error === "string" ? m.hub_detail({ detail: error }, say) : "",
+      },
+      say,
+    ),
+  );
 }
 
 /** Whether the Hub refuses the key scada-server reads with, after one frame of
@@ -94,23 +121,18 @@ export function hubKeyRefused(
   return refused || state?.lastError === "hub_key_invalid";
 }
 
-/** The Hub view while the key is refused: the same as at a start with it. */
-export const KEY_REFUSED_VIEW: RuntimeHubView = {
-  connected: false,
-  needsEditor: true,
-  tagCount: 0,
-  text: RECONNECT_IN_EDITOR,
-};
-
 /** Why the startup Project is not shown, in words (design §6-1). */
-export function projectFailureText(reason: unknown): string {
+export function projectFailureText(
+  reason: unknown,
+  locale: DisplayLocale = "ja",
+): string {
   switch (reason) {
     case "unreadable":
-      return "ファイルを読めません";
+      return m.bar_project_unreadable({}, { locale });
     case "invalidFormat":
-      return "Project の形式が違います";
+      return m.bar_project_invalid({}, { locale });
     default:
-      return "Project を開けません";
+      return m.bar_project_failed({}, { locale });
   }
 }
 

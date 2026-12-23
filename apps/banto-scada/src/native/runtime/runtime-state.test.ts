@@ -6,7 +6,6 @@ import {
   hubKeyRefused,
   loadRuntimeProject,
   projectFailureText,
-  RECONNECT_IN_EDITOR,
   runtimeHubView,
 } from "./runtime-state";
 
@@ -37,7 +36,7 @@ it("asks for Editor when the saved Hub cannot be used", () => {
     connected: false,
     needsEditor: true,
     tagCount: 0,
-    text: RECONNECT_IN_EDITOR,
+    text: "Hub の接続先が保存されていないか、キーが使えません。この窓を閉じ、Editor で Hub に接続してから Runtime を開き直してください",
   });
   expect(runtimeHubView({ ok: false, error: "unreachable" })).toMatchObject({
     connected: false,

@@ -7,6 +7,8 @@
  * 効かせ、終わった・差し替わった申し込みなら何も変えずに誤りで答える（古い画面の
  * 操作が別の申し込みに効かない）。
  */
+import type { DisplayLocale } from "../../lib/localization.svelte";
+import * as m from "../../lib/paraglide/messages.js";
 import { serverSettingsRefusedText } from "./settings-permission";
 import {
   formatPairingNumber,
@@ -117,11 +119,12 @@ export const PAIRING_QUESTION = "端末の画面の番号と同じですか";
 export function pairingsWaitingText(
   count: number,
   editor: boolean,
+  locale: DisplayLocale = "ja",
 ): string | null {
   if (count <= 0) return null;
   return editor
-    ? `承認待ち ${count} 件`
-    : `承認待ち ${count} 件（Editor で承認してください）`;
+    ? m.server_pairings({ count }, { locale })
+    : m.server_pairings_runtime({ count }, { locale });
 }
 
 /** 上端で数える申し込み（承認の判断を待つもの）。 */

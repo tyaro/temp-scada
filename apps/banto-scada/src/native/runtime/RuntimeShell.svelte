@@ -25,7 +25,14 @@
     scadaAckGeneration,
     tagOperatorAuth,
   } from "../auth/session.svelte";
-  import { hubReadLost, nativeReadSource, runtimeReadStart } from "../sources";
+  import {
+    hubReadLost,
+    nativeReadSource,
+    readPhaseText,
+    runtimeReadStart,
+    type ReadPhase,
+    type StreamState,
+  } from "../sources";
   import type { ReadSource } from "../../lib/designer/controllers/read-presentation.svelte";
   import { applyWindowTitle } from "../../lib/window-title";
   import { runtimeAlarmFeed, runtimeServerAlarmFeed } from "../project-file";
@@ -106,11 +113,9 @@
     loadRuntimeProject,
     projectFailureText,
     hubKeyRefused,
-    KEY_REFUSED_VIEW,
     runtimeHubView,
-    SECOND_INSTANCE_NOTICE,
+    type HubOutcome,
     type HubStatus,
-    type RuntimeHubView,
     type RuntimeProject,
   } from "./runtime-state";
 
@@ -154,18 +159,15 @@
       : undefined,
   );
   let wrongMode = $state(false);
-  let hubAnswer = $state<RuntimeHubView>({
-    connected: false,
-    needsEditor: false,
-    tagCount: 0,
-    text: "未接続",
-  });
+  let hubOutcome = $state.raw<HubOutcome>("none");
   // The key can be revoked while this window reads: only the read's frames
   // say so, after `runtime_hub_connect` answered connected.
   let keyRefused = $state(false);
-  const hub = $derived(keyRefused ? KEY_REFUSED_VIEW : hubAnswer);
+  const hub = $derived(
+    runtimeHubView(keyRefused ? "refused" : hubOutcome, locale),
+  );
   let hubBusy = $state(false);
-  let streamStatus = $state("");
+  let stream = $state.raw<{ phase: ReadPhase; state?: StreamState }>();
   let readSource = $state.raw<ReadSource>();
   let alarmNotice = $state<string | null>(null);
   let secondInstance = $state(false);
@@ -278,7 +280,7 @@
       tagSnapshot = { kind: "loading" };
     };
   });
-  const tagBadge = $derived(tagEntryBadge(tagSnapshot));
+  const tagBadge = $derived(tagEntryBadge(tagSnapshot, locale));
   const refreshTags = async () => {
     const mirror = tagMirror;
     if (!mirror) return false;
@@ -333,7 +335,7 @@
   >();
   /** この端末の server の状態（S9b-5c: 共有の端末か、server が今書けるか）。 */
   let serverView = $state.raw<TerminalServerStatus | null>(null);
-  const writeEntryBadge = $derived(writeBadge(writeView, serverView));
+  const writeEntryBadge = $derived(writeBadge(writeView, serverView, locale));
   let writeSettingsOpen = $state(false);
   let writeSettingsOpener: Element | null = null;
   let writeEntry = $state<HTMLButtonElement>();
@@ -474,7 +476,7 @@
       failed: (error) => (recording = recordingFailureView(error)),
     },
   );
-  const recordingBadge = $derived(runtimeRecordingBadge(recording));
+  const recordingBadge = $derived(runtimeRecordingBadge(recording, locale));
   let recordingSessionKey: string | undefined;
   $effect(() => {
     if (!project) return;
@@ -518,14 +520,14 @@
     if (hubBusy) return;
     hubBusy = true;
     readSource = undefined;
-    streamStatus = "";
+    stream = undefined;
     readFailed = false;
     hubLost = false;
     try {
       const status = await invoke<HubStatus>("runtime_hub_connect");
-      hubAnswer = runtimeHubView({ ok: true, status });
+      hubOutcome = { ok: true, status };
     } catch (error) {
-      hubAnswer = runtimeHubView({ ok: false, error });
+      hubOutcome = { ok: false, error };
     } finally {
       hubBusy = false;
     }
@@ -549,21 +551,16 @@
     readFailed = false;
     keyRefused = false;
     hubLost = false;
-    streamStatus = "";
+    stream = undefined;
     readSource = nativeReadSource(runtimeReadStart, (phase, state) => {
-      streamStatus = phase;
+      stream = { phase, state };
       keyRefused = hubKeyRefused(keyRefused, state);
       hubLost = hubReadLost(hubLost, state);
-      if (phase === "認証が必要") {
+      if (phase === "unauthorized") {
         readSource = undefined;
         readFailed = false;
-        hubAnswer = {
-          connected: false,
-          needsEditor: false,
-          tagCount: 0,
-          text: "Hubの読取認証が失効しました",
-        };
-      } else if (phase === "購読開始失敗") {
+        hubOutcome = "expired";
+      } else if (phase === "startFailed") {
         readFailed = true;
       }
     });
@@ -651,39 +648,55 @@
 
 <div class="runtime-shell" data-runtime-shell>
   {#if secondInstance}
-    <div class="runtime-notice" role="alert" data-runtime-second-instance>
-      <span>{SECOND_INSTANCE_NOTICE}</span>
+    <div
+      class="runtime-notice"
+      role="alert"
+      data-runtime-second-instance
+      lang={locale}
+    >
+      <span>{m.bar_second_instance({}, { locale })}</span>
       <button type="button" onclick={() => (secondInstance = false)}
-        >閉じる</button
+        >{m.bar_close({}, { locale })}</button
       >
     </div>
   {/if}
   {#if wrongMode}
     <main class="runtime-failure" data-runtime-failure>
-      <h1>Runtime の窓ではありません</h1>
+      <h1 lang={locale}>{m.bar_wrong_mode({}, { locale })}</h1>
     </main>
   {:else if !loaded}
-    <main class="runtime-failure" role="status">Project を読んでいます…</main>
+    <main class="runtime-failure" role="status" lang={locale}>
+      {m.bar_project_loading({}, { locale })}
+    </main>
   {:else if loaded.status === "failed"}
-    <main class="runtime-failure" data-runtime-failure>
-      <h1>Project を開けません</h1>
+    <main class="runtime-failure" data-runtime-failure lang={locale}>
+      <h1>{m.bar_project_failed({}, { locale })}</h1>
       <dl>
-        <dt>ファイル</dt>
-        <dd data-runtime-file>{loaded.fileName || "（不明）"}</dd>
-        <dt>理由</dt>
-        <dd data-runtime-reason>{projectFailureText(loaded.reason)}</dd>
+        <dt>{m.bar_project_file({}, { locale })}</dt>
+        <dd data-runtime-file>
+          {loaded.fileName || m.bar_project_file_unknown({}, { locale })}
+        </dd>
+        <dt>{m.bar_project_reason({}, { locale })}</dt>
+        <dd data-runtime-reason>{projectFailureText(loaded.reason, locale)}</dd>
       </dl>
     </main>
   {:else}
-    <header class="runtime-bar" aria-label="Runtime の状態">
-      <strong class="runtime-name" title={loaded.fileName}
+    <!-- The name of the bar is read in the display language. What is still
+    Japanese only in it (alarms, messages, the windows) says so itself. -->
+    <header
+      class="runtime-bar"
+      aria-label={m.bar_label({}, { locale })}
+      lang={locale}
+    >
+      <strong class="runtime-name" lang="ja" title={loaded.fileName}
         >{loaded.project.manifest.name || loaded.fileName}</strong
       >
       {#if !shared}
         <span
           data-hub-status
+          lang={locale}
           title={!hubBusy && hub.connected && hubLost
-            ? "Hub に届きません。自動でつなぎ直しています"
+            ? m.hub_reconnecting_title({}, { locale })
             : hub.text}
           ><StatusBadge
             variant={hubBusy
@@ -696,19 +709,22 @@
                   ? "warning"
                   : "danger"}
             label={hubBusy
-              ? "Hub 処理中"
+              ? m.hub_busy({}, { locale })
               : hub.connected
                 ? readFailed
-                  ? "Hub 接続中・読取停止"
+                  ? m.hub_read_stopped({}, { locale })
                   : hubLost
-                    ? "Hub 再接続中"
-                    : `Hub 接続中（${hub.tagCount} 件）`
-                : "Hub 未接続"}
+                    ? m.hub_reconnecting({}, { locale })
+                    : m.hub_connected({ count: hub.tagCount }, { locale })
+                : m.hub_disconnected({}, { locale })}
           /></span
         >
         {#if !hubBusy && !hub.connected}
-          <span class="runtime-hub-text" role="status" data-runtime-hub-message
-            >{hub.text}</span
+          <span
+            class="runtime-hub-text"
+            role="status"
+            lang={locale}
+            data-runtime-hub-message>{hub.text}</span
           >
           {#if !hub.needsEditor}
             <button type="button" onclick={() => void connect()} lang={locale}
@@ -717,9 +733,16 @@
           {/if}
         {/if}
       {/if}
-      {#if streamStatus}
-        <span class="runtime-stream" role="status" data-runtime-stream
-          >読取: {streamStatus}</span
+      {#if stream}
+        <span
+          class="runtime-stream"
+          role="status"
+          lang={locale}
+          data-runtime-stream
+          >{m.read_status(
+            { phase: readPhaseText(stream.phase, stream.state, locale) },
+            { locale },
+          )}</span
         >
       {/if}
       {#if readFailed && !hubBusy}
@@ -727,10 +750,11 @@
           >{m.runtime_retry_read({}, { locale })}</button
         >
       {/if}
-      <ServerEntry host={serverHost} />
+      <ServerEntry host={serverHost} {locale} />
       <AutomationEntry
         host={automationHost}
         allowed={canChangeSettings(authSession.view)}
+        {locale}
       />
       <button
         type="button"
@@ -738,6 +762,7 @@
         bind:this={tagListEntry}
         onclick={openTagList}
         title={tagBadge.title}
+        lang={locale}
         data-runtime-tagout-entry
         data-runtime-tagout-known={tagBadge.known ? "true" : "false"}
         ><StatusBadge
@@ -747,8 +772,11 @@
       >
       <!-- runtime_alarm_status はこの PC の暫定 Engine の適用状態だけを返す。 -->
       {#if alarmNotice && alarmSource !== "alarmServer" && !sharedProvisional}
-        <span class="runtime-alarm-notice" role="status" data-runtime-alarm
-          >{alarmNotice}</span
+        <span
+          class="runtime-alarm-notice"
+          lang="ja"
+          role="status"
+          data-runtime-alarm>{alarmNotice}</span
         >
       {/if}
       <button
@@ -757,6 +785,7 @@
         bind:this={alarmEntry}
         onclick={openAlarmList}
         title="アラーム一覧を開く"
+        lang="ja"
         data-runtime-alarm-entry
         ><StatusBadge
           variant={alarms.healthy ? "neutral" : "warning"}
@@ -770,7 +799,7 @@
         data-runtime-operation-history-entry
         lang={locale}>{m.runtime_operation_history({}, { locale })}</button
       >
-      {#if alarms.soundNotice}<span data-alarm-sound-fallback
+      {#if alarms.soundNotice}<span lang="ja" data-alarm-sound-fallback
           ><StatusBadge variant="warning" label={alarms.soundNotice} /></span
         >{/if}
       <button
@@ -780,6 +809,7 @@
         disabled={recording.state === "signedOut" ||
           recording.state === "loading"}
         title={recordingBadge.title}
+        lang={locale}
         data-runtime-recording
         ><StatusBadge
           variant={recordingBadge.variant}
@@ -787,7 +817,7 @@
         /></button
       >
       {#if recordingBadge.note}
-        <span class="runtime-stream" data-runtime-recording-note
+        <span class="runtime-stream" lang={locale} data-runtime-recording-note
           >{recordingBadge.note}</span
         >
       {/if}
@@ -796,7 +826,8 @@
         class="runtime-entry"
         bind:this={writeEntry}
         onclick={openWriteSettings}
-        title={writeEntryBadge.title || "書込みの端末設定を開く"}
+        title={writeEntryBadge.title || m.write_loading_title({}, { locale })}
+        lang={locale}
         data-runtime-write-entry
         ><StatusBadge
           variant={writeEntryBadge.variant}
@@ -821,10 +852,10 @@
         lang={locale}>{m.runtime_equipment_list({}, { locale })}</button
       >
       {#if message}
-        <span class="runtime-message" role="alert">{message}</span>
+        <span class="runtime-message" lang="ja" role="alert">{message}</span>
       {/if}
       <div class="runtime-auth">
-        <AuthControls session={authSession} align="end" runtime />
+        <AuthControls session={authSession} align="end" runtime {locale} />
       </div>
     </header>
     <div class="runtime-stage">

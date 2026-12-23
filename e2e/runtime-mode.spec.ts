@@ -1511,6 +1511,63 @@ test("a malformed frame is shown as such and the next good one recovers", async 
   await expect(stream).toHaveText("読取: 受信中");
 });
 
+test("the top bar follows the display language at once", async ({ page }) => {
+  const { without, send, badge, stream } = await openReading(page);
+  const bar = page.locator("header.runtime-bar");
+  await page.getByLabel("表示言語", { exact: true }).selectOption("en");
+  await expect(badge).toContainText("Hub: connected (tags: 3)");
+  await expect(badge).toHaveAttribute("lang", "en");
+  await expect(stream).toHaveText("Reading: receiving");
+  await expect(
+    page.getByRole("banner", { name: "Runtime status", exact: true }),
+  ).toHaveAttribute("lang", "en");
+  // Each text of the bar and its windows, shown or not, is told in its own
+  // language: Japanese only where the element says so.
+  const texts = await bar.evaluate((header) =>
+    [header, ...header.querySelectorAll("*")].flatMap((e) =>
+      [
+        ...[...e.childNodes]
+          .filter((node) => node.nodeType === Node.TEXT_NODE)
+          .map((node) => node.textContent ?? ""),
+        e.getAttribute("title") ?? "",
+        e.getAttribute("aria-label") ?? "",
+      ]
+        .filter((text) => text.trim())
+        .map((text) => ({
+          text,
+          lang: e.closest("[lang]")?.getAttribute("lang"),
+        })),
+    ),
+  );
+  const english = texts.filter(({ lang }) => lang === "en");
+  expect(english.length).toBeGreaterThan(15);
+  expect(english.filter(({ text }) => /[ぁ-んァ-ヶ一-龠]/.test(text))).toEqual(
+    [],
+  );
+  await expect(page.locator("[data-runtime-alarm-entry]")).toHaveAttribute(
+    "lang",
+    "ja",
+  );
+  await expect(page.locator("[data-server-entry]")).toContainText("Server:");
+  await expect(page.locator("[data-runtime-tagout-entry]")).toHaveText(
+    "Lockout tags: 0",
+  );
+  await expect(page.locator("[data-runtime-write-entry]")).toContainText(
+    "Writes:",
+  );
+  await expect(page.locator("[data-runtime-recording]")).toContainText(
+    "Recording",
+  );
+
+  // What is shown already is told in the other language, not only what comes.
+  await send(without("reconnecting", "hub_unreachable"));
+  await expect(stream).toHaveText("Reading: the server cannot reach the Hub");
+  await expect(badge).toHaveText("Hub: reconnecting");
+  await page.getByLabel("Display language", { exact: true }).selectOption("ja");
+  await expect(stream).toHaveText("読取: server から Hub に届きません");
+  await expect(badge).toHaveText("Hub 再接続中");
+});
+
 test("a key revoked while Runtime reads drops the Hub badge and asks for Editor", async ({
   page,
 }) => {
