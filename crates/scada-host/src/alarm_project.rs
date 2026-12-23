@@ -6,6 +6,7 @@ use std::io::{BufReader, Cursor, Read};
 use std::path::Path;
 
 use scada_alarm::{AckMode, ConditionSpec, LimitKind, Source};
+use scada_model::alarms::{alarm_texts, AlarmTexts};
 use scada_model::Project;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -208,8 +209,9 @@ pub enum AlarmDefinitionMatch {
 /// Compares `project` (a saved file) with the `applied` record. The same
 /// file (`file_hash`) is the same; otherwise both alarm documents go through
 /// [`parse_alarm_document`] and the evaluation hashes, the displays
-/// (severity, message, name) and the disabled ids are compared, so a change
-/// of severity alone is a difference and edits outside the alarms are not.
+/// (severity, message, name), their translations and the disabled ids are
+/// compared, so a change of severity or of a translation alone is a
+/// difference and edits outside the alarms are not.
 pub fn compare_with_applied(
     project: &SavedAlarmProject,
     applied: Option<&AppliedDefinitions>,
@@ -232,12 +234,27 @@ pub fn compare_with_applied(
     };
     let same = hashes(&definitions) == hashes(&project.definitions)
         && displays == project.displays
+        && document_texts(&applied.definitions) == document_texts(&project.document)
         && disabled == project.disabled;
     Ok(if same {
         AlarmDefinitionMatch::Same
     } else {
         AlarmDefinitionMatch::Differs
     })
+}
+
+/// The translations of the enabled conditions in an alarm document, keyed like
+/// `displays` (alarm-translation design §6). They stay out of
+/// [`ConditionDisplay`]: that is copied into every event, and the history
+/// keeps the original text.
+pub fn document_texts(alarm_document: &Value) -> AlarmTexts {
+    let definitions = alarm_document["definitions"].as_array();
+    alarm_texts(
+        definitions
+            .into_iter()
+            .flatten()
+            .filter(|item| item["enabled"] != false),
+    )
 }
 
 type ExpandedAlarms = (
