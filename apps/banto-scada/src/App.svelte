@@ -3056,7 +3056,8 @@
         bindingTableOpen ||
         arrayCopy.request !== null ||
         folderRequest !== null ||
-        editView.deleteConfirm !== null
+        editView.deleteConfirm !== null ||
+        projectFiles.alarmConfirm !== null
       );
     },
     isTagPickerOpen: () =>

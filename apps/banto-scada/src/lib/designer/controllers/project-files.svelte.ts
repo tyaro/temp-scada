@@ -60,17 +60,30 @@ export function createProjectFilesController(host: ProjectFilesHost) {
   // 窓は出ず、戻り値は常に真として読めてしまう。アプリの中の窓で答えを待つ。
   let alarmConfirm = $state<{
     message: string;
+    /** 尋ねたときのファイルの世代。保存・読込みで進む。 */
+    saves: number;
     resolve: (ok: boolean) => void;
   } | null>(null);
   function askAlarmConfirm(message: string): Promise<boolean> {
     alarmConfirm?.resolve(false);
-    return new Promise((resolve) => (alarmConfirm = { message, resolve }));
+    return new Promise(
+      (resolve) => (alarmConfirm = { message, saves: fileSaves, resolve }),
+    );
   }
-  /** 確認の窓の答え。閉じる・キャンセルは `false`。 */
+  /**
+   * 確認の窓の答え。閉じる・キャンセルは `false`。尋ねた後に同じファイルへ保存し直して
+   * いたら、確認した内容と適用される内容が違うので、「はい」でも `false` にする。
+   */
   function answerAlarmConfirm(ok: boolean) {
     const asked = alarmConfirm;
     alarmConfirm = null;
-    asked?.resolve(ok);
+    asked?.resolve(ok && asked.saves === fileSaves);
+  }
+  /** 確認に答えるまで、保存・開く・新規を受けない（確認した内容を変えない）。 */
+  function confirmPending() {
+    if (!alarmConfirm) return false;
+    host.report("info", "警報定義の適用の確認に答えてから操作してください。");
+    return true;
   }
   /** The host's file of the current Project (desktop), set on adoption. */
   let fileId = $state<number | null>(null);
@@ -161,10 +174,12 @@ export function createProjectFilesController(host: ProjectFilesHost) {
     replacement = null;
   }
   function newProject() {
+    if (confirmPending()) return;
     if (busy || host.draftPending || replacement) return;
     requestReplacement(createProject(), "new");
   }
   function openProjectFile() {
+    if (confirmPending()) return;
     if (busy || host.draftPending || replacement) return;
     if (host.fileService) void openNative(host.fileService);
     else host.chooseFile();
@@ -499,6 +514,7 @@ export function createProjectFilesController(host: ProjectFilesHost) {
     }
   }
   async function writeProject(asNew = false) {
+    if (confirmPending()) return;
     if (exporting) {
       host.report(
         "info",

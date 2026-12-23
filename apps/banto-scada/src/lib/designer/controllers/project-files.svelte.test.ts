@@ -53,7 +53,8 @@ function setup(service?: ProjectFileService, draftPending = false) {
       controller.answerAlarmConfirm(ok === true);
     });
   }, 0);
-  user.unref();
+  // 試験の終わりを待たせない（node の timer。DOM の型では数値）。
+  (user as unknown as { unref?: () => void }).unref?.();
   return { controller, state, reports, refresh, chosen: () => chosen };
 }
 
@@ -656,4 +657,74 @@ describe("the alarm apply waits for the answer", () => {
           vi.unstubAllGlobals();
         }
       });
+
+  it("確認に答えるまで、保存・開く・新規を受けない", async () => {
+    const { answer } = desktopConfirm();
+    try {
+      const save = vi.fn(async () => ({ fileId: 12, fileName: "plant.json" }));
+      const open = vi.fn(async () => null);
+      const calls: unknown[] = [];
+      const { controller, reports } = setup(
+        {
+          open,
+          save,
+          apply: async (fileId, confirmed) => {
+            calls.push({ fileId, confirmed });
+            return { status: "applied" };
+          },
+        },
+        true,
+      );
+      controller.save();
+      await settle();
+      expect(save).toHaveBeenCalledTimes(1);
+      const pending = controller.applyAlarm();
+      await settle();
+      await settle();
+      expect(controller.alarmConfirm).not.toBeNull();
+      // Ctrl+S と同じ入口。同じファイルへ保存し直すと、確認した内容と変わってしまう。
+      controller.save();
+      controller.saveAs();
+      controller.openProjectFile();
+      controller.newProject();
+      await settle();
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(open).not.toHaveBeenCalled();
+      expect(controller.replacement).toBeNull();
+      expect(reports.at(-1)?.text).toContain("確認に答えてから");
+      expect(controller.alarmConfirm).not.toBeNull();
+      answer(true);
+      await pending;
+      expect(calls).toEqual([{ fileId: 12, confirmed: [] }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("確認の途中で別の Project を開いたら、確認を取り消して送らない", async () => {
+    desktopConfirm();
+    try {
+      const apply = vi.fn(async () => ({ status: "applied" }) as const);
+      const { controller } = setup(
+        {
+          open: async () => null,
+          save: async () => ({ fileId: 12, fileName: "plant.json" }),
+          apply,
+        },
+        true,
+      );
+      controller.save();
+      await settle();
+      const pending = controller.applyAlarm();
+      await settle();
+      expect(controller.alarmConfirm).not.toBeNull();
+      controller.adopted(createProject(), "file");
+      await pending;
+      expect(controller.alarmConfirm).toBeNull();
+      expect(apply).not.toHaveBeenCalled();
+      expect(controller.alarmApplying).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
