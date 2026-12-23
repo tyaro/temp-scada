@@ -58,7 +58,11 @@ it.each(
   const project = parseProject(json);
   // 返るのは保存した形（ひな形と表の行）。
   expect(project).toEqual(input);
-  expect(expandProject(project).screens).toHaveLength(screens!);
+  const runtime = expandProject(project);
+  expect(runtime.screens).toHaveLength(screens!);
+  // 展開後の Project は、ひな形の無い普通の Project として読める（Runtime の
+  // 読取りの session と host は展開後を読み直す）。
+  expect(parseProject(JSON.stringify(runtime))).toEqual(runtime);
   expect(parseProject(serializeProject(project))).toEqual(project);
 });
 

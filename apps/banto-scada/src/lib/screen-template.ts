@@ -4,6 +4,7 @@
 // 展開は、ひな形の画面を行ごとの普通の画面に置き換えた Project を作る。表示・読取り・
 // 画面切替は展開後を使う。Rust の `screen_template.rs` と同じ結果・同じ文言にする
 // （共通の契約: `examples/screen-template-cases.json`・`screen-template.expanded.json`）。
+import { imageAssetReferences } from "./asset-references";
 import type { Project, ProjectLocale, Screen, ScreenObject } from "./project";
 
 export interface ScreenTemplateInstance {
@@ -357,6 +358,13 @@ export function expandScreenTemplates(
   if (!runtime.length)
     throw new Error("表示する画面がありません。ひな形に行を足してください");
   const expanded: Project = { ...saved, screens: runtime };
+  // 行が 0 件のひな形だけが使う画像は、展開後には使用先が無い。展開後の Project も
+  // 普通の Project として読める（未使用の画像資産宣言が無い）ように、宣言から外す。
+  const used = new Set(
+    imageAssetReferences(expanded).map((reference) => reference.assetId),
+  );
+  if (saved.assets.some((asset) => !used.has(asset.id)))
+    expanded.assets = saved.assets.filter((asset) => used.has(asset.id));
   if (refersTo(expanded, templateIds))
     throw new Error(
       "ひな形の画面は、行き先・埋め込み・運転表示の枠に指定できません。行のページを指定してください",

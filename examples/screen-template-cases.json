@@ -2343,5 +2343,121 @@
     ],
     "valid": false,
     "error": "ひな形の行を展開すると画面が 101 枚になります。100 枚までにしてください"
+  },
+  {
+    "name": "行が 0 件のひな形だけが使う画像",
+    "edits": [
+      {
+        "path": "/assets/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000800",
+          "sha256": "c7e54dfeac70a9596ebacbb6a37ae0c5d028073b934196a4322e2e0251fc7eaf",
+          "mime": "image/png",
+          "byteLength": 74,
+          "width": 2,
+          "height": 1,
+          "name": "background.png"
+        }
+      },
+      {
+        "path": "/screens/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000801",
+          "name": "予備の装置 {name}",
+          "width": 960,
+          "height": 540,
+          "background": "#0b1220",
+          "backgroundImage": {
+            "assetId": "019c0536-0000-7000-8000-000000000800",
+            "fit": "contain",
+            "opacity": 1
+          },
+          "folders": [],
+          "groups": [],
+          "objects": [],
+          "template": {
+            "parameters": [
+              {
+                "name": "name"
+              }
+            ],
+            "instances": []
+          }
+        }
+      }
+    ],
+    "valid": true,
+    "screens": 4
+  },
+  {
+    "name": "行のあるひな形が使う画像",
+    "edits": [
+      {
+        "path": "/assets/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000800",
+          "sha256": "c7e54dfeac70a9596ebacbb6a37ae0c5d028073b934196a4322e2e0251fc7eaf",
+          "mime": "image/png",
+          "byteLength": 74,
+          "width": 2,
+          "height": 1,
+          "name": "background.png"
+        }
+      },
+      {
+        "path": "/screens/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000801",
+          "name": "予備の装置 {name}",
+          "width": 960,
+          "height": 540,
+          "background": "#0b1220",
+          "backgroundImage": {
+            "assetId": "019c0536-0000-7000-8000-000000000800",
+            "fit": "contain",
+            "opacity": 1
+          },
+          "folders": [],
+          "groups": [],
+          "objects": [],
+          "template": {
+            "parameters": [
+              {
+                "name": "name"
+              }
+            ],
+            "instances": [
+              {
+                "id": "019c0536-0000-7000-8000-000000000802",
+                "values": {
+                  "name": "1"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "valid": true,
+    "screens": 5
+  },
+  {
+    "name": "どこにも使われない画像は今までどおり拒否",
+    "edits": [
+      {
+        "path": "/assets/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000800",
+          "sha256": "c7e54dfeac70a9596ebacbb6a37ae0c5d028073b934196a4322e2e0251fc7eaf",
+          "mime": "image/png",
+          "byteLength": 74,
+          "width": 2,
+          "height": 1,
+          "name": "background.png"
+        }
+      }
+    ],
+    "valid": false,
+    "error": "未使用の画像資産宣言があります"
   }
 ]
