@@ -233,6 +233,57 @@ fn a_package_with_changed_or_undeclared_images_is_refused() {
     refused(&input, &output, "Cannot convert Project");
 }
 
+/// A package whose checksums match whatever `edit` made of its two JSON files.
+fn repack(edit: impl FnOnce(&mut Value, &mut Value)) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Cursor, Write};
+    let source =
+        scada_model::package::read(&fs::read(example("symbol-image.bantoscada")).unwrap()).unwrap();
+    let mut content = source.document;
+    let project = content.as_object_mut().unwrap().remove("manifest").unwrap();
+    let mut envelope =
+        json!({"profile": "banto-scada.image-project", "version": 1, "project": project});
+    edit(&mut envelope, &mut content);
+    let mut files = source.assets;
+    files.insert("manifest.json".into(), envelope.to_string().into_bytes());
+    files.insert("project.json".into(), content.to_string().into_bytes());
+    let checksums: std::collections::BTreeMap<_, _> = files
+        .iter()
+        .map(|(name, data)| (name.clone(), format!("{:x}", Sha256::digest(data))))
+        .collect();
+    files.insert(
+        "checksums.json".into(),
+        json!(checksums).to_string().into_bytes(),
+    );
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in &files {
+        zip.start_file(name.as_str(), zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(data).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn a_package_with_a_second_manifest_or_an_unknown_field_is_refused() {
+    let dir = Dir::new("envelope");
+    let input = dir.join("old.bantoscada");
+    let output = dir.join("new.bantoscada");
+    // The helper itself makes a package that converts.
+    fs::write(&input, repack(|_, _| {})).unwrap();
+    report(&input, &dir.join("plain.bantoscada"));
+
+    let other = json!({"projectId": "0199f200-0000-7000-8000-00000000ffff"});
+    for manifest in [other, Value::Null] {
+        let bytes = repack(|_, content| content["manifest"] = manifest);
+        fs::write(&input, bytes).unwrap();
+        refused(&input, &output, "second manifest");
+    }
+    let bytes = repack(|envelope, _| envelope["note"] = json!("dropped"));
+    fs::write(&input, bytes).unwrap();
+    refused(&input, &output, "unknown field");
+}
+
 #[test]
 fn an_existing_output_is_kept() {
     let dir = Dir::new("existing");

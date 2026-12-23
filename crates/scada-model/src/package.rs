@@ -64,11 +64,22 @@ pub fn read(bytes: &[u8]) -> Result<Package, String> {
     if envelope["profile"] != PACKAGE_PROFILE || envelope["version"] != 1 {
         return Err("Unsupported package profile or version".into());
     }
+    // Like the Editor: nothing that is declared may be dropped unseen.
+    if envelope.as_object().is_none_or(|fields| {
+        fields
+            .keys()
+            .any(|key| !matches!(key.as_str(), "profile" | "project" | "version"))
+    }) {
+        return Err("manifest.json has an unknown field".into());
+    }
     let mut document = take_json(&mut files, "project.json")?;
-    document
+    let fields = document
         .as_object_mut()
-        .ok_or("The package Project is not an object")?
-        .insert("manifest".into(), envelope["project"].take());
+        .ok_or("The package Project is not an object")?;
+    if fields.contains_key("manifest") {
+        return Err("project.json has a second manifest".into());
+    }
+    fields.insert("manifest".into(), envelope["project"].take());
     Ok(Package {
         document,
         assets: files,
