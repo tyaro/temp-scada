@@ -632,6 +632,66 @@ test("without an alarm host the buzzer buttons cannot be pressed", async ({
   ).toBeDisabled();
 });
 
+test("the banner is told in English only when its name and message both are (#607)", async ({
+  page,
+}) => {
+  await mockAlarmEntry(page);
+  await openSample(page);
+  const base = snapshot({ [HH]: { active: true, acked: false, seq: 1 } });
+  const show = (texts: object | undefined, message?: string) =>
+    setSnapshot(page, {
+      ...base,
+      applied: {
+        ...base.applied,
+        displays: {
+          ...base.applied.displays,
+          [HH]: {
+            ...base.applied.displays[HH],
+            ...(message === undefined ? {} : { message }),
+          },
+        },
+        ...(texts ? { texts: { [HH]: { en: texts } } } : {}),
+      },
+    });
+  await show({ name: "Temperature", message: "Too hot" });
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  await page.getByLabel("表示言語").selectOption("en");
+  const banner = page
+    .getByRole("group", { name: /^(運転表示ヘッダー|Operator header)/ })
+    .locator("[data-alarm-banner]");
+  /** 継承も含めて、読み上げに効く言語。 */
+  const languages = () =>
+    banner.evaluate((g) =>
+      [g, g.querySelector("[data-alarm-banner-main]")!].map((e) =>
+        e.closest("[lang]")?.getAttribute("lang"),
+      ),
+    );
+  const label = (text: RegExp) =>
+    expect(banner).toHaveAttribute("aria-label", text);
+
+  await label(/ Temperature Too hot \/ /);
+  expect(await languages()).toEqual(["en", "en"]);
+  // 片方だけの訳: 原文が混ざるので、原文の言語のまま。
+  await show({ name: "Temperature" });
+  await label(/ Temperature 温度 異常高 \/ /);
+  expect(await languages()).toEqual(["ja", "ja"]);
+  await show({ message: "Too hot" });
+  await label(/ T-01 温度 HH Too hot \/ /);
+  expect(await languages()).toEqual(["ja", "ja"]);
+  // メッセージが空なら、名前の訳だけで足りる。
+  await show({ name: "Temperature" }, "");
+  await label(/ Temperature \/ /);
+  expect(await languages()).toEqual(["en", "en"]);
+  // 訳を消した。件数は固定の文なので英語のまま。
+  await show(undefined);
+  await label(/ T-01 温度 HH 温度 異常高 \/ /);
+  expect(await languages()).toEqual(["ja", "ja"]);
+  await expect(banner.locator("[data-alarm-banner-count]")).toHaveAttribute(
+    "lang",
+    "en",
+  );
+});
+
 test("the terminal's own alarms show the applied translations and ACK the same round (#607)", async ({
   page,
 }) => {
