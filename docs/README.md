@@ -34,6 +34,7 @@ docs/
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
 | 目標仕様・提供段階       | [統合設計](design/scada-integrated-design.md)。S9bはCore v1のserver基盤。v1.1のAlarm／Event／History／Trendはその上に追加 |
 | 今使える機能・残り       | [実装状況](project/implementation-status.md)。正式Runtime・serverは未完成                                                 |
+| 実機での確認・残課題     | [実機での確認と残課題](project/open-verification.md)。実機・実 Hub で未確認の項目、更新で上がる形式、上流の返事待ち       |
 | 次の判断・上流待ち・統合 | [開発計画](project/development-plan.md)と[単体開発工程表](project/upstream-independent-plan.md)                           |
 | 起動・復旧・更新・停止   | [運用手順書](guides/operations-runbook.md)。初版。未確認の手順には試験の番号を付けている                                  |
 | 操作・ショートカット     | [操作ガイド](guides/user-guide.md)                                                                                        |
