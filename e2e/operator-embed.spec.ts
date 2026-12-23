@@ -461,7 +461,10 @@ test("a browser terminal shows the applied alarm translations in its language, t
   await page.locator("#view").click();
   await expect(banner).toHaveAttribute("aria-label", /ポンプ 1/);
   await page.getByLabel("表示言語", { exact: true }).selectOption("en");
-  await expect(banner).toHaveAttribute("aria-label", /Pump 1 Pump has failed/);
+  await expect(banner).toHaveAttribute(
+    "aria-label",
+    /^Latest alarm: .+ Pump 1 Pump has failed \/ Alarms: 1 \(unacked: 1\)$/,
+  );
 
   // The list follows the language chosen in the diagram at once.
   await page.locator("#back").click();

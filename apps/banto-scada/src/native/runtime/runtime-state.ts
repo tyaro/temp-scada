@@ -15,18 +15,22 @@ export type AlarmDefinitionMatch =
   "notApplied" | "otherProject" | "differs" | "same";
 
 /** The top bar's notice for the alarm definitions; none when they match. */
-export function alarmDefinitionNotice(match: unknown): string | null {
+export function alarmDefinitionNotice(
+  match: unknown,
+  locale: DisplayLocale = "ja",
+): string | null {
+  const say = { locale };
   switch (match) {
     case "notApplied":
-      return "警報の定義が適用されていません（Editor で適用してください）";
+      return m.alarm_definitions_not_applied({}, say);
     case "otherProject":
-      return "この端末の警報は、別の Project の定義で動いています";
+      return m.alarm_definitions_other_project({}, say);
     case "differs":
-      return "警報の定義が、この Project と違います";
+      return m.alarm_definitions_differ({}, say);
     case "same":
       return null;
     default:
-      return "警報の定義の状態を確かめられません";
+      return m.alarm_definitions_unknown({}, say);
   }
 }
 

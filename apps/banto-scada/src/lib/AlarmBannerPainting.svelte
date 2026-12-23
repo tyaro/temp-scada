@@ -17,8 +17,13 @@
   const patternId = `alarm-banner-unknown-${uid}`;
   // 運転表示の中では、その言語の訳を出す。編集の画面は原文。
   const displayLocale = getDisplayLocale();
-  const view: AlarmBannerView = $derived(
-    alarmBannerViewOf(displayLocale?.() ?? null),
+  const locale = $derived(displayLocale?.() ?? null);
+  const view: AlarmBannerView = $derived(alarmBannerViewOf(locale));
+  // 訳の無い警報の名前は原文なので、混ざる文には言語を付けない。
+  const language = $derived(
+    locale && (!view.selected || view.selected.nameLang === locale)
+      ? locale
+      : undefined,
   );
 
   /** 小札と同じ severity の配色（発生中の地と文字、復帰・未確認の文字と枠）。 */
@@ -161,6 +166,7 @@
   data-alarm-condition={view.selected?.conditionId}
   role="img"
   aria-label={view.label}
+  lang={language}
   class:blink
 >
   <title>{view.label}</title>

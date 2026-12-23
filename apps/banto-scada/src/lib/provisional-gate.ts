@@ -13,6 +13,8 @@
  * 「確かめ直す」「暫定に戻す」は server の PC の操作で、共有の端末には出さない。
  */
 
+import type { DisplayLocale } from "./localization.svelte";
+import * as m from "./paraglide/messages.js";
 import type {
   ProvisionalGateStatus,
   ServerAlarmSnapshot,
@@ -30,6 +32,26 @@ export const SHARED_GATE_JUDGING_GUIDANCE =
 /** `provisional` の共有の端末（§5.1）。暫定 Engine は server の PC でだけ動く。 */
 export const SHARED_PROVISIONAL_TEXT =
   "警報は scada-server の PC で確認してください";
+
+/**
+ * Engine の状態の代わりに上端・帯へ出すもの（`provisionalGateView` の扱いか、
+ * `provisional` の共有の端末）。出す所ごとに言語が違い得るので、文でなく名前で渡す。
+ */
+export type AlarmOverride = ProvisionalGateView["kind"] | "sharedProvisional";
+
+export function alarmOverrideText(
+  override: AlarmOverride,
+  locale: DisplayLocale = "ja",
+): string {
+  switch (override) {
+    case "pending":
+      return m.alarm_held_pending({}, { locale });
+    case "judging":
+      return m.alarm_held_judging({}, { locale });
+    case "sharedProvisional":
+      return m.alarm_shared_provisional({}, { locale });
+  }
+}
 
 /** 確かめられなかった理由（host の `reason`）の文。表に無い符号は符号のまま添える。 */
 const GATE_REASON_TEXT: Readonly<Record<string, string>> = {
@@ -106,15 +128,18 @@ export function provisionalGateView(
  * 止めている暫定 Engine の snapshot の `status`（host の `hold_reason`）の文。
  * それ以外の status は null（今のラベルのまま）。
  */
-export function heldEngineStatusText(status: string): string | null {
+export function heldEngineStatusText(
+  status: string,
+  locale: DisplayLocale = "ja",
+): string | null {
   switch (status) {
     case "switchPending":
     case "pendingUnverified":
-      return GATE_PENDING_TEXT;
+      return alarmOverrideText("pending", locale);
     case "alarmServerJudging":
-      return GATE_JUDGING_TEXT;
+      return alarmOverrideText("judging", locale);
     case "alarmServer":
-      return "警報の元は警報サーバーです";
+      return m.alarm_held_server({}, { locale });
     default:
       return null;
   }

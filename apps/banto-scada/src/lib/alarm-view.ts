@@ -1,5 +1,7 @@
 import type { AlarmConditionState, AlarmSnapshot } from "./alarm-mirror";
 import type { AlarmSeverity } from "./alarms";
+import type { DisplayLocale } from "./localization.svelte";
+import * as m from "./paraglide/messages.js";
 
 /**
  * 画面側の警報表示状態の導出（純関数）。仕様: docs/design/graphics/alarm-badge.md、
@@ -121,10 +123,41 @@ export const ALARM_UNKNOWN_REASON_LABELS: Record<AlarmUnknownReason, string> = {
   notApplied: "この警報は適用されていません",
 };
 
+const VIEW_LABELS_EN: typeof ALARM_VIEW_LABELS = {
+  unknown: "unknown",
+  normal: "normal",
+  activeUnacked: "active, unacknowledged",
+  activeAcked: "active",
+  returnedUnacked: "returned, unacknowledged",
+  unavailable: "not evaluated",
+};
+const UNKNOWN_REASON_LABELS_EN: typeof ALARM_UNKNOWN_REASON_LABELS = {
+  noSnapshot: "no alarm status received",
+  notRunning: "the alarm Engine is not running",
+  engineUnavailable: "not monitored",
+  otherProject: "another Project is monitored",
+  notApplied: "this alarm is not applied",
+};
+
+/** 状態だけの文字。 */
+export const alarmStateText = (
+  state: AlarmViewState,
+  locale: DisplayLocale = "ja",
+) => (locale === "en" ? VIEW_LABELS_EN : ALARM_VIEW_LABELS)[state];
+
 /** 状態の文字（aria-label・title に使う）。例「未確認（発生中）」「不明（監視できていません）」。 */
-export function alarmViewText(view: AlarmView): string {
-  const base = ALARM_VIEW_LABELS[view.state];
+export function alarmViewText(
+  view: AlarmView,
+  locale: DisplayLocale = "ja",
+): string {
+  const base = alarmStateText(view.state, locale);
   if (view.state === "unknown" && view.reason)
-    return `${base}（${ALARM_UNKNOWN_REASON_LABELS[view.reason]}）`;
-  return view.unavailableMark ? `${base}・評価不能` : base;
+    return locale === "en"
+      ? `${base} (${UNKNOWN_REASON_LABELS_EN[view.reason]})`
+      : `${base}（${ALARM_UNKNOWN_REASON_LABELS[view.reason]}）`;
+  return view.unavailableMark
+    ? base +
+        m.alarm_separator({}, { locale }) +
+        alarmStateText("unavailable", locale)
+    : base;
 }

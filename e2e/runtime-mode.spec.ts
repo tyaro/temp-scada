@@ -1544,10 +1544,9 @@ test("the top bar follows the display language at once", async ({ page }) => {
   expect(english.filter(({ text }) => /[ぁ-んァ-ヶ一-龠]/.test(text))).toEqual(
     [],
   );
-  await expect(page.locator("[data-runtime-alarm-entry]")).toHaveAttribute(
-    "lang",
-    "ja",
-  );
+  const alarms = page.locator("[data-runtime-alarm-entry]");
+  await expect(alarms).toHaveAttribute("lang", "en");
+  await expect(alarms).toHaveText("Alarms: monitoring");
   await expect(page.locator("[data-server-entry]")).toContainText("Server:");
   await expect(page.locator("[data-runtime-tagout-entry]")).toHaveText(
     "Lockout tags: 0",

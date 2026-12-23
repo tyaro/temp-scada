@@ -12,6 +12,9 @@
  * 表に無い名前は名前のまま出す（上流が理由を足したとき）。
  */
 
+import type { DisplayLocale } from "./localization.svelte";
+import * as m from "./paraglide/messages.js";
+
 export type ServerAlarmReasonLevel = "terminal" | "sync" | "server" | "engine";
 
 /** 1 段目の文。 */
@@ -22,6 +25,13 @@ export const SERVER_ALARM_LEVEL_TEXT: Readonly<
   sync: "この端末で警報の写しを取り直しています",
   server: "scada-server から警報サーバーに届きません",
   engine: "警報サーバーが監視できていません",
+};
+
+const LEVEL_TEXT_EN: typeof SERVER_ALARM_LEVEL_TEXT = {
+  terminal: "scada-server cannot be reached",
+  sync: "this terminal is reading the alarms again",
+  server: "scada-server cannot reach the alarm server",
+  engine: "the alarm server is not monitoring",
 };
 
 /** 2 段目の文（1 段目だけで足りるものは null）。 */
@@ -119,6 +129,36 @@ export const SERVER_ALARM_REASONS: Readonly<
   "engine.unknown": { level: "engine", detail: null },
 };
 
+/** 2 段目の文の英語（`SERVER_ALARM_REASONS` で文のある名前すべて）。 */
+export const SERVER_ALARM_DETAILS_EN: Readonly<Record<string, string>> = {
+  "terminal.connecting": "waiting for the alarms from scada-server",
+  "terminal.reconnecting": "reconnecting to scada-server",
+  "terminal.resyncing":
+    "this terminal missed alarm changes and is reading them again",
+  "server.notConfigured": "no alarm server is set",
+  "server.invalidSetting": "the alarm server connection setting is not valid",
+  "server.connecting": "connecting to the alarm server",
+  "server.awaitingSnapshot": "waiting for the first status of the alarm server",
+  "server.live": "updating the alarms",
+  "server.stale": "nothing received from the alarm server (reconnecting)",
+  "server.disconnected":
+    "the connection to the alarm server was lost (reconnecting)",
+  "server.resyncing": "reading the status of the alarm server again",
+  "server.unreachable": "the alarm server does not answer (reconnecting)",
+  "server.definitionsMismatch": "checking the applied definitions",
+  "server.certificateMismatch": "the certificate of the alarm server changed",
+  "server.alarmKeyInvalid": "the read key of the alarm server is not valid",
+  "server.alarmKeyMissing":
+    "there is no read key for the alarm server (save the settings again)",
+  "server.alarmKeyUnreadable":
+    "the read key of the alarm server cannot be read",
+  "server.alarmHubMismatch":
+    "the alarm server is for another installation (Hub)",
+  "engine.disconnected": "the alarm server is not connected to the Hub",
+  "engine.receiveLost": "the alarm server receives nothing from the Hub",
+  "engine.hubMismatch": "the alarm server is connected to another Hub",
+};
+
 /** feed の出す理由の名前か（表に無い `server.*` なども含む）。 */
 export function isServerAlarmReason(key: string): boolean {
   return /^(terminal|server|engine)\./.test(key);
@@ -130,18 +170,26 @@ export function isServerAlarmReason(key: string): boolean {
 export function serverAlarmReasonText(
   key: string,
   lastReceivedMs: number | null = null,
+  locale: DisplayLocale = "ja",
 ): string {
   const entry = Object.hasOwn(SERVER_ALARM_REASONS, key)
     ? SERVER_ALARM_REASONS[key]
     : null;
   if (!entry) return key;
-  const received =
+  const text = levelText(entry.level, locale);
+  const head =
     entry.level === "server" && lastReceivedMs !== null
-      ? `（最終受信 ${clockOf(lastReceivedMs)}）`
-      : "";
-  const head = `${SERVER_ALARM_LEVEL_TEXT[entry.level]}${received}`;
-  return entry.detail ? `${head}: ${entry.detail}` : head;
+      ? m.alarm_last_received(
+          { text, time: clockOf(lastReceivedMs) },
+          { locale },
+        )
+      : text;
+  const detail = locale === "en" ? SERVER_ALARM_DETAILS_EN[key] : entry.detail;
+  return detail ? `${head}: ${detail}` : head;
 }
+
+const levelText = (level: ServerAlarmReasonLevel, locale: DisplayLocale) =>
+  (locale === "en" ? LEVEL_TEXT_EN : SERVER_ALARM_LEVEL_TEXT)[level];
 
 /** 時刻 `HH:mm:ss`（ローカル時刻）。 */
 function clockOf(ms: number): string {
@@ -151,8 +199,11 @@ function clockOf(ms: number): string {
 }
 
 /** 1 段目の文だけ（上端の短い表示）。表に無い名前は null。 */
-export function serverAlarmReasonHeading(key: string): string | null {
+export function serverAlarmReasonHeading(
+  key: string,
+  locale: DisplayLocale = "ja",
+): string | null {
   return Object.hasOwn(SERVER_ALARM_REASONS, key)
-    ? SERVER_ALARM_LEVEL_TEXT[SERVER_ALARM_REASONS[key].level]
+    ? levelText(SERVER_ALARM_REASONS[key].level, locale)
     : null;
 }

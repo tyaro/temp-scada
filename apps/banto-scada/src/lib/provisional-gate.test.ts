@@ -169,8 +169,7 @@ describe("暫定 Engine の扱いの表示（#480 P6b-5b）", () => {
     expect(banner.main).toBe("警報 切替保留・判定状態未確認");
     expect(banner.main).not.toContain("停止");
     expect(
-      alarmBannerView({ ...base, status: "running" }, "p", GATE_PENDING_TEXT)
-        .main,
+      alarmBannerView({ ...base, status: "running" }, "p", "pending").main,
     ).toBe("警報 切替保留・判定状態未確認");
   });
 });

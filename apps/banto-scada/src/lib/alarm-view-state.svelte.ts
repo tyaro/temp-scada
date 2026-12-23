@@ -1,6 +1,7 @@
 import type { AlarmSnapshot } from "./alarm-mirror";
 import type { AlarmDefinition } from "./alarms";
 import type { DisplayLocale } from "./localization.svelte";
+import type { AlarmOverride } from "./provisional-gate";
 import { alarmConditionView, type AlarmView } from "./alarm-view";
 import { alarmBannerView, type AlarmBannerView } from "./alarm-banner";
 import { alarmValueColor, type AlarmValueColor } from "./alarm-value-color";
@@ -15,10 +16,10 @@ let snapshot = $state.raw<AlarmSnapshot | null>(null);
 let projectId = $state.raw<string | null>(null);
 let blinkUnacked = $state.raw(false);
 let definitions = $state.raw<readonly AlarmDefinition[]>([]);
-/** Engine の状態の代わりに帯へ出す文（切替の保留など、#480 P6b-5b）。 */
-let override = $state.raw<string | null>(null);
+/** Engine の状態の代わりに帯へ出すもの（切替の保留など、#480 P6b-5b）。 */
+let override = $state.raw<AlarmOverride | null>(null);
 
-export function setAlarmViewOverride(next: string | null): void {
+export function setAlarmViewOverride(next: AlarmOverride | null): void {
   override = next;
 }
 
@@ -61,9 +62,16 @@ export function alarmViewDefinitions(): readonly AlarmDefinition[] {
  */
 export function alarmValueColorOf(
   alarmId: string,
+  locale: DisplayLocale = "ja",
 ): AlarmValueColor | undefined {
   const definition = definitions.find((item) => item.id === alarmId);
   return definition
-    ? alarmValueColor(definition, snapshot, projectId ?? "", blinkUnacked)
+    ? alarmValueColor(
+        definition,
+        snapshot,
+        projectId ?? "",
+        blinkUnacked,
+        locale,
+      )
     : undefined;
 }

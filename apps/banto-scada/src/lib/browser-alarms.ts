@@ -1,10 +1,7 @@
 import type { AlarmSnapshot } from "./alarm-mirror";
 import { alarmTextOf, type AlarmText, type AlarmTexts } from "./alarm-text";
 import type { DisplayLocale } from "./localization.svelte";
-import {
-  provisionalGateView,
-  SHARED_PROVISIONAL_TEXT,
-} from "./provisional-gate";
+import { provisionalGateView, type AlarmOverride } from "./provisional-gate";
 import {
   snapshotOf,
   type AlarmSourceName,
@@ -66,7 +63,7 @@ export function browserAlarmRowText(
 
 export function browserAlarmView(display: BrowserAlarmDisplay | undefined): {
   snapshot: AlarmSnapshot;
-  override: string | null;
+  override: AlarmOverride | null;
 } {
   const mirror = display?.mirror ?? null;
   return {
@@ -95,8 +92,7 @@ export function browserAlarmView(display: BrowserAlarmDisplay | undefined): {
       buzzerSound: null,
     }),
     override:
-      provisionalGateView(display?.provisionalGate, { shared: true })
-        ?.heading ??
-      (display?.source === "provisional" ? SHARED_PROVISIONAL_TEXT : null),
+      provisionalGateView(display?.provisionalGate, { shared: true })?.kind ??
+      (display?.source === "provisional" ? "sharedProvisional" : null),
   };
 }

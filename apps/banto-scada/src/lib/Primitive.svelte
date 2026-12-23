@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { getShapeLanguage } from "./operator/shape-language";
+  import {
+    getDisplayLocale,
+    getShapeLanguage,
+  } from "./operator/shape-language";
   import {
     resolveEquipmentProperty,
     type EquipmentPropertyPresentation,
@@ -193,10 +196,15 @@
         );
   });
   /** 数値の警報の色。仕様: docs/design/graphics/alarm-value-color.md */
+  // 警報の状態の文は、運転表示の中ではその言語、編集の画面では日本語。
+  const displayLocale = getDisplayLocale();
   const alarmPaint = $derived.by(() => {
     if (object.shape.type !== "text" || !object.shape.alarmColor || !binding)
       return undefined;
-    const value = alarmValueColorOf(object.shape.alarmColor.alarmId);
+    const value = alarmValueColorOf(
+      object.shape.alarmColor.alarmId,
+      displayLocale?.() ?? "ja",
+    );
     return value ? alarmTextPaint(value, background) : undefined;
   });
   const textColor = $derived(

@@ -53,7 +53,6 @@
   import {
     deliveredGatePort,
     provisionalGatePort,
-    SHARED_PROVISIONAL_TEXT,
   } from "../../lib/provisional-gate";
   import { createProvisionalGateState } from "../../lib/provisional-gate-state.svelte";
   import AlarmListWindow from "../../lib/alarm-list/AlarmListWindow.svelte";
@@ -169,7 +168,11 @@
   let hubBusy = $state(false);
   let stream = $state.raw<{ phase: ReadPhase; state?: StreamState }>();
   let readSource = $state.raw<ReadSource>();
-  let alarmNotice = $state<string | null>(null);
+  /** The answer of `runtime_alarm_status`; none before it. */
+  let alarmMatch = $state<string>();
+  const alarmNotice = $derived(
+    alarmMatch === undefined ? null : alarmDefinitionNotice(alarmMatch, locale),
+  );
   let secondInstance = $state(false);
   let message = $state("");
 
@@ -231,8 +234,8 @@
     // 切替の保留・警報サーバーの判定（共有の端末では届いた server の PC の扱い）を
     // 先に出す。何も無ければ、`provisional` の共有の端末は server の PC へ案内する。
     override: () =>
-      gate.view?.heading ??
-      (sharedProvisional ? SHARED_PROVISIONAL_TEXT : null),
+      gate.view?.kind ?? (sharedProvisional ? "sharedProvisional" : null),
+    locale: () => locale,
   });
   $effect(() => {
     if (project) setAlarmViewProject(project);
@@ -568,11 +571,9 @@
 
   async function checkAlarms() {
     try {
-      alarmNotice = alarmDefinitionNotice(
-        await invoke<string>("runtime_alarm_status"),
-      );
+      alarmMatch = await invoke<string>("runtime_alarm_status");
     } catch {
-      alarmNotice = alarmDefinitionNotice(undefined);
+      alarmMatch = "unknown";
     }
   }
 
@@ -682,7 +683,7 @@
     </main>
   {:else}
     <!-- The name of the bar is read in the display language. What is still
-    Japanese only in it (alarms, messages, the windows) says so itself. -->
+    Japanese only in it (messages, the windows) says so itself. -->
     <header
       class="runtime-bar"
       aria-label={m.bar_label({}, { locale })}
@@ -774,7 +775,7 @@
       {#if alarmNotice && alarmSource !== "alarmServer" && !sharedProvisional}
         <span
           class="runtime-alarm-notice"
-          lang="ja"
+          lang={locale}
           role="status"
           data-runtime-alarm>{alarmNotice}</span
         >
@@ -784,8 +785,8 @@
         class="runtime-entry"
         bind:this={alarmEntry}
         onclick={openAlarmList}
-        title="アラーム一覧を開く"
-        lang="ja"
+        title={m.alarm_open_list({}, { locale })}
+        lang={locale}
         data-runtime-alarm-entry
         ><StatusBadge
           variant={alarms.healthy ? "neutral" : "warning"}
@@ -799,7 +800,7 @@
         data-runtime-operation-history-entry
         lang={locale}>{m.runtime_operation_history({}, { locale })}</button
       >
-      {#if alarms.soundNotice}<span lang="ja" data-alarm-sound-fallback
+      {#if alarms.soundNotice}<span lang={locale} data-alarm-sound-fallback
           ><StatusBadge variant="warning" label={alarms.soundNotice} /></span
         >{/if}
       <button

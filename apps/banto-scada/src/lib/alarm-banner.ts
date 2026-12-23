@@ -8,7 +8,12 @@ import {
   isServerAlarmReason,
   serverAlarmReasonText,
 } from "./server-alarm-reasons";
-import { heldEngineStatusText } from "./provisional-gate";
+import * as m from "./paraglide/messages.js";
+import {
+  alarmOverrideText,
+  heldEngineStatusText,
+  type AlarmOverride,
+} from "./provisional-gate";
 
 /**
  * 最新の警報の帯の表示の導出（純関数）。仕様: docs/design/graphics/alarm-banner.md、
@@ -73,6 +78,30 @@ export const ALARM_STATUS_LABELS: Readonly<Record<string, string>> = {
   switchRecoveryFailed: "切替の復旧に失敗しました",
 };
 
+const STATUS_LABELS_EN: Readonly<Record<string, string>> = {
+  notApplied: "not applied",
+  noHub: "no Hub set",
+  endpointChanged: "the connection changed",
+  noConditions: "no alarm definitions",
+  stopped: "stopped",
+  terminalUnavailable: "the terminal settings cannot be opened",
+  alarmDbUnavailable: "the alarm database cannot be opened",
+  invalidAppliedDefinition: "the applied definitions are not valid",
+  engineStartFailed: "could not start",
+  engineStopped: "the Engine stopped",
+  authExpired:
+    "the Hub sign-in has expired (monitoring resumes after reconnecting)",
+  connectionFailed: "cannot communicate with the Hub",
+  alarmDbFailed: "the alarm database can no longer be written",
+  engineFailed: "stopped by an internal error",
+  confirmationRequired: "waiting for the switch to be confirmed",
+  switchRecoveryFailed: "the switch could not be recovered",
+};
+
+/** `status` の文。未知の文字列はそのまま出す。 */
+export const alarmStatusText = (key: string, locale: DisplayLocale = "ja") =>
+  labelOf(locale === "en" ? STATUS_LABELS_EN : ALARM_STATUS_LABELS, key);
+
 /** Engine 単位の評価不能の日本語ラベル。 */
 export const ALARM_ENGINE_UNAVAILABLE_LABELS: Readonly<Record<string, string>> =
   {
@@ -80,6 +109,11 @@ export const ALARM_ENGINE_UNAVAILABLE_LABELS: Readonly<Record<string, string>> =
     receiveLost: "受信の途絶",
     hubMismatch: "別の Hub",
   };
+const ENGINE_UNAVAILABLE_LABELS_EN: Readonly<Record<string, string>> = {
+  disconnected: "not connected",
+  receiveLost: "nothing received",
+  hubMismatch: "another Hub",
+};
 
 /**
  * Engine 単位の評価不能の理由の文。scada-server の写しの理由（`terminal.*` など）は
@@ -88,10 +122,20 @@ export const ALARM_ENGINE_UNAVAILABLE_LABELS: Readonly<Record<string, string>> =
 export function engineUnavailableText(
   snapshot: AlarmSnapshot | null,
   key: string,
+  locale: DisplayLocale = "ja",
 ): string {
   return isServerAlarmReason(key)
-    ? serverAlarmReasonText(key, snapshot?.server?.lastReceivedMs ?? null)
-    : labelOf(ALARM_ENGINE_UNAVAILABLE_LABELS, key);
+    ? serverAlarmReasonText(
+        key,
+        snapshot?.server?.lastReceivedMs ?? null,
+        locale,
+      )
+    : labelOf(
+        locale === "en"
+          ? ENGINE_UNAVAILABLE_LABELS_EN
+          : ALARM_ENGINE_UNAVAILABLE_LABELS,
+        key,
+      );
 }
 
 /** 写しが無い・Engine が動いていない理由が、scada-server の写しの理由か。 */
@@ -117,6 +161,25 @@ export const ALARM_UNAVAILABLE_LABELS: Readonly<Record<string, string>> = {
   typeMismatch: "型不一致",
   nonFinite: "非有限",
 };
+const UNAVAILABLE_LABELS_EN: Readonly<Record<string, string>> = {
+  initialValue: "waiting for the first value",
+  stale: "stale",
+  bad: "bad",
+  unresolved: "unresolved",
+  noValue: "no value",
+  typeMismatch: "wrong type",
+  nonFinite: "not finite",
+};
+
+/** condition 単位の評価不能の理由の文。未知の文字列はそのまま出す。 */
+export const alarmUnavailableText = (
+  key: string,
+  locale: DisplayLocale = "ja",
+) =>
+  labelOf(
+    locale === "en" ? UNAVAILABLE_LABELS_EN : ALARM_UNAVAILABLE_LABELS,
+    key,
+  );
 
 export const labelOf = (
   labels: Readonly<Record<string, string>>,
@@ -195,43 +258,57 @@ export function newerFirst(a: AlarmOrder, b: AlarmOrder): number {
 export function alarmBannerView(
   snapshot: AlarmSnapshot | null,
   projectId: string,
-  override: string | null = null,
-  /** 選んだ 1 件の名前とメッセージの言語。null なら原文。 */
+  override: AlarmOverride | null = null,
+  /** 選んだ 1 件の名前とメッセージの言語。null なら原文で、固定の文は日本語。 */
   locale: DisplayLocale | null = null,
 ): AlarmBannerView {
+  const words = locale ?? "ja";
+  const say = { locale: words };
   const fixed = (kind: AlarmBannerKind, main: string): AlarmBannerView => ({
     kind,
     main,
-    label: `最新の警報: ${main}`,
+    label: m.banner_label({ main }, say),
   });
   // 切替の保留・警報サーバーの判定・共有の端末（#480 P6b-5b、§5.1）は Engine の状態の代わりに出す。
-  if (override) return fixed("unmonitored", `警報 ${override}`);
-  if (!snapshot)
-    return fixed("stopped", "警報 停止中（警報の状態を受け取っていません）");
+  if (override)
+    return fixed(
+      "unmonitored",
+      m.banner_held({ status: alarmOverrideText(override, words) }, say),
+    );
+  if (!snapshot) return fixed("stopped", m.banner_no_snapshot({}, say));
   // scada-server の写しが届かない・取り直し中: 止まったのではなく見えていない（§5.1）。
   if (serverUnmonitored(snapshot))
     return fixed(
       "unmonitored",
-      `警報 監視できていません（${engineUnavailableText(snapshot, snapshot.status)}）`,
+      m.banner_unmonitored(
+        { reason: engineUnavailableText(snapshot, snapshot.status, words) },
+        say,
+      ),
     );
-  const held = heldEngineStatusText(snapshot.status);
-  if (held) return fixed("unmonitored", `警報 ${held}`);
+  const held = heldEngineStatusText(snapshot.status, words);
+  if (held) return fixed("unmonitored", m.banner_held({ status: held }, say));
   if (snapshot.status !== "running" || !snapshot.engine)
     return fixed(
       "stopped",
-      `警報 停止中（${labelOf(ALARM_STATUS_LABELS, snapshot.status)}）`,
+      m.banner_stopped(
+        { reason: alarmStatusText(snapshot.status, words) },
+        say,
+      ),
     );
   const engine = snapshot.engine;
   if (engine.unavailable)
     return fixed(
       "unmonitored",
-      `警報 監視できていません（${engineUnavailableText(snapshot, engine.unavailable)}）`,
+      m.banner_unmonitored(
+        { reason: engineUnavailableText(snapshot, engine.unavailable, words) },
+        say,
+      ),
     );
   if (
     snapshot.monitored?.projectId !== projectId ||
     (snapshot.applied && snapshot.applied.projectId !== projectId)
   )
-    return fixed("otherProject", "警報 別の Project を監視中です");
+    return fixed("otherProject", m.banner_other_project({}, say));
 
   const displays = snapshot.applied?.displays ?? {};
   const displayOf = (id: string) =>
@@ -262,11 +339,14 @@ export function alarmBannerView(
       );
       return index < 0 ? ALARM_UNAVAILABLE_REASONS.length : index;
     };
-    const [main] = [...reasons].sort(
+    const [reason] = [...reasons].sort(
       ([a, n], [b, m]) =>
         m - n || order(a) - order(b) || (a < b ? -1 : a > b ? 1 : 0),
     )[0];
-    unavailable = `評価不能 ${total} 件（${labelOf(ALARM_UNAVAILABLE_LABELS, main)}）`;
+    unavailable = m.banner_unavailable(
+      { count: total, reason: alarmUnavailableText(reason, words) },
+      say,
+    );
   }
 
   const unacked = (c: Candidate) => c.state !== "activeAcked";
@@ -288,12 +368,14 @@ export function alarmBannerView(
   const chosen = narrowed.sort(newerFirst)[0];
 
   if (!chosen) {
-    const main = "警報なし";
+    const main = m.banner_none({}, say);
     return {
       kind: "none",
       main,
       ...(unavailable ? { unavailable } : {}),
-      label: ["最新の警報: 警報なし", unavailable].filter(Boolean).join(" ／ "),
+      label: [m.banner_label({ main }, say), unavailable]
+        .filter(Boolean)
+        .join(locale === "en" ? " / " : " ／ "),
     };
   }
   const condition = engine.conditions[chosen.id];
@@ -305,23 +387,29 @@ export function alarmBannerView(
     ...alarmTextOf(snapshot.applied, chosen.id, locale),
   };
   const main = [
-    chosen.state === "returnedUnacked" ? "復帰" : "",
+    chosen.state === "returnedUnacked" ? m.banner_returned({}, say) : "",
     selected.time,
     selected.name,
     selected.message,
   ]
     .filter(Boolean)
     .join(" ");
-  const count = `警報 ${candidates.length} 件（未確認 ${candidates.filter(unacked).length} 件）`;
+  const count = m.banner_count(
+    {
+      count: candidates.length,
+      unacked: candidates.filter(unacked).length,
+    },
+    say,
+  );
   return {
     kind: "alarm",
     main,
     selected,
     count,
     ...(unavailable ? { unavailable } : {}),
-    label: [`最新の警報: ${main}`, count, unavailable]
+    label: [m.banner_label({ main }, say), count, unavailable]
       .filter(Boolean)
-      .join(" ／ "),
+      .join(locale === "en" ? " / " : " ／ "),
   };
 }
 

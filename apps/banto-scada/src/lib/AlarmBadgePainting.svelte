@@ -8,6 +8,8 @@
     alarmViewDefinitions,
     alarmViewOf,
   } from "./alarm-view-state.svelte";
+  import { getDisplayLocale } from "./operator/shape-language";
+  import * as m from "./paraglide/messages.js";
   import { TEXT_FONT } from "./text-layout";
   // 点滅の位相を端末の時計に揃える（state-blink.ts）。
   import "./state-blink";
@@ -19,10 +21,16 @@
   const uid = $props.id();
   const patternId = `alarm-badge-unknown-${uid}`;
   const view: AlarmView = $derived(alarmViewOf(alarmBadgeConditionId(shape)));
+  // 運転表示の中ではその言語、編集の画面では日本語。定義の名前は原文。
+  const displayLocale = getDisplayLocale();
+  const locale = $derived(displayLocale?.() ?? "ja");
   const target = $derived(
-    alarmBadgeTargetLabel(shape, alarmViewDefinitions()) ?? "定義なし",
+    alarmBadgeTargetLabel(shape, alarmViewDefinitions()) ??
+      m.badge_no_definition({}, { locale }),
   );
-  const label = $derived(`警報の小札 ${target}: ${alarmViewText(view)}`);
+  const label = $derived(
+    m.badge_label({ target, state: alarmViewText(view, locale) }, { locale }),
+  );
 
   /** severity ごとの発生中の地と文字、復帰・未確認の文字と枠（薄い地で読める濃さ）。 */
   const SEVERITY = {

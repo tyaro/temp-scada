@@ -1,4 +1,6 @@
 import type { AlarmBuzzerSound } from "./alarm-mirror";
+import type { DisplayLocale } from "./localization.svelte";
+import * as m from "./paraglide/messages.js";
 
 /**
  * 警報の端末設定（docs/design/runtime/alarm-terminal-settings.md §2・§6・§7）の画面側の
@@ -278,13 +280,11 @@ export function alarmSoundFallbackText(fallback: AlarmSoundFallback): string {
 }
 
 /** §5: 代替のときにヘッダーと一覧の窓に示す文字。 */
-export const ALARM_SOUND_FALLBACK_NOTICE =
-  "設定の音を鳴らせないため、既定の音で鳴らしています";
-
 export function alarmSoundFallbackNotice(
   sound: AlarmBuzzerSound | null | undefined,
+  locale: DisplayLocale = "ja",
 ): string | null {
-  return sound?.fallback ? ALARM_SOUND_FALLBACK_NOTICE : null;
+  return sound?.fallback ? m.alarm_sound_fallback({}, { locale }) : null;
 }
 
 /** 読込み時に既定値へ戻した組（§2）の文字。 */

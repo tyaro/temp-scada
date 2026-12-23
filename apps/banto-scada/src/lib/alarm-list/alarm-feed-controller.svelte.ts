@@ -10,6 +10,9 @@ import {
   setAlarmViewSnapshot,
 } from "../alarm-view-state.svelte";
 import { nextAlarmMissedNotice, type AlarmMissedNotice } from "../alarm-list";
+import type { DisplayLocale } from "../localization.svelte";
+import * as m from "../paraglide/messages.js";
+import { alarmOverrideText, type AlarmOverride } from "../provisional-gate";
 import type { AlarmFeed } from "../project-file-service";
 
 /**
@@ -39,11 +42,14 @@ export function createAlarmFeedController(options: {
   /** ブザー停止の失敗など、利用者へ知らせる文。 */
   onerror: (message: string) => void;
   /**
-   * Engine の状態の代わりに上端・帯へ出す文（切替の保留・警報サーバーの判定・
+   * Engine の状態の代わりに上端・帯へ出すもの（切替の保留・警報サーバーの判定・
    * `provisional` の共有の端末、#480 P6b-5b）。null なら今の状態のまま。
    */
-  override?: () => string | null;
+  override?: () => AlarmOverride | null;
+  /** `label`・`soundNotice` の言語（Runtime が渡す）。無ければ日本語。 */
+  locale?: () => DisplayLocale;
 }) {
+  const locale = $derived(options.locale?.() ?? "ja");
   let queue: AlarmRefreshQueue<AlarmSnapshot> | null = null;
   let snapshot = $state<AlarmSnapshot | null>(null);
   let readError = $state<string | null>(null);
@@ -68,15 +74,25 @@ export function createAlarmFeedController(options: {
       options.projectId(),
       subscribeError,
       resyncing,
+      locale,
     ),
   );
   /** 監視中で、知らせることが何も無い。 */
-  const label = $derived(override ? `警報: ${override}` : computedLabel);
+  const label = $derived(
+    override
+      ? m.alarm_status(
+          { status: alarmOverrideText(override, locale) },
+          { locale },
+        )
+      : computedLabel,
+  );
   const healthy = $derived(
     !override &&
       alarmHealthy(snapshot, options.projectId(), subscribeError, resyncing),
   );
-  const soundNotice = $derived(alarmSoundFallbackNotice(snapshot?.buzzerSound));
+  const soundNotice = $derived(
+    alarmSoundFallbackNotice(snapshot?.buzzerSound, locale),
+  );
 
   function refresh() {
     ensureSubscribed?.();

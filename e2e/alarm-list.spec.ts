@@ -658,7 +658,14 @@ test("the terminal's own alarms show the applied translations and ACK the same r
   await expect(banner).toHaveAttribute("aria-label", /温度 異常高/);
 
   await page.getByLabel("表示言語").selectOption("en");
-  await expect(banner).toHaveAttribute("aria-label", /Temperature Too hot/);
+  await expect(banner).toHaveAttribute(
+    "aria-label",
+    /^Latest alarm: .+ Temperature Too hot \/ Alarms: 2 \(unacked: 2\)$/,
+  );
+  await expect(banner).toHaveAttribute("lang", "en");
+  await expect(banner.locator("[data-alarm-banner-count]")).toHaveText(
+    "Alarms: 2 (unacked: 2)",
+  );
   await page
     .getByRole("button", { name: /^(アラーム一覧|Alarm list)$/ })
     .last()
