@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   ALARM_SETTINGS_DEFAULTS,
+  ALARM_SETTINGS_READ_ONLY,
   alarmRetentionStatusText,
   alarmSettingsEntryReason,
+  alarmSettingsFieldLabel,
   alarmSettingsForm,
   alarmSettingsReasonText,
+  alarmSettingsWarningText,
   alarmSoundFallbackNotice,
+  alarmSoundFallbackText,
   alarmSoundLabel,
   isAlarmSettingsPermissionRefusal,
   parseSettingInteger,
@@ -126,10 +130,24 @@ describe("文言", () => {
   });
 
   it("音の表示と代替の知らせ", () => {
-    expect(alarmSoundLabel({ kind: "default" })).toBe("既定のビープ");
+    const label = (...args: Parameters<typeof alarmSoundLabel>) =>
+      alarmSoundLabel(...args)
+        .map(({ text }) => text)
+        .join("");
+    const custom = {
+      kind: "custom",
+      name: "a.wav",
+      size: 1,
+      hash: "",
+    } as const;
+    expect(label({ kind: "default" })).toBe("既定のビープ");
+    expect(label(custom)).toBe("取り込んだファイル「a.wav」");
+    expect(label({ kind: "default" }, "en")).toBe("default beep");
+    expect(label(custom, "en")).toBe("imported file “a.wav”");
+    // ファイルの名前は言語が分からない。
     expect(
-      alarmSoundLabel({ kind: "custom", name: "a.wav", size: 1, hash: "" }),
-    ).toBe("取り込んだファイル「a.wav」");
+      alarmSoundLabel(custom, "en").filter((part) => part.recorded),
+    ).toEqual([{ text: "a.wav", recorded: true }]);
     expect(alarmSoundFallbackNotice(undefined)).toBeNull();
     expect(
       alarmSoundFallbackNotice({ kind: "custom", fallback: null }),
@@ -147,9 +165,82 @@ describe("文言", () => {
     expect(
       alarmRetentionStatusText(
         { eventCount: 2, oldestAtMs: Date.UTC(2026, 0, 2, 3, 4, 5) },
+        "ja",
         "Asia/Tokyo",
       ),
     ).toBe("いまのイベント 2 件・いちばん古いイベント 2026/1/2 12:04:05");
+  });
+
+  it("英語: 文に日本語が残らず、範囲と単位が合う", () => {
+    const en = (patch: Partial<AlarmSettingsForm>) => {
+      const result = validateAlarmSettingsForm(
+        { ...defaults(), ...patch },
+        "en",
+      );
+      return result.ok ? {} : result.errors;
+    };
+    expect(en({ days: "0", count: "1", intervalSec: "x" })).toEqual({
+      days: "Enter 1–3,650 days.",
+      count: "Enter 10,000–10,000,000 events.",
+      intervalSec: "Enter a whole number.",
+    });
+    expect(en({ timeoutSec: "11", failureLimitSec: "19" })).toEqual({
+      timeoutSec: "Enter 1–10 seconds (no longer than the interval).",
+      failureLimitSec: "Enter 20–3600 seconds (at least twice the interval).",
+    });
+    expect(
+      alarmRetentionStatusText(
+        { eventCount: 1234, oldestAtMs: Date.UTC(2026, 0, 2, 3, 4, 5) },
+        "en",
+        "Asia/Tokyo",
+      ),
+    ).toBe("Events now: 1,234, oldest event 2026/1/2 12:04:05");
+    const sounds = [
+      ..."tooLarge notWav outOfBounds noFormat extensible compressed".split(
+        " ",
+      ),
+      ..."unsupportedBits unsupportedChannels malformed noData tooLong".split(
+        " ",
+      ),
+    ].map((reason) => `invalidSound:${reason}`);
+    const reasons = [
+      ALARM_SETTINGS_READ_ONLY,
+      ..."unauthorized forbidden auth_unavailable auth_failed".split(" "),
+      ..."auth_phase_unavailable invalidSettings buzzerRinging".split(" "),
+      ..."soundUnreadable terminalUnavailable alarmUnavailable noDataDir".split(
+        " ",
+      ),
+      ...sounds,
+    ];
+    for (const reason of reasons)
+      // 知っている理由は、code をそのまま出さない。
+      expect(alarmSettingsReasonText(reason, "en")).not.toContain(reason);
+    expect(alarmSettingsReasonText("toString", "en")).toBe(
+      "The terminal settings could not be handled (toString).",
+    );
+    const texts = [
+      ...reasons.map((reason) => alarmSettingsReasonText(reason, "en")),
+      ...Object.values(
+        en({ intervalSec: "x", timeoutSec: "0", failureLimitSec: "2" }),
+      ),
+      alarmRetentionStatusText(null, "en"),
+      alarmRetentionStatusText({ eventCount: 1, oldestAtMs: null }, "en"),
+      alarmSettingsFieldLabel("Days to keep", "days", "en"),
+      ...(["fileUnreadable", "hashMismatch", "invalidWav"] as const).map(
+        (fallback) => alarmSoundFallbackText(fallback, "en"),
+      ),
+      ...(
+        [
+          "retentionKind",
+          "retentionDays",
+          "retentionCount",
+          "reread",
+          "sound",
+        ] as const
+      ).map((warning) => alarmSettingsWarningText(warning, "en")),
+    ];
+    for (const text of texts)
+      expect(text).not.toMatch(/[ぁ-んァ-ヶ一-龠（）「」・、。〜]/);
   });
 
   it("host が無ければ入口を押せない理由を返す", () => {

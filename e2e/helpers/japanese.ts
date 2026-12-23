@@ -7,7 +7,7 @@ import type { Locator } from "@playwright/test";
  */
 export const japaneseIn = (root: Locator): Promise<string[]> =>
   root.evaluate((element) => {
-    const japanese = /[ぁ-んァ-ヶ一-龠（）「」・／、。]/;
+    const japanese = /[ぁ-んァ-ヶ一-龠（）「」・／、。〜]/;
     const found: string[] = [];
     const add = (at: Element, text: string | null) => {
       if (

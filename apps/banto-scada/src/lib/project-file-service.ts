@@ -113,10 +113,10 @@ export interface AlarmFeed {
   setAlarmSettings?(
     settings: import("./alarm-settings").AlarmSettings,
   ): Promise<import("./alarm-settings").AlarmSettingsView>;
-  /** `alarm_sound_import`: the host's dialog; null when cancelled. */
-  importAlarmSound?(): Promise<
-    import("./alarm-settings").AlarmSettingsView | null
-  >;
+  /** `alarm_sound_import`: the host's dialog, titled in `locale`; null when cancelled. */
+  importAlarmSound?(
+    locale: import("./localization.svelte").DisplayLocale,
+  ): Promise<import("./alarm-settings").AlarmSettingsView | null>;
   /** `alarm_sound_reset`: back to the bundled beep. */
   resetAlarmSound?(): Promise<import("./alarm-settings").AlarmSettingsView>;
   /** `alarm_sound_test`: play the current sound once (`buzzerRinging` while ringing). No login. */

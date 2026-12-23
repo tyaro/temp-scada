@@ -127,8 +127,8 @@ export function nativeProjectFiles(invoke: RawInvoke): ProjectFileService {
         (await invoke("alarm_settings_set", { settings }).catch(
           refusal,
         )) as AlarmSettingsView,
-      importAlarmSound: async () =>
-        (await invoke("alarm_sound_import").catch(
+      importAlarmSound: async (locale) =>
+        (await invoke("alarm_sound_import", { locale }).catch(
           refusal,
         )) as AlarmSettingsView | null,
       resetAlarmSound: async () =>

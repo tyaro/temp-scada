@@ -96,13 +96,13 @@ describe("nativeProjectFiles", () => {
     };
     await feed.alarmSettings!();
     await feed.setAlarmSettings!(settings);
-    expect(await feed.importAlarmSound!()).toBeNull();
+    expect(await feed.importAlarmSound!("en")).toBeNull();
     await feed.resetAlarmSound!();
     await feed.testAlarmSound!();
     expect(calls).toEqual([
       { command: "alarm_settings_get", args: undefined },
       { command: "alarm_settings_set", args: { settings } },
-      { command: "alarm_sound_import", args: undefined },
+      { command: "alarm_sound_import", args: { locale: "en" } },
       { command: "alarm_sound_reset", args: undefined },
       { command: "alarm_sound_test", args: undefined },
     ]);
@@ -113,7 +113,7 @@ describe("nativeProjectFiles", () => {
       throw "invalidSound:notWav";
     };
     await expect(
-      nativeProjectFiles(invoke).alarmFeed!.importAlarmSound!(),
+      nativeProjectFiles(invoke).alarmFeed!.importAlarmSound!("ja"),
     ).rejects.toMatchObject({ reason: "invalidSound:notWav" });
   });
 
