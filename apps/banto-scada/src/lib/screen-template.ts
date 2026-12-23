@@ -244,6 +244,18 @@ function substituteScreen(screen: Screen, title: string, lookup: Lookup): void {
     });
 }
 
+/** 展開後の画面の上限（schema の `screens` の `maxItems`）。 */
+const MAX_SCREENS = 100;
+
+/** 機器を指す項目（Symbol 配置の `equipmentId`、表のセルの `equipmentSlot`）を持つか。 */
+function refersToEquipment(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(refersToEquipment);
+  if (!value || typeof value !== "object") return false;
+  return Object.entries(value).some(
+    ([key, item]) => key === "equipmentId" || refersToEquipment(item),
+  );
+}
+
 /** 画面を指す項目が、ひな形の画面を指しているか。 */
 function refersTo(value: unknown, templateIds: ReadonlySet<string>): boolean {
   if (Array.isArray(value))
@@ -269,6 +281,15 @@ export function expandScreenTemplates(
   saved: Project,
 ): TemplateExpansion | null {
   if (saved.screens.every((screen) => !screen.template)) return null;
+  // 展開後の画面の枚数は、行を複製する前に数える。
+  const pages = saved.screens.reduce(
+    (count, screen) => count + (screen.template?.instances.length ?? 1),
+    0,
+  );
+  if (pages > MAX_SCREENS)
+    throw new Error(
+      `ひな形の行を展開すると画面が ${pages} 枚になります。${MAX_SCREENS} 枚までにしてください`,
+    );
   const runtime: Screen[] = [];
   const check: Screen[] = [];
   const origins: (TemplateOrigin | null)[] = [];
@@ -291,6 +312,12 @@ export function expandScreenTemplates(
         );
       names.add(name);
     }
+    // T2（機器の置き換え）までの書込みの境界: 置けると、行のページの書込み・小窓・
+    // 札が、ひな形に置いた代表の機器を指す。
+    if (screen.objects.some(refersToEquipment))
+      throw new Error(
+        `ひな形「${title}」: 機器に結び付いた部品は、ひな形にまだ置けません`,
+      );
     const plain = structuredClone(screen);
     delete plain.template;
     // 行が無くても、ひな形の中の書き方は確かめる。

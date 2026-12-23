@@ -2,7 +2,7 @@
 
 ## 画面のひな形（#536）
 
-[設計](../design/editor/screen-template.md)の T1a（保存の形・展開・検査）まで。画面の任意の欄 `template`（文字の引数の宣言と、表の行）を保存でき、Rust（`Project::from_json`）と TypeScript（`parseProject`・`expandProject`）が同じ展開の結果を作る。Rust の読取りのタグの一覧と書込みの照合は展開後の画面を使う。見本は [examples/screen-template.project.json](../../examples/screen-template.project.json)。
+[設計](../design/editor/screen-template.md)の T1a（保存の形・展開・検査）まで。画面の任意の欄 `template`（文字の引数の宣言と、表の行）を保存でき、Rust（`Project::from_json`）と TypeScript（`parseProject`・`expandProject`）が同じ展開の結果を作る。Rust の読取りのタグの一覧と書込みの照合は展開後の画面を使う。見本は [examples/screen-template.project.json](../../examples/screen-template.project.json)。機器の置き換え（T2）が入るまで、ひな形の画面に機器に結び付いた部品（機器を指す Symbol 配置・表のセルの `equipmentSlot`）があると Project を読み込まない（行のページの書込みが代表の機器へ向かないようにする境界）。展開後の画面が 100 枚を超えるときは、行を複製する前に拒否する。
 
 未実装: アプリの表示への組込み（T1b。運転表示・プレビュー・ブラウザ運転端末はまだひな形の画面をそのまま扱う）、Designer での編集（T1c）、機器の置き換え（T2）、CSV と Hub との照合（T3）、部品を隠す・ナビ（T4）。
 

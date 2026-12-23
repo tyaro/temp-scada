@@ -27,6 +27,20 @@ pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
     {
         return Ok(None);
     }
+    // 展開後の画面の枚数は、行を複製する前に数える（保存した形は画面 100 件 × 行
+    // 100 件まで書けるので、複製してから schema で拒否すると過大な複製になる）。
+    let pages: usize = screens
+        .iter()
+        .map(|screen| match screen.get("template") {
+            Some(template) => template["instances"].as_array().unwrap().len(),
+            None => 1,
+        })
+        .sum();
+    if pages > MAX_SCREENS {
+        return Err(format!(
+            "ひな形の行を展開すると画面が {pages} 枚になります。{MAX_SCREENS} 枚までにしてください"
+        ));
+    }
     let mut runtime = Vec::new();
     let mut check = Vec::new();
     let mut origins = Vec::new();
@@ -48,6 +62,18 @@ pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
                     "ひな形「{title}」: 引数の名前「{name}」が重複しています"
                 ));
             }
+        }
+        // T2（機器の置き換え）までの書込みの境界: 置けると、行のページの書込み・小窓・
+        // 札が、ひな形に置いた代表の機器を指す。host の id の照合では防げない。
+        if screen["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(refers_to_equipment)
+        {
+            return Err(format!(
+                "ひな形「{title}」: 機器に結び付いた部品は、ひな形にまだ置けません"
+            ));
         }
         let mut plain = screen.clone();
         plain.as_object_mut().unwrap().remove("template");
@@ -106,6 +132,20 @@ pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
         check: checked,
         origins,
     }))
+}
+
+/// 展開後の画面の上限（schema の `screens` の `maxItems`）。
+const MAX_SCREENS: usize = 100;
+
+/// 機器を指す項目（Symbol 配置の `equipmentId`、表のセルの `equipmentSlot`）を持つか。
+fn refers_to_equipment(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map
+            .iter()
+            .any(|(key, item)| key == "equipmentId" || refers_to_equipment(item)),
+        Value::Array(items) => items.iter().any(refers_to_equipment),
+        _ => false,
+    }
 }
 
 /// 画面を指す項目（`screenId`・運転表示の枠の 3 項目）が、ひな形の画面を指しているか。
