@@ -362,7 +362,14 @@
   import PreviewFullscreen from "./lib/designer/PreviewFullscreen.svelte";
   import PreviewPopups from "./lib/designer/PreviewPopups.svelte";
   import OperatorView from "./lib/operator/OperatorView.svelte";
-  import { expandScreenTemplates, templateOfPage } from "./lib/screen-template";
+  import {
+    expandScreenTemplates,
+    templateOfPage,
+    templateRowScreen,
+  } from "./lib/screen-template";
+  import { setTemplateRowContext } from "./lib/designer/template-row";
+  import TemplateRowSelect from "./lib/designer/TemplateRowSelect.svelte";
+  import TemplateResult from "./lib/designer/TemplateResult.svelte";
   import ScreenTemplateTable from "./lib/designer/ScreenTemplateTable.svelte";
   import {
     createSimulatedOperationHost,
@@ -1279,7 +1286,8 @@
       return operatorProject.screens;
     },
     get screenId() {
-      return screen.id;
+      // 候補は展開後の画面なので、行を表示しているひな形はその行のページ（#667 レビュー）。
+      return templateRow?.id ?? screen.id;
     },
     get alarmFeed() {
       return alarmFeed;
@@ -1528,6 +1536,36 @@
       project.screens.find((s) => s.id === screenId) ??
       project.screens[0],
   );
+  // ひな形の画面ごとの「表示する行」（#536 T1c）。表示だけの状態で、保存も取り消しも
+  // しない。消えた行は「引数のまま」になる。
+  let templateRows = $state.raw<Record<string, string | null>>({});
+  const template = $derived("template" in screen ? screen.template : undefined);
+  const templateRow = $derived(
+    template?.instances.find((row) => row.id === templateRows[screen.id]),
+  );
+  // キャンバスに描く画面。行の値を当てても、画面と部品の id はひな形のまま。
+  const shownScreen = $derived(
+    templateRow && "background" in screen
+      ? templateRowScreen(screen, templateRow)
+      : screen,
+  );
+  const pageNames = $derived(
+    new Map(operatorProject.screens.map((page) => [page.id, page.name])),
+  );
+  function showTemplateRow(id: string, rowId: string | null) {
+    templateRows = { ...templateRows, [id]: rowId };
+  }
+  setTemplateRowContext({
+    get template() {
+      return template;
+    },
+    get row() {
+      return templateRow;
+    },
+    get key() {
+      return `${workspaceGeneration}:${project.manifest.projectRevision}:${screen.id}:${selectedIds.join(",")}`;
+    },
+  });
   // 画面の要素から書いた結果の印（#312 W1b）。画面・Project・モードを替えたら消す。
   // 押したときの世代（pressMarkEpoch）と違う結果は印にしない（遅い応答で古い印を出さない）。
   let pressMarks = $state<Record<string, string>>({});
@@ -2231,10 +2269,11 @@
       screenViewRequest = null;
   });
   function openScreen(target: string, rename = false) {
-    // 行のページは、編集ではそのひな形の画面を開く（#536）。
+    // 行のページは、そのひな形の画面を、その行の値で開く（#536）。
     const id = templateOfPage(project.screens, target)?.id ?? target;
     const generation = workspaceGeneration;
     const run = () => {
+      if (id !== target) showTemplateRow(id, target);
       if (screenId === id) editView.returnToCanvas();
       else editView.showCanvas();
       if (screenId !== id || editingSymbolId) selectedIds = [];
@@ -3202,6 +3241,7 @@
           maxlength="200"
         /></label
       >
+      <TemplateResult />
       {#if !activeDefinition && "background" in screen}
         {@const otherLocale =
           project.localization?.defaultLocale === "en" ? "ja" : "en"}
@@ -3217,6 +3257,7 @@
             maxlength="200"
           />
         </label>
+        <TemplateResult locale={otherLocale} />
       {/if}
       <label class="banto-field banto-field--stacked"
         ><span class="banto-field-label"
@@ -3634,7 +3675,14 @@
           {libraryId}
           workspaceKey={workspaceGeneration}
           {screenContextItems}
-          onopenscreen={(id) => openScreen(id)}
+          templateRowId={templateRow?.id ?? null}
+          {pageNames}
+          onopenscreen={(id) => {
+            // 一覧のひな形そのものは「引数のまま」で開く。
+            if (project.screens.some((s) => s.id === id && s.template))
+              showTemplateRow(id, null);
+            openScreen(id);
+          }}
           onaddscreen={addScreen}
           onopenreferences={openReferences}
           onopenusage={editView.openSymbolUsage}
@@ -3703,12 +3751,20 @@
       {#if mode === "preview"}
         {#key `${workspaceGeneration}:${screen.id}`}
           <SlotReadStatus
-            {screen}
+            screen={shownScreen}
             screens={referenceScreens}
             symbols={project.symbols}
             equipmentContext={readContext.equipmentContext}
           />
         {/key}
+      {/if}
+      {#if template && !workScreenShown}
+        <TemplateRowSelect
+          {template}
+          rowId={templateRow?.id ?? null}
+          {pageNames}
+          onchange={(rowId) => showTemplateRow(screen.id, rowId)}
+        />
       {/if}
       <div class="canvas-stack">
         {#each workTabs.tabs as kind (kind)}
@@ -3911,9 +3967,10 @@
               bind:this={canvasWorkspace}
               onviewchange={(view) => (canvasView = view)}
               oncontextrequest={requestSelectionContext}
-              {screen}
+              screen={shownScreen}
               symbols={project.symbols}
               screens={referenceScreens}
+              currentScreenId={templateRow?.id}
               images={assetImages}
               editable={mode === "edit"}
               {selectedIds}
@@ -4006,7 +4063,7 @@
                   <Minimap
                     equipmentContext={readContext.equipmentContext}
                     readings={readContext.readings}
-                    {screen}
+                    screen={shownScreen}
                     symbols={project.symbols}
                     screens={referenceScreens}
                     images={assetImages}
@@ -4021,12 +4078,12 @@
             </div>
           {/if}
         </div>
-        {#if canvasActive && !activeDefinition && "template" in screen && screen.template}
+        {#if canvasActive && "background" in screen && template}
           {#key `${workspaceGeneration}:${screen.id}`}
             <ScreenTemplateTable
               {project}
               {screen}
-              template={screen.template}
+              {template}
               {drafts}
               disabled={editBlocked}
               {edit}
@@ -4045,7 +4102,7 @@
           {message}
           editing={mode === "edit"}
           readStatusKey={`${workspaceGeneration}:${screen.id}`}
-          {screen}
+          screen={shownScreen}
           screens={referenceScreens}
           symbols={project.symbols}
           equipmentContext={readContext.equipmentContext}

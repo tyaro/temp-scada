@@ -1,4 +1,5 @@
 <script lang="ts">
+  import TemplateResult from "./TemplateResult.svelte";
   import { tick } from "svelte";
   import { isAreaShape, type ScreenObject } from "../project";
   import type { createDraftGuard } from "./drafts.svelte";
@@ -122,6 +123,7 @@
         onclick={pick}>…</button
       >
     </div>
+    <TemplateResult />
     <p class="note">{catalogNotice}</p>
     <button
       type="button"
