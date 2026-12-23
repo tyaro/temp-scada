@@ -123,6 +123,36 @@ describe("ひな形の表の CSV（#536 T3）", () => {
       { en: { id: "a" } },
     );
   });
+  it("欄の足りない行は断り、訳や機器の対応を消さない（#670 レビュー）", () => {
+    const project = apply(
+      table(),
+      plan(table(), `id,no@en\n${id(1)},one\n`).rows,
+    );
+    const short = plan(project, `id,no,no@en,機器:P-5\n${id(1)},2\n`);
+    expect(short.rows).toEqual([]);
+    expect(short.problems).toEqual([
+      "2 行目: 欄が足りません（見出しは 4 列、この行は 2 列）。空にする欄も、カンマは残してください",
+    ]);
+    // 明示した空欄は消す。見出しの無い右端の列は無くてもよい。
+    const blank = plan(project, `id,no,no@en,,\n${id(1)},2,\n`);
+    expect(blank.problems).toEqual([]);
+    const [first] = apply(project, blank.rows).screens[0].template!.instances;
+    expect(first.values.no).toBe("2");
+    expect(first.valueTranslations).toBeUndefined();
+    expect(first.equipment).toEqual({ [id(5)]: id(5) });
+  });
+  it("先頭のゼロ・長い数字・アポストロフィ・空欄を往復する", () => {
+    for (const text of ["007", "12345678901234567890", "'a", "''=1", "+", ""]) {
+      const project = table();
+      project.screens[0].template!.instances[0].values.no = text;
+      const csv = write(project);
+      expect(plan(project, csv)).toMatchObject({ unchanged: 2, problems: [] });
+      const { rows } = plan(table(), csv);
+      expect(
+        apply(table(), rows).screens[0].template!.instances[0].values.no,
+      ).toBe(text);
+    }
+  });
   it("取り込めない理由を、行と列で示す", () => {
     const project = table();
     const problems = (csv: string) => plan(project, csv).problems.join("\n");

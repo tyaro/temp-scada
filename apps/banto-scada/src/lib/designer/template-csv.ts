@@ -146,6 +146,11 @@ export function planTemplateCsv(
     problems.push(
       "見出しに、この表の列がありません。書き出した CSV の見出しに合わせてください",
     );
+  // 行に要る欄の数。右端の、見出しの無い列は数えない。
+  const width = header.reduce(
+    (last, text, index) => (text.trim() ? index + 1 : last),
+    0,
+  );
   // 見出しが違えば行の説明は当てにならないので、見出しの問題だけを示す。
   if (!problems.length)
     for (const { line, fields } of records) {
@@ -158,6 +163,15 @@ export function planTemplateCsv(
       };
       if (fields.length > header.length)
         at("見出しより欄が多くあります（値のカンマは引用符で囲みます）");
+      // 足りない欄を空欄と読むと、訳や機器の対応を黙って消してしまう（#670 レビュー）。
+      if (fields.length < width) {
+        at(
+          `欄が足りません（見出しは ${width} 列、この行は ${fields.length} 列）。空にする欄も、カンマは残してください`,
+        );
+        if (columns[0]?.kind === "id" && fields[0].trim())
+          seenRows.add(fields[0].trim().toLowerCase());
+        continue;
+      }
       columns.forEach((column, index) => {
         if (!column) return;
         const cell = fields[index] ?? "";
