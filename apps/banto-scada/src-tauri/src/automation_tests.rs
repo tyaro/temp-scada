@@ -142,26 +142,62 @@ fn a_slow_file_does_not_hold_a_stop_and_a_save_meanwhile_refuses_the_apply() {
 }
 
 /// The first check of a process builds the Project's schema, which can take
-/// longer than the disk is waited for.
+/// longer than the disk is waited for. No more than four files are held
+/// meanwhile, and one waiting for its turn is not one that could not be read.
 #[test]
-fn a_slow_check_is_not_a_file_that_could_not_be_read() {
+fn slow_checks_are_bounded_and_are_not_files_that_could_not_be_read() {
     let dir = TempDir::new();
     let (app, webview) = app(&dir, AppMode::Editor, "editor");
-    let path = dir.0.join("plant.json");
-    std::fs::write(&path, project(json!(3)).to_string()).unwrap();
-    let file_id = app.state::<ProjectFileState>().0.read(&path).unwrap();
-    let args = json!({"fileId": file_id.file_id});
-    let (told, checking) = mpsc::channel();
-    let (go, wait) = mpsc::channel();
-    HELD.lock().unwrap().push((path, Step::Check, told, wait));
-    let saved = std::thread::scope(|scope| {
-        let saved = scope.spawn(|| invoke(&webview, "server_automations_saved", args));
-        checking.recv_timeout(Duration::from_secs(20)).unwrap();
-        std::thread::sleep(FILE_WAIT + Duration::from_millis(500));
+    let files = app.state::<ProjectFileState>();
+    let text = project(json!(3)).to_string();
+    let held = |name: String, step: Step| {
+        let path = dir.0.join(name);
+        std::fs::write(&path, &text).unwrap();
+        let file_id = files.0.read(&path).unwrap().file_id;
+        let (told, reached) = mpsc::channel();
+        let (go, wait) = mpsc::channel();
+        HELD.lock().unwrap().push((path, step, told, wait));
+        (file_id, reached, go)
+    };
+    let saved = |file_id: u64| {
+        let args = json!({"fileId": file_id});
+        invoke(&webview, "server_automations_saved", args).unwrap()
+    };
+    let saved = &saved;
+    std::thread::scope(|scope| {
+        let checked: Vec<_> = (0..4)
+            .map(|at| {
+                let (file_id, reached, go) = held(format!("{at}.json"), Step::Check);
+                (scope.spawn(move || saved(file_id)), reached, go)
+            })
+            .collect();
+        for (_, reached, _) in &checked {
+            reached.recv_timeout(Duration::from_secs(20)).unwrap();
+        }
+        let (file_id, read, go) = held("later.json".into(), Step::Read);
+        let later = scope.spawn(move || saved(file_id));
+
+        // Neither a stop (nothing is applied) nor the logout waits for them.
+        let stopped = invoke(
+            &webview,
+            "server_automation_stop",
+            json!({"automationId": ID}),
+        );
+        assert_eq!(stopped.unwrap_err()["code"], json!("invalid_request"));
+        invoke(&webview, "auth_logout", json!({})).unwrap();
+
+        let waited = read.recv_timeout(FILE_WAIT + Duration::from_millis(500));
+        assert_eq!(waited, Err(mpsc::RecvTimeoutError::Timeout));
+        for (answer, _, go) in checked {
+            go.send(()).unwrap();
+            let answer = answer.join().unwrap();
+            assert_eq!(answer["kind"], json!("saved"), "{answer}");
+        }
+        read.recv_timeout(Duration::from_secs(20)).unwrap();
         go.send(()).unwrap();
-        saved.join().unwrap().unwrap()
+        let answer = later.join().unwrap();
+        assert_eq!(answer["kind"], json!("saved"), "{answer}");
     });
-    assert_eq!(saved["kind"], json!("saved"), "{saved}");
     block_on(app.state::<ServerHost>().stop());
 }
 

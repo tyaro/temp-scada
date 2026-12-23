@@ -295,7 +295,7 @@ A3 の区切り（2026-12-19）:
 - **A3-1**: 画面が使う Tauri の命令（`apps/banto-scada/src-tauri/src/automation.rs`）と、画面に出す状態の入口 `ServerCore::automation_status`。画面は無い。
   - 読むだけの命令は `server_automations`（適用中の定義・受付中の実行・止まった処理・立ったままで受けていない要求・結果不明のままの実行）と `server_automation_runs`（新しい順に 200 件まで）。検査しない。
   - 停止・再開・後始末のやり直し（`server_automation_stop`・`…_resume`・`…_cleanup_retry`）は Editor・Runtime のどちらからも呼べ、管理者だけ（初期設定ではログイン不要）。
-  - 適用（`server_automations_apply`、Editor だけ、管理者だけ）は、画面から Project の中身を受けず、**保存済みのファイル**を host が読み直す。digest はファイルの SHA-256。`server_automations_saved` で画面に見せた digest と違えば断る（`projectChanged`）。Hub のカタログを待つ間は server の錠も認証の錠も持たず、台帳へ書く直前に、保存済みのファイルの digest を錠の外で読み直し、錠の中で管理者・アプリからの保存（済んだもの・途中のもの）が無いこと・適用中の revision をもう一度確かめる（共有ドライブが答えなくても、停止やログアウトを待たせない。ファイルの読み取りは 5 秒待ち、読めなければ `notRead`。読んだ後の検査の時間は数えない）。待つ間にファイルが変わっていれば `projectChanged`、別の適用が済んでいれば `superseded` で断る（遅れて戻った古い適用で、新しい定義を上書きしない）。
+  - 適用（`server_automations_apply`、Editor だけ、管理者だけ）は、画面から Project の中身を受けず、**保存済みのファイル**を host が読み直す。digest はファイルの SHA-256。`server_automations_saved` で画面に見せた digest と違えば断る（`projectChanged`）。Hub のカタログを待つ間は server の錠も認証の錠も持たず、台帳へ書く直前に、保存済みのファイルの digest を錠の外で読み直し、錠の中で管理者・アプリからの保存（済んだもの・途中のもの）が無いこと・適用中の revision をもう一度確かめる（共有ドライブが答えなくても、停止やログアウトを待たせない。ファイルの読み取りは 5 秒待ち、読めなければ `notRead`。読んだ後の検査と、順番を待つ時間は数えない。読み取りから検査の終わりまでを合わせて同時に 4 件まで）。待つ間にファイルが変わっていれば `projectChanged`、別の適用が済んでいれば `superseded` で断る（遅れて戻った古い適用で、新しい定義を上書きしない）。
   - 「立ったままで受けていない要求」は、今の Hub が適用した Hub で、要求が良い品質で立ち、受付中の行が無く、処理が止まっているか（`stopped`）「0 を一度見てから」を待っている（`not_seen_off`）もの。
   - 「結果不明のままの実行」は、適用中の処理ごとに、最後の結果不明の後に成功した実行が無いもの。失敗・捨てた合図では消えない。
 - **A3-2**: Runtime の画面（上端の表示・実行記録・停止と再開・後始末のやり直し）。server の端末だけに出す。
