@@ -5,6 +5,8 @@ import { resolve } from "node:path";
 
 test.beforeAll(() => {
   test.setTimeout(120_000);
+  const generated = "apps/banto-scada/src/lib/paraglide/runtime.js";
+  const before = readFileSync(generated, "utf8");
   execFileSync(
     process.execPath,
     [
@@ -15,6 +17,9 @@ test.beforeAll(() => {
     ],
     { cwd: resolve("apps/banto-scada") },
   );
+  // The dev server reads the same generated file: rewritten here, it would
+  // hot-update the pages of the tests that run beside these (vite.i18n.ts).
+  expect(readFileSync(generated, "utf8") === before).toBe(true);
 });
 test("embedded diagrams isolate language, report the initial screen, and survive sibling teardown", async ({
   page,
