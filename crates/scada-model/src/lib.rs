@@ -4,9 +4,11 @@ use serde_json::Value;
 pub mod alarms;
 pub mod automations;
 mod connections;
+pub mod convert;
 mod equipment;
 mod json_contract;
 pub mod manifest;
+pub mod package;
 pub mod recording_admission;
 pub mod recording_management;
 pub mod recording_operations;
@@ -72,6 +74,11 @@ fn referenced_assets(value: &Value) -> HashSet<&str> {
         }))
         .collect()
 }
+
+/// 今の保存版。Editor が保存する版で、`convert` の変換先。
+pub const CURRENT_VERSION: &str = "0.38.0";
+/// schema がそのまま受け付ける保存版（0.1.0 は読込時に移す）。
+const SAVED_VERSIONS: [&str; 2] = ["0.37.0", CURRENT_VERSION];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Project(Value);
@@ -363,6 +370,15 @@ impl Project {
             }
             value["symbols"] = serde_json::json!([]);
             value["assets"] = serde_json::json!([]);
+        }
+        if let Some(version) = value["manifest"]["schemaVersion"].as_str() {
+            if !SAVED_VERSIONS.contains(&version) {
+                return Err(format!(
+                    "Project の版 {} は開けません（開ける版: 0.1.0・{}）",
+                    version.chars().take(40).collect::<String>(),
+                    SAVED_VERSIONS.join("・")
+                ));
+            }
         }
         normalize_project_text(&mut value);
         VALIDATOR.validate(&value).map_err(|e| e.to_string())?;

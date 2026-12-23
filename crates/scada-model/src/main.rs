@@ -1,36 +1,36 @@
 use scada_model::Project;
 use std::{env, fs, path::Path, process::ExitCode};
+
+const USAGE: &str = "Usage: scada-model validate <project.json>
+       scada-model manifest <project.json|project.bantoscada>
+       scada-model convert <input.json|input.bantoscada> <new output file>";
+
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().collect();
-    if args.len() != 3 || !matches!(args[1].as_str(), "validate" | "manifest") {
-        eprintln!("Usage: scada-model validate <project.json>\n       scada-model manifest <project.json|project.bantoscada>");
-        return ExitCode::FAILURE;
-    }
-    if args[1] == "manifest" {
-        return match scada_model::manifest::read_versions(Path::new(&args[2])) {
-            Ok(versions) => {
-                println!(
-                    "{}",
-                    serde_json::to_string(&versions).expect("serializable manifest")
-                );
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("Cannot read Project manifest: {error}");
-                ExitCode::FAILURE
-            }
-        };
-    }
-    match fs::read_to_string(&args[2])
-        .map_err(|e| e.to_string())
-        .and_then(|s| Project::from_json(&s))
-    {
-        Ok(_) => {
-            println!("Project is valid");
+    let args: Vec<String> = env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args[..] {
+        ["validate", file] => fs::read_to_string(file)
+            .map_err(|e| e.to_string())
+            .and_then(|s| Project::from_json(&s))
+            .map(|_| "Project is valid".into())
+            .map_err(|e| format!("Invalid project: {e}")),
+        ["manifest", file] => scada_model::manifest::read_versions(Path::new(file))
+            .map(|versions| serde_json::to_string(&versions).expect("serializable manifest"))
+            .map_err(|e| format!("Cannot read Project manifest: {e}")),
+        ["convert", input, output] => {
+            scada_model::convert::convert_file(Path::new(input), Path::new(output))
+                .map(|report| serde_json::to_string_pretty(&report).expect("serializable report"))
+                .map_err(|e| format!("Cannot convert Project: {e}"))
+        }
+        _ => Err(USAGE.into()),
+    };
+    match result {
+        Ok(text) => {
+            println!("{text}");
             ExitCode::SUCCESS
         }
-        Err(e) => {
-            eprintln!("Invalid project: {e}");
+        Err(error) => {
+            eprintln!("{error}");
             ExitCode::FAILURE
         }
     }

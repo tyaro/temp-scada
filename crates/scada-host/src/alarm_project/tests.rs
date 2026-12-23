@@ -1,5 +1,5 @@
 use super::*;
-use std::io::Write;
+use std::io::{Cursor, Write};
 
 fn example() -> Value {
     let mut project: Value = serde_json::from_str(include_str!(

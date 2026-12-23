@@ -2,9 +2,32 @@
 use serde::{Deserialize, Serialize};
 use std::{fs::File, io::Read, path::Path};
 
-const JSON_LIMIT: u64 = 1024 * 1024;
-const PACKAGE_LIMIT: u64 = 80 * 1024 * 1024;
-const PACKAGE_PROFILE: &str = "banto-scada.image-project";
+pub(crate) const JSON_LIMIT: u64 = 1024 * 1024;
+pub(crate) const PACKAGE_LIMIT: u64 = 80 * 1024 * 1024;
+pub(crate) const PACKAGE_PROFILE: &str = "banto-scada.image-project";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Format {
+    Json,
+    Package,
+}
+
+impl Format {
+    pub(crate) fn of(path: &Path) -> Result<Self, String> {
+        match path.extension().and_then(|ext| ext.to_str()) {
+            Some(ext) if ext.eq_ignore_ascii_case("json") => Ok(Self::Json),
+            Some(ext) if ext.eq_ignore_ascii_case("bantoscada") => Ok(Self::Package),
+            _ => Err("Expected a .json or .bantoscada Project".into()),
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Package => "package",
+        }
+    }
+}
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -45,18 +68,19 @@ pub fn read_versions(path: &Path) -> Result<ProjectVersions, String> {
         return Err("Project must be a file no larger than 80 MiB".into());
     }
 
-    let versions = match path.extension().and_then(|ext| ext.to_str()) {
-        Some(ext) if ext.eq_ignore_ascii_case("json") => {
+    let format = Format::of(path)?;
+    let versions = match format {
+        Format::Json => {
             let bytes = read_json(file)?;
             let doc: JsonProject = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
             ProjectVersions {
-                format: "json",
+                format: format.name(),
                 project: doc.manifest,
                 package_profile: None,
                 package_version: None,
             }
         }
-        Some(ext) if ext.eq_ignore_ascii_case("bantoscada") => {
+        Format::Package => {
             let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
             let entry = archive
                 .by_name("manifest.json")
@@ -71,13 +95,12 @@ pub fn read_versions(path: &Path) -> Result<ProjectVersions, String> {
                 ));
             }
             ProjectVersions {
-                format: "package",
+                format: format.name(),
                 project: manifest.project,
                 package_profile: Some(manifest.profile),
                 package_version: Some(manifest.version),
             }
         }
-        _ => return Err("Expected a .json or .bantoscada Project".into()),
     };
     if versions.project.product != "banto-scada"
         || versions.project.schema_version.trim().is_empty()
@@ -88,7 +111,7 @@ pub fn read_versions(path: &Path) -> Result<ProjectVersions, String> {
     Ok(versions)
 }
 
-fn read_json(input: impl Read) -> Result<Vec<u8>, String> {
+pub(crate) fn read_json(input: impl Read) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     input
         .take(JSON_LIMIT + 1)
@@ -97,9 +120,11 @@ fn read_json(input: impl Read) -> Result<Vec<u8>, String> {
     if bytes.len() as u64 > JSON_LIMIT {
         return Err("Project JSON or package manifest exceeds 1 MiB".into());
     }
-    // Match the Editor's UTF-8 TextDecoder for JSON and package manifests.
-    if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
-        bytes.drain(..3);
-    }
+    bytes.drain(..bytes.len() - strip_bom(&bytes).len());
     Ok(bytes)
+}
+
+/// Match the Editor's UTF-8 TextDecoder for JSON and package manifests.
+pub(crate) fn strip_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)
 }
