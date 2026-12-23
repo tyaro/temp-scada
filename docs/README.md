@@ -58,6 +58,7 @@ docs/
 ### 画面・操作設計
 
 - [Project の互換方針と版の照会](design/editor/project-compatibility.md)
+- [画面のひな形とインスタンスの表](design/editor/screen-template.md)：#536 の設計。未実装
 - [Runtime と Project の多言語対応](design/runtime/project-localization.md)
 - [警報の文言の翻訳](design/runtime/alarm-translation.md)
 - [SCADA フロントエンド UX 設計](design/editor/frontend-ux-design.md)
