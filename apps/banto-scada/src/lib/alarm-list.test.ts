@@ -325,6 +325,7 @@ describe("history", () => {
       value: "125.5",
       sourceTime: "11/17 09:00:04",
       note: "",
+      noteParts: [],
       alarmId: "t:hh",
       otherProject: false,
     });

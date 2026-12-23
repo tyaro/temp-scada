@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import en from "../../messages/en.json";
 import {
   ALARM_EVENT_KINDS,
+  ackAttributionParts,
   alarmAckRefusalText,
   alarmAckResultText,
   alarmBuzzerText,
@@ -326,17 +327,15 @@ describe("the alarm words in English (#607)", () => {
     expect(row("ended", ended).note).toBe(
       "確認者 Sato・定義の変更・未確認のまま・別の Project／不明",
     );
-    // ログインの無い ACK は host の決まった語。名前は記録のまま。
-    const by = (user: string, locale?: "en") =>
-      row("acked", { user }, locale).note;
-    expect(by("未ログイン", "en")).toMatch(/^acknowledged by: not signed in,/);
-    expect(by("未ログイン（[Web] Panel 1）", "en")).toMatch(
-      /^acknowledged by: not signed in \(\[Web\] Panel 1\),/,
-    );
-    expect(by("未ログイン太郎", "en")).toMatch(
-      /^acknowledged by: 未ログイン太郎,/,
-    );
-    expect(by("未ログイン")).toMatch(/^確認者 未ログイン・/);
+    // この端末の Engine の記録は名前だけで、ログインの無い ACK と同じ名前の人を見分け
+    // られないので、どちらも記録のまま（訳さない）。
+    for (const user of ["未ログイン", "未ログイン（[Web] Panel 1）"]) {
+      expect(row("acked", { user }, "en").noteParts.slice(0, 2)).toEqual([
+        { text: "acknowledged by: " },
+        { text: user, recorded: true },
+      ]);
+      expect(row("acked", { user }).note).toContain(`確認者 ${user}・`);
+    }
     expect(
       row("engineUnavailableStarted", { reason: "receiveLost" }, "en").note,
     ).toBe("nothing received, another Project or unknown");
@@ -346,6 +345,48 @@ describe("the alarm words in English (#607)", () => {
     expect(row("engineStopped", { reason: "noHub" }, "en").note).toBe(
       "no Hub set, another Project or unknown",
     );
+  });
+
+  it("tells who acknowledged on the alarm server, by the recorded source", () => {
+    const by = (patch: object, locale?: "en") =>
+      ackAttributionParts(
+        { name: "閲覧者", source: "scada", id: null, terminal: null, ...patch },
+        locale,
+      );
+    const text = (patch: object, locale?: "en") =>
+      by(patch, locale)
+        .map((part) => part.text)
+        .join("");
+    // ログインの無い ACK は、照合元が SCADA で個人 ID が無い「閲覧者」。
+    const terminal = "Panel 1";
+    expect(text({ terminal }, "en")).toBe(
+      "not signed in (reported by SCADA, no personal ID, reported terminal Panel 1)",
+    );
+    expect(text({ terminal })).toBe(
+      "閲覧者（SCADA 申告・個人 ID なし・申告端末 Panel 1）",
+    );
+    // 同じ名前でも、個人 ID のある人・別の照合元の人は名前のまま。
+    for (const patch of [
+      { id: "u1" },
+      { source: "session" },
+      { source: "session", id: "7" },
+      { source: null },
+    ])
+      expect(by(patch, "en")[0]).toEqual({ text: "閲覧者", recorded: true });
+    expect(by({ name: "未ログイン" }, "en")[0]).toEqual({
+      text: "未ログイン",
+      recorded: true,
+    });
+    expect(text({ name: "Sato", source: "session", id: "7" }, "en")).toBe(
+      "Sato (identity verified, ID 7)",
+    );
+    expect(text({ name: "Sato", source: "session" })).toBe(
+      "Sato（本人確認済み・ID 不明）",
+    );
+    expect(text({ name: null, source: null }, "en")).toBe(
+      "unknown (source not known)",
+    );
+    expect(text({ name: null, source: null })).toBe("不明（確認元不明）");
   });
 
   it("tells the answers of the list window", () => {

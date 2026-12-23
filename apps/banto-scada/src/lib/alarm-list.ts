@@ -18,6 +18,7 @@ import type { DisplayLocale } from "./localization.svelte";
 import * as m from "./paraglide/messages.js";
 import { serverAckResultText } from "./alarm-server-session";
 import type {
+  AlarmAckBy,
   AlarmAckResult,
   AlarmEventRead,
   AlarmHistoryQuery,
@@ -423,6 +424,12 @@ const END_REASON_TEXT_EN: typeof END_REASON_TEXT = {
   connectionChanged: "connection changed",
 };
 
+/** 備考の部分。`recorded` は記録された人・端末の名前で、言語は分からない。 */
+export interface AlarmNotePart {
+  readonly text: string;
+  readonly recorded?: boolean;
+}
+
 export interface AlarmHistoryRow {
   seq: number;
   time: string;
@@ -437,8 +444,9 @@ export interface AlarmHistoryRow {
   value: string;
   /** 値の source timestamp。無ければ空。 */
   sourceTime: string;
-  /** 確認者・理由など。 */
+  /** 確認者・理由など（`noteParts` をつないだ文）。 */
   note: string;
+  noteParts: readonly AlarmNotePart[];
   /** 行の警報の id（無ければ空）。 */
   alarmId: string;
   /** scada-server の履歴で、行の Project が今の適用と違う・不明（§5.3）。 */
@@ -464,15 +472,53 @@ function formatValue(value: unknown): string {
 }
 
 /**
- * 記録された確認者の名前。ログインの無い ACK は host が決まった語で記録する
- * （`alarm.rs`・`NOT_LOGGED_IN`、端末名が付くと「未ログイン（端末名）」）ので、その語だけを
- * 表示の言語にする。人と端末の名前は記録のまま。
+ * 警報サーバーの ACK の確認者と照合元。`scada` で個人 ID が無い「閲覧者」は、この
+ * scada-server がログインの無い ACK に付ける名前（`http/browser/operator.rs` の
+ * `NOT_LOGGED_IN_ACTOR`）。照合元で見分けられるときだけ訳す。
  */
-function recordedUserText(user: string, locale: DisplayLocale): string {
-  const unsigned = /^未ログイン(?:（(.*)）)?$/.exec(user);
-  if (!unsigned || locale === "ja") return user;
-  const text = m.alarm_history_not_signed_in({}, { locale });
-  return unsigned[1] ? `${text} (${unsigned[1]})` : text;
+export function ackAttributionParts(
+  by: AlarmAckBy,
+  locale: DisplayLocale = "ja",
+): AlarmNotePart[] {
+  const en = locale === "en";
+  const unsigned = by.source === "scada" && !by.id && by.name === "閲覧者";
+  const name: AlarmNotePart = !by.name
+    ? { text: en ? "unknown" : "不明" }
+    : unsigned && en
+      ? { text: "not signed in" }
+      : { text: by.name, recorded: true };
+  const known = by.source === "session" || by.source === "scada";
+  if (!known)
+    return [name, { text: en ? " (source not known)" : "（確認元不明）" }];
+  const session = by.source === "session";
+  const source = session
+    ? en
+      ? "identity verified"
+      : "本人確認済み"
+    : en
+      ? "reported by SCADA"
+      : "SCADA 申告";
+  const id = by.id
+    ? `ID ${by.id}`
+    : session
+      ? en
+        ? "ID not known"
+        : "ID 不明"
+      : en
+        ? "no personal ID"
+        : "個人 ID なし";
+  const separator = en ? ", " : "・";
+  return [
+    name,
+    { text: (en ? " (" : "（") + source + separator + id },
+    ...(by.terminal
+      ? [
+          { text: separator + (en ? "reported terminal " : "申告端末 ") },
+          { text: by.terminal, recorded: true },
+        ]
+      : []),
+    { text: en ? ")" : "）" },
+  ];
 }
 
 /** 履歴の 1 件の行。警報の名前とメッセージは、どの言語でも原文（警報の翻訳の設計 §5.4）。 */
@@ -502,16 +548,18 @@ export function alarmHistoryRow(
       ? (detail.judgement as Record<string, unknown>)
       : {};
   const reason = typeof detail.reason === "string" ? detail.reason : "";
-  const notes: string[] = [];
-  if (typeof detail.user === "string")
-    notes.push(
-      m.alarm_history_user(
-        { user: recordedUserText(detail.user, locale) },
-        { locale },
-      ),
-    );
+  // 部分ごとに分け、記録された名前だけを区別する（ログインの無い ACK も、この端末の
+  // Engine の記録では名前の文字列しか無く、同じ名前の人と見分けられないので訳さない）。
+  const notes: AlarmNotePart[][] = [];
+  const add = (text: string) => notes.push([{ text }]);
+  const by: AlarmNotePart[] | null = read.ackBy
+    ? ackAttributionParts(read.ackBy, locale)
+    : typeof detail.user === "string"
+      ? [{ text: detail.user, recorded: true }]
+      : null;
+  if (by) notes.push([{ text: m.alarm_history_user({}, { locale }) }, ...by]);
   if (reason)
-    notes.push(
+    add(
       event.kind === "ended"
         ? labelOf(
             locale === "en" ? END_REASON_TEXT_EN : END_REASON_TEXT,
@@ -524,8 +572,12 @@ export function alarmHistoryRow(
             : alarmStatusText(reason, locale),
     );
   if (detail.unacked === true)
-    notes.push(m.alarm_history_still_unacked({}, { locale }));
-  if (otherProject) notes.push(m.alarm_history_other_project({}, { locale }));
+    add(m.alarm_history_still_unacked({}, { locale }));
+  if (otherProject) add(m.alarm_history_other_project({}, { locale }));
+  const separator = { text: m.alarm_history_note_separator({}, { locale }) };
+  const noteParts = notes.flatMap((parts, index) =>
+    index ? [separator, ...parts] : parts,
+  );
   const source =
     typeof judgement.sourceTimestampMs === "number"
       ? formatAlarmBannerTime(judgement.sourceTimestampMs)
@@ -541,7 +593,8 @@ export function alarmHistoryRow(
     limit: formatValue(judgement.limit),
     value: formatValue(judgement.value),
     sourceTime: source,
-    note: notes.join(m.alarm_history_note_separator({}, { locale })),
+    note: noteParts.map(({ text }) => text).join(""),
+    noteParts,
     alarmId: event.conditionId ?? "",
     otherProject,
   };

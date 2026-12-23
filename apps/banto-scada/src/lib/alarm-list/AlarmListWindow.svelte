@@ -111,6 +111,13 @@
     /** Project の原文の言語。 */
     originalLocale?: DisplayLocale;
   } = $props();
+  /** Project の原文の言語。開いている Project と違えば分からない（空）。 */
+  const originalLangOf = (id: string | null | undefined) =>
+    id === projectId ? originalLocale : ("" as const);
+  /** 「現在」の原文の言語。文は適用中の定義のもの。 */
+  const currentLang = $derived(originalLangOf(snapshot?.applied?.projectId));
+  /** 名前の欄の id（選択欄の読み上げ名から引く。空白を含めない）。 */
+  const nameId = (id: string) => `alarm-list-name-${encodeURIComponent(id)}`;
   /** 固定の文の言語。 */
   const ui = $derived<DisplayLocale>(locale ?? "ja");
   const settingsReason = $derived(alarmSettingsEntryReason(feed, ui));
@@ -129,7 +136,7 @@
       string,
       {
         name: string;
-        nameLang: DisplayLocale | null;
+        nameLang: DisplayLocale | "";
         result: AlarmAckResult["result"];
       }
     >
@@ -191,10 +198,18 @@
     historyKind = $state("");
   /** 取った行と、そのときの今の適用（言語が替わっても文を作り直せるように持つ）。 */
   let historyReads = $state.raw<
-    { read: AlarmEventRead; context: AlarmHistoryContext }[]
+    {
+      read: AlarmEventRead;
+      context: AlarmHistoryContext;
+      /** 警報名の言語。別の Project の行は、原文の言語が分からない（空）。 */
+      lang: DisplayLocale | "";
+    }[]
   >([]);
   const historyRows = $derived(
-    historyReads.map(({ read, context }) => alarmHistoryRow(read, context, ui)),
+    historyReads.map(({ read, context, lang }) => ({
+      ...alarmHistoryRow(read, context, ui),
+      lang,
+    })),
   );
   let historyMore = $state(false);
   let historyBusy = $state(false);
@@ -371,7 +386,7 @@
                 row.conditionId,
                 {
                   name: shown.get(row.conditionId)?.name ?? row.conditionId,
-                  nameLang: shown.get(row.conditionId)?.nameLang ?? null,
+                  nameLang: shown.get(row.conditionId)?.nameLang ?? currentLang,
                   result: row.result,
                 },
               ] as const,
@@ -444,7 +459,14 @@
         projectId: snapshot?.applied?.projectId ?? null,
         displays: snapshot?.applied?.displays,
       };
-      const rows = answer.map((read) => ({ read, context }));
+      const rows = answer.map((read) => ({
+        read,
+        context,
+        // この端末の Engine の行は、監視中の Project の記録から読んだもの。
+        lang: originalLangOf(
+          read.projectId === undefined ? owner.projectId : read.projectId,
+        ),
+      }));
       if (again && historyReplaced === "reading") historyReplaced = "reread";
       historyReads = more ? [...historyReads, ...rows] : rows;
       historySubmitted = filters;
@@ -698,7 +720,7 @@
             >
               {#each [...results] as [id, { name, nameLang, result }] (id)}
                 <li data-ack-result={result.kind}>
-                  <span lang={nameLang ?? originalLocale}>{name}</span>: {alarmAckResultText(
+                  <span lang={nameLang}>{name}</span>: {alarmAckResultText(
                     result,
                     ui,
                   )}
@@ -706,6 +728,10 @@
               {/each}
             </ul>
           {/if}
+          <!-- 選択欄の読み上げ名は、この操作の語と名前の欄をつなぐ（言語が別々）。 -->
+          <span id="alarm-list-select-row" hidden
+            >{m.alarm_list_select_row({}, { locale: ui })}</span
+          >
           <div class="table-wrap">
             <table aria-label={m.alarm_list_current_table({}, { locale: ui })}>
               <thead>
@@ -750,11 +776,9 @@
                     <td
                       ><input
                         type="checkbox"
-                        lang={row.nameLang ?? originalLocale}
-                        aria-label={m.alarm_list_select_row(
-                          { name: row.name },
-                          { locale: ui },
-                        )}
+                        aria-labelledby={ui === "en"
+                          ? `alarm-list-select-row ${nameId(row.conditionId)}`
+                          : `${nameId(row.conditionId)} alarm-list-select-row`}
                         disabled={!row.unacked || !canAck}
                         checked={alarmRowSelected(row, selected)}
                         onchange={(event) =>
@@ -764,11 +788,13 @@
                     <td class="state">{row.stateText}</td>
                     <td>{row.severityText}</td>
                     <td>{row.time}</td>
-                    <td class="text" lang={row.nameLang ?? originalLocale}
-                      >{row.name}</td
+                    <td
+                      class="text"
+                      id={nameId(row.conditionId)}
+                      lang={row.nameLang ?? currentLang}>{row.name}</td
                     >
                     <td>{row.limitLabel ?? ""}</td>
-                    <td class="text" lang={row.messageLang ?? originalLocale}
+                    <td class="text" lang={row.messageLang ?? currentLang}
                       >{row.message}</td
                     >
                     <td
@@ -902,13 +928,17 @@
                     <td>{row.time}</td>
                     <td>{row.kindText}</td>
                     <td>{row.alarmId}</td>
-                    <td lang={originalLocale}>{row.name}</td>
+                    <td lang={row.lang}>{row.name}</td>
                     <td>{row.limitLabel}</td>
                     <td>{row.limit}</td>
                     <td>{row.value}</td>
                     <td>{row.sourceTime}</td>
-                    <td lang={originalLocale}>{row.message}</td>
-                    <td>{row.note}</td>
+                    <td lang={row.lang}>{row.message}</td>
+                    <td
+                      >{#each row.noteParts as part}{#if part.recorded}<span
+                            lang="">{part.text}</span
+                          >{:else}{part.text}{/if}{/each}</td
+                    >
                   </tr>
                 {:else}
                   {#if historyLoaded}

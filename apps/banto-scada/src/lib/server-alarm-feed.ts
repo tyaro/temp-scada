@@ -16,6 +16,7 @@ import type {
 } from "./alarm-mirror";
 import type { AlarmTexts } from "./alarm-text";
 import type {
+  AlarmAckBy,
   AlarmEventRead,
   AlarmFeed,
   AlarmHistoryQuery,
@@ -533,14 +534,16 @@ export function serverHistoryQuery(
 }
 
 /** 同名でも照合元と ID を混ぜない。detail 内の申告は使わない。 */
-export function ackAttribution(row: ServerEventRow): string {
-  const name = row.actor || "不明";
-  const terminal = row.actor_terminal ? `・申告端末 ${row.actor_terminal}` : "";
-  if (row.actor_source === "session")
-    return `${name}（本人確認済み・${row.actor_account_uid ? "ID " + row.actor_account_uid : "ID 不明"}${terminal}）`;
-  if (row.actor_source === "scada")
-    return `${name}（SCADA 申告・${row.actor_scada_id ? "ID " + row.actor_scada_id : "個人 ID なし"}${terminal}）`;
-  return `${name}（確認元不明）`;
+function ackByOf(row: ServerEventRow): AlarmAckBy {
+  const source = row.actor_source ?? null;
+  return {
+    name: row.actor || null,
+    source,
+    id:
+      (source === "session" ? row.actor_account_uid : row.actor_scada_id) ||
+      null,
+    terminal: row.actor_terminal || null,
+  };
 }
 
 /**
@@ -570,12 +573,9 @@ export function eventReadOf(row: ServerEventRow): AlarmEventRead {
       atMs: row.wall_time_ms,
       conditionId: row.alarm_id ?? null,
       kind: row.kind,
-      detail: {
-        ...detail,
-        ...extra,
-        ...(row.kind === "acked" ? { user: ackAttribution(row) } : {}),
-      },
+      detail: { ...detail, ...extra },
     },
+    ...(row.kind === "acked" ? { ackBy: ackByOf(row) } : {}),
     display: null,
     projectId: row.project_id ?? null,
   };

@@ -2,7 +2,8 @@ import type { Locator } from "@playwright/test";
 
 /**
  * その中で日本語のまま英語と示している文（文字・aria-label・title）。`lang="ja"` の
- * 部分（原文の警報名など）は数えない。英語表示の抜けを見つけるのに使う。
+ * 部分（原文の警報名など）と、`lang=""`（言語の分からない名前）は数えない。
+ * 英語表示の抜けを見つけるのに使う。
  */
 export const japaneseIn = (root: Locator): Promise<string[]> =>
   root.evaluate((element) => {
@@ -12,7 +13,9 @@ export const japaneseIn = (root: Locator): Promise<string[]> =>
       if (
         text &&
         japanese.test(text) &&
-        at.closest("[lang]")?.getAttribute("lang") !== "ja"
+        !["ja", ""].includes(
+          at.closest("[lang]")?.getAttribute("lang") ?? "none",
+        )
       )
         found.push(text.trim());
     };
