@@ -2078,7 +2078,8 @@
                 "forward",
                 "alarmList",
                 "operationList",
-                "silenceBuzzer"
+                "silenceBuzzer",
+                "print"
               ]
             }
           },

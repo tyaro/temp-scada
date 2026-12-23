@@ -16,7 +16,7 @@
     isDisplayLocale,
     type DisplayLocale,
   } from "../localization.svelte";
-  import { onMount, untrack, type Snippet } from "svelte";
+  import { onDestroy, onMount, untrack, type Snippet } from "svelte";
   import { hasVisibleLayerAbove } from "@banto/ui";
   import ConveyorSections from "./ConveyorSections.svelte";
   import Renderer from "../Renderer.svelte";
@@ -46,6 +46,7 @@
     startHistory,
   } from "./operator-history";
   import { operatorLayout, type Box } from "./operator-layout";
+  import { createPrintSheet } from "./print-sheet";
   import type { LiveTrendHost } from "../history/live-trend-state.svelte";
   import type { TagoutDisplay } from "../tagout-marks";
 
@@ -227,11 +228,45 @@
     if (target.kind === "alarmList") onopenalarms?.(locale);
     else if (target.kind === "operationList") onopenoperations?.();
     else if (target.kind === "silenceBuzzer") onsilencebuzzer?.();
+    else if (target.kind === "print") void print();
     else if (target.kind === "back") history = goBack(history);
     else if (target.kind === "forward") history = goForward(history);
     else if (find(target.screenId))
       history = pushScreen(history, target.screenId);
   }
+  // 印刷（#314）。押した時点の枠と主画面の写しを A4 横 1 枚で刷る。
+  let frame = $state<HTMLElement>();
+  let printing = $state(false);
+  /** 印刷の窓を開く命令が戻ったのに、刷り終わりの知らせがまだ来ていない。 */
+  let printPending = $state(false);
+  let discardSheet: (() => void) | undefined;
+  async function print() {
+    if (printing || !frame || !main || !layout) return;
+    printing = true;
+    const sheet = createPrintSheet(frame, layout.frame, {
+      name: main.name,
+      nameLang: screenDisplayName(main, defaultLocale, locale).lang,
+      at: new Date(),
+      locale,
+      imageMissing: m.operator_print_image_missing({}, { locale }),
+    });
+    discardSheet = sheet.discard;
+    try {
+      // 印刷の窓を開いている間は画面が止まるので、画像と断りの帯を先に描かせる。
+      const complete = await sheet.ready();
+      if (sheet.discarded()) return;
+      if (!complete) onmessage(m.operator_print_image_missing({}, { locale }));
+      const printed = sheet.print();
+      printPending = true;
+      await printed;
+    } catch {
+      sheet.discard();
+      onmessage(m.operator_print_failed({}, { locale }));
+    } finally {
+      printing = printPending = false;
+    }
+  }
+  onDestroy(() => discardSheet?.());
   /** 機器の検索を開く（Runtime 上端の「機器一覧」。配置なしなので読むだけ）。 */
   export function showEquipmentPicker(origin: HTMLElement) {
     popups?.showPicker(origin, "equipment");
@@ -360,6 +395,14 @@
       >{:else if operations.simulated}<span class="note"
         >{m.operator_simulated({}, { locale })}</span
       >{/if}
+    {#if printing}<span class="printing" role="status"
+        >{printPending
+          ? m.operator_print_end_note({}, { locale })
+          : m.operator_printing({}, { locale })}</span
+      >{/if}
+    {#if printPending}<button type="button" onclick={() => discardSheet?.()}
+        >{m.operator_print_end({}, { locale })}</button
+      >{/if}
     <div class="actions">
       <select
         aria-label={m.language_label({}, { locale })}
@@ -390,6 +433,9 @@
           onclick={() => onopenalarms(locale)}
           >{m.operator_alarms({}, { locale })}</button
         >{/if}
+      {#if main}<button type="button" disabled={printing} onclick={print}
+          >{m.operator_print({}, { locale })}</button
+        >{/if}
       <PreviewFullscreen
         scope="operator"
         {locale}
@@ -410,6 +456,7 @@
     {#if main && layout && layout.scale > 0}
       <div
         class="frame"
+        bind:this={frame}
         data-testid="operator-frame"
         style={place(layout.frame)}
       >
@@ -495,6 +542,10 @@
   }
   .operator-bar .note {
     color: #9ca3af;
+    font-size: 12px;
+  }
+  .operator-bar .printing {
+    color: #fde68a;
     font-size: 12px;
   }
   .operator-bar .actions {

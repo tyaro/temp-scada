@@ -29,7 +29,8 @@ export function validateNavButtonShape(
       target.kind !== "forward" &&
       target.kind !== "alarmList" &&
       target.kind !== "operationList" &&
-      target.kind !== "silenceBuzzer"
+      target.kind !== "silenceBuzzer" &&
+      target.kind !== "print"
     )
       throw new Error("画面切替ボタンの行き先を選択してください");
   }
@@ -87,6 +88,7 @@ export interface NavHistoryState {
 /**
  * 表示確認で押したときの動き。編集中・未設定は undefined。戻る・進むは履歴を渡され、
  * その向きへ動けるときだけ返す（プレビューは履歴を渡さないので押せない）。
+ * 印刷は運転表示だけ（枠と主画面を 1 枚に刷る。履歴を渡されたことで見分ける）。
  * ブザー停止は警報の host（`AlarmFeed.silenceBuzzer`）があるときだけ（`buzzer`）。
  */
 export function navButtonAction(
@@ -104,11 +106,12 @@ export function navButtonAction(
   )
     return target;
   if (target.kind === "silenceBuzzer") return buzzer ? target : undefined;
+  if (target.kind === "print") return history ? target : undefined;
   if (target.kind === "back") return history?.canBack ? target : undefined;
   return history?.canForward ? target : undefined;
 }
 
-/** 押せないボタン（未設定、履歴で動けない戻る・進む、host の無いブザー停止）は表示確認で薄く表示する。 */
+/** 押せないボタン（未設定、履歴で動けない戻る・進む、運転表示の外の印刷、host の無いブザー停止）は表示確認で薄く表示する。 */
 export function navButtonDisabled(
   shape: Pick<NavButtonShape, "target">,
   preview: boolean,
@@ -128,6 +131,7 @@ export function navTargetLabel(
   if (target.kind === "alarmList") return "アラーム一覧";
   if (target.kind === "operationList") return "操作履歴";
   if (target.kind === "silenceBuzzer") return "ブザー停止";
+  if (target.kind === "print") return "印刷";
   if (target.kind === "forward") return "進む";
   return (
     screens.find((s) => s.id === target.screenId)?.name ?? "見つからない画面"
