@@ -34,7 +34,7 @@
 - status のラベル: notApplied=未適用、noHub=Hub未設定、endpointChanged=接続先が変わりました、noConditions=警報の定義がありません、stopped=停止、terminalUnavailable=端末設定を開けません、alarmDbUnavailable=警報DBを開けません、invalidAppliedDefinition=適用済みの定義が不正です、engineStartFailed=開始できませんでした、engineStopped=Engineが止まりました、authExpired=Hubの認証が切れました（接続し直すと再開します）、connectionFailed=Hubとの通信に失敗しました、alarmDbFailed=警報DBに書けなくなりました、engineFailed=内部エラーで止まりました（この4つは Engine が自ら止まったときの理由。利用者の停止は stopped）、confirmationRequired=切替の確認待ち、switchRecoveryFailed=切替の復旧に失敗しました。未知の文字列はそのまま出す（Engine 単位の理由も同じ）。
 - Engine 単位の評価不能のあいだは、選んだ 1 件も件数も出さない（警報が無いように見せず、古い 1 件を最新と見せない）。
 - 候補: 表示状態（`alarm-view.ts` の `conditionDisplay`）が `activeUnacked`・`activeAcked`・`returnedUnacked` の condition。発生待ち（Pending）は Normal と同じに扱い、出さない。
-- 時刻は `occurredAtMs` の端末のローカル時刻 `M/D HH:mm:ss`、無ければ「—」。名前とメッセージは `applied.displays[condition id]`、表示情報が無ければ名前に condition id を出す。
+- 時刻は `occurredAtMs` の端末のローカル時刻 `M/D HH:mm:ss`、無ければ「—」。名前とメッセージは `applied.displays[condition id]`、表示情報が無ければ名前に condition id を出す。運転表示の中では、適用済みの訳（`applied.texts`）が表示の言語にあればそれを出す（[警報の文言の翻訳](../runtime/alarm-translation.md) §5.3。編集の画面は原文）。
 - 件数「警報 n 件（未確認 k 件）」: n は候補の数、k はそのうち未確認（`activeUnacked`・`returnedUnacked`）の数（下の c の絞り込みの前に数える）。
 - 評価不能「評価不能 n 件（主な理由）」: Engine が動いて監視中（`alarm`・`none`）なら、`unavailable` が null でない condition（初期値待ちも数える）が 1 件以上のとき常に添える。主な理由は最多の理由、同数なら enum 順（initialValue・stale・bad・unresolved・noValue・typeMismatch・nonFinite、未知の理由はその後）。ラベル: 初期値待ち・更新停止・不良・未解決・値なし・型不一致・非有限。
 

@@ -506,3 +506,24 @@ describe("alarm banner editing", () => {
     expect(() => run(data)).toThrow("警報の帯の文字サイズ");
   });
 });
+
+describe("alarm banner view: the language shown (#607)", () => {
+  it("shows the translation in that language and the original elsewhere", () => {
+    const base = snapshot({ a: raised(1) }, { a: display("炉") });
+    const value: AlarmSnapshot = {
+      ...base,
+      applied: {
+        ...base.applied!,
+        texts: { a: { en: { name: "Furnace", message: "Too hot" } } },
+      },
+    };
+    const en = alarmBannerView(value, PROJECT, null, "en");
+    expect(en.main).toContain("Furnace Too hot");
+    expect(en.label).toContain("Furnace Too hot");
+    expect(en.selected).toMatchObject({ conditionId: "a", nameLang: "en" });
+    for (const locale of ["ja", null] as const)
+      expect(alarmBannerView(value, PROJECT, null, locale).main).toContain(
+        "炉 炉 異常",
+      );
+  });
+});

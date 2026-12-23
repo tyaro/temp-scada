@@ -184,7 +184,8 @@
   /** 訳だけを適用できる（定義は適用済みと同じ）。 */
   const translationsPending = $derived(
     translations?.comparison === "differs" ||
-      translations?.comparison === "unreadable",
+      translations?.comparison === "unreadable" ||
+      translations?.comparison === "notStored",
   );
 
   /** 差分の確認（§4）。押したときの状態・ログインを持つ。 */

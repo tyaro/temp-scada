@@ -154,16 +154,42 @@ fn the_delivered_gate_comes_from_the_state() {
     let MirrorEvent::State(next) = gated("provisional", pending.clone()) else {
         unreachable!()
     };
-    assert!(super::only_gate_changed(old.as_ref(), &next));
+    assert!(super::only_additions_changed(old.as_ref(), &next));
     let held = terminal.on(MirrorEvent::State(next));
     let gate = held.gate.expect("changed").expect("a gate");
     assert_eq!(serde_json::to_value(&gate).unwrap(), pending);
     let MirrorEvent::State(switched) = gated("alarmServer", Value::Null) else {
         unreachable!()
     };
-    assert!(!super::only_gate_changed(terminal.feed.status(), &switched));
-    assert!(!super::only_gate_changed(None, &switched));
+    assert!(!super::only_additions_changed(
+        terminal.feed.status(),
+        &switched
+    ));
+    assert!(!super::only_additions_changed(None, &switched));
     assert_eq!(terminal.on(MirrorEvent::State(switched)).gate, Some(None));
+}
+
+#[test]
+fn new_translations_leave_the_mirror_and_a_silenced_buzzer_as_they_are() {
+    let mut terminal =
+        Terminal::started(vec![condition("a1", "active_unacked", "o1", 0, "manual")]);
+    terminal.buzzer.silence();
+    terminal.sounds();
+    let before = terminal.feed.view();
+    let old = terminal.feed.status().cloned();
+    let MirrorEvent::State(mut next) = state(INSTANCE, 1, "alarmServer", true) else {
+        unreachable!()
+    };
+    assert_eq!(next.alarm_texts, None, "a server that does not name them");
+    next.alarm_texts = Some(scada_server::AlarmTextsVersion {
+        id: scada_server::AlarmTextsId::generate(),
+    });
+    assert!(super::only_additions_changed(old.as_ref(), &next));
+    let outcome = terminal.on(MirrorEvent::State(next));
+    assert!(outcome.refetch);
+    assert_eq!(terminal.feed.view(), before);
+    assert_eq!(terminal.sounds(), []);
+    assert_eq!(terminal.buzzer.status(), BuzzerStatus::Silenced);
 }
 
 #[test]

@@ -52,7 +52,7 @@ use super::wire::{
 };
 use crate::alarm_setting::AlarmSource;
 use crate::http_client::REQUEST_TIMEOUT;
-use crate::ids::{AlarmConnectionId, InstanceId};
+use crate::ids::{AlarmConnectionId, AlarmTextsId, InstanceId};
 use crate::relay::same_hub_id;
 
 /// No frame at all (the upstream pings every 30 s) for this long is a lost
@@ -165,6 +165,19 @@ pub struct MirrorStatus {
     /// yet). Status only. A change is published as a new state.
     #[serde(default)]
     pub provisional_gate: Option<ProvisionalGateStatus>,
+    /// The applied translations of the alarm texts (#607 L5b-2, design
+    /// `alarm-translation.md` §5.1): their version only; a terminal reads
+    /// them once with `GET /api/v1/alarms/texts`. `None`: the originals. A
+    /// change is published as a new state (same mirror generation).
+    #[serde(default)]
+    pub alarm_texts: Option<AlarmTextsVersion>,
+}
+
+/// Which applied translations a terminal shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlarmTextsVersion {
+    pub id: AlarmTextsId,
 }
 
 /// Whether the server PC's provisional Engine may run beside the alarm
@@ -363,6 +376,7 @@ impl AlarmMirror {
                 reason: None,
                 alarm_source: AlarmSource::default(),
                 provisional_gate: None,
+                alarm_texts: None,
             },
             mirror: None,
             tx: Some(tx),
@@ -417,6 +431,16 @@ impl AlarmMirror {
         let mut inner = self.shared.lock();
         if inner.status.provisional_gate != gate {
             inner.status.provisional_gate = gate;
+            inner.send_status();
+        }
+    }
+
+    /// The applied translations' version; a change goes to every subscriber
+    /// as a new state (the mirror and its generation stay).
+    pub(crate) fn set_texts(&self, texts: Option<AlarmTextsVersion>) {
+        let mut inner = self.shared.lock();
+        if inner.status.alarm_texts != texts {
+            inner.status.alarm_texts = texts;
             inner.send_status();
         }
     }

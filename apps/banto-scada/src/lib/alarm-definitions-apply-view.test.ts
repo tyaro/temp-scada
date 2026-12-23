@@ -308,6 +308,7 @@ describe("the translations (#607 L5b)", () => {
     // 全部の翻訳を消したのも、未適用の変更。
     expect(alarmTranslationsText(texts("differs", 0))).toContain("未適用");
     expect(alarmTranslationsText(texts("unreadable"))).toContain("読めない");
+    expect(alarmTranslationsText(texts("notStored"))).toContain("再起動");
     expect(alarmTranslationsOutcomeMessage({ status: "applied" }).tone).toBe(
       "success",
     );

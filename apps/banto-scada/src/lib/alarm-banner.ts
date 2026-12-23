@@ -1,5 +1,7 @@
 import type { AlarmSnapshot } from "./alarm-mirror";
+import { alarmTextOf, type AlarmText } from "./alarm-text";
 import type { AlarmSeverity } from "./alarms";
+import type { DisplayLocale } from "./localization.svelte";
 import { conditionDisplay } from "./alarm-view";
 import type { AlarmBannerShape } from "./project";
 import {
@@ -29,14 +31,12 @@ export type AlarmBannerKind =
 export type AlarmBannerState =
   "activeUnacked" | "activeAcked" | "returnedUnacked";
 
-export interface AlarmBannerSelection {
+export interface AlarmBannerSelection extends AlarmText {
   conditionId: string;
   state: AlarmBannerState;
   severity: AlarmSeverity;
   /** `M/D HH:mm:ss`（ローカル時刻）。時刻が無ければ「—」。 */
   time: string;
-  name: string;
-  message: string;
 }
 
 export interface AlarmBannerView {
@@ -196,6 +196,8 @@ export function alarmBannerView(
   snapshot: AlarmSnapshot | null,
   projectId: string,
   override: string | null = null,
+  /** 選んだ 1 件の名前とメッセージの言語。null なら原文。 */
+  locale: DisplayLocale | null = null,
 ): AlarmBannerView {
   const fixed = (kind: AlarmBannerKind, main: string): AlarmBannerView => ({
     kind,
@@ -294,15 +296,13 @@ export function alarmBannerView(
       label: ["最新の警報: 警報なし", unavailable].filter(Boolean).join(" ／ "),
     };
   }
-  const display = displayOf(chosen.id);
   const condition = engine.conditions[chosen.id];
   const selected: AlarmBannerSelection = {
     conditionId: chosen.id,
     state: chosen.state,
     severity: chosen.severity,
     time: formatAlarmBannerTime(condition.occurredAtMs),
-    name: display?.name ?? chosen.id,
-    message: display?.message ?? "",
+    ...alarmTextOf(snapshot.applied, chosen.id, locale),
   };
   const main = [
     chosen.state === "returnedUnacked" ? "復帰" : "",

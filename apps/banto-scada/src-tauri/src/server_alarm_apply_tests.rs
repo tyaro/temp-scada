@@ -237,6 +237,7 @@ fn no_translations() -> AlarmTranslations {
     AlarmTranslations {
         basis: None,
         current: None,
+        stored: true,
     }
 }
 
@@ -272,12 +273,13 @@ fn the_translations_are_compared_only_for_the_applied_definitions() {
             texts_hash: of.texts_hash.clone(),
             count: of.texts.len(),
         }),
+        stored: true,
     };
     let of = |sending: &Sending, get: &AlarmDefinitions, applied| {
         let status = translations_status(sending, get, applied);
         (status.comparison, status.showing)
     };
-    use TranslationsComparison::{Differs, Same, Unreadable, WithDefinitions};
+    use TranslationsComparison::{Differs, NotStored, Same, Unreadable, WithDefinitions};
     assert_eq!(of(&plain, &get, no_translations()), (Same, false));
     assert_eq!(of(&one, &get, no_translations()), (Differs, false));
     assert_eq!(of(&one, &get, shown(&one, 2)), (Same, true));
@@ -293,8 +295,20 @@ fn the_translations_are_compared_only_for_the_applied_definitions() {
     let unreadable = || AlarmTranslations {
         basis: Some(ALARM_TRANSLATIONS_UNREADABLE.into()),
         current: None,
+        stored: true,
     };
     assert_eq!(of(&plain, &get, unreadable()), (Unreadable, false));
+    // The file was lost while the server runs.
+    let lost = |applied| AlarmTranslations {
+        stored: false,
+        ..applied
+    };
+    assert_eq!(of(&one, &get, lost(shown(&one, 2))), (NotStored, true));
+    assert_eq!(of(&plain, &get, lost(shown(&one, 2))), (Differs, true));
+    assert_eq!(
+        of(&plain, &get, lost(no_translations())),
+        (NotStored, false)
+    );
     // The definitions first.
     for other in [applied(&pid, 2, "old"), applied("another", 2, &plain.hash)] {
         assert_eq!(of(&one, &other, unreadable()), (WithDefinitions, false));

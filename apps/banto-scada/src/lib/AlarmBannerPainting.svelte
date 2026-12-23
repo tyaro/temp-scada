@@ -4,6 +4,7 @@
   import type { AlarmBannerShape } from "./project";
   import type { AlarmBannerView } from "./alarm-banner";
   import { alarmBannerViewOf, alarmViewBlink } from "./alarm-view-state.svelte";
+  import { getDisplayLocale } from "./operator/shape-language";
   import { TEXT_FONT } from "./text-layout";
   import { fitTextWidth } from "./multiline-text-layout";
   import { withSvgTextMeasure } from "./svg-text-measure";
@@ -14,7 +15,11 @@
   }: { shape: AlarmBannerShape; width: number; height: number } = $props();
   const uid = $props.id();
   const patternId = `alarm-banner-unknown-${uid}`;
-  const view: AlarmBannerView = $derived(alarmBannerViewOf());
+  // 運転表示の中では、その言語の訳を出す。編集の画面は原文。
+  const displayLocale = getDisplayLocale();
+  const view: AlarmBannerView = $derived(
+    alarmBannerViewOf(displayLocale?.() ?? null),
+  );
 
   /** 小札と同じ severity の配色（発生中の地と文字、復帰・未確認の文字と枠）。 */
   const SEVERITY = {
@@ -222,6 +227,7 @@
       aria-hidden="true"
       ><text
         data-alarm-banner-main
+        lang={view.selected?.nameLang}
         x={PAD}
         y={height / 2}
         dominant-baseline="central"

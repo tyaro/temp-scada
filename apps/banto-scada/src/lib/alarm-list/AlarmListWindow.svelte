@@ -7,6 +7,7 @@
   import { SHARED_PROVISIONAL_TEXT } from "../provisional-gate";
   import { trackAlarmSession } from "./alarm-session-view.svelte";
   import type { AlarmSnapshot } from "../alarm-mirror";
+  import type { DisplayLocale } from "../localization.svelte";
   import {
     ALARM_EVENT_KINDS,
     ALARM_HISTORY_PAGE,
@@ -66,6 +67,8 @@
     sharedProvisional = false,
     allowScadaAck = false,
     ackGeneration,
+    locale = null,
+    originalLocale = "ja",
   }: {
     open: boolean;
     snapshot: AlarmSnapshot | null;
@@ -94,6 +97,13 @@
     sharedProvisional?: boolean;
     allowScadaAck?: boolean;
     ackGeneration?: number;
+    /**
+     * 「現在」の警報の名前とメッセージの言語（#607 L5b-2）。null なら原文。
+     * 履歴はいつも原文（docs/design/runtime/alarm-translation.md §5.4）。
+     */
+    locale?: DisplayLocale | null;
+    /** Project の原文の言語。 */
+    originalLocale?: DisplayLocale;
   } = $props();
   const settingsReason = $derived(alarmSettingsEntryReason(feed));
   const soundNotice = $derived(alarmSoundFallbackNotice(snapshot?.buzzerSound));
@@ -233,7 +243,7 @@
   const current = $derived(
     alarmListCurrent(
       snapshot,
-      { feed: !!feed, readError, projectId, projectRevision },
+      { feed: !!feed, readError, projectId, projectRevision, locale },
       filter,
     ),
   );
@@ -674,9 +684,13 @@
                   <td class="state">{row.stateText}</td>
                   <td>{row.severityText}</td>
                   <td>{row.time}</td>
-                  <td>{row.name}</td>
+                  <td class="text" lang={row.nameLang ?? originalLocale}
+                    >{row.name}</td
+                  >
                   <td>{row.limitLabel ?? ""}</td>
-                  <td>{row.message}</td>
+                  <td class="text" lang={row.messageLang ?? originalLocale}
+                    >{row.message}</td
+                  >
                   <td
                     >{row.unavailableText}{#if row.changedWhileUnavailable}<span
                         class="changed-mark"
@@ -747,6 +761,11 @@
           >
           <button type="submit" disabled={historyBusy}>照会</button>
         </form>
+        {#if locale && locale !== originalLocale}
+          <p class="notice" role="status" data-history-original>
+            履歴の警報名は原文で表示します。
+          </p>
+        {/if}
         {#if historyReplacedText}<p
             class="notice"
             role="status"
@@ -916,6 +935,12 @@
     padding: 0.3rem 0.4rem;
     text-align: left;
     white-space: nowrap;
+  }
+  /* 長い名前とメッセージは折り返して全文を出す。 */
+  td.text {
+    min-width: 8em;
+    white-space: normal;
+    overflow-wrap: break-word;
   }
   thead th {
     position: sticky;

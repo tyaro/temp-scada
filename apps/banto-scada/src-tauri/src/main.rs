@@ -25,6 +25,7 @@ mod server_alarm;
 mod server_alarm_apply;
 mod server_alarm_feed;
 mod server_alarm_session;
+mod server_alarm_texts;
 mod settings_admin;
 mod tagout;
 

@@ -1,5 +1,6 @@
 import type { AlarmSnapshot } from "./alarm-mirror";
 import type { AlarmDefinition } from "./alarms";
+import type { DisplayLocale } from "./localization.svelte";
 import { alarmConditionView, type AlarmView } from "./alarm-view";
 import { alarmBannerView, type AlarmBannerView } from "./alarm-banner";
 import { alarmValueColor, type AlarmValueColor } from "./alarm-value-color";
@@ -39,9 +40,11 @@ export function alarmViewOf(conditionId: string): AlarmView {
   return alarmConditionView(snapshot, projectId ?? "", conditionId);
 }
 
-/** 最新の警報の帯の表示。仕様: docs/design/graphics/alarm-banner.md */
-export function alarmBannerViewOf(): AlarmBannerView {
-  return alarmBannerView(snapshot, projectId ?? "", override);
+/** 最新の警報の帯の表示。`locale` が無ければ原文。仕様: docs/design/graphics/alarm-banner.md */
+export function alarmBannerViewOf(
+  locale: DisplayLocale | null = null,
+): AlarmBannerView {
+  return alarmBannerView(snapshot, projectId ?? "", override, locale);
 }
 
 export function alarmViewBlink(): boolean {

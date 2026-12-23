@@ -14,6 +14,7 @@ import type {
   ServerAlarmEngineInfo,
   ServerAlarmInfo,
 } from "./alarm-mirror";
+import type { AlarmTexts } from "./alarm-text";
 import type {
   AlarmEventRead,
   AlarmFeed,
@@ -148,6 +149,8 @@ export interface ServerAlarmSnapshot {
     readonly applied: ServerAppliedDefinitions | null;
     readonly conditions: readonly ServerMirrorCondition[];
   } | null;
+  /** この写しの警報の、適用済みの訳（#607 L5b-2）。無ければ原文。古い host には無い。 */
+  readonly texts?: AlarmTexts | null;
   readonly buzzer: AlarmBuzzerStatus;
   readonly buzzerSound: AlarmBuzzerSound | null;
   /**
@@ -377,7 +380,10 @@ export function snapshotOf(
     ...base,
     monitored: mirror.applied ? { projectId: mirror.applied.project_id } : null,
     applied: mirror.applied
-      ? appliedOf(mirror.applied, mirror.conditions)
+      ? {
+          ...appliedOf(mirror.applied, mirror.conditions),
+          ...(raw.texts ? { texts: raw.texts } : {}),
+        }
       : null,
     engine: {
       session: mirror.session,

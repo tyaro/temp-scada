@@ -2,7 +2,7 @@
   import { readable, type Readable } from "svelte/store";
   import type { SectionArrays } from "./conveyor";
   import { displayProject, displayEquipment } from "../project-display";
-  import { provideShapeLanguage } from "./shape-language";
+  import { provideDisplayLocale, provideShapeLanguage } from "./shape-language";
   import type { OperatorEvent } from "./operator-event";
   import { screenDisplayName } from "../screen-localization";
   import * as m from "../paraglide/messages.js";
@@ -91,7 +91,7 @@
     onopentrend?: (screenId: string, objectId: string, token?: object) => void;
     onretiretrend?: (token: object) => void;
     /** アラーム一覧の窓を開く（バーのボタンと、行き先が「アラーム一覧」の画面切替ボタン）。 */
-    onopenalarms?: () => void;
+    onopenalarms?: (locale: DisplayLocale) => void;
     onopenoperations?: () => void;
     /** ブザー停止（警報の host があるときだけ渡す。無ければボタンは押せない）。 */
     onsilencebuzzer?: () => void;
@@ -175,6 +175,7 @@
   }
 
   const defaultLocale = $derived(project.localization?.defaultLocale ?? "ja");
+  provideDisplayLocale(() => locale);
   provideShapeLanguage((translations) =>
     translations?.[locale] ? locale : defaultLocale,
   );
@@ -223,7 +224,7 @@
   );
 
   function navigate(target: NavTarget) {
-    if (target.kind === "alarmList") onopenalarms?.();
+    if (target.kind === "alarmList") onopenalarms?.(locale);
     else if (target.kind === "operationList") onopenoperations?.();
     else if (target.kind === "silenceBuzzer") onsilencebuzzer?.();
     else if (target.kind === "back") history = goBack(history);
@@ -384,7 +385,9 @@
           >
         </select>
       {/if}
-      {#if onopenalarms}<button type="button" onclick={onopenalarms}
+      {#if onopenalarms}<button
+          type="button"
+          onclick={() => onopenalarms(locale)}
           >{m.operator_alarms({}, { locale })}</button
         >{/if}
       <PreviewFullscreen

@@ -64,9 +64,10 @@ export type AlarmApplyComparison =
 /**
  * 保存済みの Project の訳と適用済みの訳の比べ。`withDefinitions` は定義が未適用
  * （定義の適用で一緒に適用する）、`unreadable` は適用済みの訳を読めない（原文で表示中）。
+ * `notStored` は運転の表示は同じだが、server の保存ファイルがその訳でなくなっている。
  */
 export type AlarmTranslationsComparison =
-  "same" | "differs" | "withDefinitions" | "unreadable";
+  "same" | "differs" | "withDefinitions" | "unreadable" | "notStored";
 
 export interface AlarmTranslationsStatus {
   readonly comparison: AlarmTranslationsComparison;

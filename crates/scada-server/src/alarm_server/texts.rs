@@ -10,12 +10,19 @@
 //!   person's permission and the applied definitions first ([`check`]).
 //! - [`commit`] does not wait for the network, so the terminal's host can
 //!   call it holding its session: a logout before it stores nothing.
+//! - The server reads the file at its start; after that the set in memory
+//!   ([`Loaded`]) is the one in use: the terminals show it (the mirror's
+//!   state names its id, [`AlarmTextsSet`] gives its texts) and the Editor
+//!   compares with it. A file that is not that set any more changes nothing
+//!   shown; the Editor is told ([`AlarmTranslations::stored`]) and the next
+//!   apply writes it again, also of the same texts.
 //! - A file that cannot be read is no reason to stop: the originals are
 //!   shown, and the next apply replaces it (the Project can make it again).
 
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use scada_model::alarms::AlarmTexts;
@@ -24,8 +31,10 @@ use serde::{Deserialize, Serialize};
 use super::apply::{relayed_hub, source_is_alarm_server};
 use super::client::{AlarmServerClient, AlarmSessionToken};
 use super::jcs::value_hash;
+use super::mirror::AlarmTextsVersion;
 use super::relay::{alarm_error, definitions, AlarmDefinitionsState};
 use super::session::{identity, permission_denied, PERMISSION_DEFINE, SESSION_UPSTREAM_TIMEOUT};
+use super::wire::AppliedDefinitions;
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
 use crate::ids::{AlarmConnectionId, AlarmTextsId, ServiceId};
@@ -64,7 +73,7 @@ pub struct TextsSource {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Applied {
+pub(crate) struct Applied {
     id: AlarmTextsId,
     hub_id: String,
     definitions: DefinitionsVersion,
@@ -81,6 +90,41 @@ impl Applied {
     }
 }
 
+/// The applied set as the terminals read it (`GET /api/v1/alarms/texts`):
+/// nothing of the person, the source or the connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlarmTextsSet {
+    pub id: AlarmTextsId,
+    pub hub_id: String,
+    pub definitions: DefinitionsVersion,
+    pub texts: AlarmTexts,
+}
+
+impl AlarmTextsSet {
+    /// Whether the alarms of a mirror show this set: the same Hub and
+    /// applied definitions. The connection may be another one (design §3.3).
+    pub fn is_for(&self, hub_id: Option<&str>, applied: Option<&AppliedDefinitions>) -> bool {
+        hub_id.is_some_and(|hub| same_hub_id(&self.hub_id, hub))
+            && applied.is_some_and(|applied| {
+                self.definitions.project_id == applied.project_id
+                    && self.definitions.revision == applied.revision
+                    && self.definitions.hash == applied.hash
+            })
+    }
+}
+
+impl From<&Applied> for AlarmTextsSet {
+    fn from(applied: &Applied) -> Self {
+        Self {
+            id: applied.id,
+            hub_id: applied.hub_id.clone(),
+            definitions: applied.definitions.clone(),
+            texts: applied.texts.clone(),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Stored {
@@ -89,10 +133,13 @@ struct Stored {
     applied: Applied,
 }
 
-enum Loaded {
+/// The set in use, or as the file has it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum Loaded {
+    #[default]
     None,
     Unreadable,
-    Applied(Box<Applied>),
+    Applied(Arc<Applied>),
 }
 
 impl Loaded {
@@ -102,6 +149,23 @@ impl Loaded {
             Self::Unreadable => Some(UNREADABLE.to_owned()),
             Self::Applied(applied) => Some(applied.id.to_string()),
         }
+    }
+
+    fn applied(&self) -> Option<&Applied> {
+        match self {
+            Self::Applied(applied) => Some(applied),
+            Self::None | Self::Unreadable => None,
+        }
+    }
+
+    /// What the mirror's state names.
+    pub(crate) fn version(&self) -> Option<AlarmTextsVersion> {
+        self.applied().map(|a| AlarmTextsVersion { id: a.id })
+    }
+
+    /// What the terminals read.
+    pub(crate) fn set(&self) -> Option<AlarmTextsSet> {
+        self.applied().map(AlarmTextsSet::from)
     }
 
     /// The hash of what is shown for these definitions: of no text when the
@@ -123,7 +187,7 @@ pub(crate) fn texts_hash(texts: &AlarmTexts) -> String {
     value_hash(&value).expect("texts have no number")
 }
 
-fn load(dir: &Path, service_id: ServiceId) -> Loaded {
+pub(crate) fn load(dir: &Path, service_id: ServiceId) -> Loaded {
     let file = match fs::File::open(dir.join(FILE)) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Loaded::None,
@@ -137,14 +201,14 @@ fn load(dir: &Path, service_id: ServiceId) -> Loaded {
         .ok()
         .filter(|s| s.version == VERSION && s.service_id == service_id)
         .filter(|s| validate(&s.applied.texts, &s.applied.texts_hash).is_ok())
-        .map_or(Loaded::Unreadable, |s| Loaded::Applied(Box::new(s.applied)))
+        .map_or(Loaded::Unreadable, |s| Loaded::Applied(Arc::new(s.applied)))
 }
 
-fn save(dir: &Path, service_id: ServiceId, applied: Applied) -> Result<(), ServerError> {
+fn save(dir: &Path, service_id: ServiceId, applied: &Applied) -> Result<(), ServerError> {
     let stored = Stored {
         version: VERSION,
         service_id,
-        applied,
+        applied: applied.clone(),
     };
     let data = serde_json::to_vec(&stored)
         .map_err(|e| ServerError::storage("cannot encode the alarm translations", e))?;
@@ -189,6 +253,10 @@ pub struct AlarmTranslations {
     /// What an apply gives back: the id, [`UNREADABLE`], or none applied.
     pub basis: Option<String>,
     pub current: Option<AlarmTranslationsCurrent>,
+    /// The file still has the set in use. `false`: it was lost or replaced
+    /// while the server runs, and a restart would show something else; an
+    /// apply writes it again.
+    pub stored: bool,
 }
 
 /// What the applied set is for.
@@ -209,18 +277,18 @@ impl AlarmTranslationsCurrent {
 }
 
 pub(crate) fn current(shared: &Shared) -> Result<AlarmTranslations, ServerError> {
-    let loaded = shared.with_alarm_setting_held(|dir, service| Ok(load(dir, service)))?;
-    Ok(AlarmTranslations {
-        basis: loaded.basis(),
-        current: match loaded {
-            Loaded::Applied(applied) => Some(AlarmTranslationsCurrent {
+    shared.with_alarm_setting_held(|dir, service| {
+        let used = shared.alarm_texts_in_use();
+        Ok(AlarmTranslations {
+            basis: used.basis(),
+            current: used.applied().map(|applied| AlarmTranslationsCurrent {
                 count: applied.texts.len(),
-                hub_id: applied.hub_id,
-                definitions: applied.definitions,
-                texts_hash: applied.texts_hash,
+                hub_id: applied.hub_id.clone(),
+                definitions: applied.definitions.clone(),
+                texts_hash: applied.texts_hash.clone(),
             }),
-            Loaded::None | Loaded::Unreadable => None,
-        },
+            stored: load(dir, service) == used,
+        })
     })
 }
 
@@ -245,7 +313,7 @@ pub struct AlarmTranslationsChecked(AlarmTranslationsApply);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AlarmTranslationsApplied {
-    /// The same texts were already shown: nothing was stored.
+    /// The same texts were already shown and stored: nothing was written.
     pub unchanged: bool,
 }
 
@@ -307,34 +375,35 @@ pub(crate) fn commit(
 ) -> Result<AlarmTranslationsApplied, ServerError> {
     shared.with_alarm_setting_held(|dir, service| {
         check_setting(shared, &request)?;
-        let loaded = load(dir, service);
-        if loaded.basis() != request.basis {
+        let used = shared.alarm_texts_in_use();
+        if used.basis() != request.basis {
             return Err(ServerError::new(
                 ErrorCode::AlarmTranslationsChanged,
                 "other alarm translations were applied since the screen read them; nothing was stored",
             ));
         }
-        let unchanged = loaded.shown_hash(&request.hub_id, &request.definitions).as_deref()
-            == Some(&request.texts_hash);
+        let unchanged = used.shown_hash(&request.hub_id, &request.definitions).as_deref()
+            == Some(&request.texts_hash)
+            && load(dir, service) == used;
         // Last: the wait for the lock and the read above took time.
         still_allowed()?;
         if !unchanged {
-            save(
-                dir,
-                service,
-                Applied {
-                    id: AlarmTextsId::generate(),
-                    hub_id: request.hub_id,
-                    definitions: request.definitions,
-                    source: request.source,
-                    connection_id: request.connection_id,
-                    texts_hash: request.texts_hash,
-                    texts: request.texts,
-                    applied_at_ms: SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map_or(0, |d| d.as_millis() as i64),
-                },
-            )?;
+            let applied = Applied {
+                id: AlarmTextsId::generate(),
+                hub_id: request.hub_id,
+                definitions: request.definitions,
+                source: request.source,
+                connection_id: request.connection_id,
+                texts_hash: request.texts_hash,
+                texts: request.texts,
+                applied_at_ms: SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as i64),
+            };
+            save(dir, service, &applied)?;
+            // Told while the setting is held, so two applies are told in
+            // the order they were stored.
+            shared.set_alarm_texts(Loaded::Applied(Arc::new(applied)));
         }
         Ok(AlarmTranslationsApplied { unchanged })
     })
@@ -389,7 +458,7 @@ mod tests {
         let id = ServiceId::generate();
         assert_eq!(load(&dir.0, id).basis(), None);
         let first = applied("Furnace");
-        save(&dir.0, id, first.clone()).unwrap();
+        save(&dir.0, id, &first).unwrap();
         assert_eq!(load(&dir.0, id).basis(), Some(first.id.to_string()));
         let good = fs::read_to_string(dir.0.join(FILE)).unwrap();
         let unreadable = Some(UNREADABLE.to_owned());
@@ -406,7 +475,7 @@ mod tests {
             assert_eq!(load(&dir.0, id).basis(), unreadable);
         }
         let next = applied("Boiler");
-        save(&dir.0, id, next.clone()).unwrap();
+        save(&dir.0, id, &next).unwrap();
         assert_eq!(load(&dir.0, id).basis(), Some(next.id.to_string()));
     }
 
@@ -415,10 +484,10 @@ mod tests {
         let dir = Dir::new();
         let id = ServiceId::generate();
         let first = applied("Furnace");
-        save(&dir.0, id, first.clone()).unwrap();
+        save(&dir.0, id, &first).unwrap();
         // The temporary file cannot be opened: a directory has its name.
         fs::create_dir(dir.0.join(TMP_FILE)).unwrap();
-        let error = save(&dir.0, id, applied("Boiler")).unwrap_err();
+        let error = save(&dir.0, id, &applied("Boiler")).unwrap_err();
         assert_eq!(error.code, ErrorCode::StorageFailed);
         assert_eq!(load(&dir.0, id).basis(), Some(first.id.to_string()));
     }
@@ -432,7 +501,7 @@ mod tests {
             set.texts_hash.clone(),
         );
         // The connection it was applied under is not part of it.
-        let loaded = Loaded::Applied(Box::new(set));
+        let loaded = Loaded::Applied(Arc::new(set));
         let none = texts_hash(&AlarmTexts::new());
         assert_eq!(loaded.shown_hash("HUB-1", &version), Some(hash));
         assert_eq!(loaded.shown_hash("hub-2", &version), Some(none.clone()));
@@ -447,6 +516,29 @@ mod tests {
             assert_eq!(loaded.shown_hash(&hub, &other), Some(none.clone()));
         }
         assert_eq!(Loaded::Unreadable.shown_hash(&hub, &version), None);
+    }
+
+    #[test]
+    fn a_mirror_shows_the_set_only_with_its_hub_and_definitions() {
+        let set = AlarmTextsSet::from(&applied("Furnace"));
+        let applied: AppliedDefinitions = serde_json::from_value(json!({
+            "project_id": "p1", "revision": 2, "hash": "h", "applied_at_ms": 9
+        }))
+        .unwrap();
+        assert!(set.is_for(Some("HUB-1"), Some(&applied)));
+        assert!(!set.is_for(Some("hub-2"), Some(&applied)));
+        assert!(!set.is_for(None, Some(&applied)));
+        assert!(!set.is_for(Some("hub-1"), None));
+        let changed: [fn(&mut AppliedDefinitions); 3] = [
+            |a| a.project_id = "p2".into(),
+            |a| a.revision = 3,
+            |a| a.hash = "x".into(),
+        ];
+        for change in changed {
+            let mut other = applied.clone();
+            change(&mut other);
+            assert!(!set.is_for(Some("hub-1"), Some(&other)));
+        }
     }
 
     #[test]

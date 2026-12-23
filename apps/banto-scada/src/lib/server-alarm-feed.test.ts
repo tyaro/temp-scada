@@ -439,3 +439,29 @@ describe("the feed choice", () => {
     expect(seen).toHaveLength(2);
   });
 });
+
+describe("the applied translations (#607)", () => {
+  it("come beside the originals, stay through a change and are gone with the next read", () => {
+    const texts = { a: { en: { name: "Furnace" } } };
+    const mirror = new AlarmMirror();
+    const conditions = [condition("a", "active_unacked", { name: "炉" })];
+    mirror.acceptSnapshot(snapshotOf(raw(conditions, { texts })));
+    expect(mirror.current?.applied?.texts).toEqual(texts);
+    expect(mirror.current?.applied?.displays.a.name).toBe("炉");
+
+    mirror.acceptChange(
+      changeOf({
+        session: { id: "server", generation: 1 },
+        seq: 1,
+        conditions: { a: condition("a", "active_acked", { name: "炉" }) },
+        engine: { state: "running" },
+        events: [],
+      }),
+    );
+    expect(mirror.current?.applied?.texts).toEqual(texts);
+
+    const later = raw(conditions, { texts: null });
+    expect(snapshotOf(later).applied).not.toHaveProperty("texts");
+    expect(snapshotOf(raw(conditions)).applied).not.toHaveProperty("texts");
+  });
+});
