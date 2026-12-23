@@ -1081,3 +1081,61 @@ fn tag_targets_are_the_bound_writable_slots_of_the_equipment() {
         Err(reason::PROJECT_CHANGED)
     );
 }
+
+/// 画面のひな形（#536）の T2 までの書込みの境界。機器に結び付いた部品のある
+/// ひな形は Project として読めないので、適用済みの Project にならず、行のページ
+/// から代表の機器へ書く経路が無い。普通の画面の書込みは変わらない。
+#[test]
+fn a_template_never_writes_and_plain_screens_still_do() {
+    const TEMPLATE: &str = "0199d3ff-0000-7000-8000-000000000001";
+    const PAGE: &str = "0199d3ff-0000-7000-8000-000000000002";
+    let base = project().saved_value().clone();
+
+    // ポンプを置いた画面をひな形にすると、読込みで拒否する（行が 0 件でも）。
+    for instances in [json!([{"id": PAGE, "values": {}}]), json!([])] {
+        let mut doc = base.clone();
+        let screen = doc["screens"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|screen| screen["id"] == SCREEN)
+            .unwrap();
+        screen["template"] = json!({"parameters": [], "instances": instances});
+        let error = scada_model::Project::from_json(&doc.to_string()).unwrap_err();
+        assert!(error.contains("機器に結び付いた部品"), "{error}");
+    }
+
+    // 機器の無いひな形を足しても、普通の画面の書込みはそのまま解決する。
+    let mut doc = base.clone();
+    doc["screens"].as_array_mut().unwrap().push(json!({
+        "id": TEMPLATE, "name": "計器 {unit}", "width": 960, "height": 540,
+        "background": "#0b1220", "folders": [], "groups": [],
+        "template": {
+            "parameters": [{"name": "unit"}],
+            "instances": [{"id": PAGE, "values": {"unit": "AN1"}}]
+        },
+        "objects": [{
+            "id": "0199d3ff-0000-7000-8000-000000000003", "order": 0,
+            "x": 10, "y": 10, "width": 200, "height": 40, "rotation": 0, "fill": "#e2e8f0",
+            "shape": {"type": "text", "text": "0.0", "binding": {"externalName": "{unit}.PV"},
+                "style": {"fontSize": 20, "fontWeight": "normal", "align": "left"}}
+        }]
+    }));
+    let project = scada_model::Project::from_json(&doc.to_string()).unwrap();
+    assert!(project.as_value()["screens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|screen| screen["id"] == PAGE));
+    let (resolved, _) = resolve_with(&project, &button("command", 1, json!(false)));
+    assert_eq!(resolved.unwrap().tag, COMMAND_TAG);
+
+    // 行のページやひな形の画面を名乗る要求は、機器の部品が無いので解決しない。
+    for screen_id in [PAGE, TEMPLATE] {
+        let request = OperationWriteRequest {
+            screen_id: screen_id.into(),
+            ..button("command", 1, json!(false))
+        };
+        assert!(resolve_with(&project, &request).0.is_err(), "{screen_id}");
+    }
+}
