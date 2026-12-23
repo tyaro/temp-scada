@@ -119,6 +119,16 @@ pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
     }
     let mut expanded = saved.clone();
     expanded["screens"] = Value::Array(runtime);
+    // 行が 0 件のひな形だけが使う画像は、展開後には使用先が無い。展開後の Project も
+    // 普通の Project として読める（未使用の画像資産宣言が無い）ように、宣言から外す。
+    let used: HashSet<String> = crate::referenced_assets(&expanded)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    expanded["assets"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|asset| used.contains(asset["id"].as_str().unwrap()));
     if refers_to(&expanded, &template_ids) {
         return Err(
             "ひな形の画面は、行き先・埋め込み・運転表示の枠に指定できません。行のページを指定してください"
@@ -449,6 +459,11 @@ mod tests {
                         case["name"]
                     );
                     assert_eq!(project.saved_value(), &input, "{}", case["name"]);
+                    // 展開後の Project は、ひな形の無い普通の Project として読める
+                    // （Runtime と host は展開後を読み直す）。
+                    let plain = Project::from_json(&project.as_value().to_string())
+                        .unwrap_or_else(|error| panic!("{} {error}", case["name"]));
+                    assert_eq!(plain.as_value(), project.as_value(), "{}", case["name"]);
                     assert_eq!(
                         Project::from_json(&project.to_json()).unwrap(),
                         project,

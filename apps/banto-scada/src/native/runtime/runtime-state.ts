@@ -3,6 +3,7 @@ import type { DisplayLocale } from "../../lib/localization.svelte";
 import * as m from "../../lib/paraglide/messages.js";
 import type { Project } from "../../lib/project";
 import { readProjectFile } from "../../lib/project-package";
+import { expandProject } from "../../lib/screen-template";
 import { unframe, type RawInvoke } from "../project-file";
 
 /**
@@ -181,7 +182,8 @@ export async function loadRuntimeProject(
       status: "opened",
       fileName,
       projectDigest: String(header.projectDigest ?? ""),
-      project,
+      // Runtime は編集しないので、画面のひな形（#536）を展開した Project だけを持つ。
+      project: expandProject(project),
       store,
     };
   } catch {

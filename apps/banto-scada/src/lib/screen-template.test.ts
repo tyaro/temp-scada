@@ -9,6 +9,10 @@ import {
   substituteTemplateText,
 } from "./screen-template";
 import { bindingReferences } from "./binding-references";
+import {
+  createReadPresentationSession,
+  readPresentationContext,
+} from "./read-presentation";
 
 interface Edit {
   path: string;
@@ -54,7 +58,11 @@ it.each(
   const project = parseProject(json);
   // 返るのは保存した形（ひな形と表の行）。
   expect(project).toEqual(input);
-  expect(expandProject(project).screens).toHaveLength(screens!);
+  const runtime = expandProject(project);
+  expect(runtime.screens).toHaveLength(screens!);
+  // 展開後の Project は、ひな形の無い普通の Project として読める（Runtime の
+  // 読取りの session と host は展開後を読み直す）。
+  expect(parseProject(JSON.stringify(runtime))).toEqual(runtime);
   expect(parseProject(serializeProject(project))).toEqual(project);
 });
 
@@ -154,5 +162,55 @@ describe("substituteTemplateText", () => {
 
   it("does not replace inside a value", () => {
     expect(substituteTemplateText("{name}", () => "{name}")).toBe("{name}");
+  });
+});
+
+describe("read presentation of a Project with a template", () => {
+  // host（Rust）は展開後のタグを読んで返す。session も展開後の名前で照らす。
+  const update = (names: string[]) => {
+    const { projectId, projectRevision } = sample.manifest;
+    const section = {
+      projectId,
+      projectRevision,
+      connection: "unbound",
+      lastError: null,
+      metadataReady: true,
+    };
+    return {
+      sequence: 1,
+      sdkGeneration: 1,
+      hub: null,
+      text: {
+        ...section,
+        readings: Object.fromEntries(
+          names.map((name) => [name, { state: "unresolved" }]),
+        ),
+        provenance: {},
+      },
+      slots: { ...section, slots: [] },
+    };
+  };
+  const pages = [1, 2, 3].flatMap((unit) => [
+    `LINE1.AN${unit}.RUN`,
+    `LINE1.AN${unit}.PV`,
+  ]);
+
+  it("accepts the tags of the pages and gives them to the saved Project", () => {
+    const project = parseProject(JSON.stringify(sample));
+    const session = createReadPresentationSession(project);
+    expect(session.receive(session.token, update(pages)).accepted).toBe(true);
+    const context = readPresentationContext(project, session.frame);
+    expect(context.readings.get("LINE1.AN2.PV")).toEqual({
+      state: "unresolved",
+    });
+  });
+
+  it("rejects the names as they are written in the template", () => {
+    const project = parseProject(JSON.stringify(sample));
+    const session = createReadPresentationSession(project);
+    expect(
+      session.receive(session.token, update(["{prefix}.RUN", "{prefix}.PV"]))
+        .accepted,
+    ).toBe(false);
   });
 });

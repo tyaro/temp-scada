@@ -16,6 +16,7 @@ import { createOperationHost } from "./lib/operation-faceplate";
 export { outcomeText } from "./lib/operation";
 import RuntimeOperator from "./native/runtime/RuntimeOperator.svelte";
 import { readProjectFile } from "./lib/project-package";
+import { expandProject } from "./lib/screen-template";
 import {
   setAlarmViewOverride,
   setAlarmViewProject,
@@ -79,7 +80,9 @@ export async function open(
   applyTheme(embed?.theme ?? "dark");
   applyDensity("standard");
   applyPreset("standard");
-  const candidate = await readProjectFile(file);
+  // 運転端末は編集しないので、画面のひな形（#536）を展開した Project だけを持つ。
+  const read = await readProjectFile(file);
+  const candidate = { ...read, project: expandProject(read.project) };
   const showAlarms = (display?: BrowserAlarmDisplay) => {
     const { snapshot, override } = browserAlarmView(display);
     setAlarmViewSnapshot(snapshot);

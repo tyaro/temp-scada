@@ -1,6 +1,7 @@
 import type { ValidateFunction } from "ajv";
 import { validateReadSlotView as generatedValidate } from "./generated/validators/read-slot-view.js";
 import { parseProject, type Project } from "./project";
+import { expandProject } from "./screen-template";
 import type { EquipmentContext } from "./symbol-slots";
 import { slotReadType } from "./equipment";
 import {
@@ -206,7 +207,8 @@ export function createReadSlotSession(project: Project) {
   }
   function reset(next: Project) {
     // Keep identity separate from the owned, validated plan. No caller mutation can edit it.
-    const validated = parseProject(JSON.stringify(next));
+    // host は画面のひな形（#536）を展開して読むので、計画も展開後から作る。
+    const validated = expandProject(parseProject(JSON.stringify(next)));
     owner = next;
     snapshot = validated;
     expected = plan(validated);
